@@ -1476,7 +1476,14 @@ async fn users_file_delete_account_previews_and_refuses_confirm() {
         "validation.failed",
     )
     .await;
-    assert!(preview["preview"].is_array(), "{preview}");
+    let host_refusal = preview["preview"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["kind"] == "host_refusal")
+        .unwrap();
+    assert_eq!(host_refusal["code"], "person.users_file");
+    assert!(host_refusal["sentence"].is_string(), "{host_refusal}");
 
     let confirm = server
         .internal(Method::DELETE, "/v1/me/account", "127.0.0.1")

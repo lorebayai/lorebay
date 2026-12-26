@@ -9,6 +9,8 @@ export const addressHeader = "x-lorebay-address";
 export const namespaceHeader = "x-lorebay-namespace";
 /** Set by the proxy on the request whose sign-in the account store would no longer renew. */
 export const signInEndedHeader = "x-lorebay-sign-in-ended";
+/** Set by the proxy on the request whose refresh returned caller.account_deleted. */
+export const accountDeletedHeader = "x-lorebay-account-deleted";
 export const inboxDocumentHeader = "x-lorebay-inbox-document";
 export const languageHeader = "x-lorebay-language";
 

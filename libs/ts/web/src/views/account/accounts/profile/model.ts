@@ -120,7 +120,7 @@ export type DeleteAccount = {
 const maxAddressBytes = 254;
 const utf8 = new TextEncoder();
 
-/** Matches the server's address normalization (NFC, trim, lowercase, NFC, single @, interior dot). */
+/** Matches the server's address normalization (NFC, trim, lowercase, NFC, no whitespace/Cc, single @, interior dot). */
 export function normalizeConfirmationValue(
   value: string,
   by: "email" | "username",
@@ -134,7 +134,7 @@ export function normalizeConfirmationValue(
   if (
     normalized.length === 0 ||
     utf8.encode(normalized).length > maxAddressBytes ||
-    /[\s\p{C}]/u.test(normalized)
+    /[\s\p{Cc}]/u.test(normalized)
   ) {
     return null;
   }

@@ -294,9 +294,20 @@ export function SettingsProfileClient({
       });
       announceSignOut(basePathRef.current);
       const base = basePathRef.current.replace(/\/+$/u, "");
-      window.location.replace(`${base}${routePath("account_deleted")}?done=1`);
+      window.location.replace(`${base}${routePath("account_deleted")}`);
     },
     [viewerId],
+  );
+
+  const clearHeldDeletion = useCallback(
+    (key?: string) => {
+      const target = key ?? pendingDeleteRetry.current?.key ?? resumeParam;
+      if (target) dropResume(target);
+      pendingDeleteRetry.current = null;
+      resumedKeyRef.current = null;
+      stripResumeParam();
+    },
+    [resumeParam],
   );
 
   const sendDeletion = useCallback(
@@ -321,19 +332,13 @@ export function SettingsProfileClient({
       )
         .then((result) => {
           if (result.ok) {
-            pendingDeleteRetry.current = null;
-            if (resumed) {
-              dropResume(idempotencyKey);
-              stripResumeParam();
-            }
+            clearHeldDeletion(idempotencyKey);
             finishDeleted(deletion);
             return;
           }
           if (result.code === "session.fresh_sign_in_required") {
             if (resumed) {
-              dropResume(idempotencyKey);
-              stripResumeParam();
-              pendingDeleteRetry.current = null;
+              clearHeldDeletion(idempotencyKey);
               setPanel("delete");
               setDeleteError(
                 result.detail ??
@@ -348,26 +353,27 @@ export function SettingsProfileClient({
               confirm,
               made: Date.now(),
             };
-            saveResume(entry);
-            window.location.assign(
-              freshSignInUrl(webBase, { resumeKey: idempotencyKey }),
-            );
+            if (saveResume(entry)) {
+              window.location.assign(
+                freshSignInUrl(webBase, { resumeKey: idempotencyKey }),
+              );
+              return;
+            }
+            clearHeldDeletion(idempotencyKey);
+            setPanel("delete");
+            setDeleteError(t("web.account.profile.delete.storageUnavailable"));
             return;
           }
-          if (result.code === "unavailable") {
+          if (
+            result.code === "unavailable" ||
+            result.code === "server.internal"
+          ) {
             pendingDeleteRetry.current = { confirm, key: idempotencyKey };
             setPanel("delete");
-            setDeleteError(
-              refusalText(t, result) ??
-                t("web.account.profile.delete.unknownOutcome"),
-            );
+            setDeleteError(t("web.account.profile.delete.unknownOutcome"));
             return;
           }
-          pendingDeleteRetry.current = null;
-          if (resumed) {
-            dropResume(idempotencyKey);
-            stripResumeParam();
-          }
+          clearHeldDeletion(idempotencyKey);
           setPanel("delete");
           setDeleteError(
             refusalText(t, result) ??
@@ -384,7 +390,7 @@ export function SettingsProfileClient({
           setDeleting(false);
         });
     },
-    [finishDeleted, returnPath, t, viewerId],
+    [clearHeldDeletion, finishDeleted, returnPath, t, viewerId],
   );
 
   useEffect(() => {
@@ -435,7 +441,12 @@ export function SettingsProfileClient({
           }
           if (next !== panel) {
             pendingRetry.current = null;
-            if (next !== "delete") setDeleteError(undefined);
+            if (panel === "delete" && next !== "delete") {
+              clearHeldDeletion();
+              setDeleteError(undefined);
+            } else if (next !== "delete") {
+              setDeleteError(undefined);
+            }
           }
           setPanel(next);
           if (save?.state === "error" && next !== save.field) {

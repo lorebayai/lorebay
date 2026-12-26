@@ -536,6 +536,7 @@ export const accountDeletionPreviewItem = z.union([
     .object({
       kind: z.literal("host_refusal"),
       code: z.string(),
+      sentence: z.string(),
       detail: z.string().optional(),
     })
     .loose(),

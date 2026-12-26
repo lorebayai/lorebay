@@ -1,3 +1,4 @@
+use std::fmt::{Debug, Formatter, Result as FmtResult};
 use std::slice::from_ref;
 
 use anyhow::Result;
@@ -17,6 +18,7 @@ use lorebay_storage::{
 use lorebay_types::now_millis;
 use sea_orm::{ActiveEnum as _, ConnectionTrait, DatabaseTransaction, DbErr, IntoActiveModel};
 use thiserror::Error;
+use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::access::AccessError;
@@ -65,11 +67,24 @@ impl From<DbErr> for AccountDeletionError {
     }
 }
 
+#[derive(TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct DeleteAccountChecked {
     pub(crate) account_id: Uuid,
     pub(crate) session_id: Uuid,
     pub(crate) confirm: String,
     pub(crate) write: KeyedWrite,
+}
+
+impl Debug for DeleteAccountChecked {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.debug_struct("DeleteAccountChecked")
+            .field("account_id", &self.account_id)
+            .field("session_id", &self.session_id)
+            .field("confirm", &"<redacted>")
+            .field("write", &self.write)
+            .finish()
+    }
 }
 
 #[derive(Debug, Error)]
@@ -78,20 +93,20 @@ pub(crate) enum AccountDeletionCheckError {
     AccountAccess(#[from] AccessError),
     #[error(transparent)]
     Caller(#[from] CallerError),
-    #[error(transparent)]
-    GoalDeparture(#[from] SpaceAccessError),
-    #[error("users file account")]
-    UsersFile,
     #[error("confirmation mismatch")]
     ConfirmMismatch { expected: String },
-    #[error("session ended")]
-    SessionEnded,
+    #[error(transparent)]
+    GoalDeparture(#[from] SpaceAccessError),
     #[error(transparent)]
     Idempotency(#[from] IdempotencyError),
     #[error("account deletion committed but journal append failed: {0}")]
     JournalAfterCommit(anyhow::Error),
+    #[error("session ended")]
+    SessionEnded,
     #[error(transparent)]
     Unavailable(#[from] anyhow::Error),
+    #[error("users file account")]
+    UsersFile,
 }
 
 impl From<DbErr> for AccountDeletionCheckError {
@@ -110,17 +125,20 @@ impl From<AccountDeletionError> for AccountDeletionCheckError {
     }
 }
 
-/// Starts a checked web-session account deletion: policy before locks,
-/// then key -> account -> host rule -> users file -> confirm -> sessions -> tenants -> freshness -> changes.
+/// Starts a checked web-session account deletion: policy once before locks,
+/// then key -> account -> host rule -> users file -> confirm -> session/freshness -> changes -> tenants.
 pub(crate) async fn delete_account_checked(
     state: &AuthState,
     input: DeleteAccountChecked,
 ) -> Result<DateTime<FixedOffset>, AccountDeletionCheckError> {
-    let call = delete_account_call(input.account_id);
-    // Ask the nonlocking account policy before taking any lock (including idempotency claim).
+    let call = AccountCall {
+        account_id: input.account_id,
+        operation: WriteOperation::DeleteAccount.into(),
+        channel: ActorChannel::Web,
+    };
     allow_delete_policy(state, &call).await?;
     let transaction = state.database.begin_write().await?;
-    let result = start_checked_deletion(state, &transaction, &input, &call).await;
+    let result = start_checked_deletion(state, &transaction, &input).await;
     let (started_at, record) = finish_write(
         &state.library,
         transaction,
@@ -128,20 +146,24 @@ pub(crate) async fn delete_account_checked(
         "account deletion start",
     )
     .await?;
-    state.identity.account_changes.notify_one();
-    let limit = state.settings.storage_timeout;
-    journal_entry(&state.database, state.blobs.as_ref(), limit, &record)
+    notify_and_journal(state, true, &record)
         .await
-        .map_err(|error| AccountDeletionCheckError::JournalAfterCommit(error.into()))?;
+        .map_err(AccountDeletionCheckError::JournalAfterCommit)?;
     Ok(started_at)
 }
 
-fn delete_account_call(account_id: Uuid) -> AccountCall {
-    AccountCall {
-        account_id,
-        operation: WriteOperation::DeleteAccount.into(),
-        channel: ActorChannel::Web,
+async fn notify_and_journal(
+    state: &AuthState,
+    started: bool,
+    record: &ErasureRecord,
+) -> Result<()> {
+    if started {
+        state.identity.account_changes.notify_one();
     }
+    let limit = state.settings.storage_timeout;
+    journal_entry(&state.database, state.blobs.as_ref(), limit, record)
+        .await
+        .map_err(anyhow::Error::from)
 }
 
 async fn allow_delete_policy(
@@ -155,7 +177,6 @@ async fn allow_delete_policy(
                 .library
                 .allow_account_call(handle.transaction(), call)
                 .await
-                .map_err(anyhow::Error::from)
         })
         .await?;
     allowed.map_err(AccountDeletionCheckError::Caller)
@@ -165,7 +186,6 @@ async fn start_checked_deletion(
     state: &AuthState,
     transaction: &DatabaseTransaction,
     input: &DeleteAccountChecked,
-    call: &AccountCall,
 ) -> Result<PreparedWrite<(DateTime<FixedOffset>, ErasureRecord)>, AccountDeletionCheckError> {
     let claim = claim_write(transaction, &input.write).await?;
     let Some(account) = AccountRepository::builder()
@@ -179,31 +199,31 @@ async fn start_checked_deletion(
         ));
     };
     refuse_inactive_account(transaction, input.account_id).await?;
-    if matches!(claim, Claim::Recorded(_)) {
+    let Claim::Fresh(run) = claim else {
         return Err(AccountDeletionCheckError::AccountAccess(
             AccessError::AccountDeleted,
         ));
-    }
-    let Claim::Fresh(run) = claim else {
-        unreachable!("recorded claim already refused above");
     };
     state
         .library
-        .allow_account_call(transaction, call)
-        .await
-        .map_err(anyhow::Error::from)?
-        .map_err(AccountDeletionCheckError::Caller)?;
-    state
-        .library
         .allow_account_write(transaction, input.account_id, WriteOperation::DeleteAccount)
-        .await
-        .map_err(anyhow::Error::from)?
+        .await?
         .map_err(AccountDeletionCheckError::Caller)?;
     if state.people_source == PeopleSource::UsersFile {
         return Err(AccountDeletionCheckError::UsersFile);
     }
     verify_confirm(transaction, &account, &input.confirm).await?;
-    lock_live_browser_session(transaction, input.account_id, input.session_id).await?;
+    check_live_session_and_freshness(state, transaction, input).await?;
+    let changes = AccountChangeRepository::builder()
+        .connection(transaction)
+        .build()
+        .lock_by_account(input.account_id)
+        .await?;
+    if deletion_change(&changes).is_some() {
+        return Err(AccountDeletionCheckError::AccountAccess(
+            AccessError::AccountDeleted,
+        ));
+    }
     check_account_goal_departures(
         state,
         transaction,
@@ -211,34 +231,38 @@ async fn start_checked_deletion(
         account.namespace_tenant_id,
     )
     .await?;
-    check_delete_freshness(state, transaction, input).await?;
-    let (started_at, record) =
-        commit_checked_start(state, transaction, input.account_id, run).await?;
+    let (change_id, started_at, record) =
+        write_deletion_start(state, transaction, input.account_id, &changes).await?;
+    let receipt = RecordedOutcome::builder()
+        .status(200_u16)
+        .result_ids(vec![change_id])
+        .build();
+    run.record(transaction, &receipt).await?;
     Ok(PreparedWrite::records(
         (started_at, record),
         vec![deletion_started_record(input.account_id)],
     ))
 }
 
-async fn commit_checked_start(
+async fn write_deletion_start(
     state: &AuthState,
     transaction: &DatabaseTransaction,
     account_id: Uuid,
-    run: lorebay_http::FreshRun,
-) -> Result<(DateTime<FixedOffset>, ErasureRecord), AccountDeletionCheckError> {
-    let changes = AccountChangeRepository::builder()
-        .connection(transaction)
-        .build()
-        .lock_by_account(account_id)
-        .await?;
-    if deletion_change(&changes).is_some() {
-        return Err(AccountDeletionCheckError::AccountAccess(
-            AccessError::AccountDeleted,
-        ));
-    }
+    changes: &[account_change::Model],
+) -> Result<(Uuid, DateTime<FixedOffset>, ErasureRecord), AccountDeletionError> {
     let change_id = primary_key();
-    let started_at = record_deletion_start(transaction, account_id, change_id, &changes).await?;
-    let record = erase(
+    let started_at = record_deletion_start(transaction, account_id, change_id, changes).await?;
+    let record = erase_deletion_entry(state, transaction, account_id, change_id).await?;
+    Ok((change_id, started_at, record))
+}
+
+async fn erase_deletion_entry(
+    state: &AuthState,
+    transaction: &DatabaseTransaction,
+    account_id: Uuid,
+    change_id: Uuid,
+) -> Result<ErasureRecord, AccountDeletionError> {
+    erase(
         transaction,
         &state.erasure,
         &[],
@@ -248,13 +272,7 @@ async fn commit_checked_start(
         },
     )
     .await
-    .map_err(|error| AccountDeletionCheckError::Unavailable(error.into()))?;
-    let receipt = RecordedOutcome::builder()
-        .status(200_u16)
-        .result_ids(vec![change_id])
-        .build();
-    run.record(transaction, &receipt).await?;
-    Ok((started_at, record))
+    .map_err(|error| AccountDeletionError::Unavailable(error.into()))
 }
 
 async fn verify_confirm(
@@ -280,28 +298,20 @@ async fn verify_confirm(
     Ok(())
 }
 
-async fn lock_live_browser_session(
-    transaction: &DatabaseTransaction,
-    account_id: Uuid,
-    session_id: Uuid,
-) -> Result<(), AccountDeletionCheckError> {
-    // Lock all open sessions in ID order before Core locks to preserve the zero-window rule.
-    let open = SessionRepository::builder()
-        .connection(transaction)
-        .build()
-        .lock_open_for_account(account_id)
-        .await?;
-    if !open.iter().any(|row| row.id == session_id) {
-        return Err(AccountDeletionCheckError::SessionEnded);
-    }
-    Ok(())
-}
-
-async fn check_delete_freshness(
+async fn check_live_session_and_freshness(
     state: &AuthState,
     transaction: &DatabaseTransaction,
     input: &DeleteAccountChecked,
 ) -> Result<(), AccountDeletionCheckError> {
+    // Check session liveness under the account lock without prelocking every browser session.
+    let session = SessionRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_id(input.session_id)
+        .await?;
+    if !session.is_some_and(|row| row.account_id == input.account_id && row.ended_at.is_none()) {
+        return Err(AccountDeletionCheckError::SessionEnded);
+    }
     let caller = FreshCaller {
         account_id: input.account_id,
         sign_in: FreshSignIn::Browser(input.session_id),
@@ -335,14 +345,9 @@ pub async fn delete_account(
         "account deletion start",
     )
     .await?;
-    if started {
-        state.identity.account_changes.notify_one();
-    }
-    let limit = state.settings.storage_timeout;
-    journal_entry(&state.database, state.blobs.as_ref(), limit, &record)
+    notify_and_journal(state, started, &record)
         .await
-        .map_err(|error| AccountDeletionError::Unavailable(error.into()))?;
-    Ok(())
+        .map_err(AccountDeletionError::Unavailable)
 }
 
 pub(crate) async fn replay_deletion_start(
@@ -532,26 +537,17 @@ async fn start_deletion(
         .build()
         .lock_by_account(account_id)
         .await?;
-    let (change_id, records) = if let Some(change) = deletion_change(&changes) {
-        (change.id, Vec::new())
+    let (change_id, records, record) = if let Some(change) = deletion_change(&changes) {
+        let record = erase_deletion_entry(state, transaction, account_id, change.id).await?;
+        (change.id, Vec::new(), record)
     } else {
         check_account_goal_departures(state, transaction, account_id, account.namespace_tenant_id)
             .await?;
-        let change_id = primary_key();
-        record_deletion_start(transaction, account_id, change_id, &changes).await?;
-        (change_id, vec![deletion_started_record(account_id)])
+        let (change_id, _, record) =
+            write_deletion_start(state, transaction, account_id, &changes).await?;
+        (change_id, vec![deletion_started_record(account_id)], record)
     };
-    let record = erase(
-        transaction,
-        &state.erasure,
-        &[],
-        ErasureEntryParts::Replay {
-            id: change_id,
-            parts: &erasure_parts(account_id, change_id),
-        },
-    )
-    .await
-    .map_err(|error| AccountDeletionError::Unavailable(error.into()))?;
+    let _ = change_id;
     Ok(PreparedWrite::records(
         (!records.is_empty(), record),
         records,
@@ -573,6 +569,31 @@ fn deletion_started_record(account_id: Uuid) -> OperationWriteRecord {
     );
     record.event_kind = Some(ACCOUNT_DELETION_STARTED);
     record
+}
+
+pub(crate) async fn check_account_goal_departures_read(
+    state: &AuthState,
+    transaction: &DatabaseTransaction,
+    account: Uuid,
+    personal: Uuid,
+) -> Result<(), AccountDeletionError> {
+    let mut links = AccountPersonRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_account(account)
+        .await?;
+    links.retain(|link| link.tenant_id != personal);
+    links.sort_by_key(|link| link.tenant_id);
+    for link in links {
+        check_person_goal_departure(
+            &state.library,
+            transaction,
+            &link.tenant_id.to_string(),
+            &link.person_id.to_string(),
+        )
+        .await?;
+    }
+    Ok(())
 }
 
 async fn check_account_goal_departures(

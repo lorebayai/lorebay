@@ -10,6 +10,7 @@ use std::time::{Duration, SystemTime};
 use anyhow::{Context, Result};
 use axum::extract::FromRequestParts;
 use axum::http::{Extensions, Method, Request, StatusCode};
+use axum::response::Response;
 use chrono::{TimeDelta, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_auth::{
@@ -3466,6 +3467,36 @@ async fn seed_org_ctx(h: &AuthHarness, id: Uuid, slug: &str) -> Result<OrgCtx> {
     Ok((s, c, sp.slug))
 }
 
+async fn delete_account_with_key(state: &AuthState, token: &str, key: &str) -> Result<Response> {
+    auth_request_with_headers(
+        state,
+        (Method::DELETE, "/me/account"),
+        json!({"confirm": "alice"}),
+        Some(token),
+        &[("Idempotency-Key", key)],
+    )
+    .await
+}
+
+async fn assert_delete_refused(
+    state: &AuthState,
+    h: &AuthHarness,
+    token: &str,
+    expected: (StatusCode, &str),
+) -> Result<()> {
+    let key = Uuid::now_v7().to_string();
+    h.take_records();
+    let refused = delete_account_with_key(state, token, &key).await?;
+    assert_eq!(
+        response_json(refused, expected.0).await?["code"],
+        expected.1
+    );
+    assert!(h.take_records().is_empty());
+    let profile = auth_request(state, Method::GET, "/me/profile", Value::Null, Some(token)).await?;
+    assert_eq!(profile.status(), StatusCode::OK);
+    Ok(())
+}
+
 #[tokio::test]
 async fn delete_account_route_takes_a_fresh_sign_in_and_starts_once() -> Result<()> {
     with_database(async |db| {
@@ -3476,14 +3507,7 @@ async fn delete_account_route_takes_a_fresh_sign_in_and_starts_once() -> Result<
         let tok = token(&sess)?;
         let key = Uuid::now_v7().to_string();
 
-        let stale = auth_request_with_headers(
-            &state,
-            (Method::DELETE, "/me/account"),
-            json!({"confirm": "alice"}),
-            Some(tok),
-            &[("Idempotency-Key", key.as_str())],
-        )
-        .await?;
+        let stale = delete_account_with_key(&state, tok, &key).await?;
         let stale_body = response_json(stale, StatusCode::FORBIDDEN).await?;
         assert_eq!(stale_body["code"], "session.fresh_sign_in_required");
         let challenge = stale_body["challenge"]
@@ -3510,14 +3534,7 @@ async fn delete_account_route_takes_a_fresh_sign_in_and_starts_once() -> Result<
         let fresh_tok = fresh_body["access_token"].as_str().context("fresh token")?;
 
         h.take_records();
-        let deleted = auth_request_with_headers(
-            &state,
-            (Method::DELETE, "/me/account"),
-            json!({"confirm": "alice"}),
-            Some(fresh_tok),
-            &[("Idempotency-Key", key.as_str())],
-        )
-        .await?;
+        let deleted = delete_account_with_key(&state, fresh_tok, &key).await?;
         let started = response_json(deleted, StatusCode::OK).await?;
         assert_eq!(started["outcome"], "done");
         let records = h.take_records();
@@ -3530,14 +3547,7 @@ async fn delete_account_route_takes_a_fresh_sign_in_and_starts_once() -> Result<
             1
         );
 
-        let replay = auth_request_with_headers(
-            &state,
-            (Method::DELETE, "/me/account"),
-            json!({"confirm": "alice"}),
-            Some(fresh_tok),
-            &[("Idempotency-Key", key.as_str())],
-        )
-        .await?;
+        let replay = delete_account_with_key(&state, fresh_tok, &key).await?;
         let replay_body = response_json(replay, StatusCode::UNAUTHORIZED).await?;
         assert_eq!(replay_body["code"], "caller.account_deleted");
         Ok(())
@@ -3686,64 +3696,24 @@ async fn delete_account_obeys_the_server_rules() -> Result<()> {
         create_password_account(h.store.as_ref(), "alice", "test-password").await?;
         let sess = create_browser_session(&base, "alice").await?;
         let tok = token(&sess)?;
-        let key_a = Uuid::now_v7().to_string();
-        let key_b = Uuid::now_v7().to_string();
 
         let policy_state = h.with_policy(&base, Arc::new(RefuseDeletePolicy))?;
-        h.take_records();
-        let refused = auth_request_with_headers(
+        assert_delete_refused(
             &policy_state,
-            (Method::DELETE, "/me/account"),
-            json!({"confirm": "alice"}),
-            Some(tok),
-            &[("Idempotency-Key", key_a.as_str())],
+            &h,
+            tok,
+            (StatusCode::FORBIDDEN, "host.policy_refused"),
         )
         .await?;
-        assert_eq!(
-            response_json(refused, StatusCode::FORBIDDEN).await?["code"],
-            "host.policy_refused"
-        );
-        assert!(h.take_records().is_empty());
-        assert_eq!(
-            auth_request(
-                &policy_state,
-                Method::GET,
-                "/me/profile",
-                Value::Null,
-                Some(tok)
-            )
-            .await?
-            .status(),
-            StatusCode::OK
-        );
 
         let ent_state = h.with_entitlements(&base, Arc::new(RefuseDeleteEntitlements))?;
-        h.take_records();
-        let refused = auth_request_with_headers(
+        assert_delete_refused(
             &ent_state,
-            (Method::DELETE, "/me/account"),
-            json!({"confirm": "alice"}),
-            Some(tok),
-            &[("Idempotency-Key", key_b.as_str())],
+            &h,
+            tok,
+            (StatusCode::CONFLICT, "host.rule_refused"),
         )
         .await?;
-        assert_eq!(
-            response_json(refused, StatusCode::CONFLICT).await?["code"],
-            "host.rule_refused"
-        );
-        assert!(h.take_records().is_empty());
-        assert_eq!(
-            auth_request(
-                &ent_state,
-                Method::GET,
-                "/me/profile",
-                Value::Null,
-                Some(tok)
-            )
-            .await?
-            .status(),
-            StatusCode::OK
-        );
         Ok(())
     })
     .await

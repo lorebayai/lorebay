@@ -9,34 +9,35 @@ import type { continueAfterDeletionAction } from "../actions/account-deleted";
 
 export function AccountDeletedClient({
   webBase,
-  initialDone = false,
+  completedAccountId,
+  expectedViewerId,
   signUpHref,
   action,
 }: {
   webBase: string;
-  initialDone?: boolean;
+  completedAccountId?: string;
+  expectedViewerId?: string;
   signUpHref?: string;
   action: typeof continueAfterDeletionAction;
 }) {
   const { basePath } = signOutTarget(webBase);
   const [organizations, setOrganizations] = useState<readonly string[]>([]);
-  const [done, setDone] = useState(initialDone);
+  const [done, setDone] = useState(Boolean(completedAccountId));
   const consumedRef = useRef(false);
 
   useEffect(() => {
-    if (!initialDone || consumedRef.current) return;
+    if (!completedAccountId || consumedRef.current) return;
     consumedRef.current = true;
-    const saved = consumeDeletedAccountOrgs();
-    announceSignOut(basePath);
+    const saved = consumeDeletedAccountOrgs(completedAccountId);
     if (saved) {
       queueMicrotask(() => {
         setOrganizations(saved);
       });
     }
-  }, [basePath, initialDone]);
+  }, [completedAccountId]);
 
   const [state, formAction, pending] = useActionState(async () => {
-    const result = await action();
+    const result = await action(expectedViewerId);
     if (result.ok) {
       announceSignOut(basePath);
       setDone(true);

@@ -86,6 +86,7 @@ pnpm exec playwright test --config stories.config.ts --last-failed
 | `LOREBAY_E2E_PORT` | `27180` | The first of eight consecutive loopback ports, up to 65528 (four for the journeys' server and app, four for an org of its own) |
 | `DATABASE_URL` | SQLite in the run's folder | A disposable, empty Postgres 18 database. The journeys' server writes to it at startup. |
 | `LOREBAY_E2E_OWN_DATABASE_URL` | none | A second empty database on `DATABASE_URL`'s server, for an org of its own. Required with `DATABASE_URL`. Without `DATABASE_URL`, that org runs on SQLite. |
+| `LOREBAY_E2E_DB_ACCOUNTS_DATABASE_URL` | none | A third empty database on `DATABASE_URL`'s server, for an isolated database-accounts server. Required with `DATABASE_URL`. Without `DATABASE_URL`, that org runs on SQLite. |
 
 ## Invariants
 

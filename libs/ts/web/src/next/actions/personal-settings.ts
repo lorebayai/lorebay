@@ -506,6 +506,7 @@ export async function deleteAccountAction(raw: {
       ok: false,
       code: "validation.failed",
       detail: "Check your confirmation and try again.",
+      messageKey: "web.account.profile.delete.checkInput",
     };
   }
   const { viewerId, idempotencyKey, returnPath, confirm } = parsed.data;
@@ -531,6 +532,7 @@ export async function deleteAccountAction(raw: {
         readReleasedSurfaces(),
       ]);
       if (access.kind !== "open" || !isReleased("account_deletion", released)) {
+        refusalKey = "web.account.profile.delete.unavailable";
         throw new WebApiError(
           501,
           "server.feature_unsupported",
@@ -564,7 +566,7 @@ export async function deleteAccountAction(raw: {
       ok: false,
       code: result.code,
       detail: result.fieldErrors?.[0]?.detail ?? result.detail,
-      messageKey: result.messageKey ?? refusalKey,
+      messageKey: refusalKey ?? result.messageKey,
     };
   }
   if ("done" in result.value) {
@@ -573,6 +575,14 @@ export async function deleteAccountAction(raw: {
     );
     const { cookies: changes } = await signOutChanges(session);
     for (const change of changes) store.set(change);
+    store.set({
+      name: "lorebay-account-deleted-done",
+      value: viewerId,
+      httpOnly: true,
+      sameSite: "lax",
+      path: routePath("account_deleted"),
+      maxAge: 60,
+    });
     return { ok: true, value: result.value.done };
   }
   // Keep only the challenge in the HttpOnly cookie; the action waits in session storage.

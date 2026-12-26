@@ -75,46 +75,26 @@ function parseDeletionPreview(
         id: entry.namespace_id,
         name: entry.name,
         signIns: entry.sign_ins,
-        ...(entry.cli_sign_ins !== undefined
-          ? { cliSignIns: entry.cli_sign_ins }
-          : {}),
+        cliSignIns: entry.cli_sign_ins,
         tokens: entry.tokens,
-        ...(entry.stays_as_former_member !== undefined
-          ? { staysAsFormerMember: entry.stays_as_former_member }
-          : {}),
-        ...(entry.passing_requests
-          ? {
-              passingRequests: entry.passing_requests.map((group) => ({
-                spaceId: group.space_id,
-                spaceName: group.space_name,
-                count: group.count,
-                recipient: group.recipient,
-              })),
-            }
-          : {}),
-        ...(entry.withdrawn_requests
-          ? {
-              withdrawnRequests: entry.withdrawn_requests.map((group) => ({
-                spaceId: group.space_id,
-                spaceName: group.space_name,
-                count: group.count,
-              })),
-            }
-          : {}),
-        agents: entry.agents.map((agent) => ({
-          id: agent.id,
-          name: agent.name,
-          harness: agent.harness,
-          working: agent.working,
-          goals: agent.goals,
-          planned: agent.planned,
-          requests: agent.requests,
+        staysAsFormerMember: entry.stays_as_former_member,
+        passingRequests: entry.passing_requests?.map((group) => ({
+          spaceId: group.space_id,
+          spaceName: group.space_name,
+          count: group.count,
+          recipient: group.recipient,
         })),
+        withdrawnRequests: entry.withdrawn_requests?.map((group) => ({
+          spaceId: group.space_id,
+          spaceName: group.space_name,
+          count: group.count,
+        })),
+        agents: entry.agents,
       });
     } else if (entry.kind === "host_line") {
       lines.push(entry.line);
     } else {
-      deletionRefusal = entry.detail ?? entry.code;
+      deletionRefusal = entry.sentence;
     }
   }
   const by = profile.email ? "email" : "username";

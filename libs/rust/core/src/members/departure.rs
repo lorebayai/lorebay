@@ -15,6 +15,7 @@ use crate::domain::space_state::open_spaces;
 use crate::domain::stored::require_stored_id;
 use crate::domain::{
     SponsoredDeparturePreview, live_database_now, preview_org_sponsored_agent_departures,
+    readable_work_spaces,
 };
 use crate::entity::{member, space_person, space_person_request};
 use crate::operation::object_refs;
@@ -211,22 +212,31 @@ pub(super) async fn planned_owner_promotions(
     Ok((promotions, people_by_id))
 }
 
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+use typed_builder::TypedBuilder;
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub struct AgentWorkItem {
     pub id: String,
     pub label: String,
 }
 
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub struct AgentWorkPreview {
+    #[builder(default = Vec::new())]
     pub working: Vec<String>,
+    #[builder(default = Vec::new())]
     pub planned: Vec<AgentWorkItem>,
+    #[builder(default = Vec::new())]
     pub goals: Vec<AgentWorkItem>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub struct DetailedPersonDeparturePreview {
     pub departure: PersonDeparturePreview,
+    #[builder(default = BTreeMap::new())]
     pub agent_work: BTreeMap<String, AgentWorkPreview>,
 }
 
@@ -293,13 +303,8 @@ pub async fn preview_person_departure_detailed(
 ) -> anyhow::Result<DetailedPersonDeparturePreview> {
     let tenant = &caller.tenant_id;
     let now = live_database_now(transaction).await?;
-    let mut sponsored = preview_org_sponsored_agent_departures(
-        state,
-        transaction,
-        (tenant, person, caller.person_id()),
-        now,
-    )
-    .await?;
+    let mut sponsored =
+        preview_org_sponsored_agent_departures(state, transaction, caller, person, now).await?;
     let mut listed = plan_host_join_withdrawals(
         transaction,
         tenant,
@@ -330,9 +335,13 @@ pub async fn preview_person_departure_detailed(
         .into_iter()
         .collect();
     let visible = departure_space_names(transaction, tenant, caller.person_id(), &affected).await?;
-    let withdrawn_requests = render_withdrawals(&mut sponsored, &listed, &visible);
-    let (passing_requests, private_requests) =
-        render_handoffs(transaction, tenant, handoffs, &visible).await?;
+    let (withdrawn_requests, passing_requests, private_requests) = render_readable_requests(
+        state,
+        transaction,
+        caller,
+        (&mut sponsored, listed, handoffs, &visible),
+    )
+    .await?;
     sponsored.private_work.spaces = sponsored.private_spaces.len() as u64;
     let agent_work = sponsored
         .agent_work
@@ -349,6 +358,50 @@ pub async fn preview_person_departure_detailed(
         },
         agent_work,
     })
+}
+
+async fn render_readable_requests(
+    state: &LibraryState,
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    (sponsored, listed, handoffs, visible): (
+        &mut SponsoredDeparturePreview,
+        Vec<space_person_request::Model>,
+        BTreeMap<Uuid, SpacePassingCounts>,
+        &BTreeMap<Uuid, String>,
+    ),
+) -> anyhow::Result<(
+    Vec<SpaceWithdrawnRequestsPreview>,
+    Vec<SpacePassingRequestsPreview>,
+    Option<PrivateRequestsPreview>,
+)> {
+    let visible_ids: Vec<_> = visible.keys().copied().collect();
+    let (_, readable, _) = readable_work_spaces(state, transaction, caller, &visible_ids).await?;
+    let allowed_visible: BTreeMap<_, _> = visible
+        .iter()
+        .filter(|(id, _)| readable.contains(&id.to_string()))
+        .map(|(id, name)| (*id, name.clone()))
+        .collect();
+    let allowed_listed: Vec<_> = listed
+        .into_iter()
+        .filter(|row| {
+            row.space_id
+                .is_none_or(|id| !visible.contains_key(&id) || readable.contains(&id.to_string()))
+        })
+        .collect();
+    let allowed_handoffs: BTreeMap<_, _> = handoffs
+        .into_iter()
+        .filter(|(id, _)| !visible.contains_key(id) || readable.contains(&id.to_string()))
+        .collect();
+    let withdrawn = render_withdrawals(sponsored, &allowed_listed, &allowed_visible);
+    let (passing, private) = render_handoffs(
+        transaction,
+        &caller.tenant_id,
+        allowed_handoffs,
+        &allowed_visible,
+    )
+    .await?;
+    Ok((withdrawn, passing, private))
 }
 
 async fn departure_space_names(

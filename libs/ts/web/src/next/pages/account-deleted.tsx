@@ -1,8 +1,10 @@
 import { host } from "@host";
+import { cookies } from "next/headers";
 import { isReleased } from "../../capabilities";
 import { routePath } from "../../routes";
 import { readReleasedSurfaces } from "../../server/discovery";
 import { gate } from "../../server/gate";
+import { getViewer } from "../../server/session";
 import { continueAfterDeletionAction } from "../actions/account-deleted";
 import {
   AuthLinkNotice,
@@ -14,27 +16,23 @@ import { AccountDeletedClient } from "./account-deleted-client";
 
 export const generateMetadata = authPageMetadata("account_deleted");
 
-const Page = withAuthPageRetry(async function AccountDeletedPage({
-  searchParams,
-}: {
-  searchParams?: Promise<{ done?: string | string[] }>;
-}) {
-  const [access, released, params] = await Promise.all([
+const Page = withAuthPageRetry(async function AccountDeletedPage() {
+  const [access, released, store, viewer] = await Promise.all([
     gate("account_deleted"),
     readReleasedSurfaces(),
-    searchParams ?? Promise.resolve({ done: undefined }),
+    cookies(),
+    getViewer(),
   ]);
   if (access.kind === "notice") return <AuthLinkNotice access={access} />;
   const signUpHref = isReleased("sign_up", released)
     ? routePath("sign_up")
     : undefined;
-  const done =
-    params.done === "1" ||
-    (Array.isArray(params.done) && params.done.includes("1"));
+  const completedAccountId = store.get("lorebay-account-deleted-done")?.value;
   return (
     <AccountDeletedClient
       webBase={host.bases.web}
-      initialDone={done}
+      completedAccountId={completedAccountId || undefined}
+      expectedViewerId={viewer?.userId}
       signUpHref={signUpHref}
       action={continueAfterDeletionAction}
     />

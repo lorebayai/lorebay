@@ -182,10 +182,14 @@ function deletionSections(
             ...(organization.withdrawnRequests ?? []).map(
               (group, index) =>
                 [
-                  t("web.account.profile.delete.withdrawnRequests", {
-                    count: group.count,
-                    space: isolate(group.spaceName ?? ""),
-                  }),
+                  group.spaceName
+                    ? t("web.account.profile.delete.withdrawnRequests", {
+                        count: group.count,
+                        space: isolate(group.spaceName),
+                      })
+                    : t("web.account.profile.delete.withdrawnRequestsOutside", {
+                        count: group.count,
+                      }),
                   t("web.account.profile.delete.end"),
                   `withdrawn:${organization.id}:${group.spaceId ?? String(index)}`,
                 ] as const,

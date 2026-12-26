@@ -19,8 +19,10 @@ export function saveDeletedAccountOrgs(record: DeletedAccountOrgs): void {
   }
 }
 
-/** Reads and removes the one-time organization display list for the deleting tab. */
-export function consumeDeletedAccountOrgs(): readonly string[] | null {
+/** Reads and removes the one-time organization display list only if it matches `accountId`. */
+export function consumeDeletedAccountOrgs(
+  accountId: string,
+): readonly string[] | null {
   try {
     const raw = window.sessionStorage.getItem(storageKey);
     if (!raw) return null;
@@ -30,7 +32,7 @@ export function consumeDeletedAccountOrgs(): readonly string[] | null {
       !parsed ||
       typeof parsed !== "object" ||
       !("accountId" in parsed) ||
-      typeof parsed.accountId !== "string" ||
+      parsed.accountId !== accountId ||
       !("organizations" in parsed) ||
       !Array.isArray(parsed.organizations)
     ) {

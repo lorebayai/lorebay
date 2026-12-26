@@ -267,6 +267,50 @@ async fn removing_a_server_admin_ends_their_setup_link() {
     server.stop().await;
 }
 
+async fn assert_configured_admin_delete_refused(server: &Server, browser_token: &str) {
+    let delete_preview = server
+        .internal(Method::DELETE, "/v1/me/account", "127.0.0.1")
+        .bearer_auth(browser_token)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap();
+    let status = StatusCode::UNPROCESSABLE_ENTITY;
+    let delete_preview = assert_problem(delete_preview, status, "validation.failed").await;
+    let host_refusal = delete_preview["preview"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["kind"] == "host_refusal")
+        .unwrap();
+    let delete_sentence = "alice is named a Server admin in this server's configuration; \
+                           take alice out of it first, then delete the account.";
+    assert_eq!(host_refusal["code"], "server.configured_admin");
+    assert_eq!(host_refusal["sentence"], delete_sentence);
+    let delete_confirm = server
+        .internal(Method::DELETE, "/v1/me/account", "127.0.0.1")
+        .bearer_auth(browser_token)
+        .header("Idempotency-Key", Uuid::now_v7().to_string())
+        .json(&json!({"confirm": TEST_USERNAME}))
+        .send()
+        .await
+        .unwrap();
+    let delete_refused = assert_problem(
+        delete_confirm,
+        StatusCode::CONFLICT,
+        "server.configured_admin",
+    )
+    .await;
+    assert_eq!(delete_refused["detail"], delete_sentence);
+    let profile = server
+        .internal(Method::GET, "/v1/me/profile", "127.0.0.1")
+        .bearer_auth(browser_token)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(profile.status(), StatusCode::OK);
+}
+
 #[tokio::test]
 async fn configured_admin_refuses_demotion_removal_and_deletion() {
     let server = Server::start().await;
@@ -310,46 +354,7 @@ async fn configured_admin_refuses_demotion_removal_and_deletion() {
     let refusal = items.iter().find(|item| item["kind"] == "refusal").unwrap();
     assert_eq!(refusal["code"], "server.configured_admin");
     assert_eq!(refusal["sentence"], sentence);
-    let delete_preview = server
-        .internal(Method::DELETE, "/v1/me/account", "127.0.0.1")
-        .bearer_auth(browser_token)
-        .json(&json!({}))
-        .send()
-        .await
-        .unwrap();
-    let delete_preview = assert_problem(delete_preview, status, "validation.failed").await;
-    let host_refusal = delete_preview["preview"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|item| item["kind"] == "host_refusal")
-        .unwrap();
-    let delete_sentence = "alice is named a Server admin in this server's configuration; \
-                           take alice out of it first, then delete the account.";
-    assert_eq!(host_refusal["code"], "server.configured_admin");
-    assert_eq!(host_refusal["sentence"], delete_sentence);
-    let delete_confirm = server
-        .internal(Method::DELETE, "/v1/me/account", "127.0.0.1")
-        .bearer_auth(browser_token)
-        .header("Idempotency-Key", Uuid::now_v7().to_string())
-        .json(&json!({"confirm": TEST_USERNAME}))
-        .send()
-        .await
-        .unwrap();
-    let delete_refused = assert_problem(
-        delete_confirm,
-        StatusCode::CONFLICT,
-        "server.configured_admin",
-    )
-    .await;
-    assert_eq!(delete_refused["detail"], delete_sentence);
-    let profile = server
-        .internal(Method::GET, "/v1/me/profile", "127.0.0.1")
-        .bearer_auth(browser_token)
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(profile.status(), StatusCode::OK);
+    assert_configured_admin_delete_refused(&server, browser_token).await;
     assert_eq!(list(&server, &alice, &people).await, before);
     server.stop().await;
 }

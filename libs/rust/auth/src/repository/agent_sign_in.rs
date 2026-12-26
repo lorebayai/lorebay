@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use lorebay_database::one_unless_held;
 use sea_orm::sea_query::{Expr, LockType, Query};
 use sea_orm::{
@@ -78,19 +80,26 @@ impl<C: ConnectionTrait> AgentSignInRepository<'_, C> {
             .await
     }
 
-    pub async fn count_non_ended_for_account_tenant_kind(
+    pub async fn count_non_ended_by_tenant_kind(
         &self,
         account_id: Uuid,
-        tenant_id: Uuid,
         kind: SignInKind,
-    ) -> Result<u64, DbErr> {
-        Entity::find()
+    ) -> Result<BTreeMap<Uuid, u64>, DbErr> {
+        let rows: Vec<(Uuid, i64)> = Entity::find()
+            .select_only()
+            .column(Column::TenantId)
+            .column_as(Column::Id.count(), "count")
             .filter(Column::AccountId.eq(account_id))
-            .filter(Column::TenantId.eq(tenant_id))
             .filter(Column::Kind.eq(kind.to_value()))
             .filter(Column::EndedAt.is_null())
-            .count(self.connection)
-            .await
+            .group_by(Column::TenantId)
+            .into_tuple()
+            .all(self.connection)
+            .await?;
+        Ok(rows
+            .into_iter()
+            .map(|(tenant, count)| (tenant, u64::try_from(count).unwrap_or(0)))
+            .collect())
     }
 
     pub async fn live_for_person(

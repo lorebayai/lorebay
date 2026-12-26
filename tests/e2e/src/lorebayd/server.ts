@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { closeSync, openSync } from "node:fs";
+import { appendFileSync, closeSync, openSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { join } from "node:path";
@@ -87,6 +87,7 @@ interface ServerProcess {
   readonly spawned: Promise<number>;
   readonly ended: Promise<string>;
   readonly closed: Promise<Exit>;
+  setupLinkCode?: string;
   started: boolean;
   isClosed: boolean;
 }
@@ -121,6 +122,7 @@ function start(
   args: string[],
   env: NodeJS.ProcessEnv,
   folder: string,
+  captureSetupLink = false,
 ): ServerProcess {
   const log = join(folder, `${name}.log`);
   // Readiness must see this process's markers even when a rename reuses a slug.
@@ -129,7 +131,7 @@ function start(
     const child = spawn(command, args, {
       cwd: folder,
       env,
-      stdio: ["ignore", fd, fd],
+      stdio: captureSetupLink ? ["ignore", "pipe", fd] : ["ignore", fd, fd],
     });
     const spawned = Promise.withResolvers<number>();
     const ended = Promise.withResolvers<string>();
@@ -144,6 +146,26 @@ function start(
       started: false,
       isClosed: false,
     };
+    if (captureSetupLink && child.stdout) {
+      let pending = "";
+      child.stdout.setEncoding("utf8");
+      child.stdout.on("data", (chunk: string) => {
+        pending += chunk;
+        const lines = pending.split("\n");
+        pending = lines.pop() ?? "";
+        for (const line of lines) {
+          if (line.startsWith("Setup link for")) {
+            const rawUrl = line.split(": ").slice(1).join(": ");
+            if (rawUrl) {
+              server.setupLinkCode =
+                new URL(rawUrl).searchParams.get("code") ?? undefined;
+            }
+          } else {
+            appendFileSync(log, `${line}\n`);
+          }
+        }
+      });
+    }
     child.once("spawn", () => {
       server.started = true;
       spawned.resolve(performance.now());
@@ -420,6 +442,7 @@ export async function startServerUntilClose(
       ["--config", config],
       env,
       folder,
+      options.users === undefined,
     );
     await waitForStartup(
       daemon,
@@ -434,22 +457,11 @@ export async function startServerUntilClose(
     await Promise.all(children.map(stop));
   };
 
-  let setupLinkCode: string | undefined;
   let daemon: ServerProcess;
   try {
     await mkdir(join(folder, "data"), { recursive: true });
     await writeConfig(options.org);
     daemon = await startDaemon("lorebayd");
-    if (options.users === undefined) {
-      const text = await readFile(daemon.log, "utf8");
-      const line = text
-        .split("\n")
-        .find((entry) => entry.startsWith("Setup link for"));
-      const rawUrl = line?.split(": ").slice(1).join(": ");
-      if (rawUrl) {
-        setupLinkCode = new URL(rawUrl).searchParams.get("code") ?? undefined;
-      }
-    }
     closing.throwIfAborted();
     const web = start(
       children,
@@ -483,7 +495,7 @@ export async function startServerUntilClose(
   return {
     web: at.web,
     at,
-    setupLinkCode,
+    setupLinkCode: daemon.setupLinkCode,
     renameOrg(slug) {
       renamed = renamed.then(async () => {
         closing.throwIfAborted();

@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use lorebay_core::CliSignInEndReason;
 use lorebay_database::one_unless_held;
 use sea_orm::prelude::DateTimeWithTimeZone;
@@ -212,6 +214,26 @@ impl<C: ConnectionTrait> PersonSignInRepository<'_, C> {
             .filter(Column::EndedAt.is_null())
             .count(self.connection)
             .await
+    }
+
+    pub async fn count_unended_by_tenant(
+        &self,
+        account_id: Uuid,
+    ) -> Result<BTreeMap<Uuid, u64>, DbErr> {
+        let rows: Vec<(Uuid, i64)> = Entity::find()
+            .select_only()
+            .column(Column::TenantId)
+            .column_as(Column::Id.count(), "count")
+            .filter(Column::AccountId.eq(account_id))
+            .filter(Column::EndedAt.is_null())
+            .group_by(Column::TenantId)
+            .into_tuple()
+            .all(self.connection)
+            .await?;
+        Ok(rows
+            .into_iter()
+            .map(|(tenant, count)| (tenant, u64::try_from(count).unwrap_or(0)))
+            .collect())
     }
 
     pub async fn end_by_ids(

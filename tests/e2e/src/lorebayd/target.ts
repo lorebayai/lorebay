@@ -32,6 +32,7 @@ export interface Pool {
 
 /** The variable naming the empty Postgres database an org of its own runs on, beside the run's own. */
 const ownDatabaseVariable = "LOREBAY_E2E_OWN_DATABASE_URL";
+const dbAccountsDatabaseVariable = "LOREBAY_E2E_DB_ACCOUNTS_DATABASE_URL";
 
 function runFolder(): string {
   const folder = process.env[folderVariable];
@@ -126,23 +127,26 @@ async function claimServer(
 async function ownDatabaseUrl(
   folder: string,
   serverFolder: string,
+  databaseAccounts = false,
 ): Promise<string> {
   if (!process.env.DATABASE_URL?.startsWith("postgres")) {
     return `sqlite:${join(serverFolder, "lorebay.sqlite3")}`;
   }
-  const url = process.env[ownDatabaseVariable];
+  const variable = databaseAccounts
+    ? dbAccountsDatabaseVariable
+    : ownDatabaseVariable;
+  const marker = databaseAccounts ? "postgres-db-accounts" : "postgres-own";
+  const url = process.env[variable];
   if (!url) {
     throw new Error(
-      `Set ${ownDatabaseVariable} to an empty database on DATABASE_URL's server`,
+      `Set ${variable} to an empty database on DATABASE_URL's server`,
     );
   }
   try {
-    await mkdir(join(folder, "servers", "postgres-own"));
+    await mkdir(join(folder, "servers", marker));
   } catch (error) {
     if (taken(error)) {
-      throw new Error(
-        `${ownDatabaseVariable} holds one org of its own per run`,
-      );
+      throw new Error(`${variable} holds one org of its own per run`);
     }
     throw error;
   }
@@ -170,7 +174,7 @@ async function orgOfItsOwn(
       at,
       org: own,
       ...(databaseAccounts ? {} : { users: join(folder, "users.json") }),
-      databaseUrl: await ownDatabaseUrl(folder, serverFolder),
+      databaseUrl: await ownDatabaseUrl(folder, serverFolder, databaseAccounts),
     },
     ownShutdown.signal,
   );
