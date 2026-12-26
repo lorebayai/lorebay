@@ -86,6 +86,7 @@ export type FilesWidget = {
   name: string;
   icon: LucideIcon;
 
+  loading?: boolean;
   onOpen?: () => void;
   onRetry?: () => void;
   onAddToHome?: () => void;
@@ -675,7 +676,9 @@ function FilesPage(
             size: props.phone ? ("phone" as const) : entry.size,
             state: widget.onRetry
               ? { kind: "failed" as const, onRetry: widget.onRetry }
-              : undefined,
+              : widget.loading
+                ? { kind: "loading" as const }
+                : undefined,
             headerActions: entry.kind !== "storage" &&
               !editing &&
               widget.onOpen && (
@@ -730,7 +733,7 @@ function FilesPage(
               />
             );
           }
-          if (entry.kind === "pinned" && pins.length)
+          if (entry.kind === "pinned" && (pins.length || widget.loading))
             return (
               <Pinned
                 {...frame}
