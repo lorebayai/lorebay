@@ -855,6 +855,7 @@ pub(super) enum AgentArrivalAck {
     SeenSeq,
     SessionKey,
     SignInId,
+    StartNamed,
     Table,
     TenantId,
     UpdatedAt,

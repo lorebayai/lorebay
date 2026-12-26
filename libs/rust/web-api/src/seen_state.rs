@@ -24,7 +24,7 @@ use crate::{ApiCaller, WebApiState, messages};
         ("namespace" = String, Path, description = "The namespace's slug or ID"), ("read" = String, Query,
             description = "unseen_cards, card_states, counts, changed_spaces, halos or live_view"),
         ("space" = Option<String>, Query), ("spaces" = Option<Vec<String>>, Query),
-        ("goal" = Option<String>, Query), ("task" = Option<String>, Query),
+        ("goal" = Option<String>, Query, description = "Goal key or ID within space; live_view requires exactly one of goal and task"), ("task" = Option<String>, Query),
         ("agent" = Option<String>, Query), ("person" = Option<String>, Query),
         ("kind" = Option<Vec<String>>, Query, style = Form, explode),
         ("cards" = Option<Vec<String>>, Query), ("ids" = Option<Vec<String>>, Query),

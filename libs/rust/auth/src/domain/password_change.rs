@@ -537,7 +537,7 @@ fn ended_counts(outcome: &RecordedOutcome) -> Result<EndedCounts, PasswordChange
 
 pub(super) fn password_refusal(error: PasswordError) -> PasswordChangeError {
     match error {
-        PasswordError::TooLong | PasswordError::TooShort => {
+        PasswordError::TooLong(_) | PasswordError::TooShort(_) => {
             PasswordChangeError::Store(AccountChangeError::PasswordRule {
                 sentence: error.message(),
             })

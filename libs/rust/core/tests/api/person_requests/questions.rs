@@ -1957,7 +1957,10 @@ async fn request_budget(fixture: &Fixture) -> anyhow::Result<()> {
     fixture.space().await;
     let agent = fixture.agent_named(&fixture.person, "Budget").await;
     let mut accepted = 0;
-    for index in 0..=lorebay_core::AGENT_WRITE_LIMIT {
+    let limit = lorebay_core::AgentSettings::default()
+        .writes_per_minute
+        .get();
+    for index in 0..=limit {
         let result = if index % 2 == 0 {
             question(
                 fixture,
@@ -1977,7 +1980,7 @@ async fn request_budget(fixture: &Fixture) -> anyhow::Result<()> {
             }
         }
     }
-    assert_eq!(accepted, lorebay_core::AGENT_WRITE_LIMIT);
+    assert_eq!(accepted, limit);
     Ok(())
 }
 

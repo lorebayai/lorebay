@@ -12,7 +12,7 @@ use axum::extract::Request;
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
 use futures_util::{StreamExt, stream};
-use http::header::{CONTENT_LENGTH, CONTENT_TYPE, RETRY_AFTER, TRANSFER_ENCODING};
+use http::header::{CONNECTION, CONTENT_LENGTH, CONTENT_TYPE, RETRY_AFTER, TRANSFER_ENCODING};
 use http::request::Builder as RequestBuilder;
 use http::{HeaderMap, HeaderValue, Request as HttpRequest, StatusCode};
 use ipnet::IpNet;
@@ -520,6 +520,50 @@ async fn configured_body_limit_accepts_size_above_axum_default() {
     let (status, _, body) = call(router, request).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body, 3_000_000);
+}
+
+#[tokio::test]
+async fn early_body_refusal_closes_http1_connection_for_next_request() {
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("the scenario binds a loopback listener");
+    let address = listener.local_addr().expect("the listener is bound");
+    let (stop, stopped) = watch::channel(false);
+    let server = tokio::spawn(serve(listener, limited_router(), stopped));
+    let client = Client::builder()
+        .no_proxy()
+        .timeout(TEST_BUDGET)
+        .build()
+        .expect("the scenario creates a direct HTTP client");
+
+    let oversized = client
+        .post(format!("http://{address}/v1/echo"))
+        .header(CONTENT_TYPE, "application/json")
+        .body(vec![b'x'; 1_048_577])
+        .send()
+        .await
+        .expect("the server answers the oversized request");
+    assert_eq!(oversized.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(
+        oversized.headers().get(CONNECTION),
+        Some(&HeaderValue::from_static("close"))
+    );
+
+    let next = client
+        .post(format!("http://{address}/v1/echo"))
+        .header(CONTENT_TYPE, "application/json")
+        .body("{}")
+        .send()
+        .await
+        .expect("the next request opens a fresh connection and succeeds");
+    assert_eq!(next.status(), StatusCode::OK);
+
+    stop.send_replace(true);
+    timeout(TEST_BUDGET, server)
+        .await
+        .expect("the server drains after the requests finish")
+        .expect("the server task completes")
+        .expect("the listener shuts down cleanly");
 }
 
 #[expect(

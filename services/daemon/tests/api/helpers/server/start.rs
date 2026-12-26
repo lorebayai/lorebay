@@ -70,7 +70,7 @@ pub async fn start(config: TestConfig) -> Result<RunningServer> {
             settings["release"]["comments"] = json!(true);
             settings["identity"]["sign_up"] = json!("open");
             settings["identity"]["issuers"] = json!([issuer.settings()]);
-            settings["identity"]["registration_rate_limit"] = json!(100);
+            settings["sign_in"]["advanced"]["registration"]["per_hour"] = json!(100);
         },
         None,
     )

@@ -33,8 +33,9 @@ use crate::domain::display_caller::lock_display_caller;
 use crate::domain::space_access::{SpaceAccessError, tenant_space};
 use crate::domain::stored::require_stored_id;
 use crate::entity::{
-    indexed_change as change, last_look, seen_change as seen, space, space_knowledge as knowledge,
-    space_knowledge_proposal as proposal, space_person_request as request, space_task as task,
+    indexed_change as change, last_look, seen_change as seen, space, space_goal as goal,
+    space_knowledge as knowledge, space_knowledge_proposal as proposal,
+    space_person_request as request, space_task as task,
 };
 use crate::repository::{MemberRepository, SpaceRepository};
 use crate::{
@@ -342,6 +343,17 @@ impl Marker<'_> {
             return Ok(None);
         };
         space.joined_at = Some(joined);
+        if let Some(goal) = filters.goal.as_deref() {
+            space.goal = Some(
+                access
+                    .live_goal(
+                        OperationHandle::Write(access.tx, &access.state.settings().catalogs),
+                        id,
+                        goal,
+                    )
+                    .await?,
+            );
+        }
         Ok(Some(space))
     }
 
@@ -707,6 +719,19 @@ impl SealedMark {
             }
             return Ok((Cond::all().add(C::TaskId.eq(confirmed)), Some(confirmed)));
         }
+        if let SeenMark::All {
+            goal: Some(_),
+            task: None,
+            ..
+        } = mark
+            && matches!(self.token.read_kind, ReadKind::LiveView)
+        {
+            let confirmed = space.goal.ok_or_else(invalid_position)?;
+            if self.token.target != Some(confirmed) {
+                return Err(invalid_position());
+            }
+            return Ok((Cond::all().add(C::GoalId.eq(confirmed)), Some(confirmed)));
+        }
         Ok((Cond::all(), None))
     }
 }
@@ -787,6 +812,20 @@ async fn check_all(
             Err(error) => return Err(error),
         }
     }
+    let goal = match (goal, space) {
+        (Some(goal), Some(space)) => Some(
+            access
+                .live_goal(
+                    OperationHandle::Read(access.tx, &access.state.settings().catalogs),
+                    space,
+                    goal,
+                )
+                .await?
+                .to_string(),
+        ),
+        (None, _) => None,
+        _ => return Err(invalid_position()),
+    };
     let supplied = filters.clone().unwrap_or_default();
     let filters = FeedFilters {
         space: space.map(|id| id.to_string()),
@@ -802,7 +841,7 @@ async fn check_all(
     }
     match (&token.read_kind, token.target, task, space) {
         (ReadKind::UnseenCards, None, None, _) if mutes.is_some() => Ok(()),
-        (ReadKind::LiveView, Some(_), Some(_), Some(_)) => Ok(()),
+        (ReadKind::LiveView, Some(_), _, Some(_)) if task.is_some() != goal.is_some() => Ok(()),
         _ => Err(invalid_position()),
     }
 }
@@ -831,7 +870,7 @@ async fn direct_selection(
             Ok(DirectSelection {
                 condition,
                 records,
-                look: (kind == "task").then_some(id),
+                look: matches!(kind, "task" | "goal").then_some(id),
             })
         }
         SeenMark::Records { records } => {
@@ -887,7 +926,16 @@ async fn resolve_open(
                 .filter(|(kind, _)| *kind == object.kind)
                 .ok_or(FeedError::NotFound)
         }
-        "goal" => Err(FeedError::NotFound),
+        "goal" => Ok((
+            "goal",
+            access
+                .live_goal(
+                    OperationHandle::Write(access.tx, &access.state.settings().catalogs),
+                    space,
+                    &object.id,
+                )
+                .await?,
+        )),
         _ => Err(invalid),
     }
 }
@@ -928,12 +976,14 @@ async fn resolve_records(
         .into_tuple::<Uuid>()
         .all(access.tx)
         .await?;
+    let goals = goal_records(access, space, objects).await?;
     let explicit_space = objects.contains(&space).then_some(("space", space));
     let targets = task_rows
         .iter()
         .map(|&(_, key)| RecordRead::Task(key))
         .chain(entries.iter().copied().map(RecordRead::Knowledge))
         .chain(requests.iter().copied().map(RecordRead::Request))
+        .chain(goals.iter().copied().map(RecordRead::Goal))
         .collect::<HashSet<_>>();
     if tasks.len() + objects.len() != targets.len() + usize::from(explicit_space.is_some())
         || allow_targets(access, targets.iter().copied()).await? != targets
@@ -945,8 +995,25 @@ async fn resolve_records(
         .map(|(id, _)| ("task", id))
         .chain(entries.into_iter().map(|id| ("knowledge", id)))
         .chain(requests.into_iter().map(|id| ("request", id)))
+        .chain(goals.into_iter().map(|id| ("goal", id)))
         .chain(explicit_space)
         .collect())
+}
+
+async fn goal_records(
+    access: &FeedAccess<'_>,
+    space: Uuid,
+    objects: &BTreeSet<Uuid>,
+) -> Result<Vec<Uuid>, FeedError> {
+    Ok(goal::Entity::find()
+        .select_only()
+        .column(goal::Column::Id)
+        .filter(goal::Column::TenantId.eq(access.tenant))
+        .filter(goal::Column::SpaceId.eq(space))
+        .filter(goal::Column::Id.is_in(objects.iter().copied()))
+        .into_tuple::<Uuid>()
+        .all(access.tx)
+        .await?)
 }
 
 async fn check_request(
@@ -963,6 +1030,7 @@ async fn check_request(
         .ok_or(FeedError::NotFound)?;
     let own = match kind {
         "task" => row.from_task_id == Some(id),
+        "goal" => row.goal_id == Some(id),
         "request" => row.id == id,
         "knowledge" => proposal::Entity::find()
             .filter(proposal::Column::TenantId.eq(access.tenant))

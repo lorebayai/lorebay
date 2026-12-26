@@ -203,7 +203,7 @@ pub(super) async fn check_device_code_limit(
         &state
             .identity
             .address_limit_key(DEVICE_SIGN_IN_PREFIX, address),
-        &state.identity.device_window,
+        &state.identity.settings.device_window,
     )
     .await
 }
@@ -229,9 +229,9 @@ pub(crate) async fn request_device_code(
             tenant_id: Set(None),
             created_at: Set(stored_time(now)?),
             expires_at: Set(stored_time(
-                now + state.settings.device_request_lifetime.as_secs() as i64 * MILLIS_PER_SECOND,
+                now + state.settings.device.code.as_secs() as i64 * MILLIS_PER_SECOND,
             )?),
-            poll_interval_seconds: Set(state.settings.device_poll_interval.as_secs() as i64),
+            poll_interval_seconds: Set(state.settings.device.poll.as_secs() as i64),
             fresh_challenge: Set(None),
             ..Default::default()
         },
@@ -398,7 +398,7 @@ async fn count_wrong_code<T: Sync>(
         check_rate_limit(
             state.identity.rate_limits.as_ref(),
             &key,
-            &state.identity.device_verification_window,
+            &state.identity.settings.device_verification_window,
         )
         .await?;
     }
@@ -474,7 +474,7 @@ async fn device_decision_claim(
                     &state
                         .identity
                         .address_limit_key(DEVICE_VERIFICATION_PREFIX, input.address),
-                    &state.identity.device_verification_window,
+                    &state.identity.settings.device_verification_window,
                 )
                 .await?;
                 return Err(DeviceError::InvalidUserCode);

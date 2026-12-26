@@ -71,8 +71,8 @@ async fn exchange_code_refuses_reuse_when_postgres_requests_contend() {
 #[tokio::test]
 async fn exchange_codes_enforce_live_cap_atomically_when_postgres_requests_contend() {
     let server = Server::configured(|config| {
-        config["identity"]["agent_sign_in_limit"] = json!(2);
-        config["identity"]["agent_sign_in_rate_limit"] = json!(50);
+        config["agents"]["sign_ins_per_person"] = json!(2);
+        config["agents"]["advanced"]["sign_in_starts_per_hour"] = json!(50);
     })
     .await;
     let database = server.open_database().await;

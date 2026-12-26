@@ -2,7 +2,6 @@ use std::time::Duration;
 
 use crate::WriteOperation;
 
-pub const AGENT_WRITE_LIMIT: u32 = 60;
 pub const AGENT_WRITE_WINDOW: Duration = Duration::from_secs(60);
 pub(crate) const AGENT_WRITE_PREFIX: &str = "agent-write";
 

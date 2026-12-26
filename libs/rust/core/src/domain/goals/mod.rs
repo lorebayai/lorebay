@@ -46,6 +46,10 @@ pub use verifying::join_goal;
 pub(super) use words::{goal_achieved_reason, goal_dropped_reason};
 pub use write::set_goal;
 
+pub(in crate::domain) use check_state::state_words;
+pub(in crate::domain) use plan::compute_diff;
+pub(in crate::domain) use read::summaries;
+
 mod bearings;
 mod change;
 mod check_state;

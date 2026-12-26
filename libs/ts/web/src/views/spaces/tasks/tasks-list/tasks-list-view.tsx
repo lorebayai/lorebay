@@ -1540,7 +1540,12 @@ function ScopedTasksList(props: TasksListViewProps) {
       filters={address.filters}
       rowSelector="[data-space-list-row]"
     >
-      <div ref={orderList} className={css.groups}>
+      <div
+        ref={orderList}
+        className={css.groups}
+        data-list-keys="[data-space-list-row]"
+        data-list-opener="a[href], button"
+      >
         {groups}
       </div>
     </NamedOrderMotion>

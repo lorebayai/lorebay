@@ -11,13 +11,14 @@ use lorebay_types::Clock;
 use typed_builder::TypedBuilder;
 
 use crate::Identity;
+use crate::Settings;
 use crate::domain::account_change::run_job;
 
-pub fn jobs(cleanup_interval: Duration, oauth_client_unused: Duration) -> Vec<Arc<dyn Job>> {
+pub fn jobs(cleanup_interval: Duration, settings: &Settings) -> Vec<Arc<dyn Job>> {
     vec![
         Arc::new(SignInCleanupJob {
             interval: cleanup_interval,
-            unused_client: oauth_client_unused,
+            settings: Arc::new(settings.clone()),
         }),
         Arc::new(AccountChangeJob),
         Arc::new(SigningKeysJob),
@@ -53,7 +54,7 @@ impl Job for AccountChangeJob {
 #[builder(field_defaults(setter(into)))]
 struct SignInCleanupJob {
     interval: Duration,
-    unused_client: Duration,
+    settings: Arc<Settings>,
 }
 
 impl Job for SignInCleanupJob {
@@ -92,7 +93,7 @@ impl Job for SignInCleanupJob {
             Err(error) => return Box::pin(async move { Err(error) }),
         };
         let tick_context = context.clone();
-        let unused_client = self.unused_client;
+        let settings = Arc::clone(&self.settings);
         Box::pin(every_after(context, self.interval, async move || {
             let context = tick_context.clone();
             context
@@ -100,7 +101,7 @@ impl Job for SignInCleanupJob {
                     context.database(),
                     &library,
                     clock.as_ref(),
-                    unused_client,
+                    &settings,
                     &agent_timers,
                 ))
                 .await;
@@ -113,18 +114,11 @@ async fn remove_round(
     database: &Database,
     library: &LibraryState,
     clock: &dyn Clock,
-    unused_client_lifetime: Duration,
+    settings: &Settings,
     agent_timers: &crate::AgentSignInTimers,
 ) {
     tracing::debug!("expired credential cleanup started");
-    match crate::remove_expired_credentials(
-        database,
-        library,
-        clock,
-        unused_client_lifetime,
-        agent_timers,
-    )
-    .await
+    match crate::remove_expired_credentials(database, library, clock, settings, agent_timers).await
     {
         Ok(removed) => tracing::info!(
             authorization_codes = removed.authorization_codes,

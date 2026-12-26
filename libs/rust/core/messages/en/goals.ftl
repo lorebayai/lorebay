@@ -200,3 +200,23 @@ goal-mode-no-pursuer = Only { $goal }'s pursuer can run a goal mode toward { $go
 goal-mode-other-pursuer = Only { $goal }'s pursuer can run a goal mode toward { $goal }. { $agent } has been working on { $goal } since { $date }. Ask { $sponsor }.
 goal-mode-one-line = Send a nonblank goal mode on one line, at most 200 characters.
 goal-dead-ends-part = Choose a part from 1 to { $parts }.
+
+core-feed-removed = Removed
+core-feed-goal-achieved = Achieved
+core-feed-goal-dropped = Dropped
+core-feed-goal-reopened = Reopened
+core-feed-goal-started = Started working on { $goal }
+core-feed-goal-ended = Stopped working on { $goal }
+core-feed-goal-health =
+    { $direction ->
+        [now] Now { $health ->
+            [at_risk] At risk
+           *[off_track] Off track
+        }
+       *[ended] No longer { $health ->
+            [at_risk] At risk
+           *[off_track] Off track
+        }
+    }
+core-feed-plan-changed = Plan changed · { $diff } · "{ $reason }"
+core-feed-readings = { $check } · { $count } readings · latest { $reading } · { $day }

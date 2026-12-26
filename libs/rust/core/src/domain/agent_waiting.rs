@@ -160,7 +160,6 @@ async fn format_agent_waiting(
 }
 
 const WAITING_TEXT_LIMIT: usize = 2000;
-const WAITING_PAGE_LIMIT: u64 = 100;
 
 pub(super) async fn readable_waiting_spaces(
     state: &LibraryState,
@@ -261,13 +260,12 @@ async fn waiting_requests(
         reach: Some(SpaceReach::Inside(allowed)),
         ..Default::default()
     };
-    // 100 request lines never fit in 2,000 characters.
     let rows = repository
         .page(
             &inside,
             (WaitingRequestView::Waiting, WaitingRequestOrder::Oldest),
             None,
-            WAITING_PAGE_LIMIT,
+            state.settings().core.agents.waiting_considered,
         )
         .await?;
     let (readable, _) = repository.head(&inside).await?;
