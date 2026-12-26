@@ -1277,6 +1277,9 @@ impl RequestProjection<'_> {
     fn goal_proposal_decisions(&self, row: &space_person_request::Model) -> Vec<RequestDecision> {
         if self.caller.is_none_or(|caller| {
             caller.is_agent()
+                || self
+                    .goal(row)
+                    .is_none_or(|goal| goal.owner_person_id.to_string() != caller.person_id())
                 || Some(caller.person_id()) != row.waits_on.map(|id| id.to_string()).as_deref()
         }) {
             return Vec::new();
