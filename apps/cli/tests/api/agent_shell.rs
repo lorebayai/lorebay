@@ -810,11 +810,21 @@ async fn agent_shell_refuses_person_only_command() {
     assert_success(&after);
     assert_eq!(body(&after), before);
 
-    let ns_list = run_shell(&server, &env, &["namespace", "list", "--json"]).await;
-    assert_eq!(
-        assert_json_error(&ns_list, 1, "caller.person_only")["detail"],
-        "lorebay namespace list runs only as a person."
-    );
+    for (args, command) in [
+        (vec!["namespace", "list"], "namespace list"),
+        (vec!["request", "not-me", "R-1"], "request not-me"),
+        (
+            vec!["knowledge", "not-me", "K-1", "--version", "1"],
+            "knowledge not-me",
+        ),
+    ] {
+        let args = [&args[..], &["--json"]].concat();
+        let refused = run_shell(&server, &env, &args).await;
+        assert_eq!(
+            assert_json_error(&refused, 1, "caller.person_only")["detail"],
+            format!("lorebay {command} runs only as a person.")
+        );
+    }
 }
 
 #[tokio::test]
