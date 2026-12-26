@@ -53,11 +53,15 @@ export const Default: Story = {
   args: {
     state: "sign-up:default",
     signUpNotice: <SlotPlaceholder name="signUpNotice" layout="block" />,
+    newAccountNotice: (
+      <SlotPlaceholder name="newAccountNotice" layout="block" />
+    ),
   },
   name: "Sign up",
 };
 export const DefaultPhone: Story = {
   ...story("sign-up:default", true),
+  args: Default.args,
   name: "Sign up on a phone",
 };
 
@@ -346,6 +350,7 @@ export const ConfirmAccount: Story = {
       newAccount={{
         email: longAccountEmail,
         rule: passwordRule,
+        notice: <SlotPlaceholder name="newAccountNotice" layout="block" />,
       }}
       onConfirm={action("Confirm")}
     />
