@@ -29,7 +29,7 @@ import { sameTimeZone } from "../../views/account/accounts/profile/time-zones";
 import { routePath } from "../../routes";
 import { withPageQuery } from "../../routes/web-address";
 import {
-  connectionMissing,
+  connectionMissingKey,
   newIdempotencyKey,
   refusalText,
 } from "../../shell/action-result";
@@ -49,9 +49,11 @@ import {
   deleteAccountAction,
   recordOfferedTimeZoneAction,
   updateProfileAction,
+  type ProfileActionResult,
 } from "../actions/personal-settings";
 import { networkResult } from "./network-result";
 import { PersonalSection } from "./personal-section";
+import { useLocaleScope, type LocaleScope } from "./use-locale-scope";
 
 function emptySubscribe() {
   return () => {};
@@ -91,6 +93,40 @@ function savedMessage(
   }
 }
 
+type ProfileSaveState =
+  | { field: ProfileField; state: "saving" }
+  | { field: ProfileField; state: "saved"; linksSentCount: number }
+  | ({
+      field: ProfileField;
+      state: "error";
+      scope?: LocaleScope;
+    } & Pick<
+      Extract<ProfileActionResult, { ok: false }>,
+      "messageKey" | "detail"
+    > & {
+        suggestion?: string;
+      });
+
+function profileSaveText(
+  t: Translate,
+  save?: ProfileSaveState,
+): ProfileSave | undefined {
+  if (!save || save.state === "saving") return save;
+  if (save.state === "saved") {
+    return {
+      field: save.field,
+      state: save.state,
+      message: savedMessage(t, save.field, save.linksSentCount),
+    };
+  }
+  return {
+    field: save.field,
+    state: save.state,
+    message: refusalText(t, save) ?? t("web.account.profile.saved.failed"),
+    suggestion: save.suggestion,
+  };
+}
+
 const downloadNotices = new Map<string, DownloadRefusal>([
   ["export.expired", "expired"],
   ["export.refused", "refused"],
@@ -120,6 +156,7 @@ function isDeleteAccountResume(
 
 export function SettingsProfileClient({
   viewerId,
+  title,
   returnPath,
   initialAccount,
   initialEmailChange,
@@ -132,6 +169,7 @@ export function SettingsProfileClient({
   initialDeletionRefusal,
 }: {
   viewerId: string;
+  title: string;
   returnPath: "/settings" | "/settings/profile";
   initialAccount: ProfileAccount;
   initialEmailChange?: EmailChange;
@@ -144,6 +182,7 @@ export function SettingsProfileClient({
   initialDeletionRefusal?: string;
 }) {
   const t = useTranslations();
+  const scope = useLocaleScope();
   const router = useRouter();
   const searchParams = useSearchParams();
   const notice = searchParams.get("notice") ?? "";
@@ -173,7 +212,10 @@ export function SettingsProfileClient({
     );
   }
   const [panel, setPanel] = useState<ProfilePanel | null>(null);
-  const [save, setSave] = useState<ProfileSave>();
+  const [save, setSave] = useState<ProfileSaveState>();
+  if (save?.state === "error" && save.scope && save.scope !== scope) {
+    setSave({ field: save.field, state: "error", messageKey: save.messageKey });
+  }
   const [answeredOverride, setAnsweredOverride] = useState<{
     viewerId: string;
     zone: string;
@@ -383,7 +425,7 @@ export function SettingsProfileClient({
   const timeZones = useMemo(() => supportedTimeZones(), []);
 
   return (
-    <PersonalSection title="Profile">
+    <PersonalSection title={title}>
       {({ compact, offline, frame, guardChange, webBase }) => {
         basePathRef.current = signOutTarget(webBase).basePath;
         const handlePanelChange = (next: ProfilePanel | null) => {
@@ -460,11 +502,8 @@ export function SettingsProfileClient({
                   setSave({
                     field,
                     state: "saved",
-                    message: savedMessage(
-                      t,
-                      field,
+                    linksSentCount:
                       result.value.email_change?.links_sent?.length ?? 0,
-                    ),
                   });
                   if (field === "zone") {
                     const answered = deviceZone || result.value.time_zone;
@@ -499,9 +538,9 @@ export function SettingsProfileClient({
                 setSave({
                   field,
                   state: "error",
-                  message:
-                    refusalText(t, result) ??
-                    t("web.account.profile.saved.failed"),
+                  messageKey: result.messageKey,
+                  detail: result.messageKey ? undefined : result.detail,
+                  scope,
                   suggestion:
                     "suggestion" in result ? result.suggestion : undefined,
                 });
@@ -511,7 +550,7 @@ export function SettingsProfileClient({
                 setSave({
                   field,
                   state: "error",
-                  message: t("web.account.profile.saved.failed"),
+                  messageKey: "web.account.profile.saved.failed",
                 });
               })
               .finally(() => {
@@ -530,7 +569,7 @@ export function SettingsProfileClient({
             emailChange={emailChange}
             confirmBoth={confirmBoth}
             editableFields={editableFields}
-            save={save}
+            save={profileSaveText(t, save)}
             panel={panel}
             onPanelChange={handlePanelChange}
             timeZones={timeZones}
@@ -543,7 +582,11 @@ export function SettingsProfileClient({
             onSaveField={(field, value) => {
               if (!offline) handleSaveField(field, value);
               else
-                setSave({ field, state: "error", message: connectionMissing });
+                setSave({
+                  field,
+                  state: "error",
+                  messageKey: connectionMissingKey,
+                });
             }}
             exportHref={exportHref}
             downloadRefusal={downloadRefusal}

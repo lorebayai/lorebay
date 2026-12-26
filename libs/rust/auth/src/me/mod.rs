@@ -21,7 +21,7 @@ where
         .layer(idempotency_layer())
 }
 
-/// Appearance settings reads and changes, mounted behind `web_api` and any of `appearance`, `single_key_shortcuts` or `profile`.
+/// Appearance settings reads and changes, mounted behind `web_api` with release checks per member.
 pub fn appearance_routes<S>() -> Router<S>
 where
     AuthState: FromRef<S>,

@@ -1,3 +1,21 @@
+.language {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-sm);
+}
+
+.language h2 {
+  margin: 0;
+  font: var(--type-label-lg);
+}
+
+.languageControls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm);
+}
+
 .theme {
   container: theme-options / inline-size;
   display: grid;

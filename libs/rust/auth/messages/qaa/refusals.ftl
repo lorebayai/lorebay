@@ -10,3 +10,6 @@ auth-validation-failed-delete-account-confirm = [qaa] Type your confirmation val
 step-add-run = [qaa] Confirm adding an unattended run to { $target } from the Lorebay CLI on { $device }? Code { $code }
 step-delete-account = [qaa] Confirm deleting your account from the Lorebay CLI on { $device }? Code { $code }
 step-unnamed-computer = [qaa] an unnamed computer
+
+auth-validation-failed-appearance-language = [qaa] Send one of these languages: { $tags }.
+auth-validation-failed-appearance-detection = [qaa] Send the browser language only when choosing Automatic.

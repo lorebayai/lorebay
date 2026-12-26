@@ -1,3 +1,4 @@
+import { useTranslations } from "#translator";
 import { Avatar, AvatarFallback } from "../../../primitives/avatar";
 import { Button } from "../../../primitives/button";
 import { Spinner } from "../../../primitives/spinner";
@@ -10,13 +11,16 @@ import type {
 } from "./connected-tools-model";
 import styles from "./connected-tools.module.css";
 
-const labels: Record<ConnectedToolState, [string, StateChipTone]> = {
-  "needs-sign-in": ["Needs sign-in", "risk"],
-  "waiting-ok": ["Waiting for an OK", "info"],
-  unused: ["Unused", "neutral"],
-  disconnected: ["Disconnected", "neutral"],
-  live: ["In use", "on"],
-};
+const labelMeta = {
+  "needs-sign-in": ["ui.agents.connectionNote.needsSignIn", "risk"],
+  "waiting-ok": ["ui.agents.connectionNote.waiting", "info"],
+  unused: ["ui.agents.connectedTools.stateUnused", "neutral"],
+  disconnected: ["ui.agents.connectionNote.disconnected", "neutral"],
+  live: ["ui.agents.connectedTools.stateLive", "on"],
+} as const satisfies Record<
+  ConnectedToolState,
+  readonly [string, StateChipTone]
+>;
 
 export function SignIn({
   id,
@@ -39,14 +43,27 @@ export function SignIn({
   onDisconnect?: (keyboard: boolean) => void;
   onFocusRow: () => void;
 }) {
+  const t = useTranslations();
   const { agent, name, machine, status, note, firstUsed, lastUsed } = record;
-  const [defaultLabel, tone] = labels[status.state];
-  const timing =
-    full &&
-    [firstUsed && `First used ${firstUsed}`, lastUsed && `last ${lastUsed}`]
-      .filter(Boolean)
-      .join(" · ");
-  const who = `${agent.name}'s ${name}${machine ? ` on ${machine}` : ""}`;
+  const [defaultLabelKey, tone] = labelMeta[status.state];
+  const timing = full
+    ? firstUsed && lastUsed
+      ? t("ui.agents.connectedTools.usedBoth", {
+          first: firstUsed,
+          last: lastUsed,
+        })
+      : firstUsed
+        ? t("ui.agents.connectedTools.firstUsed", { date: firstUsed })
+        : lastUsed
+          ? t("ui.agents.connectedTools.lastUsed", { date: lastUsed })
+          : ""
+    : "";
+  const actionValues = {
+    hasMachine: machine ? "yes" : "no",
+    agent: `\u2068${agent.name}\u2069`,
+    tool: `\u2068${name}\u2069`,
+    machine: machine ? `\u2068${machine}\u2069` : "",
+  } as const;
   const approver = status.state === "waiting-ok" ? status.approver : undefined;
 
   return (
@@ -85,14 +102,19 @@ export function SignIn({
             }
           >
             {status.label ??
-              (approver ? `Waiting for ${approver.name}'s OK` : defaultLabel)}
+              (approver
+                ? t.rich("ui.agents.connectedTools.waitingForApprover", {
+                    name: approver.name,
+                    bdi: (chunks) => <bdi>{chunks}</bdi>,
+                  })
+                : t(defaultLabelKey))}
           </StateChip>
         }
         actions={
           pending ? (
             <span className={styles.pending}>
               <Spinner />
-              Reconnecting
+              <span>{t("ui.agents.connectedTools.reconnecting")}</span>
             </span>
           ) : (
             (onReconnect || onDisconnect) && (
@@ -101,23 +123,29 @@ export function SignIn({
                   <Button
                     size="sm"
                     variant="primary"
-                    aria-label={`Reconnect ${who}`}
+                    aria-label={t(
+                      "ui.agents.connectedTools.reconnectLabel",
+                      actionValues,
+                    )}
                     data-connection-action="reconnect"
                     onClick={onReconnect}
                   >
-                    Reconnect
+                    {t("ui.agents.connectedTools.reconnect")}
                   </Button>
                 )}
                 {onDisconnect && (
                   <Button
                     size="sm"
-                    aria-label={`Disconnect ${who}`}
+                    aria-label={t(
+                      "ui.agents.connectedTools.disconnectLabel",
+                      actionValues,
+                    )}
                     data-connection-action="disconnect"
                     onClick={(event) => {
                       onDisconnect(event.detail === 0);
                     }}
                   >
-                    Disconnect
+                    {t("ui.agents.connectedToolRow.disconnect")}
                   </Button>
                 )}
               </>

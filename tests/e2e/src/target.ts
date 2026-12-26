@@ -34,12 +34,14 @@ export const coreTimers = [
 
 export type CoreTimer = (typeof coreTimers)[number];
 
-/** Timers the target set that discovery doesn't publish. */
+/** Facts about the target that discovery doesn't publish. */
 export interface Facts {
   /** Every configured Core timer, in milliseconds. */
   readonly timers: Readonly<Record<CoreTimer, number>>;
   /** How long the account store waits before it sends an email again, in milliseconds. */
   readonly resendCooldownMs?: number;
+  /** Whether the web host offers more than one interface language. */
+  readonly offersLanguageChoice?: boolean;
 }
 
 export interface Person {

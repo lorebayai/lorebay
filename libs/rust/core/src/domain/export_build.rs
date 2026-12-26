@@ -1386,7 +1386,11 @@ fn knowledge_entry(
     let mut item = manifest_item(
         row.id,
         format_key(KeyKind::Knowledge, row.number),
-        display_name_or_derived(&row.path, row.display_name.as_deref()),
+        display_name_or_derived(
+            &row.path,
+            row.display_name.as_deref(),
+            row.derived_display_name.as_deref(),
+        ),
     );
     item.summary = summary.map(str::to_owned);
     let parts = once("knowledge")

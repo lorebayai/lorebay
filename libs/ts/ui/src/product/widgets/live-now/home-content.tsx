@@ -1,5 +1,5 @@
+import { useTranslations } from "#translator";
 import { Figure } from "@lorebay/ui/figure";
-
 import {
   Agent,
   Count,
@@ -10,6 +10,8 @@ import {
   type WidgetContentProps,
   type WidgetRequest,
 } from "@lorebay/ui/widget-content";
+import { useFormats } from "../../../format";
+
 export type LiveReading = {
   key: string;
   title: string;
@@ -45,6 +47,8 @@ export function HomeLiveNow({
     galleryRequests: readonly WidgetRequest[];
   };
 }) {
+  const t = useTranslations();
+  const format = useFormats();
   const waitingIds = new Map(
     (preview ? data.galleryRequests : (waiting ?? [])).map((request) => [
       request.id,
@@ -69,14 +73,17 @@ export function HomeLiveNow({
   if (!items.length)
     return (
       <Empty
-        name="Live now"
-        message="Live views appear here while agents are working."
+        name={t("ui.homeOnlyWidgets.liveNow.title")}
+        message={t("ui.homeOnlyWidgets.liveNow.emptyHome")}
       />
     );
   return (
     <>
-      <Figure name="Live views running">
-        <Count value={items.length} label="running now" />
+      <Figure name={t("ui.homeOnlyWidgets.liveNow.liveViewsRunning")}>
+        <Count
+          value={format.number(items.length)}
+          label={t("ui.homeOnlyWidgets.liveNow.runningNow")}
+        />
       </Figure>
       <Rows
         rows={items
@@ -90,30 +97,55 @@ export function HomeLiveNow({
             note: (
               <>
                 <Agent name={run.agent} contributors={contributors} />
-                {fullList && <span> · {run.headline}</span>}
+                {fullList && run.headline && (
+                  <span>
+                    {t.rich("ui.homeOnlyWidgets.liveNow.headlineNote", {
+                      headline: run.headline,
+                      bdi: (chunks) => <bdi>{chunks}</bdi>,
+                    })}
+                  </span>
+                )}
               </>
             ),
             mark:
               run.requestId && waitingIds.has(run.requestId)
-                ? "Waiting on you"
+                ? t("ui.homeOnlyWidgets.liveNow.waitingOnYou")
                 : run.age,
             open: () => {
-              onOpen(
-                run.title,
-                [
-                  run.headline
-                    ? `${run.headline} · ${run.age} ago`
-                    : `${run.age} ago`,
-                  run.sponsor && `${run.agent} · Sponsor ${run.sponsor}`,
-                  run.chapters && `${String(run.chapters)} chapters`,
-                  run.tasks.length &&
-                    run.tasks.map(({ title }) => title).join(", "),
-                  run.viewers.length && `${run.viewers.join(", ")} looking`,
-                ]
-                  .filter(Boolean)
-                  .join(" · "),
-                run.href,
-              );
+              const ageAgo = t("ui.homeOnlyWidgets.liveNow.ageAgo", {
+                age: run.age,
+              });
+              const parts = [
+                run.headline
+                  ? format.list([`\u2068${run.headline}\u2069`, ageAgo], "dot")
+                  : ageAgo,
+                run.sponsor
+                  ? t("ui.homeOnlyWidgets.liveNow.agentSponsor", {
+                      agent: `\u2068${run.agent}\u2069`,
+                      sponsor: `\u2068${run.sponsor}\u2069`,
+                    })
+                  : "",
+                run.chapters
+                  ? t("ui.homeOnlyWidgets.liveNow.chaptersCount", {
+                      count: run.chapters,
+                    })
+                  : "",
+                run.tasks.length
+                  ? format.list(
+                      run.tasks.map(({ title }) => `\u2068${title}\u2069`),
+                      "comma",
+                    )
+                  : "",
+                run.viewers.length
+                  ? t("ui.homeOnlyWidgets.liveNow.viewersLooking", {
+                      names: format.list(
+                        run.viewers.map((name) => `\u2068${name}\u2069`),
+                        "comma",
+                      ),
+                    })
+                  : "",
+              ].filter(Boolean);
+              onOpen(run.title, format.list(parts, "dot"), run.href);
             },
           }))}
         preview={preview}

@@ -29,6 +29,7 @@ import { useSecondStepSettings } from "./use-second-step-settings";
 
 export function SettingsSecurityClient({
   viewerId,
+  title,
   initialMethods,
   initialBrowsers,
   showSecurityEmails,
@@ -42,6 +43,7 @@ export function SettingsSecurityClient({
   codeRule,
 }: {
   viewerId: string;
+  title: string;
   initialMethods: readonly SecurityMethod[];
   initialBrowsers: readonly BrowserSession[];
   showSecurityEmails: boolean;
@@ -374,7 +376,7 @@ export function SettingsSecurityClient({
   };
 
   return (
-    <PersonalSection title="Sign-in & security">
+    <PersonalSection title={title}>
       {({ compact, offline, frame, guardChange, webBase }) => (
         <SecurityView
           compact={compact}

@@ -27,7 +27,7 @@
   margin-inline: -5px;
 }
 
-.phoneHome :global([data-grid-item="knowledge-to-review"]) {
+.phoneHome :global([data-grid-item="knowledge-health"]) {
   animation: enter var(--widget-grid-enter-size) var(--easing-out);
 }
 
@@ -39,14 +39,14 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .phoneHome :global([data-grid-item="knowledge-to-review"]) {
+  .phoneHome :global([data-grid-item="knowledge-health"]) {
     animation: none;
   }
 }
 
 :global(:root[data-motion="reduce"])
   .phoneHome
-  :global([data-grid-item="knowledge-to-review"]) {
+  :global([data-grid-item="knowledge-health"]) {
   animation: none;
 }
 

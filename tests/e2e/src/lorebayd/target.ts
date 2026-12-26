@@ -7,6 +7,7 @@ import {
   addresses,
   builds,
   journeyTimers,
+  localeFixture,
   requireFreePort,
   serverAdmin,
   startServerUntilClose,
@@ -253,7 +254,7 @@ export const lorebayd: Target = {
     "sign_in_methods.device_code",
     "account.password",
   ],
-  facts: { timers: journeyTimers },
+  facts: { timers: journeyTimers, offersLanguageChoice: localeFixture },
   async makeOrg(people: number, options?: OrgOptions): Promise<Org> {
     if (options?.own || options?.databaseAccounts) {
       return ownOperation(() =>

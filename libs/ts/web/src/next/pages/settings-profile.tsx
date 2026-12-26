@@ -1,12 +1,11 @@
 import { host } from "@host";
 import { pageTitleMetadata } from "../page-metadata";
+import { webMessages } from "../../../messages";
 
-import {
-  accountDeletionPreviewItem,
-  deleteAccount,
-  getAppearance,
-} from "../../api/accounts";
+import { accountDeletionPreviewItem, deleteAccount } from "../../api/accounts";
+import { getLocale } from "next-intl/server";
 import { isReleased } from "../../capabilities";
+import { readAppearance } from "../../server/appearance";
 import { routePath } from "../../routes";
 import { requestAddress } from "../../server/address";
 import { call, newIdempotencyKey, WebApiError } from "../../server/caller";
@@ -150,7 +149,7 @@ export async function renderProfileSettingsPage(
         readProfile(),
         readDiscovery(),
         pageNamespace(),
-        call(getAppearance, {}).catch(() => null),
+        readAppearance().catch(() => null),
         readReleasedSurfaces(),
       ]);
     const deletionRead = isReleased("account_deletion", released)
@@ -168,12 +167,13 @@ export async function renderProfileSettingsPage(
     };
   });
 
+  const title = webMessages(await getLocale()).shell.pageNames.settings_profile;
   if (result.kind === "failed") {
     return (
       <SettingsReadFailure
         detail={result.detail}
         retryHref={new URL(address, host.bases.web).href}
-        sectionTitle="Profile"
+        sectionTitle={title}
       />
     );
   }
@@ -205,6 +205,7 @@ export async function renderProfileSettingsPage(
       <DrawnNamespace id={namespaceId} address={address} />
       <SettingsProfileClient
         viewerId={viewerId}
+        title={title}
         returnPath={returnPath as "/settings" | "/settings/profile"}
         initialAccount={{
           id: profile.id,

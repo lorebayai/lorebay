@@ -150,3 +150,6 @@ step-up-password-mismatch = That password doesn't match. Nothing was recorded.
 auth-validation-failed-step-up-goal-field = Omit this field when confirming a goal.
 auth-validation-failed-step-up-decision = Send `approve` or `confirm`.
 auth-validation-failed-delete-account-confirm = Type your confirmation value to delete your account.
+
+auth-validation-failed-appearance-language = Send one of these languages: { $tags }.
+auth-validation-failed-appearance-detection = Send the browser language only when choosing Automatic.
