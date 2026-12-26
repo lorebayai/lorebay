@@ -3951,10 +3951,14 @@ async fn agent_join_adds_sponsor_who_left_open_space() -> Result<()> {
         .await?;
         let bearer = token(&tool)?;
         let first = start(&auth, bearer, "").await?;
+        let left = first["notice"].as_str().context("departure notice")?;
+        assert!(left.starts_with("eve left Team."));
         let repeated = start(&auth, bearer, "").await?;
+        let agent = joined["agent"]["id"].as_str().context("agent ID")?;
+        assert_departure_on_plugin_reads(&auth, bearer, agent, target.0, left).await?;
         let rejoined = join(&auth, bearer, target, "Eve's agent", StatusCode::OK).await?;
         let notice = rejoined["notice"].as_str().context("rejoin notice")?;
-        assert_eq!(repeated["notice"], first["notice"]);
+        assert_eq!(repeated["notice"], left);
         assert!(notice.starts_with("eve left Team."));
         assert!(notice.ends_with("eve was added to Team as Contributor."));
         assert!(start(&auth, bearer, "").await?.get("notice").is_none());
@@ -3966,6 +3970,42 @@ async fn agent_join_adds_sponsor_who_left_open_space() -> Result<()> {
         Ok(())
     })
     .await
+}
+
+async fn assert_departure_on_plugin_reads(
+    auth: &AuthState,
+    bearer: &str,
+    agent: &str,
+    space: &str,
+    left: &str,
+) -> Result<()> {
+    let saved =
+        format!("/namespaces/org-a/session-start?agent_id={agent}&space={space}&session_id=chat");
+    let refused = auth_json(
+        auth,
+        (Method::GET, &saved),
+        Value::Null,
+        Some(bearer),
+        StatusCode::NOT_FOUND,
+    )
+    .await?;
+    assert!(
+        refused["detail"]
+            .as_str()
+            .context("refusal detail")?
+            .contains(left)
+    );
+    let arrivals = format!("/namespaces/org-a/agents/{agent}/arrivals?session_id=chat");
+    let arrival = auth_json(
+        auth,
+        (Method::GET, &arrivals),
+        Value::Null,
+        Some(bearer),
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(arrival["notice"], left);
+    Ok(())
 }
 
 #[tokio::test]
@@ -9418,16 +9458,17 @@ async fn rename_without_code_replays_after_losing_latest_space() -> Result<()> {
         let err = lorebay_auth::join_space(&auth, &mcp, input, Some(key))
             .await
             .unwrap_err();
-        assert!(
-            matches!(
-                err,
-                NamedAgentError::Validation {
-                    field: "rename_of",
-                    ..
-                }
-            ) && err.message().english().contains("in no space"),
-            "{err:?}"
-        );
+        let NamedAgentError::Departure { sentence, source } = err else {
+            anyhow::bail!("expected a departure notice with the rename refusal: {err:?}");
+        };
+        assert!(sentence.contains("disconnected Comet"), "{sentence}");
+        assert!(matches!(
+            *source,
+            NamedAgentError::Validation {
+                field: "rename_of",
+                ..
+            }
+        ));
         Ok(())
     })
     .await
@@ -9501,16 +9542,17 @@ async fn rename_without_code_refuses_when_agent_is_in_no_space() -> Result<()> {
             lorebay_auth::join_space(&auth, &mcp, self_rename_input(&id, "Comet", None), None)
                 .await
                 .unwrap_err();
-        assert!(
-            matches!(
-                err,
-                NamedAgentError::Validation {
-                    field: "rename_of",
-                    ..
-                }
-            ) && err.message().english().contains("in no space"),
-            "{err:?}"
-        );
+        let NamedAgentError::Departure { sentence, source } = err else {
+            anyhow::bail!("expected a departure notice with the rename refusal: {err:?}");
+        };
+        assert!(sentence.contains("disconnected Alpha"), "{sentence}");
+        assert!(matches!(
+            *source,
+            NamedAgentError::Validation {
+                field: "rename_of",
+                ..
+            }
+        ));
         assert_eq!(
             read_agent_name(&auth, token(&alice)?, "org-a", &id).await?,
             "Alpha"

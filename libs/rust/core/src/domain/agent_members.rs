@@ -2688,6 +2688,9 @@ pub(super) async fn apply_agent_join_outcome(
         .build()
         .update(active)
         .await?;
+    if approve && let Some(agent) = member.agent_id {
+        clear_departure(transaction, agent).await?;
+    }
     Ok(())
 }
 

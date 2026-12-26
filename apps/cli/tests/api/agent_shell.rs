@@ -755,6 +755,31 @@ async fn agent_shell_status_names_agent_in_no_space() {
 }
 
 #[tokio::test]
+async fn agent_shell_status_names_departed_agent_and_reason() {
+    let server = Server::signed_in().await;
+    let space = create(&server, "Ops").await;
+    let tokens = server.agent("Harbor").await;
+    let id = find_agent_id(&server, "Harbor").await;
+    let env = agent_shell(&server, Some(&tokens), (Some(&id), None), "departed").await;
+    assert_success(
+        &server
+            .run(&["agent", "remove", &id, "--space", &space, "--yes"])
+            .await,
+    );
+
+    let json = run_shell(&server, &env, &["status", "--json"]).await;
+    assert_success(&json);
+    let status = body(&json);
+    assert_eq!(status["sign_in"]["agent"]["name"], "Harbor");
+    assert_eq!(status["sign_in"]["namespace"]["slug"], "team");
+    let notice = status["notice"].as_str().unwrap();
+    assert!(notice.contains("disconnected Harbor"));
+    let text = run_shell(&server, &env, &["status"]).await;
+    assert_success(&text);
+    assert!(String::from_utf8_lossy(&text.stdout).contains(notice));
+}
+
+#[tokio::test]
 async fn agent_shell_refuses_login_and_logout() {
     let server = Server::signed_in().await;
     create(&server, "Ops").await;

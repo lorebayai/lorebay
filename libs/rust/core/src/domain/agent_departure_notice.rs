@@ -44,14 +44,17 @@ pub async fn read_departure_notice(
         return Ok(None);
     }
     state
-        .run_server_read(async |handle| departure_in(handle.transaction(), caller).await)
+        .run_server_read(async |handle| {
+            read_departure_notice_in(handle.transaction(), caller).await
+        })
         .await
 }
 
 /// Compatibility name for reading a departure notice.
 pub use read_departure_notice as consume_departure_notice;
 
-async fn departure_in(
+/// Reads the verified agent's departure reason in the caller's transaction.
+pub async fn read_departure_notice_in(
     transaction: &DatabaseTransaction,
     caller: &Caller,
 ) -> anyhow::Result<Option<ConsumedDeparture>> {

@@ -359,7 +359,7 @@ pub(crate) async fn list_agent_arrivals_with_told(
     let told = told.map(lorebay_core::parse_told_arrivals).transpose()?;
     lorebay_core::record_agent_call(&state.library, &selected_caller).await?;
     let library = &state.library;
-    let arrivals = if news {
+    let mut arrivals = if news {
         lorebay_core::list_arrivals_with_news(library, &selected_caller, seen).await?
     } else {
         lorebay_core::list_arrivals(library, &selected_caller, seen).await?
@@ -367,6 +367,9 @@ pub(crate) async fn list_agent_arrivals_with_told(
     if let Some(told) = told {
         lorebay_core::mark_arrivals_told(library, &selected_caller, &told).await;
     }
+    arrivals.notice = lorebay_core::read_departure_notice(library, &selected_caller)
+        .await?
+        .map(|notice| notice.sentence);
     Ok(arrivals)
 }
 

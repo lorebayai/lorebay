@@ -145,6 +145,31 @@ pub(super) async fn create_with_visibility(
     done_result(response.json().await.unwrap())
 }
 
+#[tokio::test]
+async fn web_create_space_carries_departure_reason() {
+    let server = Server::start().await;
+    let owner = server.tokens().await;
+    create_space(&server, &owner, "Team").await;
+    let agent = server.authorize_agent("Harbor").await;
+    let id = api_helpers::named_agent_id(&server, &agent.tokens).await;
+    let path = format!("{}/agents/{id}", namespace_space_path("team"));
+    let removed = request(
+        &server,
+        &owner,
+        Method::DELETE,
+        &path,
+        json!({"confirm":true}),
+    )
+    .await;
+    assert_eq!(removed.status(), StatusCode::OK);
+
+    let created = create_with_visibility(&server, &agent.tokens, "New plans", "private").await;
+
+    assert!(created["notice"].as_str().unwrap().contains("disconnected"));
+    assert_eq!(created["session_start"]["space"]["id"], created["id"]);
+    server.stop().await;
+}
+
 async fn assert_agent_creates_private_space(server: &Server, person: &Value) {
     let agent = server.authorize_agent("Planning agent").await;
     let result = api_helpers::call(

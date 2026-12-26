@@ -13,8 +13,9 @@ use lorebay_core::{
     SessionStartMore, Space, SpaceError, SpaceIdentity, TenantError, TenantKind,
     VerifiedDeliveryCaller, Write, WriteOperation, admit_named_agent, agent_no_space_message,
     agent_rename_space, and_list, create_space_for_agent_in, deliver_join_session,
-    host_reason_values, is_admitted_agent, namespace_name, own_space_named, read_space,
-    rename_agent_memberships, reserve_link_token, space_address, space_for_join, valid_link_token,
+    host_reason_values, is_admitted_agent, namespace_name, own_space_named,
+    read_departure_notice_in, read_space, rename_agent_memberships, reserve_link_token,
+    space_address, space_for_join, valid_link_token,
 };
 use lorebay_http::{
     Claim, FreshRun, IdempotencyCaller, IdempotencyError, IdempotencyKey, KeyedWrite,
@@ -1973,7 +1974,11 @@ pub(super) async fn bind_agent_session_for_space(
                 )
                 .await??;
             let agent = verified_locked_agent(state, write.transaction(), caller, agent_id).await?;
-            check_binding_space(write, &library_caller, &agent, space).await?;
+            let mut session_caller = acting_as(&library_caller, &agent);
+            session_caller.agent_session_key = session.map(str::to_owned);
+            if let Err(error) = check_binding_space(write, &session_caller, space).await {
+                return refuse_with_departure(write.transaction(), &session_caller, error).await;
+            }
             save_binding(
                 write.transaction(),
                 caller,
@@ -1985,9 +1990,6 @@ pub(super) async fn bind_agent_session_for_space(
                 ),
             )
             .await?;
-            let mut session_caller = library_caller.clone();
-            session_caller.agent = Some(identity(&agent));
-            session_caller.agent_session_key = session.map(str::to_owned);
             lorebay_core::open_session_cursor(write, &session_caller).await?;
             write.record(
                 WriteOperation::BindAgentSession,
@@ -2010,23 +2012,27 @@ pub(super) async fn bind_agent_session_for_space(
     Ok(outcome.value)
 }
 
+async fn refuse_with_departure<T>(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    error: NamedAgentError,
+) -> Result<T, NamedAgentError> {
+    let notice = read_departure_notice_in(transaction, caller).await?;
+    Err(departure_error(error, notice.as_ref()))
+}
+
 async fn check_binding_space(
     write: &Write<'_>,
     caller: &Caller,
-    agent: &agent::Model,
     space: Option<&str>,
 ) -> Result<(), NamedAgentError> {
     let Some(space) = space else {
         return Ok(());
     };
-    let caller = Caller {
-        agent: Some(identity(agent)),
-        ..caller.clone()
-    };
-    let target = lorebay_core::resolve_space(write.transaction(), &caller, space).await?;
+    let target = lorebay_core::resolve_space(write.transaction(), caller, space).await?;
     if let Some(refusal) = lorebay_core::archived_agent_refusal(
         write.transaction(),
-        &caller,
+        caller,
         lorebay_core::CallTarget::Space(&target.id),
     )
     .await?
@@ -5303,12 +5309,15 @@ async fn resolve_codeless_rename(
         .map_err(|error| NamedAgentError::InvalidName(agent_only(error.to_string())))?;
     let tenant = require_stored_id(&caller.tenant_id)?;
     let sponsor = require_stored_id(&caller.person_id)?;
-    let space = agent_rename_space(&transaction, (tenant, sponsor), target.id)
-        .await?
-        .ok_or_else(|| NamedAgentError::Validation {
+    let Some(space) = agent_rename_space(&transaction, (tenant, sponsor), target.id).await? else {
+        let error = NamedAgentError::Validation {
             field: "rename_of",
             detail: agent_no_space_message(&target.name),
-        })?;
+        };
+        let library_caller = VerifiedCaller::Agent(caller.clone()).library_caller();
+        let selected = acting_as(&library_caller, &target);
+        return refuse_with_departure(&transaction, &selected, error).await;
+    };
     transaction.commit().await?;
     Ok((identity(&target), name, space.join_code))
 }
@@ -5326,12 +5335,15 @@ async fn check_codeless_locked(
         require_self_rename(transaction, caller, rename_of, input.session.as_deref()).await?;
     let tenant = require_stored_id(&caller.tenant_id)?;
     let sponsor = require_stored_id(&caller.person_id)?;
-    let space = agent_rename_space(transaction, (tenant, sponsor), target.id)
-        .await?
-        .ok_or_else(|| NamedAgentError::Validation {
+    let Some(space) = agent_rename_space(transaction, (tenant, sponsor), target.id).await? else {
+        let error = NamedAgentError::Validation {
             field: "rename_of",
             detail: agent_no_space_message(&target.name),
-        })?;
+        };
+        let library_caller = VerifiedCaller::Agent(caller.clone()).library_caller();
+        let selected = acting_as(&library_caller, &target);
+        return refuse_with_departure(transaction, &selected, error).await;
+    };
     caller.agent = Some(identity(&target));
     Ok(Some((
         target,

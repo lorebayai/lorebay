@@ -485,8 +485,10 @@ impl<C: ConnectionTrait> AgentArrivalRepository<'_, C> {
         Ok(())
     }
 
-    pub async fn delete_for_space(&self, id: Uuid) -> Result<(), DbErr> {
-        let scope = Condition::all().add(Column::SpaceId.eq(id));
+    pub async fn delete_for_space(&self, tenant: Uuid, id: Uuid) -> Result<(), DbErr> {
+        let scope = Condition::all()
+            .add(Column::TenantId.eq(tenant))
+            .add(Column::SpaceId.eq(id));
         // Delivery can lock the same arrivals and always takes them in sequence order.
         self.lock_matching(scope.clone()).await?;
         Entity::delete_many()

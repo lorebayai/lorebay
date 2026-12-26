@@ -13,7 +13,6 @@ use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::agent_departure_notice::clear_departure;
 use super::agent_members::AgentMembershipError;
 use super::agent_names::{agent_name, agent_names};
 use super::control_operations::{self, Prepared};
@@ -2556,7 +2555,6 @@ pub(super) async fn admit_unblocked_members(
         )
         .await?;
         if let Some(agent) = member.agent_id {
-            clear_departure(write.transaction(), agent).await?;
             write.record_kind_metadata(
                 WriteOperation::ChangeMember,
                 MEMBER_CHANGED,
