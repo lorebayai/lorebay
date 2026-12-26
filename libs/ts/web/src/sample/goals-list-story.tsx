@@ -434,12 +434,12 @@ function GoalsListScenario({
     };
     const existing = effectiveGoal(record);
     const ticket = createsAchievementRequest(existing, apply(existing), updated)
-      ? nextAchievement
+      ? session.findings.allocateAchievementTicket(nextAchievement)
       : undefined;
     if (ticket !== undefined)
       setGoalState((previous) => ({
         ...previous,
-        nextAchievement: previous.nextAchievement + 1,
+        nextAchievement: Math.max(previous.nextAchievement, ticket + 1),
       }));
     session.findings.change(record, (raw) => {
       const before = projectGoal(raw);
@@ -453,7 +453,7 @@ function GoalsListScenario({
       return {
         ...raw,
         ...goalRecordChanges(before, after),
-        ...withAchievementRequest(after, ticket, access.id),
+        ...withAchievementRequest(after, ticket, access.id, before.request),
       };
     });
   }

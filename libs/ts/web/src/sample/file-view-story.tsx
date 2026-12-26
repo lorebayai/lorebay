@@ -1039,7 +1039,7 @@ function FileRecordStory({
                 : undefined
             }
             onCheckRecorded={(check) => {
-              goals.save(record, check);
+              goals.save(record, check, access.id);
             }}
             onRecordLink={(href) => {
               if (!href.includes("/files/")) return false;

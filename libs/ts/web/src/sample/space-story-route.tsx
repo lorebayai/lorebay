@@ -2008,12 +2008,45 @@ function sessionRequestInventory(session: StorySession) {
   const rooms = world.spaces.map(({ id }) => id);
   if (session.partnerMembers.state) rooms.push(partnerSpace.id);
   const tasks = rooms.flatMap((space) => roomTaskRecords(session, space));
-  return requestInventory(tasks, session.populationScene).flatMap(
-    ({ request, queueId }) => {
-      const record = currentRequest(session, request);
-      return record ? [{ request: record, queueId }] : [];
-    },
-  );
+  const raw = requestInventory(tasks, session.populationScene);
+  const items = raw.flatMap(({ request, queueId }) => {
+    const record = currentRequest(session, request);
+    return record ? [{ request: record, queueId }] : [];
+  });
+  const template = raw.find(({ request }) => request.goalAction === "confirm");
+  if (template) {
+    const goal = currentConfirmationGoal(
+      session,
+      template.request,
+      world.me.name,
+      false,
+    );
+    const basis =
+      goal && !goal.finished ? goalConfirmationRecord(goal) : undefined;
+    if (
+      goal &&
+      basis &&
+      !items.some(
+        ({ request }) =>
+          (request.targetRequestId ?? request.id) === basis.request.id,
+      )
+    ) {
+      const replacement: Request = {
+        ...template.request,
+        id: basis.request.id,
+        targetRequestId: basis.request.id,
+        submittedVersion: basis.revision,
+        age: basis.request.age,
+        minutes: basis.request.minutes,
+        question: basis.request.question,
+        target: { ...template.request.target, title: goal.title },
+        assignedTo: basis.request.decider,
+      };
+      if (!savedSpaceRequest(session, replacement))
+        items.push({ request: replacement, queueId: template.queueId });
+    }
+  }
+  return items;
 }
 
 export function spaceWaitingRequests(

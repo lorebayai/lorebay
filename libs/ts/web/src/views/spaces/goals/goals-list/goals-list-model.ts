@@ -31,6 +31,7 @@ export type GoalListCheck = GoalCheck & {
 export interface GoalListRequest {
   spaceId: string;
   goalKey: string;
+  goalId?: string;
   id: string;
   kind: "approval" | "proposal" | "change" | "confirm" | "blocked" | "offer";
   asker: string;
@@ -175,5 +176,17 @@ export function hasAchievementBasis(goal: GoalListGoal) {
     !goal.period &&
     goal.checks.length > 0 &&
     goal.checks.every(({ state }) => state === "passed")
+  );
+}
+
+export function hasReviewBasis(goal: GoalListGoal) {
+  return (
+    !goal.finished &&
+    !goal.period &&
+    goal.checks.length > 0 &&
+    goal.checks.every(
+      ({ state, proof }) =>
+        state === "passed" || (state === "claimed" && Boolean(proof)),
+    )
   );
 }

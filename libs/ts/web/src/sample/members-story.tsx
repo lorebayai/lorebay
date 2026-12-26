@@ -1233,7 +1233,7 @@ function MembersScenario({
             recordViewer={frameViewer}
             recordFrame={memberFrame}
             onCheckRecorded={(check) => {
-              linkedFindings.save(record, check);
+              linkedFindings.save(record, check, readerId);
             }}
             paymentHistory={
               record.key === "G-1" ? crewRequests.payment : undefined
