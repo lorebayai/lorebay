@@ -2495,6 +2495,10 @@ async fn shared_channel_request_offer_output_prints_waiting_notice() {
     assert_eq!(before, server.run(&show).await.stdout);
 }
 
+#[expect(
+    clippy::unwrap_used,
+    reason = "The fixture requires its added recipient's API identity"
+)]
 async fn shared_offer_recipient(server: &Server, space: &str) -> Value {
     assert_success(
         &server
@@ -2503,7 +2507,7 @@ async fn shared_offer_recipient(server: &Server, space: &str) -> Value {
                 "add",
                 SECOND_USERNAME,
                 "--space",
-                &space,
+                space,
                 "--role",
                 "contributor",
             ])

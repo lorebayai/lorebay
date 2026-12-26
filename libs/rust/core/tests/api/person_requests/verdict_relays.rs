@@ -455,7 +455,7 @@ async fn delete_relayed_tasks(fixture: &Fixture) {
     )
     .await;
     let with_req_id = with_req.read.task.task_id.expose().to_owned();
-    let req_id = review_request_id(&with_req).clone();
+    let req_id = review_request_id(&with_req);
 
     let without_req = finish_reviewed(&state, &agent, "Relayed without request", false).await;
     relay_return(
