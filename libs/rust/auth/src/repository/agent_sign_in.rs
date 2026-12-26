@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use crate::domain::stored::{stored_id, stored_time};
 use crate::entity::agent_sign_in::{ActiveModel, Column, Entity, Model};
-use crate::entity::oauth_client;
+use crate::entity::{agent_sign_in_agent as link, oauth_client};
 use crate::migration::identifiers::Space;
 
 #[derive(Clone, Copy, Debug, DeriveActiveEnum, EnumIter, Eq, PartialEq)]
@@ -83,13 +83,35 @@ impl<C: ConnectionTrait> AgentSignInRepository<'_, C> {
         person: Uuid,
         now: i64,
     ) -> Result<Vec<Model>, DbErr> {
-        Entity::find()
+        Self::live_for_sponsor(tenant, person, now)?
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn live_for_agent(
+        &self,
+        (tenant, person, agent): (Uuid, Uuid, Uuid),
+        now: i64,
+    ) -> Result<Vec<Model>, DbErr> {
+        let links = Query::select()
+            .column(link::Column::AgentSignInId)
+            .from(link::Entity)
+            .and_where(link::Column::TenantId.eq(tenant))
+            .and_where(link::Column::AgentId.eq(agent))
+            .and_where(link::Column::EndedAt.is_null())
+            .to_owned();
+        Self::live_for_sponsor(tenant, person, now)?
+            .filter(Column::Id.in_subquery(links))
+            .all(self.connection)
+            .await
+    }
+
+    fn live_for_sponsor(tenant: Uuid, person: Uuid, now: i64) -> Result<Select<Entity>, DbErr> {
+        Ok(Entity::find()
             .filter(Column::TenantId.eq(tenant))
             .filter(Column::SponsorPersonId.eq(person))
             .filter(Column::EndedAt.is_null())
-            .filter(Column::RefreshExpiresAt.gt(stored_time(now)?))
-            .all(self.connection)
-            .await
+            .filter(Column::RefreshExpiresAt.gt(stored_time(now)?)))
     }
 
     pub async fn read_by_id(&self, id: Uuid) -> Result<Option<Model>, DbErr> {

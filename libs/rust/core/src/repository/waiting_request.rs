@@ -546,17 +546,36 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
         cutoff: i64,
         limit: Option<u64>,
     ) -> Result<Vec<Model>, DbErr> {
-        let query = self.selected(selection).filter(self.waited_on_person());
-        let picks = self.picks(&query).await?;
-        let decided_at = effective_decided_at(self.now, &picks);
+        let (query, decided_at) = self.resolved_since(selection, cutoff).await?;
         query
-            .filter(effective_request_status(self.now, &picks).eq("resolved"))
-            .filter(Expr::expr(decided_at.clone()).gte(stored_time(cutoff)?))
             .order_by_desc(decided_at)
             .order_by_desc(Column::Id)
             .limit(limit)
             .all(self.connection)
             .await
+    }
+
+    pub async fn resolved_count(
+        &self,
+        selection: &WaitingSelection<'_>,
+        cutoff: i64,
+    ) -> Result<u64, DbErr> {
+        let (query, _) = self.resolved_since(selection, cutoff).await?;
+        query.count(self.connection).await
+    }
+
+    async fn resolved_since(
+        &self,
+        selection: &WaitingSelection<'_>,
+        cutoff: i64,
+    ) -> Result<(Select<Entity>, SimpleExpr), DbErr> {
+        let query = self.selected(selection).filter(self.waited_on_person());
+        let picks = self.picks(&query).await?;
+        let decided_at = effective_decided_at(self.now, &picks);
+        let query = query
+            .filter(effective_request_status(self.now, &picks).eq("resolved"))
+            .filter(Expr::expr(decided_at.clone()).gte(stored_time(cutoff)?));
+        Ok((query, decided_at))
     }
 
     #[expect(

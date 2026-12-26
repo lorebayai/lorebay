@@ -400,6 +400,7 @@ const taskDetail = z.object({
   result: taskResult.nullable(),
   result_version: z.number().int(),
   verdicts: z.array(taskVerdict),
+  hears_next_chat: z.literal(true).optional(),
   return_reason: z.string().nullable(),
   return_tag: z.enum(taskReturnTags).nullable(),
   failure: taskFailure.nullable().optional(),

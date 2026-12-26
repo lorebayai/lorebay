@@ -749,7 +749,7 @@ export default async function LinkNoticePage() {
         reader={page.value.viewerId}
         returnPath={address}
       >
-        <Messages areas={["requests", "knowledge"]}>
+        <Messages areas={["requests", "knowledge", "web.requestStepUp"]}>
           <RequestStepUpLost
             token={page.value.token}
             viewerId={page.value.viewerId}
@@ -766,7 +766,7 @@ export default async function LinkNoticePage() {
         returnPath={address}
         reloadOnRestore
       >
-        <Messages areas={["requests", "knowledge"]}>
+        <Messages areas={["requests", "knowledge", "web.requestStepUp"]}>
           <RequestStepUpClient
             initial={page.value.model}
             webBase={page.value.webBase}

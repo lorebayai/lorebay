@@ -94,6 +94,9 @@ pub struct WaitingRequestsPage {
     pub also_decide_count: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resolved: Option<Vec<ResolvedWaitingRequest>>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resolved_today_count: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub counts: Option<BTreeMap<String, u64>>,
 }
@@ -311,6 +314,7 @@ async fn waiting_page(
             also_decide: None,
             also_decide_count: None,
             resolved: None,
+            resolved_today_count: None,
             counts: None,
         });
     }
@@ -355,10 +359,10 @@ async fn waiting_summary(
     let (total, oldest) = repository.head(selection).await?;
     let kinds = repository.kind_counts(selection).await?;
     let also_decide_count = repository.also_count(selection).await?;
-    let (also_decide, resolved) = if read.options.cursor.is_none() {
+    let bands = if read.options.cursor.is_none() {
         waiting_bands(handle, caller, (repository, selection), read, (total, now)).await?
     } else {
-        (None, None)
+        WaitingBands::default()
     };
     let counts = count_waiting_requests_at(handle.transaction(), caller, repository.now)
         .await?
@@ -374,9 +378,10 @@ async fn waiting_summary(
         )),
         items,
         next_cursor,
-        also_decide,
+        also_decide: bands.also_decide,
         also_decide_count: Some(also_decide_count),
-        resolved,
+        resolved: bands.resolved,
+        resolved_today_count: bands.resolved_today_count,
         counts: Some(counts),
     })
 }
@@ -444,6 +449,13 @@ fn local_day_start_millis(now: i64, time_zone: Option<&str>) -> Result<i64, Pers
         .as_millisecond())
 }
 
+#[derive(Default)]
+struct WaitingBands {
+    also_decide: Option<Vec<PersonRequestListItem>>,
+    resolved: Option<Vec<ResolvedWaitingRequest>>,
+    resolved_today_count: Option<u64>,
+}
+
 async fn waiting_bands(
     handle: OperationHandle<'_>,
     caller: &Caller,
@@ -453,13 +465,7 @@ async fn waiting_bands(
     ),
     read: &WaitingRead<'_>,
     (total, now): (u64, i64),
-) -> Result<
-    (
-        Option<Vec<PersonRequestListItem>>,
-        Option<Vec<ResolvedWaitingRequest>>,
-    ),
-    PersonRequestError,
-> {
+) -> Result<WaitingBands, PersonRequestError> {
     let also_rows = repository
         .page(
             selection,
@@ -477,8 +483,9 @@ async fn waiting_bands(
     )
     .await?;
     let settings = &read.state.settings().core.requests;
+    let today = local_day_start_millis(now, read.time_zone)?;
     let cutoff = if total > 0 {
-        local_day_start_millis(now, read.time_zone)?
+        today
     } else {
         (repository.now - settings.answered_shown_for).timestamp_millis()
     };
@@ -489,9 +496,18 @@ async fn waiting_bands(
             (total == 0).then_some(settings.answered_shown),
         )
         .await?;
+    let count = if total > 0 {
+        resolved_rows.len() as u64
+    } else {
+        repository.resolved_count(selection, today).await?
+    };
     let resolved =
         resolved_items((handle, read.state), caller, &resolved_rows, repository.now).await?;
-    Ok((Some(also_decide), Some(resolved)))
+    Ok(WaitingBands {
+        also_decide: Some(also_decide),
+        resolved: Some(resolved),
+        resolved_today_count: Some(count),
+    })
 }
 
 impl WaitingRequestsHead {

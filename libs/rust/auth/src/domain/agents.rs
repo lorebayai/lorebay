@@ -652,6 +652,25 @@ pub async fn audit_agent_names(
         .collect())
 }
 
+/// Whether the agent has a live sign-in and all its live sign-ins are for private chats.
+pub async fn agent_hears_next_chat(
+    database: &lorebay_database::Database,
+    (tenant, person, agent): (&str, &str, &str),
+    now: SystemTime,
+) -> anyhow::Result<bool> {
+    let ids = (
+        require_stored_id(tenant)?,
+        require_stored_id(person)?,
+        require_stored_id(agent)?,
+    );
+    let sign_ins = AgentSignInRepository::builder()
+        .connection(database.connection())
+        .build()
+        .live_for_agent(ids, unix_millis(now)?)
+        .await?;
+    Ok(!sign_ins.is_empty() && sign_ins.iter().all(is_personal_tool))
+}
+
 /// Reads live tool identities without updating activity or storing a tool preference.
 pub async fn live_agent_tools(
     database: &lorebay_database::Database,

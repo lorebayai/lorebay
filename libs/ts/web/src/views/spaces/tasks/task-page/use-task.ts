@@ -207,6 +207,7 @@ export interface TaskPageViewProps extends SceneNavigation {
   canAct?: boolean;
   canCancelTask?: boolean;
   isSponsor?: boolean;
+  hearsNextChat?: boolean;
   ownAgentWork?: boolean;
   canAnswer?: boolean;
   canTakeBackVerdict?: boolean;
@@ -297,7 +298,6 @@ export interface TaskPageViewProps extends SceneNavigation {
   cancelReason?: string;
   cancelPending?: boolean;
   /** The server's sentence to confirm, once it has answered with one. */
-  cancelPreview?: string;
   /** Why the last cancel was refused. */
   cancelError?: string;
   /** Set once the server says the task can't be canceled. */

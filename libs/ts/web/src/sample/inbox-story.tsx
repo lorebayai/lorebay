@@ -1111,6 +1111,7 @@ export function InboxStory({
         settledChanges={settled}
         addressedActivity={addressed}
         updates={activities}
+        head={state === "resolved" ? { resolved: resolved.length } : undefined}
         resolved={resolved.filter(
           ({ request }) => !request || queueMatches(filters, request),
         )}

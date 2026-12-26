@@ -13,6 +13,7 @@ import knowledge from "./knowledge.json";
 import library from "./library.json";
 import outlines from "./outlines.json";
 import people from "./people.json";
+import requestStepUp from "./request-step-up.json";
 import requests from "./requests.json";
 import shell from "./shell.json";
 import spaceManage from "./space-manage.json";
@@ -36,6 +37,7 @@ export default {
   library,
   outlines,
   people,
+  requestStepUp,
   requests,
   shell,
   spaceManage,

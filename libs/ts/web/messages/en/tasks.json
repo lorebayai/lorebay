@@ -1,4 +1,15 @@
 {
+  "hearsNextChat": "\u2068{agent}\u2069 gets your words the next time you open a chat with it.",
+  "hearsNextCall": "\u2068{agent}\u2069 gets your words at its next call.",
+  "cancelTask": {
+    "confirm": "Cancel task",
+    "consequence": "Closes the task. \u2068{agent}\u2069 can keep working.",
+    "consequenceWithNotice": "Closes the task. \u2068{agent}\u2069 can keep working. \u2068{sponsor}\u2069 is told why.",
+    "for": "for",
+    "reason": "Reason (required)",
+    "addReason": "Add a reason to cancel",
+    "keep": "Keep the task"
+  },
   "fileVersion": {
     "draft": "Draft",
     "liveLink": "Live link",

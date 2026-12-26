@@ -700,6 +700,10 @@ pub(crate) struct WaitingResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     resolved: Option<Vec<ResolvedWaitingResponse>>,
+    /// All matching requests resolved since local midnight, including those beyond the preview.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    resolved_today_count: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     counts: Option<BTreeMap<String, u64>>,
@@ -1218,6 +1222,7 @@ impl TryFrom<WaitingRequestsPage> for WaitingResponse {
                 .map(|items| items.into_iter().map(TryInto::try_into).collect())
                 .transpose()?,
             also_decide_count: page.also_decide_count,
+            resolved_today_count: page.resolved_today_count,
             resolved: page
                 .resolved
                 .map(|items| {
