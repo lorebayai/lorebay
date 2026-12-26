@@ -25,7 +25,20 @@ export const sampleGoalStepUp: GoalStepUpModel = {
     space: request.target.space ?? sampleRuleStepUp.oneChange.target.space,
   },
   hears: { kind: "one", name: request.asker.name },
-  preview: request.subject.preview,
+  preview: {
+    ...request.subject.preview,
+    checks: request.subject.preview.checks.map((check) =>
+      check.key === "C-2"
+        ? {
+            ...check,
+            evidence: check.evidence.map((evidence) => ({
+              ...evidence,
+              url: "http://research.example.com/interview-notes",
+            })),
+          }
+        : check,
+    ),
+  },
   canNotYet: true,
   resolution: null,
   decidedAt: null,

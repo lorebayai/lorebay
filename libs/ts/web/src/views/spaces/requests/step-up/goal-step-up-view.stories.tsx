@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
-import { fn } from "storybook/test";
+import { expect, fn } from "storybook/test";
 import { requiredFixture } from "../../../../sample/required-fixture";
 import { sampleNavigation, sharedFrame } from "../../../../sample/frame";
 import {
@@ -70,11 +70,31 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 export const ReviewChecksAndConfirm: Story = {
   name: "Review checks & confirm",
+  play: async ({ canvas, userEvent }) => {
+    const pass = canvas.getByRole("checkbox", { name: "Pass this check" });
+    await expect(pass).not.toHaveAttribute("aria-disabled", "true");
+    await expect(
+      canvas.getByRole("link", { name: "the interview notes" }),
+    ).toHaveAttribute("href", "http://research.example.com/interview-notes");
+    const confirm = canvas.getByRole("button", {
+      name: "Confirm achieved",
+    });
+    await expect(confirm).toHaveAttribute("aria-disabled", "true");
+    pass.focus();
+    await userEvent.keyboard("[Space]");
+    await expect(pass).toBeChecked();
+    await expect(confirm).not.toHaveAttribute("aria-disabled", "true");
+    await userEvent.click(confirm);
+    await expect(
+      canvas.getByLabelText("Password", { exact: true }),
+    ).toBeVisible();
+  },
 };
 export const ReviewChecksAndConfirmPhone: Story = {
   name: "Review checks & confirm on a phone",
   args: { phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
+  play: ReviewChecksAndConfirm.play,
 };
 const password = {
   card: {

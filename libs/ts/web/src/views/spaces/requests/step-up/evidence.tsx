@@ -188,8 +188,7 @@ function proofSource(
     undefined,
     { spaceId },
   );
-  if (href && URL.parse(href)?.protocol === "https:")
-    return { href, local: false };
+  if (href) return { href, local: false };
 }
 
 function proofEvidence(
