@@ -156,7 +156,7 @@ export function VersionSwitcher({
   if (choices.length < 2 || !current) return null;
   const choose = (choice: ResultChoice) => {
     setOpen(false);
-    if (choice.key === current) return;
+    if (choice.key === current.key) return;
     view.chooseChoice(choice);
   };
   const trigger = (
