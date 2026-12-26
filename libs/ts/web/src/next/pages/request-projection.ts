@@ -210,7 +210,7 @@ function buildTarget(
 }
 
 type Said = ReturnType<typeof decisionChannel> & {
-  actor: "you" | "named";
+  actor: "you" | "named" | "someone";
   name: string;
   when: string;
 };
@@ -277,7 +277,7 @@ function buildResolvedState(
   const where = decisionChannel(res);
   const said: Said = {
     ...where,
-    actor: isReader ? "you" : "named",
+    actor: isReader ? "you" : res.by.name.trim() ? "named" : "someone",
     name: res.by.name,
     when,
   };
@@ -306,22 +306,24 @@ function buildResolvedState(
   }
 
   const target = res.not_me;
-  const detail = [
-    t("web.requests.channel.words", where),
-    target?.state === "voided" &&
-      !res.outcome_names_take_back &&
-      t("web.requests.notMe.takenBackBy", {
-        name: `\u2068${target.voided_by.name}\u2069`,
-      }),
-    res.relay?.attribution,
-    res.relay?.quote &&
-      t("web.requests.notMe.said", {
-        name: `\u2068${res.relay.sponsor.name}\u2069`,
-        quote: `\u2068${res.relay.quote}\u2069`,
-      }),
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  const detail =
+    formats(ctx.locale).list(
+      [
+        where.channel !== "none" && t("web.requests.channel.words", where),
+        target?.state === "voided" &&
+          !res.outcome_names_take_back &&
+          t("web.requests.notMe.takenBackBy", {
+            name: `\u2068${target.voided_by.name}\u2069`,
+          }),
+        res.relay?.attribution,
+        res.relay?.quote &&
+          t("web.requests.notMe.said", {
+            name: `\u2068${res.relay.sponsor.name}\u2069`,
+            quote: `\u2068${res.relay.quote}\u2069`,
+          }),
+      ].filter((part): part is string => Boolean(part)),
+      "dot",
+    ) || undefined;
 
   const notMe =
     req.space !== null &&
@@ -575,16 +577,17 @@ export function projectFocusedRequest(
       const beatenByReader = Boolean(
         ctx.reader && req.hold.beaten_by.by.id === ctx.reader,
       );
+      const beatenWhere = decisionChannel(req.hold.beaten_by);
       notice = {
         words: beatenByReader
           ? t("web.requests.notice.answeredByYou")
           : t("web.requests.notice.answeredBy", {
               name: req.hold.beaten_by.by.name,
             }),
-        detail: t(
-          "web.requests.channel.words",
-          decisionChannel(req.hold.beaten_by),
-        ),
+        detail:
+          beatenWhere.channel === "none"
+            ? undefined
+            : t("web.requests.channel.words", beatenWhere),
         when: clockAt(req.hold.beaten_by.at, ctx),
       };
     }
