@@ -1,3 +1,4 @@
+import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { CheckPipsTrack } from "@lorebay/ui/check-pips";
 import { FileThumbnail } from "@lorebay/ui/file-thumbnail";
@@ -26,8 +27,12 @@ export function ResultCard({
   excerpt?: string;
   presentation?: "pips";
 }) {
+  const t = useTranslations();
   const summary = checks
-    ? `Tested · ${String(checks.passed)} of ${String(checks.total)} checked`
+    ? t("web.requests.resultCard.testedSummary", {
+        checked: checks.passed,
+        total: checks.total,
+      })
     : fact;
   if (excerpt !== undefined) {
     return (
@@ -63,10 +68,13 @@ export function ResultCard({
           (presentation === "pips" ? (
             <CheckPipsTrack
               variant="pips"
-              name="Tested"
+              name={t("web.requests.resultCard.tested")}
               items={states.map((state, index) => ({
                 key: String(index + 1),
-                label: `Check ${String(index + 1)}: ${state === "says" ? "reported passing" : state}`,
+                label: t("web.requests.resultCard.checkState", {
+                  index: index + 1,
+                  state,
+                }),
                 state,
               }))}
             />
@@ -75,9 +83,12 @@ export function ResultCard({
           ))}
         {(summary || after) && (
           <span>
-            {summary && <span>{summary}</span>}
-            {summary && after && " · "}
-            {after}
+            {summary && after
+              ? t.rich("web.requests.resultCard.summaryWithAfter", {
+                  summary,
+                  after: () => after,
+                })
+              : (summary ?? after)}
           </span>
         )}
       </span>
@@ -90,7 +101,7 @@ export function ResultCard({
             followRouteLink(event, href, onNavigate);
           }}
         >
-          See the result
+          {t("web.requests.resultCard.seeResult")}
         </Button>
       )}
     </div>

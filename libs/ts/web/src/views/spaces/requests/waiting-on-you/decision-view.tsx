@@ -4,8 +4,11 @@ import { useTranslations } from "#translator";
 import { Button, type ButtonProps } from "@lorebay/ui/button";
 import { CheckPip, CheckPipsTrack } from "@lorebay/ui/check-pips";
 import { DialogFooter } from "@lorebay/ui/dialog";
+import { FieldError } from "@lorebay/ui/field";
+import { useFormats } from "@lorebay/ui/format";
 import { Link } from "@lorebay/ui/link";
 import { isolateValues, LtrValue, DotValues } from "@lorebay/ui/ltr-value";
+import type { Translate } from "@lorebay/ui/messages";
 import { Textarea } from "@lorebay/ui/textarea";
 import { useContext, useId, useRef, useState, type ReactNode } from "react";
 import { isReleased } from "../../../../capabilities";
@@ -34,6 +37,10 @@ import { TermWords } from "./review-evidence";
 import { ResultVerdictActions, type ResultVerdict } from "./result-verdict";
 import css from "./decision-view.module.css";
 
+export function receiptVerbKey(verb: string) {
+  return verb.replaceAll(" ", "_");
+}
+
 export function PaymentEvidence({
   amount,
   payee,
@@ -51,44 +58,48 @@ export function PaymentEvidence({
   focused?: boolean;
   navigation?: RouteNavigation;
 }) {
+  const t = useTranslations();
+  const { list } = useFormats();
   const base = useContext(FrameWebBase);
   const href =
     navigation && target && requestTargetHref(base, navigation, target);
+  const terms = [payee, period].filter((part): part is string => Boolean(part));
   return (
     <div className={css.approval} data-focused={focused || undefined}>
       <div className={css.approvalTerms}>
         <strong>
           <LtrValue>{amount}</LtrValue>
         </strong>
-        <span dir="auto">{[payee, period].filter(Boolean).join(" · ")}</span>
+        <span dir="auto">{list(terms, "dot")}</span>
       </div>
       {gate && (
         <p className={css.evidence} dir="auto">
-          {focused ? (
-            <>
-              {target?.objectKey && (
-                <>
-                  {href ? (
-                    <Link
-                      href={href}
-                      onClick={(event) => {
-                        followRouteLink(event, href, navigation.onNavigate);
-                      }}
-                    >
-                      {target.objectKey}
-                    </Link>
-                  ) : (
-                    target.objectKey
-                  )}{" "}
-                  ·{" "}
-                </>
-              )}
-              <strong>Ask before:</strong>{" "}
-              <q dir="auto">{isolateValues(gate)}</q>
-            </>
-          ) : (
-            isolateValues(gate)
-          )}
+          {focused
+            ? target?.objectKey
+              ? t.rich("web.requests.decisionView.askBeforeGateWithKey", {
+                  key: () =>
+                    href ? (
+                      <Link
+                        href={href}
+                        onClick={(event) => {
+                          followRouteLink(event, href, navigation.onNavigate);
+                        }}
+                      >
+                        {target.objectKey}
+                      </Link>
+                    ) : (
+                      target.objectKey
+                    ),
+                  g: () => isolateValues(gate),
+                  strong: (chunks) => <strong>{chunks}</strong>,
+                  q: (chunks) => <q dir="auto">{chunks}</q>,
+                })
+              : t.rich("web.requests.decisionView.askBeforeGate", {
+                  g: () => isolateValues(gate),
+                  strong: (chunks) => <strong>{chunks}</strong>,
+                  q: (chunks) => <q dir="auto">{chunks}</q>,
+                })
+            : isolateValues(gate)}
         </p>
       )}
     </div>
@@ -102,11 +113,16 @@ export function DecisionEvidence({
   request: Request;
   navigation: RouteNavigation;
 }) {
+  const t = useTranslations();
   const base = useContext(FrameWebBase);
   const { amount, result, target, askBefore, goalFact } = request;
   if (request.achievementChecks?.length)
     return (
-      <ul className={css.checks} data-single aria-label="Checks">
+      <ul
+        className={css.checks}
+        data-single
+        aria-label={t("web.requests.decisionView.checksLabel")}
+      >
         {request.achievementChecks.map(({ key, wording, evidence, source }) => (
           <li key={key}>
             <div className={css.checkWords}>
@@ -115,7 +131,7 @@ export function DecisionEvidence({
               </span>
               <span dir="auto">{source}</span>
               {evidence.length > 0 && (
-                <ul aria-label="Evidence">
+                <ul aria-label={t("web.requests.decisionView.evidenceLabel")}>
                   {evidence.map((line, index) => (
                     <li key={index} dir="auto">
                       {line}
@@ -143,8 +159,13 @@ export function DecisionEvidence({
         <div className={css.approvalTerms}>
           <strong>
             {goalFact.passed === goalFact.total
-              ? `All ${String(goalFact.total)} checks pass`
-              : `${String(goalFact.passed)} of ${String(goalFact.total)} checks pass`}
+              ? t("web.requests.decisionView.allChecksPass", {
+                  total: goalFact.total,
+                })
+              : t("web.requests.decisionView.someChecksPass", {
+                  passed: goalFact.passed,
+                  total: goalFact.total,
+                })}
           </strong>
           {!request.achievement && (
             <CheckPipsTrack
@@ -155,13 +176,20 @@ export function DecisionEvidence({
           )}
           <span>
             <DotValues
-              values={[target.title, goalFact.owner, `Due ${goalFact.due}`]}
+              values={[
+                target.title,
+                goalFact.owner,
+                t("web.requests.decisionView.dueDate", { date: goalFact.due }),
+              ]}
             />
           </span>
         </div>
         {request.achievement && (
           <>
-            <ul className={css.checks} aria-label="Checks">
+            <ul
+              className={css.checks}
+              aria-label={t("web.requests.decisionView.checksLabel")}
+            >
               {request.achievement.checks.map((check) => {
                 const href = allowedRouteHref(
                   base,
@@ -176,23 +204,28 @@ export function DecisionEvidence({
                     <span className={css.checkWords}>
                       <span>{check.text}</span>
                       <span>
-                        {check.by} checked this · {check.when} ·{" "}
-                        {href ? (
-                          <Link
-                            href={href}
-                            onClick={(event) => {
-                              followRouteLink(
-                                event,
-                                href,
-                                navigation.onNavigate,
-                              );
-                            }}
-                          >
-                            {check.proof}
-                          </Link>
-                        ) : (
-                          check.proof
-                        )}
+                        {t.rich("web.requests.decisionView.checkConfirmedBy", {
+                          by: check.by,
+                          when: check.when,
+                          checker: (chunks) => <bdi>{chunks}</bdi>,
+                          proof: () =>
+                            href ? (
+                              <Link
+                                href={href}
+                                onClick={(event) => {
+                                  followRouteLink(
+                                    event,
+                                    href,
+                                    navigation.onNavigate,
+                                  );
+                                }}
+                              >
+                                {check.proof}
+                              </Link>
+                            ) : (
+                              check.proof
+                            ),
+                        })}
                       </span>
                       {check.claim && <span>{check.claim}</span>}
                     </span>
@@ -244,6 +277,7 @@ export type ProvideWords = {
 };
 
 function decisionsFor(
+  t: Translate,
   request: Request,
   isProposal: boolean,
   confirmationWords?: ConfirmationWords,
@@ -261,61 +295,69 @@ function decisionsFor(
       }[];
     }
   | undefined {
-  const asker = request.asker;
+  const asker = `\u2068${request.asker}\u2069`;
   if (request.goalAction === "confirm")
     return {
-      yes: confirmationWords?.confirm ?? "Confirm achieved",
+      yes:
+        confirmationWords?.confirm ??
+        t("web.requests.decisionView.confirmAchieved"),
       verb: "Confirmed",
       answer: "Achieved",
       others: [
         {
-          label: confirmationWords?.notYet ?? "Not yet…",
+          label:
+            confirmationWords?.notYet ??
+            t("web.requests.decisionView.notYetEllipsis"),
           verb: "Not yet",
           form: confirmationWords?.reason ?? {
-            label: "What remains?",
+            label: t("web.requests.decisionView.whatRemains"),
             variant: "required",
             options: [],
-            hint: `${asker} gets your words at its next call.`,
-            submit: "Keep goal open",
+            hint: t("web.requests.decisionView.askerNextCall", { asker }),
+            submit: t("web.requests.decisionView.keepGoalOpen"),
           },
         },
       ],
     };
   if (request.goalAction === "ownership")
     return {
-      yes: "Accept",
+      yes: t("web.requests.decisionView.accept"),
       verb: "Accepted",
       answer: "Goal ownership",
       others: [
-        { label: "Decline", verb: "Declined", answer: "Goal ownership" },
+        {
+          label: t("web.requests.decisionView.decline"),
+          verb: "Declined",
+          answer: "Goal ownership",
+        },
       ],
     };
   if (request.goalAction === "proposal")
     return {
-      yes: "Approve proposal",
+      yes: t("web.requests.decisionView.approveProposal"),
       verb: "Approved",
       answer: request.target.title,
       others: [
         {
-          label: "Decline…",
+          label: t("web.requests.decisionView.declineEllipsis"),
           verb: "Declined",
           form: {
-            label: "Why decline?",
+            label: t("web.requests.decisionView.whyDecline"),
             variant: "optional",
             options: [],
-            submit: "Decline proposal",
+            submit: t("web.requests.decisionView.declineProposal"),
           },
         },
       ],
     };
   if (isProposal)
     return {
-      yes: "Approve change",
+      yes: t("web.requests.decisionView.approveChange"),
       verb: "Approved",
       answer: request.target.title,
       others: [
         {
-          label: "Decline change",
+          label: t("web.requests.decisionView.declineChange"),
           verb: "Declined",
           answer: request.target.title,
         },
@@ -325,22 +367,44 @@ function decisionsFor(
     const values = [request.amount, request.payee && `to ${request.payee}`]
       .filter(Boolean)
       .join(" ");
+    const yes =
+      paymentWords?.approve ??
+      (request.amount && request.payee
+        ? t("web.requests.decisionView.approveAmountPayee", {
+            amount: request.amount,
+            payee: `\u2068${request.payee}\u2069`,
+          })
+        : request.amount
+          ? t("web.requests.decisionView.approveAmount", {
+              amount: request.amount,
+            })
+          : request.payee
+            ? t("web.requests.decisionView.approvePayee", {
+                payee: `\u2068${request.payee}\u2069`,
+              })
+            : t("web.requests.decisionView.approve"));
     return {
-      yes: paymentWords?.approve ?? (values ? `Approve ${values}` : "Approve"),
+      yes,
       verb: "Approved",
       answer:
         (!paymentWords && values) ||
         (shownTarget(request.target)?.title ?? request.question),
       others: [
         {
-          label: paymentWords?.decline ?? "Decline…",
+          label:
+            paymentWords?.decline ??
+            t("web.requests.decisionView.declineEllipsis"),
           verb: "Declined",
           form: paymentWords?.reason ?? {
-            label: "Why decline?",
+            label: t("web.requests.decisionView.whyDecline"),
             variant: "optional",
             options: [],
-            placeholder: `Goes back to ${asker}`,
-            submit: request.amount ? "Decline payment" : "Decline approval",
+            placeholder: t("web.requests.decisionView.goesBackTo", { asker }),
+            submit: t(
+              request.amount
+                ? "web.requests.decisionView.declinePayment"
+                : "web.requests.decisionView.declineApproval",
+            ),
           },
         },
       ],
@@ -368,7 +432,9 @@ function ProvideAnswer({
   density?: ButtonProps["density"];
   children?: SplitDecisionLayout;
 }) {
+  const t = useTranslations();
   const [text, setText] = useState("");
+  const [invalidSubmit, setInvalidSubmit] = useState(false);
   const id = useId();
   const formId = useId();
   const actions = (
@@ -386,26 +452,37 @@ function ProvideAnswer({
         density={density}
         disabled={!text.trim()}
       >
-        {words?.send ?? `Send to ${request.asker}`}
+        {words?.send ??
+          t("web.requests.decisionView.sendTo", {
+            asker: `\u2068${request.asker}\u2069`,
+          })}
       </Button>
     </ActionRow>
   );
   const fields = (
     <form
       id={children ? formId : undefined}
+      noValidate
       className={css.editor}
       onSubmit={(event) => {
         event.preventDefault();
-        if (text.trim()) decide("Provided", text.trim());
+        if (!text.trim()) {
+          setInvalidSubmit(true);
+          return;
+        }
+        decide("Provided", text.trim());
       }}
     >
-      <label htmlFor={id}>{words?.field ?? "Text or a link"}</label>
+      <label htmlFor={id}>
+        {words?.field ?? t("web.requests.decisionView.textOrLink")}
+      </label>
       <Textarea
         id={id}
         rows={2}
         required
         value={text}
         onChange={(event) => {
+          if (invalidSubmit) setInvalidSubmit(false);
           setText(event.target.value);
         }}
         onKeyDown={(event) => {
@@ -420,6 +497,11 @@ function ProvideAnswer({
           event.currentTarget.form?.requestSubmit();
         }}
       />
+      {invalidSubmit && !text.trim() && (
+        <FieldError role="alert">
+          {t("web.requests.decisionView.provideRequired")}
+        </FieldError>
+      )}
       {!children && actions}
     </form>
   );
@@ -464,12 +546,14 @@ function takenOver(request: Request, href: string | undefined) {
 }
 
 export function hasDecisionActions({
+  t,
   request,
   navigation,
   isDecisionAllowed = () => true,
   presentation,
   base = "",
 }: {
+  t: Translate;
   request: Request;
   navigation: RouteNavigation;
   isDecisionAllowed?: (verb: string) => boolean;
@@ -479,7 +563,7 @@ export function hasDecisionActions({
   const href = stepUpHandoffHref(base, request, navigation);
   if (takenOver(request, href)) return Boolean(href);
   if (request.goalAction === "provide") return isDecisionAllowed("Provided");
-  const decisions = decisionsFor(request, presentation === "proposal");
+  const decisions = decisionsFor(t, request, presentation === "proposal");
   if (!decisions)
     return (
       isDecisionAllowed("Accepted") ||
@@ -555,7 +639,7 @@ export function DecisionActions({
       variant="primary"
       size={size}
     >
-      {handoffLabel ?? "Continue to approval"}
+      {handoffLabel ?? t("web.requests.decisionView.continueToApproval")}
     </Button>
   );
   const finish = (actions: ReactNode, fields?: ReactNode) =>
@@ -609,6 +693,7 @@ export function DecisionActions({
   }
 
   const decisions = decisionsFor(
+    t,
     request,
     presentation === "proposal",
     confirmationWords,
@@ -622,6 +707,10 @@ export function DecisionActions({
     };
     const review =
       request.review?.kind === "result" ? request.review.task : undefined;
+    const checked = review
+      ? review.result.verified.filter(({ state }) => state === "checked").length
+      : 0;
+    const total = review ? review.result.verified.length : 0;
     const hidden = review
       ? new Set(
           review.result.deliverables
@@ -631,16 +720,16 @@ export function DecisionActions({
       : 0;
     const meta = (
       <>
-        {review?.verified_count.trim() && (
+        {review && total > 0 && (
           <p className={css.evidence}>
-            {t("web.requests.decisionView.reviewTested", {
-              count: review.verified_count,
-            })}
+            {t("web.requests.decisionView.reviewTested", { checked, total })}
           </p>
         )}
         {hidden > 0 && (
           <p className={css.evidence}>
-            {hidden} {hidden === 1 ? "file has" : "files have"} hidden text.
+            {t("web.requests.decisionView.filesWithHiddenText", {
+              count: hidden,
+            })}
           </p>
         )}
       </>
@@ -657,7 +746,9 @@ export function DecisionActions({
         handoff={handoff}
         acceptLabel={
           request.review?.kind === "result"
-            ? `Accept version ${String(request.review.task.result.version)}`
+            ? t("web.requests.decisionView.acceptVersion", {
+                version: request.review.task.result.version,
+              })
             : undefined
         }
         canRequestChanges={isDecisionAllowed(verbs.changes)}

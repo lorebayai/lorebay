@@ -107,12 +107,20 @@ export function KnowledgeReview({
                     <span>{title}</span>
                     <span data-settled={outcome ? "" : undefined}>
                       {outcome
-                        ? [outcome.verb, outcome.reason]
-                            .filter(Boolean)
-                            .join(" · ")
-                        : seen
-                          ? "Viewed"
-                          : "Not viewed"}
+                        ? t.rich(
+                            "web.requests.knowledgeReview.settledOutcome",
+                            {
+                              verb: outcome.verb,
+                              hasReason: outcome.reason ? "yes" : "no",
+                              reason: outcome.reason,
+                              v: (chunks) => <bdi>{chunks}</bdi>,
+                            },
+                          )
+                        : t(
+                            seen
+                              ? "web.requests.knowledgeReview.viewed"
+                              : "web.requests.knowledgeReview.notViewed",
+                          )}
                     </span>
                   </span>
                 </AccordionTrigger>
@@ -143,11 +151,13 @@ export function KnowledgeReview({
                   (declining === id && reject ? (
                     <ReasonForm
                       form={{
-                        label: "Why decline?",
+                        label: t("web.requests.decisionView.whyDecline"),
                         variant: "optional",
                         options: declineKnowledge(t),
-                        placeholder: `Goes back to ${asker}`,
-                        submit: "Decline change",
+                        placeholder: t("web.requests.decisionView.goesBackTo", {
+                          asker: `\u2068${asker}\u2069`,
+                        }),
+                        submit: t("web.requests.knowledgeReview.declineChange"),
                       }}
                       size="compact"
                       phone={phone}
@@ -170,7 +180,7 @@ export function KnowledgeReview({
                     <div className={css.actions} data-change>
                       {accept && (
                         <Button size="sm" onClick={accept}>
-                          Approve
+                          {t("web.requests.knowledgeReview.approve")}
                         </Button>
                       )}
                       {reject && (
@@ -181,7 +191,7 @@ export function KnowledgeReview({
                             setDeclining(id);
                           }}
                         >
-                          Decline…
+                          {t("web.requests.decisionView.declineEllipsis")}
                         </Button>
                       )}
                       {!seen && (
@@ -192,7 +202,7 @@ export function KnowledgeReview({
                             view(id);
                           }}
                         >
-                          Mark viewed
+                          {t("web.requests.knowledgeReview.markViewed")}
                         </Button>
                       )}
                     </div>
@@ -238,6 +248,7 @@ export function ChangeActions({
   className?: string;
   progressClassName?: string;
 }) {
+  const t = useTranslations();
   const progressId = useId();
   const keyboardReview = useRef(false);
   const open = changes.filter(({ id }) => !settled[id]);
@@ -261,7 +272,10 @@ export function ChangeActions({
       aria-live="polite"
       data-progress
     >
-      {seen} of {changes.length} viewed
+      {t("web.requests.knowledgeReview.progress", {
+        seen,
+        total: changes.length,
+      })}
     </span>
   );
   return (
@@ -292,11 +306,15 @@ export function ChangeActions({
           {ready
             ? (approvalLabel ??
               (open.length === changes.length
-                ? `Approve all ${String(changes.length)}`
+                ? t("web.requests.knowledgeReview.approveAll", {
+                    count: changes.length,
+                  })
                 : open.length > 1
-                  ? `Approve the other ${String(open.length)}`
-                  : "Approve the last one"))
-            : "Next change"}
+                  ? t("web.requests.knowledgeReview.approveOther", {
+                      count: open.length,
+                    })
+                  : t("web.requests.knowledgeReview.approveLastOne")))
+            : t("web.requests.knowledgeReview.nextChange")}
         </Button>
       )}
       {!dialog && progress}

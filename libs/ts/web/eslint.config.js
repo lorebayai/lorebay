@@ -13,7 +13,8 @@ const unconverted = [
   "src/next/pages/{task,task-*,tasks,tasks-data,tasks-loading,tasks-people}.ts{,x}",
   //
   //
-  "src/views/spaces/requests/**",
+  "src/views/spaces/requests/*.{ts,tsx}",
+  "src/views/spaces/requests/{focused-request,hand-off,own-agent-approval,step-up,waiting-on-people}/**",
   //
   "src/next/pages/focused-request*",
   //

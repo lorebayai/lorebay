@@ -72,7 +72,7 @@ export function ResultVerdictActions({
   focused,
   canAccept = true,
   handoff,
-  acceptLabel = "Accept result",
+  acceptLabel,
   canRequestChanges = true,
   canDecline = true,
   editorKeys,
@@ -118,14 +118,22 @@ export function ResultVerdictActions({
       <ReasonForm
         key={editorKeys?.changes ?? "changes"}
         form={{
-          label: compactTaskKey
-            ? "Why are you requesting changes?"
-            : "What should change?",
+          label: t(
+            compactTaskKey
+              ? "web.requests.resultVerdict.whyRequestChanges"
+              : "web.requests.resultVerdict.whatShouldChange",
+          ),
           variant: "required",
           options: changeTags(t),
-          placeholder: "Say it in your own words",
-          hint: `${asker} gets your words at its next call.`,
-          submit: compactTaskKey ? "Request changes" : "Send changes",
+          placeholder: t("web.requests.resultVerdict.ownWordsPlaceholder"),
+          hint: t("web.requests.decisionView.askerNextCall", {
+            asker: `\u2068${asker}\u2069`,
+          }),
+          submit: t(
+            compactTaskKey
+              ? "web.requests.resultVerdict.requestChanges"
+              : "web.requests.resultVerdict.sendChanges",
+          ),
           written: true,
         }}
         phone={phone}
@@ -139,7 +147,11 @@ export function ResultVerdictActions({
         stickyFooter={stickyFooter}
         confirmation={
           confirmation && !compactTaskKey
-            ? { blockedLabel: "Write what should change" }
+            ? {
+                blockedLabel: t(
+                  "web.requests.resultVerdict.writeWhatShouldChange",
+                ),
+              }
             : undefined
         }
         dialog={dialog}
@@ -166,16 +178,22 @@ export function ResultVerdictActions({
       <ReasonForm
         key={editorKeys?.decline ?? "decline"}
         form={{
-          label: compactTaskKey
-            ? "Why are you declining this result?"
-            : "Why decline?",
+          label: t(
+            compactTaskKey
+              ? "web.requests.resultVerdict.whyDeclineResult"
+              : "web.requests.resultVerdict.whyDecline",
+          ),
           variant: "required",
           options: declineResult(t),
           choiceRequired: boundDecline,
-          placeholder: boundDecline ? undefined : "Say it in your own words",
-          duplicatePlaceholder: "Which task? Enter its task key",
+          placeholder: boundDecline
+            ? undefined
+            : t("web.requests.resultVerdict.ownWordsPlaceholder"),
+          duplicatePlaceholder: t(
+            "web.requests.resultVerdict.duplicateTaskPlaceholder",
+          ),
           duplicateKind: "task",
-          submit: "Decline result",
+          submit: t("web.requests.resultVerdict.declineResult"),
         }}
         phone={phone}
         stacked={focused || actionSize ? stacked : undefined}
@@ -189,7 +207,12 @@ export function ResultVerdictActions({
         stickyFooter={stickyFooter}
         confirmation={
           confirmation && !compactTaskKey
-            ? { blockedLabel: "Add a reason to decline", tone: "danger" }
+            ? {
+                blockedLabel: t(
+                  "web.requests.resultVerdict.addReasonToDecline",
+                ),
+                tone: "danger",
+              }
             : undefined
         }
         dialog={dialog}
@@ -234,7 +257,7 @@ export function ResultVerdictActions({
             onDecide("accepted", undefined, event.detail > 0);
           }}
         >
-          {acceptLabel}
+          {acceptLabel ?? t("web.requests.resultVerdict.acceptResult")}
         </Button>
       )}
       {canRequestChanges && (
@@ -248,7 +271,7 @@ export function ResultVerdictActions({
             setMode("changes");
           }}
         >
-          Request changes…
+          {t("web.requests.resultVerdict.requestChangesEllipsis")}
         </Button>
       )}
       {canDecline && (
@@ -262,7 +285,7 @@ export function ResultVerdictActions({
             setMode("decline");
           }}
         >
-          Decline…
+          {t("web.requests.resultVerdict.declineEllipsis")}
         </Button>
       )}
     </ActionRow>
