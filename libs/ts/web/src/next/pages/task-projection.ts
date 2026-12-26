@@ -211,6 +211,18 @@ function extraWaitingRequests(task: TaskDetail, primaryRequestId?: string) {
     : [];
 }
 
+function goalFacts(t: Translate, task: TaskDetail): Fact[] {
+  return task.goal
+    ? [
+        {
+          id: "goal",
+          label: t("web.tasks.goalPicker.label"),
+          value: `${task.goal.key} · ${task.goal.title}`,
+        },
+      ]
+    : [];
+}
+
 function taskFacts(
   t: Translate,
   task: TaskDetail,
@@ -222,15 +234,7 @@ function taskFacts(
   const { name: agent, harness } = taskAgent(task);
   const extraWaits = extraWaitingRequests(task, primaryRequestId);
   return [
-    ...(task.goal
-      ? [
-          {
-            id: "goal",
-            label: t("web.tasks.goalPicker.label"),
-            value: `${task.goal.key} · ${task.goal.title}`,
-          },
-        ]
-      : []),
+    ...goalFacts(t, task),
     ...(agent
       ? [{ id: "agent", label: "Agent", value: agent, who: agent, harness }]
       : []),
@@ -967,6 +971,7 @@ export function projectTask(
       agents.map((name) => [name, { agent: true }]),
     );
     const facts: Fact[] = [
+      ...goalFacts(t, task),
       {
         id: "agent",
         label: "Agent",

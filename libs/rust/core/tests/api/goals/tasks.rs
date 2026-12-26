@@ -1255,7 +1255,7 @@ async fn get_goal_keeps_task_read_failure_source() {
     .await;
 }
 
-struct HideGoalReads;
+struct HideGoalReads(String);
 
 impl CallerPolicy for HideGoalReads {
     fn permissions<'a>(
@@ -1271,8 +1271,11 @@ impl CallerPolicy for HideGoalReads {
         _: &'a DatabaseTransaction,
         call: &'a CallContext<'a>,
     ) -> BoxFuture<'a, anyhow::Result<Allowance>> {
+        let hidden_id = self.0.clone();
         Box::pin(async move {
-            if matches!(call.operation, CallOperation::Read("get_goal")) {
+            if matches!(call.operation, CallOperation::Read("get_goal"))
+                && matches!(call.target, CallTarget::Object(TargetKind::Goal, id) if id == hidden_id)
+            {
                 return Ok(Allowance::Refused(Refusal {
                     kind: RefusalKind::Rule,
                     code: "access.role_not_allowed",
@@ -1292,7 +1295,7 @@ async fn change_task_refuses_unreadable_destination_goal() {
         let goal = set(f, &f.person, SPACE, input()).await.unwrap();
         let task = start(&f.state, &f.agent, SPACE, "Unfiled work", None).await;
         let hidden = f.state_with(Gates {
-            caller_policy: Some(Arc::new(HideGoalReads)),
+            caller_policy: Some(Arc::new(HideGoalReads(goal.id.to_string()))),
             ..Gates::default()
         });
         let err = hidden

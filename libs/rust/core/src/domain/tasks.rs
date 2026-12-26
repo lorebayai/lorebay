@@ -25,7 +25,7 @@ use super::comments::lock_task_pins_and_comments;
 use super::goals::{GoalQuery, list_goals};
 use super::id::{decode_task_id, encode_task_id, primary_key, random_task_id};
 use super::key::{KeyKind, format_key};
-use super::live::{ReadRecord, can_read_live_task, readable_live_tasks, readable_records};
+use super::live::{can_read_live_task, readable_live_tasks};
 use super::pagination::{
     Page, PageOptions, PageSizeError, cursor_binding, decode_keyset, encode_keyset,
 };
@@ -34,6 +34,7 @@ use super::record_deletion::{DeletedRecord, RecordDeletion};
 use super::short_links::{LinkKind, request_short_link, reserve_link_token, short_link};
 use super::space_access::{
     AuthorizedSpace, READ_ROLES, SpaceAccessError, WRITE_ROLES, check_active_person, check_space,
+    read_operation_allowed,
 };
 use super::space_files::FileVisibility;
 use super::spaces::{SpaceIdentity, space_identity};
@@ -1299,15 +1300,15 @@ async fn apply_goal_change(
                 Some(row) => row,
                 None => return Err(missing_goal_error(tx, task.space_id, reference).await?),
             };
-            let allowed = visible_goal_ids(
-                write.state(),
+            let allowed = read_operation_allowed(
                 tx,
+                write.state(),
                 caller,
-                (task.tenant_id, task.space_id),
-                from_ref(&target.id),
+                CallTarget::Object(TargetKind::Goal, &target.id.to_string()),
+                "get_goal",
             )
             .await?;
-            if !allowed.contains(&target.id) {
+            if !allowed {
                 return Err(missing_goal_error(tx, task.space_id, reference).await?);
             }
             Some(target.id)
@@ -1335,35 +1336,6 @@ async fn apply_goal_change(
     }
     task.goal_id = target_id;
     Ok(())
-}
-
-async fn visible_goal_ids(
-    state: &LibraryState,
-    tx: &DatabaseTransaction,
-    caller: &Caller,
-    (tenant_id, space_id): (Uuid, Uuid),
-    ids: &[Uuid],
-) -> anyhow::Result<HashSet<Uuid>> {
-    if ids.is_empty() {
-        return Ok(HashSet::new());
-    }
-    let records = ids
-        .iter()
-        .map(|id| ReadRecord {
-            tenant_id,
-            space_id,
-            id: *id,
-            target_id: id.to_string(),
-        })
-        .collect();
-    readable_records(
-        state,
-        tx,
-        Some(caller),
-        ("get_goal", TargetKind::Goal),
-        records,
-    )
-    .await
 }
 
 async fn missing_goal_error(
