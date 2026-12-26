@@ -113,13 +113,12 @@ export function SettingsSecurityClient({
       setDialog({
         kind: "password",
         isNew: passwordIsNew,
-        passwordRule,
       });
     });
     return () => {
       active = false;
     };
-  }, [passwordChangeEnabled, passwordIsNew, passwordRule, resumePasswordKey]);
+  }, [passwordChangeEnabled, passwordIsNew, resumePasswordKey]);
 
   const closeDialog = () => {
     if (submittingRef.current || secondStep.busy()) return;
@@ -149,7 +148,6 @@ export function SettingsSecurityClient({
       setDialog({
         kind: "password",
         isNew: change.isNew,
-        passwordRule,
       });
     } else if (change.kind === "sign-out") {
       setDialog({ kind: "sign-out" });
@@ -381,6 +379,24 @@ export function SettingsSecurityClient({
       });
   };
 
+  const passwordDetailIsCurrent = passwordRefusal?.scope === scope;
+  const currentDialog =
+    dialog?.kind === "password"
+      ? {
+          ...dialog,
+          passwordRule,
+          errorIsRule: passwordDetailIsCurrent && dialog.errorIsRule,
+          error: passwordRefusal
+            ? (refusalText(t, {
+                messageKey: passwordRefusal.messageKey,
+                detail: passwordDetailIsCurrent
+                  ? passwordRefusal.detail
+                  : undefined,
+              }) ?? t("web.account.security.password.failed"))
+            : undefined,
+        }
+      : dialog;
+
   return (
     <PersonalSection title={title}>
       {({ compact, offline, frame, guardChange, webBase }) => (
@@ -397,21 +413,7 @@ export function SettingsSecurityClient({
           requiredBy={requiredBy}
           tokenCount={0}
           showSecurityEmails={showSecurityEmails}
-          dialog={
-            dialog?.kind === "password" && passwordRefusal
-              ? {
-                  ...dialog,
-                  error:
-                    refusalText(t, {
-                      messageKey: passwordRefusal.messageKey,
-                      detail:
-                        passwordRefusal.scope === scope
-                          ? passwordRefusal.detail
-                          : undefined,
-                    }) ?? t("web.account.security.password.failed"),
-                }
-              : dialog
-          }
+          dialog={currentDialog}
           feedback={typeof feedback === "object" ? t(feedback.key) : feedback}
           onOpen={openChange}
           onClose={closeDialog}
