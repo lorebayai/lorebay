@@ -216,3 +216,55 @@
 .page[data-compact] .exportMeter {
   inline-size: min(var(--meter-compact-width), 100%);
 }
+
+@container settings-row (width <= 440px) {
+  .exportRow.exportRow:has(.rowActions > :nth-child(2))
+    [data-slot="settings-row-content"] {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "label"
+      "value"
+      "action";
+    row-gap: var(--space-xs);
+    padding-block-end: var(--space-sm);
+  }
+
+  .exportRow.exportRow:has(.rowActions > :nth-child(2))
+    [data-slot="settings-row-action"] {
+    justify-self: stretch;
+    max-inline-size: 100%;
+    margin-block-start: var(--space-2xs);
+  }
+
+  .exportRow .rowActions:has(> :nth-child(2)) {
+    flex-direction: column-reverse;
+    align-items: stretch;
+    inline-size: 100%;
+  }
+}
+
+.page[data-compact]
+  .exportRow.exportRow:has(.rowActions > :nth-child(2))
+  [data-slot="settings-row-content"] {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas:
+    "label"
+    "value"
+    "action";
+  row-gap: var(--space-xs);
+  padding-block-end: var(--space-sm);
+}
+
+.page[data-compact]
+  .exportRow.exportRow:has(.rowActions > :nth-child(2))
+  [data-slot="settings-row-action"] {
+  justify-self: stretch;
+  max-inline-size: 100%;
+  margin-block-start: var(--space-2xs);
+}
+
+.page[data-compact] .exportRow .rowActions:has(> :nth-child(2)) {
+  flex-direction: column-reverse;
+  align-items: stretch;
+  inline-size: 100%;
+}

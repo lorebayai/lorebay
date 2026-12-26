@@ -1525,6 +1525,17 @@ export function SpaceSettingsClient({
     },
   };
 
+  const exportExpired =
+    spaceExport?.state === "ready" &&
+    spaceExport.expires_at !== null &&
+    Date.parse(spaceExport.expires_at) <= now;
+  const exportReady =
+    isOwner &&
+    !exportError &&
+    !exportConflict &&
+    spaceExport?.state === "ready" &&
+    !exportExpired;
+
   let viewConfirmation: SpaceSettingsConfirmation | undefined;
   if (confirmation?.kind === "archive" && mayArchive) {
     const { id, counts, error } = confirmation;
@@ -1654,7 +1665,14 @@ export function SpaceSettingsClient({
       intent: "export",
       title: t("web.spaceManage.spaceExport.dialogTitle", { name: space.name }),
       description: t("web.spaceManage.spaceExport.dialogDescription"),
-      children: <p>{t("web.spaceManage.spaceExport.dialogNote")}</p>,
+      children: exportReady ? (
+        <>
+          <p>{t("web.spaceManage.spaceExport.dialogNote")}</p>
+          <p>{t("web.spaceManage.spaceExport.dialogReplaceNote")}</p>
+        </>
+      ) : (
+        <p>{t("web.spaceManage.spaceExport.dialogNote")}</p>
+      ),
       label: t("web.spaceManage.spaceExport.dialogConfirm"),
       cancelLabel: t("web.spaceManage.spaceExport.dialogCancel"),
       pending: pending?.kind === "export",
@@ -1804,10 +1822,6 @@ export function SpaceSettingsClient({
         {t("web.spaceManage.spaceExport.action")}
       </Button>
     );
-    const expired =
-      spaceExport?.state === "ready" &&
-      spaceExport.expires_at !== null &&
-      Date.parse(spaceExport.expires_at) <= now;
     if (exportError) {
       exportRow = {
         id: "export",
@@ -1847,7 +1861,7 @@ export function SpaceSettingsClient({
           ? t("web.spaceManage.spaceExport.refreshError")
           : t("web.spaceManage.spaceExport.runningHint"),
       };
-    } else if (spaceExport?.state === "ready" && !expired) {
+    } else if (spaceExport?.state === "ready" && !exportExpired) {
       const fmt = formats(locale, timeZone);
       const size =
         spaceExport.size !== null ? fmt.size(spaceExport.size) : undefined;
@@ -1872,26 +1886,29 @@ export function SpaceSettingsClient({
         value,
         hint: t("web.spaceManage.spaceExport.readyHint"),
         action: (
-          <Button
-            variant="secondary"
-            size="page-action"
-            leadingIcon={Download}
-            render={
-              <a
-                href={exportDownloadHref(
-                  webBase,
-                  spaceExport.id,
-                  namespace.id,
-                  space.id,
-                )}
-              />
-            }
-          >
-            {t("web.spaceManage.spaceExport.download")}
-          </Button>
+          <>
+            {startAction}
+            <Button
+              variant="primary"
+              size="page-action"
+              leadingIcon={Download}
+              render={
+                <a
+                  href={exportDownloadHref(
+                    webBase,
+                    spaceExport.id,
+                    namespace.id,
+                    space.id,
+                  )}
+                />
+              }
+            >
+              {t("web.spaceManage.spaceExport.download")}
+            </Button>
+          </>
         ),
       };
-    } else if (expired) {
+    } else if (exportExpired) {
       exportRow = {
         id: "export",
         label: t("web.spaceManage.spaceExport.label"),

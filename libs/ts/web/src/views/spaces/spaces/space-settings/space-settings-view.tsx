@@ -799,6 +799,7 @@ function Section({
             <SettingsRow
               ref={row.id === "visibility" ? visibilityRow : undefined}
               tabIndex={row.id === "visibility" ? -1 : undefined}
+              className={row.id === "export" ? css.exportRow : undefined}
               variant="profile"
               stackValue={row.id === "export"}
               label={row.label}

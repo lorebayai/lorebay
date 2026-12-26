@@ -662,14 +662,17 @@ function SpaceSettingsScenario({
             ),
             hint: englishTranslator("web.spaceManage.spaceExport.readyHint"),
             action: (
-              <Button
-                variant="secondary"
-                size="page-action"
-                leadingIcon={Download}
-                render={<a href="#export-download" />}
-              >
-                {englishTranslator("web.spaceManage.spaceExport.download")}
-              </Button>
+              <>
+                {exportAction}
+                <Button
+                  variant="primary"
+                  size="page-action"
+                  leadingIcon={Download}
+                  render={<a href="#export-download" />}
+                >
+                  {englishTranslator("web.spaceManage.spaceExport.download")}
+                </Button>
+              </>
             ),
           }
         : exportState === "other"
@@ -1128,9 +1131,21 @@ function SpaceSettingsScenario({
         description: englishTranslator(
           "web.spaceManage.spaceExport.dialogDescription",
         ),
-        children: (
-          <p>{englishTranslator("web.spaceManage.spaceExport.dialogNote")}</p>
-        ),
+        children:
+          exportState === "ready" ? (
+            <>
+              <p>
+                {englishTranslator("web.spaceManage.spaceExport.dialogNote")}
+              </p>
+              <p>
+                {englishTranslator(
+                  "web.spaceManage.spaceExport.dialogReplaceNote",
+                )}
+              </p>
+            </>
+          ) : (
+            <p>{englishTranslator("web.spaceManage.spaceExport.dialogNote")}</p>
+          ),
         label: englishTranslator("web.spaceManage.spaceExport.dialogConfirm"),
         cancelLabel: englishTranslator(
           "web.spaceManage.spaceExport.dialogCancel",
