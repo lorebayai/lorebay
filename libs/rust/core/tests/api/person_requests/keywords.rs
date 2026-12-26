@@ -5,6 +5,7 @@ use lorebay_core::{
     ask_approval, ask_question, create_space_as_owner, decline_request, finish_task,
     list_person_requests, submit_person_request,
 };
+use lorebay_http::PageSizes;
 use serde_json::json;
 
 use super::knowledge_proposals::assert_requests_found;
@@ -106,7 +107,7 @@ async fn assert_declined_approval(f: &Fixture) -> anyhow::Result<()> {
             &f.state,
             &f.person,
             SPACE,
-            PageOptions::new(None, None)?,
+            PageOptions::new(None, None, PageSizes::default())?,
             PersonRequestFilters::new(status, Some("OLAND".into()))?,
         )
         .await?;
@@ -154,7 +155,7 @@ async fn assert_word_isolation(f: &Fixture) -> anyhow::Result<()> {
         &f.state,
         &reader,
         SPACE,
-        PageOptions::new(None, None)?,
+        PageOptions::new(None, None, PageSizes::default())?,
         PersonRequestFilters::new(None, Some("hiddenword".into()))?,
     )
     .await?;
