@@ -4600,16 +4600,16 @@ def _claude_source_ref(source: Any) -> str | None:
         return None
     kind = source.get("source")
     if kind == "git":
-        if source.get("url") not in PLUGIN_REPO_URLS:
+        url = source.get("url")
+        if not isinstance(url, str) or url not in PLUGIN_REPO_URLS:
             return None
     elif kind == "github":
-        if source.get("repo") != PLUGIN_GITHUB_SLUG:
+        repo = source.get("repo")
+        if not isinstance(repo, str) or repo != PLUGIN_GITHUB_SLUG:
             return None
     else:
         return None
-    ref = source.get("ref")
-    if ref is None:
-        return "main"
+    ref = source.get("ref", "main")
     return ref if isinstance(ref, str) else None
 
 
@@ -4878,8 +4878,9 @@ def _update_claude_plugin(
 
     update = [claude_bin, "plugin", "update", "lorebay@lorebay"]
     if old_ref == new_ref:
-        ok = (not refresh_marketplace or _run_plugin_cli([claude_bin, "plugin", "marketplace", "update", "lorebay"]))
-        ok = ok and _run_plugin_cli(update)
+        marketplace_ok = not refresh_marketplace or _run_plugin_cli(
+            [claude_bin, "plugin", "marketplace", "update", "lorebay"]
+        )
     else:
         cancelled = False
 
@@ -4914,8 +4915,9 @@ def _update_claude_plugin(
         ):
             print(PLUGIN_CHANGED_LINE, flush=True)
             return 1
-        ok = not cancelled and add_ok and cache_ref == new_ref and _run_plugin_cli(update)
+        marketplace_ok = not cancelled and add_ok and cache_ref == new_ref
 
+    ok = marketplace_ok and _installed_ref("claude") == new_ref and _run_plugin_cli(update)
     print(PLUGIN_UPDATED_LINE if ok else PLUGIN_NOT_UPDATED_LINE, flush=True)
     return 0 if ok else 1
 

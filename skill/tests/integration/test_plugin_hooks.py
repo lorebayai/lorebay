@@ -6459,7 +6459,7 @@ class PluginUpdateOfferTests(unittest.TestCase):
             self.assertNotIn("A newer Lorebay plugin is ready", ctx)
             self.assertFalse(_state_file("codex", state_dir, "plugin_offer").exists())
 
-    def _claude_move_fixture(self, tmp, added_entry, add_exit=0, unreadable=None):
+    def _claude_move_fixture(self, tmp, added_entry, add_exit=0, invalid_file=None):
         tmp = Path(tmp)
         env, _ = _setup_claude_env(tmp / "home", f"http://127.0.0.1:1{ACME_MCP}")
         root = self._install_copy("claude", env, "0.1.4+202612261000.aaaaaaaa", "v0.1.4")
@@ -6480,8 +6480,10 @@ class PluginUpdateOfferTests(unittest.TestCase):
             "    installed = json.loads(cache.read_text())\n"
             "    installed['lorebay']['source']['ref'] = sys.argv[4].split('#')[1]\n"
             "    cache.write_text(json.dumps(installed))\n"
-            f"    unreadable = {unreadable!r}\n"
-            "    if unreadable: (cache.parent / unreadable).write_text('invalid JSON')\n"
+            f"    invalid_file = {invalid_file!r}\n"
+            "    if invalid_file:\n"
+            "        name, contents = invalid_file\n"
+            "        (cache.parent / name).write_text(contents)\n"
             f"    entry = {added_entry!r}\n"
             "    if entry is not None:\n"
             "        data = json.loads(settings.read_text())\n"
@@ -6507,32 +6509,37 @@ class PluginUpdateOfferTests(unittest.TestCase):
                 "plugin update lorebay@lorebay",
             ])
 
-    def test_update_plugin_restores_cached_ref_when_claude_add_fails_after_moving_cache(self):
-        with _hook_tmpdir() as tmp:
-            root, env, settings, log = self._claude_move_fixture(
-                tmp, None, add_exit=1, unreadable="installed_plugins.json",
-            )
-            res = self._run_installed(root, "update-plugin", ["claude", "v0.1.4", "v0.1.5"], None, env)
-            self.assertEqual(res.returncode, 1)
-            self.assertIn("wasn't updated", res.stdout)
-            entry = json.loads(settings.read_text(encoding="utf-8"))["extraKnownMarketplaces"]["lorebay"]
-            self.assertEqual(entry["source"]["ref"], "v0.1.5")
-            self.assertIs(entry["autoUpdate"], True)
-            self.assertEqual(log.read_text(encoding="utf-8").splitlines(), [
-                "plugin marketplace add https://github.com/lorebayai/lorebay.git#v0.1.5",
-            ])
+    def test_update_plugin_restores_cached_ref_when_claude_installation_record_is_unreadable(self):
+        for add_exit in (0, 1):
+            with self.subTest(add_exit=add_exit), _hook_tmpdir() as tmp:
+                root, env, settings, log = self._claude_move_fixture(
+                    tmp, None, add_exit=add_exit, invalid_file=("installed_plugins.json", "invalid JSON"),
+                )
+                res = self._run_installed(root, "update-plugin", ["claude", "v0.1.4", "v0.1.5"], None, env)
+                self.assertEqual(res.returncode, 1)
+                self.assertIn("wasn't updated", res.stdout)
+                entry = json.loads(settings.read_text(encoding="utf-8"))["extraKnownMarketplaces"]["lorebay"]
+                self.assertEqual(entry["source"]["ref"], "v0.1.5")
+                self.assertIs(entry["autoUpdate"], True)
+                self.assertEqual(log.read_text(encoding="utf-8").splitlines(), [
+                    "plugin marketplace add https://github.com/lorebayai/lorebay.git#v0.1.5",
+                ])
 
     def test_update_plugin_restores_original_entry_when_claude_cache_is_unreadable(self):
-        with _hook_tmpdir() as tmp:
-            root, env, settings, log = self._claude_move_fixture(tmp, None, unreadable="known_marketplaces.json")
-            before = json.loads(settings.read_text(encoding="utf-8"))
-            res = self._run_installed(root, "update-plugin", ["claude", "v0.1.4", "v0.1.5"], None, env)
-            self.assertEqual(res.returncode, 1)
-            self.assertIn("wasn't updated", res.stdout)
-            self.assertEqual(json.loads(settings.read_text(encoding="utf-8")), before)
-            self.assertEqual(log.read_text(encoding="utf-8").splitlines(), [
-                "plugin marketplace add https://github.com/lorebayai/lorebay.git#v0.1.5",
-            ])
+        malformed_source = '{"lorebay":{"source":{"source":"git","url":[]}}}'
+        for cache in ("invalid JSON", malformed_source):
+            with self.subTest(cache=cache), _hook_tmpdir() as tmp:
+                root, env, settings, log = self._claude_move_fixture(
+                    tmp, None, add_exit=1, invalid_file=("known_marketplaces.json", cache),
+                )
+                before = json.loads(settings.read_text(encoding="utf-8"))
+                res = self._run_installed(root, "update-plugin", ["claude", "v0.1.4", "v0.1.5"], None, env)
+                self.assertEqual(res.returncode, 1)
+                self.assertIn("wasn't updated", res.stdout)
+                self.assertEqual(json.loads(settings.read_text(encoding="utf-8")), before)
+                self.assertEqual(log.read_text(encoding="utf-8").splitlines(), [
+                    "plugin marketplace add https://github.com/lorebayai/lorebay.git#v0.1.5",
+                ])
 
     def test_update_plugin_refuses_malformed_claude_settings(self):
         with _hook_tmpdir() as tmp:
