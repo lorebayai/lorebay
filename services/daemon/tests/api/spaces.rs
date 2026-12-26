@@ -234,6 +234,7 @@ async fn get_join_prompt_gives_last_named_tool_to_that_person_only() {
     assert!(step.contains("codex mcp add"), "{step}");
     let tasks = list_page(&server, &alice, &format!("{space}/tasks"), &[]).await;
     assert_eq!(tasks["prompt"]["connect_step"], answer["connect_step"]);
+    assert!(tasks["prompt"]["join_prompt"].is_null(), "{tasks}");
     let bob = create_password_session_for(&server, "bob", DEVICE_A).await;
     let other = browser_join_prompt(&server, &bob, "").await;
     assert!(other["last_named_tool"].is_null(), "{other}");

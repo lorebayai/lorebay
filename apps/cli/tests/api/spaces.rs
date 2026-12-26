@@ -66,10 +66,19 @@ async fn member_add_lets_second_person_list_space() {
         assert_success(&list);
         assert!(list.stderr.is_empty());
         if mode == "json" {
+            let mut items = list_items(&list);
+            assert_eq!(items.len(), 1);
+            let joined_at = items[0]
+                .as_object_mut()
+                .and_then(|item| item.remove("joined_at"));
+            assert!(
+                joined_at.as_ref().is_some_and(|value| value.is_string()),
+                "{joined_at:?}"
+            );
             let mut expected = body(&shown);
             expected["role"] = json!("viewer");
             expected["caller_person"] = json!(SECOND_USERNAME);
-            assert_eq!(list_items(&list), vec![expected]);
+            assert_eq!(items, vec![expected]);
         } else {
             let heading = "Slug\tName\tAbout\tRole\tVisibility\tPeople\tAgents\tID";
             let id = body(&shown)["id"].as_str().unwrap().to_owned();
@@ -874,6 +883,7 @@ async fn assert_join_controls(server: &Server, space: &str) {
     let missing = server.run(&["space", "join-prompt", space, "--json"]).await;
     assert_eq!(missing.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&missing.stderr).contains("validation.failed"));
+    assert_prompt_in_terminal(server, space).await;
     let prompt = server
         .run(&["space", "join-prompt", space, "--tool", "codex", "--json"])
         .await;
@@ -884,7 +894,6 @@ async fn assert_join_controls(server: &Server, space: &str) {
             .is_some_and(|prompt| prompt.contains("join_space"))
     );
     assert_join_connect_steps(server, space, &prompt).await;
-    assert_prompt_in_terminal(server, space).await;
     let plain = server
         .run(&[
             "space",
@@ -1199,7 +1208,15 @@ async fn assert_prompt_in_terminal(server: &Server, space: &str) {
     assert!(message < steps, "{text}");
     assert!(!text.contains("Prompt"), "{text}");
     let omitted = server.run(&["space", "join-prompt", space, "--json"]).await;
-    assert_eq!(omitted.status.code(), Some(2));
+    assert_success(&omitted);
+    let omitted = body(&omitted);
+    assert_eq!(omitted["last_named_tool"], "codex", "{omitted}");
+    assert!(
+        omitted["connect_step"]
+            .as_str()
+            .is_some_and(|step| step.contains("codex mcp add")),
+        "{omitted}"
+    );
 }
 
 #[expect(

@@ -23,12 +23,13 @@ pub(super) async fn last_named_tool(
     let row = connect_tool::Entity::find()
         .filter(connect_tool::Column::TenantId.eq(tenant))
         .filter(connect_tool::Column::PersonId.eq(person))
-        .filter(connect_tool::Column::Tool.is_in(JOIN_PROMPT_TOOLS))
         .order_by_desc(connect_tool::Column::UpdatedAt)
         .order_by_asc(connect_tool::Column::Tool)
         .one(tx)
         .await?;
-    Ok(row.map(|row| row.tool))
+    Ok(row
+        .map(|row| row.tool)
+        .filter(|tool| JOIN_PROMPT_TOOLS.contains(&tool.as_str())))
 }
 
 /// Keeps `tool` as the one the person last named.

@@ -160,14 +160,14 @@ function MyAgentsClientInNamespace({
   }>(() => ({
     shown: initialQuery,
     synced: initialQuery,
-    syncedNamespace: namespace.slug,
+    syncedNamespace: namespace.id,
     local: [],
   }));
   if (
     queryState.synced !== initialQuery ||
-    queryState.syncedNamespace !== namespace.slug
+    queryState.syncedNamespace !== namespace.id
   ) {
-    const sameNamespace = queryState.syncedNamespace === namespace.slug;
+    const sameNamespace = queryState.syncedNamespace === namespace.id;
     const arrivedKey = searchKey(initialQuery, preservedNamespace);
     const ackIndex = sameNamespace
       ? queryState.local.findIndex(
@@ -183,7 +183,7 @@ function MyAgentsClientInNamespace({
       setQueryState({
         shown: keepShown ? queryState.shown : initialQuery,
         synced: initialQuery,
-        syncedNamespace: namespace.slug,
+        syncedNamespace: namespace.id,
         local: remaining,
       });
     } else if (
@@ -199,7 +199,7 @@ function MyAgentsClientInNamespace({
       setQueryState({
         shown: initialQuery,
         synced: initialQuery,
-        syncedNamespace: namespace.slug,
+        syncedNamespace: namespace.id,
         local: [],
       });
     }
@@ -786,5 +786,5 @@ function MyAgentsClientInNamespace({
 }
 
 export function MyAgentsClient(props: MyAgentsClientProps) {
-  return <MyAgentsClientInNamespace key={props.namespace.slug} {...props} />;
+  return <MyAgentsClientInNamespace key={props.namespace.id} {...props} />;
 }

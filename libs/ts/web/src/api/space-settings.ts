@@ -44,6 +44,7 @@ export const joinPromptTool = z.enum(joinPromptToolCodes);
 export type JoinPromptTool = z.infer<typeof joinPromptTool>;
 
 export const joinPromptAnswer = z.object({
+  namespace: z.object({ id: z.string() }),
   space: z.object({
     id: z.string(),
     slug: z.string(),
@@ -145,6 +146,7 @@ export const toolConnectAnswer = z.object({
   connect_message: z.string().nullable(),
   connect_step: z.string().nullable(),
   connected_tool: z.string().nullable(),
+  last_named_tool: z.string().nullable(),
   plugin_request: z.string().nullable(),
   // A lookup names the one it answered for: the space, or the namespace where none was asked.
   namespace: z.object({ id: z.string() }).optional(),

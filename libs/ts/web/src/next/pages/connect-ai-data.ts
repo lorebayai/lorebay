@@ -79,11 +79,12 @@ async function readConnectState(
       ? { kind: "works", agent: first.name, space: first.spaces[0] }
       : { kind: "agents" };
   }
-  const tool = joinPromptTool.catch("other").parse(account.connected_tool);
   // With no tool named the server answers for the connected one, and records nothing.
   const answer = space
     ? await call(getJoinPrompt, { namespace, space: space.id })
-    : await call(getAccountJoinPrompt, { namespace });
+    : account;
+  if (answer.connected_tool === null) return { kind: "card", space };
+  const tool = joinPromptTool.catch("other").parse(answer.connected_tool);
   return {
     kind: "next",
     tool,

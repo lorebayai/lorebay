@@ -42,7 +42,25 @@ export type ConnectCheck = {
 };
 
 type PromptEntry = { prompt: string; mcpAddress: string };
-type ToolEntry = { message: string | null; step: string | null };
+type ToolEntry = {
+  message: string | null;
+  step: string | null;
+  prompt: string;
+  mcpAddress: string;
+};
+
+function withoutSpaceEntries(
+  entries: Record<string, ToolEntry>,
+  spaceKey: string,
+): Record<string, ToolEntry> {
+  const prefix = `${spaceKey}:`;
+  if (!Object.keys(entries).some((key) => key.startsWith(prefix))) {
+    return entries;
+  }
+  return Object.fromEntries(
+    Object.entries(entries).filter(([key]) => !key.startsWith(prefix)),
+  );
+}
 
 /** A pick or a copy keeps the tool as the person's last; any other read keeps nothing. */
 type ToolUse = "keep" | "look";
@@ -174,6 +192,7 @@ export function useJoinControl({
   const [spaceId, setSpaceId] = useState<string | undefined>(
     () => initialJoin?.spaceId,
   );
+  const [spaceChosen, setSpaceChosen] = useState(false);
   const [prompts, setPrompts] = useState<Record<string, PromptEntry>>(() =>
     initialPrompts(initialJoin, memberSpaces),
   );
@@ -202,6 +221,12 @@ export function useJoinControl({
     initialServer(initialJoin?.mcpAddress),
   );
   const [entries, setEntries] = useState<Record<string, ToolEntry>>({});
+  const [reloadRequest, setReloadRequest] = useState<{
+    spaceId: string;
+    tool: JoinPromptTool;
+    prompt: string;
+    mcpAddress: string;
+  }>();
   const requestSeq = useRef(0);
   const [adoptedSeed, setAdoptedSeed] = useState<InitialJoin | undefined>(
     initialJoin,
@@ -218,22 +243,36 @@ export function useJoinControl({
       initialJoin &&
       memberSpaces.some(({ id }) => id === initialJoin.spaceId)
     ) {
-      setPrompts((current) => {
-        const existing = current[initialJoin.spaceId];
-        if (
-          existing &&
-          existing.prompt === initialJoin.prompt &&
-          existing.mcpAddress === initialJoin.mcpAddress
-        )
-          return current;
-        return {
+      const existing = prompts[initialJoin.spaceId];
+      if (
+        !existing ||
+        existing.prompt !== initialJoin.prompt ||
+        existing.mcpAddress !== initialJoin.mcpAddress
+      ) {
+        setPrompts((current) => ({
           ...current,
           [initialJoin.spaceId]: {
             prompt: initialJoin.prompt,
             mcpAddress: initialJoin.mcpAddress,
           },
-        };
-      });
+        }));
+        if (existing) {
+          setEntries((current) =>
+            withoutSpaceEntries(current, initialJoin.spaceId),
+          );
+          if (flowOpen && spaceId === initialJoin.spaceId && choice?.tool) {
+            const parsed = joinPromptTool.safeParse(choice.tool);
+            if (parsed.success) {
+              setReloadRequest({
+                spaceId: initialJoin.spaceId,
+                tool: parsed.data,
+                prompt: initialJoin.prompt,
+                mcpAddress: initialJoin.mcpAddress,
+              });
+            }
+          }
+        }
+      }
     }
   }
   if (!flowOpen && initialJoin !== adoptedJoin) {
@@ -241,11 +280,15 @@ export function useJoinControl({
     if (initialJoin) {
       const { spaceId: seedSpaceId, connectedTool: seedConnected } =
         initialJoin;
+      const seedValid = memberSpaces.some(({ id }) => id === seedSpaceId);
       setSpaceId((current) =>
-        current && memberSpaces.some(({ id }) => id === current)
+        spaceChosen && current && memberSpaces.some(({ id }) => id === current)
           ? current
-          : seedSpaceId,
+          : seedValid
+            ? seedSpaceId
+            : memberSpaces[0]?.id,
       );
+      if (!seedValid && !spaceChosen) setSpaceChosen(false);
       setLiveTools(seedConnected ? [seedConnected] : []);
       setLastTool(initialJoin.lastTool);
       if (seedConnected === "claude-code" || seedConnected === "codex") {
@@ -254,6 +297,8 @@ export function useJoinControl({
           [seedConnected]: initialJoin.pluginRequest,
         }));
       }
+    } else if (!spaceChosen) {
+      setSpaceId(memberSpaces[0]?.id);
     }
   }
 
@@ -263,28 +308,40 @@ export function useJoinControl({
         ? initialJoin
         : undefined;
     setSpaceId(seed?.spaceId ?? memberSpaces[0]?.id);
+    setSpaceChosen(false);
     if (seed) {
-      setPrompts((current) => {
-        const existing = current[seed.spaceId];
-        if (
-          existing &&
-          existing.prompt === seed.prompt &&
-          existing.mcpAddress === seed.mcpAddress
-        )
-          return current;
-        return {
+      const existing = prompts[seed.spaceId];
+      if (
+        !existing ||
+        existing.prompt !== seed.prompt ||
+        existing.mcpAddress !== seed.mcpAddress
+      ) {
+        setPrompts((current) => ({
           ...current,
           [seed.spaceId]: {
             prompt: seed.prompt,
             mcpAddress: seed.mcpAddress,
           },
-        };
-      });
+        }));
+        if (existing) {
+          setEntries((current) => withoutSpaceEntries(current, seed.spaceId));
+        }
+      }
     }
   }
 
   const currentSpace = memberSpaces.find(({ id }) => id === spaceId);
   const currentPrompt = spaceId ? prompts[spaceId] : undefined;
+  const entryFor = (targetSpaceId: string, code: string) => {
+    const raw = entries[`${targetSpaceId}:${code}`];
+    const prompt = prompts[targetSpaceId];
+    return raw &&
+      prompt &&
+      raw.prompt === prompt.prompt &&
+      raw.mcpAddress === prompt.mcpAddress
+      ? raw
+      : undefined;
+  };
   const ownServer =
     !currentPrompt || namesThisServer(currentPrompt.mcpAddress, server);
   // A tool that is connected already needs no steps, so it isn't preset.
@@ -294,8 +351,7 @@ export function useJoinControl({
       !liveTools.includes(code) &&
       (view === "connect" || connectedTool === null),
   )?.code;
-  const presetEntry =
-    preset && spaceId ? entries[`${spaceId}:${preset}`] : undefined;
+  const presetEntry = preset && spaceId ? entryFor(spaceId, preset) : undefined;
   const toolId = choice ? choice.tool : presetEntry ? preset : undefined;
   // A tool live here is connected to this server only.
   const connectedHere =
@@ -307,8 +363,9 @@ export function useJoinControl({
 
   function answerFor(code: string): JoinPromptAnswer | undefined {
     if (!currentSpace || !currentPrompt) return undefined;
-    const entry = entries[`${currentSpace.id}:${code}`];
+    const entry = entryFor(currentSpace.id, code);
     return {
+      namespace: { id: namespace.id },
       space: {
         id: currentSpace.id,
         slug: currentSpace.slug,
@@ -371,6 +428,8 @@ export function useJoinControl({
         [`${spaceKey}:${tool}`]: {
           message: answer.connect_message,
           step: answer.connect_step,
+          prompt: answer.prompt,
+          mcpAddress: answer.mcp_address,
         },
       }));
       setLiveTools((current) => {
@@ -416,8 +475,20 @@ export function useJoinControl({
     [applyAnswer, failed, namespace.id, webBase],
   );
 
+  const staleTool =
+    flowOpen &&
+    ownServer &&
+    reloadRequest &&
+    reloadRequest.spaceId === spaceId &&
+    reloadRequest.tool === choice?.tool &&
+    reloadRequest.prompt === currentPrompt?.prompt &&
+    reloadRequest.mcpAddress === currentPrompt.mcpAddress &&
+    !entryFor(reloadRequest.spaceId, reloadRequest.tool)
+      ? reloadRequest.tool
+      : undefined;
   const unread =
-    flowOpen && !choice && ownServer && !presetEntry ? preset : undefined;
+    staleTool ??
+    (flowOpen && !choice && ownServer && !presetEntry ? preset : undefined);
   // Its own read, so that a failed one leaves the picker unset and says nothing.
   useEffect(() => {
     if (!unread || !spaceId) return;
@@ -444,6 +515,7 @@ export function useJoinControl({
       setView(nextView);
       setServer(initialServer(currentPrompt?.mcpAddress));
       setChoice(undefined);
+      setReloadRequest(undefined);
       setConnection("ready");
     },
     [currentPrompt],
@@ -452,7 +524,8 @@ export function useJoinControl({
   const onToolChange = useCallback(
     (id?: string) => {
       requestSeq.current += 1;
-      setChoice({ tool: id });
+      setChoice(id === undefined ? undefined : { tool: id });
+      setReloadRequest(undefined);
       setConnection("ready");
       const parsed = joinPromptTool.safeParse(id);
       if (parsed.success && currentSpace)
@@ -466,6 +539,7 @@ export function useJoinControl({
       const parsed = joinPromptTool.safeParse(id);
       if (!parsed.success || !currentSpace) return;
       setChoice({ tool: id });
+      setReloadRequest(undefined);
       setConnection("shown");
       read(currentSpace.id, parsed.data, "look");
     },
@@ -495,6 +569,7 @@ export function useJoinControl({
       setConnection((current) => (current === "shown" ? current : "ready"));
       read(space.id, parsed.data, "look", () => {
         setSpaceId(space.id);
+        setSpaceChosen(true);
       });
     },
     [connectedTool, memberSpaces, read, spaceId, toolId],
@@ -510,17 +585,22 @@ export function useJoinControl({
       current === "ready" || current === "expired" ? "waiting" : current,
     );
     // The preset goes once its tool connects, and the steps must stay.
-    setChoice({ tool: toolId });
+    setChoice(toolId === undefined ? undefined : { tool: toolId });
     const parsed = joinPromptTool.safeParse(toolId);
     // A copy keeps the tool too; a failed save changes nothing on the page.
-    if (parsed.success && currentSpace)
+    if (parsed.success && currentSpace) {
+      const seq = ++requestSeq.current;
       void fetchJoinPrompt(
         webBase,
         namespace.id,
         currentSpace.id,
         parsed.data,
         "keep",
-      );
+      ).then((result) => {
+        if (seq !== requestSeq.current || !result.ok) return;
+        setLastTool(result.answer.last_named_tool);
+      });
+    }
   }, [currentSpace, namespace.id, toolId, webBase]);
 
   const onAdmin = useCallback(() => {

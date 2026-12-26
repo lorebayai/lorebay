@@ -2638,7 +2638,7 @@ async fn fill_connect_prompt<S: WebApiState>(
             *connect_message = join.connect_message;
             *connect_step = join.connect_step;
             *connected_tool = join.connected_tool;
-            *join_prompt = Some(join.prompt);
+            *join_prompt = connected_tool.is_some().then_some(join.prompt);
             Ok(())
         }
         Err(

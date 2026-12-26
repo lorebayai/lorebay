@@ -84,14 +84,14 @@ async function readMyAgents(
 
   const memberSpaces =
     !projection.spacesComplete || projection.frame.spaces.length > 0
-      ? await readAllSpaces(namespace.slug)
+      ? await readAllSpaces(namespace.id)
       : [];
   const query = agentsQuery(search, memberSpaces);
 
   const siblings = namespaces.filter((entry) => entry.id !== namespace.id);
   const joinControl = readJoinControl(
     address,
-    namespace.slug,
+    namespace.id,
     memberSpaces,
     search.connect,
   );

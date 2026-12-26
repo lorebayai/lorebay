@@ -4580,3 +4580,89 @@ async fn spaces_found(
         }
     }
 }
+
+#[tokio::test]
+async fn join_prompt_ignores_older_tool_when_latest_code_is_unsupported() {
+    with_sqlite(async |fixture, _| unsupported_latest_tool(fixture).await.unwrap()).await;
+}
+
+async fn unsupported_latest_tool(fixture: &Fixture) -> anyhow::Result<()> {
+    use lorebay_core::{
+        AgentMembershipError, ConnectStep, JoinPromptRequest, ToolNaming,
+        get_space_join_prompt_for_tool,
+    };
+    use sea_orm::ConnectionTrait;
+    use sea_orm::sea_query::Alias;
+
+    fixture.space().await;
+    let owner = &fixture.person;
+    let tenant = uuid::Uuid::parse_str(&owner.tenant_id)?;
+    let person = uuid::Uuid::parse_str(owner.person_id())?;
+    let account = uuid::Uuid::now_v7();
+    let older = Utc::now().fixed_offset();
+    let newer = (Utc::now() + chrono::Duration::seconds(60)).fixed_offset();
+    let insert_tool = |tool: &'static str, at: DateTime<chrono::FixedOffset>| {
+        Query::insert()
+            .into_table(Alias::new("space_connect_tool"))
+            .columns([
+                Alias::new("id"),
+                Alias::new("tenant_id"),
+                Alias::new("person_id"),
+                Alias::new("account_id"),
+                Alias::new("tool"),
+                Alias::new("created_at"),
+                Alias::new("updated_at"),
+            ])
+            .values_panic([
+                uuid::Uuid::now_v7().into(),
+                tenant.into(),
+                person.into(),
+                account.into(),
+                tool.into(),
+                at.into(),
+                at.into(),
+            ])
+            .to_owned()
+    };
+    fixture
+        .database
+        .execute(&insert_tool("codex", older))
+        .await?;
+
+    let read_codex = get_space_join_prompt_for_tool(
+        &fixture.state,
+        owner,
+        SPACE,
+        JoinPromptRequest::builder()
+            .tool(None)
+            .connect_step(ConnectStep::UnlessLive)
+            .naming(ToolNaming::Look)
+            .build(),
+        &[],
+    )
+    .await?;
+    assert_eq!(read_codex.last_named_tool.as_deref(), Some("codex"));
+
+    fixture
+        .database
+        .execute(&insert_tool("future-tool", newer))
+        .await?;
+
+    let read = get_space_join_prompt_for_tool(
+        &fixture.state,
+        owner,
+        SPACE,
+        JoinPromptRequest::builder()
+            .tool(None)
+            .connect_step(ConnectStep::UnlessLive)
+            .naming(ToolNaming::Look)
+            .build(),
+        &[],
+    )
+    .await;
+    assert!(
+        matches!(read, Err(AgentMembershipError::InvalidTool)),
+        "{read:?}"
+    );
+    Ok(())
+}

@@ -84,6 +84,11 @@
     "lostAccessClose": "[qaa] Close notice",
     "lostAccessDismissed": "[qaa] Notice closed"
   },
+  "connectStatus": {
+    "waitingFor": "[qaa] Waiting for {label}…",
+    "notConnectedYet": "[qaa] {label} hasn’t connected yet.",
+    "checkConnection": "[qaa] Check connection"
+  },
   "apiReference": {
     "title": "[qaa] API reference",
     "back": "[qaa] Back",

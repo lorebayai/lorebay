@@ -401,6 +401,10 @@ export function SpaceSettingsClient({
   useEffect(() => {
     latestPromptRef.current = currentPrompt;
   }, [currentPrompt]);
+  const connectChoiceSeqRef = useRef(0);
+  useEffect(() => {
+    connectChoiceSeqRef.current += 1;
+  }, [initialJoinPrompt]);
 
   const [edit, setEdit] = useState<string | undefined>();
   const [editError, setEditError] = useState<string | undefined>();
@@ -594,6 +598,7 @@ export function SpaceSettingsClient({
 
   async function submitToolChoice(code: string) {
     if (!joinPrompt || inFlightRef.current || !isJoinPromptTool(code)) return;
+    connectChoiceSeqRef.current += 1;
     const label = toolLabelFor(t, code);
     inFlightRef.current = true;
     setPending({ kind: "edit", id: "tool" });
@@ -641,6 +646,7 @@ export function SpaceSettingsClient({
   }
 
   function applyConnectAnswer(next: JoinPromptAnswer) {
+    connectChoiceSeqRef.current += 1;
     latestPromptRef.current = next.prompt;
     setJoinPrompt(
       (current) =>
@@ -669,6 +675,7 @@ export function SpaceSettingsClient({
 
   function onConnectCopy() {
     if (confirmation?.kind !== "connect") return;
+    const seq = ++connectChoiceSeqRef.current;
     // A copy keeps the tool too; a failed save changes nothing on the page.
     void fetchJoinPrompt(
       t,
@@ -677,13 +684,21 @@ export function SpaceSettingsClient({
       space.id,
       confirmation.tool,
       true,
-    );
+    ).then((result) => {
+      if (!result.ok || seq !== connectChoiceSeqRef.current) return;
+      setJoinPrompt((current) =>
+        current
+          ? { ...current, last_named_tool: result.answer.last_named_tool }
+          : current,
+      );
+    });
     if (!confirmation.shown && confirmation.wait !== "checking")
       setWait("waiting");
   }
 
   async function showMessage(tool: MessageToolId) {
     if (inFlightRef.current) return;
+    connectChoiceSeqRef.current += 1;
     inFlightRef.current = true;
     setRefusal(undefined);
     try {

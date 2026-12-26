@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import type { OverlayLifecycle } from "../../../shell/overlay-presence";
 import { Button, type ButtonProps } from "@lorebay/ui/button";
 import { Card } from "@lorebay/ui/card";
@@ -686,15 +687,24 @@ export function ToolList({
     </Button>
   );
   const more = tools.filter((item) => !primaryTools.has(item.id));
+  const isSecondary = tool !== undefined && !primaryTools.has(tool.id);
+  const [moreOpen, setMoreOpen] = useState(isSecondary);
+  const [openedForTool, setOpenedForTool] = useState<string | undefined>(
+    isSecondary ? tool.id : undefined,
+  );
+  if (isSecondary && tool.id !== openedForTool) {
+    setOpenedForTool(tool.id);
+    setMoreOpen(true);
+  } else if (!isSecondary && openedForTool !== undefined) {
+    setOpenedForTool(undefined);
+  }
   return (
     <div className={styles.stack} data-phone={rows || undefined}>
       <div className={styles.toolOptions}>
         {tools.filter((item) => primaryTools.has(item.id)).map(choice)}
       </div>
       {more.length > 0 && (
-        <Disclosure
-          defaultOpen={tool !== undefined && !primaryTools.has(tool.id)}
-        >
+        <Disclosure open={moreOpen} onOpenChange={setMoreOpen}>
           <DisclosureTrigger variant="inline">More</DisclosureTrigger>
           <DisclosurePanel>
             <div className={styles.toolOptions}>{more.map(choice)}</div>
@@ -928,23 +938,26 @@ export function WaitingStatus({
   offline: boolean;
   onCheck: () => void;
 }) {
+  const t = useTranslations();
   if (connection === "waiting")
     return (
       <p className={styles.waiting} role="status">
         <Spinner size="md" />
-        Waiting for {label}…
+        {t("web.shell.connectStatus.waitingFor", { label })}
       </p>
     );
   if (connection !== "expired") return null;
   return (
     <div className={styles.stack}>
-      <p role="status">{label} hasn’t connected yet.</p>
+      <p role="status">
+        {t("web.shell.connectStatus.notConnectedYet", { label })}
+      </p>
       <Button
         size={phone ? "touch" : "lg"}
         disabled={offline}
         onClick={onCheck}
       >
-        Check connection
+        {t("web.shell.connectStatus.checkConnection")}
       </Button>
     </div>
   );
@@ -1311,6 +1324,7 @@ export function JoinFlow(props: JoinFlowProps) {
           </>
         ) : (
           <>
+            {!tool && <SpacePicker {...props} />}
             <ToolList {...props} />
             {tool && <ToolPanel key={tool.id} {...props} tool={tool} />}
           </>
