@@ -475,13 +475,15 @@ async fn next_waiter(
         .await?
         .map(|(owner, waiter)| (Some(person), owner, waiter)));
     }
-    let Some(mut successor) = planned_pass(row, roster, (person, removing_lead), &[], rule_change)
-    else {
+    let Some(successor) = planned_pass(
+        row,
+        roster,
+        (person, removing_lead),
+        &[],
+        (rule_change, goal_owner),
+    ) else {
         return Ok(None);
     };
-    if row.kind == "goal_proposal" {
-        successor = goal_owner.or(successor);
-    }
     Ok(Some((row.waits_on, successor, successor)))
 }
 
@@ -512,7 +514,7 @@ fn planned_pass(
     roster: &[member::Model],
     (person, removing_lead): (Uuid, Option<Uuid>),
     approvals: &[space_agent_approval::Model],
-    rule_change: bool,
+    (rule_change, goal_recipient): (bool, Option<Uuid>),
 ) -> Option<Option<Uuid>> {
     if row.kind == "agent_join" {
         return super::agent_approval_departure::plan_join_lead_pass(approvals, person, roster)
@@ -528,10 +530,10 @@ fn planned_pass(
         return None;
     }
     if row.kind == "goal_proposal" {
-        return Some(
+        return Some(goal_recipient.or_else(|| {
             row.space_id
-                .and_then(|space| super::goals::goal_successor(roster, space, removing_lead).ok()),
-        );
+                .and_then(|space| super::goals::goal_successor(roster, space, removing_lead).ok())
+        }));
     }
     if let Some(preferred) = removing_lead {
         let mut candidate = row.clone();
@@ -563,7 +565,11 @@ pub(crate) async fn preview_passing_requests(
     tenant: &str,
     space: Uuid,
     departing: (Uuid, Option<Uuid>),
-    (withdrawn, change): (&BTreeSet<Uuid>, PlannedRoster<'_>),
+    (withdrawn, change, goals): (
+        &BTreeSet<Uuid>,
+        PlannedRoster<'_>,
+        &[crate::PassingGoalPreview],
+    ),
 ) -> anyhow::Result<Vec<crate::PassingRequestsPreview>> {
     let transaction = write.transaction();
     let departed = (departing.0, withdrawn, now);
@@ -577,7 +583,16 @@ pub(crate) async fn preview_passing_requests(
         .active_in_space(tenant, &space.to_string())
         .await?;
     apply_planned_roster(&mut roster, departing.0, change);
-    let routing = PreviewRouting::read(transaction, &pending).await?;
+    let mut routing = PreviewRouting::read(transaction, &pending).await?;
+    routing.goal_recipients = goals
+        .iter()
+        .map(|goal| {
+            Ok((
+                require_stored_id(&goal.goal_id)?,
+                require_stored_id(&goal.recipient.id)?,
+            ))
+        })
+        .collect::<Result<_, sea_orm::DbErr>>()?;
     let mut counts = SpacePassingCounts::default();
     for row in &pending {
         if let Some(pass) = routing.plan(row, &roster, departing) {
@@ -604,6 +619,7 @@ impl SpacePassingCounts {
 }
 
 struct PreviewRouting {
+    goal_recipients: BTreeMap<Uuid, Uuid>,
     approvals: BTreeMap<Uuid, Vec<space_agent_approval::Model>>,
     rule_requests: HashSet<Uuid>,
 }
@@ -614,6 +630,7 @@ impl PreviewRouting {
         pending: &[space_person_request::Model],
     ) -> anyhow::Result<Self> {
         Ok(Self {
+            goal_recipients: BTreeMap::new(),
             approvals: join_approvals(transaction, pending.iter()).await?,
             rule_requests: pending_rule_requests(transaction, pending).await?,
         })
@@ -630,7 +647,11 @@ impl PreviewRouting {
             roster,
             departing,
             self.approvals.get(&row.id).map_or(&[], Vec::as_slice),
-            self.rule_requests.contains(&row.id),
+            (
+                self.rule_requests.contains(&row.id),
+                row.goal_id
+                    .and_then(|id| self.goal_recipients.get(&id).copied()),
+            ),
         )?;
         // An offer that would pass back to its maker is withdrawn instead of handed over.
         if row.take_option_id.is_some() && pass == Some(row.requested_by) {
