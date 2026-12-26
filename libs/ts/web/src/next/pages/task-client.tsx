@@ -337,17 +337,12 @@ export function TaskClient({
     if (canceled) setAnswered(canceled);
     refresh();
   });
-  const filing = useTaskFiling(
-    source,
-    canFile,
-    t("web.tasks.goalPicker.saveFailed"),
-    (updated) => {
-      if (updated) {
-        setGoalOverride({ base: first, goal: updated.goal ?? null });
-      }
-      refresh();
-    },
-  );
+  const filing = useTaskFiling(source, canFile, (updated) => {
+    if (updated) {
+      setGoalOverride({ base: first, goal: updated.goal ?? null });
+    }
+    refresh();
+  });
   const decision = useTaskDecision(
     source,
     canAct,
@@ -718,7 +713,11 @@ export function TaskClient({
         cancelRefused={cancel.refused}
         onCancel={cancel.onCancel}
         filing={
-          canFile && (filingGoals.length > 0 || task.goal != null)
+          canFile &&
+          (filingGoals.length > 0 ||
+            task.goal != null ||
+            filing.error !== undefined ||
+            filing.pending)
             ? {
                 current: task.goal ?? null,
                 options: filingGoals,

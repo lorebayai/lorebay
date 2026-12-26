@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   useEffect,
   useEffectEvent,
@@ -790,9 +791,9 @@ export function useTaskCancel(
 export function useTaskFiling(
   source: TaskSource,
   allowed: boolean,
-  fallbackError: string,
   onAnswer: (updated?: TaskDetail) => void,
 ) {
+  const t = useTranslations();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string>();
   const busy = useRef(false);
@@ -823,15 +824,18 @@ export function useTaskFiling(
         onAnswer(result.value);
         return;
       }
+      const message = result.messageKey
+        ? t(result.messageKey)
+        : (result.detail ?? t("web.tasks.goalPicker.saveFailed"));
       if (result.code === "unavailable") {
-        setError(result.detail ?? fallbackError);
+        setError(message);
         return;
       }
       attempt.current = undefined;
-      setError(result.detail ?? fallbackError);
+      setError(result.detail ?? message);
       onAnswer();
     } catch (caught) {
-      setError(fallbackError);
+      setError(t("web.tasks.goalPicker.saveFailed"));
       throw caught;
     } finally {
       busy.current = false;

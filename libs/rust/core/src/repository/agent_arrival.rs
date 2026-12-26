@@ -70,23 +70,6 @@ impl<C: ConnectionTrait> AgentArrivalRepository<'_, C> {
         insert_batched::<Entity, _>(self.connection, models).await
     }
 
-    /// Binds legacy task-scoped goal notices to their originating goal before a move or unfiling.
-    pub async fn bind_goal_notices(&self, task_id: Uuid, goal_id: Uuid) -> Result<(), DbErr> {
-        Entity::update_many()
-            .col_expr(Column::SourceId, Expr::value(Some(goal_id)))
-            .filter(Column::TaskId.eq(task_id))
-            .filter(Column::SourceId.is_null())
-            .filter(Column::Kind.is_in([
-                "goal_achieved",
-                "goal_changed",
-                "goal_dropped",
-                "goal_not_yet",
-            ]))
-            .exec(self.connection)
-            .await?;
-        Ok(())
-    }
-
     pub async fn max_seq(&self, tenant_id: Uuid) -> Result<i64, DbErr> {
         Ok(Entity::find()
             .filter(Column::TenantId.eq(tenant_id))

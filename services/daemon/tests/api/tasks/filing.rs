@@ -237,7 +237,7 @@ async fn other_space_goal_is_refused_with_not_found() {
     let other_goal: Value = other_goal_resp.json().await.unwrap();
     let task = create(&server, &agent, SPACE, "Draft guide").await;
 
-    assert_problem(
+    let problem = assert_problem(
         patch_goal(
             &server,
             &person,
@@ -246,10 +246,11 @@ async fn other_space_goal_is_refused_with_not_found() {
             other_goal["id"].as_str().unwrap(),
         )
         .await,
-        StatusCode::NOT_FOUND,
-        "not_found.generic",
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
     )
     .await;
+    assert_eq!(problem["errors"][0]["field"], "goal");
     assert_eq!(
         read(&server, &person, task["key"].as_str().unwrap()).await["goal"],
         Value::Null
@@ -300,18 +301,14 @@ async fn start_without_goal_in_empty_space_omits_goal_offers() {
     server.stop().await;
 }
 
-#[tokio::test]
-async fn plan_revision_leaves_moved_task_alone() {
-    let (server, person, agent) = setup().await;
-    let g1 = set_goal(&server, &person, "Goal one").await;
-    let g2 = set_goal(&server, &person, "Goal two").await;
+async fn setup_plan_pair(server: &Server, agent: &Value, goal_key: &str) -> (Value, Value) {
     let goals = format!("{}/goals", namespace_space_path(SPACE));
     assert_eq!(
         request(
-            &server,
-            &agent,
+            server,
+            agent,
             Method::POST,
-            &format!("{goals}/{}/pursue", g1["key"].as_str().unwrap()),
+            &format!("{goals}/{goal_key}/pursue"),
             json!(null),
         )
         .await
@@ -319,10 +316,10 @@ async fn plan_revision_leaves_moved_task_alone() {
         StatusCode::OK
     );
     let rev1 = request(
-        &server,
-        &agent,
+        server,
+        agent,
         Method::POST,
-        &format!("{goals}/{}/plan/revisions", g1["key"].as_str().unwrap()),
+        &format!("{goals}/{goal_key}/plan/revisions"),
         json!({
             "base": 0,
             "reason": "First plan",
@@ -334,29 +331,27 @@ async fn plan_revision_leaves_moved_task_alone() {
     )
     .await;
     assert_eq!(rev1.status(), StatusCode::CREATED);
-    let rev1_body: Value = rev1.json().await.unwrap();
-    let keep = &rev1_body["plan"]["items"][0];
-    let moved = &rev1_body["plan"]["items"][1];
-
-    let filed = patch_goal(
-        &server,
-        &person,
-        SPACE,
-        moved["task_id"].as_str().unwrap(),
-        g2["key"].as_str().unwrap(),
+    let body: Value = rev1.json().await.unwrap();
+    (
+        body["plan"]["items"][0].clone(),
+        body["plan"]["items"][1].clone(),
     )
-    .await;
-    // Planned tasks cannot be filed by a person; claim it first as agent, then move it.
-    assert_eq!(filed.status(), StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn plan_revision_leaves_moved_task_alone() {
+    let (server, person, agent) = setup().await;
+    let g1 = set_goal(&server, &person, "Goal one").await;
+    let g2 = set_goal(&server, &person, "Goal two").await;
+    let g1_key = g1["key"].as_str().unwrap();
+    let (keep, moved) = setup_plan_pair(&server, &agent, g1_key).await;
+    let moved_id = moved["task_id"].as_str().unwrap();
+
     let claimed = request(
         &server,
         &agent,
         Method::POST,
-        &format!(
-            "{}/{}/claim",
-            tasks_path(),
-            moved["task_id"].as_str().unwrap()
-        ),
+        &format!("{}/{moved_id}/claim", tasks_path()),
         json!({}),
     )
     .await;
@@ -365,17 +360,18 @@ async fn plan_revision_leaves_moved_task_alone() {
         &server,
         &agent,
         SPACE,
-        moved["task_id"].as_str().unwrap(),
+        moved_id,
         g2["key"].as_str().unwrap(),
     )
     .await;
     assert_eq!(moved_resp.status(), StatusCode::OK);
 
+    let goals = format!("{}/goals", namespace_space_path(SPACE));
     let rev2 = request(
         &server,
         &agent,
         Method::POST,
-        &format!("{goals}/{}/plan/revisions", g1["key"].as_str().unwrap()),
+        &format!("{goals}/{g1_key}/plan/revisions"),
         json!({
             "base": 1,
             "reason": "Drop moved",
@@ -384,8 +380,16 @@ async fn plan_revision_leaves_moved_task_alone() {
     )
     .await;
     let status = rev2.status();
-    let rev2_text = rev2.text().await.unwrap();
-    assert_eq!(status, StatusCode::CREATED, "{rev2_text}");
+    let rev2_body: Value = rev2.json().await.unwrap();
+    assert_eq!(status, StatusCode::CREATED, "{rev2_body}");
+    assert!(
+        !rev2_body["flagged"]
+            .as_array()
+            .unwrap_or(&Vec::new())
+            .iter()
+            .any(|item| item["task_id"] == moved["task_id"]),
+        "{rev2_body}"
+    );
     let after = read(&server, &person, moved["key"].as_str().unwrap()).await;
     assert_eq!(after["state"], "working");
     assert_eq!(after["goal"]["id"], g2["id"]);

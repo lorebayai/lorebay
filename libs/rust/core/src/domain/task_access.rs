@@ -17,7 +17,9 @@ use crate::entity::space;
 use crate::entity::space_goal;
 use crate::entity::space_task::Model;
 use crate::operation::{OperationAccess, boxed};
-use crate::repository::{GoalRepository, PersonRequestRepository, SpaceRepository, TaskRepository};
+use crate::repository::{
+    GoalRepository, MemberRepository, PersonRequestRepository, SpaceRepository, TaskRepository,
+};
 use crate::{Caller, LibraryState, OperationHandle, SpaceEntry, messages, open_space};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -134,7 +136,8 @@ pub(super) struct TaskCheck<'a> {
     pub action: TaskAction,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, typed_builder::TypedBuilder)]
+#[builder(field_defaults(default = None, setter(into)))]
 pub(super) struct GoalLocks {
     pub current: Option<space_goal::Model>,
     pub target: Option<space_goal::Model>,
@@ -268,12 +271,17 @@ async fn check_task_party_with_goal(
             .await?
             .ok_or(TaskAccessError::NotFound)?,
     };
+    let role = share_person_filing_role(access, caller, &task, check.action, role).await?;
     check_named_party(connection, &task, caller, role, check.action).await?;
     let (task, goals, descendants) =
         lock_task_with_goals(handle, access, task, check.action, goal_lock).await?;
-    let role = role_in_space(handle, caller, &task.space_id.to_string())
-        .await?
-        .ok_or(TaskAccessError::NotFound)?;
+    let role = if !caller.is_agent() && check.action == TaskAction::File {
+        role
+    } else {
+        role_in_space(handle, caller, &task.space_id.to_string())
+            .await?
+            .ok_or(TaskAccessError::NotFound)?
+    };
     check_named_party(connection, &task, caller, role, check.action).await?;
     if check.action == TaskAction::Change && !caller.is_agent() {
         return Err(TaskAccessError::PermissionRequired);
@@ -281,46 +289,60 @@ async fn check_task_party_with_goal(
     Ok((task, role, goals, descendants))
 }
 
+async fn share_person_filing_role(
+    access: OperationAccess<'_>,
+    caller: &Caller,
+    task: &Model,
+    action: TaskAction,
+    fallback: SpaceRole,
+) -> Result<SpaceRole, TaskAccessError> {
+    if caller.is_agent() || action != TaskAction::File {
+        return Ok(fallback);
+    }
+    let OperationAccess::Write(write) = access else {
+        return Ok(fallback);
+    };
+    let member = MemberRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .share_person(task.space_id, caller.person_id())
+        .await?
+        .ok_or(TaskAccessError::NotFound)?;
+    SpaceRole::try_from(member.role.as_str())
+        .map_err(|error| TaskAccessError::Internal(error.into()))
+}
+
 async fn lock_task_with_goals(
     handle: OperationHandle<'_>,
     access: OperationAccess<'_>,
-    mut observed: Model,
+    observed: Model,
     action: TaskAction,
     goal_lock: GoalLock<'_>,
 ) -> Result<(Model, GoalLocks, Vec<Model>), TaskAccessError> {
-    if !matches!(access, OperationAccess::Write(_)) {
+    let OperationAccess::Write(write) = access else {
         return Ok((observed, GoalLocks::default(), Vec::new()));
-    }
+    };
     let connection = handle.transaction();
-    for _ in 0..4 {
-        let (goals, also_lock) = match goal_lock {
-            GoalLock::None => {
-                let (task, descendants) = lock_task(handle, observed, (action, &[])).await?;
-                return Ok((task, GoalLocks::default(), descendants));
-            }
-            GoalLock::PlannedChild(also_lock) => {
-                let current = share_goal_by_id(connection, observed.goal_id).await?;
-                (
-                    GoalLocks {
-                        current,
-                        target: None,
-                    },
-                    also_lock,
-                )
-            }
-            GoalLock::Filing(target_ref) => (
-                share_filing_goals(connection, &observed, target_ref).await?,
-                &[][..],
-            ),
-        };
-        let (task, descendants) = lock_task(handle, observed.clone(), (action, also_lock)).await?;
-        if task.goal_id != observed.goal_id {
-            observed = task;
-            continue;
+    let (goals, also_lock) = match goal_lock {
+        GoalLock::None => {
+            let (task, descendants) = lock_task(handle, observed, (action, &[])).await?;
+            return Ok((task, GoalLocks::default(), descendants));
         }
-        return Ok((task, goals, descendants));
+        GoalLock::PlannedChild(also_lock) => {
+            let current = share_goal_by_id(connection, observed.goal_id).await?;
+            (GoalLocks::builder().current(current).build(), also_lock)
+        }
+        GoalLock::Filing(target_ref) => (
+            share_filing_goals(connection, &observed, target_ref).await?,
+            &[][..],
+        ),
+    };
+    let (task, descendants) = lock_task(handle, observed.clone(), (action, also_lock)).await?;
+    if task.goal_id != observed.goal_id {
+        write.mark_stale_plan();
+        return Err(SpaceAccessError::StalePlan.into());
     }
-    Err(DbErr::Custom("Task goal changed concurrently while locking".into()).into())
+    Ok((task, goals, descendants))
 }
 
 async fn share_goal_by_id(

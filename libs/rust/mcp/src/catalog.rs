@@ -316,8 +316,8 @@ fn space_object(
     let arg = |key: &str| tool_argument(arguments, key);
     let object = |key: &str, kind: TargetKind| arg(key).map(|id| (kind, id));
     Ok(match name {
-        ToolName::ListTasks | ToolName::StartTask | ToolName::ChangeTask => {
-            let allow_unfiled = matches!(name, ToolName::ListTasks | ToolName::ChangeTask);
+        ToolName::ListTasks | ToolName::StartTask => {
+            let allow_unfiled = name == ToolName::ListTasks;
             let goal = arguments
                 .and_then(|map| map.get("goal_id"))
                 .map(|value| parse_goal_id(value, allow_unfiled))

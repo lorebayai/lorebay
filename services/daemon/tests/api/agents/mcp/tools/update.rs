@@ -64,20 +64,15 @@ async fn call_change_task_fails_when_arguments_are_invalid() {
         arguments["task_id"] = task["task_id"].clone();
         let error = call_error(&server, &agent, "change_task", arguments).await;
         assert_eq!(error["code"], "validation.failed");
-        let response = request(
-            &server,
-            &agent,
-            Method::PATCH,
-            &format!("{}/{}", tasks_path(), task["task_id"].as_str().unwrap()),
-            changes,
-        )
-        .await;
+        let path = format!("{}/{}", tasks_path(), task["task_id"].as_str().unwrap());
+        let response = request(&server, &agent, Method::PATCH, &path, changes).await;
         let problem = assert_problem(response, status, code).await;
-        if status == StatusCode::UNPROCESSABLE_ENTITY {
-            assert_eq!(problem["errors"], error["errors"]);
+        let matched = if status == StatusCode::UNPROCESSABLE_ENTITY {
+            problem["errors"] == error["errors"]
         } else {
-            assert!(!error["errors"].as_array().unwrap().is_empty());
-        }
+            !error["errors"].as_array().unwrap().is_empty()
+        };
+        assert!(matched, "{error}");
         assert!(!error.to_string().contains("private-sentinel"));
     }
     for tool in ["change_task", "finish_task"] {

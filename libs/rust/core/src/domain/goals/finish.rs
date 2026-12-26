@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use lorebay_messages::{Message, Value as MessageValue, message};
 use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, Set};
@@ -17,7 +17,9 @@ use crate::domain::key::{KeyKind, format_key};
 use crate::domain::people::people_names;
 use crate::domain::stored::require_stored_id;
 use crate::domain::task_input::{TASK_REASON_MAX_CHARACTERS, validate_one_line};
-use crate::domain::task_leases::{finish_canceled_task, open_descendant_ids, task_event};
+use crate::domain::task_leases::{
+    cascade_walk, finish_canceled_goal_tasks, open_descendant_ids, task_event,
+};
 use crate::domain::task_state::{TaskState, change_state};
 use crate::entity::{space_goal, space_goal_pursuit, space_task};
 use crate::operation::object_refs;
@@ -90,11 +92,7 @@ pub async fn drop_goal(
     })?;
     if !input.confirm {
         let pursuer = pursuer_name(write, caller, row.id).await?;
-        let open = TaskRepository::builder()
-            .connection(write.transaction())
-            .build()
-            .open_under_goal(row.id)
-            .await?;
+        let open = preview_open_with_descendants(write.transaction(), row.id).await?;
         return Err(GoalError::DropPreview {
             goal: goal_key(&row),
             preview: ending_preview_lines(&row, pursuer.as_ref(), &open, PreviewCase::Separate),
@@ -252,6 +250,38 @@ async fn ending_reason(
     Ok(goal_dropped_reason(&goal_key(goal), dropper))
 }
 
+/// Computes the deduplicated open tasks a goal ending cancels or notifies, matching execution.
+pub(super) async fn preview_open_with_descendants(
+    tx: &DatabaseTransaction,
+    goal_id: Uuid,
+) -> Result<Vec<space_task::Model>, DbErr> {
+    let repo = TaskRepository::builder().connection(tx).build();
+    let direct = repo.open_under_goal(goal_id).await?;
+    let planned_roots: Vec<_> = direct
+        .iter()
+        .filter(|task| task.state == "planned")
+        .cloned()
+        .collect();
+    if planned_roots.is_empty() {
+        return Ok(direct);
+    }
+    let root_ids: Vec<_> = planned_roots.iter().map(|task| task.id).collect();
+    let desc_ids = open_descendant_ids(tx, &root_ids).await?;
+    if desc_ids.is_empty() {
+        return Ok(direct);
+    }
+    let desc_rows = repo.by_ids(&desc_ids).await?;
+    let (planned_desc, _) = cascade_walk(&planned_roots, &desc_rows);
+    let mut out = direct;
+    let seen: BTreeSet<Uuid> = out.iter().map(|task| task.id).collect();
+    for row in desc_rows {
+        if planned_desc.contains(&row.id) && !seen.contains(&row.id) {
+            out.push(row);
+        }
+    }
+    Ok(out)
+}
+
 /// Locks open tasks under `goal_id` and open descendants of its Planned tasks in ID order.
 /// Call only while holding `goal_id`'s `NO KEY UPDATE` lock so filing cannot change the set.
 pub(super) async fn lock_open_with_descendants(
@@ -335,7 +365,7 @@ async fn cancel_planned_tasks(
         )?;
     }
     let ended_at = planned[0].ended_at.unwrap_or(planned[0].state_changed_at);
-    finish_canceled_task(
+    finish_canceled_goal_tasks(
         write,
         &caller.tenant_id,
         Some(caller),

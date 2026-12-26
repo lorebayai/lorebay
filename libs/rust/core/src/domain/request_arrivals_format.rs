@@ -630,7 +630,7 @@ fn format_goal_notice(
         None => None,
     };
     let goal_id = match task {
-        Some(task) => row.source_id.or(task.goal_id)?,
+        Some(_) => row.source_id?,
         None => lookups.pursuits.get(&row.source_id?)?.goal_id,
     };
     let goal = lookups.goals.get(&goal_id)?;

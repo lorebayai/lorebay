@@ -226,7 +226,7 @@ function taskFacts(
       ? [
           {
             id: "goal",
-            label: "Goal",
+            label: t("web.tasks.goalPicker.label"),
             value: `${task.goal.key} · ${task.goal.title}`,
           },
         ]

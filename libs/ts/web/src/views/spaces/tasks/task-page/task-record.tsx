@@ -76,6 +76,7 @@ function GoalPicker({ filing, phone }: { filing: TaskFiling; phone: boolean }) {
         value={selected}
         open={open}
         onOpenChange={(next) => {
+          if (filing.pending && next) return;
           setOpen(next);
           if (!next) setQuery("");
         }}
@@ -85,9 +86,12 @@ function GoalPicker({ filing, phone }: { filing: TaskFiling; phone: boolean }) {
         }}
         itemToLabel={labelFor}
         presentation={phone ? "sheet" : "auto"}
-        disabled={filing.pending}
         onValueChange={(next) => {
-          if (typeof next === "string" && next !== selected) {
+          if (
+            !filing.pending &&
+            typeof next === "string" &&
+            next !== selected
+          ) {
             filing.onSelect(next);
           }
         }}
@@ -96,6 +100,7 @@ function GoalPicker({ filing, phone }: { filing: TaskFiling; phone: boolean }) {
           ref={setAnchor}
           className={css.goalTrigger}
           aria-label={label}
+          aria-disabled={filing.pending || undefined}
           aria-busy={filing.pending || undefined}
           aria-describedby={filing.error ? `${id}-error` : undefined}
           aria-invalid={Boolean(filing.error) || undefined}
@@ -145,7 +150,10 @@ export function TaskRecordFacts({ view }: { view: TaskView }) {
   const unfiled = t("web.tasks.list.unfiled");
   const canPick =
     filing !== undefined &&
-    (filing.current !== null || filing.options.length > 0);
+    (filing.current !== null ||
+      filing.options.length > 0 ||
+      filing.error !== undefined ||
+      filing.pending);
   const goalValue = canPick ? (
     <GoalPicker filing={filing} phone={view.phone} />
   ) : goal?.href ? (

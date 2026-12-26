@@ -137,6 +137,7 @@
     "label": "Goal",
     "search": "Find a goal",
     "empty": "No matching goals",
-    "saveFailed": "Lorebay couldn’t save the goal. Try again."
+    "saveFailed": "Lorebay couldn’t save the goal. Try again.",
+    "taskUnavailable": "This task is unavailable."
   }
 }

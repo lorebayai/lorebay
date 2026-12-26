@@ -1215,7 +1215,11 @@ pub async fn change_task(
         let task = check_task(write.access(), caller, target.check(action)).await?;
         (task, GoalLocks::default())
     };
-    super::task_leases::renew(write, caller, &mut task).await?;
+    if action == TaskAction::File {
+        super::task_leases::check_live_claim(write, caller, &mut task).await?;
+    } else {
+        super::task_leases::renew(write, caller, &mut task).await?;
+    }
     let has_result = changes.result.is_some();
     let (changed, removed) =
         apply_task_changes(write, caller, (&task, &goals), changes, action).await?;
@@ -1228,7 +1232,11 @@ pub async fn change_task(
         .build()
         .update(changed.into_active_model().reset_all())
         .await?;
-    let task = settle_task_requests(write, caller, task, has_result).await?;
+    let task = if action == TaskAction::File {
+        task
+    } else {
+        settle_task_requests(write, caller, task, has_result).await?
+    };
     let mut refs = object_refs("task", task.id, Some(task.space_id));
     refs.version = (task.result_version > 0).then_some(task.result_version);
     write.record(WriteOperation::ChangeTask, &caller.tenant_id, vec![refs]);
@@ -1284,21 +1292,19 @@ async fn apply_goal_change(
     action: TaskAction,
 ) -> Result<(), TaskError> {
     let tx = write.transaction();
+    let current_id = task.goal_id;
+    if let Some(current) = current_id {
+        require_visible_goal(write, caller, current, task.space_id, &current.to_string()).await?;
+    }
     let target_id = match goal_change {
         TaskGoalChange::Unfiled => None,
-        TaskGoalChange::Under(_) => {
-            let target = goals.target.as_ref().ok_or(TaskError::NotFound)?;
-            let goal_id = target.id.to_string();
-            let visible = read_operation_allowed(
-                tx,
-                write.state(),
-                caller,
-                CallTarget::Object(TargetKind::Goal, &goal_id),
-                "get_goal",
-            )
-            .await?;
-            if !visible {
-                return Err(TaskError::NotFound);
+        TaskGoalChange::Under(reference) => {
+            let target = match goals.target.as_ref() {
+                Some(row) => row,
+                None => return Err(missing_goal_error(tx, task.space_id, reference).await?),
+            };
+            if Some(target.id) != current_id {
+                require_visible_goal(write, caller, target.id, task.space_id, reference).await?;
             }
             Some(target.id)
         }
@@ -1310,7 +1316,7 @@ async fn apply_goal_change(
     } else {
         check_task_changes(task)?;
     }
-    if target_id == task.goal_id {
+    if target_id == current_id {
         return Ok(());
     }
     if caller.is_agent() && goals.current.as_ref().is_some_and(|g| g.state != "active") {
@@ -1323,15 +1329,57 @@ async fn apply_goal_change(
     if let Some(goal) = goals.target.as_ref() {
         check_active_goal(tx, &caller.tenant_id, goal, GoalUse::Change).await?;
     }
-    if let Some(old_goal_id) = task.goal_id {
-        AgentArrivalRepository::builder()
-            .connection(tx)
-            .build()
-            .bind_goal_notices(task.id, old_goal_id)
-            .await?;
-    }
     task.goal_id = target_id;
     Ok(())
+}
+
+async fn require_visible_goal(
+    write: &Write<'_>,
+    caller: &Caller,
+    goal_id: Uuid,
+    space_id: Uuid,
+    reference: &str,
+) -> Result<(), TaskError> {
+    let id = goal_id.to_string();
+    let visible = read_operation_allowed(
+        write.transaction(),
+        write.state(),
+        caller,
+        CallTarget::Object(TargetKind::Goal, &id),
+        "get_goal",
+    )
+    .await?;
+    if !visible {
+        return Err(missing_goal_error(write.transaction(), space_id, reference).await?);
+    }
+    Ok(())
+}
+
+async fn missing_goal_error(
+    tx: &DatabaseTransaction,
+    space_id: Uuid,
+    reference: &str,
+) -> Result<TaskError, DbErr> {
+    let space_name = SpaceRepository::builder()
+        .connection(tx)
+        .build()
+        .live_by_id(&space_id.to_string())
+        .await?
+        .map_or_else(String::new, |space| space.name);
+    Ok(missing_goal_validation(&space_name, reference))
+}
+
+fn missing_goal_validation(space_name: &str, reference: &str) -> TaskError {
+    TaskError::Validation {
+        field: "goal",
+        code: "invalid",
+        detail: message!(
+            messages,
+            "core-validation-failed-goal-missing",
+            space = Value::Text(space_name.to_owned()),
+            reference = Value::Text(reference.to_owned())
+        ),
+    }
 }
 
 /// Lists visible active goals in `space_id` to offer after an unfiled task start.
@@ -1345,29 +1393,37 @@ pub async fn goals_to_file_under(
         state: Some("active".to_owned()),
         ..GoalQuery::default()
     };
-    let page = PageOptions {
-        page_size: limit,
-        cursor: None,
-    };
-    let listed = match list_goals(state, caller, space_id, query, page).await {
-        Ok(page) => page,
-        Err(error) => {
-            tracing::warn!(%error, space_id, "Could not list active goals for task start");
-            return (Vec::new(), false);
+    let mut visible = Vec::new();
+    let mut cursor: Option<String> = None;
+    loop {
+        let page = PageOptions {
+            page_size: limit,
+            cursor: cursor.clone(),
+        };
+        let listed = match list_goals(state, caller, space_id, query.clone(), page).await {
+            Ok(page) => page,
+            Err(error) => {
+                tracing::warn!(%error, space_id, "Could not list active goals for task start");
+                return (Vec::new(), false);
+            }
+        };
+        if !listed.items.is_empty() {
+            match visible_goal_items(state, caller, space_id, listed.items).await {
+                Ok(items) => visible.extend(items),
+                Err(error) => {
+                    tracing::warn!(%error, space_id, "Could not check goal visibility for task start");
+                    return (Vec::new(), false);
+                }
+            }
         }
-    };
-    let more = listed.next_cursor.is_some();
-    if listed.items.is_empty() {
-        return (Vec::new(), more);
-    }
-    let visible = visible_goal_items(state, caller, space_id, listed.items).await;
-    match visible {
-        Ok(items) => (items, more),
-        Err(error) => {
-            tracing::warn!(%error, space_id, "Could not check goal visibility for task start");
-            (Vec::new(), false)
+        if visible.len() as u64 > limit || listed.next_cursor.is_none() {
+            break;
         }
+        cursor = listed.next_cursor;
     }
+    let more = visible.len() as u64 > limit;
+    visible.truncate(limit as usize);
+    (visible, more)
 }
 
 async fn visible_goal_items(
@@ -1898,16 +1954,7 @@ async fn resolve_start_goal(
         .share_in_space(space.id, reference)
         .await?
     else {
-        return Err(TaskError::Validation {
-            field: "goal",
-            code: "invalid",
-            detail: message!(
-                messages,
-                "core-validation-failed-goal-missing",
-                space = Value::Text(space.name.clone()),
-                reference = Value::Text(reference.to_owned())
-            ),
-        });
+        return Err(missing_goal_validation(&space.name, reference));
     };
     check_active_goal(transaction, tenant, &goal, GoalUse::Start).await?;
     Ok(goal)

@@ -13,6 +13,7 @@ use super::change::goal_key;
 use super::confirmation::{self, ConfirmEvidence, StandingCheck, Touched};
 use super::finish::{
     Ending, PreviewCase, end_goal, ending_preview_lines, lock_open_with_descendants,
+    preview_open_with_descendants,
 };
 use super::health;
 use super::input::invalid;
@@ -42,7 +43,7 @@ use crate::domain::task_input::{TASK_REASON_MAX_CHARACTERS, validate_one_line};
 use crate::entity::{space_goal, space_person_request, space_task};
 use crate::operation::object_refs;
 use crate::repository::{
-    GoalRepository, MemberRepository, PersonRepository, PersonRequestRepository, TaskRepository,
+    GoalRepository, MemberRepository, PersonRepository, PersonRequestRepository,
 };
 use crate::{
     CallTarget, Caller, LibraryState, OperationAccess, OperationHandle, PersonRequestError,
@@ -794,11 +795,7 @@ async fn preview(
     checks: &[StandingCheck],
 ) -> Result<(BTreeMap<String, Value>, Vec<Message>), GoalError> {
     let pursuer = pursuer_name(write, caller, goal.id).await?;
-    let open: Vec<space_task::Model> = TaskRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .open_under_goal(goal.id)
-        .await?;
+    let open = preview_open_with_descendants(write.transaction(), goal.id).await?;
     let effects = ending_preview_lines(goal, pursuer.as_ref(), &open, PreviewCase::Joined);
     let effect_words: Vec<String> = effects.iter().map(Message::english).collect();
     let checks: Vec<_> = checks.iter().map(preview_check).collect();

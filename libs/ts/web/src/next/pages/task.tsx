@@ -133,7 +133,7 @@ async function readTaskPage(
         : undefined,
       (page.navigation.permissions?.has("write_content") ?? false) &&
       canFileTask(task, page.namespace.person_id, { role: page.space.role })
-        ? readActiveGoals(page.namespace.slug, task.space.slug)
+        ? readActiveGoals(page.namespace.id, task.space.id)
         : Promise.resolve([]),
     ]);
   if (focusedKey && !focusedRaw) notFound();

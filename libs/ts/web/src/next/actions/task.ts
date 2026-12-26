@@ -34,20 +34,29 @@ export async function fileTaskAction(
   const checked = fileSchema.safeParse(input);
   if (!checked.success) return { ok: false, code: "rejected" };
   const { idempotencyKey, ...body } = checked.data;
-  const result = await answerAction(async () => {
-    await requireViewer(await requestAddress());
-    if (!isReleased("space_pages", await readReleasedSurfaces()))
-      throw new WebApiError(
-        403,
-        "access.denied",
-        "problem",
-        "This task is unavailable.",
-      );
-    const task = await call(fileTask, body, { idempotencyKey });
-    if (task.outcome !== "done")
-      throw new WebApiError(422, "server.invalid_answer", "invalid_answer");
-    return task;
-  }, "Lorebay couldn’t save the goal. Try again.");
+  const result = await answerAction(
+    async () => {
+      await requireViewer(await requestAddress());
+      if (!isReleased("space_pages", await readReleasedSurfaces())) {
+        const error = new WebApiError(
+          403,
+          "access.denied",
+          "problem",
+          "This task is unavailable.",
+        );
+        error.messageKey = "web.tasks.goalPicker.taskUnavailable";
+        throw error;
+      }
+      const task = await call(fileTask, body, { idempotencyKey });
+      if (task.outcome !== "done")
+        throw new WebApiError(422, "server.invalid_answer", "invalid_answer");
+      return task;
+    },
+    {
+      detail: "Lorebay couldn’t save the goal. Try again.",
+      messageKey: "web.tasks.goalPicker.saveFailed",
+    },
+  );
   if (result.ok) return result;
   return {
     ok: false,
