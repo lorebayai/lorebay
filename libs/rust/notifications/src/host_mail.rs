@@ -5,7 +5,9 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 use url::Url;
 
-use crate::email::{EmailContext, Envelope, render_email, retain_local_action, sender};
+use crate::email::{
+    EmailContext, Envelope, render_email, retain_local_action, sender, valid_email_url_base,
+};
 use crate::{EmailClass, Notifier, RenderedEmail, RenderedText, messages};
 
 /// A Host's own email, such as one of its sign-in mails, in the layout of every notification email.
@@ -34,7 +36,7 @@ pub enum HostFooter {
 pub enum HostMailError {
     #[error("the notifier offers no {0:?} email")]
     NotOffered(EmailClass),
-    #[error("the email's words can't be rendered")]
+    #[error("the email's words or web base can't be rendered")]
     Unrenderable,
 }
 
@@ -48,7 +50,8 @@ impl Debug for HostMail {
 }
 
 /// Renders a Host's email in `locale`, to pass to `Notifier::deliver` at once. It has no
-/// unsubscribe link.
+/// unsubscribe link. `web_base` is as [`RenderContext::web_base`](crate::RenderContext) requires;
+/// any other is `Unrenderable`.
 pub fn render_host_mail(
     mail: &HostMail,
     notifier: &dyn Notifier,
@@ -56,6 +59,9 @@ pub fn render_host_mail(
     locale: &Locale,
 ) -> Result<RenderedEmail, HostMailError> {
     let from = sender(notifier, mail.class).ok_or(HostMailError::NotOffered(mail.class))?;
+    if !valid_email_url_base(web_base) {
+        return Err(HostMailError::Unrenderable);
+    }
     let mut text = mail.text.clone();
     retain_local_action(&mut text, web_base);
     let footer = match &mail.footer {

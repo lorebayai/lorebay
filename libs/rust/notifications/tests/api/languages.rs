@@ -165,6 +165,9 @@ async fn host_mail_is_worded_in_given_locale_with_notification_layout() -> Resul
     assert!(sent.html.contains("lang=\"qaa\""));
     let logo = sent.inline_images.first().context("the logo")?;
     assert!(sent.html.contains(&format!("cid:{}", logo.name)));
+    // Parses, as a URL of the scheme "localhost" that no mail can link to.
+    let no_web = Url::parse("localhost:3000")?;
+    assert!(render_host_mail(&mail, &notifier, &no_web, &locale).is_err());
     Ok(())
 }
 
