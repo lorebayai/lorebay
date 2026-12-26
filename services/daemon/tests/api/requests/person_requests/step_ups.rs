@@ -899,6 +899,37 @@ async fn confirm_claimed_goal(team: &RuleTeam, web: &Value, req: &Value) {
 }
 
 #[tokio::test]
+async fn goal_bearings_show_claimed_evidence_date_once_after_confirmation() {
+    let team = RuleTeam::start(RuleMode::StepUp).await;
+    let req = claimed_goal(&team, "Confirmed release").await;
+    let web = create_password_session_ok(&team.server, DEVICE_A).await;
+    confirm_claimed_goal(&team, &web, &req).await;
+    let bearings = call(
+        &team.server,
+        &team.juno,
+        "get_goal_bearings",
+        json!({"goal_id":req["target"]["id"]}),
+    )
+    .await;
+    let check = bearings["text"]
+        .as_str()
+        .unwrap()
+        .lines()
+        .find(|line| line.starts_with("C-1 "))
+        .unwrap();
+    assert!(check.contains("Juno's evidence"), "{check}");
+    let day = check
+        .split_once("checked this · ")
+        .unwrap()
+        .1
+        .split(" · ")
+        .next()
+        .unwrap();
+    assert_eq!(check.matches(day).count(), 1, "{check}");
+    team.server.stop().await;
+}
+
+#[tokio::test]
 async fn goal_step_up_is_only_for_the_owner_of_a_claimed_goal() {
     let team = RuleTeam::start(RuleMode::StepUp).await;
     let req = claimed_goal(&team, "Claimed goal").await;
