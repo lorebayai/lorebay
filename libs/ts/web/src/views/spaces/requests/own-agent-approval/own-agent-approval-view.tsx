@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { AgentMark } from "@lorebay/ui/agent-mark";
 import { Button } from "@lorebay/ui/button";
 import { Field, FieldDescription, FieldLabel } from "@lorebay/ui/field";
@@ -63,6 +64,7 @@ function Block({
   OwnAgentApprovalViewProps,
   "approval" | "presentation" | "contextLabel" | "details"
 >) {
+  const t = useTranslations();
   const { asker } = approval;
   return (
     <div className={css.block}>
@@ -74,10 +76,17 @@ function Block({
           harness={asker.harness}
           tone={asker.tone}
         />
-        <span dir="auto">for {asker.sponsor}</span>
+        <span dir="auto">
+          {t.rich("web.requests.ownAgent.forSponsor", {
+            sponsor: asker.sponsor,
+            bdi: (chunks) => <bdi>{chunks}</bdi>,
+          })}
+        </span>
         <span>
-          · Approval · <bdi>{approval.age}</bdi> ·{" "}
-          <LtrValue>{approval.requestKey}</LtrValue>
+          {t.rich("web.requests.ownAgent.meta", {
+            age: () => <bdi>{approval.age}</bdi>,
+            key: () => <LtrValue>{approval.requestKey}</LtrValue>,
+          })}
         </span>
       </p>
       {approval.facts.length > 0 && (
@@ -96,18 +105,24 @@ function Block({
 }
 
 function Receipt({ approval }: { approval: OwnAgentApproval }) {
+  const t = useTranslations();
   const { receipt, asker } = approval;
   if (approval.state === "withdrawn")
     return (
       <p className={css.receipt} role="status">
-        Withdrawn · {receipt?.words ?? "This request is no longer open."}{" "}
-        {asker.name} was told.
+        {t.rich("web.requests.ownAgent.withdrawnReceipt", {
+          words: receipt?.words ?? t("web.requests.ownAgent.noLongerOpen"),
+          agent: asker.name,
+          bdi: (chunks) => <bdi>{chunks}</bdi>,
+        })}
       </p>
     );
   if (!receipt)
     return (
       <p className={css.receipt} role="status">
-        {approval.state === "declined" ? "Declined" : "Already decided"}
+        {approval.state === "declined"
+          ? t("web.requests.ownAgent.declined")
+          : t("web.requests.ownAgent.alreadyDecided")}
       </p>
     );
   const { words, actor } = receipt;
@@ -116,14 +131,22 @@ function Receipt({ approval }: { approval: OwnAgentApproval }) {
       <Icon icon={Check} />
       <span>
         {approval.state === "declined"
-          ? `Declined by ${actor} · ${words} · ${asker.name} told`
-          : [
+          ? t.rich("web.requests.ownAgent.declinedReceipt", {
+              actor,
               words,
-              `Approved by ${[actor, receipt.channel].filter(Boolean).join(" ")}`,
-              receipt.time,
-            ]
-              .filter(Boolean)
-              .join(" · ")}
+              agent: asker.name,
+              bdi: (chunks) => <bdi>{chunks}</bdi>,
+            })
+          : t.rich("web.requests.ownAgent.approvedReceipt", {
+              hasWords: words ? "yes" : "no",
+              words,
+              actor,
+              hasChannel: receipt.channel ? "yes" : "no",
+              channel: receipt.channel,
+              hasTime: receipt.time ? "yes" : "no",
+              time: receipt.time,
+              bdi: (chunks) => <bdi>{chunks}</bdi>,
+            })}
       </span>
     </p>
   );
@@ -144,10 +167,12 @@ function DeclineDialog({
   onClose: () => void;
   finalFocus: () => HTMLElement | null;
 }) {
+  const t = useTranslations();
   const [reason, setReason] = useState("");
+  const keepLabel = t("web.requests.ownAgent.keepRequestOpen");
   const keep = (
     <Button size="page-action" variant="ghost" onClick={onClose}>
-      Keep request open
+      {keepLabel}
     </Button>
   );
   const decline = (
@@ -158,14 +183,14 @@ function DeclineDialog({
         onDecline(reason.trim() || undefined);
       }}
     >
-      Decline request
+      {t("web.requests.ownAgent.declineRequest")}
     </Button>
   );
   return (
     <ActionDialog
       {...lifecycle}
-      backLabel="Keep request open"
-      title="Why decline?"
+      backLabel={keepLabel}
+      title={t("web.requests.ownAgent.whyDecline")}
       phone={phone}
       onClose={onClose}
       finalFocus={finalFocus}
@@ -178,11 +203,16 @@ function DeclineDialog({
     >
       <Field className={css.reason}>
         <FieldLabel>
-          Reason <span className={css.muted}>Optional</span>
+          {t.rich("web.requests.ownAgent.reasonOptional", {
+            muted: (chunks) => <span className={css.muted}>{chunks}</span>,
+          })}
         </FieldLabel>
         <Textarea rows={3} value={reason} onValueChange={setReason} />
         <FieldDescription>
-          <bdi>{approval.asker.name}</bdi> gets your words.
+          {t.rich("web.requests.ownAgent.getsYourWords", {
+            agent: approval.asker.name,
+            bdi: (chunks) => <bdi>{chunks}</bdi>,
+          })}
         </FieldDescription>
       </Field>
     </ActionDialog>
@@ -208,6 +238,7 @@ export function OwnAgentApprovalView({
   onApprove,
   onDecline,
 }: OwnAgentApprovalViewProps) {
+  const t = useTranslations();
   const [declining, setDeclining] = useState(false);
   const decided = useRef(false);
   const pane = useRef<HTMLElement>(null);
@@ -271,7 +302,7 @@ export function OwnAgentApprovalView({
                       setDeclining(true);
                     }}
                   >
-                    Decline…
+                    {t("web.requests.ownAgent.declineEllipsis")}
                   </Button>
                 )}
               </div>

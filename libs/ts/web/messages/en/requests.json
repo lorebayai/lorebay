@@ -34,7 +34,12 @@
     "textOrLink": "Text or a link",
     "provideRequired": "Enter text or a link.",
     "continueToApproval": "Continue to approval",
-    "receiptLine": "{verb, select, Answered {Answered} Approved {Approved} Declined {Declined} Confirmed {Confirmed} Not_yet {Not yet} Accepted {Accepted} Changes_requested {Changes requested} Provided {Provided} Dismissed {Dismissed} Acknowledged {Acknowledged} Handed_off {Handed off} Reassigned {Reassigned} Taken_back {Taken back} other {{fallback}}}{hasAnswer, select, yes { <v>{answer}</v>} other {}}"
+    "receiptLine": "{verb, select, Answered {Answered} Approved {Approved} Declined {Declined} Confirmed {Confirmed} Not_yet {Not yet} Accepted {Accepted} Changes_requested {Changes requested} Provided {Provided} Dismissed {Dismissed} Acknowledged {Acknowledged} Handed_off {Handed off} Reassigned {Reassigned} Taken_back {Taken back} other {{fallback}}}{hasAnswer, select, yes { <v>{answer}</v>} other {}}",
+    "achieved": "Achieved",
+    "goalOwnership": "Goal ownership",
+    "amountToPayee": "{amount} to {payee}",
+    "toPayee": "to {payee}",
+    "verdictWithReason": "{verb, select, Answered {Answered} Approved {Approved} Declined {Declined} Confirmed {Confirmed} Not_yet {Not yet} Accepted {Accepted} Changes_requested {Changes requested} Provided {Provided} Dismissed {Dismissed} Acknowledged {Acknowledged} Handed_off {Handed off} Reassigned {Reassigned} Taken_back {Taken back} other {{fallback}}} · {reason}"
   },
   "reasonForm": {
     "tag": "Tag",
@@ -235,5 +240,52 @@
     "quotedWords": "“{question}”",
     "detail": "{who, select, you {Waiting on <bdi>you</bdi>} other {Waiting on <bdi>{name}</bdi>}} · <bdi>{target}</bdi>",
     "alsoDecide": "you can also decide"
+  },
+  "handOff": {
+    "recipientWithId": "{name} ({id})",
+    "moreActions": "More request actions",
+    "menuHandOff": "Hand off…",
+    "menuAnswerLater": "Answer later…",
+    "fieldLabel": "{action, select, reassign {Reassign to} other {Hand to}}",
+    "submitTo": "{action, select, reassign {Reassign to {name}} other {Hand to {name}}}",
+    "answerBy": "Answer by {day}",
+    "answerByLabel": "I’ll answer by",
+    "cancel": "Cancel",
+    "formReassign": "Reassign",
+    "formHandOff": "Hand off",
+    "formAnswerLater": "Answer later",
+    "choosePerson": "Choose a person",
+    "why": "Why",
+    "reassignConsequence": "It leaves <bdi>{assignedTo}</bdi>'s list at once and goes to <bdi>{to}</bdi>'s. <bdi>{asker}</bdi> hears that it waits on <bdi>{to}</bdi> at its next call.",
+    "handOffConsequence": "It leaves your list at once. <bdi>{asker}</bdi> hears that it waits on <bdi>{to}</bdi> at its next call.",
+    "laterConsequence": "It stays in your list as “Seen · by {day}”, with one reminder then. <bdi>{asker}</bdi> hears it at its next call.",
+    "reassignTitle": "{kind, select, question {Reassign {asker}'s question?} approval {Reassign {asker}'s approval?} review {Reassign {asker}'s review?} other {Reassign {asker}'s goal decision?}}"
+  },
+  "ownAgent": {
+    "forSponsor": "for <bdi>{sponsor}</bdi>",
+    "meta": "· Approval · <age></age> · <key></key>",
+    "withdrawnReceipt": "Withdrawn · {words} <bdi>{agent}</bdi> was told.",
+    "noLongerOpen": "This request is no longer open.",
+    "declined": "Declined",
+    "alreadyDecided": "Already decided",
+    "declinedReceipt": "Declined by <bdi>{actor}</bdi> · {words} · <bdi>{agent}</bdi> told",
+    "approvedReceipt": "{hasWords, select, yes {{words} · } other {}}Approved by <bdi>{actor}</bdi>{hasChannel, select, yes { {channel}} other {}}{hasTime, select, yes { · {time}} other {}}",
+    "declineEllipsis": "Decline…",
+    "keepRequestOpen": "Keep request open",
+    "declineRequest": "Decline request",
+    "whyDecline": "Why decline?",
+    "reasonOptional": "Reason <muted>Optional</muted>",
+    "getsYourWords": "<bdi>{agent}</bdi> gets your words."
+  },
+  "focused": {
+    "tryAgain": "Try again",
+    "unsent": "{hasLabel, select, yes {{label}: } other {}}“<bdi>{text}</bdi>”",
+    "back": "Back",
+    "close": "Close",
+    "request": "Request",
+    "requestWithId": "Request {id}"
+  },
+  "target": {
+    "plain": "{hasKey, select, yes {{hasTitle, select, yes {{key} {title}} other {{key}}}} other {{title}}}"
   }
 }

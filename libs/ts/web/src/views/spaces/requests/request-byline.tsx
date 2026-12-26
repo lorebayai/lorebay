@@ -1,3 +1,4 @@
+import { useFormats } from "@lorebay/ui/format";
 import { HarnessLogo } from "@lorebay/ui/harness-logo";
 import type { Request } from "./request";
 import css from "./request-byline.module.css";
@@ -37,8 +38,12 @@ export function RequestByline({
   >;
   note?: string;
 }) {
+  const format = useFormats();
   const { asker, askerLabel, askerHarness, who, target } = request;
-  const after = [target.title, note].filter(Boolean).join(" · ");
+  const after = format.list(
+    [target.title, note].filter((part): part is string => Boolean(part)),
+    "dot",
+  );
   if (target.spaceOnly) return after;
   return (
     <AskerLine
