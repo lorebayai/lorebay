@@ -11,11 +11,12 @@ use uuid::Uuid;
 
 use super::account_deletion::account_is_live_in;
 use crate::entity::{account, account_link};
+use crate::notification_reads::account_language_from;
 use crate::rate_limit::{FixedRateLimit, reserve_address_email};
 use crate::repository::account::AccountRepository;
 use crate::repository::account_email_change::AccountEmailChangeRepository;
 use crate::repository::account_link::AccountLinkRepository;
-use crate::{AccountEmail, account_language_in};
+use crate::AccountEmail;
 
 pub(crate) const RECOVERY: &str = "recovery";
 pub(crate) const SIGN_UP: &str = "sign_up";
@@ -85,7 +86,10 @@ pub(crate) async fn issue_in(
             .address(address.clone())
             .code(code)
             .expires_at(input.expires_at)
-            .language(account_language_in(tx, input.account.id).await?)
+            .language(account_language_from(
+                input.account.language.as_deref(),
+                input.account.language_detected.as_deref(),
+            ))
             .time_zone(input.account.time_zone.clone())
             .build(),
     ))

@@ -172,6 +172,19 @@ impl<C: ConnectionTrait> AccountRepository<'_, C> {
         self.lock_with(id, LockType::NoKeyUpdate).await
     }
 
+    pub async fn lock_for_no_key_update_by_ids(&self, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut query = Entity::find()
+            .filter(Column::Id.is_in(ids.iter().copied()))
+            .order_by_asc(Column::Id);
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock(LockType::NoKeyUpdate);
+        }
+        query.all(self.connection).await
+    }
+
     pub async fn lock_for_update(&self, id: Uuid) -> Result<Option<Model>, DbErr> {
         self.lock_with(id, LockType::Update).await
     }

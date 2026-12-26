@@ -33,9 +33,18 @@ impl<C: ConnectionTrait> AccountLinkRepository<'_, C> {
             .await
     }
 
-    pub async fn by_account(&self, account: Uuid, purpose: &str) -> Result<Option<Model>, DbErr> {
-        Entity::find_by_id((account, purpose.to_owned()))
-            .one(self.connection)
+    pub async fn by_accounts(
+        &self,
+        accounts: &[Uuid],
+        purpose: &str,
+    ) -> Result<Vec<Model>, DbErr> {
+        if accounts.is_empty() {
+            return Ok(Vec::new());
+        }
+        Entity::find()
+            .filter(Column::AccountId.is_in(accounts.iter().copied()))
+            .filter(Column::Purpose.eq(purpose))
+            .all(self.connection)
             .await
     }
 

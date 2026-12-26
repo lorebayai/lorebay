@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use chrono::{DateTime, Utc};
 use lorebay_database::DatabaseTimeout;
 use lorebay_http::RateLimitReservation;
@@ -12,11 +14,12 @@ use super::sign_up_discard;
 use super::write::{PreparedWrite, finish_write};
 use crate::database_accounts::PreparedPassword;
 use crate::entity::account;
+use crate::notification_reads::account_language_from;
 use crate::rate_limit::reserve_address_email;
 use crate::repository::account::AccountRepository;
 use crate::repository::account_link::AccountLinkRepository;
 use crate::sign_up_policy::address::address_key;
-use crate::{AccountEmail, AccountEmailKind, AuthState, account_language_in};
+use crate::{AccountEmail, AccountEmailKind, AuthState, deleting_accounts_in};
 
 pub(crate) async fn issue(
     state: &AuthState,
@@ -236,7 +239,10 @@ async fn existing(
             .address(address.clone())
             .code(lorebay_types::Secret::from(String::new()))
             .expires_at(DateTime::<Utc>::from(state.clock.now()))
-            .language(account_language_in(tx, account.id).await?)
+            .language(account_language_from(
+                account.language.as_deref(),
+                account.language_detected.as_deref(),
+            ))
             .time_zone(account.time_zone.clone())
             .build(),
     ))
@@ -272,24 +278,51 @@ async fn resend_in(
     reservations: &mut Vec<RateLimitReservation>,
 ) -> anyhow::Result<Vec<Option<AccountEmail>>> {
     let accounts = AccountRepository { connection: tx };
+    let mut ids: Vec<_> = accounts
+        .unverified_by_email(email)
+        .await?
+        .into_iter()
+        .map(|account| account.id)
+        .collect();
+    ids.sort();
+    ids.dedup();
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let locked: Vec<_> = accounts
+        .lock_for_no_key_update_by_ids(&ids)
+        .await?
+        .into_iter()
+        .filter(|account| {
+            account.email.as_deref() == Some(email)
+                && account.email_verified_at.is_none()
+                && account.stopped_at.is_none()
+        })
+        .collect();
+    let live_ids: Vec<_> = locked.iter().map(|account| account.id).collect();
+    if live_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let deleting = deleting_accounts_in(tx, &live_ids).await?;
+    let live: Vec<_> = locked
+        .into_iter()
+        .filter(|account| !deleting.contains(&account.id))
+        .collect();
+    let existing_ids: Vec<_> = live.iter().map(|account| account.id).collect();
+    if existing_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let receipts: HashMap<_, _> = (AccountLinkRepository { connection: tx })
+        .by_accounts(&existing_ids, SIGN_UP)
+        .await?
+        .into_iter()
+        .filter_map(|link| link.sign_up_hash.map(|hash| (link.account_id, hash)))
+        .collect();
     let mut mails = Vec::new();
-    // Several setup accounts can wait on one address; each link needs its owner's lock.
-    for candidate in accounts.unverified_by_email(email).await? {
-        let Some(account) = accounts.lock_for_no_key_update(candidate.id).await? else {
-            continue;
-        };
-        if account.email.as_deref() != Some(email)
-            || account.email_verified_at.is_some()
-            || account.stopped_at.is_some()
-            || !account_is_live_in(tx, account.id).await?
-        {
-            continue;
-        }
-        let receipt = (AccountLinkRepository { connection: tx })
-            .by_account(account.id, SIGN_UP)
-            .await?
-            .and_then(|link| link.sign_up_hash);
-        mails.push(issue(state, tx, &account, receipt, reservations).await?);
+    // Several setup accounts can wait on one address; each email reserves its own daily slot and link.
+    for account in &live {
+        let receipt = receipts.get(&account.id).cloned();
+        mails.push(issue(state, tx, account, receipt, reservations).await?);
     }
     Ok(mails)
 }
