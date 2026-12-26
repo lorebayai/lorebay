@@ -397,8 +397,12 @@ export function FocusedRequestClient({
         case "decline_knowledge": {
           const value = result.value;
           if ("kind" in value && value.kind === "waiting") {
+            const messageKey =
+              "messageKey" in value && typeof value.messageKey === "string"
+                ? (value.messageKey as Parameters<Translate>[0])
+                : undefined;
             setError({
-              messageKey: "messageKey" in value ? value.messageKey : undefined,
+              messageKey,
               detail:
                 "detail" in value && typeof value.detail === "string"
                   ? value.detail

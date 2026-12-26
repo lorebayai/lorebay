@@ -419,7 +419,9 @@ export function PeoplePanel({
             <div className={css.peopleGroupHead}>
               <h3>
                 {name}{" "}
-                <span>{format.number(items.length, { useGrouping: false })}</span>
+                <span>
+                  {format.number(items.length, { useGrouping: false })}
+                </span>
               </h3>
               <div className={css.peopleAges}>
                 {phone && (

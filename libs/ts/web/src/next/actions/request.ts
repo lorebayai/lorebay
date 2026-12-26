@@ -77,67 +77,70 @@ export async function notMeRequestAction(
     phase,
     preview,
   } = checked.data;
-  const result = await answerAction(async (): Promise<NotMeRequestAnswer> => {
-    await requireRequestWriteAccess(space);
-    try {
-      const value = await call(
-        requestWrites.not_me_request.space,
-        {
-          namespace,
-          space,
-          request,
-          decision,
-          ...(phase === "hold"
-            ? { hold: true as const }
-            : phase === "undo"
-              ? { undo: true as const }
-              : phase === "confirm"
-                ? { confirm: true as const, preview: preview ?? [] }
-                : {}),
-        },
-        { idempotencyKey },
-      );
-      if (phase === "preview")
-        throw new WebApiError(200, "server.invalid_answer", "invalid_answer");
-      if (
-        (phase === "hold" || phase === "undo") &&
-        (value.outcome !== "done" ||
-          value.hold?.kind !== "not_me" ||
-          value.hold.decision !== decision ||
-          value.hold.state !== (phase === "hold" ? "held" : "taken_back"))
-      )
-        throw new WebApiError(200, "server.invalid_answer", "invalid_answer");
-      return { kind: "write", value };
-    } catch (error) {
-      if (!(error instanceof WebApiError) || error.kind !== "problem")
+  const result = await answerAction(
+    async (): Promise<NotMeRequestAnswer> => {
+      await requireRequestWriteAccess(space);
+      try {
+        const value = await call(
+          requestWrites.not_me_request.space,
+          {
+            namespace,
+            space,
+            request,
+            decision,
+            ...(phase === "hold"
+              ? { hold: true as const }
+              : phase === "undo"
+                ? { undo: true as const }
+                : phase === "confirm"
+                  ? { confirm: true as const, preview: preview ?? [] }
+                  : {}),
+          },
+          { idempotencyKey },
+        );
+        if (phase === "preview")
+          throw new WebApiError(200, "server.invalid_answer", "invalid_answer");
+        if (
+          (phase === "hold" || phase === "undo") &&
+          (value.outcome !== "done" ||
+            value.hold?.kind !== "not_me" ||
+            value.hold.decision !== decision ||
+            value.hold.state !== (phase === "hold" ? "held" : "taken_back"))
+        )
+          throw new WebApiError(200, "server.invalid_answer", "invalid_answer");
+        return { kind: "write", value };
+      } catch (error) {
+        if (!(error instanceof WebApiError) || error.kind !== "problem")
+          throw error;
+        if (
+          phase === "preview" &&
+          error.status === 422 &&
+          error.code === "validation.failed"
+        ) {
+          if (!error.preview)
+            throw new WebApiError(
+              422,
+              "server.invalid_answer",
+              "invalid_answer",
+              error.detail,
+            );
+          return { kind: "preview", items: error.preview };
+        }
+        if (
+          phase === "confirm" &&
+          error.status === 409 &&
+          error.code === "request.preview_changed"
+        ) {
+          return { kind: "preview-changed", items: error.preview };
+        }
         throw error;
-      if (
-        phase === "preview" &&
-        error.status === 422 &&
-        error.code === "validation.failed"
-      ) {
-        if (!error.preview)
-          throw new WebApiError(
-            422,
-            "server.invalid_answer",
-            "invalid_answer",
-            error.detail,
-          );
-        return { kind: "preview", items: error.preview };
       }
-      if (
-        phase === "confirm" &&
-        error.status === 409 &&
-        error.code === "request.preview_changed"
-      ) {
-        return { kind: "preview-changed", items: error.preview };
-      }
-      throw error;
-    }
-  }, {
-    detail: "Lorebay couldn’t get the result of this change. Try again.",
-    messageKey: "web.requests.actions.unavailable",
-  });
+    },
+    {
+      detail: "Lorebay couldn’t get the result of this change. Try again.",
+      messageKey: "web.requests.actions.unavailable",
+    },
+  );
   return normalizeWriteResult(result);
 }
 
@@ -189,29 +192,32 @@ export async function answerRequestAction(
     text,
     undo,
   } = checked.data;
-  const result = await answerAction(async () => {
-    await requireRequestWriteAccess(space);
-    const payload = undo
-      ? { version, undo }
-      : option !== undefined
-        ? { version, option, hold: true as const }
-        : { version, text: text ?? "" };
-    const answer = space
-      ? await call(
-          requestWrites.answer_request.space,
-          { namespace, space, request, ...payload },
-          { idempotencyKey },
-        )
-      : await call(
-          requestWrites.answer_request.namespace,
-          { namespace, request, ...payload },
-          { idempotencyKey },
-        );
-    return answer;
-  }, {
-    detail: "Lorebay couldn’t get the result of this change. Try again.",
-    messageKey: "web.requests.actions.unavailable",
-  });
+  const result = await answerAction(
+    async () => {
+      await requireRequestWriteAccess(space);
+      const payload = undo
+        ? { version, undo }
+        : option !== undefined
+          ? { version, option, hold: true as const }
+          : { version, text: text ?? "" };
+      const answer = space
+        ? await call(
+            requestWrites.answer_request.space,
+            { namespace, space, request, ...payload },
+            { idempotencyKey },
+          )
+        : await call(
+            requestWrites.answer_request.namespace,
+            { namespace, request, ...payload },
+            { idempotencyKey },
+          );
+      return answer;
+    },
+    {
+      detail: "Lorebay couldn’t get the result of this change. Try again.",
+      messageKey: "web.requests.actions.unavailable",
+    },
+  );
   return normalizeWriteResult(result);
 }
 
@@ -230,35 +236,38 @@ export async function decideApprovalAction(
     version,
     reason,
   } = checked.data;
-  const result = await answerAction(async () => {
-    await requireRequestWriteAccess(space);
-    if (operation === "approve_request") {
+  const result = await answerAction(
+    async () => {
+      await requireRequestWriteAccess(space);
+      if (operation === "approve_request") {
+        return space
+          ? call(
+              requestWrites.approve_request.space,
+              { namespace, space, request, version },
+              { idempotencyKey },
+            )
+          : call(
+              requestWrites.approve_request.namespace,
+              { namespace, request, version },
+              { idempotencyKey },
+            );
+      }
       return space
         ? call(
-            requestWrites.approve_request.space,
-            { namespace, space, request, version },
+            requestWrites.decline_request.space,
+            { namespace, space, request, version, reason },
             { idempotencyKey },
           )
         : call(
-            requestWrites.approve_request.namespace,
-            { namespace, request, version },
+            requestWrites.decline_request.namespace,
+            { namespace, request, version, reason },
             { idempotencyKey },
           );
-    }
-    return space
-      ? call(
-          requestWrites.decline_request.space,
-          { namespace, space, request, version, reason },
-          { idempotencyKey },
-        )
-      : call(
-          requestWrites.decline_request.namespace,
-          { namespace, request, version, reason },
-          { idempotencyKey },
-        );
-  }, {
-    detail: "Lorebay couldn’t get the result of this change. Try again.",
-    messageKey: "web.requests.actions.unavailable",
-  });
+    },
+    {
+      detail: "Lorebay couldn’t get the result of this change. Try again.",
+      messageKey: "web.requests.actions.unavailable",
+    },
+  );
   return normalizeWriteResult(result);
 }
