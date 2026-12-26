@@ -548,6 +548,16 @@ export const crewPlanProposal: Review<"knowledge"> = {
 /** What each full review puts in place of its state's own request fields. */
 export const reviewRequests = {
   littleStated: { review: littleStated },
+  noChecks: {
+    review: {
+      ...littleStated,
+      task: {
+        ...littleStated.task,
+        verified_count: "",
+        result: { ...littleStated.task.result, verified: [] },
+      },
+    },
+  },
   rule: {
     question: "Can you review the Crew plan limits?",
     changes: undefined,
