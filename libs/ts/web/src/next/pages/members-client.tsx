@@ -833,15 +833,32 @@ export function MembersClient({
       personId: target.personId,
       operation: { kind: "loading", intent },
     });
+    const expireRemovalResume = (key: string, personId: string) => {
+      removeKey.current = undefined;
+      stripResumeParam();
+      setResumed({
+        id: `expired:${key}`,
+        personId,
+        operation: {
+          kind: "outcome",
+          intent,
+          outcome: {
+            kind: "refused",
+            messageKey: "web.people.removal.resumeUnavailable",
+          },
+        },
+      });
+    };
     const retryPreview = () => {
       const latest = readResume(entry.key, isRemovalResumeEntry);
       if (!latest) {
-        stripResumeParam();
-        setResumed(undefined);
-        setResumeNotice("web.people.removal.resumeUnavailable");
+        expireRemovalResume(entry.key, target.personId);
         return;
       }
-      void runRemovalResume(latest);
+      const url = new URL(window.location.href);
+      url.searchParams.set("resume", latest.key);
+      url.searchParams.set("person", latest.personId);
+      window.location.assign(url.href);
     };
     let previewResult: Awaited<ReturnType<typeof removePersonAction>>;
     try {
@@ -923,10 +940,7 @@ export function MembersClient({
     }
     const latest = readResume(entry.key, isRemovalResumeEntry);
     if (!latest) {
-      removeKey.current = undefined;
-      stripResumeParam();
-      setResumed(undefined);
-      setResumeNotice("web.people.removal.resumeUnavailable");
+      expireRemovalResume(entry.key, target.personId);
       return;
     }
     removeKey.current = { personId: latest.personId, key: latest.key };
