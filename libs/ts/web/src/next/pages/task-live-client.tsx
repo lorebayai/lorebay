@@ -457,7 +457,7 @@ export function TaskLiveClient({
   const shown = offline
     ? {
         ...live,
-        notice: { kind: "offline" as const, text: "Can’t update this page." },
+        notice: { kind: "offline" as const },
       }
     : live;
 

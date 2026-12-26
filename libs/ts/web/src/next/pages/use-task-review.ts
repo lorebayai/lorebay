@@ -140,6 +140,12 @@ export function useTaskReview(
     if (checkRecovery !== undefined) setCheckRecovery(undefined);
     if (decidedNow) setDecidedNow(false);
     if (verdictState !== undefined) setVerdictState(undefined);
+  } else if (
+    verdictState?.conflict?.kind === "version_changed" &&
+    verdictState.conflict.fromVersion !== undefined &&
+    viewedVersion > verdictState.conflict.fromVersion
+  ) {
+    setVerdictState(undefined);
   }
   const verdictAttempt = useRef<
     { signature: string; key: string; uncertain: boolean } | undefined
@@ -484,10 +490,7 @@ export function useTaskReview(
   const currentRevision = callbacks.liveResult?.reviewRevision;
   const activeConflict =
     verdictState?.taskId === source.task &&
-    verdictState.version === viewedVersion &&
-    (verdictState.conflict?.kind !== "version_changed" ||
-      verdictState.conflict.fromVersion === undefined ||
-      checkVersion <= verdictState.conflict.fromVersion)
+    verdictState.version === viewedVersion
       ? verdictState.conflict
       : undefined;
   const activeError =

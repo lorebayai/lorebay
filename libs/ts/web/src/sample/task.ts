@@ -1321,6 +1321,7 @@ function baseTaskSample(
                     {
                       author: "Harbor",
                       label: "Harbor asks you:",
+                      reviewLine: review.title,
                       words: review.title,
                     },
                   ],
