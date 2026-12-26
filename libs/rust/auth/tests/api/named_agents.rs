@@ -8443,6 +8443,56 @@ async fn seed_collapse_spaces(
 }
 
 #[tokio::test]
+async fn retry_prompt_keeps_catalog_reason_after_task_lapses() -> Result<()> {
+    with_database(async |db| {
+        let (harness, auth, parts) = agent_org(db, &["alice"]).await?;
+        let now = aligned_now()?;
+        harness.clock.set(now);
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let tool = connection(&auth, token(&alice)?, "Harbor tool").await?;
+        seed_joined_agent(&auth, &prompt, &tool, "Harbor").await?;
+        let harbor = resolve_agent(&parts, token(&tool)?)
+            .await?
+            .context("harbor caller")?;
+        let task =
+            create_named_task(&auth.library, &harbor, &prompt.space.id, "Close the books").await?;
+        let timers = &auth.library.settings().core.tasks;
+        harness
+            .clock
+            .set(now + timers.claim_lease + timers.lapse + Duration::from_secs(1));
+        let mut after = None;
+        while let Some(next) = auth
+            .library
+            .run_write(async |write| lorebay_core::change_lapsed_claims(write, after).await)
+            .await?
+        {
+            after = Some(next);
+        }
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let path = format!(
+            "/namespaces/org-a/agents/harbor/prompt?kind=retry&task={}",
+            task.key
+        );
+        let response = auth_json(
+            &auth,
+            (Method::GET, &path),
+            Value::Null,
+            Some(token(&alice)?),
+            StatusCode::OK,
+        )
+        .await?;
+        let text = response["prompt"].as_str().context("retry prompt")?;
+        assert!(
+            text.contains("What it needs: Ended without a result: nothing recorded for 24 h"),
+            "{text}"
+        );
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
 async fn session_start_lists_working_and_lapsed_tasks_without_cursor() -> Result<()> {
     with_database(async |db| {
         let (harness, auth, parts) = agent_org(db, &["alice"]).await?;

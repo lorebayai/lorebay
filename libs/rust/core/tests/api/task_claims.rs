@@ -2275,7 +2275,8 @@ async fn assert_lapse_reason_values(fixture: &Fixture) -> anyhow::Result<()> {
         ..Gates::default()
     });
     let task = new_task(&state, &fixture.agent, "Close the books").await;
-    clock.advance(86_401);
+    let timers = &state.settings().core.tasks;
+    clock.advance(timers.claim_lease.as_secs() + timers.lapse.as_secs() + 1);
     let mut after = None;
     while let Some(next) = state
         .run_write(async |write| lorebay_core::change_lapsed_claims(write, after).await)
