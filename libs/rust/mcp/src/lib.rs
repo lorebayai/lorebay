@@ -171,13 +171,16 @@ impl ServerHandler for McpServer {
                 .and_then(Value::as_str)
                 .map(str::to_owned)
         };
-        let result = match self
+        let mut result = match self
             .run_with_timeout(tool, &mut caller, request, (&context, &mut target))
             .await
         {
             Ok(result) => result,
             Err(result) => return Ok(result.into()),
         };
+        if tool_origin(tool) != ToolOrigin::HostExtension {
+            times::convert_result(&mut result);
+        }
         let result = self
             .attach_tool_extras(
                 (tool, &caller, &context),
@@ -361,13 +364,14 @@ impl McpServer {
                 start.text.expose().clone(),
             ),
         };
-        let payload = match payload {
+        let mut payload = match payload {
             Ok(payload) => payload,
             Err(error) => {
                 tracing::error!(%error, "MCP delivery serialization failed");
                 return ToolError::internal().into_result();
             }
         };
+        times::convert_value(&mut payload);
         if let Some(content) = result
             .structured_content
             .as_mut()
@@ -438,10 +442,7 @@ impl McpServer {
                 .await
                 .map_err(|error| ToolError::from_host(request.name.as_ref(), &error))?;
         }
-        let origin = match &tool.handler {
-            ToolHandler::Core(_) => crate::ToolOrigin::Core,
-            ToolHandler::Host(tool) => tool.origin,
-        };
+        let origin = tool_origin(tool);
         let notice = self.departure_notice(caller, &request, origin).await?;
         let (name, session) = (request.name.clone(), session.map(str::to_owned));
         let mut result = self.run_selected(tool, caller, request, target).await;
@@ -820,16 +821,19 @@ fn attach_field(result: &mut CallToolResult, key: &str, value: Value) {
     }
 }
 
+fn tool_origin(tool: &RegisteredTool) -> ToolOrigin {
+    match &tool.handler {
+        ToolHandler::Core(_) => ToolOrigin::Core,
+        ToolHandler::Host(tool) => tool.origin,
+    }
+}
+
 fn selectors<'a>(
     tool: &RegisteredTool,
     (caller, unknown_named): (&Caller, usize),
     arguments: Option<&'a JsonObject>,
 ) -> Result<(Option<&'a str>, Option<&'a str>), ToolError> {
-    let origin = match &tool.handler {
-        ToolHandler::Core(_) => crate::ToolOrigin::Core,
-        ToolHandler::Host(tool) => tool.origin,
-    };
-    if origin != crate::ToolOrigin::HostExtension {
+    if tool_origin(tool) != ToolOrigin::HostExtension {
         arguments::validate_schema(tool, caller, arguments, unknown_named)?;
     } else {
         let errors = ["agent_id", "session_id"]
@@ -952,6 +956,7 @@ mod registry;
 mod request_card;
 mod routes;
 mod state;
+mod times;
 mod tools;
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]

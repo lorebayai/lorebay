@@ -24,7 +24,7 @@ pub struct Config {
 #[derive(Clone, Debug, Default, TypedBuilder)]
 #[builder(field_defaults(default = Default::default(), setter(into)))]
 pub struct NotificationHistoryConfig {
-    /// How long an email's record is kept, `30d` or more; `90d` by default.
+    /// How long an event email's record is kept, and longer while its event is; `30d` or more, `90d` by default.
     pub email_records: Option<DurationText>,
     /// How long a new update's short code stays held, `history.changes` or more; the larger of `180d` and that by default.
     pub short_code_rest: Option<DurationText>,

@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use crate::helpers::{
     ACCEPT_TYPES, NEWEST_VERSION, Server, VERSION_HEADER, authorize_for, call, call_error,
     create_space, join_agent_in_space, knowledge_key, list_page, login, namespace_path,
-    namespace_space_path, request, request_body, request_key, task_key, with_millis,
+    namespace_space_path, request, request_body, request_key, task_key, without_marks,
 };
 use crate::knowledge::helpers::{
     CONTENT_LIMIT, body as knowledge_body, create as create_knowledge, knowledge_path, padded_body,
@@ -50,7 +50,7 @@ async fn call_create_person_request_returns_task_title_and_pending_person_reques
             "state": "active", "archived_by": null, "archived_at": null, "hold": null,
         });
         read["from_task_id"] = task["task_id"].clone();
-        assert_eq!(result, with_millis(read));
+        assert_eq!(result, without_marks(read));
     }
     assert_eq!(
         person_requests::entry(&server, &person, &knowledge_key(1)).await["name"],
@@ -89,8 +89,23 @@ async fn ask_contract(server: &Server, person: &Value, agent: &Value) {
         .iter()
         .find(|person| person["username"] == "bob")
         .unwrap()["id"];
-    let mut input = json!({"space_id":server.space_id(),"task_id":task["task_id"],"to":to,"question":"Which region?","options":[{"label":"West"},{"label":"East","recommended":true}],"why":"Choose a region","if_no_answer":{"text":"Keep paused","by":"2030-01-01T00:00:00.000Z"},"idempotency_key":uuid::Uuid::now_v7()});
+    let mut input = json!({"space_id":server.space_id(),"task_id":task["task_id"],"to":to,"question":"Which region?","options":[{"label":"West"},{"label":"East","recommended":true}],"why":"Choose a region","if_no_answer":{"text":"Keep paused","by":"2030-01-01T00:00:00Z"},"idempotency_key":uuid::Uuid::now_v7()});
     let ordinary = call(server, agent, "ask_question", input.clone()).await;
+    assert_eq!(
+        ordinary["words"]["if_no_answer"]["by"],
+        "2030-01-01T00:00:00.000Z"
+    );
+    for bad in ["2030-01-01T00:00:00+02:00", "2026-12-15T23:59:60Z"] {
+        let mut refused = input.clone();
+        refused["idempotency_key"] = json!(uuid::Uuid::now_v7());
+        refused["if_no_answer"]["by"] = json!(bad);
+        let error = call_error(server, agent, "ask_question", refused).await;
+        assert_eq!(error["errors"][0]["field"], "if_no_answer.by");
+        assert_eq!(
+            error["errors"][0]["detail"],
+            "`if_no_answer.by` must be a UTC time, such as 2026-12-24T09:00:00Z."
+        );
+    }
     assert_eq!(ordinary["outcome"], "done");
     assert_eq!(ordinary["blocking"], false);
     assert!(ordinary["say"].is_string());
@@ -361,7 +376,7 @@ async fn call_list_person_requests_matches_keyword() {
         if let Some(cursor) = arguments["cursor"].as_str() {
             query.push(("cursor", cursor));
         }
-        let web = with_millis(list_page(&server, &agent, &path, &query).await);
+        let web = without_marks(list_page(&server, &agent, &path, &query).await);
         page.as_object_mut().unwrap().remove("arrived");
         assert_eq!(page, web);
         let item = &page["items"][0];
@@ -428,7 +443,7 @@ async fn call_list_person_requests_returns_only_matching_status() {
             json!({"space_id":server.space_id(),"status":status,"keyword":"guide"}),
         )
         .await;
-        let web = with_millis(
+        let web = without_marks(
             list_page(
                 &server,
                 &agent,
@@ -483,7 +498,7 @@ async fn call_get_person_request_returns_rejection_reason() {
         pending["target"],
         json!({"kind":"entry","id":guide["id"],"key":knowledge_key(1),"path":"Guide","title":"Guide","version":guide["version"]})
     );
-    assert!(pending["created_at"].as_i64().unwrap() > 0);
+    assert!(serde_json::from_value::<ApiTime>(pending["created_at"].clone()).is_ok());
     person_requests::change_entry(
         &server,
         &person,
@@ -499,12 +514,12 @@ async fn call_get_person_request_returns_rejection_reason() {
     let mut read = person_requests::read(&server, &person, &request_key(1)).await;
     read["space"] = space;
     read["from_task_id"] = Value::Null;
-    assert_eq!(rejected, with_millis(read));
+    assert_eq!(rejected, without_marks(read));
     assert_eq!(rejected["proposals"][0]["new_content"], "Proposed content");
     assert_eq!(rejected["proposals"][0]["status"], "rejected");
     assert_eq!(rejected["proposals"][0]["reject_reason"], "Superseded");
     assert_eq!(rejected["decided_by"], "alice");
-    assert!(rejected["decided_at"].as_i64().unwrap() > 0);
+    assert!(serde_json::from_value::<ApiTime>(rejected["decided_at"].clone()).is_ok());
     assert!(rejected["proposals"][0].get("outdated").is_none());
     assert_get_request_refusals(&server, &agent, submitted["id"].as_str().unwrap()).await;
     server.stop().await;
