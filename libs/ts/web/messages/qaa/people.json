@@ -5,5 +5,13 @@
     "privateGoals": "[qaa] {goals, plural, one {# goal} other {# goals}} in {spaces, plural, one {# private space · Its space’s Owner} other {# private spaces · Their spaces’ Owners}}",
     "privateRequests": "[qaa] {requests, plural, one {# request} other {# requests}} in {spaces, plural, one {# private space · Its space’s Owner} other {# private spaces · Their spaces’ Owners}}",
     "nothing": "[qaa] Nothing"
+  },
+  "memberEffects": {
+    "inPrivateSpaces": "[qaa] {spaces, plural, one {Work in # private space} other {Work in # private spaces}}",
+    "withdrawnRequests": "[qaa] {count, plural, one {# request in {space}} other {# requests in {space}}}",
+    "withdrawnRequestsOutside": "[qaa] {count, plural, one {# request outside a space} other {# requests outside a space}}",
+    "withdrawn": "[qaa] Withdrawn",
+    "nobodyYet": "[qaa] Nobody yet",
+    "requestsInSpace": "[qaa] {count, plural, one {# request in {space}} other {# requests in {space}}}"
   }
 }

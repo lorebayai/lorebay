@@ -15,6 +15,7 @@ import {
 } from "react";
 
 import { releasedRoles, type HostRole, type RoleChange } from "../../host";
+import { isReleased } from "../../capabilities";
 import { newIdempotencyKey } from "../../shell/action-result";
 import { FrameContext, useFrameLeave } from "../../shell/frame-context";
 import { basedRouteHref } from "../../shell/route-navigation";
@@ -31,6 +32,7 @@ import {
   type MemberTarget,
   type MemberWrite,
   type PeopleNamespace,
+  type RemovalImpact,
 } from "../../views/people/members/model";
 import {
   PersonRecordView,
@@ -58,6 +60,10 @@ import {
   readRoleResume,
   type RoleResumeEntry,
 } from "./role-resume";
+import {
+  removalImpactFromPreview,
+  removalPreviewSignature,
+} from "./removal-preview";
 import { useAddressQuery } from "./use-address-query";
 
 function resumeRefusalText({ refusal, ...message }: MemberRefusal) {
@@ -216,6 +222,9 @@ export function MembersClient({
   const removeKey = useRef<{ personId: string; key: string } | undefined>(
     undefined,
   );
+  const removalPreview = useRef<
+    { personId: string; signature: string } | undefined
+  >(undefined);
   const resumeAttempt = useRef(0);
   const [resumed, setResumed] = useState<{
     id: string;
@@ -820,7 +829,111 @@ export function MembersClient({
     };
   }, []);
 
-  async function confirmRemoval(target: MemberTarget): Promise<MemberWrite> {
+  async function previewRemoval(target: MemberTarget): Promise<RemovalImpact> {
+    const result = await removePersonAction({
+      namespace: target.namespaceId,
+      person: target.personId,
+      idempotencyKey: newIdempotencyKey(),
+    }).catch(waitForRoleRedirect);
+    if (!result || !result.ok) {
+      if (
+        !result ||
+        result.code === "unavailable" ||
+        result.code === "server.internal" ||
+        result.code === "server.invalid_answer"
+      ) {
+        throw new Error(result?.code ?? "unavailable");
+      }
+      if (result.code === "not_found.generic") {
+        return {
+          refusal: t("web.people.membersClient.noLongerInOrg", {
+            organization: `\u2068${namespace.name}\u2069`,
+          }),
+        };
+      }
+      return {
+        refusal:
+          result.detail ??
+          t("web.people.personRecordView.couldntCheckWhatThisRemoval"),
+      };
+    }
+    if (result.value.kind !== "preview") {
+      throw new Error("server.invalid_answer");
+    }
+    const includeWebhooks = isReleased("webhooks", releasedSet);
+    removalPreview.current = {
+      personId: target.personId,
+      signature: removalPreviewSignature(result.value, includeWebhooks),
+    };
+    removeKey.current = undefined;
+    return removalImpactFromPreview(
+      result.value,
+      selectedMember?.id === target.personId ? selectedMember : undefined,
+      includeWebhooks,
+    );
+  }
+
+  async function confirmRemoval(
+    target: MemberTarget,
+  ): Promise<MemberWrite | { impact: RemovalImpact }> {
+    const includeWebhooks = isReleased("webhooks", releasedSet);
+    let previewResult: Awaited<ReturnType<typeof removePersonAction>>;
+    try {
+      previewResult = await removePersonAction({
+        namespace: target.namespaceId,
+        person: target.personId,
+        idempotencyKey: newIdempotencyKey(),
+      });
+    } catch (error) {
+      if (isRedirect(error)) {
+        return new Promise<MemberWrite>(() => {});
+      }
+      return {
+        refusal: "",
+        messageKey: "web.people.personRecordView.couldntCheckWhatThisRemoval",
+      };
+    }
+    if (!previewResult || !previewResult.ok) {
+      if (previewResult?.code === "not_found.generic") return noLongerInOrg();
+      return {
+        refusal: previewResult?.detail ?? "",
+        messageKey:
+          previewResult?.messageKey ??
+          (previewResult?.detail === undefined
+            ? "web.people.personRecordView.couldntCheckWhatThisRemoval"
+            : undefined),
+      };
+    }
+    if (previewResult.value.kind !== "preview") {
+      return {
+        refusal: "",
+        messageKey: "web.people.personRecordView.couldntCheckWhatThisRemoval",
+      };
+    }
+    const nextSignature = removalPreviewSignature(
+      previewResult.value,
+      includeWebhooks,
+    );
+    const nextImpact = removalImpactFromPreview(
+      previewResult.value,
+      selectedMember?.id === target.personId ? selectedMember : undefined,
+      includeWebhooks,
+    );
+    if (
+      removalPreview.current?.personId !== target.personId ||
+      removalPreview.current.signature !== nextSignature
+    ) {
+      removalPreview.current = {
+        personId: target.personId,
+        signature: nextSignature,
+      };
+      removeKey.current = undefined;
+      return { impact: nextImpact };
+    }
+    if (nextImpact.refusal) {
+      return { refusal: nextImpact.refusal };
+    }
+
     const idempotencyKey =
       removeKey.current?.personId === target.personId
         ? removeKey.current.key
@@ -832,6 +945,7 @@ export function MembersClient({
       const result = await removePersonAction({
         namespace: target.namespaceId,
         person: target.personId,
+        confirm: true,
         idempotencyKey,
       });
       if (result && !result.ok) {
@@ -849,6 +963,7 @@ export function MembersClient({
         };
       }
       removeKey.current = undefined;
+      removalPreview.current = undefined;
       router.refresh();
       return { outcome: "done" };
     } catch (error) {
@@ -910,7 +1025,7 @@ export function MembersClient({
               ...(hostRoleChanges && { host: changeHostRole }),
             }}
             removal={{
-              preview: () => Promise.resolve({}),
+              preview: previewRemoval,
               confirm: confirmRemoval,
             }}
           />

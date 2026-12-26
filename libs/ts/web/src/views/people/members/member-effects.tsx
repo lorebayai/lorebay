@@ -7,6 +7,7 @@ import {
   type ConfirmDialogSection,
 } from "@lorebay/ui/confirm-dialog";
 import { HarnessLogo } from "@lorebay/ui/harness-logo";
+import { Notice } from "@lorebay/ui/notice";
 import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
 import { useFormats, type Formats } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
@@ -17,11 +18,14 @@ type EffectRow = NonNullable<ConfirmDialogSection["rows"]>[number];
 const isolate = (t: Translate, value: string) =>
   `\u2068${peopleText(t, value)}\u2069`;
 
-type AgentEffects = NonNullable<RemovalImpact["agents"]>[number];
+type WorkCounts = Pick<
+  NonNullable<RemovalImpact["agents"]>[number],
+  "pursuits" | "tasks" | "plannedTasks" | "taskRequests"
+>;
 
-function agentCounts(
+function workCounts(
   t: Translate,
-  { pursuits, tasks, plannedTasks, taskRequests }: AgentEffects,
+  { pursuits, tasks, plannedTasks, taskRequests }: WorkCounts,
 ) {
   return [
     pursuits && t("web.people.memberEffects.pursuits", { count: pursuits }),
@@ -36,7 +40,7 @@ function agentCounts(
 function stoppedEffects(t: Translate, format: Formats, impact: RemovalImpact) {
   const rows: EffectRow[] = (impact.agents ?? []).map((effects) => {
     const { agent } = effects;
-    const counts = agentCounts(t, effects);
+    const counts = workCounts(t, effects);
     return [
       <span className={styles.effectAgent} key={agent.id}>
         <AgentFace agent={agent} size="compact" />
@@ -83,14 +87,50 @@ function stoppedEffects(t: Translate, format: Formats, impact: RemovalImpact) {
       t("web.people.memberEffects.webhooks", { count: impact.webhooks }),
       t("web.people.memberEffects.ends"),
     ]);
-  if (impact.privateTasks?.tasks)
+  if (impact.privateTasks) {
+    const { tasks, plannedTasks, taskRequests, pursuits, spaces } =
+      impact.privateTasks;
+    const hasOtherCounts = Boolean(plannedTasks || taskRequests || pursuits);
+    if (hasOtherCounts) {
+      const counts = workCounts(t, impact.privateTasks);
+      rows.push([
+        <span key="private-tasks">
+          <strong>
+            {t("web.people.memberEffects.inPrivateSpaces", { spaces })}
+          </strong>
+          <span className={styles.effectCounts}>
+            {format.list(
+              counts.map((count) => <span key={count}>{count}</span>),
+              "comma",
+            )}
+          </span>
+        </span>,
+        t("web.people.memberEffects.ends"),
+        "private-tasks",
+      ]);
+    } else if (tasks) {
+      rows.push([
+        t("web.people.memberEffects.privateTasks", {
+          count: tasks,
+          spaces,
+        }),
+        t("web.people.memberEffects.canceled"),
+      ]);
+    }
+  }
+  for (const { id, spaceName, count } of impact.withdrawnRequests ?? []) {
+    if (!count) continue;
     rows.push([
-      t("web.people.memberEffects.privateTasks", {
-        count: impact.privateTasks.tasks,
-        spaces: impact.privateTasks.spaces,
-      }),
-      t("web.people.memberEffects.canceled"),
+      spaceName
+        ? t("web.people.memberEffects.withdrawnRequests", {
+            count,
+            space: isolate(t, spaceName),
+          })
+        : t("web.people.memberEffects.withdrawnRequestsOutside", { count }),
+      t("web.people.memberEffects.withdrawn"),
+      `withdrawn:${id}`,
     ]);
+  }
   return rows;
 }
 
@@ -100,6 +140,7 @@ export function MemberEffects({
   organization,
   impact,
   outcome,
+  previewChanged,
   onClose,
   onConfirm,
   finalFocus,
@@ -109,6 +150,7 @@ export function MemberEffects({
   organization: string;
   impact: RemovalImpact;
   outcome?: WriteOutcome;
+  previewChanged?: boolean;
   onClose: () => void;
   /** Resolves with whether the person was removed; the dialog stays open until then. */
   onConfirm: () => Promise<boolean>;
@@ -120,7 +162,10 @@ export function MemberEffects({
     name: isolate(t, name),
     organization: isolate(t, organization),
   };
-  const access = t("web.people.memberEffects.losesAccess", names);
+  const access =
+    impact.access !== undefined
+      ? peopleText(t, impact.access)
+      : t("web.people.memberEffects.losesAccess", names);
   const stops = stoppedEffects(t, format, impact);
   const handoffs: EffectRow[] = [
     ...(impact.goals ?? []).map(({ id, name, recipient }): EffectRow => [
@@ -128,11 +173,22 @@ export function MemberEffects({
       <bdi>{peopleText(t, recipient)}</bdi>,
       id,
     ]),
-    ...(impact.requests ?? []).map(({ id, name, recipient }): EffectRow => [
-      t("web.people.memberEffects.request", { name: isolate(t, name) }),
-      <bdi>{peopleText(t, recipient)}</bdi>,
-      id,
-    ]),
+    ...(impact.requests ?? []).map(
+      ({ id, name, count, recipient }): EffectRow => [
+        count === undefined
+          ? t("web.people.memberEffects.request", { name: isolate(t, name) })
+          : t("web.people.memberEffects.requestsInSpace", {
+              count,
+              space: isolate(t, name),
+            }),
+        recipient === null ? (
+          t("web.people.memberEffects.nobodyYet")
+        ) : (
+          <bdi>{peopleText(t, recipient)}</bdi>
+        ),
+        id,
+      ],
+    ),
   ];
   if (impact.privateGoals?.goals) {
     const { goals, spaces } = impact.privateGoals;
@@ -154,16 +210,29 @@ export function MemberEffects({
       t("web.people.memberEffects.privateOwner", { spaces }),
     ]);
   }
+  if (impact.privateRequests?.unassigned) {
+    const { unassigned, spaces } = impact.privateRequests;
+    handoffs.push([
+      t("web.people.memberEffects.privateRequests", {
+        count: unassigned,
+        spaces,
+      }),
+      t("web.people.memberEffects.nobodyYet"),
+    ]);
+  }
   const sections: ConfirmDialogSection[] = [
     {
       heading: t("web.people.memberEffects.access"),
       contentStyle: "plain",
-      content: (
-        <>
+      content:
+        impact.access !== undefined ? (
           <p>{access}</p>
-          <p>{t("web.people.memberEffects.theirWorkStaysAsA")}</p>
-        </>
-      ),
+        ) : (
+          <>
+            <p>{access}</p>
+            <p>{t("web.people.memberEffects.theirWorkStaysAsA")}</p>
+          </>
+        ),
     },
   ];
   if (stops.length)
@@ -186,6 +255,10 @@ export function MemberEffects({
         </p>
       ),
     });
+  const showFooterNotice = Boolean(
+    previewChanged ||
+    (outcome && (outcome.kind !== "pending" || outcome.message)),
+  );
   return (
     <ConfirmDialog
       {...(sections.length > 1
@@ -193,7 +266,11 @@ export function MemberEffects({
         : { variant: "with-consequences" })}
       description={
         sections.length === 1
-          ? t("web.people.memberEffects.consequence", names)
+          ? impact.access !== undefined
+            ? access
+            : impact.refusal
+              ? undefined
+              : t("web.people.memberEffects.consequence", names)
           : undefined
       }
       open
@@ -205,7 +282,7 @@ export function MemberEffects({
       confirmLabel={t("web.people.memberEffects.removeName", {
         name: names.name,
       })}
-      confirmDisabled={outcome?.kind === "unknown"}
+      confirmDisabled={outcome?.kind === "unknown" || Boolean(impact.refusal)}
       confirmLoading={outcome?.kind === "pending"}
       finalFocus={finalFocus}
       onOpenChange={(open, details) => {
@@ -216,7 +293,16 @@ export function MemberEffects({
         if (!(await onConfirm())) throw new Error("The person wasn't removed.");
       }}
     >
-      <OutcomeLine outcome={outcome} className={styles.removalAnswer} />
+      {showFooterNotice && (
+        <div className={styles.removalAnswer}>
+          {previewChanged && (
+            <Notice tone="warning">
+              {t("web.people.roleChange.previewChanged")}
+            </Notice>
+          )}
+          <OutcomeLine outcome={outcome} />
+        </div>
+      )}
     </ConfirmDialog>
   );
 }
