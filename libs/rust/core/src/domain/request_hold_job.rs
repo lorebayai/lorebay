@@ -31,13 +31,15 @@ impl Job for SettleHeldDecisionsJob {
     fn run<'a>(&'a self, context: &'a JobContext) -> BoxFuture<'a, anyhow::Result<()>> {
         let tick = context.clone();
         Box::pin(async move {
-            let core = context
+            let library = context
                 .parts()
-                .get::<crate::Settings>()
-                .ok_or_else(|| anyhow::anyhow!("missing Core Settings"))?;
-            every(context, core.paces.held_answers, async move || {
-                run_held_decisions_tick(&tick).await
-            })
+                .get::<LibraryState>()
+                .ok_or_else(|| anyhow::anyhow!("Core state is missing"))?;
+            every(
+                context,
+                library.settings().core.paces.held_answers,
+                async move || run_held_decisions_tick(&tick).await,
+            )
             .await
         })
     }

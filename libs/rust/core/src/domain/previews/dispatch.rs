@@ -70,13 +70,15 @@ impl Job for PreviewDispatchJob {
             let attempts = Arc::new(Mutex::new(JoinSet::new()));
             let outage = Arc::new(Mutex::new(Outage::default()));
             let (tick_context, tick_attempts) = (context.clone(), attempts.clone());
-            let core = context
+            let library = context
                 .parts()
-                .get::<crate::Settings>()
-                .context("missing Core Settings")?;
-            let result = every(context, core.paces.preview_claim, async move || {
-                tick(&tick_context, &mut *tick_attempts.lock().await, &outage).await
-            })
+                .get::<LibraryState>()
+                .context("Core state is missing")?;
+            let result = every(
+                context,
+                library.settings().core.paces.preview_claim,
+                async move || tick(&tick_context, &mut *tick_attempts.lock().await, &outage).await,
+            )
             .await;
             attempts.lock().await.shutdown().await;
             result

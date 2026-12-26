@@ -32,6 +32,7 @@ use super::{
 };
 
 /// Takes a log consumer under its lease, recovers publication and parked events, then advances the log.
+/// The runner's parts must include Core `Settings`.
 /// An idle run returns once another holder takes the consumer's position or it is retired or removed.
 pub struct LogConsumerJob {
     consumer: Arc<dyn ChangeConsumer>,

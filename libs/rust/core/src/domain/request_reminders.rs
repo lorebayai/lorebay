@@ -42,13 +42,15 @@ impl Job for RequestRemindersJob {
         let tick = context.clone();
         let mut after = None;
         Box::pin(async move {
-            let core = context
+            let library = context
                 .parts()
-                .get::<crate::Settings>()
-                .ok_or_else(|| anyhow::anyhow!("missing Core Settings"))?;
-            every(context, core.paces.request_reminders, async move || {
-                run_reminders_tick(&tick, &mut after).await
-            })
+                .get::<LibraryState>()
+                .ok_or_else(|| anyhow::anyhow!("Core state is missing"))?;
+            every(
+                context,
+                library.settings().core.paces.request_reminders,
+                async move || run_reminders_tick(&tick, &mut after).await,
+            )
             .await
         })
     }

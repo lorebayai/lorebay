@@ -2913,7 +2913,7 @@ pub(super) async fn change_space_member_role(
 
 async fn journaling_blobs(dir: &Path) -> Result<JournalingBlobStore> {
     let storage = StorageConfig::builder().path(dir.join("blobs")).build();
-    let timeout = &StorageSettings::default();
-    let blobs = default_blob_store(&storage, timeout).await?;
+    let settings = StorageSettings::default();
+    let blobs = default_blob_store(&storage, &settings).await?;
     Ok(JournalingBlobStore::new(blobs))
 }

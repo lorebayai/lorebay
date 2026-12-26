@@ -144,7 +144,7 @@ impl JobContext {
         pending().await
     }
 
-    /// The rows one clean-up write may remove.
+    /// Maximum rows claimed by one clean-up query.
     pub fn clean_up_batch(&self) -> u64 {
         self.limits.clean_up
     }

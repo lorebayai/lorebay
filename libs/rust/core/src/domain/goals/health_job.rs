@@ -38,13 +38,15 @@ impl Job for ChangeGoalHealthJob {
         let tick = context.clone();
         let mut after = None;
         Box::pin(async move {
-            let core = context
+            let library = context
                 .parts()
-                .get::<crate::Settings>()
-                .ok_or_else(|| anyhow::anyhow!("missing Core Settings"))?;
-            every(context, core.paces.goal_health, async move || {
-                run_tick(&tick, &mut after).await
-            })
+                .get::<LibraryState>()
+                .ok_or_else(|| anyhow::anyhow!("Core state is missing"))?;
+            every(
+                context,
+                library.settings().core.paces.goal_health,
+                async move || run_tick(&tick, &mut after).await,
+            )
             .await
         })
     }

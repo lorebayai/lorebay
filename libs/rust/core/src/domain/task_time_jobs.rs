@@ -50,13 +50,15 @@ impl Job for TaskTimeJob {
         let kind = self.kind;
         let mut after = (None, None);
         Box::pin(async move {
-            let core = context
+            let library = context
                 .parts()
-                .get::<crate::Settings>()
-                .ok_or_else(|| anyhow::anyhow!("missing Core Settings"))?;
-            every(context, core.paces.task_times, async move || {
-                run_task_time_tick(&tick, kind, &mut after).await
-            })
+                .get::<LibraryState>()
+                .ok_or_else(|| anyhow::anyhow!("Core state is missing"))?;
+            every(
+                context,
+                library.settings().core.paces.task_times,
+                async move || run_task_time_tick(&tick, kind, &mut after).await,
+            )
             .await
         })
     }
