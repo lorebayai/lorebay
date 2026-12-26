@@ -1097,7 +1097,7 @@ export function FeedClient({
     )
       return;
     const controller = new AbortController();
-    const startData = data;
+    const startData = view.source;
     loadRequest.current = controller;
     setContinuation({ mode, kind: "loading" });
     const earlier = mode === "earlier";
@@ -1211,7 +1211,8 @@ export function FeedClient({
             ? {
                 ...before,
                 source: startData,
-                cursor: page.cursor,
+                cursor:
+                  before.source === startData ? page.cursor : before.cursor,
                 pages: page.items.length ? before.pages + 1 : before.pages,
               }
             : {
