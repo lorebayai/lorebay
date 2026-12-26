@@ -415,6 +415,7 @@ async fn task_cancel_cancels_task_named_by_task_id() {
         }
         assert_eq!(after, expected);
         if mode == "json" {
+            expected.as_object_mut().unwrap().remove("hears_next_chat");
             expected["removed"] = json!([removed]);
             assert_eq!(done_body(&closed), expected);
         } else {

@@ -93,6 +93,11 @@ pub async fn read(server: &Server, tokens: &Value, key: &str) -> Value {
     task
 }
 
+pub fn without_next_chat_hint(mut task: Value) -> Value {
+    task.as_object_mut().unwrap().remove("hears_next_chat");
+    task
+}
+
 pub async fn outline(server: &Server, tokens: &Value, key: &str) -> Value {
     list_page(
         server,

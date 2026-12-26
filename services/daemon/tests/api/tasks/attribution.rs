@@ -152,7 +152,10 @@ async fn get_task_preserves_writer_after_refused_takeover_and_person_cancel() {
     .await;
     fetched.as_object_mut().unwrap().remove("news");
     assert_eq!(fetched, without_marks(canceled.clone()));
-    assert_eq!(read(&server, &person, &task_key(1)).await, canceled);
+    assert_eq!(
+        super::helpers::without_next_chat_hint(read(&server, &person, &task_key(1)).await),
+        canceled
+    );
     server.stop().await;
 }
 
