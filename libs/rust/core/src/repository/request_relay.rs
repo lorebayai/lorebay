@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use sea_orm::sea_query::LockType;
+use sea_orm::sea_query::{LockType, SimpleExpr};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
     IntoActiveModel, QueryFilter, QueryOrder, QuerySelect, QueryTrait, Set,
@@ -36,10 +36,26 @@ impl<C: ConnectionTrait> RequestRelayRepository<'_, C> {
         request: Uuid,
         person: Uuid,
     ) -> Result<Option<Model>, DbErr> {
+        if let Some(relay) = self
+            .latest_matching(request, person, Column::Operation.ne("approve_knowledge"))
+            .await?
+        {
+            return Ok(Some(relay));
+        }
+        self.latest_matching(request, person, Column::Operation.eq("approve_knowledge"))
+            .await
+    }
+
+    async fn latest_matching(
+        &self,
+        request: Uuid,
+        person: Uuid,
+        operation: SimpleExpr,
+    ) -> Result<Option<Model>, DbErr> {
         Entity::find()
             .filter(Column::RequestId.eq(request))
             .filter(Column::PersonId.eq(person))
-            .filter(Column::Operation.ne("approve_knowledge"))
+            .filter(operation)
             .filter(Column::VoidedAt.is_null())
             .order_by_desc(Column::CreatedAt)
             .order_by_desc(Column::Id)

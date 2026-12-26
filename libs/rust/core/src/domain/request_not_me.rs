@@ -668,6 +668,12 @@ async fn not_me_proposal(
         return judge_undo(write, caller, &locked.parent, (hold, recorded)).await;
     }
     let relay = locked_relay(write, caller, locked.parent.id, recorded).await?;
+    if relay.operation == "approve_knowledge" {
+        return Err(super::request_ask::invalid(
+            "decision",
+            message!(messages, "core-validation-failed-not-me-knowledge"),
+        ));
+    }
     if locked.proposal.status != "rejected"
         || locked.proposal.decision_id != Some(relay.id)
         || !matches!(locked.parent.status.as_str(), "pending" | "resolved")
