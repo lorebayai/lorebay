@@ -1516,8 +1516,10 @@ fn strip_short_links(value: &mut serde_json::Value) {
     match value {
         serde_json::Value::Object(map) => {
             map.remove("short_link");
-            for child in map.values_mut() {
-                strip_short_links(child);
+            for (key, child) in map {
+                if key != "review_request" {
+                    strip_short_links(child);
+                }
             }
         }
         serde_json::Value::Array(items) => {

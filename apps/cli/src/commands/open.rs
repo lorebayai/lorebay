@@ -134,8 +134,8 @@ async fn open_short(store: &Store, raw: &str, short: &ShortLink, api: &str) -> R
     }
     let outcome = open_address(store, &address, api).await?;
     Ok(match link["notice"].as_str() {
-        Some(notice) => outcome.with_notice(notice),
-        None => outcome,
+        Some(notice) if kind != "knowledge" => outcome.with_notice(notice),
+        _ => outcome,
     })
 }
 
