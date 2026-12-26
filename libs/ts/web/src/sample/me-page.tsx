@@ -159,6 +159,7 @@ type ProfileScenario =
   | "photo"
   | "username-taken"
   | "email-pending"
+  | "email-links-sent"
   | "one-link"
   | "time-zone"
   | "time-zone-offer"
@@ -227,10 +228,19 @@ const sampleSave: Partial<Record<ProfileScenario, ProfileSave>> = {
     state: "saved",
     message: "Email changed.",
   },
+  "email-links-sent": {
+    field: "email",
+    state: "saved",
+    message: "Confirmation links sent.",
+  },
 };
 
 const emailStates: Partial<Record<ProfileScenario, EmailChange>> = {
   "email-pending": pendingEmail,
+  "email-links-sent": {
+    ...pendingEmail,
+    linksSent: [profileAccount.email, changedEmail],
+  },
   "one-link": { ...pendingEmail, currentConfirmed: true },
   "email-expired": { ...pendingEmail, state: "expired" },
   "email-link": pendingEmail,
