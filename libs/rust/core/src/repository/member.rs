@@ -1155,11 +1155,13 @@ pub(crate) fn reader_active_spaces(person: Uuid) -> SelectStatement {
         .to_owned()
 }
 
-pub(crate) fn agent_active_spaces(agent: Uuid) -> SelectStatement {
+pub(crate) fn agent_active_spaces(tenant: Uuid, sponsor: Uuid, agent: Uuid) -> SelectStatement {
     Query::select()
         .column(Column::SpaceId)
         .from(Entity)
-        .and_where(Expr::col(Column::AgentId).eq(agent))
+        .and_where(Column::TenantId.eq(tenant))
+        .and_where(Column::AccountId.eq(sponsor))
+        .and_where(Column::AgentId.eq(agent))
         .and_where(Column::State.eq("active"))
         .to_owned()
 }

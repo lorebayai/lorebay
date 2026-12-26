@@ -16,11 +16,14 @@ use serde_json::{Map, Value, json};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-pub(crate) fn tools(state: AuthState) -> Vec<McpTool> {
+use crate::{FeedToolLimits, feed_tool};
+
+pub(crate) fn tools(state: AuthState, feed_limits: FeedToolLimits) -> Vec<McpTool> {
     vec![
         join_tool(state.clone()),
         create_tool(state.clone()),
-        start_tool(state),
+        start_tool(state.clone()),
+        feed_tool::tool(state, feed_limits),
     ]
 }
 
@@ -101,7 +104,7 @@ struct StartArguments {
 }
 
 // Tools take the ID alone, so an ordinary slug or key is emptied and finds nothing.
-fn id_only(value: String) -> String {
+pub(crate) fn id_only(value: String) -> String {
     let is_id = Uuid::parse_str(&value).is_ok_and(|id| id.hyphenated().to_string() == value);
     if is_id { value } else { String::new() }
 }
@@ -118,7 +121,7 @@ fn failure(state: &AuthState, error: NamedAgentError) -> anyhow::Error {
     failure.into()
 }
 
-fn invalid_input(_error: serde_json::Error) -> anyhow::Error {
+pub(crate) fn invalid_input(_error: serde_json::Error) -> anyhow::Error {
     validation_failure(vec![invalid_field(
         "body",
         "invalid",
@@ -170,7 +173,7 @@ fn create_failure(state: &AuthState, error: NamedAgentError) -> anyhow::Error {
     }
 }
 
-fn invalid_field(
+pub(crate) fn invalid_field(
     field: impl Into<String>,
     code: impl Into<String>,
     detail: impl Into<lorebay_messages::Message>,
@@ -182,7 +185,7 @@ fn invalid_field(
         .build()
 }
 
-fn validation_failure(errors: Vec<InvalidField>) -> anyhow::Error {
+pub(crate) fn validation_failure(errors: Vec<InvalidField>) -> anyhow::Error {
     McpToolFailure::from(validation_failed(errors)).into()
 }
 
