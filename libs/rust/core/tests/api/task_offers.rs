@@ -3,10 +3,12 @@ use std::time::{Duration, SystemTime};
 
 use lorebay_core::{
     ActorChannel, AskedRequest, Caller, CheckpointHeadline, CreatedTask, LibraryState,
-    NewCheckpoint, NotMeRequestInput, OfferTask, PersonRequestStatus, PersonRequestTarget,
-    RelaySignIn, RelayVendor, RequestAnswer, RequestWords, SpaceRole, TaskSettings, TaskState,
-    add_checkpoint, add_space_member, answer_request, ask_question, claim_task, delete_task,
-    not_me_request, offer_task, read_person_request, read_task_by_id, remove_agent, take_over_task,
+    NewCheckpoint, NewKnowledgeEntry, NotMeRequestInput, OfferTask, PersonRequestContent,
+    PersonRequestSource, PersonRequestStatus, PersonRequestTarget, RelaySignIn, RelayVendor,
+    RequestAnswer, RequestWords, SpaceRole, TaskEnding, TaskFailureInput, TaskFinishInput,
+    TaskReason, TaskSettings, TaskState, add_checkpoint, add_space_member, answer_request,
+    ask_question, claim_task, delete_task, finish_task, not_me_request, offer_task,
+    read_person_request, read_task_by_id, remove_agent, submit_person_request, take_over_task,
 };
 use lorebay_types::Secret;
 use uuid::Uuid;
@@ -508,6 +510,78 @@ async fn take_over_refuses_live_claim_and_moves_lapsed_claim_recording_previous_
             .await
             .unwrap_err();
         assert_eq!(not_holder.code(), "task.not_holder");
+    })
+    .await;
+}
+
+async fn propose_entry(
+    state: &LibraryState,
+    caller: &Caller,
+    task: &CreatedTask,
+    path: &str,
+) -> String {
+    let entry =
+        NewKnowledgeEntry::new(path.to_owned(), None, "Title".into(), "Body".into()).unwrap();
+    let content = PersonRequestContent::Create {
+        entry,
+        rationale: Some("Note".into()),
+    };
+    state
+        .run_write(async |w| {
+            let source = PersonRequestSource::Task(target(task));
+            submit_person_request(w, caller, source, content).await
+        })
+        .await
+        .unwrap()
+        .person_request
+        .details
+        .id
+}
+
+#[tokio::test]
+async fn take_over_proposal_opens_own_request() {
+    with_sqlite(async |fixture, _| {
+        fixture.space().await;
+        let (sam, _) = member(fixture, "sam", &[SPACE]).await;
+        let sam_agent = fixture.agent_named(&sam, "Sam worker").await;
+        let (clock, state) = clock_state(fixture);
+        let task = new_task(&state, &fixture.agent, "Handed task").await;
+        let first = propose_entry(&state, &fixture.agent, &task, "first-note").await;
+        clock.advance(15);
+        state
+            .run_write(async |w| take_over_task(w, &sam_agent, target(&task)).await)
+            .await
+            .unwrap();
+        let second = propose_entry(&state, &sam_agent, &task, "second-note").await;
+        assert_ne!(first, second);
+        let first_after = read_person_request(&state, &fixture.person, SPACE, &first)
+            .await
+            .unwrap();
+        assert_eq!(first_after.details.status, PersonRequestStatus::Pending);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn same_agent_proposal_joins_batch_on_failed_task() {
+    with_sqlite(async |fixture, _| {
+        fixture.space().await;
+        let task = fixture.task("Ended task").await;
+        let first = propose_entry(&fixture.state, &fixture.agent, &task, "ended-first").await;
+        fixture
+            .state
+            .run_write(async |w| {
+                let reason = TaskReason::try_from("Stopped".to_owned()).unwrap();
+                let failure = TaskFailureInput::builder().reason(reason).build();
+                let finish = TaskFinishInput::builder()
+                    .ending(TaskEnding::Failed(failure))
+                    .build();
+                finish_task(w, &fixture.agent, target(&task), finish).await
+            })
+            .await
+            .unwrap();
+        let second = propose_entry(&fixture.state, &fixture.agent, &task, "ended-second").await;
+        assert_eq!(first, second);
     })
     .await;
 }

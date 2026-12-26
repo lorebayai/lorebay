@@ -834,60 +834,8 @@ async fn submission_parents(
     Ok(parents)
 }
 
-/// Whether a Knowledge batch belongs to the task's current claim (or unchanged unclaimed period)
-/// and may reuse its open slot.
-pub(super) async fn batch_matches_claim(
-    connection: &DatabaseTransaction,
-    caller: Option<&Caller>,
-    parent: &person_request::Model,
-    task_id: Uuid,
-) -> Result<bool, sea_orm::DbErr> {
-    if let Some(caller) = caller
-        && (caller.agent_id() != parent.requester_agent_id
-            || stored_id(caller.person_id()) != Some(parent.requested_by))
-    {
-        return Ok(false);
-    }
-    let Some(task) = TaskRepository::builder()
-        .connection(connection)
-        .build()
-        .by_id(&task_id.to_string())
-        .await?
-    else {
-        return Ok(false);
-    };
-    let same_claim = match task.state.as_str() {
-        // Reuse an open batch during the same unchanged unclaimed period, including reopen.
-        "planned" => {
-            task.holder.is_none()
-                && parent.requester_agent_id.is_some()
-                && task.person_id == parent.requested_by
-                && parent.created_at >= task.state_changed_at
-        }
-        // Once held, only the current holder's batch from this claim matches.
-        "working" | "waiting" => {
-            task.holder == parent.requester_agent_id
-                && task.person_id == parent.requested_by
-                && task
-                    .claimed_at
-                    .is_none_or(|claimed| parent.created_at >= claimed)
-        }
-        // After a task finishes Done (which cannot be put down), each agent keeps its own batch
-        // from the current attempt; the caller check above prevents another agent from appending.
-        // Canceled and Failed tasks never reopen or reuse an open batch slot across a put-down.
-        "done" => {
-            parent.requester_agent_id.is_some()
-                && task
-                    .claimed_at
-                    .is_none_or(|claimed| parent.created_at >= claimed)
-        }
-        _ => false,
-    };
-    Ok(same_claim)
-}
-
 /// Locks the task's batch and settles its due Not me, which leaves it pending to take proposals.
-/// Clears the open slot if the batch belongs to another requester or claim, keeping its proposals pending.
+/// A proposal joins only its own agent's batch; otherwise the slot is cleared and proposals stay pending.
 async fn open_batch(
     write: &mut Write<'_>,
     caller: &Caller,
@@ -903,14 +851,16 @@ async fn open_batch(
     let Some(parent) = parent.filter(|parent| parent.status == "pending") else {
         return Ok(None);
     };
-    if let Some(task_id) = task_id
-        && !batch_matches_claim(write.transaction(), Some(caller), &parent, task_id).await?
-    {
-        PersonRequestRepository::builder()
-            .connection(write.transaction())
-            .build()
-            .close_batch(task_id)
-            .await?;
+    let same_agent = parent.requester_agent_id == caller.agent_id()
+        && Some(parent.requested_by) == stored_id(caller.person_id());
+    if !same_agent {
+        if let Some(task_id) = task_id {
+            PersonRequestRepository::builder()
+                .connection(write.transaction())
+                .build()
+                .close_batch(task_id)
+                .await?;
+        }
         return Ok(None);
     }
     Ok(Some(parent))

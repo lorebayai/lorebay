@@ -118,12 +118,6 @@ async fn claim_planned_task(
     task: &mut space_task::Model,
 ) -> Result<(), TaskError> {
     let time = write.now_millis()?;
-    // A new claim never shares an earlier holder's open Knowledge batch.
-    PersonRequestRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .close_batch(task.id)
-        .await?;
     let offers = pending_offers(write.transaction(), task.id)
         .await
         .map_err(anyhow::Error::from)?;

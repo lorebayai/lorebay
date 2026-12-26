@@ -11,7 +11,6 @@ use uuid::Uuid;
 
 use super::key::{KeyKind, format_key};
 use super::people::people_names;
-use super::person_requests::batch_matches_claim;
 use super::request_arrivals::queue_withdrawal;
 use super::request_decide::{
     HoldAction, HoldKind, insert_hold, lock_decision_target, named_request,
@@ -1393,7 +1392,6 @@ pub(super) async fn reopen_parent(
     if original.status == "resolved"
         && let Some(task) = original.from_task_id
         && requests.open_task(task).await?.is_none()
-        && batch_matches_claim(write.transaction(), None, &original, task).await?
     {
         reopened.open_task_id = Some(task);
     }
