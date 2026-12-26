@@ -236,8 +236,12 @@ async function HomePage() {
 
 export default withAreas(
   [
+    "ui.agentWidgets",
+    "ui.charts",
     "web.comments",
     "web.connectAi",
+    "ui.diffView",
+    "ui.fileWidgets",
     "ui.files",
     "ui.goals",
     "web.home",
@@ -245,6 +249,7 @@ export default withAreas(
     "ui.homeWidgets",
     "web.knowledge",
     "requests",
+    "ui.widgetPatterns",
     "ui.widgets",
   ],
   HomePage,

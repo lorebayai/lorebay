@@ -175,6 +175,6 @@ async function RequestPage({ params }: { params: Promise<Params> }) {
 }
 
 export default withAreas(
-  ["agents", "ui.files", "goals", "knowledge", "requests"],
+  ["ui.diffView", "ui.files", "goals", "web.knowledge", "requests", "spaces"],
   RequestPage,
 );

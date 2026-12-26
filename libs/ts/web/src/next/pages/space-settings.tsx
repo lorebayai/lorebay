@@ -172,6 +172,6 @@ async function SpaceSettingsPage({
 }
 
 export default withAreas(
-  ["agents", "web.connectAi", "dataExport", "spaceManage", "spaces"],
+  ["agents", "web.connectAi", "web.dataExport", "spaceManage", "spaces"],
   SpaceSettingsPage,
 );

@@ -340,7 +340,7 @@ async function NamespacePage({
     return (
       <>
         <DrawnNamespace id={namespace.id} address={address} />
-        <Messages areas={["catchUp", "ui.files", "ui.goals", "requests"]}>
+        <Messages areas={["web.catchUp", "ui.files", "ui.goals", "requests"]}>
           <Suspense fallback={<PersonalUpdatesLoading />}>
             <PersonalUpdates
               namespace={namespace}
@@ -359,7 +359,7 @@ async function NamespacePage({
         <DrawnNamespace id={namespace.id} address={address} />
         <Messages
           areas={[
-            "ui.agents",
+            "ui.diffView",
             "ui.files",
             "ui.goals",
             "web.knowledge",
@@ -384,10 +384,10 @@ async function NamespacePage({
       <DrawnNamespace id={namespace.id} address={address} />
       <Messages
         areas={[
-          "ui.agents",
+          "ui.diffView",
           "ui.files",
           "ui.goals",
-          "home",
+          "web.home",
           "web.knowledge",
           "requests",
         ]}

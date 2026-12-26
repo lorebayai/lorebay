@@ -220,6 +220,14 @@ async function TasksPage({
 }
 
 export default withAreas(
-  ["agents", "ui.files", "goals", "requests", "spaces", "tasks"],
+  [
+    "ui.charts",
+    "ui.files",
+    "ui.goalCharts",
+    "goals",
+    "requests",
+    "spaces",
+    "web.tasks",
+  ],
   TasksPage,
 );

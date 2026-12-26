@@ -19,4 +19,7 @@ function AgentPanelPage({
   );
 }
 
-export default withAreas(["agents", "requests", "widgets"], AgentPanelPage);
+export default withAreas(
+  ["agents", "ui.charts", "requests", "ui.widgets"],
+  AgentPanelPage,
+);

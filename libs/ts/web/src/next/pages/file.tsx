@@ -127,6 +127,16 @@ async function FilePage({ params }: { params: Promise<FileRouteParams> }) {
 }
 
 export default withAreas(
-  ["agents", "comments", "files", "goals", "knowledge", "spaces", "tasks"],
+  [
+    "ui.charts",
+    "web.comments",
+    "ui.diffView",
+    "files",
+    "ui.goalChecks",
+    "goals",
+    "knowledge",
+    "spaces",
+    "web.tasks",
+  ],
   FilePage,
 );
