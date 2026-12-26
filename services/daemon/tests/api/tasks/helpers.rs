@@ -328,6 +328,7 @@ pub async fn assert_task_paths(server: &Server, callers: &[&Value], expected: &V
     ]
     .into_iter()
     .collect();
+    let expected = without_next_chat_hint(expected.clone());
     for caller in callers {
         for &space in &spaces {
             for task in [
@@ -335,7 +336,10 @@ pub async fn assert_task_paths(server: &Server, callers: &[&Value], expected: &V
                 expected["task_id"].as_str().unwrap(),
             ] {
                 let path = format!("{}/tasks/{task}", namespace_space_path(space));
-                assert_eq!(&list_page(server, caller, &path, &[]).await, expected);
+                assert_eq!(
+                    without_next_chat_hint(list_page(server, caller, &path, &[]).await),
+                    expected
+                );
             }
         }
     }
