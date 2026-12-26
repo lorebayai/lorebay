@@ -35,6 +35,10 @@ export {
   readNamespaces,
   type PageNamespace,
 } from "./namespace";
+export {
+  namespaceExportNavItems,
+  namespaceExportRoute,
+} from "./namespace-export";
 export { createProxy } from "./proxy";
 export {
   AccountStoreUnreachable,
