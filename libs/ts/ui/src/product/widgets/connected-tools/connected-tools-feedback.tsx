@@ -1,4 +1,3 @@
-import { useTranslations } from "#translator";
 import { Undo2 } from "lucide-react";
 import { Icon } from "../../../icon";
 import { type RefCallback } from "react";
@@ -11,16 +10,6 @@ import {
 import styles from "./connected-tools.module.css";
 
 export const disconnectFeedback = "connected-tools-disconnect";
-
-function UndoLabel() {
-  const t = useTranslations();
-  return (
-    <span className={styles.undo}>
-      <Icon icon={Undo2} />
-      {t("ui.agents.connectedTools.undo")}
-    </span>
-  );
-}
 
 export const renderConnectedToolsToast: NonNullable<
   ToastRegionProps["children"]
@@ -45,7 +34,10 @@ export const renderConnectedToolsToast: NonNullable<
     >
       <ToastTitle />
       <ToastAction ref={focus}>
-        <UndoLabel />
+        <span className={styles.undo}>
+          <Icon icon={Undo2} />
+          Undo
+        </span>
       </ToastAction>
     </Toast>
   );

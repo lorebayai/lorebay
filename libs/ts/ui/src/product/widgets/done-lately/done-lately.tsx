@@ -91,29 +91,29 @@ function WeekCounts({
   const format = useFormats();
   const formatValue = (count: number) =>
     count > 99
-      ? t("ui.homeWidgets.doneLately.overCap", { max: 99 })
+      ? t("ui.homeOnlyWidgets.doneLately.overCap", { max: 99 })
       : format.number(count);
   const goals = {
     value: formatValue(goalsAchieved),
-    label: t("ui.homeWidgets.doneLately.goalsAchieved", {
+    label: t("ui.homeOnlyWidgets.doneLately.goalsAchieved", {
       count: goalsAchieved,
     }),
   };
   const results = {
     value: formatValue(resultsAccepted),
-    label: t("ui.homeWidgets.doneLately.resultsAccepted", {
+    label: t("ui.homeOnlyWidgets.doneLately.resultsAccepted", {
       count: resultsAccepted,
     }),
   };
   return (
     <StatFigure
       className={styles.pair}
-      name={t("ui.homeWidgets.doneLately.weekCountsName", {
+      name={t("ui.homeOnlyWidgets.doneLately.weekCountsName", {
         goalsCount: goalsAchieved,
         resultsCount: resultsAccepted,
       })}
       variant="pair"
-      comparison={t("ui.homeWidgets.doneLately.thisWeekSinceMonday")}
+      comparison={t("ui.homeOnlyWidgets.doneLately.thisWeekSinceMonday")}
       items={[goals, results]}
       data-muted={stale || undefined}
     />
@@ -130,7 +130,7 @@ function AchievedGoal({ goal }: { goal: DoneLatelyGoal }) {
           {goal.title}
         </p>
         <p className={styles.byline}>
-          {t.rich("ui.homeWidgets.doneLately.goalByline", {
+          {t.rich("ui.homeOnlyWidgets.doneLately.goalByline", {
             space: goal.space.name,
             time: () => (
               <time dateTime={goal.achievedOn}>
@@ -192,7 +192,7 @@ function AcceptedResult({ result }: { result: DoneLatelyResult }) {
             </span>
           )}
           <span title={acceptedBy}>
-            {t.rich("ui.homeWidgets.doneLately.acceptedBy", {
+            {t.rich("ui.homeOnlyWidgets.doneLately.acceptedBy", {
               name: reviewer,
               v: (chunks) => <bdi>{chunks}</bdi>,
             })}
@@ -260,7 +260,7 @@ function DoneRows({
   return (
     <ul
       className={styles.rows}
-      aria-label={t("ui.homeWidgets.doneLately.rowsLabel")}
+      aria-label={t("ui.homeOnlyWidgets.doneLately.rowsLabel")}
       role="list"
     >
       {rows.map(({ key, content }) => (
@@ -283,10 +283,10 @@ export function DoneLatelyFigure({
 }) {
   const t = useTranslations();
   const format = useFormats();
-  const trendName = t("ui.homeWidgets.doneLately.trendName");
-  const latestLabel = t("ui.homeWidgets.doneLately.latestLabel");
+  const trendName = t("ui.homeOnlyWidgets.doneLately.trendName");
+  const latestLabel = t("ui.homeOnlyWidgets.doneLately.latestLabel");
   const points = doneLatelySeries(input, format.locale, (date) =>
-    t("ui.homeWidgets.doneLately.weekOf", { date }),
+    t("ui.homeOnlyWidgets.doneLately.weekOf", { date }),
   );
   const average =
     points.reduce((sum, { value }) => sum + value, 0) / points.length;
@@ -296,14 +296,14 @@ export function DoneLatelyFigure({
   });
   const comparison =
     current === average
-      ? t("ui.homeWidgets.doneLately.matchesAverage", {
+      ? t("ui.homeOnlyWidgets.doneLately.matchesAverage", {
           average: averageLabel,
         })
       : current > average
-        ? t("ui.homeWidgets.doneLately.aboveAverage", {
+        ? t("ui.homeOnlyWidgets.doneLately.aboveAverage", {
             average: averageLabel,
           })
-        : t("ui.homeWidgets.doneLately.belowAverage", {
+        : t("ui.homeOnlyWidgets.doneLately.belowAverage", {
             average: averageLabel,
           });
   return (
@@ -313,7 +313,7 @@ export function DoneLatelyFigure({
       takeaway={
         compact
           ? undefined
-          : t("ui.homeWidgets.doneLately.thisWeekCount", { count: current })
+          : t("ui.homeOnlyWidgets.doneLately.thisWeekCount", { count: current })
       }
       continuation={compact ? undefined : comparison}
       data-muted={stale || undefined}
@@ -324,14 +324,14 @@ export function DoneLatelyFigure({
               caption: trendName,
               unit: "count",
               latestLabel,
-              periodColumn: t("ui.homeWidgets.doneLately.weekColumn"),
-              valueColumn: t("ui.homeWidgets.doneLately.acceptedColumn"),
+              periodColumn: t("ui.homeOnlyWidgets.doneLately.weekColumn"),
+              valueColumn: t("ui.homeOnlyWidgets.doneLately.acceptedColumn"),
             })
       }
     >
       <BarSeries
         className={styles.bars}
-        name={t("ui.homeWidgets.doneLately.barsName")}
+        name={t("ui.homeOnlyWidgets.doneLately.barsName")}
         points={points}
         unit="count"
         average={compact ? undefined : average}
@@ -366,14 +366,14 @@ export function DoneLately(input: DoneLatelyProps) {
   const orders = [
     {
       value: "newest" as const,
-      label: t("ui.homeWidgets.doneLately.orderNewest"),
+      label: t("ui.homeOnlyWidgets.doneLately.orderNewest"),
     },
     {
       value: "by-space" as const,
-      label: t("ui.homeWidgets.doneLately.orderBySpace"),
+      label: t("ui.homeOnlyWidgets.doneLately.orderBySpace"),
     },
   ];
-  const emptyMessage = t("ui.homeWidgets.doneLately.empty");
+  const emptyMessage = t("ui.homeOnlyWidgets.doneLately.empty");
   const [localOrder, setLocalOrder] = useState(defaultOrder);
   const boardOrder = orderValues.find((value) => value === menu?.order?.value);
   const activeOrder = boardOrder ?? order ?? localOrder;
@@ -397,7 +397,7 @@ export function DoneLately(input: DoneLatelyProps) {
       {...frameProps}
       cardClassName={cx(styles.card, cardClassName)}
       size={size}
-      title={t("ui.homeWidgets.doneLately.title")}
+      title={t("ui.homeOnlyWidgets.doneLately.title")}
       icon={CheckCheck}
       state={frameState}
       menu={{
@@ -416,7 +416,7 @@ export function DoneLately(input: DoneLatelyProps) {
       }}
       seeAll={
         !hidden && seeAll
-          ? { ...seeAll, label: t("ui.homeWidgets.doneLately.seeAll") }
+          ? { ...seeAll, label: t("ui.homeOnlyWidgets.doneLately.seeAll") }
           : undefined
       }
     >

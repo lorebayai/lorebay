@@ -5,6 +5,7 @@ import { ChevronRight, Plug, Target } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { Icon } from "../../../icon";
 import { Button } from "../../../primitives/button";
+import { setupWords } from "../../spaces/setup-card";
 import { Rows } from "../widget-content";
 import css from "./get-started.module.css";
 
@@ -25,7 +26,7 @@ export function HomeGetStarted({
   onHide,
   setupCardLine,
 }: Props) {
-  const t = useTranslations();
+  const words = setupWords(useTranslations());
   const [expanded, setExpanded] = useState(false);
   if (hidden) return null;
 
@@ -36,7 +37,7 @@ export function HomeGetStarted({
         rows={[
           {
             id: "bring",
-            title: t("ui.homeWidgets.getStarted.bringYourOwnAgent"),
+            title: words.bringYourOwn,
             icon: <Icon icon={Plug} />,
             mark: <Icon icon={ChevronRight} />,
             expanded,
@@ -48,18 +49,18 @@ export function HomeGetStarted({
             ? [
                 {
                   id: "connect",
-                  title: t("ui.homeWidgets.getStarted.connectYourTool"),
+                  title: words.connectTool,
                   open: onConnect,
                 },
                 {
                   id: "join",
-                  title: t("ui.homeWidgets.getStarted.pasteJoinPrompt"),
+                  title: words.pastePrompt,
                 },
               ]
             : []),
           {
             id: "goal",
-            title: t("ui.homeWidgets.getStarted.setAGoal"),
+            title: words.setGoal,
             icon: <Icon icon={Target} />,
             mark: <Icon icon={ChevronRight} />,
             open: onSetGoal,
@@ -78,7 +79,7 @@ export function HomeGetStarted({
           size="sm"
           onClick={onHide}
         >
-          {t("ui.homeWidgets.getStarted.hide")}
+          {words.hide}
         </Button>
       )}
     </>

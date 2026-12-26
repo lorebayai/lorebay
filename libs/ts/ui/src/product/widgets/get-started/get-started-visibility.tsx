@@ -108,7 +108,7 @@ export function useGetStartedVisibility({
     toaster.dismiss();
     focusNext.current = keyboard ? "undo" : undefined;
     const until = performance.now() + undoWindowMs;
-    const id = toaster(t("ui.homeWidgets.getStarted.hiddenToast"), {
+    const id = toaster(t("ui.homeOnlyWidgets.getStarted.hiddenToast"), {
       // Undo runs on its own timer, which keeps going while Undo has keyboard focus.
       duration: Infinity,
       data: getStartedHide,
@@ -118,7 +118,7 @@ export function useGetStartedVisibility({
         if (focusNext.current === "undo") focusNext.current = undefined;
       },
       action: {
-        label: t("ui.homeWidgets.getStarted.undo"),
+        label: t("ui.homeOnlyWidgets.getStarted.undo"),
         onAction() {
           const active =
             allowed.current &&
@@ -151,7 +151,7 @@ export function useGetStartedVisibility({
         <ToastAction ref={undoRef}>
           <span className={styles.undoLabel}>
             <Icon icon={Undo2} className={styles.smallIcon} />
-            {t("ui.homeWidgets.getStarted.undo")}
+            {t("ui.homeOnlyWidgets.getStarted.undo")}
           </span>
         </ToastAction>
       </Toast>

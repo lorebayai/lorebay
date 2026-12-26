@@ -29,10 +29,10 @@ const owners = [
   [/^(primitives|patterns|blocks|brand|marketing)\//],
   [/^product\/agents\/harness-logo\//, "shared"],
   [/^product\/agents\/spend-figure\/cumulative-label\./, "shared"],
-  [/^product\/widgets\/connected-tools\//, "agents"],
+  [/^product\/widgets\/goals\/home-content\./, "homeWidgets"],
   [
-    /^product\/widgets\/(goals\/home-content\.|since-you-looked\/home-content\.|this-week\/|done-lately\/|get-started\/)/,
-    "homeWidgets",
+    /^product\/widgets\/(since-you-looked\/home-content\.|this-week\/|done-lately\/|get-started\/)/,
+    "homeOnlyWidgets",
   ],
   [
     /^product\/widgets\/(waiting-on-people|deadlines|since-you-looked)\//,

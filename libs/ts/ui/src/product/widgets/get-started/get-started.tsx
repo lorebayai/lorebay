@@ -21,6 +21,7 @@ import { VisuallyHidden } from "../../../primitives/visually-hidden";
 import { cx } from "../../../styles/cx";
 import {
   SetupSteps,
+  setupWords,
   type SetupActivity,
   type SetupStep,
   type SetupStepsProps,
@@ -88,14 +89,14 @@ function OptionalSetup({
   disclosureRef: Ref<HTMLDetailsElement>;
   initiallyOpen: boolean;
 }) {
-  const t = useTranslations();
+  const words = setupWords(useTranslations());
   const [open] = useState(initiallyOpen);
   return (
     <ul className={styles.optional} role="list">
       <li>
         <details ref={disclosureRef} open={open}>
           <summary className={styles.go}>
-            {t("ui.homeWidgets.getStarted.bringYourOwnAgent")}
+            {words.bringYourOwn}
             <Icon icon={ChevronRight} className={styles.chevron} />
           </summary>
           <ol className={styles.substeps} role="list">
@@ -104,7 +105,7 @@ function OptionalSetup({
                 1
               </span>
               <Link href={connectHref} className={styles.connectLink}>
-                <span>{t("ui.homeWidgets.getStarted.connectYourTool")}</span>
+                <span>{words.connectTool}</span>
                 <Icon icon={ChevronRight} className={styles.smallIcon} />
               </Link>
             </li>
@@ -112,14 +113,14 @@ function OptionalSetup({
               <span className={styles.marker} aria-hidden="true">
                 2
               </span>
-              <span>{t("ui.homeWidgets.getStarted.pasteJoinPrompt")}</span>
+              <span>{words.pastePrompt}</span>
             </li>
           </ol>
         </details>
       </li>
       <li>
         <a className={styles.go} href={goalHref}>
-          {t("ui.homeWidgets.getStarted.setAGoal")}
+          {words.setGoal}
           <Icon icon={ChevronRight} className={styles.chevron} />
         </a>
       </li>
@@ -155,6 +156,7 @@ function SetupBody({
   ref: Ref<{ copied: boolean }>;
 }) {
   const t = useTranslations();
+  const words = setupWords(t);
   const [activity, setActivity] = useState<SetupActivity | undefined>(
     initialCopied ? "copied" : undefined,
   );
@@ -176,15 +178,11 @@ function SetupBody({
       await action();
       if (joining) {
         setActivity("copied");
-        setAnnouncement(
-          t("ui.homeWidgets.getStarted.joinPromptCopied", {
-            tool: `\u2068${data.tool}\u2069`,
-          }),
-        );
+        setAnnouncement(words.copiedAnnounce(`\u2068${data.tool}\u2069`));
       } else {
         setActivity(undefined);
         setAnnouncement(
-          t("ui.homeWidgets.getStarted.toolConnected", {
+          t("ui.homeOnlyWidgets.getStarted.toolConnected", {
             tool: `\u2068${data.tool}\u2069`,
             next: 2,
             total: 2,
@@ -194,11 +192,9 @@ function SetupBody({
     } catch {
       setActivity(undefined);
       setMessage(
-        t(
-          joining
-            ? "ui.homeWidgets.getStarted.copyFailed"
-            : "ui.homeWidgets.getStarted.connectFailed",
-        ),
+        joining
+          ? t("ui.homeOnlyWidgets.getStarted.copyFailed")
+          : words.connectFailed,
       );
     } finally {
       busy.current = false;
@@ -259,7 +255,7 @@ function GetStartedFrame({
   scope,
   ...frame
 }: GetStartedProps) {
-  const t = useTranslations();
+  const words = setupWords(useTranslations());
   const disclosureRef = useRef<HTMLDetailsElement>(null);
   const setupRef = useRef<{ copied: boolean }>(null);
   const hidden = isGetStartedHidden({
@@ -301,8 +297,8 @@ function GetStartedFrame({
   const done = step === "connect" ? 0 : step === "join" ? 1 : undefined;
   const title =
     setupReady && done !== undefined && !hidden
-      ? t("ui.homeWidgets.getStarted.titleStep", { done, total: 2 })
-      : t("ui.homeWidgets.getStarted.title");
+      ? words.titleProgress(done)
+      : words.title;
   const frameState: WidgetFrameState = hidden
     ? { kind: "ready" }
     : state.kind === "loading"
@@ -341,7 +337,7 @@ function GetStartedFrame({
                   : undefined
               }
             >
-              {t("ui.homeWidgets.getStarted.hide")}
+              {words.hide}
             </Button>
           </>
         ) : preview ? undefined : (

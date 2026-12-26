@@ -1,4 +1,3 @@
-import { useTranslations } from "#translator";
 import { reconciliationSpace } from "../../story-data/work-examples";
 import {
   useEffect,
@@ -48,7 +47,6 @@ type CopyAttempt = {
 };
 
 export function GetStartedCopyExample(props: GetStartedProps) {
-  const t = useTranslations();
   const ownVisibility = !props.visibility && !props.preview;
   const standalone = useGetStartedVisibility({
     eligible: ownVisibility && !isGetStartedHidden(props),
@@ -174,11 +172,11 @@ export function GetStartedCopyExample(props: GetStartedProps) {
             key={manualAttempt}
             className={styles.manualCopy}
             value={manual.value}
-            label={t("ui.homeWidgets.getStarted.manualCopyLabel")}
+            label="Join prompt to copy by hand"
           />
           {manual.waiting && (
             <Button size="sm" variant="ghost" onClick={cancel}>
-              {t("ui.homeWidgets.getStarted.cancelCopy")}
+              Cancel copy
             </Button>
           )}
         </div>

@@ -8,7 +8,7 @@ function isoDay(day: number) {
   return new Date(day * dayMs).toISOString().slice(0, 10);
 }
 
-export function formatDoneLatelyDay(day: number, locale = "en-US") {
+export function formatDoneLatelyDay(day: number, locale: string) {
   return formats(locale, "UTC").monthDay(day * dayMs);
 }
 
@@ -71,8 +71,8 @@ export function isDoneLatelyHidden(input: DoneLatelyVisibilityInput) {
 
 export function doneLatelySeries(
   input: DoneLatelyVisibilityInput,
-  locale = "en-US",
-  labelFor: (date: string) => string = (tick) => `Week of ${tick}`,
+  locale: string,
+  labelFor: (date: string) => string,
 ) {
   const { start } = doneLatelyWeek(input.today);
   const inScope = doneLatelyScope(input.scopeIds);

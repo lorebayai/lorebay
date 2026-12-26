@@ -1,6 +1,7 @@
 "use client";
 
 import { useTranslations } from "#translator";
+import { useFormats } from "../../../format";
 import { Figure } from "../../../patterns/figure";
 import { StatusLabel } from "../../shared/status-label";
 import {
@@ -45,6 +46,7 @@ export function HomeDoneLately({
   onOpen,
 }: Props) {
   const t = useTranslations();
+  const format = useFormats();
   const counts = doneLatelyTotals(input);
   const showGoal = kind !== "result";
   const showResult = kind !== "goal";
@@ -53,20 +55,20 @@ export function HomeDoneLately({
   return (
     <>
       <div className={css.outcomes} data-trend={showTrend || undefined}>
-        <Figure name={t("ui.homeWidgets.doneLately.outcomesThisWeek")}>
+        <Figure name={t("ui.homeOnlyWidgets.doneLately.outcomesThisWeek")}>
           <div className={css.countPair}>
             {showGoal && (
               <Count
-                value={counts.goalsAchieved}
-                label={t("ui.homeWidgets.doneLately.goalsAchieved", {
+                value={format.number(counts.goalsAchieved)}
+                label={t("ui.homeOnlyWidgets.doneLately.goalsAchieved", {
                   count: counts.goalsAchieved,
                 })}
               />
             )}
             {showResult && (
               <Count
-                value={counts.resultsAccepted}
-                label={t("ui.homeWidgets.doneLately.resultsAccepted", {
+                value={format.number(counts.resultsAccepted)}
+                label={t("ui.homeOnlyWidgets.doneLately.resultsAccepted", {
                   count: counts.resultsAccepted,
                 })}
               />

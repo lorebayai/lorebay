@@ -2,7 +2,6 @@
 
 import { useTranslations } from "#translator";
 import type { Translate } from "../../../../messages";
-import { useFormats } from "../../../format";
 import { History } from "lucide-react";
 import { useState } from "react";
 import {
@@ -27,32 +26,38 @@ import {
 } from "../../goals/goal-status";
 import { AgentMark, type AgentMarkProps } from "../../shared/agent-mark";
 import { StatusLabel } from "../../shared/status-label";
+import { nothingNewText } from "../goals/home-content";
 import styles from "./since-you-looked.module.css";
 
 const kindMeta = [
   {
     id: "goal",
     count: "ui.spaceOverview.sinceYouLooked.kindGoal",
+    compact: "ui.spaceOverview.sinceYouLooked.compactGoal",
     heading: "ui.spaceOverview.sinceYouLooked.kindHeadingGoal",
   },
   {
     id: "result",
     count: "ui.spaceOverview.sinceYouLooked.kindResult",
+    compact: "ui.spaceOverview.sinceYouLooked.compactResult",
     heading: "ui.spaceOverview.sinceYouLooked.kindHeadingResult",
   },
   {
     id: "answer",
     count: "ui.spaceOverview.sinceYouLooked.kindAnswer",
+    compact: "ui.spaceOverview.sinceYouLooked.compactAnswer",
     heading: "ui.spaceOverview.sinceYouLooked.kindHeadingAnswer",
   },
   {
     id: "knowledge",
     count: "ui.spaceOverview.sinceYouLooked.kindKnowledge",
+    compact: "ui.spaceOverview.sinceYouLooked.compactKnowledge",
     heading: "ui.spaceOverview.sinceYouLooked.kindHeadingKnowledge",
   },
   {
     id: "people-and-live-views",
     count: "ui.spaceOverview.sinceYouLooked.kindPeopleAndLiveViews",
+    compact: "ui.spaceOverview.sinceYouLooked.compactPeopleAndLiveViews",
     heading: "ui.spaceOverview.sinceYouLooked.kindHeadingPeopleAndLiveViews",
   },
 ] as const;
@@ -122,13 +127,13 @@ function hasChanges({ counts }: SinceYouLookedChange) {
 }
 
 function kindParts(t: Translate, counts: SinceYouLookedCounts) {
-  return kindMeta.map(({ id, count }) => {
+  return kindMeta.map(({ id, count, compact }) => {
     const value = counts[id] ?? 0;
     return {
       id,
       value,
-      label:
-        id === "people-and-live-views" ? t(count) : t(count, { count: value }),
+      compact,
+      label: t(count, { count: value }),
     };
   });
 }
@@ -220,7 +225,6 @@ function ChangeBody({
   byKind: boolean;
 }) {
   const t = useTranslations();
-  const format = useFormats();
   const parts = kindParts(
     t,
     Object.fromEntries(
@@ -264,9 +268,12 @@ function ChangeBody({
             <p className={styles.kindLegend}>
               {parts
                 .filter(({ value }) => value > 0)
-                .map(({ id, value, label }) => (
+                .map(({ id, value, compact }) => (
                   <span key={id}>
-                    <b>{format.number(value)}</b>&nbsp;{label}
+                    {t.rich(compact, {
+                      count: value,
+                      b: (chunks) => <b>{chunks}</b>,
+                    })}
                   </span>
                 ))}
             </p>
@@ -323,11 +330,7 @@ function ChangeBody({
                   );
                   return {
                     ...column,
-                    label: found
-                      ? found.id === "people-and-live-views"
-                        ? t(found.count)
-                        : t(found.count, { count: 2 })
-                      : column.label,
+                    label: found ? t(found.count, { count: 2 }) : column.label,
                   };
                 }),
               }
@@ -474,7 +477,7 @@ export function SinceYouLooked({
     showEmpty || state?.kind === "empty"
       ? {
           kind: "empty" as const,
-          message: t("ui.spaceOverview.sinceYouLooked.empty"),
+          message: nothingNewText(t),
           ...(state?.kind === "empty" ? state : undefined),
         }
       : state?.kind === "loading"

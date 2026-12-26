@@ -14,6 +14,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 
+import { nothingNewText } from "../goals/home-content";
 import {
   widgetTint,
   type HomeChange,
@@ -27,13 +28,21 @@ export type HomeGoalChange = HomeChange & {
   goal: { key: string; name: string; href: string };
 };
 
+export function joinDot(t: Translate, items: readonly string[]) {
+  return items.length
+    ? items.reduce((first, second) =>
+        t("ui.homeOnlyWidgets.joinDot", { first, second }),
+      )
+    : "";
+}
+
 export function homeChangeKinds(t: Translate) {
   return [
-    t("ui.homeWidgets.changeKinds.goalUpdates"),
-    t("ui.homeWidgets.changeKinds.results"),
-    t("ui.homeWidgets.changeKinds.answers"),
-    t("ui.homeWidgets.changeKinds.knowledgeChanges"),
-    t("ui.homeWidgets.changeKinds.peopleAndLiveViews"),
+    t("ui.homeOnlyWidgets.changeKinds.goalUpdates"),
+    t("ui.homeOnlyWidgets.changeKinds.results"),
+    t("ui.homeOnlyWidgets.changeKinds.answers"),
+    t("ui.homeOnlyWidgets.changeKinds.knowledgeChanges"),
+    t("ui.homeOnlyWidgets.changeKinds.peopleAndLiveViews"),
   ] as const;
 }
 
@@ -104,11 +113,11 @@ function Contributors({ people }: { people: readonly HomeContributor[] }) {
 }
 
 const changeCounts = [
-  "ui.homeWidgets.changeCounts.goalUpdates",
-  "ui.homeWidgets.changeCounts.results",
-  "ui.homeWidgets.changeCounts.answers",
-  "ui.homeWidgets.changeCounts.knowledgeChanges",
-  "ui.homeWidgets.changeCounts.peopleAndLiveViews",
+  "ui.homeOnlyWidgets.changeCounts.goalUpdates",
+  "ui.homeOnlyWidgets.changeCounts.results",
+  "ui.homeOnlyWidgets.changeCounts.answers",
+  "ui.homeOnlyWidgets.changeCounts.knowledgeChanges",
+  "ui.homeOnlyWidgets.changeCounts.peopleAndLiveViews",
 ] as const;
 
 const totalFor = (parts: readonly number[]) =>
@@ -134,12 +143,7 @@ export function HomeSinceYouLooked({
   limit = 3,
 }: HomeSinceYouLookedProps) {
   const t = useTranslations();
-  if (!changes.length)
-    return (
-      <p className={css.empty}>
-        {t("ui.homeWidgets.sinceYouLooked.nothingNew")}
-      </p>
-    );
+  if (!changes.length) return <p className={css.empty}>{nothingNewText(t)}</p>;
   const max = Math.max(1, ...changes.map(({ parts }) => totalFor(parts)));
   return (
     <ul className={css.changeList} data-phone={phone || undefined}>
@@ -149,17 +153,19 @@ export function HomeSinceYouLooked({
         const record = spaces.find((space) => space.id === id);
         if (!record) return null;
         const total = totalFor(parts);
-        const kindWords = parts
-          .map((part, index) => {
-            const key = changeCounts[index];
-            return part && key ? t(key, { count: part }) : "";
-          })
-          .filter(Boolean)
-          .join(" · ");
-        const changesLabel = t("ui.homeWidgets.sinceYouLooked.newCount", {
+        const kindWords = joinDot(
+          t,
+          parts
+            .map((part, index) => {
+              const key = changeCounts[index];
+              return part && key ? t(key, { count: part }) : "";
+            })
+            .filter(Boolean),
+        );
+        const changesLabel = t("ui.homeOnlyWidgets.sinceYouLooked.newCount", {
           count: total,
         });
-        const maxLabel = t("ui.homeWidgets.sinceYouLooked.newCount", {
+        const maxLabel = t("ui.homeOnlyWidgets.sinceYouLooked.newCount", {
           count: max,
         });
         const body = (
@@ -194,7 +200,7 @@ export function HomeSinceYouLooked({
           onOpen?.(
             goal?.name ?? record.name,
             kindWords
-              ? t("ui.homeWidgets.sinceYouLooked.detail", {
+              ? t("ui.homeOnlyWidgets.sinceYouLooked.detail", {
                   changes: changesLabel,
                   kinds: kindWords,
                 })

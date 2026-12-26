@@ -1,6 +1,5 @@
 "use client";
 
-import { useTranslations } from "#translator";
 import { useFormats } from "../../../format";
 import { Plug } from "lucide-react";
 import { useCallback, useId, useLayoutEffect, useRef, useState } from "react";
@@ -20,7 +19,7 @@ import {
 } from "./connected-tools-feedback";
 import {
   isDisconnectable,
-  orderValues,
+  orderOptions,
   sameStatus,
   sortSignIns,
   type ConnectedToolRecord,
@@ -60,32 +59,16 @@ export type ConnectedToolsProps = Omit<
   feedback?: Pick<NonNullable<WidgetGridProps["feedback"]>, "toaster">;
 };
 
+const title = "Connected tools";
 const ready = { kind: "ready" } as const;
 const undoDuration = 10_000;
 const limits = { S: 3, M: 5, L: 8, phone: 1 };
-const countItemDefs = [
-  {
-    id: "needs-sign-in",
-    labelKey: "ui.agents.connectedTools.countNeedsSignIn",
-    tone: "warning",
-    loud: true,
-  },
-  {
-    id: "waiting-ok",
-    labelKey: "ui.agents.connectedTools.countWaitingOk",
-    tone: "info",
-  },
-  {
-    id: "unused",
-    labelKey: "ui.agents.connectedTools.countUnused",
-    tone: "neutral",
-  },
-  {
-    id: "live",
-    labelKey: "ui.agents.connectedTools.countLive",
-    tone: "success",
-  },
-] as const;
+const countItems = [
+  { id: "needs-sign-in", label: "needs sign-in", tone: "warning", loud: true },
+  { id: "waiting-ok", label: "waiting for an OK", tone: "info" },
+  { id: "unused", label: "unused", tone: "neutral" },
+  { id: "live", label: "in use", tone: "success" },
+] as const satisfies readonly CountStripItem[];
 
 type Action = "reconnect" | "disconnect";
 type Change = {
@@ -117,6 +100,10 @@ function effectiveResult(source: ConnectedToolRecord, change?: Change) {
   return change.phase === "done" ? change.result : change.previous;
 }
 
+function countLabel(count: number, noun: string) {
+  return `${count.toLocaleString("en-US")} ${noun}${count === 1 ? "" : "s"}`;
+}
+
 function undoDeadline() {
   return performance.now() + undoDuration;
 }
@@ -128,40 +115,31 @@ function Summary({
   records: readonly ConnectedToolRecord[];
   phone: boolean;
 }) {
-  const t = useTranslations();
   const connected = records.filter(
     ({ status }) => status.state !== "disconnected",
   );
   const agents = new Set(connected.map(({ agent }) => agent.id)).size;
   const off = records.length - connected.length;
-  const items: CountStripItem[] = countItemDefs.map(
-    ({ labelKey, ...item }) => ({
-      ...item,
-      label: t(labelKey),
-      count: records.filter(({ status }) => status.state === item.id).length,
-    }),
-  );
+  const items = countItems.map((item) => ({
+    ...item,
+    count: records.filter(({ status }) => status.state === item.id).length,
+  }));
 
   return (
     <div className={styles.summary}>
       <p className={styles.lead} dir="auto">
-        {t.rich("ui.agents.connectedTools.summaryLead", {
-          tools: connected.length,
-          agents,
-          muted: (chunks) => <span>{chunks}</span>,
-        })}
+        {countLabel(connected.length, "connected tool")}{" "}
+        <span>· {countLabel(agents, "agent")}</span>
       </p>
       <CountStrip
         className={styles.counts}
-        name={t("ui.agents.connectedTools.countStripName")}
+        name="Sign-ins by state"
         items={items}
         variant={phone ? "words" : "thin"}
         by="state"
       />
       {off > 0 && (
-        <p className={styles.off}>
-          {t("ui.agents.connectedTools.disconnectedCount", { count: off })}
-        </p>
+        <p className={styles.off}>{off.toLocaleString("en-US")} disconnected</p>
       )}
     </div>
   );
@@ -196,21 +174,6 @@ export function ConnectedTools({
   ref,
   ...frame
 }: ConnectedToolsProps) {
-  const t = useTranslations();
-  const orderOptions = [
-    {
-      value: "state" as const,
-      label: t("ui.agents.connectedTools.orderState"),
-    },
-    {
-      value: "agent" as const,
-      label: t("ui.agents.connectedTools.orderAgent"),
-    },
-    {
-      value: "tool" as const,
-      label: t("ui.agents.connectedTools.orderTool"),
-    },
-  ];
   const id = useId();
   const [localOrder, setOrder] = useState(defaultOrder);
   const [localToaster] = useState(() => createToaster());
@@ -239,8 +202,10 @@ export function ConnectedTools({
     undefined,
   );
   const toaster = feedback?.toaster ?? localToaster;
-  const menuOrder = orderValues.find((value) => value === menu?.order?.value);
-  const resolvedOrder = menuOrder ?? order ?? localOrder;
+  const menuOrder = orderOptions.find(
+    ({ value }) => value === menu?.order?.value,
+  );
+  const resolvedOrder = menuOrder?.value ?? order ?? localOrder;
   const readyBody = state.kind === "ready" || state.kind === "stale";
   const compact = size === "S" || size === "phone";
   const scoped = records.filter(
@@ -426,27 +391,23 @@ export function ConnectedTools({
       phase: "pending",
       controller,
     } as const;
-    const who = t("ui.agents.connectedTools.who", {
-      agent: `\u2068${record.agent.name}\u2069`,
-      tool: `\u2068${record.name}\u2069`,
-    });
     moveFocusToRow(record.id);
     setChange(record.id, pending);
-    announce(t("ui.agents.connectedTools.reconnectingAnnounce", { who }));
+    announce(`Reconnecting ${record.agent.name}'s ${record.name}.`);
     try {
       const result = await onReconnect(record, controller.signal);
       if (active.current.get(record.id) !== pending) return;
       setChange(record.id, { ...pending, phase: "done", result });
       if (result.status.state === "live")
-        announce(t("ui.agents.connectedTools.reconnectedAnnounce", { who }));
-      else announce(t("ui.agents.connectedTools.updatedAnnounce", { who }));
+        announce(`${record.agent.name}'s ${record.name} reconnected.`);
+      else announce(`${record.agent.name}'s ${record.name} sign-in updated.`);
     } catch {
       if (active.current.get(record.id) !== pending) return;
       restoreFocus.current = { id: record.id, action: "reconnect" };
       setChange(record.id, {
         ...pending,
         phase: "failed",
-        error: t("ui.agents.connectedTools.reconnectFailed"),
+        error: "Couldn't reconnect. Try again.",
       });
       announce("");
     }
@@ -478,16 +439,10 @@ export function ConnectedTools({
       action: "disconnect",
       controller,
     } as const;
-    const who = t("ui.agents.connectedTools.who", {
-      agent: `\u2068${record.agent.name}\u2069`,
-      tool: `\u2068${record.name}\u2069`,
-    });
+    const who = `${record.agent.name}'s ${record.name}`;
     const deadline = undoDeadline();
     const disconnected: ConnectedToolResult = {
-      status: {
-        state: "disconnected",
-        label: t("ui.agents.connectedTools.disconnectedNowByYou"),
-      },
+      status: { state: "disconnected", label: "Disconnected now · by you" },
       firstUsed: record.firstUsed,
       lastUsed: record.lastUsed,
     };
@@ -515,56 +470,52 @@ export function ConnectedTools({
         setChange(record.id, {
           ...before,
           phase: "failed",
-          error: t("ui.agents.connectedTools.disconnectFailed"),
+          error: "Couldn't disconnect. Try again.",
         });
       }
     }
 
-    const toastId = toaster(
-      t("ui.agents.connectedTools.disconnectedToast", { who }),
-      {
-        // Undo runs on its own timer, which keeps going while the toast has focus.
-        duration: Infinity,
-        data: {
-          kind: disconnectFeedback,
-          focus: keyboard
-            ? (element: HTMLButtonElement | null) => {
-                if (
-                  element &&
-                  rowElement(record.id) === element.ownerDocument.activeElement
-                ) {
-                  element.focus({ preventScroll: true });
-                }
+    const toastId = toaster(`Disconnected ${who}`, {
+      // Undo runs on its own timer, which keeps going while the toast has focus.
+      duration: Infinity,
+      data: {
+        kind: disconnectFeedback,
+        focus: keyboard
+          ? (element: HTMLButtonElement | null) => {
+              if (
+                element &&
+                rowElement(record.id) === element.ownerDocument.activeElement
+              ) {
+                element.focus({ preventScroll: true });
               }
-            : undefined,
-        },
-        dismissible: false,
-        action: {
-          label: t("ui.agents.connectedTools.undo"),
-          onAction: () => {
-            if (active.current.get(record.id) !== undo) return;
-            if (performance.now() >= deadline) {
-              void persist();
-              return;
             }
-            if (feedbackHasFocus(toastId)) focusRowOrHeading(record.id);
-            if (
-              rowElement(record.id) ===
-              root.current?.ownerDocument.activeElement
-            ) {
-              restoreFocus.current = { id: record.id, action: "disconnect" };
-            }
-            setChange(record.id, prior);
-            announce(t("ui.agents.connectedTools.restoredAnnounce", { who }));
-          },
-        },
-        onDismiss: ({ reason }) => {
-          window.clearTimeout(undo.toast.timer);
+          : undefined,
+      },
+      dismissible: false,
+      action: {
+        label: "Undo",
+        onAction: () => {
+          if (active.current.get(record.id) !== undo) return;
+          if (performance.now() >= deadline) {
+            void persist();
+            return;
+          }
           if (feedbackHasFocus(toastId)) focusRowOrHeading(record.id);
-          if (reason !== "action") void persist();
+          if (
+            rowElement(record.id) === root.current?.ownerDocument.activeElement
+          ) {
+            restoreFocus.current = { id: record.id, action: "disconnect" };
+          }
+          setChange(record.id, prior);
+          announce(`Restored ${who}.`);
         },
       },
-    );
+      onDismiss: ({ reason }) => {
+        window.clearTimeout(undo.toast.timer);
+        if (feedbackHasFocus(toastId)) focusRowOrHeading(record.id);
+        if (reason !== "action") void persist();
+      },
+    });
     const undo = {
       ...before,
       phase: "undo",
@@ -601,15 +552,14 @@ export function ConnectedTools({
     .slice(0, limits[size]);
   const empty =
     state.kind === "empty" || (state.kind === "ready" && !scoped.length);
-  const emptyMessage = t("ui.agents.connectedTools.empty");
   const emptyState = {
     kind: "empty",
-    message: emptyMessage,
+    message: "Nothing to fix",
     illustration: emptyIllustration(),
   } as const;
   const body = !scoped.length ? (
     <div className={styles.staleEmpty}>
-      {emptyIllustration()} {emptyMessage}
+      {emptyIllustration()} Nothing to fix
     </div>
   ) : (
     <div className={styles.content}>
@@ -617,11 +567,7 @@ export function ConnectedTools({
         records={rows.map(({ record }) => record)}
         phone={size === "phone"}
       />
-      <ul
-        className={styles.rows}
-        aria-label={t("ui.agents.connectedTools.rowsLabel")}
-        hidden={!sorted.length}
-      >
+      <ul className={styles.rows} aria-label="Sign-ins" hidden={!sorted.length}>
         {sorted.map(({ source, record, change }) => {
           const pending = change?.phase === "pending";
           const canReconnect =
@@ -670,7 +616,7 @@ export function ConnectedTools({
       <WidgetFrame
         {...frame}
         ref={attachFrame}
-        title={t("ui.agents.connectedTools.title")}
+        title={title}
         icon={Plug}
         size={size}
         state={
@@ -697,9 +643,7 @@ export function ConnectedTools({
             },
           },
         }}
-        seeAll={
-          seeAll && { ...seeAll, label: t("ui.agents.connectedTools.seeAll") }
-        }
+        seeAll={seeAll && { ...seeAll, label: "See every sign-in" }}
       >
         {readyBody ? body : null}
       </WidgetFrame>
