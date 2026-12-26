@@ -4,7 +4,7 @@
 `AccountStore` holds Host sign-ins; `UsersFileAccounts` supplies OSS passwords.
 `AccountInbound` applies account, email, session, second-step and deletion
 writes and events. `default_account_store` supplies database accounts.
-`default_sign_in_methods` exports password/device grants; `default_sign_up_policy`
+`default_sign_in_methods` gives password/device grants; `default_sign_up_policy`
 uses `identity.sign_up`. `change_allowlist_in` stores keyed address hashes.
 `state(&Parts)` needs `TokenVerifier`, `SignUpPolicy` and `Settings`.
 
