@@ -251,6 +251,10 @@ export function goalRecordChanges(current: GoalListGoal, next: GoalListGoal) {
 
 export const defaultOrgId = "org-rowanfield";
 
+export function personalOrgId(namespace: string) {
+  return `org-personal-${namespace}`;
+}
+
 export function goalStateKey(
   goal: Pick<GoalListGoal, "spaceId" | "id" | "orgId">,
   orgId = defaultOrgId,
@@ -515,7 +519,7 @@ export function goalWithFileTombstones(
   files: FileRecords,
 ): GoalListGoal {
   const versions = Object.values(files).flatMap((file) =>
-    file?.goal?.href === goal.href
+    (file?.goal?.id ? file.goal.id === goal.id : file?.goal?.href === goal.href)
       ? file.versions.flatMap((copy) =>
           copy.deleted
             ? [

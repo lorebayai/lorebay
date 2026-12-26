@@ -13,10 +13,13 @@ type RecordedCheck = {
 };
 
 export type RecordedProposal = {
+  id: string;
   key: string;
   title: string;
   owner: string;
+  ownerId: string;
   asker: string;
+  askerId: string;
   age: string;
   minutes: number;
   requestId: string;
@@ -80,10 +83,13 @@ export function proposalWithDraft(
 }
 
 export const launchProposal: RecordedProposal = {
+  id: "gid-crew-launch-proposal",
   key: "G-1",
   title: "Crew launch",
   owner: world.me.name,
+  ownerId: world.me.personal,
   asker: "Harbor",
+  askerId: "harbor",
   age: "2 h",
   minutes: 120,
   requestId: "proposal",
@@ -124,10 +130,13 @@ export const launchProposal: RecordedProposal = {
 
 export const crewProposals: readonly RecordedProposal[] = [
   {
+    id: "gid-crew-proposal-feedback",
     key: "G-15",
     title: "Collect launch feedback",
     owner: world.me.name,
+    ownerId: world.me.personal,
     asker: "Lark",
+    askerId: "lark",
     age: "2 h",
     minutes: 120,
     requestId: "R-51",
@@ -156,10 +165,13 @@ export const crewProposals: readonly RecordedProposal[] = [
     },
   },
   {
+    id: "gid-crew-proposal-partner-survey",
     key: "G-19",
     title: "Draft the partner launch survey",
     owner: "Priya Nair",
+    ownerId: "priya",
     asker: "Quill",
+    askerId: "quill",
     age: "4 h",
     minutes: 240,
     requestId: "G-19-proposal",
@@ -191,10 +203,13 @@ export const crewProposals: readonly RecordedProposal[] = [
     },
   },
   {
+    id: "gid-crew-proposal-onboarding-walkthrough",
     key: "G-319",
     title: "Prepare a Crew onboarding walkthrough",
     owner: "Miles Carter",
+    ownerId: "miles",
     asker: "Lark",
+    askerId: "lark",
     age: "1 d",
     minutes: 1440,
     requestId: "G-319-proposal",

@@ -28,7 +28,7 @@ import {
   personalSpaceOwner,
   type PersonalStart,
 } from "./personal-space";
-import { defaultOrgId } from "./goal-findings";
+import { defaultOrgId, personalOrgId } from "./goal-findings";
 import { initialMemberState, useMemberSession } from "./space-access";
 import { useRoomFiles } from "./space-file-session";
 import type { SpaceOrder } from "./space-order";
@@ -495,7 +495,7 @@ function useOwnedSpaceStorySession(
       personalSettings
         ? personalMemberState(personalSettings, personalHolder)
         : undefined,
-    defaultOrgId,
+    personalOrgId(namespace),
   );
   function createPersonalSpace(
     draft: Pick<SpaceData, "name" | "slug" | "visibility">,

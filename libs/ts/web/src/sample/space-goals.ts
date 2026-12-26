@@ -1,7 +1,7 @@
 import { sampleBases } from "./ways-in";
 import { requiredFixture } from "./required-fixture";
 import type { GoalListGoal } from "../views/spaces/goals/goals-list/goals-list-model";
-import { agent, person, world } from "@lorebay/ui/story-data";
+import { world } from "@lorebay/ui/story-data";
 import { goalSample, sampleUpdates } from "./goal";
 import { tokenFindingGoal } from "./goal-findings";
 import { crewProposals, proposalWords } from "./goal-proposals";
@@ -9,10 +9,49 @@ import { octoberPrintGate, requests, storyGoalConfirmation } from "./inbox";
 import { routePath, matchRoute } from "../routes";
 
 const reader = world.me.name;
-type FixtureGoal = Omit<
-  GoalListGoal,
-  "href" | "agent" | "spaceId" | "ownerId"
-> & { agent?: string; ownerId?: string; agentId?: string };
+type FixtureGoal = Omit<GoalListGoal, "href" | "agent" | "spaceId"> & {
+  agent?: string;
+  agentId?: string;
+};
+
+const worldGoalMeta: Readonly<
+  Record<string, { id: string; ownerId: string; agentId?: string }>
+> = {
+  "crew:G-1": {
+    id: "gid-crew-launch",
+    ownerId: "elena",
+    agentId: "harbor",
+  },
+  "crew:G-4": {
+    id: "gid-crew-pricing-target",
+    ownerId: "miles",
+    agentId: "quill",
+  },
+  "crew:G-5": {
+    id: "gid-crew-webinar",
+    ownerId: "miles",
+    agentId: "harbor",
+  },
+  "ops:G-6": {
+    id: "gid-ops-first",
+    ownerId: "alex",
+    agentId: "scout",
+  },
+  "research:G-2": {
+    id: "gid-research-customer-stories",
+    ownerId: "elena",
+    agentId: "tide",
+  },
+  "research:G-3": {
+    id: "gid-research-done",
+    ownerId: "miles",
+    agentId: "tide",
+  },
+};
+
+function requireWorldGoalMeta(space: string, key: string) {
+  return requiredFixture(worldGoalMeta[`${space}:${key}`], `${space}:${key}`);
+}
 export const notInForceGoal = {
   id: "gid-crew-not-in-force",
   key: "G-7",
@@ -34,11 +73,12 @@ function goalRecord(key: "G-1" | "G-4" | "G-5"): FixtureGoal {
     world.goals.find((goal) => goal.key === key),
     key,
   );
+  const meta = requireWorldGoalMeta("crew", key);
   const pricing = key === "G-4";
   const crew = key === "G-1";
   const scene = goalSample(pricing ? "target" : "default");
   return {
-    id: `gid-crew-${key}`,
+    id: meta.id,
     key,
     title: record.name,
     health: crew ? "Off track" : pricing ? "At risk" : "On track",
@@ -51,9 +91,9 @@ function goalRecord(key: "G-1" | "G-4" | "G-5"): FixtureGoal {
         ? "48% of budget spent, 35% of time gone"
         : "Speakers confirmed · Nov 12",
     owner: record.owner,
-    ownerId: person(record.owner)?.id,
+    ownerId: meta.ownerId,
     agent: record.agent,
-    agentId: record.agent ? agent(record.agent)?.id : undefined,
+    agentId: meta.agentId,
     due: record.due,
     spend: record.budget?.used,
     budget: record.budget?.cap,
@@ -103,7 +143,7 @@ function goalRecord(key: "G-1" | "G-4" | "G-5"): FixtureGoal {
           spaceId: "crew",
           goalKey: key,
           asker: payment.asker,
-          askerId: agent(payment.asker)?.id,
+          askerId: "tide",
           decider: reader,
           deciderId: world.me.personal,
           question: payment.question,
@@ -121,10 +161,9 @@ function fixture(
   reason: string,
   owner: string,
   passing: number,
-  extra: Partial<FixtureGoal> = {},
+  extra: Partial<FixtureGoal> & Pick<FixtureGoal, "ownerId" | "id">,
 ): FixtureGoal {
   return {
-    id: key,
     key,
     title,
     reason,
@@ -265,11 +304,11 @@ const healthExamples = [
 ];
 
 const proposalGoals: readonly FixtureGoal[] = crewProposals.map((proposal) => ({
-  id: `gid-crew-proposal-${proposal.key}`,
+  id: proposal.id,
   key: proposal.key,
   title: proposal.title,
   owner: proposal.owner,
-  ownerId: person(proposal.owner)?.id,
+  ownerId: proposal.ownerId,
   health: "Proposed",
   reason: `Proposed by ${proposal.asker} for ${proposal.owner.split(" ")[0] ?? proposal.owner} · ${proposal.age}`,
   due: proposal.due?.date,
@@ -289,11 +328,12 @@ const proposalGoals: readonly FixtureGoal[] = crewProposals.map((proposal) => ({
     id: proposal.requestId,
     spaceId: "crew",
     goalKey: proposal.key,
+    goalId: proposal.id,
     kind: "proposal",
     asker: proposal.asker,
-    askerId: agent(proposal.asker)?.id,
+    askerId: proposal.askerId,
     decider: proposal.owner,
-    deciderId: person(proposal.owner)?.id,
+    deciderId: proposal.ownerId,
     question: proposal.question,
     minutes: proposal.minutes,
     age: proposal.age,
@@ -321,7 +361,7 @@ function waitingExamples(webinar: FixtureGoal): FixtureGoal[] {
           goalKey: "G-12",
           kind: "change",
           asker: "Lark",
-          askerId: agent("Lark")?.id,
+          askerId: "lark",
           decider: reader,
           deciderId: world.me.personal,
           question: "Approve the new partner-training deadline?",
@@ -350,7 +390,7 @@ function waitingExamples(webinar: FixtureGoal): FixtureGoal[] {
           goalKey: "G-17",
           kind: "confirm",
           asker: "Lark",
-          askerId: agent("Lark")?.id,
+          askerId: "lark",
           decider: reader,
           deciderId: world.me.personal,
           question: "Can you confirm Review the partner handout is achieved?",
@@ -378,9 +418,9 @@ function waitingExamples(webinar: FixtureGoal): FixtureGoal[] {
           goalKey: "G-18",
           kind: "blocked",
           asker: "Quill",
-          askerId: agent("Quill")?.id,
+          askerId: "quill",
           decider: "Priya Nair",
-          deciderId: person("Priya Nair")?.id,
+          deciderId: "priya",
           question:
             "I need the staging login before I can run the launch dry run.",
           minutes: 1440,
@@ -398,7 +438,7 @@ function waitingExamples(webinar: FixtureGoal): FixtureGoal[] {
         goalKey: webinar.key,
         kind: "offer",
         asker: "Miles Carter",
-        askerId: person("Miles Carter")?.id,
+        askerId: "miles",
         decider: reader,
         deciderId: world.me.personal,
         question: "Miles asks you to own Crew launch webinar",
@@ -416,8 +456,9 @@ function worldGoal(source: (typeof world.goals)[number]): FixtureGoal {
     on: "On track",
     achieved: undefined,
   } as const;
+  const meta = requireWorldGoalMeta(source.space, source.key);
   return {
-    id: `gid-${source.space}-world-${source.key}`,
+    id: meta.id,
     key: source.key,
     title: source.name,
     reason: ("reason" in source ? source.reason : undefined) ?? source.name,
@@ -425,9 +466,9 @@ function worldGoal(source: (typeof world.goals)[number]): FixtureGoal {
     finished: source.state === "achieved" ? "Achieved" : undefined,
     finishedOn: "achievedOn" in source ? source.achievedOn : undefined,
     owner: source.owner,
-    ownerId: person(source.owner)?.id,
+    ownerId: meta.ownerId,
     agent: source.agent,
-    agentId: source.agent ? agent(source.agent)?.id : undefined,
+    agentId: meta.agentId,
     due: source.due,
     spend: source.budget?.used,
     budget: source.budget?.cap,
@@ -540,10 +581,6 @@ export function goalAddress(spaceId: string, key: string) {
   return routePath("goal", { namespace: world.org.slug, space: spaceId, key });
 }
 
-function fixtureGoalId(spaceId: string, goal: FixtureGoal) {
-  return goal.id.startsWith("gid-") ? goal.id : `gid-${spaceId}-${goal.key}`;
-}
-
 export function listGoalFixtures(
   state: string,
   canWrite: boolean,
@@ -566,29 +603,22 @@ function projectGoalFixture(
 ): GoalListGoal {
   const worker = goal.agentId
     ? world.agents.find(({ id }) => id === goal.agentId)
-    : goal.agent
-      ? agent(goal.agent)
-      : undefined;
+    : undefined;
   const readerId =
     currentReaderId ??
-    (currentReader === reader
-      ? world.me.personal
-      : world.people.find(({ name }) => name === currentReader)?.id);
-  const ownerId =
-    goal.ownerId ?? person(goal.owner)?.id ?? `fixture-owner-${goal.key}`;
+    (currentReader === reader ? world.me.personal : undefined);
   return {
     ...goal,
-    id: fixtureGoalId(spaceId, goal),
+    id: goal.id,
     reason:
       goal.request?.kind === "proposal" &&
-      (readerId && goal.request.deciderId
-        ? goal.request.deciderId === readerId
-        : goal.request.decider === currentReader)
+      readerId &&
+      goal.request.deciderId === readerId
         ? `Proposed by ${goal.request.asker} for you · ${goal.request.age}`
         : goal.reason,
     href: goalAddress(spaceId, goal.key),
     spaceId,
-    ownerId,
+    ownerId: goal.ownerId,
     checks: goal.checks.map((check) => ({
       ...check,
       state: goal.health === "Proposed" ? "proposed" : check.state,
@@ -607,11 +637,14 @@ function projectGoalFixture(
       ...goal.request,
       spaceId,
       goalKey: goal.key,
+      goalId: goal.id,
       mayDecide:
         canWrite &&
-        (readerId && goal.request.deciderId
-          ? goal.request.deciderId === readerId
-          : goal.request.decider === currentReader),
+        Boolean(
+          readerId &&
+          goal.request.deciderId &&
+          goal.request.deciderId === readerId,
+        ),
     },
   };
 }

@@ -516,23 +516,31 @@ function FileRecordStory({
     goals.taskWithGoalTitle(effectiveTask(task), goalAtHref),
   );
   const crewRequests = members.state?.crewRequests;
-  function storedGoalAtHref(href: string) {
+  function localGoalKey(href: string) {
     const route = matchRoute(new URL(href, sampleBases.web).pathname);
-    if (
-      route?.id !== "goal" ||
-      route.params.namespace !== world.org.slug ||
-      route.params.space !== spaceId ||
-      !route.params.key
-    )
-      return undefined;
-    const records =
+    return route?.id === "goal" &&
+      route.params.namespace === world.org.slug &&
+      route.params.space === spaceId
+      ? route.params.key
+      : undefined;
+  }
+  function localGoalRecords() {
+    return (
       goals.collection(spaceId)?.goals ??
-      (spaceId === "crew" ? members.state?.goalRecords : undefined);
-    return records?.find((goal) => goal.key === route.params.key);
+      (spaceId === "crew" ? members.state?.goalRecords : undefined)
+    );
+  }
+  function storedGoalAtHref(href: string) {
+    const key = localGoalKey(href);
+    return key
+      ? localGoalRecords()?.find((goal) => goal.key === key)
+      : undefined;
   }
   function goalAtHref(href: string) {
+    const key = localGoalKey(href);
+    if (!key) return undefined;
     return (
-      storedGoalAtHref(href) ??
+      localGoalRecords()?.find((goal) => goal.key === key) ??
       addressedGoal(href, canWrite, viewer, undefined, access.id)
     );
   }
@@ -553,13 +561,16 @@ function FileRecordStory({
           : [],
     };
     if (!view.goal) return view;
-    const base = goalAtHref(view.goal.href);
+    const storedById = view.goal.id
+      ? localGoalRecords()?.find((goal) => goal.id === view.goal?.id)
+      : undefined;
+    const stored = storedById ?? storedGoalAtHref(view.goal.href);
+    const base = stored ?? goalAtHref(view.goal.href);
     const saved = goals.read(base);
-    if (!saved || (saved === base && !storedGoalAtHref(view.goal.href)))
-      return view;
+    if (!saved || (saved === base && !stored)) return view;
     return {
       ...view,
-      goal: { ...view.goal, title: saved.title },
+      goal: { ...view.goal, id: saved.id, title: saved.title },
       checks: view.checks?.map(
         (check) =>
           saved.checks.find(({ id }) => id === check.id) ?? {
