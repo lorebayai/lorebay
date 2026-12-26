@@ -28,7 +28,9 @@ once:
 moon run tests/e2e:install-chromium
 ```
 
-`root:journeys` builds the fixture-language daemon in `target/journeys/debug`, the CLI in `target/debug` and `@lorebay/app`. It starts the daemon and app on loopback with `WEB__LOCALE__FIXTURE=true`. The ordinary daemon in `target/debug` offers English only. Leave `CARGO_TARGET_DIR` unset so the launcher can find the CLI.
+`root:journeys` builds the daemon with `lorebay-messages/fixture-locale` in `target/journeys/debug`, the CLI in `target/debug` and `@lorebay/app`.
+The launcher and app use `WEB__LOCALE__FIXTURE=true`, and the servers listen on loopback.
+The ordinary daemon in `target/debug` offers English only. Leave `CARGO_TARGET_DIR` unset so the launcher can find the CLI.
 
 The host-page journeys build `@lorebay/host-pages` and start its standalone server on loopback for each fixture variant. Nightly runs both suites in the same job, with Postgres for the journeys.
 
