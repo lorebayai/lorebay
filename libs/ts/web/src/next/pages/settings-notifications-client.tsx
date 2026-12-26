@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { useEffect, useRef, useState } from "react";
 import type { z } from "zod";
 
@@ -10,7 +11,7 @@ import type {
 } from "../../api/notifications";
 import { emailOffered } from "../../capabilities";
 import { routePath } from "../../routes";
-import { newIdempotencyKey } from "../../shell/action-result";
+import { newIdempotencyKey, refusalText } from "../../shell/action-result";
 import { useAppRefresh } from "../../shell/navigation";
 import {
   formatDigestHour,
@@ -25,6 +26,7 @@ import {
 } from "../actions/personal-settings";
 import { networkResult } from "./network-result";
 import { PersonalSection } from "./personal-section";
+import { useLocaleScope, type LocaleScope } from "./use-locale-scope";
 
 type SettingsPatch = z.input<typeof changeNotificationSettings.input>;
 
@@ -65,13 +67,17 @@ function buildPatch(
 
 export function SettingsNotificationsClient({
   viewerId,
+  title,
   capabilities,
   initialSettings,
 }: {
   viewerId: string;
+  title: string;
   capabilities: Pick<Capabilities, "notifier_channels">;
   initialSettings?: NotificationSettings;
 }) {
+  const t = useTranslations();
+  const scope = useLocaleScope();
   const refresh = useAppRefresh();
   const returnPath = routePath("settings_notifications");
   const hasEmail = emailOffered(capabilities) && initialSettings !== undefined;
@@ -87,7 +93,17 @@ export function SettingsNotificationsClient({
     initialSettings?.waiting_on_you === "off" ? "digest" : "request",
   );
   const [previewOpen, setPreviewOpen] = useState(false);
-  const [saveError, setSaveError] = useState<string>();
+  const [saveError, setSaveError] = useState<
+    Pick<
+      Extract<NotificationSettingsActionResult, { ok: false }>,
+      "messageKey" | "detail"
+    > & {
+      scope?: LocaleScope;
+    }
+  >();
+  if (saveError?.scope && saveError.scope !== scope) {
+    setSaveError({ messageKey: saveError.messageKey });
+  }
 
   const previewTriggerRef = useRef<HTMLButtonElement>(null);
   const [pendingCount, setPendingCount] = useState(0);
@@ -147,7 +163,6 @@ export function SettingsNotificationsClient({
           result = {
             ok: false,
             code: "unavailable",
-            detail: "We couldn’t save your email preferences. Try again.",
           };
         }
 
@@ -179,10 +194,11 @@ export function SettingsNotificationsClient({
           : undefined;
         optimisticRef.current = fallback;
         setPreferences(fallback);
-        setSaveError(
-          result.detail ??
-            "We couldn’t save your email preferences. Try again.",
-        );
+        setSaveError({
+          messageKey: result.messageKey,
+          detail: result.detail,
+          scope,
+        });
         break;
       }
     } finally {
@@ -210,7 +226,7 @@ export function SettingsNotificationsClient({
   };
 
   return (
-    <PersonalSection title="Notifications">
+    <PersonalSection title={title}>
       {({ compact, offline, frame, guardChange }) => {
         const handlePreferencesChange = guardChange(
           (
@@ -235,7 +251,11 @@ export function SettingsNotificationsClient({
             alwaysSent={confirmed?.always_sent}
             mutedItems={[]}
             canEdit={hasEmail}
-            saveError={saveError}
+            saveError={
+              saveError &&
+              (refusalText(t, saveError) ??
+                t("web.catchUp.notificationSettings.saveFailed"))
+            }
             onPreferencesChange={handlePreferencesChange}
             onUnmute={() => {}}
             onRetry={refresh}

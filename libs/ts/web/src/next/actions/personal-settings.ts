@@ -506,7 +506,8 @@ function appearanceRefusal(status: number, code: string, key: WebMessageKey) {
 export type LanguageActionResult = ActionResult & {
   locale: string;
   submitted: string;
-  key: string;
+  nextKey: string;
+  retry?: { key: string; detected: string | undefined };
 };
 
 const languageFormInput = z.object({
@@ -528,24 +529,33 @@ export async function changeLanguageAction(
   const path = routePath("settings_appearance");
   const offered = configuredLocales();
   const submitted = parsed.success ? parsed.data.language : "";
-  const key = newIdempotencyKey();
+  const nextKey = newIdempotencyKey();
   if (!parsed.success || (submitted !== "" && !offered.includes(submitted))) {
     return {
       ok: false,
       code: "validation.failed",
       locale,
       submitted,
-      key,
+      nextKey,
       messageKey: "web.account.appearance.languageInvalid",
     };
   }
   const request = await headers();
-  const { viewerId } = parsed.data;
-  const retry = previous?.ok === false && previous.code === "unavailable";
+  const { viewerId, idempotencyKey: formKey } = parsed.data;
+  const detected =
+    submitted === ""
+      ? matchedLocale(
+          acceptedLanguages(request.get("accept-language")),
+          offered,
+        )
+      : undefined;
   const idempotencyKey =
-    retry && previous.submitted !== submitted
-      ? key
-      : parsed.data.idempotencyKey;
+    previous?.nextKey === formKey &&
+    previous.submitted === submitted &&
+    previous.retry &&
+    previous.retry.detected === detected
+      ? previous.retry.key
+      : formKey;
   const result = await answerAction(async () => {
     const viewer = await requireViewer(path);
     if (viewer.userId !== viewerId)
@@ -562,13 +572,6 @@ export async function changeLanguageAction(
         "web.account.appearance.languageUnavailable",
       );
 
-    const detected =
-      submitted === ""
-        ? matchedLocale(
-            acceptedLanguages(request.get("accept-language")),
-            offered,
-          )
-        : undefined;
     await call(
       changeAppearance,
       {
@@ -581,13 +584,17 @@ export async function changeLanguageAction(
   if (result.ok && !request.has("next-action")) {
     redirect(returnAddress(host.bases, await requestAddress()).href);
   }
-  if (result.ok) return { ok: true, value: undefined, locale, submitted, key };
+  if (result.ok)
+    return { ok: true, value: undefined, locale, submitted, nextKey };
   return {
     ok: false,
     code: result.code,
     locale,
     submitted,
-    key: result.code === "unavailable" ? idempotencyKey : key,
+    nextKey,
+    ...(result.code === "unavailable" && {
+      retry: { key: idempotencyKey, detected },
+    }),
     messageKey: result.messageKey,
     detail: result.fieldErrors?.[0]?.detail || result.detail || undefined,
   };
@@ -734,15 +741,17 @@ export async function changeNotificationSettingsAction(
       if (Object.keys(digestPatch).length > 0) patch.digest = digestPatch;
     }
     return await call(changeNotificationSettings, patch, { idempotencyKey });
-  }, "We couldn’t save your email preferences. Try again.");
+  }, "");
 
   if (result.ok) return result;
   return {
     ok: false,
     code: result.code,
-    detail:
-      result.code === "unavailable"
-        ? "We couldn’t save your email preferences. Try again."
-        : (result.fieldErrors?.[0]?.detail ?? result.detail),
+    ...(result.code === "unavailable"
+      ? { messageKey: "web.catchUp.notificationSettings.saveFailed" }
+      : {
+          messageKey: result.messageKey,
+          detail: result.fieldErrors?.[0]?.detail ?? result.detail,
+        }),
   };
 }

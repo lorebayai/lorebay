@@ -43,6 +43,7 @@ type SponsorPerson = Pick<Person, "id" | "name">;
 type RegistrySpaceOption = Pick<AgentMemberSpace, "id" | "slug" | "name">;
 
 export function AgentRegistryClient({
+  title,
   namespace,
   viewerId,
   released,
@@ -59,6 +60,7 @@ export function AgentRegistryClient({
   agentRegistryTop,
   agentRegistryRowEnd,
 }: {
+  title: string;
   namespace: { id: string; slug: string; name: string };
   viewerId: string;
   released: readonly string[];
@@ -187,7 +189,7 @@ export function AgentRegistryClient({
   };
 
   return (
-    <SettingsSection title="Agents">
+    <SettingsSection title={title}>
       <AgentsRegistryView
         namespace={{ id: namespace.id, name: namespace.name }}
         viewerId={viewerId}

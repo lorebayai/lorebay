@@ -38,6 +38,7 @@ import {
 } from "../actions/personal-settings";
 import { networkResult } from "./network-result";
 import { PersonalSection } from "./personal-section";
+import { useLocaleScope, type LocaleScope } from "./use-locale-scope";
 
 type AppearanceData = z.output<typeof getAppearance.answer>;
 type AppearancePatch = Omit<
@@ -100,7 +101,7 @@ export function SettingsAppearanceClient({
   languageKey?: string;
 }) {
   const router = useRouter();
-  const locale = useLocale();
+  const scope = useLocaleScope();
   const t = useTranslations();
   const refresh = useAppRefresh();
   const returnPath = routePath("settings_appearance");
@@ -114,8 +115,11 @@ export function SettingsAppearanceClient({
   const [saveState, setSaveState] = useState<"saved" | "refused">();
   const [refusal, setRefusal] = useState<{
     result: Extract<AppearanceActionResult, { ok: false }>;
-    locale: string;
+    scope?: LocaleScope;
   }>();
+  if (refusal?.scope && refusal.scope !== scope) {
+    setRefusal({ result: { ...refusal.result, detail: undefined } });
+  }
   const [canRetrySave, setCanRetrySave] = useState(true);
   const [queued, setQueued] = useState(false);
 
@@ -223,7 +227,7 @@ export function SettingsAppearanceClient({
         confirmedRef.current = server;
         setConfirmed(server);
         showPreferences(appearanceFromApi(server));
-        setRefusal({ result, locale });
+        setRefusal({ result, scope });
         setCanRetrySave(result.code !== "viewer.changed");
         setSaveState("refused");
         setQueued(queueRef.current.length > 0);
@@ -300,6 +304,7 @@ export function SettingsAppearanceClient({
             languages &&
             languageKey && (
               <AccountLanguageForm
+                key={JSON.stringify([initialAppearance.language, scope.locale])}
                 options={languages}
                 saved={initialAppearance.language ?? ""}
                 offline={offline}
@@ -310,14 +315,7 @@ export function SettingsAppearanceClient({
           }
           previews={previews}
           saveState={saveState}
-          refusalMessage={
-            refusal &&
-            refusalText(t, {
-              messageKey: refusal.result.messageKey,
-              detail:
-                refusal.locale === locale ? refusal.result.detail : undefined,
-            })
-          }
+          refusalMessage={refusal && refusalText(t, refusal.result)}
           canRetrySave={canRetrySave}
           onChange={guardChange((next) => {
             enqueueChange(next);
@@ -385,7 +383,7 @@ function AccountLanguageForm({
       <input
         type="hidden"
         name="idempotencyKey"
-        value={state?.key ?? initialKey}
+        value={state?.nextKey ?? initialKey}
       />
     </LanguageForm>
   );

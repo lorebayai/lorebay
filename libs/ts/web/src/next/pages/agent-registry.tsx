@@ -1,6 +1,7 @@
 import { host } from "@host";
 import { notFound } from "next/navigation";
 import { getLocale } from "next-intl/server";
+import { webMessages } from "../../../messages";
 import { pageTitleMetadata } from "../page-metadata";
 
 import { listAgents } from "../../api/agents";
@@ -108,12 +109,13 @@ async function AgentRegistryPage({
   const search = await searchParams;
   const result = await loadRegistry(address, search);
 
+  const title = webMessages(await getLocale()).shell.pageNames.agent_registry;
   if (result.kind === "failed") {
     return (
       <SettingsReadFailure
         detail={result.detail}
         retryHref={full.href}
-        sectionTitle="Agents"
+        sectionTitle={title}
       />
     );
   }
@@ -125,6 +127,7 @@ async function AgentRegistryPage({
     <>
       <DrawnNamespace id={data.namespace.id} address={address} />
       <AgentRegistryClient
+        title={title}
         namespace={{
           id: data.namespace.id,
           slug: data.namespace.slug,

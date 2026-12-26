@@ -1,6 +1,6 @@
 "use client";
 
-import { useLocale, useTranslations } from "#translator";
+import { useTranslations } from "#translator";
 import { browserTimeZone, isTimeZone } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -39,6 +39,7 @@ import {
 } from "../actions/personal-settings";
 import { networkResult } from "./network-result";
 import { PersonalSection } from "./personal-section";
+import { useLocaleScope, type LocaleScope } from "./use-locale-scope";
 
 function emptySubscribe() {
   return () => {};
@@ -84,7 +85,7 @@ type ProfileSaveState =
   | ({
       field: ProfileField;
       state: "error";
-      locale?: string;
+      scope?: LocaleScope;
     } & Pick<
       Extract<ProfileActionResult, { ok: false }>,
       "messageKey" | "detail"
@@ -94,7 +95,6 @@ type ProfileSaveState =
 
 function profileSaveText(
   t: Translate,
-  locale: string,
   save?: ProfileSaveState,
 ): ProfileSave | undefined {
   if (!save || save.state === "saving") return save;
@@ -105,16 +105,11 @@ function profileSaveText(
       message: savedMessage(t, save.field, save.linksSentCount),
     };
   }
-  const current = save.locale === locale;
   return {
     field: save.field,
     state: save.state,
-    message:
-      refusalText(t, {
-        messageKey: save.messageKey,
-        detail: current ? save.detail : undefined,
-      }) ?? t("web.account.profile.saved.failed"),
-    suggestion: current ? save.suggestion : undefined,
+    message: refusalText(t, save) ?? t("web.account.profile.saved.failed"),
+    suggestion: save.suggestion,
   };
 }
 
@@ -148,7 +143,7 @@ export function SettingsProfileClient({
   exportHref?: string;
 }) {
   const t = useTranslations();
-  const locale = useLocale();
+  const scope = useLocaleScope();
   const router = useRouter();
   const notice = useSearchParams().get("notice") ?? "";
   const downloadRefusal = downloadNotices.get(notice);
@@ -177,6 +172,9 @@ export function SettingsProfileClient({
   }
   const [panel, setPanel] = useState<ProfilePanel | null>(null);
   const [save, setSave] = useState<ProfileSaveState>();
+  if (save?.state === "error" && save.scope && save.scope !== scope) {
+    setSave({ field: save.field, state: "error", messageKey: save.messageKey });
+  }
   const [answeredOverride, setAnsweredOverride] = useState<{
     viewerId: string;
     zone: string;
@@ -360,7 +358,7 @@ export function SettingsProfileClient({
                   state: "error",
                   messageKey: result.messageKey,
                   detail: result.messageKey ? undefined : result.detail,
-                  locale,
+                  scope,
                   suggestion:
                     "suggestion" in result ? result.suggestion : undefined,
                 });
@@ -389,7 +387,7 @@ export function SettingsProfileClient({
             emailChange={emailChange}
             confirmBoth={confirmBoth}
             editableFields={editableFields}
-            save={profileSaveText(t, locale, save)}
+            save={profileSaveText(t, save)}
             panel={panel}
             onPanelChange={handlePanelChange}
             timeZones={timeZones}

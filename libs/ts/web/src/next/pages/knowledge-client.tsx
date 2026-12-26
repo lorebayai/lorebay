@@ -33,6 +33,7 @@ import { Notice } from "@lorebay/ui/notice";
 import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
 import { X } from "lucide-react";
 
+import type { WebMessageKey } from "../../../messages";
 import { routePath, type RouteId } from "../../routes";
 import type { ResolvedKnowledge } from "../../server/knowledge";
 import type { RecordPinState } from "../../server/record-pin-read";
@@ -123,6 +124,7 @@ import { personalContextSource } from "./personal-context-source";
 import { filled } from "../../slots";
 import { usePhone } from "./use-phone";
 import { useRecordPin } from "./use-record-pin";
+import { useLocaleScope, type LocaleScope } from "./use-locale-scope";
 
 export interface KnowledgeClientProps {
   scene: {
@@ -167,14 +169,16 @@ type EditorSession = {
   draft: Draft;
 };
 
+type ReceiptTitle = { key: WebMessageKey; values?: { version: number } };
+
 type BannerReceipt = {
-  id: number;
   targetPath: string;
   tone: "success" | "warning" | "info";
-  title: string;
+  title?: ReceiptTitle;
   detail?: string;
+  detailScope?: LocaleScope;
   backHref?: string;
-  backLabel?: string;
+  backLabel?: WebMessageKey;
   /** Where the reader finds what they just sent. */
   seeHref?: string;
   /** Holds the page while its address is empty. */
@@ -183,7 +187,6 @@ type BannerReceipt = {
   refusal?: boolean;
 };
 
-let receiptSeq = 0;
 // Module state outlives a sign-out, so it names its reader.
 let pendingReceipt: (BannerReceipt & { reader: string }) | undefined;
 
@@ -200,11 +203,17 @@ function receiptPathKey(target: string): string {
 function takeMatchingPendingReceipt(
   currentUrlPath: string,
   reader: string,
+  scope: LocaleScope,
 ): BannerReceipt | undefined {
   if (pendingReceipt?.reader !== reader) return undefined;
-  return pendingReceipt.targetPath === receiptPathKey(currentUrlPath)
-    ? pendingReceipt
-    : undefined;
+  if (pendingReceipt.targetPath !== receiptPathKey(currentUrlPath)) return;
+  if (!pendingReceipt.detail) return pendingReceipt;
+  if (pendingReceipt.detailScope?.locale === scope.locale) {
+    return { ...pendingReceipt, detailScope: scope };
+  }
+  if (pendingReceipt.title) {
+    return { ...pendingReceipt, detail: undefined, detailScope: undefined };
+  }
 }
 
 function folderLabel(
@@ -324,6 +333,7 @@ function KnowledgeWorkspace({
   focusStore,
 }: WorkspaceProps) {
   const t = useTranslations();
+  const scope = useLocaleScope();
   const format = useFormats();
   const rootName = knowledgeRootName(t);
   const router = useRouter();
@@ -425,8 +435,15 @@ function KnowledgeWorkspace({
     undefined,
   );
   const [receipt, setReceipt] = useState<BannerReceipt | undefined>(() =>
-    takeMatchingPendingReceipt(currentUrlPath, reader),
+    takeMatchingPendingReceipt(currentUrlPath, reader, scope),
   );
+  if (receipt?.detailScope && receipt.detailScope !== scope) {
+    setReceipt(
+      receipt.title
+        ? { ...receipt, detail: undefined, detailScope: undefined }
+        : undefined,
+    );
+  }
   const [kept, setKept] = useState(false);
   // "away": the draft closed for another address. "back": it closed for this one, which may still be empty.
   const [leaving, setLeaving] = useState<"away" | "back">();
@@ -451,9 +468,13 @@ function KnowledgeWorkspace({
   const [manualCopy, setManualCopy] = useState<string | undefined>(undefined);
 
   useEffect(() => {
-    if (receipt && pendingReceipt?.id === receipt.id)
+    if (
+      pendingReceipt?.reader === reader &&
+      pendingReceipt.targetPath === receiptPathKey(currentUrlPath)
+    ) {
       pendingReceipt = undefined;
-  }, [receipt]);
+    }
+  }, [currentUrlPath, reader]);
 
   // Back during a slow navigation must not leave the old entry behind.
   useEffect(() => {
@@ -807,14 +828,18 @@ function KnowledgeWorkspace({
 
   function showReceipt(
     targetHref: string,
-    next: Omit<BannerReceipt, "id" | "targetPath"> | undefined,
+    next: Omit<BannerReceipt, "targetPath" | "detailScope"> | undefined,
   ) {
     if (!next) {
       pendingReceipt = undefined;
       return;
     }
     const targetPath = receiptPathKey(targetHref);
-    const value: BannerReceipt = { ...next, id: ++receiptSeq, targetPath };
+    const value: BannerReceipt = {
+      ...next,
+      targetPath,
+      detailScope: next.detail ? scope : undefined,
+    };
     if (targetPath === receiptPathKey(currentUrlPath)) setReceipt(value);
     else pendingReceipt = { ...value, reader };
   }
@@ -825,16 +850,16 @@ function KnowledgeWorkspace({
       requestKey,
     }: { removed: readonly string[]; requestKey: string | null },
     backHref?: string,
-    backLabel?: string,
+    backLabel?: WebMessageKey,
     creating = false,
   ) {
     showReceipt(currentUrlPath, {
       tone: removed.length > 0 ? "warning" : "success",
-      title: t(
-        creating
+      title: {
+        key: creating
           ? "web.library.client.sentForApprovalNew"
           : "web.library.client.sentForApproval",
-      ),
+      },
       detail: removed.join(" ") || undefined,
       backHref,
       backLabel,
@@ -875,15 +900,14 @@ function KnowledgeWorkspace({
   function navigateToEntryTarget(
     path: string,
     removed: readonly string[],
-    label?: string,
+    title?: ReceiptTitle,
   ) {
     const targetHref = entryRouteHref(path);
-    const title = removed.length > 0 ? removed.join(" ") : label;
     showReceipt(
       targetHref,
-      title
-        ? { tone: removed.length > 0 ? "warning" : "success", title }
-        : undefined,
+      removed.length > 0
+        ? { tone: "warning", detail: removed.join(" ") }
+        : title && { tone: "success", title },
     );
     if (receiptPathKey(targetHref) === receiptPathKey(currentUrlPath)) {
       setLeaving("back");
@@ -974,19 +998,20 @@ function KnowledgeWorkspace({
               applyProposedReceipt(
                 result.value,
                 entryHref,
-                t("web.library.client.backToEntry"),
+                "web.library.client.backToEntry",
               );
               return undefined;
             }
             if ("path" in result.value && entryHref) {
-              const title =
+              showReceipt(
+                entryHref,
                 result.value.removed.length > 0
-                  ? result.value.removed.join(" ")
-                  : t("web.library.client.entryRemoved");
-              showReceipt(entryHref, {
-                tone: result.value.removed.length > 0 ? "warning" : "success",
-                title,
-              });
+                  ? { tone: "warning", detail: result.value.removed.join(" ") }
+                  : {
+                      tone: "success",
+                      title: { key: "web.library.client.entryRemoved" },
+                    },
+              );
               router.refresh();
             }
             return undefined;
@@ -1021,16 +1046,15 @@ function KnowledgeWorkspace({
               applyProposedReceipt(
                 result.value,
                 entryHref,
-                t("web.library.client.backToEntry"),
+                "web.library.client.backToEntry",
               );
               return undefined;
             }
             if ("path" in result.value) {
-              navigateToEntryTarget(
-                result.value.path,
-                result.value.removed,
-                t("web.library.client.restoredFrom", { version: from }),
-              );
+              navigateToEntryTarget(result.value.path, result.value.removed, {
+                key: "web.library.client.restoredFrom",
+                values: { version: from },
+              });
             }
             return undefined;
           }
@@ -1169,10 +1193,6 @@ function KnowledgeWorkspace({
               return undefined;
             }
             const { path, version, error, errorKey } = result.value;
-            const errorText = refusalText(t, {
-              detail: error,
-              messageKey: errorKey,
-            });
             setEditor({
               ...current,
               version,
@@ -1186,12 +1206,13 @@ function KnowledgeWorkspace({
             setDialog(undefined);
             setConflict(result.value.conflict);
             setReceipt(
-              errorText
+              errorKey || error
                 ? {
-                    id: ++receiptSeq,
                     targetPath: receiptPathKey(currentUrlPath),
                     tone: "warning",
-                    title: errorText,
+                    title: errorKey ? { key: errorKey } : undefined,
+                    detail: errorKey ? undefined : error,
+                    detailScope: errorKey ? undefined : scope,
                     refusal: true,
                   }
                 : undefined,
@@ -1228,8 +1249,8 @@ function KnowledgeWorkspace({
                 ? folderHref
                 : entryRouteHref(submitted.base.path),
               submitted.creating
-                ? t("web.library.client.backToFolder")
-                : t("web.library.client.backToEntry"),
+                ? "web.library.client.backToFolder"
+                : "web.library.client.backToEntry",
               submitted.creating,
             );
             return undefined;
@@ -1252,13 +1273,11 @@ function KnowledgeWorkspace({
               );
               setConflict(undefined);
               setReceipt({
-                id: ++receiptSeq,
                 targetPath: receiptPathKey(currentUrlPath),
                 tone: saved.removed.length > 0 ? "warning" : "success",
-                title:
-                  saved.removed.length > 0
-                    ? saved.removed.join(" ")
-                    : t("web.library.client.savedEarlier"),
+                ...(saved.removed.length > 0
+                  ? { detail: saved.removed.join(" "), detailScope: scope }
+                  : { title: { key: "web.library.client.savedEarlier" } }),
               });
             } else {
               pendingReceipt = undefined;
@@ -1319,8 +1338,13 @@ function KnowledgeWorkspace({
       )}
       {receipt && (
         <Notice role="status" tone={receipt.tone}>
-          {receipt.title}
-          {receipt.detail ? ` · ${receipt.detail}` : ""}
+          {receipt.title &&
+            t(receipt.title.key, {
+              brand: t("brand"),
+              ...receipt.title.values,
+            })}
+          {receipt.title && receipt.detail ? " · " : ""}
+          {receipt.detail}
           {receipt.backHref &&
             receiptPathKey(receipt.backHref) !==
               receiptPathKey(currentUrlPath) &&
@@ -1336,7 +1360,7 @@ function KnowledgeWorkspace({
                     }
                   }}
                 >
-                  {receipt.backLabel}
+                  {t(receipt.backLabel)}
                 </UiLink>
               </>
             )}

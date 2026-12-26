@@ -4,6 +4,7 @@ import { host } from "@host";
 import { cookies } from "next/headers";
 import { getLocale, getTranslations } from "next-intl/server";
 import type { Translate } from "@lorebay/ui/messages";
+import { webMessages } from "../../../messages";
 import { pageTitleMetadata } from "../page-metadata";
 
 import type { SessionDevice, WaysToSignIn } from "../../api/accounts";
@@ -241,12 +242,14 @@ async function SettingsSecurityPage() {
     };
   });
 
+  const locale = await getLocale();
+  const title = webMessages(locale).shell.pageNames.settings_security;
   if (result.kind === "failed") {
     return (
       <SettingsReadFailure
         detail={result.detail}
         retryHref={new URL(address, host.bases.web).href}
-        sectionTitle="Sign-in & security"
+        sectionTitle={title}
       />
     );
   }
@@ -257,11 +260,7 @@ async function SettingsSecurityPage() {
   const { viewerId, namespaceId, discovery, devices, signInMethods, timeZone } =
     result.value;
   const { supported, state } = result.value.twoStep;
-  const [locale, t, cookieStore] = await Promise.all([
-    getLocale(),
-    getTranslations(),
-    cookies(),
-  ]);
+  const [t, cookieStore] = await Promise.all([getTranslations(), cookies()]);
   const sessionMode = discovery.capabilities.flow_modes.session_token;
   const passwordChangeEnabled =
     discovery.capabilities.account.includes("password") &&
@@ -302,6 +301,7 @@ async function SettingsSecurityPage() {
       <SettingsSecurityClient
         key={viewerId}
         viewerId={viewerId}
+        title={title}
         initialMethods={methods}
         initialBrowsers={browsers}
         showSecurityEmails={showSecurityEmails}
@@ -323,7 +323,7 @@ async function SettingsSecurityPage() {
             : undefined
         }
         requiredBy={state?.requiredBy[0]}
-        codeRule={host.secondStepCodeRules?.(await getLocale()).authenticator}
+        codeRule={host.secondStepCodeRules?.(locale).authenticator}
       />
     </>
   );
