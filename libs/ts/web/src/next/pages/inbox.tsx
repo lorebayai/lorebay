@@ -75,7 +75,11 @@ async function inboxPage(query: Search) {
   const [data, linked, { frame, spacesComplete }, displayTimeZone] =
     await Promise.all([
       readInbox(namespace.slug, namespace.id, filters),
-      readLinkedRequest(namespace.slug, addressed),
+      readLinkedRequest(
+        namespace.id,
+        addressed,
+        namespace.permissions.includes("read_content"),
+      ),
       readFrameProjection(),
       readFrameTimeZone(),
     ]);

@@ -318,35 +318,43 @@ export const requestAddress = z.object({
 export type InboxRequestAddress = z.output<typeof requestAddress>;
 
 /** The request `?request=` names by ID, which the loaded rows may not hold. */
-export async function readLinkedRequest(namespace: string, address?: string) {
+export async function readLinkedRequest(
+  namespace: string,
+  address?: string,
+  includeTitle = false,
+) {
   const request = z.uuidv7().safeParse(address).data;
   if (!request) return;
-  return call(getLinkedInboxRequest, { namespace, request, inbox: true }).catch(
-    (error: unknown) => {
-      // A stale link still opens the Inbox.
-      if (
-        error instanceof WebApiError &&
-        (error.code.startsWith("not_found.") || error.code === "access.denied")
-      )
-        return undefined;
-      throw error;
-    },
-  );
+  return call(getLinkedInboxRequest, {
+    namespace,
+    request,
+    inbox: includeTitle ? true : undefined,
+  }).catch((error: unknown) => {
+    // A stale link still opens the Inbox.
+    if (
+      error instanceof WebApiError &&
+      (error.code.startsWith("not_found.") || error.code === "access.denied")
+    )
+      return undefined;
+    throw error;
+  });
 }
 
 export async function readFocusedRequest(
   namespace: string,
   subject: InboxRequestAddress,
+  includeTitle = true,
 ) {
   const { id: request, space } = subject;
+  const inbox = includeTitle ? true : undefined;
   const row = space
     ? await call(getInboxRequest, {
         namespace,
         space: space.id,
         request,
-        inbox: true,
+        inbox,
       })
-    : await call(getInboxNamespaceRequest, { namespace, request, inbox: true });
+    : await call(getInboxNamespaceRequest, { namespace, request, inbox });
   if (row.id !== request || (row.space?.id ?? null) !== (space?.id ?? null))
     invalidProjection();
   return row;

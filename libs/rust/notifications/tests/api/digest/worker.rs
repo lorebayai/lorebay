@@ -1066,7 +1066,7 @@ async fn finished_task_digest(
             quiet_days,
             zone: TimeZone::get("Europe/Berlin")?,
         },
-        &clock,
+        clock.as_ref(),
         &EmailSettings::builder().digest_every(timer).build(),
     )
     .await?;
