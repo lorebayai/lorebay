@@ -10,8 +10,8 @@ use lorebay_auth::{
 use lorebay_server::{Server, ServerConfig};
 use lorebay_testkit::MailStub;
 use reqwest::{Client, Method, RequestBuilder, StatusCode};
-use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
+use sea_orm::{ConnectionTrait, TransactionTrait};
 use serde_json::{Value, json};
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, timeout};
@@ -309,7 +309,7 @@ async fn recovery_timeout_keeps_the_waiting_link_and_email_allowance() {
     server.sign_up().await;
     done(server.recovery(EMAIL)).await;
     let code = server.code(1).await;
-    let tx = server.auth.database.begin_write().await.unwrap();
+    let tx = server.auth.database.connection().begin().await.unwrap();
     let auth = server.auth.clone();
     let mut recovery =
         tokio::spawn(async move { auth.account_store().start_recovery(None, EMAIL).await });
