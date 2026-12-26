@@ -585,8 +585,18 @@ async fn list_feed_shared_channel_omits_requests_arrivals_and_delivery() {
         .unwrap()
         .to_owned();
     let _ = wait_for_mcp_feed(&server, &juno, json!({"period": "today"}), |value| {
-        let dump = value.to_string();
-        dump.contains(&task_id) && dump.contains("SECRET-CHANNEL-Q")
+        let items: Vec<_> = value["spaces"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .flat_map(|space| space["items"].as_array().into_iter().flatten())
+            .collect();
+        let has_task = items.iter().any(|item| item["id"] == task_id);
+        let has_question = items
+            .iter()
+            .flat_map(|item| item["changes"].as_array().into_iter().flatten())
+            .any(|change| change["about"]["id"] == question_id);
+        has_task && has_question
     })
     .await;
     assert_direct_feed_keeps_arrival(&server, &owner, &juno, &question_id).await;

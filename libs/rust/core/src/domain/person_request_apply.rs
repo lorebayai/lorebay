@@ -149,8 +149,13 @@ fn record_approval(
     write: &mut Write<'_>,
     caller: &Caller,
     parent: &person_request::Model,
-    (entry, version_id): (&entry::Model, Uuid),
-    fact: ApprovalFact,
+    (entry, version_id, before_rule): (&entry::Model, Uuid, bool),
+    (decision, action, (removed, relayed, replaces_content), proposer): (
+        Uuid,
+        String,
+        (bool, bool, bool),
+        Uuid,
+    ),
 ) {
     let mut refs = object_refs("knowledge", entry.id, Some(entry.space_id));
     refs.version = entry.latest_version;
@@ -159,15 +164,15 @@ fn record_approval(
     }
     let operation = WriteOperation::ApprovePersonRequest;
     let mut metadata = BTreeMap::from([
-        ("decision".into(), json!(fact.decision)),
+        ("decision".into(), json!(decision)),
         ("request".into(), json!(parent.id)),
         ("version_id".into(), json!(version_id)),
-        ("action".into(), json!(fact.action)),
-        ("relayed".into(), json!(fact.relayed)),
+        ("action".into(), json!(action)),
+        ("relayed".into(), json!(relayed)),
         ("edited".into(), json!(false)),
         ("task_id".into(), json!(parent.from_task_id)),
     ]);
-    if fact.removed {
+    if removed {
         write.record_kind_metadata(
             operation,
             KNOWLEDGE_REMOVED,
@@ -175,26 +180,18 @@ fn record_approval(
             (vec![refs.clone()], metadata.clone()),
         );
     }
-    metadata.insert("replaces_content".into(), json!(fact.replaces_content));
-    metadata.insert("before".into(), json!({"rule": fact.before_rule}));
-    metadata.insert("after".into(), json!({"rule": entry.rule}));
-    name_proposer(&mut metadata, caller, (fact.proposer, parent));
+    if action == "change" {
+        metadata.insert("replaces_content".into(), json!(replaces_content));
+        metadata.insert("before".into(), json!({"rule": before_rule}));
+        metadata.insert("after".into(), json!({"rule": entry.rule}));
+    }
+    name_proposer(&mut metadata, caller, (proposer, parent));
     write.record_kind_metadata(
         operation,
         KNOWLEDGE_APPROVED,
         &caller.tenant_id,
         (vec![refs], metadata),
     );
-}
-
-struct ApprovalFact {
-    decision: Uuid,
-    action: String,
-    removed: bool,
-    relayed: bool,
-    proposer: Uuid,
-    replaces_content: bool,
-    before_rule: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -1515,16 +1512,13 @@ async fn persist_approval(
         write,
         caller,
         parent,
-        (entry, version.id),
-        ApprovalFact {
-            decision: decision.0,
+        (entry, version.id, before_rule),
+        (
+            decision.0,
             action,
-            removed,
-            relayed: relay.is_some(),
+            (removed, relay.is_some(), replaces_content),
             proposer,
-            replaces_content,
-            before_rule,
-        },
+        ),
     );
     Ok((decision, removed_words))
 }

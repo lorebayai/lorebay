@@ -1758,12 +1758,19 @@ fn knowledge_approved_sentence(reader: ReaderKind, values: &Value, title: &str) 
         return format!("Approved {title}");
     }
     let action = values.get("action").and_then(Value::as_str);
-    if action == Some("change")
-        && let Some(words) = rule_transition_words(values, title)
-    {
-        return words;
-    }
     let replaces_content = values.get("replaces_content").and_then(Value::as_bool);
+    if action == Some("change")
+        && let Some(rule_words) = rule_transition_words(values, title)
+    {
+        if replaces_content == Some(true) {
+            return if rule_words.starts_with("Added rule ") {
+                format!("Approved replacement and added rule {title}")
+            } else {
+                format!("Approved replacement and removed rule {title}")
+            };
+        }
+        return rule_words;
+    }
     match (action, replaces_content) {
         (Some("create"), _) => format!("Approved new {title}"),
         (Some("change"), Some(true)) => format!("Approved replacement of {title}"),
@@ -2082,12 +2089,30 @@ mod rule_tests {
             "before": {"rule": true},
             "after": {"rule": true},
         });
+        let replace_promote = serde_json::json!({
+            "action": "change", "replaces_content": true,
+            "before": {"rule": false}, "after": {"rule": true},
+        });
+        let replace_demote = serde_json::json!({
+            "action": "change", "replaces_content": true,
+            "before": {"rule": true}, "after": {"rule": false},
+        });
         let replace = serde_json::json!({"action": "change", "replaces_content": true});
         let missing = serde_json::json!({"action": "change"});
         for (reader, values, expected) in [
             (ReaderKind::DirectAgent, &create, "Approved new Guide"),
             (ReaderKind::SharedAgent, &promote, "Added rule Guide"),
             (ReaderKind::DirectAgent, &demote, "Removed rule Guide"),
+            (
+                ReaderKind::SharedAgent,
+                &replace_promote,
+                "Approved replacement and added rule Guide",
+            ),
+            (
+                ReaderKind::DirectAgent,
+                &replace_demote,
+                "Approved replacement and removed rule Guide",
+            ),
             (
                 ReaderKind::DirectAgent,
                 &keep_rule,
