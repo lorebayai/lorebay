@@ -17,6 +17,7 @@ use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, DbErr, Statement, 
 use sea_orm_migration::SchemaManager;
 use sea_orm_migration::schema::{integer, text, timestamp_with_time_zone};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
+use tokio::task::yield_now;
 use tokio::time::{sleep, timeout};
 
 use crate::helpers::{TestDatabase, backend, test_database};
@@ -692,6 +693,58 @@ async fn seed_current_and_expired_keys(
     let child_count = expired_children + current_parents;
     insert_numbered(&seed, CHILD, "parent_id", child_count, children).await?;
     seed.commit().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn retention_prunes_parents_when_a_full_batch_exceeds_the_write_bound() -> Result<()> {
+    if backend() != Backend::Sqlite {
+        return Ok(());
+    }
+    const CURRENT_CHILDREN: i32 = 20_000;
+    let expired_parents = i32::try_from(JobLimits::default().clean_up)?;
+    let fixture = test_database().await?;
+    let admin = &fixture.admin;
+    create_parent(admin, false).await?;
+    // SQLite scans every child for each deleted parent when the child key's collation differs.
+    create_nocase_child(admin, Link::ForeignKey).await?;
+    let number = Expr::col(Alias::new("number"));
+    let parents = Query::select()
+        .expr(numbered_key(number.clone()))
+        .expr(Expr::val(Utc::now() - TimeDelta::days(2)))
+        .from(Alias::new("sequence"))
+        .take();
+    let children = Query::select()
+        .expr(number)
+        .expr(Expr::val("current"))
+        .from(Alias::new("sequence"))
+        .take();
+    insert_numbered(admin, PARENT, "ended_at", expired_parents, parents).await?;
+    insert_parent(admin, "current", Utc::now()).await?;
+    insert_numbered(admin, CHILD, "parent_id", CURRENT_CHILDREN, children).await?;
+    prepare_sparse_indexes(admin).await?;
+
+    let runner = JobRunner::start(
+        fixture.settings(Arc::new(InProcessLeases::default())),
+        jobs(vec![rule(CHILDREN)], Arc::new(SystemClock)),
+    )
+    .await?;
+    let connection = fixture.database.connection();
+    while row_count(connection, PARENT).await? > 1 {
+        yield_now().await;
+    }
+    runner.stop().await;
+
+    assert_eq!(
+        row_count(connection, PARENT).await?,
+        1,
+        "expiry continues in smaller batches when a full batch cannot finish in time"
+    );
+    assert!(
+        has_row(connection, PARENT, Expr::val("current")).await?
+            && row_count(connection, CHILD).await? == i64::from(CURRENT_CHILDREN),
+        "the current parent and its children survive"
+    );
     Ok(())
 }
 
