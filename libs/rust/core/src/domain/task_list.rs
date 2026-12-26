@@ -1,5 +1,4 @@
 use super::request_decide::live_database_now;
-use super::request_reads::shared_request_words;
 use super::space_hold::HoldEpisodes;
 use super::task_leases::task_episodes;
 use super::task_links::blocked_flags;
@@ -333,20 +332,7 @@ pub(super) async fn summaries(
     records: Vec<task::Model>,
     (now, db_now, timers): (i64, chrono::DateTime<chrono::Utc>, &TaskSettings),
 ) -> Result<Vec<TaskSummary>, TaskError> {
-    let concealed = match (
-        shared_request_words(state, caller)
-            .await
-            .map_err(anyhow::Error::from)?,
-        records.first(),
-    ) {
-        (Some(words), Some(row)) => Some((
-            words,
-            space_identity(handle.transaction(), &row.space_id.to_string())
-                .await?
-                .slug,
-        )),
-        _ => None,
-    };
+    let space = records.first().map(|row| row.space_id);
     let parents = parents_for((state, Some(caller)), handle, &records).await?;
     let goals = goals_for(handle, &records).await?;
     let (mut open_results, latest_results, last_accepted, latest_verdicts) =
@@ -394,22 +380,40 @@ pub(super) async fn summaries(
                 settings: state.settings(),
             };
             apply_task_review(&mut task, context, &names, true)?;
-            if let Some((words, slug)) = &concealed {
-                for request in task
-                    .waiting_request
-                    .iter_mut()
-                    .chain(&mut task.review_request)
-                {
-                    conceal_task_request(request, words, slug);
-                }
-            }
             task.flags.extend(blocked.remove(&id).into_iter().flatten());
             Ok(TaskSummary::from(task))
         })
         .collect::<Result<Vec<_>, TaskError>>()?;
+    conceal_summaries((state, caller), handle, space, &mut tasks).await?;
     let slots = summary_slots(&mut tasks);
     add_agent_marks(state, handle.transaction(), &caller.tenant_id, slots).await?;
     Ok(tasks)
+}
+
+async fn conceal_summaries(
+    (state, caller): (&LibraryState, &Caller),
+    handle: OperationHandle<'_>,
+    space: Option<Uuid>,
+    tasks: &mut [TaskSummary],
+) -> Result<(), TaskError> {
+    if let (Some(space), Some(words)) = (
+        space,
+        super::tasks::task_request_words(state, caller).await?,
+    ) {
+        let slug = space_identity(handle.transaction(), &space.to_string())
+            .await?
+            .slug;
+        for task in tasks {
+            for request in task
+                .waiting_request
+                .iter_mut()
+                .chain(&mut task.review_request)
+            {
+                conceal_task_request(request, &words, &slug);
+            }
+        }
+    }
+    Ok(())
 }
 
 type SummaryReviewMaps = (

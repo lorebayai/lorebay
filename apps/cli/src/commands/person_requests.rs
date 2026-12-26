@@ -8,7 +8,6 @@ use tokio::signal::ctrl_c;
 use tokio::sync::oneshot;
 use tokio::time::sleep;
 use typed_builder::TypedBuilder;
-use url::Url;
 use uuid::Uuid;
 
 use crate::addressing::{Space, is_knowledge_key, resolve_sign_in};
@@ -1268,19 +1267,9 @@ fn decision_target(current: &Value, action: &str) -> Result<WriteTarget> {
             .kind(WriteTargetKind::Proposal)
             .build());
     }
-    let address = current["address"]
-        .as_str()
-        .and_then(|value| Url::parse(value).ok());
-    let linked_id = address.as_ref().and_then(|address| {
-        address
-            .query_pairs()
-            .find(|(key, _)| key == "request")
-            .map(|(_, id)| id.into_owned())
-            .or_else(|| address.path_segments()?.next_back().map(str::to_owned))
-    });
     let id = current["id"]
         .as_str()
-        .or(linked_id.as_deref())
+        .or_else(|| current["address"].as_str()?.rsplit(['/', '=']).next())
         .and_then(|id| Uuid::parse_str(id).ok())
         .ok_or_else(invalid_response)?;
     let operation = format!("{action}_request");

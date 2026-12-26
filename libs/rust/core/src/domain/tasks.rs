@@ -2359,15 +2359,11 @@ async fn complete_read(
     (holding, names): (Vec<space_person_request::Model>, &HashMap<String, String>),
 ) -> Result<(), TaskError> {
     read.waiting_requests = waiting_request_records(holding, names, state.settings())?;
-    if let Some(words) = shared_request_words(state, caller)
-        .await
-        .map_err(anyhow::Error::from)?
-    {
+    if let Some(words) = task_request_words(state, caller).await? {
         let slug = &read.space.slug;
         for request in read
             .waiting_requests
             .iter_mut()
-            .chain(&mut read.task.waiting_request)
             .chain(&mut read.task.review_request)
         {
             conceal_task_request(request, &words, slug);
@@ -2608,6 +2604,15 @@ async fn full_task_names(
                 .map(|id| id.to_string()),
         );
     Ok(names_for(caller, handle, from_ref(task), extra).await?)
+}
+
+pub(super) async fn task_request_words(
+    state: &LibraryState,
+    caller: &Caller,
+) -> Result<Option<ServerWordsInput>, TaskError> {
+    Ok(shared_request_words(state, caller)
+        .await
+        .map_err(anyhow::Error::from)?)
 }
 
 pub(super) fn conceal_task_request(
@@ -3209,9 +3214,7 @@ pub(super) async fn namespace_task_items(
         .build()
         .identities(&caller.tenant_id, &ids)
         .await?;
-    let words = shared_request_words(state, caller)
-        .await
-        .map_err(anyhow::Error::from)?;
+    let words = task_request_words(state, caller).await?;
     let parents = parents_for((state, Some(caller)), handle, &records).await?;
     let goals = goals_for(handle, &records).await?;
     let mut waiting_holding = waiting_holding_for(handle, &records, db_now).await?;
