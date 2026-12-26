@@ -45,6 +45,7 @@ const owners = [
     /^product\/goals\/(proposal-card|finding-form|span-strip|update-card|goal-history)\//,
     "goalCards",
   ],
+  [/^product\/widgets\/connected-tools\//, "agents"],
   [/^product\/widgets\/(agent-spend|asked-by-you)\//, "agentWidgets"],
   [
     /^product\/widgets\/(cant-open|evidence-for-checks|storage)\//,
@@ -52,11 +53,11 @@ const owners = [
   ],
   [/^product\/widgets\/goals\/home-content\./, "homeWidgets"],
   [
-    /^product\/widgets\/(since-you-looked\/home-content\.|this-week\/|done-lately\/|get-started\/)/,
+    /^product\/widgets\/((since-you-looked|live-now)\/home-content\.|this-week\/|done-lately\/|get-started\/)/,
     "homeOnlyWidgets",
   ],
   [
-    /^product\/widgets\/(waiting-on-people|deadlines|since-you-looked)\//,
+    /^product\/widgets\/(waiting-on-people|deadlines|since-you-looked|knowledge-health|live-now)\//,
     "spaceOverview",
   ],
   [/^product\/([a-z]+)\//],

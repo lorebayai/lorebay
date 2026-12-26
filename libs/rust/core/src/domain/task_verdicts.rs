@@ -193,6 +193,18 @@ pub struct TaskVerdict {
     pub voided_by: Option<TaskVerdictPerson>,
 }
 
+impl TaskVerdict {
+    pub(super) fn decline_detail(&self) -> Option<String> {
+        if self.verdict != TaskReviewState::Declined {
+            return None;
+        }
+        let mut detail =
+            decline_category(self.decline_reason, self.decline_of.as_ref()).unwrap_or_default();
+        append_take_back(&mut detail, self.voided_by.as_ref());
+        Some(detail)
+    }
+}
+
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct TaskVerdictOutcome {
@@ -1559,9 +1571,7 @@ pub(super) fn verdict_from_row(
         row.own_party,
         (decline_reason, decline_of.as_ref()),
     );
-    if let Some(voided) = &voided_by {
-        words.push_str(&format!(" · taken back by {} (Not me)", voided.name));
-    }
+    append_take_back(&mut words, voided_by.as_ref());
     Ok(TaskVerdict {
         id: row.id.to_string(),
         sequence: row.sequence,
@@ -1609,15 +1619,33 @@ pub(crate) fn format_verdict_words(
         }
         TaskReviewState::Accepted => format!("accepted v{version} by {by_name}"),
         TaskReviewState::ChangesRequested => format!("{by_name} returned v{version}"),
-        TaskReviewState::Declined => match decline.0 {
-            Some(TaskDeclineReason::Duplicate) => match decline.1 {
-                Some(target) => format!("declined: duplicate of {}", target.key),
-                None => "declined: duplicate".to_owned(),
-            },
-            Some(TaskDeclineReason::NotNeeded) => "declined: not needed".to_owned(),
-            Some(TaskDeclineReason::WrongApproach) => "declined: wrong approach".to_owned(),
-            None => "declined".to_owned(),
-        },
+        TaskReviewState::Declined => decline_category(decline.0, decline.1).map_or_else(
+            || "declined".to_owned(),
+            |detail| format!("declined: {detail}"),
+        ),
         TaskReviewState::Unreviewed => "unreviewed".to_owned(),
+    }
+}
+
+fn decline_category(
+    reason: Option<TaskDeclineReason>,
+    target: Option<&ParentTask>,
+) -> Option<String> {
+    Some(match reason? {
+        TaskDeclineReason::Duplicate => target.map_or_else(
+            || "duplicate".to_owned(),
+            |target| format!("duplicate of {}", target.key),
+        ),
+        TaskDeclineReason::NotNeeded => "not needed".to_owned(),
+        TaskDeclineReason::WrongApproach => "wrong approach".to_owned(),
+    })
+}
+
+fn append_take_back(words: &mut String, voided_by: Option<&TaskVerdictPerson>) {
+    if let Some(voided) = voided_by {
+        if !words.is_empty() {
+            words.push_str(" · ");
+        }
+        words.push_str(&format!("taken back by {} (Not me)", voided.name));
     }
 }
