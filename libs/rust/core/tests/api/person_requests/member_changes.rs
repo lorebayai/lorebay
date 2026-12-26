@@ -61,14 +61,14 @@ async fn shows_member_details(fixture: &Fixture) -> anyhow::Result<()> {
         &fixture.state,
         &bob,
         SPACE,
-        PageOptions::new(None, None)?,
+        PageOptions::new(None, None, PageSizes::default())?,
         PersonRequestFilters::new(None, None)?,
     )
     .await?;
     let waiting = list_waiting_requests(
         &fixture.state,
         &fixture.person,
-        PageOptions::new(None, None)?,
+        PageOptions::new(None, None, PageSizes::default())?,
         WaitingRequestFilters::default(),
         None,
     )
