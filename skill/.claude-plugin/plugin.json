@@ -1,6 +1,6 @@
 {
   "name": "lorebay",
-  "version": "0.1.4+202612260042.00f5be48",
+  "version": "0.1.4+202612260056.f11e5b11",
   "description": "Tells a coding agent how to record its work in a Lorebay space",
   "author": { "name": "Lorebay" },
   "homepage": "https://github.com/lorebayai/lorebay/tree/main/skill",

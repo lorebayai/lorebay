@@ -49,11 +49,6 @@ Codex's own settings decide what else works:
 
 Verify with `claude plugin details lorebay@lorebay` or `codex plugin list`. Codex updates `main` at start; Claude Code needs auto-update under `/plugin`. Plugins with this check ask once when newer. Manual: `claude plugin marketplace update lorebay && claude plugin update lorebay@lorebay`; `codex plugin marketplace upgrade lorebay`.
 
-To upgrade an older pin without removing saved choices, send your agent: "Check my server's plugin ref via `GET /v1/namespaces/<ns>/session-start?plugin=true` (include `agent_id` and `session_id` when available, without `check=true`); stop if `plugin.ref` is absent or fails the ref rule (start `[A-Za-z0-9]`, only `[A-Za-z0-9._/-]`, no `..`, `//`, leading `refs/`, or trailing `/` or `.`). Tell me what you'll run, and wait for my yes. Move the installed marketplace in place.
-For Claude Code, keep `extraKnownMarketplaces.lorebay` from `settings.json` in memory, remove that key, then run `claude plugin marketplace add https://github.com/lorebayai/lorebay.git#<ref>`.
-After the add, even if it fails, read the cached ref from `plugins/known_marketplaces.json` and reread settings. If the entry is still absent, restore it with the cached ref. If it points to the same repository and ref as the cache, fill in only missing keys such as `autoUpdate`. Leave any other entry alone. Run `claude plugin update lorebay@lorebay` if the add succeeds and the cache has the requested ref.
-On `Remote branch ... not found`, tell me to update Claude Code and ask again. For Codex, update `ref` under `[marketplaces.lorebay]` in `config.toml` and run `codex plugin marketplace upgrade lorebay` (restore on failure)."
-
 Sign in and confirm the tool connection in the browser. Ask the agent to make a space, or
 give it the `lorebay space join-prompt <space> --prompt-only` output for `join_space`
 (another connection or agent asks for sponsor consent via a browser link). Space and Host

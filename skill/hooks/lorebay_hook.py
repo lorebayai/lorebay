@@ -4594,6 +4594,30 @@ def _plugins_dir(harness: str) -> Path:
     return codex_home() / "plugins"
 
 
+def _claude_source_ref(source: Any) -> str | None:
+    if not isinstance(source, dict):
+        return None
+    kind = source.get("source")
+    if kind == "git":
+        if source.get("url") not in PLUGIN_REPO_URLS:
+            return None
+    elif kind == "github":
+        if source.get("repo") != PLUGIN_GITHUB_SLUG:
+            return None
+    else:
+        return None
+    ref = source.get("ref")
+    if ref is None:
+        return "main"
+    return ref if isinstance(ref, str) else None
+
+
+def _claude_marketplace_ref(plugins_dir: Path) -> str | None:
+    marketplace = read_json(plugins_dir / "known_marketplaces.json").get("lorebay")
+    ref = _claude_source_ref(marketplace.get("source")) if isinstance(marketplace, dict) else None
+    return ref if ref is not None and _valid_plugin_ref(ref) else None
+
+
 def _installed_ref(harness: str) -> str | None:
     if harness not in {"claude", "codex"}:
         return None
@@ -4603,27 +4627,13 @@ def _installed_ref(harness: str) -> str | None:
     if not script_path.is_relative_to(cache_root):
         return None
     if harness == "claude":
-        marketplaces = read_json(plugins_dir / "known_marketplaces.json")
-        lorebay = marketplaces.get("lorebay")
-        source = lorebay.get("source") if isinstance(lorebay, dict) else None
-        if not isinstance(source, dict):
-            return None
-        kind = source.get("source")
-        if kind == "git":
-            if source.get("url") not in PLUGIN_REPO_URLS:
-                return None
-        elif kind == "github":
-            if source.get("repo") != PLUGIN_GITHUB_SLUG:
-                return None
-        else:
-            return None
         installed = read_json(plugins_dir / "installed_plugins.json").get("plugins")
         entries = installed.get("lorebay@lorebay") if isinstance(installed, dict) else None
         if not isinstance(entries, list) or not entries:
             return None
         if not all(isinstance(item, dict) and item.get("scope") == "user" for item in entries):
             return None
-        raw_ref = source.get("ref")
+        return _claude_marketplace_ref(plugins_dir)
     else:
         marketplaces = _read_codex_config().get("marketplaces")
         lorebay = marketplaces.get("lorebay") if isinstance(marketplaces, dict) else None
@@ -4635,24 +4645,6 @@ def _installed_ref(harness: str) -> str | None:
     if raw_ref is None:
         return "main"
     return raw_ref if isinstance(raw_ref, str) else None
-
-
-def _claude_source_matches_ref(source: Any, expected_ref: str) -> bool:
-    if not isinstance(source, dict):
-        return False
-    kind = source.get("source")
-    if kind == "git":
-        if source.get("url") not in PLUGIN_REPO_URLS:
-            return False
-    elif kind == "github":
-        if source.get("repo") != PLUGIN_GITHUB_SLUG:
-            return False
-    else:
-        return False
-    raw_ref = source.get("ref")
-    if raw_ref is None:
-        return expected_ref == "main"
-    return isinstance(raw_ref, str) and raw_ref == expected_ref
 
 
 def _claim_plugin_offer(offer_path: Path, server_version: str) -> bool:
@@ -4718,14 +4710,13 @@ def _maybe_plugin_offer(
         return None
     if harness == "claude":
         settings_path = (claude_config_dir() / "settings.json").resolve()
-        s_data, _s_mode, s_exists = _read_strict_json_object(settings_path)
-        if s_exists and s_data is None:
+        settings = _read_claude_settings(settings_path)
+        if settings is None:
             return None
-        if isinstance(s_data, dict):
-            s_mp = s_data.get("extraKnownMarketplaces")
-            s_entry = s_mp.get("lorebay") if isinstance(s_mp, dict) else None
-            if isinstance(s_entry, dict) and not _claude_source_matches_ref(s_entry.get("source"), installed_ref):
-                return None
+        _, marketplaces, _ = settings
+        entry = marketplaces.get("lorebay")
+        if entry is not None and _claude_source_ref(entry.get("source")) != installed_ref:
+            return None
     if harness == "codex" and server_ref != installed_ref:
         try:
             config_text = (codex_home() / "config.toml").resolve().read_text(encoding="utf-8")
@@ -4768,10 +4759,13 @@ def _write_atomic_bytes(path: Path, data: bytes, mode: int | None) -> None:
 
 
 def _read_strict_json_object(path: Path) -> tuple[dict[str, Any] | None, int | None, bool]:
-    if not path.exists():
-        return {}, None, False
     try:
         mode = stat.S_IMODE(path.stat().st_mode)
+    except FileNotFoundError:
+        return {}, None, False
+    except OSError:
+        return None, None, True
+    try:
         parsed = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None, None, True
@@ -4847,7 +4841,7 @@ def _write_claude_settings(
     _write_atomic_bytes(settings_path, (json.dumps(updated, indent=2) + "\n").encode("utf-8"), mode)
 
 
-def _restore_claude_marketplace(settings_path: Path, saved: dict[str, Any], cache_ref: str) -> None:
+def _restore_claude_marketplace(settings_path: Path, saved: dict[str, Any], cache_ref: str | None) -> None:
     settings = _read_claude_settings(settings_path)
     if settings is None:
         return
@@ -4855,10 +4849,10 @@ def _restore_claude_marketplace(settings_path: Path, saved: dict[str, Any], cach
     current = marketplaces.get("lorebay")
     if current is None:
         source = saved["source"]
-        if not _claude_source_matches_ref(source, cache_ref):
+        if cache_ref is not None and _claude_source_ref(source) != cache_ref:
             source = {**source, "ref": cache_ref}
         marketplaces["lorebay"] = {**saved, "source": source}
-    elif _claude_source_matches_ref(current.get("source"), cache_ref):
+    elif cache_ref is not None and _claude_source_ref(current.get("source")) == cache_ref:
         missing = {key: value for key, value in saved.items() if key not in current}
         if not missing:
             return
@@ -4877,7 +4871,7 @@ def _update_claude_plugin(
         return 1
     data, marketplaces, mode = settings
     saved = marketplaces.get("lorebay")
-    if saved is not None and not _claude_source_matches_ref(saved.get("source"), old_ref):
+    if saved is not None and _claude_source_ref(saved.get("source")) != old_ref:
         print(PLUGIN_CHANGED_LINE, flush=True)
         return 1
 
@@ -4886,20 +4880,40 @@ def _update_claude_plugin(
         ok = (not refresh_marketplace or _run_plugin_cli([claude_bin, "plugin", "marketplace", "update", "lorebay"]))
         ok = ok and _run_plugin_cli(update)
     else:
+        cancelled = False
+
+        def defer_cancel(_signum: int, _frame: Any) -> None:
+            nonlocal cancelled
+            cancelled = True
+
+        previous_handler = signal.signal(signal.SIGTERM, defer_cancel)
         try:
-            with _sigterm_as_cancel():
+            try:
                 if saved is not None:
                     del marketplaces["lorebay"]
                     _write_claude_settings(settings_path, data, marketplaces, mode)
-                add_ok = _run_plugin_cli([claude_bin, "plugin", "marketplace", "add", f"{PLUGIN_REPO}.git#{new_ref}"])
-        except (_UpdateCancelled, KeyboardInterrupt):
-            add_ok = False
+                with _sigterm_as_cancel():
+                    add_ok = not cancelled and _run_plugin_cli(
+                        [claude_bin, "plugin", "marketplace", "add", f"{PLUGIN_REPO}.git#{new_ref}"]
+                    )
+            except (_UpdateCancelled, KeyboardInterrupt):
+                add_ok = False
 
-        # A failed add can still move the cache. A settings pin that disagrees prevents loading.
-        cache_ref = _installed_ref("claude")
-        if saved is not None and cache_ref is not None and _valid_plugin_ref(cache_ref):
-            _restore_claude_marketplace(settings_path, saved, cache_ref)
-        ok = add_ok and cache_ref == new_ref and _run_plugin_cli(update)
+            # A failed add can still move the cache. A settings pin that disagrees prevents loading.
+            cache_ref = _claude_marketplace_ref(_plugins_dir("claude"))
+            if saved is not None:
+                _restore_claude_marketplace(settings_path, saved, cache_ref)
+            settings = _read_claude_settings(settings_path)
+        finally:
+            signal.signal(signal.SIGTERM, previous_handler)
+
+        current = settings[1].get("lorebay") if settings is not None else None
+        if settings is None or (
+            current is not None and cache_ref is not None and _claude_source_ref(current.get("source")) != cache_ref
+        ):
+            print(PLUGIN_CHANGED_LINE, flush=True)
+            return 1
+        ok = not cancelled and add_ok and cache_ref == new_ref and _run_plugin_cli(update)
 
     print(PLUGIN_UPDATED_LINE if ok else PLUGIN_NOT_UPDATED_LINE, flush=True)
     return 0 if ok else 1
