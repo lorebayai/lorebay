@@ -93,7 +93,8 @@ function PendingEmail({
 }) {
   const t = useTranslations();
   const sent = change.linksSent ?? [];
-  const both = confirmBoth || sent.length >= 2;
+  const both = sent.length >= 2 || (sent.length === 0 && confirmBoth === true);
+  const one = sent.length === 1 || (sent.length === 0 && confirmBoth === false);
   const firstAddress =
     sent.length >= 2 ? (sent[0] ?? currentAddress) : currentAddress;
   const nextAddress =
@@ -135,9 +136,13 @@ function PendingEmail({
         next: () => <Address value={nextAddress} />,
       },
     );
-  } else {
+  } else if (one) {
     message = t.rich("web.account.profile.pendingEmail.pendingOne", {
       next: () => <Address value={nextAddress} />,
+    });
+  } else {
+    message = t.rich("web.account.profile.pendingEmail.pendingUnknown", {
+      next: () => <Address value={change.address} />,
     });
   }
 

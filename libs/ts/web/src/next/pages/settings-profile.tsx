@@ -15,7 +15,7 @@ import { DrawnNamespace } from "../layouts/current-namespace";
 import { withAreas } from "../messages";
 import LinkNoticePage from "./link-notice";
 import { guardedRead } from "./read-guard";
-import type { EmailChange } from "../../views/account/accounts/profile/model";
+import { toEmailChange } from "../../views/account/accounts/profile/model";
 import { SettingsProfileClient } from "./settings-profile-client";
 
 export const generateMetadata = pageTitleMetadata("settings_profile");
@@ -64,28 +64,7 @@ export async function renderProfileSettingsPage(
     discovery.capabilities.account.includes("username_change");
   const emailChangeEnabled =
     discovery.capabilities.account.includes("email_change");
-  const confirmBoth =
-    discovery.capabilities.flow_modes.email_change === "hosted";
-  const initialEmailChange: EmailChange | undefined = profile.email_change
-    ? {
-        address: profile.email_change.new_address,
-        state: "pending",
-        currentConfirmed: profile.email
-          ? profile.email_change.confirmed.some(
-              (address) =>
-                address.toLowerCase() === profile.email?.toLowerCase(),
-            )
-          : undefined,
-        newConfirmed: profile.email_change.confirmed.some(
-          (address) =>
-            address.toLowerCase() ===
-            profile.email_change?.new_address.toLowerCase(),
-        ),
-        ...(profile.email_change.links_sent?.length
-          ? { linksSent: profile.email_change.links_sent }
-          : {}),
-      }
-    : undefined;
+  const initialEmailChange = toEmailChange(profile.email_change, profile.email);
 
   return (
     <>
@@ -104,7 +83,6 @@ export async function renderProfileSettingsPage(
         initialEmailChange={initialEmailChange}
         usernameChange={usernameChange}
         emailChangeEnabled={emailChangeEnabled}
-        confirmBoth={confirmBoth}
         initialOfferedZone={offeredZone}
         exportHref={routePath("settings_export")}
       />

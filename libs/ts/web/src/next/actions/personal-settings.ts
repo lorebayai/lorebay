@@ -167,74 +167,82 @@ export async function updateProfileAction(
     returnPath === routePath("settings") ? "settings" : "settings_profile";
 
   let suggestion: string | undefined;
-  const result = await answerAction(async () => {
-    const viewer = await requireViewer(returnPath);
-    if (viewer.userId !== viewerId) {
-      throw new WebApiError(
-        409,
-        "viewer.changed",
-        "problem",
-        "Your signed-in account changed. Reload the page to continue.",
-      );
-    }
-    const [access, discovery] = await Promise.all([
-      gate(route),
-      readDiscovery(),
-    ]);
-    if (access.kind !== "open") {
-      throw new WebApiError(
-        501,
-        "server.feature_unsupported",
-        "problem",
-        "Profile changes aren’t available on this web host.",
-      );
-    }
-    if (
-      email !== undefined &&
-      !discovery.capabilities.account.includes("email_change")
-    ) {
-      throw new WebApiError(
-        501,
-        "server.feature_unsupported",
-        "problem",
-        "Email changes aren’t available on this server.",
-      );
-    }
-    if (
-      username !== undefined &&
-      !discovery.capabilities.account.includes("username_change")
-    ) {
-      throw new WebApiError(
-        409,
-        "profile.username_fixed",
-        "problem",
-        "Usernames can't be changed on this server.",
-      );
-    }
-    const patch: z.input<typeof changeProfile.input> =
-      email !== undefined
-        ? { email }
-        : {
-            ...(name !== undefined ? { name } : {}),
-            ...(username !== undefined ? { username } : {}),
-            ...(time_zone !== undefined ? { time_zone } : {}),
-          };
-    try {
-      return await call(changeProfile, patch, { idempotencyKey });
-    } catch (error) {
-      if (error instanceof WebApiError) {
-        suggestion = error.suggestion;
+  let refusalKey: WebMessageKey | undefined;
+  const result = await answerAction(
+    async () => {
+      const viewer = await requireViewer(returnPath);
+      if (viewer.userId !== viewerId) {
+        throw new WebApiError(
+          409,
+          "viewer.changed",
+          "problem",
+          "Your signed-in account changed. Reload the page to continue.",
+        );
       }
-      throw error;
-    }
-  }, "We couldn’t save your profile. Try again.");
+      const [access, discovery] = await Promise.all([
+        gate(route),
+        readDiscovery(),
+      ]);
+      if (access.kind !== "open") {
+        throw new WebApiError(
+          501,
+          "server.feature_unsupported",
+          "problem",
+          "Profile changes aren’t available on this web host.",
+        );
+      }
+      if (
+        email !== undefined &&
+        !discovery.capabilities.account.includes("email_change")
+      ) {
+        refusalKey = "web.account.profile.saved.emailUnavailable";
+        throw new WebApiError(
+          501,
+          "server.feature_unsupported",
+          "problem",
+          "Email changes aren’t available on this server.",
+        );
+      }
+      if (
+        username !== undefined &&
+        !discovery.capabilities.account.includes("username_change")
+      ) {
+        throw new WebApiError(
+          409,
+          "profile.username_fixed",
+          "problem",
+          "Usernames can't be changed on this server.",
+        );
+      }
+      const patch: z.input<typeof changeProfile.input> =
+        email !== undefined
+          ? { email }
+          : {
+              ...(name !== undefined ? { name } : {}),
+              ...(username !== undefined ? { username } : {}),
+              ...(time_zone !== undefined ? { time_zone } : {}),
+            };
+      try {
+        return await call(changeProfile, patch, { idempotencyKey });
+      } catch (error) {
+        if (error instanceof WebApiError) {
+          suggestion = error.suggestion;
+        }
+        throw error;
+      }
+    },
+    {
+      detail: "We couldn’t save your profile. Try again.",
+      messageKey: "web.account.profile.saved.failed",
+    },
+  );
 
   if (result.ok) return result;
   return {
     ok: false,
     code: result.code,
     detail: result.fieldErrors?.[0]?.detail ?? result.detail,
-    messageKey: result.messageKey,
+    messageKey: result.messageKey ?? refusalKey,
     suggestion,
   };
 }
@@ -346,9 +354,11 @@ export async function changePasswordAction(raw: {
       ok: false,
       code: "validation.failed",
       detail: "Check your password and try again.",
+      messageKey: "web.account.security.password.checkInput",
     };
   }
   const { viewerId, idempotencyKey, returnPath, password } = parsed.data;
+  let refusalKey: WebMessageKey | undefined;
   const result = await answerAction(
     async (): Promise<
       | { done: z.output<typeof changePassword.answer> }
@@ -377,6 +387,7 @@ export async function changePasswordAction(raw: {
         !isReleased("sign_in_security", released) ||
         !supported
       ) {
+        refusalKey = "web.account.security.password.unavailable";
         throw new WebApiError(
           501,
           "server.feature_unsupported",
@@ -401,7 +412,10 @@ export async function changePasswordAction(raw: {
         throw error;
       }
     },
-    "We couldn’t change your password. Try again.",
+    {
+      detail: "We couldn’t change your password. Try again.",
+      messageKey: "web.account.security.password.failed",
+    },
   );
 
   if (!result.ok) {
@@ -409,7 +423,7 @@ export async function changePasswordAction(raw: {
       ok: false,
       code: result.code,
       detail: result.fieldErrors?.[0]?.detail ?? result.detail,
-      messageKey: result.messageKey,
+      messageKey: result.messageKey ?? refusalKey,
     };
   }
   if ("done" in result.value) return { ok: true, value: result.value.done };

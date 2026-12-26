@@ -1,6 +1,8 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { browserTimeZone, isTimeZone } from "@lorebay/ui/format";
+import type { Translate } from "@lorebay/ui/messages";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   useCallback,
@@ -11,13 +13,15 @@ import {
   useSyncExternalStore,
 } from "react";
 
-import type {
-  DownloadRefusal,
-  EmailChange,
-  ProfileAccount,
-  ProfileField,
-  ProfilePanel,
-  ProfileSave,
+import {
+  mergeEmailChange,
+  toEmailChange,
+  type DownloadRefusal,
+  type EmailChange,
+  type ProfileAccount,
+  type ProfileField,
+  type ProfilePanel,
+  type ProfileSave,
 } from "../../views/account/accounts/profile/model";
 import { ProfileView } from "../../views/account/accounts/profile/profile-view";
 import { sameTimeZone } from "../../views/account/accounts/profile/time-zones";
@@ -25,6 +29,7 @@ import { withPageQuery } from "../../routes/web-address";
 import {
   connectionMissing,
   newIdempotencyKey,
+  refusalText,
 } from "../../shell/action-result";
 import { useAppRefresh } from "../../shell/navigation";
 import {
@@ -51,44 +56,25 @@ function supportedTimeZones(): readonly string[] {
   }
 }
 
-function savedMessage(field: ProfileField, linksSentCount = 0): string {
+function savedMessage(
+  t: Translate,
+  field: ProfileField,
+  linksSentCount = 0,
+): string {
   switch (field) {
     case "name":
-      return "Name saved.";
+      return t("web.account.profile.saved.name");
     case "username":
-      return "Username saved.";
+      return t("web.account.profile.saved.username");
     case "zone":
-      return "Time zone saved.";
+      return t("web.account.profile.saved.zone");
     case "email":
-      return linksSentCount >= 2
-        ? "Confirmation links sent."
-        : linksSentCount === 1
-          ? "Confirmation link sent."
-          : "Saved.";
+      return linksSentCount > 0
+        ? t("web.account.profile.saved.emailLinksSent", {
+            count: linksSentCount,
+          })
+        : t("web.account.profile.saved.email");
   }
-}
-
-function toEmailChange(
-  record: {
-    new_address: string;
-    confirmed: string[];
-    links_sent?: string[];
-  } | null,
-  currentEmail: string | null,
-): EmailChange | undefined {
-  if (!record) return undefined;
-  const normalizedCurrent = currentEmail?.toLowerCase();
-  const normalizedNext = record.new_address.toLowerCase();
-  const confirmed = record.confirmed.map((address) => address.toLowerCase());
-  return {
-    address: record.new_address,
-    state: "pending",
-    currentConfirmed: normalizedCurrent
-      ? confirmed.includes(normalizedCurrent)
-      : undefined,
-    newConfirmed: confirmed.includes(normalizedNext),
-    ...(record.links_sent?.length ? { linksSent: record.links_sent } : {}),
-  };
 }
 
 const downloadNotices = new Map<string, DownloadRefusal>([
@@ -118,6 +104,7 @@ export function SettingsProfileClient({
   confirmBoth?: boolean;
   exportHref?: string;
 }) {
+  const t = useTranslations();
   const router = useRouter();
   const notice = useSearchParams().get("notice") ?? "";
   const downloadRefusal = downloadNotices.get(notice);
@@ -129,16 +116,19 @@ export function SettingsProfileClient({
     setAccount(initialAccount);
   }
   const [emailChange, setEmailChange] = useState(initialEmailChange);
-  const [prevInitialEmailChange, setPrevInitialEmailChange] =
-    useState(initialEmailChange);
-  if (prevInitialEmailChange !== initialEmailChange) {
-    setPrevInitialEmailChange(initialEmailChange);
+  const [prevInitialEmail, setPrevInitialEmail] = useState({
+    viewerId,
+    change: initialEmailChange,
+  });
+  if (
+    prevInitialEmail.viewerId !== viewerId ||
+    prevInitialEmail.change !== initialEmailChange
+  ) {
+    const sameViewer = prevInitialEmail.viewerId === viewerId;
+    setPrevInitialEmail({ viewerId, change: initialEmailChange });
     setEmailChange((current) =>
-      initialEmailChange &&
-      !initialEmailChange.linksSent &&
-      current?.linksSent &&
-      current.address.toLowerCase() === initialEmailChange.address.toLowerCase()
-        ? { ...initialEmailChange, linksSent: current.linksSent }
+      sameViewer
+        ? mergeEmailChange(current, initialEmailChange)
         : initialEmailChange,
     );
   }
@@ -278,17 +268,19 @@ export function SettingsProfileClient({
                     zone: result.value.time_zone,
                     photo: undefined,
                   });
-                  setEmailChange(
-                    toEmailChange(
-                      result.value.email_change,
-                      result.value.email,
-                    ),
+                  const nextEmailChange = toEmailChange(
+                    result.value.email_change,
+                    result.value.email,
+                  );
+                  setEmailChange((current) =>
+                    mergeEmailChange(current, nextEmailChange),
                   );
                   setPanel(null);
                   setSave({
                     field,
                     state: "saved",
                     message: savedMessage(
+                      t,
                       field,
                       result.value.email_change?.links_sent?.length ?? 0,
                     ),
@@ -327,8 +319,8 @@ export function SettingsProfileClient({
                   field,
                   state: "error",
                   message:
-                    result.detail ??
-                    "We couldn’t save your profile. Try again.",
+                    refusalText(t, result) ??
+                    t("web.account.profile.saved.failed"),
                   suggestion:
                     "suggestion" in result ? result.suggestion : undefined,
                 });
@@ -338,7 +330,7 @@ export function SettingsProfileClient({
                 setSave({
                   field,
                   state: "error",
-                  message: "We couldn’t save your profile. Try again.",
+                  message: t("web.account.profile.saved.failed"),
                 });
               })
               .finally(() => {
