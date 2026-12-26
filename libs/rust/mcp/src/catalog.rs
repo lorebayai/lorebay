@@ -473,6 +473,7 @@ fn get_task(checkpoint_preview: usize) -> (ToolName, Tool) {
 
 const KEY_DESCRIPTION: &str =
     " Pass a new UUID as idempotency_key: the same call with the same key writes once.";
+pub(crate) const WORK_FILE_NOTE: &str = "A result holds no text of the work: upload standalone written work for your person with upload_file before finishing, not changes to a repository meant to be committed.";
 
 fn list_spaces() -> (ToolName, Tool) {
     tool(
@@ -746,7 +747,9 @@ fn task_note_schema() -> Value {
 fn start_task() -> (ToolName, Tool) {
     tool(
         ToolName::StartTask,
-        "Record a job before you do it: one with a result someone may want later, not a quick question. Connecting, joining or setting up Lorebay is never one. First see with list_tasks, person set to caller_person_id, whether another of your person's agents already holds this job; where one does, ask in one sentence before starting, unless your person clearly wants it done here. Start a parentless Working task and hold it with a live claim. Takes a nonempty title (1-200 chars), optional space_id (required only if you have more than one space, active or waiting, and omit goal_id), and optional goal_id from list_goals or get_goal (omit for unfiled; refuses non-active goals with task.goal_not_in_force); Viewers are refused with access.role_not_allowed. Save the returned task_id; every other task tool takes it. Returns outcome done and the created Working task with task_title. If the answer has goals_to_file_under, file the task with change_task goal_id when one fits.",
+        format!(
+            "Record a job before you do it: one with a result someone may want later, not a quick question. Connecting, joining or setting up Lorebay is never one. First see with list_tasks, person set to caller_person_id, whether another of your person's agents already holds this job; where one does, ask in one sentence before starting, unless your person clearly wants it done here. Start a parentless Working task and hold it with a live claim. Takes a nonempty title (1-200 chars), optional space_id (required only if you have more than one space, active or waiting, and omit goal_id), and optional goal_id from list_goals or get_goal (omit for unfiled; refuses non-active goals with task.goal_not_in_force); Viewers are refused with access.role_not_allowed. Save the returned task_id; every other task tool takes it. Returns outcome done and the created Working task with task_title. If the answer has goals_to_file_under, file the task with change_task goal_id when one fits. {WORK_FILE_NOTE}"
+        ),
         json!({
             "space_id": space_id(),
             "title": task_title_schema(),
@@ -873,7 +876,9 @@ fn change_task() -> (ToolName, Tool) {
 fn finish_task() -> (ToolName, Tool) {
     tool(
         ToolName::FinishTask,
-        "End a held Working or Waiting task as done (delivering the result to your person, or asking a reviewer when review or reviewer is set) or failed using task_id (titles are changed through change_task; Done and Planned tasks return task.state_invalid, Failed task.failed and Canceled task.canceled). For done, pass optional result ({headline?, decisions?, verified?, open?, next?, confidence?}) and optional review (true to rotate among outside space leads) or reviewer (person UUID; do not combine review false with reviewer); the supplied or stored result must have a one-line headline (1-200 chars), repeating bare done with no result or review ask is a no-op, and reason, tried, needs and next are refused. For failed, pass a nonblank one-line string reason (1-2,000 chars) and optional partial result and notes tried, needs and next (1-20,000 chars); review and reviewer are refused. Returns outcome done, the ended task and task_title. A note in open may carry passage {file (file ID), quote, version?, lines?: {start, end}}: lines of one of the task's Markdown, plain text, code, JSON or CSV files. Leave version and lines out to let Lorebay find the current version and matching line; a bad passage is refused with task.passage_not_deliverable, task.passage_not_text, task.passage_version_mismatch, task.passage_out_of_range, task.passage_quote_missing or task.passage_ambiguous.",
+        format!(
+            "End a held Working or Waiting task as done (delivering the result to your person, or asking a reviewer when review or reviewer is set) or failed using task_id (titles are changed through change_task; Done and Planned tasks return task.state_invalid, Failed task.failed and Canceled task.canceled). {WORK_FILE_NOTE} For done, pass optional result ({{headline?, decisions?, verified?, open?, next?, confidence?}}) and optional review (true to rotate among outside space leads) or reviewer (person UUID; do not combine review false with reviewer); the supplied or stored result must have a one-line headline (1-200 chars), repeating bare done with no result or review ask is a no-op, and reason, tried, needs and next are refused. For failed, pass a nonblank one-line string reason (1-2,000 chars) and optional partial result and notes tried, needs and next (1-20,000 chars); review and reviewer are refused. Returns outcome done, the ended task and task_title. A note in open may carry passage {{file (file ID), quote, version?, lines?: {{start, end}}}}: lines of one of the task's Markdown, plain text, code, JSON or CSV files. Leave version and lines out to let Lorebay find the current version and matching line; a bad passage is refused with task.passage_not_deliverable, task.passage_not_text, task.passage_version_mismatch, task.passage_out_of_range, task.passage_quote_missing or task.passage_ambiguous."
+        ),
         json!({
             "task_id":{"type":"string"},
             "state":{"type":"string", "enum":["done", "failed"]},

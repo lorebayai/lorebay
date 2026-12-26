@@ -1,7 +1,7 @@
 use reqwest::Method;
 use serde_json::{Value, json};
 
-use crate::helpers::{Server, authorize_for, call, call_error, login};
+use crate::helpers::{NEWEST_VERSION, Server, authorize_for, call, call_error, invoke, login};
 use crate::tasks::helpers::{self as tasks, SPACE};
 
 #[tokio::test]
@@ -76,7 +76,23 @@ async fn planned_task_keeps_planner_after_cross_party_claim() {
         json!({"space_id":server.space_id(),"title":"Planned work","parent":parent["task_id"]}),
     )
     .await;
-    let claimed = hold(&server, &other, &task, "claim_task").await;
+    let claimed = invoke(
+        &server,
+        &other,
+        "claim_task",
+        json!({"task_id":task["task_id"]}),
+        NEWEST_VERSION,
+    )
+    .await;
+    assert_eq!(claimed["isError"], false, "{claimed}");
+    assert!(
+        claimed["content"].as_array().unwrap().iter().any(|block| {
+            let text = block["text"].as_str().unwrap_or("");
+            text.contains("upload_file") && text.contains("repository")
+        }),
+        "{claimed}"
+    );
+    let claimed = &claimed["structuredContent"];
     assert_eq!(claimed["person"], "bob");
     assert_eq!(claimed["planner"], "alice");
     assert_eq!(claimed["planner_agent_name"], "alice's Research agent");
@@ -91,8 +107,4 @@ async fn refused_claim(server: &Server, agent: &Value, task: &Value) -> Value {
         json!({"task_id":task["task_id"]}),
     )
     .await
-}
-
-async fn hold(server: &Server, agent: &Value, task: &Value, tool: &str) -> Value {
-    call(server, agent, tool, json!({"task_id":task["task_id"]})).await
 }
