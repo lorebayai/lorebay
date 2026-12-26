@@ -326,51 +326,22 @@ async fn leave(
     let space = Space::resolve(store, space, SPACE_GROUP).await?;
     let http = Http::new()?;
     let path = space.path(&["leave"])?;
-    // An agent's call raises an Approval for its person, so it sends no confirm and has no preview.
-    if store.agent.is_some() {
-        let mut body = json!({});
-        if !goals.is_empty() {
-            body["goals"] = json!(goals);
-        }
-        if let Some(requests) = &requests {
-            body["requests"] = json!(requests);
-        }
-        let answer = http
-            .authorized(&space.session, Method::POST, &path, Some(&body))
-            .await?;
-        return Ok(Outcome::completion_with_body(answer, "Left the space."));
-    }
-    let mut body = json!({"confirm": false});
+    let mut body = json!({});
     if !goals.is_empty() {
         body["goals"] = json!(goals);
     }
     if let Some(requests) = &requests {
         body["requests"] = json!(requests);
     }
-    let preview = match http
-        .authorized_without_key(&space.session, Method::POST, &path, Some(&body))
-        .await
-    {
-        Ok(_) => {
-            return Err(Failure::local(
-                CLI_CONNECTION,
-                "The server did not return a confirmation preview.",
-            ));
-        }
-        Err(Failure::Server { body, .. })
-            if body["code"] == VALIDATION_FAILED && body["preview"].is_array() =>
-        {
-            Some(body["preview"].clone())
-        }
-        Err(Failure::Server { body, .. })
-            if body["code"] == NOT_FOUND_GENERIC
-                && WriteKey::has_pending(&space.session.store, &space.session.sign_in, None)
-                    .await? =>
-        {
-            None
-        }
-        Err(error) => return Err(error),
-    };
+    // An agent's call raises an Approval for its person, so it sends no confirm and has no preview.
+    if store.agent.is_some() {
+        let answer = http
+            .authorized(&space.session, Method::POST, &path, Some(&body))
+            .await?;
+        return Ok(Outcome::completion_with_body(answer, "Left the space."));
+    }
+    body["confirm"] = json!(false);
+    let preview = preview_leave(&http, &space, &path, &body).await?;
     if let Some(preview) = preview {
         super::space_members::confirm_list(
             preview,
@@ -384,6 +355,36 @@ async fn leave(
         .authorized(&space.session, Method::POST, &path, Some(&body))
         .await?;
     Ok(Outcome::completion_with_body(answer, "Left the space."))
+}
+
+async fn preview_leave(
+    http: &Http,
+    space: &Space,
+    path: &str,
+    body: &Value,
+) -> Result<Option<Value>> {
+    match http
+        .authorized_without_key(&space.session, Method::POST, path, Some(body))
+        .await
+    {
+        Ok(_) => Err(Failure::local(
+            CLI_CONNECTION,
+            "The server did not return a confirmation preview.",
+        )),
+        Err(Failure::Server { body, .. })
+            if body["code"] == VALIDATION_FAILED && body["preview"].is_array() =>
+        {
+            Ok(Some(body["preview"].clone()))
+        }
+        Err(Failure::Server { body, .. })
+            if body["code"] == NOT_FOUND_GENERIC
+                && WriteKey::has_pending(&space.session.store, &space.session.sign_in, None)
+                    .await? =>
+        {
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
 }
 
 fn parse_goal_recipients(entries: &[String]) -> Result<serde_json::Map<String, Value>> {

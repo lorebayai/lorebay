@@ -16,7 +16,9 @@ use uuid::Uuid;
 use super::agent_names::{
     agent_name, agent_names_for_reader, qualified_agent_name, qualifies_for_caller,
 };
-use super::control_members::stored_member;
+use super::control_members::{
+    LeaveProjectionData, load_leave_projection, pending_leave_words, stored_member,
+};
 use super::decision_channel::DecisionChannel;
 use super::goals::AchievementValues;
 use super::id::encode_task_id;
@@ -662,6 +664,7 @@ pub(super) async fn project_requests_at(
     let agents = request_agents(handle, tenant, reader, rows).await?;
     let bare_agents = bare_request_agents(handle, tenant, reader, (&relays, rows, &agents)).await?;
     let vendor_marks = asker_vendor_marks(handle, state, tenant, rows, now).await?;
+    let leave_projection = load_leave_projection(handle.transaction(), tenant, rows).await?;
     let projection = RequestProjection {
         relays: &relays,
         not_me: &not_me,
@@ -690,6 +693,7 @@ pub(super) async fn project_requests_at(
         agent_counts: &agent_counts,
         caller,
         mode,
+        leave_projection: &leave_projection,
     };
     project_parents((handle, state), reader, &projection, rows).await
 }
@@ -957,6 +961,7 @@ struct RequestProjection<'a> {
     agent_counts: &'a HashMap<(Uuid, Uuid), i64>,
     caller: Option<&'a Caller>,
     mode: RequestProjectionMode<'a>,
+    leave_projection: &'a LeaveProjectionData,
 }
 
 impl RequestProjection<'_> {
@@ -2001,6 +2006,21 @@ impl RequestProjection<'_> {
         let words = match row.kind.as_str() {
             "agent_join" => self.join_approval_words(row)?,
             "knowledge" => self.proposal_words(row)?,
+            "approval"
+                if row.status == "pending" && row.operation.as_deref() == Some("leave_space") =>
+            {
+                let space_name = row
+                    .space_id
+                    .and_then(|id| self.spaces.get(&id))
+                    .map(|space| space.name.as_str());
+                if let Some(name) = space_name
+                    && let Some(words) =
+                        pending_leave_words(row, name, self.leave_projection, self.agents)?
+                {
+                    return Ok(Some(RequestWords::Approval(words)));
+                }
+                return request_words(row);
+            }
             _ => return request_words(row),
         };
         Ok(Some(words))

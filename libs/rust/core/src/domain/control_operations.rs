@@ -13,7 +13,6 @@ use super::agent_only;
 use super::control_members::{LeaveSpace, MemberChange};
 use super::key::{ItemRef, KeyKind};
 use super::person_request_input::PersonRequestError;
-use super::person_request_list::ApprovalWords;
 use super::person_request_withdraw::PersonRequestTarget;
 use super::person_requests::unknown_request;
 use super::request_ask::{ApprovalValue, invalid};
@@ -63,17 +62,6 @@ pub(super) trait ControlOperation: Send + Sync {
         observed: &'a space_person_request::Model,
     ) -> BoxFuture<'a, Result<space_person_request::Model, PersonRequestError>> {
         lock_in_space(write, caller, observed).boxed()
-    }
-
-    /// Recomputes live labels from stored IDs when a pending Approval is read.
-    fn refresh_words<'a>(
-        &'a self,
-        _transaction: &'a DatabaseTransaction,
-        _caller: &'a Caller,
-        _row: &'a space_person_request::Model,
-        _words: &'a mut ApprovalWords,
-    ) -> BoxFuture<'a, Result<(), PersonRequestError>> {
-        ready(Ok(())).boxed()
     }
 
     /// Judges the role rules that need no one looked up, and gives the target the caller policy hears.

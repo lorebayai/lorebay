@@ -285,6 +285,11 @@ pub enum PersonRequestError {
     InvalidReason,
     #[error(transparent)]
     Knowledge(KnowledgeError),
+    #[error("{}", self.message().english())]
+    LeavePreviewChanged {
+        detail: Message,
+        preview: Vec<Message>,
+    },
     /// A member change's own refusal, at the ask or at the approval.
     #[error(transparent)]
     Member(SpaceMemberError),
@@ -304,11 +309,6 @@ pub enum PersonRequestError {
     Outdated { written_for: Option<i64> },
     #[error("{}", self.message().english())]
     OwnParty { agent_proposed: bool },
-    #[error("{}", self.message().english())]
-    LeavePreviewChanged {
-        detail: Message,
-        preview: Vec<Message>,
-    },
     #[error("{}", self.message().english())]
     PreviewChanged {
         noun: Message,

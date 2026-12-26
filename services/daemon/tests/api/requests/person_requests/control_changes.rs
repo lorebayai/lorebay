@@ -66,6 +66,11 @@ async fn change_space_raises_approval_when_agent_calls_it() {
         }
     }
     assert_eq!(list_page(&server, &owner, &members, &[]).await, before);
+    assert_leave_goal_ask(&server, &owner, &agent, &space).await;
+    server.stop().await;
+}
+
+async fn assert_leave_goal_ask(server: &Server, owner: &Value, agent: &Value, space: &str) {
     let goal_body = json!({
         "title": "Ship",
         "outcome": "The release reaches every team",
@@ -73,8 +78,8 @@ async fn change_space_raises_approval_when_agent_calls_it() {
         "due": "2099-12-31"
     });
     let goal = request(
-        &server,
-        &owner,
+        server,
+        owner,
         Method::POST,
         &format!("{space}/goals"),
         goal_body,
@@ -90,7 +95,7 @@ async fn change_space_raises_approval_when_agent_calls_it() {
         "operation": "leave_space",
         "arguments": {"goals": {goal_key: "bob"}}
     });
-    let goal_ask = call(&server, &agent, "ask_approval", with_goal).await;
+    let goal_ask = call(server, agent, "ask_approval", with_goal).await;
     assert_eq!(goal_ask["outcome"], "waiting", "{goal_ask}");
     assert!(
         goal_ask["request"]["words"]["leave_handoffs"]["goals"]
@@ -98,7 +103,6 @@ async fn change_space_raises_approval_when_agent_calls_it() {
             .is_some_and(|goals| !goals.is_empty()),
         "{goal_ask}"
     );
-    server.stop().await;
 }
 
 #[tokio::test]

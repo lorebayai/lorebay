@@ -132,24 +132,31 @@ async fn leave_member(
     .await
 }
 
-/// Leaves a space using already-resolved IDs, matching them strictly by ID.
-pub(crate) async fn leave_member_resolved(
-    write: &mut Write<'_>,
+/// Locks the departing member and checks space access, holds, ownership, and resolved recipients.
+pub(crate) async fn lock_and_validate_leave(
+    write: &Write<'_>,
     caller: &Caller,
     space: &str,
     resolved: &ResolvedRecipients,
-    confirmation: RemovalConfirmation,
+) -> Result<(member::Model, space_person::Model, String), SpaceMemberError> {
+    let target = lock_leave_target(write, caller, space).await?;
+    validate_leave_recipients(write.transaction(), caller, &target.0, resolved).await?;
+    Ok(target)
+}
+
+/// Applies departure for an already-locked and validated member target.
+pub(crate) async fn apply_leave_member(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    target: member::Model,
+    resolved: ResolvedRecipients,
 ) -> Result<(), SpaceMemberError> {
-    let (target, account, space_name) = lock_leave_target(write, caller, space).await?;
-    validate_leave_recipients(write.transaction(), caller, &target, resolved).await?;
-    finish_leave(
-        write,
-        caller,
-        (target, account, space_name),
-        resolved.clone(),
-        confirmation,
-    )
-    .await
+    let remover = Remover::Themself {
+        operation: WriteOperation::LeaveSpace,
+        goals: resolved.goals,
+        requests: resolved.requests,
+    };
+    apply_member_removal(write, &caller.tenant_id, target, remover).await
 }
 
 async fn finish_leave(
