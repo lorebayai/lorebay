@@ -715,7 +715,7 @@ export default async function LinkNoticePage() {
         reader={page.value.viewerId}
         returnPath={address}
       >
-        <Messages areas={["requests", "stepUp", "knowledge"]}>
+        <Messages areas={["stepUp", "goalStepUp", "requests"]}>
           <RequestStepUpLost
             token={page.value.token}
             viewerId={page.value.viewerId}
@@ -725,6 +725,14 @@ export default async function LinkNoticePage() {
     );
   }
   if (page.value.kind === "rule_step_up") {
+    const client = (
+      <RequestStepUpClient
+        initial={page.value.model}
+        webBase={page.value.webBase}
+        viewerId={page.value.viewerId}
+        normalHref={page.value.normalHref}
+      />
+    );
     return (
       <StandaloneNoticeClient
         webBase={page.value.webBase}
@@ -732,14 +740,15 @@ export default async function LinkNoticePage() {
         returnPath={address}
         reloadOnRestore
       >
-        <Messages areas={["requests", "stepUp", "knowledge"]}>
-          <RequestStepUpClient
-            initial={page.value.model}
-            webBase={page.value.webBase}
-            viewerId={page.value.viewerId}
-            normalHref={page.value.normalHref}
-          />
-        </Messages>
+        {page.value.model.kind === "goal" ? (
+          <Messages areas={["stepUp", "goalStepUp", "ui.goals"]}>
+            {client}
+          </Messages>
+        ) : (
+          <Messages areas={["requests", "stepUp", "knowledge"]}>
+            {client}
+          </Messages>
+        )}
       </StandaloneNoticeClient>
     );
   }

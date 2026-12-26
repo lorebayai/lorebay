@@ -94,7 +94,7 @@ export function RuleStepUpView({
       (change) => change.kind === "decided" || change.kind === "not_rule",
     );
   const askerName = model.asker.name;
-  const title = t("web.stepUp.titleMultiple", {
+  const title = t("web.requests.stepUp.titleMultiple", {
     count: Math.max(1, model.changes.length),
   });
 
@@ -102,13 +102,13 @@ export function RuleStepUpView({
     switch (status) {
       case "approved":
       case "resolved":
-        return t("web.stepUp.decidedApproved");
+        return t("web.requests.stepUp.decidedApproved");
       case "rejected":
-        return t("web.stepUp.decidedRejected");
+        return t("web.requests.stepUp.decidedRejected");
       case "dismissed":
-        return t("web.stepUp.decidedDismissed");
+        return t("web.requests.stepUp.decidedDismissed");
       case "withdrawn":
-        return t("web.stepUp.decidedWithdrawn");
+        return t("web.requests.stepUp.decidedWithdrawn");
       case "stale":
         return t("web.stepUp.decidedStale");
     }
@@ -176,7 +176,7 @@ export function RuleStepUpView({
                   {isolateValues(change.title)}
                 </h2>
                 <p className={css.next} data-settled-line="" tabIndex={-1}>
-                  {t("web.stepUp.notRule")}
+                  {t("web.requests.stepUp.notRule")}
                 </p>
               </Card>
             );
@@ -194,7 +194,7 @@ export function RuleStepUpView({
                 </h2>
                 {!refreshFailed && (
                   <p className={css.next} data-settled-line="" tabIndex={-1}>
-                    {t("web.stepUp.readOnly")}
+                    {t("web.requests.stepUp.readOnly")}
                   </p>
                 )}
               </Card>
@@ -222,7 +222,7 @@ export function RuleStepUpView({
               {change.rationale && (
                 <figure className={css.claim}>
                   <figcaption>
-                    {t("web.stepUp.claim", { name: askerName })}
+                    {t("web.requests.stepUp.claim", { name: askerName })}
                   </figcaption>
                   <blockquote>
                     <q dir="auto">{isolateValues(change.rationale)}</q>
@@ -232,7 +232,7 @@ export function RuleStepUpView({
               <section
                 id={sectionId}
                 className={css.evidence}
-                aria-label={t("web.stepUp.evidenceLabel")}
+                aria-label={t("web.requests.stepUp.evidenceLabel")}
                 aria-labelledby={`${sectionId} ${titleId}`}
               >
                 <FrameWebBase.Provider value={webBase}>
@@ -253,15 +253,15 @@ export function RuleStepUpView({
               <StepUpRefusal refusal={refusal} onReload={onReload} />
               {refreshFailed ? null : !mayAct ? (
                 <p className={css.next} data-settled-line="" tabIndex={-1}>
-                  {t("web.stepUp.readOnly")}
+                  {t("web.requests.stepUp.readOnly")}
                 </p>
               ) : card.mode === "declining" ? (
                 <ReasonForm
                   form={{
-                    label: t("web.stepUp.declineNote"),
+                    label: t("web.requests.stepUp.declineNote"),
                     variant: "optional",
                     options: declineKnowledge(t),
-                    submit: t("web.stepUp.declineSubmit"),
+                    submit: t("web.requests.stepUp.declineSubmit"),
                   }}
                   phone={phone}
                   stacked={phone}
@@ -316,7 +316,7 @@ export function RuleStepUpView({
                       disabled={disabled}
                       focusableWhenDisabled
                     >
-                      {t("web.stepUp.approveRule")}
+                      {t("web.requests.stepUp.approveRule")}
                     </Button>
                     <Button
                       type="button"
@@ -353,7 +353,7 @@ export function RuleStepUpView({
                         onOpenConfirm(change.id);
                       }}
                     >
-                      {t("web.stepUp.continueToApproval")}
+                      {t("web.requests.stepUp.continueToApproval")}
                     </Button>
                   )}
                   {change.canDecline && (
@@ -376,8 +376,8 @@ export function RuleStepUpView({
                       }}
                     >
                       {change.isReversal
-                        ? t("web.stepUp.dismiss")
-                        : t("web.stepUp.decline")}
+                        ? t("web.requests.stepUp.dismiss")
+                        : t("web.requests.stepUp.decline")}
                     </Button>
                   )}
                 </div>

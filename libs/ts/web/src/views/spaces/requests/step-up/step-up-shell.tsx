@@ -85,16 +85,36 @@ export function StepUpShell({
       case "other_account":
         return t("web.stepUp.signInOtherAccount");
       case "cant_approve":
-        return t("web.stepUp.signInCantApprove", {
-          brand: t("brand"),
-          kind,
-        });
+        return t(
+          kind === "goal"
+            ? "web.goalStepUp.signInCantApprove"
+            : "web.requests.stepUp.signInCantApprove",
+          {
+            brand: t("brand"),
+            kind,
+          },
+        );
       case "check_request":
-        return t("web.stepUp.signInCheckRequest", { kind });
+        return t(
+          kind === "goal"
+            ? "web.goalStepUp.signInCheckRequest"
+            : "web.requests.stepUp.signInCheckRequest",
+          { kind },
+        );
       case "check_request_expired":
-        return t("web.stepUp.signInCheckRequestExpired", { kind });
+        return t(
+          kind === "goal"
+            ? "web.goalStepUp.signInCheckRequestExpired"
+            : "web.requests.stepUp.signInCheckRequestExpired",
+          { kind },
+        );
       case "other_account_sent":
-        return t("web.stepUp.signInOtherAccountSent", { kind });
+        return t(
+          kind === "goal"
+            ? "web.goalStepUp.signInOtherAccountSent"
+            : "web.requests.stepUp.signInOtherAccountSent",
+          { kind },
+        );
       case "missing":
         return t("web.stepUp.signInMissing");
     }

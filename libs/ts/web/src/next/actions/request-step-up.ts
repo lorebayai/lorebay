@@ -88,12 +88,14 @@ export type RuleStepUpActionOutcome =
 async function runStepUpAction(
   run: (viewerId: string) => Promise<RuleStepUpActionOutcome>,
   unavailableKey:
-    "web.stepUp.approveUnavailable" | "web.stepUp.declineUnavailable",
+    | "web.requests.stepUp.approveUnavailable"
+    | "web.requests.stepUp.declineUnavailable"
+    | "web.goalStepUp.approveUnavailable"
+    | "web.goalStepUp.declineUnavailable",
   expectedViewerId?: string,
-  kind: "rule" | "goal" = "rule",
 ): Promise<ActionResult<RuleStepUpActionOutcome>> {
   const t = await getTranslations();
-  const unavailable = t(unavailableKey, { brand: t("brand"), kind });
+  const unavailable = t(unavailableKey, { brand: t("brand") });
   const result = await answerAction<RuleStepUpActionOutcome>(async () => {
     const viewer = await requireViewer(await requestAddress());
     if (expectedViewerId && viewer.userId !== expectedViewerId) {
@@ -358,7 +360,7 @@ export async function approveRuleAction(
 
       return rereadAfterDecision(token, shown);
     },
-    "web.stepUp.approveUnavailable",
+    "web.requests.stepUp.approveUnavailable",
     checked.data.viewerId,
   );
 }
@@ -454,7 +456,7 @@ export async function declineRuleAction(
     }
 
     return rereadAfterDecision(token, shown);
-  }, "web.stepUp.declineUnavailable");
+  }, "web.requests.stepUp.declineUnavailable");
 }
 
 const confirmGoalSchema = z.strictObject({
@@ -543,9 +545,8 @@ export async function confirmGoalAction(
       }
       return rereadAfterDecision(token, []);
     },
-    "web.stepUp.approveUnavailable",
+    "web.goalStepUp.approveUnavailable",
     checked.data.viewerId,
-    "goal",
   );
 }
 const notYetGoalSchema = z.strictObject({
@@ -560,41 +561,36 @@ export async function notYetGoalAction(
   const checked = notYetGoalSchema.safeParse(input);
   if (!checked.success) return { ok: false, code: "rejected" };
   const { token, goal, reason, idempotencyKey } = checked.data;
-  return runStepUpAction(
-    async () => {
-      await requireStepUpSurfaces();
-      const link = await resolveOrNotFound(token);
-      if (!link) return { kind: "not_found" };
-      try {
-        await call(
-          targetWrites.not_yet_goal,
-          {
-            namespace: link.namespaceId,
-            space: link.spaceId,
-            goal,
-            request: link.requestId,
-            reason,
-          },
-          { idempotencyKey, channel: "step-up" },
-        );
-      } catch (error) {
-        if (error instanceof WebApiError && isChangedOrGone(error))
-          return changedOutcome(token, [], error);
-        if (
-          error instanceof WebApiError &&
-          error.status === 422 &&
-          error.code === "validation.failed"
-        ) {
-          return { kind: "decline_refused", detail: error.detail };
-        }
-        const moved = await sessionRedirect(error);
-        if (moved) return moved;
-        throw error;
+  return runStepUpAction(async () => {
+    await requireStepUpSurfaces();
+    const link = await resolveOrNotFound(token);
+    if (!link) return { kind: "not_found" };
+    try {
+      await call(
+        targetWrites.not_yet_goal,
+        {
+          namespace: link.namespaceId,
+          space: link.spaceId,
+          goal,
+          request: link.requestId,
+          reason,
+        },
+        { idempotencyKey, channel: "step-up" },
+      );
+    } catch (error) {
+      if (error instanceof WebApiError && isChangedOrGone(error))
+        return changedOutcome(token, [], error);
+      if (
+        error instanceof WebApiError &&
+        error.status === 422 &&
+        error.code === "validation.failed"
+      ) {
+        return { kind: "decline_refused", detail: error.detail };
       }
-      return rereadAfterDecision(token, []);
-    },
-    "web.stepUp.declineUnavailable",
-    undefined,
-    "goal",
-  );
+      const moved = await sessionRedirect(error);
+      if (moved) return moved;
+      throw error;
+    }
+    return rereadAfterDecision(token, []);
+  }, "web.goalStepUp.declineUnavailable");
 }

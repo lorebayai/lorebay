@@ -82,7 +82,7 @@ export function GoalStepUpView({
     <StepUpShell
       model={model}
       kind="goal"
-      title={t("web.stepUp.goalTitle", { goal: model.target.title })}
+      title={t("web.goalStepUp.goalTitle", { goal: model.target.title })}
       phone={phone}
       online={online}
       allDecided={!pending}
@@ -110,10 +110,10 @@ export function GoalStepUpView({
                     navigation={navigation}
                     spaceId={model.spaceId}
                     words={{
-                      passed: t("web.stepUp.passed"),
-                      claimed: t("web.stepUp.claimed"),
-                      missing: t("web.stepUp.missingEvidence"),
-                      pass: t("web.stepUp.pass"),
+                      passed: t("web.goalStepUp.passed"),
+                      claimed: t("web.goalStepUp.claimed"),
+                      missing: t("web.goalStepUp.missingEvidence"),
+                      pass: t("web.goalStepUp.pass"),
                     }}
                   />
                 ))}
@@ -143,8 +143,8 @@ export function GoalStepUpView({
                 receipt={{
                   title: t(
                     resolution.decision === "confirm_goal"
-                      ? "web.stepUp.goalConfirmed"
-                      : "web.stepUp.goalNotYet",
+                      ? "web.goalStepUp.goalConfirmed"
+                      : "web.goalStepUp.goalNotYet",
                   ),
                   actor: resolution.by
                     ? {
@@ -168,10 +168,10 @@ export function GoalStepUpView({
           ) : refreshFailed ? null : card.mode === "declining" ? (
             <ReasonForm
               form={{
-                label: t("web.stepUp.whatRemains"),
+                label: t("web.goalStepUp.whatRemains"),
                 variant: "required",
                 options: [],
-                submit: t("web.stepUp.keepGoalOpen"),
+                submit: t("web.goalStepUp.keepGoalOpen"),
                 cancelLabel: t("web.stepUp.back"),
               }}
               phone={phone}
@@ -213,11 +213,11 @@ export function GoalStepUpView({
                     focusableWhenDisabled
                     data-continue-action=""
                   >
-                    {t("web.stepUp.confirmAchieved")}
+                    {t("web.goalStepUp.confirmAchieved")}
                   </Button>
                   {left > 0 && (
                     <span role="status">
-                      {t("web.stepUp.toCheck", { count: left })}
+                      {t("web.goalStepUp.toCheck", { count: left })}
                     </span>
                   )}
                 </div>
@@ -246,7 +246,7 @@ export function GoalStepUpView({
                         onMode("declining");
                       }}
                     >
-                      {t("web.stepUp.notYet")}
+                      {t("web.goalStepUp.notYet")}
                     </Button>
                   )
                 )}

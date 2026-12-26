@@ -9,6 +9,7 @@ import dataExport from "./data-export.json";
 import files from "./files.json";
 import goalOutlines from "./goal-outlines.json";
 import goalPages from "./goal-pages.json";
+import goalStepUp from "./goal-step-up.json";
 import goals from "./goals.json";
 import home from "./home.json";
 import knowledge from "./knowledge.json";
@@ -35,6 +36,7 @@ export default {
   files,
   goalOutlines,
   goalPages,
+  goalStepUp,
   goals,
   home,
   knowledge,

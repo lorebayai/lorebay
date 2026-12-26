@@ -193,7 +193,7 @@ export function RequestStepUpClient({
               ? {
                   refusal: {
                     code: "changed",
-                    detail: t("web.stepUp.revisedNotice"),
+                    detail: t("web.requests.stepUp.revisedNotice"),
                   },
                 }
               : {}),
@@ -220,10 +220,15 @@ export function RequestStepUpClient({
       mode,
       refusal: {
         code: "not_recorded",
-        detail: t("web.stepUp.approveUnavailable", {
-          brand: t("brand"),
-          kind: model.kind,
-        }),
+        detail: t(
+          model.kind === "goal"
+            ? "web.goalStepUp.approveUnavailable"
+            : "web.requests.stepUp.approveUnavailable",
+          {
+            brand: t("brand"),
+            kind: model.kind,
+          },
+        ),
       },
     }));
   }
@@ -392,10 +397,15 @@ export function RequestStepUpClient({
               brand: t("brand"),
               kind: model.kind,
             })
-          : t("web.stepUp.approveUnavailable", {
-              brand: t("brand"),
-              kind: model.kind,
-            });
+          : t(
+              model.kind === "goal"
+                ? "web.goalStepUp.approveUnavailable"
+                : "web.requests.stepUp.approveUnavailable",
+              {
+                brand: t("brand"),
+                kind: model.kind,
+              },
+            );
       updateCard(changeId, (state) => ({
         ...state,
         pending: false,
@@ -469,10 +479,15 @@ export function RequestStepUpClient({
             code: outcome.code,
             detail:
               outcome.detail ??
-              t("web.stepUp.approveUnavailable", {
-                brand: t("brand"),
-                kind: model.kind,
-              }),
+              t(
+                model.kind === "goal"
+                  ? "web.goalStepUp.approveUnavailable"
+                  : "web.requests.stepUp.approveUnavailable",
+                {
+                  brand: t("brand"),
+                  kind: model.kind,
+                },
+              ),
             retryAtLabel: outcome.retryAtLabel,
           },
         }));
@@ -555,10 +570,15 @@ export function RequestStepUpClient({
           code: result.code,
           detail:
             refusalText(t, result) ??
-            t("web.stepUp.declineUnavailable", {
-              brand: t("brand"),
-              kind: model.kind,
-            }),
+            t(
+              model.kind === "goal"
+                ? "web.goalStepUp.declineUnavailable"
+                : "web.requests.stepUp.declineUnavailable",
+              {
+                brand: t("brand"),
+                kind: model.kind,
+              },
+            ),
         },
       }));
       return;
@@ -576,10 +596,15 @@ export function RequestStepUpClient({
               detail: outcome.detail,
               messageKey: outcome.messageKey,
             }) ??
-            t("web.stepUp.declineUnavailable", {
-              brand: t("brand"),
-              kind: model.kind,
-            }),
+            t(
+              model.kind === "goal"
+                ? "web.goalStepUp.declineUnavailable"
+                : "web.requests.stepUp.declineUnavailable",
+              {
+                brand: t("brand"),
+                kind: model.kind,
+              },
+            ),
         }));
         return;
       case "changed":
@@ -974,7 +999,12 @@ export function RequestStepUpLost({
         note === "other_account"
           ? t("web.stepUp.signInOtherAccount")
           : note === "other_account_sent"
-            ? t("web.stepUp.signInOtherAccountSent", { kind })
+            ? t(
+                kind === "goal"
+                  ? "web.goalStepUp.signInOtherAccountSent"
+                  : "web.requests.stepUp.signInOtherAccountSent",
+                { kind },
+              )
             : undefined
       }
     />
