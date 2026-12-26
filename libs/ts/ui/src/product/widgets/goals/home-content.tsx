@@ -394,3 +394,7 @@ export function HomeGoals({
     </div>
   );
 }
+
+export function nothingNewText(t: Translate) {
+  return t("ui.homeWidgets.homeGoals.nothingNew");
+}
