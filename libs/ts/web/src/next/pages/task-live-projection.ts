@@ -70,41 +70,51 @@ export function waitingItem(request: OutlineRequest) {
   };
 }
 
-function isGeneratedOutcome(
-  kind: string,
-  decision: string,
-  outcome: string | undefined,
-): boolean {
-  if (!outcome || decision === "answer_request" || decision === "answer_goal")
-    return false;
-  switch (decision) {
-    case "approve_request":
-    case "approve_knowledge":
-    case "approve_goal":
-    case "ok_agent":
-      return outcome === "Approved";
-    case "dismiss_knowledge":
-      return outcome === "Dismissed";
-    case "accept_task":
-      return outcome === "Accepted";
-    case "confirm_goal":
-      return outcome === "Confirmed";
-    case "not_yet_goal":
-      return outcome === "Not yet";
-    case "return_task":
-      return outcome === "Returned";
-    case "decline_request":
-      return outcome === (kind === "question" ? "Dismissed" : "Declined");
-    default:
-      return outcome === "Declined";
+const defaultOutcomeDecisions = new Set([
+  "approve_request",
+  "approve_knowledge",
+  "approve_goal",
+  "dismiss_knowledge",
+  "accept_task",
+  "confirm_goal",
+  "ok_agent",
+  "decline_agent",
+]);
+
+function decidedAnswer({
+  kind,
+  resolution,
+  proposals,
+}: OutlineRequest): string | undefined {
+  const decision = resolution?.decision;
+  if (!decision) return undefined;
+  if (decision === "decline_knowledge") {
+    const closing =
+      proposals.find(
+        (proposal) =>
+          proposal.status === "rejected" &&
+          proposal.decided_at === resolution.resolved_at,
+      ) ?? proposals.find((proposal) => proposal.status === "rejected");
+    return closing?.reject_reason ?? undefined;
   }
+  if (decision === "approve_request" && !resolution.by) {
+    return resolution.outcome || undefined;
+  }
+  if (
+    defaultOutcomeDecisions.has(decision) ||
+    (decision === "decline_request" && kind === "question")
+  ) {
+    return undefined;
+  }
+  return resolution.outcome || undefined;
 }
 
 export function decided(
-  { kind, resolution, decided_by }: OutlineRequest,
+  request: OutlineRequest,
   fallbackMark = "Resolved",
   t?: Translate,
 ) {
+  const { kind, resolution, decided_by } = request;
   const decision = resolution?.decision;
   const decisionKey =
     kind === "question" && decision === "decline_request"
@@ -114,15 +124,10 @@ export function decided(
     decision && t
       ? t("web.tasks.taskPage.liveDecisionMark", { decision: decisionKey })
       : ((decision && verbForRequest({ kind }, decision)) ?? fallbackMark);
-  const rawOutcome = resolution?.outcome;
   return {
     mark,
     by: resolution?.by?.name ?? decided_by,
-    // Suppress only server-generated defaults so an actual answer like "Answered" survives.
-    answer:
-      decision && isGeneratedOutcome(kind, decision, rawOutcome)
-        ? undefined
-        : rawOutcome,
+    answer: decidedAnswer(request),
   };
 }
 
@@ -245,13 +250,24 @@ function shelfFiles(
     );
 }
 
-export function requestWording({ words, verb }: OutlineRequest, t?: Translate) {
+export function requestWording(
+  { words, verb, kind }: OutlineRequest,
+  t?: Translate,
+) {
   if (words && "question" in words) return words.question;
   if (words && "action" in words) return words.action;
   if (words && "version" in words) {
     return t
       ? t("web.tasks.taskPage.liveReviewVersion", { version: words.version })
       : `Review version ${String(words.version)}`;
+  }
+  if (
+    kind === "proposal" ||
+    (words &&
+      "proposals" in words &&
+      words.proposals.some((item) => "target" in item))
+  ) {
+    return t ? t("web.tasks.taskPage.liveProposalTitle") : "Knowledge change";
   }
   return verb;
 }

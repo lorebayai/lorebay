@@ -671,7 +671,6 @@ export function TaskClient({
         onSelectChoice={(choiceKey) => {
           if (choiceKey === selectedChoice) return;
           review.clearCheckRecovery();
-          review.clearConflict();
           review.clearDecidedNow();
           onSelectChoice(choiceKey);
         }}
@@ -679,7 +678,6 @@ export function TaskClient({
         resultsPage={resultsPage}
         onVersionChange={(nextVersion) => {
           review.clearCheckRecovery();
-          review.clearConflict();
           review.clearDecidedNow();
           onVersionChange(nextVersion);
         }}
