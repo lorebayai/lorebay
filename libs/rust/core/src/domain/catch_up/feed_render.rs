@@ -408,7 +408,7 @@ impl Records {
         let keys = rows
             .clone()
             .filter(|row| row.record_kind == "check")
-            .filter_map(|row| Some((row.record_id, row.version_number?)))
+            .filter_map(|row| Some((row.goal_id?, row.version_number?, row.record_id)))
             .collect::<BTreeSet<_>>();
         for chunk in keys.into_iter().collect::<Vec<_>>().chunks(200) {
             let wordings = term_check::Entity::find()
@@ -416,12 +416,12 @@ impl Records {
                 .filter(term_check::Column::GoalId.is_in(self.goals.keys().copied()))
                 .filter(
                     Expr::tuple([
+                        Expr::col(term_check::Column::GoalId),
+                        Expr::col(term_check::Column::Version),
                         Expr::col(term_check::Column::CheckId),
-                        Expr::col(term_check::Column::WordingVersion),
                     ])
                     .in_tuples(chunk.iter().copied()),
                 )
-                .order_by_desc(term_check::Column::Version)
                 .all(access.tx)
                 .await?;
             for wording in wordings {
