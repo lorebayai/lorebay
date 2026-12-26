@@ -290,17 +290,7 @@ impl CallerError {
                 limit,
                 retry_at,
                 ..
-            } => message!(
-                messages,
-                "agent-too-many-writes",
-                agent = Value::Text(agent.clone()),
-                limit = Value::Count(i64::from(*limit)),
-                retry_at = Value::Time {
-                    at: ceil_minute(retry_at.0),
-                    zone: None,
-                    style: TimeStyle::Time,
-                }
-            ),
+            } => agent_write_limit_message(agent, *limit, *retry_at),
             Self::CliConfirmationReplaced { .. } | Self::FreshSignInRequired { .. } => {
                 message!(messages, "core-session-fresh-sign-in-required")
             }
@@ -401,6 +391,20 @@ pub fn cli_sign_in_ended(
             idle = Value::Duration(idle)
         ),
     }
+}
+
+fn agent_write_limit_message(agent: &str, limit: u32, retry_at: ApiTime) -> Message {
+    message!(
+        messages,
+        "agent-too-many-writes",
+        agent = Value::Text(agent.to_owned()),
+        limit = Value::Count(i64::from(limit)),
+        retry_at = Value::Time {
+            at: ceil_minute(retry_at.0),
+            zone: None,
+            style: TimeStyle::Time,
+        }
+    )
 }
 
 pub(super) fn reject_nul<E>(value: &str, error: impl FnOnce() -> E) -> Result<(), E> {
