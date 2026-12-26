@@ -18,7 +18,7 @@ use lorebay_core::{
     NotificationReadCandidate, NotificationReadDecision, RequestNotificationFacts,
     RequestNotificationRead, TenantKind, active_tenant_links_in, identical_questions_in,
     inbox_scope_in, moment_facts, notification_names_in, read_comment_notifications_in,
-    read_inbox_records_by_policy, read_notifications_in, request_notifications_in,
+    read_inbox_records_by_policy, read_notifications_in, read_request_notifications_in,
     savable_exports_in, space_paths_in, waiting_agent_sponsors_in,
 };
 use lorebay_database::{Database, begin_read};
@@ -88,7 +88,15 @@ impl ServerNotificationDirectory {
         let (comments, other): (Vec<_>, Vec<_>) = other
             .into_iter()
             .partition(|c| c.type_key == COMMENT_TYPE_KEY);
-        let mut out = read_notifications_on(tx, &self.web_base, r, &other).await?;
+        let caller = if other.iter().any(is_request_candidate) {
+            self.reader_caller(tx, r).await?
+        } else {
+            None
+        };
+        let access = caller
+            .as_ref()
+            .map(|caller| (tx, self.policy.as_ref(), caller));
+        let mut out = read_notifications_on(tx, &self.web_base, r, &other, access).await?;
         out.extend(self.export_reads(tx, r, &exports).await?);
         if comments.is_empty() {
             return Ok(out);
@@ -300,9 +308,9 @@ impl RecipientDirectory for ServerNotificationDirectory {
             let by_caller = [COMMENT_TYPE_KEY, EXPORT_READY_TYPE_KEY];
             if !cands
                 .iter()
-                .any(|c| by_caller.contains(&c.type_key.as_str()))
+                .any(|c| is_request_candidate(c) || by_caller.contains(&c.type_key.as_str()))
             {
-                return read_notifications_on(self.db(), &self.web_base, r, cands).await;
+                return read_notifications_on(self.db(), &self.web_base, r, cands, None).await;
             }
             let tx = begin_read(self.db()).await?;
             let result = self.read_on(&tx, r, cands).await?;
@@ -450,11 +458,18 @@ impl RecipientDirectory for ServerNotificationDirectory {
     }
 }
 
+type RequestReader<'a> = (&'a DatabaseTransaction, &'a dyn CallerPolicy, &'a Caller);
+
+fn is_request_candidate(candidate: &NotificationCandidate) -> bool {
+    matches!(candidate.kind, NotificationReadKind::Request)
+}
+
 async fn read_notifications_on<C: ConnectionTrait + Sync>(
     conn: &C,
     web_base: &Url,
     r: &NotificationReader,
     cands: &[NotificationCandidate],
+    reader: Option<RequestReader<'_>>,
 ) -> Result<HashMap<Uuid, CurrentNotification>> {
     if cands.is_empty() {
         return Ok(HashMap::new());
@@ -465,7 +480,8 @@ async fn read_notifications_on<C: ConnectionTrait + Sync>(
     }
     let core: Vec<_> = cands.iter().map(core_candidate).collect();
     let mut dec = read_notifications_in(conn, r.tenant_id, r.person_id, &core).await?;
-    let (prepared, mut out) = prepare_requests_on(conn, web_base, r, cands, &mut dec).await?;
+    let (prepared, mut out) =
+        prepare_requests_on(conn, (web_base, reader), r, cands, &mut dec).await?;
     add_request_unresolved_ids(&prepared, &mut dec);
     let ids = unresolved_names(&dec);
     let extra = resolve_names(conn, &ids).await?;
@@ -602,7 +618,7 @@ fn add_request_unresolved_ids(
 
 async fn prepare_requests_on<C: ConnectionTrait + Sync>(
     conn: &C,
-    web_base: &Url,
+    (web_base, reader): (&Url, Option<RequestReader<'_>>),
     r: &NotificationReader,
     cands: &[NotificationCandidate],
     dec: &mut HashMap<Uuid, NotificationReadDecision>,
@@ -623,9 +639,13 @@ async fn prepare_requests_on<C: ConnectionTrait + Sync>(
     let mut out = HashMap::new();
     if !eligible.requests.is_empty() {
         let request_ids: Vec<Uuid> = eligible.requests.iter().map(|(_, id)| *id).collect();
-        let reads =
-            request_notifications_in(conn, web_base.as_str(), tenant_id, person_id, &request_ids)
-                .await?;
+        let reads = match reader {
+            Some((tx, policy, caller)) => {
+                read_request_notifications_in(tx, (policy, caller), web_base.as_str(), &request_ids)
+                    .await?
+            }
+            None => HashMap::new(),
+        };
         for (candidate_id, request_id) in eligible.requests {
             match reads.get(&request_id) {
                 Some(RequestNotificationRead::Open(facts)) => {
@@ -742,6 +762,7 @@ fn map_request_current(
         provenance,
         target_key: facts.target_key,
         target_title: facts.target_title,
+        missing_target: facts.missing_target,
         words: facts.words,
         options: facts.options,
         blocking_since: facts.blocking_since,

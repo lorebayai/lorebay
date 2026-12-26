@@ -4,19 +4,21 @@ use std::time::Duration as StdDuration;
 
 use chrono::{DateTime, Duration, Timelike, Utc};
 use lorebay_core::{
-    ActorChannel, AgentDeparture, ApproveRequestOutcome, AskApproval, AskQuestion, AskedRequest,
-    Caller, CancelTaskInput, CreatedTask, DecidedRequest, Event, FeedFilters, FeedPosition,
-    PageArgument, PageOptions, PersonRequest, PersonRequestError, PersonRequestFilters,
-    PersonRequestStatus, PersonRequestTarget, Position, RequestAnswer, RequestApproval,
-    RequestDecline, SettleHeldDecisionsJob, SpaceRole, TaskCancelCode, TaskCancelReason,
-    TaskChanges, TaskEnding, TaskFailureInput, TaskFinishInput, TaskOutlineContent,
-    TaskOutlineInput, TaskResultDraft, TaskResultInput, WaitingRequestFilters, answer_request,
-    approve_request, ask_approval, ask_question, cancel_task, change_task, decline_request,
+    ActorChannel, AgentDeparture, AllowAll, ApproveRequestOutcome, AskApproval, AskQuestion,
+    AskedRequest, Caller, CallerPolicy, CancelTaskInput, CreatedTask, DecidedRequest, Event,
+    FeedFilters, FeedPosition, PageArgument, PageOptions, PersonRequest, PersonRequestError,
+    PersonRequestFilters, PersonRequestStatus, PersonRequestTarget, Position, RequestAnswer,
+    RequestApproval, RequestDecline, RequestNotificationFacts, RequestNotificationRead,
+    SettleHeldDecisionsJob, SpaceRole, TargetKind, TaskCancelCode, TaskCancelReason, TaskChanges,
+    TaskEnding, TaskFailureInput, TaskFinishInput, TaskOutlineContent, TaskOutlineInput,
+    TaskResultDraft, TaskResultInput, WaitingRequestFilters, answer_request, approve_request,
+    ask_approval, ask_question, cancel_task, change_task, decline_request, delete_task,
     finish_task, list_agent_waiting_requests, list_arrivals, list_feed, list_person_requests,
     list_waiting_requests, plan_task, read_agent_waiting, read_events, read_person_request,
-    read_task_outline, record_pickup_if_needed, record_request_pickup, remove_agent,
-    withdraw_person_request,
+    read_request_notifications_in, read_task_outline, record_pickup_if_needed,
+    record_request_pickup, remove_agent, withdraw_person_request,
 };
+use lorebay_database::begin_read;
 use lorebay_http::PageSizes;
 use lorebay_jobs::{
     InProcessLeases, JobLeases, JobRunner, ProcessRole, RunnerSettings, RunningJobs,
@@ -30,6 +32,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::super::catch_up::{index_change_at, request_event};
+use super::super::declined_duplicates::RefuseReadTarget;
 use super::super::helpers::{
     Fixture, Gates, SPACE, append, browser, change_space_member_role, new_task, target, title,
     wait_for_events, with_postgres, with_sqlite,
@@ -39,6 +42,72 @@ use crate::agent_file_stores::support::FixedClock;
 use crate::request_reads::RequestReadExt;
 use crate::space_hold::hold_for_review;
 use crate::task_claims::StepClock;
+
+#[tokio::test]
+async fn request_notification_names_task_only_to_its_readers() {
+    with_postgres(async |fixture| check_notification_task_name(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| check_notification_task_name(fixture).await.unwrap()).await;
+}
+
+async fn check_notification_task_name(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let bob = person(fixture, "bob").await?;
+    member(fixture, "bob", SpaceRole::Admin).await?;
+    let task = fixture.task("Choose a route").await;
+    let words = "Which route should we take?";
+    let asked = question(
+        fixture,
+        &fixture.agent,
+        &bob,
+        json!({"question": words, "task_id": task.task_id}),
+    )
+    .await?;
+    let request_id = asked.request.details.id.parse()?;
+    let policy = RefuseReadTarget {
+        operation: "get_task",
+        target: task.task_id.expose().clone(),
+        agent_only: false,
+    };
+    let hidden = notification_facts(fixture, (&policy, &bob), request_id).await?;
+    assert_eq!(hidden.target_key.as_deref(), Some(task.key.as_str()));
+    assert_eq!(hidden.target_title, None);
+    assert_eq!(hidden.words, words);
+
+    let owner = &fixture.person;
+    change_space_member_role(&fixture.state, owner, SPACE, "bob", SpaceRole::Viewer).await?;
+    let named = notification_facts(fixture, (&AllowAll, owner), request_id).await?;
+    assert_eq!(named.target_key, hidden.target_key);
+    assert_eq!(
+        named.target_title.as_deref(),
+        Some(task.task_title.as_str())
+    );
+    assert_eq!(named.words, words);
+
+    fixture
+        .state
+        .run_write(async |write| delete_task(write, owner, target(&task)).await)
+        .await?;
+    let gone = notification_facts(fixture, (&AllowAll, owner), request_id).await?;
+    assert_eq!((gone.target_key, gone.target_title), (None, None));
+    assert_eq!(gone.missing_target, Some(TargetKind::Task));
+    assert_eq!(gone.words, words);
+    Ok(())
+}
+
+async fn notification_facts(
+    fixture: &Fixture,
+    reader: (&dyn CallerPolicy, &Caller),
+    request_id: Uuid,
+) -> anyhow::Result<Box<RequestNotificationFacts>> {
+    let tx = begin_read(&fixture.database).await?;
+    let mut reads =
+        read_request_notifications_in(&tx, reader, "https://example.com", &[request_id]).await?;
+    tx.commit().await?;
+    match reads.remove(&request_id) {
+        Some(RequestNotificationRead::Open(facts)) => Ok(facts),
+        _ => anyhow::bail!("expected an open request"),
+    }
+}
 
 #[tokio::test]
 async fn identical_questions_and_request_notifications_report_counts_and_closed() {
