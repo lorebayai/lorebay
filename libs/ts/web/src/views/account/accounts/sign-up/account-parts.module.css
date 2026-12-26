@@ -18,6 +18,14 @@
   text-wrap: balance;
 }
 
+.newAccountNotice {
+  overflow-wrap: anywhere;
+}
+
+.newAccountNotice:empty {
+  display: none;
+}
+
 .noticeLink {
   color: inherit;
   font: inherit;

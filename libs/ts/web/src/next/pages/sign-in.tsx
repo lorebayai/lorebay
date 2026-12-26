@@ -1,6 +1,10 @@
+import { host } from "@host";
+import { getLocale } from "next-intl/server";
+
 import { releasedSurfaces, signUpOffered } from "../../capabilities";
-import { readAccountDiscovery } from "../../server/discovery";
+import { readAccountDiscovery, readDiscovery } from "../../server/discovery";
 import { gate } from "../../server/gate";
+import { slotContext } from "../../slots";
 import { signInAction } from "../actions/sign-in";
 import {
   challengeDelivery,
@@ -62,6 +66,13 @@ const Page = withAuthPageRetry(async function SignInPage() {
       methods={methods}
       emailOnly={emailSignInOnly(discovery)}
       providers={providers}
+      newAccountNotice={
+        providers.length
+          ? host.slots.newAccountNotice?.(
+              slotContext(await readDiscovery(), null, null, await getLocale()),
+            )
+          : undefined
+      }
       notice={singleQuery(url.searchParams, "notice")}
       botCheck={botCheck}
       delivery={botCheck ? await challengeDelivery() : undefined}

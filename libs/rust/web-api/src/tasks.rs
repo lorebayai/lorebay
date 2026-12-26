@@ -1,3 +1,4 @@
+use lorebay_core::RequestRead;
 use std::fmt::{self, Formatter};
 
 use axum::body::Bytes;
@@ -999,10 +1000,10 @@ pub(crate) struct TaskSummaryResponse {
     #[schema(required = true)]
     review_revision: Option<i64>,
     #[schema(required = true)]
-    review_request: Option<TaskWaitingRequestResponse>,
+    review_request: Option<RequestRead<TaskWaitingRequestResponse>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
-    waiting_request: Option<TaskWaitingRequestResponse>,
+    waiting_request: Option<RequestRead<TaskWaitingRequestResponse>>,
     person: String,
     person_id: String,
     #[schema(required = true)]
@@ -1168,14 +1169,14 @@ pub(crate) struct ClaimTaskRequest {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct TaskResponse {
-    waiting_requests: Vec<TaskWaitingRequestResponse>,
+    waiting_requests: Vec<RequestRead<TaskWaitingRequestResponse>>,
     /// True for the sponsor when the task's agent signs in only for private chats.
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     hears_next_chat: Option<bool>,
     #[schema(required = true)]
-    offer: Option<TaskOfferResponse>,
+    offer: Option<RequestRead<TaskOfferResponse>>,
     space: TaskSpaceResponse,
     #[serde(flatten)]
     summary: SpaceTaskSummaryResponse,
@@ -2189,8 +2190,8 @@ impl TryFrom<TaskSummary> for TaskSummaryResponse {
             .review_words(task.review_words)
             .review_reason(task.review_reason)
             .review_revision(task.review_revision)
-            .review_request(task.review_request.map(Into::into))
-            .waiting_request(task.waiting_request.map(Into::into))
+            .review_request(task.review_request.map(|request| request.map(Into::into)))
+            .waiting_request(task.waiting_request.map(|request| request.map(Into::into)))
             .person(task.person)
             .person_id(task.person_id)
             .agent_id(task.agent_id)
@@ -2355,9 +2356,12 @@ impl From<lorebay_core::TaskWaitingRequest> for TaskWaitingRequestResponse {
 }
 
 fn waiting_responses(
-    requests: Vec<lorebay_core::TaskWaitingRequest>,
-) -> Vec<TaskWaitingRequestResponse> {
-    requests.into_iter().map(Into::into).collect()
+    requests: Vec<RequestRead<lorebay_core::TaskWaitingRequest>>,
+) -> Vec<RequestRead<TaskWaitingRequestResponse>> {
+    requests
+        .into_iter()
+        .map(|request| request.map(Into::into))
+        .collect()
 }
 
 fn link_responses(links: Vec<TaskLink>) -> Vec<TaskLinkResponse> {
@@ -2406,7 +2410,7 @@ impl TryFrom<TaskRead> for TaskResponse {
         Ok(Self::builder()
             .checkpoint_count(task.checkpoint_count)
             .waiting_requests(waiting_responses(read.waiting_requests))
-            .offer(read.offer.map(TaskOfferResponse::from))
+            .offer(read.offer.map(|offer| offer.map(TaskOfferResponse::from)))
             .space(TaskSpaceResponse::from(read.space))
             .state_changed_by(task.state_changed_by.clone())
             .state_changed_agent_id(task.state_changed_agent_id.clone())

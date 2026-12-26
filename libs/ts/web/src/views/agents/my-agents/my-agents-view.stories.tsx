@@ -61,7 +61,9 @@ const disconnectBelowRosterThreshold: StoryPlay = async ({
   await userEvent.click(
     page.getByRole("button", { name: "Disconnect Briar…" }),
   );
-  await userEvent.click(page.getByRole("button", { name: "Disconnect Briar" }));
+  await userEvent.click(
+    page.getByRole("button", { name: "Disconnect \u2068Briar\u2069" }),
+  );
 
   await waitFor(async () => {
     await expect(agentRows()).toHaveLength(5);

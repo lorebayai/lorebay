@@ -421,6 +421,22 @@ impl Server {
     }
 
     pub async fn agent_in(&self, name: &str, username: &str, namespace: &str) -> Value {
+        self.agent_in_with_posts(name, username, namespace, false)
+            .await
+    }
+
+    pub async fn posting_agent(&self, name: &str) -> Value {
+        self.agent_in_with_posts(name, &self.username, "team", true)
+            .await
+    }
+
+    async fn agent_in_with_posts(
+        &self,
+        name: &str,
+        username: &str,
+        namespace: &str,
+        posts: bool,
+    ) -> Value {
         let discovery: Value = self
             .client
             .get(format!("{}/v1/discovery", self.url))
@@ -462,6 +478,7 @@ impl Server {
                 client["client_id"].as_str().unwrap(),
                 &resource,
                 person["access_token"].as_str().unwrap(),
+                posts,
             )
             .await;
         let tokens = self
@@ -533,7 +550,13 @@ impl Server {
         }
     }
 
-    async fn approve_agent(&self, client: &str, resource: &str, bearer: &str) -> String {
+    async fn approve_agent(
+        &self,
+        client: &str,
+        resource: &str,
+        bearer: &str,
+        posts: bool,
+    ) -> String {
         let request = json!({"client_id":client,"redirect_uri":REDIRECT,"response_type":"code",
             "code_challenge":CHALLENGE,"code_challenge_method":"S256","resource":resource});
         let mut query_string = form_urlencoded::Serializer::new(String::new());
@@ -557,7 +580,7 @@ impl Server {
             .internal_json(
                 Method::POST,
                 &format!("/v1/namespaces/{namespace}/sign-ins"),
-                json!({"request":request,"decision":"connect","posts":false}),
+                json!({"request":request,"decision":"connect","posts":posts}),
                 Some(bearer),
             )
             .await;
