@@ -88,6 +88,8 @@ export function MemberRoster({
         className={styles.rows}
         aria-label={t("web.people.memberRoster.members")}
         data-phone={phone || undefined}
+        data-list-keys="li"
+        data-list-opener="a[data-member-id]"
       >
         {members.map((member) => {
           const href = memberHref(namespace, member, navigation);

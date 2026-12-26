@@ -43,6 +43,7 @@ import {
   FrameWebBase,
   type AppFrameProps,
 } from "../../../../shell/app-frame";
+import { listStep } from "../../../../shell/list-keys";
 import { useBackStep } from "../../../../shell/back-step";
 import { HoldMove } from "../../../../shell/hold-move";
 import {
@@ -1037,10 +1038,7 @@ function InboxContent(projection: InboxViewProps) {
         if (!target) return true;
       }
     }
-    const newIndex = Math.min(
-      rowNavigation.length - 1,
-      Math.max(0, index + (key === "j" ? 1 : -1)),
-    );
+    const newIndex = listStep(index, key, rowNavigation.length);
     target ??= rowNavigation[newIndex];
     if (!target) return false;
     setCues(new Set());

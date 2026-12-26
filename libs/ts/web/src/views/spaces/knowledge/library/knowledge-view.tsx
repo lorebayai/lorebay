@@ -31,7 +31,13 @@ import { Dock, SpacePageLoading } from "@lorebay/ui/space-list";
 import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
 import { PathBar, Spine } from "@lorebay/ui/spine";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
-import { useContext, useLayoutEffect, useRef, useState } from "react";
+import {
+  useContext,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   CommentsPanel,
   commentLauncher,
@@ -75,6 +81,19 @@ import styles from "./knowledge-view.module.css";
 
 const readingMinWidth = 410;
 
+export type KnowledgeFocusRequest = {
+  spaceId?: string;
+  path?: string;
+  entryId?: string;
+  id?: string;
+  column?: string;
+};
+
+export type KnowledgeFocusStore = {
+  read: () => KnowledgeFocusRequest | undefined;
+  write: (request: KnowledgeFocusRequest | undefined) => void;
+};
+
 export interface KnowledgeViewProps extends SceneNavigation {
   root: Folder;
   location: Location;
@@ -115,6 +134,7 @@ export interface KnowledgeViewProps extends SceneNavigation {
   entryEditDock?: boolean;
   spacePageLayout?: boolean;
   provenanceOpen?: boolean;
+  focusStore?: KnowledgeFocusStore;
   onLocation: (location: Location) => void;
   onRetry?: () => void;
   onQuery: (query: string) => void;
@@ -293,7 +313,13 @@ function KnowledgeLibrary(
     setContextOpening(undefined);
   const pageRef = useRef<HTMLElement>(null);
   const trailRef = useRef<HTMLDivElement>(null);
-  const focus = useRef<{ id?: string; column?: string } | undefined>(undefined);
+  const localFocus = useRef<KnowledgeFocusRequest | undefined>(undefined);
+  const { focusStore } = props;
+  const readFocus = () => (focusStore ? focusStore.read() : localFocus.current);
+  const writeFocus = (request: KnowledgeFocusRequest | undefined) => {
+    if (focusStore) focusStore.write(request);
+    else localFocus.current = request;
+  };
   const [opened, setOpened] = useState(0);
   const [width, setWidth] = useState(0);
   const [manualCopy, setManualCopy] = useState<string>();
@@ -367,10 +393,18 @@ function KnowledgeLibrary(
   }, [invalidAddress]);
 
   function focusRow() {
-    const request = focus.current;
-    focus.current = undefined;
+    const request = readFocus();
+    if (!request) return;
+    if (request.spaceId !== undefined && request.spaceId !== spaceId) {
+      writeFocus(undefined);
+      return;
+    }
+    if (request.path !== undefined && request.path !== pathKey) return;
+    if (request.entryId !== undefined && request.entryId !== location.entryId)
+      return;
+    writeFocus(undefined);
     const trail = trailRef.current;
-    if (!request || !trail) return;
+    if (!trail) return;
     const columns = Array.from(
       trail.querySelectorAll<HTMLElement>("[data-column]"),
     );
@@ -390,7 +424,13 @@ function KnowledgeLibrary(
     ).focus();
   }
 
-  useLayoutEffect(focusRow, [pathKey, location.entryId, searching]);
+  const syncFocus = useEffectEvent(() => {
+    focusRow();
+  });
+
+  useLayoutEffect(() => {
+    syncFocus();
+  }, [pathKey, location.entryId, searching, spaceId]);
 
   const shownEntry = useRef<string>(undefined);
   const noticed = props.pageNotice ?? Boolean(props.spaceBanner);
@@ -428,11 +468,23 @@ function KnowledgeLibrary(
     "and",
   );
 
-  function onEntry(id: string) {
+  function onEntry(id: string, keyboard = true) {
     const address = entryAddress(root, id);
     if (address) {
       if (id === location.entryId) setOpened((count) => count + 1);
-      if (id !== location.entryId || query) focus.current = { id };
+      if (!keyboard) {
+        writeFocus(undefined);
+      } else if (id !== location.entryId || query) {
+        writeFocus({
+          spaceId,
+          path: (at.entries.find((item) => item.id === id)?.canonicalPath
+            ? path
+            : address.path
+          ).join("/"),
+          entryId: id,
+          id,
+        });
+      }
       if (query) onQuery("");
       const projected = at.entries.find(
         (item) => item.id === id,
@@ -442,20 +494,30 @@ function KnowledgeLibrary(
   }
 
   function step(depth: number, keyboard = false) {
-    if (keyboard)
-      focus.current = { id: depth < path.length ? path[depth] : entry?.id };
+    const nextPath = path.slice(0, depth);
+    writeFocus(
+      keyboard
+        ? {
+            spaceId,
+            path: nextPath.join("/"),
+            id: depth < path.length ? path[depth] : entry?.id,
+          }
+        : undefined,
+    );
     if (depth !== path.length && !phone) prepareMotion(-1, keyboard);
     onLocation({
-      path: path.slice(0, depth),
+      path: nextPath,
       order: depth === path.length ? order : undefined,
     });
   }
 
   function stepInto(depth: number) {
-    focus.current = {
+    writeFocus({
+      spaceId,
+      path: pathKey,
       id: path[depth + 1] ?? entry?.id,
       column: levels[depth + 1]?.id,
-    };
+    });
     focusRow();
   }
 
@@ -675,14 +737,15 @@ function KnowledgeLibrary(
   ) {
     if (!rowHref(folder, depth, item)) return;
     if (item.kind === "folder") {
-      focus.current = keyboard ? {} : undefined;
+      const nextPath = [...path.slice(0, depth), item.id];
+      writeFocus(keyboard ? { spaceId, path: nextPath.join("/") } : undefined);
       if (path[depth] !== item.id || depth + 1 !== path.length) {
         if (!phone) prepareMotion(1, keyboard);
       } else if (!entry) {
         focusRow();
         if (!props.entryEditor) return;
       }
-      onLocation({ path: [...path.slice(0, depth), item.id] });
+      onLocation({ path: nextPath });
       return;
     }
     const closing = phone && item.id === entry?.id;
@@ -692,9 +755,19 @@ function KnowledgeLibrary(
         ({ id, canonicalPath }) => id === item.id && canonicalPath,
       )
     ) {
-      onEntry(item.id);
+      onEntry(item.id, keyboard);
       return;
     }
+    writeFocus(
+      keyboard
+        ? {
+            spaceId,
+            path: path.slice(0, depth).join("/"),
+            entryId: closing ? undefined : item.id,
+            id: item.id,
+          }
+        : undefined,
+    );
     onLocation({
       path: path.slice(0, depth),
       entryId: closing ? undefined : item.id,
@@ -928,7 +1001,12 @@ function KnowledgeLibrary(
               }}
             />
           )}
-          <ul className={styles.resultRows} data-phone={phone || undefined}>
+          <ul
+            className={styles.resultRows}
+            data-phone={phone || undefined}
+            data-list-keys="li"
+            data-list-opener="[data-trail-row]"
+          >
             {results.map(({ entry: item, place, snippet }) => (
               <li key={item.id}>
                 <TrailRow
@@ -936,8 +1014,7 @@ function KnowledgeLibrary(
                   phone={phone}
                   note={`${place || t("web.library.view.everything")}${snippet ? ` · ${isolate(snippet)}` : ""}`}
                   onOpen={(keyboard) => {
-                    focus.current = keyboard ? { id: item.id } : undefined;
-                    onEntry(item.id);
+                    onEntry(item.id, keyboard);
                   }}
                 />
               </li>

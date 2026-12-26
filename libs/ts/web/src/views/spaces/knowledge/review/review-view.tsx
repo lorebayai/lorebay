@@ -477,7 +477,11 @@ function KnowledgeReview({
         data-single={!current || undefined}
         data-empty={(!queue.length && !current) || undefined}
       >
-        <div className={css.queue}>
+        <div
+          className={css.queue}
+          data-list-keys="[data-queue-entry]"
+          data-list-opener="[data-queue-row]"
+        >
           {!queue.length && !current && (
             <PageListState
               title={t("web.knowledge.reviewView.emptyTitle")}

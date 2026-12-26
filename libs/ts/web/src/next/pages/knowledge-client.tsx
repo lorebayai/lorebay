@@ -79,7 +79,11 @@ import {
   historyActionsFor,
   type EntryDialog,
 } from "../../views/spaces/knowledge/editor/entry-workflow";
-import { KnowledgeView } from "../../views/spaces/knowledge/library/knowledge-view";
+import {
+  KnowledgeView,
+  type KnowledgeFocusRequest,
+  type KnowledgeFocusStore,
+} from "../../views/spaces/knowledge/library/knowledge-view";
 import {
   entriesIn,
   folderPathLabel,
@@ -245,6 +249,7 @@ function buildEntryPath(
 type WorkspaceProps = Omit<KnowledgeClientProps, "resolved" | "address"> & {
   resolved: ResolvedKnowledge;
   gone: boolean;
+  focusStore: KnowledgeFocusStore;
 };
 
 export function KnowledgeClient({
@@ -253,6 +258,16 @@ export function KnowledgeClient({
   ...props
 }: KnowledgeClientProps) {
   const { scene, reviewMode, focusedRequestKey } = props;
+  const focusRequestRef = useRef<KnowledgeFocusRequest | undefined>(undefined);
+  const focusStore = useMemo<KnowledgeFocusStore>(
+    () => ({
+      read: () => focusRequestRef.current,
+      write: (request) => {
+        focusRequestRef.current = request;
+      },
+    }),
+    [],
+  );
   const [held, setHeld] = useState(resolved && { resolved, address });
   if (resolved && held?.resolved !== resolved) setHeld({ resolved, address });
   const shown =
@@ -279,6 +294,7 @@ export function KnowledgeClient({
       {...props}
       resolved={shown}
       gone={!resolved}
+      focusStore={focusStore}
     />
   );
 }
@@ -309,6 +325,7 @@ function KnowledgeWorkspace({
   today,
   needsTool,
   hostBanner,
+  focusStore,
 }: WorkspaceProps) {
   const t = useTranslations();
   const format = useFormats();
@@ -1599,6 +1616,7 @@ function KnowledgeWorkspace({
         spaceName={spaceName}
         root={resolved.root}
         edge={readOnly ? "readonly" : undefined}
+        focusStore={focusStore}
         personalContext={
           personalContext && contextSource
             ? { ...personalContext, source: contextSource }

@@ -494,6 +494,8 @@ export function AllList({
       ref={listRef}
       className={css.activityList}
       data-phone={phone || undefined}
+      data-list-keys="li"
+      data-list-opener="a[href], button[data-all-row]"
     >
       {[...days].map(([day, records]) => (
         <section key={day} aria-label={day}>

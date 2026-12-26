@@ -293,6 +293,7 @@ export function Column({
       aria-label={root ? t("ui.knowledge.column.knowledgeFolders") : name}
       onKeyDown={move}
       data-column=""
+      data-list-keys="[data-trail-row]"
       data-phone={phone || undefined}
       data-tight={tight || undefined}
       tabIndex={-1}

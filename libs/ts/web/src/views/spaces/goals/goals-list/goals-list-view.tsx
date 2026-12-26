@@ -798,7 +798,12 @@ function ScopedGoalsList({
     </Button>
   );
   const listBody = (
-    <div ref={orderList} className={css.list}>
+    <div
+      ref={orderList}
+      className={css.list}
+      data-list-keys="[data-space-list-row]"
+      data-list-opener="a[href], button"
+    >
       {state === "error" ? (
         <PageListState
           title={t("web.goalPages.list.loadErrorTitle")}

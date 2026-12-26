@@ -1463,7 +1463,12 @@ export function MyAgentsView({
                       )}
                     </div>
                   ) : (
-                    <ul className={styles.list} role="list">
+                    <ul
+                      className={styles.list}
+                      role="list"
+                      data-list-keys="[data-roster-row]"
+                      data-list-opener="[data-agent-opener]"
+                    >
                       {rosterRows}
                     </ul>
                   )}
