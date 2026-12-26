@@ -27,6 +27,7 @@ pub enum TaskStateHint {
     CreateNew,
     EndInstead,
     FinishedNotCancelable,
+    GoalInactive,
     WaitingDerived,
 }
 
@@ -745,6 +746,11 @@ fn invalid_state_message(state: &str, hint: TaskStateHint) -> Message {
         TaskStateHint::EndInstead => message!(
             messages,
             "core-task-state-invalid-working-planned",
+            state = state
+        ),
+        TaskStateHint::GoalInactive => message!(
+            messages,
+            "core-task-state-invalid-goal-inactive",
             state = state
         ),
     }

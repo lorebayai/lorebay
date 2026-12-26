@@ -317,9 +317,11 @@ export function ProfileEditor({
           {field === "email" && (
             <FieldDescription>
               {t(
-                confirmBoth
+                confirmBoth === true
                   ? "web.account.profile.editor.emailDescriptionBoth"
-                  : "web.account.profile.editor.emailDescriptionOne",
+                  : confirmBoth === false
+                    ? "web.account.profile.editor.emailDescriptionOne"
+                    : "web.account.profile.editor.emailDescriptionNeutral",
               )}
             </FieldDescription>
           )}
@@ -355,9 +357,11 @@ export function ProfileEditor({
         >
           {field === "email"
             ? t(
-                confirmBoth
+                confirmBoth === true
                   ? "web.account.profile.editor.sendLinks"
-                  : "web.account.profile.editor.sendLink",
+                  : confirmBoth === false
+                    ? "web.account.profile.editor.sendLink"
+                    : "web.account.profile.editor.sendConfirmation",
               )
             : t("web.account.profile.editor.save")}
         </Button>

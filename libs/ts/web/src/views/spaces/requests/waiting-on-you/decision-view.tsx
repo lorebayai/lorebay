@@ -443,12 +443,16 @@ function stepUpHandoffHref(
   );
 }
 
-/** A confirmation that needs a step-up this server doesn't offer, so only "Not yet…" stays. */
-export function confirmBlocked(request: Request, navigation: RouteNavigation) {
+/** A confirmation with no step-up page to go to, so only "Not yet…" stays. */
+export function confirmBlocked(
+  request: Request,
+  navigation: RouteNavigation,
+  base = "",
+) {
   return (
     request.goalAction === "confirm" &&
     needsStepUp(request) &&
-    !isReleased("step_up", navigation.released)
+    !stepUpHandoffHref(base, request, navigation)
   );
 }
 
