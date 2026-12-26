@@ -331,7 +331,10 @@ export async function startBackend(
       counts.namespace++;
       return json({ items: [{ ...namespace, waiting: 0 }], next_cursor: null });
     }
-    if (path === "/v1/namespaces/sample-team") {
+    const isNamespace = (suffix = "") =>
+      path === `/v1/namespaces/${namespace.slug}${suffix}` ||
+      path === `/v1/namespaces/${namespace.id}${suffix}`;
+    if (isNamespace()) {
       counts.namespace++;
       return json({
         ...namespace,
@@ -349,7 +352,7 @@ export async function startBackend(
         ],
       });
     }
-    if (path === "/v1/namespaces/sample-team/spaces")
+    if (isNamespace("/spaces"))
       return json({
         items: ["first", "second"].map((slug) => ({
           id: slug,
@@ -370,8 +373,7 @@ export async function startBackend(
         })),
         next_cursor: null,
       });
-    if (path === "/v1/namespaces/sample-team/requests")
-      return json({ counts: {} });
+    if (isNamespace("/requests")) return json({ counts: {} });
     if (path === "/v1/fixture") return json({ counter: ++counts.payload });
     if (path === "/v1/fixture/extra") {
       if (state.extraProblem !== undefined) {
@@ -380,7 +382,7 @@ export async function startBackend(
       }
       return json({ counter: ++counts.extra });
     }
-    if (path === "/v1/namespaces/sample-team/changes") {
+    if (isNamespace("/changes")) {
       response.writeHead(200, {
         "Content-Type": "text/event-stream",
         "Cache-Control": "no-cache",
