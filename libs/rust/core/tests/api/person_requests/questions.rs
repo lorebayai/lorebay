@@ -1,4 +1,5 @@
 use crate::agent_file_stores::support::FixedClock;
+use crate::request_reads::RequestReadExt;
 use crate::space_hold::hold_for_review;
 use crate::task_claims::StepClock;
 use anyhow::Context;
@@ -489,9 +490,17 @@ async fn asking(fixture: &Fixture) -> anyhow::Result<()> {
     assert_eq!(waiting.task.state.as_str(), "waiting");
     assert!(waiting.task.state_reason.is_none());
     assert_eq!(waiting.waiting_requests.len(), 1);
-    assert_eq!(waiting.waiting_requests[0].id, asked.request.details.id);
     assert_eq!(
-        waiting.waiting_requests[0].waits_on.as_ref().unwrap().name,
+        waiting.waiting_requests[0].expect_full().id,
+        asked.request.details.id
+    );
+    assert_eq!(
+        waiting.waiting_requests[0]
+            .expect_full()
+            .waits_on
+            .as_ref()
+            .unwrap()
+            .name,
         "bob"
     );
     assert!(
@@ -511,7 +520,7 @@ async fn asking(fixture: &Fixture) -> anyhow::Result<()> {
         waiting
             .waiting_requests
             .iter()
-            .map(|request| request.id.as_str())
+            .map(|request| request.expect_full().id.as_str())
             .collect::<Vec<_>>(),
         [
             asked.request.details.id.as_str(),
@@ -709,7 +718,10 @@ async fn decisions_and_stale(fixture: &Fixture) -> anyhow::Result<()> {
     let first = answer(fixture, &bob, &id, picked.clone()).await?;
     let waiting = fixture.read(&task).await;
     assert_eq!(waiting.task.state.as_str(), "waiting");
-    assert_eq!(waiting.waiting_requests[0].id, approval.request.details.id);
+    assert_eq!(
+        waiting.waiting_requests[0].expect_full().id,
+        approval.request.details.id
+    );
     fixture
         .state
         .run_write(async |write| {
@@ -2368,7 +2380,8 @@ async fn assert_done_task_requests(
             .read
             .waiting_requests
             .iter()
-            .all(|request| !request.blocking && request.id != approval.request.details.id)
+            .all(|request| !request.expect_full().blocking
+                && request.expect_full().id != approval.request.details.id)
     );
     for id in [&q.request.details.id, &linked.request.details.id] {
         let read = read_person_request(&fixture.state, &fixture.person, SPACE, id).await?;
@@ -2438,15 +2451,24 @@ async fn task_read_order(fixture: &Fixture) -> anyhow::Result<()> {
     let working = fixture.read(&task).await;
     assert_eq!(working.task.state, lorebay_core::TaskState::Working);
     assert_eq!(working.waiting_requests.len(), 1);
-    assert_eq!(working.waiting_requests[0].id, q.request.details.id);
-    assert!(!working.waiting_requests[0].blocking);
+    assert_eq!(
+        working.waiting_requests[0].expect_full().id,
+        q.request.details.id
+    );
+    assert!(!working.waiting_requests[0].expect_full().blocking);
     let app = approval(fixture, &fixture.agent, &fixture.person, Some(&task)).await?;
     let waiting = fixture.read(&task).await;
     assert_eq!(waiting.task.state, lorebay_core::TaskState::Waiting);
-    assert_eq!(waiting.waiting_requests[0].id, app.request.details.id);
-    assert!(waiting.waiting_requests[0].blocking);
-    assert_eq!(waiting.waiting_requests[1].id, q.request.details.id);
-    assert!(!waiting.waiting_requests[1].blocking);
+    assert_eq!(
+        waiting.waiting_requests[0].expect_full().id,
+        app.request.details.id
+    );
+    assert!(waiting.waiting_requests[0].expect_full().blocking);
+    assert_eq!(
+        waiting.waiting_requests[1].expect_full().id,
+        q.request.details.id
+    );
+    assert!(!waiting.waiting_requests[1].expect_full().blocking);
     Ok(())
 }
 

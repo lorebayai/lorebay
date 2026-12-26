@@ -1,3 +1,4 @@
+use crate::request_reads::RequestReadExt;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -822,7 +823,12 @@ async fn settles(fixture: &Fixture) -> anyhow::Result<()> {
         None,
     )
     .await?;
-    assert!(waiting.items.iter().any(|request| request.id == id));
+    assert!(
+        waiting
+            .items
+            .iter()
+            .any(|request| request.expect_full().id == id)
+    );
     let jobs = settlement_job_with(fixture, state.clone()).await?;
     let resolved = settled_read(&state, &caller, &id, "settled").await?;
     jobs.stop().await;
@@ -950,7 +956,11 @@ async fn waiting_task_order(
     let read = read_task_by_id(state, caller, task.task_id.expose(), None).await?;
     assert_eq!(read.task.state, TaskState::Waiting);
     assert!(read.task.claim.is_none());
-    assert!(read.waiting_requests.iter().any(|request| request.id == id));
+    assert!(
+        read.waiting_requests
+            .iter()
+            .any(|request| request.expect_full().id == id)
+    );
     let waiting = list_task_groups(
         state,
         caller,

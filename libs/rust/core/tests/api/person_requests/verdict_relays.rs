@@ -1,3 +1,4 @@
+use crate::request_reads::RequestReadExt;
 use lorebay_core::{
     AcceptTaskInput, ActorChannel, Caller, DecisionTarget, NotMeRead, NotMeRequestInput,
     PersonRequestError, PersonRequestTarget, ReturnTaskInput, SpaceRole, TaskEnding,
@@ -229,7 +230,14 @@ fn assert_relayed_event(
                 && e.metadata.get("decision") == Some(&json!(decision))
         })
         .unwrap();
-    let req_id = &task.read.task.review_request.as_ref().unwrap().id;
+    let req_id = &task
+        .read
+        .task
+        .review_request
+        .as_ref()
+        .unwrap()
+        .expect_full()
+        .id;
     let mut expected = expected_recipients.to_vec();
     expected.sort();
     assert_eq!(ev.recipients, expected);
@@ -265,7 +273,14 @@ async fn void_events(fixture: &Fixture) {
     void_decision(
         &state,
         &fixture.person,
-        &reopened.read.task.review_request.as_ref().unwrap().id,
+        &reopened
+            .read
+            .task
+            .review_request
+            .as_ref()
+            .unwrap()
+            .expect_full()
+            .id,
         &reopened_v.verdict.id,
     )
     .await;
@@ -282,7 +297,14 @@ async fn void_events(fixture: &Fixture) {
     void_decision(
         &state,
         &fixture.person,
-        &standing.read.task.review_request.as_ref().unwrap().id,
+        &standing
+            .read
+            .task
+            .review_request
+            .as_ref()
+            .unwrap()
+            .expect_full()
+            .id,
         &standing_v.verdict.id,
     )
     .await;
@@ -355,6 +377,7 @@ async fn verdict_states(fixture: &Fixture) {
         .review_request
         .as_ref()
         .unwrap()
+        .expect_full()
         .id
         .as_str();
     void_decision(&state, &fixture.person, voided_req, &voided_v.verdict.id).await;
@@ -371,7 +394,17 @@ async fn verdict_states(fixture: &Fixture) {
     let voided_target = decision_target(&voided, &voided_v.verdict.id);
     let direct_target = decision_target(&direct, &direct_v.verdict.id);
     let missing = DecisionTarget::Request {
-        request_id: Uuid::parse_str(&avail.read.task.review_request.as_ref().unwrap().id).unwrap(),
+        request_id: Uuid::parse_str(
+            &avail
+                .read
+                .task
+                .review_request
+                .as_ref()
+                .unwrap()
+                .expect_full()
+                .id,
+        )
+        .unwrap(),
         decision_id: Uuid::now_v7(),
     };
     assert_verdict_states(
@@ -384,7 +417,17 @@ async fn verdict_states(fixture: &Fixture) {
 
 fn decision_target(task: &TaskWrite, decision: &str) -> DecisionTarget {
     DecisionTarget::Request {
-        request_id: Uuid::parse_str(&task.read.task.review_request.as_ref().unwrap().id).unwrap(),
+        request_id: Uuid::parse_str(
+            &task
+                .read
+                .task
+                .review_request
+                .as_ref()
+                .unwrap()
+                .expect_full()
+                .id,
+        )
+        .unwrap(),
         decision_id: Uuid::parse_str(decision).unwrap(),
     }
 }
@@ -456,6 +499,7 @@ async fn delete_relayed_tasks(fixture: &Fixture) {
         .review_request
         .as_ref()
         .unwrap()
+        .expect_full()
         .id
         .clone();
 

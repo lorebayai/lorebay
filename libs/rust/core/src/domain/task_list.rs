@@ -397,7 +397,7 @@ async fn conceal_summaries(
     space: Option<Uuid>,
     tasks: &mut [TaskSummary],
 ) -> Result<(), TaskError> {
-    let words = super::tasks::task_request_words((state, handle.transaction()), caller).await?;
+    let words = task_request_words((state, handle.transaction()), caller).await?;
     if let (Some(space), Some(words)) = (space, words) {
         let slug = space_identity(handle.transaction(), &space.to_string())
             .await?

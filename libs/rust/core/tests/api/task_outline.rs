@@ -1,3 +1,4 @@
+use crate::request_reads::RequestReadExt;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -222,7 +223,7 @@ async fn check_waiting_children(fixture: &Fixture) {
     let waits = children
         .iter()
         .map(|child| {
-            let wait = child.waiting_request.as_ref().unwrap();
+            let wait = child.waiting_request.as_ref().unwrap().expect_full();
             assert_eq!(wait.waits_on.as_ref().unwrap().id, fixture.person.person_id);
             (child.task_id.expose().as_str(), wait.id.as_str())
         })
@@ -478,7 +479,7 @@ fn assert_to_review(summary: &TaskSummary, reviewer: &str) {
     assert_eq!(summary.review_words.as_deref(), Some("to review"));
     assert_eq!(summary.review_revision, Some(0));
     assert_eq!(summary.group, Some(TaskGroup::ToReview));
-    let request = summary.review_request.as_ref().unwrap();
+    let request = summary.review_request.as_ref().unwrap().expect_full();
     assert_eq!(request.waits_on.as_ref().unwrap().id, reviewer);
 }
 

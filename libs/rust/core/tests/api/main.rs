@@ -1,3 +1,4 @@
+use crate::request_reads::RequestReadExt;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::SystemTime;
@@ -113,6 +114,7 @@ mod person_requests;
 mod personal_context;
 #[expect(clippy::unwrap_used, reason = "pin assertions fail the API scenario")]
 mod pins;
+mod request_reads;
 #[expect(
     clippy::unwrap_used,
     reason = "assertion failures fail the name index scenarios"
@@ -2821,6 +2823,7 @@ async fn review_task_core_flow(fixture: &helpers::Fixture) {
         .review_request
         .as_ref()
         .unwrap()
+        .expect_full()
         .waits_on
         .as_ref()
         .unwrap()
@@ -2834,6 +2837,7 @@ async fn review_task_core_flow(fixture: &helpers::Fixture) {
         .review_request
         .as_ref()
         .unwrap()
+        .expect_full()
         .waits_on
         .as_ref()
         .unwrap()

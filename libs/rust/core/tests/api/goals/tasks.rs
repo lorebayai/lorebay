@@ -1,3 +1,4 @@
+use crate::request_reads::RequestReadExt;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -520,7 +521,7 @@ async fn assert_undoable_parity(f: &Fixture, waiting: &CreatedTask, req: &AskedR
     let open_keys: Vec<_> = waiting_task
         .waiting_requests
         .into_iter()
-        .map(|r| r.key)
+        .map(|r| r.expect_full().key.clone())
         .collect();
     let goal_q_keys: Vec<_> = after.work.questions.into_iter().map(|q| q.key).collect();
     assert_eq!(goal_q_keys, open_keys);
