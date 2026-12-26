@@ -45,28 +45,27 @@ disclosure that opens:
 ├─────────────────────────┬────────────────────────────────────────────────┤
 │ [Search routes…      ]  │ An unsupported method returns 405…             │
 │                         │                                                │
-│ DISCOVERY               │ DISCOVERY                                      │
-│ /v1                     │ ┌────────────────────────────────────────────┐ │
-│   GET /discovery        │ │ GET  /v1/discovery            No sign-in › │ │
-│   GET /openapi.json     │ │ Public server capabilities and bases       │ │
-│                         │ └────────────────────────────────────────────┘ │
-│ AGENTS                  │                                                │
-│ /v1/namespaces          │ AGENTS                                         │
-│ /{namespace}            │ ┌────────────────────────────────────────────┐ │
-│   GET  /agents          │ │ GET  /v1/namespaces/{namespace}/agents   ⌄ │ │
-│   GET  /agents/{agent}  │ │ List agents in a namespace                 │ │
-│   POST /agents/{agent}  │ │                                            │ │
-│        /disconnect      │ │ ARGUMENTS                                  │ │
-│   DELETE /spaces/{space}│ │ limit   query   integer   Page size        │ │
-│          /agents/{agent}│ │ cursor  query   string    Pagination token │ │
-│                         │ │                                            │ │
-│                         │ │ ANSWERS                                    │ │
-│                         │ │ 200  application/json  { items, next_cur…} │ │
-│                         │ │                                            │ │
+│ AGENTS                  │ AGENTS                                         │
+│ /v1/namespaces          │ ┌────────────────────────────────────────────┐ │
+│ /{namespace}            │ │ GET  /v1/namespaces/{namespace}/agents/… ⌄ │ │
+│   GET  /agents/{agent}  │ │ List arrivals for an agent                 │ │
+│        /arrivals        │ │                                            │ │
+│   GET  /agents/{agent}  │ │ ARGUMENTS                                  │ │
+│        /prompt          │ │ agent   path    string    Agent ID or name │ │
+│   GET  /agents/{agent}  │ │                                            │ │
+│        /session-start   │ │ ANSWERS                                    │ │
+│   DELETE /spaces/{space}│ │ 200  application/json  { items, next_cur…} │ │
+│          /agents/{agent}│ │                                            │ │
 │                         │ │ PROBLEM CODES                              │ │
-│                         │ │ 401  auth.unauthorized                     │ │
-│                         │ │ 401  session.ended                         │ │
-│                         │ │ 500  server.internal                       │ │
+│ DISCOVERY               │ │ 401  auth.unauthorized                     │ │
+│   GET /v1/discovery     │ │ 403  agent.declined                        │ │
+│                         │ │ 404  not_found.generic                     │ │
+│                         │ └────────────────────────────────────────────┘ │
+│                         │                                                │
+│                         │ DISCOVERY                                      │
+│                         │ ┌────────────────────────────────────────────┐ │
+│                         │ │ GET  /v1/discovery            No sign-in › │ │
+│                         │ │ Public server capabilities and bases       │ │
 │                         │ └────────────────────────────────────────────┘ │
 └─────────────────────────┴────────────────────────────────────────────────┘
 ```
@@ -75,8 +74,6 @@ Stories in Storybook:
 
 - API reference
 - API reference on a phone
-- Long paths
-- Long paths on a phone
 
 ## API reference on a phone
 
