@@ -3296,6 +3296,7 @@ pub enum WriteOperation {
     AskApproval,
     AskQuestion,
     BindAgentSession,
+    BindGoal,
     CancelTask,
     ChangeAccountStop,
     ChangeAppearance,

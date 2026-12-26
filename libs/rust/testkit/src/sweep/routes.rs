@@ -12,6 +12,22 @@ use super::{Ledger, record, text};
 // The dynamic OpenAPI gate below catches documented additions missing from this table.
 pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     (
+        "GET",
+        "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/bearings",
+    ),
+    (
+        "GET",
+        "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/dead-ends",
+    ),
+    (
+        "GET",
+        "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/done-condition",
+    ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/bind",
+    ),
+    (
         "PATCH",
         "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}",
     ),
@@ -893,6 +909,8 @@ fn namespace_payload(
         request.json(&json!({"reason":"Not needed","confirm":true}))
     } else if *method == Method::POST && template.ends_with("/goals/{goal}/not-yet") {
         request.json(&json!({"reason":"foreign not yet"}))
+    } else if *method == Method::POST && template.ends_with("/goals/{goal}/bind") {
+        request.json(&json!({"goal_mode":"Foreign goal mode"}))
     } else if *method == Method::POST && template.ends_with("/goals/{goal}/release") {
         request.json(&json!({"reason":"foreign release"}))
     } else if template.ends_with("/findings") {

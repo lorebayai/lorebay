@@ -384,7 +384,7 @@ fn refusal_cases<'a>(
     ]
 }
 
-async fn goal_parent(state: &LibraryState, caller: &Caller, name: &str) -> CreatedTask {
+pub(super) async fn goal_parent(state: &LibraryState, caller: &Caller, name: &str) -> CreatedTask {
     let mut item = NewTask::builder().title(title(name)).build();
     item.goal = Some("G-1".to_owned());
     state
@@ -393,7 +393,7 @@ async fn goal_parent(state: &LibraryState, caller: &Caller, name: &str) -> Creat
         .unwrap()
 }
 
-async fn finish_planned_task(
+pub(super) async fn finish_planned_task(
     state: &LibraryState,
     planner: &Caller,
     parent: &CreatedTask,
@@ -413,6 +413,12 @@ async fn finish_planned_task(
     let result = TaskResultInput::try_new(
         TaskResultDraft::builder()
             .headline(Some(format!("{name} done")))
+            .decisions(vec![
+                DecisionInput::builder()
+                    .choice("Task choice")
+                    .dead_ends(Some("Task-only dead end".into()))
+                    .build(),
+            ])
             .build(),
     )
     .unwrap();
