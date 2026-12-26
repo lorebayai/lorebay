@@ -248,6 +248,25 @@ fn private_short_link(
         .flatten()
 }
 
+pub(super) fn format_departed_leave_receipt(
+    row: &agent_arrival::Model,
+    request: &space_person_request::Model,
+    audience: RequestAudience,
+) -> ArrivalItem {
+    let words = if audience == RequestAudience::SharedChannel {
+        "A leave request was approved."
+    } else {
+        "Your request to leave the space was approved."
+    };
+    ArrivalItem::builder()
+        .id(row.id.to_string())
+        .kind("answer")
+        .request_id(Some(request.id.to_string()))
+        .words(Some(words.to_owned()))
+        .at(ApiTime(row.created_at.with_timezone(&Utc)))
+        .build()
+}
+
 pub(super) fn format_answer(
     row: &agent_arrival::Model,
     lookups: &ArrivalLookups<'_>,
