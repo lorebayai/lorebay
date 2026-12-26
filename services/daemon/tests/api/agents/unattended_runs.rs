@@ -47,7 +47,7 @@ async fn register_tool(server: &Server, name: &str, software_id: &str) -> String
 
 /// A server whose browser sessions stay fresh for a while; by default none does.
 async fn sponsor() -> Sponsor {
-    let fresh = |config: &mut Value| config["identity"]["fresh_sign_in_for"] = json!("15m");
+    let fresh = |config: &mut Value| config["sign_in"]["fresh_for"] = json!("15m");
     sponsor_on(Server::configured(fresh).await).await
 }
 
@@ -286,7 +286,7 @@ async fn unattended_run_is_no_connected_tool_and_leaves_the_plugin_suggestion() 
 #[tokio::test]
 async fn add_run_is_refused() {
     let server = Server::configured(|config| {
-        config["identity"]["agent_sign_in_limit"] = json!(3);
+        config["agents"]["sign_ins_per_person"] = json!(3);
     })
     .await;
     let sponsor = sponsor_on(server).await;
@@ -431,7 +431,7 @@ async fn unattended_run_is_no_chat_when_asking_its_sponsor() {
     let users = [(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)];
     let server = Server::configured_with_users(&users, |config| {
         config["release"]["inbox"] = json!(false);
-        config["identity"]["fresh_sign_in_for"] = json!("15m");
+        config["sign_in"]["fresh_for"] = json!("15m");
     })
     .await;
     let alice = server.tokens().await;
@@ -496,7 +496,7 @@ impl StoppedRunFixture {
         let directory = server.stop().await;
         let server = restart_on_database_accounts_with(directory, &[TEST_USERNAME], |config| {
             config["release"]["personal_spaces"] = json!(true);
-            config["identity"]["fresh_sign_in_for"] = json!("15m");
+            config["sign_in"]["fresh_for"] = json!("15m");
         })
         .await;
         let (browser, ren_id) = join_ren(&server).await;

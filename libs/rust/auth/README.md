@@ -8,35 +8,31 @@ account creation, email, session ends, second-step passes, deletion and events i
 `default_sign_up_policy` uses `identity.sign_up`, and `change_allowlist_in`
 stores keyed address hashes. `state(&Parts)` needs `TokenVerifier`,
 `SignUpPolicy` and `Settings`. `profile_routes()` serves `profile` GET/PATCH; `appearance_routes()` serves `appearance` GET/PATCH.
-`openapi()` documents contract routes. `routes()` serves `GET /namespaces` for
-people (CLI on Public, browser on Internal; Personal first, then orgs by join
-time and ID, with Core waiting counts) and `POST /namespaces/{namespace}/people`
-(direct add, or `setup_link`+`revision`, `spaces`). `session_routes()` serves
-Internal refresh, username acceptance and sign-in attempts, which require a key.
-`setup_link_routes(state)` serves Internal reads and confirm requests under `sign_in`. Original codes read signed out.
-Confirm codes work once for that account within 24h while the setup link lives. `server_account_routes()` serves `POST /server/accounts/{account}/setup-links`, which resets a sign-in; a Host gates it by `server_settings`. `create_session_route()` serves Internal `POST /me/sessions` for `password`/`hosted`.
-`create_account_route()` serves Internal `POST /me/account`, which creates a database account and session from a live setup link. `BotCheckConfig` selects Turnstile or hCaptcha. `bot_check_route()` verifies tokens for hosted flows.
-Hosted sign-in reuses a live session or records an outside bearer. First use needs timed `amr` or `auth_time` within 24h past or 60s ahead. Under `recovery`, a first use with `recovery_expires_at` records a recovery, whose reference `password_route()` (Internal `PATCH /me/password`) takes.
-Session verification exposes the immutable `Verified.qualifying_sign_in` recorded at password sign-in or mapped from the issuer's first-use claims. Session and identity routes mount on both listeners (`/me/sessions`, `/me/identities`).
-`consent_request_routes()` is Internal browser-only; `link_routes()` mounts
-on both Web API listeners under `short_links`. `consent_decision_route()`
-is browser-only at `/namespaces/{namespace}/sign-ins`, separately gated.
-`cli_sign_in_routes()` serves Internal `GET`/`POST` device approval at
-`/me/device-requests/{user_code}`. `cli_step_routes()` serves `/me/cli-steps` for CLI bearers under `cli_sign_in`. Step decisions use the web's freshness rule, and polling records the confirmation once without issuing credentials. `oauth_routes(state)` serves
-root OAuth/metadata. An `https` client ID names the app's metadata document, read through `ClientDocumentSource` (`default_client_document_source` reaches public addresses only). Consent reads it again once it is 5 minutes old, the last good copy serves for up to a day while reads fail, and the first code exchange checks the redirect address against it. `identity.client_metadata_documents` switches this off.
-Converted auth routes and `VerifiedCaller` answer contract
-problems without `data`. Web serves consent at `<web base>/oauth/authorize`.
-`org_role_in` and `org_members_in` read tenant roles and member address/deletion
-state; `tenant_kind_in`, `account_people_in`, `person_identities_in` and
-`account_address_in` read tenant kind, links, identities and verified emails; `account_language_in` reads what `Catalogs::pick` chooses from.
-`change_org_person_in` shares PATCH authorization and changes name/role in a Host write, retaining its caller channel; `change_org_person_checked_in` also runs the Host's check under its locks and returns the facts before the change.
-`create_setup_link` gives/renews 72h org links with codes only on creation; `setup_link_address` builds their URL.
-`create_setup_link_in_transaction` and `accept_setup_link_in_transaction` run one Core entry on the Host's bounded transaction. Each use calls the Host's `SetupLinkUsedCallback`. `give_setup_link` gives one inside the effect of a request kind that changes people, to commit with the decision.
-`read_setup_link_in` and `read_setup_link_by_confirm_code_in` read in that transaction. A link may add its person to spaces; `accepted_spaces_in` lists those joined. `normalized_address` and `keyed_hash` share the server's address keys.
-`create_org` owns the org/admin/optional-space write and `create_org_in_write` takes a Host's `Write`. Both retain the required `NewOrg.channel` on creation events. Commit joint rows through `finish_write`, or roll back on error.
-`add_org_person` adds/restores as admin. `invite_org_person` checks admin/policy
-under lock, adds existing accounts in all modes, and provisions new ones without
-setup links (`closed` refuses); provider calls run outside transactions.
+
+| Entry | Contract |
+| --- | --- |
+| `openapi()` | Documents contract routes. |
+| `routes()` | `GET /namespaces` for people (CLI on Public, browser on Internal; Personal first, then orgs by join time and ID, with Core waiting counts), and `POST /namespaces/{namespace}/people` (direct add, or `setup_link`+`revision`, `spaces`). |
+| `session_routes()` | Internal refresh, username acceptance and sign-in attempts, requiring a key. |
+| `setup_link_routes(state)` | Internal reads and confirm requests under `sign_in`. Original codes read signed out. Confirm codes work once for that account within `sign_in.advanced.links.confirm` while the setup link lives. |
+| `server_account_routes()` | `POST /server/accounts/{account}/setup-links` resets a sign-in; a Host gates it by `server_settings`. |
+| `create_session_route()` | Internal `POST /me/sessions` for `password`/`hosted`. Hosted sign-in reuses a live session or records an outside bearer; under `recovery`, `password_route()` (Internal `PATCH /me/password`) takes the reference its first use records. Verification exposes immutable `Verified.qualifying_sign_in` from password sign-in or the issuer's first-use claims. Session and identity routes mount on both listeners (`/me/sessions`, `/me/identities`). |
+| `create_account_route()` | Internal `POST /me/account` creates a database account and session from a live setup link. `BotCheckConfig` selects Turnstile or hCaptcha; `bot_check_route()` verifies tokens for hosted flows. |
+| `consent_request_routes()` | Internal browser-only. |
+| `link_routes()` | Both Web API listeners under `short_links`. |
+| `consent_decision_route()` | Browser-only at `/namespaces/{namespace}/sign-ins`, separately gated. |
+| `cli_sign_in_routes()` | Internal `GET`/`POST` device approval at `/me/device-requests/{user_code}`. |
+| `cli_step_routes()` | `/me/cli-steps` for CLI bearers under `cli_sign_in`. Step decisions use web freshness; polling records confirmation once without issuing credentials. |
+| `oauth_routes(state)` | Root OAuth/metadata; reads apps' client metadata documents unless `identity.client_metadata_documents` is off. |
+| `change_org_person_in` / `change_org_person_checked_in` | Share PATCH authorization and change name/role in a Host write, retaining its caller channel. The checked form also runs the Host's check under its locks and returns the facts before the change. |
+| `create_setup_link` / `setup_link_address` | Give/renew org links, with codes only on creation, and build their URLs. |
+| `create_setup_link_in_transaction` / `accept_setup_link_in_transaction` | Run one Core entry on the Host's bounded transaction. Each use calls the Host's `SetupLinkUsedCallback`. |
+| `give_setup_link` | Gives a link inside a request kind's people-changing effect, committing with its decision. |
+| `read_setup_link_in` / `read_setup_link_by_confirm_code_in` | Read in that transaction. A link may add its person to spaces; `accepted_spaces_in` lists those joined. `normalized_address` and `keyed_hash` share the server's address keys. |
+| `create_org` / `create_org_in_write` | Own the org/admin/optional-space write; the latter takes a Host's `Write`. Both retain required `NewOrg.channel` on creation events. Commit joint rows through `finish_write`, or roll back on error. |
+| `add_org_person` | Adds/restores as admin. |
+| `invite_org_person` | Checks admin/policy under lock; adds existing accounts in all modes and provisions new ones without setup links (`closed` refuses). Provider calls run outside transactions. |
+
 `token_verifier(&Parts)` needs `Database`, `DatabaseConnection`, `Arc<Identity>`
 and `Arc<dyn Clock>`, plus `AgentSignInTimers`. It checks local token kinds,
 audiences and bound tenant. `Identity` matches `identity.issuers` token issuer, subject and session ID to a linked account and live recorded session.
@@ -65,23 +61,27 @@ for `posts` unless the tool declares `true`, or is `verified` and declares
 `false`. Agent sign-ins keep their bindings on refresh. Browser session creation
 takes `FOR NO KEY UPDATE` on the account, writes the session and device as
 account-scoped `CreateSession`, keeping existing sessions live, and resets the
-address rate limit at password/hosted sign-in. Refresh tokens rotate, bar runs':
-a 10 s retry on the token's own route returns the successor; later reuse on any
-refresh route ends the sign-in (400 d browser, 90 d CLI unused). CLI sign-ins
-record `last_used_at` hourly and retain `ended_at` and `end_reason` (erasures
+address rate limit at password/hosted sign-in. Refresh tokens rotate, bar
+runs': a retry on its route within `refresh_reuse` returns the successor; later
+reuse, or none within `browser_idle` or `cli_idle`, ends the sign-in. CLI
+sign-ins record use in steps and retain `ended_at` and `end_reason` (erasures
 delete them); writes: `CreateCliSignIn` (device), `DeleteCliSignIn` (by ID).
-OAuth exchange creates an unnamed connection with live per-account/tenant and hourly cross-tenant caps (`agent_sign_in_limit`: 25, `agent_sign_in_rate_limit`: 20).
+OAuth exchange creates an unnamed connection, within the `agents` caps.
 Verified-caller writes claim and replay `Idempotency-Key`. Sign-in and refresh
 check only its format; a sign-in failure report counts once per key in an hour.
 `claim_fresh_write` takes IDs from the authenticated caller and claims the account's key first. Return a committed receipt after route authorization, without one-time secrets.
-A first execution locks the live sign-in through the write. A stale refusal rolls back. At zero, a browser signs in with its challenge to take that action under the same key within 10 minutes. A CLI sign-in confirms the command in the browser at any window. A `FreshClaim::Run` that calls a provider records a pending operation in its transaction and settles it once on retry.
+First execution locks the live sign-in through the write; stale refusals roll
+back. At zero, a browser signs in with its challenge and same key within
+`sign_in.advanced.step`; CLI commands confirm in a browser at any window.
+`FreshClaim::Run` records pending provider work in its transaction and settles
+it once on retry.
 Joins name agents per tenant/sponsor; more agents or connections need sponsor consent. Link and session bindings are independent
 of Core membership. Connections keep first/last use, saved after the check at most
-every `agent_use_saved_every`; a failed save never fails a call. `AgentSignInTimers`
-defaults unused, disconnect and retention to 45/90/30 days. Activity resets
+every `use_saved_every`; a failed save never fails a call. `AgentSignInTimers`
+holds when a sign-in is flagged, disconnected and hidden. Activity resets
 inactivity; endings keep first reason/actor/time. Orgs retain departed sponsors'
 history, purged with a tenant; expired tokens too answer `agent_sign_in.ended`.
-Past `retention`: reads/disconnects 404, unexpired tokens 401, lists omit rows.
+Past `ended_shown_for`: reads/disconnects 404, unexpired tokens 401, no rows.
 `retention_rules(&Settings)` deletes ended `agent_sign_in` rows with dependents,
 ended or long-unused sessions with history, idle devices, expired setup links
 and their confirms at the `history` times, and attempt keys after 1h.

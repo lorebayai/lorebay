@@ -169,7 +169,6 @@ pub use tenants::*;
 pub use upload_address::upload_address_caller;
 pub use waiting_requests::*;
 
-use crate::AGENT_WRITE_LIMIT;
 use lorebay_http::ApiTime;
 use lorebay_messages::{Message, TimeStyle, Value, ceil_minute, message};
 use lorebay_types::{
@@ -213,17 +212,21 @@ pub enum CallerError {
     AgentSponsorDeparted(Message),
     AgentTooManyWrites {
         agent: String,
+        /// The writes the agent may make in one minute.
+        limit: u32,
         retry_after: Duration,
         retry_at: ApiTime,
     },
     CliConfirmationReplaced {
         challenge: Option<Secret<String>>,
     },
-    #[error("{}", cli_sign_in_ended(device, *reason, host).english())]
+    #[error("{}", cli_sign_in_ended(device, *reason, host, *idle).english())]
     CliSignInEnded {
         device: String,
         reason: CliSignInEndReason,
         host: String,
+        /// `sign_in.cli_idle`, which an unused sign-in's sentence states.
+        idle: Duration,
     },
     FreshSignInRequired {
         challenge: Option<Secret<String>>,
@@ -283,18 +286,11 @@ impl CallerError {
             Self::AgentNotNamed => message!(messages, "core-agent-not-named"),
             Self::AgentRequired => message!(messages, "task-agent-only"),
             Self::AgentTooManyWrites {
-                agent, retry_at, ..
-            } => message!(
-                messages,
-                "agent-too-many-writes",
-                agent = Value::Text(agent.clone()),
-                limit = Value::Count(i64::from(AGENT_WRITE_LIMIT)),
-                retry_at = Value::Time {
-                    at: ceil_minute(retry_at.0),
-                    zone: None,
-                    style: TimeStyle::Time,
-                }
-            ),
+                agent,
+                limit,
+                retry_at,
+                ..
+            } => agent_write_limit_message(agent, *limit, *retry_at),
             Self::CliConfirmationReplaced { .. } | Self::FreshSignInRequired { .. } => {
                 message!(messages, "core-session-fresh-sign-in-required")
             }
@@ -302,7 +298,8 @@ impl CallerError {
                 device,
                 reason,
                 host,
-            } => cli_sign_in_ended(device, *reason, host),
+                idle,
+            } => cli_sign_in_ended(device, *reason, host, *idle),
             Self::InvalidCallerHeader { header, too_long } => {
                 if *too_long {
                     message!(
@@ -335,7 +332,12 @@ impl CallerError {
 }
 
 /// The user-facing `cli_sign_in.ended` detail sentence.
-pub fn cli_sign_in_ended(device: &str, reason: CliSignInEndReason, host: &str) -> Message {
+pub fn cli_sign_in_ended(
+    device: &str,
+    reason: CliSignInEndReason,
+    host: &str,
+    idle: Duration,
+) -> Message {
     let device = Value::Text(device.to_owned());
     let host = Value::Text(host.to_owned());
     match reason {
@@ -385,9 +387,24 @@ pub fn cli_sign_in_ended(device: &str, reason: CliSignInEndReason, host: &str) -
             messages,
             "core-cli-sign-in-ended-unused",
             device = device,
-            host = host
+            host = host,
+            idle = Value::Duration(idle)
         ),
     }
+}
+
+fn agent_write_limit_message(agent: &str, limit: u32, retry_at: ApiTime) -> Message {
+    message!(
+        messages,
+        "agent-too-many-writes",
+        agent = Value::Text(agent.to_owned()),
+        limit = Value::Count(i64::from(limit)),
+        retry_at = Value::Time {
+            at: ceil_minute(retry_at.0),
+            zone: None,
+            style: TimeStyle::Time,
+        }
+    )
 }
 
 pub(super) fn reject_nul<E>(value: &str, error: impl FnOnce() -> E) -> Result<(), E> {

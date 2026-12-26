@@ -24,7 +24,7 @@ use super::person_sign_in::{
     issue_tokens, new_refresh_token, token_audiences,
 };
 use super::primary_key;
-use super::stored::{DAY_MILLIS, stored_time, truncate_hour};
+use super::stored::{millis, stored_time};
 use super::token::{TokenKind, TokenSubject};
 use super::write::{PreparedWrite, finish_write};
 use crate::AuthState;
@@ -50,8 +50,6 @@ pub fn parse_client_agent(agent: Option<&str>) -> (Option<&'static str>, Option<
     let bounded = &agent[..agent.floor_char_boundary(CLIENT_AGENT_MAX_BYTES)];
     (parse_browser(bounded), parse_system(bounded))
 }
-
-pub(crate) const SESSION_IDLE_MILLIS: i64 = 400 * DAY_MILLIS;
 
 #[derive(Debug, Error)]
 pub(crate) enum SessionError {
@@ -140,12 +138,16 @@ impl From<LoginError> for SessionError {
     }
 }
 
-pub(crate) fn session_idle_cutoff(now: i64) -> Result<DateTimeWithTimeZone, DbErr> {
-    stored_time(now - SESSION_IDLE_MILLIS)
+pub(crate) fn session_idle_cutoff(now: i64, idle: Duration) -> Result<DateTimeWithTimeZone, DbErr> {
+    stored_time(now - millis(idle))
 }
 
-pub(crate) fn session_is_live(row: &session::Model, now: i64) -> Result<bool, DbErr> {
-    Ok(row.ended_at.is_none() && row.last_used_at > session_idle_cutoff(now)?)
+pub(crate) fn session_is_live(
+    row: &session::Model,
+    now: i64,
+    idle: Duration,
+) -> Result<bool, DbErr> {
+    Ok(row.ended_at.is_none() && row.last_used_at > session_idle_cutoff(now, idle)?)
 }
 
 pub(crate) fn valid_device_id(value: &str) -> bool {
@@ -313,7 +315,11 @@ pub(crate) async fn write_session_and_device(
         account.id,
         device_hash,
         &created,
-        (fresh_challenge, request_link),
+        (
+            fresh_challenge,
+            request_link,
+            state.settings.browser_use_at(now),
+        ),
     )
     .await?;
 
@@ -334,10 +340,10 @@ async fn insert_password_session(
     account_id: Uuid,
     device_hash: String,
     created: &SessionCreated,
-    (fresh_challenge, request_link): (Option<String>, Option<&str>),
+    (fresh_challenge, request_link, used_at): (Option<String>, Option<&str>, i64),
 ) -> Result<(), DbErr> {
     let signed_in_at = created.signed_in_at.0.fixed_offset();
-    let last_used_at = stored_time(truncate_hour(signed_in_at.timestamp_millis()))?;
+    let last_used_at = stored_time(used_at)?;
     SessionRepository::builder()
         .connection(transaction)
         .build()

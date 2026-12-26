@@ -2,6 +2,7 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::extract::{FromRef, Request, State};
+use axum::http::header::CONNECTION;
 use axum::http::{HeaderValue, StatusCode};
 use axum::middleware::{Next, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
@@ -23,26 +24,25 @@ where
     AuthState: FromRef<S>,
     S: Clone + Send + Sync + 'static,
 {
-    let quick = AuthState::from_ref(state).settings.quick_request_timeout;
+    let settings = &AuthState::from_ref(state).settings;
+    let quick = settings.quick_request_timeout;
+    let registration_body = RegistrationLimits::from(settings).body_limit();
     let token = post_route(
-        quick,
         TOKEN_PATH,
         post(token::token),
-        FORM_MEDIA_TYPE,
+        route_limits(quick, FORM_MEDIA_TYPE, None),
         OAuthError::InvalidTokenRequest,
     );
     let device = post_route(
-        quick,
         DEVICE_AUTHORIZATION_PATH,
         post(device::request),
-        FORM_MEDIA_TYPE,
+        route_limits(quick, FORM_MEDIA_TYPE, None),
         OAuthError::InvalidDeviceRequest,
     );
     let registration = post_route(
-        quick,
         REGISTRATION_PATH,
         post(register::register),
-        JSON_MEDIA_TYPE,
+        route_limits(quick, JSON_MEDIA_TYPE, Some(registration_body)),
         OAuthError::InvalidRequest,
     );
     Router::new()
@@ -69,6 +69,10 @@ const REFRESH_TOKEN_GRANT: &str = "refresh_token";
 const RUN_CODE_GRANT: &str = "urn:lorebay:params:oauth:grant-type:run-code";
 const PKCE_METHOD: &str = "S256";
 const FORM_MEDIA_TYPE: &str = "application/x-www-form-urlencoded";
+// JSON may write each byte as a six-byte `\u` escape.
+const JSON_ESCAPE_BYTES: usize = 6;
+// Room for the registration fields no setting bounds.
+const REGISTRATION_OTHER_BYTES: usize = 13 * 1024;
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -78,31 +82,45 @@ struct RegistrationLimits {
     redirect_uri_max_bytes: usize,
 }
 
+impl RegistrationLimits {
+    /// The largest body whose named fields are all within these limits.
+    fn body_limit(&self) -> usize {
+        let uris = self.redirect_uri_limit * self.redirect_uri_max_bytes;
+        JSON_ESCAPE_BYTES * (self.client_name_max_bytes + uris) + REGISTRATION_OTHER_BYTES
+    }
+}
+
 impl From<&Settings> for RegistrationLimits {
     fn from(settings: &Settings) -> Self {
         Self::builder()
-            .client_name_max_bytes(settings.registration_client_name_max_bytes)
-            .redirect_uri_limit(settings.registration_redirect_uri_limit)
-            .redirect_uri_max_bytes(settings.registration_redirect_uri_max_bytes)
+            .client_name_max_bytes(settings.registration.name_length)
+            .redirect_uri_limit(settings.registration.redirect_uris)
+            .redirect_uri_max_bytes(settings.registration.redirect_uri_length)
             .build()
     }
 }
 
-fn post_route<S: Clone + Send + Sync + 'static>(
+/// A `body_limit` of none takes the server's `body.limit`.
+fn route_limits(
     timeout: Duration,
+    media_type: &'static str,
+    body_limit: Option<usize>,
+) -> RouteLimits {
+    RouteLimits::builder()
+        .body_limit(body_limit)
+        .timeout(timeout)
+        .media_types(vec![media_type])
+        .build()
+}
+
+fn post_route<S: Clone + Send + Sync + 'static>(
     path: &str,
     route: MethodRouter<S>,
-    media_type: &'static str,
+    limits: RouteLimits,
     refusal: fn(StatusCode) -> OAuthError,
 ) -> Router<S> {
-    apply_limits(
-        Router::new().route(path, route.fallback(method_not_allowed)),
-        RouteLimits::builder()
-            .timeout(timeout)
-            .media_types(vec![media_type])
-            .build(),
-    )
-    .layer(from_fn_with_state(refusal, answer_as_oauth))
+    let router = Router::new().route(path, route.fallback(method_not_allowed));
+    apply_limits(router, limits).layer(from_fn_with_state(refusal, answer_as_oauth))
 }
 
 async fn answer_as_oauth(
@@ -117,7 +135,12 @@ async fn answer_as_oauth(
         StatusCode::PAYLOAD_TOO_LARGE | StatusCode::UNSUPPORTED_MEDIA_TYPE
     ) {
         // A new response: `apply_problems` would render the limit's problem extension over the body.
-        return refusal(status).into_response();
+        let connection = response.headers().get(CONNECTION).cloned();
+        let mut response = refusal(status).into_response();
+        if let Some(connection) = connection {
+            response.headers_mut().insert(CONNECTION, connection);
+        }
+        return response;
     }
     let headers = response.headers_mut();
     for (name, value) in no_store_headers() {

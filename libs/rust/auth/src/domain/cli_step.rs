@@ -67,12 +67,12 @@ pub(crate) async fn start_step(
         .filter(|row| row.tenant_id == tenant_id)
         .ok_or(DeviceError::InvalidUserCode)?;
     let now = DateTime::<Utc>::from(state.clock.now());
-    if !cli_sign_in_is_live(&sign_in, now.timestamp_millis()) {
+    if !cli_sign_in_is_live(&sign_in, now.timestamp_millis(), state.settings.cli_idle) {
         return Err(DeviceError::InvalidUserCode);
     }
     let expires_in = u64::try_from(challenge.until() - now.timestamp())
         .unwrap_or_default()
-        .min(state.settings.device_request_lifetime.as_secs());
+        .min(state.settings.device.code.as_secs());
     if expires_in == 0 {
         return Err(DeviceError::InvalidUserCode);
     }
@@ -80,7 +80,8 @@ pub(crate) async fn start_step(
         .ok_or_else(|| anyhow::anyhow!("invalid CLI step expiry"))?;
     let interval = state
         .settings
-        .device_poll_interval
+        .device
+        .poll
         .as_secs()
         .min((expires_in / 2).max(1));
     let id = primary_key();
@@ -131,7 +132,7 @@ pub(crate) async fn poll_step(
         .ok_or(DeviceError::InvalidUserCode)?;
     owned_challenge(state, caller, text)?;
     let now = DateTime::<Utc>::from(state.clock.now());
-    if !cli_sign_in_is_live(&sign_in, now.timestamp_millis()) {
+    if !cli_sign_in_is_live(&sign_in, now.timestamp_millis(), state.settings.cli_idle) {
         return Err(DeviceError::InvalidUserCode);
     }
     let step = if row.expires_at <= now {

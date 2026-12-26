@@ -440,7 +440,7 @@ async fn produce_lifecycle(
     harness.auth.agent_timers = AgentSignInTimers {
         unused: Duration::from_secs(1),
         disconnect: Duration::from_secs(20),
-        retention: Duration::from_secs(30 * 86_400),
+        ended_shown_for: Duration::from_secs(30 * 86_400),
     };
     let (zero, _, _, _) = create_connection(&harness.auth).await?;
     let clean = async || {
@@ -448,7 +448,7 @@ async fn produce_lifecycle(
             &harness.auth.database,
             &harness.auth.library,
             harness.auth.clock.as_ref(),
-            Duration::from_secs(7 * 86_400),
+            &harness.auth.settings,
             &harness.auth.agent_timers,
         )
         .await
