@@ -251,7 +251,7 @@ fn ended_state_message(key: &str, state: &str, op: Option<WriteOperation>) -> Me
             goal = MessageValue::Text(key.to_owned()),
             state = MessageValue::Text(state.to_owned())
         ),
-        Some(WriteOperation::PursueGoal) => {
+        Some(WriteOperation::BindGoal | WriteOperation::PursueGoal) => {
             agent_only(format!("{key} is {state}, so no agent can work on it."))
         }
         Some(WriteOperation::JoinGoal) => {
@@ -273,7 +273,7 @@ fn declined_state_message(key: &str, op: Option<WriteOperation>) -> Message {
             "goal-state-invalid-finding-declined",
             goal = MessageValue::Text(key.to_owned())
         ),
-        Some(WriteOperation::PursueGoal) => {
+        Some(WriteOperation::BindGoal | WriteOperation::PursueGoal) => {
             agent_only(format!("{key} was declined, so no agent can work on it."))
         }
         Some(WriteOperation::JoinGoal) => {
