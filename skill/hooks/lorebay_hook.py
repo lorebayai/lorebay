@@ -2231,8 +2231,8 @@ def handle_session_start(payload: dict[str, Any], *, at_prompt: bool = False) ->
         if not isinstance(entry, dict) or not _same_organization(entry.get("server"), mcp_url) or entry.get("agent_id") != fields.get("agent_id"):
             return doc
         updated = dict(entry)
-        if body.get("sent_back_arrivals"):
-            updated["told_arrival_ids"] = body["sent_back_arrivals"]
+        if sent_back_arrivals := _id_list(body.get("sent_back_arrivals")):
+            updated["told_arrival_ids"] = sent_back_arrivals
         else:
             updated.pop("told_arrival_ids", None)
         current[session_id] = updated
@@ -3055,7 +3055,7 @@ def handle_user_prompt_submit(payload: dict[str, Any]) -> int:
     last_seen = _nonempty_str(session_rec.get("last_seen_arrival_id"))
     if last_seen:
         params["seen"] = last_seen
-    told_arrival_ids = session_rec.get("told_arrival_ids")
+    told_arrival_ids = _id_list(session_rec.get("told_arrival_ids"))
     if told_arrival_ids:
         params["told"] = ",".join(told_arrival_ids)
     if harness != "antigravity":
