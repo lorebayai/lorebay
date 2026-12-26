@@ -173,9 +173,6 @@
 :global([data-space-phone]) .roster {
   --row-role-width: min(40%, 12rem);
 }
-:global([data-space-phone]) .agentStatus {
-  flex-wrap: wrap;
-}
 @media (width <= 640px), (width <= 1024px) and (height <= 640px) {
   .more {
     inline-size: var(--space-target-touch);
