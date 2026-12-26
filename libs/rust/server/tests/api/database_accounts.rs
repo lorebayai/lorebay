@@ -11,7 +11,7 @@ use futures_util::future::BoxFuture;
 use lorebay_auth::{
     AccountInbound, AuthState, NewAccount, NewSetupLink, OrgRole, PasswordSet, PreparedPassword,
     SetupLinkGiven, SignUpAsk, SignUpCapabilities, SignUpMode, SignUpPolicy, create_setup_link,
-    default_account_store, delete_account, prepare_password, set_password_in,
+    default_account_store, delete_account, deleting_accounts_in, prepare_password, set_password_in,
 };
 use lorebay_core::{SetupLinkSpaceOffer, SpaceRole};
 use lorebay_server::{Server, ServerBuilder, ServerConfig};
@@ -19,7 +19,7 @@ use lorebay_types::Secret;
 use reqwest::{Client, RequestBuilder, Response, StatusCode};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend};
 use serde_json::{Value, json};
-use tokio::task::JoinHandle;
+use tokio::task::{JoinHandle, yield_now};
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
@@ -292,15 +292,26 @@ async fn check_deleted_account_link(auth: &AuthState, client: &Client, internal:
     let renewed = give_link(auth, Some(address.into())).await;
     assert_eq!(renewed.id, link.id);
     assert!(renewed.code.is_none());
-    let account = auth
+    let account: Uuid = auth
         .account_store()
         .check_password(None, "leaving", &Secret::from(PASSWORD.to_owned()))
         .await
         .unwrap()
+        .unwrap()
+        .parse()
         .unwrap();
-    delete_account(auth, account.parse().unwrap())
-        .await
-        .unwrap();
+    delete_account(auth, account).await.unwrap();
+    timeout(NOTICE_TIMEOUT, async {
+        while !deleting_accounts_in(auth.database.connection(), &[account])
+            .await
+            .unwrap()
+            .is_empty()
+        {
+            yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
     let replacement = give_link(auth, Some(address.into())).await;
     assert_ne!(replacement.id, link.id);
     assert!(replacement.code.is_some());
