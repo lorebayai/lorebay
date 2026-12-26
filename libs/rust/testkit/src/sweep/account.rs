@@ -18,7 +18,7 @@ pub async fn accounts(
 ) -> Result<()> {
     let alice_before = read(server, "/v1/me/profile", &fixture.alice.browser).await?;
     profile_sessions(server, fixture, ledger).await?;
-    let (alice_cli, bob_cli) = profiles(server, fixture).await?;
+    let (alice_cli, bob_cli, carol_cli) = profiles(server, fixture).await?;
     record(ledger, "GET", "/v1/me/profile");
     record(ledger, "GET", "/v1/namespaces");
     let response = server
@@ -68,6 +68,7 @@ pub async fn accounts(
     confirm_link_boundary(server, &alice_cli, ledger).await?;
     device(server, fixture, ledger).await?;
     cli_step_boundaries(server, &fixture.alice.browser, &alice_cli, ledger).await?;
+    server_account_boundary(server, ledger, &advertised, &carol_cli, &fixture.alice).await?;
     notification_settings(server, fixture, &alice_cli, ledger).await?;
     cli_sessions(server, fixture, alice_cli, bob_cli, ledger).await
 }
@@ -119,6 +120,34 @@ async fn signed_out_routes(
     let (status, code) = server.host.setup_links().refusal();
     problem(response, status, code).await?;
     record(ledger, "GET", "/v1/me/setup-links/by-code");
+    Ok(())
+}
+
+async fn server_account_boundary(
+    server: &RunningServer,
+    ledger: &mut Ledger,
+    advertised: &Value,
+    outsider: &TokenHandle,
+    target: &PersonHandle,
+) -> Result<()> {
+    let released = advertised["surfaces"].as_array().is_some_and(|surfaces| {
+        ["web_api", "server_settings"]
+            .iter()
+            .all(|surface| surfaces.contains(&json!(surface)))
+    });
+    let (status, code) = if released {
+        server.host.server_account_setup_links().refusal()
+    } else {
+        (StatusCode::NOT_IMPLEMENTED, "server.feature_unsupported")
+    };
+    let path = format!("/v1/server/accounts/{}/setup-links", target.account_id);
+    let response = server
+        .request(Method::POST, &path, released.then_some(outsider))
+        .header("Idempotency-Key", Uuid::now_v7().to_string())
+        .send()
+        .await?;
+    problem(response, status, code).await?;
+    record(ledger, "POST", "/v1/server/accounts/{account}/setup-links");
     Ok(())
 }
 
@@ -289,11 +318,11 @@ async fn settings_with_email(
 async fn profiles(
     server: &RunningServer,
     fixture: &TwoTenants,
-) -> Result<(TokenHandle, TokenHandle)> {
+) -> Result<(TokenHandle, TokenHandle, TokenHandle)> {
     let alice = profile_for(server, fixture, &fixture.alice).await?;
     let bob = profile_for(server, fixture, &fixture.bob).await?;
-    profile_for(server, fixture, &fixture.carol).await?;
-    Ok((alice, bob))
+    let carol = profile_for(server, fixture, &fixture.carol).await?;
+    Ok((alice, bob, carol))
 }
 
 async fn profile_for(
@@ -616,8 +645,6 @@ async fn identities(
             Method::DELETE,
             "/v1/me/identities/00000000-0000-7000-8000-000000000001",
         ),
-        // Nothing marks Bob's session as recovered, so no branch of the route takes it.
-        (Method::PATCH, "/v1/me/password"),
     ] {
         let response = server
             .request(method.clone(), path, Some(&fixture.bob.browser))
@@ -637,5 +664,22 @@ async fn identities(
         };
         record(ledger, method.as_str(), recorded);
     }
+    // A missing key confirms the Settings branch rejects the call without changing Bob's password.
+    let response = server
+        .request(Method::PATCH, "/v1/me/password", Some(&fixture.bob.browser))
+        .json(&json!({"password": "sweep-new-password"}))
+        .send()
+        .await?;
+    let body = problem(
+        response,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await?;
+    ensure!(
+        body["errors"][0]["field"] == "Idempotency-Key",
+        "expected Idempotency-Key error, got {body}"
+    );
+    record(ledger, "PATCH", "/v1/me/password");
     Ok(())
 }

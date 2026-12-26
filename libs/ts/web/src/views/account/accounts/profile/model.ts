@@ -22,7 +22,47 @@ export type EmailChange = {
   state: "pending" | "expired";
   currentConfirmed?: boolean;
   newConfirmed?: boolean;
+  linksSent?: readonly string[];
 };
+
+export function toEmailChange(
+  record: {
+    new_address: string;
+    confirmed: string[];
+    links_sent?: string[];
+  } | null,
+  currentEmail: string | null,
+): EmailChange | undefined {
+  if (!record) return undefined;
+  const normalizedCurrent = currentEmail?.toLowerCase();
+  const normalizedNext = record.new_address.toLowerCase();
+  const confirmed = record.confirmed.map((address) => address.toLowerCase());
+  return {
+    address: record.new_address,
+    state: "pending",
+    currentConfirmed: normalizedCurrent
+      ? confirmed.includes(normalizedCurrent)
+      : undefined,
+    newConfirmed: confirmed.includes(normalizedNext),
+    ...(record.links_sent?.length ? { linksSent: record.links_sent } : {}),
+  };
+}
+
+/** Keeps the prior delivery list only while the same pending address stays open. */
+export function mergeEmailChange(
+  current: EmailChange | undefined,
+  next: EmailChange | undefined,
+): EmailChange | undefined {
+  if (!next) return undefined;
+  if (next.linksSent?.length) return next;
+  if (
+    current?.linksSent?.length &&
+    current.address.toLowerCase() === next.address.toLowerCase()
+  ) {
+    return { ...next, linksSent: current.linksSent };
+  }
+  return next;
+}
 
 export type ProfileSave =
   | { field: ProfileField | "photo"; state: "saving" }

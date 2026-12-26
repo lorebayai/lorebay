@@ -930,6 +930,7 @@ export function WidgetGrid({
             {renderGallery && canShowGallery && (
               <Button
                 ref={addButton}
+                data-grid-add=""
                 variant="ghost"
                 leadingIcon={Plus}
                 disabled={saving}
@@ -1008,6 +1009,7 @@ export function WidgetGrid({
             </Button>
             <Button
               ref={saveButton}
+              data-grid-save=""
               variant="primary"
               disabled={saving && Boolean(conflict)}
               loading={saving && !conflict}

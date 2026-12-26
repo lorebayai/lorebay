@@ -220,8 +220,10 @@ export const Overview: Story = {
 
 export const OverviewConflict: Story = {
   render: () => <OpsBoard editing />,
-  play: async ({ canvas, userEvent }) => {
-    await userEvent.click(canvas.getByRole("button", { name: /^Save$/ }));
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    const save = canvasElement.querySelector<HTMLElement>("[data-grid-save]");
+    if (!save) throw new Error("Expected save layout button");
+    await userEvent.click(save);
     await canvas.findByRole("alert");
   },
 };

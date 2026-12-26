@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { hasBasePath } from "next/dist/client/has-base-path";
 import { removeBasePath } from "next/dist/client/remove-base-path";
 import {
@@ -264,6 +265,7 @@ export default function FrameRoute({
   children: ReactNode;
   panel?: ReactNode;
 }) {
+  const t = useTranslations();
   const pages = useMemo(
     () => createPageRoutes(frame.hostPages, frame.pageNames),
     [frame.hostPages, frame.pageNames],
@@ -1064,18 +1066,6 @@ export default function FrameRoute({
     });
   const lastSpace =
     spaceVisit?.namespace === namespaceId ? spaceVisit : undefined;
-  const [phoneWorkspaceFooter, setPhoneWorkspaceFooter] = useState<{
-    path: string;
-    node: ReactNode;
-  }>();
-  const activePhoneFooter =
-    phoneWorkspaceFooter?.path === path ? phoneWorkspaceFooter.node : undefined;
-  const setPhoneFooter = useCallback(
-    (node?: ReactNode) => {
-      setPhoneWorkspaceFooter(node === undefined ? undefined : { path, node });
-    },
-    [path],
-  );
   const runSignOut = () => {
     if (signingOut.current) return;
     signingOut.current = true;
@@ -1111,7 +1101,7 @@ export default function FrameRoute({
     pageKey: `${namespaceId}:${path}`,
     filteredPageSearch: targets !== undefined && targets.length > 0,
     searchGroups: targets
-      ? [{ id: "pages", label: "Pages", items: targets }]
+      ? [{ id: "pages", label: t("web.shell.frame.pages"), items: targets }]
       : searchesRecords
         ? []
         : undefined,
@@ -1139,7 +1129,6 @@ export default function FrameRoute({
     })),
     rail,
     spacePageLayout: section === "members" || section === "knowledge",
-    phoneWorkspaceFooter: activePhoneFooter,
     singleKeyShortcuts,
     singleKeyShortcutsRefused,
     onSingleKeyShortcutsChange: (on) => {
@@ -1268,7 +1257,6 @@ export default function FrameRoute({
             lastSpace,
             navigate: follow,
             leave,
-            setPhoneWorkspaceFooter: setPhoneFooter,
           }}
         >
           <CountOfflineNotice value={countNotice}>

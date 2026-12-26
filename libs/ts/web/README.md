@@ -19,7 +19,7 @@ moon run libs/ts/web:build-storybook  # static build in storybook-static/
 
 A host re-exports the account pages and their `generateMetadata` from `@lorebay/web/next/pages/*`. These pages draw outside the app shell and do not subscribe to its live stream.
 
-Standalone account and consent pages use `strict-origin` to keep codes out of referrers and preserve native Server Action origin validation. Fresh sign-in refusals redirect with `fresh=1`. The BFF carries a zero-window challenge in the 10-minute HttpOnly `__Host-lorebay-fresh` cookie and clears it after sign-in or sign-out. Host adapters forward it and use `reauthenticate` to ask the issuer for the credential again.
+Standalone account and consent pages use `strict-origin` to keep codes out of referrers and preserve native Server Action origin validation. Fresh sign-in refusals redirect with `fresh=1`. The BFF carries a zero-window challenge in the 10-minute HttpOnly `__Host-lorebay-fresh` cookie and clears it after sign-in or sign-out. Each waiting Settings password change also binds its return key to the outgoing account and start time in a 10-minute HttpOnly `__Host-lorebay-password-resume.<key>` cookie. Host adapters forward the challenge cookie and use `reauthenticate` to ask the issuer for the credential again.
 
 | Address | Page export |
 | --- | --- |
@@ -54,7 +54,7 @@ Hosts alias `next-intl/config` to `@lorebay/web/next/request-config` under `turb
 | `WEB__BASES__MCP` | Public base address for the MCP server. |
 | `WEB__BASES__PREVIEWS` | Optional preview base address. Previews use the web base when unset. |
 | `WEB__API__URL` | Origin of the Internal listener, with no path, query or credentials. |
-| `WEB__API__PASSWORD_TIMEOUT_MS` | How long saving a recovered password waits for the API. Defaults to `15000`. |
+| `WEB__API__PASSWORD_TIMEOUT_MS` | How long saving a password waits for the API. Defaults to `15000`. |
 | `WEB__PROXY__TRUSTED_HOPS` | Number of entries trusted proxies append to `X-Forwarded-For`. Set `1` behind the Public listener's web proxy, which supplies one client address, or for direct local development. Set `0` to skip address forwarding. |
 | `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` | Key for Next.js Server Action IDs and closures, shared by every instance. |
 | `WEB__CONNECT__CHECK_INTERVAL_SECONDS`, `…_DURATION_SECONDS` | How often a page looks for the tool it's connecting, and for how long, at least the interval. Defaults `3` and `900`. |
@@ -88,14 +88,15 @@ What people read comes from ICU MessageFormat catalogs, `messages/<locale>/<area
 | --- | --- |
 | the folder's name | `views/{home,agents,people,account}/`, `views/spaces/<area>/`; in `@lorebay/ui`, `{primitives,patterns,blocks,brand,marketing}/`, `blocks/account/` included, and `product/<area>/` |
 | `account` | `views/agents/joining/{consent-view,org-pick}`, `next/auth/`, and by name `account*`, `auth*`, `cli-code*`, `consent*`, `forgot-password*`, `new-password*`, `second-step*`, `use-second-step*`, `settings*`, `personal*`, `sign-*`, `setup-link*`, `unsubscribe*`, `link-notice*`, `notice-change*` |
-| `agents` | by name `agent*`, `my-agents*`, `connector*`, `join-tools*`, `use-agent*`, `use-join*` |
+| `agents` | by name `agent*`, `my-agents*`, `connector*`, `join-tools*`, `use-agent*`, `use-join*`, `connect-ai*` |
+| `apiReference` | `shell/api-reference/`, and by name `api-reference*` |
 | `audit` | `views/people/audit-log/`, and by name `audit*` |
 | `catchUp` | `views/catch-up/`, and by name `inbox*`, `feed*` |
 | `files`, `tasks` | by name `file*`, `notice-files*`; and `task*`, `use-task*` |
 | `goalOutlines` | `views/spaces/outlines/goal-live-view/` |
 | `goalPages` | `views/spaces/goals/{goal-page,goals-list}/` (not `goal-page/checks-tab.tsx`) |
-| `home`, `knowledge`, `library` | by name `start*`; `knowledge*` and `next/{actions,handlers}/personal-context*`; `views/spaces/knowledge/{library,editor,health,personal-context}/` and by name `next/pages/knowledge*` |
+| `home`, `homeWidgets`, `knowledge`, `library` | by name `start*`; `homeWidgets`: `product/widgets/goals/home-content.tsx`; `knowledge*` and `next/{actions,handlers}/personal-context*`; `views/spaces/knowledge/{library,editor,health,personal-context}/` and by name `next/pages/knowledge*` |
 | `people` | `core-roles.ts`, and by name `member*`, `people*` |
 | `requests` | by name `request*`, `focused-request*`, `review-decision*`, `answer-action*` |
-| `spaces`, `spaceManage`, `spaceOverview` | `widgets.ts`, `next/layouts/space*`, `next/pages/file-panel-error.tsx`, `views/spaces/files/files-page/files-loading.tsx`, `members/members-model.ts`, `space-settings/space-settings-loading.tsx`, the rest of `views/spaces/`, and by name `space*`, `unpin*`, `join-space*`, `namespace*`, `notice-namespace*`; `spaceManage`: `views/spaces/spaces/{space-settings,members,remove-someone}/` and by name `space-{settings,members,exports}*` (not `-loading`); `spaceOverview`: `views/spaces/spaces/space-overview/` (not `model.ts`) |
+| `spaces`, `spaceManage`, `spaceOverview` | `widgets.ts`, `next/layouts/space*`, `next/pages/file-panel-error.tsx`, `views/spaces/files/files-page/files-loading.tsx`, `members/members-model.ts`, `space-settings/space-settings-loading.tsx`, the rest of `views/spaces/`, and by name `space*`, `unpin*`, `join-space*`, `namespace*`, `notice-namespace*`; `spaceManage`: `views/spaces/spaces/{space-settings,members,remove-someone}/` and by name `space-{settings,members,exports}*` (not `-loading`); `spaceOverview`: `views/spaces/spaces/space-overview/` (not `model.ts`), by name `overview*`, `use-setup-card*`, and in `@lorebay/ui`, `product/widgets/{waiting-on-people,deadlines}/` |
 | `shell` | `views/catch-up/catch-up/feed/feed-loading.tsx`, and everything else |

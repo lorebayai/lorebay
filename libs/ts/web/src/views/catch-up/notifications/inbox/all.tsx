@@ -26,6 +26,7 @@ import { ResultCard } from "../../../spaces/requests/waiting-on-you/result-card"
 import {
   kindLabel,
   kindSelectKey,
+  taskVerdict,
   verbLabel,
   verbSelectKey,
 } from "./inbox-model";
@@ -47,6 +48,49 @@ function requestObject(t: Translate, item: Activity): string {
     });
   }
   return item.object ?? "";
+}
+
+function taskRequestParts(t: Translate, item: Activity, actor: string) {
+  const task = item.taskRequest;
+  const request = item.request;
+  if (!task || !request) return [];
+  const words = task.words !== task.title ? task.words : undefined;
+  if (!item.receipt) {
+    const note =
+      actor &&
+      t("web.catchUp.inbox.requestNote", {
+        kind: kindSelectKey(request.kind),
+        actor: `\u2068${actor}\u2069`,
+      });
+    return [note, words];
+  }
+  const { text, attribution } = item.receipt;
+  const verb = item.outcomeVerb ?? item.receipt.verb;
+  const verdict = taskVerdict(t, {
+    version: request.submittedVersion,
+    verb,
+    actor,
+    text,
+  });
+  const answer = verdict
+    ? verdict.reason
+    : text.trim().toLowerCase() === verb.toLowerCase()
+      ? undefined
+      : text;
+  const decision =
+    verdict?.decision ??
+    (actor
+      ? t("web.catchUp.inbox.requestResolvedNote", {
+          actor: `\u2068${actor}\u2069`,
+          verb: verbSelectKey(verb),
+        })
+      : verbLabel(t, verb));
+  const asker =
+    task.asker &&
+    t("web.catchUp.inbox.requestAskedBy", {
+      asker: `\u2068${task.asker}\u2069`,
+    });
+  return [decision, asker, words, answer, item.after, attribution];
 }
 
 function Sentence({ item }: { item: Activity }) {
@@ -150,23 +194,25 @@ function rowActor(
   actors: Readonly<Record<string, KindActor>>,
   org?: KindActor,
 ): KindActor {
-  if (item.actor) {
-    const known = actors[item.actor];
+  const name =
+    item.actorType === "agent" && !item.receipt
+      ? (item.request?.asker ?? item.actor)
+      : item.actor;
+  if (name) {
+    const known = actors[name];
     if (known) {
       return item.actorType === "org" &&
         org &&
-        item.actor === org.name &&
+        name === org.name &&
         org.logo &&
         !known.logo
         ? { ...known, logo: org.logo }
         : known;
     }
-    if (item.actorType === "org" && org && item.actor === org.name) {
+    if (item.actorType === "org" && org && name === org.name) {
       return org;
     }
-    return item.actorType
-      ? { name: item.actor, type: item.actorType }
-      : { name: item.actor };
+    return item.actorType ? { name, type: item.actorType } : { name };
   }
   if (item.account) {
     return actors.Lorebay ?? lorebayActor;
@@ -194,6 +240,7 @@ export function ActivityRow({
   choose,
   href,
   onNavigate,
+  titleTask,
 }: {
   item: Activity;
   actors: Readonly<Record<string, KindActor>>;
@@ -209,10 +256,16 @@ export function ActivityRow({
   choose?: (item: Activity, keyboard: boolean) => void;
   href?: string;
   onNavigate?: RouteNavigation["onNavigate"];
+  titleTask?: boolean;
 }) {
   const t = useTranslations();
   const time = readTime(item.minutes);
-  const spaceName = item.space && spaces[item.space]?.name;
+  const spaceName = (item.space && spaces[item.space]?.name) || item.spaceName;
+  const taskRequest = titleTask && item.taskRequest;
+  const taskTitle = taskRequest
+    ? taskRequest.title
+    : titleTask && item.taskActivity && item.title;
+  const taskActivity = taskTitle && item.taskActivity;
   const otherSpace =
     !item.spaceInText && spaceName !== item.object && spaceName;
   // The server sends the note as one string of values.
@@ -233,9 +286,11 @@ export function ActivityRow({
             actor: `\u2068${actor}\u2069`,
             verb: verbSelectKey(item.outcomeVerb),
           })
-        : item.note;
-  const subline = [...note.split(" · "), otherSpace].filter(Boolean);
-  const hasContext = Boolean(subline.length || item.state);
+        : taskActivity || item.note;
+  const subline = [
+    ...(taskRequest ? taskRequestParts(t, item, actor) : note.split(" · ")),
+    otherSpace,
+  ].filter(Boolean);
   const shownState = item.waiting
     ? t("web.catchUp.inbox.waitingOnYou")
     : item.outcomeState
@@ -246,13 +301,27 @@ export function ActivityRow({
           })
         : verbLabel(t, item.outcomeState.verb)
       : item.state;
+  const rowState = taskRequest && item.receipt ? undefined : shownState;
+  const hasContext = Boolean(subline.length || rowState);
   const words = (
     <VisuallyHidden>
       {item.kind && `${kindLabel(t, item.kind)} · `}
-      {item.title && item.text && `${item.title} · `}
-      <Sentence item={item} />
-      {otherSpace && ` · ${otherSpace}`}
-      {shownState && <> · {shownState}</>}
+      {taskTitle ? (
+        <>
+          <bdi>{taskTitle}</bdi> ·{" "}
+        </>
+      ) : (
+        item.title && item.text && `${item.title} · `
+      )}
+      {taskRequest ? (
+        <DotValues values={subline} leads />
+      ) : (
+        <>
+          {taskActivity || <Sentence item={item} />}
+          {otherSpace && ` · ${otherSpace}`}
+        </>
+      )}
+      {rowState && <> · {rowState}</>}
       {unread && ` · ${t("web.catchUp.inbox.unreadSuffix")}`} · {time.label}
     </VisuallyHidden>
   );
@@ -261,6 +330,8 @@ export function ActivityRow({
       className={css.activityRow}
       data-unread={unread || undefined}
       data-selected={selected || undefined}
+      data-task-title={taskTitle ? "" : undefined}
+      data-task-request={taskRequest ? "" : undefined}
       data-layout-columns
     >
       <span className={css.activityDot} aria-hidden="true" />
@@ -275,7 +346,8 @@ export function ActivityRow({
       <span className={css.activitySentence} aria-hidden="true" dir="auto">
         <strong>
           {isolateValues(
-            item.title ?? item.text ?? capital(requestObject(t, item)),
+            taskTitle ||
+              (item.title ?? item.text ?? capital(requestObject(t, item))),
           )}
         </strong>
       </span>
@@ -294,12 +366,12 @@ export function ActivityRow({
                 <DotValues values={subline} leads />
               </span>
             )}
-            {item.state && (
+            {rowState && (
               <span
                 className={css.activityState}
                 data-waiting={item.waiting || undefined}
               >
-                {shownState}
+                {rowState}
               </span>
             )}
           </span>
@@ -444,6 +516,7 @@ export function AllList({
                 choose={choose}
                 href={rowHref?.(item)}
                 onNavigate={onNavigate}
+                titleTask
               />
             ))}
           </ul>
