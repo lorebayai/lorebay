@@ -1423,8 +1423,16 @@ export function InboxClient({
         applied = held;
         setLocalDecision((before) => ({ ...before, [subject.id]: held }));
       } else {
+        const taskDecision =
+          intent.operation === "accept_task" ||
+          intent.operation === "return_task" ||
+          intent.operation === "decline_task";
         const terminal = {
-          outcome: { ...outcome, message: outcome.message ?? value.detail },
+          outcome: {
+            ...outcome,
+            message:
+              outcome.message ?? (taskDecision ? undefined : value.detail),
+          },
         };
         if (
           intent.operation === "approve_knowledge" ||

@@ -364,14 +364,13 @@ export function taskVerdict(
     return { decision: text };
 }
 
-export function quietOutcome(t: Translate, outcome: Outcome, version?: number) {
-  const verdict = taskVerdict(t, { ...outcome, version, text: outcome.answer });
+export function quietOutcome(t: Translate, outcome: Outcome) {
   return (
     outcome.rich ??
-    (verdict ? undefined : outcome.message) ??
+    outcome.message ??
     t("web.catchUp.inbox.quietOutcome", {
-      verb: verdict?.decision ?? verbLabel(t, outcome.verb),
-      answer: verdict ? (verdict.reason ?? "") : outcome.answer,
+      verb: verbLabel(t, outcome.verb),
+      answer: outcome.answer,
       channel: outcome.channel ?? t("web.catchUp.inbox.onTheWeb"),
     })
   );

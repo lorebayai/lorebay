@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { DecisionReview, ReviewEvidence } from "../../api/decision-review";
 
 import { getInboxCounts, listInbox } from "../../api/notifications";
-import { getGoal, getKnowledge, getTask } from "../../api/objects";
+import { getGoal, getKnowledge } from "../../api/objects";
 import {
   getInboxNamespaceRequest,
   getLinkedInboxRequest,
@@ -13,7 +13,7 @@ import {
   listWaitingNext,
   type InboxRequest,
 } from "../../api/requests";
-import { readTask, type TaskDetail } from "../../api/tasks";
+import { readInboxTask, type TaskDetail } from "../../api/tasks";
 import { routePath } from "../../routes";
 import { call, WebApiError } from "../../server/caller";
 import { readSpace } from "../../server/space";
@@ -37,15 +37,17 @@ export type InboxFilters = z.output<typeof inboxFilters>;
 
 export async function readInboxSpaceFilter(
   namespace: string,
-  reference?: string,
+  reference?: string | string[],
 ) {
-  if (!reference) return undefined;
-  if (z.uuidv7().safeParse(reference).success) return reference.toLowerCase();
+  if (reference === undefined) return undefined;
+  if (typeof reference !== "string" || !reference) return null;
   try {
-    return (await readSpace(namespace, reference)).id;
+    const { id } = await readSpace(namespace, reference);
+    const requestedId = z.uuidv7().safeParse(reference).data;
+    return requestedId && id !== requestedId.toLowerCase() ? null : id;
   } catch (error) {
     if (error instanceof WebApiError && [403, 404].includes(error.status))
-      return undefined;
+      return null;
     throw error;
   }
 }
@@ -319,7 +321,7 @@ export type InboxRequestAddress = z.output<typeof requestAddress>;
 export async function readLinkedRequest(namespace: string, address?: string) {
   const request = z.uuidv7().safeParse(address).data;
   if (!request) return;
-  return call(getLinkedInboxRequest, { namespace, request }).catch(
+  return call(getLinkedInboxRequest, { namespace, request, inbox: true }).catch(
     (error: unknown) => {
       // A stale link still opens the Inbox.
       if (
@@ -338,33 +340,16 @@ export async function readFocusedRequest(
 ) {
   const { id: request, space } = subject;
   const row = space
-    ? await call(getInboxRequest, { namespace, space: space.id, request })
-    : await call(getInboxNamespaceRequest, { namespace, request });
+    ? await call(getInboxRequest, {
+        namespace,
+        space: space.id,
+        request,
+        inbox: true,
+      })
+    : await call(getInboxNamespaceRequest, { namespace, request, inbox: true });
   if (row.id !== request || (row.space?.id ?? null) !== (space?.id ?? null))
     invalidProjection();
   return row;
-}
-
-export async function withInboxSourceTitle(
-  namespace: string,
-  row: InboxRequest,
-) {
-  const { space, task } = row;
-  if (!space || !task) return row;
-  try {
-    const read = await call(getTask, {
-      namespace,
-      space: space.id,
-      task: task.task_id,
-    });
-    if (read.task_id !== task.task_id || read.space.id !== space.id)
-      invalidProjection();
-    return { ...row, task: { ...task, title: read.title } };
-  } catch (error) {
-    if (error instanceof WebApiError && [403, 404].includes(error.status))
-      return row;
-    throw error;
-  }
 }
 
 export async function readAuthorizedSpace(
@@ -399,10 +384,7 @@ export async function readInboxTarget(namespace: string, row: InboxRequest) {
         key: row.task.key,
         title: row.task.title,
       };
-    const record = await call(getTask, { ...scope, task: target.id });
-    if (record.task_id !== target.id || record.space.id !== row.space.id)
-      invalidProjection();
-    return { kind: "task" as const, key: record.key, title: record.title };
+    return;
   }
   if (target.kind === "goal") {
     const record = await call(getGoal, { ...scope, goal: target.id });
@@ -548,8 +530,9 @@ export async function readInboxReview(
     "headline" in words &&
     (target.kind === "task" || target.kind === "result")
   ) {
-    const task = await call(readTask, {
-      ...scope,
+    if (row.task?.task_id !== target.id || !row.task.title) return;
+    const task = await call(readInboxTask, {
+      namespace: namespace.id,
       task: target.id,
       include_outline: true,
       limit: 20,

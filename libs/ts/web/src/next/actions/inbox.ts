@@ -51,7 +51,6 @@ import {
   readInboxReview,
   readOlderInbox,
   requestAddress,
-  withInboxSourceTitle,
   type InboxCursor,
   type InboxFilters,
   type InboxRequestAddress,
@@ -406,16 +405,16 @@ export async function focusInbox(scope: InboxScope, focus: InboxFocus) {
         : undefined;
       return { kind: "update" as const, update, navigation, destination };
     }
-    const record = await readFocusedRequest(scope.namespaceId, input.request);
+    const row = await readFocusedRequest(scope.namespaceId, input.request);
     const canRead =
-      !record.space || access.namespace.permissions.includes("read_content");
-    const row = canRead
-      ? await withInboxSourceTitle(scope.namespaceId, record)
-      : record;
+      !row.space || access.namespace.permissions.includes("read_content");
     const navigation = canRead
       ? await targetNavigation(scope, access, row.space)
       : undefined;
-    const canDecide = !!navigation && routeIsVisible(navigation, "inbox");
+    const canDecide =
+      !!navigation &&
+      routeIsVisible(navigation, "inbox") &&
+      !(row.kind === "result" && !row.task?.title);
     const [target, review] = canDecide
       ? await Promise.all([
           readInboxTarget(scope.namespaceId, row),

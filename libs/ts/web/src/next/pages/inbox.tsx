@@ -56,6 +56,8 @@ async function inboxPage(query: Search) {
     return { kind: "notice" as const, address: access.address };
   if (access.kind === "denied") notFound();
   const { viewer, namespace } = access;
+  const space = await readInboxSpaceFilter(namespace.id, query.space);
+  if (space === null) notFound();
   const tab = query.view === "all" ? "all" : "waiting";
   const order =
     query.sort === "oldest" ||
@@ -65,10 +67,7 @@ async function inboxPage(query: Search) {
   const filters: InboxFilters = {
     tab,
     order,
-    space: await readInboxSpaceFilter(
-      namespace.slug,
-      typeof query.space === "string" ? query.space : undefined,
-    ),
+    space,
     kind: typeof query.kind === "string" && query.kind ? query.kind : undefined,
   };
   const addressed =

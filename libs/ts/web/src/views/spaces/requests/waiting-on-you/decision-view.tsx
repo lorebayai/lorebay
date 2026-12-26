@@ -637,7 +637,7 @@ export function DecisionActions({
         }
         onDecide={(verdict, reason, pointer, details) => {
           const verb = verbs[verdict];
-          decide(verb, request.result?.name ?? "", pointer, {
+          decide(verb, reason ?? "", pointer, {
             ...details,
             reason,
             message: reason ? `${verb} · ${reason}` : undefined,
