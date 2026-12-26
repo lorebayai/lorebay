@@ -157,9 +157,9 @@ async fn space_hold_refusal_follows_request() {
     )
     .await;
     hold_review_space(internal, &alice, url.expose(), &space).await;
-    for (language, detail) in [
-        ("qaa", "«Review in progress.»"),
-        ("en", "Review in progress."),
+    for (language, title, detail) in [
+        ("qaa", "«Space held»", "«Review in progress.»"),
+        ("en", "Space held", "Review in progress."),
     ] {
         let headers = format!("Content-Type: application/json\r\nAccept-Language: {language}\r\n");
         let path = format!("{path}/team");
@@ -173,6 +173,7 @@ async fn space_hold_refusal_follows_request() {
         let response = mounted_request(internal, target).await;
         let refused = mounted_body(&response, 409);
         assert_eq!(refused["code"], "space.held", "{response}");
+        assert_eq!(refused["title"], title, "{response}");
         assert_eq!(refused["reason"], "review_required", "{response}");
         assert_eq!(refused["detail"], detail, "{response}");
     }
