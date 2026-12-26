@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use super::agent_names::agent_names_for_caller;
 use super::key::{ItemRef, KeyKind, format_key};
-use super::knowledge::{display_name_or_derived, linkable_entry_ids};
+use super::knowledge::{display_name_or_derived, readable_entries};
 use super::knowledge_diff::{
     KnowledgeProposalBefore, find_content_version, proposal_before,
     proposal_difference_within_budget,
@@ -907,8 +907,7 @@ async fn load_lookups(
         .into_iter()
         .map(|model| (model.id, model))
         .collect();
-    let linkable_entries =
-        linkable_entry_ids(state, transaction, Some(caller), entries.values()).await?;
+    let linkable_entries = review_entry_links((transaction, state), caller, &entries).await?;
     let pairs = collect_version_pairs(&proposals, &entries);
     let versions = KnowledgeVersionRepository::builder()
         .connection(transaction)
@@ -939,6 +938,32 @@ async fn load_lookups(
         marks,
         current_rule_chars,
     })
+}
+
+async fn review_entry_links(
+    (transaction, state): (&DatabaseTransaction, &LibraryState),
+    caller: &Caller,
+    entries: &HashMap<Uuid, entry::Model>,
+) -> anyhow::Result<HashSet<Uuid>> {
+    if !state
+        .settings()
+        .released
+        .contains(crate::SHORT_LINKS_SURFACE)
+    {
+        return Ok(HashSet::new());
+    }
+    let live_entries = entries
+        .values()
+        .filter(|entry| entry.deleted_at.is_none())
+        .cloned()
+        .collect();
+    Ok(
+        readable_entries(state, transaction, Some(caller), live_entries)
+            .await?
+            .into_iter()
+            .map(|entry| entry.id)
+            .collect(),
+    )
 }
 
 fn collect_version_pairs(

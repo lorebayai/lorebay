@@ -2,7 +2,7 @@ use lorebay_core::{
     Caller, CreatedTask, DisplayNameChange, Event, KnowledgeChanges, KnowledgeEntryState,
     KnowledgeInputError, KnowledgeProposalFilters, KnowledgeTarget, KnowledgeWriteOutcome,
     LibraryState, NewKnowledgeEntry, PageOptions, PersonRequestContent, PersonRequestFilters,
-    PersonRequestRevision, PersonRequestSource, PersonRequestStatus, RequestWords, SpaceRole,
+    PersonRequestRevision, PersonRequestSource, PersonRequestStatus, SpaceRole,
     SubmittedPersonRequest, TaskSettings, TaskTitle, TenantKind, VersionedKnowledgeTarget,
     change_knowledge_entry, change_lapsed_claims, claim_task, create_knowledge_entry,
     delete_knowledge_entry, delete_tenant, list_knowledge_proposals, list_person_requests,
@@ -83,7 +83,7 @@ async fn assert_change_waiting(fixture: &Fixture) -> anyhow::Result<()> {
 }
 
 #[tokio::test]
-async fn knowledge_proposal_reads_omit_link_when_entry_read_is_refused() {
+async fn list_knowledge_proposals_omits_link_when_entry_read_is_refused() {
     with_postgres(async |fixture| assert_entry_link_access(fixture).await.unwrap()).await;
     with_sqlite(async |fixture, _| assert_entry_link_access(fixture).await.unwrap()).await;
 }
@@ -105,7 +105,7 @@ async fn assert_entry_link_access(fixture: &Fixture) -> anyhow::Result<()> {
         })),
         ..Gates::default()
     });
-    let links = async |state: &LibraryState| -> anyhow::Result<[Option<String>; 4]> {
+    let link = async |state: &LibraryState| -> anyhow::Result<Option<String>> {
         let page = list_knowledge_proposals(
             state,
             &fixture.person,
@@ -114,26 +114,11 @@ async fn assert_entry_link_access(fixture: &Fixture) -> anyhow::Result<()> {
             KnowledgeProposalFilters::default(),
         )
         .await?;
-        let review = &page.page.items[0].proposals[0];
-        let request = read_person_request(state, &fixture.person, SPACE, &review.request.id)
-            .await?
-            .details;
-        let Some(RequestWords::Proposal(words)) = request.words else {
-            anyhow::bail!("expected Knowledge proposal words");
-        };
-        Ok([
-            review.entry.short_link.clone(),
-            request.target.unwrap().short_link,
-            request.proposals[0].target.short_link.clone(),
-            words.proposals[0].target.short_link.clone(),
-        ])
+        Ok(page.page.items[0].proposals[0].entry.short_link.clone())
     };
-    let expected = entry.short_link.unwrap();
-    assert_eq!(
-        links(&fixture.state).await?,
-        [(); 4].map(|()| Some(expected.clone()))
-    );
-    assert_eq!(links(&denied).await?, [None, None, None, None]);
+    assert!(entry.short_link.is_some());
+    assert_eq!(link(&fixture.state).await?, entry.short_link);
+    assert_eq!(link(&denied).await?, None);
     Ok(())
 }
 

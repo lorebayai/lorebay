@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashSet};
+use std::collections::BTreeSet;
 use uuid::Uuid;
 
 use sea_orm::{DatabaseTransaction, IntoActiveModel, Set, SqlErr};
@@ -1196,32 +1196,6 @@ pub(super) async fn readable_entries(
     let readable = readable_records(state, tx, caller, read, records).await?;
     entries.retain(|entry| readable.contains(&entry.id));
     Ok(entries)
-}
-
-pub(super) async fn linkable_entry_ids<'a>(
-    state: &LibraryState,
-    tx: &DatabaseTransaction,
-    caller: Option<&Caller>,
-    entries: impl IntoIterator<Item = &'a entry::Model>,
-) -> anyhow::Result<HashSet<Uuid>> {
-    if !state
-        .settings()
-        .released
-        .contains(crate::SHORT_LINKS_SURFACE)
-    {
-        return Ok(HashSet::new());
-    }
-    let mut seen = HashSet::new();
-    let live = entries
-        .into_iter()
-        .filter(|entry| entry.deleted_at.is_none() && seen.insert(entry.id))
-        .cloned()
-        .collect();
-    Ok(readable_entries(state, tx, caller, live)
-        .await?
-        .into_iter()
-        .map(|entry| entry.id)
-        .collect())
 }
 
 async fn visible_entry<C: sea_orm::ConnectionTrait>(

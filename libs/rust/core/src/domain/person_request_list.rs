@@ -21,13 +21,13 @@ use super::decision_channel::DecisionChannel;
 use super::goals::AchievementValues;
 use super::id::encode_task_id;
 use super::key::{KeyKind, format_key};
-use super::knowledge::{linkable_entry_ids, readable_entries};
+use super::knowledge::readable_entries;
 use super::live::readable_live_tasks;
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::people::people_names;
 use super::request_decide::{decision_outcome, live_database_now, option_label};
 use super::request_not_me::{apply_due_void, apply_offer_void_meta, reopened_proposal};
-use super::short_links::{LinkKind, request_short_link, short_link};
+use super::short_links::request_short_link;
 use super::space_access::{READ_ROLES, SpaceRole, check_space, readable_space_roles};
 use super::spaces::SpaceIdentity;
 use super::task_verdicts::{VerdictRelayContext, readable_duplicates, verdict_from_row};
@@ -630,7 +630,7 @@ pub(super) async fn project_requests_at(
         RequestProjectionMode::AgentSummary(agent) => Some(agent),
         _ => caller,
     };
-    let (mut children, assignments, approvals, versions, duplicates, linkable_entries) =
+    let (mut children, assignments, approvals, versions, duplicates) =
         projection_history((handle, state), reader, rows, &ids).await?;
     reopen_voided_proposals(&mut children, &holds, &picks)?;
     let (verdicts, results, decline_tasks) = result_verdicts((handle, state), caller, rows).await?;
@@ -660,7 +660,6 @@ pub(super) async fn project_requests_at(
         children: &children,
         versions: &versions,
         duplicates: &duplicates,
-        linkable_entries: &linkable_entries,
         assignments: &assignments,
         names: &names,
         roles: &roles,
@@ -924,7 +923,6 @@ struct RequestProjection<'a> {
     children: &'a [(proposal::Model, Option<entry::Model>)],
     versions: &'a [version::Model],
     duplicates: &'a [entry::Model],
-    linkable_entries: &'a HashSet<Uuid>,
     assignments: &'a [assignment::Model],
     names: &'a HashMap<String, String>,
     roles: &'a HashMap<Uuid, Option<SpaceRole>>,
@@ -1865,7 +1863,7 @@ impl RequestProjection<'_> {
             id: child.id.to_string(),
             action: proposal_action(&child.action)?,
             status: PersonRequestStatus::try_from(child.status.as_str())?,
-            target: proposal_target(entry, self.proposal_entry_link(entry)),
+            target: proposal_target(entry, self.settings),
             revision: child.revision,
             hash: hash.to_owned(),
             requested_by: person_name(self.names, child.requested_by)?,
@@ -2065,7 +2063,17 @@ impl RequestProjection<'_> {
                         kind: "entry".to_owned(),
                         id: entry.id.to_string(),
                         key: format_key(KeyKind::Knowledge, entry.number),
-                        short_link: self.proposal_entry_link(entry),
+                        short_link: entry
+                            .deleted_at
+                            .is_none()
+                            .then(|| {
+                                super::short_links::short_link(
+                                    self.settings,
+                                    super::short_links::LinkKind::Knowledge,
+                                    &entry.link_token,
+                                )
+                            })
+                            .flatten(),
                     },
                     difference: super::knowledge_diff::proposal_difference(
                         child,
@@ -2079,13 +2087,6 @@ impl RequestProjection<'_> {
             proposals,
             note: row.reverses_decision.and(row.prompt.clone()),
         }))
-    }
-
-    fn proposal_entry_link(&self, entry: &entry::Model) -> Option<String> {
-        self.linkable_entries
-            .contains(&entry.id)
-            .then(|| short_link(self.settings, LinkKind::Knowledge, &entry.link_token))
-            .flatten()
     }
 }
 
@@ -2663,7 +2664,6 @@ type RequestHistory = (
     Vec<space_agent_approval::Model>,
     Vec<version::Model>,
     Vec<entry::Model>,
-    HashSet<Uuid>,
 );
 async fn projection_history(
     (handle, state): (OperationHandle<'_>, &LibraryState),
@@ -2713,16 +2713,7 @@ async fn projection_history(
         .into_iter()
         .collect::<Vec<_>>();
     let duplicates = duplicate_entries(state, handle.transaction(), reader, &ids).await?;
-    let entries = children.iter().filter_map(|(_, entry)| entry.as_ref());
-    let linkable = linkable_entry_ids(state, handle.transaction(), reader, entries).await?;
-    Ok((
-        children,
-        assignments,
-        approvals,
-        versions,
-        duplicates,
-        linkable,
-    ))
+    Ok((children, assignments, approvals, versions, duplicates))
 }
 
 pub(super) async fn duplicate_entries(
@@ -2781,12 +2772,22 @@ fn proposal_approval_mark(
     }
 }
 
-fn proposal_target(entry: &entry::Model, short_link: Option<String>) -> PersonRequestEntry {
+fn proposal_target(entry: &entry::Model, settings: &crate::LibrarySettings) -> PersonRequestEntry {
     PersonRequestEntry {
         kind: "entry".to_owned(),
         id: entry.id.to_string(),
         key: Some(format_key(KeyKind::Knowledge, entry.number)),
-        short_link,
+        short_link: entry
+            .deleted_at
+            .is_none()
+            .then(|| {
+                super::short_links::short_link(
+                    settings,
+                    super::short_links::LinkKind::Knowledge,
+                    &entry.link_token,
+                )
+            })
+            .flatten(),
         path: entry.path.clone(),
         title: super::knowledge::resolved_display_name(entry),
         version: entry.latest_version.or(Some(1)),
