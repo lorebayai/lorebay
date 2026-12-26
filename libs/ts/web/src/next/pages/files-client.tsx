@@ -1,14 +1,18 @@
 "use client";
 
 import { useLocale, useTranslations } from "#translator";
+import { Button } from "@lorebay/ui/button";
+import { FileListRow } from "@lorebay/ui/file-list-row";
 import type { FilterField, FilterSelections } from "@lorebay/ui/filter-bar";
 import type { LatestResult } from "@lorebay/ui/latest-results";
-import type { PinnedRecord } from "@lorebay/ui/pinned";
+import { PageHeader } from "@lorebay/ui/page-header";
+import { Pinned, type PinnedRecord } from "@lorebay/ui/pinned";
 import { Tag } from "@lorebay/ui/tag";
 import { formats, matchesFoldedText, useFormats } from "@lorebay/ui/format";
 import {
   Archive,
   AudioLines,
+  ChevronRight,
   Code2,
   File,
   FileText,
@@ -36,8 +40,10 @@ import { AddressStateView } from "../../shell/not-found/address-state-view";
 import { useAppRefresh } from "../../shell/navigation";
 import type { SpaceLayout } from "../../views/spaces/spaces/space-layout-editor";
 import { workState } from "../../views/spaces/files/file-view/work-state";
+import { filesTitle } from "../../views/spaces/files/files-page/files-loading";
 import { FilesPageView } from "../../views/spaces/files/files-page/files-page-view";
 import { fileNameKind } from "../../views/spaces/tasks/task-page/files-model";
+import { FrameOfflineNotice } from "../../shell/frame-offline-notice";
 import { widgetName, widgets } from "../../widgets";
 import {
   countFileItems,
@@ -64,8 +70,11 @@ import { useFreshRead } from "./use-fresh-read";
 import { usePhone } from "./use-phone";
 import { useSources } from "./use-sources";
 import type { OverviewAnswers } from "./overview-data";
+import css from "./files-client.module.css";
 
 const noop = () => {};
+// Small spaces show the file list directly instead of the shelf and "All files" link.
+const fewFilesThreshold = 5;
 const filesLayout = (pinsReleased: boolean): SpaceLayout => ({
   items: [
     { id: "latest", kind: "latest", size: "L" },
@@ -674,6 +683,116 @@ export function FilesClient({
     ...pin,
     space: { id: scene.spaceId, name: space.name },
   }));
+
+  const allItemsCount = first.items.reduce(
+    (sum, group) => sum + group.files.length,
+    0,
+  );
+  const fewFiles =
+    !query.all &&
+    !query.task &&
+    !query.name &&
+    first.next_cursor === null &&
+    allItemsCount > 0 &&
+    allItemsCount <= fewFilesThreshold;
+  // Never show "No results yet" above files that exist (for example, links or files without a result card).
+  const listInsteadOfShelf =
+    !query.all && allItemsCount > 0 && (fewFiles || latestCards.length === 0);
+
+  if (listInsteadOfShelf) {
+    const showAllButton =
+      !fewFiles || first.next_cursor !== null || query.task || query.name;
+    const rows = current.groups.flatMap(({ task, files }) => {
+      const duplicateNames = duplicateStoredFileNames(files);
+      return files.map((file) => {
+        const targetPath = spaceFileTargetPath(file, duplicateNames);
+        const href = spaceFileHref(webBase, scene, targetPath, file.version);
+        const coverKind = file.link
+          ? ("link" as const)
+          : fileNameKind(file.title);
+        const unscanned = !file.link && file.scanned === false;
+        const description = [
+          task.title,
+          file.agent_name,
+          file.link ? linkHost(file.link.address) : undefined,
+        ]
+          .filter(Boolean)
+          .join(" · ");
+        return {
+          id: file.id,
+          title: file.title,
+          description,
+          cover: {
+            kind: coverKind,
+            image:
+              !file.link && (file.kind === "image" || coverKind === "image")
+                ? spaceFileDownloadHref(webBase, scene, file.id, file.version)
+                : undefined,
+          },
+          mark: file.link
+            ? spaceFileRoleLabel(t, file, t("web.files.filesClient.link"))
+            : unscanned
+              ? t("web.files.filesClient.notScanned")
+              : spaceFileRoleLabel(t, file),
+          warning: unscanned,
+          phone,
+          selected:
+            activeFileId !== undefined
+              ? activeFileId === file.id
+              : activeFilePath !== undefined && activeFilePath === targetPath,
+          onOpen: href
+            ? () => {
+                openFileRoute(href);
+              }
+            : undefined,
+        };
+      });
+    });
+
+    return (
+      <div className={css.page}>
+        <PageHeader
+          className={css.header}
+          title={filesTitle(t)}
+          description={count}
+          actions={
+            showAllButton ? (
+              <Button
+                variant="ghost"
+                size="page-action"
+                trailingIcon={ChevronRight}
+                onClick={openAllFiles}
+              >
+                {t("web.files.filesPage.allFiles")}
+              </Button>
+            ) : undefined
+          }
+        />
+        <FrameOfflineNotice />
+        <ul className={css.rows} aria-label={filesTitle(t)}>
+          {rows.map((row) => (
+            <FileListRow key={row.id} {...row} />
+          ))}
+        </ul>
+        {pinsReleased &&
+          (pinnedRecords.length > 0 || pinUnanswered.pins === "loading") && (
+            <Pinned
+              headingLevel={2}
+              size={phone ? "phone" : "M"}
+              state={
+                pinUnanswered.pins === "failed"
+                  ? { kind: "failed", onRetry: refreshPins }
+                  : pinUnanswered.pins === "loading"
+                    ? { kind: "loading" }
+                    : undefined
+              }
+              context={{ page: "space", spaceId: scene.spaceId, view: "files" }}
+              pins={pinnedRecords}
+            />
+          )}
+      </div>
+    );
+  }
 
   return (
     <FilesPageView
