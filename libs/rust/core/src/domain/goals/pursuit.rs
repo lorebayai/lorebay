@@ -954,8 +954,14 @@ pub async fn bind_goal(
         .map_err(|_| invalid("goal_mode", message!(messages, "goal-mode-one-line")))?;
     let mut active = pursuit.row.clone().into_active_model();
     active.goal_mode = Set(Some(mode));
-    active.goal_mode_bound_at = Set(Some(health::now(write)?.fixed_offset()));
-    pursuit.row = active.update(write.transaction()).await?;
+    let now = health::now(write)?.fixed_offset();
+    active.goal_mode_bound_at = Set(Some(now));
+    active.updated_at = Set(now);
+    pursuit.row = GoalPursuitRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .update(active)
+        .await?;
     let goal_mode = pursuit.goal_mode(&row).ok_or(GoalError::NotFound)?;
     write.record_metadata(
         WriteOperation::BindGoal,
