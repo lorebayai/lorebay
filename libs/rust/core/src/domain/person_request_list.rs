@@ -26,7 +26,9 @@ use super::people::people_names;
 use super::request_decide::{decision_outcome, live_database_now, option_label};
 use super::request_not_me::{apply_due_void, reopened_proposal};
 use super::short_links::request_short_link;
-use super::space_access::{READ_ROLES, SpaceRole, check_space, readable_space_roles};
+use super::space_access::{
+    READ_ROLES, SpaceRole, check_space, read_operation_allowed, readable_space_roles,
+};
 use super::spaces::SpaceIdentity;
 use super::task_verdicts::{VerdictRelayContext, readable_duplicates, verdict_from_row};
 use super::tasks::ParentTask;
@@ -465,6 +467,10 @@ pub struct PersonRequestListItem {
     pub fold: Option<RequestFold>,
     pub agent_open_count: Option<i64>,
     pub task: Option<RequestTaskRef>,
+    /// The title of the source task when the reader may open it.
+    #[serde(skip)]
+    #[builder(default = None)]
+    pub source_task_title: Option<String>,
     pub id: String,
     pub key: Option<String>,
     pub short_link: Option<String>,
@@ -624,6 +630,8 @@ pub(super) async fn project_requests_at(
     extend_projection_people(&mut people, rows, &holds, &verdicts, &relays);
     let names = people_names(handle.transaction(), tenant, &people).await?;
     let (spaces, roles, tasks, attached) = projection_context(handle, caller, rows).await?;
+    let readable_task_spaces =
+        readable_task_spaces((handle, state), caller, &roles, &tasks).await?;
     let goals = request_goals(handle, rows).await?;
     let goal_pursuits = request_goal_pursuits(handle, rows, &relays).await?;
     let agent_counts = request_agent_counts(handle, caller, rows, (mode, now)).await?;
@@ -650,6 +658,7 @@ pub(super) async fn project_requests_at(
         spaces: &spaces,
         attached: &attached,
         tasks: &tasks,
+        readable_task_spaces: &readable_task_spaces,
         goals: &goals,
         goal_pursuits: &goal_pursuits,
         results: &results,
@@ -879,6 +888,7 @@ struct RequestProjection<'a> {
     spaces: &'a HashMap<Uuid, SpaceIdentity>,
     attached: &'a HashMap<Uuid, Vec<Uuid>>,
     tasks: &'a HashMap<Uuid, space_task::Model>,
+    readable_task_spaces: &'a BTreeSet<Uuid>,
     goals: &'a HashMap<Uuid, space_goal::Model>,
     goal_pursuits: &'a HashMap<Uuid, Vec<space_goal_pursuit::Model>>,
     results: &'a HashMap<Uuid, space_task_result::Model>,
@@ -929,6 +939,7 @@ impl RequestProjection<'_> {
             fold: None,
             agent_open_count: self.agent_open_count(row),
             task: self.task(row),
+            source_task_title: self.source_task_title(row),
             id: row.id.to_string(),
             key: row
                 .number
@@ -1051,6 +1062,14 @@ impl RequestProjection<'_> {
                 key: format_key(KeyKind::Task, task.number),
                 state: task.state.clone(),
             })
+    }
+
+    fn source_task_title(&self, row: &space_person_request::Model) -> Option<String> {
+        let task = self.tasks.get(&row.from_task_id?)?;
+        (!row.from_task_deleted
+            && row.space_id == Some(task.space_id)
+            && self.readable_task_spaces.contains(&task.space_id))
+        .then(|| task.title.clone())
     }
 
     fn parent_decisions(
@@ -2198,6 +2217,42 @@ async fn space_roles(
         roles.insert(space, Some(role));
     }
     Ok(roles)
+}
+
+async fn readable_task_spaces(
+    (handle, state): (OperationHandle<'_>, &LibraryState),
+    caller: Option<&Caller>,
+    roles: &HashMap<Uuid, Option<SpaceRole>>,
+    tasks: &HashMap<Uuid, space_task::Model>,
+) -> Result<BTreeSet<Uuid>, PersonRequestError> {
+    let mut readable = BTreeSet::new();
+    if let Some(caller) = caller {
+        let spaces: BTreeSet<_> = tasks
+            .values()
+            .map(|task| task.space_id)
+            .filter(|id| roles.get(id).is_some_and(Option::is_some))
+            .collect();
+        let spaces = SpaceRepository::builder()
+            .connection(handle.transaction())
+            .build()
+            .live_by_ids(spaces.into_iter().map(|id| id.to_string()).collect())
+            .await?;
+        for space in spaces {
+            let id = space.id.to_string();
+            if read_operation_allowed(
+                handle.transaction(),
+                state,
+                caller,
+                CallTarget::Space(&id),
+                "get_task",
+            )
+            .await?
+            {
+                readable.insert(space.id);
+            }
+        }
+    }
+    Ok(readable)
 }
 
 async fn request_tasks(

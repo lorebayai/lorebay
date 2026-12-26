@@ -594,6 +594,9 @@ pub(crate) struct RequestTaskResponse {
     task_id: String,
     key: String,
     state: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    title: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, IntoParams, TypedBuilder)]
@@ -977,6 +980,7 @@ impl TryFrom<PersonRequestListItem> for PersonRequestListItemResponse {
                 task_id: task.task_id,
                 key: task.key,
                 state: task.state,
+                title: item.source_task_title,
             }),
             id: item.id,
             key: item.key,
