@@ -237,6 +237,10 @@ export function useJoinControl({
     prompt: string;
     mcpAddress: string;
   }>();
+  const [needsRecheck, setNeedsRecheck] = useState<{
+    spaceId: string;
+    tool: JoinPromptTool;
+  }>();
   const requestSeq = useRef(0);
   const keepChoiceSeq = useRef(0);
   const keepInFlight = useRef(0);
@@ -479,8 +483,33 @@ export function useJoinControl({
             [nextLive]: answer.plugin_request,
           }));
         }
+        const parsedLast = joinPromptTool.safeParse(
+          adoptLastTool ? answer.last_named_tool : null,
+        );
+        if (
+          nextLive !== null &&
+          parsedLast.success &&
+          parsedLast.data !== nextLive
+        ) {
+          const last = parsedLast.data;
+          setNeedsRecheck({ spaceId: spaceKey, tool: last });
+          setEntries((current) => {
+            const key = `${spaceKey}:${last}`;
+            if (!(key in current)) return current;
+            return Object.fromEntries(
+              Object.entries(current).filter(([entry]) => entry !== key),
+            );
+          });
+        } else {
+          setNeedsRecheck(undefined);
+        }
         return;
       }
+      setNeedsRecheck((current) =>
+        current?.spaceId === spaceKey && current.tool === tool
+          ? undefined
+          : current,
+      );
       setEntries((current) => ({
         ...current,
         [`${spaceKey}:${tool}`]: {
@@ -668,8 +697,22 @@ export function useJoinControl({
       ? reloadRequest.tool
       : undefined;
   const isReload = staleTool !== undefined;
+  const recheckTool =
+    flowOpen &&
+    !switching &&
+    !choice &&
+    ownServer &&
+    (view === "connect" || connectedTool === null) &&
+    needsRecheck &&
+    needsRecheck.spaceId === spaceId &&
+    needsRecheck.tool === lastTool &&
+    liveTools.includes(needsRecheck.tool)
+      ? needsRecheck.tool
+      : undefined;
+  const isRecheck = recheckTool !== undefined;
   const unread =
     staleTool ??
+    recheckTool ??
     (flowOpen && !switching && !choice && ownServer && !presetEntry
       ? preset
       : undefined);
@@ -703,6 +746,8 @@ export function useJoinControl({
         setReloadRequest(undefined);
         setChoice(undefined);
         failed(result);
+      } else if (isRecheck) {
+        setNeedsRecheck(undefined);
       }
     };
     void load();
@@ -715,6 +760,7 @@ export function useJoinControl({
     currentPrompt?.prompt,
     currentVersion,
     failed,
+    isRecheck,
     isReload,
     namespace.id,
     spaceId,
