@@ -134,16 +134,27 @@ export function useExport({
   const [error, setError] = useState<string | undefined>();
   const [prevInitial, setPrevInitial] = useState(initial);
   const [clearAttemptToken, setClearAttemptToken] = useState(0);
+  const [localOpen, setLocalOpen] = useState(false);
+  const [localConfirmError, setLocalConfirmError] = useState<
+    string | undefined
+  >();
   if (initial !== prevInitial) {
-    // A new record (running, ready, failed or voided) proves any earlier unanswered start settled.
+    // A running job, new ID, or running job reaching a terminal state proves an unanswered start settled.
     const settled =
       initial?.state === "running" ||
-      (initial !== null && initial.id !== prevInitial?.id);
+      (initial !== null &&
+        (initial.id !== prevInitial?.id || prevInitial.state === "running"));
     setPrevInitial(initial);
     setRecord(initial);
-    setConflict(undefined);
-    setError(undefined);
-    if (settled) setClearAttemptToken((count) => count + 1);
+    if (settled) {
+      setConflict(undefined);
+      setError(undefined);
+      if (!confirmation) {
+        setLocalOpen(false);
+        setLocalConfirmError(undefined);
+      }
+      setClearAttemptToken((count) => count + 1);
+    }
   }
   const [pollError, setPollError] = useState(false);
   const [pollTick, setPollTick] = useState(0);
@@ -151,10 +162,6 @@ export function useExport({
 
   const localInFlightRef = useRef(false);
   const [localPending, setLocalPending] = useState(false);
-  const [localOpen, setLocalOpen] = useState(false);
-  const [localConfirmError, setLocalConfirmError] = useState<
-    string | undefined
-  >();
   const resumedRef = useRef(false);
   const pendingAttemptRef = useRef<PendingAttempt | undefined>(undefined);
 
@@ -197,8 +204,20 @@ export function useExport({
     stripResumeParam();
   }
 
+  const dismissSharedConfirmRef = useRef<(() => void) | undefined>(undefined);
   useEffect(() => {
-    if (clearAttemptToken > 0) clearPendingAttempt();
+    dismissSharedConfirmRef.current = confirmation
+      ? () => {
+          confirmation.onError(undefined);
+          confirmation.onClose();
+        }
+      : undefined;
+  });
+
+  useEffect(() => {
+    if (clearAttemptToken === 0) return;
+    clearPendingAttempt();
+    dismissSharedConfirmRef.current?.();
   }, [clearAttemptToken]);
 
   useEffect(() => {
@@ -221,6 +240,9 @@ export function useExport({
             setRecord(result.value);
             if (result.value.state === "running") {
               setPollTick((tick) => tick + 1);
+            } else {
+              clearPendingAttempt();
+              setError(undefined);
             }
           } else if (
             result.code === "not_found.generic" ||
@@ -271,6 +293,21 @@ export function useExport({
     };
   }, [readyExpiresAt, now]);
 
+  function showStartFailure(
+    result: Parameters<typeof refusalText>[1],
+    asRowError: boolean,
+  ) {
+    const detail =
+      refusalText(t, result) ??
+      t("web.dataExport.export.unavailable", { brand: t("brand") });
+    if (asRowError) {
+      setError(detail);
+      dismissConfirm();
+    } else {
+      setConfirmError(detail);
+    }
+  }
+
   async function startExport(resumeArg?: FreshResumeEntry) {
     if (!allowed || inFlightRef.current) return;
     let attempt = resumeArg
@@ -278,6 +315,7 @@ export function useExport({
       : pendingAttemptRef.current;
     if (attempt?.resume && Date.now() - attempt.resume.made >= resumeMaxAgeMs) {
       clearPendingAttempt(attempt.key);
+      if (resumeArg) return;
       attempt = undefined;
     }
     const key = attempt?.key ?? newIdempotencyKey();
@@ -303,15 +341,7 @@ export function useExport({
         (("unanswered" in result && result.unanswered === true) ||
           result.messageKey === connectionMissingKey);
       if (unanswered) {
-        const detail =
-          refusalText(t, result) ??
-          t("web.dataExport.export.unavailable", { brand: t("brand") });
-        if (resumeArg) {
-          setError(detail);
-          dismissConfirm();
-        } else {
-          setConfirmError(detail);
-        }
+        showStartFailure(result, resumeArg !== undefined);
         return;
       }
       clearPendingAttempt(key);
@@ -377,15 +407,7 @@ export function useExport({
           dismissConfirm();
           return;
         }
-        const detail =
-          refusalText(t, result) ??
-          t("web.dataExport.export.unavailable", { brand: t("brand") });
-        if (resumeArg) {
-          setError(detail);
-          dismissConfirm();
-        } else {
-          setConfirmError(detail);
-        }
+        showStartFailure(result, resumeArg !== undefined);
         return;
       }
       setNow(Date.now());
