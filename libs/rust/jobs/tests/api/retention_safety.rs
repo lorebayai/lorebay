@@ -17,7 +17,6 @@ use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, DbErr, Statement, 
 use sea_orm_migration::SchemaManager;
 use sea_orm_migration::schema::{integer, text, timestamp_with_time_zone};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
-use tokio::task::yield_now;
 use tokio::time::{sleep, timeout};
 
 use crate::helpers::{TestDatabase, backend, test_database};
@@ -730,10 +729,15 @@ async fn retention_prunes_parents_when_a_full_batch_exceeds_the_write_bound() ->
     )
     .await?;
     let connection = fixture.database.connection();
-    while row_count(connection, PARENT).await? > 1 {
-        yield_now().await;
-    }
+    let completion = timeout(Duration::from_secs(60), async {
+        while row_count(connection, PARENT).await? > 1 {
+            sleep(Duration::from_millis(20)).await;
+        }
+        Ok::<_, anyhow::Error>(())
+    })
+    .await;
     runner.stop().await;
+    completion.context("retention did not prune expired parents in smaller batches")??;
 
     assert_eq!(
         row_count(connection, PARENT).await?,
@@ -874,9 +878,11 @@ async fn wait_for_failed_sweep_with_limits(
         observed,
     )
     .await?;
-    let failure = failures.recv().await;
+    let failure = timeout(Duration::from_secs(60), failures.recv()).await;
     runner.stop().await;
-    failure.context("a failed retention rule reports its error to the runner")?;
+    failure
+        .context("timed out waiting for a failed retention rule to report its error")?
+        .context("a failed retention rule reports its error to the runner")?;
 
     Ok(())
 }

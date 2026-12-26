@@ -3,9 +3,9 @@ use std::convert::Infallible;
 use std::slice::from_ref;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, PoisonError, mpsc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, TimeDelta, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_config::Checks;
@@ -64,9 +64,11 @@ fn waiting_mail(count: u128, at: DateTime<Utc>) -> Result<(Vec<Event>, Directory
 }
 
 /// Waits on real time for `done` while tokio's clock is paused, moving that clock by `nudge` at most.
-async fn paused_until(mut nudge: Duration, done: impl Fn() -> bool) -> Result<()> {
+async fn paused_until(mut nudge: Duration, missing: &str, done: impl Fn() -> bool) -> Result<()> {
+    let deadline = Instant::now() + Duration::from_secs(60);
     let step = Duration::from_millis(1);
     while !done() {
+        ensure!(Instant::now() < deadline, "{missing}");
         if !nudge.is_zero() {
             // A timer set for now is rounded up to the next millisecond.
             time::advance(step).await;
@@ -100,16 +102,22 @@ async fn worker_sends_200_waiting_emails_without_waiting_for_next_round() -> Res
         let settings = worker_settings(directory, clock.clone(), provider.clone(), None)?;
         with_paused_time(async || {
             let jobs = run_worker(db, TypeRegistry::new(core_types())?, settings).await?;
-            paused_until(EmailSettings::default().email_claim / 2, || {
-                provider.in_send.available_permits() > 0
-            })
+            paused_until(
+                EmailSettings::default().email_claim / 2,
+                "first email was not claimed",
+                || provider.in_send.available_permits() > 0,
+            )
             .await?;
             provider.finish.add_permits(WAITING_EMAILS as usize);
             let count = || provider.in_send.available_permits() as u128;
             // Less than a round in all, so only the first round ever comes.
-            let sent = paused_until(Duration::ZERO, || count() == WAITING_EMAILS)
-                .await
-                .with_context(|| format!("only {} sent in one round", count()));
+            let sent = paused_until(
+                Duration::ZERO,
+                "remaining waiting emails were not sent in one round",
+                || count() == WAITING_EMAILS,
+            )
+            .await
+            .with_context(|| format!("only {} sent in one round", count()));
             jobs.stop().await;
             sent
         })
@@ -151,13 +159,23 @@ async fn drive_email_claim_cadence(
 ) -> Result<()> {
     let first = events[0].account_id.context("missing account")?;
     let started = || provider.in_send.available_permits();
-    paused_until(Duration::from_millis(5), || started() == 1).await?;
+    paused_until(
+        Duration::from_millis(5),
+        "first email was not claimed",
+        || started() == 1,
+    )
+    .await?;
     provider.finish.add_permits(1);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while list_deliveries(db.database.connection(), first)
         .await?
         .iter()
         .all(|row| row.state != DeliveryState::Sent)
     {
+        ensure!(
+            Instant::now() < deadline,
+            "first email did not reach DeliveryState::Sent"
+        );
         yield_now().await;
     }
     queue_mail(db, core_types(), directory, clock, from_ref(&events[1])).await?;
@@ -168,7 +186,12 @@ async fn drive_email_claim_cadence(
     }
     assert_eq!(started(), 1);
     time::advance(Duration::from_millis(1_100)).await;
-    paused_until(Duration::from_millis(5), || started() == 2).await
+    paused_until(
+        Duration::from_millis(5),
+        "second email was not claimed after email_claim elapsed",
+        || started() == 2,
+    )
+    .await
 }
 
 /// A worker with one place, whose provider parks each send until it is let through.
@@ -221,11 +244,21 @@ async fn refill_leaves_expired_mail_to_next_round() -> Result<()> {
             let jobs = run_worker(db, types, place.settings.clone()).await?;
             let started = || place.provider.in_send.available_permits();
             let result = async {
-                paused_until(EmailSettings::default().email_claim / 2, || started() == 1).await?;
+                paused_until(
+                    EmailSettings::default().email_claim / 2,
+                    "first email was not claimed",
+                    || started() == 1,
+                )
+                .await?;
                 place.clock.set(place.given_up_at);
                 place.provider.finish.add_permits(1);
                 // No round comes while the clock stands, so a refill claims the second email.
-                paused_until(Duration::ZERO, || started() == 2).await?;
+                paused_until(
+                    Duration::ZERO,
+                    "refill did not claim the second email",
+                    || started() == 2,
+                )
+                .await?;
                 let rows = list_deliveries(db.database.connection(), place.last).await?;
                 assert_eq!(rows[0].state, DeliveryState::Pending);
                 Ok(())

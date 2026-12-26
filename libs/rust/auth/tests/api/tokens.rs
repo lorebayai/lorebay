@@ -4,7 +4,6 @@ use std::slice::from_ref;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tokio::task::yield_now;
 
 use anyhow::{Context, Result};
 use axum::body::to_bytes;
@@ -6460,10 +6459,19 @@ async fn sign_in_cleanup_job_removes_unused_clients_and_keeps_pending_clients() 
             .context("missing sign_in_cleanup job")?;
         let runner = JobRunner::start(db.runner_settings(Arc::new(parts)), vec![job]).await?;
         let path = authorize_query_path(&unused_input)?;
-        while auth_request(&auth, Method::GET, &path, Value::Null, Some(bearer)).await?.status() == StatusCode::OK {
-            yield_now().await;
-        }
+        let cleaned = timeout(Duration::from_secs(60), async {
+            while auth_request(&auth, Method::GET, &path, Value::Null, Some(bearer))
+                .await?
+                .status()
+                == StatusCode::OK
+            {
+                sleep(Duration::from_millis(20)).await;
+            }
+            Ok::<_, anyhow::Error>(())
+        })
+        .await;
         runner.stop().await;
+        cleaned.context("sign-in cleanup job did not remove the unused client")??;
         read_sign_in_request(&auth, bearer, &authorize_input(&auth, &pending, "org-a")?).await?;
         response_json(
             auth_request(&auth, Method::POST, "/oauth/token", json!({
