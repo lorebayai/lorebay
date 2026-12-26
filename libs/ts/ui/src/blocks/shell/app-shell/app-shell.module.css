@@ -711,11 +711,14 @@ a:is(.area, .tab, .section) {
 }
 
 @container app-shell (width <= 640px) or style(--app-shell-landscape-reader: 1) {
-  .frame[data-scroll-phone-workspace] .workspace[data-footer] {
+  .frame[data-scroll-phone-workspace]
+    .workspace:is([data-footer], :has([data-phone-content-scroll])) {
     overflow: hidden;
   }
 
-  .workspace[data-footer] > .content {
+  .frame[data-scroll-phone-workspace]
+    .workspace:is([data-footer], :has([data-phone-content-scroll]))
+    > .content {
     position: relative;
     flex: 1;
     min-block-size: 0;
@@ -734,11 +737,14 @@ a:is(.area, .tab, .section) {
 
 /* A pinned header and footer leave short landscape too little to scroll, so both scroll away. */
 @media (width <= 1024px) and (height <= 480px) {
-  .frame[data-scroll-phone-workspace] .workspace[data-footer] {
+  .frame[data-scroll-phone-workspace]
+    .workspace:is([data-footer], :has([data-phone-content-scroll])) {
     overflow: auto;
   }
 
-  .frame[data-scroll-phone-workspace] .workspace[data-footer] > .content {
+  .frame[data-scroll-phone-workspace]
+    .workspace:is([data-footer], :has([data-phone-content-scroll]))
+    > .content {
     flex: none;
     overflow: visible;
   }
