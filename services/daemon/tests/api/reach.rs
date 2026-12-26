@@ -9,6 +9,7 @@ use crate::helpers::{
 use crate::idempotency::replay;
 use crate::requests::inbox::wait_for_inbox_update;
 use crate::space_members::helpers::{add, members_path, mutation};
+use crate::space_members::person_id;
 use crate::spaces::create_with_visibility;
 
 #[tokio::test]
@@ -97,10 +98,11 @@ async fn join_space_as_owner_makes_caller_owner_when_caller_has_reach() {
         StatusCode::CREATED,
     )
     .await;
+    let bob_id = person_id(&server, &owner, "bob").await;
     assert_eq!(
         result,
-        json!({"outcome":"done", "type":"human", "username":"bob", "name":"bob",
-            "role":"owner", "space_role_cap":null, "through_reach":true})
+        json!({"outcome":"done", "type":"human", "person_id":bob_id, "username":"bob",
+            "name":"bob", "role":"owner", "space_role_cap":null, "through_reach":true})
     );
     assert_eq!(
         get(&server, &bob, &namespace_space_path("team")).await["role"],

@@ -671,7 +671,7 @@ function SpaceSettingsScenario({
           "slug",
           "Address",
           "Address",
-          "Old links work until another space takes the name.",
+          "Old links keep working while the space exists.",
         ),
         text("about", "About", "About", "One line, up to 120 characters."),
         {

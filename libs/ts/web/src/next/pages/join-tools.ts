@@ -33,8 +33,7 @@ export function joinToolLabel(
     : code;
 }
 
-const skillAddress =
-  /https:\/\/github\.com\/lorebayai\/lorebay\/tree\/\S+\/skill/u;
+const skillAddress = /https?:\/\/\S+\/v1\/skill(?=$|\s)/u;
 
 /** Whether what was typed under "Use another server" still names this one. */
 export function namesThisServer(mcpAddress: string, server: string): boolean {
@@ -101,6 +100,8 @@ export function joinTool(
     label,
     kind: "other",
     address,
-    skillHref: step?.match(skillAddress)?.[0],
+    skillHref: step?.match(skillAddress)
+      ? URL.parse("/v1/skill", webBase)?.href
+      : undefined,
   };
 }

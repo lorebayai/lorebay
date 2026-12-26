@@ -282,7 +282,7 @@
     "spaceName": "Space name",
     "address": "Address",
     "editAddress": "Edit Address",
-    "addressHint": "Old links work until another space takes the name.",
+    "addressHint": "Old links keep working while the space exists.",
     "about": "About",
     "editAbout": "Edit About",
     "addLine": "Add a line…",

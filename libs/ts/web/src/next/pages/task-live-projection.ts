@@ -213,6 +213,8 @@ function record(
   agent: Named,
   clock: TaskClock,
   checks: ReadonlyMap<string, string>,
+  testedVersion: number | undefined,
+  requestHref: (key: string) => string | undefined,
 ): TaskLiveRecord | undefined {
   const base = {
     id: recordKey(row),
@@ -226,6 +228,8 @@ function record(
       return {
         ...base,
         kind: "event",
+        key: row.record.key ?? undefined,
+        keyHref: row.record.key ? requestHref(row.record.key) : undefined,
         ...actorOf(requester(row.record, agent)),
         title: requestWording(row.record),
         mark: isReview(row.record)
@@ -242,6 +246,8 @@ function record(
       return {
         ...base,
         kind: "answer",
+        key: row.record.key ?? undefined,
+        keyHref: row.record.key ? requestHref(row.record.key) : undefined,
         ...actorOf({ name: by ?? "Former member" }),
         title: answer ?? asked,
         mark,
@@ -255,6 +261,8 @@ function record(
       return {
         ...base,
         kind: "event",
+        key: row.record,
+        keyHref: requestHref(row.record),
         title: `Sign-in asked in ${row.record}`,
       };
     case "decision":
@@ -276,6 +284,11 @@ function record(
       return {
         ...base,
         kind: "check",
+        key: row.record.key,
+        testId:
+          testedVersion !== undefined && row.result_version === testedVersion
+            ? row.record.key
+            : undefined,
         title: row.record.what,
         mark: row.record.state_line,
         detail: row.record.evidence ?? undefined,
@@ -286,6 +299,7 @@ function record(
       return {
         ...base,
         kind: "check",
+        key: row.item_key,
         ...actorOf({ name: by.name, harness: by.vendor?.name }),
         title: check ?? note ?? (pass ? "Passed" : "Failed"),
         mark: pass ? "Passed" : "Failed",
@@ -319,6 +333,7 @@ function record(
       return {
         ...base,
         kind: "file",
+        key: row.record.key,
         // A file record opens the version it saved, not the result's.
         revision: row.record.version ?? 1,
         ...actorOf({
@@ -349,11 +364,17 @@ function checkKey(version: number | undefined, item: string | undefined) {
 }
 
 /** What each check says, by result version and item. */
-function checkTitles(task: TaskDetail, rows: readonly OutlineObject[]) {
+function checkTitles(
+  task: TaskDetail,
+  rows: readonly OutlineObject[],
+  testedVersion: number | undefined,
+) {
   return new Map([
-    ...(task.result?.verified ?? []).map(
-      ({ key, what }) => [checkKey(task.result_version, key), what] as const,
-    ),
+    ...(testedVersion !== undefined
+      ? (task.result?.verified ?? []).map(
+          ({ key, what }) => [checkKey(testedVersion, key), what] as const,
+        )
+      : []),
     ...rows.flatMap((row) =>
       row.kind === "verification"
         ? [
@@ -380,6 +401,8 @@ function sceneChapters(
   clock: TaskClock,
   chapterHref: (chapter: number) => string | undefined,
   task: TaskDetail,
+  testedVersion: number | undefined,
+  requestHref: (key: string) => string | undefined,
 ): TaskLiveChapter[] {
   const body = open.body;
   const headings = new Map(
@@ -398,7 +421,7 @@ function sceneChapters(
     ],
     (row) => row.chapter,
   );
-  const checks = checkTitles(task, [...rows.values()].flat());
+  const checks = checkTitles(task, [...rows.values()].flat(), testedVersion);
   const chapters = [...headings.values()]
     .sort((a, b) => a.number - b.number)
     .map((chapter): TaskLiveChapter => {
@@ -414,7 +437,10 @@ function sceneChapters(
           checkpoint?.kind === "checkpoint"
             ? (checkpoint.record.body ?? undefined)
             : undefined,
-        records: own.flatMap((row) => record(row, agent, clock, checks) ?? []),
+        records: own.flatMap(
+          (row) =>
+            record(row, agent, clock, checks, testedVersion, requestHref) ?? [],
+        ),
         notes: own.flatMap((row) =>
           row.kind === "open_note" ? [row.record.text] : [],
         ),
@@ -613,8 +639,29 @@ export function projectLiveScene({
   fileHref: FileSource["fileHref"];
 }): TaskLiveScene {
   const task = liveTask(detail, index);
+  // `detail.result` may hold a version-0 draft when `detail.state` is not `done`.
+  // Failed and canceled tasks fall back to `result_version` only when the header confirms no draft.
+  const confirmedPublished =
+    detail.result_version > 0 &&
+    detail.attempt === task.attempt &&
+    ((detail.state === "done" &&
+      task.state === "done" &&
+      !index?.header?.draft) ||
+      ((detail.state === "failed" || detail.state === "canceled") &&
+        detail.state === task.state &&
+        index?.header?.draft === null));
+  const testedVersion = confirmedPublished ? detail.result_version : undefined;
   const agent = liveAgent(task);
-  const chapters = sceneChapters(index, open, agent, clock, chapterHref, task);
+  const chapters = sceneChapters(
+    index,
+    open,
+    agent,
+    clock,
+    chapterHref,
+    task,
+    testedVersion,
+    requestHref,
+  );
   const waits = index?.header?.waits ?? [];
   const terminal =
     task.state === "done" ||

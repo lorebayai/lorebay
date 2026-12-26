@@ -82,7 +82,6 @@ async function FilesPage({
 
 export default withAreas(
   [
-    "agents",
     "comments",
     "files",
     "ui.goals",

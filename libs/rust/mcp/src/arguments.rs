@@ -26,7 +26,7 @@ use lorebay_problem::InvalidField;
 
 use crate::catalog::ToolName;
 use crate::error::ToolError;
-use crate::idempotency::{WriteCall, keyed_write, take_key};
+use crate::idempotency::{WriteCall, keyed_write, rekey_verified_item, take_key};
 use crate::registry::{RegisteredTool, ToolHandler};
 use crate::times;
 
@@ -111,6 +111,22 @@ impl Arguments {
             Some(space) => Ok(space.clone()),
             None => self.id("space_id"),
         }
+    }
+
+    pub fn is_keyed(&self) -> bool {
+        self.keyed.is_some()
+    }
+
+    pub fn pin_verified_item(&mut self, item_id: Uuid) -> Result<(), ToolError> {
+        if let Some(keyed) = &self.keyed {
+            self.keyed = Some(rekey_verified_item(
+                keyed,
+                &self.values,
+                self.resolved_space.as_deref(),
+                item_id,
+            )?);
+        }
+        Ok(())
     }
 
     pub fn write_call<'a>(
