@@ -21,7 +21,7 @@ use uuid::Uuid;
 use super::sessions::EndedCounts;
 use crate::account_store::{AccountFeature, AccountFlow, FlowMode, PasswordChangeReason};
 use crate::caller::{SignedInAccount, bearer};
-use crate::domain::password_change::{PasswordRecovery, recover_password};
+use crate::domain::password_change::{PasswordChange, change_password};
 use crate::domain::password_setup::{PasswordSetup, set_up_password};
 use crate::domain::person_sign_in::holds_passwords;
 use crate::domain::recovery_proof::{hash_reference, recovery_flow};
@@ -127,7 +127,7 @@ pub(crate) async fn change(
     let reference_hash =
         reference.map(|reference| hash_reference(&state.identity.hash_key, &reference));
     let write = route_write(caller, key, state.clock.now(), reason)?;
-    let change = PasswordRecovery::builder()
+    let change = PasswordChange::builder()
         .account_id(caller.account_id)
         .session_id(caller.session_id)
         .credential(bearer(&headers))
@@ -136,7 +136,7 @@ pub(crate) async fn change(
         .write(write)
         .reason(reason)
         .build();
-    let ended = recover_password(&state, flow, change).await?;
+    let ended = change_password(&state, flow, change).await?;
     wait_for_next_second(&state, state.clock.now()).await;
     let body = PasswordChanged::builder()
         .ended(ended_record(ended))
@@ -262,26 +262,31 @@ async fn is_recovery_session(
     Ok(session.is_some_and(|session| session.recovery_expires_at.is_some()))
 }
 
-/// The password is a secret, so the write digests its route alone and keeps no form of it.
-/// Settings omits the session ID so a fresh sign-in's new session can retry the same key.
+/// The password is a secret, so the write digests no form of it.
+/// Settings keeps the session ID in `object_ids` for replay checks while digesting the account
+/// and reason alone so a fresh sign-in's new session matches the issued challenge.
 fn route_write(
     caller: SignedInAccount,
     key: IdempotencyKey,
     now: SystemTime,
     reason: PasswordChangeReason,
 ) -> Result<KeyedWrite, AuthProblem> {
-    let object_ids = if reason == PasswordChangeReason::Settings {
-        vec![caller.account_id]
-    } else {
-        vec![caller.account_id, caller.session_id]
-    };
     let call = RouteCall::builder()
         .method("PATCH")
         .route("/v1/me/password")
-        .object_ids(object_ids)
+        .object_ids(vec![caller.account_id, caller.session_id])
         .build();
-    let digest = RequestDigest::route_only(&call)
-        .map_err(|error| internal_problem(&error, "password change claim"))?;
+    let digest = if reason == PasswordChangeReason::Settings {
+        let challenge_call = RouteCall::builder()
+            .method("PATCH")
+            .route("/v1/me/password")
+            .object_ids(vec![caller.account_id])
+            .build();
+        RequestDigest::of(&challenge_call, &"settings")
+    } else {
+        RequestDigest::route_only(&call)
+    }
+    .map_err(|error| internal_problem(&error, "password change claim"))?;
     Ok(KeyedWrite::builder()
         .caller(IdempotencyCaller::Account(caller.account_id))
         .key(key)

@@ -616,8 +616,6 @@ async fn identities(
             Method::DELETE,
             "/v1/me/identities/00000000-0000-7000-8000-000000000001",
         ),
-        // Nothing marks Bob's session as recovered, so no branch of the route takes it.
-        (Method::PATCH, "/v1/me/password"),
     ] {
         let response = server
             .request(method.clone(), path, Some(&fixture.bob.browser))
@@ -637,5 +635,18 @@ async fn identities(
         };
         record(ledger, method.as_str(), recorded);
     }
+    // Settings takes Bob's session now; a missing key checks the branch without changing his password.
+    let response = server
+        .request(Method::PATCH, "/v1/me/password", Some(&fixture.bob.browser))
+        .json(&json!({}))
+        .send()
+        .await?;
+    problem(
+        response,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await?;
+    record(ledger, "PATCH", "/v1/me/password");
     Ok(())
 }
