@@ -15,10 +15,9 @@ use crate::{
     SpaceRoleCapPreview, TenantError, ViewChoiceError, messages,
 };
 
-const GENERAL_ROLE_REFUSAL_CODE: &str = "access.role_not_allowed.general";
-
 /// Marks `problem` as the general `access.role_not_allowed` refusal.
 pub fn mark_general_role_refusal(problem: &mut Problem) {
+    const GENERAL_ROLE_REFUSAL_CODE: &str = "access.role_not_allowed.general";
     let mut members = problem.members.as_map().clone();
     members.insert("message_code".into(), json!(GENERAL_ROLE_REFUSAL_CODE));
     if let Ok(members) = ProblemMembers::try_from(members) {
