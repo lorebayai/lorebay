@@ -32,7 +32,6 @@ export interface AppShellItem {
   current?: boolean;
   count?: number;
   changed?: boolean;
-  phoneChanged?: boolean;
 }
 
 export interface AppShellLayout {
@@ -83,17 +82,8 @@ function NavigationItem({
   phone?: boolean;
 }) {
   const formats = useFormats();
-  const {
-    label,
-    description,
-    icon,
-    href,
-    onClick,
-    current,
-    count,
-    changed,
-    phoneChanged,
-  } = item;
+  const { label, description, icon, href, onClick, current, count, changed } =
+    item;
   const props = {
     className: phone ? styles.tab : styles.area,
     "data-area": item.id,
@@ -105,9 +95,7 @@ function NavigationItem({
     <>
       <span className={styles.itemIcon}>
         <Icon icon={icon} size="md" />
-        {(phone ? phoneChanged : changed) && (
-          <span className={styles.dot} aria-hidden="true" />
-        )}
+        {changed && <span className={styles.dot} aria-hidden="true" />}
         {phone ? (
           <span className={styles.phoneBadge}>
             <Badge count={count} size="sm" placement="phone" />

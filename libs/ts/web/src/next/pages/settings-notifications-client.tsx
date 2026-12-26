@@ -14,6 +14,7 @@ import { routePath } from "../../routes";
 import { newIdempotencyKey, refusalText } from "../../shell/action-result";
 import { useAppRefresh } from "../../shell/navigation";
 import {
+  digestTime,
   formatDigestHour,
   preferencesFromSettings,
   type NotificationPreferences,
@@ -253,10 +254,21 @@ export function SettingsNotificationsClient({
             canEdit={hasEmail}
             saveError={
               saveError &&
-              (refusalText(t, saveError) ??
-                t("web.account.unsubscribe.changeFailed", {
-                  brand: t("brand"),
-                }))
+              (saveError.messageKey === "web.account.notifications.pickHour"
+                ? t("web.account.notifications.pickHour", {
+                    example: digestTime(8 * 60, scope.locale),
+                  })
+                : saveError.messageKey ===
+                      "web.account.notifications.unavailable" ||
+                    saveError.messageKey ===
+                      "web.account.notifications.emailUnsupported"
+                  ? t("web.account.unsubscribe.changeFailed", {
+                      brand: t("brand"),
+                    })
+                  : (refusalText(t, saveError) ??
+                    t("web.account.unsubscribe.changeFailed", {
+                      brand: t("brand"),
+                    })))
             }
             onPreferencesChange={handlePreferencesChange}
             onUnmute={() => {}}

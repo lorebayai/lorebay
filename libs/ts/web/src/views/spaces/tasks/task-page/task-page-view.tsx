@@ -437,7 +437,7 @@ function TaskPage({
     const canceled = view.content.canceled;
     const planned = view.content.planned;
     const failed = view.content.failed;
-    const returned = scene.status === "returned" || scene.word === "Returned";
+    const returned = scene.status === "returned";
     const waiting =
       scene.kind === "failed" || returned
         ? undefined
@@ -585,7 +585,7 @@ function TaskPage({
         {scene.kind === "now" &&
           view.canAct &&
           view.isSponsor &&
-          (scene.status === "working" || scene.word === "Working") && (
+          scene.status === "working" && (
             <p className={css.embeddedHint}>
               {t.rich("web.tasks.taskPage.stoppingInOwnChat", {
                 agent: scene.agent,

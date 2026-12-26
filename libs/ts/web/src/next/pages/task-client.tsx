@@ -347,11 +347,11 @@ export function TaskClient({
     for (const candidate of candidates) {
       if (!candidate || seen.has(candidate.id)) continue;
       seen.add(candidate.id);
-      const entry = waitingHoldEntry(task, candidate, clock);
+      const entry = waitingHoldEntry(t, task, candidate, clock);
       if (entry) items.push(entry);
     }
     return items;
-  }, [task, readerHolds, activeWaitingRequest, waitingRequests, clock]);
+  }, [t, task, readerHolds, activeWaitingRequest, waitingRequests, clock]);
   const cancel = useTaskCancel(source, canCancel, (canceled) => {
     if (canceled) setAnswered(canceled);
     refresh();

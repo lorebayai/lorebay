@@ -49,7 +49,7 @@ export function TitleTools({
       ? offerMode
       : undefined;
   if (offerMode && !showOffer) setOfferMode(undefined);
-  const choices = resultChoices(view);
+  const choices = resultChoices(view, t);
   const resultPage = hasDetails(view);
   const history = view.content.history;
   const lastCheckpoint = history?.at(-1);
@@ -219,18 +219,14 @@ export function TitleTools({
                   {t("web.tasks.taskReview.reviewAct")}
                 </MenuItem>
                 {view.canAccept &&
-                  !(scene.status === "accepted" || scene.word === "Accepted") &&
+                  scene.status !== "accepted" &&
                   (scene.status === "returned" ||
-                    scene.word === "Returned" ||
                     (!view.decisionAsk &&
                       (view.scene.kind === "result" ||
                         (view.scene.kind === "delivered" &&
                           (scene.status === "to review" ||
                             Boolean(scene.noReviewerReason) ||
-                            scene.status === "waiting" ||
-                            view.scene.word === "To review" ||
-                            view.scene.word === "No reviewer yet" ||
-                            view.scene.word === "Waiting on you"))))) && (
+                            scene.status === "waiting"))))) && (
                     <MenuItem
                       onSelect={() => {
                         view.showVerdictDialog("accepted");
@@ -239,9 +235,7 @@ export function TitleTools({
                       {t("web.tasks.taskReview.acceptResultEllipsis")}
                     </MenuItem>
                   )}
-                {!(
-                  scene.status === "returned" || scene.word === "Returned"
-                ) && (
+                {scene.status !== "returned" && (
                   <MenuItem
                     onSelect={() => {
                       view.showVerdictDialog("changes");

@@ -935,8 +935,8 @@ export function useTask(
   const resolvedFacts = decidedReview
     ? display.facts.filter(
         (fact) =>
-          (fact.id !== "wait" && fact.id !== `wait-${request?.id ?? ""}`) ||
-          (fact.label !== "Waiting on" && !fact.id.startsWith("wait-")),
+          fact.id !== "wait" &&
+          (!request?.id || fact.id !== `wait-${request.id}`),
       )
     : display.facts;
   const trimmedDisplay =
@@ -1569,9 +1569,10 @@ export function useTask(
 
 export type TaskView = ReturnType<typeof useTask>;
 
-export function checkedWords(items: readonly Tested[], t?: Translate) {
+export function checkedWords(items: readonly Tested[], t: Translate) {
   const checked = items.filter(({ state }) => state === "passed").length;
-  return t
-    ? t("web.tasks.taskReview.checkedCount", { checked, total: items.length })
-    : `${String(checked)} of ${String(items.length)} checked`;
+  return t("web.tasks.taskReview.checkedCount", {
+    checked,
+    total: items.length,
+  });
 }

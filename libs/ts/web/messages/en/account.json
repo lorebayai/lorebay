@@ -9,7 +9,8 @@
     "removed": "Removed.",
     "removedBy": "It was removed by {name} · {date}. Its History stays at this address.",
     "newer": "v{version} is newer.",
-    "linkIsFor": "This link is for v{version}."
+    "linkIsFor": "This link is for v{version}.",
+    "fileVersionDeleted": "File version deleted."
   },
   "newPassword": {
     "confirm": "Confirm new password",
@@ -295,6 +296,12 @@
     "method": {
       "emailAndPassword": "Email and password"
     },
+    "device": {
+      "browserOnSystem": "{browser} on {system}",
+      "unknownSystem": "{browser} on an unknown system",
+      "unknownBrowserOnSystem": "An unknown browser on {system}",
+      "unknownBrowser": "An unknown browser"
+    },
     "actions": {
       "setPassword": "Set a password",
       "setPasswordMore": "Set a password…",
@@ -322,7 +329,14 @@
       "setUpMore": "Set up…",
       "backupCodes": "Backup codes",
       "backupCodesLeft": "{count, plural, one {# of {total} left} other {# of {total} left}}",
-      "newCodesMore": "New codes…"
+      "newCodesMore": "New codes…",
+      "failed": "We couldn’t change two-step sign-in. Try again.",
+      "unconfirmed": "We didn’t hear back. The change may have gone through.",
+      "unconfirmedCodes": "We didn’t hear back. Your old codes may no longer work, so make new ones.",
+      "emailed": "A security email is on its way.",
+      "turnedOff": "Two-step sign-in is off.",
+      "enterCode": "Enter a code.",
+      "unavailable": "Two-step sign-in isn’t available on this web host."
     },
     "sessions": {
       "heading": "Where you’re signed in",
@@ -427,7 +441,15 @@
       "otherBrowsersCli": "Other browsers & CLI",
       "staySignedIn": "Stay signed in",
       "keepSignedIn": "Keep signed in",
-      "confirmBrowser": "Sign out browser"
+      "confirmBrowser": "Sign out browser",
+      "signedOutElsewhere": "Signed out everywhere else.",
+      "signedOutDevice": "Signed out {device}.",
+      "signedOutBrowser": "Browser signed out.",
+      "onlyBrowser": "This is the only browser signed in.",
+      "alreadyEnded": "That sign-in has already ended.",
+      "cannotEnd": "That sign-in can’t be ended.",
+      "unavailable": "Sign-in management isn’t available on this web host.",
+      "failed": "We couldn’t end that sign-in. Try again."
     },
     "provider": {
       "unlinkTitle": "Unlink <name></name>?",
@@ -567,6 +589,9 @@
       "email": "Saved.",
       "emailLinksSent": "{count, plural, one {Confirmation link sent.} other {Confirmation links sent.}}",
       "failed": "We couldn’t save your profile. Try again.",
+      "checkInput": "Check your changes and try again.",
+      "unavailable": "Profile changes aren’t available on this web host.",
+      "usernameUnavailable": "Usernames can't be changed on this server.",
       "emailUnavailable": "Email changes aren’t available on this server.",
       "viewerChanged": "Your signed-in account changed. Reload the page to continue."
     },
@@ -672,5 +697,11 @@
       "confirm": "Delete my account",
       "cancel": "Keep my account"
     }
+  },
+  "notifications": {
+    "pickHour": "Pick a whole hour, such as {example}.",
+    "checkInput": "Check your changes and try again.",
+    "unavailable": "Notification preferences aren’t available on this web host.",
+    "emailUnsupported": "This {brand} server doesn't support email."
   }
 }

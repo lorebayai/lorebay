@@ -24,9 +24,7 @@ const unconverted = [
   //
   //
   //
-  "src/views/account/accounts/sign-in/cli-sign-in-view.tsx",
   //
-  "src/next/pages/{cli-code,consent,settings}*",
   //
   //
   //

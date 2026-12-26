@@ -806,6 +806,6 @@ export const ChapterUnavailable: Story = {
 export const OfflineKept: Story = {
   name: "Updates paused offline",
   args: released({
-    notice: { kind: "offline", text: "Can’t update this page." },
+    notice: { kind: "offline" },
   }),
 };
