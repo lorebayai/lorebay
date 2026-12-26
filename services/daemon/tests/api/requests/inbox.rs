@@ -1680,3 +1680,82 @@ async fn assert_goal_inbox_record(
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn relayed_confirm_on_off_track_goal_writes_no_health_update() -> Result<()> {
+    let server = two_people().await;
+    let alice = login(&server, TEST_USERNAME).await;
+    let bob = login(&server, "bob").await;
+    let space = create_space(&server, &alice, "Annual plans").await;
+    let slug = space["slug"].as_str().context("space slug")?;
+    add_member(&server, &alice, slug, "bob").await?;
+    let juno = authorize_agent_in_space(&server, &alice, slug, "Juno").await;
+    let goals = format!("/v1/namespaces/team/spaces/{slug}/goals");
+    let body = json!({"title":"Launch plan","outcome":"Ship it","checks":[{"wording":"Ready"}],"due":"2099-12-31"});
+    let g1 = post_ok(&server, &alice, &goals, body.clone()).await?;
+    post_ok(&server, &alice, &goals, body).await?;
+    mark_goal_off_track(
+        &server.directory,
+        Uuid::parse_str(g1["id"].as_str().context("g1 id")?)?,
+    )
+    .await?;
+    let pass = json!({"verdict":"pass","evidence":"https://ci.example.com/1","wording_version":1});
+    post_ok(
+        &server,
+        &bob,
+        &format!("{goals}/G-1/checks/C-1/findings"),
+        pass,
+    )
+    .await?;
+    let rev = list_page(&server, &alice, &format!("{goals}/G-1"), &[]).await["revision"]
+        .as_i64()
+        .context("g1 revision")?;
+    let confirm = json!({"revision": rev, "confirm": true, "quote": "Ship G-1"});
+    post_ok(&server, &juno, &format!("{goals}/G-1/confirm"), confirm).await?;
+    let fail = json!({"verdict":"fail","note":"Blocked","wording_version":1});
+    post_ok(
+        &server,
+        &bob,
+        &format!("{goals}/G-2/checks/C-1/findings"),
+        fail,
+    )
+    .await?;
+    let token = alice["access_token"].as_str().context("alice token")?;
+    let inbox = "/v1/namespaces/team/inbox?kind=goals";
+    let page = wait_for_inbox_update(&server, token, inbox, |i| i["record_key"] == "G-2")
+        .await
+        .context("Alice's Goal update for G-2")?;
+    let items = page["items"].as_array().context("items")?;
+    ensure!(
+        items.len() == 1 && items[0]["record_key"] == "G-2",
+        "{items:?}"
+    );
+    server.stop().await;
+    Ok(())
+}
+
+async fn post_ok(server: &Server, caller: &Value, path: &str, body: Value) -> Result<Value> {
+    let response = request(server, caller, Method::POST, path, body).await;
+    Ok(response.error_for_status()?.json().await?)
+}
+
+async fn mark_goal_off_track(dir: &Directory, goal_id: Uuid) -> Result<()> {
+    let db = dir.open_database().await;
+    let mut terms = Query::update();
+    terms
+        .table(Alias::new("space_goal_terms"))
+        .value(Alias::new("deadline"), "2020-01-01")
+        .and_where(Expr::col(Alias::new("goal_id")).eq(goal_id));
+    db.execute(&terms).await?;
+    let mut goal = Query::update();
+    goal.table(Alias::new("space_goal"))
+        .value(Alias::new("health"), "off_track")
+        .value(
+            Alias::new("health_rules"),
+            json!(["past_deadline"]).to_string(),
+        )
+        .and_where(Expr::col(Alias::new("id")).eq(goal_id));
+    db.execute(&goal).await?;
+    db.close().await?;
+    Ok(())
+}

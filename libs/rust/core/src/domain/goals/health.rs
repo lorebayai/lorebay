@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use anyhow::Context;
@@ -197,19 +198,22 @@ pub(super) fn record_change(
                 .build(),
         ))
         .build();
+    let mut metadata = BTreeMap::from([
+        ("from".into(), json!(before.health)),
+        ("to".into(), json!(derived.health())),
+    ]);
+    // Ending or reopening a goal clears or initializes health without a health update.
+    if !matches!(
+        operation,
+        WriteOperation::ConfirmGoal | WriteOperation::DropGoal | WriteOperation::ReopenGoal
+    ) {
+        metadata.insert("recipients".into(), json!([before.owner_person_id]));
+    }
     write.record_kind_metadata(
         operation,
         GOAL_HEALTH_CHANGED,
         &before.tenant_id.to_string(),
-        (
-            vec![refs],
-            [
-                ("from".into(), json!(before.health)),
-                ("to".into(), json!(derived.health())),
-                ("recipients".into(), json!([before.owner_person_id])),
-            ]
-            .into(),
-        ),
+        (vec![refs], metadata),
     );
 }
 
