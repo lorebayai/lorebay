@@ -334,6 +334,7 @@ export const ChooseWithoutScript: Story = {
 export const ChooseWithoutScriptPhone: Story = {
   ...ChooseWithoutScript,
   name: "Choose the namespace without script on a phone",
+  tags: ["rtl"],
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 export const ReviewWithoutScript: Story = {
@@ -353,5 +354,6 @@ export const ReviewWithoutScript: Story = {
 export const ReviewWithoutScriptPhone: Story = {
   ...ReviewWithoutScript,
   name: "Review permissions without script on a phone",
+  tags: ["rtl"],
   globals: { viewport: { value: "phone", isRotated: false } },
 };
