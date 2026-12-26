@@ -57,6 +57,16 @@ pub async fn setup() -> (Server, Value) {
     (server, owner)
 }
 
+pub async fn setup_without_step_up() -> (Server, Value) {
+    let server = Server::executable_configured(None, |config| {
+        config["release"]["step_up"] = json!(false);
+    })
+    .await;
+    let owner = server.tokens().await;
+    create_space(&server, &owner, "Team").await;
+    (server, owner)
+}
+
 pub async fn body(response: Response, status: StatusCode) -> Value {
     let observed = response.status();
     let body = response.json::<Value>().await.unwrap();
