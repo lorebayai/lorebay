@@ -69,7 +69,7 @@ struct StepUpResponse {
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 403, description = "caller.browser_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.browser_only; session.fresh_sign_in_required, where an account without a password must sign in again; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 409, description = "knowledge.proposal_changed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
