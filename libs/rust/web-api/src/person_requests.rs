@@ -136,6 +136,11 @@ pub(crate) struct ProposalPath {
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct ListQuery {
     status: Option<String>,
+    /// Finds a space's requests of every kind by their own words: a question, its options
+    /// and its why; what an approval is for and its values; a result's headline; a goal's
+    /// checks and evidence; or a proposal's path, name, summary or target name. Case and
+    /// accents don't count. Does not search the title of the task or goal, or an agent's
+    /// request to join.
     keyword: Option<String>,
 }
 
