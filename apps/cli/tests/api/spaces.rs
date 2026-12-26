@@ -52,11 +52,7 @@ async fn member_add_lets_second_person_list_space() {
             "--json",
         ])
         .await;
-    assert_success(&added);
-    assert_eq!(
-        body(&added),
-        json!({"outcome":"done","type":"human","username":SECOND_USERNAME,"name":SECOND_USERNAME,"role":"viewer","space_role_cap":null, "through_reach":false})
-    );
+    assert_space_member(&added, "json", "viewer");
     let shown = server.run(&["space", "show", &space, "--json"]).await;
     assert_success(&shown);
     assert_second_person_space_list(&server, &space, &shown).await;

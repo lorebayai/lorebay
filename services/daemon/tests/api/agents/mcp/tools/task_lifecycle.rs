@@ -948,7 +948,7 @@ async fn finish_mcp_verified_task(server: &Server, agent: &Value, task: &Value) 
 }
 
 async fn assert_mcp_structured_readback(server: &Server, peer: &Value, task: &Value, cp_id: &str) {
-    let expected = json!({
+    let mut expected = json!({
         "headline": "Done",
         "deliverables": [],
         "decisions": [{
@@ -984,6 +984,15 @@ async fn assert_mcp_structured_readback(server: &Server, peer: &Value, task: &Va
         json!({"task_id": task["task_id"]}),
     )
     .await;
+    let item_id = read["result"]["verified"][0]["id"].clone();
+    assert!(
+        item_id
+            .as_str()
+            .and_then(|id| uuid::Uuid::parse_str(id).ok())
+            .is_some(),
+        "{read}"
+    );
+    expected["verified"][0]["id"] = item_id;
     assert_eq!(read["result"], expected);
     let history = call(
         server,

@@ -90,7 +90,7 @@ enum AuditActorQuery {
     reason = "Used by utoipa::IntoParams to document supported query parameters"
 )]
 struct AuditEventsQueryParams {
-    /// Filter by username (matches the person's own acts and their sponsored agents).
+    /// Filter by username or ID (matches the person's own acts and their sponsored agents).
     person: Option<String>,
     /// Repeatable event kind filter (OR-matched).
     #[param(value_type = Option<Vec<String>>)]
@@ -423,7 +423,10 @@ fn cursor_binding(
         .map(|time| time.to_rfc3339_opts(SecondsFormat::Millis, true));
     let list = serde_json::to_string(&(
         context.tenant_id,
-        query.person.as_deref(),
+        (
+            context.filter_person_id.is_some(),
+            context.filter_person_id.flatten(),
+        ),
         query.kinds.as_deref(),
         actor,
         from,

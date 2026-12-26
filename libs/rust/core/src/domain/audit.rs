@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use lorebay_storage::{ErasureCause, Scope, ScopeKind, covering_tombstones};
+use lorebay_types::{Reference, is_id_shaped};
 use sea_orm::sea_query::SelectStatement;
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseTransaction, DbErr, EntityTrait, JoinType, QueryFilter,
@@ -297,13 +298,23 @@ async fn build_audit_context(
     .remove(caller.person_id())
     .unwrap_or_default();
     let filter_person_id = match person_filter {
-        Some(username) if !is_possible_username(username) => Some(None),
-        Some(username) => Some(
-            person_by_username(transaction, &caller.tenant_id, username)
-                .await?
-                .map(|person| require_stored_id(&person.id))
-                .transpose()?,
-        ),
+        Some(named) if !is_possible_username(named) => Some(None),
+        Some(named) => {
+            let found = match Reference::parse(named) {
+                Reference::Id(id) => {
+                    person_by_id(transaction, &caller.tenant_id, &id.to_string()).await?
+                }
+                Reference::Name(name) if is_id_shaped(name) => None,
+                Reference::Name(name) => {
+                    person_by_username(transaction, &caller.tenant_id, name).await?
+                }
+            };
+            Some(
+                found
+                    .map(|person| require_stored_id(&person.id))
+                    .transpose()?,
+            )
+        }
         None => None,
     };
     Ok(AuditContext {
