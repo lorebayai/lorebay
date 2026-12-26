@@ -2,7 +2,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use icu_casemap::CaseMapper;
 use lorebay_database::begin_read;
-use lorebay_messages::{Message, message};
+use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_storage::{ErasureRegistry, PurgeClass};
 use lorebay_types::{CursorBinding, SortKey, sha256_hex};
 use sea_orm::sea_query::SelectStatement;
@@ -32,8 +32,6 @@ use super::personal_context_erasure::{
 use super::space_role_cap::{SpaceRoleCap, record_space_role_cap};
 use super::tenants::{TenantError, lock_tenant_for_person_change, require_live_tenant};
 use super::time::now_millis;
-
-pub const MAX_PEOPLE_FILTER_IDS: usize = 100;
 
 #[derive(Debug, Error)]
 #[error("{}", self.message().english())]
@@ -546,7 +544,7 @@ pub async fn list_people(
     role_source: SelectStatement,
 ) -> Result<ListedPeoplePage, PersonError> {
     let largest = state.settings().core.pages.largest;
-    let prepared = prepare_people_page(caller, options, largest)?;
+    let prepared = prepare_people_page(caller, options, largest, state.settings().core.filter_ids)?;
     state
         .run_read(caller, "list_people", CallTarget::None, async |handle| {
             run_people_page(handle.transaction(), caller, prepared, Some(role_source)).await
@@ -561,7 +559,7 @@ pub async fn list_directory_people(
     options: PeopleListOptions,
 ) -> Result<ListedDirectoryPage, PersonError> {
     let largest = state.settings().core.pages.largest;
-    let prepared = prepare_people_page(caller, options, largest)?;
+    let prepared = prepare_people_page(caller, options, largest, state.settings().core.filter_ids)?;
     state
         .run_read(caller, "list_people", CallTarget::None, async |handle| {
             let tenant_id = require_stored_id(&caller.tenant_id)?;
@@ -648,16 +646,21 @@ fn prepare_people_page(
     caller: &Caller,
     options: PeopleListOptions,
     largest: u16,
+    filter_ids: usize,
 ) -> Result<PreparedPeoplePage, PersonError> {
     options.page.validate(largest)?;
     if options
         .person_ids
         .as_ref()
-        .is_some_and(|ids| ids.len() > MAX_PEOPLE_FILTER_IDS)
+        .is_some_and(|ids| ids.len() > filter_ids)
     {
         return Err(PersonError::InvalidFilter {
             field: "person_id",
-            detail: message!(messages, "core-validation-failed-people-filter-ids"),
+            detail: message!(
+                messages,
+                "core-validation-failed-people-filter-ids",
+                max = MessageValue::Count(i64::try_from(filter_ids).unwrap_or(i64::MAX))
+            ),
         });
     }
     let find = options
