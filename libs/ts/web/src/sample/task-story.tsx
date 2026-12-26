@@ -877,12 +877,16 @@ function TaskState({
           verdictChannel: "on the web",
         }
       : showing;
+  const recipientId = currentScene.ask?.answererId ?? record?.task.waiterId;
+  const readerId = record?.workAccess?.id ?? "elena";
   const canAnswer = record
     ? record.canAct &&
       (currentScene.ask?.kind === "verdict"
         ? record.canReview
-        : !currentScene.ask?.answerer ||
-          currentScene.ask.answerer === currentScene.viewer)
+        : recipientId
+          ? recipientId === readerId
+          : !currentScene.ask?.answerer ||
+            currentScene.ask.answerer === currentScene.viewer)
     : sample.canAnswer;
   const scene =
     currentScene.ask && currentScene.ask.kind !== "prompt"
@@ -915,11 +919,8 @@ function TaskState({
                           record.requestMembers ?? record.workSession?.state,
                         )
                       : sampleRequestConnections(currentScene.space),
-                    recipientId:
-                      currentScene.ask.answererId ??
-                      record?.task.waiterId ??
-                      "elena",
-                    readerId: record?.workAccess?.id ?? "elena",
+                    recipientId: recipientId ?? "elena",
+                    readerId,
                     askerId: currentScene.ask.askerId ?? record?.task.agentId,
                     authoringAgents: record?.task.agentId
                       ? [record.task.agentId]

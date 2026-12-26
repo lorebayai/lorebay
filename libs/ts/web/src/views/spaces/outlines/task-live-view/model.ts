@@ -74,8 +74,10 @@ export interface TaskLiveFile extends FileRecord {
 
 export interface TaskLiveQuestion {
   id: string;
+  recordId?: string;
   version?: number;
   taskId: string;
+  taskRecordId?: string;
   spaceId: string;
   title: string;
   short: string;
@@ -392,12 +394,18 @@ export function taskQuestionBinding(
   namespace: string,
   question: TaskLiveQuestion,
 ) {
-  return questionBinding(namespace, question.spaceId, question.taskId, {
-    id: question.id,
-    version: question.version,
-    wording: question.title,
-    options: question.options,
-  });
+  return questionBinding(
+    namespace,
+    question.spaceId,
+    question.taskRecordId ?? question.taskId,
+    {
+      id: question.id,
+      recordId: question.recordId,
+      version: question.version,
+      wording: question.title,
+      options: question.options,
+    },
+  );
 }
 
 export function suggestionWithdrawal(

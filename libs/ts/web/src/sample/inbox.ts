@@ -132,6 +132,7 @@ export function goalTarget(item: typeof goal) {
 export const requests = [
   {
     id: "R-31",
+    recordId: "request-demo-crew-rule-support",
     askerId: "quill",
     assignedToId: "elena",
     kind: "Question",
@@ -245,6 +246,7 @@ export const requests = [
   },
   {
     id: "R-36",
+    recordId: "request-demo-interview-topic",
     askerId: "scout",
     assignedToId: "miles",
     kind: "Question",
@@ -260,6 +262,7 @@ export const requests = [
 
 export const relayedRequest: Request = {
   id: "R-29",
+  recordId: "request-demo-launch-help-center",
   kind: "Question",
   asker: "Harbor",
   age: "3 h",
@@ -500,6 +503,23 @@ export const storyGoalConfirmation = {
   },
 } satisfies GoalListRequest;
 
+export const webinarOwnershipRequest = {
+  ...requests[5],
+  id: "R-42",
+  recordId: "request-demo-webinar-ownership",
+  askerId: "miles",
+  assignedToId: "elena",
+  kind: "Goal decision",
+  asker: webinar.owner,
+  person: true,
+  question: "Miles asks you to own Crew launch webinar",
+  target: goalTarget(webinar),
+  goalAction: "ownership",
+  goalFact: webinar,
+  meanwhile: undefined,
+  options: undefined,
+} satisfies Request;
+
 const goalRequests: readonly Request[] = [
   {
     ...requests[5],
@@ -520,22 +540,7 @@ const goalRequests: readonly Request[] = [
     meanwhile: undefined,
     options: undefined,
   },
-  {
-    ...requests[5],
-    id: "R-42",
-    recordId: "request-demo-webinar-ownership",
-    askerId: "miles",
-    assignedToId: "elena",
-    kind: "Goal decision",
-    asker: webinar.owner,
-    person: true,
-    question: "Miles asks you to own Crew launch webinar",
-    target: goalTarget(webinar),
-    goalAction: "ownership",
-    goalFact: webinar,
-    meanwhile: undefined,
-    options: undefined,
-  },
+  webinarOwnershipRequest,
   {
     ...requests[5],
     id: "R-44",

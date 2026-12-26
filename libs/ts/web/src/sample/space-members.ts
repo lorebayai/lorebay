@@ -1,6 +1,7 @@
 import {
   memberAnswerForTask,
   memberAnswerForRequest,
+  memberRequestAnswerKey,
   memberTaskAnswerKey,
 } from "./space-access";
 import { crewPricingWait } from "./inbox";
@@ -136,6 +137,7 @@ function localGoalRequests(
     goal,
     request: {
       id: question.id,
+      recordId: question.recordId,
       kind: question.kind,
       asker: question.agent,
       decider: question.who,
@@ -151,9 +153,7 @@ function localGoalRequests(
       ? [...saved, pricing]
       : saved;
   return records.flatMap(({ goal, request }) => {
-    const id = `${goal.key}:${request.id}`;
-    const answer = memberAnswerForRequest(state, {
-      id: request.id,
+    const projected = {
       recordId:
         "recordId" in request && typeof request.recordId === "string"
           ? request.recordId
@@ -165,7 +165,9 @@ function localGoalRequests(
         objectKey: goal.key,
         objectId: goal.id,
       },
-    });
+    } satisfies Parameters<typeof memberAnswerForRequest>[1];
+    const id = memberRequestAnswerKey(projected) ?? `${goal.key}:${request.id}`;
+    const answer = memberAnswerForRequest(state, projected);
     if (state.withdrawnGoalRequests[id] || (answer && answer.due === undefined))
       return [];
     const recipient = state.goalRequestTransfers[id]?.name ?? request.decider;
@@ -440,7 +442,8 @@ export function retireAgentWork(
         const answer = memberAnswerForTask(current, task, question);
         if (answer && answer.due === undefined) continue;
         withdrawnTaskRequests[taskRequestKey(task, question.id)] = reason;
-        droppedHolds.add(memberTaskAnswerKey(task, question));
+        const answerKey = memberTaskAnswerKey(task, question);
+        if (answerKey) droppedHolds.add(answerKey);
       }
     }
   }

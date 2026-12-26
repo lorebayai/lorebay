@@ -1,6 +1,9 @@
 "use client";
 
-import { confirmationWords } from "./confirmation-words";
+import {
+  confirmationProofWords,
+  confirmationWords,
+} from "./confirmation-words";
 import {
   paymentDetails,
   paymentValues,
@@ -553,6 +556,7 @@ export function RequestPanel({
               <ProofCheck
                 key={check.key}
                 check={check}
+                words={confirmationProofWords(t)}
                 base={view.webBase}
                 navigation={view.navigation}
                 spaceId={view.scene.spaceId}

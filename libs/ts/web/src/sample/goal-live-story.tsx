@@ -1302,7 +1302,14 @@ function GoalOutlineStory({
     >
       <GoalLiveView
         webBase={webBase}
-        navigation={navigation}
+        navigation={{
+          ...navigation,
+          onNavigate:
+            linked?.navigate ??
+            ((href) => {
+              navigateLocation(href, setAddress);
+            }),
+        }}
         namespace={world.org.slug}
         spaceId={scene.spaceId}
         spaceSlug={scene.spaceId}

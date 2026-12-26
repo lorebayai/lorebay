@@ -146,11 +146,16 @@ export function GoalLiveView(props: GoalLiveViewProps) {
   const focus = focusedDecision?.view;
   const focusedSubject =
     focus && "request" in focus ? focus.request.subject : undefined;
+  const focusedBinding =
+    focus && "request" in focus ? focus.request.goalBinding : undefined;
   const focusedSubmission = useGoalDecisionSubmission(
     viewStateKey(
       sceneScopeKey(props, goalId),
       focusedDecision?.requestId,
       "goal-confirmation",
+      focusedBinding?.spaceId,
+      focusedBinding?.goalId,
+      focusedBinding?.requestId,
       focusedSubject?.kind === "goal" ? focusedSubject.revision : undefined,
     ),
   );

@@ -63,7 +63,11 @@ type StoryProps = {
     records: Readonly<
       Record<string, (AnswerRecord & { pickedAt?: number }) | undefined>
     >;
-    onPick: (id: string, text?: string, optionId?: string) => void;
+    onPick: (
+      subject: QuestionBinding,
+      text?: string,
+      optionId?: string,
+    ) => void;
   };
   onLinkedVerdict?: (
     version: number,
@@ -445,7 +449,7 @@ function StoryView({
     const id = subject.requestId;
     if (!matchedQuestion(questionFor(scene, id), subject, optionId)) return;
     if (linkedAnswers) {
-      linkedAnswers.onPick(id, text, optionId);
+      linkedAnswers.onPick(subject, text, optionId);
       return;
     }
     const at = Date.now();
@@ -477,7 +481,7 @@ function StoryView({
     )
       return;
     if (linkedAnswers) {
-      linkedAnswers.onPick(id);
+      linkedAnswers.onPick(subject);
       return;
     }
     const at = Date.now();

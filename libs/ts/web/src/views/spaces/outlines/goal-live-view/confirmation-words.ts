@@ -21,3 +21,12 @@ export function confirmationWords(
     },
   };
 }
+
+export function confirmationProofWords(t: Translate) {
+  return {
+    passed: t("web.goalOutlines.request.proofPassed"),
+    claimed: t("web.goalOutlines.request.proofClaimed"),
+    missing: t("web.goalOutlines.request.proofMissing"),
+    pass: t("web.goalOutlines.request.passThisCheck"),
+  };
+}

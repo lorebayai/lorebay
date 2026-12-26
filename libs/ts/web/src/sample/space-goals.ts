@@ -12,7 +12,7 @@ const reader = world.me.name;
 type FixtureGoal = Omit<
   GoalListGoal,
   "href" | "agent" | "spaceId" | "ownerId"
-> & { agent?: string; agentId?: string };
+> & { agent?: string; agentId?: string; ownerId?: string };
 export const notInForceGoal = {
   id: "G-7",
   key: "G-7",
@@ -50,6 +50,7 @@ function goalRecord(key: "G-1" | "G-4" | "G-5"): FixtureGoal {
         ? "48% of budget spent, 35% of time gone"
         : "Speakers confirmed · Nov 12",
     owner: record.owner,
+    ownerId: record.ownerId,
     agent: record.agent,
     agentId: record.agentId,
     due: record.due,
@@ -380,6 +381,7 @@ function worldGoal(source: (typeof world.goals)[number]): FixtureGoal {
     finished: source.state === "achieved" ? "Achieved" : undefined,
     finishedOn: "achievedOn" in source ? source.achievedOn : undefined,
     owner: source.owner,
+    ownerId: source.ownerId,
     agent: source.agent,
     agentId: source.agentId,
     due: source.due,
@@ -517,7 +519,7 @@ function projectGoalFixture(
         : goal.reason,
     href: goalAddress(spaceId, goal.key),
     spaceId,
-    ownerId: person(goal.owner)?.id ?? goal.owner,
+    ownerId: goal.ownerId ?? person(goal.owner)?.id ?? goal.owner,
     checks: goal.checks.map((check) => ({
       ...check,
       state: goal.health === "Proposed" ? "proposed" : check.state,

@@ -18,6 +18,7 @@ const firstRequest = requiredFixture(
 export const partnerRequest: Request = {
   ...firstRequest,
   id: "R-51",
+  recordId: "request-demo-partner-terms",
   asker: "Harbor",
   askerId: "partner-harbor",
   assignedToId: "elena",
@@ -28,7 +29,7 @@ export const partnerRequest: Request = {
     ...firstRequest.target,
     title: "Partner launch note",
     objectKey: "T-51",
-    objectId: "T-51",
+    objectId: "task-demo-partner-launch-note",
     spaceId: "partner-launch",
     href: routePath("task", {
       namespace: "rowanfield",
@@ -44,6 +45,7 @@ export const partnerRequest: Request = {
 export const partnerTask: Task = {
   id: requiredFixture(partnerRequest.target.objectKey, "Partner launch note"),
   spaceId: partnerRequest.target.spaceId,
+  recordId: partnerRequest.target.objectId,
   key: requiredFixture(partnerRequest.target.objectKey, "Partner launch note"),
   href: partnerRequest.target.href,
   title: partnerRequest.target.title,
@@ -60,6 +62,8 @@ export const partnerTask: Task = {
   requests: [
     {
       id: partnerRequest.id,
+      recordId: partnerRequest.recordId,
+      answererId: partnerRequest.assignedToId,
       taskId: requiredFixture(
         partnerRequest.target.objectKey,
         "Partner launch note",
@@ -88,6 +92,7 @@ function waitMinutes(age: string) {
 
 const pricingRequest: Request = {
   id: pricing.id,
+  recordId: pricing.recordId,
   kind: pricing.kind,
   asker: pricing.agent,
   assignedTo: pricing.who,
@@ -112,10 +117,10 @@ export function requestInventory(
       target.section !== "tasks"
     )
       return [{ request, queueId: request.id }];
+    if (!target.objectId) return [];
     const task = tasks.find(
       (item) =>
-        item.spaceId === target.spaceId &&
-        (item.recordId ?? item.id) === target.objectId,
+        item.spaceId === target.spaceId && item.recordId === target.objectId,
     );
     const question = task?.requests?.find(
       ({ recordId }) => recordId === request.recordId,
@@ -213,7 +218,7 @@ export function requestInventory(
             spaceId,
             section: "tasks",
             objectKey: task.key,
-            objectId: task.recordId ?? task.id,
+            objectId: review ? (task.recordId ?? task.id) : task.recordId,
             title: task.title,
             href: task.href,
           },

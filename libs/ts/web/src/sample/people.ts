@@ -200,6 +200,7 @@ if (!lark) throw new Error("The Rowanfield fixture is missing Lark.");
 
 const launchQuestion: Request = {
   id: "launch-note-lead",
+  recordId: "request-demo-launch-note-lead",
   kind: "Question",
   asker: lark.name,
   age: "20 min",
@@ -212,6 +213,7 @@ const launchQuestion: Request = {
     title: launchNote.title,
     href: launchNote.href,
     objectKey: launchNote.key,
+    objectId: "task-demo-crew-launch-note",
   },
   meanwhile: "Drafting the launch note.",
   options: [
@@ -564,6 +566,7 @@ export function agentTask(record: AgentRecord): Task | undefined {
         : "working";
   return {
     id: task.key,
+    recordId: request?.target.objectId,
     spaceId: task.spaceId,
     key: task.key,
     title: task.title,
@@ -590,6 +593,7 @@ export function agentTask(record: AgentRecord): Task | undefined {
             taskId: task.key,
             spaceId: task.spaceId,
             id: request.id,
+            recordId: request.recordId,
             title: request.question,
             kind: "answer",
             who: record.name,

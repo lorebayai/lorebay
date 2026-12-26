@@ -1,6 +1,9 @@
 "use client";
 
-import { confirmationWords } from "./confirmation-words";
+import {
+  confirmationProofWords,
+  confirmationWords,
+} from "./confirmation-words";
 import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { CapabilityLine } from "@lorebay/ui/capability-line";
@@ -64,6 +67,9 @@ export function FocusedConfirmation({ submission, ...props }: FocusedProps) {
     props.spaceId,
     props.requestId,
     props.targetId,
+    props.view.request.goalBinding?.spaceId,
+    props.view.request.goalBinding?.goalId,
+    props.view.request.goalBinding?.requestId,
     subject.kind === "goal" ? goalProofKey(subject) : undefined,
   );
   const { spaceId } = scope;
@@ -274,12 +280,7 @@ function ScopedConfirmation({
               <ProofCheck
                 key={check.key}
                 check={check}
-                words={{
-                  passed: t("web.goalOutlines.request.proofPassed"),
-                  claimed: t("web.goalOutlines.request.proofClaimed"),
-                  missing: t("web.goalOutlines.request.proofMissing"),
-                  pass: t("web.goalOutlines.request.passThisCheck"),
-                }}
+                words={confirmationProofWords(t)}
                 base={scope.base}
                 navigation={props.navigation}
                 spaceId={props.spaceId}

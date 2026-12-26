@@ -63,7 +63,13 @@ function receiptValue(t: Translate, answer: Answer) {
           ? "approach"
           : undefined;
     const label = declineResult(t).find((option) => option.id === id)?.label;
-    if (label) return label;
+    if (label)
+      return text
+        ? t("web.goalOutlines.request.taggedReason", {
+            tag: label,
+            text: isolateText(text),
+          })
+        : label;
   } else if (answer.operation === "return_task" && text) {
     const tag = changeTags(t).find((option) => option.id === choice)?.label;
     return tag

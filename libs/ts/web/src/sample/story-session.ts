@@ -30,6 +30,7 @@ import {
   personalSpaceOwner,
   type PersonalStart,
 } from "./personal-space";
+import { webinarOwnershipRequest } from "./inbox";
 import { initialMemberState, useMemberSession } from "./space-access";
 import { useRoomFiles } from "./space-file-session";
 import type { SpaceOrder } from "./space-order";
@@ -245,8 +246,13 @@ function useOwnedSpaceStorySession(
         ? { minutes: 2, label: "2 min", joined: "Nov 25" }
         : undefined;
   const members = useMemberSession(() => {
-    if (!worst) return;
     const state = initialMemberState("default");
+    const { askerId, assignedToId, recordId, target } = webinarOwnershipRequest;
+    const key = target.objectKey;
+    state.pendingGoals = key
+      ? { [key]: { lead: askerId, offeredTo: assignedToId, recordId } }
+      : {};
+    if (!worst) return state;
     return {
       ...state,
       rows: state.rows.map((person) =>

@@ -789,6 +789,7 @@ export const world = {
       goal: "Crew launch",
     },
     {
+      id: "task-demo-crew-rule-support",
       key: "T-89",
       title: "Crew Rule support example",
       agent: "Quill",
@@ -1154,6 +1155,7 @@ export const world = {
     },
     {
       id: "o4",
+      recordId: "request-demo-pricing-order",
       kind: "Question" as const,
       agent: "Quill",
       who: "Priya Nair",

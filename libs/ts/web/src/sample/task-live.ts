@@ -936,8 +936,10 @@ export function taskLiveFromRecord(
         return [
           {
             taskId: ask.taskId,
+            taskRecordId: task.recordId,
             spaceId: ask.spaceId,
             id: ask.id,
+            recordId: ask.recordId,
             title: ask.title,
             short: ask.short,
             asker: ask.who,

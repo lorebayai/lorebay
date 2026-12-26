@@ -15,7 +15,7 @@ import type { GoalListGoal } from "../views/spaces/goals/goals-list/goals-list-m
 import { statusWord } from "../views/spaces/tasks/tasks-list/task-appearance";
 import { agent, member, person } from "@lorebay/ui/story-data";
 import { useCallback, useRef, useState } from "react";
-import { storySpaceRecordId } from "./story-records";
+import { storyRequestRecordKey } from "./story-records";
 import type { CrewRequestState } from "./crew-request-session";
 import { assignmentWords, type RequestAssignment } from "./request-assignment";
 import {
@@ -52,16 +52,9 @@ export type MemberAnswer = AnswerRecord & {
   actorId: string;
   actorName: string;
   pickedAt?: number;
+  settledAt?: number;
   replacedPick?: boolean;
 };
-
-export function memberAnswerKey(
-  spaceId: string,
-  targetId: string,
-  requestId: string,
-) {
-  return JSON.stringify([storySpaceRecordId(spaceId), targetId, requestId]);
-}
 
 type TaskQuestion = Pick<
   NonNullable<Task["requests"]>[number],
@@ -69,14 +62,15 @@ type TaskQuestion = Pick<
 >;
 
 export function memberTaskAnswerKey(
-  task: Pick<Task, "id" | "recordId" | "spaceId">,
+  task: Pick<Task, "recordId" | "spaceId">,
   question: TaskQuestion,
 ) {
-  return memberAnswerKey(
-    task.spaceId,
-    task.recordId ?? task.id,
-    question.recordId ?? question.id,
-  );
+  if (task.recordId && question.recordId)
+    return storyRequestRecordKey(
+      task.spaceId,
+      task.recordId,
+      question.recordId,
+    );
 }
 
 export function memberAnswerForTask(
@@ -84,7 +78,8 @@ export function memberAnswerForTask(
   task: Pick<Task, "id" | "recordId" | "spaceId">,
   question: TaskQuestion,
 ) {
-  const answer = state?.answers[memberTaskAnswerKey(task, question)];
+  const key = memberTaskAnswerKey(task, question);
+  const answer = key ? state?.answers[key] : undefined;
   return (
     answer && {
       ...answer,
@@ -95,20 +90,12 @@ export function memberAnswerForTask(
   );
 }
 
-type AnswerRequest = Pick<
-  Request,
-  "id" | "target" | "recordId" | "targetRequestId"
->;
+type AnswerRequest = Pick<Request, "target" | "recordId">;
 
 export function memberRequestAnswerKey(request: AnswerRequest) {
-  const { target } = request;
-  const targetId = target.objectId ?? target.objectKey;
-  if (!targetId) return;
-  return memberAnswerKey(
-    target.spaceId,
-    targetId,
-    request.recordId ?? request.targetRequestId ?? request.id,
-  );
+  const { target, recordId } = request;
+  if (target.objectId && recordId)
+    return storyRequestRecordKey(target.spaceId, target.objectId, recordId);
 }
 
 export function memberAnswerForRequest(
@@ -122,10 +109,9 @@ export function memberAnswerForRequest(
 function mayRecordAnswer(
   state: MemberState,
   key: string,
-  id: string,
+  address: string,
   actor: string,
 ) {
-  const address = `${key}:${id}`;
   const assigned =
     state.passedRequests[address] ?? state.goalRequestTransfers[address];
   return (
@@ -145,21 +131,26 @@ export type TaskWorkChange =
   | ({ kind: "question" } & SponsorQuestion);
 
 type TaskWork = {
+  taskRecordId?: string;
   cancellation?: { by: string; reason: string; at: number };
   assignment?: { by: string; reviewer: string; version: number; at: number };
   questions?: readonly (SponsorQuestion & {
+    id: string;
     by: string;
     recipient: string;
+    recipientId: string;
     at: number;
   })[];
 };
+
+type GoalOwnership = { lead: string; offeredTo?: string; recordId?: string };
 
 export interface MemberState {
   taskWork?: Readonly<Partial<Record<string, TaskWork>>>;
   spaceId?: string;
   rows: RosterPerson[];
   changedRoles?: ReadonlySet<string>;
-  pendingGoals: Readonly<Record<string, { lead: string; offeredTo?: string }>>;
+  pendingGoals: Readonly<Record<string, GoalOwnership>>;
   releasedPursuits: Readonly<Record<string, { agent: string; reason: string }>>;
   goalRecords?: readonly GoalListGoal[];
   goalTerms?: ReadonlyMap<string, SavedGoalTerms>;
@@ -435,13 +426,19 @@ export function goalAfterMemberChange(
 ): GoalListGoal {
   if (!state) return goal;
   const ownership = state.pendingGoals[goal.key];
-  const owner =
-    ownership &&
-    state.rows.find(({ id, left }) => id === ownership.lead && !left)?.name;
+  const owner = state.rows.find(
+    ({ id, left }) => id === (ownership?.lead ?? goal.ownerId) && !left,
+  );
+  const ownerChanged =
+    owner && (owner.id !== goal.ownerId || owner.name !== goal.owner);
   const released = state.releasedPursuits[goal.key];
   const lostAgent =
     !goal.finished && released && released.agent === goal.agent?.name;
-  const requestKey = goal.request && `${goal.key}:${goal.request.id}`;
+  const requestKey =
+    goal.request &&
+    (goal.request.recordId
+      ? storyRequestRecordKey(goal.spaceId, goal.id, goal.request.recordId)
+      : `${goal.key}:${goal.request.id}`);
   const transfer = requestKey
     ? state.goalRequestTransfers[requestKey]
     : undefined;
@@ -449,27 +446,33 @@ export function goalAfterMemberChange(
     ? state.withdrawnGoalRequests[requestKey]
     : undefined;
   const work = goalWorkAfterTaskDepartures(goal, state);
-  if (!owner && !lostAgent && !transfer && !withdrawn && !work) return goal;
+  if (!ownerChanged && !lostAgent && !transfer && !withdrawn && !work)
+    return goal;
+  const confirmation = goal.request?.kind === "confirm" && owner;
+  const recipient = confirmation || transfer;
   return {
     ...goal,
     ...work,
-    owner: owner ?? goal.owner,
+    owner: owner?.name ?? goal.owner,
+    ownerId: owner?.id ?? goal.ownerId,
     reason:
-      goalRequestCaption(goal, withdrawn, transfer?.name, reader) ??
+      goalRequestCaption(goal, withdrawn, recipient?.name, reader) ??
       (lostAgent ? released.reason : goal.reason),
     ...(lostAgent && { agent: undefined }),
     ...(goal.request &&
-      transfer && {
+      recipient && {
         request: {
           ...goal.request,
-          decider: transfer.name,
-          mayDecide: transfer.name === reader,
-          terms: [
-            goal.request.terms,
-            `Passed to ${transfer.name} · ${transfer.reason}`,
-          ]
-            .filter(Boolean)
-            .join(" · "),
+          decider: recipient.name,
+          mayDecide: goal.mayCheck && recipient.name === reader,
+          terms: transfer
+            ? [
+                goal.request.terms,
+                `Passed to ${transfer.name} · ${transfer.reason}`,
+              ]
+                .filter(Boolean)
+                .join(" · ")
+            : goal.request.terms,
         },
       }),
     ...(withdrawn && { request: undefined }),
@@ -503,7 +506,7 @@ export function offerGoalOwnership(
         actor.id === recipient.id ||
         known?.offeredTo ||
         goal.request?.kind === "offer" ||
-        (known ? known.lead !== actor.id : goal.owner !== actor.name)
+        (known?.lead ?? goal.ownerId) !== actor.id
       )
         return prior;
       return {
@@ -627,6 +630,43 @@ export function recordGoalMembershipEffects(
   });
 }
 
+export function settleGoalOwnership(
+  session: MemberSession,
+  access: SpaceAccess,
+  goal: GoalListGoal,
+  offer: GoalOwnership,
+  accept: boolean,
+) {
+  if (
+    goal.finished ||
+    offer.offeredTo !== access.id ||
+    !contentWritable(access)
+  )
+    return false;
+  return session.update((current) => {
+    const actual = current?.pendingGoals[goal.key];
+    if (
+      !current ||
+      current.spaceId !== goal.spaceId ||
+      actual?.lead !== offer.lead ||
+      actual.offeredTo !== access.id ||
+      actual.recordId !== offer.recordId ||
+      !current.rows.some(({ id, left }) => id === offer.lead && !left) ||
+      !current.rows.some(
+        ({ id, role, left }) => id === access.id && role !== "Viewer" && !left,
+      )
+    )
+      return current;
+    return {
+      ...current,
+      pendingGoals: {
+        ...current.pendingGoals,
+        [goal.key]: { lead: accept ? access.id : offer.lead },
+      },
+    };
+  });
+}
+
 export function goalOwnershipOffer(
   session: MemberSession,
   access: SpaceAccess,
@@ -647,28 +687,7 @@ export function goalOwnershipOffer(
     recipient: recipient.name,
     onAccept:
       access.id === recipient.id && contentWritable(access)
-        ? () => {
-            session.update((current) => {
-              const actual = current?.pendingGoals[goal.key];
-              if (
-                !current ||
-                actual?.lead !== offering.id ||
-                actual.offeredTo !== recipient.id ||
-                !current.rows.some(
-                  ({ id, role, left }) =>
-                    id === recipient.id && role !== "Viewer" && !left,
-                )
-              )
-                return current;
-              return {
-                ...current,
-                pendingGoals: {
-                  ...current.pendingGoals,
-                  [goal.key]: { lead: recipient.id },
-                },
-              };
-            });
-          }
+        ? () => settleGoalOwnership(session, access, goal, pending, true)
         : undefined,
   };
 }
@@ -680,7 +699,7 @@ function elapsedMinutes(at: number) {
 export function taskWithCurrentWork(source: Task, state?: MemberState): Task {
   let task = source;
   const work = task.href && state?.taskWork?.[task.href];
-  if (!work) return task;
+  if (!work || work.taskRecordId !== task.recordId) return task;
   if (work.questions?.length) {
     task = {
       ...task,
@@ -690,6 +709,8 @@ export function taskWithCurrentWork(source: Task, state?: MemberState): Task {
         ),
         ...work.questions.map((question, index) => ({
           id: sponsorQuestionId(task, index),
+          recordId: question.id,
+          answererId: question.recipientId,
           taskId: task.id,
           spaceId: task.spaceId,
           kind: "answer" as const,
@@ -771,7 +792,11 @@ export function changeTaskWork(
       state.results,
       { name: reader.name, role: reader.role, writable: true },
     );
-    const work = state.taskWork?.[href] ?? {};
+    const saved = state.taskWork?.[href];
+    const work =
+      saved && saved.taskRecordId === source.recordId
+        ? saved
+        : { taskRecordId: source.recordId };
     let next: TaskWork;
     if (change.kind === "cancel") {
       if (
@@ -808,13 +833,14 @@ export function changeTaskWork(
         },
       };
     } else {
+      const sponsor = state.rows.find(
+        ({ name, role, left }) =>
+          name === current.sponsor && !left && role !== "Viewer",
+      );
       if (
         !change.words.trim() ||
-        current.sponsor === reader.name ||
-        !state.rows.some(
-          ({ name, role, left }) =>
-            name === current.sponsor && !left && role !== "Viewer",
-        ) ||
+        !sponsor ||
+        sponsor.id === reader.id ||
         work.questions?.some(
           (question) =>
             question.by === reader.name &&
@@ -831,10 +857,12 @@ export function changeTaskWork(
         questions: [
           ...(work.questions ?? []),
           {
+            id: crypto.randomUUID(),
             topic: change.topic,
             words: change.words.trim(),
             by: reader.name,
-            recipient: current.sponsor,
+            recipient: sponsor.name,
+            recipientId: sponsor.id,
             at,
           },
         ],
@@ -970,19 +998,19 @@ export function changeMemberAnswer(
             : item.id === requestId,
         )
       : undefined;
-  const targetId =
-    "key" in target
-      ? (target.recordId ?? target.id)
-      : (target.target.objectId ?? target.target.objectKey);
-  if (binding?.target.objectId && binding.target.objectId !== targetId)
-    return false;
-  if (!targetId) return false;
+  const targetId = "key" in target ? target.recordId : target.target.objectId;
   const requestRecordId =
-    binding?.recordId ??
-    ("key" in target
-      ? (taskRequest?.recordId ?? requestId)
-      : (target.recordId ?? requestId));
-  const storeAt = memberAnswerKey(spaceId, targetId, requestRecordId);
+    "key" in target ? taskRequest?.recordId : target.recordId;
+  if (
+    !targetId ||
+    !requestRecordId ||
+    (binding &&
+      (binding.target.objectId !== targetId ||
+        binding.target.spaceId !== spaceId ||
+        binding.recordId !== requestRecordId))
+  )
+    return false;
+  const storeAt = storyRequestRecordKey(spaceId, targetId, requestRecordId);
   const at = Date.now();
   const undoing = (session.read() ?? initial)?.answers[storeAt];
   const changed = session.update((prior) => {
@@ -991,12 +1019,12 @@ export function changeMemberAnswer(
     const reader = current.rows.find(
       ({ id, left }) => id === access.id && !left,
     );
-    if (!reader || !mayRecordAnswer(current, key, requestId, reader.id))
+    if (!reader || !mayRecordAnswer(current, key, storeAt, reader.id))
       return prior;
     if ("key" in target) {
       const request = pendingTaskRequests(
         taskAfterMemberChange(target, current),
-      ).find((item) => (item.recordId ?? item.id) === requestRecordId);
+      ).find((item) => item.recordId === requestRecordId);
       if (
         !request ||
         (answer &&
@@ -1029,6 +1057,7 @@ export function changeMemberAnswer(
               actorId: reader.id,
               actorName: reader.name,
               pickedAt: at,
+              settledAt: answer.due === undefined ? at : undefined,
               replacedPick: previous?.due !== undefined,
             }
           : undefined,
@@ -1045,7 +1074,11 @@ export function changeMemberAnswer(
                 ...current,
                 answers: {
                   ...current.answers,
-                  [storeAt]: { ...accepted, due: undefined },
+                  [storeAt]: {
+                    ...accepted,
+                    due: undefined,
+                    settledAt: Date.now(),
+                  },
                 },
               }
             : current,
