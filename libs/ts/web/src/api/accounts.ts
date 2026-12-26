@@ -283,7 +283,7 @@ export const changePassword = {
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
 
-const setupLinkSpace = z.object({
+export const setupLinkSpace = z.object({
   id: z.string(),
   name: z.string(),
   slug: z.string().optional(),

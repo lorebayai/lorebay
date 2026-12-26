@@ -119,12 +119,9 @@ export function SetupLinkClient({
   const [offline, setOffline] = useState(false);
   const noticeRef = useRef<HTMLDivElement>(null);
   const draft = join.result?.draft ?? initial;
-  const revision = draft?.revision;
-  const [picked, setPicked] = useState<{ revision: number; ids: string[] }>();
+  const [picked, setPicked] = useState<{ draft: OfferDraft; ids: string[] }>();
   const selected =
-    picked?.revision === revision
-      ? (picked?.ids ?? [])
-      : (join.result?.draft?.selected ?? []);
+    picked?.draft === draft ? (picked?.ids ?? []) : (draft?.selected ?? []);
   const refreshed =
     !offline &&
     join.result?.ok === false &&
@@ -153,20 +150,18 @@ export function SetupLinkClient({
     };
   }, []);
 
-  if (picked && revision !== undefined && picked.revision !== revision)
-    setPicked({ revision, ids: selected });
-
   function renderBody() {
     if (join.result?.ok) {
-      const { message, messageCode, messageValues, organization, href } =
-        join.result.value;
+      const result = join.result.value;
+      if (result.state === "joined") return <SetupLinkOutcome {...result} />;
+      const { message, messageValues, organization, href } = result;
       return (
         <SetupLinkOutcome
           state="already_in"
           organization={organization}
           href={href}
           message={
-            messageCode === "person.already_in" && messageValues
+            messageValues
               ? t.rich("web.account.setupLink.alreadyIn", {
                   name: () => <bdi>{messageValues.name}</bdi>,
                   org: () => <bdi>{messageValues.org}</bdi>,
@@ -262,7 +257,7 @@ export function SetupLinkClient({
         selected={selected}
         onSelectionChange={(id, checked) => {
           setPicked({
-            revision: draft.revision,
+            draft,
             ids: checked
               ? [...selected, id]
               : selected.filter((item) => item !== id),
