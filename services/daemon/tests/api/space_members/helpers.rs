@@ -64,22 +64,31 @@ pub async fn mutation(
     request(server, tokens, method, &path, body).await
 }
 
+fn assert_member_with_id(mut actual: Value, expected: Value) -> String {
+    let person_id = actual
+        .as_object_mut()
+        .and_then(|map| map.remove("person_id"))
+        .expect("person_id");
+    let person_id = person_id.as_str().expect("person_id string").to_owned();
+    assert!(uuid::Uuid::parse_str(&person_id).is_ok(), "{person_id}");
+    assert_eq!(actual, expected);
+    person_id
+}
+
 pub async fn add(server: &Server, tokens: &Value, username: &str, role: &str) {
     let response = mutation(server, tokens, Method::POST, username, role).await;
     assert_eq!(response.status(), StatusCode::CREATED);
-    assert_eq!(
-        response.json::<Value>().await.unwrap(),
-        json!({"outcome":"done","type":"human", "username":username, "name":username, "role":role, "space_role_cap":null, "through_reach":false})
-    );
+    let actual = response.json::<Value>().await.unwrap();
+    let expected = json!({"outcome":"done","type":"human", "username":username, "name":username, "role":role, "space_role_cap":null, "through_reach":false});
+    assert_member_with_id(actual, expected);
 }
 
 pub async fn change(server: &Server, tokens: &Value, username: &str, role: &str) {
     let response = mutation(server, tokens, Method::PATCH, username, role).await;
     assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(
-        response.json::<Value>().await.unwrap(),
-        json!({"outcome":"done","type":"human", "username":username, "name":username, "role":role, "space_role_cap":null, "through_reach":false})
-    );
+    let actual = response.json::<Value>().await.unwrap();
+    let expected = json!({"outcome":"done","type":"human", "username":username, "name":username, "role":role, "space_role_cap":null, "through_reach":false});
+    assert_member_with_id(actual, expected);
 }
 
 pub async fn assert_role(server: &Server, tokens: &Value, role: &str) {

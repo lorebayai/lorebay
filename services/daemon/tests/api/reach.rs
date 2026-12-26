@@ -95,8 +95,20 @@ async fn join_space_as_owner_makes_caller_owner_when_caller_has_reach() {
         StatusCode::CREATED,
     )
     .await;
+    let mut actual = result.clone();
+    let bob_id = actual
+        .as_object_mut()
+        .and_then(|map| map.remove("person_id"))
+        .unwrap();
+    assert!(
+        bob_id
+            .as_str()
+            .and_then(|id| uuid::Uuid::parse_str(id).ok())
+            .is_some(),
+        "{bob_id}"
+    );
     assert_eq!(
-        result,
+        actual,
         json!({"outcome":"done", "type":"human", "username":"bob", "name":"bob",
             "role":"owner", "space_role_cap":null, "through_reach":true})
     );

@@ -910,13 +910,12 @@ async fn assert_no_agent_member_policy_call(
 }
 
 #[tokio::test]
-async fn member_and_verify_item_accept_and_return_ids() {
+async fn member_writes_accept_and_return_person_id() {
     let mut fixture = Fixture::new().await;
     configure(&mut fixture.config);
     let users = write_users_file(fixture.directory.path(), "users.json", &["alice", "bob"]);
     fixture.config.users_file = Some(users);
-    let (serving, (public, internal, _)) = serve(users_file_builder(fixture.config.clone())).await;
-    let public = public.unwrap();
+    let (serving, (_, internal, _)) = serve(users_file_builder(fixture.config.clone())).await;
     let alice = browser_session(internal, "alice").await;
     let _bob = browser_session(internal, "bob").await;
     json_call(
@@ -928,6 +927,28 @@ async fn member_and_verify_item_accept_and_return_ids() {
     )
     .await;
     check_member_writes_by_id(internal, &alice).await;
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn verify_task_accepts_and_returns_item_id() {
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    let users = write_users_file(fixture.directory.path(), "users.json", &["alice"]);
+    fixture.config.users_file = Some(users);
+    let (serving, (public, internal, _)) = serve(users_file_builder(fixture.config.clone())).await;
+    let public = public.unwrap();
+    let alice = browser_session(internal, "alice").await;
+    json_call(
+        internal,
+        ("POST", SPACES),
+        &alice,
+        json!({"name":"Team"}),
+        201,
+    )
+    .await;
     check_verify_by_item_id((public, internal), &alice).await;
     serving.abort();
     let _ = serving.await;
@@ -944,7 +965,17 @@ async fn check_member_writes_by_id(internal: SocketAddr, alice: &str) {
         201,
     )
     .await;
-    let bob_id = added["person_id"].as_str().unwrap().to_owned();
+    let roster = get(internal, &members, alice).await;
+    let bob_id = roster["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["person"]["username"] == "bob")
+        .unwrap()["person"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(added["person_id"], bob_id);
     let path = format!("{members}/{bob_id}");
     for keyed in [false, true] {
         let base_headers =
@@ -1015,6 +1046,10 @@ async fn check_verify_by_item_id((public, internal): (SocketAddr, SocketAddr), a
         .as_str()
         .unwrap()
         .to_owned();
+    assert_eq!(
+        Uuid::parse_str(&item_id).unwrap().hyphenated().to_string(),
+        item_id
+    );
     let verify_args = json!({
         "task_id": task_id,
         "item": item_id,

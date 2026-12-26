@@ -5044,8 +5044,8 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                             assert_adds(env, "s-new", "get_session_start", {"session_id": "s-new"})
                         assert_adds(env, "s-new", "list_spaces", {"session_id": "s-new"})
                         ans = subprocess.run([str(RUN_SH), "agent-sign-in", harness, mcp_url, "s-new"], stdin=subprocess.DEVNULL, text=True, capture_output=True, env=env, timeout=5.0, check=True)
-                        # A saved agent that no hook could check or pass on stays with the session.
-                        kept = ("agent-old", "ops") if harness == "codex" and not token else (None, None)
+                        # A saved agent that no hook could check or pass on stays with the session; an unresolved space slug is never sent.
+                        kept = ("agent-old", None) if harness == "codex" and not token else (None, None)
                         self.assertEqual((json.loads(ans.stdout)["agent_id"], json.loads(ans.stdout)["space"]), kept)
                         _seed_session(harness, state_dir, "s-open", mcp_url, agent_id="agent-old", space_slug="ops")
                         assert_adds(env, "s-open", "get_session_start", {"session_id": "s-open", "agent_id": "agent-old"})
