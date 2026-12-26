@@ -1235,6 +1235,7 @@ async fn load_sent_back(
         .filter(|row| matches!(row.kind.as_str(), "return" | "decline"))
         .filter_map(|row| row.source_id)
         .collect();
+    let ids = unique_uuids(&ids);
     let mut verdicts = TaskVerdictRepository::builder()
         .connection(tx)
         .build()
