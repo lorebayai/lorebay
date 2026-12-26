@@ -9,6 +9,7 @@ use lorebay_storage::{
     ScopeKind::{self, File, Record, Space, Tenant},
     covering_tombstones,
 };
+use lorebay_types::{Reference, is_id_shaped};
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DatabaseTransaction, DbErr, EntityTrait, JoinType,
     QueryFilter, QueryOrder, QuerySelect, RelationTrait,
@@ -131,14 +132,16 @@ pub struct RelayDecisionRead {
 impl InboxScope {
     /// Matches a space reference by ID, current slug, or retained slug inside openable spaces.
     pub fn resolve_space(&self, reference: &str) -> Option<Uuid> {
-        if let Ok(id) = Uuid::parse_str(reference) {
-            return self.spaces.contains_key(&id).then_some(id);
-        }
-        if let Some(space) = self.spaces.values().find(|space| space.slug == reference) {
+        let name = match Reference::parse(reference) {
+            Reference::Id(id) => return self.spaces.contains_key(&id).then_some(id),
+            Reference::Name(name) if is_id_shaped(name) => return None,
+            Reference::Name(name) => name,
+        };
+        if let Some(space) = self.spaces.values().find(|space| space.slug == name) {
             return Some(space.id);
         }
         self.retained_slugs
-            .get(reference)
+            .get(name)
             .copied()
             .filter(|id| self.spaces.contains_key(id))
     }
