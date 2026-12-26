@@ -251,7 +251,7 @@ impl LoadedFacts {
             .and_then(|(budget, unit)| {
                 self.totals
                     .get(&row.id)?
-                    .get(&unit.to_lowercase())
+                    .get(&unit.to_ascii_lowercase())
                     .map(|total| (*total, budget))
             });
         Ok(for_goal(

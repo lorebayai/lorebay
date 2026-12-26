@@ -182,13 +182,13 @@ fn render(budget: Option<super::GoalBudget>, figures: Vec<GoalSpendFigure>) -> G
     let mut units = BTreeMap::<String, (String, f64)>::new();
     for figure in &figures {
         let total = units
-            .entry(figure.unit.to_lowercase())
+            .entry(figure.unit.to_ascii_lowercase())
             .or_insert((figure.unit.clone(), 0.0));
         total.1 += figure.amount;
     }
     let total = budget.as_ref().and_then(|b| {
         units
-            .remove(&b.unit.to_lowercase())
+            .remove(&b.unit.to_ascii_lowercase())
             .map(|(_, amount)| GoalAmount {
                 amount,
                 unit: b.unit.clone(),
