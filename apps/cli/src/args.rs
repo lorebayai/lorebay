@@ -801,6 +801,21 @@ pub(crate) enum KnowledgeCommand {
         #[arg(long, help = "New entry path")]
         to: String,
     },
+    /// Take back an approval an agent recorded in your name.
+    NotMe {
+        #[arg(long, help = "Space containing the entry")]
+        space: Option<String>,
+        #[arg(help = "Entry path, key, ID, text reference, address or short link")]
+        entry: String,
+        #[arg(
+            long,
+            allow_negative_numbers = true,
+            help = "Version the approval wrote"
+        )]
+        version: i64,
+        #[arg(long, help = "Take back without a prompt")]
+        yes: bool,
+    },
     /// List open Knowledge proposals with full review details.
     Proposals(ProposalListOptions),
     /// Remove an entry directly or open a removal proposal as a Contributor.
@@ -1101,6 +1116,24 @@ pub(crate) enum PersonRequestCommand {
         keyword: Option<String>,
         #[command(flatten)]
         page: Page,
+    },
+    /// Take back a decision an agent recorded in your name on a request.
+    NotMe {
+        #[arg(long, help = "Space containing the request")]
+        space: Option<String>,
+        #[arg(
+            value_name = "REQUEST",
+            help = "Request key, ID, text reference, address or short link"
+        )]
+        person_request: String,
+        #[arg(
+            long,
+            value_name = "ID",
+            help = "ID of the decision to take back, in place of the one the request offers"
+        )]
+        decision: Option<Uuid>,
+        #[arg(long, help = "Take back without a prompt")]
+        yes: bool,
     },
     /// Say the goal an Achievement request asks about isn't achieved yet.
     NotYet {

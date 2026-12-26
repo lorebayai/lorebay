@@ -9,6 +9,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::key::{KeyKind, format_key};
+use super::request_arrivals::queue_taken_back;
 use super::request_decide::{
     HoldAction, HoldKind, insert_hold, lock_decision_target, named_request,
     settle_or_take_back_hold,
@@ -959,10 +960,11 @@ pub(super) async fn record_void(
     (relay, at): (relay::Model, i64),
 ) -> Result<(), PersonRequestError> {
     let decision = relay.id;
+    let actor = require_stored_id(caller.person_id())?;
     RequestRelayRepository::builder()
         .connection(write.transaction())
         .build()
-        .void(relay, require_stored_id(caller.person_id())?, at)
+        .void(relay, actor, at)
         .await?;
     write.record_kind_metadata(
         WriteOperation::NotMeRequest,
@@ -970,6 +972,7 @@ pub(super) async fn record_void(
         &caller.tenant_id,
         void_fact(before, parent, decision),
     );
+    queue_taken_back(write, parent, decision, actor, stored_time(at)?);
     Ok(())
 }
 
@@ -1048,6 +1051,7 @@ pub(super) async fn settle_void(
         deadline,
         void_fact(&before, &parent, decision),
     );
+    queue_taken_back(write, &parent, decision, holder, deadline.fixed_offset());
     // A Knowledge batch blocks no task.
     if !knowledge {
         reconcile_request_at(write, &parent, at, DueVoids::Leave).await?;

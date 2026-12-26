@@ -121,6 +121,7 @@ request-decision-noun = { $operation ->
     [accept_task] acceptance
     [answer_request] answer
     [approve_request] approval
+    [approve_knowledge] approval
     [confirm_goal] confirmation
     [not_yet_goal] Not yet
     [return_task] request for changes

@@ -28,6 +28,7 @@ use crate::writes::WriteKey;
 
 use super::goals;
 use super::knowledge::entry_named;
+use super::not_me;
 use super::records::{self, RecordKind};
 use super::request_words::{change_field, words_fields};
 use super::tasks::multiline_indent;
@@ -91,6 +92,12 @@ pub(super) async fn run(
             page,
         } => list(store, &space, page, (status, keyword)).await,
         PersonRequestCommand::List { page, .. } => waiting_on_you(store, page, mode).await,
+        PersonRequestCommand::NotMe {
+            space,
+            person_request,
+            decision,
+            yes,
+        } => not_me::request(store, (space, person_request), decision, (yes, mode)).await,
         other => run_rest(other, store, mode).await,
     }
 }
@@ -188,7 +195,7 @@ async fn run_proposal_write(command: PersonRequestCommand, store: &Store) -> Res
 }
 
 /// Where a request is served: in its space, or by ID in the signed-in namespace.
-enum RequestPlace {
+pub(super) enum RequestPlace {
     Namespace(Session),
     Space(Space),
 }
@@ -203,7 +210,7 @@ impl RequestPlace {
         Ok((Self::Space(space), key))
     }
 
-    fn session(&self) -> &Session {
+    pub(super) fn session(&self) -> &Session {
         match self {
             Self::Namespace(session) => session,
             Self::Space(space) => &space.session,
@@ -225,7 +232,7 @@ impl RequestPlace {
         }
     }
 
-    async fn read(&self, key: &str) -> Result<Value> {
+    pub(super) async fn read(&self, key: &str) -> Result<Value> {
         Http::new()?
             .authorized(self.session(), Method::GET, &self.path(&[key])?, None)
             .await
@@ -233,7 +240,7 @@ impl RequestPlace {
 }
 
 /// Places a request to decide. One named by ID alone is read first: a proposal is decided in its space.
-async fn placed(
+pub(super) async fn placed(
     store: &Store,
     supplied: Option<&str>,
     item: &str,

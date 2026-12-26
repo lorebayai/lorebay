@@ -740,7 +740,8 @@ async fn not_me_knowledge_restores_entry_removed_by_relayed_approval() {
     );
 }
 
-async fn historical_approval(server: &Server) -> (Value, Value, Value) {
+/// Harbor's change, approved by Juno with Sam's words, with Harbor listening.
+async fn approved_change(server: &Server) -> (Value, Value, Value, Value) {
     let sam = server.tokens().await;
     create_space(server, &sam, "Team").await;
     let harbor = authorize_for(server, &sam, "Harbor").await;
@@ -755,6 +756,11 @@ async fn historical_approval(server: &Server) -> (Value, Value, Value) {
     let guide = seed(server, &sam, "Historical guide").await;
     let pending = submit(server, &harbor, json!({"action":"change","target_key":guide["key"],"version":1,"content":"New content","rationale":"Improve guide"})).await;
     web_approval(server, &juno, &pending).await;
+    (sam, juno, harbor, pending)
+}
+
+async fn historical_approval(server: &Server) -> (Value, Value, Value) {
+    let (sam, _, harbor, pending) = approved_change(server).await;
     body(
         take_back(server, &sam, &pending, json!({"version":2,"confirm":true})).await,
         StatusCode::OK,
@@ -798,6 +804,17 @@ async fn asking_agent_hears_original_approval_after_not_me_knowledge() {
         .filter(|item| item["kind"] == "answer" && item["key"] == pending["key"])
         .collect();
     assert_eq!(answers.len(), 2, "{arrivals}");
+    let taken_back = arrivals["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["kind"] == "not_me")
+        .unwrap();
+    let key = pending["key"].as_str().unwrap();
+    assert_eq!(
+        taken_back["words"],
+        format!("{key}'s approval was taken back by alice (Not me).")
+    );
     assert!(
         answers[0]["words"]
             .as_str()
@@ -812,6 +829,28 @@ async fn asking_agent_hears_original_approval_after_not_me_knowledge() {
             .contains(" declined by alice at "),
         "{arrivals}"
     );
+}
+
+#[tokio::test]
+async fn asking_agent_hears_that_a_followed_approval_was_taken_back() {
+    let server = two_people().await;
+    let (sam, _, harbor, pending) = approved_change(&server).await;
+    let guide = pending["target"]["key"].as_str().unwrap();
+    change_entry(&server, &sam, guide, json!({"summary":"Later summary"})).await;
+    let input = json!({"version":2,"confirm":true});
+    body(
+        take_back(&server, &sam, &pending, input).await,
+        StatusCode::OK,
+    )
+    .await;
+    let session = json!({"session_id":"sess-h"});
+    let arrivals = call(&server, &harbor, "list_arrivals", session).await;
+    let items = arrivals["items"].as_array().unwrap();
+    let taken_back = items.iter().find(|item| item["kind"] == "not_me").unwrap();
+    let key = pending["key"].as_str().unwrap();
+    let words = format!("{key}'s approval was taken back by alice (Not me).");
+    assert_eq!(taken_back["words"], words);
+    assert_eq!(taken_back["request_id"], pending["id"]);
 }
 
 #[tokio::test]

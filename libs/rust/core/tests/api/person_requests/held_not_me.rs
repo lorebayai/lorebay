@@ -473,6 +473,52 @@ async fn due_decline_arrival(fixture: &Fixture) {
     );
 }
 
+#[tokio::test]
+async fn held_not_me_tells_the_asking_agent_only_once_it_takes_effect() {
+    with_sqlite(async |fixture, _| told_when_voided(fixture).await).await;
+    with_postgres(told_when_voided).await;
+}
+
+async fn told_when_voided(fixture: &Fixture) {
+    let relayed = relayed_answer(fixture, false).await;
+    let (state, web, id) = (&relayed.state, &relayed.web, &relayed.id);
+    assert_eq!(taken_back(fixture, state, None).await, []);
+    hold(&relayed).await;
+    assert_eq!(taken_back(fixture, state, None).await, []);
+    let input = json!({"decision":relayed.decision,"undo":true});
+    not_me(state, web, id, input).await.unwrap();
+    assert_eq!(taken_back(fixture, state, None).await, []);
+    let answered = read(state, web, id).await;
+    hold(&relayed).await;
+    questions::backdate(fixture, id).await.unwrap();
+    settle(fixture, state, 1).await;
+    let told = taken_back(fixture, state, None).await;
+    let words = format!(
+        "{}'s answer was taken back by {} (Not me).",
+        answered["key"].as_str().unwrap(),
+        answered["resolution"]["by"]["name"].as_str().unwrap()
+    );
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert_eq!(told[0].1, words);
+    let seen = Some(told[0].0.as_str());
+    assert_eq!(taken_back(fixture, state, seen).await, []);
+}
+
+/// The asking agent's arrivals that a decision was taken back, as IDs and words.
+async fn taken_back(
+    fixture: &Fixture,
+    state: &LibraryState,
+    seen: Option<&str>,
+) -> Vec<(String, String)> {
+    let arrivals = list_arrivals(state, &fixture.agent, seen).await.unwrap();
+    arrivals
+        .items
+        .into_iter()
+        .filter(|item| item.kind == "not_me")
+        .map(|item| (item.id, item.words.unwrap_or_default()))
+        .collect()
+}
+
 fn undo_receipt(request: &Value, noun: &str, deadline: DateTime<Utc>, person: &Value) -> String {
     format!(
         "Nothing new was recorded. {} took back {}'s {noun} (Not me) on the web at {}.",

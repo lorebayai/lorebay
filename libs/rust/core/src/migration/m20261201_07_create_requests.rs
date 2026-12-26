@@ -8,7 +8,7 @@ use sea_orm_migration::schema::{
 use super::identifiers::*;
 use super::{composite_fk, index, length};
 
-const ARRIVAL_KINDS: [&str; 17] = [
+const ARRIVAL_KINDS: [&str; 18] = [
     "handoff",
     "answer",
     "cancellation",
@@ -26,6 +26,7 @@ const ARRIVAL_KINDS: [&str; 17] = [
     "plan_result",
     "not_in_plan",
     "withdrawal",
+    "not_me",
 ];
 
 #[derive(DeriveMigrationName)]

@@ -1,0 +1,302 @@
+use reqwest::Method;
+use serde_json::{Value, json};
+use typed_builder::TypedBuilder;
+use uuid::Uuid;
+
+use crate::addressing::Space;
+use crate::agent_shell;
+use crate::args::OutputMode;
+use crate::constants::{CLI_NOTHING_TO_TAKE_BACK, KNOWLEDGE_GROUP, VALIDATION_FAILED};
+use crate::credentials::{Session, Store, WriteTarget};
+use crate::error::{Failure, Result};
+use crate::http::{Http, invalid_response, required_text};
+use crate::output::{self, Outcome};
+use crate::writes::{WriteKey, bound_elsewhere};
+
+use super::knowledge::entry_named;
+use super::person_requests::{RequestPlace, placed};
+use super::records::{self, RecordKind};
+use super::space_members::confirm_list;
+
+/// The one decision a run takes back.
+#[derive(TypedBuilder)]
+struct Choice {
+    target: WriteTarget,
+    /// What the prompt calls it.
+    named: String,
+    /// Only the request reopens, so there is nothing to ask about.
+    at_once: bool,
+}
+
+enum Step {
+    /// Another run of this command line bound another choice first.
+    BoundElsewhere,
+    /// The server took it back on the unconfirmed call.
+    Done(Value, WriteTarget),
+    /// Bound to the write key, to send now or again.
+    Send(WriteTarget),
+}
+
+pub(super) async fn request(
+    store: &Store,
+    (supplied, item): (Option<String>, String),
+    decision: Option<Uuid>,
+    (yes, mode): (bool, OutputMode),
+) -> Result<Outcome> {
+    if let Some(agent) = &store.agent {
+        return agent_shell::refuse_person_only(store, agent, "request not-me", None).await;
+    }
+    let named = records::named(store, supplied.as_deref(), &item, RecordKind::Request).await?;
+    let (place, key, current) = placed(&named.store, named.space.as_deref(), &named.item).await?;
+    let session = place.session().clone();
+    let write = WriteKey::begin_with_target(&session.store, &session.sign_in).await?;
+    let step = match write.target(&session.store).await? {
+        Some(bound) => Ok(Step::Send(bound)),
+        None => match offered((place, &key), current, decision).await {
+            Ok(choice) => agreed(&session, &write, choice, (yes, mode)).await,
+            Err(error) => Err(error),
+        },
+    };
+    deliver(&session, &write, step).await
+}
+
+pub(super) async fn knowledge(
+    store: &Store,
+    (supplied, entry): (Option<String>, String),
+    version: i64,
+    (yes, mode): (bool, OutputMode),
+) -> Result<Outcome> {
+    if let Some(agent) = &store.agent {
+        return agent_shell::refuse_person_only(store, agent, "knowledge not-me", None).await;
+    }
+    let (space, entry, _) =
+        entry_named(store, supplied.as_deref(), &entry, KNOWLEDGE_GROUP).await?;
+    let session = space.session.clone();
+    let write = WriteKey::begin_with_target(&session.store, &session.sign_in).await?;
+    let step = match write.target(&session.store).await? {
+        Some(bound) => Ok(Step::Send(bound)),
+        None => match named_approval(space, &entry, version).await {
+            Ok(choice) => agreed(&session, &write, choice, (yes, mode)).await,
+            Err(error) => Err(error),
+        },
+    };
+    deliver(&session, &write, step).await
+}
+
+async fn named_approval(space: Space, entry: &str, version: i64) -> Result<Choice> {
+    let path = space.knowledge_path(entry, None)?;
+    let current = Http::new()?
+        .authorized(&space.session, Method::GET, &path, None)
+        .await?;
+    let key = required_text(&current, "key")?;
+    approval(space, &current, (&current["id"], key), version)
+}
+
+/// The decision the request's read offers, or the one `--decision` names.
+async fn offered(
+    (place, key): (RequestPlace, &str),
+    current: Option<Value>,
+    decision: Option<Uuid>,
+) -> Result<Choice> {
+    let current = match current {
+        Some(current) => current,
+        None => place.read(key).await?,
+    };
+    let label = current["key"].as_str().unwrap_or(key);
+    let nothing = || {
+        Failure::local(
+            CLI_NOTHING_TO_TAKE_BACK,
+            format!("{label} has no decision you can take back, so nothing was changed."),
+        )
+    };
+    // A request outside any space never has a relayed decision.
+    let RequestPlace::Space(space) = place else {
+        return Err(decision.map_or_else(nothing, |_| Failure::not_found()));
+    };
+    let not_me = &current["resolution"]["not_me"];
+    let available = matches!(not_me["state"].as_str(), Some("available" | "held"));
+    if available && decision.is_none() && not_me["operation"] == "not_me_knowledge" {
+        let entry = &not_me["entry"];
+        let version = not_me["version"].as_i64().ok_or_else(invalid_response)?;
+        let entry = (&entry["id"], required_text(entry, "key")?);
+        return approval(space, &current, entry, version);
+    }
+    let offered = not_me["decision"]
+        .as_str()
+        .filter(|_| available)
+        .and_then(|id| Uuid::parse_str(id).ok());
+    let decision = decision.or(offered).ok_or_else(nothing)?;
+    let chosen = offered == Some(decision);
+    let named = if chosen {
+        format!("{label}'s {}", noun(&current))
+    } else {
+        format!("Decision {decision}")
+    };
+    let space = by_id(space, &current)?;
+    let id = required_text(&current, "id")?;
+    let path = space.path(&[REQUESTS, id, NOT_ME])?;
+    let target = WriteTarget::builder()
+        .id(decision)
+        .path(Some(path))
+        .label(Some(named.clone()))
+        .build();
+    Ok(Choice::builder()
+        .target(target)
+        .named(named)
+        .at_once(chosen && not_me["mode"] == "hold")
+        .build())
+}
+
+/// The relayed approval of one version, which always lists what it undoes first.
+fn approval(
+    space: Space,
+    current: &Value,
+    (id, key): (&Value, &str),
+    version: i64,
+) -> Result<Choice> {
+    let id = id
+        .as_str()
+        .and_then(|id| Uuid::parse_str(id).ok())
+        .ok_or_else(invalid_response)?;
+    let path = by_id(space, current)?.knowledge_path(&id.to_string(), Some(NOT_ME))?;
+    let target = WriteTarget::builder()
+        .id(id)
+        .version(Some(version))
+        .path(Some(path))
+        .label(Some(key.to_owned()))
+        .build();
+    Ok(Choice::builder()
+        .target(target)
+        .named(format!("the approval of {key}'s v{version}"))
+        .at_once(false)
+        .build())
+}
+
+/// The space by its ID, so a resend keeps its path after another space claims the slug.
+fn by_id(mut space: Space, record: &Value) -> Result<Space> {
+    space.id = Some(required_text(&record["space"], "id")?.to_owned());
+    Ok(space)
+}
+
+fn noun(request: &Value) -> &'static str {
+    match request["resolution"]["decision"].as_str() {
+        Some("accept_task") => "acceptance",
+        Some("answer_request") => "answer",
+        Some("approve_request" | "approve_knowledge") => "approval",
+        Some("confirm_goal") => "confirmation",
+        Some("not_yet_goal") => "Not yet",
+        Some("return_task") => "request for changes",
+        Some("decline_request") if request["kind"] == "question" => "dismissal",
+        _ => "decline",
+    }
+}
+
+/// Lets the server say whether more than the request reopens, asks if so, and binds the choice.
+async fn agreed(
+    session: &Session,
+    write: &WriteKey,
+    choice: Choice,
+    (yes, mode): (bool, OutputMode),
+) -> Result<Step> {
+    let Choice {
+        mut target,
+        named,
+        at_once,
+    } = choice;
+    if !at_once {
+        let preview = match send(session, write, &target, false).await {
+            Err(Failure::Server { body, .. })
+                if body["code"] == VALIDATION_FAILED && body["preview"].is_array() =>
+            {
+                body["preview"].clone()
+            }
+            answered => return Ok(Step::Done(answered?, target)),
+        };
+        confirm_list(preview.clone(), (mode, yes), "", ("Take back", &named))?;
+        // A Knowledge approval is confirmed without its preview.
+        if target.version.is_none() {
+            target.preview = Some(serde_json::from_value(preview).map_err(|_| invalid_response())?);
+        }
+    }
+    let bound = write.bind_target(&session.store, target.clone()).await?;
+    if bound.id != target.id || bound.path != target.path || bound.preview != target.preview {
+        return Ok(Step::BoundElsewhere);
+    }
+    Ok(Step::Send(bound))
+}
+
+async fn send(
+    session: &Session,
+    write: &WriteKey,
+    target: &WriteTarget,
+    confirmed: bool,
+) -> Result<Value> {
+    let path = target.path.as_deref().ok_or_else(invalid_response)?;
+    let input = match (target.version, &target.preview) {
+        (Some(version), _) => json!({"version": version, "confirm": confirmed}),
+        (None, Some(preview)) => {
+            json!({"decision": target.id, "confirm": true, "preview": preview})
+        }
+        (None, None) => json!({"decision": target.id}),
+    };
+    Http::new()?
+        .authorized_write(session, (Method::POST, path), &input, write)
+        .await
+}
+
+async fn deliver(session: &Session, write: &WriteKey, step: Result<Step>) -> Result<Outcome> {
+    let result = match step {
+        // Returns without finishing, which could drop the choice the other run still needs.
+        Ok(Step::BoundElsewhere) => return Err(bound_elsewhere()),
+        Ok(Step::Send(target)) => send(session, write, &target, true)
+            .await
+            .map(|body| receipt(body, &target)),
+        Ok(Step::Done(body, target)) => Ok(receipt(body, &target)),
+        Err(error) => Err(error),
+    };
+    let exit = result.as_ref().err().map_or(0, Failure::exit_code);
+    write.finish(&session.store, exit).await?;
+    result
+}
+
+/// What was taken back and where that leaves the entry and the request.
+fn receipt(body: Value, target: &WriteTarget) -> Outcome {
+    let label = target.label.as_deref().unwrap_or_default();
+    let lines = if let Some(version) = target.version {
+        let mut lines = vec![format!(
+            "The approval of {label}'s v{version} was taken back."
+        )];
+        let entry = &body["entry"];
+        lines.push(if entry["state"] == "removed" {
+            format!("{label} is removed.")
+        } else {
+            format!("{label} is at v{}.", entry["version"])
+        });
+        let request = &body["request"];
+        if request["status"] == "pending" {
+            lines.extend(standing(request));
+        }
+        lines
+    } else {
+        let mut lines = vec![format!("{label} was taken back.")];
+        lines.extend(standing(&body));
+        lines
+    };
+    let lines: Vec<_> = lines.iter().map(|line| output::safe(line)).collect();
+    Outcome::text(body, lines.join("\n"))
+}
+
+fn standing(request: &Value) -> Option<String> {
+    let key = request["key"].as_str()?;
+    match request["status"].as_str()? {
+        "pending" => request["waits_on"]["name"]
+            .as_str()
+            .map(|name| format!("{key} waits on {name}.")),
+        "stale" => Some(format!("{key} is stale.")),
+        "resolved" => Some(format!("{key} stays resolved.")),
+        _ => None,
+    }
+}
+
+const NOT_ME: &str = "not-me";
+const REQUESTS: &str = "requests";

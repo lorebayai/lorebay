@@ -43,8 +43,8 @@ use super::request_arrivals_format::{
     ArrivalLookups, FlippedCheck, format_acceptance, format_answer, format_cancellation,
     format_check_flipped, format_goal_achieved, format_goal_changed, format_goal_dropped,
     format_goal_not_yet, format_handoff, format_not_in_plan, format_plan_result,
-    format_pursuit_released, format_readable_request, format_sent_back, format_unreadable_request,
-    format_upstream_canceled, format_withdrawal,
+    format_pursuit_released, format_readable_request, format_sent_back, format_taken_back,
+    format_unreadable_request, format_upstream_canceled, format_withdrawal,
 };
 use super::request_decide::live_database_now;
 use super::request_not_me::apply_due_void;
@@ -71,7 +71,8 @@ pub struct ArrivalItem {
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub address: Option<String>,
-    /// The request's short link, on an answer, a handoff and a withdrawal outside a shared channel.
+    /// The request's short link, on an answer, a handoff, a withdrawal and a decision taken back
+    /// outside a shared channel.
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub short_link: Option<String>,
@@ -430,6 +431,28 @@ pub(super) fn queue_withdrawal(
         return;
     };
     let item = NewArrival::withdrawal((row.space_id, agent), row.id, now);
+    write.queue_arrival(row.tenant_id, item);
+}
+
+/// Tells a request's asking agent that a relayed decision on it was taken back, also where that
+/// agent's own write took it back.
+pub(super) fn queue_taken_back(
+    write: &mut Write<'_>,
+    row: &space_person_request::Model,
+    decision: Uuid,
+    actor: Uuid,
+    at: DateTimeWithTimeZone,
+) {
+    let Some(agent) = row.requester_agent_id else {
+        return;
+    };
+    let target = (row.space_id, agent);
+    let source = (row.id, row.from_task_id);
+    let answer = NewArrival::answer(target, source, Some(decision), Some(actor), at);
+    let item = NewArrival {
+        kind: "not_me",
+        ..answer
+    };
     write.queue_arrival(row.tenant_id, item);
 }
 
@@ -931,7 +954,7 @@ async fn load_lookups(
     let tx = handle.transaction();
     let mut requests = load_requests(tx, rows).await?;
     let mut tasks = load_tasks(tx, rows, &requests).await?;
-    let verdicts = load_sent_back(tx, rows, &mut tasks).await?;
+    let verdicts = load_sent_back(tx, context.agent_id, rows, &mut tasks).await?;
     let result_headlines = load_plan_result_headlines(tx, rows).await?;
     let pursuits = load_pursuits(tx, rows).await?;
     let plans = load_plans(tx, rows).await?;
@@ -941,7 +964,7 @@ async fn load_lookups(
     let mut proposals = load_proposals_by_request(tx, rows, &requests).await?;
     let duplicates = load_duplicate_entries(state, tx, caller, &proposals).await?;
     let expired_picks = apply_due_holds(tx, (&mut requests, &mut proposals), context.now).await?;
-    let relays = load_missed_relays(tx, rows, &requests, &proposals).await?;
+    let relays = load_relays(tx, rows, &requests, &proposals).await?;
     let relay_spaces: Vec<_> = relays.values().map(|relay| relay.space_id).collect();
     let agents = agent_names(tx, &unique_uuids(&relay_spaces)).await?;
     let plan_spaces: Vec<_> = plans.values().map(|plan| plan.space_id).collect();
@@ -1136,7 +1159,7 @@ async fn load_goals(
         .collect())
 }
 
-async fn load_missed_relays(
+async fn load_relays(
     tx: &DatabaseTransaction,
     rows: &[agent_arrival::Model],
     requests: &HashMap<Uuid, space_person_request::Model>,
@@ -1144,10 +1167,14 @@ async fn load_missed_relays(
 ) -> Result<HashMap<Uuid, space_request_relay::Model>, DbErr> {
     let ids = rows
         .iter()
-        .filter(|row| row.kind == "answer")
         .filter_map(|row| {
-            let request = requests.get(&row.request_id?)?;
             let id = row.source_id?;
+            if row.kind == "not_me" {
+                return Some(id);
+            }
+            let request = requests
+                .get(&row.request_id?)
+                .filter(|_| row.kind == "answer")?;
             // A Question or plain Approval decision is worded from its relay, voided or not.
             let missed = match request.kind.as_str() {
                 "knowledge" => !proposals.get(&request.id).is_some_and(|list| {
@@ -1197,9 +1224,10 @@ async fn load_tasks(
         .collect())
 }
 
-/// Loads the standing return and decline verdicts, adding each duplicate's target to `tasks`.
+/// Loads the return and decline verdicts to word, adding each duplicate's target to `tasks`.
 async fn load_sent_back(
     tx: &DatabaseTransaction,
+    agent_id: Uuid,
     rows: &[agent_arrival::Model],
     tasks: &mut HashMap<Uuid, space_task::Model>,
 ) -> Result<HashMap<Uuid, space_task_verdict::Model>, DbErr> {
@@ -1208,11 +1236,13 @@ async fn load_sent_back(
         .filter(|row| matches!(row.kind.as_str(), "return" | "decline"))
         .filter_map(|row| row.source_id)
         .collect();
-    let verdicts = TaskVerdictRepository::builder()
+    let mut verdicts = TaskVerdictRepository::builder()
         .connection(tx)
         .build()
-        .standing_by_ids(&ids)
+        .by_ids(&ids)
         .await?;
+    let untold = untold_voided(tx, agent_id, &ids).await?;
+    verdicts.retain(|row| !untold.contains(&row.id));
     let targets: Vec<Uuid> = verdicts
         .iter()
         .filter_map(|row| row.decline_of_task_id)
@@ -1224,6 +1254,34 @@ async fn load_sent_back(
         .await?;
     tasks.extend(targets.into_iter().map(|row| (row.id, row)));
     Ok(verdicts.into_iter().map(|row| (row.id, row)).collect())
+}
+
+/// The voided verdicts among `ids` that stay unsaid. The agent that asked for the review hears a
+/// decision that was taken back, and then the taking back.
+async fn untold_voided(
+    tx: &DatabaseTransaction,
+    agent_id: Uuid,
+    ids: &[Uuid],
+) -> Result<HashSet<Uuid>, DbErr> {
+    let mut voided = RequestRelayRepository::builder()
+        .connection(tx)
+        .build()
+        .by_ids(ids)
+        .await?;
+    voided.retain(|relay| relay.voided_at.is_some());
+    // By the relay's own request: the batch need not hold a row that names it.
+    let request_ids: Vec<_> = voided.iter().filter_map(|relay| relay.request_id).collect();
+    let asked: HashSet<_> = PersonRequestRepository::builder()
+        .connection(tx)
+        .build()
+        .by_ids(&request_ids)
+        .await?
+        .into_iter()
+        .filter(|row| row.requester_agent_id == Some(agent_id))
+        .map(|row| row.id)
+        .collect();
+    voided.retain(|relay| relay.request_id.is_none_or(|id| !asked.contains(&id)));
+    Ok(voided.into_iter().map(|relay| relay.id).collect())
 }
 
 /// Returns the requests a due pick has answered, and reopens in memory those a due Not me has.
@@ -1515,7 +1573,7 @@ fn row_reaches_caller(
     }
     match row.kind.as_str() {
         "handoff" => handoff_reaches_caller(lookups, row),
-        "answer" | "withdrawal" => answer_reaches_caller(lookups, row),
+        "answer" | "not_me" | "withdrawal" => answer_reaches_caller(lookups, row),
         "cancellation" | "acceptance" => task_reaches_agent(lookups, row),
         "plan_result" => reads_task(lookups, row.task_id),
         "not_in_plan" => {
@@ -1532,13 +1590,13 @@ fn row_reaches_caller(
             (&lookups.pursuits, &lookups.flips, &lookups.plans),
         )
         .is_some_and(|id| lookups.goals.contains_key(&id)),
-        "return" => stands(lookups, row) && task_reaches_agent(lookups, row),
-        "decline" => stands(lookups, row),
+        "return" => has_verdict(lookups, row) && task_reaches_agent(lookups, row),
+        "decline" => has_verdict(lookups, row),
         _ => false,
     }
 }
 
-fn stands(lookups: &LoadedLookups, row: &agent_arrival::Model) -> bool {
+fn has_verdict(lookups: &LoadedLookups, row: &agent_arrival::Model) -> bool {
     row.source_id
         .is_some_and(|id| lookups.verdicts.contains_key(&id))
 }
@@ -1756,6 +1814,7 @@ fn render_agent_row(
         "handoff" => format_handoff(row, lookups),
         "answer" => Ok(format_answer(row, lookups)),
         "withdrawal" => Ok(format_withdrawal(row, lookups)),
+        "not_me" => Ok(format_taken_back(row, lookups)),
         "cancellation" => Ok(format_cancellation(row, lookups)),
         "acceptance" => Ok(format_acceptance(row, lookups)),
         "plan_result" => Ok(format_plan_result(row, lookups)),
