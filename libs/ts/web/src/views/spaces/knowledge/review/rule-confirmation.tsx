@@ -86,6 +86,8 @@ export function ruleImpact(
           ? t("web.knowledge.ruleConfirmation.restriction", {
               needed: format.percent(needed / 100),
               leftKind,
+              zero: format.percent(0),
+              one: format.percent(0.01),
               left: format.percent(Math.max(0, 100 - share) / 100),
             })
           : undefined,
@@ -104,6 +106,8 @@ export function ruleImpact(
         ? t("web.knowledge.ruleConfirmation.restriction", {
             needed: formatExactPercent(format, additional, max),
             leftKind: "some",
+            zero: format.percent(0),
+            one: format.percent(0.01),
             left: formatExactPercent(format, Math.max(0, max - used), max),
           })
         : undefined,
