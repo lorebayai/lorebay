@@ -66,7 +66,7 @@ import {
 import { CopyValue } from "./copy-value";
 import styles from "./join-view.module.css";
 
-export type JoinTarget = { id: string; name: string; prompt: string };
+export type JoinTarget = { id: string; name: string; prompt?: string };
 /** Which tool Lorebay suggests its plugin for. */
 export type PluginTool = "claude-code" | "codex";
 /** The request a person pastes into Claude Code or Codex, offered until Lorebay hears from the plugin. */
@@ -158,7 +158,9 @@ export interface JoinCardProps {
   phone: boolean;
   plugin?: PluginOffer;
   loading?: boolean;
+  loadingLabel?: string;
   error?: string;
+  retryLabel?: string;
   onRetry?: () => void;
 }
 
@@ -174,6 +176,7 @@ export interface JoinFlowProps extends JoinCardProps {
   onConnectStart: () => void;
   onAdmin: () => void;
   onCheck: () => void;
+  onOpenConnect?: () => void;
   onViewChange: (view: "prompt" | "connect") => void;
   server: string;
   ownServer?: boolean;
@@ -358,7 +361,7 @@ function JoinPrompt({
   offline,
   plugin,
 }: {
-  text: string;
+  text?: string;
   primary?: boolean;
   phone: boolean;
   offline: boolean;
@@ -367,6 +370,7 @@ function JoinPrompt({
   const label = useId();
   const field = useRef<HTMLQuoteElement>(null);
   const [feedback, setFeedback] = useState<CopyButtonState>("idle");
+  if (!text) return null;
   return (
     <div className={styles.promptStack}>
       <div className={styles.field}>
@@ -487,15 +491,27 @@ export function JoinCard(props: JoinCardProps) {
             children: connected ? (
               <ConnectedLine label={connectedTool} code={connectedToolCode} />
             ) : (
-              <Button
-                size={phone ? "touch" : "lg"}
-                variant={primary ? "primary" : "secondary"}
-                disabled={offline}
-                ref={connectButton}
-                onClick={onConnect}
-              >
-                Connect a tool
-              </Button>
+              <div className={styles.stack}>
+                {props.error ? (
+                  <JoinReadError
+                    error={props.error}
+                    phone={phone}
+                    offline={offline}
+                    onRetry={props.onRetry}
+                  />
+                ) : (
+                  props.loading && <GettingMessage />
+                )}
+                <Button
+                  size={phone ? "touch" : "lg"}
+                  variant={primary ? "primary" : "secondary"}
+                  disabled={offline}
+                  ref={connectButton}
+                  onClick={onConnect}
+                >
+                  Connect a tool
+                </Button>
+              </div>
             ),
           },
           {
@@ -503,17 +519,17 @@ export function JoinCard(props: JoinCardProps) {
             state: connected ? "current" : "pending",
             title: "Paste the join prompt",
             children: connected ? (
-              props.error ? (
-                <JoinReadError
-                  error={props.error}
-                  phone={phone}
-                  offline={offline}
-                  onRetry={props.onRetry}
-                />
-              ) : props.loading ? (
-                <GettingMessage />
-              ) : (
-                <>
+              <>
+                {props.error ? (
+                  <JoinReadError
+                    error={props.error}
+                    phone={phone}
+                    offline={offline}
+                    onRetry={props.onRetry}
+                  />
+                ) : props.loading || !target.prompt ? (
+                  <GettingMessage />
+                ) : (
                   <JoinPrompt
                     key={target.prompt}
                     text={target.prompt}
@@ -522,14 +538,14 @@ export function JoinCard(props: JoinCardProps) {
                     offline={offline}
                     plugin={props.plugin}
                   />
-                  <ConnectAnother
-                    onClick={onConnect}
-                    phone={phone}
-                    offline={offline}
-                    buttonRef={connectButton}
-                  />
-                </>
-              )
+                )}
+                <ConnectAnother
+                  onClick={onConnect}
+                  phone={phone}
+                  offline={offline}
+                  buttonRef={connectButton}
+                />
+              </>
             ) : undefined,
           },
         ]}
@@ -865,7 +881,7 @@ function ClaudeSteps({
             label="Copy the prompt"
             variant="primary"
             size={size}
-            disabled={offline}
+            disabled={offline || !prompt}
             onResult={(result) => {
               if (result === "copied") onConnectStart();
             }}
@@ -1213,6 +1229,7 @@ function ChatPanel({ tool, ...props }: JoinFlowProps & { tool: ChatTool }) {
         code={tool.id}
       />
     );
+  if (!props.target.prompt) return <GettingMessage />;
   return (
     <div className={styles.stack}>
       <SpacePicker {...props} />
@@ -1325,7 +1342,10 @@ function ToolPanel({ tool, ...props }: JoinFlowProps & { tool: Tool }) {
 function GettingMessage() {
   const t = useTranslations();
   return (
-    <Spinner size="md" label={t("web.agents.connectStatus.gettingMessage")} />
+    <p className={styles.waiting} role="status">
+      <Spinner size="md" />
+      {t("web.agents.connectStatus.gettingMessage")}
+    </p>
   );
 }
 
@@ -1403,7 +1423,7 @@ export function JoinFlow(props: JoinFlowProps) {
                   onRetry={props.onRetry}
                 />
               </>
-            ) : props.loading ? (
+            ) : props.loading || !props.target.prompt ? (
               <>
                 <ConnectedLine
                   label={props.connectedTool}
@@ -1424,16 +1444,21 @@ export function JoinFlow(props: JoinFlowProps) {
               phone={phone}
               offline={offline}
               onClick={() => {
-                onToolChange();
-                onViewChange("connect");
+                if (props.onOpenConnect) {
+                  props.onOpenConnect();
+                } else {
+                  onToolChange();
+                  onViewChange("connect");
+                }
               }}
             />
           </>
         ) : (
           <>
-            {(!tool || props.error || props.loading) && (
-              <SpacePicker {...props} />
-            )}
+            {(!tool ||
+              props.error ||
+              props.loading ||
+              !props.target.prompt) && <SpacePicker {...props} />}
             <ToolList {...props} />
             {props.error ? (
               <JoinReadError
@@ -1442,7 +1467,7 @@ export function JoinFlow(props: JoinFlowProps) {
                 offline={offline}
                 onRetry={props.onRetry}
               />
-            ) : props.loading && tool ? (
+            ) : props.loading || (tool && !props.target.prompt) ? (
               <GettingMessage />
             ) : (
               tool && <ToolPanel key={tool.id} {...props} tool={tool} />

@@ -172,7 +172,10 @@ export interface MyAgentsViewProps {
   joinFlow?: Omit<
     JoinFlowProps,
     keyof JoinCardProps | "released" | "navigation" | "onClose" | "lifecycle"
-  >;
+  > &
+    Partial<
+      Omit<JoinCardProps, "namespace" | "phone" | "offline" | "onConnect">
+    >;
   empty?: Empty;
   history?: readonly (AgentRecord & { historyLine: string })[];
   historyOpen?: boolean;
@@ -339,6 +342,11 @@ function AgentSetup({
               agent: "Your agent",
             }}
             joinPrompt={join.target.prompt}
+            loading={join.loading}
+            loadingLabel={join.loadingLabel}
+            error={join.error}
+            retryLabel={join.retryLabel}
+            onRetry={join.onRetry}
             connectHref={empty.connectHref}
             goalHref={empty.goalHref}
             onConnect={join.onConnect}

@@ -240,6 +240,11 @@ export function useSetupCard(
         : ("connect" as const),
     connected: shown.connected,
     joinPrompt: shown.target.prompt,
+    loading: shown.loading,
+    loadingLabel: shown.loadingLabel,
+    error: shown.error,
+    retryLabel: shown.retryLabel,
+    onRetry: shown.onRetry,
     onConnect: () => {
       opener.current = document.activeElement;
       open("connect");

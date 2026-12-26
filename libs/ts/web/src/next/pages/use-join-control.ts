@@ -2,21 +2,15 @@
 
 import { useTranslations } from "#translator";
 import type { Translate } from "@lorebay/ui/messages";
-import {
-  useCallback,
-  useEffect,
-  useEffectEvent,
-  useRef,
-  useState,
-} from "react";
+import { useCallback, useEffect, useEffectEvent, useState } from "react";
 
 import {
-  joinPromptAnswer,
   joinPromptTool,
   type JoinPromptAnswer,
   type JoinPromptTool,
 } from "../../api/space-settings";
 import type {
+  JoinTarget,
   PluginOffer,
   PluginTool,
   ToolConnection,
@@ -28,6 +22,7 @@ import {
   joinToolLabel,
   namesThisServer,
 } from "./join-tools";
+import { useJoinRequest, type AnswerState } from "./use-join-request";
 
 export type InitialJoin = {
   spaceId: string;
@@ -44,78 +39,16 @@ export type ConnectCheck = {
   checkDurationSeconds: number;
 };
 
-type RequestWhy = "load" | "wait" | "check";
-type RequestState = "pending" | "failed" | "done";
+type WaitState = "idle" | "waiting" | "expired" | "admin";
 
-type JoinRequest = {
-  readonly id: number;
-  readonly spaceId: string;
-  readonly tool: JoinPromptTool | undefined;
-  readonly keep: boolean;
-  readonly why: RequestWhy;
-};
+const serverHost = (addr?: string) =>
+  addr ? (URL.parse(addr)?.host ?? "") : "";
 
-type AnswerState = {
-  readonly spaceId: string;
-  readonly tool: JoinPromptTool | undefined;
-  readonly data: JoinPromptAnswer;
-};
-
-type FetchResult =
-  | { readonly ok: true; readonly answer: JoinPromptAnswer }
-  | { readonly ok: false; readonly reload?: boolean };
-
-function joinPromptEndpoint(
-  webBase: string,
-  namespaceId: string,
-  spaceId: string,
-  tool: JoinPromptTool | undefined,
-  keep: boolean,
-): string {
-  const url = new URL(webBase.replace(/\/+$/u, "") + "/web/join-prompt");
-  url.searchParams.set("namespace", namespaceId);
-  // A slug can be renamed and then taken by another space; the ID stays this one.
-  url.searchParams.set("space", spaceId);
-  if (tool) url.searchParams.set("tool", tool);
-  if (keep) url.searchParams.set("keep", "true");
-  // The way by hand and the skill link stay on the page after the tool connects.
-  url.searchParams.set("connect_step", "true");
-  return url.toString();
-}
-
-async function fetchJoinPrompt(
-  webBase: string,
-  namespaceId: string,
-  spaceId: string,
-  tool: JoinPromptTool | undefined,
-  keep: boolean,
-): Promise<FetchResult> {
-  try {
-    const response = await fetch(
-      joinPromptEndpoint(webBase, namespaceId, spaceId, tool, keep),
-      { cache: "no-store" },
-    );
-    if (response.status === 401) return { ok: false, reload: true };
-    if (!response.ok) return { ok: false };
-    const parsed = joinPromptAnswer.safeParse(await response.json());
-    if (!parsed.success || parsed.data.space.id !== spaceId) {
-      return { ok: false };
-    }
-    return { ok: true, answer: parsed.data };
-  } catch {
-    return { ok: false };
-  }
-}
-
-function initialServer(mcpAddress: string | undefined): string {
-  if (!mcpAddress) return "";
-  return URL.parse(mcpAddress)?.host ?? "";
-}
-
-function liveToolsOf(data: JoinPromptAnswer | undefined): readonly string[] {
+function liveToolsOf(data?: JoinPromptAnswer): readonly string[] {
   if (!data) return [];
-  if (data.connected_tools) return data.connected_tools;
-  return data.connected_tool ? [data.connected_tool] : [];
+  return (
+    data.connected_tools ?? (data.connected_tool ? [data.connected_tool] : [])
+  );
 }
 
 function presetOf(
@@ -133,7 +66,7 @@ function presetOf(
 function initialAnswer(
   namespaceId: string,
   spaces: readonly AgentMemberSpace[],
-  join: InitialJoin | undefined,
+  join?: InitialJoin,
 ): AnswerState | undefined {
   const space = join && spaces.find(({ id }) => id === join.spaceId);
   if (!join || !space) return undefined;
@@ -156,6 +89,17 @@ function initialAnswer(
       plugin_request: join.pluginRequest,
     },
   };
+}
+
+function targetsFor(
+  spaces: readonly AgentMemberSpace[],
+  answer?: AnswerState,
+): JoinTarget[] {
+  return spaces.map(({ id, name }) => ({
+    id,
+    name,
+    prompt: answer?.spaceId === id ? answer.data.prompt : undefined,
+  }));
 }
 
 /**
@@ -219,96 +163,47 @@ export function useJoinControl({
 }) {
   const t = useTranslations();
   const fallbackSpaceId = defaultJoinSpace(memberSpaces)?.id;
-  const [spaceId, setSpaceId] = useState<string | undefined>(
-    () => initialJoin?.spaceId ?? fallbackSpaceId,
-  );
-  const [request, setRequest] = useState<JoinRequest | undefined>();
-  const [requestState, setRequestState] = useState<RequestState>("done");
-  const [answer, setAnswer] = useState<AnswerState | undefined>(() =>
-    initialAnswer(namespace.id, memberSpaces, initialJoin),
+  const startSpaceId = initialJoin?.spaceId ?? fallbackSpaceId;
+  const [cardSpaceId, setCardSpaceId] = useState(startSpaceId);
+  const cardReq = useJoinRequest({
+    namespaceId: namespace.id,
+    webBase,
+    initialAnswer: () => initialAnswer(namespace.id, memberSpaces, initialJoin),
+  });
+  const [panelSpaceId, setPanelSpaceId] = useState(() =>
+    flowOpen ? startSpaceId : undefined,
   );
   const [view, setView] = useState(initialView);
-  const [connection, setConnection] = useState<ToolConnection>("ready");
+  const [attempt, setAttempt] = useState<JoinPromptTool | undefined>();
+  const [shown, setShown] = useState(false);
+  const [waiting, setWaiting] = useState<WaitState>("idle");
   const [server, setServer] = useState(() =>
-    initialServer(initialJoin?.mcpAddress),
+    serverHost(initialJoin?.mcpAddress),
   );
   const [pluginDismissed, setPluginDismissed] = useState<
     Partial<Record<PluginTool, boolean>>
   >({});
-  const currentIdRef = useRef(0);
 
-  const dispatch = useCallback(
-    (
-      target: string,
-      tool: JoinPromptTool | undefined,
-      keep: boolean,
-      why: RequestWhy,
-    ) => {
-      setRequest((prev) => ({
-        id: (prev?.id ?? 0) + 1,
-        spaceId: target,
-        tool,
-        keep,
-        why,
-      }));
-      setRequestState("pending");
+  const panelReq = useJoinRequest({
+    namespaceId: namespace.id,
+    webBase,
+    initialRequest: () => {
+      if (!flowOpen || !startSpaceId) return undefined;
+      const seed = initialAnswer(namespace.id, memberSpaces, initialJoin);
+      return {
+        id: 1,
+        spaceId: startSpaceId,
+        tool: presetOf(seed?.data, initialView),
+        keep: false,
+        why: "load",
+      };
     },
-    [],
-  );
-
-  const [prevOpen, setPrevOpen] = useState(flowOpen);
-  if (flowOpen !== prevOpen) {
-    setPrevOpen(flowOpen);
-    if (!flowOpen) {
-      setConnection("ready");
-      if (spaceId) {
-        setRequest((prev) => ({
-          id: (prev?.id ?? 0) + 1,
-          spaceId,
-          tool: undefined,
-          keep: false,
-          why: "load",
-        }));
-        setRequestState("pending");
-      } else {
-        setRequest(undefined);
-        setRequestState("done");
-      }
-    }
-  }
-  const [adoptedJoin, setAdoptedJoin] = useState(initialJoin);
-  if (initialJoin !== adoptedJoin) {
-    setAdoptedJoin(initialJoin);
-    if (!flowOpen) {
-      const next = initialAnswer(namespace.id, memberSpaces, initialJoin);
-      setAnswer(next);
-      setRequest(undefined);
-      setRequestState("done");
-      if (next) {
-        setSpaceId(next.spaceId);
-        setServer(initialServer(next.data.mcp_address));
-      } else {
-        setSpaceId(fallbackSpaceId);
-      }
-    }
-  }
-  if (spaceId !== undefined && !memberSpaces.some(({ id }) => id === spaceId)) {
-    setSpaceId(fallbackSpaceId);
-  }
-
-  const takeAnswer = useEffectEvent(
-    (req: JoinRequest, data: JoinPromptAnswer) => {
-      setAnswer({ spaceId: req.spaceId, tool: req.tool, data });
-      setRequestState("done");
-      if (req.tool !== undefined && data.connected_tool === req.tool) {
-        if (
-          req.why === "wait" ||
-          req.why === "check" ||
-          connection === "waiting"
-        ) {
-          setConnection("connected");
-        }
-      } else if (req.why === "check" && req.tool !== undefined) {
+    onAnswer: (req, data) => {
+      if (
+        req.why === "check" &&
+        req.tool !== undefined &&
+        data.connected_tool !== req.tool
+      ) {
         const tool = req.tool;
         onReceipt((currentT) =>
           currentT("web.agents.joinControl.notConnected", {
@@ -317,265 +212,335 @@ export function useJoinControl({
         );
       }
     },
-  );
+  });
 
-  // The single place that sends join-prompt requests.
-  useEffect(() => {
-    currentIdRef.current = request?.id ?? 0;
-    if (!request || requestState !== "pending") return;
-    const req = request;
-    let active = true;
-    void fetchJoinPrompt(
-      webBase,
-      namespace.id,
-      req.spaceId,
-      req.tool,
-      req.keep,
-    ).then((result) => {
-      if (!active || req.id !== currentIdRef.current) return;
-      if (!result.ok) {
-        if (result.reload) window.location.reload();
-        else setRequestState("failed");
-        return;
-      }
-      takeAnswer(req, result.answer);
-    });
-    return () => {
-      active = false;
-    };
-  }, [namespace.id, request, requestState, webBase]);
+  const [adoptedJoin, setAdoptedJoin] = useState(initialJoin);
+  if (initialJoin !== adoptedJoin) {
+    setAdoptedJoin(initialJoin);
+    const next = initialAnswer(namespace.id, memberSpaces, initialJoin);
+    cardReq.replace(next);
+    setCardSpaceId(next ? next.spaceId : fallbackSpaceId);
+  }
+  const [prevOpen, setPrevOpen] = useState(flowOpen);
+  if (flowOpen !== prevOpen) {
+    setPrevOpen(flowOpen);
+    if (!flowOpen) {
+      panelReq.clear();
+      setPanelSpaceId(undefined);
+      setAttempt(undefined);
+      setShown(false);
+      setWaiting("idle");
+    }
+  }
+  if (
+    cardSpaceId !== undefined &&
+    !memberSpaces.some(({ id }) => id === cardSpaceId)
+  ) {
+    setCardSpaceId(fallbackSpaceId);
+    if (fallbackSpaceId)
+      cardReq.send(fallbackSpaceId, undefined, false, "load");
+    else cardReq.clear();
+  }
+  if (
+    flowOpen &&
+    panelSpaceId !== undefined &&
+    !memberSpaces.some(({ id }) => id === panelSpaceId)
+  ) {
+    setPanelSpaceId(fallbackSpaceId);
+    setAttempt(undefined);
+    setWaiting("idle");
+    if (fallbackSpaceId)
+      panelReq.send(fallbackSpaceId, panelReq.request?.tool, false, "load");
+    else panelReq.clear();
+  }
 
-  const currentSpace = memberSpaces.find(({ id }) => id === spaceId);
-  const liveTools = liveToolsOf(answer?.data);
-  const connectedTool = liveTools[0] ?? null;
-  const shownTool = request?.tool;
-  const busy = requestState === "pending";
-  const failed = requestState === "failed";
-  const readyAnswer =
-    answer !== undefined &&
-    spaceId !== undefined &&
-    answer.spaceId === spaceId &&
-    (shownTool === undefined || answer.tool === shownTool) &&
-    (requestState === "done" || (busy && request?.why === "wait"))
-      ? answer
+  const readError = t("web.agents.joinControl.readError", {
+    brand: t("brand"),
+  });
+  const gettingMessage = t("web.agents.connectStatus.gettingMessage");
+  const tryAgain = t("web.agents.connectStatus.tryAgain");
+
+  const cardSpace = memberSpaces.find(({ id }) => id === cardSpaceId);
+  const cardConnectedTool = liveToolsOf(cardReq.answer?.data)[0] ?? null;
+  const cardReady =
+    cardReq.state === "done" &&
+    cardReq.answer &&
+    cardReq.answer.spaceId === cardSpaceId
+      ? cardReq.answer
       : undefined;
-  const answerReady = readyAnswer !== undefined;
-  const ownServer = !answer || namesThisServer(answer.data.mcp_address, server);
-  const isWaiting =
-    connection === "waiting" || (busy && request?.why === "wait");
+  const cardLoading = cardReq.state === "pending" && !cardReady;
+  const cardError = cardReq.state === "failed" ? readError : undefined;
 
-  const open = useCallback(
+  const panelSpace = memberSpaces.find(({ id }) => id === panelSpaceId);
+  const panelTool = panelReq.request?.tool;
+  const panelBusy = panelReq.state === "pending";
+  const panelFailed = panelReq.state === "failed";
+  const panelReady =
+    panelReq.answer &&
+    panelSpaceId !== undefined &&
+    panelReq.answer.spaceId === panelSpaceId &&
+    (panelTool === undefined || panelReq.answer.tool === panelTool) &&
+    (panelReq.state === "done" ||
+      (panelBusy && panelReq.request?.why === "wait"))
+      ? panelReq.answer
+      : undefined;
+  const panelLoading = panelBusy && !panelReady;
+  const panelError = panelFailed ? readError : undefined;
+  const panelData = panelReq.answer?.data ?? cardReq.answer?.data;
+  const panelLiveTools = liveToolsOf(panelData);
+  const panelConnectedTool = panelLiveTools[0] ?? cardConnectedTool;
+  const ownServer =
+    !panelData || namesThisServer(panelData.mcp_address, server);
+  const panelConnected =
+    ownServer && panelTool !== undefined && panelLiveTools.includes(panelTool);
+
+  // Derived from the answer and this panel's attempt (never set "linked"/"connected" by hand).
+  const connection: ToolConnection = shown
+    ? "shown"
+    : waiting === "admin"
+      ? "admin"
+      : panelConnected
+        ? attempt === panelTool
+          ? "connected"
+          : "linked"
+        : waiting === "waiting" || waiting === "expired"
+          ? waiting
+          : "ready";
+
+  const startPanel = useCallback(
     (nextView: "prompt" | "connect") => {
+      const target = panelSpaceId ?? cardSpaceId;
+      const seed = cardReq.answer?.data;
       setView(nextView);
-      setConnection("ready");
-      setServer(initialServer(answer?.data.mcp_address));
-      if (spaceId) {
-        dispatch(spaceId, presetOf(answer?.data, nextView), false, "load");
-      }
+      setPanelSpaceId(target);
+      setAttempt(undefined);
+      setShown(false);
+      setWaiting("idle");
+      setServer(serverHost(seed?.mcp_address));
+      if (target)
+        panelReq.send(target, presetOf(seed, nextView), false, "load");
+      else panelReq.clear();
     },
-    [answer?.data, dispatch, spaceId],
+    [cardReq.answer?.data, cardSpaceId, panelReq, panelSpaceId],
   );
-
+  const onCardTargetChange = useCallback(
+    (id: string) => {
+      if (id === cardSpaceId || !memberSpaces.some((e) => e.id === id)) return;
+      setCardSpaceId(id);
+      cardReq.send(id, undefined, false, "load");
+    },
+    [cardReq, cardSpaceId, memberSpaces],
+  );
+  const onPanelTargetChange = useCallback(
+    (id: string) => {
+      if (id === panelSpaceId || !memberSpaces.some((e) => e.id === id)) return;
+      setPanelSpaceId(id);
+      setAttempt(undefined);
+      if (!shown) setWaiting("idle");
+      panelReq.send(id, panelTool, false, "load");
+    },
+    [memberSpaces, panelReq, panelSpaceId, panelTool, shown],
+  );
   const onToolChange = useCallback(
     (id?: string) => {
       const parsed = id ? joinPromptTool.safeParse(id) : undefined;
       const nextTool = parsed?.success ? parsed.data : undefined;
-      const knownLive = liveToolsOf(answer?.data);
-      // "Already linked" is decided once from the connected_tools known when picked.
-      setConnection(
-        nextTool && knownLive.includes(nextTool) ? "linked" : "ready",
-      );
-      if (spaceId) {
-        dispatch(spaceId, nextTool, nextTool !== undefined, "load");
-      }
+      setAttempt(undefined);
+      setShown(false);
+      setWaiting("idle");
+      if (panelSpaceId)
+        panelReq.send(panelSpaceId, nextTool, nextTool !== undefined, "load");
     },
-    [answer?.data, dispatch, spaceId],
+    [panelReq, panelSpaceId],
   );
-
   const onShowMessage = useCallback(
     (id: string) => {
       const parsed = joinPromptTool.safeParse(id);
-      if (!parsed.success || !spaceId) return;
-      setConnection("shown");
-      dispatch(spaceId, parsed.data, false, "load");
+      if (!parsed.success || !panelSpaceId) return;
+      setShown(true);
+      setAttempt(undefined);
+      setWaiting("idle");
+      panelReq.send(panelSpaceId, parsed.data, false, "load");
     },
-    [dispatch, spaceId],
+    [panelReq, panelSpaceId],
   );
-
-  const onCheck = useCallback(() => {
-    if (!shownTool || !spaceId || !ownServer) return;
-    dispatch(spaceId, shownTool, false, "check");
-  }, [dispatch, ownServer, shownTool, spaceId]);
-
-  const onTargetChange = useCallback(
-    (id: string) => {
-      if (id === spaceId) return;
-      if (!memberSpaces.some((entry) => entry.id === id)) return;
-      setSpaceId(id);
-      setConnection((current) => (current === "shown" ? current : "ready"));
-      dispatch(id, flowOpen ? shownTool : undefined, false, "load");
-    },
-    [dispatch, flowOpen, memberSpaces, shownTool, spaceId],
-  );
-
   const onConnectStart = useCallback(() => {
-    setConnection((current) =>
-      current === "ready" || current === "expired" ? "waiting" : current,
-    );
-    if (spaceId && shownTool) dispatch(spaceId, shownTool, true, "wait");
-  }, [dispatch, shownTool, spaceId]);
-
-  const onAdmin = useCallback(() => {
-    currentIdRef.current += 1;
-    setRequest((prev) => (prev ? { ...prev, id: prev.id + 1 } : prev));
-    setConnection("admin");
-    setRequestState("done");
-  }, []);
-
-  const onRetry = useCallback(() => {
-    if (request) {
-      dispatch(request.spaceId, request.tool, request.keep, request.why);
-    } else if (spaceId) {
-      dispatch(spaceId, flowOpen ? shownTool : undefined, false, "load");
+    if (!panelSpaceId || !panelTool) return;
+    if (shown) {
+      panelReq.send(panelSpaceId, panelTool, true, "load");
+      return;
     }
-  }, [dispatch, flowOpen, request, shownTool, spaceId]);
-
+    setAttempt(panelTool);
+    setWaiting("waiting");
+    panelReq.send(panelSpaceId, panelTool, true, "wait");
+  }, [panelReq, panelSpaceId, panelTool, shown]);
+  const onCheck = useCallback(() => {
+    if (!panelTool || !panelSpaceId || !ownServer) return;
+    setAttempt(panelTool);
+    panelReq.send(panelSpaceId, panelTool, false, "check");
+  }, [ownServer, panelReq, panelSpaceId, panelTool]);
+  const onAdmin = useCallback(() => {
+    panelReq.cancel();
+    setWaiting("admin");
+  }, [panelReq]);
   const onServerChange = useCallback((next: string) => {
     setServer(next);
-    setConnection("ready");
+    setAttempt(undefined);
+    setWaiting("idle");
   }, []);
 
   const watched =
     flowOpen &&
-    isWaiting &&
+    waiting === "waiting" &&
+    !panelConnected &&
     ownServer &&
-    !failed &&
-    spaceId !== undefined &&
-    shownTool !== undefined
-      ? shownTool
+    !panelFailed &&
+    panelSpaceId !== undefined &&
+    panelTool !== undefined
+      ? panelTool
       : undefined;
   useConnectWatch(
-    watched && spaceId ? `${spaceId}:${watched}` : undefined,
+    watched && panelSpaceId ? `${panelSpaceId}:${watched}` : undefined,
     check,
     () => {
-      if (!watched || !spaceId || requestState === "pending") {
-        return Promise.resolve(undefined);
-      }
-      dispatch(spaceId, watched, false, "wait");
+      if (watched && panelSpaceId && !panelBusy)
+        panelReq.send(panelSpaceId, watched, false, "wait");
       return Promise.resolve(undefined);
     },
     () => {
-      setConnection("expired");
+      setWaiting("expired");
     },
   );
 
-  function answerFor(code: string): JoinPromptAnswer | undefined {
-    if (!currentSpace || !answer) return undefined;
-    const matched = answerReady && answer.tool === code;
+  const answerFor = (code: string): JoinPromptAnswer | undefined => {
+    if (!panelSpace || !panelData) return undefined;
+    const matched = panelReady !== undefined && panelReady.tool === code;
     return {
-      ...answer.data,
+      ...panelData,
       space: {
-        id: currentSpace.id,
-        slug: currentSpace.slug,
-        name: currentSpace.name,
+        id: panelSpace.id,
+        slug: panelSpace.slug,
+        name: panelSpace.name,
       },
-      prompt: answerReady ? answer.data.prompt : "",
-      connect_message: matched ? answer.data.connect_message : null,
-      connect_step: matched ? answer.data.connect_step : null,
+      prompt: panelReady ? panelReady.data.prompt : "",
+      connect_message: matched ? panelReady.data.connect_message : null,
+      connect_step: matched ? panelReady.data.connect_step : null,
     };
-  }
-
+  };
   const tools = joinToolCatalog.flatMap(({ code }) => {
     const entry = answerFor(code);
     return entry
       ? [joinTool(code, entry, { namespaceSlug: namespace.slug, webBase })]
       : [];
   });
-  const activeEntry = shownTool ? answerFor(shownTool) : undefined;
+  const activeEntry = panelTool ? answerFor(panelTool) : undefined;
   const activeTool =
-    shownTool && activeEntry
-      ? joinTool(shownTool, activeEntry, {
+    panelTool && activeEntry
+      ? joinTool(panelTool, activeEntry, {
           namespaceSlug: namespace.slug,
           webBase,
         })
       : undefined;
 
-  const offeredUnder = (tool: string | null): PluginOffer | undefined => {
-    if (!answer) return undefined;
-    if (tool !== "claude-code" && tool !== "codex") return undefined;
+  const offeredUnder = (
+    data: JoinPromptAnswer | undefined,
+    recent: string | null,
+    tool: string | null,
+  ): PluginOffer | undefined => {
+    if (!data || (tool !== "claude-code" && tool !== "codex")) return undefined;
     if (pluginDismissed[tool]) return undefined;
     const offered =
-      tool === answer.data.connected_tool
-        ? answer.data.plugin_request
-        : tool === connectedTool
-          ? (answer.data.recent_plugin_request ?? null)
+      tool === data.connected_tool
+        ? data.plugin_request
+        : tool === recent
+          ? (data.recent_plugin_request ?? null)
           : null;
-    if (!offered) return undefined;
-    return {
-      request: offered,
-      tool,
-      onDismiss: () => {
-        setPluginDismissed((current) => ({ ...current, [tool]: true }));
-      },
-    };
-  };
-
-  const readError = failed
-    ? t("web.agents.joinControl.readError", { brand: t("brand") })
-    : undefined;
-  const loading = busy && !answerReady;
-  const target =
-    currentSpace && (answer || loading || failed)
+    return offered
       ? {
-          id: currentSpace.id,
-          name: currentSpace.name,
-          prompt: readyAnswer ? readyAnswer.data.prompt : "",
+          request: offered,
+          tool,
+          onDismiss: () => {
+            setPluginDismissed((cur) => ({ ...cur, [tool]: true }));
+          },
         }
       : undefined;
-  const targets = memberSpaces.map((space) => ({
-    id: space.id,
-    name: space.name,
-    prompt: answer?.spaceId === space.id ? answer.data.prompt : "",
-  }));
-
-  const joinValue = target && {
-    targets,
-    target,
-    connected: connectedTool !== null,
-    connectedToolCode: connectedTool ?? undefined,
-    connectedTool: connectedTool ? joinToolLabel(connectedTool, t) : undefined,
-    plugin: offeredUnder(connectedTool),
-    loading,
-    error: readError,
-    onRetry,
-    onTargetChange,
-    onConnect: () => {
-      open("connect");
-    },
   };
 
+  const labelFor = (code: string | null) =>
+    code ? joinToolLabel(code, t) : undefined;
+  const cardTarget =
+    cardSpace && (cardReq.answer || cardLoading || cardError)
+      ? {
+          id: cardSpace.id,
+          name: cardSpace.name,
+          prompt: cardReady?.data.prompt,
+        }
+      : undefined;
+  const panelTarget =
+    panelSpace && (panelData || panelLoading || panelError)
+      ? {
+          id: panelSpace.id,
+          name: panelSpace.name,
+          prompt: panelReady?.data.prompt,
+        }
+      : undefined;
+
   return {
-    join: joinValue,
-    joinFlow: target && {
+    join: cardTarget && {
+      targets: targetsFor(memberSpaces, cardReq.answer),
+      target: cardTarget,
+      connected: cardConnectedTool !== null,
+      connectedToolCode: cardConnectedTool ?? undefined,
+      connectedTool: labelFor(cardConnectedTool),
+      plugin: offeredUnder(
+        cardReq.answer?.data,
+        cardConnectedTool,
+        cardConnectedTool,
+      ),
+      loading: cardLoading,
+      loadingLabel: gettingMessage,
+      error: cardError,
+      retryLabel: tryAgain,
+      onRetry: cardReq.retry,
+      onTargetChange: onCardTargetChange,
+      onConnect: () => {
+        startPanel("connect");
+      },
+    },
+    joinFlow: panelTarget && {
+      targets: targetsFor(memberSpaces, panelReq.answer),
+      target: panelTarget,
+      connected: panelConnectedTool !== null,
+      connectedToolCode: panelConnectedTool ?? undefined,
+      connectedTool: labelFor(panelConnectedTool),
       view,
       tools,
       tool: activeTool,
-      connectedToolCode: connectedTool ?? undefined,
-      plugin: offeredUnder(shownTool ?? connectedTool),
+      plugin: offeredUnder(
+        panelData,
+        panelConnectedTool,
+        panelTool ?? panelConnectedTool,
+      ),
       connection,
       ownServer,
-      loading,
-      error: readError,
-      onRetry,
+      loading: panelLoading,
+      loadingLabel: gettingMessage,
+      error: panelError,
+      retryLabel: tryAgain,
+      onRetry: panelReq.retry,
+      onTargetChange: onPanelTargetChange,
       onToolChange,
       onShowMessage,
       onConnectStart,
       onAdmin,
       onCheck,
+      onOpenConnect: () => {
+        startPanel("connect");
+      },
       onViewChange: setView,
       server,
       onServerChange,
     },
-    open,
+    open: startPanel,
   };
 }
