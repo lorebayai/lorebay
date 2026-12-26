@@ -29,9 +29,8 @@ const unconverted = [
   "src/next/pages/{cli-code,consent,settings}*",
   //
   //
-  "src/views/agents/{connect-ai,join-prompt}/**",
   //
-  "src/views/agents/joining/connector-view.tsx",
+  //
 ];
 
 const serverReadMessage = "Views take plain props; pages read on the server.";

@@ -1,6 +1,8 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { CodeBlock } from "@lorebay/ui/code-block";
+import type { Translate } from "@lorebay/ui/messages";
 import { Fragment, type ReactNode } from "react";
 import styles from "./connect-steps.module.css";
 
@@ -55,19 +57,23 @@ export function parseConnectStep(step: string): readonly StepBlock[] {
   return blocks;
 }
 
-export function blockLabel(lang: string): string {
+export function blockLabel(lang: string, t?: Translate): string {
   switch (lang) {
     case "toml":
-      return "TOML";
+      return t ? t("web.agents.join.codeToml") : "TOML";
     case "yaml":
     case "yml":
-      return "YAML";
+      return t ? t("web.agents.join.codeYaml") : "YAML";
     case "bash":
     case "sh":
     case "shell":
-      return "Commands";
+      return t ? t("web.agents.join.codeCommands") : "Commands";
     default:
-      return lang ? lang.toUpperCase() : "Snippet";
+      return lang
+        ? lang.toUpperCase()
+        : t
+          ? t("web.agents.join.codeSnippet")
+          : "Snippet";
   }
 }
 
@@ -115,6 +121,7 @@ export function ConnectSteps({
   step: string;
   onCopy?: () => void;
 }) {
+  const t = useTranslations();
   return (
     <div className={styles.steps}>
       {parseConnectStep(step).map((block, index) => {
@@ -151,7 +158,7 @@ export function ConnectSteps({
             <CodeBlock
               key={index}
               variant="json"
-              label="JSON"
+              label={t("web.agents.join.codeJson")}
               text={block.text}
               onCopyResult={
                 onCopy
@@ -167,7 +174,7 @@ export function ConnectSteps({
           <CodeBlock
             key={index}
             variant="prompt"
-            label={blockLabel(block.lang)}
+            label={blockLabel(block.lang, t)}
             text={block.text}
             onCopyResult={
               onCopy

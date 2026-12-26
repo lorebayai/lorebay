@@ -1,4 +1,5 @@
 import type { ConnectorDiagramCopy } from "@lorebay/ui/connector-diagrams";
+import type { Translate } from "@lorebay/ui/messages";
 
 export const connectorTools = ["claude-app"] as const;
 export type ConnectorTool = (typeof connectorTools)[number];
@@ -41,12 +42,45 @@ const connectorAliases: Readonly<Record<string, ConnectorTool>> = {
   claude: "claude-app",
 };
 
-export function readConnectorCopy(tool: string): ConnectorCopy | undefined {
+function localizedConnectorCopy(
+  tool: ConnectorTool,
+  t: Translate,
+): ConnectorCopy {
+  const brand = t("brand");
+  return {
+    title: t("web.agents.connector.claudeTitle", { brand }),
+    name: brand,
+    settings: connectorCopy[tool].settings,
+    diagrams: {
+      app: t("web.agents.connector.claudeApp"),
+      settings: t("web.agents.connector.claudeSettings"),
+      connectors: t("web.agents.connector.claudeConnectors"),
+      open: t("web.agents.connector.claudeOpen"),
+      dialog: t("web.agents.connector.claudeDialog"),
+      nameLabel: t("web.agents.connector.claudeNameLabel"),
+      addressLabel: t("web.agents.connector.claudeAddressLabel"),
+      add: t("web.agents.connector.claudeAdd"),
+      openCaption: t("web.agents.connector.claudeOpenCaption"),
+      addCaption: t("web.agents.connector.claudeAddCaption"),
+      openAlt: t("web.agents.connector.claudeOpenAlt"),
+      addAlt: t("web.agents.connector.claudeAddAlt", { brand }),
+      addWithoutAddressAlt: t(
+        "web.agents.connector.claudeAddWithoutAddressAlt",
+        { brand },
+      ),
+    },
+  };
+}
+
+export function readConnectorCopy(
+  tool: string,
+  t?: Translate,
+): ConnectorCopy | undefined {
   const key = Object.hasOwn(connectorAliases, tool)
     ? connectorAliases[tool]
     : tool;
   if (!key) return undefined;
-  return Object.hasOwn(connectorCopy, key)
-    ? connectorCopy[key as ConnectorTool]
-    : undefined;
+  if (!Object.hasOwn(connectorCopy, key)) return undefined;
+  const matched = key as ConnectorTool;
+  return t ? localizedConnectorCopy(matched, t) : connectorCopy[matched];
 }
