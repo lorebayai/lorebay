@@ -233,13 +233,25 @@ function resolveFolderSegments(
   return { ok: true, segments };
 }
 
+function pathConflicts(path: string, taken: ReadonlySet<string>): boolean {
+  const key = path.toLowerCase();
+  if (taken.has(key)) return true;
+  const prefix = `${key}/`;
+  for (const existing of taken) {
+    if (existing.startsWith(prefix) || key.startsWith(`${existing}/`)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function nextFreeEntryPath(
   candidate: string,
   taken: ReadonlySet<string>,
 ): string {
-  if (!taken.has(candidate.toLowerCase())) return candidate;
+  if (!pathConflicts(candidate, taken)) return candidate;
   let suffix = 2;
-  while (taken.has(`${candidate}-${String(suffix)}`.toLowerCase())) {
+  while (pathConflicts(`${candidate}-${String(suffix)}`, taken)) {
     suffix += 1;
   }
   return `${candidate}-${String(suffix)}`;
