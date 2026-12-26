@@ -533,14 +533,22 @@ async fn list_in_spaces(
     let can_set = !matches!(scope, ListScope::Space(_, SpaceRole::Viewer)) && !caller.is_agent();
     validate_query(&query, &page)?;
     let tx = handle.transaction();
+    let own = namespace || query.view.as_deref() == Some("mine");
+    let filter = people_filter(tx, caller, spaces, (&query, own)).await?;
     let target = match scope {
         ListScope::Namespace => format!("namespace:{}", caller.tenant_id),
         ListScope::Space(id, _) => format!("space:{id}"),
     };
-    let binding = cursor_binding(format!("goals:{target}:{query:?}"), 1, caller);
+    let bound = (
+        filter.owner,
+        filter.pursuers.as_deref(),
+        query.view.as_deref(),
+        query.state.as_deref(),
+        query.health.as_deref(),
+        query.order.as_deref(),
+    );
+    let binding = cursor_binding(format!("goals:{target}:{bound:?}"), 1, caller);
     let after = position(&binding, page.cursor.as_deref())?;
-    let own = namespace || query.view.as_deref() == Some("mine");
-    let filter = people_filter(tx, caller, spaces, (&query, own)).await?;
     let empty = Vec::new();
     let states = states(&query);
     let mut rows = GoalRepository::builder()

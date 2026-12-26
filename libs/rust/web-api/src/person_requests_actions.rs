@@ -678,11 +678,28 @@ pub(crate) async fn ask_for_change<S: WebApiState>(
     (space, key, route): (&str, Option<IdempotencyKey>, &str),
     (operation, arguments): (&str, Value),
 ) -> Result<Response, ApiProblem> {
-    perform(
+    perform_with_route(
         state,
         caller,
         (ActionTarget::Space { space, request: "" }, key),
-        (WriteOperation::AskApproval, route),
+        (WriteOperation::AskApproval, "POST", route, Vec::new()),
+        json!({"operation": operation, "arguments": arguments}),
+    )
+    .await
+}
+
+pub(crate) async fn ask_for_member_change<S: WebApiState>(
+    state: &S,
+    caller: &Caller,
+    (method, space, key, route): (&str, &str, Option<IdempotencyKey>, &str),
+    extra_ids: Vec<Uuid>,
+    (operation, arguments): (&str, Value),
+) -> Result<Response, ApiProblem> {
+    perform_with_route(
+        state,
+        caller,
+        (ActionTarget::Space { space, request: "" }, key),
+        (WriteOperation::AskApproval, method, route, extra_ids),
         json!({"operation": operation, "arguments": arguments}),
     )
     .await
@@ -697,8 +714,25 @@ type ActionWriteResult =
 async fn perform<S: WebApiState>(
     state: &S,
     caller: &Caller,
-    (path, key): (ActionTarget<'_>, Option<IdempotencyKey>),
+    target: (ActionTarget<'_>, Option<IdempotencyKey>),
     (operation, route): (WriteOperation, &str),
+    body: Value,
+) -> Result<Response, ApiProblem> {
+    perform_with_route(
+        state,
+        caller,
+        target,
+        (operation, "POST", route, Vec::new()),
+        body,
+    )
+    .await
+}
+
+async fn perform_with_route<S: WebApiState>(
+    state: &S,
+    caller: &Caller,
+    (path, key): (ActionTarget<'_>, Option<IdempotencyKey>),
+    (operation, method, route, extra_ids): (WriteOperation, &str, &str, Vec<Uuid>),
     body: Value,
 ) -> Result<Response, ApiProblem> {
     let (space, request, action) = prepare_action(state, caller, path, operation, &body).await?;
@@ -710,7 +744,8 @@ async fn perform<S: WebApiState>(
     if !asking {
         ids.push(Uuid::parse_str(&request).map_err(anyhow::Error::from)?);
     }
-    let keyed = keyed_write(caller, key, ("POST", route, ids), Some(&body))?;
+    ids.extend(extra_ids);
+    let keyed = keyed_write(caller, key, (method, route, ids), Some(&body))?;
     let call_target = match space.as_deref() {
         Some(space) => CallTarget::Space(space),
         None => CallTarget::Object(TargetKind::Request, &request),

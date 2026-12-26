@@ -53,7 +53,7 @@ pub enum SeenRead {
         mutes: SeenMutes,
     },
     ChangedSpaces {
-        spaces: Vec<String>,
+        spaces: Vec<Uuid>,
         limit: Option<usize>,
         cursor: Option<String>,
     },
@@ -266,12 +266,11 @@ pub async fn get_since_you_looked(
                 (filters.space.as_deref(), OPERATION),
             )
             .await?;
-            let mut resolved_changed = Vec::new();
             let mut spaces = match &read {
                 SeenRead::ChangedSpaces { spaces, .. } => {
                     if !spaces.is_empty() {
-                        resolved_changed =
-                            resolve_spaces(&access, spaces).await?.into_iter().collect();
+                        let ids: HashSet<Uuid> = spaces.iter().copied().collect();
+                        access.spaces(&filters, OPERATION, Some(&ids)).await?;
                     }
                     Vec::new()
                 }
@@ -293,7 +292,7 @@ pub async fn get_since_you_looked(
                 spaces: &spaces,
                 filters: &filters,
             }
-            .read(handle, read, &resolved_changed, &mut coverage)
+            .read(handle, read, &mut coverage)
             .await?;
             Ok::<_, FeedError>((result, tenant))
         })
@@ -384,7 +383,6 @@ impl Reader<'_> {
         &self,
         handle: OperationHandle<'_>,
         read: SeenRead,
-        changed: &[Uuid],
         coverage: &mut Coverage,
     ) -> Result<SeenState, FeedError> {
         match read {
@@ -403,9 +401,11 @@ impl Reader<'_> {
                 task: Some(task), ..
             } => self.live_view(handle, &task, coverage).await,
             SeenRead::LiveView { .. } => Err(FeedError::NotFound),
-            SeenRead::ChangedSpaces { limit, cursor, .. } => {
-                self.changed_spaces(changed, limit, cursor).await
-            }
+            SeenRead::ChangedSpaces {
+                spaces,
+                limit,
+                cursor,
+            } => self.changed_spaces(&spaces, limit, cursor).await,
         }
     }
 

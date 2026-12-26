@@ -88,6 +88,7 @@ pub(crate) async fn csv_export_response(
             return Err(internal(&error, "count hidden audit entries"));
         }
     };
+    let pinned_person = context.filter_person_id;
     tx.commit()
         .await
         .map_err(|error| internal(&error, "finish audit CSV export authorization"))?;
@@ -96,7 +97,7 @@ pub(crate) async fn csv_export_response(
         refreshed,
         namespace.to_owned(),
         filter,
-        (to, hidden),
+        (to, hidden, pinned_person),
     ))
 }
 
@@ -163,13 +164,14 @@ fn build_csv_response(
     caller: Caller,
     namespace: String,
     filter: CsvFilter,
-    (to, hidden): (AuditUpperBound, HiddenAuditCounts),
+    (to, hidden, pinned_person): (AuditUpperBound, HiddenAuditCounts, Option<Option<Uuid>>),
 ) -> Response {
     let state = CsvStreamState {
         auth,
         caller,
         namespace,
         filter,
+        pinned_person,
         to,
         cursor: None,
         header_sent: false,
@@ -227,6 +229,7 @@ struct CsvStreamState {
     caller: Caller,
     namespace: String,
     filter: CsvFilter,
+    pinned_person: Option<Option<Uuid>>,
     to: AuditUpperBound,
     cursor: Option<AuditCursor>,
     header_sent: bool,
@@ -301,14 +304,15 @@ async fn read_csv_batch(
 ) -> Result<(Bytes, Option<AuditCursor>), ExportError> {
     let tx = begin_read(state.auth.database.connection()).await?;
     let result = async {
-        let context = check_audit_read(
+        let mut context = check_audit_read(
             &state.auth.library,
             &tx,
             &state.caller,
             &state.namespace,
-            state.filter.person.as_deref(),
+            None,
         )
         .await?;
+        context.filter_person_id = state.pinned_person;
         let visible = active_member_space_subquery(context.tenant_id, context.caller_person_id);
         let query = csv_audit_query(
             &context,

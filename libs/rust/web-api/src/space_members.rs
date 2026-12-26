@@ -12,8 +12,8 @@ use lorebay_core::{
     SpaceVisibility, TaskKeyword, add_space_member_at_in, add_space_member_in,
     change_agent_member_role_in, change_space_member_role_in, leave_space_in, list_space_members,
     read_space_agent_member, read_space_member, remove_space_member_in, resolve_add_member_space,
-    resolve_leave_space, resolve_space_agent_member, resolve_tenant_person_id, retry_stale_plan,
-    write_add_member_once,
+    resolve_leave_space, resolve_member_for_ask, resolve_space_agent_member,
+    resolve_tenant_person_id, retry_stale_plan, write_add_member_once,
 };
 use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
 use lorebay_http::OutcomeResponse;
@@ -32,7 +32,7 @@ use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller};
 use crate::idempotency::{keyed_write, resolve_write_space};
 use crate::pagination::page_options;
 use crate::person_requests::WaitingApprovalResponse;
-use crate::person_requests_actions::ask_for_change;
+use crate::person_requests_actions::{ask_for_change, ask_for_member_change};
 use crate::problems::ApiProblem;
 use crate::problems::text_problem;
 use crate::spaces::{SpacePath, SpaceRoleCapResponse, SpaceRoleCountsResponse};
@@ -483,9 +483,25 @@ pub(crate) async fn change<S: WebApiState>(
     ApiJson(request): ApiJson<RoleRequest>,
 ) -> Result<Response, ApiProblem> {
     if caller.is_agent() {
-        let route = (path.space.as_str(), key, MEMBER_ROUTE);
-        let arguments = member_arguments(&path.member, &request)?;
-        return ask_for_change(&state, &caller, route, ("change_member", arguments)).await;
+        let (person_id, agent_id) = resolve_member_for_ask(
+            state.library(),
+            &caller,
+            &path.space,
+            &path.member,
+            request.sponsor.as_deref(),
+        )
+        .await?;
+        let mut arguments = member_arguments(&path.member, &request)?;
+        let extra_ids = set_member_ask_ids(&mut arguments, person_id, agent_id)?;
+        let route = ("PATCH", path.space.as_str(), key, MEMBER_ROUTE);
+        return ask_for_member_change(
+            &state,
+            &caller,
+            route,
+            extra_ids,
+            ("change_member", arguments),
+        )
+        .await;
     }
     if let Some(sponsor) = request.sponsor.as_deref() {
         let target = AgentMemberTarget {
@@ -539,6 +555,26 @@ pub(crate) async fn change<S: WebApiState>(
 
 fn member_response(member: SpaceMember) -> Response {
     Json(WriteResult::done(SpaceMemberResponse::from(member))).into_response()
+}
+
+/// Replaces name references in a member approval ask with their resolved IDs.
+fn set_member_ask_ids(
+    arguments: &mut Value,
+    person_id: Uuid,
+    agent_id: Option<Uuid>,
+) -> Result<Vec<Uuid>, ApiProblem> {
+    let fields = arguments
+        .as_object_mut()
+        .ok_or_else(|| anyhow::anyhow!("Member request is not an object"))?;
+    let mut ids = vec![person_id];
+    if let Some(agent_id) = agent_id {
+        fields.insert("sponsor".to_owned(), person_id.to_string().into());
+        fields.insert("member".to_owned(), agent_id.to_string().into());
+        ids.push(agent_id);
+    } else {
+        fields.insert("member".to_owned(), person_id.to_string().into());
+    }
+    Ok(ids)
 }
 
 /// An agent's call names the member in the path, so the ask carries it with the body.
@@ -666,9 +702,20 @@ pub(crate) async fn remove<S: WebApiState>(
     ApiJson(request): ApiJson<RemoveMemberRequest>,
 ) -> Result<Response, ApiProblem> {
     if caller.is_agent() {
-        let route = (path.space.as_str(), key, MEMBER_ROUTE);
-        let arguments = member_arguments(&path.member, &request)?;
-        return ask_for_change(&state, &caller, route, ("remove_member", arguments)).await;
+        let (person_id, _) =
+            resolve_member_for_ask(state.library(), &caller, &path.space, &path.member, None)
+                .await?;
+        let mut arguments = member_arguments(&path.member, &request)?;
+        let extra_ids = set_member_ask_ids(&mut arguments, person_id, None)?;
+        let route = ("DELETE", path.space.as_str(), key, MEMBER_ROUTE);
+        return ask_for_member_change(
+            &state,
+            &caller,
+            route,
+            extra_ids,
+            ("remove_member", arguments),
+        )
+        .await;
     }
     let (space, person, ids) = resolve_member_write(&state, &caller, &path, key).await?;
     let person_target = (

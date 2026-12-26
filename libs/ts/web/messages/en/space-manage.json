@@ -317,7 +317,7 @@
     "spaceName": "Space name",
     "address": "Address",
     "editAddress": "Edit Address",
-    "addressHint": "Old links keep working.",
+    "addressHint": "Old links keep working while the space exists.",
     "about": "About",
     "editAbout": "Edit About",
     "addLine": "Add a line…",

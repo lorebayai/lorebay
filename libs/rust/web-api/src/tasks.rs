@@ -29,8 +29,8 @@ use lorebay_core::{
     finish_task, get_space_join_prompt_for_tool, list_namespace_tasks, list_task_groups, plan_task,
     read_checkpoint, read_review_outcome, read_task, read_task_by_id, read_task_history,
     read_task_outline, read_task_outline_text, read_task_verdict, read_verified_item,
-    record_task_opening_if_needed, resolve_result_passages, return_task as core_return_task,
-    review_task, verify_task,
+    record_task_opening_if_needed, resolve_result_passages, resolve_verified_item_id,
+    return_task as core_return_task, review_task, verify_task,
 };
 use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, find_repeat, write_once};
 use lorebay_http::WriteOutcome;
@@ -4010,25 +4010,35 @@ pub(crate) async fn verify<S: WebApiState>(
         space: path.space,
         task: path.task,
     };
-    let (space, task_id, ids) = resolve_task_write(&state, &caller, &task_path, key).await?;
+    let (space, task_id, mut ids) = resolve_task_write(&state, &caller, &task_path, key).await?;
+    let target = TaskTarget {
+        path_space: Some(&space),
+        task_id: &task_id,
+    };
+    let pinned_item = if key.is_some() {
+        let item_id =
+            resolve_verified_item_id(state.library(), &caller, target, &path.item, input.version)
+                .await?;
+        ids.push(item_id);
+        Some(item_id.to_string())
+    } else {
+        None
+    };
     let call = (
         "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/verified/{item}/verify",
         ids,
     );
-    let keyed = keyed_write(&caller, key, call, Some(&(&path.item, &request)))?;
+    let keyed = keyed_write(&caller, key, call, Some(&request))?;
     let call = WriteCall {
         caller: &caller,
         keyed: keyed.as_ref(),
         operation: WriteOperation::VerifyTask,
         target: CallTarget::Object(TargetKind::Task, &task_id),
     };
-    let target = TaskTarget {
-        path_space: Some(&space),
-        task_id: &task_id,
-    };
+    let item_arg = pinned_item.as_deref().unwrap_or(&path.item);
     let written = write_once(state.library(), call, async |write| {
-        let verified = verify_task(write, &caller, target, &path.item, input).await?;
+        let verified = verify_task(write, &caller, target, item_arg, input).await?;
         let outcome = RecordedOutcome {
             status: 200_u16,
             result_ids: vec![verified.item_id],

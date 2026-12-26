@@ -76,7 +76,7 @@ core-validation-failed-task-group = Must be waiting_on_people, to_review, failed
 core-validation-failed-task-state = Expected planned, working, waiting, done, failed or canceled.
 core-validation-failed-too-many-links = Give at most { $max } { $kind ->
     [tasks] tasks
-   *[paths] paths
+   *[entries] Knowledge entries
 }.
 request-already-decided-changed = Nothing new was recorded. { $task }'s result v{ $version } changed before your verdict.
 request-already-decided-request = Nothing new was recorded. { $request } was already { $verdict ->

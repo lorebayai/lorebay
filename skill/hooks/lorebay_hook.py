@@ -1577,7 +1577,7 @@ def handle_agent_sign_in(harness: str, server: str, session_id: str) -> int:
     entry = sessions.get(session_id) if isinstance(sessions.get(session_id), dict) else None
     if entry is not None and _normalize_url(entry.get("server")) == mcp_url:
         agent_id = _nonempty_str(entry.get("agent_id"))
-        space = _nonempty_str(entry.get("space_id")) or _nonempty_str(entry.get("space_slug"))
+        space = _nonempty_str(entry.get("space_id"))
     else:
         agent_id = None
         space = None
@@ -1671,7 +1671,7 @@ def handle_session_start(payload: dict[str, Any], *, at_prompt: bool = False) ->
         raw_start = existing.get("start_cwd")
         start_cwd = os.path.realpath(raw_start) if isinstance(raw_start, str) and raw_start.strip() else real_cwd
         agent_id = _nonempty_str(existing.get("agent_id"))
-        space = _nonempty_str(existing.get("space_id")) or _nonempty_str(existing.get("space_slug"))
+        space = _nonempty_str(existing.get("space_id"))
     else:
         start_cwd = real_cwd
         choices_doc = {} if no_folder else read_json(paths["choices"])

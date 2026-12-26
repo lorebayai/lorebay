@@ -32,7 +32,7 @@ use super::space_access::{READ_ROLES, SpaceRole, check_space};
 use super::stored::{require_stored_id, wire_time};
 use crate::entity::{
     space_knowledge as entry, space_knowledge_proposal as proposal,
-    space_knowledge_version as version,
+    space_knowledge_version as version, space_person_request as request,
 };
 use crate::messages;
 use crate::operation::OperationAccess;
@@ -338,20 +338,30 @@ pub async fn list_knowledge_proposals(
                 let access =
                     check_space(OperationAccess::Read(handle), caller, space, READ_ROLES).await?;
                 caller.person()?;
-                let binding = scope_binding(&access.space.id, &filters, caller)?;
+                let batch_id = match filters.batch.as_deref() {
+                    Some(raw) => {
+                        resolve_batch_id(handle.transaction(), access.space.id, raw).await?
+                    }
+                    None => None,
+                };
+                let binding = scope_binding(&access.space.id, &filters, batch_id, caller)?;
                 let after =
                     decode_proposal_cursor(&binding, options.cursor.as_deref(), filters.by)?;
                 let reader_id = require_stored_id(&caller.person_id)?;
                 let now = live_database_now(handle.transaction()).await?;
-                let batch_ref = filters
-                    .batch
+                let batch_ref = batch_id.map(|id| id.to_string());
+                let batch_item = batch_ref
                     .as_deref()
                     .map(|raw| ItemRef::parse(KeyKind::Request, raw));
-                let rows = KnowledgeProposalRepository::builder()
-                    .connection(handle.transaction())
-                    .build()
-                    .open_meta_in_space((access.space.id, batch_ref), now)
-                    .await?;
+                let rows = if filters.batch.is_some() && batch_id.is_none() {
+                    Vec::new()
+                } else {
+                    KnowledgeProposalRepository::builder()
+                        .connection(handle.transaction())
+                        .build()
+                        .open_meta_in_space((access.space.id, batch_item), now)
+                        .await?
+                };
                 let matched = filter_by_folder(rows, filters.folder.as_deref());
                 let summary = classify_rows(matched, reader_id, access.role, now);
                 let (page_groups, next_cursor) =
@@ -438,15 +448,37 @@ fn parent_folder(path: &str) -> Option<&str> {
     path.rsplit_once('/').map(|(folder, _)| folder)
 }
 
+async fn resolve_batch_id(
+    tx: &DatabaseTransaction,
+    space_id: Uuid,
+    raw: &str,
+) -> Result<Option<Uuid>, PersonRequestError> {
+    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect};
+    let Some(condition) = ItemRef::parse(KeyKind::Request, raw)
+        .condition(request::Column::Number, request::Column::Id)
+    else {
+        return Ok(None);
+    };
+    Ok(request::Entity::find()
+        .select_only()
+        .column(request::Column::Id)
+        .filter(request::Column::SpaceId.eq(space_id))
+        .filter(condition)
+        .into_tuple::<Uuid>()
+        .one(tx)
+        .await?)
+}
+
 fn scope_binding(
     space_id: &Uuid,
     filters: &KnowledgeProposalFilters,
+    batch_id: Option<Uuid>,
     caller: &Caller,
 ) -> Result<CursorBinding, PersonRequestError> {
     let scope = serde_json::to_string(&(
         space_id.to_string(),
         filters.by.as_str(),
-        &filters.batch,
+        (filters.batch.is_some(), batch_id),
         &filters.folder,
     ))
     .map_err(anyhow::Error::from)?;

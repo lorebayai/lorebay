@@ -715,7 +715,7 @@ fn create_task(links: usize) -> (ToolName, Tool) {
     tool(
         ToolName::CreateTask,
         format!(
-            "Plan a child task under parent, the ID of a Working task you hold. Takes a nonempty title (1-200 chars), required parent, and optional space_id (derived from parent when omitted); planning creates the child Planned and unheld (attributed to you as planner) and renews the parent's claim. The child takes its parent's goal. Optionally give brief, one line of at most 4,000 characters saying what the task is for (store more as a file); blocked_by, up to {links} task IDs of tasks in this space that it waits for; and knowledge, up to {links} paths of the Knowledge entries the brief links. Save the returned task_id for later claiming. Returns outcome done and the planned task with task_title."
+            "Plan a child task under parent, the ID of a Working task you hold. Takes a nonempty title (1-200 chars), required parent, and optional space_id (derived from parent when omitted); planning creates the child Planned and unheld (attributed to you as planner) and renews the parent's claim. The child takes its parent's goal. Optionally give brief, one line of at most 4,000 characters saying what the task is for (store more as a file); blocked_by, up to {links} task IDs of tasks in this space that it waits for; and knowledge, up to {links} paths or IDs of the Knowledge entries the brief links. Save the returned task_id for later claiming. Returns outcome done and the planned task with task_title."
         ),
         json!({
             "space_id": space_id(),

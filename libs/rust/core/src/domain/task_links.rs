@@ -261,7 +261,7 @@ pub(in crate::domain) fn check_link_counts(
 ) -> Result<(), TaskError> {
     for (field, given, kind) in [
         ("blocked_by", blocked_by, "tasks"),
-        ("knowledge", knowledge, "paths"),
+        ("knowledge", knowledge, "entries"),
     ] {
         if given.len() > most {
             return Err(TaskError::Validation {
@@ -739,8 +739,13 @@ async fn checked_knowledge(
         })
         .map(|row| row.cloned().ok_or_else(knowledge_refusal))
         .collect::<Result<_, _>>()?;
-    let mut ids: Vec<_> = entries.iter().map(|entry| entry.id).collect();
-    let readable: HashSet<_> = Box::pin(readable_entries(state, tx, Some(caller), entries))
+    let mut seen = HashSet::new();
+    let unique: Vec<_> = entries
+        .into_iter()
+        .filter(|entry| seen.insert(entry.id))
+        .collect();
+    let ids: Vec<_> = unique.iter().map(|entry| entry.id).collect();
+    let readable: HashSet<_> = Box::pin(readable_entries(state, tx, Some(caller), unique))
         .await?
         .into_iter()
         .map(|entry| entry.id)
@@ -748,8 +753,6 @@ async fn checked_knowledge(
     if ids.iter().any(|id| !readable.contains(id)) {
         return Err(knowledge_refusal());
     }
-    let mut seen = HashSet::new();
-    ids.retain(|id| seen.insert(*id));
     Ok(ids)
 }
 
@@ -775,6 +778,10 @@ fn parse_knowledge_refs(references: &[String]) -> Result<ParsedKnowledgeRefs, Ta
             }
         }
     }
+    id_refs.sort_unstable();
+    id_refs.dedup();
+    path_keys.sort_unstable();
+    path_keys.dedup();
     Ok((id_refs, path_keys, parsed))
 }
 

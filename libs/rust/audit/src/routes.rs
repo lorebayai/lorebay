@@ -423,7 +423,10 @@ fn cursor_binding(
         .map(|time| time.to_rfc3339_opts(SecondsFormat::Millis, true));
     let list = serde_json::to_string(&(
         context.tenant_id,
-        query.person.as_deref(),
+        (
+            context.filter_person_id.is_some(),
+            context.filter_person_id.flatten(),
+        ),
         query.kinds.as_deref(),
         actor,
         from,

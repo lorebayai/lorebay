@@ -27,6 +27,7 @@ use crate::entity::{
     space_task as task, space_task_result as result, space_task_verified_item as item,
     space_task_verified_outcome as outcome,
 };
+use crate::operation::OperationAccess;
 use crate::operation::object_refs;
 use crate::repository::{
     TaskResultRepository, TaskVerifiedItemRepository, TaskVerifiedOutcomeRepository,
@@ -199,6 +200,52 @@ pub async fn verify_task(
     Ok(result)
 }
 
+/// Resolves a Verified item reference (key or ID) on a task to its immutable ID before a keyed write.
+pub async fn resolve_verified_item_id(
+    state: &LibraryState,
+    caller: &Caller,
+    target: TaskTarget<'_>,
+    item_ref: &str,
+    version: Option<i64>,
+) -> Result<Uuid, TaskError> {
+    state
+        .run_read(
+            caller,
+            WriteOperation::VerifyTask,
+            target.into(),
+            async |handle| {
+                let task = check_task(
+                    OperationAccess::Read(handle),
+                    caller,
+                    target.check(TaskAction::Verify),
+                )
+                .await?;
+                let tx = handle.transaction();
+                if let Reference::Id(id) = Reference::parse(item_ref) {
+                    let row = TaskVerifiedItemRepository::builder()
+                        .connection(tx)
+                        .build()
+                        .by_id(id)
+                        .await?
+                        .ok_or(TaskError::VerifiedItemNotFound)?;
+                    TaskResultRepository::builder()
+                        .connection(tx)
+                        .build()
+                        .by_id(row.task_result_id)
+                        .await?
+                        .filter(|result| result.task_id == task.id)
+                        .ok_or(TaskError::VerifiedItemNotFound)?;
+                    return Ok(row.id);
+                }
+                let key = format_key(KeyKind::Task, task.number);
+                let (_, item_row, _, _) =
+                    load_target_item(tx, &task, &key, item_ref, version).await?;
+                Ok(item_row.id)
+            },
+        )
+        .await
+}
+
 /// Reads back a single Verified item and its result's checked count for idempotent replay.
 pub async fn read_verified_item(
     state: &LibraryState,
@@ -238,10 +285,9 @@ pub async fn read_verified_item(
                 let (items, count) = loaded
                     .get(&result_row.id)
                     .ok_or_else(|| anyhow::anyhow!("Missing verified items for result"))?;
-                let item_key = format_key(KeyKind::VerifiedItem, item_row.number);
                 let mut item = items
                     .iter()
-                    .find(|entry| entry.key == item_key)
+                    .find(|entry| entry.id == item_id.to_string())
                     .cloned()
                     .ok_or(TaskError::VerifiedItemNotFound)?;
                 let slots = verified_slots([&mut item]).collect();

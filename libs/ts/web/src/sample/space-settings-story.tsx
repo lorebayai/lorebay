@@ -708,7 +708,12 @@ function SpaceSettingsScenario({
       icon: Settings2,
       rows: [
         text("name", "Name", "Space name"),
-        text("slug", "Address", "Address", "Old links keep working."),
+        text(
+          "slug",
+          "Address",
+          "Address",
+          "Old links keep working while the space exists.",
+        ),
         text("about", "About", "About", "One line, up to 120 characters."),
         {
           id: "color",

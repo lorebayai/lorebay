@@ -31,6 +31,7 @@ pub(super) struct PersonJoinResponse {
     outcome: WriteOutcome,
     #[serde(rename = "type")]
     kind: &'static str,
+    person_id: String,
     username: String,
     name: String,
     role: &'static str,
@@ -56,6 +57,7 @@ impl From<SpaceMember> for PersonJoinResponse {
         Self {
             outcome: WriteOutcome::Done,
             kind: "human",
+            person_id: member.person_id,
             username: member.username,
             name: member.name,
             role: member.role.as_str(),
