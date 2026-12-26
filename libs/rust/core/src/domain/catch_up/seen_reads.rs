@@ -267,13 +267,7 @@ pub async fn get_since_you_looked(
             )
             .await?;
             let mut spaces = match &read {
-                SeenRead::ChangedSpaces { spaces, .. } => {
-                    if !spaces.is_empty() {
-                        let ids: HashSet<Uuid> = spaces.iter().copied().collect();
-                        access.spaces(&filters, OPERATION, Some(&ids)).await?;
-                    }
-                    Vec::new()
-                }
+                SeenRead::ChangedSpaces { .. } => Vec::new(),
                 SeenRead::Counts { spaces, .. } if !spaces.is_empty() => {
                     let ids = resolve_spaces(&access, spaces).await?;
                     access.spaces(&filters, OPERATION, Some(&ids)).await?
