@@ -364,7 +364,7 @@ export function GoalListRecord({
             {targetLines.map(({ id, title, target, targetTerms }) => (
               <p key={id}>
                 {keepTogether(
-                  `${title} · ${targetTerms ?? (target ? targetTermsWords(t, format, target) : "")}`,
+                  `${title} · ${target ? targetTermsWords(t, format, target) : (targetTerms ?? "")}`,
                 )}
               </p>
             ))}

@@ -272,14 +272,14 @@ function TasksListScenario({
   const crewRequests =
     space === "crew" ? session.state?.crewRequests : undefined;
   const savedGoals =
-    linkedFindings.collection(`${orgPath}/${space}`)?.goals ??
+    linkedFindings.collection(space)?.goals ??
     (space === "crew" ? session.state?.goalRecords : undefined) ??
-    listGoalFixtures("default", canAct, space, reader);
+    listGoalFixtures("default", canAct, space, reader, access.id);
   function effectiveGoal(goal: GoalListGoal) {
     const saved = linkedFindings.read(goal) ?? goal;
     return space === "crew"
       ? goalWithCrewPayment(
-          goalAfterMemberChange(saved, session.state, reader),
+          goalAfterMemberChange(saved, session.state, reader, access.id),
           access,
           crewRequests,
         )
@@ -848,6 +848,7 @@ function TasksListScenario({
           space === "crew" || memberSession
             ? goalOwnershipCandidates(session, access)
             : [],
+          access.id,
         )}
       >
         <GoalStory

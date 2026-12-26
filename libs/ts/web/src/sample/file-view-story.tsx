@@ -517,8 +517,9 @@ function FileRecordStory({
   const crewRequests = members.state?.crewRequests;
   function storedGoalAtHref(href: string) {
     const scope = href.slice(0, href.lastIndexOf("/goals/"));
+    const spaceId = matchRoute(scope)?.params.space;
     const records =
-      goals.collection(scope)?.goals ??
+      (spaceId ? goals.collection(spaceId)?.goals : undefined) ??
       (scope === crewAddress ? members.state?.goalRecords : undefined);
     return records?.find((goal) => goal.href === href);
   }
@@ -993,6 +994,7 @@ function FileRecordStory({
             record.href.startsWith(crewAddress + "/goals/")
               ? goalOwnershipCandidates(members, access)
               : [],
+            access.id,
           )}
         >
           <GoalStory

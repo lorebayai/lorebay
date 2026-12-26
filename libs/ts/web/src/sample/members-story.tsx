@@ -367,7 +367,7 @@ function MembersScenario({
   const writable = readerRole !== "Viewer" && available;
   const authority = { name: frameViewer.name, role: readerRole, writable };
   const savedGoals =
-    linkedFindings.collection(crewPath)?.goals ?? memberState.goalRecords;
+    linkedFindings.collection("crew")?.goals ?? memberState.goalRecords;
   function goalSourceAtHref(href: string) {
     return (
       savedGoals?.find((goal) => goal.href === href) ??
@@ -1205,6 +1205,7 @@ function MembersScenario({
               );
             },
             goalOwnershipCandidates(session, crewAccess),
+            crewAccess.id,
           )}
         >
           <GoalStory

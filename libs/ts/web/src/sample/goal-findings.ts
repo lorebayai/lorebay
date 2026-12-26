@@ -30,9 +30,9 @@ import {
 } from "./goal-proposals";
 
 export const tokenFindingGoal = {
-  id: "G-321",
+  id: "goal-crew-G-321",
   spaceId: "crew",
-  ownerId: world.me.person,
+  ownerId: world.me.personal,
   key: "G-321",
   title: "Check the release asset bundle",
   owner: world.me.name,
@@ -85,9 +85,9 @@ export type GoalRecordAction =
 export const GoalTermsOwner = createContext<
   | {
       terms: ReadonlyMap<string, SavedGoalTerms>;
-      save: (href: string, draft: SavedGoalTerms) => void;
-      act: (href: string, action: GoalRecordAction) => void;
-      offer: (href: string, id: string) => void;
+      save: (goalId: string, draft: SavedGoalTerms) => void;
+      act: (goalId: string, action: GoalRecordAction) => void;
+      offer: (goalId: string, id: string) => void;
       offerMembers: readonly { id: string; name: string }[];
     }
   | undefined
@@ -97,8 +97,13 @@ export function goalWithRecordAction(
   goal: GoalListGoal,
   action: GoalRecordAction,
   reader: string,
+  readerId?: string,
 ): GoalListGoal {
-  if (goal.owner !== reader || !goal.mayCheck) return goal;
+  if (
+    (readerId ? goal.ownerId !== readerId : goal.owner !== reader) ||
+    !goal.mayCheck
+  )
+    return goal;
   if (action.kind === "reopen") {
     if (!goal.finished) return goal;
     const failed =
@@ -108,6 +113,7 @@ export function goalWithRecordAction(
       ...goal,
       finished: undefined,
       finishedOn: undefined,
+      deferredReason: undefined,
       agent: undefined,
       request: undefined,
       health: failed ? "Off track" : "On track",
@@ -118,12 +124,17 @@ export function goalWithRecordAction(
               ...check,
               state: "cleared",
               finding: `Passed${check.observedOn ? ` ${check.observedOn}` : ""} · before it was reopened`,
+              defaultFinding: undefined,
               summary: "Check again",
+              defaultSummary: undefined,
               observedOn: undefined,
               by: undefined,
               badge: undefined,
               canCheck: true,
-              history: [...(check.history ?? []), check.finding],
+              history:
+                !check.defaultFinding && check.finding
+                  ? [...(check.history ?? []), check.finding]
+                  : check.history,
               target: check.target && {
                 ...check.target,
                 readings: check.target.readings.map((reading) => ({
@@ -182,10 +193,12 @@ export function goalWithRecordAction(
               ...check,
               state: "passed",
               finding: `${reader} checked this · ${observedOn} · ${check.proof?.label ?? ""}`,
+              defaultFinding: undefined,
               observedOn,
               by: { kind: "text", text: reader },
               badge: { name: reader },
               summary: observedOn,
+              defaultSummary: undefined,
             },
       ),
     };
@@ -231,16 +244,23 @@ export function goalRecordChanges(current: GoalListGoal, next: GoalListGoal) {
   ) as Partial<GoalListGoal>;
 }
 
-export function goalStateKey(goal: Pick<GoalListGoal, "spaceId" | "id">) {
-  return `${goal.spaceId}\0${goal.id}`;
+export const defaultOrgId = "org-rowanfield";
+
+export function goalStateKey(
+  goal: Pick<GoalListGoal, "spaceId" | "id" | "orgId">,
+  orgId = defaultOrgId,
+) {
+  return `${goal.orgId ?? orgId}\0${goal.spaceId}\0${goal.id}`;
+}
+
+export function collectionKey(spaceId: string, orgId = defaultOrgId) {
+  return `${orgId}\0${spaceId}`;
 }
 
 export function goalProofWords(check: GoalCheck) {
   if (check.proof) return check.proof.label;
   if (check.defaultFinding) return "";
-  return check.state === "unchecked" && check.finding !== "Not checked yet."
-    ? check.finding
-    : "";
+  return check.state === "unchecked" ? check.finding : "";
 }
 
 export function approvedProposalChecks(
@@ -256,8 +276,10 @@ export function approvedProposalChecks(
     return {
       ...check,
       state: "unchecked",
-      finding: proof || "Not checked yet.",
-      summary: "Not checked yet",
+      finding: proof,
+      defaultFinding: !proof || undefined,
+      summary: "",
+      defaultSummary: true,
       canCheck: true,
     };
   });
@@ -300,8 +322,10 @@ export function editedGoalChecks(
         id,
         title: wording,
         state: proposed ? ("proposed" as const) : ("unchecked" as const),
-        finding: proposed ? "Not checked yet." : proof || "Not checked yet.",
-        summary: "Not checked yet",
+        finding: proposed ? "" : proof,
+        defaultFinding: proposed || !proof || undefined,
+        summary: "",
+        defaultSummary: true,
         canCheck,
       };
     const target = terms ? terms.target : previous.target;
@@ -328,7 +352,10 @@ export function editedGoalChecks(
       finding: "Its wording changed. Check again against the new wording.",
       summary: "Check again",
       proof: previous.proof?.label === proof ? previous.proof : undefined,
-      history: [...(previous.history ?? []), previous.finding],
+      history:
+        !previous.defaultFinding && previous.finding
+          ? [...(previous.history ?? []), previous.finding]
+          : previous.history,
       decider,
       targetTerms: terms?.targetTerms,
       target: target && {
@@ -451,6 +478,7 @@ export function applyCheckFinding(
     ...previous,
     state: verdict,
     finding: proof,
+    defaultFinding: undefined,
     attachments,
     target:
       figure && readings
@@ -465,6 +493,7 @@ export function applyCheckFinding(
           }
         : figure,
     summary: verdict === "passed" ? "Passed" : "Failed",
+    defaultSummary: undefined,
     badge: { name: reader },
     by: {
       kind: "action",
@@ -566,7 +595,7 @@ function failedCheckObservation(
     : [];
 }
 
-export function useLinkedGoalFindings() {
+export function useLinkedGoalFindings(orgId = defaultOrgId) {
   type Changes = {
     findings?: Readonly<Record<string, GoalCheck>>;
     fields?: Partial<GoalListGoal>;
@@ -613,7 +642,7 @@ export function useLinkedGoalFindings() {
     update: (current: GoalListGoal, terms?: SavedGoalTerms) => GoalListGoal,
     terms?: SavedGoalTerms,
   ) {
-    const key = goalStateKey(goal);
+    const key = goalStateKey(goal, orgId);
     writeSaved((previous) => {
       const existing = previous[key];
       const current = read(goal, existing);
@@ -651,38 +680,40 @@ export function useLinkedGoalFindings() {
     change: write,
     terms,
     failedChecks(spaceId: string) {
-      const prefix = `${spaceId}\0`;
+      const prefix = `${collectionKey(spaceId, orgId)}\0`;
       return Object.entries(saved).flatMap(([key, changes]) =>
         key.startsWith(prefix) ? (changes?.failedChecks ?? []) : [],
       );
     },
     readCurrent(goal: GoalListGoal | undefined, spaceId: string, key: string) {
       const current =
-        currentCollections.current[spaceId]?.goals.find(
+        currentCollections.current[collectionKey(spaceId, orgId)]?.goals.find(
           (item) => item.key === key,
         ) ?? goal;
       return (
-        current && read(current, currentSaved.current[goalStateKey(current)])
+        current &&
+        read(current, currentSaved.current[goalStateKey(current, orgId)])
       );
     },
     collection(spaceId: string) {
-      return collections[spaceId];
+      return collections[collectionKey(spaceId, orgId)];
     },
     changeCollection(
       spaceId: string,
       initial: GoalCollection,
       change: (current: GoalCollection) => GoalCollection,
     ) {
+      const key = collectionKey(spaceId, orgId);
       writeCollections((current) => ({
         ...current,
-        [spaceId]: {
-          ...change(current[spaceId] ?? initial),
-          initialGoals: current[spaceId]?.initialGoals ?? initial.goals,
+        [key]: {
+          ...change(current[key] ?? initial),
+          initialGoals: current[key]?.initialGoals ?? initial.goals,
         },
       }));
     },
     read(goal: GoalListGoal | undefined) {
-      return goal && read(goal, saved[goalStateKey(goal)]);
+      return goal && read(goal, saved[goalStateKey(goal, orgId)]);
     },
     taskWithGoalTitle(
       task: Task,
@@ -693,11 +724,11 @@ export function useLinkedGoalFindings() {
       const href = `${scope}/goals/${task.goal}`;
       const goal = resolveGoal(href);
       if (goal?.href !== href) return task;
-      const { title } = read(goal, saved[goalStateKey(goal)]);
+      const { title } = read(goal, saved[goalStateKey(goal, orgId)]);
       return title === task.goalLabel ? task : { ...task, goalLabel: title };
     },
     save(goal: GoalListGoal, check: GoalCheck) {
-      const stateKey = goalStateKey(goal);
+      const stateKey = goalStateKey(goal, orgId);
       writeSaved((previous) => {
         const existing = previous[stateKey];
         const prior =
@@ -723,6 +754,7 @@ export function useLinkedGoalFindings() {
       offer: (id: string) => void,
       settle: (before: GoalListGoal, after: GoalListGoal) => void,
       offerMembers: readonly { id: string; name: string }[],
+      readerId?: string,
     ) {
       return {
         terms,
@@ -732,7 +764,11 @@ export function useLinkedGoalFindings() {
           write(
             goal,
             (current, previous) =>
-              current.owner === reader && current.mayCheck && !current.finished
+              (readerId
+                ? current.ownerId === readerId
+                : current.owner === reader) &&
+              current.mayCheck &&
+              !current.finished
                 ? goalWithTerms(current, draft, previous)
                 : current,
             draft,
@@ -740,9 +776,9 @@ export function useLinkedGoalFindings() {
         },
         act(goalId: string, action: GoalRecordAction) {
           if (goalId === goal.id && writable) {
-            settle(goal, goalWithRecordAction(goal, action, reader));
+            settle(goal, goalWithRecordAction(goal, action, reader, readerId));
             write(goal, (current) =>
-              goalWithRecordAction(current, action, reader),
+              goalWithRecordAction(current, action, reader, readerId),
             );
           }
         },

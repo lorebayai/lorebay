@@ -368,6 +368,7 @@ export function goalAfterMemberChange(
   goal: GoalListGoal,
   state?: MemberState,
   reader?: string,
+  readerId?: string,
 ): GoalListGoal {
   if (!state) return goal;
   const ownership = state.pendingGoals[goal.key];
@@ -401,7 +402,9 @@ export function goalAfterMemberChange(
           ...goal.request,
           decider: transfer.name,
           deciderId: transfer.id,
-          mayDecide: transfer.name === reader,
+          mayDecide: readerId
+            ? transfer.id === readerId
+            : transfer.name === reader,
           terms: [
             goal.request.terms,
             `Passed to ${transfer.name} · ${transfer.reason}`,

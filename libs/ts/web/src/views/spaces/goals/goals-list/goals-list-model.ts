@@ -53,6 +53,7 @@ interface GoalListWork {
 }
 export interface GoalListGoal {
   id: string;
+  orgId?: string;
   spaceId: string;
   key: string;
   href: string;
@@ -82,6 +83,7 @@ export interface GoalListGoal {
   spend?: number;
   budget?: number;
   agent?: {
+    id?: string;
     name: string;
     harness?: string;
     tint?: 1 | 2 | 3;

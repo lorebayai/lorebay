@@ -184,7 +184,13 @@ function GoalsListScenario({
     return {
       goals: resumed?.goalRecords
         ? [...resumed.goalRecords]
-        : listGoalFixtures(state, canWrite, spaceFixture?.id, reader),
+        : listGoalFixtures(
+            state,
+            canWrite,
+            spaceFixture?.id,
+            reader,
+            access.id,
+          ),
       terms,
       nextAchievement: resumed?.nextGoalAchievement ?? 1,
     };
@@ -226,7 +232,9 @@ function GoalsListScenario({
   const crewRequests = crew ? session.state?.crewRequests : undefined;
   function projectGoal(goal: GoalListGoal) {
     const current =
-      crew || shell ? goalAfterMemberChange(goal, session.state, reader) : goal;
+      crew || shell
+        ? goalAfterMemberChange(goal, session.state, reader, access.id)
+        : goal;
     return crew ? goalWithCrewPayment(current, access, crewRequests) : current;
   }
   const currentTerms = new Map([...terms, ...session.findings.terms]);
@@ -246,12 +254,12 @@ function GoalsListScenario({
       session,
       access,
       current,
-      goalWithRecordAction(current, action, reader),
+      goalWithRecordAction(current, action, reader, access.id),
       shell?.tasks,
     );
     session.findings.change(record, (raw) => {
       const current = projectGoal(raw);
-      const next = goalWithRecordAction(current, action, reader);
+      const next = goalWithRecordAction(current, action, reader, access.id);
       return next === current
         ? raw
         : { ...raw, ...goalRecordChanges(current, next) };
@@ -353,6 +361,8 @@ function GoalsListScenario({
     while (goals.some(({ key }) => key === `G-${String(next)}`)) next++;
     const key = `G-${String(next)}`;
     const { name, offer, ...terms } = draft;
+    const offeredName =
+      offer && create?.members.find(({ id }) => id === offer)?.name;
     const goal: GoalListGoal = {
       ...terms,
       checks: terms.checks.map((check) => ({
@@ -360,7 +370,7 @@ function GoalsListScenario({
         canCheck: true,
         mayDecide: !check.decider || check.decider === reader,
       })),
-      id: key,
+      id: `goal-${space.id}-${key}`,
       key,
       spaceId: space.id,
       ownerId: access.id,
@@ -385,9 +395,9 @@ function GoalsListScenario({
             kind: "offer",
             asker: reader,
             askerId: access.id,
-            decider: offer,
-            deciderId: world.people.find(({ name }) => name === offer)?.id,
-            question: `${reader.split(" ")[0] ?? reader} asks ${offer} to own ${name}`,
+            decider: offeredName ?? offer,
+            deciderId: offer,
+            question: `${reader.split(" ")[0] ?? reader} asks ${offeredName ?? offer} to own ${name}`,
             minutes: 0,
             age: "now",
           }
@@ -435,12 +445,10 @@ function GoalsListScenario({
         goalKey: after.key,
         kind: "confirm",
         asker: after.agent?.name ?? after.owner,
-        askerId: after.agent
-          ? world.agents.find(({ name }) => name === after.agent?.name)?.id
-          : after.ownerId,
+        askerId: after.agent?.id ?? after.ownerId,
         decider: after.owner,
         deciderId: after.ownerId,
-        mayDecide: after.owner === reader,
+        mayDecide: after.ownerId === access.id,
         question: `Can you confirm ${after.title} is achieved?`,
         minutes: 0,
         age: "now",
@@ -448,8 +456,9 @@ function GoalsListScenario({
       return {
         ...raw,
         ...goalRecordChanges(before, after),
+        deferredReason: undefined,
         request,
-        reason: `All ${String(after.checks.length)} checks pass · ${after.owner === reader ? "confirm it’s achieved" : `waiting for ${after.owner} to confirm`}`,
+        reason: `All ${String(after.checks.length)} checks pass · ${after.ownerId === access.id ? "confirm it’s achieved" : `waiting for ${after.owner} to confirm`}`,
       };
     });
   }
@@ -603,8 +612,8 @@ function GoalsListScenario({
             crew || shell ? goalOwnershipCandidates(session, access) : [],
           save: saveTerms,
           act: actOnGoal,
-          offer: (href, id) => {
-            const current = goals.find((goal) => goal.href === href);
+          offer: (goalId, id) => {
+            const current = goals.find((goal) => goal.id === goalId);
             if (
               (crew || shell) &&
               current &&

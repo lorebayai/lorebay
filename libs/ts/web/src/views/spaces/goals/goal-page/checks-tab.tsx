@@ -89,12 +89,14 @@ function CheckRow({
       : check.state === "passed"
         ? "passed"
         : "unchecked";
-  const finding = check.defaultFinding
-    ? t("web.goals.checksTab.defaultFinding")
-    : check.finding;
-  const summary = check.defaultSummary
-    ? t("web.goals.checksTab.notCheckedYet")
-    : check.summary;
+  const finding =
+    check.state === "unchecked" && check.defaultFinding && !check.finding
+      ? t("web.goals.checksTab.defaultFinding")
+      : check.finding;
+  const summary =
+    check.state === "unchecked" && check.defaultSummary && !check.summary
+      ? t("web.goals.checksTab.notCheckedYet")
+      : check.summary;
   return (
     <li className={css.item}>
       <button

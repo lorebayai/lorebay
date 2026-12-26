@@ -1042,6 +1042,7 @@ export function writeSpaceAnswer(
             requestId: basis.request.id,
           },
           reader.name,
+          access.id,
         )
       : goalWithRecordAction(
           goal,
@@ -1051,6 +1052,7 @@ export function writeSpaceAnswer(
             requestId: basis.request.id,
           },
           reader.name,
+          access.id,
         );
   if (
     changed === goal ||
@@ -3157,7 +3159,7 @@ function SpaceStoryRouteBody({
   const goalSource =
     goalHref && canOpenSpace(space)
       ? (scopeMembers.findings
-          .collection(routePath("space", { namespace: world.org.slug, space }))
+          .collection(space)
           ?.goals.find(({ href }) => href === goalHref) ??
         addressedGoal(
           goalHref,
@@ -3169,7 +3171,8 @@ function SpaceStoryRouteBody({
         ))
       : undefined;
   const projectedGoal =
-    goalSource && goalAfterMemberChange(goalSource, memberEffects, reader.name);
+    goalSource &&
+    goalAfterMemberChange(goalSource, memberEffects, reader.name, access.id);
   const goal = linked.read(
     projectedGoal && space === "crew"
       ? goalWithCrewPayment(projectedGoal, access, memberEffects?.crewRequests)
@@ -3275,7 +3278,7 @@ function SpaceStoryRouteBody({
   const acceptedGoal =
     confirmationReceipt &&
     (goal?.finished === "Achieved" ||
-      (!goal?.request && goal?.reason.startsWith("Not yet · ")))
+      (!goal?.request && Boolean(goal?.deferredReason)))
       ? confirmationReceipt.confirmation?.goal
       : undefined;
   const liveGoal = acceptedGoal ?? goal;
@@ -4164,6 +4167,7 @@ function SpaceStoryRouteBody({
               );
             },
             goalOwnershipCandidates(scopeMembers, access),
+            access.id,
           )}
         >
           <Goal

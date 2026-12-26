@@ -102,7 +102,7 @@ function goalRecord(key: "G-1" | "G-4" | "G-5"): FixtureGoal {
           asker: payment.asker,
           askerId: agent(payment.asker)?.id,
           decider: reader,
-          deciderId: world.me.person,
+          deciderId: world.me.personal,
           question: payment.question,
           minutes: payment.minutes,
           age: payment.age,
@@ -298,7 +298,7 @@ function waitingExamples(webinar: FixtureGoal): FixtureGoal[] {
           asker: "Lark",
           askerId: agent("Lark")?.id,
           decider: reader,
-          deciderId: world.me.person,
+          deciderId: world.me.personal,
           question: "Approve the new partner-training deadline?",
           terms: "Due Dec 18 → Dec 21",
           minutes: 180,
@@ -324,7 +324,7 @@ function waitingExamples(webinar: FixtureGoal): FixtureGoal[] {
           asker: "Lark",
           askerId: agent("Lark")?.id,
           decider: reader,
-          deciderId: world.me.person,
+          deciderId: world.me.personal,
           question: "Can you confirm Review the partner handout is achieved?",
           minutes: 90,
           age: "1 h",
@@ -369,7 +369,7 @@ function waitingExamples(webinar: FixtureGoal): FixtureGoal[] {
         asker: "Miles Carter",
         askerId: person("Miles Carter")?.id,
         decider: reader,
-        deciderId: world.me.person,
+        deciderId: world.me.personal,
         question: "Miles asks you to own Crew launch webinar",
         minutes: 240,
         age: "4 h",
@@ -505,9 +505,10 @@ export function listGoalFixtures(
   canWrite: boolean,
   spaceId = "crew",
   currentReader = reader,
+  currentReaderId?: string,
 ): GoalListGoal[] {
   return listFixtures(state === "worst-case", state, spaceId).map((goal) =>
-    projectGoalFixture(goal, canWrite, spaceId, currentReader),
+    projectGoalFixture(goal, canWrite, spaceId, currentReader, currentReaderId),
   );
 }
 
@@ -517,18 +518,28 @@ function projectGoalFixture(
   canWrite: boolean,
   spaceId: string,
   currentReader: string,
+  currentReaderId?: string,
 ): GoalListGoal {
   const worker = goal.agent && agent(goal.agent);
+  const readerId =
+    currentReaderId ??
+    (currentReader === reader
+      ? world.me.personal
+      : world.people.find(({ name }) => name === currentReader)?.id);
+  const ownerId = person(goal.owner)?.id ?? "";
   return {
     ...goal,
+    id: `goal-${spaceId}-${goal.key}`,
     reason:
       goal.request?.kind === "proposal" &&
-      goal.request.decider === currentReader
+      (readerId && goal.request.deciderId
+        ? goal.request.deciderId === readerId
+        : goal.request.decider === currentReader)
         ? `Proposed by ${goal.request.asker} for you · ${goal.request.age}`
         : goal.reason,
     href: goalAddress(spaceId, goal.key),
     spaceId,
-    ownerId: person(goal.owner)?.id ?? goal.owner,
+    ownerId,
     checks: goal.checks.map((check) => ({
       ...check,
       state: goal.health === "Proposed" ? "proposed" : check.state,
@@ -547,7 +558,11 @@ function projectGoalFixture(
       ...goal.request,
       spaceId,
       goalKey: goal.key,
-      mayDecide: canWrite && goal.request.decider === currentReader,
+      mayDecide:
+        canWrite &&
+        (readerId && goal.request.deciderId
+          ? goal.request.deciderId === readerId
+          : goal.request.decider === currentReader),
     },
   };
 }

@@ -55,6 +55,7 @@ import {
   type GoalListGoal,
 } from "../views/spaces/goals/goals-list/goals-list-model";
 import { gateWords } from "../views/spaces/goals/new-goal/goal-setup-view";
+import { shortName } from "../views/spaces/goals/goals-list/goal-words";
 import { englishTranslator } from "./translator";
 import { GoalPageView } from "../views/spaces/goals/goal-page/goal-page-view";
 import {
@@ -1174,7 +1175,9 @@ function GoalRecordStory({
     ];
     const mayChangeGates =
       online &&
-      visible.owner === visible.reader &&
+      (record && recordAccess
+        ? record.ownerId === recordAccess.id
+        : visible.owner === visible.reader) &&
       !visible.closed &&
       (record ? record.mayCheck && !!termsOwner : !visible.viewOnly);
     if (mayChangeGates) {
@@ -1632,7 +1635,7 @@ function GoalRecordStory({
               ...status,
               icon: goalMarks[status.tone ?? "neutral"],
               word: displayBusy ? (
-                `Waiting on ${displayBusy.split(" ")[0] ?? displayBusy}`
+                `Waiting on ${shortName(displayBusy)}`
               ) : currentState === "reported" ||
                 (visible.isReview && !visible.isReady) ? (
                 <>{requesterName} reports done</>
@@ -1798,7 +1801,7 @@ function GoalRecordStory({
                     ? visible.isReady
                       ? "You to confirm"
                       : "You, when all pass"
-                    : `${visible.owner.split(" ")[0] ?? visible.owner}, when all pass`,
+                    : `${shortName(visible.owner)}, when all pass`,
             }}
             work={goalWork(visible, currentState, record)}
             updates={

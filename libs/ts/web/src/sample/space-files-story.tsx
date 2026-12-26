@@ -753,7 +753,7 @@ function SpaceFilesStory({
           : copy?.verdict;
   }
   const goalRecords =
-    linkSession.goals.collection(spaceHref)?.goals ??
+    linkSession.goals.collection(pinSpace)?.goals ??
     linkSession.members.state?.goalRecords ??
     listGoalFixtures(
       state.startsWith("empty") ? "empty" : "default",

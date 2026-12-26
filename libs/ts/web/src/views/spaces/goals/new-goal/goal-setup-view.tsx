@@ -866,11 +866,9 @@ export function GoalSetupView({
                       set={setOffer}
                       options={[
                         { value: noOffer, label: t("web.goals.setup.noOne") },
-                        ...options(
-                          members
-                            .map(({ name }) => name)
-                            .filter((name) => name !== owner),
-                        ),
+                        ...members
+                          .filter(({ name }) => name !== owner)
+                          .map(({ id, name }) => ({ value: id, label: name })),
                       ]}
                     />
                   </div>

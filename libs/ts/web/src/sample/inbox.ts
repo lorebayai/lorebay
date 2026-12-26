@@ -461,7 +461,7 @@ export const storyGoalConfirmation = {
   asker: "Tide",
   askerId: agent("Tide")?.id,
   decider: storyGoal.owner,
-  deciderId: world.me.person,
+  deciderId: world.me.personal,
   question: "Can you confirm Q4 customer stories is achieved?",
   age: "20 min",
   minutes: 20,
