@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::convert::Infallible;
 use std::slice::from_ref;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, PoisonError, mpsc};
@@ -115,6 +116,59 @@ async fn worker_sends_200_waiting_emails_without_waiting_for_next_round() -> Res
         .await
     })
     .await
+}
+
+#[tokio::test]
+async fn worker_waits_for_configured_email_claim_between_rounds() -> Result<()> {
+    with_database(async |db| {
+        let start = AT.parse::<DateTime<Utc>>()?;
+        let clock = Arc::new(TestClock::new(start));
+        let (events, directory) = waiting_mail(2, start)?;
+        queue_mail(db, core_types(), &directory, &clock, from_ref(&events[0])).await?;
+        let provider = Arc::new(ParkedNotifier::new(Delivery::Sent { message: None }));
+        let mut settings =
+            worker_settings(directory.clone(), clock.clone(), provider.clone(), None)?;
+        settings.emails.email_claim = Duration::from_secs(5);
+        with_paused_time(async || {
+            let jobs = run_worker(db, TypeRegistry::new(core_types())?, settings).await?;
+            let result =
+                drive_email_claim_cadence(db, &directory, &clock, &provider, &events).await;
+            provider.finish.add_permits(2);
+            jobs.stop().await;
+            result
+        })
+        .await
+    })
+    .await
+}
+
+async fn drive_email_claim_cadence(
+    db: &TestDatabase,
+    directory: &Directory,
+    clock: &Arc<TestClock>,
+    provider: &ParkedNotifier,
+    events: &[Event],
+) -> Result<()> {
+    let first = events[0].account_id.context("missing account")?;
+    let started = || provider.in_send.available_permits();
+    paused_until(Duration::from_millis(5), || started() == 1).await?;
+    provider.finish.add_permits(1);
+    while list_deliveries(db.database.connection(), first)
+        .await?
+        .iter()
+        .all(|row| row.state != DeliveryState::Sent)
+    {
+        yield_now().await;
+    }
+    queue_mail(db, core_types(), directory, clock, from_ref(&events[1])).await?;
+    time::advance(Duration::from_secs(4)).await;
+    for _ in 0..10 {
+        db.database.write(async |_| Ok::<_, Infallible>(())).await?;
+        yield_now().await;
+    }
+    assert_eq!(started(), 1);
+    time::advance(Duration::from_millis(1_100)).await;
+    paused_until(Duration::from_millis(5), || started() == 2).await
 }
 
 /// A worker with one place, whose provider parks each send until it is let through.
