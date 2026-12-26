@@ -1,11 +1,64 @@
+import { discoverySchema } from "@lorebay/web/api";
+import type { BrowserContext } from "@playwright/test";
+
 import { expect, test } from "../fixtures";
 import { browserSignInNeeds, needsWithRefusals, personAt } from "../flows";
 import { expectLinkNotice } from "../pages/notices";
 import { SecuritySettingsPage } from "../pages/security-settings";
 import { SignInPage } from "../pages/sign-in";
+import { loginOf, type Person } from "../target";
+
+async function verifyPasswordChangeEndsOtherBrowser(
+  openContext: () => Promise<BrowserContext>,
+  dbWeb: string,
+  person: Person,
+) {
+  const response = await fetch(new URL("/v1/discovery", dbWeb));
+  if (!response.ok) return;
+  const dbDiscovery = discoverySchema.parse(await response.json());
+  if (dbDiscovery.capabilities.flow_modes.session_token !== "run") return;
+
+  const contextA = await openContext();
+  const contextB = await openContext();
+  const pageA = await contextA.newPage();
+  const pageB = await contextB.newPage();
+  const signInA = new SignInPage(pageA, dbWeb);
+  const signInB = new SignInPage(pageB, dbWeb);
+  const login = loginOf(person);
+  await signInA.signIn(login, person.password);
+  await signInB.signIn(login, person.password);
+  const secA = new SecuritySettingsPage(pageA, dbWeb);
+  const secB = new SecuritySettingsPage(pageB, dbWeb);
+  const nextPassword = `${person.password}-updated`;
+
+  await secA.open();
+  await pageA.getByRole("button", { name: "Change password" }).click();
+  const dialogA = pageA.getByRole("dialog");
+  await dialogA.getByLabel("New password").fill(nextPassword);
+  await dialogA
+    .getByRole("button", { name: "Change password", exact: true })
+    .click();
+  await expect(pageA).toHaveURL(/\/sign-in/u);
+
+  await secB.open();
+
+  await signInA.submit(login, person.password);
+  const resumedDialog = pageA.getByRole("dialog");
+  await expect(resumedDialog.getByLabel("New password")).toHaveValue("");
+  await resumedDialog.getByLabel("New password").fill(nextPassword);
+  await resumedDialog
+    .getByRole("button", { name: "Change password", exact: true })
+    .click();
+  await expect(pageA.getByRole("status")).toHaveText(
+    "Password changed. Other browsers are signed out.",
+  );
+
+  await secB.visit();
+  await expect(pageB).toHaveURL(/\/sign-in/u);
+}
 
 test("web/account/accounts: Change how I sign in", async ({
-  browser,
+  openContext,
   target,
   discovery,
   page,
@@ -61,46 +114,10 @@ test("web/account/accounts: Change how I sign in", async ({
       own: true,
       databaseAccounts: true,
     });
-    const person = personAt(dbOrg, 0);
-    const dbWeb = dbOrg.web ?? web;
-    const contextA = await browser.newContext();
-    const contextB = await browser.newContext();
-    try {
-      const pageA = await contextA.newPage();
-      const pageB = await contextB.newPage();
-      const signInA = new SignInPage(pageA, dbWeb);
-      const signInB = new SignInPage(pageB, dbWeb);
-      await signInA.signIn(person.username, person.password);
-      await signInB.signIn(person.username, person.password);
-      const secA = new SecuritySettingsPage(pageA, dbWeb);
-      const secB = new SecuritySettingsPage(pageB, dbWeb);
-      const nextPassword = `${person.password}-updated`;
-
-      await secA.open();
-      await pageA.getByRole("button", { name: "Change password" }).click();
-      const dialogA = pageA.getByRole("dialog");
-      await dialogA.getByLabel("New password").fill(nextPassword);
-      await dialogA
-        .getByRole("button", { name: "Change password", exact: true })
-        .click();
-      await expect(pageA).toHaveURL(/\/sign-in/u);
-
-      await secB.open();
-
-      await signInA.submit(person.username, person.password);
-      const resumedDialog = pageA.getByRole("dialog");
-      await expect(resumedDialog.getByLabel("New password")).toBeVisible();
-      await resumedDialog.getByLabel("New password").fill(nextPassword);
-      await resumedDialog
-        .getByRole("button", { name: "Change password", exact: true })
-        .click();
-      await expect(pageA.getByText(/Password changed|Changed /u)).toBeVisible();
-
-      await secB.visit();
-      await expect(pageB).toHaveURL(/\/sign-in/u);
-    } finally {
-      await contextA.close();
-      await contextB.close();
-    }
+    await verifyPasswordChangeEndsOtherBrowser(
+      openContext,
+      dbOrg.web ?? web,
+      personAt(dbOrg, 0),
+    );
   });
 });

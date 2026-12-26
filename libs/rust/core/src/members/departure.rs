@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, Utc};
 use sea_orm::{DatabaseTransaction, Set, prelude::DateTimeWithTimeZone};
+use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::domain::agent_approval_departure::{plan_host_join_withdrawals, withdraw_host_joins};
@@ -21,15 +22,22 @@ use crate::entity::{member, space_person, space_person_request};
 use crate::operation::object_refs;
 use crate::repository::{
     DepartureSpaces, GoalRepository, MemberRepository, OutsideAsker, PersonRepository,
-    PersonRequestRepository, SpaceRepository,
+    PersonRequestRepository, SpaceRepository, TenantRepository,
 };
 use crate::{
-    AgentRemovalPreview, Caller, LibraryState, MEMBER_LEFT, MEMBER_REMOVED, PreviewPerson,
-    SpaceAccessError, SpaceEntry, SpaceRole, Write, WriteOperation, end_org_sponsored_agent_work,
-    lock_tenant_for_person_change, pending_outside_requests, withdraw_outside_requests,
+    AgentRemovalPreview, CallContext, CallOperation, CallTarget, Caller, LibraryState, MEMBER_LEFT,
+    MEMBER_REMOVED, PreviewPerson, SpaceAccessError, SpaceEntry, SpaceRole, TargetKind, Write,
+    WriteOperation, end_org_sponsored_agent_work, lock_tenant_for_person_change,
+    pending_outside_requests, withdraw_outside_requests,
 };
 
 use super::PersonMemberRoles;
+
+#[derive(Clone, Copy)]
+enum LockMode {
+    ForWrite,
+    ReadOnly,
+}
 
 /// Checks goal succession before deferred person removal, holding tenant, person, member and goal locks until commit.
 pub async fn check_person_goal_departure(
@@ -51,7 +59,52 @@ pub async fn check_person_goal_departure(
     let spaces = departure_spaces(transaction, tenant, person, &memberships).await?;
     members.lock_spaces(&spaces).await?;
     let departing = (Some(departing.id), None);
-    goal_departure_roster(state, transaction, tenant, &spaces, departing).await?;
+    goal_departure_roster_inner(
+        state,
+        transaction,
+        (tenant, &spaces),
+        departing,
+        LockMode::ForWrite,
+    )
+    .await?;
+    Ok(())
+}
+
+/// Checks goal succession from a read-only snapshot without taking any row locks.
+pub async fn check_person_goal_departure_read(
+    state: &LibraryState,
+    transaction: &DatabaseTransaction,
+    tenant: &str,
+    person: &str,
+) -> Result<(), SpaceAccessError> {
+    if TenantRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_id(tenant)
+        .await?
+        .is_none()
+    {
+        return Ok(());
+    }
+    let people = PersonRepository::builder().connection(transaction).build();
+    let Some(departing) = people.by_id(tenant, person).await? else {
+        return Ok(());
+    };
+    if departing.removed_at.is_some() {
+        return Ok(());
+    }
+    let members = MemberRepository::builder().connection(transaction).build();
+    let memberships = members.memberships(person).await?;
+    let spaces = departure_spaces(transaction, tenant, person, &memberships).await?;
+    let departing = (Some(departing.id), None);
+    goal_departure_roster_inner(
+        state,
+        transaction,
+        (tenant, &spaces),
+        departing,
+        LockMode::ReadOnly,
+    )
+    .await?;
     Ok(())
 }
 
@@ -61,6 +114,23 @@ pub(crate) async fn goal_departure_roster(
     tenant: &str,
     spaces: &[Uuid],
     (departing, planned): (Option<Uuid>, Option<(Uuid, PlannedRoster<'_>)>),
+) -> Result<Vec<member::Model>, SpaceAccessError> {
+    goal_departure_roster_inner(
+        state,
+        transaction,
+        (tenant, spaces),
+        (departing, planned),
+        LockMode::ForWrite,
+    )
+    .await
+}
+
+async fn goal_departure_roster_inner(
+    state: &LibraryState,
+    transaction: &DatabaseTransaction,
+    (tenant, spaces): (&str, &[Uuid]),
+    (departing, planned): (Option<Uuid>, Option<(Uuid, PlannedRoster<'_>)>),
+    mode: LockMode,
 ) -> Result<Vec<member::Model>, SpaceAccessError> {
     let mut roster = MemberRepository::builder()
         .connection(transaction)
@@ -93,11 +163,11 @@ pub(crate) async fn goal_departure_roster(
             promoted.push((space, person));
         }
     }
-    let goals = GoalRepository::builder()
-        .connection(transaction)
-        .build()
-        .owned_in_spaces(spaces, &excluded)
-        .await?;
+    let goals_repo = GoalRepository::builder().connection(transaction).build();
+    let goals = match mode {
+        LockMode::ForWrite => goals_repo.owned_in_spaces(spaces, &excluded).await?,
+        LockMode::ReadOnly => goals_repo.owned_in_spaces_read(spaces, &excluded).await?,
+    };
     for goal in goals {
         let promoted = promoted
             .iter()
@@ -212,8 +282,6 @@ pub(super) async fn planned_owner_promotions(
     Ok((promotions, people_by_id))
 }
 
-use typed_builder::TypedBuilder;
-
 #[derive(Clone, Debug, Default, Eq, PartialEq, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct AgentWorkItem {
@@ -232,7 +300,7 @@ pub struct AgentWorkPreview {
     pub goals: Vec<AgentWorkItem>,
 }
 
-#[derive(Debug, Default, TypedBuilder)]
+#[derive(Clone, Debug, Default, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct DetailedPersonDeparturePreview {
     pub departure: PersonDeparturePreview,
@@ -240,7 +308,7 @@ pub struct DetailedPersonDeparturePreview {
     pub agent_work: BTreeMap<String, AgentWorkPreview>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct PersonDeparturePreview {
     pub agents: Vec<AgentRemovalPreview>,
     pub private_work: Option<PrivateAgentWorkPreview>,
@@ -249,7 +317,7 @@ pub struct PersonDeparturePreview {
     pub private_requests: Option<PrivateRequestsPreview>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct PrivateAgentWorkPreview {
     pub tasks_canceled: u64,
     pub planned_tasks_returned: u64,
@@ -258,14 +326,14 @@ pub struct PrivateAgentWorkPreview {
     pub spaces: u64,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct SpaceWithdrawnRequestsPreview {
     pub space_id: Option<String>,
     pub space_name: Option<String>,
     pub count: u64,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct SpacePassingRequestsPreview {
     pub space_id: String,
     pub space_name: String,
@@ -273,7 +341,7 @@ pub struct SpacePassingRequestsPreview {
     pub recipient: Option<PreviewPerson>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct PrivateRequestsPreview {
     pub count: u64,
     pub unassigned: u64,
@@ -382,13 +450,16 @@ async fn render_readable_requests(
         .filter(|(id, _)| readable.contains(&id.to_string()))
         .map(|(id, name)| (*id, name.clone()))
         .collect();
-    let allowed_listed: Vec<_> = listed
-        .into_iter()
-        .filter(|row| {
-            row.space_id
-                .is_none_or(|id| !visible.contains_key(&id) || readable.contains(&id.to_string()))
-        })
-        .collect();
+    let mut allowed_listed = Vec::with_capacity(listed.len());
+    for row in listed {
+        let allowed = match row.space_id {
+            Some(id) => !visible.contains_key(&id) || readable.contains(&id.to_string()),
+            None => is_request_readable(state, transaction, caller, row.id).await?,
+        };
+        if allowed {
+            allowed_listed.push(row);
+        }
+    }
     let allowed_handoffs: BTreeMap<_, _> = handoffs
         .into_iter()
         .filter(|(id, _)| !visible.contains_key(id) || readable.contains(&id.to_string()))
@@ -402,6 +473,25 @@ async fn render_readable_requests(
     )
     .await?;
     Ok((withdrawn, passing, private))
+}
+
+async fn is_request_readable(
+    state: &LibraryState,
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    request_id: Uuid,
+) -> anyhow::Result<bool> {
+    let id = request_id.to_string();
+    let call = CallContext {
+        caller,
+        operation: CallOperation::Read("get_request"),
+        target: CallTarget::Object(TargetKind::Request, &id),
+        space: None,
+        person_add: None,
+        new_agent: false,
+        host_kind: None,
+    };
+    Ok(state.allow_call(transaction, &call).await?.is_ok())
 }
 
 async fn departure_space_names(

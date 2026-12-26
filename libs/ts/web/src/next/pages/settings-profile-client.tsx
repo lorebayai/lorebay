@@ -26,14 +26,16 @@ import {
 } from "../../views/account/accounts/profile/model";
 import { ProfileView } from "../../views/account/accounts/profile/profile-view";
 import { sameTimeZone } from "../../views/account/accounts/profile/time-zones";
-import { routePath } from "../../routes";
 import { withPageQuery } from "../../routes/web-address";
 import {
   connectionMissingKey,
   newIdempotencyKey,
   refusalText,
 } from "../../shell/action-result";
-import { saveDeletedAccountOrgs } from "../../shell/deleted-account-notice";
+import {
+  consumeDeletedAccountOrgs,
+  saveDeletedAccountOrgs,
+} from "../../shell/deleted-account-notice";
 import { useAppRefresh } from "../../shell/navigation";
 import {
   dropResume,
@@ -44,7 +46,7 @@ import {
   stripResumeParam,
   type ResumeEntryBase,
 } from "../../shell/resume";
-import { announceSignOut, signOutTarget } from "../../shell/sign-out-signal";
+import { signOutTarget } from "../../shell/sign-out-signal";
 import {
   deleteAccountAction,
   recordOfferedTimeZoneAction,
@@ -229,9 +231,11 @@ export function SettingsProfileClient({
   }
   const recordedOffersRef = useRef(new Set<string>());
   const pendingRetry = useRef<{ signature: string; key: string } | null>(null);
-  const pendingDeleteRetry = useRef<{ confirm: string; key: string } | null>(
-    null,
-  );
+  const pendingDeleteRetry = useRef<{
+    confirm: string;
+    key: string;
+    resumed: boolean;
+  } | null>(null);
   const resumedKeyRef = useRef<string | null>(null);
   const submittingRef = useRef(false);
   const [deleteError, setDeleteError] = useState<string>();
@@ -283,22 +287,6 @@ export function SettingsProfileClient({
     recordOfferedZone(deviceZoneOffer);
   }, [deviceZoneOffer, recordOfferedZone]);
 
-  const finishDeleted = useCallback(
-    (deletion: DeleteAccount | undefined) => {
-      saveDeletedAccountOrgs({
-        accountId: viewerId,
-        organizations: (deletion?.organizations ?? []).map(({ id, name }) => ({
-          id,
-          name,
-        })),
-      });
-      announceSignOut(basePathRef.current);
-      const base = basePathRef.current.replace(/\/+$/u, "");
-      window.location.replace(`${base}${routePath("account_deleted")}`);
-    },
-    [viewerId],
-  );
-
   const clearHeldDeletion = useCallback(
     (key?: string) => {
       const target = key ?? pendingDeleteRetry.current?.key ?? resumeParam;
@@ -322,6 +310,14 @@ export function SettingsProfileClient({
       submittingRef.current = true;
       setDeleting(true);
       setDeleteError(undefined);
+      // Stage the org display list before the Server Action redirects away from Profile.
+      saveDeletedAccountOrgs({
+        accountId: viewerId,
+        organizations: (deletion?.organizations ?? []).map(({ id, name }) => ({
+          id,
+          name,
+        })),
+      });
       void networkResult(() =>
         deleteAccountAction({
           viewerId,
@@ -333,9 +329,9 @@ export function SettingsProfileClient({
         .then((result) => {
           if (result.ok) {
             clearHeldDeletion(idempotencyKey);
-            finishDeleted(deletion);
             return;
           }
+          consumeDeletedAccountOrgs(viewerId);
           if (result.code === "session.fresh_sign_in_required") {
             if (resumed) {
               clearHeldDeletion(idempotencyKey);
@@ -353,13 +349,13 @@ export function SettingsProfileClient({
               confirm,
               made: Date.now(),
             };
+            clearHeldDeletion();
             if (saveResume(entry)) {
               window.location.assign(
                 freshSignInUrl(webBase, { resumeKey: idempotencyKey }),
               );
               return;
             }
-            clearHeldDeletion(idempotencyKey);
             setPanel("delete");
             setDeleteError(t("web.account.profile.delete.storageUnavailable"));
             return;
@@ -368,7 +364,11 @@ export function SettingsProfileClient({
             result.code === "unavailable" ||
             result.code === "server.internal"
           ) {
-            pendingDeleteRetry.current = { confirm, key: idempotencyKey };
+            pendingDeleteRetry.current = {
+              confirm,
+              key: idempotencyKey,
+              resumed,
+            };
             setPanel("delete");
             setDeleteError(t("web.account.profile.delete.unknownOutcome"));
             return;
@@ -381,7 +381,12 @@ export function SettingsProfileClient({
           );
         })
         .catch(() => {
-          pendingDeleteRetry.current = { confirm, key: idempotencyKey };
+          consumeDeletedAccountOrgs(viewerId);
+          pendingDeleteRetry.current = {
+            confirm,
+            key: idempotencyKey,
+            resumed,
+          };
           setPanel("delete");
           setDeleteError(t("web.account.profile.delete.unknownOutcome"));
         })
@@ -390,7 +395,7 @@ export function SettingsProfileClient({
           setDeleting(false);
         });
     },
-    [clearHeldDeletion, finishDeleted, returnPath, t, viewerId],
+    [clearHeldDeletion, returnPath, t, viewerId],
   );
 
   useEffect(() => {
@@ -606,11 +611,14 @@ export function SettingsProfileClient({
             deleteError={deleteError}
             deleting={deleting}
             onDelete={guardChange((deletion: DeleteAccount, typed: string) => {
-              const idempotencyKey =
-                pendingDeleteRetry.current?.confirm === typed
-                  ? pendingDeleteRetry.current.key
-                  : newIdempotencyKey();
-              sendDeletion(typed, idempotencyKey, false, webBase, deletion);
+              const previous = pendingDeleteRetry.current;
+              const sameKey = previous?.confirm === typed;
+              if (!sameKey) clearHeldDeletion();
+              const idempotencyKey = sameKey
+                ? previous.key
+                : newIdempotencyKey();
+              const resumed = sameKey ? previous.resumed : false;
+              sendDeletion(typed, idempotencyKey, resumed, webBase, deletion);
             })}
             onRetry={refresh}
           />

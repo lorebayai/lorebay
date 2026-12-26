@@ -6,8 +6,9 @@ use chrono::{DateTime, FixedOffset};
 use lorebay_core::{
     ACCOUNT_DELETED, ACCOUNT_DELETION_STARTED, AccountCall, ActorChannel, CallerError, EventLog,
     FreshAction, FreshAsk, FreshNeed, OperationWriteRecord, SpaceAccessError, TenantError,
-    WriteOperation, check_person_goal_departure, delete_personal_namespace, end_exports_started_by,
-    lock_tenant_for_deletion, lock_tenant_for_person_change,
+    WriteOperation, check_person_goal_departure, check_person_goal_departure_read,
+    delete_personal_namespace, end_exports_started_by, lock_tenant_for_deletion,
+    lock_tenant_for_person_change,
 };
 use lorebay_http::{Claim, IdempotencyError, KeyedWrite, RecordedOutcome, claim_write};
 use lorebay_jobs::JobContext;
@@ -67,7 +68,7 @@ impl From<DbErr> for AccountDeletionError {
     }
 }
 
-#[derive(TypedBuilder)]
+#[derive(Clone, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct DeleteAccountChecked {
     pub(crate) account_id: Uuid,
@@ -574,22 +575,14 @@ fn deletion_started_record(account_id: Uuid) -> OperationWriteRecord {
 pub(crate) async fn check_account_goal_departures_read(
     state: &AuthState,
     transaction: &DatabaseTransaction,
-    account: Uuid,
-    personal: Uuid,
+    live: &[(Uuid, Uuid)],
 ) -> Result<(), AccountDeletionError> {
-    let mut links = AccountPersonRepository::builder()
-        .connection(transaction)
-        .build()
-        .by_account(account)
-        .await?;
-    links.retain(|link| link.tenant_id != personal);
-    links.sort_by_key(|link| link.tenant_id);
-    for link in links {
-        check_person_goal_departure(
+    for &(tenant_id, person_id) in live {
+        check_person_goal_departure_read(
             &state.library,
             transaction,
-            &link.tenant_id.to_string(),
-            &link.person_id.to_string(),
+            &tenant_id.to_string(),
+            &person_id.to_string(),
         )
         .await?;
     }

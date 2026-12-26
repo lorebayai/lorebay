@@ -7,7 +7,7 @@ import { getAppearance } from "../api/accounts";
 import { getNamespace, listNamespaces } from "../api/namespaces";
 import { isReleased, releasedSurfaces, signUpOffered } from "../capabilities";
 import { checkHost, type Bases, type Host, type HostContext } from "../host";
-import { createPageRoutes, matchRoute, isRouteId } from "../routes";
+import { createPageRoutes, matchRoute, isRouteId, routePath } from "../routes";
 import { namespaceCandidate } from "../routes/namespace";
 import { samePath } from "../routes/web-address";
 import {
@@ -22,7 +22,9 @@ import {
   type AccountDocumentRoute,
 } from "./account-document";
 import {
+  accountDeletedCookiePath,
   accountDeletedHeader,
+  accountDeletedOtherCookie,
   addressHeader,
   inboxDocumentHeader,
   languageHeader,
@@ -494,10 +496,12 @@ export function createProxy(
           : verified === null
             ? {
                 kind: "redirect" as const,
-                address: (ended ? endedSignInAddress : signInAddress)(
-                  host.bases,
-                  address,
-                ),
+                address: accountDeleted
+                  ? webAddress(host.bases, routePath("account_deleted"))
+                  : (ended ? endedSignInAddress : signInAddress)(
+                      host.bases,
+                      address,
+                    ),
               }
             : session === "unreachable"
               ? { kind: "unavailable" as const }
@@ -586,6 +590,16 @@ export function createProxy(
         if (ended && isData && !signsOut) continue;
         response.cookies.set(change);
       }
+    }
+    if (accountDeleted) {
+      response.cookies.set({
+        name: accountDeletedOtherCookie,
+        value: "1",
+        httpOnly: true,
+        sameSite: "lax",
+        path: accountDeletedCookiePath(host.bases.web),
+        maxAge: 300,
+      });
     }
     if (preflight || changes)
       response.headers.set("Cache-Control", "private, no-store");

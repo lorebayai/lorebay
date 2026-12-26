@@ -3,7 +3,7 @@
 import { host } from "@host";
 import { getLocale } from "next-intl/server";
 import { cookies, headers } from "next/headers";
-import { redirect } from "next/navigation";
+import { redirect, RedirectType } from "next/navigation";
 import { z } from "zod";
 
 import {
@@ -17,7 +17,13 @@ import { changeNotificationSettings } from "../../api/notifications";
 import { emailOffered, isReleased } from "../../capabilities";
 import type { WebMessageKey } from "../../../messages";
 import { routePath } from "../../routes";
-import { requestAddress, returnAddress } from "../../server/address";
+import {
+  accountDeletedCookie,
+  accountDeletedCookiePath,
+  requestAddress,
+  returnAddress,
+  webAddress,
+} from "../../server/address";
 import { call, WebApiError } from "../../server/caller";
 import { configuredLocales } from "../../server/configured-locales";
 import { acceptedLanguages, matchedLocale } from "../../server/locale";
@@ -515,7 +521,9 @@ export async function deleteAccountAction(raw: {
   let refusalKey: WebMessageKey | undefined;
   const result = await answerAction(
     async (): Promise<
-      { done: z.output<typeof deleteAccount.answer> } | { refused: WebApiError }
+      | { done: z.output<typeof deleteAccount.answer> }
+      | { refused: WebApiError }
+      | { featureUnsupported: string }
     > => {
       const viewer = await requireViewer(returnPath);
       if (viewer.userId !== viewerId) {
@@ -532,23 +540,26 @@ export async function deleteAccountAction(raw: {
         readReleasedSurfaces(),
       ]);
       if (access.kind !== "open" || !isReleased("account_deletion", released)) {
-        refusalKey = "web.account.profile.delete.unavailable";
-        throw new WebApiError(
-          501,
-          "server.feature_unsupported",
-          "problem",
-          "Account deletion isn’t available on this web host.",
-        );
+        return {
+          featureUnsupported:
+            "Account deletion isn’t available on this web host.",
+        };
       }
       try {
         const done = await call(deleteAccount, { confirm }, { idempotencyKey });
         return { done };
       } catch (error) {
-        if (
-          error instanceof WebApiError &&
-          error.code === "session.fresh_sign_in_required"
-        ) {
-          return { refused: error };
+        if (error instanceof WebApiError) {
+          if (error.code === "session.fresh_sign_in_required") {
+            return { refused: error };
+          }
+          if (error.code === "server.feature_unsupported") {
+            return {
+              featureUnsupported:
+                error.detail ??
+                "Account deletion isn’t available on this web host.",
+            };
+          }
         }
         throw error;
       }
@@ -569,6 +580,14 @@ export async function deleteAccountAction(raw: {
       messageKey: refusalKey ?? result.messageKey,
     };
   }
+  if ("featureUnsupported" in result.value) {
+    return {
+      ok: false,
+      code: "server.feature_unsupported",
+      detail: result.value.featureUnsupported,
+      messageKey: "web.account.profile.delete.unavailable",
+    };
+  }
   if ("done" in result.value) {
     const session = Object.fromEntries(
       store.getAll().map(({ name, value }) => [name, value]),
@@ -576,14 +595,17 @@ export async function deleteAccountAction(raw: {
     const { cookies: changes } = await signOutChanges(session);
     for (const change of changes) store.set(change);
     store.set({
-      name: "lorebay-account-deleted-done",
+      name: accountDeletedCookie,
       value: viewerId,
       httpOnly: true,
       sameSite: "lax",
-      path: routePath("account_deleted"),
+      path: accountDeletedCookiePath(host.bases.web),
       maxAge: 60,
     });
-    return { ok: true, value: result.value.done };
+    redirect(
+      webAddress(host.bases, routePath("account_deleted")).href,
+      RedirectType.replace,
+    );
   }
   // Keep only the challenge in the HttpOnly cookie; the action waits in session storage.
   const challenge = freshChallengeCookie(result.value.refused);

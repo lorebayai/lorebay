@@ -219,12 +219,17 @@ impl<C: ConnectionTrait> PersonSignInRepository<'_, C> {
     pub async fn count_unended_by_tenant(
         &self,
         account_id: Uuid,
+        tenant_ids: &[Uuid],
     ) -> Result<BTreeMap<Uuid, u64>, DbErr> {
+        if tenant_ids.is_empty() {
+            return Ok(BTreeMap::new());
+        }
         let rows: Vec<(Uuid, i64)> = Entity::find()
             .select_only()
             .column(Column::TenantId)
             .column_as(Column::Id.count(), "count")
             .filter(Column::AccountId.eq(account_id))
+            .filter(Column::TenantId.is_in(tenant_ids.iter().copied()))
             .filter(Column::EndedAt.is_null())
             .group_by(Column::TenantId)
             .into_tuple()

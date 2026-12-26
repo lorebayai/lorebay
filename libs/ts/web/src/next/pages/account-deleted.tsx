@@ -1,11 +1,20 @@
 import { host } from "@host";
 import { cookies } from "next/headers";
+import { redirect } from "next/navigation";
 import { isReleased } from "../../capabilities";
 import { routePath } from "../../routes";
+import {
+  accountDeletedCookie,
+  accountDeletedOtherCookie,
+  webAddress,
+} from "../../server/address";
 import { readReleasedSurfaces } from "../../server/discovery";
-import { gate } from "../../server/gate";
+import { gate, isDeletedSignIn } from "../../server/gate";
 import { getViewer } from "../../server/session";
-import { continueAfterDeletionAction } from "../actions/account-deleted";
+import {
+  clearAccountDeletedDoneAction,
+  continueAfterDeletionAction,
+} from "../actions/account-deleted";
 import {
   AuthLinkNotice,
   authPageMetadata,
@@ -27,14 +36,41 @@ const Page = withAuthPageRetry(async function AccountDeletedPage() {
   const signUpHref = isReleased("sign_up", released)
     ? routePath("sign_up")
     : undefined;
-  const completedAccountId = store.get("lorebay-account-deleted-done")?.value;
+  if (viewer) {
+    if (!(await isDeletedSignIn())) {
+      redirect(webAddress(host.bases, routePath("start")).href);
+    }
+    return (
+      <AccountDeletedClient
+        webBase={host.bases.web}
+        expectedViewerId={viewer.userId}
+        signUpHref={signUpHref}
+        action={continueAfterDeletionAction}
+        clearDone={clearAccountDeletedDoneAction}
+      />
+    );
+  }
+  const completedAccountId = store.get(accountDeletedCookie)?.value;
+  if (completedAccountId) {
+    return (
+      <AccountDeletedClient
+        webBase={host.bases.web}
+        completedAccountId={completedAccountId}
+        signUpHref={signUpHref}
+        action={continueAfterDeletionAction}
+        clearDone={clearAccountDeletedDoneAction}
+      />
+    );
+  }
+  if (!store.has(accountDeletedOtherCookie)) {
+    redirect(webAddress(host.bases, routePath("start")).href);
+  }
   return (
     <AccountDeletedClient
       webBase={host.bases.web}
-      completedAccountId={completedAccountId || undefined}
-      expectedViewerId={viewer?.userId}
       signUpHref={signUpHref}
       action={continueAfterDeletionAction}
+      clearDone={clearAccountDeletedDoneAction}
     />
   );
 });

@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::fmt::{Debug, Formatter, Result as FmtResult};
 
 use axum::Json;
 use axum::body::{Body, Bytes};
@@ -7,9 +8,9 @@ use axum::http::header::CACHE_CONTROL;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use lorebay_core::{
-    AccountCall, ActorChannel, AgentWorkPreview, Caller, CallerError, PersonDeparturePreview,
-    Preview, SpaceAccessError, TenantKind, WriteAsk, WriteOperation, WriteSubject,
-    preview_person_departure_detailed, tenant_content_counts_in, tenants_by_id,
+    AccountCall, ActorChannel, AgentWorkPreview, Caller, CallerError, OrgRole,
+    PersonDeparturePreview, Preview, SpaceAccessError, TenantKind, WriteAsk, WriteOperation,
+    WriteSubject, preview_person_departure_detailed, tenant_content_counts_in, tenants_by_id,
 };
 use lorebay_http::{
     HttpLimits, IdempotencyCaller, IdempotencyKey, KeyedWrite, ProblemResponse, RouteCall,
@@ -26,21 +27,20 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::caller::SignedInAccount;
-use crate::domain::access::{AccessError, linked_caller_person};
+use crate::domain::access::AccessError;
 use crate::domain::account_deletion::{
     AccountDeletionCheckError, AccountDeletionError, DeleteAccountChecked,
     check_account_goal_departures_read, delete_account_checked, refuse_inactive_account,
 };
 use crate::domain::named_agents::build_keyed_write;
 use crate::domain::people_admin::merge_sponsored_agents;
-use crate::entity::account_person;
 use crate::oauth::no_store_headers;
 use crate::problem::{
     ACCOUNT_CONFIRM_MISMATCH, AuthProblem, field_not_accepted_message, field_problem,
     idempotency_problem, internal_problem, read_json, string_field_message,
 };
 use crate::repository::account::AccountRepository;
-use crate::repository::account_person::AccountPersonRepository;
+use crate::repository::account_person::{AccountPersonRepository, AccountPersonRow};
 use crate::repository::agent::AgentRepository;
 use crate::repository::agent_sign_in::{AgentSignInRepository, SignInKind};
 use crate::repository::person_sign_in::PersonSignInRepository;
@@ -50,13 +50,21 @@ use crate::{AuthState, PeopleSource, messages};
 const DELETE_ACCOUNT_ROUTE: &str = "/v1/me/account";
 
 /// Body for `DELETE /v1/me/account`. Omit `confirm` (or send an empty body) to preview.
-#[derive(Clone, Debug, Default, Deserialize, Serialize, ToSchema, TypedBuilder)]
+#[derive(Clone, Default, Deserialize, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct DeleteAccountRequest {
     /// Account email address, or Personal username when the store keeps no address.
     #[builder(default = None)]
     #[schema(nullable = false)]
     confirm: Option<String>,
+}
+
+impl Debug for DeleteAccountRequest {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.debug_struct("DeleteAccountRequest")
+            .field("confirm", &self.confirm.as_ref().map(|_| "<redacted>"))
+            .finish()
+    }
 }
 
 /// Answer for a confirmed `DELETE /v1/me/account`.
@@ -250,23 +258,17 @@ async fn build_preview(
         .await
         .map_err(|error| internal_problem(error.as_ref(), "account deletion entitlements"))?;
     let mut items = vec![personal_preview(state, tx, account.namespace_tenant_id).await?];
-    let orgs = org_previews(state, tx, account_id, account.namespace_tenant_id).await?;
+    let (orgs, live_orgs) =
+        org_previews(state, tx, account_id, account.namespace_tenant_id).await?;
     items.extend(orgs);
-    append_host_preview(
-        state,
-        tx,
-        (account_id, account.namespace_tenant_id),
-        server,
-        &mut items,
-    )
-    .await?;
+    append_host_preview(state, tx, &live_orgs, server, &mut items).await?;
     Ok(items)
 }
 
 async fn append_host_preview(
     state: &AuthState,
     tx: &DatabaseTransaction,
-    (account_id, personal): (Uuid, Uuid),
+    live_orgs: &[(Uuid, Uuid)],
     server: Preview,
     items: &mut Vec<PreviewItem>,
 ) -> Result<(), AuthProblem> {
@@ -283,9 +285,7 @@ async fn append_host_preview(
             PERSON_USERS_FILE.code,
             message!(messages, "person-users-file-self"),
         ));
-    } else if let Err(error) =
-        check_account_goal_departures_read(state, tx, account_id, personal).await
-    {
+    } else if let Err(error) = check_account_goal_departures_read(state, tx, live_orgs).await {
         match error {
             AccountDeletionError::Access(SpaceAccessError::GoalOwnerRequired) => {
                 if let Some(problem) = SpaceAccessError::GoalOwnerRequired.problem() {
@@ -341,89 +341,80 @@ async fn org_previews(
     tx: &DatabaseTransaction,
     account_id: Uuid,
     personal: Uuid,
-) -> Result<Vec<PreviewItem>, AuthProblem> {
-    let mut links = AccountPersonRepository::builder()
+) -> Result<(Vec<PreviewItem>, Vec<(Uuid, Uuid)>), AuthProblem> {
+    let mut rows = AccountPersonRepository::builder()
         .connection(tx)
         .build()
-        .by_account(account_id)
+        .account_people(account_id)
         .await
         .map_err(|error| internal_problem(&error, "account org links"))?;
-    links.retain(|link| link.tenant_id != personal);
-    links.sort_by_key(|link| link.tenant_id);
-    if links.is_empty() {
-        return Ok(Vec::new());
+    rows.retain(|row| row.tenant_id != personal && row.removed_at.is_none());
+    if rows.is_empty() {
+        return Ok((Vec::new(), Vec::new()));
     }
-    let ids: Vec<_> = links
-        .iter()
-        .map(|link| link.tenant_id.to_string())
-        .collect();
+    let ids: Vec<_> = rows.iter().map(|row| row.tenant_id.to_string()).collect();
     let tenants = tenants_by_id(tx, &ids)
         .await
         .map_err(|error| internal_problem(&error, "account org names"))?;
+    rows.retain(|row| tenants.contains_key(&row.tenant_id.to_string()));
+    if rows.is_empty() {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    let tenant_ids: Vec<_> = rows.iter().map(|row| row.tenant_id).collect();
     let tool_counts = AgentSignInRepository::builder()
         .connection(tx)
         .build()
-        .count_non_ended_by_tenant_kind(account_id, SignInKind::Tool)
+        .count_non_ended_by_tenant_kind(account_id, &tenant_ids, SignInKind::Tool)
         .await
         .map_err(|error| internal_problem(&error, "org tool sign-in counts"))?;
     let cli_counts = PersonSignInRepository::builder()
         .connection(tx)
         .build()
-        .count_unended_by_tenant(account_id)
+        .count_unended_by_tenant(account_id, &tenant_ids)
         .await
         .map_err(|error| internal_problem(&error, "org cli sign-in counts"))?;
-    let mut items = Vec::with_capacity(links.len());
-    for link in links {
-        let tenant_id = link.tenant_id.to_string();
-        let Some(tenant) = tenants.get(&tenant_id) else {
+    let mut items = Vec::with_capacity(rows.len());
+    let mut live_orgs = Vec::with_capacity(rows.len());
+    for row in rows {
+        let Some(tenant) = tenants.get(&row.tenant_id.to_string()) else {
             continue;
         };
         let counts = (
-            tool_counts.get(&link.tenant_id).copied().unwrap_or(0),
-            cli_counts.get(&link.tenant_id).copied().unwrap_or(0),
+            tool_counts.get(&row.tenant_id).copied().unwrap_or(0),
+            cli_counts.get(&row.tenant_id).copied().unwrap_or(0),
         );
-        if let Some(item) =
-            org_preview_for_link(state, tx, account_id, &link, (&tenant.name, counts)).await?
-        {
-            items.push(item);
-        }
+        let item = org_preview_for_row(state, tx, account_id, &row, (&tenant.name, counts)).await?;
+        items.push(item);
+        live_orgs.push((row.tenant_id, row.person_id));
     }
-    Ok(items)
+    Ok((items, live_orgs))
 }
 
-async fn org_preview_for_link(
+async fn org_preview_for_row(
     state: &AuthState,
     tx: &DatabaseTransaction,
     account_id: Uuid,
-    link: &account_person::Model,
+    row: &AccountPersonRow,
     (org_name, (sign_ins, cli_sign_ins)): (&str, (u64, u64)),
-) -> Result<Option<PreviewItem>, AuthProblem> {
-    let tenant_id = link.tenant_id.to_string();
-    let Some((person, org_role)) =
-        linked_caller_person(tx, account_id, &tenant_id, TenantKind::Org)
-            .await
-            .map_err(account_access_problem)?
-    else {
-        return Ok(None);
-    };
+) -> Result<PreviewItem, AuthProblem> {
+    let org_role = row.role.as_deref().and_then(OrgRole::parse);
     let org_caller = Caller::builder()
         .account_id(Some(account_id.to_string()))
-        .person_id(person.id.clone())
+        .person_id(row.person_id.to_string())
         .agent(None)
         .agent_sign_in_id(None)
-        .tenant_id(tenant_id)
+        .tenant_id(row.tenant_id.to_string())
         .tenant_kind(TenantKind::Org)
         .org_role(org_role)
         .channel(Some(ActorChannel::Web))
         .build();
-    let item = single_org_preview(
+    single_org_preview(
         state,
         tx,
-        (&org_caller, link.tenant_id, link.person_id),
+        (&org_caller, row.tenant_id, row.person_id),
         (org_name, sign_ins, cli_sign_ins),
     )
-    .await?;
-    Ok(Some(item))
+    .await
 }
 
 async fn single_org_preview(

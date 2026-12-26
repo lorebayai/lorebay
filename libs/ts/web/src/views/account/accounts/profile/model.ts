@@ -119,8 +119,9 @@ export type DeleteAccount = {
 
 const maxAddressBytes = 254;
 const utf8 = new TextEncoder();
+const unicodeTrim = /^\p{White_Space}+|\p{White_Space}+$/gu;
 
-/** Matches the server's address normalization (NFC, trim, lowercase, NFC, no whitespace/Cc, single @, interior dot). */
+/** Matches the server's address normalization (NFC, Unicode White_Space trim, lowercase, NFC, no White_Space/Cc, single @, interior dot). */
 export function normalizeConfirmationValue(
   value: string,
   by: "email" | "username",
@@ -128,13 +129,13 @@ export function normalizeConfirmationValue(
   if (by === "username") return value.trim();
   const normalized = value
     .normalize("NFC")
-    .trim()
+    .replace(unicodeTrim, "")
     .toLowerCase()
     .normalize("NFC");
   if (
     normalized.length === 0 ||
     utf8.encode(normalized).length > maxAddressBytes ||
-    /[\s\p{Cc}]/u.test(normalized)
+    /[\p{White_Space}\p{Cc}]/u.test(normalized)
   ) {
     return null;
   }
