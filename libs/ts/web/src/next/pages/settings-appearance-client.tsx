@@ -114,16 +114,21 @@ export function SettingsAppearanceClient({
 
   if (initialAppearance !== prevInitial) {
     setPrevInitial(initialAppearance);
-    if (!queued && initialAppearance.revision >= confirmed.revision) {
+    if (
+      (!queued || saveState === "refused") &&
+      initialAppearance.revision >= confirmed.revision
+    ) {
       const confirmedVisual = appearanceFromApi(confirmed);
       const nextVisual = appearanceFromApi(initialAppearance);
       setConfirmed(initialAppearance);
       if (!sameAppearance(confirmedVisual, nextVisual)) {
         setPreferences(nextVisual);
-        setUndoPatch(undefined);
-        setSaveState(undefined);
-        setRefusalDetail(undefined);
-        setCanRetrySave(true);
+        if (!queued) {
+          setUndoPatch(undefined);
+          setSaveState(undefined);
+          setRefusalDetail(undefined);
+          setCanRetrySave(true);
+        }
       }
     }
   }
@@ -219,6 +224,15 @@ export function SettingsAppearanceClient({
     const patch = buildAppearancePatch(current, next);
     if (!patch) return;
     if (!drainingRef.current && queueRef.current.length > 0) {
+      const target = appearanceToApi(next);
+      for (const item of queueRef.current) {
+        if (item.patch.theme !== undefined) patch.theme = target.theme;
+        if (item.patch.motion !== undefined) patch.motion = target.motion;
+        if (item.patch.text !== undefined) patch.text = target.text;
+        if (item.patch.underline_links !== undefined) {
+          patch.underline_links = target.underline_links;
+        }
+      }
       queueRef.current = [];
     }
     const nextUndo = isUndo
