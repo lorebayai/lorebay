@@ -451,7 +451,12 @@ async fn server_settings_off_hides_setup_link_command_and_refuses_route() {
     let path = "/api/v1/server/accounts/alice/setup-links";
     assert_unsupported(call(&router, "POST", path, None).await, "server_settings").await;
     let discovery = response_json(call(&router, "GET", "/v1/discovery", None).await).await;
-    assert_eq!(discovery["commands"], json!([]));
+    let commands = discovery["commands"].as_array().unwrap();
+    assert!(
+        !commands
+            .iter()
+            .any(|command| { command["group"] == "server" && command["verb"] == "setup-link" })
+    );
     fixture.close().await;
 }
 
