@@ -73,16 +73,16 @@ export function HomeLiveNow({
   if (!items.length)
     return (
       <Empty
-        name={t("ui.homeWidgets.liveNow.title")}
-        message={t("ui.homeWidgets.liveNow.emptyHome")}
+        name={t("ui.homeOnlyWidgets.liveNow.title")}
+        message={t("ui.homeOnlyWidgets.liveNow.emptyHome")}
       />
     );
   return (
     <>
-      <Figure name={t("ui.homeWidgets.liveNow.liveViewsRunning")}>
+      <Figure name={t("ui.homeOnlyWidgets.liveNow.liveViewsRunning")}>
         <Count
           value={format.number(items.length)}
-          label={t("ui.homeWidgets.liveNow.runningNow")}
+          label={t("ui.homeOnlyWidgets.liveNow.runningNow")}
         />
       </Figure>
       <Rows
@@ -99,7 +99,7 @@ export function HomeLiveNow({
                 <Agent name={run.agent} contributors={contributors} />
                 {fullList && run.headline && (
                   <span>
-                    {t.rich("ui.homeWidgets.liveNow.headlineNote", {
+                    {t.rich("ui.homeOnlyWidgets.liveNow.headlineNote", {
                       headline: run.headline,
                       bdi: (chunks) => <bdi>{chunks}</bdi>,
                     })}
@@ -109,10 +109,10 @@ export function HomeLiveNow({
             ),
             mark:
               run.requestId && waitingIds.has(run.requestId)
-                ? t("ui.homeWidgets.liveNow.waitingOnYou")
+                ? t("ui.homeOnlyWidgets.liveNow.waitingOnYou")
                 : run.age,
             open: () => {
-              const ageAgo = t("ui.homeWidgets.liveNow.ageAgo", {
+              const ageAgo = t("ui.homeOnlyWidgets.liveNow.ageAgo", {
                 age: run.age,
               });
               const parts = [
@@ -120,13 +120,13 @@ export function HomeLiveNow({
                   ? format.list([`\u2068${run.headline}\u2069`, ageAgo], "dot")
                   : ageAgo,
                 run.sponsor
-                  ? t("ui.homeWidgets.liveNow.agentSponsor", {
+                  ? t("ui.homeOnlyWidgets.liveNow.agentSponsor", {
                       agent: `\u2068${run.agent}\u2069`,
                       sponsor: `\u2068${run.sponsor}\u2069`,
                     })
                   : "",
                 run.chapters
-                  ? t("ui.homeWidgets.liveNow.chaptersCount", {
+                  ? t("ui.homeOnlyWidgets.liveNow.chaptersCount", {
                       count: run.chapters,
                     })
                   : "",
@@ -137,7 +137,7 @@ export function HomeLiveNow({
                     )
                   : "",
                 run.viewers.length
-                  ? t("ui.homeWidgets.liveNow.viewersLooking", {
+                  ? t("ui.homeOnlyWidgets.liveNow.viewersLooking", {
                       names: format.list(
                         run.viewers.map((name) => `\u2068${name}\u2069`),
                         "comma",

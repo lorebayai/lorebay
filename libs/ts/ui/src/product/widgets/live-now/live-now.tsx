@@ -122,8 +122,12 @@ function Age({ timestamp, now }: { timestamp: number; now: number | null }) {
   const format = useFormats();
   return (
     <time dateTime={new Date(timestamp).toISOString()}>
-      {ageLabel(timestamp, now, t("ui.homeWidgets.liveNow.now"), format.age) ??
-        "—"}
+      {ageLabel(
+        timestamp,
+        now,
+        t("ui.spaceOverview.liveNow.now"),
+        format.age,
+      ) ?? "—"}
     </time>
   );
 }
@@ -145,7 +149,7 @@ function Here({ viewers }: { viewers: readonly LiveNowPresence[] }) {
   return (
     <span className={styles.here}>
       <VisuallyHidden>
-        {t("ui.homeWidgets.liveNow.lookingNow", {
+        {t("ui.spaceOverview.liveNow.lookingNow", {
           names: format.list(
             viewers.map(({ name }) => `\u2068${name}\u2069`),
             "comma",
@@ -163,12 +167,12 @@ function Here({ viewers }: { viewers: readonly LiveNowPresence[] }) {
         ))}
         {viewers.length > 3 && (
           <span>
-            {t("ui.homeWidgets.liveNow.moreViewers", {
+            {t("ui.spaceOverview.liveNow.moreViewers", {
               count: viewers.length - 3,
             })}
           </span>
         )}
-        <span>{t("ui.homeWidgets.liveNow.here")}</span>
+        <span>{t("ui.spaceOverview.liveNow.here")}</span>
       </span>
     </span>
   );
@@ -188,19 +192,19 @@ function RunTally({
   const parts: readonly StackedBarPart[] = [
     {
       id: "done",
-      label: t("ui.homeWidgets.liveNow.stateDone"),
+      label: t("ui.spaceOverview.liveNow.stateDone"),
       tone: "success",
       count: counts.done,
     },
     {
       id: "failed",
-      label: t("ui.homeWidgets.liveNow.stateFailed"),
+      label: t("ui.spaceOverview.liveNow.stateFailed"),
       tone: "danger",
       count: counts.failed,
     },
     {
       id: "working",
-      label: t("ui.homeWidgets.liveNow.stateWorking"),
+      label: t("ui.spaceOverview.liveNow.stateWorking"),
       tone: "info",
       count: counts.working,
     },
@@ -211,7 +215,7 @@ function RunTally({
         <ul
           className={styles.chapters}
           role="list"
-          aria-label={t("ui.homeWidgets.liveNow.chapters")}
+          aria-label={t("ui.spaceOverview.liveNow.chapters")}
         >
           {chapters.map(({ number, label }) => (
             <li key={number}>
@@ -223,7 +227,7 @@ function RunTally({
       {showBar && (
         <StackedBar
           className={styles.span}
-          name={t("ui.homeWidgets.liveNow.tasksByState", {
+          name={t("ui.spaceOverview.liveNow.tasksByState", {
             title: `\u2068${title}\u2069`,
           })}
           parts={parts}
@@ -238,7 +242,7 @@ function RunTally({
               key={check.key}
               state={check.state}
               size="md"
-              aria-label={t("ui.homeWidgets.liveNow.checkLabel", {
+              aria-label={t("ui.spaceOverview.liveNow.checkLabel", {
                 key: check.key,
                 text: `\u2068${check.text}\u2069`,
                 state: checkPipWords(t, check),
@@ -246,7 +250,7 @@ function RunTally({
             />
           ))}
           <span>
-            {t("ui.homeWidgets.liveNow.checksCount", {
+            {t("ui.spaceOverview.liveNow.checksCount", {
               passed: checks.filter(({ state }) => state === "passed").length,
               total: checks.length,
             })}
@@ -276,13 +280,13 @@ function Update({ item, now }: { item: LiveNowItem; now: number | null }) {
       since={ageLabel(
         item.reportedAt,
         now,
-        t("ui.homeWidgets.liveNow.now"),
+        t("ui.spaceOverview.liveNow.now"),
         format.age,
       )}
     />
   ) : (
     <span className={styles.quote} dir="auto">
-      {t.rich("ui.homeWidgets.liveNow.quoted", {
+      {t.rich("ui.spaceOverview.liveNow.quoted", {
         text: item.headline,
         bdi: (chunks) => <bdi>{chunks}</bdi>,
       })}
@@ -304,7 +308,7 @@ function FoldedTasks({
     <ul
       className={styles.tasks}
       role="list"
-      aria-label={t("ui.homeWidgets.liveNow.liveTasks")}
+      aria-label={t("ui.spaceOverview.liveNow.liveTasks")}
     >
       {tasks.map(({ key, title, reportedAt, waitingOn, headline }) => (
         <li key={key}>
@@ -319,7 +323,7 @@ function FoldedTasks({
             />
           ) : (
             <span>
-              {t.rich("ui.homeWidgets.liveNow.quoted", {
+              {t.rich("ui.spaceOverview.liveNow.quoted", {
                 text: headline,
                 bdi: (chunks) => <bdi>{chunks}</bdi>,
               })}
@@ -361,7 +365,7 @@ function CompactRun({
         <p className={styles.compactTitle}>
           <strong dir="auto">{item.title}</strong>
           <VisuallyHidden>
-            {t("ui.homeWidgets.liveNow.agentSuffix", {
+            {t("ui.spaceOverview.liveNow.agentSuffix", {
               agent: `\u2068${agent.name}\u2069`,
             })}
           </VisuallyHidden>
@@ -383,7 +387,7 @@ function CompactRun({
         <button
           type="button"
           className={styles.compactOpen}
-          aria-label={t("ui.homeWidgets.liveNow.openRequest", {
+          aria-label={t("ui.spaceOverview.liveNow.openRequest", {
             title: `\u2068${item.title}\u2069`,
             question: `\u2068${request.question}\u2069`,
           })}
@@ -434,7 +438,7 @@ function DetailedRun({
         <div className={styles.request}>
           <RequestStatus viewer={viewer} />
           <span>
-            {t.rich("ui.homeWidgets.liveNow.quoted", {
+            {t.rich("ui.spaceOverview.liveNow.quoted", {
               text: request.question,
               bdi: (chunks) => <bdi>{chunks}</bdi>,
             })}
@@ -443,14 +447,14 @@ function DetailedRun({
             <Button
               size="sm"
               className={styles.open}
-              aria-label={t("ui.homeWidgets.liveNow.openRun", {
+              aria-label={t("ui.spaceOverview.liveNow.openRun", {
                 title: `\u2068${item.title}\u2069`,
               })}
               onClick={() => {
                 onOpen(item, request);
               }}
             >
-              {t("ui.homeWidgets.liveNow.open")}
+              {t("ui.spaceOverview.liveNow.open")}
             </Button>
           )}
         </div>
@@ -526,11 +530,11 @@ export function LiveNow({
   const orders = [
     {
       value: "asks-first",
-      label: t("ui.homeWidgets.liveNow.orderAsksFirst"),
+      label: t("ui.spaceOverview.liveNow.orderAsksFirst"),
     },
     {
       value: "started-earliest",
-      label: t("ui.homeWidgets.liveNow.orderStartedEarliest"),
+      label: t("ui.spaceOverview.liveNow.orderStartedEarliest"),
     },
   ] as const;
   const frameOrder = orderValues.find((value) => value === menu?.order?.value);
@@ -565,7 +569,7 @@ export function LiveNow({
     content: (
       <div className={styles.empty}>
         <span aria-hidden="true" />
-        <p>{t("ui.homeWidgets.liveNow.empty")}</p>
+        <p>{t("ui.spaceOverview.liveNow.empty")}</p>
       </div>
     ),
   } as const;
@@ -576,7 +580,7 @@ export function LiveNow({
   const body = (
     <>
       <p className={styles.lead} dir="auto">
-        {t.rich("ui.homeWidgets.liveNow.lead", {
+        {t.rich("ui.spaceOverview.liveNow.lead", {
           running: rows.length,
           asks: askCount,
           muted: (chunks) => <span>{chunks}</span>,
@@ -585,7 +589,7 @@ export function LiveNow({
       <ul
         className={styles.rows}
         role="list"
-        aria-label={t("ui.homeWidgets.liveNow.runningWork")}
+        aria-label={t("ui.spaceOverview.liveNow.runningWork")}
       >
         {rows
           .slice(0, limits[size])
@@ -618,7 +622,7 @@ export function LiveNow({
   return (
     <WidgetFrame
       {...frameProps}
-      title={t("ui.homeWidgets.liveNow.title")}
+      title={t("ui.spaceOverview.liveNow.title")}
       icon={Radio}
       size={size}
       state={
@@ -641,7 +645,7 @@ export function LiveNow({
         },
       }}
       seeAll={
-        seeAll && { ...seeAll, label: t("ui.homeWidgets.liveNow.seeAll") }
+        seeAll && { ...seeAll, label: t("ui.spaceOverview.liveNow.seeAll") }
       }
       loadingPlaceholder={rows.length > 0 ? body : undefined}
     >

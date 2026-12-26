@@ -101,5 +101,31 @@
     "seeAll": "See all in Health",
     "changesWaitingByWait": "Changes waiting, by how long",
     "changesWaitingChart": "Changes waiting, by wait"
+  },
+  "liveNow": {
+    "title": "Live now",
+    "empty": "Nothing running now",
+    "orderAsksFirst": "Asks you first",
+    "orderStartedEarliest": "Started earliest",
+    "now": "now",
+    "lookingNow": "Looking now: {names}",
+    "moreViewers": "+{count, number}",
+    "here": "here",
+    "stateDone": "Done",
+    "stateFailed": "Failed",
+    "stateWorking": "Working",
+    "chapters": "Chapters",
+    "tasksByState": "{title}, its tasks by state",
+    "checkLabel": "{key} {text}. {state}",
+    "checksCount": "Checks {passed, number} of {total, number}",
+    "quoted": "“<bdi>{text}</bdi>”",
+    "liveTasks": "Live tasks",
+    "agentSuffix": ", {agent}",
+    "openRequest": "Open {title} request: {question}",
+    "openRun": "Open {title}",
+    "open": "Open",
+    "lead": "{running, number} running. <muted>{asks, plural, =0 {Nothing asks you.} =1 {One asks you.} =2 {Two ask you.} =3 {Three ask you.} =4 {Four ask you.} =5 {Five ask you.} =6 {Six ask you.} =7 {Seven ask you.} =8 {Eight ask you.} other {# ask you.}}</muted>",
+    "runningWork": "Running work",
+    "seeAll": "See all working tasks"
   }
 }
