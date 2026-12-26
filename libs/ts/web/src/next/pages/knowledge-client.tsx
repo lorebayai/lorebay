@@ -1743,6 +1743,7 @@ function KnowledgeWorkspace({
                 }}
                 folderOf={(id) => folderByEntryId.get(id) ?? rootName}
                 entryHref={(id) => entryUrlById.get(id)}
+                entryLinks={entryLinks}
                 actions={
                   editorActionsProps && (
                     <EntryEditorActions {...editorActionsProps} />

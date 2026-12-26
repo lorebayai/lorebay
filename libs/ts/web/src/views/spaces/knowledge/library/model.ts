@@ -191,26 +191,6 @@ export function knowledgeLinks(
   return { addresses, markdown };
 }
 
-/** Maps each readable entry's ID and slug to its site-relative Markdown link. */
-export function markdownEntryLinks(
-  entries: readonly Entry[],
-  entryHref: (id: string) => string | undefined,
-  folderOf: (id: string) => string,
-) {
-  return Object.fromEntries(
-    entries.flatMap(({ id, slug, name, removed, proposed }) => {
-      if (removed || proposed) return [];
-      const href = entryHref(id);
-      if (!href) return [];
-      const link = {
-        href: new URL(href, "https://lorebay.example.com").pathname,
-        title: `${folderOf(id)} › ${name}`,
-      };
-      return [...new Set([id, slug ?? id])].map((key) => [key, link]);
-    }),
-  );
-}
-
 export interface KnowledgeFolderOption {
   path: readonly string[];
   label: string;

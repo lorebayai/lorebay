@@ -18,7 +18,7 @@ import {
 import { inboxAddress } from "../next/pages/notice-namespace";
 import { isReleased } from "../capabilities";
 import { routePath } from "../routes";
-import { basedRouteHref } from "../shell/route-navigation";
+import type { RouteNavigation } from "../shell/route-navigation";
 import { initials } from "../views/people/members/model";
 import type {
   RuleStepUpAsker,
@@ -226,16 +226,18 @@ export async function readRuleStepUp(
         viewerPersonId,
       )
     : undefined;
+  const linkNavigation: RouteNavigation = {
+    namespace: resolved.namespaceSlug,
+    namespaceId: resolved.namespaceId,
+    released,
+    permissions: new Set(record.permissions),
+    restrictedTo,
+    spaces,
+  };
   const batch = await withKnowledgeEntryLinks(
-    { namespace: resolved.namespaceId, space: space.id },
-    basedRouteHref(host.bases.web, "knowledge", {
-      namespace: resolved.namespaceSlug,
-      space: space.slug,
-    }) ??
-      routePath("knowledge", {
-        namespace: resolved.namespaceSlug,
-        space: space.slug,
-      }),
+    { id: resolved.namespaceId, slug: resolved.namespaceSlug },
+    space,
+    linkNavigation,
     rawBatch,
   );
   const openById = new Map(

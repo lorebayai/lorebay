@@ -523,6 +523,7 @@ export type EntryEditorPageProps = SceneNavigation & {
   onUpdate: (draft: Draft) => void;
   folderOf: (id: string) => string;
   entryHref: (id: string) => string | undefined;
+  entryLinks?: Readonly<Record<string, MarkdownEntryLink>>;
   actions?: ReactNode;
   overlay?: ReactNode;
   spaceBanner?: ReactNode;
@@ -550,6 +551,7 @@ export function EntryEditorPage({
   onUpdate,
   folderOf,
   entryHref,
+  entryLinks,
   actions,
   overlay,
   spaceBanner,
@@ -592,6 +594,7 @@ export function EntryEditorPage({
           spaceId,
         })
       }
+      entryLinks={entryLinks}
       onConfirm={() => {
         onDialog("publish");
       }}

@@ -1,4 +1,3 @@
-import { host } from "@host";
 import { z } from "zod";
 
 import type { DecisionReview, ReviewEvidence } from "../../api/decision-review";
@@ -16,9 +15,9 @@ import {
 } from "../../api/requests";
 import { readInboxTask, type TaskDetail } from "../../api/tasks";
 import { routePath } from "../../routes";
-import { basedRouteHref } from "../../shell/route-navigation";
 import { call, WebApiError } from "../../server/caller";
 import { readSpace } from "../../server/space";
+import type { RouteNavigation } from "../../shell/route-navigation";
 import { isKnowledgeProposal } from "../../tables/request-notice";
 import { duplicateStoredFileNames, fileVersionHref } from "./files-data";
 import { readKnowledgeBatch, withKnowledgeEntryLinks } from "./knowledge-batch";
@@ -520,6 +519,7 @@ export async function readInboxReview(
   namespace: { id: string; slug: string },
   row: InboxRequest,
   viewerPersonId?: string,
+  navigation?: RouteNavigation,
 ): Promise<DecisionReview | undefined> {
   const { space, target, words } = row;
   if (!space || row.state !== "open") return;
@@ -532,20 +532,9 @@ export async function readInboxReview(
       viewerPersonId,
       await readKnowledgeBatch(namespace.id, standing, row, viewerPersonId),
     );
-    const baseHref =
-      basedRouteHref(host.bases.web, "knowledge", {
-        namespace: namespace.slug,
-        space: standing.slug,
-      }) ??
-      routePath("knowledge", {
-        namespace: namespace.slug,
-        space: standing.slug,
-      });
-    return withKnowledgeEntryLinks(
-      { namespace: namespace.id, space: standing.id },
-      baseHref,
-      review,
-    );
+    return navigation
+      ? withKnowledgeEntryLinks(namespace, standing, navigation, review)
+      : review;
   }
   if (!target) return;
   const scope = { namespace: namespace.id, space: space.id };

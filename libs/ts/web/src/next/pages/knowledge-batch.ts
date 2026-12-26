@@ -1,11 +1,19 @@
+import { host } from "@host";
 import type { DecisionReview } from "../../api/decision-review";
 import { listKnowledgeProposals, readKnowledge } from "../../api/knowledge";
-import { call } from "../../server/caller";
+import { routePath } from "../../routes";
+import { call, WebApiError } from "../../server/caller";
 import { collectPages, readKnowledgeTree } from "../../server/knowledge";
 import {
   ownChangeRights,
   type SpaceStanding,
 } from "../../server/knowledge-own-change";
+import { sessionRefusalAddress } from "../../server/session";
+import {
+  basedRouteHref,
+  routeIsVisible,
+  type RouteNavigation,
+} from "../../shell/route-navigation";
 import { knowledgeLinks } from "../../views/spaces/knowledge/library/model";
 
 export async function readKnowledgeBatch(
@@ -104,16 +112,48 @@ function hasEntryLinks(
   });
 }
 
-/** Resolves Knowledge entry links referenced in a review so previews and diffs draw them as links. */
+/** Resolves Knowledge entry links referenced in a review when the caller can open Knowledge pages. */
 export async function withKnowledgeEntryLinks(
-  scope: { namespace: string; space: string },
-  baseHref: string,
+  namespace: { id: string; slug: string },
+  space: { id: string; slug: string },
+  navigation: RouteNavigation,
   review: DecisionReview | undefined,
 ): Promise<DecisionReview | undefined> {
-  if (review?.kind !== "knowledge" || !hasEntryLinks(review)) return review;
-  const root = await readKnowledgeTree(scope);
-  return {
-    ...review,
-    entries: knowledgeLinks(root, baseHref).markdown,
-  };
+  if (
+    review?.kind !== "knowledge" ||
+    !hasEntryLinks(review) ||
+    !routeIsVisible(navigation, "knowledge")
+  )
+    return review;
+  const baseHref =
+    basedRouteHref(host.bases.web, "knowledge", {
+      namespace: namespace.slug,
+      space: space.slug,
+    }) ??
+    routePath("knowledge", {
+      namespace: namespace.slug,
+      space: space.slug,
+    });
+  try {
+    const root = await readKnowledgeTree({
+      namespace: namespace.id,
+      space: space.id,
+    });
+    return {
+      ...review,
+      entries: knowledgeLinks(root, baseHref, undefined, {
+        base: host.bases.web,
+        navigation,
+      }).markdown,
+    };
+  } catch (error) {
+    if (
+      error instanceof WebApiError &&
+      error.status !== 401 &&
+      !sessionRefusalAddress(host.bases, error, "/")
+    ) {
+      return review;
+    }
+    throw error;
+  }
 }

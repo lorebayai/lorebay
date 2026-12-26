@@ -42,11 +42,7 @@ import {
   type EntryParts,
 } from "./entry-draft";
 import { knowledgeRootName } from "../review/review-model";
-import {
-  markdownEntryLinks,
-  type Entry,
-  type KnowledgeFolderOption,
-} from "../library/model";
+import type { Entry, KnowledgeFolderOption } from "../library/model";
 import type { MarkdownEntryLink } from "@lorebay/ui/markdown-view";
 import css from "./entry-editor.module.css";
 
@@ -295,6 +291,7 @@ export function EntryEditor({
   availableFolders,
   today,
   entryHref,
+  entryLinks,
   impact,
   onConfirm,
   formId,
@@ -317,6 +314,7 @@ export function EntryEditor({
   availableFolders: readonly (string | KnowledgeFolderOption)[];
   today: string;
   entryHref: (id: string) => string | undefined;
+  entryLinks?: Readonly<Record<string, MarkdownEntryLink>>;
   impact: ReturnType<typeof ruleImpact>;
   onConfirm: (draft: Draft) => void;
   formId: string;
@@ -435,11 +433,18 @@ export function EntryEditor({
         ]
       : [];
   });
-  const markdownLinks = markdownEntryLinks(entries, entryHref, folderOf);
+  const markdownLinks =
+    entryLinks ??
+    Object.fromEntries(
+      linked.map(({ slug, name, path, href }) => [
+        slug,
+        { href, title: `${path} › ${name}` },
+      ]),
+    );
 
   const unfollowable = deadLinks(
     draft.body,
-    new Set(linked.map(({ slug }) => slug)),
+    new Set([...linked.map(({ slug }) => slug), ...Object.keys(markdownLinks)]),
   );
 
   return (
@@ -819,6 +824,7 @@ export function EntryEditor({
           update({ ...draft, body: cleaned.value });
         }}
         entries={linked}
+        entryLinks={markdownLinks}
         className={css.editorBody}
         required
       />

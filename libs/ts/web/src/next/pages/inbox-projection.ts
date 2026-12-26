@@ -130,12 +130,33 @@ type KnowledgeProposal = Extract<
   DecisionReview,
   { kind: "knowledge" }
 >["proposals"][number];
+type KnowledgeEntries = Extract<
+  DecisionReview,
+  { kind: "knowledge" }
+>["entries"];
 type SettledProposal = KnowledgeProposal & {
   state: "approved" | "declined" | "dismissed";
+  entries?: KnowledgeEntries;
 };
 export type SettledProposals = Readonly<
   Record<string, Readonly<Record<string, SettledProposal>>>
 >;
+
+/** Combines live review links with links saved alongside settled proposals. */
+export function mergeKnowledgeEntries(
+  live: KnowledgeEntries,
+  settled: readonly { entries?: KnowledgeEntries }[],
+): KnowledgeEntries {
+  const saved = settled.flatMap((item) => (item.entries ? [item.entries] : []));
+  if (!saved.length) return live;
+  const merged: Record<
+    string,
+    { readonly href: string; readonly title: string }
+  > = {};
+  for (const entries of saved) Object.assign(merged, entries);
+  if (live) Object.assign(merged, live);
+  return merged;
+}
 
 export function withSettledProposals(
   detail: Extract<InboxDetail, { kind: "request" }>,
@@ -165,13 +186,17 @@ export function withSettledProposals(
   for (const done of Object.values(settledRow))
     if (!live.some(({ id }) => id === done.id)) proposals.push(done);
   if (!proposals.length) return detail;
+  const entries = mergeKnowledgeEntries(
+    value?.entries,
+    Object.values(settledRow),
+  );
   return {
     ...detail,
     review: {
       value: {
         kind: "knowledge",
         proposals,
-        ...(value?.entries ? { entries: value.entries } : {}),
+        ...(entries ? { entries } : {}),
       },
     },
   };

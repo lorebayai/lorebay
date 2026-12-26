@@ -15,8 +15,7 @@ import { requestAddress } from "../../server/address";
 import { call, WebApiError } from "../../server/caller";
 import { readFrameTimeZone } from "../../server/frame";
 import { gate } from "../../server/gate";
-import { routePath } from "../../routes";
-import { basedRouteHref, viewStateKey } from "../../shell/route-navigation";
+import { viewStateKey } from "../../shell/route-navigation";
 import { DrawnNamespace } from "../layouts/current-namespace";
 import { withAreas } from "../messages";
 import LinkNoticePage from "./link-notice";
@@ -124,15 +123,9 @@ async function readTaskPage(
         )
           .then((review) =>
             withKnowledgeEntryLinks(
-              { namespace: page.namespace.id, space: page.space.id },
-              basedRouteHref(host.bases.web, "knowledge", {
-                namespace: page.namespace.slug,
-                space: page.space.slug,
-              }) ??
-                routePath("knowledge", {
-                  namespace: page.namespace.slug,
-                  space: page.space.slug,
-                }),
+              page.namespace,
+              page.space,
+              page.navigation,
               review,
             ),
           )

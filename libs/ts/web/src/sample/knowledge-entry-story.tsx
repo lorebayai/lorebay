@@ -73,8 +73,8 @@ import {
   entryAddress,
   knowledgeFolderOptions,
   knowledgeHref,
+  knowledgeLinks,
   levelsAt,
-  markdownEntryLinks,
   type Entry,
   type Folder,
   type Location,
@@ -2328,11 +2328,7 @@ function KnowledgeRecordStory({
     base.rule ? base.body : "",
     draft.rule ? draft.body : "",
   );
-  const entryLinks = markdownEntryLinks(
-    available,
-    entryHref,
-    publishedFolderOf,
-  );
+  const entryLinks = knowledgeLinks(root, home, available).markdown;
   const editorActions = {
     phone,
     formId,
@@ -2749,6 +2745,7 @@ function KnowledgeRecordStory({
                     }}
                     folderOf={publishedFolderOf}
                     entryHref={entryHref}
+                    entryLinks={entryLinks}
                     actions={<EntryEditorActions {...editorActions} />}
                     overlay={phone ? confirmationPresence : undefined}
                     onBack={() => {
