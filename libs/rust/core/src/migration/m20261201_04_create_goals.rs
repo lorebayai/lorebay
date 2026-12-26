@@ -351,8 +351,26 @@ fn pursuit() -> TableCreateStatement {
         .col(timestamp_with_time_zone(StartedAt))
         .col(timestamp_with_time_zone_null(EndedAt))
         .col(text_null(EndReason))
+        .col(text_null(EndReasonCode))
+        .col(json_binary_null(EndReasonValues))
         .col(text_null(GoalMode))
         .col(timestamp_with_time_zone_null(GoalModeBoundAt))
+        .check((
+            "space_goal_pursuit_end_reason_code_values_check",
+            Expr::col(EndReasonCode)
+                .is_null()
+                .eq(Expr::col(EndReasonValues).is_null()),
+        ))
+        .check((
+            "space_goal_pursuit_end_reason_code_check",
+            length(EndReasonCode).between(1, 100),
+        ))
+        .check((
+            "space_goal_pursuit_end_reason_words_code_check",
+            Expr::col(EndReason)
+                .is_null()
+                .or(Expr::col(EndReasonCode).is_null()),
+        ))
         .col(timestamp_with_time_zone(CreatedAt))
         .col(timestamp_with_time_zone(UpdatedAt))
         .to_owned();
@@ -396,9 +414,9 @@ fn pursuit_constraints(table: &mut TableCreateStatement) {
         ))
         .check((
             "space_goal_pursuit_ended_at_end_reason_check",
-            Expr::col(EndedAt)
+            Expr::col(EndedAt).is_null().eq(Expr::col(EndReason)
                 .is_null()
-                .eq(Expr::col(EndReason).is_null()),
+                .and(Expr::col(EndReasonCode).is_null())),
         ))
         .check((
             "space_goal_pursuit_end_reason_check",

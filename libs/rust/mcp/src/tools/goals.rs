@@ -502,7 +502,6 @@ impl From<anyhow::Error> for GoalWriteExit {
         Self::Transport(error.into())
     }
 }
-
 pub(super) async fn add_spend_report(
     state: &LibraryState,
     caller: &Caller,

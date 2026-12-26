@@ -24,6 +24,7 @@ import {
   type ReactNode,
 } from "react";
 import { useTranslations } from "#translator";
+import type { Translate } from "@lorebay/ui/messages";
 import {
   allowedRouteHref,
   allowedSourceHref,
@@ -68,6 +69,7 @@ type CheckSubmissionOutcome = {
 };
 
 function CheckThis({ item, view }: { item: Tested; view: TaskView }) {
+  const t = useTranslations();
   const scope = useContext(TaskNavigation);
   const usableLink = isUsableLink(item.evidence, scope)
     ? item.evidence
@@ -131,7 +133,7 @@ function CheckThis({ item, view }: { item: Tested; view: TaskView }) {
       ) as unknown)) as CheckSubmissionOutcome | undefined;
       if (answer && !answer.ok) {
         setError({
-          message: answer.error ?? "Couldn’t save check. Try again.",
+          message: answer.error ?? t("web.tasks.taskReview.saveCheckRetry"),
           latest: answer.latest,
         });
         return;
@@ -164,7 +166,7 @@ function CheckThis({ item, view }: { item: Tested; view: TaskView }) {
           );
         }}
       >
-        Check this
+        {t("web.tasks.taskReview.checkThis")}
       </Button>
     );
 
@@ -204,7 +206,7 @@ function CheckThis({ item, view }: { item: Tested; view: TaskView }) {
             action={
               error.latest
                 ? {
-                    label: "View latest version",
+                    label: t("web.tasks.taskReview.viewLatestVersion"),
                     onClick: () => {
                       setError(undefined);
                       setOpen(false);
@@ -219,10 +221,14 @@ function CheckThis({ item, view }: { item: Tested; view: TaskView }) {
       {outcome ? (
         <>
           <label className={css.checkEvidence}>
-            {outcome === "failed" ? "What did you see?" : "What passed?"}
+            {t(
+              outcome === "failed"
+                ? "web.tasks.taskReview.whatDidYouSee"
+                : "web.tasks.taskReview.whatPassed",
+            )}
             <Textarea
               ref={evidence}
-              placeholder="What you saw, or a link"
+              placeholder={t("web.tasks.taskReview.whatYouSawPlaceholder")}
               rows={2}
               required={!usableLink}
               readOnly={pending}
@@ -239,7 +245,11 @@ function CheckThis({ item, view }: { item: Tested; view: TaskView }) {
               loading={pending}
               disabled={!canSubmit}
             >
-              {outcome === "failed" ? "Record failure" : "Record pass"}
+              {t(
+                outcome === "failed"
+                  ? "web.tasks.taskReview.recordFailure"
+                  : "web.tasks.taskReview.recordPass",
+              )}
             </Button>
             <Button
               type="button"
@@ -248,7 +258,7 @@ function CheckThis({ item, view }: { item: Tested; view: TaskView }) {
               disabled={pending}
               onClick={cancel}
             >
-              Cancel
+              {t("web.tasks.taskPage.cancelAction")}
             </Button>
           </div>
         </>
@@ -270,7 +280,7 @@ function CheckThis({ item, view }: { item: Tested; view: TaskView }) {
                 else setOutcome("passed");
               }}
             >
-              Pass
+              {t("web.tasks.taskReview.passAction")}
             </Button>
             <Button
               ref={fail}
@@ -282,7 +292,7 @@ function CheckThis({ item, view }: { item: Tested; view: TaskView }) {
                 setOutcome("failed");
               }}
             >
-              Fail
+              {t("web.tasks.taskReview.failAction")}
             </Button>
           </div>
           <Button
@@ -294,7 +304,7 @@ function CheckThis({ item, view }: { item: Tested; view: TaskView }) {
             disabled={pending}
             onClick={cancel}
           >
-            Cancel
+            {t("web.tasks.taskPage.cancelAction")}
           </Button>
         </>
       )}
@@ -302,15 +312,13 @@ function CheckThis({ item, view }: { item: Tested; view: TaskView }) {
   );
 }
 
-function testedMeta(item: Tested): ReactNode {
-  if (!item.who) return item.stateLine ?? "not run";
+function testedMeta(t: Translate, item: Tested): ReactNode {
+  if (!item.who) return item.stateLine ?? t("web.tasks.taskReview.notRun");
   const first = item.who.split(" ")[0] ?? item.who;
-  const fallback =
-    item.state === "failed"
-      ? `failure reported by ${first}`
-      : item.state === "passed"
-        ? `${first} checked this`
-        : `${first} says it passes`;
+  const fallback = t("web.tasks.taskReview.testedMetaFallback", {
+    state: item.state,
+    first,
+  });
   const words = item.stateLine ?? fallback;
   return (
     <span title={item.when}>
@@ -319,9 +327,13 @@ function testedMeta(item: Tested): ReactNode {
   );
 }
 
-function outcomeVerdictLabel(outcome: TestedOutcome): string {
-  if (!outcome.pass) return "Failed";
-  return outcome.independent ? "Passed" : "Claimed pass";
+function outcomeVerdictLabel(t: Translate, outcome: TestedOutcome): string {
+  if (!outcome.pass) return t("web.tasks.taskReview.outcomeFailed");
+  return t(
+    outcome.independent
+      ? "web.tasks.taskReview.outcomePassed"
+      : "web.tasks.taskReview.outcomeClaimedPass",
+  );
 }
 
 function safeEvidenceHref(
@@ -425,6 +437,7 @@ function OutcomeEntry({
   outcome: TestedOutcome;
   scope: SceneNavigation | undefined;
 }) {
+  const t = useTranslations();
   return (
     <li className={css.outcomeRow}>
       <Who
@@ -434,7 +447,7 @@ function OutcomeEntry({
             <Name name={outcome.by.name} harness={outcome.by.harness} />
             <span className={css.outcomeMeta}>
               {" "}
-              · {outcomeVerdictLabel(outcome)}
+              · {outcomeVerdictLabel(t, outcome)}
               {outcome.at && ` · ${outcome.at}`}
             </span>
           </>
@@ -461,6 +474,7 @@ function Evidence({
   latest: boolean;
   onOpenEvidence?: (file: FileRecord) => void;
 }) {
+  const t = useTranslations();
   const scope = useContext(TaskNavigation);
   const { evidence, outcomes } = item;
   const file = evidence
@@ -533,9 +547,11 @@ function Evidence({
                     <span className={css.outcomeMeta}>
                       {" "}
                       ·{" "}
-                      {item.claimedOutcome === "fail"
-                        ? "Failed"
-                        : "Claimed pass"}
+                      {t(
+                        item.claimedOutcome === "fail"
+                          ? "web.tasks.taskReview.outcomeFailed"
+                          : "web.tasks.taskReview.outcomeClaimedPass",
+                      )}
                     </span>
                   </>
                 }
@@ -567,6 +583,7 @@ export function TestedRows({
   view: TaskView;
   onOpenEvidence?: (file: FileRecord) => void;
 }) {
+  const t = useTranslations();
   const latest = view.version === view.latestVersion;
   const [open, setOpen] = useState<string | null>(() =>
     view.initialTestedRow
@@ -589,7 +606,7 @@ export function TestedRows({
                 </span>
               </>
             }
-            meta={testedMeta(item)}
+            meta={testedMeta(t, item)}
             open={open === rowKey}
             onOpen={() => {
               setOpen(open === rowKey ? null : rowKey);
@@ -615,6 +632,7 @@ export function TestedContent({
   view: TaskView;
   onOpenEvidence?: (file: FileRecord) => void;
 }) {
+  const t = useTranslations();
   const recovery =
     view.checkRecovery &&
     (!view.canCheck || view.version !== view.checkRecovery.version)
@@ -625,7 +643,7 @@ export function TestedContent({
       <OutcomeLine
         outcome={{ kind: "refused", message: recovery.message }}
         action={{
-          label: "View latest version",
+          label: t("web.tasks.taskReview.viewLatestVersion"),
           onClick: () => {
             view.latest();
           },
@@ -638,7 +656,10 @@ export function TestedContent({
       <>
         {recoveryLine}
         <ul className={css.list}>
-          <StaticRow name="Tested" meta="None stated" />
+          <StaticRow
+            name={t("web.tasks.taskReview.testedLabel")}
+            meta={t("web.tasks.taskReview.noneStated")}
+          />
         </ul>
       </>
     );
@@ -673,10 +694,10 @@ export function uncheckedKey(view: TaskView) {
     : "web.tasks.notChecked";
 }
 
-function checksWords(view: TaskView) {
+function checksWords(t: Translate, view: TaskView) {
   return view.tested.length
-    ? (view.verifiedCount ?? checkedWords(view.tested))
-    : "None stated";
+    ? (view.verifiedCount ?? checkedWords(view.tested, t))
+    : t("web.tasks.taskReview.noneStated");
 }
 
 /** What Tested says in one line: the pips and how many items were checked. */
@@ -689,7 +710,7 @@ export function ChecksSummary({
 }) {
   const t = useTranslations();
   const unchecked = isUnchecked(view);
-  const words = unchecked ? t("web.tasks.notChecked") : checksWords(view);
+  const words = unchecked ? t("web.tasks.notChecked") : checksWords(t, view);
   // Only the line that opens the list changes; the list still says nothing was checked.
   const line = unchecked ? t(uncheckedKey(view)) : words;
   const figure = view.tested.length > 0 && !unchecked;
@@ -710,14 +731,16 @@ export function ChecksSummary({
   const summary = (
     <span className={tested.body}>
       {figure && <Pips items={view.tested} />}
-      {!view.tested.length && <span>Tested</span>}
+      {!view.tested.length && (
+        <span>{t("web.tasks.taskReview.testedLabel")}</span>
+      )}
       <bdi>{line}</bdi>
       {unchecked && <Icon icon={ChevronRight} />}
     </span>
   );
   const title = (
     <span className={tested.title}>
-      <span>Tested</span>
+      <span>{t("web.tasks.taskReview.testedLabel")}</span>
       <span className={tested.figure}>
         {figure && <Pips items={view.tested} />}
         {view.tested.length > 0 && <bdi>{words}</bdi>}
@@ -731,7 +754,11 @@ export function ChecksSummary({
           variant="ghost"
           size="touch"
           className={[tested.summary, className].filter(Boolean).join(" ")}
-          aria-label={view.tested.length > 0 ? `Tested, ${line}` : undefined}
+          aria-label={
+            view.tested.length > 0
+              ? t("web.tasks.taskReview.testedSummaryAria", { line })
+              : undefined
+          }
           aria-haspopup="dialog"
           onClick={() => {
             setOpen(true);
@@ -743,7 +770,7 @@ export function ChecksSummary({
           <PhoneSheetContent
             variant="question"
             size="tall"
-            title="Tested"
+            title={t("web.tasks.taskReview.testedLabel")}
             context={view.tested.length > 0 ? words : undefined}
             detail={
               <div className={tested.sheet}>
@@ -759,7 +786,9 @@ export function ChecksSummary({
                   view.openReview();
                 }}
               >
-                Review version {String(view.version)}
+                {t("web.tasks.taskReview.reviewVersion", {
+                  version: view.version,
+                })}
               </PhoneSheetAction>
             ) : null}
           </PhoneSheetContent>
@@ -774,7 +803,11 @@ export function ChecksSummary({
           <Button
             variant="ghost"
             className={[tested.summary, className].filter(Boolean).join(" ")}
-            aria-label={view.tested.length > 0 ? `Tested, ${line}` : undefined}
+            aria-label={
+              view.tested.length > 0
+                ? t("web.tasks.taskReview.testedSummaryAria", { line })
+                : undefined
+            }
           />
         }
       >

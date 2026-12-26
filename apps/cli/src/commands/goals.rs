@@ -99,7 +99,6 @@ async fn not_yet_named(
     let (space, goal) = goal_named(store, target).await?;
     not_yet((&space, &goal), None, choice).await
 }
-
 async fn confirm_named(
     store: &Store,
     target: &GoalReference,

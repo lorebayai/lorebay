@@ -1,6 +1,6 @@
 use std::slice::from_ref;
 
-use lorebay_messages::message;
+use lorebay_messages::{Value, message};
 use sea_orm::{ActiveModelTrait, DatabaseTransaction, DbErr, IntoActiveModel};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
@@ -29,6 +29,7 @@ use super::{
     CancelTaskInput, ParentTask, TASK_REASON_MAX_CHARACTERS, TaskError, TaskNote, TaskReason,
     TaskResultInput, TaskState, TaskTarget, TaskTextError, TaskTitle, TaskWrite,
 };
+use crate::StoredReason;
 use crate::entity::space_task as task;
 use crate::operation::boxed;
 use crate::repository::TaskRepository;
@@ -98,6 +99,8 @@ pub struct TaskFailureInput {
 #[builder(field_defaults(setter(into)))]
 pub struct TaskFailure {
     pub reason: String,
+    pub reason_code: Option<String>,
+    pub reason_values: Option<serde_json::Value>,
     pub source: TaskFailureSource,
     pub tried: Option<String>,
     pub needs: Option<String>,
@@ -365,7 +368,13 @@ async fn apply_ending(
         }
         TaskEnding::Failed(failure) => {
             let reason = apply_failure(task, failure, key, sanitizer)?;
-            change_state(task, TaskState::Failed, Some(reason), caller, now)?;
+            change_state(
+                task,
+                TaskState::Failed,
+                Some(StoredReason::Words(reason)),
+                caller,
+                now,
+            )?;
             Ok(None)
         }
     }
@@ -468,7 +477,7 @@ pub(super) async fn apply_cancel(
     path_space: Option<&str>,
     row: &mut task::Model,
     (reason, side_effects, cleaner): (TaskCancelReason, Option<TaskNote>, &mut TextSanitizer),
-) -> Result<String, TaskError> {
+) -> Result<StoredReason, TaskError> {
     let key = format_key(KeyKind::Task, row.number);
     match reason {
         TaskCancelReason::Agent { code, words, of } => {
@@ -519,7 +528,7 @@ pub(super) async fn apply_cancel(
             row.cancel_words = None;
             row.cancel_of = None;
             row.side_effects = None;
-            Ok(words.into())
+            Ok(StoredReason::Words(words.into()))
         }
     }
 }
@@ -620,15 +629,22 @@ async fn cancel_phrase(
     row: &task::Model,
     code: TaskCancelCode,
     duplicate_of: Option<i64>,
-) -> Result<String, TaskError> {
+) -> Result<StoredReason, TaskError> {
     match code {
-        TaskCancelCode::NotNeeded => Ok("not needed".to_owned()),
-        TaskCancelCode::Duplicate => Ok(format!(
-            "duplicate of {}",
-            format_key(
-                KeyKind::Task,
-                duplicate_of.ok_or_else(invalid_duplicate_of)?,
-            )
+        TaskCancelCode::NotNeeded => Ok(StoredReason::coded(
+            "work_end.not_needed",
+            message!(messages, "work-end-not-needed"),
+        )),
+        TaskCancelCode::Duplicate => Ok(StoredReason::coded(
+            "work_end.duplicate",
+            message!(
+                messages,
+                "work-end-duplicate",
+                task = Value::Text(format_key(
+                    KeyKind::Task,
+                    duplicate_of.ok_or_else(invalid_duplicate_of)?
+                ))
+            ),
         )),
         TaskCancelCode::WontDo => {
             let agent_id = require_stored_id(caller.agent()?)?;
@@ -641,7 +657,10 @@ async fn cancel_phrase(
             let name = agent_name(&names, agent_id)?;
             let suffix = " won't do this";
             let bounded = bounded_reason_name(&name, TASK_REASON_MAX_CHARACTERS - suffix.len());
-            Ok(format!("{bounded}{suffix}"))
+            Ok(StoredReason::coded(
+                "work_end.wont_do",
+                message!(messages, "work-end-wont-do", agent = Value::Text(bounded)),
+            ))
         }
         TaskCancelCode::Stopped => {
             let mut names =
@@ -651,7 +670,10 @@ async fn cancel_phrase(
                 .ok_or_else(|| DbErr::Type("Missing caller person name".into()))?;
             let prefix = "stopped by ";
             let bounded = bounded_reason_name(&name, TASK_REASON_MAX_CHARACTERS - prefix.len());
-            Ok(format!("{prefix}{bounded}"))
+            Ok(StoredReason::coded(
+                "work_end.stopped",
+                message!(messages, "work-end-stopped", name = Value::Text(bounded)),
+            ))
         }
     }
 }

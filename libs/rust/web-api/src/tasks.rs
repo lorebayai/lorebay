@@ -877,6 +877,10 @@ pub(crate) struct VerifyTaskResponse {
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct TaskFailureResponse {
     reason: String,
+    #[schema(required = true)]
+    reason_code: Option<String>,
+    #[schema(required = true)]
+    reason_values: Option<serde_json::Value>,
     source: ApiTaskFailureSource,
     #[schema(required = true)]
     tried: Option<String>,
@@ -1026,6 +1030,10 @@ pub(crate) struct TaskSummaryResponse {
     holder: Option<String>,
     #[schema(required = true)]
     state_reason: Option<String>,
+    #[schema(required = true)]
+    state_reason_code: Option<String>,
+    #[schema(required = true)]
+    state_reason_values: Option<serde_json::Value>,
     #[schema(required = true)]
     planner: Option<String>,
     #[schema(required = true)]
@@ -1970,6 +1978,8 @@ impl From<TaskFailure> for TaskFailureResponse {
     fn from(failure: TaskFailure) -> Self {
         Self::builder()
             .reason(failure.reason)
+            .reason_code(failure.reason_code)
+            .reason_values(failure.reason_values)
             .source(failure.source)
             .tried(failure.tried)
             .needs(failure.needs)
@@ -2208,6 +2218,8 @@ impl TryFrom<TaskSummary> for TaskSummaryResponse {
             .holder_id(task.holder_id)
             .holder(task.holder)
             .state_reason(task.state_reason)
+            .state_reason_code(task.state_reason_code)
+            .state_reason_values(task.state_reason_values)
             .planner(task.planner)
             .planner_agent_id(task.planner_agent_id)
             .planner_agent_name(task.planner_agent_name)

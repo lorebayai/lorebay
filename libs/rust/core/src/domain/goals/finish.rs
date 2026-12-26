@@ -14,6 +14,7 @@ use super::pursuit::{end_pursuits, pursuer_name, queue_pursuer_notice};
 use super::read::render;
 use super::words::{goal_achieved_reason, goal_dropped_reason, queue_goal_task_notices};
 use super::{GoalDrop, GoalError, GoalWrite};
+use crate::StoredReason;
 use crate::domain::key::{KeyKind, format_key};
 use crate::domain::people::people_names;
 use crate::domain::space_access::SpaceAccessError;
@@ -191,7 +192,7 @@ pub(super) async fn end_goal(
     );
     let reason = ending_reason(write, caller, row, &ending).await?;
     if let Some((_, pursuit)) = &pursuer {
-        let groups = BTreeMap::from([(reason.as_str(), vec![pursuit])]);
+        let groups = BTreeMap::from([(&reason, vec![pursuit])]);
         end_pursuits(write, &caller.tenant_id, &groups, now).await?;
         queue_pursuer_notice(write, caller, ending.notice(), (pursuit, None), now)?;
     }
@@ -236,7 +237,7 @@ async fn ending_reason(
     caller: &Caller,
     goal: &space_goal::Model,
     ending: &Ending,
-) -> Result<String, GoalError> {
+) -> Result<StoredReason, GoalError> {
     if matches!(ending, Ending::Achieved) {
         return Ok(goal_achieved_reason(&goal_key(goal)));
     }
@@ -246,9 +247,7 @@ async fn ending_reason(
         &[caller.person_id().to_owned()],
     )
     .await?;
-    let dropper = names
-        .get(caller.person_id())
-        .map_or("a former member", String::as_str);
+    let dropper = names.get(caller.person_id()).map(String::as_str);
     Ok(goal_dropped_reason(&goal_key(goal), dropper))
 }
 
@@ -338,7 +337,7 @@ async fn cancel_and_notify_open_tasks(
     write: &mut Write<'_>,
     caller: &Caller,
     goal: &space_goal::Model,
-    (open, reason): (Vec<space_task::Model>, String),
+    (open, reason): (Vec<space_task::Model>, StoredReason),
     now_ms: i64,
 ) -> Result<(), GoalError> {
     let (mut planned, mut held, mut below) = (Vec::new(), Vec::new(), Vec::new());
@@ -412,6 +411,8 @@ pub(super) async fn save_canceled_tasks(
     let update = space_task::ActiveModel {
         state: Set(sample.state.clone()),
         state_reason: Set(sample.state_reason.clone()),
+        state_reason_code: Set(sample.state_reason_code.clone()),
+        state_reason_values: Set(sample.state_reason_values.clone()),
         state_changed_by: Set(sample.state_changed_by),
         state_changed_agent_id: Set(sample.state_changed_agent_id),
         state_changed_at: Set(sample.state_changed_at),

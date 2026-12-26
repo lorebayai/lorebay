@@ -21,6 +21,7 @@ export function TaskFilesTab({
       onNavigate={view.navigate}
       phone={view.phone}
       sceneWord={view.scene.word}
+      sceneStatus={view.scene.status}
     />
   );
 }

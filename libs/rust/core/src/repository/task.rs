@@ -27,6 +27,7 @@ use super::{
     DepartureSpaces, NameKind, RESULT_BATCH, SearchNameRepository, TaskBlockerRepository,
     TaskKnowledgeRepository,
 };
+use crate::StoredReason;
 use crate::domain::id::decode_task_id;
 use crate::domain::key::{KeyKind, parse_key};
 use crate::domain::stored::{stored_id, stored_time};
@@ -1019,24 +1020,43 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
 
     pub async fn end_departed_tasks(
         &self,
-        reasons: &BTreeMap<&str, Vec<Uuid>>,
+        reasons: &BTreeMap<&StoredReason, Vec<Uuid>>,
         model: ActiveModel,
         return_to_planner: bool,
     ) -> Result<(), DbErr> {
         if reasons.is_empty() {
             return Ok(());
         }
-        let mut query = Entity::update_many()
-            .set(model)
-            .col_expr(
-                Column::StateReason,
-                super::grouped_reason(Column::Id, Column::StateReason, reasons),
-            )
-            .filter(Column::Id.is_in(reasons.values().flatten().copied()));
-        if return_to_planner {
-            query = query.col_expr(Column::PersonId, Expr::col(Column::PlannerPersonId));
+        for batch in super::reason_batches(reasons) {
+            let mut query = Entity::update_many()
+                .set(model.clone())
+                .col_expr(
+                    Column::StateReason,
+                    super::grouped_reason(Column::Id, Column::StateReason, &batch, |reason| {
+                        reason.columns().0.into()
+                    }),
+                )
+                .col_expr(
+                    Column::StateReasonCode,
+                    super::grouped_reason(Column::Id, Column::StateReasonCode, &batch, |reason| {
+                        reason.columns().1.into()
+                    }),
+                )
+                .col_expr(
+                    Column::StateReasonValues,
+                    super::grouped_reason(
+                        Column::Id,
+                        Column::StateReasonValues,
+                        &batch,
+                        |reason| reason.columns().2.into(),
+                    ),
+                )
+                .filter(Column::Id.is_in(batch.values().flatten().copied()));
+            if return_to_planner {
+                query = query.col_expr(Column::PersonId, Expr::col(Column::PlannerPersonId));
+            }
+            query.exec(self.connection).await?;
         }
-        query.exec(self.connection).await?;
         Ok(())
     }
 

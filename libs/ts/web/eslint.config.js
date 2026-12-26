@@ -6,11 +6,11 @@ import { restrictedImports, typescriptConfig } from "../../../eslint.base.js";
 
 // TODO(#1423): each screen conversion deletes its lines; remove this list when empty.
 const unconverted = [
-  "src/views/spaces/comments/**",
   //
-  "src/views/spaces/tasks/{task-page,tasks-board}/**",
   //
-  "src/next/pages/{task,task-*,tasks,tasks-data,tasks-loading,tasks-people}.ts{,x}",
+  //
+  //
+  //
   //
   //
   "src/views/spaces/requests/*.{ts,tsx}",

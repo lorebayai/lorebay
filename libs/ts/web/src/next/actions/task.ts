@@ -82,24 +82,33 @@ export async function cancelTaskAction(
   const checked = cancelSchema.safeParse(input);
   if (!checked.success) return { ok: false, code: "rejected" };
   const { idempotencyKey, ...cancel } = checked.data;
-  const result = await answerAction(async () => {
-    await requireViewer(await requestAddress());
-    if (!isReleased("space_pages", await readReleasedSurfaces()))
-      throw new WebApiError(
-        403,
-        "access.denied",
-        "problem",
-        "This task is unavailable.",
+  const result = await answerAction(
+    async () => {
+      await requireViewer(await requestAddress());
+      if (!isReleased("space_pages", await readReleasedSurfaces())) {
+        const error = new WebApiError(
+          403,
+          "access.denied",
+          "problem",
+          "This task is unavailable.",
+        );
+        error.messageKey = "web.tasks.taskPage.unavailable";
+        throw error;
+      }
+      const task = await call(
+        cancelTask,
+        { ...cancel, confirm: true },
+        { idempotencyKey },
       );
-    const task = await call(
-      cancelTask,
-      { ...cancel, confirm: true },
-      { idempotencyKey },
-    );
-    if (task.outcome !== "done" || task.state !== "canceled")
-      throw new WebApiError(422, "server.invalid_answer", "invalid_answer");
-    return task;
-  }, "Lorebay couldn't get the result of this change. Try again.");
+      if (task.outcome !== "done" || task.state !== "canceled")
+        throw new WebApiError(422, "server.invalid_answer", "invalid_answer");
+      return task;
+    },
+    {
+      detail: "Lorebay couldn't get the result of this change. Try again.",
+      messageKey: "web.tasks.taskPage.changeUnavailable",
+    },
+  );
   if (result.ok) return result;
   return {
     ok: false,
@@ -162,14 +171,20 @@ export async function markTaskOpenedAction(
   const checked = openedSchema.safeParse(input);
   if (!checked.success) return { ok: false, code: "rejected" };
   const { namespaceId: namespace, task } = checked.data;
-  return answerAction(async () => {
-    await requireViewer(await requestAddress());
-    if (!isReleased("inbox", await readReleasedSurfaces())) return 0;
-    const answer = await call(
-      markInboxRead,
-      { namespace, task },
-      { idempotencyKey: newIdempotencyKey() },
-    );
-    return answer.marked;
-  }, "Lorebay couldn’t mark this result read.");
+  return answerAction(
+    async () => {
+      await requireViewer(await requestAddress());
+      if (!isReleased("inbox", await readReleasedSurfaces())) return 0;
+      const answer = await call(
+        markInboxRead,
+        { namespace, task },
+        { idempotencyKey: newIdempotencyKey() },
+      );
+      return answer.marked;
+    },
+    {
+      detail: "Lorebay couldn’t mark this result read.",
+      messageKey: "web.tasks.taskPage.markReadUnavailable",
+    },
+  );
 }

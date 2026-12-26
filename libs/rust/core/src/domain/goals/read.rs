@@ -387,7 +387,9 @@ pub(super) async fn render(
         terms,
         health,
         pursuer,
-        released: pursuit.as_ref().and_then(|latest| latest.released(&row)),
+        released: pursuit
+            .as_ref()
+            .and_then(|latest| latest.released(&row, &state.settings().catalogs)),
         verifiers,
         next_update_due: None,
         waiting,
