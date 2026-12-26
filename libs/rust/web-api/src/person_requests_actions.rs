@@ -629,7 +629,7 @@ impl Action {
                 Self::NotMe(serde_json::from_value(body).map_err(error)?)
             }
             WriteOperation::AskQuestion => Self::Ask(serde_json::from_value(body).map_err(error)?),
-            WriteOperation::AskApproval if body.get("operation").is_some() => {
+            WriteOperation::AskApproval if body.get("operation").is_some_and(|v| !v.is_null()) => {
                 Self::AskControl(serde_json::from_value(body).map_err(error)?)
             }
             WriteOperation::AskApproval => {
@@ -954,6 +954,15 @@ async fn prepare_action(
     // Core judges every other caller, since a person's own agent may decide for them.
     if operation == WriteOperation::AskApproval {
         caller.agent()?;
+    }
+    if matches!(target, ActionTarget::NamespaceAsk)
+        && body.get("operation").is_none_or(Value::is_null)
+    {
+        return Err(ApiProblem::invalid(
+            "operation",
+            "required",
+            message!(core_messages, "core-validation-failed-control-operation"),
+        ));
     }
     let action = Action::parse(operation, body.clone())?;
     action.validate(caller)?;

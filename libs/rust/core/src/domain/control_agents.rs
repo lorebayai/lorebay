@@ -12,14 +12,15 @@ use super::control_operations::{current_space, lock_request_and_space, parse, ro
 use super::request_routing::lock_control_caller;
 use super::space_access::{READ_ROLES, check_space_membership};
 use super::stored::stored_id;
+use super::tenants::TenantError;
 use crate::entity::member;
 use crate::repository::MemberRepository;
 use crate::{
     AgentMemberTarget, AgentMembershipError, CallTarget, Caller, CallerError, ControlOperation,
     ControlRequest, PersonRequestEntry, PersonRequestError, Refusal, RefusalKind, ResolveAsk,
-    ResolvedAsk, SpaceRole, TextSanitizer, Verdict, Write, WriteOperation,
-    agent_departure_approval_values, find_agent_member, lock_agent_control_departure,
-    qualified_agent_name,
+    ResolvedAsk, ServerWordPlace, ServerWordsInput, SpaceRole, TextSanitizer, Verdict, Write,
+    WriteOperation, agent_departure_approval_values, find_agent_member,
+    lock_agent_control_departure, qualified_agent_name,
 };
 
 pub(super) struct RemoveAgent;
@@ -74,7 +75,23 @@ impl ControlOperation for RemoveAgent {
                     .iter()
                     .any(|permission| permission == "manage_agents")
             {
-                return Err(crate::SpaceAccessError::PermissionRequired.into());
+                let sentence = write.state().settings().server_words.render(
+                    ServerWordPlace::SponsorOnlyAgentControl,
+                    &ServerWordsInput::builder()
+                        .agent("the agent")
+                        .sponsor("their person")
+                        .tenant("this organization")
+                        .action("remove")
+                        .build(),
+                );
+                return Err(CallerError::Refused(
+                    Refusal::builder()
+                        .kind(RefusalKind::Rule)
+                        .code("access.role_not_allowed")
+                        .sentence(sentence)
+                        .build(),
+                )
+                .into());
             }
             Ok(CallTarget::Space(space))
         }
@@ -145,7 +162,22 @@ impl ControlOperation for RemoveAgent {
             let values = agent_departure_approval_values(write, ask.approver, &departure)
                 .await
                 .map_err(agent_error)?;
-            let name = member.agent_name.unwrap_or_default();
+            let sponsor_name = if member.account_id.to_string() != ask.approver.person_id {
+                crate::person_by_id(
+                    write.transaction(),
+                    &ask.approver.tenant_id,
+                    &member.account_id.to_string(),
+                )
+                .await
+                .map_err(tenant_error)?
+                .map(|person| person.name)
+            } else {
+                None
+            };
+            let name = qualified_agent_name(
+                member.agent_name.as_deref().unwrap_or_default(),
+                sponsor_name.as_deref(),
+            );
             Ok(ResolvedAsk::builder()
                 .arguments(arguments)
                 .prompt(format!("Remove {name} from {}", ask.space_name))
@@ -203,7 +235,7 @@ impl ControlOperation for RemoveAgent {
                 &stored.person_id.to_string(),
             )
             .await
-            .map_err(anyhow::Error::from)?;
+            .map_err(tenant_error)?;
             let sponsor = person
                 .as_ref()
                 .filter(|_| {
@@ -327,6 +359,23 @@ pub(super) fn agent_error(error: AgentMembershipError) -> PersonRequestError {
             Refusal::builder()
                 .kind(RefusalKind::Rule)
                 .code("not_found.generic")
+                .sentence(other.message())
+                .build(),
+        )
+        .into(),
+    }
+}
+
+fn tenant_error(error: TenantError) -> PersonRequestError {
+    match error {
+        TenantError::Caller(error) => error.into(),
+        TenantError::Database(error) => error.into(),
+        TenantError::Internal(error) => error.into(),
+        TenantError::NotFound => PersonRequestError::NotFound,
+        other => CallerError::Refused(
+            Refusal::builder()
+                .kind(RefusalKind::Conflict)
+                .code(other.code())
                 .sentence(other.message())
                 .build(),
         )
