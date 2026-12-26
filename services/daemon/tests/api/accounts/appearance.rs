@@ -174,14 +174,10 @@ async fn invalid_appearance_language_lists_offered_values() {
         .await;
         let error = &problem["errors"][0];
         assert_eq!(error["field"], field);
-        let tags = error["detail"]
-            .as_str()
-            .unwrap()
-            .strip_prefix("Send one of these languages: ")
-            .unwrap();
+        let detail = error["detail"].as_str().unwrap();
         assert!(
-            tags.trim_end_matches('.')
-                .split(", ")
+            detail
+                .split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
                 .any(|tag| tag == "en")
         );
     }

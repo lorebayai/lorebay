@@ -363,8 +363,7 @@ function AccountLanguageForm({
       refresh();
     }
   }, [state, refresh]);
-  const refusal =
-    state && !state.ok && state.locale === locale ? state : undefined;
+  const refusal = state && !state.ok ? state : undefined;
   return (
     <LanguageForm
       options={options}
@@ -374,8 +373,10 @@ function AccountLanguageForm({
       offline={offline}
       refusal={
         !pending && refusal
-          ? (refusalText(t, refusal) ??
-            t("web.account.appearance.languageRefused"))
+          ? (refusalText(t, {
+              messageKey: refusal.messageKey,
+              detail: refusal.locale === locale ? refusal.detail : undefined,
+            }) ?? t("web.account.appearance.languageRefused"))
           : undefined
       }
     >
