@@ -282,7 +282,7 @@ export function DirectoryStory({
     href: string,
   ) {
     const scope = href;
-    const collection = session.findings.collection(scope);
+    const collection = session.findings.collection(space.id);
     const baseline = listGoalFixtures("default", false, space.id, viewer.name);
     const supported = scope === `${orgPath}/${space.id}` ? baseline : [];
     const records =

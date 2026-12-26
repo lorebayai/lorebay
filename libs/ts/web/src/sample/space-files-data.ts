@@ -402,7 +402,7 @@ export const files: LibraryFile[] = [
     pinned: 2,
     evidence: "Plan limits match the shipped plan sheet",
     checkLink: {
-      goalId: "G-1",
+      goalId: "gid-crew-launch",
       checkId: "C-1",
       wordingVersion: "1",
       version: 2,
@@ -505,7 +505,7 @@ export const files: LibraryFile[] = [
     access: { kind: "reported", reporter: "Ana", ask: "Sam", date: "Nov 18" },
     evidence: "Eight launch assets checked",
     checkLink: {
-      goalId: "G-1",
+      goalId: "gid-crew-launch",
       checkId: "C-2",
       wordingVersion: "1",
       version: 1,
@@ -683,49 +683,49 @@ const coverageFiles = [
   {
     id: "pricing-rules",
     title: "Pricing rules by plan",
-    goalId: "G-4",
+    goalId: "gid-crew-pricing-target",
     checkId: "C-1",
   },
   {
     id: "coupon-export",
     title: "Retired coupon export",
-    goalId: "G-4",
+    goalId: "gid-crew-pricing-target",
     checkId: "C-2",
   },
   {
     id: "pricing-page-check",
     title: "Pricing page rules check",
-    goalId: "G-4",
+    goalId: "gid-crew-pricing-target",
     checkId: "C-3",
   },
   {
     id: "pricing-load-trace",
     title: "Pricing page load trace",
-    goalId: "G-4",
+    goalId: "gid-crew-pricing-target",
     checkId: "C-4",
   },
   {
     id: "pricing-page-draft",
     title: "Pricing page draft",
-    goalId: "G-4",
+    goalId: "gid-crew-pricing-target",
     checkId: "C-5",
   },
   {
     id: "webinar-run-sheet",
     title: "Webinar run sheet",
-    goalId: "G-5",
+    goalId: "gid-crew-webinar",
     checkId: "C-1",
   },
   {
     id: "webinar-demo-outline",
     title: "Webinar demo outline",
-    goalId: "G-5",
+    goalId: "gid-crew-webinar",
     checkId: "C-2",
   },
   {
     id: "webinar-faq",
     title: "Webinar FAQ",
-    goalId: "G-5",
+    goalId: "gid-crew-webinar",
     checkId: "C-3",
   },
 ].map(({ goalId, checkId, ...record }) =>
@@ -837,7 +837,7 @@ export function filesCheckEvidence(
   const active = records.filter(
     ({ finished, health }) => !finished && health !== "Proposed",
   );
-  const byId = new Map(active.map((goal) => [goal.key, goal]));
+  const byId = new Map(active.map((goal) => [goal.id, goal]));
   const byHref = new Map(active.map((goal) => [goal.href, goal]));
   const associations: EvidenceAssociation[] = [];
   const selected = new Map<string, EvidenceAssociation>();
@@ -847,15 +847,16 @@ export function filesCheckEvidence(
     const { record } = stored;
     const copies = stored.versions.filter(({ deleted }) => !deleted);
     const latest = Math.max(...copies.map(({ number }) => number));
-    const owner = byHref.get(
-      stored.details?.goal?.href ?? stored.checkGoalHref ?? "",
-    );
+    const boundGoalId = stored.details?.goal?.id ?? stored.checkGoalId;
+    const owner = boundGoalId
+      ? byId.get(boundGoalId)
+      : byHref.get(stored.details?.goal?.href ?? stored.checkGoalHref ?? "");
     for (const copy of copies) {
       if (copy.restoredFrom !== undefined) continue;
       const link = copy.checkLink;
       const references = owner
         ? (copy.checkIds ?? []).map((checkId) => ({
-            goalId: owner.key,
+            goalId: owner.id,
             checkId,
             wordingVersion: "1",
           }))
@@ -871,7 +872,7 @@ export function filesCheckEvidence(
           (check.wordingVersion ?? "1") !== reference.wordingVersion
         )
           continue;
-        const key = goal.key + ":" + check.id;
+        const key = goal.id + ":" + check.id;
         if (seen.has(key)) continue;
         seen.add(key);
         const item = linkedEvidence(
@@ -962,7 +963,7 @@ export function allFiles(worst: boolean, covered: boolean) {
           ? {
               ...record,
               checkLink: {
-                goalId: "G-1",
+                goalId: "gid-crew-launch",
                 checkId: "C-2",
                 wordingVersion: "1",
                 version: 1,

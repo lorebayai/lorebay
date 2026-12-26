@@ -30,7 +30,11 @@ const previewFile = requiredFixture(
   world.files.find(({ id }) => id === "crew-launch-preview"),
   "Crew launch preview",
 );
-const goal = { title: crew.name, href: goalAddress(crew.id, "G-1") };
+const goal = {
+  id: "gid-crew-launch",
+  title: crew.name,
+  href: goalAddress(crew.id, "G-1"),
+};
 const task = {
   title: "Crew FAQ and emails",
   key: "T-19",

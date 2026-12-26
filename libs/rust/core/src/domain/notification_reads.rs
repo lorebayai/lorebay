@@ -123,7 +123,8 @@ pub struct RelayDecisionRead {
     pub agent_id: Uuid,
     pub lines: Vec<String>,
     pub space_id: Uuid,
-    pub subject: String,
+    /// The decision as recorded; `None` where it has no words.
+    pub subject: Option<String>,
 }
 
 impl InboxScope {
@@ -475,8 +476,7 @@ impl BatchState {
             .resolution_decision
             .as_deref()
             .filter(|s| !s.trim().is_empty())
-            .unwrap_or("Decision recorded")
-            .to_owned();
+            .map(str::to_owned);
         let lines: Vec<_> = [r.prompt.as_deref(), r.resolution_text.as_deref()]
             .into_iter()
             .flatten()
