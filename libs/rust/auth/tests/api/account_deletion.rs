@@ -22,7 +22,8 @@ use lorebay_auth::{
     previous_account_addresses_in, remove_expired_credentials,
 };
 use lorebay_core::{
-    ActorChannel, Allowance, Caller, CallerError, CliSignInEndReason, Entitlements,
+    ACCOUNT_DELETION_STARTED, AccountCall, ActorChannel, AllowAll, Allowance, CallContext,
+    CallOperation, Caller, CallerError, CallerPolicy, CliSignInEndReason, Entitlements,
     EntitlementsCapabilities, ExportError, ExportRead, ExportScope, ExportState, FileStreams,
     FreedBytes, Limit, LimitSubject, NewGoal, NewGoalCheck, NewSpace, OperationWriteRecord,
     OrgRole, PageOptions, Preview, RecordRef, Refs, Refusal, RefusalKind, RoleChange,
@@ -3463,4 +3464,287 @@ async fn seed_org_ctx(h: &AuthHarness, id: Uuid, slug: &str) -> Result<OrgCtx> {
         .run_write(async |w| set_personal_context(w, &c, &sp.slug, i).await)
         .await?;
     Ok((s, c, sp.slug))
+}
+
+#[tokio::test]
+async fn delete_account_route_takes_a_fresh_sign_in_and_starts_once() -> Result<()> {
+    with_database(async |db| {
+        let h = database_account_harness(db, None).await?;
+        let state = h.state.clone();
+        create_password_account(h.store.as_ref(), "alice", "test-password").await?;
+        let sess = create_browser_session(&state, "alice").await?;
+        let tok = token(&sess)?;
+        let key = Uuid::now_v7().to_string();
+
+        let stale = auth_request_with_headers(
+            &state,
+            (Method::DELETE, "/me/account"),
+            json!({"confirm": "alice"}),
+            Some(tok),
+            &[("Idempotency-Key", key.as_str())],
+        )
+        .await?;
+        let stale_body = response_json(stale, StatusCode::FORBIDDEN).await?;
+        assert_eq!(stale_body["code"], "session.fresh_sign_in_required");
+        let challenge = stale_body["challenge"]
+            .as_str()
+            .context("fresh challenge")?;
+
+        let fresh = auth_request_with_headers(
+            &state,
+            (Method::POST, "/me/sessions"),
+            json!({
+                "method": "password",
+                "login": "alice",
+                "password": "test-password",
+                "fresh_challenge": challenge,
+            }),
+            None,
+            &[(
+                "Lorebay-Device",
+                "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
+            )],
+        )
+        .await?;
+        let fresh_body = response_json(fresh, StatusCode::CREATED).await?;
+        let fresh_tok = fresh_body["access_token"].as_str().context("fresh token")?;
+
+        h.take_records();
+        let deleted = auth_request_with_headers(
+            &state,
+            (Method::DELETE, "/me/account"),
+            json!({"confirm": "alice"}),
+            Some(fresh_tok),
+            &[("Idempotency-Key", key.as_str())],
+        )
+        .await?;
+        let started = response_json(deleted, StatusCode::OK).await?;
+        assert_eq!(started["outcome"], "done");
+        let records = h.take_records();
+        assert_eq!(
+            records
+                .iter()
+                .flatten()
+                .filter(|record| record.event_kind == Some(ACCOUNT_DELETION_STARTED))
+                .count(),
+            1
+        );
+
+        let replay = auth_request_with_headers(
+            &state,
+            (Method::DELETE, "/me/account"),
+            json!({"confirm": "alice"}),
+            Some(fresh_tok),
+            &[("Idempotency-Key", key.as_str())],
+        )
+        .await?;
+        let replay_body = response_json(replay, StatusCode::UNAUTHORIZED).await?;
+        assert_eq!(replay_body["code"], "caller.account_deleted");
+        Ok(())
+    })
+    .await
+}
+
+struct RefuseDeletePolicy;
+
+impl CallerPolicy for RefuseDeletePolicy {
+    fn permissions<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        caller: &'a Caller,
+    ) -> BoxFuture<'a, Result<Vec<String>>> {
+        AllowAll.permissions(transaction, caller)
+    }
+
+    fn allow_account<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        call: &'a AccountCall,
+    ) -> BoxFuture<'a, Result<Allowance>> {
+        let answer = if call.operation == CallOperation::Write(WriteOperation::DeleteAccount) {
+            Allowance::Refused(
+                Refusal::builder()
+                    .kind(RefusalKind::Rule)
+                    .code("host.policy_refused")
+                    .sentence("Host policy blocked deletion.")
+                    .build(),
+            )
+        } else {
+            Allowance::Allowed
+        };
+        Box::pin(async move { Ok(answer) })
+    }
+
+    fn allow<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        call: &'a CallContext<'a>,
+    ) -> BoxFuture<'a, Result<Allowance>> {
+        CallerPolicy::allow(&AllowAll, transaction, call)
+    }
+}
+
+struct RefuseDeleteEntitlements;
+
+impl Entitlements for RefuseDeleteEntitlements {
+    fn capabilities(&self) -> EntitlementsCapabilities {
+        EntitlementsCapabilities::builder()
+            .limits_shown(false)
+            .operations(&[WriteOperation::DeleteAccount][..])
+            .build()
+    }
+
+    fn allow<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        ask: &'a WriteAsk<'_>,
+    ) -> BoxFuture<'a, Result<Allowance>> {
+        let answer = if ask.operation == WriteOperation::DeleteAccount
+            && matches!(ask.subject, Some(WriteSubject::Account(_)))
+        {
+            Allowance::Refused(
+                Refusal::builder()
+                    .kind(RefusalKind::Conflict)
+                    .code("host.rule_refused")
+                    .sentence("Host write rule blocked deletion.")
+                    .build(),
+            )
+        } else {
+            Allowance::Allowed
+        };
+        Box::pin(async move { Ok(answer) })
+    }
+
+    fn audit_enabled<'a>(
+        &'a self,
+        _connection: &'a DatabaseExecutor<'a>,
+        _tenant_id: Uuid,
+        _at: chrono::DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<bool>> {
+        Box::pin(async { Ok(false) })
+    }
+
+    fn preview<'a>(
+        &'a self,
+        _conn: &'a DatabaseExecutor<'a>,
+        _ask: &'a WriteAsk<'_>,
+    ) -> BoxFuture<'a, Result<Preview>> {
+        let refusal = Refusal::builder()
+            .kind(RefusalKind::Conflict)
+            .code("host.rule_refused")
+            .sentence("Host write rule blocked deletion.")
+            .build();
+        Box::pin(async move {
+            Ok(Preview {
+                lines: Vec::new(),
+                refusal: Some(refusal),
+            })
+        })
+    }
+
+    fn limits<'a>(
+        &'a self,
+        _conn: &'a DatabaseExecutor<'a>,
+        _subject: LimitSubject<'_>,
+    ) -> BoxFuture<'a, Result<Vec<Limit>>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    fn check_store<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        _store: &'a StoreAsk<'a>,
+    ) -> BoxFuture<'a, Result<Allowance>> {
+        Box::pin(async { Ok(Allowance::Allowed) })
+    }
+
+    fn settle_store<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        _store_id: Uuid,
+        _size: Option<u64>,
+        _origin: StorageOrigin,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn free_bytes<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        _freed: &'a [FreedBytes],
+        _origin: StorageOrigin,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+#[tokio::test]
+async fn delete_account_obeys_the_server_rules() -> Result<()> {
+    with_database(async |db| {
+        let h = database_account_harness(db, None).await?;
+        let base = h.state.clone();
+        create_password_account(h.store.as_ref(), "alice", "test-password").await?;
+        let sess = create_browser_session(&base, "alice").await?;
+        let tok = token(&sess)?;
+        let key_a = Uuid::now_v7().to_string();
+        let key_b = Uuid::now_v7().to_string();
+
+        let policy_state = h.with_policy(&base, Arc::new(RefuseDeletePolicy))?;
+        h.take_records();
+        let refused = auth_request_with_headers(
+            &policy_state,
+            (Method::DELETE, "/me/account"),
+            json!({"confirm": "alice"}),
+            Some(tok),
+            &[("Idempotency-Key", key_a.as_str())],
+        )
+        .await?;
+        assert_eq!(
+            response_json(refused, StatusCode::FORBIDDEN).await?["code"],
+            "host.policy_refused"
+        );
+        assert!(h.take_records().is_empty());
+        assert_eq!(
+            auth_request(
+                &policy_state,
+                Method::GET,
+                "/me/profile",
+                Value::Null,
+                Some(tok)
+            )
+            .await?
+            .status(),
+            StatusCode::OK
+        );
+
+        let ent_state = h.with_entitlements(&base, Arc::new(RefuseDeleteEntitlements))?;
+        h.take_records();
+        let refused = auth_request_with_headers(
+            &ent_state,
+            (Method::DELETE, "/me/account"),
+            json!({"confirm": "alice"}),
+            Some(tok),
+            &[("Idempotency-Key", key_b.as_str())],
+        )
+        .await?;
+        assert_eq!(
+            response_json(refused, StatusCode::CONFLICT).await?["code"],
+            "host.rule_refused"
+        );
+        assert!(h.take_records().is_empty());
+        assert_eq!(
+            auth_request(
+                &ent_state,
+                Method::GET,
+                "/me/profile",
+                Value::Null,
+                Some(tok)
+            )
+            .await?
+            .status(),
+            StatusCode::OK
+        );
+        Ok(())
+    })
+    .await
 }

@@ -1,3 +1,4 @@
+pub(crate) mod account_deletion;
 pub(crate) mod account_stop;
 mod appearance;
 pub(crate) mod authorization;

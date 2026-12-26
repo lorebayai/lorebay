@@ -53,4 +53,41 @@ test("web/account/accounts: Change how I sign in", async ({
       );
     }
   });
+
+  if (discovery.capabilities.flow_modes.session_token !== "run") {
+    return;
+  }
+
+  await test.step("changing the password asks for a fresh sign-in and signs out other browsers", async () => {
+    const dbOrg = await target.makeOrg(1, {
+      own: true,
+      databaseAccounts: true,
+    });
+    const person = personAt(dbOrg, 0);
+    const dbWeb = dbOrg.web ?? web;
+    const browserA = await signIn(dbOrg, person);
+    const browserB = await signIn(dbOrg, person);
+    const secA = new SecuritySettingsPage(browserA.page, dbWeb);
+    const secB = new SecuritySettingsPage(browserB.page, dbWeb);
+    const nextPassword = `${person.password}-updated`;
+
+    await secA.open();
+    await browserA.page
+      .getByRole("button", { name: "Change password" })
+      .click();
+    await browserA.page.getByLabel("New password").fill(nextPassword);
+    await browserA.page.getByRole("button", { name: "Save password" }).click();
+    await expect(browserA.page).toHaveURL(/\/sign-in/u);
+    await browserA.page.getByLabel("Password").fill(person.password);
+    await browserA.page.getByRole("button", { name: "Sign in" }).click();
+    await expect(browserA.page.getByLabel("New password")).toBeVisible();
+    await browserA.page.getByLabel("New password").fill(nextPassword);
+    await browserA.page.getByRole("button", { name: "Save password" }).click();
+    await expect(
+      browserA.page.getByText(/Password changed|Changed /u),
+    ).toBeVisible();
+
+    await secB.visit();
+    await expect(browserB.page).toHaveURL(/\/sign-in/u);
+  });
 });

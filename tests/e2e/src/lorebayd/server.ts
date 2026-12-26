@@ -304,8 +304,8 @@ export interface ServerOptions {
   readonly folder: string;
   readonly at: Addresses;
   readonly org: { readonly slug: string; readonly name: string };
-  /** The users file the daemon applies at each start. */
-  readonly users: string;
+  /** The users file the daemon applies at each start; omit for database accounts. */
+  readonly users?: string;
   readonly databaseUrl: string;
   readonly previewBase?: string;
 }
@@ -314,6 +314,8 @@ export interface ServerOptions {
 export interface Server {
   readonly web: string;
   readonly at: Addresses;
+  /** Setup link code printed at first start on database accounts. */
+  readonly setupLinkCode?: string;
   /** Restarts the daemon with its org's slug set to `slug`; the app, the database and every sign-in stay. */
   renameOrg(slug: string): Promise<void>;
   /** Stops both processes and waits until they exit. */
@@ -344,7 +346,7 @@ function serverConfig(
   return {
     database_url: options.databaseUrl,
     data_directory: join(options.folder, "data"),
-    users_file: options.users,
+    ...(options.users !== undefined ? { users_file: options.users } : {}),
     server_admins: [{ name: "Server admin", username: serverAdmin }],
     listen_address: options.at.listen,
     internal_listen_address: options.at.internal,
@@ -360,7 +362,10 @@ function serverConfig(
     audit: true,
     telemetry: { log_format: "json" },
     ...timerGroups(),
-    identity: { hash_key: hashKey },
+    identity:
+      options.users === undefined
+        ? { hash_key: hashKey, sign_up: "invite_only" }
+        : { hash_key: hashKey },
     sign_in: {
       advanced: {
         // Every journey signs its people in from one address.
@@ -425,11 +430,22 @@ export async function startServerUntilClose(
     await Promise.all(children.map(stop));
   };
 
+  let setupLinkCode: string | undefined;
   let daemon: ServerProcess;
   try {
     await mkdir(join(folder, "data"), { recursive: true });
     await writeConfig(options.org);
     daemon = await startDaemon("lorebayd");
+    if (options.users === undefined) {
+      const text = await readFile(daemon.log, "utf8");
+      const line = text
+        .split("\n")
+        .find((entry) => entry.startsWith("Setup link for"));
+      const rawUrl = line?.split(": ").slice(1).join(": ");
+      if (rawUrl) {
+        setupLinkCode = new URL(rawUrl).searchParams.get("code") ?? undefined;
+      }
+    }
     closing.throwIfAborted();
     const web = start(
       children,
@@ -463,6 +479,7 @@ export async function startServerUntilClose(
   return {
     web: at.web,
     at,
+    setupLinkCode,
     renameOrg(slug) {
       renamed = renamed.then(async () => {
         closing.throwIfAborted();

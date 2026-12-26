@@ -68,6 +68,8 @@ export interface Org {
 export interface OrgOptions {
   /** Puts the org on a server of its own, so `renameOrg` can rename it. */
   readonly own?: boolean;
+  /** Runs the isolated server on database accounts instead of a users file. */
+  readonly databaseAccounts?: boolean;
 }
 
 /** What a journey needs from a server that discovery can't say. */

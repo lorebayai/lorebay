@@ -8,6 +8,7 @@ import {
   builds,
   journeyTimers,
   requireFreePort,
+  serverAdmin,
   startServerUntilClose,
   type Server,
 } from "./server";
@@ -147,7 +148,10 @@ async function ownDatabaseUrl(
   return url;
 }
 
-async function orgOfItsOwn(count: number): Promise<Org> {
+async function orgOfItsOwn(
+  count: number,
+  databaseAccounts = false,
+): Promise<Org> {
   const folder = runFolder();
   const pool = await readPool(folder);
   if (count > pool.usernames.length) {
@@ -164,12 +168,51 @@ async function orgOfItsOwn(count: number): Promise<Org> {
       folder: serverFolder,
       at,
       org: own,
-      users: join(folder, "users.json"),
+      ...(databaseAccounts ? {} : { users: join(folder, "users.json") }),
       databaseUrl: await ownDatabaseUrl(folder, serverFolder),
     },
     ownShutdown.signal,
   );
   ownServers.set(server.web, server);
+  if (databaseAccounts) {
+    const code = server.setupLinkCode;
+    if (!code) {
+      throw new Error("Database-accounts server printed no setup link code");
+    }
+    const now = Date.now();
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    bytes[0] = Math.floor(now / 2 ** 40) & 0xff;
+    bytes[1] = Math.floor(now / 2 ** 32) & 0xff;
+    bytes[2] = Math.floor(now / 2 ** 24) & 0xff;
+    bytes[3] = Math.floor(now / 2 ** 16) & 0xff;
+    bytes[4] = Math.floor(now / 2 ** 8) & 0xff;
+    bytes[5] = now & 0xff;
+    bytes[6] = ((bytes[6] ?? 0) & 0x0f) | 0x70;
+    bytes[8] = ((bytes[8] ?? 0) & 0x3f) | 0x80;
+    const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join(
+      "",
+    );
+    const idempotencyKey = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+    const response = await fetch(`http://${at.internal}/v1/me/password`, {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+        "Idempotency-Key": idempotencyKey,
+        "Lorebay-Device": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      },
+      body: JSON.stringify({ code, password: pool.password }),
+    });
+    if (!response.ok) {
+      throw new Error(
+        `Failed to set initial database account password: ${String(response.status)} ${await response.text()}`,
+      );
+    }
+    return {
+      ...own,
+      web: server.web,
+      people: [{ username: serverAdmin, password: pool.password }],
+    };
+  }
   return {
     ...own,
     web: server.web,
@@ -212,8 +255,10 @@ export const lorebayd: Target = {
   ],
   facts: { timers: journeyTimers },
   async makeOrg(people: number, options?: OrgOptions): Promise<Org> {
-    if (options?.own) {
-      return ownOperation(() => orgOfItsOwn(people));
+    if (options?.own || options?.databaseAccounts) {
+      return ownOperation(() =>
+        orgOfItsOwn(people, options.databaseAccounts === true),
+      );
     }
     return { ...org, people: await freshPeople(people) };
   },

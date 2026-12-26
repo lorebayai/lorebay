@@ -1446,6 +1446,54 @@ async fn profile_refuses_username_change_without_changing_account_or_namespace()
     server.stop().await;
 }
 
+#[tokio::test]
+async fn users_file_delete_account_previews_and_refuses_confirm() {
+    let users = &[("alice", TEST_PASSWORD), ("bob", TEST_PASSWORD)];
+    let server =
+        Server::restart_with_users_configured(TempDir::new().unwrap(), users, |_| {}).await;
+    let bob = server
+        .internal(Method::POST, "/v1/me/sessions", "127.0.0.1")
+        .header("Lorebay-Device", DEVICE_A)
+        .json(&json!({"method": "password", "login": "bob", "password": TEST_PASSWORD}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bob.status(), StatusCode::CREATED);
+    let bob: Value = bob.json().await.unwrap();
+    let initial = profile_request(&server, &bob, Method::GET, Value::Null).await;
+    let token = bob["access_token"].as_str().unwrap();
+
+    let preview = server
+        .internal(Method::DELETE, "/v1/me/account", "127.0.0.1")
+        .bearer_auth(token)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap();
+    let preview = assert_problem(
+        preview,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    assert!(preview["preview"].is_array(), "{preview}");
+
+    let confirm = server
+        .internal(Method::DELETE, "/v1/me/account", "127.0.0.1")
+        .bearer_auth(token)
+        .header("Idempotency-Key", Uuid::now_v7().to_string())
+        .json(&json!({"confirm": "bob"}))
+        .send()
+        .await
+        .unwrap();
+    assert_problem(confirm, StatusCode::CONFLICT, "person.users_file").await;
+    assert_eq!(
+        profile_request(&server, &bob, Method::GET, Value::Null).await,
+        initial
+    );
+    server.stop().await;
+}
+
 async fn profile_request(server: &Server, person: &Value, method: Method, body: Value) -> Value {
     let response = idempotency::send(
         server,
