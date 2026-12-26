@@ -14,7 +14,7 @@ use super::{Ledger, text};
 
 const SPACE: &str = "/v1/namespaces/{namespace}/spaces/{space}";
 const REASON: &str = "review_required";
-const SENTENCE: &str = "This space is read-only while the review is open.";
+const SENTENCE: &str = "The reason is recorded as review_required.";
 
 pub(super) async fn run(
     server: &RunningServer,
@@ -47,7 +47,7 @@ pub(super) async fn run(
     let pinned = created(add_pin().await?).await?;
     server
         .host
-        .set_space_hold(&target.namespace.id, scope, Some((REASON, SENTENCE)))
+        .set_space_hold(&target.namespace.id, scope, Some(REASON))
         .await?;
     let held = read(server, &path, &target.owner.browser).await?;
     ensure!(held["held"] == true, "the space read shows an open hold");
@@ -298,12 +298,12 @@ async fn refused_mcp(
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __fixture_space_hold {
-    () => {
+    ($catalog:path) => {
         async fn set_fixture_hold(
             url: String,
             tenant: &str,
             space: Option<::uuid::Uuid>,
-            hold: Option<(&str, &str)>,
+            hold: Option<&str>,
         ) -> ::anyhow::Result<()> {
             use ::futures_util::future::BoxFuture;
             use ::lorebay_core::{
@@ -313,6 +313,7 @@ macro_rules! __fixture_space_hold {
             use ::lorebay_database::{Database, DatabaseOptions, begin_read};
             use ::sea_orm::DatabaseTransaction;
             use ::std::sync::Arc;
+            use $catalog as hold_messages;
             struct FixtureDatabase(Database);
             impl DatabaseTransactions for FixtureDatabase {
                 fn begin_read(&self) -> BoxFuture<'_, ::anyhow::Result<DatabaseTransaction>> {
@@ -353,6 +354,9 @@ macro_rules! __fixture_space_hold {
             ));
             let caller: Arc<dyn CallerResolver> = Arc::new(NoCaller);
             let settings = LibrarySettings::builder()
+                .catalogs(Arc::new(::lorebay_messages::Catalogs::new(&[
+                    &hold_messages::MESSAGES,
+                ])))
                 .public_url("")
                 .web_base("")
                 .mcp_path("")
@@ -371,10 +375,13 @@ macro_rules! __fixture_space_hold {
                 &state,
                 tenant,
                 space.map_or(SpaceHoldScope::Tenant, SpaceHoldScope::Space),
-                hold.map(|(reason, sentence)| {
+                hold.map(|reason| {
                     SpaceHoldInput::builder()
                         .reason(reason)
-                        .sentence(sentence)
+                        .sentence(::lorebay_messages::message!(
+                            hold_messages,
+                            "review-required"
+                        ))
                         .build()
                 }),
             )

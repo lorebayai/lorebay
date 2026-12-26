@@ -17,7 +17,7 @@ use lorebay_core::{
     read_person_request_by_id, read_person_request_in_namespace, resent_approval_words, write_once,
 };
 use lorebay_http::{IdempotencyKey, RecordedOutcome, WriteResult};
-use lorebay_messages::message;
+use lorebay_messages::{Message, message};
 use lorebay_problem::ProblemDocument;
 use lorebay_types::Secret;
 use serde::{Deserialize, Serialize};
@@ -590,8 +590,13 @@ enum Action {
 
 impl Action {
     fn parse(operation: WriteOperation, body: Value) -> Result<Self, ApiProblem> {
-        let error =
-            |error: serde_json::Error| ApiProblem::invalid("body", "invalid", error.to_string());
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "JSON field and Rust type names are for client authors"
+        )]
+        let error = |error: serde_json::Error| {
+            ApiProblem::invalid("body", "invalid", Message::verbatim(error.to_string()))
+        };
         Ok(match operation {
             WriteOperation::NotMeRequest => {
                 Self::NotMe(serde_json::from_value(body).map_err(error)?)

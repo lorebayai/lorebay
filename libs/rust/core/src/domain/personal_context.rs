@@ -95,8 +95,8 @@ pub enum PersonalContextError {
     ConfirmRequired(PersonalContextDeletePreview),
     #[error(transparent)]
     Database(#[from] DbErr),
-    #[error("{detail}")]
-    Held { detail: String, reason: String },
+    #[error("{}", detail.english())]
+    Held { detail: Message, reason: String },
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
     #[error(transparent)]
@@ -324,7 +324,7 @@ impl PersonalContextError {
                 )
             }
             Self::Database(_) | Self::Internal(_) => Message::default(),
-            Self::Held { .. } => self.to_string().into(),
+            Self::Held { detail, .. } => detail.clone(),
             Self::Knowledge(error) => error.message(),
             Self::NotFound => message!(messages, "core-not-found-generic"),
             Self::PathTaken { path } => message!(
