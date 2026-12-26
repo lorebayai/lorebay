@@ -208,4 +208,4 @@ function ConsentPage() {
   return <ConsentPageContent />;
 }
 
-export default withAreas(["account", "agents"], ConsentPage);
+export default withAreas(["account", "accountAccess", "agents"], ConsentPage);

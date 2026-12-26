@@ -15,9 +15,12 @@ import {
 } from "../actions/second-step-settings";
 import { networkResult } from "./network-result";
 import { useAppRefresh } from "../../shell/navigation";
-import type { LocaleScope } from "./use-locale-scope";
 
-export type DeviceParts = { browser?: string; system?: string };
+export type SecurityMessage = {
+  messageKey?: WebMessageKey;
+  detail?: string;
+  fallback: "password" | "sign-out" | "two-step";
+};
 
 export type SecurityFeedbackState =
   | {
@@ -30,33 +33,15 @@ export type SecurityFeedbackState =
         | "already-ended"
         | "two-step-emailed";
     }
-  | { kind: "signed-out-device"; device: DeviceParts }
+  | { kind: "signed-out-device"; browser?: string; system?: string }
   | { kind: "two-step-off"; emailed: boolean }
-  | {
-      kind: "refusal";
-      messageKey?: WebMessageKey;
-      detail?: string;
-      fallback: "sign-out" | "two-step";
-      scope?: LocaleScope;
-    };
-
-export type SecurityErrorState =
-  | { kind: "unconfirmed" }
-  | { kind: "unconfirmed-codes" }
-  | {
-      kind: "refusal";
-      messageKey?: WebMessageKey;
-      detail?: string;
-      fallback: "password" | "sign-out" | "two-step";
-      scope?: LocaleScope;
-    };
+  | ({ kind: "refusal"; code?: string } & SecurityMessage);
 
 /** Sign-in & security's two-step dialogs; the setup key and backup codes live only in the open dialog. */
 export function useSecondStepSettings({
   viewerId,
   codeRule,
   showSecurityEmails,
-  scope,
   dialog,
   setDialog,
   setFeedback,
@@ -65,11 +50,10 @@ export function useSecondStepSettings({
   viewerId: string;
   codeRule?: string;
   showSecurityEmails: boolean;
-  scope: LocaleScope;
   dialog?: SecurityDialog;
   setDialog: Dispatch<SetStateAction<SecurityDialog | undefined>>;
   setFeedback: (feedback: SecurityFeedbackState | undefined) => void;
-  setError: (error: SecurityErrorState | undefined) => void;
+  setError: (error: SecurityMessage | undefined) => void;
 }) {
   const router = useRouter();
   const refresh = useAppRefresh();
@@ -125,7 +109,6 @@ export function useSecondStepSettings({
           messageKey: !result.ok ? result.messageKey : undefined,
           detail: !result.ok ? result.detail : undefined,
           fallback: "two-step",
-          scope,
         });
         if (result.ok || result.code !== "unavailable") router.refresh();
         return;
@@ -179,13 +162,17 @@ export function useSecondStepSettings({
         }
         setError(
           lost
-            ? { kind: kind === "new" ? "unconfirmed-codes" : "unconfirmed" }
+            ? {
+                messageKey:
+                  kind === "new"
+                    ? "web.account.security.twoStep.unconfirmedCodes"
+                    : "web.account.security.twoStep.unconfirmed",
+                fallback: "two-step",
+              }
             : {
-                kind: "refusal",
                 messageKey: !result.ok ? result.messageKey : undefined,
                 detail: !result.ok ? result.detail : undefined,
                 fallback: "two-step",
-                scope,
               },
         );
         showCode({ value: code, status: "wrong" });

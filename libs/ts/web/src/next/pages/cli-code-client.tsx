@@ -114,7 +114,7 @@ function CliDecision({
               ? lockedNotice(result)
               : result
                 ? (refusalText(t, result) ??
-                  t("web.account.cliCode.decisionFailed"))
+                  `${t("web.accountAccess.cliCode.decisionFailed")} ${t("web.accountAccess.cliCode.tryAgain")}`)
                 : undefined
           }
           controls={{

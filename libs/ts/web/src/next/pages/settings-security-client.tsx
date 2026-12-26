@@ -26,15 +26,21 @@ import {
 } from "../actions/personal-settings";
 import { networkResult } from "./network-result";
 import { PersonalSection } from "./personal-section";
-import { useLocaleScope, type LocaleScope } from "./use-locale-scope";
 import {
   useSecondStepSettings,
-  type DeviceParts,
-  type SecurityErrorState,
   type SecurityFeedbackState,
+  type SecurityMessage,
 } from "./use-second-step-settings";
 
-function formatDevice(t: Translate, { browser, system }: DeviceParts): string {
+export type SecurityBrowser = Omit<BrowserSession, "name"> & {
+  browser?: string;
+  system?: string;
+};
+
+function formatDevice(
+  t: Translate,
+  { browser, system }: Pick<SecurityBrowser, "browser" | "system">,
+): string {
   if (browser && system)
     return t("web.account.security.device.browserOnSystem", {
       browser,
@@ -47,40 +53,22 @@ function formatDevice(t: Translate, { browser, system }: DeviceParts): string {
   return t("web.account.security.device.unknownBrowser");
 }
 
-function errorFallback(
+function messageText(
   t: Translate,
-  fallback: "password" | "sign-out" | "two-step",
-): string {
-  switch (fallback) {
-    case "password":
-      return t("web.account.security.password.failed");
-    case "sign-out":
-      return t("web.account.security.signOut.failed");
-    case "two-step":
-      return t("web.account.security.twoStep.failed");
-  }
-}
-
-function errorText(
-  t: Translate,
-  scope: LocaleScope,
-  error?: SecurityErrorState,
+  message?: SecurityMessage,
 ): string | undefined {
-  if (!error) return undefined;
-  if (error.kind === "unconfirmed")
-    return t("web.account.security.twoStep.unconfirmed");
-  if (error.kind === "unconfirmed-codes")
-    return t("web.account.security.twoStep.unconfirmedCodes");
-  const detail = error.scope === scope ? error.detail : undefined;
-  return (
-    refusalText(t, { messageKey: error.messageKey, detail }) ??
-    errorFallback(t, error.fallback)
-  );
+  if (!message) return undefined;
+  const fallback =
+    message.fallback === "password"
+      ? "web.account.security.password.failed"
+      : message.fallback === "sign-out"
+        ? "web.account.security.signOut.failed"
+        : "web.account.security.twoStep.failed";
+  return refusalText(t, message) ?? t(fallback);
 }
 
 function feedbackText(
   t: Translate,
-  scope: LocaleScope,
   feedback?: SecurityFeedbackState,
 ): string | undefined {
   if (!feedback) return undefined;
@@ -93,7 +81,7 @@ function feedbackText(
       return t("web.account.security.signOut.signedOutElsewhere");
     case "signed-out-device":
       return t("web.account.security.signOut.signedOutDevice", {
-        device: formatDevice(t, feedback.device),
+        device: formatDevice(t, feedback),
       });
     case "signed-out-browser":
       return t("web.account.security.signOut.signedOutBrowser");
@@ -107,13 +95,19 @@ function feedbackText(
       return feedback.emailed
         ? `${t("web.account.security.twoStep.turnedOff")} ${t("web.account.security.twoStep.emailed")}`
         : t("web.account.security.twoStep.turnedOff");
-    case "refusal": {
-      const detail = feedback.scope === scope ? feedback.detail : undefined;
+    case "refusal":
       return (
-        refusalText(t, { messageKey: feedback.messageKey, detail }) ??
-        errorFallback(t, feedback.fallback)
+        refusalText(t, feedback) ??
+        t(
+          feedback.code === "sign_out.only_browser"
+            ? "web.account.security.signOut.onlyBrowser"
+            : feedback.code === "not_found.generic"
+              ? "web.account.security.signOut.alreadyEnded"
+              : feedback.fallback === "two-step"
+                ? "web.account.security.twoStep.failed"
+                : "web.account.security.signOut.failed",
+        )
       );
-    }
   }
 }
 
@@ -122,7 +116,6 @@ export function SettingsSecurityClient({
   title,
   initialMethods,
   initialBrowsers,
-  deviceInfo,
   showSecurityEmails,
   supportsSecondStep,
   passwordChangeEnabled,
@@ -136,8 +129,7 @@ export function SettingsSecurityClient({
   viewerId: string;
   title: string;
   initialMethods: readonly SecurityMethod[];
-  initialBrowsers: readonly BrowserSession[];
-  deviceInfo?: Readonly<Record<string, DeviceParts>>;
+  initialBrowsers: readonly SecurityBrowser[];
   showSecurityEmails: boolean;
   supportsSecondStep: boolean;
   passwordChangeEnabled: boolean;
@@ -149,7 +141,6 @@ export function SettingsSecurityClient({
   codeRule?: string;
 }) {
   const t = useTranslations();
-  const scope = useLocaleScope();
   const router = useRouter();
   const refresh = useAppRefresh();
   const [browsers, setBrowsers] = useState(initialBrowsers);
@@ -159,22 +150,8 @@ export function SettingsSecurityClient({
     setBrowsers(initialBrowsers);
   }
   const [dialog, setDialog] = useState<SecurityDialog | undefined>();
-  const [dialogError, setDialogError] = useState<SecurityErrorState>();
+  const [dialogError, setDialogError] = useState<SecurityMessage>();
   const [feedback, setFeedback] = useState<SecurityFeedbackState>();
-  if (
-    feedback?.kind === "refusal" &&
-    feedback.scope &&
-    feedback.scope !== scope
-  ) {
-    setFeedback({ ...feedback, detail: undefined, scope: undefined });
-  }
-  if (
-    dialogError?.kind === "refusal" &&
-    dialogError.scope &&
-    dialogError.scope !== scope
-  ) {
-    setDialogError({ ...dialogError, detail: undefined, scope: undefined });
-  }
   const pendingRetry = useRef<{ target: string; key: string } | null>(null);
   const passwordKeyRef = useRef<string | null>(null);
   const resumedKeyRef = useRef<string | null>(null);
@@ -192,7 +169,6 @@ export function SettingsSecurityClient({
     viewerId,
     codeRule,
     showSecurityEmails,
-    scope,
     dialog,
     setDialog,
     setFeedback,
@@ -246,11 +222,7 @@ export function SettingsSecurityClient({
     ) {
       secondStep.open(change.kind);
     } else if (change.kind === "password" && passwordChangeEnabled) {
-      setDialog({
-        kind: "password",
-        isNew: change.isNew,
-        passwordRule,
-      });
+      setDialog({ kind: "password", isNew: change.isNew, passwordRule });
     } else if (change.kind === "sign-out") {
       setDialog({ kind: "sign-out" });
     } else if (change.kind === "sign-out-browser") {
@@ -319,11 +291,9 @@ export function SettingsSecurityClient({
           passwordKeyRef.current = null;
           resumedKeyRef.current = null;
           setDialogError({
-            kind: "refusal",
             messageKey: result.messageKey,
             detail: result.detail,
             fallback: "password",
-            scope,
           });
           setDialog((current) =>
             current?.kind === "password"
@@ -348,11 +318,9 @@ export function SettingsSecurityClient({
           uncertainPasswordRef.current = null;
         }
         setDialogError({
-          kind: "refusal",
           messageKey: result.messageKey,
           detail: result.detail,
           fallback: "password",
-          scope,
         });
         setDialog((current) =>
           current?.kind === "password"
@@ -369,10 +337,8 @@ export function SettingsSecurityClient({
         passwordKeyRef.current = null;
         uncertainPasswordRef.current = { password, key: idempotencyKey };
         setDialogError({
-          kind: "refusal",
           messageKey: "web.account.security.password.unconfirmed",
           fallback: "password",
-          scope,
         });
         setDialog((current) =>
           current?.kind === "password" ? { ...current, busy: false } : current,
@@ -435,11 +401,15 @@ export function SettingsSecurityClient({
             setBrowsers((items) => items.filter((item) => item.current));
             setFeedback({ kind: "signed-out-elsewhere" });
           } else {
-            const parts = deviceInfo?.[target];
+            const removed = browsers.find((item) => item.id === target);
             setBrowsers((items) => items.filter((item) => item.id !== target));
             setFeedback(
-              parts
-                ? { kind: "signed-out-device", device: parts }
+              removed
+                ? {
+                    kind: "signed-out-device",
+                    browser: removed.browser,
+                    system: removed.system,
+                  }
                 : { kind: "signed-out-browser" },
             );
           }
@@ -457,10 +427,10 @@ export function SettingsSecurityClient({
             result.messageKey || result.detail
               ? {
                   kind: "refusal",
+                  code: result.code,
                   messageKey: result.messageKey,
                   detail: result.detail,
                   fallback: "sign-out",
-                  scope,
                 }
               : {
                   kind:
@@ -472,17 +442,14 @@ export function SettingsSecurityClient({
           router.refresh();
           return;
         }
-        if (result.code === "unavailable") {
-          pendingRetry.current = { target, key: idempotencyKey };
-        } else {
-          pendingRetry.current = null;
-        }
+        pendingRetry.current =
+          result.code === "unavailable"
+            ? { target, key: idempotencyKey }
+            : null;
         setDialogError({
-          kind: "refusal",
           messageKey: result.messageKey,
           detail: result.detail,
           fallback: "sign-out",
-          scope,
         });
         setDialog((current) =>
           current?.kind === "sign-out" || current?.kind === "sign-out-browser"
@@ -493,10 +460,8 @@ export function SettingsSecurityClient({
       .catch(() => {
         pendingRetry.current = { target, key: idempotencyKey };
         setDialogError({
-          kind: "refusal",
           messageKey: "web.account.security.signOut.failed",
           fallback: "sign-out",
-          scope,
         });
         setDialog((current) =>
           current?.kind === "sign-out" || current?.kind === "sign-out-browser"
@@ -509,7 +474,7 @@ export function SettingsSecurityClient({
       });
   };
 
-  const renderedError = errorText(t, scope, dialogError);
+  const renderedError = messageText(t, dialogError);
   let renderedDialog = dialog;
   if (renderedDialog && renderedError !== undefined) {
     if (
@@ -552,7 +517,10 @@ export function SettingsSecurityClient({
           guardChange={guardChange}
           state={offline ? "offline" : "ready"}
           methods={initialMethods}
-          browsers={browsers}
+          browsers={browsers.map(({ browser, system, ...session }) => ({
+            ...session,
+            name: formatDevice(t, { browser, system }),
+          }))}
           supportsSecondStep={supportsSecondStep}
           authenticator={authenticator}
           setupStarting={secondStep.starting}
@@ -560,7 +528,7 @@ export function SettingsSecurityClient({
           tokenCount={0}
           showSecurityEmails={showSecurityEmails}
           dialog={renderedDialog}
-          feedback={feedbackText(t, scope, feedback)}
+          feedback={feedbackText(t, feedback)}
           onOpen={openChange}
           onClose={closeDialog}
           onQrOpenChange={secondStep.setQrOpen}

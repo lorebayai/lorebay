@@ -447,6 +447,7 @@ function PasswordDialog({
   const form = useId();
   const [password, setPassword] = useState(dialog.initialPassword ?? "");
   const [edited, setEdited] = useState(false);
+  const [missing, setMissing] = useState(false);
   return (
     <ActionDialog
       backLabel={t("web.account.security.setup.backLabel")}
@@ -497,6 +498,14 @@ function PasswordDialog({
             );
             const value =
               typeof livePassword === "string" ? livePassword : password;
+            if (!value) {
+              setMissing(true);
+              event.currentTarget
+                .querySelector<HTMLInputElement>("input")
+                ?.focus();
+              return;
+            }
+            setMissing(false);
             setPassword(value);
             setEdited(false);
             onSubmit({ kind: "password", password: value });
@@ -510,10 +519,17 @@ function PasswordDialog({
           value={password}
           hint={dialog.passwordRule}
           hintHidden={!edited && dialog.errorIsRule}
-          error={edited ? undefined : dialog.error}
+          error={
+            missing
+              ? t("web.account.validation.passwordMissing")
+              : edited
+                ? undefined
+                : dialog.error
+          }
           onChange={(next) => {
             setPassword(next);
             setEdited(true);
+            setMissing(false);
           }}
         />
       </form>

@@ -258,10 +258,17 @@ export function SettingsNotificationsClient({
                 ? t("web.account.notifications.pickHour", {
                     example: digestTime(8 * 60, scope.locale),
                   })
-                : (refusalText(t, saveError) ??
-                  t("web.account.unsubscribe.changeFailed", {
-                    brand: t("brand"),
-                  })))
+                : saveError.messageKey ===
+                      "web.account.notifications.unavailable" ||
+                    saveError.messageKey ===
+                      "web.account.notifications.emailUnsupported"
+                  ? t("web.account.unsubscribe.changeFailed", {
+                      brand: t("brand"),
+                    })
+                  : (refusalText(t, saveError) ??
+                    t("web.account.unsubscribe.changeFailed", {
+                      brand: t("brand"),
+                    })))
             }
             onPreferencesChange={handlePreferencesChange}
             onUnmute={() => {}}

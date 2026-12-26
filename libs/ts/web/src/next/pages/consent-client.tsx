@@ -185,7 +185,7 @@ export function ConsentClient({
         refusal={
           result?.ok === false
             ? (refusalText(t, result) ??
-              t("web.account.consent.decisionFailed"))
+              `${t("web.accountAccess.consent.decisionFailed")} ${t("web.accountAccess.consent.tryAgain")}`)
             : undefined
         }
         onConfirm={() => {}}

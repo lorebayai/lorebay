@@ -62,12 +62,7 @@ export async function secondStepSettingsAction(
     async () => {
       if ((await requireViewer(returnPath)).userId !== parsed.data.viewerId) {
         refusalKey = "web.account.profile.saved.viewerChanged";
-        throw new WebApiError(
-          409,
-          "viewer.changed",
-          "problem",
-          "Your signed-in account changed. Reload the page to continue.",
-        );
+        throw new WebApiError(409, "viewer.changed", "problem");
       }
       const [access, released, discovery] = await Promise.all([
         gate("settings_security"),
@@ -81,20 +76,12 @@ export async function secondStepSettingsAction(
         !discovery.capabilities.account.includes("second_step")
       ) {
         refusalKey = "web.account.security.twoStep.unavailable";
-        throw new WebApiError(
-          501,
-          "server.feature_unsupported",
-          "problem",
-          "Two-step sign-in isn’t available on this web host.",
-        );
+        throw new WebApiError(501, "server.feature_unsupported", "problem");
       }
       ran = true;
       return runChange(parsed.data);
     },
-    {
-      detail: "We couldn’t change two-step sign-in. Try again.",
-      messageKey: "web.account.security.twoStep.failed",
-    },
+    { messageKey: "web.account.security.twoStep.failed" },
   );
 
   if (!result.ok)

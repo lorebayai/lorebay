@@ -160,12 +160,12 @@ const isolate = (value: string) => `\u2068${value}\u2069`;
 
 function confirmLabel(t: Translate, request: ConsentRequest, tool: string) {
   if (request.kind === "add-tool")
-    return t.rich("web.account.consent.prompt.continueAs", {
+    return t.rich("web.accountAccess.consent.prompt.continueAs", {
       agent: () => <bdi>{request.agent.name}</bdi>,
     });
   return request.kind === "add-agent"
-    ? t("web.account.consent.prompt.add")
-    : t.rich("web.account.consent.prompt.connect", {
+    ? t("web.accountAccess.consent.prompt.add")
+    : t.rich("web.accountAccess.consent.prompt.connect", {
         tool: () => <bdi>{tool}</bdi>,
       });
 }
@@ -185,16 +185,16 @@ function ConsentHeading({
 }) {
   const t = useTranslations();
   if (request.kind === "add-tool")
-    return t.rich("web.account.consent.prompt.continueHeading", {
+    return t.rich("web.accountAccess.consent.prompt.continueHeading", {
       agent: () => <bdi>{request.agent.name}</bdi>,
     });
   if (request.kind === "add-agent")
-    return t.rich("web.account.consent.prompt.addAgentHeading", {
+    return t.rich("web.accountAccess.consent.prompt.addAgentHeading", {
       agent: () => <bdi>{request.agent.name}</bdi>,
       tool: () => <bdi>{tool}</bdi>,
     });
   return org
-    ? t.rich("web.account.consent.prompt.connectHeadingIn", {
+    ? t.rich("web.accountAccess.consent.prompt.connectHeadingIn", {
         tool: () => <bdi>{tool}</bdi>,
         person: () => (
           <span className={styles.person}>
@@ -203,7 +203,7 @@ function ConsentHeading({
         ),
         org: () => <bdi>{org}</bdi>,
       })
-    : t.rich("web.account.consent.prompt.connectHeading", {
+    : t.rich("web.accountAccess.consent.prompt.connectHeading", {
         tool: () => <bdi>{tool}</bdi>,
         person: () => (
           <span className={styles.person}>
@@ -226,11 +226,13 @@ function ConsentParties({
   const toolParty = {
     name: tool.verified
       ? tool.name
-      : t("web.account.consent.prompt.unverifiedName", {
+      : t("web.accountAccess.consent.prompt.unverifiedName", {
           tool: isolate(tool.name),
         }),
     markLabel: tool.verified
-      ? t("web.account.consent.prompt.verified", { tool: isolate(tool.name) })
+      ? t("web.accountAccess.consent.prompt.verified", {
+          tool: isolate(tool.name),
+        })
       : undefined,
     mark:
       tool.verified && tool.mark ? (
@@ -282,7 +284,7 @@ function ToolWarning({
   if (request.kind === "connect" && tool.verified && webReturn) return null;
   return (
     <Notice variant="tinted" tone="warning">
-      {t("web.account.consent.prompt.startedIt")}
+      {t("web.accountAccess.consent.prompt.startedIt")}
     </Notice>
   );
 }
@@ -303,8 +305,8 @@ function SignInSource({
     returnsTo?.kind === "web"
       ? t.rich(
           opened
-            ? "web.account.consent.prompt.signInReturnsTo"
-            : "web.account.consent.prompt.signInWentTo",
+            ? "web.accountAccess.consent.prompt.signInReturnsTo"
+            : "web.accountAccess.consent.prompt.signInWentTo",
           {
             domain: () => <bdi dir="ltr">{returnsTo.domain}</bdi>,
           },
@@ -312,8 +314,8 @@ function SignInSource({
       : returnsTo &&
         t(
           opened
-            ? "web.account.consent.prompt.signInReturnsHere"
-            : "web.account.consent.prompt.signInWentToProgram",
+            ? "web.accountAccess.consent.prompt.signInReturnsHere"
+            : "web.accountAccess.consent.prompt.signInWentToProgram",
         );
   return (
     <FocusedPageLead
@@ -321,7 +323,7 @@ function SignInSource({
       className={styles.breakable}
       lines={[
         documentHost &&
-          t.rich("web.account.consent.prompt.detailsFrom", {
+          t.rich("web.accountAccess.consent.prompt.detailsFrom", {
             host: () => <bdi dir="ltr">{documentHost}</bdi>,
           }),
         goes,
@@ -361,8 +363,8 @@ function PostingOptions({
       posting.onChange(value);
   }
   const destinations = [
-    { value: "private", label: t("web.account.consent.prompt.private") },
-    { value: "shared", label: t("web.account.consent.prompt.shared") },
+    { value: "private", label: t("web.accountAccess.consent.prompt.private") },
+    { value: "shared", label: t("web.accountAccess.consent.prompt.shared") },
   ] as const;
   // A tool that declares private posting can't post in shared channels, so there is nothing to ask.
   if (posting.kind === "declared" && onlyYou) return null;
@@ -394,7 +396,9 @@ function PostingOptions({
     return (
       <section aria-labelledby={label}>
         <FocusedPageLead variant="aside">
-          <span id={label}>{t("web.account.consent.prompt.wherePosts")}</span>
+          <span id={label}>
+            {t("web.accountAccess.consent.prompt.wherePosts")}
+          </span>
         </FocusedPageLead>
         {options}
       </section>
@@ -416,14 +420,14 @@ function PostingOptions({
       >
         {eitherAnswer && (
           <span className={styles.onlyYou}>
-            {t("web.account.consent.prompt.onlyYou")}{" "}
+            {t("web.accountAccess.consent.prompt.onlyYou")}{" "}
             <span className={styles.change}>
-              {t("web.account.consent.prompt.changePosting")}
+              {t("web.accountAccess.consent.prompt.changePosting")}
             </span>
           </span>
         )}
         <span id={label} className={eitherAnswer ? styles.question : undefined}>
-          {t("web.account.consent.prompt.wherePosts")}
+          {t("web.accountAccess.consent.prompt.wherePosts")}
         </span>
       </summary>
       {options}
@@ -450,7 +454,9 @@ function NamespaceReview({
       noValidate
     >
       <input type="hidden" name="intent" value="review_namespace" />
-      <label htmlFor={id}>{t("web.account.consent.prompt.namespace")}</label>
+      <label htmlFor={id}>
+        {t("web.accountAccess.consent.prompt.namespace")}
+      </label>
       <NativeSelect
         id={id}
         name="namespace"
@@ -460,7 +466,7 @@ function NamespaceReview({
         required
       >
         <option value="">
-          {t("web.account.consent.prompt.chooseNamespace")}
+          {t("web.accountAccess.consent.prompt.chooseNamespace")}
         </option>
         {pick.options.map((option) => (
           <option key={option.id} value={option.id}>
@@ -469,7 +475,7 @@ function NamespaceReview({
         ))}
       </NativeSelect>
       <Button type="submit" size="lg" disabled={disabled} focusableWhenDisabled>
-        {t("web.account.consent.prompt.review")}
+        {t("web.accountAccess.consent.prompt.review")}
       </Button>
     </form>
   );
@@ -508,26 +514,37 @@ function Permissions({
     ) : (
       say(destination === "shared")
     );
+  const sharedRelay = () => (
+    <>
+      {t("web.accountAccess.consent.prompt.sharedLinks")}{" "}
+      {t("web.accountAccess.consent.prompt.openToAnswer", { brand })}
+    </>
+  );
   const work = (shared: boolean) => {
     if (readOnly)
-      return t.rich(
-        shared
-          ? "web.account.consent.prompt.readsOnlyShared"
-          : "web.account.consent.prompt.readsOnlyPrivate",
-        { org: () => <bdi>{org}</bdi>, brand },
+      return (
+        <>
+          {t.rich("web.accountAccess.consent.prompt.readsOnly", {
+            org: () => <bdi>{org}</bdi>,
+          })}{" "}
+          {shared
+            ? sharedRelay()
+            : t("web.accountAccess.consent.prompt.privateRelay")}
+        </>
       );
-    return t(
-      shared
-        ? "web.account.consent.prompt.canWorkShared"
-        : "web.account.consent.prompt.canWorkPrivate",
-      { brand },
+    return shared ? (
+      <>
+        {t("web.accountAccess.consent.prompt.canWork")} {sharedRelay()}
+      </>
+    ) : (
+      t("web.accountAccess.consent.prompt.canWorkPrivate")
     );
   };
   const receives = (shared: boolean) => {
     const personal = String(!shared);
     if (tool.terms) {
       const { href, vendor } = tool.terms;
-      return t.rich("web.account.consent.prompt.receivesTerms", {
+      return t.rich("web.accountAccess.consent.prompt.receivesTerms", {
         tool: () => <bdi>{tool.name}</bdi>,
         personal,
         vendor,
@@ -536,44 +553,55 @@ function Permissions({
     }
     return (
       <>
-        {t.rich("web.account.consent.prompt.receives", {
+        {t.rich("web.accountAccess.consent.prompt.receives", {
           tool: () => <bdi>{tool.name}</bdi>,
           personal,
         })}{" "}
-        {t("web.account.consent.prompt.unknownTerms", { brand })}
+        {t("web.accountAccess.consent.prompt.unknownTerms", { brand })}
       </>
     );
   };
-  const detailCan = (shared: boolean) =>
-    readOnly
-      ? t.rich(
-          shared
-            ? "web.account.consent.prompt.detailReadShared"
-            : "web.account.consent.prompt.detailReadPrivate",
-          { org: () => <bdi>{org}</bdi>, brand },
-        )
-      : t(
-          shared
-            ? "web.account.consent.prompt.detailWorkShared"
-            : "web.account.consent.prompt.detailWorkPrivate",
-          { brand },
-        );
+  const detailCan = (shared: boolean) => {
+    if (readOnly)
+      return shared ? (
+        <>
+          {t.rich("web.accountAccess.consent.prompt.detailReadShared", {
+            org: () => <bdi>{org}</bdi>,
+          })}{" "}
+          {sharedRelay()}
+        </>
+      ) : (
+        t.rich("web.accountAccess.consent.prompt.detailReadPrivate", {
+          org: () => <bdi>{org}</bdi>,
+        })
+      );
+    return shared ? (
+      <>
+        {t("web.accountAccess.consent.prompt.detailWorkShared")} {sharedRelay()}
+      </>
+    ) : (
+      t("web.accountAccess.consent.prompt.detailWorkPrivate")
+    );
+  };
   const detailReceives = (shared: boolean) => {
     const personal = String(!shared);
     const body = tool.terms
       ? (() => {
           const { href, vendor } = tool.terms;
-          return t.rich("web.account.consent.prompt.receivesDetailTerms", {
-            personal,
-            vendor,
-            terms: (chunks) => <TermsLink href={href}>{chunks}</TermsLink>,
-          });
+          return t.rich(
+            "web.accountAccess.consent.prompt.receivesDetailTerms",
+            {
+              personal,
+              vendor,
+              terms: (chunks) => <TermsLink href={href}>{chunks}</TermsLink>,
+            },
+          );
         })()
-      : t("web.account.consent.prompt.receivesDetail", { personal });
+      : t("web.accountAccess.consent.prompt.receivesDetail", { personal });
     return (
       <>
         {body}{" "}
-        {t.rich("web.account.consent.prompt.retention", {
+        {t.rich("web.accountAccess.consent.prompt.retention", {
           brand,
           tool: () => <bdi>{tool.name}</bdi>,
         })}
@@ -588,7 +616,7 @@ function Permissions({
           {
             id: "org",
             icon: ShieldCheck,
-            content: t.rich("web.account.consent.prompt.worksOnly", {
+            content: t.rich("web.accountAccess.consent.prompt.worksOnly", {
               org: () => <bdi>{org}</bdi>,
             }),
           },
@@ -599,33 +627,41 @@ function Permissions({
       {children}
       <Disclosure defaultOpen={defaultDetailsOpen}>
         <DisclosureTrigger variant="inline">
-          {t("web.account.consent.prompt.detail")}
+          {t("web.accountAccess.consent.prompt.detail")}
         </DisclosureTrigger>
         <DisclosurePanel>
           <FocusedPageFacts
             rows={[
               ...(person
-                ? ([[t("web.account.consent.prompt.actsFor"), person]] as const)
+                ? ([
+                    [
+                      t("web.accountAccess.consent.prompt.actsFor"),
+                      <bdi key="person">{person}</bdi>,
+                    ],
+                  ] as const)
                 : []),
               [
-                t("web.account.consent.prompt.worksIn"),
-                t.rich("web.account.consent.prompt.only", {
-                  org: () => <bdi>{org}</bdi>,
-                }),
+                t("web.accountAccess.consent.prompt.worksIn"),
+                <>
+                  {t.rich("web.accountAccess.consent.prompt.only", {
+                    org: () => <bdi>{org}</bdi>,
+                  })}{" "}
+                  {t("web.accountAccess.consent.prompt.eachOrg")}
+                </>,
               ],
               [
-                t("web.account.consent.prompt.posts"),
+                t("web.accountAccess.consent.prompt.posts"),
                 byAnswer((shared) =>
                   t(
                     shared
-                      ? "web.account.consent.prompt.postsShared"
-                      : "web.account.consent.prompt.postsPrivate",
+                      ? "web.accountAccess.consent.prompt.postsShared"
+                      : "web.accountAccess.consent.prompt.postsPrivate",
                   ),
                 ),
               ],
-              [t("web.account.consent.prompt.can"), byAnswer(detailCan)],
+              [t("web.accountAccess.consent.prompt.can"), byAnswer(detailCan)],
               [
-                t("web.account.consent.prompt.receivesLabel"),
+                t("web.accountAccess.consent.prompt.receivesLabel"),
                 byAnswer(detailReceives),
               ],
             ]}
@@ -657,12 +693,12 @@ function Prompt({
   const connect = request.kind === "connect";
   const already =
     request.kind === "add-agent"
-      ? t("web.account.consent.prompt.alreadyHere", {
+      ? t("web.accountAccess.consent.prompt.alreadyHere", {
           agent: isolate(request.connectedAgent),
         })
       : request.kind === "add-tool" &&
         request.connectedTool &&
-        t("web.account.consent.prompt.alreadyOn", {
+        t("web.accountAccess.consent.prompt.alreadyOn", {
           tool: isolate(request.connectedTool),
         });
   const alreadyFacts =
@@ -671,7 +707,7 @@ function Prompt({
           already,
           ...(request.asked
             ? [
-                t("web.account.consent.prompt.asked", {
+                t("web.accountAccess.consent.prompt.asked", {
                   when: isolate(request.asked),
                 }),
               ]
@@ -683,10 +719,10 @@ function Prompt({
     form?.native && posting?.kind === "choose" ? form.id : undefined;
   const disconnect = t(
     !myAgents
-      ? "web.account.consent.prompt.disconnectByAgent"
+      ? "web.accountAccess.consent.prompt.disconnectByAgent"
       : connect
-        ? "web.account.consent.prompt.disconnect"
-        : "web.account.consent.prompt.disconnectOne",
+        ? "web.accountAccess.consent.prompt.disconnect"
+        : "web.accountAccess.consent.prompt.disconnectOne",
   );
   return (
     <FocusedPage
@@ -712,8 +748,8 @@ function Prompt({
           loading={busy}
           loadingLabel={t(
             request.kind === "add-agent"
-              ? "web.account.consent.prompt.adding"
-              : "web.account.consent.prompt.connecting",
+              ? "web.accountAccess.consent.prompt.adding"
+              : "web.accountAccess.consent.prompt.connecting",
           )}
           onClick={
             form
@@ -736,7 +772,7 @@ function Prompt({
           value={form ? "cancel" : undefined}
           onClick={form ? undefined : onCancel}
         >
-          {t("web.account.consent.prompt.cancel")}
+          {t("web.accountAccess.consent.prompt.cancel")}
         </Button>
       }
     >
@@ -753,7 +789,7 @@ function Prompt({
       <ToolWarning tool={tool} request={request} />
       {request.kind === "add-tool" && org && (
         <FocusedPageLead className={styles.breakable}>
-          {t.rich("web.account.consent.prompt.keeps", {
+          {t.rich("web.accountAccess.consent.prompt.keeps", {
             agent: () => <bdi>{request.agent.name}</bdi>,
             org: () => <bdi>{org.name}</bdi>,
           })}
@@ -771,14 +807,14 @@ function Prompt({
             options={namespacePick.options}
             value={namespacePick.value}
             onChange={namespacePick.onChange}
-            label={t("web.account.consent.prompt.namespace")}
+            label={t("web.accountAccess.consent.prompt.namespace")}
             disabled={busy || offline}
           />
         ))}
       <SignInSource tool={tool} request={request} />
       {offline && (
         <Notice variant="tinted" tone="warning" role="alert">
-          {t("web.account.consent.prompt.offline")}
+          {t("web.accountAccess.consent.prompt.offline")}
         </Notice>
       )}
       {refusal && (
@@ -833,7 +869,7 @@ function WrongAccount({
       }
       primaryAction={
         <Button type="submit" form={form} variant="primary" size="lg">
-          {t("web.account.consent.wrongAccount.switch")}
+          {t("web.accountAccess.consent.wrongAccount.switch")}
         </Button>
       }
     >
@@ -853,20 +889,20 @@ function outcomeTitle(
 ) {
   if (state === "canceled")
     return request.kind === "connect"
-      ? t.rich("web.account.consent.canceled.connect", {
+      ? t.rich("web.accountAccess.consent.canceled.connect", {
           tool: () => <bdi>{tool}</bdi>,
         })
-      : t("web.account.consent.canceled.add");
+      : t("web.accountAccess.consent.canceled.add");
   if (request.kind === "add-agent")
-    return t.rich("web.account.consent.connected.addAgent", {
+    return t.rich("web.accountAccess.consent.connected.addAgent", {
       agent: () => <bdi>{request.agent.name}</bdi>,
     });
   return org
-    ? t.rich("web.account.consent.connected.connectTo", {
+    ? t.rich("web.accountAccess.consent.connected.connectTo", {
         tool: () => <bdi>{tool}</bdi>,
         org: () => <bdi>{org}</bdi>,
       })
-    : t.rich("web.account.consent.connected.connect", {
+    : t.rich("web.accountAccess.consent.connected.connect", {
         tool: () => <bdi>{tool}</bdi>,
       });
 }
@@ -900,38 +936,50 @@ export function ConsentView(props: ConsentViewProps) {
     case "loading":
       return (
         <FocusedPageLoading
-          label={t("web.account.consent.loading")}
+          label={t("web.accountAccess.consent.loading")}
           shape="consent"
         />
       );
     case "lapsed":
       return (
         <Stopped
-          title={t("web.account.consent.lapsed.title")}
+          title={t("web.accountAccess.consent.lapsed.title")}
           lead={[
-            t("web.account.consent.lapsed.leadAsk"),
-            t("web.account.consent.lapsed.leadNew"),
+            t("web.accountAccess.consent.lapsed.leadAsk"),
+            t("web.accountAccess.consent.lapsed.leadNew"),
           ]}
         />
       );
     case "refused": {
       const { cause, host, retryMinutes } = props;
+      const brand = t("brand");
       const reason =
-        cause === "limited"
-          ? t(consentRefusalKeys.limited, {
-              brand: t("brand"),
+        cause === "limited" ? (
+          <>
+            {t(consentRefusalKeys.limited, { brand })}{" "}
+            {t("web.accountAccess.consent.refused.tryAgainIn", {
               hasMinutes: String(retryMinutes !== undefined),
               minutes: retryMinutes ?? 0,
-            })
-          : t.rich(consentRefusalKeys[cause], {
-              brand: t("brand"),
+            })}
+          </>
+        ) : (
+          <>
+            {t.rich(consentRefusalKeys[cause], {
+              brand,
               hasHost: String(host !== undefined),
               host: () => <bdi dir="ltr">{host}</bdi>,
-            });
+            })}{" "}
+            {t(
+              cause === "unreachable"
+                ? "web.accountAccess.consent.refused.tryAgainAdmin"
+                : "web.accountAccess.consent.refused.tellMaker",
+            )}
+          </>
+        );
       return (
         <Stopped
-          title={t("web.account.consent.refused.title")}
-          lead={[reason, t("web.account.consent.refused.nothing")]}
+          title={t("web.accountAccess.consent.refused.title")}
+          lead={[reason, t("web.accountAccess.consent.refused.nothing")]}
         />
       );
     }
@@ -952,18 +1000,16 @@ export function ConsentView(props: ConsentViewProps) {
                 size="page-action"
                 render={<a href={props.continueHref} />}
               >
-                {t("web.account.consent.continue")}
+                {t("web.accountAccess.consent.continue")}
               </Button>
             )
           }
         >
           <FocusedPageLead>
-            {t.rich(
-              success
-                ? "web.account.consent.connected.lead"
-                : "web.account.consent.canceled.lead",
-              { tool: () => <bdi>{props.tool}</bdi> },
-            )}
+            {t.rich("web.accountAccess.consent.goBack", {
+              tool: () => <bdi>{props.tool}</bdi>,
+            })}{" "}
+            {t("web.accountAccess.consent.closeTab")}
           </FocusedPageLead>
         </FocusedPage>
       );

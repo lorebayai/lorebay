@@ -86,7 +86,7 @@ export async function consentAction(
     return {
       ok: false,
       code: "validation.failed",
-      messageKey: "web.account.consent.chooseNamespace",
+      messageKey: "web.accountAccess.consent.chooseNamespace",
       draft: {
         posting: options.choosePosts ? selected.data?.posting : undefined,
       },
@@ -106,7 +106,7 @@ export async function consentAction(
     return {
       ok: false,
       code: "validation.failed",
-      messageKey: "web.account.consent.chooseNamespace",
+      messageKey: "web.accountAccess.consent.chooseNamespace",
       draft,
     };
   const picked =

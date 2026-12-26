@@ -189,21 +189,19 @@ async function readRequestForNotice(
 }
 
 async function requestNotice(
-  namespace: string,
+  namespace: string | { id: string; slug: string; person_id?: string },
   space: string | undefined,
   reference: string,
 ): Promise<Found> {
-  const page = await pageNamespace();
-  const [request, readerPersonId] = await Promise.all([
-    readRequestForNotice(namespace, space, reference),
-    page.id === namespace || page.slug === namespace
-      ? page.person_id
-      : call(getNamespace, { namespace }).then((read) => read.person_id),
-  ]);
+  const resolved =
+    typeof namespace === "string"
+      ? await call(getNamespace, { namespace })
+      : namespace;
+  const request = await readRequestForNotice(resolved.id, space, reference);
   const t = await getTranslations();
   return {
-    ...noticeForRequest(t, request, readerPersonId),
-    within: { namespace, space: request.space ?? undefined },
+    ...noticeForRequest(t, request, resolved.person_id),
+    within: { namespace: resolved.slug, space: request.space ?? undefined },
   };
 }
 
@@ -420,7 +418,7 @@ async function readScopedNotice(
       return readObject("task", scope, read.name, key, query);
     case "request":
       if (!key) notFound();
-      return requestNotice(namespace, read.slug, key);
+      return requestNotice(namespace, read.id, key);
     case "knowledge":
       return path
         ? readObject("knowledge", scope, read.name, path, query)
@@ -676,7 +674,7 @@ export default async function LinkNoticePage() {
       match.id === "namespace" ? parsed.searchParams.get("request") : null;
     const { moved = false, ...found }: Found =
       namespace && requestQuery
-        ? await requestNotice(namespace.slug, undefined, requestQuery)
+        ? await requestNotice(namespace, undefined, requestQuery)
         : namespace && (match.id === "namespace" || match.id === "home")
           ? namespaceNotice(namespace)
           : await resolveNotice(

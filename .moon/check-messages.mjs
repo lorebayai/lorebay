@@ -60,7 +60,8 @@ const owners = [
     "spaceOverview",
   ],
   [/^product\/([a-z]+)\//],
-  [/^views\/agents\/joining\/(consent-view|org-pick)/, "account"],
+  [/^views\/agents\/joining\/(consent-view|org-pick)/, "accountAccess"],
+  [/^views\/account\/accounts\/sign-in\/cli-sign-in-view\./, "accountAccess"],
   [/^views\/people\/audit-log\//, "audit"],
   [/^shell\/api-reference\//, "apiReference"],
   [/^views\/(home|agents|people|account)\//],
@@ -117,9 +118,10 @@ const owners = [
   [byName("knowledge"), "knowledge"],
   [byName("start"), "home"],
   [byName("inbox|feed"), "catchUp"],
+  [byName("cli-code|consent"), "accountAccess"],
   [
     byName(
-      "account|auth|cli-code|consent|forgot-password|new-password|second-step|" +
+      "account|auth|forgot-password|new-password|second-step|" +
         "settings|personal|sign-|setup-link|unsubscribe|link-notice|" +
         "use-second-step|notice-change",
     ),

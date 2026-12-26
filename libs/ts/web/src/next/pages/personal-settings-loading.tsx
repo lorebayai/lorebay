@@ -5,6 +5,7 @@ import { useContext } from "react";
 
 import { matchRoute, pageRoute, routes } from "../../routes";
 import { FrameContext } from "../../shell/frame-context";
+import { settingsFallbackTitle } from "../../shell/settings-section";
 import { AccountSkeleton } from "../../views/account/accounts/account-page";
 import { ProfileLoading } from "../../views/account/accounts/profile/profile-view";
 import { PersonalSection } from "./personal-section";
@@ -16,10 +17,7 @@ export default function PersonalSettingsLoadingPage() {
   const match = context ? matchRoute(context.path, pages) : null;
   const routeId = match?.id;
   const entry = routeId ? pageRoute(routeId, pages) : undefined;
-  const title =
-    entry?.searchName ??
-    pageRoute("settings", pages)?.searchName ??
-    t("web.account.page.settingsFallback");
+  const title = entry?.searchName ?? settingsFallbackTitle(t);
 
   return (
     <PersonalSection title={title}>

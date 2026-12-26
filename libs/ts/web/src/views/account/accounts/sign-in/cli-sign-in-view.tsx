@@ -22,9 +22,11 @@ import {
 import styles from "./cli-sign-in-view.module.css";
 import { unnamedComputer } from "./unnamed-computer";
 
+const isolate = (value: string) => `\u2068${value}\u2069`;
+
 function computerWords(t: Translate, device: string) {
   return device === unnamedComputer
-    ? t("web.account.cliCode.unnamedComputer")
+    ? t("web.accountAccess.cliCode.unnamedComputer")
     : device;
 }
 
@@ -96,13 +98,19 @@ export function CliSignInView({
   return (
     <AccountFocused
       title={
-        step
-          ? step.question
-          : t.rich("web.account.cliCode.title", {
+        step ? (
+          step.question
+        ) : (
+          <>
+            {t.rich("web.accountAccess.cliCode.title", {
               brand,
               device: () => <bdi>{computerWords(t, device)}</bdi>,
+            })}{" "}
+            {t.rich("web.accountAccess.cliCode.titleCode", {
               code: () => <bdi dir="ltr">{code}</bdi>,
-            })
+            })}
+          </>
+        )
       }
       titleSize="section"
       primaryAction={
@@ -112,8 +120,8 @@ export function CliSignInView({
           loading={busy}
           loadingLabel={t(
             step
-              ? "web.account.cliCode.confirming"
-              : "web.account.cliCode.signingIn",
+              ? "web.accountAccess.cliCode.confirming"
+              : "web.accountAccess.cliCode.signingIn",
           )}
           disabled={(!step && !selected && !native) || offline}
           type={controls ? "submit" : "button"}
@@ -129,7 +137,7 @@ export function CliSignInView({
                 }
           }
         >
-          {t("web.account.cliCode.confirm")}
+          {t("web.accountAccess.cliCode.confirm")}
         </Button>
       }
       secondaryAction={
@@ -142,7 +150,7 @@ export function CliSignInView({
           value={controls ? "decline" : undefined}
           onClick={controls ? undefined : onCancel}
         >
-          {t("web.account.cliCode.cancel")}
+          {t("web.accountAccess.cliCode.cancel")}
         </Button>
       }
     >
@@ -168,18 +176,18 @@ export function CliSignInView({
         <strong>
           <bdi dir="ltr">{code}</bdi>
         </strong>
-        <span>{t("web.account.cliCode.checkTerminal")}</span>
+        <span>{t("web.accountAccess.cliCode.checkTerminal")}</span>
       </div>
       <FocusedPageFacts
         rows={[
           [
-            t("web.account.cliCode.facts.device"),
+            t("web.accountAccess.cliCode.facts.device"),
             <bdi key="device">{device}</bdi>,
           ],
           ...(asked
             ? ([
                 [
-                  t("web.account.cliCode.facts.asked"),
+                  t("web.accountAccess.cliCode.facts.asked"),
                   <bdi key="asked" dir="ltr">
                     {asked}
                   </bdi>,
@@ -189,7 +197,7 @@ export function CliSignInView({
           ...(expires
             ? ([
                 [
-                  t("web.account.cliCode.facts.expires"),
+                  t("web.accountAccess.cliCode.facts.expires"),
                   <bdi key="expires" dir="ltr">
                     {expires}
                   </bdi>,
@@ -199,7 +207,7 @@ export function CliSignInView({
           ...(email
             ? ([
                 [
-                  t("web.account.cliCode.facts.signedInAs"),
+                  t("web.accountAccess.cliCode.facts.signedInAs"),
                   <bdi key="email" dir="ltr">
                     {email}
                   </bdi>,
@@ -211,7 +219,7 @@ export function CliSignInView({
       {available.length > 1 && (
         <fieldset className={styles.namespaces} disabled={busy || offline}>
           <legend id={namespaceLabel}>
-            {t("web.account.cliCode.worksIn")}
+            {t("web.accountAccess.cliCode.worksIn")}
           </legend>
           {native ? (
             <NativeRadioGroup
@@ -220,7 +228,7 @@ export function CliSignInView({
               form={formId}
               options={available.map((option) => ({
                 value: option.id,
-                label: option.name,
+                label: isolate(option.name),
                 description: namespaceDescription(option.address),
               }))}
               defaultValue={selected}
@@ -243,7 +251,7 @@ export function CliSignInView({
                 <RadioOption
                   key={option.id}
                   value={option.id}
-                  label={option.name}
+                  label={isolate(option.name)}
                   description={namespaceDescription(option.address)}
                 />
               ))}
@@ -277,11 +285,13 @@ export function CliCodeView({
   const t = useTranslations();
   const id = useId();
   const [code, setCode] = useState(initialCode);
-  const error = invalid ? t("web.account.cliCode.refusal") : undefined;
+  const error = invalid
+    ? `${t("web.accountAccess.cliCode.refusal")} ${t("web.accountAccess.cliCode.refusalAction")}`
+    : undefined;
 
   return (
     <AccountFocused
-      title={t("web.account.cliCode.enterTitle")}
+      title={t("web.accountAccess.cliCode.enterTitle")}
       titleSize="section"
       primaryAction={
         <Button
@@ -291,9 +301,9 @@ export function CliCodeView({
           form={id}
           loading={busy}
           disabled={offline}
-          loadingLabel={t("web.account.cliCode.checkingCode")}
+          loadingLabel={t("web.accountAccess.cliCode.checkingCode")}
         >
-          {t("web.account.cliCode.continue")}
+          {t("web.accountAccess.cliCode.continue")}
         </Button>
       }
     >
@@ -309,13 +319,13 @@ export function CliCodeView({
         }}
       >
         <AccountTextField
-          label={t("web.account.cliCode.codeLabel")}
+          label={t("web.accountAccess.cliCode.codeLabel")}
           name="code"
           autoComplete="one-time-code"
           value={code}
           onChange={setCode}
           error={error}
-          hint={t("web.account.cliCode.codeHint")}
+          hint={t("web.accountAccess.cliCode.codeHint")}
           readOnly={busy}
           code
         />
@@ -328,10 +338,13 @@ export function CliCodeLapsedView() {
   const t = useTranslations();
   return (
     <AccountFocused
-      title={t("web.account.cliCode.lapsedTitle")}
+      title={t("web.accountAccess.cliCode.lapsedTitle")}
       titleSize="section"
       description={
-        <FocusedPageLead>{t("web.account.cliCode.refusal")}</FocusedPageLead>
+        <FocusedPageLead>
+          {t("web.accountAccess.cliCode.refusal")}{" "}
+          {t("web.accountAccess.cliCode.refusalAction")}
+        </FocusedPageLead>
       }
     />
   );
@@ -341,12 +354,11 @@ export function CliNotSignedInView({ step }: { step?: CliStep } = {}) {
   const t = useTranslations();
   return (
     <AccountFocused
-      title={t(
+      title={
         step
-          ? "web.account.cliCode.declinedStep"
-          : "web.account.cliCode.declined",
-        { brand: t("brand") },
-      )}
+          ? `${t("web.accountAccess.cliCode.declinedStep")} ${t("web.accountAccess.cliCode.declinedStepLead", { brand: t("brand") })}`
+          : t("web.accountAccess.cliCode.declined", { brand: t("brand") })
+      }
       titleSize="section"
     />
   );
@@ -360,12 +372,17 @@ export function CliSignedInView({ device, freshSignIn }: CliSignedInViewProps) {
   return (
     <AccountFocused
       title={
-        freshSignIn
-          ? t("web.account.cliCode.signedInStep", { brand })
-          : t.rich("web.account.cliCode.signedIn", {
+        freshSignIn ? (
+          `${t("web.accountAccess.cliCode.signedInStep")} ${t("web.accountAccess.cliCode.signedInStepLead", { brand })}`
+        ) : (
+          <>
+            {t.rich("web.accountAccess.cliCode.signedIn", {
               brand,
               device: () => <bdi>{computerWords(t, device)}</bdi>,
-            })
+            })}{" "}
+            {t("web.accountAccess.cliCode.closeThis")}
+          </>
+        )
       }
       trust={<Seal pose="approved" size="moment" />}
     />

@@ -19,15 +19,15 @@ import { requireViewer } from "../../server/session";
 import { readSessionDevices } from "../../server/session-devices";
 import { readSignInMethods } from "../../server/sign-in-methods";
 import { SettingsReadFailure } from "../../shell/settings-section";
-import type {
-  BrowserSession,
-  SecurityMethod,
-} from "../../views/account/accounts/sign-in-and-security/security-model";
+import type { SecurityMethod } from "../../views/account/accounts/sign-in-and-security/security-model";
 import { DrawnNamespace } from "../layouts/current-namespace";
 import { withAreas } from "../messages";
 import LinkNoticePage from "./link-notice";
 import { guardedRead } from "./read-guard";
-import { SettingsSecurityClient } from "./settings-security-client";
+import {
+  SettingsSecurityClient,
+  type SecurityBrowser,
+} from "./settings-security-client";
 
 export const generateMetadata = pageTitleMetadata("settings_security");
 
@@ -90,11 +90,21 @@ function formatLastSignIn(
   });
 }
 
-function deviceParts(device: SessionDevice): {
-  browser?: string;
-  system?: string;
-} {
+function toBrowserSession(
+  locale: string,
+  device: SessionDevice,
+  index: number,
+  timeZone: string,
+  nowMs: number,
+  t: Translate,
+): SecurityBrowser {
+  const live = device.current || device.session !== null;
+  const id = device.current
+    ? (device.session ?? "current")
+    : (device.session ??
+      `signed-out:${String(index)}:${device.last_signed_in_at}`);
   return {
+    id,
     browser:
       device.browser && Object.hasOwn(browserLabels, device.browser)
         ? browserLabels[device.browser]
@@ -103,39 +113,6 @@ function deviceParts(device: SessionDevice): {
       device.system && Object.hasOwn(systemLabels, device.system)
         ? systemLabels[device.system]
         : undefined,
-  };
-}
-
-function deviceName(t: Translate, device: SessionDevice): string {
-  const { browser, system } = deviceParts(device);
-  if (browser && system)
-    return t("web.account.security.device.browserOnSystem", {
-      browser,
-      system,
-    });
-  if (browser)
-    return t("web.account.security.device.unknownSystem", { browser });
-  if (system)
-    return t("web.account.security.device.unknownBrowserOnSystem", { system });
-  return t("web.account.security.device.unknownBrowser");
-}
-
-function toBrowserSession(
-  locale: string,
-  device: SessionDevice,
-  index: number,
-  timeZone: string,
-  nowMs: number,
-  t: Translate,
-): BrowserSession {
-  const live = device.current || device.session !== null;
-  const id = device.current
-    ? (device.session ?? "current")
-    : (device.session ??
-      `signed-out:${String(index)}:${device.last_signed_in_at}`);
-  return {
-    id,
-    name: deviceName(t, device),
     lastSignIn: formatLastSignIn(
       locale,
       device.last_signed_in_at,
@@ -154,28 +131,13 @@ function mapBrowserSessions(
   devices: readonly SessionDevice[],
   timeZone: string,
   t: Translate,
-): {
-  browsers: readonly BrowserSession[];
-  deviceInfo: Readonly<Record<string, { browser?: string; system?: string }>>;
-} {
+): readonly SecurityBrowser[] {
   const nowMs = Date.now();
-  const browsers: BrowserSession[] = [];
-  const deviceInfo: Record<string, { browser?: string; system?: string }> = {};
-  devices
+  return devices
     .filter((device) => device.current || device.session !== null)
-    .forEach((device, index) => {
-      const session = toBrowserSession(
-        locale,
-        device,
-        index,
-        timeZone,
-        nowMs,
-        t,
-      );
-      browsers.push(session);
-      deviceInfo[session.id] = deviceParts(device);
-    });
-  return { browsers, deviceInfo };
+    .map((device, index) =>
+      toBrowserSession(locale, device, index, timeZone, nowMs, t),
+    );
 }
 
 function formatDate(locale: string, iso: string, timeZone: string): string {
@@ -319,12 +281,7 @@ async function SettingsSecurityPage() {
     timeZone,
     passwordChangeEnabled,
   );
-  const { browsers, deviceInfo } = mapBrowserSessions(
-    locale,
-    devices,
-    timeZone,
-    t,
-  );
+  const browsers = mapBrowserSessions(locale, devices, timeZone, t);
   const showSecurityEmails =
     discovery.capabilities.notifier_channels.includes("email");
 
@@ -337,7 +294,6 @@ async function SettingsSecurityPage() {
         title={title}
         initialMethods={methods}
         initialBrowsers={browsers}
-        deviceInfo={deviceInfo}
         showSecurityEmails={showSecurityEmails}
         supportsSecondStep={supported}
         passwordChangeEnabled={passwordChangeEnabled}
