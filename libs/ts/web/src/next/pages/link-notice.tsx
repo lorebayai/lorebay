@@ -76,7 +76,10 @@ import { isDeletedVersion } from "../handlers/file-content";
 import { FileNoticeClient } from "./file-notice-client";
 import { Messages } from "../messages";
 import { readRuleStepUp } from "../../server/request-step-up";
-import { RequestStepUpClient } from "./request-step-up-client";
+import {
+  RequestStepUpClient,
+  RequestStepUpLost,
+} from "./request-step-up-client";
 import { StandaloneNoticeClient } from "./standalone-notice-client";
 import { noteMovedSpace } from "./space-page";
 import { guardedRead } from "./read-guard";
@@ -644,8 +647,28 @@ export default async function LinkNoticePage() {
         isReleased("step_up", released) &&
         isReleased("short_links", released)
       ) {
-        const ruleStepUp = await readRuleStepUp(match.params.token);
-        if (ruleStepUp) {
+        // A held approval returns here, to say what became of the request.
+        const resumed = parsed.searchParams.has("resume");
+        let ruleStepUp;
+        try {
+          ruleStepUp = await readRuleStepUp(match.params.token, {
+            allowClosed: resumed,
+          });
+        } catch (error) {
+          if (
+            resumed &&
+            error instanceof WebApiError &&
+            (error.status === 404 || error.status === 403)
+          ) {
+            return {
+              kind: "rule_step_up_lost" as const,
+              viewerId: viewer.userId,
+              token: match.params.token,
+            };
+          }
+          throw error;
+        }
+        if (ruleStepUp && ruleStepUp.changes.length > 0) {
           return {
             kind: "rule_step_up" as const,
             viewerId: viewer.userId,
@@ -696,6 +719,22 @@ export default async function LinkNoticePage() {
         retryHref={full.href}
       />,
     );
+  if (page.value.kind === "rule_step_up_lost") {
+    return (
+      <StandaloneNoticeClient
+        webBase={host.bases.web}
+        reader={page.value.viewerId}
+        returnPath={address}
+      >
+        <Messages areas={["requests", "knowledge"]}>
+          <RequestStepUpLost
+            token={page.value.token}
+            viewerId={page.value.viewerId}
+          />
+        </Messages>
+      </StandaloneNoticeClient>
+    );
+  }
   if (page.value.kind === "rule_step_up") {
     return (
       <StandaloneNoticeClient
@@ -707,6 +746,7 @@ export default async function LinkNoticePage() {
           <RequestStepUpClient
             initial={page.value.model}
             webBase={page.value.webBase}
+            viewerId={page.value.viewerId}
           />
         </Messages>
       </StandaloneNoticeClient>

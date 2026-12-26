@@ -94,6 +94,10 @@ export type RuleStepUpRefusal = {
   retryAtLabel?: string;
 };
 
+/** Why a sign-in made for an approval recorded nothing. */
+export type RuleStepUpSignInNotice =
+  "unfinished" | "too_long" | "other_account" | "cant_approve";
+
 export type RuleStepUpCardState = {
   mode: "idle" | "confirming" | "declining";
   needsPassword: boolean;

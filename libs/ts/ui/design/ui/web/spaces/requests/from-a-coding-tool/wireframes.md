@@ -203,3 +203,17 @@ Stories in Storybook
 
 - Refresh Failed
 - Refresh Failed Phone
+
+## Rule step-up: signed in again, nothing recorded
+
+A person without a password signs in again to approve. Where that records
+nothing, one sentence above the cards says why and takes focus: the sign-in
+was left, took too long, was someone else's, or couldn't be shown to be new.
+The cards keep their actions, so the change can still be declined.
+
+Stories in Storybook
+
+- Sign In Cannot Approve
+- Sign In Cannot Approve Phone
+- Sign In Other Account
+- Sign In Other Account Phone

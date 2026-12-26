@@ -112,6 +112,22 @@ export const LockedPhone: Story = {
   args: { cards: lockedCard, phone: true },
 };
 
+export const SignInCannotApprove: Story = {
+  args: { signInNotice: "cant_approve" },
+};
+
+export const SignInCannotApprovePhone: Story = {
+  args: { signInNotice: "cant_approve", phone: true },
+};
+
+export const SignInOtherAccount: Story = {
+  args: { signInNotice: "other_account" },
+};
+
+export const SignInOtherAccountPhone: Story = {
+  args: { signInNotice: "other_account", phone: true },
+};
+
 export const TwoChanges: Story = {
   args: { model: sampleRuleStepUp.twoChanges },
 };

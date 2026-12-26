@@ -116,6 +116,10 @@
     "declineUnavailable": "{brand} couldn’t record this decline. Try again.",
     "revisedNotice": "This change was revised since you opened it. Review the new text.",
     "notRule": "This entry is no longer a Rule, so this change isn’t decided on this page.",
-    "evidenceLabel": "What you’re deciding"
+    "evidenceLabel": "What you’re deciding",
+    "signInUnfinished": "You didn’t finish signing in, so nothing was recorded.",
+    "signInTooLong": "That sign-in took too long, so nothing was recorded.",
+    "signInOtherAccount": "You signed in as someone else, so nothing was recorded.",
+    "signInCantApprove": "This change can’t be approved this way: {brand} couldn’t confirm that your sign-in was new. Nothing was recorded. You can still decline it."
   }
 }

@@ -2,16 +2,23 @@
 
 import { useTranslations } from "#translator";
 import type { ReasonFieldValue } from "@lorebay/ui/reason-field";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 
 import { newIdempotencyKey, refusalText } from "../../shell/action-result";
 import { AddressStateView } from "../../shell/not-found/address-state-view";
 import { OpenedSignal, Opening } from "../../shell/opening";
 import {
+  freshSignInUrl,
+  pruneResumes,
+  saveResume,
+  stripResumeParam,
+} from "../../shell/resume";
+import {
   initialCardState,
   type RuleStepUpCardState,
   type RuleStepUpModel,
   type RuleStepUpOpenChange,
+  type RuleStepUpSignInNotice,
 } from "../../views/spaces/requests/step-up/rule-step-up-model";
 import { RuleStepUpView } from "../../views/spaces/requests/step-up/rule-step-up-view";
 import {
@@ -19,14 +26,21 @@ import {
   declineRuleAction,
 } from "../actions/request-step-up";
 import { networkResult } from "./network-result";
+import {
+  readRuleStepUpResume,
+  takeRuleStepUpResumes,
+  type RuleStepUpResumeEntry,
+} from "./rule-step-up-resume";
 import { usePhone } from "./use-phone";
 
 export function RequestStepUpClient({
   initial,
   webBase,
+  viewerId,
 }: {
   initial: RuleStepUpModel;
   webBase: string;
+  viewerId: string;
 }) {
   const t = useTranslations();
   const phone = usePhone();
@@ -35,6 +49,7 @@ export function RequestStepUpClient({
   const [offline, setOffline] = useState(false);
   const [refreshFailed, setRefreshFailed] = useState(false);
   const [cards, setCards] = useState<Record<string, RuleStepUpCardState>>({});
+  const [signInNotice, setSignInNotice] = useState<RuleStepUpSignInNotice>();
   const approveKeys = useRef(new Map<string, string>());
   const modelRef = useRef<RuleStepUpModel>(initial);
   const released = useMemo(() => new Set(model.released), [model.released]);
@@ -67,11 +82,17 @@ export function RequestStepUpClient({
     const connected = () => {
       setOffline(false);
     };
+    // Back from sign-in can restore the page with its approval still pending.
+    const restored = (event: PageTransitionEvent) => {
+      if (event.persisted) window.location.reload();
+    };
     window.addEventListener("offline", disconnected);
     window.addEventListener("online", connected);
+    window.addEventListener("pageshow", restored);
     return () => {
       window.removeEventListener("offline", disconnected);
       window.removeEventListener("online", connected);
+      window.removeEventListener("pageshow", restored);
     };
   }, []);
 
@@ -145,31 +166,75 @@ export function RequestStepUpClient({
     return idempotencyKey;
   }
 
-  async function handleApprove(change: RuleStepUpOpenChange) {
+  function showNotRecorded(changeId: string, mode: "idle" | "confirming") {
+    updateCard(changeId, () => ({
+      ...initialCardState,
+      mode,
+      refusal: {
+        code: "not_recorded",
+        detail: t("web.requests.stepUp.approveUnavailable", {
+          brand: t("brand"),
+        }),
+      },
+    }));
+  }
+
+  function handleApprove(change: RuleStepUpOpenChange) {
     const current = cards[change.id] ?? initialCardState;
     if (current.pending || offline) return;
     const password = current.needsPassword ? current.password : undefined;
+    takeRuleStepUpResumes(model.token);
+    setSignInNotice(undefined);
     updateCard(change.id, (state) => ({
       ...state,
       password: "",
       pending: true,
       refusal: undefined,
     }));
-
-    const result = await networkResult(() =>
-      approveRuleAction({
+    void sendApproval(
+      {
+        action: "approveRule",
+        key: newIdempotencyKey(),
+        approveKey: approveKeyFor(change),
         token: model.token,
         proposal: change.id,
         hash: change.hash,
-        stepUpKey: newIdempotencyKey(),
-        approveKey: approveKeyFor(change),
-        shown: modelRef.current.changes.map((item) => item.id),
+        viewerId,
+        made: Date.now(),
+      },
+      { password },
+    );
+  }
+
+  async function sendApproval(
+    attempt: RuleStepUpResumeEntry,
+    { password, resumed }: { password?: string; resumed?: boolean },
+  ) {
+    const changeId = attempt.proposal;
+    const shown = new Set([
+      ...modelRef.current.changes.map((item) => item.id),
+      changeId,
+    ]);
+    const result = await networkResult(() =>
+      approveRuleAction({
+        token: attempt.token,
+        viewerId: attempt.viewerId,
+        proposal: changeId,
+        hash: attempt.hash,
+        stepUpKey: attempt.key,
+        approveKey: attempt.approveKey,
+        shown: [...shown],
         ...(password ? { password } : {}),
       }),
     );
+    // Unanswered, the held call stays, so a reload sends it again under its keys.
+    if (resumed && (result.ok || result.code !== "unavailable")) {
+      takeRuleStepUpResumes(attempt.token);
+      stripResumeParam();
+    }
 
     if (!result.ok) {
-      updateCard(change.id, (state) => ({
+      updateCard(changeId, (state) => ({
         ...state,
         pending: false,
         password: "",
@@ -185,8 +250,28 @@ export function RequestStepUpClient({
 
     const outcome = result.value;
     switch (outcome.kind) {
+      case "sign_in":
+        // A sign-in that came back and was not enough never leaves again by itself.
+        if (resumed) {
+          updateCard(changeId, () => initialCardState);
+          setSignInNotice("cant_approve");
+        } else if (saveResume(attempt)) {
+          window.location.assign(
+            freshSignInUrl(webBase, { resumeKey: attempt.key }),
+          );
+        } else {
+          showNotRecorded(changeId, "confirming");
+        }
+        return;
+      case "other_account":
+        updateCard(changeId, () => initialCardState);
+        setSignInNotice("other_account");
+        return;
+      case "not_recorded":
+        showNotRecorded(changeId, "idle");
+        return;
       case "password":
-        updateCard(change.id, (state) => ({
+        updateCard(changeId, (state) => ({
           ...state,
           mode: "confirming",
           needsPassword: true,
@@ -196,7 +281,7 @@ export function RequestStepUpClient({
         }));
         return;
       case "refused":
-        updateCard(change.id, (state) => ({
+        updateCard(changeId, (state) => ({
           ...state,
           mode: "confirming",
           needsPassword: true,
@@ -214,20 +299,20 @@ export function RequestStepUpClient({
         }));
         return;
       case "changed":
-        applyReread(outcome.page, change.id, outcome.detail);
+        applyReread(outcome.page, changeId, outcome.detail);
         return;
       case "done":
-        applyReread(outcome.page, change.id);
+        applyReread(outcome.page, changeId);
         return;
       case "recorded_refresh_failed":
         setRefreshFailed(true);
-        updateCard(change.id, () => initialCardState);
+        updateCard(changeId, () => initialCardState);
         return;
       case "not_found":
         setNotFound(true);
         return;
       case "decline_refused":
-        updateCard(change.id, (state) => ({ ...state, pending: false }));
+        updateCard(changeId, (state) => ({ ...state, pending: false }));
         return;
     }
   }
@@ -240,6 +325,7 @@ export function RequestStepUpClient({
   ) {
     const current = cards[change.id] ?? initialCardState;
     if (current.pending || offline) return;
+    setSignInNotice(undefined);
     updateCard(change.id, (state) => ({
       ...state,
       pending: true,
@@ -308,6 +394,48 @@ export function RequestStepUpClient({
     }
   }
 
+  const runResume = useEffectEvent(() => {
+    const key = new URL(window.location.href).searchParams.get("resume");
+    if (key === null) {
+      const open = new Set(
+        model.changes
+          .filter((item) => item.kind === "open")
+          .map((item) => item.id),
+      );
+      const left = takeRuleStepUpResumes(model.token);
+      if (left.some((entry) => open.has(entry.proposal))) {
+        setSignInNotice("unfinished");
+      }
+    } else {
+      const entry = readRuleStepUpResume(key);
+      if (entry?.token !== model.token) {
+        stripResumeParam();
+        setSignInNotice("too_long");
+      } else if (entry.viewerId !== viewerId) {
+        takeRuleStepUpResumes(model.token);
+        stripResumeParam();
+        setSignInNotice("other_account");
+      } else {
+        updateCard(entry.proposal, () => ({
+          ...initialCardState,
+          mode: "confirming",
+          pending: true,
+        }));
+        void sendApproval(entry, { resumed: true });
+      }
+    }
+    pruneResumes();
+  });
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      runResume();
+    });
+    return () => {
+      clearTimeout(timer);
+    };
+  }, []);
+
   if (notFound) {
     return <AddressStateView state="unknown" outside="decision" />;
   }
@@ -335,6 +463,7 @@ export function RequestStepUpClient({
         phone={phone}
         online={!offline}
         refreshFailed={refreshFailed}
+        signInNotice={signInNotice}
         cards={cards}
         navigation={navigation}
         onRetryOnline={() => {
@@ -352,9 +481,7 @@ export function RequestStepUpClient({
         onPasswordChange={(changeId, password) => {
           updateCard(changeId, (state) => ({ ...state, password }));
         }}
-        onApprove={(change) => {
-          void handleApprove(change);
-        }}
+        onApprove={handleApprove}
         onOpenDecline={(changeId) => {
           updateCard(changeId, () => ({
             ...initialCardState,
@@ -383,5 +510,41 @@ export function RequestStepUpClient({
         }}
       />
     </>
+  );
+}
+
+/** A held approval that came back to an account which can't open the request. */
+export function RequestStepUpLost({
+  token,
+  viewerId,
+}: {
+  token: string;
+  viewerId: string;
+}) {
+  const t = useTranslations();
+  const [otherAccount, setOtherAccount] = useState(false);
+  const readHeld = useEffectEvent(() => {
+    const held = takeRuleStepUpResumes(token);
+    if (held.some((entry) => entry.viewerId !== viewerId)) {
+      setOtherAccount(true);
+    }
+  });
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      readHeld();
+    });
+    return () => {
+      clearTimeout(timer);
+    };
+  }, []);
+
+  return (
+    <AddressStateView
+      state="unknown"
+      outside="decision"
+      note={
+        otherAccount ? t("web.requests.stepUp.signInOtherAccount") : undefined
+      }
+    />
   );
 }

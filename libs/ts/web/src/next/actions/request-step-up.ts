@@ -1,6 +1,7 @@
 "use server";
 
 import { getLocale, getTranslations } from "next-intl/server";
+import { cookies } from "next/headers";
 import { z } from "zod";
 
 import { formats } from "@lorebay/ui/format";
@@ -14,6 +15,7 @@ import { isReleased } from "../../capabilities";
 import { requestAddress } from "../../server/address";
 import { call, WebApiError } from "../../server/caller";
 import { readReleasedSurfaces } from "../../server/discovery";
+import { freshChallengeCookie } from "../../server/fresh-challenge";
 import { readFrameTimeZone } from "../../server/frame";
 import {
   InvalidDuplicateError,
@@ -31,6 +33,7 @@ import { answerAction } from "./answer-action";
 
 const approveSchema = z.strictObject({
   token: z.string().min(1),
+  viewerId: z.string().min(1),
   proposal: z.uuidv7(),
   hash: z.string().min(1),
   stepUpKey: z.uuidv7(),
@@ -52,6 +55,9 @@ const declineSchema = z.strictObject({
 
 export type RuleStepUpActionOutcome =
   | { kind: "password" }
+  | { kind: "sign_in" }
+  | { kind: "other_account" }
+  | { kind: "not_recorded" }
   | {
       kind: "refused";
       code: string;
@@ -69,7 +75,7 @@ export type RuleStepUpActionOutcome =
   | { kind: "not_found" };
 
 async function runStepUpAction(
-  run: () => Promise<RuleStepUpActionOutcome>,
+  run: (viewerId: string) => Promise<RuleStepUpActionOutcome>,
   unavailableKey:
     | "web.requests.stepUp.approveUnavailable"
     | "web.requests.stepUp.declineUnavailable",
@@ -77,7 +83,7 @@ async function runStepUpAction(
   const t = await getTranslations();
   const unavailable = t(unavailableKey, { brand: t("brand") });
   const result = await answerAction(async () => {
-    await requireViewer(await requestAddress());
+    const viewer = await requireViewer(await requestAddress());
     const surfaces = await readReleasedSurfaces();
     if (
       !isReleased("step_up", surfaces) ||
@@ -85,7 +91,7 @@ async function runStepUpAction(
     ) {
       throw new WebApiError(403, "server.feature_unsupported", "problem");
     }
-    return run();
+    return run(viewer.userId);
   }, unavailable);
   if (result.ok) return result;
   return {
@@ -173,7 +179,8 @@ export async function approveRuleAction(
   const { token, proposal, hash, stepUpKey, approveKey, shown, password } =
     checked.data;
 
-  return runStepUpAction(async () => {
+  return runStepUpAction(async (viewerId) => {
+    if (viewerId !== checked.data.viewerId) return { kind: "other_account" };
     const link = await resolveOrNotFound(token);
     if (!link) return { kind: "not_found" };
 
@@ -194,6 +201,11 @@ export async function approveRuleAction(
       if (!(error instanceof WebApiError)) throw error;
       if (isChangedOrGone(error)) {
         return changedOutcome(token, shown, error);
+      }
+      if (error.code === "session.fresh_sign_in_required") {
+        const challenge = freshChallengeCookie(error);
+        if (challenge) (await cookies()).set(challenge);
+        return { kind: "sign_in" };
       }
       const passwordField = error.fieldErrors?.find(
         ({ field }) => field === "password",
@@ -242,7 +254,7 @@ export async function approveRuleAction(
         },
         { idempotencyKey: approveKey },
       );
-      if (answer.outcome === "waiting") return { kind: "password" };
+      if (answer.outcome === "waiting") return { kind: "not_recorded" };
     } catch (error) {
       if (error instanceof WebApiError && isChangedOrGone(error)) {
         return changedOutcome(token, shown, error);

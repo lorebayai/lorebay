@@ -25,6 +25,7 @@ import {
   type RuleStepUpDecidedChange,
   type RuleStepUpModel,
   type RuleStepUpOpenChange,
+  type RuleStepUpSignInNotice,
 } from "./rule-step-up-model";
 import { Frame, InboxLink, Receipt } from "./step-up-view";
 import css from "./step-up.module.css";
@@ -48,6 +49,7 @@ export type RuleStepUpViewProps = {
   phone: boolean;
   online: boolean;
   refreshFailed?: boolean;
+  signInNotice?: RuleStepUpSignInNotice;
   cards: Readonly<Record<string, RuleStepUpCardState>>;
   navigation: RouteNavigation;
   onRetryOnline?: () => void;
@@ -72,6 +74,7 @@ export function RuleStepUpView({
   phone,
   online,
   refreshFailed = false,
+  signInNotice,
   cards,
   navigation,
   onRetryOnline,
@@ -90,6 +93,7 @@ export function RuleStepUpView({
   const actionSize = phone ? "touch" : "lg";
   const cardElements = useRef(new Map<string, HTMLElement>());
   const refreshNotice = useRef<HTMLDivElement>(null);
+  const signInNoticeElement = useRef<HTMLDivElement>(null);
   const pendingFocus = useRef<FocusTarget | null>(null);
   const previousNeedsPassword = useRef<Record<string, boolean>>({});
   const previousKinds = useRef<Record<string, string>>({});
@@ -162,6 +166,10 @@ export function RuleStepUpView({
     refreshNotice.current?.focus();
   }, [refreshFailed]);
 
+  useEffect(() => {
+    if (signInNotice) signInNoticeElement.current?.focus();
+  }, [signInNotice]);
+
   const allDecided =
     model.changes.length > 0 &&
     model.changes.every(
@@ -197,6 +205,21 @@ export function RuleStepUpView({
           },
     [model.asker],
   );
+
+  function signInNoticeText(notice: RuleStepUpSignInNotice) {
+    switch (notice) {
+      case "unfinished":
+        return t("web.requests.stepUp.signInUnfinished");
+      case "too_long":
+        return t("web.requests.stepUp.signInTooLong");
+      case "other_account":
+        return t("web.requests.stepUp.signInOtherAccount");
+      case "cant_approve":
+        return t("web.requests.stepUp.signInCantApprove", {
+          brand: t("brand"),
+        });
+    }
+  }
 
   function receiptTitle(status: RuleStepUpDecidedChange["status"]) {
     switch (status) {
@@ -247,6 +270,17 @@ export function RuleStepUpView({
         <OfflineNotice onRetry={onRetryOnline}>
           {t("web.requests.stepUp.offline")}
         </OfflineNotice>
+      )}
+      {signInNotice && !allDecided && (
+        <div
+          ref={signInNoticeElement}
+          className={ruleCss.refreshNotice}
+          tabIndex={-1}
+        >
+          <Notice tone="danger" role="alert">
+            {signInNoticeText(signInNotice)}
+          </Notice>
+        </div>
       )}
       {refreshFailed && (
         <div
