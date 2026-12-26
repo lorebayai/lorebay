@@ -372,12 +372,11 @@ async function shortNotice(
     );
   }
   if (!scope) notFound();
-  if (
-    link.kind === "task" ||
-    link.kind === "file" ||
-    link.kind === "knowledge"
-  ) {
-    redirectWithPageQuery(host.bases.web, link.address, query);
+  if (link.kind === "task") {
+    return redirectWithPageQuery(host.bases.web, link.address, query);
+  }
+  if (link.kind === "file" || link.kind === "knowledge") {
+    return redirectWithPageQuery(host.bases.web, link.address, query);
   }
   if (link.kind === "space") {
     const space = await readSpaceAddress(
@@ -399,15 +398,10 @@ async function shortNotice(
       within,
     };
   }
+  if (link.kind !== "goal") notFound();
   // Other explained links may name a version that's gone.
   const read = link.notice ? new URLSearchParams() : query;
-  const notice = await readObject(
-    link.kind,
-    scope,
-    space.name,
-    link.key,
-    read,
-  );
+  const notice = await readObject(link.kind, scope, space.name, link.key, read);
   return { ...notice, change: shortChange(t, link, notice.change), within };
 }
 

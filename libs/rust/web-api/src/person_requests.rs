@@ -2442,6 +2442,7 @@ mod tests {
             kind: "vendor".into(),
             id: "vendor-42".into(),
             key: None,
+            short_link: None,
             path: String::new(),
             title: "Vendor 42".into(),
             version: Some(1),
@@ -2453,6 +2454,7 @@ mod tests {
                 "kind": "vendor",
                 "id": "vendor-42",
                 "key": null,
+                "short_link": null,
                 "title": "Vendor 42",
                 "version": 1,
             })
