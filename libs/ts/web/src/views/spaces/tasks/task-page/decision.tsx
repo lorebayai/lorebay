@@ -22,9 +22,14 @@ import {
 import type { TaskView } from "./use-task";
 
 export function CompactVerdictEffect({ scene }: { scene: Scene }) {
+  const t = useTranslations();
   return (
     <p className={css.line}>
-      {scene.agent} hears at its next call. {scene.sponsor} gets the verdict.
+      {t.rich("web.tasks.taskReview.compactVerdictEffect", {
+        agent: scene.agent,
+        sponsor: scene.sponsor,
+        bdi: (chunks) => <bdi>{chunks}</bdi>,
+      })}
     </p>
   );
 }
@@ -40,10 +45,13 @@ export function Verdict({
   inline?: boolean;
   standalone?: boolean;
 }) {
+  const t = useTranslations();
   const { canAccept, scene, version, acceptanceAuthority, latestVersion } =
     view;
   const mode =
     view.mode === "changes" || view.mode === "decline" ? view.mode : null;
+  const isAccepted = scene.status === "accepted" || scene.word === "Accepted";
+  const isReturned = scene.status === "returned" || scene.word === "Returned";
   return (
     <>
       {!mode && (
@@ -62,15 +70,14 @@ export function Verdict({
               message:
                 view.verdictConflict?.kind === "version_changed"
                   ? view.verdictConflict.message
-                  : `Nothing was recorded. ${
-                      latestVersion === undefined
-                        ? "A newer result version is available."
-                        : `The result is at version ${String(latestVersion)}.`
-                    } The answer was for version ${String(
-                      view.verdictConflict?.fromVersion ??
+                  : t("web.tasks.taskReview.staleVersionMessage", {
+                      hasLatest: latestVersion === undefined ? "no" : "yes",
+                      latest: latestVersion ?? 0,
+                      from:
+                        view.verdictConflict?.fromVersion ??
                         view.staleFromVersion ??
                         version,
-                    )}.`,
+                    }),
             }}
           />
           <div className={css.stack} data-phone={view.phone || undefined}>
@@ -80,8 +87,10 @@ export function Verdict({
               onClick={view.latest}
             >
               {latestVersion === undefined
-                ? "Review latest version"
-                : `Review version ${String(latestVersion)}`}
+                ? t("web.tasks.taskReview.reviewLatestVersion")
+                : t("web.tasks.taskReview.reviewVersion", {
+                    version: latestVersion,
+                  })}
             </Button>
             {(view.phone || standalone) && (
               <Button
@@ -93,7 +102,7 @@ export function Verdict({
                   else view.openDecision(false);
                 }}
               >
-                Dismiss
+                {t("web.tasks.taskPage.dismiss")}
               </Button>
             )}
           </div>
@@ -102,21 +111,29 @@ export function Verdict({
         <>
           {!mode &&
             !canAccept &&
-            scene.word !== "Accepted" &&
+            !isAccepted &&
             view.verdict !== "accepted" && (
               <p className={css.line}>
-                {version > 0 ? `Version ${String(version)}. ` : ""}
+                {version > 0
+                  ? t("web.tasks.taskReview.versionPrefix", { version })
+                  : ""}
                 {acceptanceAuthority ||
-                  "An owner or admin of this space may accept it."}
+                  t("web.tasks.taskReview.spaceAcceptanceAuthority")}
               </p>
             )}
           {mode === "changes" && version > 0 && (
             <p className={css.line}>
-              Returning version {version} to {scene.agent}.
+              {t.rich("web.tasks.taskReview.returningVersionTo", {
+                version,
+                agent: scene.agent,
+                bdi: (chunks) => <bdi>{chunks}</bdi>,
+              })}
             </p>
           )}
           {mode === "decline" && version > 0 && (
-            <p className={css.line}>Declining version {version}.</p>
+            <p className={css.line}>
+              {t("web.tasks.taskReview.decliningVersion", { version })}
+            </p>
           )}
           <div
             className={css.verdictActions}
@@ -156,8 +173,8 @@ export function Verdict({
                 confirmation={standalone || view.phone}
                 version={version}
                 named={!!view.nameVerdictVersion}
-                canAccept={canAccept && scene.word !== "Accepted"}
-                canRequestChanges={scene.word !== "Returned"}
+                canAccept={canAccept && !isAccepted}
+                canRequestChanges={!isReturned}
                 mode={mode}
                 onModeChange={(form) => {
                   view.setMode(form ?? "ask");
@@ -179,11 +196,14 @@ export function Verdict({
               <CompactVerdictEffect scene={scene} />
             ) : (
               <p className={css.line}>
-                {view.nameVerdictVersion && version > 1
-                  ? `Accepting version ${String(version)}`
-                  : "Accepting this result"}
-                {standalone ? " tells " : " closes this review and tells "}
-                {scene.agent}.
+                {t.rich("web.tasks.taskReview.acceptingEffect", {
+                  namedVersion:
+                    view.nameVerdictVersion && version > 1 ? "yes" : "no",
+                  version,
+                  standalone: standalone ? "yes" : "no",
+                  agent: scene.agent,
+                  bdi: (chunks) => <bdi>{chunks}</bdi>,
+                })}
               </p>
             ))}
         </>
@@ -193,6 +213,7 @@ export function Verdict({
 }
 
 function Prompt({ view, ask }: { view: TaskView; ask: Ask }) {
+  const t = useTranslations();
   const [shown, setShown] = useState(false);
   const [manual, setManual] = useState<string>();
   const [manualAttempt, setManualAttempt] = useState(0);
@@ -206,7 +227,7 @@ function Prompt({ view, ask }: { view: TaskView; ask: Ask }) {
           size={view.buttonSize}
           text={prompt.text}
           label={prompt.button}
-          copiedLabel="Copied"
+          copiedLabel={t("web.tasks.taskPage.copied")}
           failureAnnouncement=""
           onResult={(result) => {
             setManual(result === "failed" ? prompt.text : undefined);
@@ -223,14 +244,18 @@ function Prompt({ view, ask }: { view: TaskView; ask: Ask }) {
             setShown(!shown);
           }}
         >
-          {shown ? "Hide the prompt" : "Show the prompt"}
+          {t(
+            shown
+              ? "web.tasks.taskPage.hidePrompt"
+              : "web.tasks.taskPage.showPrompt",
+          )}
         </Button>
       </div>
       {manual === prompt.text ? (
         <ManualCopy
           key={manualAttempt}
           hidden={!shown}
-          label="Task prompt to copy by hand"
+          label={t("web.tasks.taskPage.taskPromptCopyFallback")}
           value={prompt.text}
         />
       ) : (
@@ -261,6 +286,7 @@ export function Controls({
 }
 
 function Receipt({ view }: { view: TaskView }) {
+  const t = useTranslations();
   if (!view.receipt) return null;
   return (
     <div className={css.receipt}>
@@ -276,7 +302,7 @@ function Receipt({ view }: { view: TaskView }) {
           data-phone={view.phone || undefined}
           onClick={view.undo}
         >
-          Undo
+          {t("web.tasks.taskPage.undo")}
         </Button>
       )}
     </div>
@@ -305,29 +331,32 @@ export function Foot({ view }: { view: TaskView }) {
       aria-label={
         ask && (!view.answerRecord || view.undoable)
           ? ask.kind === "verdict" && !view.canAnswer
-            ? (view.waitingOnReviewer ?? "Waiting for reviewer")
+            ? (view.waitingOnReviewer ??
+              t("web.tasks.taskReview.waitingForReviewer"))
             : ask.kind === "prompt"
               ? offerWords(t, view.scene.kind)
               : ask.blocking === false
                 ? ask.kind === "answer"
                   ? t("web.tasks.openQuestion")
                   : t("web.tasks.openRequest")
-                : "Waiting on you"
+                : t("web.tasks.taskReview.waitingOnYou")
           : readOnlyAsk
             ? readOnlyAsk.blocking === false
               ? readOnlyAsk.kind === "answer"
                 ? t("web.tasks.openQuestion")
                 : t("web.tasks.openRequest")
               : forReader
-                ? "Waiting on you"
+                ? t("web.tasks.taskReview.waitingOnYou")
                 : first
-                  ? `Waiting on ${first}`
-                  : "Waiting for a decision"
+                  ? t("web.tasks.taskReview.waitingOnPerson", { name: first })
+                  : t("web.tasks.taskPage.waitingForDecision")
             : view.taskConflictNotice && !view.receipt
-              ? view.requestOutcomeKind === "pending"
-                ? "Still waiting"
-                : "Already updated"
-              : "Sent"
+              ? t(
+                  view.requestOutcomeKind === "pending"
+                    ? "web.tasks.taskPage.stillWaiting"
+                    : "web.tasks.taskPage.alreadyUpdated",
+                )
+              : t("web.tasks.taskPage.sent")
       }
     >
       <Receipt view={view} />
@@ -375,15 +404,20 @@ export function Foot({ view }: { view: TaskView }) {
                       {shownAsk.verb}
                     </>
                   )}
-                  {shownAsk.age && `, ${shownAsk.age} ago`}
+                  {shownAsk.age &&
+                    t("web.tasks.taskPage.ageCommaAgo", { age: shownAsk.age })}
                   {readOnlyAsk &&
                     (forReader
-                      ? view.availability === "read-only"
-                        ? " · Read-only"
-                        : " · View only"
+                      ? t(
+                          view.availability === "read-only"
+                            ? "web.tasks.taskPage.readOnlySuffix"
+                            : "web.tasks.taskPage.viewOnlySuffix",
+                        )
                       : first
-                        ? ` · Waiting on ${first}`
-                        : " · Waiting for a decision")}
+                        ? t("web.tasks.taskPage.waitingOnPersonSuffix", {
+                            name: first,
+                          })
+                        : t("web.tasks.taskPage.waitingForDecisionSuffix"))}
                 </span>
               </p>
             </div>

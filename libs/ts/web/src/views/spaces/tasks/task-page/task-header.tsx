@@ -1,3 +1,4 @@
+import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { Icon } from "@lorebay/ui/icon";
@@ -26,6 +27,7 @@ import css from "./page.module.css";
 
 /** The phone toolbar, a sibling of the header so its sticky range spans the page. */
 export function PhoneHeaderRow({ view }: { view: TaskView }) {
+  const t = useTranslations();
   const closePanel = useSidePanelClose();
   if (!view.phone || view.onCloseFocus) return null;
   const tasksHref = routePath("tasks", {
@@ -35,7 +37,7 @@ export function PhoneHeaderRow({ view }: { view: TaskView }) {
   const back = (
     <>
       <Icon icon={ArrowLeft} />
-      <span>Back to Tasks</span>
+      <span>{t("web.tasks.taskPage.backToTasks")}</span>
     </>
   );
   return (
@@ -54,7 +56,7 @@ export function PhoneHeaderRow({ view }: { view: TaskView }) {
         {hasDetails(view) && (
           <IconButton
             icon={Info}
-            label="Details"
+            label={t("web.tasks.taskPage.detailsTab")}
             size="touch"
             onClick={() => {
               view.setDetailsOpen(true);
@@ -68,6 +70,7 @@ export function PhoneHeaderRow({ view }: { view: TaskView }) {
 }
 
 export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
+  const t = useTranslations();
   const { scene, phone, versionPage } = view;
   const header = useRef<HTMLElement>(null);
   const closeFocusVerdicts =
@@ -134,22 +137,25 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
         {scene.verdictRelayQuote && relayBy && (
           <>
             {" · "}
-            <bdi>{relayBy}</bdi>’s reply:{" "}
-            <q dir="auto">{scene.verdictRelayQuote}</q>
+            {t.rich("web.tasks.taskReview.relayReply", {
+              who: relayBy,
+              bdi: (chunks) => <bdi>{chunks}</bdi>,
+              q: () => <q dir="auto">{scene.verdictRelayQuote}</q>,
+            })}
           </>
         )}
         {notMe &&
           (phone ? (
             <span style={{ display: "block" }}>
               <Button variant="ghost" size={view.buttonSize} onClick={notMe}>
-                Not me
+                {t("web.tasks.taskReview.notMe")}
               </Button>
             </span>
           ) : (
             <>
               {" "}
               <Button variant="ghost" size={view.buttonSize} onClick={notMe}>
-                Not me
+                {t("web.tasks.taskReview.notMe")}
               </Button>
             </>
           ))}
@@ -165,7 +171,9 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
     scene.kind === "delivered" && !view.historyRequest && !askQuotesHeadline;
   const showReturnContext =
     !view.historyRequest &&
-    (scene.word === "Working" || scene.word.startsWith("Waiting")) &&
+    (scene.status
+      ? scene.status === "working" || scene.status === "waiting"
+      : scene.word === "Working" || scene.word.startsWith("Waiting")) &&
     Boolean(view.returnReason || view.returnTag);
   return (
     <header ref={header} className={css.header}>
@@ -175,7 +183,7 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
             <Title>{scene.title}</Title>
             <IconButton
               icon={X}
-              label="Close"
+              label={t("web.tasks.taskPage.closeAction")}
               size={phone ? "touch" : "md"}
               onClick={view.onCloseFocus}
             />
@@ -214,8 +222,10 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
         <p className={css.headline}>
           {!phone && <Mark name={scene.agent} />}
           <span>
-            <Name name={scene.agent} harness={scene.harness} /> says{" "}
-            <q dir="auto">{scene.headline}</q>
+            {t.rich("web.tasks.taskPage.agentSaysQuote", {
+              agent: () => <Name name={scene.agent} harness={scene.harness} />,
+              q: () => <q dir="auto">{scene.headline}</q>,
+            })}
           </span>
         </p>
       )}

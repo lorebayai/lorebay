@@ -292,7 +292,9 @@ export interface Scene {
 /** The accept button's words; with one version there is none to tell apart. */
 export function acceptWords(t: Translate, version: number, named: boolean) {
   if (version <= 1) return t("web.tasks.looksGood");
-  return named ? `Accept version ${String(version)}` : "Accept result";
+  return named
+    ? t("web.tasks.taskReview.acceptVersion", { version })
+    : t("web.tasks.taskReview.acceptResult");
 }
 
 /** Heads a prompt the page offers, which nobody is waiting for. */

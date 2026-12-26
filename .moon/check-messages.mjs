@@ -67,6 +67,7 @@ const owners = [
   [/^views\/catch-up\/catch-up\/feed\/feed-loading\./, "shell"],
   [/^views\/catch-up\//, "catchUp"],
   [/^views\/spaces\/files\/files-page\/files-loading\./, "spaces"],
+  [/^views\/spaces\/tasks\/task-page\/task-loading\./, "spaces"],
   [
     /^views\/spaces\/knowledge\/(library|editor|health|personal-context)\//,
     "library",

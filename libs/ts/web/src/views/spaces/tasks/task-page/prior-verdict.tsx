@@ -1,3 +1,5 @@
+import { useTranslations } from "#translator";
+import type { Translate } from "@lorebay/ui/messages";
 import { Button } from "@lorebay/ui/button";
 import type { ReactNode } from "react";
 import { Mark } from "./frame";
@@ -5,11 +7,11 @@ import { VerdictName } from "./request-details";
 import type { EarlierVerdict, TaskView } from "./use-task";
 import css from "./tabs.module.css";
 
-function duplicateLabel(record: EarlierVerdict) {
+function duplicateLabel(t: Translate, record: EarlierVerdict) {
   if (!record.declineOfKey) return undefined;
   const target = `duplicate of ${record.declineOfKey}`.toLowerCase();
   if (record.words.toLowerCase().includes(target)) return undefined;
-  return `Duplicate of ${record.declineOfKey}`;
+  return t("web.tasks.taskReview.duplicateOf", { key: record.declineOfKey });
 }
 
 function leadingSubject(words: string, who: string) {
@@ -35,6 +37,7 @@ export function PriorVerdict({
   onNotMe?: () => void;
   children?: ReactNode;
 }) {
+  const t = useTranslations();
   const structured = Boolean(
     record.review ||
     record.reason ||
@@ -47,12 +50,13 @@ export function PriorVerdict({
     structured && !takenBack
       ? leadingSubject(record.words, record.who)
       : undefined;
-  const dup = duplicateLabel(record);
+  const dup = duplicateLabel(t, record);
   const hasVersionInWords =
     containsPhrase(record.words, `v${String(record.version)}`) ||
     containsPhrase(record.words, `version ${String(record.version)}`);
   const metaParts = [
-    !(structured && hasVersionInWords) && `Version ${String(record.version)}`,
+    !(structured && hasVersionInWords) &&
+      t("web.tasks.taskPage.versionLabel", { version: record.version }),
     !(structured && containsPhrase(record.words, record.tag)) && record.tag,
     !dup &&
       !(structured && containsPhrase(record.words, record.declineReason)) &&
@@ -97,8 +101,12 @@ export function PriorVerdict({
         <small>
           {takenBack ? (
             <>
-              {record.who}, Version {record.version} · {record.when} ·{" "}
-              {record.channel}
+              {t("web.tasks.taskReview.takenBackMeta", {
+                who: record.who,
+                version: record.version,
+                when: record.when,
+                channel: record.channel,
+              })}
               {record.relayAttribution && ` · ${record.relayAttribution}`}
             </>
           ) : subject ? (
@@ -112,13 +120,17 @@ export function PriorVerdict({
         </small>
         {record.relayQuote && (
           <small>
-            <bdi>{relayBy}</bdi>’s reply: <q dir="auto">{record.relayQuote}</q>
+            {t.rich("web.tasks.taskReview.relayReply", {
+              who: relayBy,
+              bdi: (chunks) => <bdi>{chunks}</bdi>,
+              q: () => <q dir="auto">{record.relayQuote}</q>,
+            })}
           </small>
         )}
         {showMark && <small>{record.mark}</small>}
         {allowNotMe && (
           <Button variant="ghost" size={buttonSize} onClick={allowNotMe}>
-            Not me
+            {t("web.tasks.taskReview.notMe")}
           </Button>
         )}
         {children}

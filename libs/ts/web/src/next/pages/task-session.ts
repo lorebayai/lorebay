@@ -228,7 +228,10 @@ export function resultChoices(
         attempt: version,
         kind: "saved",
         ...(row?.review_words
-          ? { review: row.review_words, date: choiceDate(row.created_at, locale) }
+          ? {
+              review: row.review_words,
+              date: choiceDate(row.created_at, locale),
+            }
           : {}),
       };
     },

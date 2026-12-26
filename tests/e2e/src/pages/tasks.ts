@@ -377,7 +377,10 @@ export class TaskPage {
 
   private async openMenu(title: string): Promise<void> {
     await this.page
-      .getByRole("button", { name: `More for ${title}`, exact: true })
+      .getByRole("button", {
+        name: `More for \u2068${title}\u2069`,
+        exact: true,
+      })
       .click();
   }
 

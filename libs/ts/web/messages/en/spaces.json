@@ -154,5 +154,8 @@
   },
   "taskPanelError": {
     "title": "This task didn’t load"
+  },
+  "taskLoading": {
+    "label": "Loading the task…"
   }
 }

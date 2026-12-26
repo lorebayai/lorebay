@@ -348,7 +348,7 @@ export const PhoneTaskMenu: Story = {
     const page = within(canvasElement.ownerDocument.body);
     await userEvent.click(
       await page.findByRole("button", {
-        name: "More for Crew FAQ and emails",
+        name: "More for \u2068Crew FAQ and emails\u2069",
       }),
     );
   },
@@ -1509,7 +1509,9 @@ export const TaskLinkCopyRefused: Story = {
   async play({ canvasElement }) {
     const page = within(canvasElement.ownerDocument.body);
     await userEvent.click(
-      await page.findByRole("button", { name: "More for Crew FAQ and emails" }),
+      await page.findByRole("button", {
+        name: "More for \u2068Crew FAQ and emails\u2069",
+      }),
     );
     await userEvent.click(
       await page.findByRole("menuitem", { name: "Copy task link" }),
@@ -1717,7 +1719,9 @@ async function taskDecline(
       await userEvent.click(review);
     } else {
       await userEvent.click(
-        page.getByRole("button", { name: "More for Crew FAQ and emails" }),
+        page.getByRole("button", {
+          name: "More for \u2068Crew FAQ and emails\u2069",
+        }),
       );
       await userEvent.click(
         await page.findByRole("menuitem", { name: "Review" }),

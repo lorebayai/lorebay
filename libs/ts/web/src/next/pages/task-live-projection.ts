@@ -593,7 +593,9 @@ function faces(
   const rank = ({ id, role }: Person) =>
     addressed.has(id) ? 0 : role === "viewer" ? 2 : 1;
   return [...people]
-    .sort((a, b) => rank(a) - rank(b) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+    .sort(
+      (a, b) => rank(a) - rank(b) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+    )
     .map((person) => ({
       id: person.id,
       name: person.name,

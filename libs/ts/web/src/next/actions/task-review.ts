@@ -75,26 +75,29 @@ export async function verifyTaskAction(
   const checked = verifySchema.safeParse(input);
   if (!checked.success) return { ok: false, code: "rejected" };
   const { idempotencyKey, ...payload } = checked.data;
-  const result = await answerAction(async () => {
-    await requireViewer(await requestAddress());
-    if (!isReleased("space_pages", await readReleasedSurfaces())) {
-      const error = new WebApiError(
-        403,
-        "access.denied",
-        "problem",
-        "This task is unavailable.",
-      );
-      error.messageKey = "web.tasks.taskPage.unavailable";
-      throw error;
-    }
-    return call(verifyTask, payload, {
-      idempotencyKey,
-      channel: "on the web",
-    });
-  }, {
-    detail: "Lorebay couldn’t get the result of this check. Try again.",
-    messageKey: "web.tasks.taskPage.checkUnavailable",
-  });
+  const result = await answerAction(
+    async () => {
+      await requireViewer(await requestAddress());
+      if (!isReleased("space_pages", await readReleasedSurfaces())) {
+        const error = new WebApiError(
+          403,
+          "access.denied",
+          "problem",
+          "This task is unavailable.",
+        );
+        error.messageKey = "web.tasks.taskPage.unavailable";
+        throw error;
+      }
+      return call(verifyTask, payload, {
+        idempotencyKey,
+        channel: "on the web",
+      });
+    },
+    {
+      detail: "Lorebay couldn’t get the result of this check. Try again.",
+      messageKey: "web.tasks.taskPage.checkUnavailable",
+    },
+  );
   if (result.ok) return result;
   return {
     ok: false,
@@ -167,63 +170,66 @@ export async function decideTaskResultAction(
   const checked = decideSchema.safeParse(input);
   if (!checked.success) return { ok: false, code: "rejected" };
   const data = checked.data;
-  const result = await answerAction(async () => {
-    await requireViewer(await requestAddress());
-    if (!isReleased("space_pages", await readReleasedSurfaces())) {
-      const error = new WebApiError(
-        403,
-        "access.denied",
-        "problem",
-        "This task is unavailable.",
-      );
-      error.messageKey = "web.tasks.taskPage.unavailable";
-      throw error;
-    }
-    if (data.verdict === "accepted") {
+  const result = await answerAction(
+    async () => {
+      await requireViewer(await requestAddress());
+      if (!isReleased("space_pages", await readReleasedSurfaces())) {
+        const error = new WebApiError(
+          403,
+          "access.denied",
+          "problem",
+          "This task is unavailable.",
+        );
+        error.messageKey = "web.tasks.taskPage.unavailable";
+        throw error;
+      }
+      if (data.verdict === "accepted") {
+        return call(
+          acceptTask,
+          {
+            namespace: data.namespace,
+            space: data.space,
+            task: data.task,
+            version: data.version,
+            review_revision: data.reviewRevision,
+          },
+          { idempotencyKey: data.idempotencyKey, channel: "on the web" },
+        );
+      }
+      if (data.verdict === "changes") {
+        return call(
+          returnTask,
+          {
+            namespace: data.namespace,
+            space: data.space,
+            task: data.task,
+            version: data.version,
+            reason: data.reason,
+            ...(data.tag !== undefined && { tag: data.tag }),
+            review_revision: data.reviewRevision,
+          },
+          { idempotencyKey: data.idempotencyKey, channel: "on the web" },
+        );
+      }
       return call(
-        acceptTask,
+        declineTask,
         {
           namespace: data.namespace,
           space: data.space,
           task: data.task,
           version: data.version,
+          reason: data.declineReason,
+          ...(data.of !== undefined && { of: data.of }),
           review_revision: data.reviewRevision,
         },
         { idempotencyKey: data.idempotencyKey, channel: "on the web" },
       );
-    }
-    if (data.verdict === "changes") {
-      return call(
-        returnTask,
-        {
-          namespace: data.namespace,
-          space: data.space,
-          task: data.task,
-          version: data.version,
-          reason: data.reason,
-          ...(data.tag !== undefined && { tag: data.tag }),
-          review_revision: data.reviewRevision,
-        },
-        { idempotencyKey: data.idempotencyKey, channel: "on the web" },
-      );
-    }
-    return call(
-      declineTask,
-      {
-        namespace: data.namespace,
-        space: data.space,
-        task: data.task,
-        version: data.version,
-        reason: data.declineReason,
-        ...(data.of !== undefined && { of: data.of }),
-        review_revision: data.reviewRevision,
-      },
-      { idempotencyKey: data.idempotencyKey, channel: "on the web" },
-    );
-  }, {
-    detail: "Lorebay couldn’t get the result of this verdict. Try again.",
-    messageKey: "web.tasks.taskPage.verdictUnavailable",
-  });
+    },
+    {
+      detail: "Lorebay couldn’t get the result of this verdict. Try again.",
+      messageKey: "web.tasks.taskPage.verdictUnavailable",
+    },
+  );
   if (result.ok) return result;
   return {
     ok: false,

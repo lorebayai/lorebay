@@ -1,3 +1,4 @@
+import { useTranslations } from "#translator";
 import { Fragment } from "react";
 import { FactList } from "@lorebay/ui/fact-list";
 import { Icon } from "@lorebay/ui/icon";
@@ -10,11 +11,16 @@ import type { TaskView } from "./use-task";
 import css from "./page.module.css";
 
 function FactFigure({ fact, view }: { fact: Fact; view: TaskView }) {
+  const t = useTranslations();
   if (fact.figure === "off" || fact.figure === "on")
     return (
       <span className={css.goalStatus} data-tone={fact.figure}>
         <i aria-hidden="true" />
-        {fact.figure === "on" ? "On track" : "Off track"}
+        {t(
+          fact.figure === "on"
+            ? "web.tasks.taskPage.onTrack"
+            : "web.tasks.taskPage.offTrack",
+        )}
       </span>
     );
   if (fact.who) return <Mark name={fact.who} />;
@@ -32,9 +38,10 @@ function FactFigure({ fact, view }: { fact: Fact; view: TaskView }) {
         )}
         <i
           data-state={
-            view.scene.word === "Returned"
+            view.scene.status === "returned" || view.scene.word === "Returned"
               ? "returned"
-              : view.scene.word === "Accepted"
+              : view.scene.status === "accepted" ||
+                  view.scene.word === "Accepted"
                 ? "accepted"
                 : "open"
           }
@@ -57,6 +64,7 @@ export function Facts({
   view: TaskView;
   compact?: boolean;
 }) {
+  const t = useTranslations();
   const elapsed =
     !compact && view.scene.kind === "now"
       ? view.content.now?.elapsed
@@ -64,7 +72,11 @@ export function Facts({
   const facts: readonly Fact[] = elapsed
     ? [
         ...view.scene.facts,
-        { id: "elapsed", label: "Working for", value: elapsed },
+        {
+          id: "elapsed",
+          label: t("web.tasks.taskPage.workingFor"),
+          value: elapsed,
+        },
       ]
     : view.scene.facts;
   if (!facts.length) return null;
@@ -83,9 +95,10 @@ export function Facts({
           : view.version === 1 || view.stale
             ? undefined
             : view.version === 2 &&
-                view.scene.word === "Returned" &&
+                (view.scene.status === "returned" ||
+                  view.scene.word === "Returned") &&
                 view.earlierVerdicts.some(({ version }) => version === 1)
-              ? "Both returned"
+              ? t("web.tasks.taskPage.bothReturned")
               : fact.sub;
         const waitParts =
           fact.id.startsWith("wait-") && fact.href && detail

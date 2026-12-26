@@ -338,8 +338,7 @@ export function projectCompletedReview(
         word: t("web.tasks.taskReview.statusAccepted"),
         why: standing
           ? `${standing.words} · ${day(standing.at, clock)}`
-          : (reviewWords ??
-            t("web.tasks.taskReview.acceptedOn", { date: on })),
+          : (reviewWords ?? t("web.tasks.taskReview.acceptedOn", { date: on })),
         statusBy: standing?.by.name,
         standingVerdictId: standing?.id,
         verdictChannel: standing?.channel,

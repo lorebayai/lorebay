@@ -688,7 +688,7 @@ function taskContent(
           drafts: task.files.map((file) => {
             const record = taskFile(file, task);
             const { id, title, kind, size, host, url } = record;
-            const unscanned = Boolean(fileWarning(record));
+            const unscanned = Boolean(fileWarning(t, record));
             return { id, label: title, kind, size, unscanned, host, url };
           }),
         },

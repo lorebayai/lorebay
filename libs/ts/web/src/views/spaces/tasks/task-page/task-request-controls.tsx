@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { AnswerOptions } from "@lorebay/ui/answer-options";
 import { Button } from "@lorebay/ui/button";
 import { CapabilityLine } from "@lorebay/ui/capability-line";
@@ -25,27 +26,30 @@ export function TaskRequestPager({
   onNext,
   phone,
 }: RequestPager & { phone?: boolean }) {
+  const t = useTranslations();
   if (total <= 1) return null;
   const size = phone ? "md" : "sm";
   return (
-    <div className={css.pager} role="group" aria-label="Waiting requests">
+    <div
+      className={css.pager}
+      role="group"
+      aria-label={t("web.tasks.taskPage.waitingRequestsLabel")}
+    >
       <IconButton
         size={size}
         variant="ghost"
         icon={ChevronLeft}
-        label="Previous request"
+        label={t("web.tasks.taskPage.previousRequest")}
         onClick={onPrevious}
       />
       <span className={css.pagerCount} aria-live="polite">
-        <bdi>
-          {position} of {total}
-        </bdi>
+        <bdi>{t("web.tasks.taskPage.pagerPosition", { position, total })}</bdi>
       </span>
       <IconButton
         size={size}
         variant="ghost"
         icon={ChevronRight}
-        label="Next request"
+        label={t("web.tasks.taskPage.nextRequest")}
         onClick={onNext}
       />
     </div>
@@ -59,6 +63,7 @@ export function TaskApprovalEvidence({
   approval: NonNullable<Ask["approval"]>;
   meanwhile?: string;
 }) {
+  const t = useTranslations();
   const { values, preview, amount, payee, period, gate } = approval;
   const subline = [payee, period].filter(Boolean).join(" · ");
   const hasDetails =
@@ -100,12 +105,17 @@ export function TaskApprovalEvidence({
       )}
       {meanwhile && (
         <p className={css.meanwhile}>
-          Meanwhile: <bdi>{meanwhile}</bdi>
+          {t.rich("web.tasks.taskPage.meanwhileColon", {
+            meanwhile,
+            bdi: (chunks) => <bdi>{chunks}</bdi>,
+          })}
         </p>
       )}
       {gate && (
         <p className={css.policy}>
-          Ask before: <q>{gate}</q>
+          {t.rich("web.tasks.taskPage.askBeforeQuote", {
+            q: () => <q>{gate}</q>,
+          })}
         </p>
       )}
     </div>
@@ -119,6 +129,7 @@ export function TaskQuestionControls({
   view: TaskView;
   ask: Ask;
 }) {
+  const t = useTranslations();
   const answer = view.answerRecord;
   const actor = useTaskActor(ask.who);
   const receipt = useRef<HTMLSpanElement>(null);
@@ -144,11 +155,11 @@ export function TaskQuestionControls({
 
   const busy = view.requestPending;
   const responder = isAskForReader(ask, view.scene.viewer)
-    ? "you"
+    ? t("web.tasks.taskPage.you")
     : ask.answerer || view.scene.viewer;
   const ownOption = {
     id: "own",
-    label: "Write my own answer",
+    label: t("web.tasks.taskPage.writeOwnAnswer"),
     own: true as const,
   };
   return (
@@ -183,7 +194,9 @@ export function TaskQuestionControls({
             className={css.options}
             data-phone={view.phone || undefined}
             options={[...(ask.options ?? []), ownOption]}
-            labels={{ ownAnswerSubmit: "Send answer" }}
+            labels={{
+              ownAnswerSubmit: t("web.tasks.taskPage.sendAnswer"),
+            }}
             draft={view.answerDraft ?? ""}
             keepOpenOnPick
             initialState={
@@ -209,7 +222,7 @@ export function TaskQuestionControls({
           (view.undoable && answer.due !== undefined ? (
             <RequestRowHeld
               variant="line"
-              verb="Answered"
+              verb={t("web.tasks.taskPage.answeredVerb")}
               detail={answer.words}
               until={answer.due}
               paused={busy}
@@ -234,7 +247,9 @@ export function TaskQuestionControls({
                     data-decision-receipt=""
                     title={detail}
                   >
-                    Answered {answer.words}
+                    {t("web.tasks.taskPage.answeredValue", {
+                      answer: answer.words,
+                    })}
                     <VisuallyHidden>{detail}</VisuallyHidden>
                   </span>
                 );
@@ -259,6 +274,7 @@ export function TaskApprovalControls({
 }
 
 function ScopedApproval({ view, ask }: { view: TaskView; ask: Ask }) {
+  const t = useTranslations();
   const [declining, setDeclining] = useState(false);
   const [reason, setReason] = useState("");
   const declineTrigger = useRef<HTMLButtonElement>(null);
@@ -266,12 +282,12 @@ function ScopedApproval({ view, ask }: { view: TaskView; ask: Ask }) {
   if (!approval) return null;
   const declineAction =
     approval.amount && !approval.values?.length
-      ? "Decline payment"
-      : "Decline approval";
+      ? t("web.tasks.taskPage.declinePayment")
+      : t("web.tasks.taskPage.declineApproval");
   const eligible = view.canApprovePayment || view.canAcceptFocusedPayment;
   const { answerRecord } = view;
   const responder = isAskForReader(ask, view.scene.viewer)
-    ? "you"
+    ? t("web.tasks.taskPage.you")
     : ask.answerer || view.scene.viewer;
   const busy = view.requestPending;
 
@@ -337,7 +353,7 @@ function ScopedApproval({ view, ask }: { view: TaskView; ask: Ask }) {
           }}
         >
           <Field>
-            <FieldLabel>Why decline?</FieldLabel>
+            <FieldLabel>{t("web.tasks.taskReview.whyDecline")}</FieldLabel>
             <Textarea
               autoFocus
               disabled={busy}
@@ -367,7 +383,7 @@ function ScopedApproval({ view, ask }: { view: TaskView; ask: Ask }) {
                 });
               }}
             >
-              Back
+              {t("web.tasks.taskPage.backAction")}
             </Button>
           </div>
         </form>
@@ -384,7 +400,7 @@ function ScopedApproval({ view, ask }: { view: TaskView; ask: Ask }) {
               else view.setStepUp(true);
             }}
           >
-            Approve
+            {t("web.tasks.taskPage.approveAct")}
           </Button>
           {view.canDeclinePayment && (
             <Button
@@ -395,7 +411,7 @@ function ScopedApproval({ view, ask }: { view: TaskView; ask: Ask }) {
                 setDeclining(true);
               }}
             >
-              Decline…
+              {t("web.tasks.taskReview.declineEllipsis")}
             </Button>
           )}
         </div>
@@ -417,12 +433,16 @@ export function ReadOnlyTaskRequestDetail({
   availability: TaskView["availability"];
   age?: string;
 }) {
+  const t = useTranslations();
   if (unavailableReason) {
     return (
       <>
         {age && (
           <span dir="auto">
-            Asked <bdi>{age} ago</bdi>
+            {t.rich("web.tasks.taskPage.askedAgeAgoRich", {
+              age,
+              bdi: (chunks) => <bdi>{chunks}</bdi>,
+            })}
           </span>
         )}
         {availability === "read-only" ? (
@@ -446,7 +466,8 @@ export function ReadOnlyTaskRequestDetail({
       {ask.options.map(({ id, label, recommended }) => (
         <li key={id}>
           {label}
-          {recommended && ` · ${ask.who} recommends`}
+          {recommended &&
+            t("web.tasks.taskPage.whoRecommendsSuffix", { who: ask.who })}
         </li>
       ))}
     </ul>

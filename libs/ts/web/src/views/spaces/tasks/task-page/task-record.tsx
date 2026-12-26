@@ -1,3 +1,4 @@
+import { useTranslations } from "#translator";
 import { forWhom, Name, TaskLink as Link, Who } from "./frame";
 import type { ReactNode } from "react";
 import { isReleased } from "../../../../capabilities";
@@ -23,40 +24,62 @@ function RecordRow({ label, value }: { label: string; value: ReactNode }) {
 }
 
 export function TaskRecordFacts({ view }: { view: TaskView }) {
+  const t = useTranslations();
   const { scene, taskRecord } = view;
   const goal = scene.facts.find((fact) => fact.id === "goal");
   const goalValue = goal?.href ? (
     <Link href={goal.href}>{goal.value}</Link>
   ) : (
-    (goal?.value ?? "Unfiled")
+    (goal?.value ?? t("web.tasks.taskPage.unfiled"))
   );
   const showGoal = goal || isReleased("goal_page", view.navigation.released);
 
   return (
     <>
-      <RecordRow label="Task key" value={scene.key} />
-      {showGoal && <RecordRow label="Goal" value={goalValue} />}
+      <RecordRow
+        label={t("web.tasks.taskPage.taskKeyLabel")}
+        value={scene.key}
+      />
+      {showGoal && (
+        <RecordRow
+          label={t("web.tasks.taskPage.goalLabel")}
+          value={goalValue}
+        />
+      )}
       {taskRecord?.attempt !== undefined && taskRecord.attempt > 1 && (
-        <RecordRow label="Attempt" value={taskRecord.attempt} />
+        <RecordRow
+          label={t("web.tasks.taskPage.attemptLabel")}
+          value={taskRecord.attempt}
+        />
       )}
       {taskRecord?.created && (
-        <RecordRow label="Created" value={taskRecord.created} />
+        <RecordRow
+          label={t("web.tasks.taskPage.createdLabel")}
+          value={taskRecord.created}
+        />
       )}
       {taskRecord?.started && (
-        <RecordRow label="Started" value={taskRecord.started} />
+        <RecordRow
+          label={t("web.tasks.taskPage.startedLabel")}
+          value={taskRecord.started}
+        />
       )}
       {taskRecord?.ended && (
-        <RecordRow label="Ended" value={taskRecord.ended} />
+        <RecordRow
+          label={t("web.tasks.taskPage.endedLabel")}
+          value={taskRecord.ended}
+        />
       )}
       <RecordRow
-        label="Works for"
-        value={<Who name={scene.sponsor} words={forWhom(scene)} size="xs" />}
+        label={t("web.tasks.taskPage.worksForLabel")}
+        value={<Who name={scene.sponsor} words={forWhom(t, scene)} size="xs" />}
       />
     </>
   );
 }
 
 export function ResultRecord({ view }: { view: TaskView }) {
+  const t = useTranslations();
   const { scene, taskRecord } = view;
   const steps = taskRecord?.peopleSteppedIn;
   const { confidence } = view;
@@ -69,25 +92,29 @@ export function ResultRecord({ view }: { view: TaskView }) {
       <TaskRecordFacts view={view} />
       {scene.kind === "delivered" && scene.headline && (
         <div>
-          <dt>Headline</dt>
+          <dt>{t("web.tasks.taskPage.headlineLabel")}</dt>
           <dd>
-            <Name name={scene.agent} harness={scene.harness} /> says{" "}
-            <q>{scene.headline}</q>
+            {t.rich("web.tasks.taskPage.agentSaysQuote", {
+              agent: () => <Name name={scene.agent} harness={scene.harness} />,
+              q: () => <q>{scene.headline}</q>,
+            })}
           </dd>
         </div>
       )}
       {confidenceParts.length > 0 && (
         <div>
-          <dt>Confidence</dt>
+          <dt>{t("web.tasks.taskPage.confidenceHeading")}</dt>
           <dd>
-            <Name name={scene.agent} harness={scene.harness} /> says{" "}
-            <q>{confidenceParts.join(". ")}</q>
+            {t.rich("web.tasks.taskPage.agentSaysQuote", {
+              agent: () => <Name name={scene.agent} harness={scene.harness} />,
+              q: () => <q>{confidenceParts.join(". ")}</q>,
+            })}
           </dd>
         </div>
       )}
       {Boolean(steps?.length) && (
         <div>
-          <dt>People stepped in</dt>
+          <dt>{t("web.tasks.taskPage.peopleSteppedIn")}</dt>
           <dd>
             <ul>
               {steps?.map(({ who, words }) => (
@@ -101,7 +128,7 @@ export function ResultRecord({ view }: { view: TaskView }) {
       )}
       {Boolean(related?.length) && (
         <div>
-          <dt>Related tasks</dt>
+          <dt>{t("web.tasks.taskPage.relatedTasks")}</dt>
           <dd>
             <ul>
               {related?.map(({ title, href, state }) => (

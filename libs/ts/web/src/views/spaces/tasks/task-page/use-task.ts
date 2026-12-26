@@ -1,5 +1,7 @@
 "use client";
 
+import { useTranslations } from "#translator";
+import type { Translate } from "@lorebay/ui/messages";
 import {
   routeIsVisible,
   viewStateKey,
@@ -363,15 +365,22 @@ const settled: Record<Verdict, Pick<Scene, "status" | "tone" | "word">> = {
   declined: { status: "declined", tone: "quiet", word: "Declined" },
 };
 
-function verdictReceipt(verdict: Verdict | null, version: number) {
-  if (verdict === "accepted") return `You accepted version ${String(version)}`;
+function verdictReceipt(
+  t: Translate,
+  verdict: Verdict | null,
+  version: number,
+) {
+  if (verdict === "accepted")
+    return t("web.tasks.taskReview.youAcceptedVersion", { version });
   if (verdict === "changes")
-    return `You asked for changes to version ${String(version)}`;
-  if (verdict === "declined") return `You declined version ${String(version)}`;
+    return t("web.tasks.taskReview.youAskedForChanges", { version });
+  if (verdict === "declined")
+    return t("web.tasks.taskReview.youDeclinedVersion", { version });
   return null;
 }
 
 function displayScene(
+  t: Translate,
   props: TaskPageViewProps,
   base: Scene,
   answer: AnswerRecord | null,
@@ -385,28 +394,31 @@ function displayScene(
       kind: "canceled",
       status: "canceled",
       tone: "quiet",
-      word: "Canceled",
-      why: "You, just now",
+      word: t("web.tasks.taskPage.statusCanceled"),
+      why: t("web.tasks.taskPage.youJustNow"),
       statusBy: base.viewer,
     };
   if (verdict)
     return {
       ...base,
       ...settled[verdict],
+      word: t("web.tasks.taskReview.verdictWord", { verdict }),
       why:
         verdictReason ||
         (verdict === "accepted" && (props.ownAgentWork ?? props.isSponsor)
-          ? `You, just now · ${base.viewer.split(" ")[0] ?? base.viewer}’s own agent’s work`
-          : "You, just now"),
+          ? t("web.tasks.taskReview.youJustNowOwnAgent", {
+              first: base.viewer.split(" ")[0] ?? base.viewer,
+            })
+          : t("web.tasks.taskPage.youJustNow")),
       statusBy: base.viewer,
-      verdictChannel: "on the web",
+      verdictChannel: t("web.tasks.taskPage.onTheWeb"),
     };
   if (reviewer)
     return {
       ...base,
       status: "to review",
       tone: "wait",
-      word: "To review",
+      word: t("web.tasks.taskReview.statusToReview"),
       why: reviewer,
       statusBy: reviewer,
     };
@@ -414,9 +426,12 @@ function displayScene(
     return {
       ...base,
       status: "working",
-      word: "Working",
+      word: t("web.tasks.taskPage.statusWorking"),
       tone: "live",
-      why: base.ask.kind === "approval" ? answer.words : "Answer sent",
+      why:
+        base.ask.kind === "approval"
+          ? answer.words
+          : t("web.tasks.taskPage.answerSent"),
     };
   return base;
 }
@@ -425,6 +440,8 @@ export function useTask(
   props: TaskPageViewProps,
   paymentCapture: DecisionCapture,
 ) {
+  const t = useTranslations();
+  const brand = t("brand");
   const {
     scene: base,
     version,
@@ -502,7 +519,7 @@ export function useTask(
       ? sourceComments
       : {
           ...sourceComments,
-          readOnlyReason: "This task is read-only. You can read along.",
+          readOnlyReason: t("web.tasks.taskPage.taskReadOnlyComments"),
         });
   const phone = props.device === "phone";
   useLayoutEffect(() => {
@@ -528,16 +545,24 @@ export function useTask(
   const isSponsor = props.isSponsor ?? false;
   const currentVerdict =
     verdict ??
-    (base.word === "Accepted"
+    (base.status === "accepted"
       ? "accepted"
-      : base.word === "Returned"
+      : base.status === "returned"
         ? "changes"
-        : base.word === "Declined"
+        : base.status === "declined"
           ? "declined"
-          : null);
+          : base.word === "Accepted"
+            ? "accepted"
+            : base.word === "Returned"
+              ? "changes"
+              : base.word === "Declined"
+                ? "declined"
+                : null);
   const canAccept = canAct && props.canAccept && currentVerdict !== "accepted";
   const canRequestChanges = currentVerdict !== "changes";
-  const isWorking = base.kind === "now" && base.word === "Working";
+  const isWorking =
+    base.kind === "now" &&
+    (base.status ? base.status === "working" : base.word === "Working");
   const quietPrompt =
     canAct && isSponsor ? props.content.now?.quietPrompt : undefined;
   const waiting = verdict ? props.nextAsk : base.ask;
@@ -874,6 +899,7 @@ export function useTask(
         id.toLowerCase() !== `wait-${(scopedAnswer?.id ?? "").toLowerCase()}`,
     );
   const display = displayScene(
+    t,
     props,
     base,
     scopedAnswer,
@@ -887,10 +913,8 @@ export function useTask(
   const resolvedFacts = decidedReview
     ? display.facts.filter(
         (fact) =>
-          fact.label !== "Waiting on" ||
-          (fact.id !== "wait" &&
-            !fact.sub?.includes("· Review ·") &&
-            fact.id !== `wait-${request?.id ?? ""}`),
+          (fact.id !== "wait" && fact.id !== `wait-${request?.id ?? ""}`) ||
+          (fact.label !== "Waiting on" && !fact.id.startsWith("wait-")),
       )
     : display.facts;
   const trimmedDisplay =
@@ -908,7 +932,9 @@ export function useTask(
           ...trimmedDisplay,
           why:
             props.waitingOnReviewer ??
-            `Waiting on ${request.answerer} for review`,
+            t("web.tasks.taskReview.waitingOnPersonForReview", {
+              name: request.answerer,
+            }),
         }
       : trimmedDisplay;
 
@@ -1056,8 +1082,7 @@ export function useTask(
       props.onClearDecisionError?.();
       setDecisionErrorState({
         key: resultEditorKey,
-        message:
-          "Choose a reason and enter another task in this space for a duplicate.",
+        message: t("web.tasks.taskReview.chooseDuplicateReason"),
       });
       return;
     }
@@ -1132,7 +1157,7 @@ export function useTask(
         attempted.current = undefined;
         setDecisionErrorState({
           key: resultEditorKey,
-          message: "Lorebay couldn’t save this verdict. Try again.",
+          message: t("web.tasks.taskReview.saveVerdictFailed", { brand }),
         });
       },
     );
@@ -1341,7 +1366,7 @@ export function useTask(
           () => {
             if (key) paymentCapture.release(key);
           },
-          "Lorebay couldn’t save this decision. Try again.",
+          t("web.tasks.taskPage.saveDecisionFailed", { brand }),
         );
       });
     },
@@ -1385,9 +1410,13 @@ export function useTask(
     },
     receipt:
       base.answerAlready ??
-      (base.kind === "result" ? verdictReceipt(verdict, version) : null),
+      (base.kind === "result" ? verdictReceipt(t, verdict, version) : null),
     decide,
-    answer(ask: Ask, input: TaskAnswer, channel = "on the web") {
+    answer(
+      ask: Ask,
+      input: TaskAnswer,
+      channel = t("web.tasks.taskPage.onTheWeb"),
+    ) {
       if (
         !decisionAsk ||
         decisionAsk.kind !== "answer" ||
@@ -1412,7 +1441,7 @@ export function useTask(
         () => {
           acceptedAnswers.current.delete(key);
         },
-        "Lorebay couldn’t save this answer. Try again.",
+        t("web.tasks.taskPage.saveAnswerFailed", { brand }),
         "text" in input
           ? () => {
               setAnswerDrafts((current) =>
@@ -1436,7 +1465,7 @@ export function useTask(
         () => {
           if (acceptedUndo.current === key) acceptedUndo.current = undefined;
         },
-        "Lorebay couldn’t undo this answer. Try again.",
+        t("web.tasks.taskPage.undoAnswerFailed", { brand }),
       );
     },
     undoable: held,
@@ -1472,7 +1501,11 @@ export function useTask(
       return props.onTest?.(id, result, words.trim(), version);
     },
     headline:
-      verdict || base.word === "Returned" || base.word === "Accepted"
+      verdict ||
+      base.status === "returned" ||
+      base.status === "accepted" ||
+      base.word === "Returned" ||
+      base.word === "Accepted"
         ? (base.headline ?? null)
         : null,
     reviewer: props.reviewer ?? null,
@@ -1513,7 +1546,9 @@ export function useTask(
 
 export type TaskView = ReturnType<typeof useTask>;
 
-export function checkedWords(items: readonly Tested[]) {
+export function checkedWords(items: readonly Tested[], t?: Translate) {
   const checked = items.filter(({ state }) => state === "passed").length;
-  return `${String(checked)} of ${String(items.length)} checked`;
+  return t
+    ? t("web.tasks.taskReview.checkedCount", { checked, total: items.length })
+    : `${String(checked)} of ${String(items.length)} checked`;
 }
