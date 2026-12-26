@@ -48,6 +48,12 @@ pub(super) async fn call(
         ToolName::ListGoals => Box::pin(goals::list(state, caller, &arguments)).await,
         ToolName::PursueGoal => Box::pin(goals::pursue(state, caller, &arguments)).await,
         ToolName::JoinGoal => Box::pin(goals::join(state, caller, &arguments)).await,
+        ToolName::BindGoal => Box::pin(goals::bind(state, caller, &arguments)).await,
+        ToolName::GetGoalBearings => Box::pin(goals::bearings(state, caller, &arguments)).await,
+        ToolName::GetGoalDeadEnds => Box::pin(goals::dead_ends(state, caller, &arguments)).await,
+        ToolName::GetGoalDoneCondition => {
+            Box::pin(goals::done_condition(state, caller, &arguments)).await
+        }
         ToolName::ReleaseGoal => Box::pin(goals::release(state, caller, &arguments)).await,
         ToolName::AddFinding => Box::pin(goals::add_finding(state, caller, &arguments)).await,
         ToolName::AddRound => Box::pin(goals::add_round(state, caller, &arguments)).await,

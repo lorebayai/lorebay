@@ -255,6 +255,7 @@ async fn refused_mcp(
         ("not_yet_goal", "NotYetGoal"),
         ("pursue_goal", "PursueGoal"),
         ("release_goal", "ReleaseGoal"),
+        ("bind_goal", "BindGoal"),
         ("decline_knowledge", "RejectPersonRequest"),
         ("not_me_request", "NotMeRequest"),
         ("answer_request", "AnswerRequest"),

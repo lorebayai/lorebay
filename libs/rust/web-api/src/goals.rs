@@ -1,3 +1,4 @@
+pub(crate) mod bearings;
 pub(crate) mod findings;
 pub(crate) mod plans;
 pub(crate) mod rounds;
@@ -62,6 +63,22 @@ pub(crate) fn routes<S: WebApiState>() -> Router<S> {
         .route(
             "/namespaces/{namespace}/spaces/{space}/goals/{goal}/release",
             post(writes::release::<S>),
+        )
+        .route(
+            "/namespaces/{namespace}/spaces/{space}/goals/{goal}/bearings",
+            get(bearings::bearings::<S>),
+        )
+        .route(
+            "/namespaces/{namespace}/spaces/{space}/goals/{goal}/done-condition",
+            get(bearings::done_condition::<S>),
+        )
+        .route(
+            "/namespaces/{namespace}/spaces/{space}/goals/{goal}/dead-ends",
+            get(bearings::dead_ends::<S>),
+        )
+        .route(
+            "/namespaces/{namespace}/spaces/{space}/goals/{goal}/bind",
+            post(writes::bind::<S>),
         )
         .route(findings::FINDINGS_ROUTE, post(findings::add::<S>))
         .route(plans::PLANS_ROUTE, post(plans::revise::<S>))

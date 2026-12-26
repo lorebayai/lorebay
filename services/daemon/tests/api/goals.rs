@@ -1191,3 +1191,200 @@ async fn assert_mcp_plan_and_takeover(
     );
     assert_eq!(call(server, agent2, "pursue_goal", take_args).await, taken);
 }
+
+#[tokio::test]
+async fn goal_context_and_binding_answer_through_web_api_and_mcp() {
+    let (server, person, agent) = setup().await;
+    let goal: Value = request(&server, &person, Method::POST, GOALS, input())
+        .await
+        .json()
+        .await
+        .unwrap();
+    let args = json!({"goal_id":goal["id"]});
+    for (suffix, tool) in [
+        ("bearings", "get_goal_bearings"),
+        ("dead-ends", "get_goal_dead_ends"),
+        ("done-condition", "get_goal_done_condition"),
+    ] {
+        let response = request(
+            &server,
+            &agent,
+            Method::GET,
+            &format!("{GOALS}/G-1/{suffix}"),
+            Value::Null,
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK, "{suffix}");
+        let read: Value = response.json().await.unwrap();
+        let mcp = call(&server, &agent, tool, args.clone()).await;
+        assert_eq!(read, mcp);
+        assert_eq!(read["id"], goal["id"]);
+    }
+    let pursued = call(&server, &agent, "pursue_goal", args.clone()).await;
+    assert!(
+        pursued["bearings"]["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("G-1 · terms v1")
+    );
+    let path = format!("{GOALS}/G-1/bind");
+    let key = Uuid::now_v7().to_string();
+    for _ in 0..2 {
+        let response = send(
+            &server,
+            &agent,
+            (Method::POST, &path, &key),
+            json!({"goal_mode":"Work until the release is usable"}),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let bound: Value = response.json().await.unwrap();
+        assert_eq!(bound["bearings"]["id"], goal["id"]);
+        assert!(
+            bound["goal_mode"]["words"]
+                .as_str()
+                .unwrap()
+                .contains("goal mode toward G-1")
+        );
+    }
+    let bound = call(&server, &agent, "bind_goal", json!({"goal_id":goal["id"], "goal_mode":"Finish the release", "idempotency_key":Uuid::now_v7()})).await;
+    let read = list_page(&server, &agent, &format!("{GOALS}/G-1"), &[]).await;
+    assert_eq!(bound["goal_mode"], read["pursuer"]["goal_mode"]);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn bearings_compact_requests_and_history_before_cutting_checks() {
+    let (server, person) = bearings_cut_fixture().await;
+    let bearings = list_page(&server, &person, &format!("{GOALS}/G-1/bearings"), &[]).await;
+    let text = bearings["text"].as_str().unwrap();
+    assert!(text.chars().count() <= 4_000, "{text}");
+    assert!(!text.contains("R-"), "requests must compact first: {text}");
+    assert!(
+        !text.contains("D-1 Older"),
+        "old decisions must go first: {text}"
+    );
+    assert!(
+        !text.contains("Ruled out:"),
+        "dead ends must go before checks: {text}"
+    );
+    assert!(text.contains("D-2 Newest"), "{text}");
+    assert!(text.contains("more checks at"), "{text}");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn keyed_goal_binding_survives_release_and_another_pursuit() {
+    for channel in ["web", "mcp"] {
+        let (server, person, agent) = setup().await;
+        let goal: Value = request(&server, &person, Method::POST, GOALS, input())
+            .await
+            .json()
+            .await
+            .unwrap();
+        let args = json!({"goal_id":goal["id"]});
+        call(&server, &agent, "pursue_goal", args.clone()).await;
+        let binding = json!({"goal_id":goal["id"], "goal_mode":"Finish the release", "idempotency_key":Uuid::now_v7()});
+        let first = binding_on_channel(&server, &agent, channel, binding.clone()).await;
+        call(
+            &server,
+            &agent,
+            "release_goal",
+            json!({"goal_id":goal["id"], "reason":"Hand off"}),
+        )
+        .await;
+        let second = server.authorize_agent("Ledger").await;
+        join_agent_in_space(
+            &server,
+            &person,
+            &second.tokens,
+            goal["space"]["id"].as_str().unwrap(),
+            "Ledger",
+        )
+        .await;
+        for caller in [None, Some(&second.tokens)] {
+            if let Some(caller) = caller {
+                call(&server, caller, "pursue_goal", args.clone()).await;
+                call(
+                    &server,
+                    caller,
+                    "bind_goal",
+                    json!({"goal_id":goal["id"], "goal_mode":"Ledger's mode"}),
+                )
+                .await;
+            }
+            let repeat = binding_on_channel(&server, &agent, channel, binding.clone()).await;
+            assert_eq!(repeat["goal_mode"], first["goal_mode"]);
+            let fresh = call(&server, &agent, "get_goal_bearings", args.clone()).await;
+            assert_eq!(repeat["bearings"], fresh);
+        }
+        server.stop().await;
+    }
+}
+
+async fn binding_on_channel(server: &Server, agent: &Value, channel: &str, args: Value) -> Value {
+    if channel == "mcp" {
+        return call(server, agent, "bind_goal", args).await;
+    }
+    let path = format!("{GOALS}/G-1/bind");
+    let response = send(
+        server,
+        agent,
+        (
+            Method::POST,
+            &path,
+            args["idempotency_key"].as_str().unwrap(),
+        ),
+        json!({"goal_mode": args["goal_mode"]}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    response.json().await.unwrap()
+}
+
+async fn bearings_cut_fixture() -> (Server, Value) {
+    let (server, person, agent) = setup().await;
+    let mut body = input();
+    body["checks"] = json!(
+        (1..=12)
+            .map(|i| json!({
+                "wording": format!("Check {i} {}", "x".repeat(298))
+            }))
+            .collect::<Vec<_>>()
+    );
+    let goal: Value = request(&server, &person, Method::POST, GOALS, body)
+        .await
+        .json()
+        .await
+        .unwrap();
+    call(
+        &server,
+        &agent,
+        "pursue_goal",
+        json!({"goal_id":goal["id"]}),
+    )
+    .await;
+    for i in 1..=12 {
+        request(
+            &server,
+            &person,
+            Method::POST,
+            &format!("{GOALS}/G-1/checks/C-{i}/findings"),
+            json!({"verdict":"pass", "evidence":"https://ci.example.com/pass", "wording_version":1}),
+        )
+        .await
+        .error_for_status()
+        .unwrap();
+    }
+    let read = list_page(&server, &person, &format!("{GOALS}/G-1"), &[]).await;
+    assert!(!read["waiting"].as_array().unwrap().is_empty());
+    call(
+        &server,
+        &agent,
+        "add_round",
+        json!({"goal_id":goal["id"], "headline":"Choose",
+        "decisions":[{"choice":"Older"}, {"choice":"Newest", "dead_ends":"Old path"}]}),
+    )
+    .await;
+    (server, person)
+}

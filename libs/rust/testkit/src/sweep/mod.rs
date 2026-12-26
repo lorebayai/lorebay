@@ -248,6 +248,7 @@ macro_rules! isolation_sweep {
             RevisePlan => $crate::IsolationWriteDriver::Tool("revise_plan"),
             JoinGoal => $crate::IsolationWriteDriver::Tool("join_goal"),
             PursueGoal => $crate::IsolationWriteDriver::Tool("pursue_goal"),
+            BindGoal => $crate::IsolationWriteDriver::Tool("bind_goal"),
             ReleaseGoal => $crate::IsolationWriteDriver::Tool("release_goal"),
             ReopenGoal => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/reopen"),
             ChangeGoalHealth => $crate::IsolationWriteDriver::Library("lorebay-core/tests/api"),

@@ -1342,3 +1342,50 @@ async fn assert_declined_pursuer_excluded(server: &Server, space: &str) {
     assert_success(&empty);
     assert!(list_items(&empty).is_empty());
 }
+
+#[tokio::test]
+async fn goal_context_and_binding_from_the_terminal() {
+    let (server, space, _) = task_context().await;
+    assert_success(&set(&server, &space, &["--check", "The export opens"]).await);
+    for (verb, suffix) in [
+        ("bearings", "bearings"),
+        ("dead-ends", "dead-ends"),
+        ("done-condition", "done-condition"),
+    ] {
+        let output = goal_command(&server, &space, verb, &["--json"]).await;
+        assert_success(&output);
+        assert_eq!(
+            body(&output),
+            get(
+                &server,
+                &format!("{}/goals/G-1/{suffix}", space_path(&space))
+            )
+            .await
+        );
+    }
+    let token = server.agent("Quill").await;
+    let id = find_agent_id(&server, "Quill").await;
+    let env = agent_shell(&server, Some(&token), (Some(&id), Some(&space)), "bearings").await;
+    assert_success(&run_shell(&server, &env, &["goal", "pursue", "G-1"]).await);
+    let output = run_shell(
+        &server,
+        &env,
+        &[
+            "goal",
+            "bind",
+            "G-1",
+            "--goal-mode",
+            "Finish the export",
+            "--json",
+        ],
+    )
+    .await;
+    assert_success(&output);
+    let bound = body(&output);
+    assert_eq!(
+        bound["goal_mode"],
+        get(&server, &format!("{}/goals/G-1", space_path(&space))).await["pursuer"]["goal_mode"]
+    );
+    let human = goal_command(&server, &space, "done-condition", &[]).await;
+    assert!(String::from_utf8_lossy(&human.stdout).contains("\nDone when each check holds:\n"));
+}

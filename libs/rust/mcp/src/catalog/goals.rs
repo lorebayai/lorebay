@@ -7,10 +7,32 @@ use super::{ToolName, paged, tool};
 pub(super) fn tools(limits: &TaskSettings) -> Vec<(ToolName, Tool)> {
     vec![
         get_goal(),
+        goal_context(
+            ToolName::GetGoalBearings,
+            "Read the goal's bearings: current checks, recent decisions, dead ends and requests, under 4,000 characters.",
+        ),
+        tool(
+            ToolName::GetGoalDeadEnds,
+            "Read every dead end of the goal's rounds, newest first, in parts of at most 8,000 characters. part defaults to 1.",
+            json!({"goal_id":{"type":"string"}, "part":{"type":"integer"}}),
+            &["goal_id"],
+            true,
+        ),
+        goal_context(
+            ToolName::GetGoalDoneCondition,
+            "Read the goal's current done condition, under 4,000 characters. A goal-mode verdict is a finding, never confirmation of achievement.",
+        ),
         list_goals(),
         pursue_goal(),
         join_goal(),
         release_goal(),
+        tool(
+            ToolName::BindGoal,
+            "Record the goal mode you run toward a goal you pursue; replaces your previous binding. Returns outcome done, goal_mode and bearings. Only the current pursuer can bind; it never achieves the goal.",
+            json!({"goal_id":{"type":"string"}, "goal_mode":{"type":"string", "minLength":1, "maxLength":200}}),
+            &["goal_id", "goal_mode"],
+            false,
+        ),
         add_finding(),
         add_round(),
         revise_plan(limits),
@@ -49,7 +71,7 @@ pub(super) fn get_goal() -> (ToolName, Tool) {
 pub(super) fn pursue_goal() -> (ToolName, Tool) {
     tool(
         ToolName::PursueGoal,
-        "Start working on an active goal by goal_id; one agent pursues a goal at a time. Asking again while you pursue it changes nothing. While another agent pursues it the call is refused with goal.pursued, naming that agent and the person it works for. A goal you verify is refused with goal.role_held. Returns outcome done, the goal with its pursuer, its current plan or null, and say, a handover read-back instruction when taking over with a plan, or null.",
+        "Start working on an active goal by goal_id; one agent pursues a goal at a time. Asking again while you pursue it changes nothing. While another agent pursues it the call is refused with goal.pursued, naming that agent and the person it works for. A goal you verify is refused with goal.role_held. Returns outcome done, the goal with its pursuer, its current plan or null, bearings, and say, a handover read-back instruction when taking over with a plan, or null.",
         json!({"goal_id":{"type":"string"}}),
         &["goal_id"],
         false,
@@ -97,7 +119,7 @@ pub(super) fn add_round() -> (ToolName, Tool) {
     let reading = json!({"type":"object","properties":{"value":{"type":"number"},"unit":{"type":"string"}},"required":["value","unit"],"additionalProperties":false});
     tool(
         ToolName::AddRound,
-        "Record one round of pursuit on a goal you pursue, by goal_id, with a headline and optional decisions, found facts, check findings (using check_id), used task results (using task_id and version), and plan_read_back (one-line handover read-back). Returns outcome done with the round id, number and recorded findings.",
+        "Record one round of pursuit on a goal you pursue, by goal_id, with a headline and optional decisions (dead_ends: one per line, each with its reason after ` · `), found facts, check findings (using check_id), used task results (using task_id and version), and plan_read_back (one-line handover read-back). Returns outcome done with the round id, number and recorded findings.",
         json!({
             "goal_id":{"type":"string"},
             "headline":{"type":"string","minLength":1,"maxLength":200},
@@ -182,5 +204,15 @@ pub(super) fn not_yet_goal() -> (ToolName, Tool) {
         }),
         &["goal_id", "reason"],
         false,
+    )
+}
+
+fn goal_context(name: ToolName, description: &str) -> (ToolName, Tool) {
+    tool(
+        name,
+        description,
+        json!({"goal_id":{"type":"string"}}),
+        &["goal_id"],
+        true,
     )
 }

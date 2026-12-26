@@ -23,6 +23,10 @@ impl<C: ConnectionTrait> GoalPursuitRepository<'_, C> {
         row.insert(self.connection).await
     }
 
+    pub async fn update(&self, row: ActiveModel) -> Result<Model, DbErr> {
+        row.update(self.connection).await
+    }
+
     pub async fn by_ids(&self, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
         if ids.is_empty() {
             return Ok(Vec::new());

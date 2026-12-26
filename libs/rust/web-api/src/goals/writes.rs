@@ -706,3 +706,70 @@ async fn apply_action(
     };
     Ok(Applied::Done(Box::new(changed?)))
 }
+
+const BIND_ROUTE: &str = "/namespaces/{namespace}/spaces/{space}/goals/{goal}/bind";
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+pub(crate) struct BindRequest {
+    /// A nonblank goal mode on one line, at most 200 characters.
+    #[schema(min_length = 1, max_length = 200)]
+    goal_mode: String,
+}
+
+/// Records the current pursuer's goal mode and returns fresh bearings.
+#[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/bind", operation_id = "bind_goal", request_body = BindRequest,
+    params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path, description = "Space slug or ID"), ("goal" = String, Path, description = "Goal key or ID"), ("Idempotency-Key" = Option<String>, Header, description = "A unique key for safe retries")),
+    responses(
+        (status = 200, body = WriteResult<lorebay_core::BoundGoal>),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json", headers(("WWW-Authenticate" = String, description = "Bearer"))),
+        (status = 402, description = "A refusal's own code for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "access.role_not_allowed; a refusal's own code for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "goal.not_pursuer; goal.state_invalid; space.held; space.archived", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 429, description = "agent.too_many_writes", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying"))),
+        (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying")))
+    )
+)]
+pub(crate) async fn bind<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<GoalPath>,
+    key: Option<IdempotencyKey>,
+    ApiJson(request): ApiJson<BindRequest>,
+) -> Result<Json<WriteResult<lorebay_core::BoundGoal>>, ApiProblem> {
+    let (space, goal, ids) = goal_write_target(&state, &caller, &path, key).await?;
+    let keyed = keyed_write(&caller, key, ("POST", BIND_ROUTE, ids), Some(&request))?;
+    let target = if key.is_some() {
+        CallTarget::Object(TargetKind::Goal, &goal)
+    } else {
+        CallTarget::Space(&space)
+    };
+    let call = WriteCall {
+        caller: &caller,
+        keyed: keyed.as_ref(),
+        operation: WriteOperation::BindGoal,
+        target,
+    };
+    let pursued = write_goal_once(
+        state.library(),
+        call,
+        StatusCode::OK,
+        async |write| {
+            let pursuit = PursuitTarget {
+                path_space: Some(&space),
+                goal_id: &goal,
+            };
+            Ok(lorebay_core::bind_goal(write, &caller, pursuit, &request.goal_mode).await?)
+        },
+        async |id| Ok(lorebay_core::read_bound_goal(state.library(), &caller, &goal, id).await?),
+    )
+    .await?;
+    Ok(Json(WriteResult::done(pursued)))
+}

@@ -30,6 +30,7 @@ pub(crate) const fn counts_toward_agent_write_limit(operation: WriteOperation) -
         | WriteOperation::ProposePersonalContext
         | WriteOperation::PursueGoal
         | WriteOperation::RegisterAgentFile
+        | WriteOperation::BindGoal
         | WriteOperation::ReleaseGoal
         | WriteOperation::ReviewTask
         | WriteOperation::WithdrawRequest

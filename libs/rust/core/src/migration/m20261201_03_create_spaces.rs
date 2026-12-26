@@ -112,6 +112,7 @@ fn space() -> TableCreateStatement {
         ))
         .col(big_integer(Space::NextTaskNumber).default(1))
         .col(big_integer(Space::NextGoalNumber).default(1))
+        .col(big_integer(Space::NextDecisionNumber).default(1))
         .col(big_integer(Space::NextKnowledgeNumber).default(1))
         .col(big_integer(Space::NextAgentFileNumber).default(1))
         .col(big_integer(Space::NextPersonRequestNumber).default(1))

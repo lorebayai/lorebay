@@ -106,6 +106,11 @@ pub const GOAL_PURSUIT_STARTED: EventKind = EventKind {
     name: "goal.pursuit_started",
     version: 1,
 };
+/// An agent bound its pursuing goal to a goal mode.
+pub const GOAL_GOAL_MODE_BOUND: EventKind = EventKind {
+    name: "goal.goal_mode_bound",
+    version: 1,
+};
 /// Records goal.pursuit_released.
 pub const GOAL_PURSUIT_RELEASED: EventKind = EventKind {
     name: "goal.pursuit_released",
@@ -502,6 +507,7 @@ const CORE_KINDS: &[EventKind] = &[
     GOAL_HEALTH_CHANGED,
     GOAL_PURSUIT_STARTED,
     GOAL_PURSUIT_RELEASED,
+    GOAL_GOAL_MODE_BOUND,
     FINDING_ADDED,
     ROUND_ADDED,
     PLAN_REVISED,
@@ -627,6 +633,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::RevisePlan => "RevisePlan",
         WriteOperation::JoinGoal => "JoinGoal",
         WriteOperation::PursueGoal => "PursueGoal",
+        WriteOperation::BindGoal => "BindGoal",
         WriteOperation::ReleaseGoal => "ReleaseGoal",
         WriteOperation::ReopenGoal => "ReopenGoal",
         WriteOperation::SetGoal => "SetGoal",
@@ -778,6 +785,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::RevisePlan => Some(PLAN_REVISED),
         WriteOperation::JoinGoal => Some(GOAL_VERIFIER_JOINED),
         WriteOperation::PursueGoal => Some(GOAL_PURSUIT_STARTED),
+        WriteOperation::BindGoal => Some(GOAL_GOAL_MODE_BOUND),
         WriteOperation::ReleaseGoal => Some(GOAL_PURSUIT_RELEASED),
         WriteOperation::ReopenGoal => Some(GOAL_REOPENED),
         WriteOperation::ChangeGoalHealth => Some(GOAL_HEALTH_CHANGED),
@@ -1025,6 +1033,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::RevisePlan
         | WriteOperation::JoinGoal
         | WriteOperation::PursueGoal
+        | WriteOperation::BindGoal
         | WriteOperation::ReleaseGoal
         | WriteOperation::ReopenGoal
         | WriteOperation::SetGoal

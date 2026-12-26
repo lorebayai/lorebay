@@ -124,6 +124,34 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .await
     }
 
+    pub async fn open_on_goal(&self, goal: Uuid, now: DateTime<Utc>) -> Result<Vec<Model>, DbErr> {
+        let query = Entity::find()
+            .filter(Column::GoalId.eq(goal))
+            .filter(Column::FromTaskId.is_null())
+            .order_by_asc(Column::Number);
+        let status = self.status(&query, now).await?;
+        query
+            .filter(status.eq("pending"))
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn waiting_on_goal(
+        &self,
+        goal: Uuid,
+        person: Uuid,
+        now: DateTime<Utc>,
+    ) -> Result<Vec<Model>, DbErr> {
+        let query = Entity::find()
+            .filter(Column::GoalId.eq(goal))
+            .filter(Column::FromTaskId.is_null())
+            .order_by_asc(Column::Number);
+        self.effectively_waiting(query, person, now)
+            .await?
+            .all(self.connection)
+            .await
+    }
+
     pub async fn open_questions_for_goal(
         &self,
         goal_id: Uuid,
