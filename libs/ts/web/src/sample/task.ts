@@ -197,6 +197,7 @@ const baseVariants = {
     headline: "Merged the discount rules into one rule.",
     why: "Quill says “Merged the discount rules into one rule.”",
     tone: "ok",
+    status: "delivered",
     word: "Done",
     facts: [
       scenes.waiting.facts[0] ?? {
@@ -217,6 +218,7 @@ const baseVariants = {
   "accepted-others": {
     ...scenes.review,
     viewer: "Miles Carter",
+    status: "accepted",
     word: "Accepted",
     tone: "ok",
     statusBy: "Elena Ortiz",
@@ -400,6 +402,7 @@ Object.assign(variants, {
   "no-reviewer": {
     ...scenes.review,
     tone: "ok",
+    status: "delivered",
     word: "Done",
     why: "No reviewer yet",
     role: "viewer",
@@ -410,6 +413,7 @@ Object.assign(variants, {
   "already-answered": {
     ...scenes.waiting,
     tone: "live",
+    status: "working",
     word: "Working",
     why: "Send date confirmed",
     ask: undefined,

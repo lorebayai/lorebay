@@ -484,7 +484,10 @@ export function useTaskReview(
   const currentRevision = callbacks.liveResult?.reviewRevision;
   const activeConflict =
     verdictState?.taskId === source.task &&
-    verdictState.version === viewedVersion
+    verdictState.version === viewedVersion &&
+    (verdictState.conflict?.kind !== "version_changed" ||
+      verdictState.conflict.fromVersion === undefined ||
+      checkVersion <= verdictState.conflict.fromVersion)
       ? verdictState.conflict
       : undefined;
   const activeError =
@@ -521,7 +524,18 @@ export function useTaskReview(
       );
     },
     clearConflict: () => {
-      setVerdictState(undefined);
+      setVerdictState((prior) =>
+        prior?.conflict?.kind === "version_changed" &&
+        prior.conflict.fromVersion !== undefined &&
+        checkVersion <= prior.conflict.fromVersion
+          ? {
+              taskId: prior.taskId,
+              version: prior.version,
+              reviewRevision: prior.reviewRevision,
+              conflict: prior.conflict,
+            }
+          : undefined,
+      );
     },
   };
 }

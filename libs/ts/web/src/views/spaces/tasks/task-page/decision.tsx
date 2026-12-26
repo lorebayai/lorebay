@@ -50,8 +50,8 @@ export function Verdict({
     view;
   const mode =
     view.mode === "changes" || view.mode === "decline" ? view.mode : null;
-  const isAccepted = scene.status === "accepted" || scene.word === "Accepted";
-  const isReturned = scene.status === "returned" || scene.word === "Returned";
+  const isAccepted = scene.status === "accepted";
+  const isReturned = scene.status === "returned";
   return (
     <>
       {!mode && (
