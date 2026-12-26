@@ -7,7 +7,7 @@ use lorebay_messages::message;
 use sea_orm::DatabaseTransaction;
 use uuid::Uuid;
 
-pub mod messages {
+pub(crate) mod messages {
     use lorebay_messages::{Catalog, File};
 
     pub const FILES: &[File] = &[File::new(
@@ -15,6 +15,7 @@ pub mod messages {
         "reference",
         "ref-decision-approve = Approve\n\
          ref-decision-decline = Decline\n\
+         ref-space-frozen = This space is frozen by host policy.\n\
          ref-step-add-vendor-key = Confirm adding a vendor key from the Lorebay CLI on { $device }? Code { $code }\n\
          ref-step-delete-org = Confirm deleting { $target } from the Lorebay CLI on { $device }? Code { $code }\n",
     )];

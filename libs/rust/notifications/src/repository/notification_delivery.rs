@@ -335,13 +335,14 @@ impl<'a, C: ConnectionTrait> DeliveryRows<'a, C> {
 
     pub(crate) async fn event_retention_page(
         &self,
+        now: DateTimeWithTimeZone,
         after: Option<Uuid>,
         limit: u64,
     ) -> Result<Vec<(Uuid, bool)>, DbErr> {
         let mut page = Entity::find()
             .select_only()
             .column(Column::Id)
-            .column_as(event_is_gone(), "orphaned")
+            .column_as(prunable(now), "prunable")
             .filter(Column::EventId.is_not_null())
             .order_by_asc(Column::Id)
             .limit(limit);
@@ -358,13 +359,7 @@ impl<'a, C: ConnectionTrait> DeliveryRows<'a, C> {
     ) -> Result<(), DbErr> {
         Entity::delete_many()
             .filter(Column::Id.is_in(ids.iter().copied()))
-            .filter(
-                Condition::any().add(expired_slot(now)).add(
-                    Condition::all()
-                        .add(Column::EventId.is_not_null())
-                        .add(event_is_gone()),
-                ),
-            )
+            .filter(prunable(now))
             .exec(self.connection)
             .await?;
         Ok(())
@@ -476,6 +471,11 @@ fn expired_slot(now: DateTimeWithTimeZone) -> Condition {
     Condition::all()
         .add(Column::SlotAt.is_not_null())
         .add(Column::KeptUntil.lt(now))
+}
+
+// A live event can be replayed; a slot row names no event, so only its time holds it.
+fn prunable(now: DateTimeWithTimeZone) -> Expr {
+    Column::KeptUntil.lt(now).and(event_is_gone())
 }
 
 fn event_is_gone() -> Expr {

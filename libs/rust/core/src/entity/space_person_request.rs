@@ -62,6 +62,8 @@ pub struct Model {
     pub take_option_id: Option<Uuid>,
     pub picked_up_at: Option<DateTimeWithTimeZone>,
     pub reminded_at: Option<DateTimeWithTimeZone>,
+    #[sea_orm(column_type = "Text")]
+    pub text_folded: String,
     #[sea_orm(column_type = "Text", nullable)]
     pub prompt: Option<String>,
     #[sea_orm(column_type = "Text", nullable)]

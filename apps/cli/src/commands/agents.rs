@@ -181,6 +181,7 @@ fn quiet_words(agent: &Value) -> String {
 
 fn sign_in_field(item: &Value, field: &str) -> String {
     match field {
+        "last_used_at" | "disconnects_at" => display_time(&item[field]),
         "space" => display_value(&item["space"]["name"]),
         "tool" => tool_label(item).to_owned(),
         _ => display_field(item, field),

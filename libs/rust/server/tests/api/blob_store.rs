@@ -196,7 +196,7 @@ async fn server_starts_and_refuses_store_calls_when_static_s3_key_is_incomplete(
             .unwrap();
         assert_eq!(errors.load(Ordering::SeqCst), 1);
         let store = default_blob_store(&fixture.config.storage).await.unwrap();
-        assert!(!store.capabilities().erasure_journal);
+        assert!(store.capabilities().erasure_journal.is_none());
         for call in [
             store.create("lorebay/refused", Bytes::from_static(b"x")),
             store.append_journal("refused", Bytes::from_static(b"x")),

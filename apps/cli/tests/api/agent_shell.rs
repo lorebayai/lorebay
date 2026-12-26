@@ -83,6 +83,18 @@ impl ClaudeTool {
         .unwrap();
     }
 
+    fn write_sign_ins(&self, sign_ins: &[(&str, &str, &Value)]) {
+        let entries: Map<String, Value> = sign_ins
+            .iter()
+            .map(|(name, url, tokens)| {
+                let entry = json!({"serverName": name, "serverUrl": url, "accessToken": tokens["access_token"]});
+                (format!("{name}|test"), entry)
+            })
+            .collect();
+        let store = json!({"mcpOAuth": entries}).to_string();
+        fs::write(self.cfg_dir.join(".credentials.json"), store).unwrap();
+    }
+
     fn write_choice(&self, agent_id: Option<&str>, space: Option<&str>) {
         write_choice(
             &self.data_dir.join("choices.json"),
@@ -93,6 +105,10 @@ impl ClaudeTool {
     }
 
     async fn start_session(&self, session_id: &str) -> Vec<(String, String)> {
+        self.start(session_id, "startup").await
+    }
+
+    async fn start(&self, session_id: &str, source: &str) -> Vec<(String, String)> {
         let env_file = self.data_dir.join(format!("{session_id}.env"));
         let _ = fs::remove_file(&env_file);
         let vars = [
@@ -101,7 +117,7 @@ impl ClaudeTool {
             ("CLAUDE_PLUGIN_DATA", &self.data_dir),
             ("CLAUDE_ENV_FILE", &env_file),
         ];
-        run_session_start(&vars, &self.work_dir, session_id).await;
+        run_session_start(&vars, &self.work_dir, session_id, source).await;
         let pointer = read_exported_pointer(&env_file).await;
         vec![
             ("LOREBAY_AGENT_SHELL".to_owned(), pointer),
@@ -150,11 +166,16 @@ fn write_choice(file: &Path, mcp_url: &str, work_dir: &Path, choice: (Option<&st
     fs::write(file, doc.to_string()).unwrap();
 }
 
-async fn run_session_start(vars: &[(&str, &Path)], work_dir: &Path, session_id: &str) {
+async fn run_session_start(
+    vars: &[(&str, &Path)],
+    work_dir: &Path,
+    session_id: &str,
+    source: &str,
+) {
     let payload = json!({
         "session_id": session_id,
         "cwd": work_dir,
-        "source": "startup",
+        "source": source,
     });
     run_hook(&["session-start"], vars, &payload).await;
 }
@@ -232,7 +253,7 @@ async fn start_codex_session(
         ("CLAUDE_PLUGIN_DATA", &data_dir),
     ];
     let session = Uuid::now_v7().to_string();
-    run_session_start(&vars, &root, &session).await;
+    run_session_start(&vars, &root, &session, "startup").await;
     codex_shell(&session)
 }
 
@@ -815,11 +836,21 @@ async fn agent_shell_refuses_person_only_command() {
     assert_success(&after);
     assert_eq!(body(&after), before);
 
-    let ns_list = run_shell(&server, &env, &["namespace", "list", "--json"]).await;
-    assert_eq!(
-        assert_json_error(&ns_list, 1, "caller.person_only")["detail"],
-        "lorebay namespace list runs only as a person."
-    );
+    for (args, command) in [
+        (vec!["namespace", "list"], "namespace list"),
+        (vec!["request", "not-me", "R-1"], "request not-me"),
+        (
+            vec!["knowledge", "not-me", "K-1", "--version", "1"],
+            "knowledge not-me",
+        ),
+    ] {
+        let args = [&args[..], &["--json"]].concat();
+        let refused = run_shell(&server, &env, &args).await;
+        assert_eq!(
+            assert_json_error(&refused, 1, "caller.person_only")["detail"],
+            format!("lorebay {command} runs only as a person.")
+        );
+    }
 }
 
 #[tokio::test]
@@ -1038,27 +1069,32 @@ async fn agent_shell_reads_token_again_once() {
 }
 
 #[tokio::test]
-async fn agent_shell_refuses_when_two_organizations_are_connected() {
-    let server = Server::signed_in().await;
-    let mcp_url = mcp_team_url(&server).await;
-    let tokens = server.agent("Harbor").await;
-    let work = server.directory.path();
-    let tool = ClaudeTool::new(work, "two", &mcp_url, work);
-    tool.write_credentials(tokens["access_token"].as_str().unwrap());
-    let started_with_one = tool.start_session("one").await;
-    let second = format!(
-        "{}/beta/{}",
-        mcp_url.rsplit_once("/team/").unwrap().0,
-        Uuid::now_v7()
-    );
-    tool.connect(&[("lorebay-team", &mcp_url), ("lorebay-beta", &second)]);
-    let started_with_two = tool.start_session("two").await;
+async fn agent_shell_acts_in_its_chats_organization_when_two_are_connected() {
+    let (team, other) = (Server::signed_in().await, Server::signed_in().await);
+    let team_url = mcp_team_url(&team).await;
+    let other_url = mcp_team_url(&other).await;
+    let (harbor, tern) = (team.agent("Harbor").await, other.agent("Tern").await);
+    let work = team.directory.path();
+    let tool = ClaudeTool::new(work, "two", &team_url, work);
+    tool.write_credentials(harbor["access_token"].as_str().unwrap());
+    let first = tool.start_session("one").await;
+    tool.connect(&[("lorebay-team", &team_url), ("lorebay-other", &other_url)]);
+    tool.write_sign_ins(&[
+        ("lorebay-team", &team_url, &harbor),
+        ("lorebay-other", &other_url, &tern),
+    ]);
+    // The new sign-in makes the next chat work in the second organization.
+    let second = tool.start_session("two").await;
+    let none = tool.start("forked", "fork").await;
 
-    for env in [started_with_one, started_with_two] {
-        let refused = run_shell(&server, &env, &["status", "--json"]).await;
-        let detail = &assert_json_error(&refused, 3, "cli.login_required")["detail"];
-        assert_eq!(*detail, SENTENCE_C);
+    for (server, env, agent) in [(&team, &first, "Harbor"), (&other, &second, "Tern")] {
+        let status = run_shell(server, env, &["status", "--json"]).await;
+        assert_success(&status);
+        assert_eq!(body(&status)["sign_in"]["agent"]["name"], agent);
     }
+    let refused = run_shell(&team, &none, &["status", "--json"]).await;
+    let detail = &assert_json_error(&refused, 3, "cli.login_required")["detail"];
+    assert_eq!(*detail, SENTENCE_C);
 }
 
 #[tokio::test]
@@ -1078,7 +1114,6 @@ async fn agent_shell_refuses_broken_pointer() {
         "--json",
     ];
     let mcp_url = mcp_team_url(&server).await;
-    let base_cmd = json!(["true"]);
     // A command that answers, so only the second tool's session can refuse those rows.
     let answer = json!({"session": "s", "access_token": "t", "agent_id": Uuid::now_v7()});
     let answering = json!(["echo", answer.to_string()]);
@@ -1086,14 +1121,14 @@ async fn agent_shell_refuses_broken_pointer() {
     let rows: Vec<Vec<(String, String)>> = vec![
         vec![("LOREBAY_AGENT_SHELL".into(), String::new()), ("CLAUDE_CODE_SESSION_ID".into(), "s".into())],
         vec![("LOREBAY_AGENT_SHELL".into(), "{bad".into()), ("CLAUDE_CODE_SESSION_ID".into(), "s".into())],
-        vec![("LOREBAY_AGENT_SHELL".into(), json!({"tool":"codex","server":mcp_url,"session":"s","command":base_cmd}).to_string()), ("CLAUDE_CODE_SESSION_ID".into(), "s".into())],
-        vec![("LOREBAY_AGENT_SHELL".into(), json!({"tool":"claude-code","server":"127.0.0.1/mcp/team","session":"s","command":base_cmd}).to_string()), ("CLAUDE_CODE_SESSION_ID".into(), "s".into())],
+        vec![("LOREBAY_AGENT_SHELL".into(), json!({"tool":"codex","server":mcp_url,"session":"s","command":answering}).to_string()), ("CLAUDE_CODE_SESSION_ID".into(), "s".into())],
+        vec![("LOREBAY_AGENT_SHELL".into(), json!({"tool":"claude-code","server":"127.0.0.1/mcp/team","session":"s","command":answering}).to_string()), ("CLAUDE_CODE_SESSION_ID".into(), "s".into())],
         // T8: slug alone, non-UUID ID, and invalid slug with valid UUID must be ignored/refused.
         vec![("LOREBAY_AGENT_SHELL".into(), json!({"tool":"claude-code","server":format!("{}/mcp/team", server.url),"session":"s","command":answering}).to_string()), ("CLAUDE_CODE_SESSION_ID".into(), "s".into())],
         vec![("LOREBAY_AGENT_SHELL".into(), json!({"tool":"claude-code","server":format!("{}/mcp/team/not-an-id", server.url),"session":"s","command":answering}).to_string()), ("CLAUDE_CODE_SESSION_ID".into(), "s".into())],
         vec![("LOREBAY_AGENT_SHELL".into(), json!({"tool":"claude-code","server":format!("{}/mcp/Bad_Slug/{valid_id}", server.url),"session":"s","command":answering}).to_string()), ("CLAUDE_CODE_SESSION_ID".into(), "s".into())],
-        vec![("LOREBAY_AGENT_SHELL".into(), json!({"tool":"claude-code","server":mcp_url,"session":"s","command":base_cmd}).to_string()), ("CLAUDE_CODE_SESSION_ID".into(), "other".into())],
-        vec![("LOREBAY_AGENT_SHELL".into(), json!({"tool":"claude-code","server":mcp_url,"session":"s","command":base_cmd}).to_string())],
+        vec![("LOREBAY_AGENT_SHELL".into(), json!({"tool":"claude-code","server":mcp_url,"session":"s","command":answering}).to_string()), ("CLAUDE_CODE_SESSION_ID".into(), "other".into())],
+        vec![("LOREBAY_AGENT_SHELL".into(), json!({"tool":"claude-code","server":mcp_url,"session":"s","command":answering}).to_string())],
         vec![("LOREBAY_AGENT_SHELL".into(), json!({"tool":"claude-code","server":mcp_url,"session":"s","command":answering}).to_string()), ("CLAUDE_CODE_SESSION_ID".into(), "s".into()), ("CODEX_SESSION_ID".into(), "c".into())],
         vec![("LOREBAY_AGENT_SHELL".into(), json!({"tool":"claude-code","server":mcp_url,"session":"s","command":answering}).to_string()), ("CLAUDE_CODE_SESSION_ID".into(), "s".into()), ("ANTIGRAVITY_ROOT_CONVERSATION_ID".into(), "a".into())],
     ];

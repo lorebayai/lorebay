@@ -98,7 +98,7 @@ impl BlobStore for LocalBlobStore {
     fn capabilities(&self) -> BlobStoreCapabilities {
         BlobStoreCapabilities {
             conditional_writes: true,
-            erasure_journal: false,
+            erasure_journal: None,
         }
     }
 

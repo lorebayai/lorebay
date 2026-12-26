@@ -61,6 +61,7 @@ const screens: Partial<Record<RouteId, SettingsFrameProps["screen"]>> = {
   settings_appearance: "appearance",
   settings_tokens: "tokens",
   settings_webhooks: "webhooks",
+  settings_export: "profile",
   members: "members",
   member: "members",
   audit_log: "audit-log",

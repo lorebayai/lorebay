@@ -1123,7 +1123,7 @@ async fn assert_reclaimed_slug_removal_race(fixture: &Fixture) -> Result<()> {
         remove_agent(&tracked, &actor, "reclaim-a", &target_agent, true).await
     });
     fixture.wait_for_lock(next_pid(&mut pid).await).await;
-    state
+    let Err(err) = state
         .run_write(async |write| {
             change_space(
                 write,
@@ -1133,7 +1133,14 @@ async fn assert_reclaimed_slug_removal_race(fixture: &Fixture) -> Result<()> {
             )
             .await
         })
-        .await?;
+        .await
+    else {
+        anyhow::bail!("expected SlugTaken");
+    };
+    assert!(
+        matches!(err, lorebay_core::SpaceError::SlugTaken { ref slug, .. } if slug == "reclaim-a"),
+        "{err:?}"
+    );
     held.rollback().await?;
 
     let removal = timeout(TIMEOUT, removing).await???;

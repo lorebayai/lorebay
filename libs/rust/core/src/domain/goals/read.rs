@@ -1,11 +1,10 @@
-use lorebay_types::CursorBinding;
+use lorebay_types::{CursorBinding, Reference, SortKey, is_id_shaped};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::iter;
 use std::slice::from_ref;
 
 use chrono::{DateTime, Utc};
 use lorebay_messages::{Value as MessageValue, message};
-use lorebay_types::SortKey;
 use sea_orm::DatabaseTransaction;
 use sea_orm::prelude::DateTimeWithTimeZone;
 use uuid::Uuid;
@@ -288,7 +287,7 @@ async fn goal_work(
     let done = tasks.done_under_goal(goal.id, shown).await?;
     let results = task_list::summaries(handle, (state, caller), done, (now, db_now, timers))
         .await
-        .map_err(|error| anyhow::anyhow!("{error}"))?
+        .map_err(anyhow::Error::from)?
         .into_iter()
         .map(|summary| GoalWorkResult {
             task_id: summary.task_id.expose().clone(),
@@ -534,14 +533,24 @@ async fn list_in_spaces(
     let can_set = !matches!(scope, ListScope::Space(_, SpaceRole::Viewer)) && !caller.is_agent();
     validate_query(&query, &page)?;
     let tx = handle.transaction();
+    let own = namespace || query.view.as_deref() == Some("mine");
+    let explicit_owner = owner_filter(tx, caller, query.owner.as_deref()).await?;
+    let explicit_pursuers = pursuer_filter(tx, caller, spaces, query.pursuer.as_deref()).await?;
     let target = match scope {
         ListScope::Namespace => format!("namespace:{}", caller.tenant_id),
         ListScope::Space(id, _) => format!("space:{id}"),
     };
-    let binding = cursor_binding(format!("goals:{target}:{query:?}"), 1, caller);
+    let bound = (
+        explicit_owner,
+        explicit_pursuers.as_deref(),
+        query.view.as_deref(),
+        query.state.as_deref(),
+        query.health.as_deref(),
+        query.order.as_deref(),
+    );
+    let binding = cursor_binding(format!("goals:{target}:{bound:?}"), 1, caller);
     let after = position(&binding, page.cursor.as_deref())?;
-    let own = namespace || query.view.as_deref() == Some("mine");
-    let filter = people_filter(tx, caller, spaces, (&query, own)).await?;
+    let filter = apply_own_filter((explicit_owner, explicit_pursuers), caller, own)?;
     let empty = Vec::new();
     let states = states(&query);
     let mut rows = GoalRepository::builder()
@@ -581,14 +590,11 @@ async fn list_in_spaces(
 }
 
 /// An agent's own goals are those it pursues; a person's are those they own.
-async fn people_filter(
-    tx: &DatabaseTransaction,
+fn apply_own_filter(
+    (owner, pursuers): (Option<Uuid>, Option<Vec<Uuid>>),
     caller: &Caller,
-    spaces: &[Uuid],
-    (query, own): (&GoalQuery, bool),
+    own: bool,
 ) -> Result<PeopleFilter, GoalError> {
-    let owner = owner_filter(tx, caller, query.owner.as_deref()).await?;
-    let pursuers = pursuer_filter(tx, caller, spaces, query.pursuer.as_deref()).await?;
     if !own {
         return Ok(PeopleFilter {
             owner,
@@ -622,8 +628,10 @@ async fn pursuer_filter(
     let Some(pursuer) = pursuer else {
         return Ok(None);
     };
-    if let Ok(id) = Uuid::parse_str(pursuer) {
-        return Ok(Some(vec![id]));
+    match Reference::parse(pursuer) {
+        Reference::Id(id) => return Ok(Some(vec![id])),
+        Reference::Name(name) if is_id_shaped(name) => return Ok(Some(Vec::new())),
+        Reference::Name(_) => {}
     }
     let active: HashSet<Uuid> = GoalPursuitRepository::builder()
         .connection(tx)
@@ -675,11 +683,13 @@ async fn owner_filter(
     let Some(owner) = owner else {
         return Ok(None);
     };
-    if let Ok(id) = Uuid::parse_str(owner) {
-        return Ok(Some(id));
-    }
+    let name = match Reference::parse(owner) {
+        Reference::Id(id) => return Ok(Some(id)),
+        Reference::Name(name) if is_id_shaped(name) => return Ok(Some(Uuid::nil())),
+        Reference::Name(name) => name,
+    };
     Ok(Some(
-        person_by_username(tx, &caller.tenant_id, owner)
+        person_by_username(tx, &caller.tenant_id, name)
             .await?
             .and_then(|person| Uuid::parse_str(&person.id).ok())
             .unwrap_or(Uuid::nil()),

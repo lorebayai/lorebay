@@ -1,8 +1,7 @@
 use std::fmt::{self, Debug, Formatter};
 use std::sync::Arc;
-use std::time::Duration;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, anyhow};
 use chrono::{DateTime, FixedOffset, TimeDelta, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_jobs::{
@@ -19,7 +18,8 @@ use uuid::Uuid;
 
 use super::log::committed_prefix;
 use super::positions::lock_retention;
-use super::{Position, delete_moment_facts};
+use super::{MOMENT_HOLD, Position, delete_moment_facts};
+use crate::Settings;
 use crate::entity::{
     consumer_position::{Column as ConsumerColumn, Entity as ConsumerPosition},
     event::{Column as EventColumn, Entity as Events},
@@ -27,13 +27,12 @@ use crate::entity::{
     parked_event::{Column as ParkedColumn, Entity as ParkedEvents},
 };
 
-/// Events are kept at least this long, the Inbox's window.
-pub const EVENT_RETENTION: Duration = Duration::from_secs(90 * 24 * 3_600);
 /// The library lease for the event retention job.
 pub const EVENT_RETENTION_LEASE: LeaseKey = LeaseKey::new(8);
 
-/// Deletes aged events strictly behind applied, published, and pending parked progress,
-/// with the moment facts no hold keeps.
+/// Deletes events older than `history.changes`, from the `Settings` among the job's parts, strictly
+/// behind applied, published, and pending parked progress, with the moment facts no hold keeps.
+/// A hold ends by `Settings::audit_kept`; see [`MOMENT_HOLD`].
 pub struct EventRetentionJob {
     clock: Arc<dyn Clock>,
 }
@@ -68,10 +67,13 @@ impl Job for EventRetentionJob {
     fn run<'a>(&'a self, context: &'a JobContext) -> BoxFuture<'a, Result<()>> {
         let tick_context = context.clone();
         let clock = self.clock.clone();
+        let Some(settings) = context.parts().get::<Settings>() else {
+            return Box::pin(async { Err(anyhow!("event retention needs core Settings")) });
+        };
         Box::pin(every(context, RETENTION_INTERVAL, async move || {
             let tick_context = tick_context.clone();
             let clock = clock.clone();
-            sweep(&tick_context, &*clock).await
+            sweep(&tick_context, &*clock, &settings).await
         }))
     }
 }
@@ -81,21 +83,33 @@ enum SweepProgress {
     More,
 }
 
-async fn sweep(context: &JobContext, clock: &dyn Clock) -> Result<()> {
+async fn sweep(context: &JobContext, clock: &dyn Clock, settings: &Settings) -> Result<()> {
     let now = DateTime::<Utc>::from(clock.now());
     let cutoff = now
-        .checked_sub_signed(TimeDelta::from_std(EVENT_RETENTION)?)
+        .checked_sub_signed(TimeDelta::from_std(settings.changes_kept)?)
         .context("event retention cutoff is outside the timestamp range")?
         .fixed_offset();
-    let now = now.fixed_offset();
+    // A hold before this has had its moment `audit_kept` ago.
+    let held_before = now
+        .checked_add_signed(
+            TimeDelta::from_std(MOMENT_HOLD)? - TimeDelta::from_std(settings.audit_kept)?,
+        )
+        .context("moment hold cutoff is outside the timestamp range")?
+        .fixed_offset();
     let database = context.database();
     while !context.is_stopping() {
-        let progress = context
-            .step(database.write(async |transaction| delete_batch(transaction, cutoff, now).await))
-            .await?;
+        let progress =
+            context
+                .step(database.write(async |transaction| {
+                    delete_batch(transaction, cutoff, held_before).await
+                }))
+                .await?;
         if let SweepProgress::Complete { blocked_by } = progress {
             if let Some(consumer) = blocked_by {
-                error!(consumer, "the event retention floor is 90 days behind");
+                error!(
+                    consumer,
+                    "the event retention floor is older than history.changes"
+                );
             }
             break;
         }
@@ -106,14 +120,19 @@ async fn sweep(context: &JobContext, clock: &dyn Clock) -> Result<()> {
 async fn delete_batch(
     transaction: &DatabaseTransaction,
     cutoff: DateTime<FixedOffset>,
-    now: DateTime<FixedOffset>,
+    held_before: DateTime<FixedOffset>,
 ) -> Result<SweepProgress, DbErr> {
     // A new consumer's first position and this run never cross: both take the event retention lock.
     lock_retention(transaction).await?;
     let floor = retention_floor(transaction).await?;
-    let (seqs, mut fact_ids) =
-        expired_event_batch(transaction, cutoff, now, floor.as_ref().map(|(_, at)| *at)).await?;
-    let released = released_fact_ids(transaction, now).await?;
+    let (seqs, mut fact_ids) = expired_event_batch(
+        transaction,
+        cutoff,
+        held_before,
+        floor.as_ref().map(|(_, at)| *at),
+    )
+    .await?;
+    let released = released_fact_ids(transaction, held_before).await?;
     let facts = released.len() as u64;
     fact_ids.extend(released);
     delete_moment_facts(transaction, &fact_ids).await?;
@@ -216,7 +235,7 @@ fn floor_candidate(mut query: SelectStatement) -> SelectStatement {
 async fn expired_event_batch(
     transaction: &DatabaseTransaction,
     cutoff: DateTime<FixedOffset>,
-    now: DateTime<FixedOffset>,
+    held_before: DateTime<FixedOffset>,
     floor: Option<Position>,
 ) -> Result<(Vec<i64>, Vec<Uuid>), DbErr> {
     let mut expired = expired_events(transaction, cutoff);
@@ -239,7 +258,7 @@ async fn expired_event_batch(
         .select_only()
         .column(FactColumn::EventId)
         .filter(FactColumn::EventId.is_in(ids))
-        .filter(unheld(now))
+        .filter(unheld(held_before))
         .into_tuple::<Uuid>()
         .all(transaction)
         .await?;
@@ -248,7 +267,7 @@ async fn expired_event_batch(
 
 async fn released_fact_ids(
     transaction: &DatabaseTransaction,
-    now: DateTime<FixedOffset>,
+    held_before: DateTime<FixedOffset>,
 ) -> Result<Vec<Uuid>, DbErr> {
     let event_remains = Query::select()
         .expr(Expr::val(1))
@@ -258,7 +277,7 @@ async fn released_fact_ids(
     let batch = MomentFacts::find()
         .select_only()
         .column(FactColumn::EventId)
-        .filter(FactColumn::HeldUntil.lt(now))
+        .filter(FactColumn::HeldUntil.lt(held_before))
         .filter(Expr::exists(event_remains).not())
         .limit(RETENTION_BATCH);
     batch.into_tuple::<Uuid>().all(transaction).await
@@ -307,8 +326,8 @@ fn behind(at: Position) -> Condition {
     )
 }
 
-fn unheld(now: DateTime<FixedOffset>) -> Condition {
+fn unheld(held_before: DateTime<FixedOffset>) -> Condition {
     Condition::any()
         .add(FactColumn::HeldUntil.is_null())
-        .add(FactColumn::HeldUntil.lt(now))
+        .add(FactColumn::HeldUntil.lt(held_before))
 }

@@ -243,6 +243,22 @@
     "fileVersionDeleted": "<v>{subject}</v> deleted by <v>{actor}</v>",
     "proposalErased": "<v>{subject}</v> erased by <v>{actor}</v>"
   },
+  "harnessLogo": {
+    "noToolGiven": "No tool given",
+    "toolUnknown": "Tool unknown",
+    "verifiedDetail": "Verified: {brand} confirmed this from the tool's own sign-in.",
+    "declaredDetail": "Self-declared: the agent told {brand} which tool it runs on.",
+    "unknownDetail": "{brand} can't tell which tool this agent runs on.",
+    "verifiedTool": "Verified tool",
+    "declaredTool": "Self-declared tool",
+    "unknownTool": "Unknown tool",
+    "customClient": "Custom client",
+    "verified": "verified",
+    "declared": "says it's"
+  },
+  "spend": {
+    "totalToDate": "Total to date"
+  },
   "waitingCard": {
     "undo": "Undo"
   }

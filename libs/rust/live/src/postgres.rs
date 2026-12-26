@@ -20,7 +20,7 @@ use tracing::Dispatch;
 use tracing::instrument::WithSubscriber;
 use tracing::warn;
 
-use crate::in_process::{CHANNEL_CAPACITY, message_stream};
+use crate::in_process::{bus_capacity, message_stream};
 use crate::outbox::{drain_cutoff, oldest_row, take_rows, write_hints};
 use crate::payload::{WAKE_PAYLOAD, pack, pack_presence, unpack};
 
@@ -32,12 +32,13 @@ pub struct PostgresLiveBus {
 }
 
 impl PostgresLiveBus {
-    pub fn new(database: Database, url: Secret<String>) -> Self {
+    /// Holds ten times `queued_changes` messages for a subscriber that falls behind.
+    pub fn new(database: Database, url: Secret<String>, queued_changes: usize) -> Self {
         Self {
             database,
             listener: Arc::new(Listener {
                 url,
-                local: broadcast::channel(CHANNEL_CAPACITY).0,
+                local: broadcast::channel(bus_capacity(queued_changes)).0,
                 task: OnceCell::new(),
             }),
             drains: DrainPace::default(),

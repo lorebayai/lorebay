@@ -111,17 +111,22 @@ function deletionSections(
             ...organization.agents.flatMap((agent) => {
               const working =
                 agent.working.length > 0
-                  ? format.list(agent.working, "comma")
-                  : "";
+                  ? format.list(
+                      agent.working.map((name, index) => (
+                        <bdi key={index}>{name}</bdi>
+                      )),
+                      "comma",
+                    )
+                  : undefined;
               const effects =
-                agent.working.length > 0 && agent.requests > 0
-                  ? t("web.account.profile.delete.workingAndRequests", {
-                      working,
+                working !== undefined && agent.requests > 0
+                  ? t.rich("web.account.profile.delete.workingAndRequests", {
+                      working: () => working,
                       count: agent.requests,
                     })
-                  : agent.working.length > 0
-                    ? t("web.account.profile.delete.workingCanceled", {
-                        working,
+                  : working !== undefined
+                    ? t.rich("web.account.profile.delete.workingCanceled", {
+                        working: () => working,
                       })
                     : agent.requests > 0
                       ? t("web.account.profile.delete.requestsWithdrawn", {
@@ -152,9 +157,11 @@ function deletionSections(
                 ...agent.planned.map(
                   ({ id, label }) =>
                     [
-                      t("web.account.profile.delete.plannedTask", {
-                        label: isolate(label),
-                      }),
+                      <span>
+                        {t.rich("web.account.profile.delete.plannedTask", {
+                          label: () => <bdi>{label}</bdi>,
+                        })}
+                      </span>,
                       t("web.account.profile.delete.returnsToPlanned"),
                       `planned:${agent.id}:${id}`,
                     ] as const,

@@ -27,8 +27,7 @@ use super::feed_query::{
 };
 use super::grouping::LIVE_INSTANCE;
 use super::seen_reads::{
-    ChangeCursor, HORIZON, OPERATION as READ_OPERATION, Reader, RecentChange, SeenMutes,
-    require_seen_state,
+    ChangeCursor, OPERATION as READ_OPERATION, Reader, RecentChange, SeenMutes, require_seen_state,
 };
 use crate::domain::display_caller::lock_display_caller;
 use crate::domain::space_access::{SpaceAccessError, tenant_space};
@@ -204,9 +203,10 @@ impl Marker<'_> {
     async fn run_sealed(&self, mark: &SeenMark) -> Result<(u64, bool), FeedError> {
         let sealed = self.sealed_mark(mark).await?;
         let mut progress = Progress::default();
-        let position = sealed
-            .position()
-            .filter(|_| sealed.token.read_at >= self.state.read_time() - HORIZON);
+        let position = sealed.position().filter(|_| {
+            let catch_up = self.state.settings().core.catch_up;
+            sealed.token.read_at >= self.state.read_time() - catch_up
+        });
         loop {
             let finished = self
                 .state

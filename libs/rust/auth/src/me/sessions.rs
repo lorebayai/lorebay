@@ -232,7 +232,8 @@ async fn delete_named(
     if target.is_none() {
         let ended_at = state.clock.now();
         if committed {
-            let key = key.unwrap_or_else(IdempotencyKey::mint);
+            let kept = state.library.settings().core.write_replay;
+            let key = key.unwrap_or_else(|| IdempotencyKey::mint(kept));
             end_platform_sessions(state, credential, caller, key).await;
         }
         wait_for_next_second(state, ended_at).await;

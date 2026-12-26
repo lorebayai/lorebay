@@ -15,17 +15,11 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 pub(crate) use self::mailbox::{Mailbox, PresencePermission, Queue};
+use crate::Settings;
 use crate::hub::Link;
 
 mod mailbox;
 mod wire;
-
-/// Scope hints a page can queue before refetching.
-pub const QUEUE_LIMIT: usize = 100;
-pub const RESYNC_EVERY: Duration = Duration::from_secs(5);
-pub const RECHECK_AFTER: Duration = Duration::from_secs(1);
-pub const KEEP_ALIVE: Duration = Duration::from_secs(15);
-pub const SWITCHER_LIMIT: usize = 100;
 
 /// Answers, in order, whether the stream's person may still read each scope.
 /// A failed check or an answer of the wrong length withholds updates until a fresh check succeeds.
@@ -60,7 +54,7 @@ pub struct StreamScopes {
     pub space_id: Option<Uuid>,
     #[builder(default = None)]
     pub live_view: Option<LiveViewScope>,
-    /// At most the first `SWITCHER_LIMIT` spaces, in the page's order.
+    /// At most the first `live.advanced.spaces_followed` spaces, in the page's order.
     #[builder(default = Vec::new())]
     pub switcher: Vec<Uuid>,
 }
@@ -101,21 +95,30 @@ pub enum EndReason {
 /// A page's live stream, bounded and rechecked.
 pub struct LiveStream {
     link: Option<Link>,
+    keep_alive: Duration,
+    queued_changes: usize,
 }
 
 impl LiveStream {
-    /// Sends a flat event per scope, a keep-alive every 15 seconds while idle, and one final end.
+    /// Sends a flat event per scope, a keep-alive while idle, and one final end.
     pub fn into_sse(mut self) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+        let keep_alive = KeepAlive::new()
+            .interval(self.keep_alive)
+            .text("keep-alive");
         // Pull one event at a time so a terminal or access frame can preempt unsent hints.
         let events = stream::poll_fn(move |cx| {
             self.poll_frame(cx, 1)
                 .map(|frame| frame.and_then(wire::event).map(Ok))
         });
-        Sse::new(events).keep_alive(KeepAlive::new().interval(KEEP_ALIVE).text("keep-alive"))
+        Sse::new(events).keep_alive(keep_alive)
     }
 
-    pub(crate) fn new(link: Link) -> Self {
-        Self { link: Some(link) }
+    pub(crate) fn new(link: Link, settings: &Settings) -> Self {
+        Self {
+            link: Some(link),
+            keep_alive: settings.keep_alive,
+            queued_changes: settings.queued_changes,
+        }
     }
 
     fn poll_frame(&mut self, cx: &Context<'_>, limit: usize) -> Poll<Option<Frame>> {
@@ -134,7 +137,8 @@ impl Stream for LiveStream {
     type Item = Frame;
 
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        self.poll_frame(cx, QUEUE_LIMIT)
+        let limit = self.queued_changes;
+        self.poll_frame(cx, limit)
     }
 }
 

@@ -18,7 +18,7 @@ use super::feed::{
     FeedError, FeedFilters, FeedIdentity, FeedKey, FeedPageRequest, LIST_FEED, check_people_filters,
 };
 use super::grouping::LIVE_INSTANCE;
-use super::seen_reads::{HORIZON, OPERATION, Reader, Scan};
+use super::seen_reads::{OPERATION, Reader, Scan};
 use crate::domain::space_access::{
     SpaceAccessError, check_caller_namespace, role_in_space, tenant_space,
 };
@@ -683,7 +683,7 @@ impl Reader<'_> {
             let unseen_cards =
                 readable_changes(self.access.tenant, None, self.filters, from_ref(space))
                     .filter(C::SpaceId.eq(space.identity.id))
-                    .filter(C::EventTime.gte((self.now - HORIZON).fixed_offset()))
+                    .filter(C::EventTime.gte(self.caught_up_from()))
                     .filter(unseen(self.person, joined_at.with_timezone(&Utc)))
                     .select_only()
                     .expr_as(resolved_card(), "resolved_id")

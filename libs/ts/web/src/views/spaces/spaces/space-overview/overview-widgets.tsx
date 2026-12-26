@@ -27,6 +27,7 @@ import {
   SinceYouLooked,
   type SinceYouLookedProps,
 } from "@lorebay/ui/since-you-looked";
+import { Skeleton } from "@lorebay/ui/skeleton";
 import { StateChip, type StateChipTone } from "@lorebay/ui/state-chip";
 import { RequestAges } from "@lorebay/ui/waiting-on-people";
 import { Count, RequestCounts, Rows } from "@lorebay/ui/widget-content";
@@ -1068,26 +1069,28 @@ export function OverviewWidgetBody({
           history={size === "L"}
           spaces={data.spaces}
           goals={[...data.goals].sort((a, b) => {
-            const rank = [
-              "off",
-              "blocked",
-              "risk",
-              "missing",
-              "on",
-              "noagent",
-              "proposed",
-            ];
-            const health = (state: string) => {
-              const index = rank.indexOf(state);
-              return index === -1 ? rank.length : index;
+            const rank: Readonly<Record<string, number>> = {
+              off: 0,
+              blocked: 1,
+              risk: 2,
+              missing: 3,
+              on: 4,
+              unrated: 4,
+              noagent: 4,
+              proposed: 5,
             };
-            return data.order === "deadline"
-              ? ((a.due ?? "9999") < (b.due ?? "9999")
+            const health = (state: string) => rank[state] ?? 4;
+            if (data.order === "deadline") {
+              if (!a.due && !b.due) return 0;
+              return (
+                ((a.due ?? "9999") < (b.due ?? "9999")
                   ? -1
                   : (a.due ?? "9999") > (b.due ?? "9999")
                     ? 1
                     : 0) || health(a.state) - health(b.state)
-              : health(a.state) - health(b.state);
+              );
+            }
+            return health(a.state) - health(b.state);
           })}
           onOpen={data.onOpen}
         />
@@ -1311,6 +1314,12 @@ export function OverviewWidgetFrame({
       : widget.loading
         ? { kind: "loading" as const }
         : undefined;
+  if (preview && (widget.loading || widget.retry))
+    return (
+      <WidgetFrame {...frame} title={widget.title} icon={widget.icon}>
+        <Skeleton shape="sheet" className={css.previewSheet} />
+      </WidgetFrame>
+    );
   if (data.type === "live")
     return (
       <LiveNow

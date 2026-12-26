@@ -11,13 +11,13 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use self::heard::Heard;
-use self::presence::Announcements;
+use self::presence::{Announcements, Viewers};
 use self::registry::{Registered, Registry};
 use self::worker::{Worker, wait_until};
 use crate::DisplayRevisions;
 use crate::revisions::poll;
-use crate::stream::{Mailbox, SWITCHER_LIMIT};
-use crate::{EndReason, LiveStream, PageScope, Replay, ScopeCheck, StreamPresence, StreamScopes};
+use crate::stream::Mailbox;
+use crate::{EndReason, LiveStream, PageScope, ScopeCheck, Settings, StreamPresence, StreamScopes};
 
 mod heard;
 mod presence;
@@ -37,15 +37,16 @@ impl Hub {
         bus: Arc<dyn LiveBus>,
         wake: EventWake,
         stop: CancellationToken,
+        settings: Settings,
     ) -> Result<Self> {
-        Self::subscribe(bus, wake, stop, Replay::default()).await
+        Self::subscribe(bus, wake, stop, settings).await
     }
 
     async fn subscribe(
         bus: Arc<dyn LiveBus>,
         wake: EventWake,
         stop: CancellationToken,
-        replay: Replay,
+        settings: Settings,
     ) -> Result<Self> {
         let messages = tokio::select! {
             biased;
@@ -54,7 +55,11 @@ impl Hub {
         };
         let state = Arc::new(State {
             bus,
-            registry: Mutex::new(Registry::new(Heard::new(replay, Instant::now()))),
+            registry: Mutex::new(Registry::new(
+                Heard::new(settings.replay, Instant::now()),
+                Viewers::new(settings.viewer_shown_for),
+            )),
+            settings,
             stop: stop.child_token(),
         });
         tokio::spawn(listen(
@@ -66,19 +71,19 @@ impl Hub {
         Ok(Self { state })
     }
 
-    /// Starts a hub that checks its streams' account revisions every five seconds.
+    /// Starts a hub that checks its streams' account revisions every `reload_at_most_every`.
     pub async fn start_with_revisions(
         bus: Arc<dyn LiveBus>,
         wake: EventWake,
         stop: CancellationToken,
         revisions: Arc<dyn DisplayRevisions>,
-        replay: Replay,
+        settings: Settings,
     ) -> Result<Self> {
-        let hub = Self::subscribe(bus, wake, stop, replay).await?;
+        let hub = Self::subscribe(bus, wake, stop, settings).await?;
         tokio::spawn(poll(
             Arc::downgrade(&hub.state),
             hub.state.stop.clone(),
-            revisions,
+            (revisions, settings.reload_at_most_every),
         ));
         Ok(hub)
     }
@@ -90,12 +95,17 @@ impl Hub {
         check: Arc<dyn ScopeCheck>,
         ends_at: DateTime<Utc>,
     ) -> LiveStream {
-        let held = held_scopes(&scopes);
+        let settings = self.state.settings;
+        let held = held_scopes(&scopes, settings.spaces_followed);
         let id = Uuid::now_v7();
         let view = scopes.live_view.filter(|_| {
             held.contains_key(&PageScope::LiveView) && scopes.presence == StreamPresence::Announced
         });
-        let mailbox = Arc::new(Mailbox::new(held.clone(), scopes.initial_display_revision));
+        let mailbox = Arc::new(Mailbox::new(
+            held.clone(),
+            scopes.initial_display_revision,
+            settings,
+        ));
         self.state.edit(|registry| {
             registry.register(
                 id,
@@ -122,7 +132,7 @@ impl Hub {
                     .person_id(view.person_id)
                     .build(),
                 lifetime.clone(),
-                mailbox.clone(),
+                (mailbox.clone(), settings.viewer_shown_for),
             )
         });
         tokio::spawn(
@@ -136,12 +146,17 @@ impl Hub {
             }
             .serve(),
         );
-        LiveStream::new(Link {
+        let link = Link {
             id,
             lifetime,
             mailbox,
             state: self.state.clone(),
-        })
+        };
+        LiveStream::new(link, &settings)
+    }
+
+    pub(crate) fn spaces_followed(&self) -> usize {
+        self.state.settings.spaces_followed
     }
 
     /// Returns each person present once. The trusted caller must authorize the live view first.
@@ -206,6 +221,7 @@ impl Lifetime {
 pub(crate) struct State {
     bus: Arc<dyn LiveBus>,
     registry: Mutex<Registry>,
+    settings: Settings,
     stop: CancellationToken,
 }
 
@@ -225,7 +241,7 @@ impl Drop for State {
     }
 }
 
-fn held_scopes(scopes: &StreamScopes) -> BTreeMap<PageScope, Scope> {
+fn held_scopes(scopes: &StreamScopes, spaces_followed: usize) -> BTreeMap<PageScope, Scope> {
     let mut held = BTreeMap::from([(
         PageScope::Person,
         Scope::Account {
@@ -258,7 +274,7 @@ fn held_scopes(scopes: &StreamScopes) -> BTreeMap<PageScope, Scope> {
         scopes
             .switcher
             .iter()
-            .take(SWITCHER_LIMIT)
+            .take(spaces_followed)
             .copied()
             .enumerate()
             .map(|(place, space_id)| {

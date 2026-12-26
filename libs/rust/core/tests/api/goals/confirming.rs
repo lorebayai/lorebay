@@ -6,15 +6,16 @@ use lorebay_core::{
     ActorChannel, CallTarget, Caller, ConfirmGoalOutcome, Goal, GoalConfirm, GoalConfirmation,
     GoalError, GoalHealthValue, GoalNotYetAnswer, GoalQuery, GoalState, LibraryState, NewFinding,
     NewGoalCheck, NewRound, NewRoundFinding, NotMeRequestInput, PersonRequestError,
-    PersonRequestStatus, PersonRequestTarget, RecordedRound, RelaySignIn, RelayVendor, SpaceRole,
-    TargetKind, TaskGroupQuery, TaskState, WaitingRequestFilters, WriteCall, WriteOperation,
-    Written, add_round, archive_space, confirm_goal, deliver_ordinary_arrivals, list_arrivals,
-    list_goals, list_task_groups, list_waiting_requests, not_me_request, not_yet_goal,
-    read_person_request, read_task, reopen_goal, restore_space, set_goal, withdraw_person_request,
-    write_once,
+    PersonRequestFilters, PersonRequestStatus, PersonRequestTarget, RecordedRound, RelaySignIn,
+    RelayVendor, SpaceRole, TargetKind, TaskGroupQuery, TaskState, WaitingRequestFilters,
+    WriteCall, WriteOperation, Written, add_round, archive_space, confirm_goal,
+    deliver_ordinary_arrivals, list_arrivals, list_goals, list_person_requests, list_task_groups,
+    list_waiting_requests, not_me_request, not_yet_goal, read_person_request, read_task,
+    reopen_goal, restore_space, set_goal, withdraw_person_request, write_once,
 };
 use lorebay_http::{
-    IdempotencyCaller, IdempotencyKey, KeyedWrite, RecordedOutcome, RequestDigest, RouteCall,
+    DEFAULT_WRITE_REPLAY, IdempotencyCaller, IdempotencyKey, KeyedWrite, RecordedOutcome,
+    RequestDigest, RouteCall,
 };
 use lorebay_messages::Message;
 use serde_json::{Value, json};
@@ -759,7 +760,7 @@ fn decision_key(agent: &Caller, route: &str, goal_id: &str, body: Value) -> Keye
         .build();
     KeyedWrite::builder()
         .caller(IdempotencyCaller::Agent(agent.agent_id().unwrap()))
-        .key(IdempotencyKey::parse(&Uuid::now_v7().to_string()).unwrap())
+        .key(IdempotencyKey::parse(&Uuid::now_v7().to_string(), DEFAULT_WRITE_REPLAY).unwrap())
         .digest(RequestDigest::of(&call, &body).unwrap())
         .call(call)
         .received_at(SystemTime::now())
@@ -1738,4 +1739,57 @@ async fn hold_and_settle_not_me(f: &Fixture, r: &RelayTeam, req_key: &str, req_i
     .await
     .unwrap();
     jobs.stop().await;
+}
+
+#[tokio::test]
+async fn list_person_requests_finds_achievement_by_current_checks_and_evidence() {
+    databases(async |f| {
+        let t = team(f).await;
+        start(f, &t, vec![pass_fail("Zürich is usable")]).await;
+        let finding = |evidence: &str| NewFinding {
+            evidence: Some(evidence.into()),
+            ..pass()
+        };
+        record(
+            &t,
+            &t.dana,
+            "C-1",
+            finding("https://ci.example.com/oldproof"),
+        )
+        .await;
+        let goal = goal(f, &t).await;
+        let key = request_key(&goal);
+        for (keyword, expected) in [("ZURICH", Some(key)), ("oldproof", Some(key))] {
+            assert_achievement_found(f, &t, keyword, expected).await;
+        }
+        record(
+            &t,
+            &t.dana,
+            "C-1",
+            finding("https://ci.example.com/newproof"),
+        )
+        .await;
+        for (keyword, expected) in [("newproof", Some(key)), ("oldproof", None)] {
+            assert_achievement_found(f, &t, keyword, expected).await;
+        }
+    })
+    .await;
+}
+
+async fn assert_achievement_found(f: &Fixture, t: &Team, keyword: &str, expected: Option<&str>) {
+    let page = list_person_requests(
+        &t.state,
+        &f.person,
+        SPACE,
+        PageOptions::new(None, None).unwrap(),
+        PersonRequestFilters::new(None, Some(keyword.into())).unwrap(),
+    )
+    .await
+    .unwrap();
+    let keys: Vec<_> = page
+        .items
+        .iter()
+        .filter_map(|row| row.key.as_deref())
+        .collect();
+    assert_eq!(keys, expected.into_iter().collect::<Vec<_>>());
 }

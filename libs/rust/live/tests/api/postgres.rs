@@ -216,7 +216,7 @@ async fn drain_retries_peer_claim_after_rollback() -> Result<()> {
     let pool_name = format!("live-claim-{}", Uuid::now_v7());
     let url = named_url(&db.url, &pool_name);
     let pool = Database::connect(&DatabaseOptions::from_url(url.clone())?).await?;
-    let contender = PostgresLiveBus::new(pool.clone(), db.url.clone());
+    let contender = PostgresLiveBus::new(pool.clone(), db.url.clone(), 100);
     let mut stream = contender.subscribe().await?;
     writer.wake().await?;
     assert_eq!(message(&mut stream).await?, LiveMessage::Wake);
@@ -297,7 +297,7 @@ async fn subscribe_resyncs_after_reconnect_and_releases_last_listener_owner() ->
     let db = test_database().await?;
     let writer = db.bus();
     let name = format!("live-listen-{}", Uuid::now_v7());
-    let peer = PostgresLiveBus::new(db.database.clone(), named_url(&db.url, &name));
+    let peer = PostgresLiveBus::new(db.database.clone(), named_url(&db.url, &name), 100);
     install_listener_login_gate(&db.database).await?;
     assert_first_login_fails(&peer).await?;
     let (a, b) = tokio::join!(peer.subscribe(), peer.subscribe());
@@ -343,7 +343,11 @@ async fn subscribe_reports_terminated_listener_across_runtimes() -> Result<()> {
         return Ok(());
     }
     let db = test_database().await?;
-    let peer = Arc::new(PostgresLiveBus::new(db.database.clone(), db.url.clone()));
+    let peer = Arc::new(PostgresLiveBus::new(
+        db.database.clone(),
+        db.url.clone(),
+        100,
+    ));
     let mut existing = spawn_blocking({
         let peer = peer.clone();
         move || -> Result<_> {

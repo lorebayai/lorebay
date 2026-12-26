@@ -39,13 +39,13 @@ Standalone account and consent pages use `strict-origin` to keep codes out of re
 
 ### Other shared routes
 
-Hosts serve unhandled `src/routes/index.ts` routes with `link-notice` (naming the object or notice signed in; sign-in signed out), and re-export `/web/me-tab` (`me-tab` handler), `/web/sign-out` (`sign-out` handler), `personal-settings-loading`, and `/settings{,/profile,/security,/notifications}` (`@lorebay/web/next/*`). Hosts re-export `space-link` at `/s/<token>` to open a space's current address under the signed-in reader's access.
+Hosts serve unhandled `src/routes/index.ts` routes with `link-notice` (naming the object or notice signed in; sign-in signed out), and re-export `/web/me-tab` (`me-tab` handler), `/web/sign-out` (`sign-out` handler), `personal-settings-loading`, and `/settings{,/profile,/security,/notifications,/export}` (`@lorebay/web/next/*`). A host without its own org export page mounts `@lorebay/web/next/pages/namespace-export` at `/[namespace]/settings/export` and adds `namespaceExportRoute` and `namespaceExportNavItems` from `@lorebay/web/server`. Hosts re-export `space-link` at `/s/<token>` to open a space's current address under the signed-in reader's access.
 
 ## Configuration
 
 Hosts serving the account pages must set `logging.serverFunctions` to `false` in their Next.js configuration because development Server Function logs can include private form state such as the signup receipt. Hosts also set `experimental.validateRSCRequestHeaders` to `false`: the proxy drops `Next-Url` when a page asks for its own address, and Next would otherwise answer each such request with a chain of redirects. This turns off Next's guard for shared caches, so keep every page `private, no-store`. A base path needs nothing more.
 
-Hosts alias `next-intl/config` to `@lorebay/web/next/request-config` under `turbopack.resolveAlias`. A Host lists the languages it words in `locales` and its own messages in `messages`, and words `roles`, `secondStepCodeRules` and a page's `searchName` in the locale each is given. A Host also re-exports `@lorebay/web/next/instrumentation-client` from `src/instrumentation-client.ts`, which holds the router's page reads until the server answers and tells a live stream when the page's read began. Without it, a connection that drops during a page read ends on the browser's error page, and a stream opened later in a page's life rereads the page once.
+Hosts alias `next-intl/config` to `@lorebay/web/next/request-config` under `turbopack.resolveAlias`. A Host lists the languages it words in `locales` and its own messages in `messages`, and words `roles`, `passwordRule`, `secondStepCodeRules` and a page's `searchName` in the locale each is given. A Host also re-exports `@lorebay/web/next/instrumentation-client` from `src/instrumentation-client.ts`, which holds the router's page reads until the server answers and tells a live stream when the page's read began. Without it, a connection that drops during a page read ends on the browser's error page, and a stream opened later in a page's life rereads the page once.
 
 | Variable | Meaning |
 | --- | --- |
@@ -89,14 +89,11 @@ What people read comes from ICU MessageFormat catalogs, `messages/<locale>/<area
 | the folder's name | `views/{home,agents,people,account}/`, `views/spaces/<area>/`; in `@lorebay/ui`, `{primitives,patterns,blocks,brand,marketing}/`, `blocks/account/` included, and `product/<area>/` |
 | `account` | `views/agents/joining/{consent-view,org-pick}`, `next/auth/`, and by name `account*`, `auth*`, `cli-code*`, `consent*`, `forgot-password*`, `new-password*`, `second-step*`, `use-second-step*`, `settings*`, `personal*`, `sign-*`, `setup-link*`, `unsubscribe*`, `link-notice*`, `notice-change*` |
 | `agents`, `connectAi` | by name `agent*`, `my-agents*`, `connector*`, `use-agent*`, `use-join*`; `connectAi`: `join-tools*`, `connect-ai*` |
-| `apiReference` | `shell/api-reference/`, and by name `api-reference*` |
-| `audit` | `views/people/audit-log/`, and by name `audit*` |
-| `catchUp` | `views/catch-up/`, and by name `inbox*`, `feed*` |
-| `files`, `tasks` | by name `file*`, `notice-files*`; and `task*`, `use-task*` |
-| `goalOutlines` | `views/spaces/outlines/goal-live-view/` |
-| `goalPages` | `views/spaces/goals/{goal-page,goals-list}/` (not `goal-page/checks-tab.tsx`) |
-| `home`, `homeWidgets`, `knowledge`, `library` | by name `start*`; `homeWidgets`: `product/widgets/goals/home-content.tsx`; `knowledge*` and `next/{actions,handlers}/personal-context*`; `views/spaces/knowledge/{library,editor,health,personal-context}/` and by name `next/pages/knowledge*` |
-| `people` | `core-roles.ts`, and by name `member*`, `people*` |
-| `requests` | by name `request*`, `focused-request*`, `review-decision*`, `answer-action*` |
-| `spaces`, `spaceManage`, `spaceOverview` | `widgets.ts`, `next/layouts/space*`, `next/pages/file-panel-error.tsx`, `views/spaces/files/files-page/files-loading.tsx`, `members/members-model.ts`, `space-settings/space-settings-loading.tsx`, the rest of `views/spaces/`, and by name `space*`, `unpin*`, `join-space*`, `namespace*`, `notice-namespace*`; `spaceManage`: `views/spaces/spaces/{space-settings,members,remove-someone}/` and by name `space-{settings,members,exports}*` (not `-loading`); `spaceOverview`: `views/spaces/spaces/space-overview/` (not `model.ts`), by name `overview*`, `use-setup-card*`, and in `@lorebay/ui`, `product/widgets/{waiting-on-people,deadlines}/` |
+| `apiReference`, `audit`, `catchUp` | `shell/api-reference/` and `api-reference*`; `views/people/audit-log/` and `audit*`; `views/catch-up/` and `inbox*`, `feed*` |
+| `dataExport` | `views/export/`, and by name `exports*`, `use-export*`, `export-{client,page,read}*`, `settings-export*`, `namespace-export*` |
+| `files`, `tasks`, `people`, `requests` | by name `file*`, `notice-files*`; `task*`, `use-task*`; `core-roles.ts` and `member*`, `people*`; `request*`, `focused-request*`, `review-decision*`, `answer-action*` |
+| `goalOutlines`, `goalPages` | `views/spaces/outlines/goal-live-view/`; `views/spaces/goals/{goal-page,goals-list}/` (not `goal-page/checks-tab.tsx`) |
+| `home`, `homeWidgets`, `homeOnlyWidgets`, `knowledge`, `library` | by name `start*`; `homeWidgets`: `product/widgets/goals/home-content.tsx`; `homeOnlyWidgets`: `product/widgets/since-you-looked/home-content.tsx` and `product/widgets/{this-week,done-lately,get-started}/`; `knowledge*` and `next/{actions,handlers}/personal-context*`; `views/spaces/knowledge/{library,editor,health,personal-context}/` and by name `next/pages/knowledge*` |
+| `spaces`, `spaceManage`, `spaceOverview` | `widgets.ts`, `next/layouts/space*`, `next/pages/file-panel-error.tsx`, `views/spaces/files/files-page/files-loading.tsx`, `members/members-model.ts`, `space-settings/space-settings-loading.tsx`, the rest of `views/spaces/`, and by name `space*`, `unpin*`, `join-space*`, `namespace*`, `notice-namespace*`; `spaceManage`: `views/spaces/spaces/{space-settings,members,remove-someone}/` and by name `space-{settings,members}*` (not `-loading`); `spaceOverview`: `views/spaces/spaces/space-overview/` (not `model.ts`), by name `overview*`, `use-setup-card*`, and in `@lorebay/ui`, `product/widgets/{waiting-on-people,deadlines,since-you-looked}/` (`since-you-looked/home-content.tsx` is `homeOnlyWidgets`) |
+| `shared` | in `@lorebay/ui`, `product/agents/harness-logo/` and `product/agents/spend-figure/cumulative-label.ts` |
 | `shell` | `views/catch-up/catch-up/feed/feed-loading.tsx`, and everything else |

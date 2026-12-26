@@ -576,7 +576,9 @@ fn agents_disconnected_words_only_contract_reasons() -> Result<()> {
         .context("no disconnect words")?;
     assert_eq!(
         text.lines,
-        ["Lorebay disconnected your agent from your namespace · a space you were in was archived"],
+        [
+            "Lorebay disconnected your agent from your organization · a space you were in was archived"
+        ],
         "missing names fall back to plain words"
     );
     Ok(())
@@ -1404,7 +1406,7 @@ fn consumer_for(directory: &Directory) -> Result<NotificationConsumer> {
     email_consumer(
         core_types(),
         directory.clone(),
-        Arc::new(InProcessLiveBus::default()),
+        Arc::new(InProcessLiveBus::new(100)),
         Arc::new(TestClock::new(AT.parse()?)),
         vec![
             EmailClass::Activity,
