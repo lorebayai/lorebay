@@ -176,15 +176,15 @@ function waitFact(
     : request.blocking
       ? hold.kind
       : t("web.tasks.doesNotBlockTask");
+  const refParts = [hold.key, detail];
+  const subParts = [t("web.tasks.taskPage.askedAgo", { age: hold.age })];
   return {
     id: `wait-${request.id}`,
     label,
     value: hold.recipient,
-    sub: [
-      hold.key,
-      detail,
-      t("web.tasks.taskPage.askedAgo", { age: hold.age }),
-    ].join(" · "),
+    refParts,
+    subParts,
+    sub: formats(clock.locale).list([...refParts, ...subParts], "dot"),
     keepSub: true,
     who: hold.who,
     ...(href ? { href } : {}),
@@ -315,15 +315,16 @@ function waitingStatus(
   const more = extraWaitingRequests(task, selected.id).filter(
     ({ blocking }) => blocking,
   ).length;
-  const why = [
-    hold.key,
-    hold.kind,
-    !hold.who && hold.recipient,
-    t("web.tasks.taskPage.askedAgo", { age: hold.age }),
-    more > 0 && t("web.tasks.taskPage.moreRequestsWaiting", { count: more }),
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  const why = formats(clock.locale).list(
+    [
+      hold.key,
+      hold.kind,
+      !hold.who && hold.recipient,
+      t("web.tasks.taskPage.askedAgo", { age: hold.age }),
+      more > 0 && t("web.tasks.taskPage.moreRequestsWaiting", { count: more }),
+    ].filter((part): part is string => Boolean(part)),
+    "dot",
+  );
   if (!hold.who) return { ...status, why };
   return {
     ...status,

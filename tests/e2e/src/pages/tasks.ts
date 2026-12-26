@@ -312,7 +312,7 @@ export class TaskPage {
     { questionKey, approvalKey }: { questionKey: string; approvalKey: string },
     container: Page | Locator = this.page,
   ): Promise<void> {
-    const status = `Waiting on you.*${questionKey} · Question · Asked .* · 1 more request waiting`;
+    const status = `Waiting on \u2068you\u2069.*${questionKey} · Question · Asked .* · 1 more request waiting`;
     await expect(container.locator("[data-task-status]").first()).toContainText(
       new RegExp(status),
     );

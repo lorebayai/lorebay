@@ -392,32 +392,43 @@ export function Foot({ view }: { view: TaskView }) {
               </h2>
               <p>
                 <span>
-                  {shownAsk.from ? (
-                    <Link href={shownAsk.from.href}>{shownAsk.from.title}</Link>
-                  ) : (
-                    <>
-                      <Name
-                        name={shownAsk.who}
-                        label={shownAsk.name}
-                        harness={shownAsk.harness}
-                      />{" "}
-                      {shownAsk.verb}
-                    </>
-                  )}
-                  {shownAsk.age &&
-                    t("web.tasks.taskPage.ageCommaAgo", { age: shownAsk.age })}
-                  {readOnlyAsk &&
-                    (forReader
-                      ? t(
-                          view.availability === "read-only"
-                            ? "web.tasks.taskPage.readOnlySuffix"
-                            : "web.tasks.taskPage.viewOnlySuffix",
-                        )
-                      : first
-                        ? t("web.tasks.taskPage.waitingOnPersonSuffix", {
-                            name: first,
-                          })
-                        : t("web.tasks.taskPage.waitingForDecisionSuffix"))}
+                  {t.rich("web.tasks.taskPage.decisionMeta", {
+                    hasAge: shownAsk.age ? "yes" : "no",
+                    age: shownAsk.age ?? "",
+                    access: !readOnlyAsk
+                      ? "none"
+                      : forReader
+                        ? view.availability === "read-only"
+                          ? "readOnly"
+                          : "viewOnly"
+                        : first
+                          ? "waitingPerson"
+                          : "waitingDecision",
+                    name: first ?? "",
+                    lead: () =>
+                      shownAsk.from ? (
+                        <Link href={shownAsk.from.href}>
+                          {shownAsk.from.title}
+                        </Link>
+                      ) : (
+                        t.rich("web.tasks.taskPage.askLead", {
+                          kind:
+                            shownAsk.kind === "approval" ||
+                            shownAsk.kind === "answer" ||
+                            shownAsk.kind === "verdict"
+                              ? shownAsk.kind
+                              : "other",
+                          verb: shownAsk.verb,
+                          who: () => (
+                            <Name
+                              name={shownAsk.who}
+                              label={shownAsk.name}
+                              harness={shownAsk.harness}
+                            />
+                          ),
+                        })
+                      ),
+                  })}
                 </span>
               </p>
             </div>

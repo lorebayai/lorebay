@@ -1,4 +1,5 @@
 import { useTranslations } from "#translator";
+import { useFormats } from "@lorebay/ui/format";
 import { Fragment } from "react";
 import { FactList } from "@lorebay/ui/fact-list";
 import { Icon } from "@lorebay/ui/icon";
@@ -12,6 +13,7 @@ import css from "./page.module.css";
 
 function FactFigure({ fact, view }: { fact: Fact; view: TaskView }) {
   const t = useTranslations();
+  const format = useFormats();
   if (fact.figure === "off" || fact.figure === "on")
     return (
       <span className={css.goalStatus} data-tone={fact.figure}>
@@ -65,6 +67,7 @@ export function Facts({
   compact?: boolean;
 }) {
   const t = useTranslations();
+  const format = useFormats();
   const elapsed =
     !compact && view.scene.kind === "now"
       ? view.content.now?.elapsed
@@ -100,19 +103,33 @@ export function Facts({
                 view.earlierVerdicts.some(({ version }) => version === 1)
               ? t("web.tasks.taskPage.bothReturned")
               : fact.sub;
+        const hasStructuredWait =
+          fact.id.startsWith("wait-") &&
+          Boolean(fact.href) &&
+          Boolean(fact.refParts?.length);
         const waitParts =
-          fact.id.startsWith("wait-") && fact.href && detail
+          !hasStructuredWait && fact.id.startsWith("wait-") && fact.href && detail
             ? detail.split(" · ")
             : undefined;
-        const waitRef =
-          waitParts && waitParts.length >= 2
+        const waitRef = hasStructuredWait
+          ? format.list(fact.refParts ?? [], "dot")
+          : waitParts && waitParts.length >= 2
             ? waitParts.slice(0, 2).join(" · ")
             : undefined;
-        const waitTail =
-          waitParts && waitParts.length > 2
+        const waitTail = hasStructuredWait
+          ? fact.subParts?.length
+            ? format.list(fact.subParts, "dot")
+            : undefined
+          : waitParts && waitParts.length > 2
             ? waitParts.slice(2).join(" · ")
             : undefined;
         const shownDetail = waitRef ? waitTail : detail;
+        const detailParts =
+          fact.keepSub && fact.subParts && fact.subParts.length > 1
+            ? fact.subParts
+            : fact.keepSub && shownDetail?.includes(" · ")
+              ? shownDetail.split(" · ")
+              : undefined;
         const link = fact.href ? (
           <Link
             className={waitRef ? css.waitLink : undefined}
@@ -171,8 +188,8 @@ export function Facts({
           detail:
             (version || (waitRef && !view.phone)) && shownDetail
               ? `· ${shownDetail}`
-              : fact.keepSub && shownDetail?.includes(" · ")
-                ? shownDetail.split(" · ").map((part, index, parts) => (
+              : detailParts
+                ? detailParts.map((part, index, parts) => (
                     <Fragment key={index}>
                       {index > 0 && " "}
                       <span className={css.factSubPart}>

@@ -1,6 +1,7 @@
 "use client";
 
 import { useTranslations } from "#translator";
+import { useFormats } from "@lorebay/ui/format";
 import { AnswerOptions } from "@lorebay/ui/answer-options";
 import { Button } from "@lorebay/ui/button";
 import { CapabilityLine } from "@lorebay/ui/capability-line";
@@ -130,6 +131,7 @@ export function TaskQuestionControls({
   ask: Ask;
 }) {
   const t = useTranslations();
+  const format = useFormats();
   const answer = view.answerRecord;
   const actor = useTaskActor(ask.who);
   const receipt = useRef<HTMLSpanElement>(null);
@@ -236,9 +238,12 @@ export function TaskQuestionControls({
           ) : (
             <div className={css.answerReceipt}>
               {(() => {
-                const detail = [responder, answer.date, answer.channel]
-                  .filter(Boolean)
-                  .join(" · ");
+                const detail = format.list(
+                  [responder, answer.date, answer.channel].filter(
+                    (part): part is string => Boolean(part),
+                  ),
+                  "dot",
+                );
                 return (
                   <span
                     ref={receipt}
@@ -275,6 +280,7 @@ export function TaskApprovalControls({
 
 function ScopedApproval({ view, ask }: { view: TaskView; ask: Ask }) {
   const t = useTranslations();
+  const format = useFormats();
   const [declining, setDeclining] = useState(false);
   const [reason, setReason] = useState("");
   const declineTrigger = useRef<HTMLButtonElement>(null);
@@ -307,14 +313,15 @@ function ScopedApproval({ view, ask }: { view: TaskView; ask: Ask }) {
       {answerRecord ? (
         <div className={css.receiptBlock}>
           <p className={css.receiptLine} role="status">
-            {[
-              answerRecord.words,
-              responder,
-              answerRecord.date,
-              answerRecord.channel,
-            ]
-              .filter(Boolean)
-              .join(" · ")}
+            {format.list(
+              [
+                answerRecord.words,
+                responder,
+                answerRecord.date,
+                answerRecord.channel,
+              ].filter((part): part is string => Boolean(part)),
+              "dot",
+            )}
           </p>
           {answerRecord.reason && (
             <p className={css.receiptReason}>{answerRecord.reason}</p>

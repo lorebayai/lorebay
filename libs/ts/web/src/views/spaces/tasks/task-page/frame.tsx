@@ -75,7 +75,7 @@ export function Name({
   label?: string;
   harness?: string;
 }) {
-  if (!harness) return <>{label}</>;
+  if (!harness) return <bdi>{label}</bdi>;
   return (
     <bdi className={css.name}>
       {label}

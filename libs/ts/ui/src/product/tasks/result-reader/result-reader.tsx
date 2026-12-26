@@ -25,6 +25,7 @@ export interface ReadingNote {
   author: string;
   /** The author's tool, drawn after their name where the label starts with it. */
   harness?: string;
+  kind?: "asks";
   label?: string;
   shortLabel?: string;
   quote?: string;
@@ -114,12 +115,11 @@ function Note({
   );
 }
 
-function byline(label: string, author: string, harness?: string) {
-  if (!harness || !label.startsWith(author)) return label;
+function authorTag(author: string, harness?: string) {
   return (
-    <>
-      <bdi>
-        {author}
+    <bdi>
+      {author}
+      {harness && (
         <span className={css.tool}>
           {/* A word joiner keeps the logo off a line of its own. */}
           {"\u2060"}
@@ -129,7 +129,16 @@ function byline(label: string, author: string, harness?: string) {
             presentation="nested"
           />
         </span>
-      </bdi>
+      )}
+    </bdi>
+  );
+}
+
+function byline(label: string, author: string, harness?: string) {
+  if (!harness || !label.startsWith(author)) return label;
+  return (
+    <>
+      {authorTag(author, harness)}
       {label.slice(author.length)}
     </>
   );
@@ -161,6 +170,7 @@ export function PassageNotes({
           {
             author,
             harness,
+            kind,
             label,
             shortLabel,
             quote,
@@ -179,23 +189,14 @@ export function PassageNotes({
           const title = asked
             ? t.rich("ui.tasks.resultReader.asksYou", {
                 author,
-                v: () => (
-                  <bdi>
-                    {author}
-                    {harness && (
-                      <span className={css.tool}>
-                        {"\u2060"}
-                        <HarnessLogo
-                          harness={harness}
-                          namedBy={author}
-                          presentation="nested"
-                        />
-                      </span>
-                    )}
-                  </bdi>
-                ),
+                v: () => authorTag(author, harness),
               })
-            : label &&
+            : kind === "asks"
+              ? t.rich("ui.tasks.resultReader.asks", {
+                  author,
+                  v: () => authorTag(author, harness),
+                })
+              : label &&
               (shortLabel ? (
                 <>
                   <span className={css.fullLabel}>

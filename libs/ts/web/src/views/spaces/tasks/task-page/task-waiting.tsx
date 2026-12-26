@@ -1,4 +1,5 @@
 import { useTranslations } from "#translator";
+import { useFormats } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
 import { longAge } from "../tasks-list/task-appearance";
 import { Button } from "@lorebay/ui/button";
@@ -352,12 +353,21 @@ export function readOnlyRequest(
     ),
     lead: (
       <>
-        {compactOtherParty ? (
-          <MarkedName name={ask.name ?? ask.who} harness={ask.harness} />
-        ) : (
-          <Name name={ask.who} label={ask.name} harness={ask.harness} />
-        )}{" "}
-        {ask.verb}
+        {t.rich("web.tasks.taskPage.askLead", {
+          kind:
+            ask.kind === "approval" ||
+            ask.kind === "answer" ||
+            ask.kind === "verdict"
+              ? ask.kind
+              : "other",
+          verb: ask.verb,
+          who: () =>
+            compactOtherParty ? (
+              <MarkedName name={ask.name ?? ask.who} harness={ask.harness} />
+            ) : (
+              <Name name={ask.who} label={ask.name} harness={ask.harness} />
+            ),
+        })}
         {!unavailableReason && (ask.requestKey || age) && (
           <small className={css.actionOrigin}>
             <RequestKeyLink ask={ask} view={view} hasTrailing={Boolean(age)} />
@@ -491,12 +501,21 @@ export function currentAction(
     ),
     lead: (
       <>
-        {view.embedded ? (
-          <MarkedName name={ask.name ?? ask.who} harness={ask.harness} />
-        ) : (
-          <Name name={ask.who} label={ask.name} harness={ask.harness} />
-        )}{" "}
-        {ask.verb}
+        {t.rich("web.tasks.taskPage.askLead", {
+          kind:
+            ask.kind === "approval" ||
+            ask.kind === "answer" ||
+            ask.kind === "verdict"
+              ? ask.kind
+              : "other",
+          verb: ask.verb,
+          who: () =>
+            view.embedded ? (
+              <MarkedName name={ask.name ?? ask.who} harness={ask.harness} />
+            ) : (
+              <Name name={ask.who} label={ask.name} harness={ask.harness} />
+            ),
+        })}
         <small className={css.actionOrigin}>
           <RequestKeyLink
             ask={ask}
@@ -792,6 +811,7 @@ export function WaitingDock({
   /** Whether the bar counts the other requests waiting on the reader. */
   counted?: boolean;
 }) {
+  const format = useFormats();
   return (
     <Dock
       className={css.phoneDock}
@@ -799,7 +819,7 @@ export function WaitingDock({
       pager={pager}
       count={
         counted && view.requestPager && view.requestPager.total > 1
-          ? String(view.requestPager.total)
+          ? format.number(view.requestPager.total)
           : undefined
       }
       receipt={receipt}

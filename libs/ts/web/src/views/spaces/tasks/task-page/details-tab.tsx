@@ -1,4 +1,5 @@
 import { useTranslations } from "#translator";
+import { useFormats } from "@lorebay/ui/format";
 import { Button } from "@lorebay/ui/button";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { useState } from "react";
@@ -81,6 +82,7 @@ function EarlierVerdictsStatus({
 
 export function DetailsTab({ view }: { view: TaskView }) {
   const t = useTranslations();
+  const format = useFormats();
   const { voidedVerdict, resultsPage } = view;
   const returns = orderedUniqueVerdicts(
     view.earlierVerdicts,
@@ -142,7 +144,7 @@ export function DetailsTab({ view }: { view: TaskView }) {
         {
           id: "decisions",
           name: t("web.tasks.taskPage.sectionDecisions"),
-          meta: String(details.decisions.length),
+          meta: format.number(details.decisions.length),
           body: details.decisions.length ? (
             <ul>
               {details.decisions.map((words, index) => (
@@ -162,7 +164,7 @@ export function DetailsTab({ view }: { view: TaskView }) {
         {
           id: "dead-end",
           name: t("web.tasks.taskPage.didntWorkLabel"),
-          meta: String(details.deadEnds.length),
+          meta: format.number(details.deadEnds.length),
           body:
             details.deadEnds.length > 0 &&
             details.deadEnds.map((entry, index) => (
@@ -178,7 +180,7 @@ export function DetailsTab({ view }: { view: TaskView }) {
         {
           id: "notes",
           name: t("web.tasks.taskPage.reviewerNotesLabel"),
-          meta: String(noteCount),
+          meta: format.number(noteCount),
           body: noteCount ? (
             <>
               {reviewerQuestion && (

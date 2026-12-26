@@ -1,4 +1,3 @@
-import type { Translate } from "@lorebay/ui/messages";
 import { parseMarkdown } from "@lorebay/ui/markdown-view";
 import type {
   Block,
@@ -182,13 +181,11 @@ export function textDocument(
 }
 
 export function projectReading({
-  t,
   result,
   texts,
   agent,
   harness,
 }: {
-  t: Translate;
   result: TaskResult;
   texts: ReadonlyMap<string, string>;
   agent: string;
@@ -267,7 +264,7 @@ export function projectReading({
     const readingNote: ReadingNote = {
       author: agent,
       harness,
-      label: t("web.tasks.taskPage.asksLabel", { agent }),
+      kind: "asks",
       quote: passage.quote,
       quotePre: file.pre,
       words: note.text,

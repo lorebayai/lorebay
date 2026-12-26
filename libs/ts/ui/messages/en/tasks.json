@@ -34,6 +34,7 @@
     "folio": "{page, number} of {total, number}"
   },
   "resultReader": {
+    "asks": "<v>{author}</v> asks",
     "asksYou": "<v>{author}</v> asks you:",
     "regionLabel": "Result",
     "noFiles": "No files",

@@ -198,10 +198,14 @@ function mergeResultRows(
   return [...byVersion.values()].sort((a, b) => b.version - a.version);
 }
 
-function choiceDate(at: string, locale: string): string | undefined {
+function choiceDate(
+  at: string,
+  locale: string,
+  timeZone: string,
+): string | undefined {
   const date = new Date(at);
   if (Number.isNaN(date.getTime())) return undefined;
-  return formats(locale, "UTC").monthDay(date);
+  return formats(locale, timeZone).monthDay(date);
 }
 
 export function resultChoices(
@@ -209,6 +213,7 @@ export function resultChoices(
   locale: string,
   task: TaskDetail,
   rows: readonly TaskResultVersion[] = [],
+  timeZone = "UTC",
 ): ResultChoice[] {
   if (task.state === "planned" || task.result_version === 0) return [];
   const saved: ResultChoice[] = Array.from(
@@ -231,7 +236,7 @@ export function resultChoices(
         ...(row?.review_words
           ? {
               review: row.review_words,
-              date: choiceDate(row.created_at, locale),
+              date: choiceDate(row.created_at, locale, timeZone),
             }
           : {}),
       };
@@ -258,6 +263,7 @@ export function useResultVersions(
   source: TaskSource,
   task: TaskDetail,
   tab: TaskPageViewProps["tab"] = "result",
+  timeZone = "UTC",
 ) {
   const t = useTranslations();
   const locale = useLocale();
@@ -270,7 +276,7 @@ export function useResultVersions(
     firstLoaded: false,
     stale: false,
   });
-  const choices = resultChoices(t, locale, task, read.rows);
+  const choices = resultChoices(t, locale, task, read.rows, timeZone);
   const [loading, setLoading] = useState<number>();
   const [failure, setFailure] = useState<{ version: number; words: string }>();
   const [moreStatus, setMoreStatus] = useState<"idle" | "loading" | "failed">(

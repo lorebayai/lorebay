@@ -1,4 +1,5 @@
 import { useTranslations } from "#translator";
+import { useFormats } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
 import { Button } from "@lorebay/ui/button";
 import { Icon } from "@lorebay/ui/icon";
@@ -62,15 +63,20 @@ function formattedReview(words: string | undefined) {
   return `${words.charAt(0).toUpperCase()}${words.slice(1)}`;
 }
 
-function choiceMeta(t: Translate, choice: ResultChoice) {
+function choiceMeta(
+  t: Translate,
+  format: ReturnType<typeof useFormats>,
+  choice: ResultChoice,
+) {
   if (choice.kind === "current") return undefined;
-  return [
-    t("web.tasks.taskPage.attemptLower", { attempt: choice.attempt }),
-    formattedReview(choice.review),
-    choice.date,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  return format.list(
+    [
+      t("web.tasks.taskPage.attemptLower", { attempt: choice.attempt }),
+      formattedReview(choice.review),
+      choice.date,
+    ].filter((part): part is string => Boolean(part)),
+    "dot",
+  );
 }
 
 function VersionRows({
@@ -85,10 +91,11 @@ function VersionRows({
   onSelect: (choice: ResultChoice) => void;
 }) {
   const t = useTranslations();
+  const format = useFormats();
   return (
     <ul className={css.rows}>
       {choices.map((choice) => {
-        const meta = choiceMeta(t, choice);
+        const meta = choiceMeta(t, format, choice);
         const active = choice.key === current;
         return (
           <li key={choice.key}>
