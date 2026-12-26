@@ -797,33 +797,33 @@ async fn asking_agent_hears_original_approval_after_not_me_knowledge() {
         json!({"session_id":"sess-h"}),
     )
     .await;
-    let answers: Vec<_> = arrivals["items"]
-        .as_array()
-        .unwrap()
+    let items = arrivals["items"].as_array().unwrap();
+    let answers: Vec<_> = items
         .iter()
-        .filter(|item| item["kind"] == "answer" && item["key"] == pending["key"])
+        .enumerate()
+        .filter(|(_, item)| item["kind"] == "answer" && item["key"] == pending["key"])
         .collect();
     assert_eq!(answers.len(), 2, "{arrivals}");
-    let taken_back = arrivals["items"]
-        .as_array()
-        .unwrap()
+    let taken_back = items
         .iter()
-        .find(|item| item["kind"] == "not_me")
+        .position(|item| item["kind"] == "not_me")
         .unwrap();
+    assert!(answers[0].0 < taken_back, "{arrivals}");
+    let taken_back = &items[taken_back];
     let key = pending["key"].as_str().unwrap();
     assert_eq!(
         taken_back["words"],
         format!("{key}'s approval was taken back by alice (Not me).")
     );
     assert!(
-        answers[0]["words"]
+        answers[0].1["words"]
             .as_str()
             .unwrap()
             .contains(" approved by alice at "),
         "{arrivals}"
     );
     assert!(
-        answers[1]["words"]
+        answers[1].1["words"]
             .as_str()
             .unwrap()
             .contains(" declined by alice at "),
@@ -846,7 +846,16 @@ async fn asking_agent_hears_that_a_followed_approval_was_taken_back() {
     let session = json!({"session_id":"sess-h"});
     let arrivals = call(&server, &harbor, "list_arrivals", session).await;
     let items = arrivals["items"].as_array().unwrap();
-    let taken_back = items.iter().find(|item| item["kind"] == "not_me").unwrap();
+    let answer = items
+        .iter()
+        .position(|item| item["kind"] == "answer" && item["key"] == pending["key"])
+        .unwrap();
+    let taken_back = items
+        .iter()
+        .position(|item| item["kind"] == "not_me")
+        .unwrap();
+    assert!(answer < taken_back, "{arrivals}");
+    let taken_back = &items[taken_back];
     let key = pending["key"].as_str().unwrap();
     let words = format!("{key}'s approval was taken back by alice (Not me).");
     assert_eq!(taken_back["words"], words);
