@@ -3,7 +3,6 @@ use std::time::Duration;
 use lorebay_database::{RetentionChild, RetentionRule};
 
 use crate::Settings;
-use crate::domain::session::SESSION_IDLE_MILLIS;
 
 const HOUR: Duration = Duration::from_secs(3_600);
 const AGENT_SIGN_IN_CHILDREN: &[RetentionChild] = &[
@@ -51,8 +50,7 @@ const SETUP_LINK_CONFIRMS: &[RetentionChild] = &[RetentionChild {
 
 /// How long auth's records last, from its `Settings`.
 pub fn retention_rules(settings: &Settings) -> Vec<RetentionRule> {
-    let idle_sessions =
-        Duration::from_millis(SESSION_IDLE_MILLIS.unsigned_abs()) + settings.ended_sessions;
+    let idle_sessions = settings.browser_idle + settings.ended_sessions;
     vec![
         RetentionRule::builder()
             .table("agent_sign_in")

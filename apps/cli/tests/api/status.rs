@@ -87,7 +87,7 @@ async fn status_gives_login_step_when_signed_out() {
 #[tokio::test]
 async fn status_login_step_signs_in_to_http_server() {
     let server =
-        Server::signed_in_with(json!({"identity": {"device_poll_interval_seconds": 1}})).await;
+        Server::signed_in_with(json!({"sign_in": {"advanced": {"device": {"poll": "1s"}}}})).await;
     assert_success(&server.run(&["logout"]).await);
     let status = server.run(&["status"]).await;
     assert_success(&status);

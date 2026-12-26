@@ -13,7 +13,7 @@ use futures_util::future::BoxFuture;
 use jsonwebtoken::{EncodingKey, decode_header, encode};
 use lorebay_auth::{
     AccountInbound, AccountStore, AuthState, ClaimsConfig, Config, DatabaseAccounts, NewAccount,
-    SetupLinkUsedCallback, SignUpMode,
+    SetupLinkUsedCallback, SignInConfig, SignUpMode,
 };
 use lorebay_core::{
     CallerPolicy, ChangeConsumer, Entitlements, Event, OperationWriteRecord, Person, RequestKinds,
@@ -50,6 +50,7 @@ pub(super) struct IdentityDriver {
     events: EventRecorder,
     captured_keys: CapturingKeys,
     hosted: Option<HostedFixture>,
+    password: String,
     _files: TempDir,
 }
 
@@ -95,16 +96,31 @@ impl EventRecorder {
 }
 
 impl IdentityDriver {
+    /// The password of the accounts a database-accounts server starts with.
+    pub fn password(&self) -> &str {
+        &self.password
+    }
+
     pub async fn database(db: &TestDatabase) -> Result<Self> {
+        Self::database_with(db, SignInConfig::default(), TEST_PASSWORD).await
+    }
+
+    /// A database-accounts server with these `sign_in` keys, whose alice and bob take `password`.
+    pub async fn database_with(
+        db: &TestDatabase,
+        sign_in: SignInConfig,
+        password: &str,
+    ) -> Result<Self> {
         let store = Arc::new(DatabaseAccounts::default());
         let config = Config::builder()
             .hash_key(Secret::from("0".repeat(64)))
             .build();
         let files = tempfile::tempdir()?;
-        let mut driver = Self::base(db, store.clone(), config, files, None).await?;
+        let mut driver = Self::base(db, store.clone(), (config, sign_in), files, None).await?;
         driver.harness.bind_database_accounts(&store).await?;
+        driver.password = password.to_owned();
         for username in ["alice", "bob"] {
-            create_password_account(store.as_ref(), username, TEST_PASSWORD).await?;
+            create_password_account(store.as_ref(), username, password).await?;
         }
         driver.events.take();
         driver.harness.take_records();
@@ -121,12 +137,13 @@ impl IdentityDriver {
             &["alice", "bob"],
         )
         .await?;
+        let config = Config::builder()
+            .hash_key(Secret::from("0".repeat(64)))
+            .build();
         let driver = Self::base(
             db,
             store.clone(),
-            Config::builder()
-                .hash_key(Secret::from("0".repeat(64)))
-                .build(),
+            (config, SignInConfig::default()),
             files,
             None,
         )
@@ -154,8 +171,9 @@ impl IdentityDriver {
             .sign_up(SignUpMode::Open)
             .issuers(vec![issuer.config(claims)])
             .build();
+        let server = (config, SignInConfig::default());
         let files = tempfile::tempdir()?;
-        let mut driver = Self::base(db, store.clone(), config, files, callback).await?;
+        let mut driver = Self::base(db, store.clone(), server, files, callback).await?;
         store.bind(AccountInbound::new(driver.state().clone()))?;
         store.use_clock(driver.state().clock.clone());
         driver.hosted = Some(HostedFixture {
@@ -185,7 +203,7 @@ impl IdentityDriver {
     async fn base(
         db: &TestDatabase,
         store: Arc<dyn AccountStore>,
-        config: Config,
+        (config, sign_in): (Config, SignInConfig),
         files: TempDir,
         callback: Option<Arc<dyn SetupLinkUsedCallback>>,
     ) -> Result<Self> {
@@ -218,6 +236,7 @@ impl IdentityDriver {
                 .build(),
         );
         harness.store = recording.clone();
+        harness.sign_in = sign_in;
         harness
             .configure(config, recording.clone(), vec![Arc::new(events.clone())])
             .await?;
@@ -227,6 +246,7 @@ impl IdentityDriver {
             events,
             captured_keys,
             hosted: None,
+            password: TEST_PASSWORD.to_owned(),
             _files: files,
         })
     }

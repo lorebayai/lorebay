@@ -20,7 +20,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::agent_tools::{id_only, invalid_field, invalid_input, validation_failure};
-use crate::agents_config::FeedToolLimits;
+use crate::agents::FeedToolLimits;
 use crate::messages;
 
 const CURSOR_CHANGED: &str = "This list has changed. Start again without cursor.";

@@ -25,8 +25,9 @@ use crate::domain::space_access::{
 use crate::domain::stored::require_stored_id;
 use crate::entity::{
     change_card as card, indexed_change as change, member, seen_change as seen, space,
-    space_knowledge as knowledge, space_knowledge_version as version, space_person as person,
-    space_person_request as request, space_task as task, space_task_result as result,
+    space_goal as goal, space_goal_check as check, space_knowledge as knowledge,
+    space_knowledge_version as version, space_person as person, space_person_request as request,
+    space_task as task, space_task_result as result,
 };
 use crate::repository::{agent_active_spaces, current_identity_query, reader_active_spaces};
 use crate::{
@@ -46,6 +47,7 @@ pub(super) struct FeedSpace {
     pub history: bool,
     pub requests: bool,
     pub joined_at: Option<DateTimeWithTimeZone>,
+    pub goal: Option<Uuid>,
 }
 
 pub(super) async fn check_feed_policy(
@@ -129,13 +131,22 @@ impl FeedAccess<'_> {
             {
                 return Err(FeedError::NotFound);
             }
-            if let Some(space) = self.readable_space(row, filters, operation).await? {
+            if let Some(mut space) = self.readable_space(row, filters, operation).await? {
+                if let Some(reference) = filters.goal.as_deref() {
+                    space.goal = Some(
+                        self.live_goal(
+                            OperationHandle::Read(self.tx, &self.state.settings().catalogs),
+                            space.identity.id,
+                            reference,
+                        )
+                        .await?,
+                    );
+                }
                 spaces.push(space);
             }
         }
         if (filters.space.is_some() && spaces.is_empty())
             || ids.is_some_and(|ids| ids.len() != spaces.len())
-            || filters.goal.is_some()
         {
             return Err(FeedError::NotFound);
         }
@@ -260,6 +271,7 @@ impl FeedAccess<'_> {
             history: history == Some(true),
             requests: !self.shared_channel,
             joined_at,
+            goal: None,
         }))
     }
 }
@@ -473,6 +485,11 @@ async fn rank_space(
     (boundary, limit, skip_total): (Option<FeedKey>, usize, bool),
 ) -> Result<(usize, Vec<FeedKey>), FeedError> {
     let mut cards = live_cards(access.tenant).filter(D::SpaceId.eq(space.identity.id));
+    if let Some(goal) = space.goal {
+        cards = cards
+            .filter(D::AnchorKind.eq("goal"))
+            .filter(D::AnchorId.eq(goal));
+    }
     if let Some(ids) = requested {
         cards = cards.filter(
             D::Id.is_in(
@@ -565,6 +582,7 @@ async fn rank_cards(
         .select_only()
         .expr_as(resolved_card(), "resolved_id")
         .expr_as(task_key(), "task_key")
+        .expr_as(goal_key(), "goal_key")
         .expr_as(
             Func::max(Expr::col((change::Entity, C::EventTime))),
             "newest",
@@ -578,7 +596,9 @@ async fn rank_cards(
     }
     query = query
         .group_by(task::Column::RandomId)
-        .order_by(task_key(), Order::Asc);
+        .group_by(goal::Column::Id)
+        .order_by(task_key(), Order::Asc)
+        .order_by(goal_key(), Order::Asc);
     if let Some(since) = filters.since {
         query = query.filter(C::EventTime.gte(since.fixed_offset()));
     }
@@ -587,7 +607,7 @@ async fn rank_cards(
     loop {
         let mut batch = query.clone().limit(BATCH);
         if let Some(after) = after {
-            let key = key.clone().into_iter().chain([task_key()]);
+            let key = key.clone().into_iter().chain([task_key(), goal_key()]);
             batch = batch.filter(Expr::tuple(key).gt(Expr::tuple(after)));
         }
         let part = batch.into_model::<LatestChange>().all(access.tx).await?;
@@ -605,6 +625,7 @@ async fn rank_cards(
             Expr::val(last.record.record_kind.clone()),
             Expr::val(last.record.record_id),
             Expr::val(last.record.task_key),
+            Expr::val(last.record.goal_key),
         ]);
     }
     Ok(newest.into_iter().map(|(id, at)| (at, id)).collect())
@@ -630,9 +651,36 @@ pub(super) fn readable_changes(
                 })
                 .into(),
         )
-        .expr_as(task_key(), "task_key");
+        .join(
+            JoinType::LeftJoin,
+            change::Entity::belongs_to(goal::Entity)
+                .from((C::TenantId, C::SpaceId))
+                .to((goal::Column::TenantId, goal::Column::SpaceId))
+                .on_condition(|_, _| {
+                    let target = Expr::case(C::RecordKind.eq("goal"), col(C::RecordId))
+                        .finally(col(C::OutermostId));
+                    Cond::all().add(col(goal::Column::Id).eq(target))
+                })
+                .into(),
+        )
+        .expr_as(task_key(), "task_key")
+        .expr_as(goal_key(), "goal_key");
+    let selected = spaces
+        .iter()
+        .filter_map(|space| {
+            space
+                .goal
+                .map(|goal| C::SpaceId.eq(space.identity.id).and(C::GoalId.eq(goal)))
+        })
+        .collect::<Vec<_>>();
+    let query = if selected.is_empty() {
+        query
+    } else {
+        query.filter(selected.into_iter().fold(Cond::any(), Cond::add))
+    };
     let mut allowed = Cond::any()
         .add(task_change())
+        .add(goal_change())
         .add(knowledge_change(spaces))
         .add(membership_change(spaces));
     if spaces.iter().all(|space| space.requests) {
@@ -677,6 +725,13 @@ pub(super) fn col(column: impl ColumnTrait) -> Expr {
 pub(super) fn task_key() -> Expr {
     Expr::expr(Func::coalesce([
         col(task::Column::RandomId),
+        Expr::val(Uuid::nil()),
+    ]))
+}
+
+pub(super) fn goal_key() -> Expr {
+    Expr::expr(Func::coalesce([
+        col(goal::Column::Id),
         Expr::val(Uuid::nil()),
     ]))
 }
@@ -818,6 +873,7 @@ async fn actor_has_change(
             .select_only()
             .columns([C::RecordKind, C::RecordId])
             .expr_as(task_key(), "task_key")
+            .expr_as(goal_key(), "goal_key")
             .into_model::<ChangeAccess>()
             .one(access.tx)
             .await?;
@@ -845,6 +901,7 @@ pub(super) async fn first_permitted_change(
         .select_only()
         .columns([C::EventTime, C::ChangeId, C::RecordKind, C::RecordId])
         .expr_as(task_key(), "task_key")
+        .expr_as(goal_key(), "goal_key")
         .order_by(C::EventTime, order.clone())
         .order_by(C::ChangeId, order);
     let mut after = Cond::all();
@@ -900,11 +957,33 @@ fn task_change() -> Cond {
         )
 }
 
+fn goal_change() -> Cond {
+    use check::Column as K;
+    Cond::all().add(goal::Column::Id.is_not_null()).add(
+        Cond::any().add(C::RecordKind.eq("goal")).add(
+            C::RecordKind.eq("check").and(Expr::exists(
+                Query::select()
+                    .expr(Expr::val(1))
+                    .from(check::Entity)
+                    .and_where(col(K::Id).eq(col(C::RecordId)))
+                    .and_where(col(K::GoalId).eq(col(goal::Column::Id)))
+                    .and_where(col(K::TenantId).eq(col(C::TenantId)))
+                    .to_owned(),
+            )),
+        ),
+    )
+}
+
 fn request_change() -> Cond {
     use request::Column as R;
     Cond::all()
         .add(C::RecordKind.eq("request"))
-        .add(C::OutermostId.is_null().or(task::Column::Id.is_not_null()))
+        .add(
+            C::OutermostId
+                .is_null()
+                .or(task::Column::Id.is_not_null())
+                .or(goal::Column::Id.is_not_null()),
+        )
         .add(Expr::exists(
             Query::select()
                 .expr(Expr::val(1))
@@ -1003,10 +1082,12 @@ pub(super) struct ChangeAccess {
     record_kind: String,
     pub record_id: Uuid,
     task_key: Uuid,
+    goal_key: Uuid,
 }
 
 #[derive(Clone, Copy, Eq, Hash, PartialEq)]
 pub(super) enum RecordRead {
+    Goal(Uuid),
     Knowledge(Uuid),
     Request(Uuid),
     Task(Uuid),
@@ -1015,6 +1096,7 @@ pub(super) enum RecordRead {
 impl RecordRead {
     fn excluded(self) -> Expr {
         let (kind, id) = match self {
+            Self::Goal(id) => return goal_key().ne(id),
             Self::Knowledge(id) => ("knowledge", id),
             Self::Request(id) => ("request", id),
             Self::Task(id) => return task_key().ne(id),
@@ -1033,6 +1115,7 @@ impl ChangeAccess {
         record
             .into_iter()
             .chain((!self.task_key.is_nil()).then_some(RecordRead::Task(self.task_key)))
+            .chain((!self.goal_key.is_nil()).then_some(RecordRead::Goal(self.goal_key)))
     }
 
     pub fn readable(&self, allowed: &HashSet<RecordRead>) -> bool {
@@ -1060,6 +1143,7 @@ pub(super) async fn allow_targets(
         let keys = batch
             .iter()
             .map(|target| match target {
+                RecordRead::Goal(id) => ("get_goal", TargetKind::Goal, id.to_string()),
                 RecordRead::Knowledge(id) => {
                     ("get_knowledge", TargetKind::KnowledgeEntry, id.to_string())
                 }

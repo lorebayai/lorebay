@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 use typed_builder::TypedBuilder;
 
-use crate::{Config, IssuerConfig};
+use crate::{Config, IssuerConfig, Settings};
 
 use keys::{KeysError, SigningKeys};
 
@@ -27,16 +27,20 @@ mod keys;
 )]
 pub struct OutsideTokens {
     issuers: Vec<Issuer>,
+    /// How far an issuer's clock may differ.
+    skew: Duration,
 }
 
 impl OutsideTokens {
-    pub(crate) fn new(config: &Config, access_token_lifetime: Duration) -> Result<Self> {
+    pub(crate) fn new(config: &Config, settings: &Settings) -> Result<Self> {
         let issuers = config
             .issuers
             .iter()
             .map(|config| {
-                let keys = SigningKeys::new(config.jwks_uri.clone(), access_token_lifetime)
-                    .with_context(|| {
+                let lifetime = settings.access_token_lifetime;
+                let url = config.jwks_uri.clone();
+                let keys =
+                    SigningKeys::new(url, lifetime, &settings.provider).with_context(|| {
                         format!(
                             "could not initialize the signing key client for {}",
                             config.issuer
@@ -45,7 +49,10 @@ impl OutsideTokens {
                 Ok(Issuer::builder().config(config.clone()).keys(keys).build())
             })
             .collect::<Result<Vec<_>>>()?;
-        Ok(Self::builder().issuers(issuers).build())
+        Ok(Self::builder()
+            .issuers(issuers)
+            .skew(settings.clock.skew)
+            .build())
     }
 
     pub(crate) fn issuers(&self) -> impl Iterator<Item = &str> {
@@ -98,7 +105,7 @@ impl OutsideTokens {
         let Ok(verified) = decode::<Map<String, Value>>(token, &key, &validation) else {
             return Ok(None);
         };
-        if !valid_time(&verified.claims, clock)? {
+        if !valid_time(&verified.claims, clock, self.skew)? {
             return Ok(None);
         }
         Ok(OutsideToken::from_claims(&issuer.config, &verified.claims))
@@ -106,7 +113,6 @@ impl OutsideTokens {
 }
 
 const REQUIRED_CLAIMS: [&str; 4] = ["iss", "sub", "aud", "exp"];
-const TIME_LEEWAY_SECONDS: u64 = 60;
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -130,14 +136,15 @@ fn unverified_issuer(token: &str) -> Option<String> {
     Some(issuer.iss)
 }
 
-fn valid_time(claims: &Map<String, Value>, clock: &dyn Clock) -> Result<bool> {
+fn valid_time(claims: &Map<String, Value>, clock: &dyn Clock, skew: Duration) -> Result<bool> {
+    let skew = skew.as_secs();
     let now = u64::try_from(unix_millis(clock.now())? / 1000)?;
     Ok(claims
         .get("exp")
         .and_then(Value::as_u64)
-        .is_some_and(|exp| exp.saturating_add(TIME_LEEWAY_SECONDS) > now)
+        .is_some_and(|exp| exp.saturating_add(skew) > now)
         && claims.get("nbf").is_none_or(|nbf| {
             nbf.as_u64()
-                .is_some_and(|nbf| nbf.saturating_sub(TIME_LEEWAY_SECONDS) <= now)
+                .is_some_and(|nbf| nbf.saturating_sub(skew) <= now)
         }))
 }

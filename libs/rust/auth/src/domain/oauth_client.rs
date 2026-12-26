@@ -138,6 +138,7 @@ async fn insert_counted(
     let identity = &state.identity;
     let transaction = state.database.begin_write().await?;
     let reserved = identity
+        .settings
         .registration_window
         .reserve(
             identity.rate_limits.as_ref(),

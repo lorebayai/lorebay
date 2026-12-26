@@ -1,5 +1,6 @@
 use std::iter::once;
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::Result;
 use chrono::{DateTime, Utc};
@@ -16,7 +17,7 @@ use crate::domain::access::{
 use crate::domain::account_deletion::{refuse_deleted_identity, refuse_inactive_account};
 use crate::domain::person_sign_in::{self, LoginError};
 use crate::domain::session::{session_idle_cutoff, session_is_live};
-use crate::domain::stored::{stored_id, stored_time, truncate_hour, wire_time};
+use crate::domain::stored::{stored_id, stored_time, wire_time};
 use crate::domain::token::{Claims, DecodedToken, TokenKind};
 use crate::entity::session;
 use crate::oidc_verifier::OutsideToken;
@@ -108,28 +109,35 @@ impl TokenVerifier for ServerTokenVerifier {
         Box::pin(async move {
             let identity = &self.parts.identity;
             let clock = self.parts.clock.as_ref();
-            let claims = match identity.tokens.decode(bearer.expose(), clock) {
-                Ok(DecodedToken::Live(claims)) => claims,
-                Ok(DecodedToken::Expired(claims)) => {
-                    return match claims.kind {
-                        TokenKind::AgentSignIn => {
-                            refuse_expired_agent_token(&self.parts, claims).await
-                        }
-                        TokenKind::BrowserSession | TokenKind::PersonSignIn => Ok(None),
-                    };
-                }
-                Err(_) => {
-                    let Some(token) = identity.outside_tokens.verify(bearer, clock).await? else {
-                        return Ok(None);
-                    };
-                    return verify_outside_session(&self.parts, token).await;
-                }
-            };
+            let claims =
+                match identity
+                    .tokens
+                    .decode(bearer.expose(), clock, identity.settings.clock.skew)
+                {
+                    Ok(DecodedToken::Live(claims)) => claims,
+                    Ok(DecodedToken::Expired(claims)) => {
+                        return match claims.kind {
+                            TokenKind::AgentSignIn => {
+                                refuse_expired_agent_token(&self.parts, claims).await
+                            }
+                            TokenKind::BrowserSession | TokenKind::PersonSignIn => Ok(None),
+                        };
+                    }
+                    Err(_) => {
+                        let Some(token) = identity.outside_tokens.verify(bearer, clock).await?
+                        else {
+                            return Ok(None);
+                        };
+                        return verify_outside_session(&self.parts, token).await;
+                    }
+                };
             match claims.kind {
                 TokenKind::PersonSignIn => verify_person_token(&self.parts, claims).await,
                 TokenKind::AgentSignIn => verify_agent_token(&self.parts, claims).await,
                 TokenKind::BrowserSession => {
-                    match verify_browser_session(&self.parts.connection, claims, clock).await {
+                    let idle = identity.settings.browser_idle;
+                    match verify_browser_session(&self.parts.connection, claims, idle, clock).await
+                    {
                         Ok(verified) => Ok(Some(verified)),
                         Err(error) => map_verification_refusal(error),
                     }
@@ -174,15 +182,16 @@ async fn verify_outside_session(
     };
     transaction.commit().await?;
     let now = unix_millis(parts.clock.now())?;
-    if !session_is_live(&session, now)? {
+    let settings = &parts.identity.settings;
+    if !session_is_live(&session, now, settings.browser_idle)? {
         return map_verification_refusal(LoginError::SessionEnded);
     }
-    let current_hour = truncate_hour(now);
-    if truncate_hour(wire_time(session.last_used_at)) < current_hour {
+    let current = settings.browser_use_at(now);
+    if settings.browser_use_at(wire_time(session.last_used_at)) < current {
         save_use(&parts.database, async |write| {
             let sessions = SessionRepository::builder().connection(write).build();
-            let hour = stored_time(current_hour)?;
-            Ok(sessions.touch(session.id, hour).await?)
+            let used_at = stored_time(current)?;
+            Ok(sessions.touch(session.id, used_at).await?)
         })
         .await;
     }
@@ -206,7 +215,7 @@ async fn verify_person_token(parts: &VerifierParts, claims: Claims) -> Result<Op
     let audiences = claims.aud.clone();
     let claim_tenant = claims.tenant_id.clone();
     let clock = parts.clock.as_ref();
-    match person_sign_in::verify(&parts.database, claims, clock).await {
+    match person_sign_in::verify(&parts.database, claims, &parts.identity.settings, clock).await {
         Ok(caller) => {
             if claim_tenant.as_deref() != Some(caller.tenant_id.as_str()) {
                 return Ok(None);
@@ -286,6 +295,7 @@ async fn refuse_expired_agent_token(
 async fn verify_browser_session(
     connection: &DatabaseConnection,
     claims: Claims,
+    idle: Duration,
     clock: &dyn Clock,
 ) -> Result<Verified, LoginError> {
     if claims.tenant_id.is_some() {
@@ -294,7 +304,7 @@ async fn verify_browser_session(
     let account_id = stored_id(&claims.sub).ok_or(LoginError::Unauthorized)?;
     let session_id = stored_id(&claims.sid).ok_or(LoginError::Unauthorized)?;
     let now = unix_millis(clock.now()).map_err(anyhow::Error::from)?;
-    let cutoff = session_idle_cutoff(now)?;
+    let cutoff = session_idle_cutoff(now, idle)?;
     let transaction = connection.begin().await?;
     refuse_inactive_account(&transaction, account_id).await?;
     let repository = SessionRepository::builder()

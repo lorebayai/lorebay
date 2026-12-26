@@ -81,7 +81,7 @@
   },
   "queueRow": {
     "undo": "Undo",
-    "undoItem": "Undo {id}"
+    "undoItem": "Undo \u2068{item}\u2069"
   },
   "receiptRow": {
     "send": "Send",

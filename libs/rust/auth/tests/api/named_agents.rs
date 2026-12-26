@@ -12,6 +12,7 @@ use lorebay_core::StorageOrigin;
 use lorebay_http::{DEFAULT_WRITE_REPLAY, ListenerKind, TargetNamespace};
 use lorebay_types::Parts;
 use std::future::pending;
+use std::num::NonZeroU32;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime};
@@ -35,7 +36,6 @@ use lorebay_core::{
 use lorebay_jobs::{JobRunner, jobs};
 use lorebay_messages::{Value as MessageValue, message};
 use lorebay_problem::Problem;
-use lorebay_types::Secret;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, LockType, Query};
 use sea_orm::{ConnectionTrait, DatabaseTransaction};
 use serde_json::{Value, json};
@@ -5217,7 +5217,7 @@ async fn activity_and_racing_refresh_survive_cleanup(
     auth.agent_timers = lorebay_auth::AgentSignInTimers {
         unused: Duration::from_secs(1),
         disconnect: Duration::from_secs(20),
-        retention: Duration::from_secs(30 * 86_400),
+        ended_shown_for: Duration::from_secs(30 * 86_400),
     };
     let (client, code) = register_and_authorize(&auth, token(person)?, "Racing workbench").await?;
     let mut tool = response_json(
@@ -5471,6 +5471,7 @@ struct RetentionWindowSeed {
     s3: Value,
     s4: Value,
     s5: Value,
+    c4: String,
     sid0: String,
     sid1: String,
     sid2: String,
@@ -5485,14 +5486,11 @@ struct RetentionWindowSeed {
     c5: String,
 }
 
-fn long_lived_auth_config() -> lorebay_auth::Config {
-    lorebay_auth::Config::builder()
-        .hash_key(Secret::from("0".repeat(64)))
-        .access_token_lifetime_seconds(40_u64 * 86_400)
-        .refresh_token_lifetime_seconds(90_u64 * 86_400)
-        .agent_sign_in_rate_limit(50_u32)
-        .build()
-}
+/// Past the default, for scenarios that connect many tools in one hour.
+const MANY_STARTS: NonZeroU32 = NonZeroU32::new(50).unwrap();
+
+/// The longest access token a server issues.
+const LONGEST_ACCESS_TOKEN: Duration = Duration::from_secs(86_400);
 
 #[tokio::test]
 async fn deleted_org_agent_call_names_deletion_until_retention() -> Result<()> {
@@ -5500,8 +5498,7 @@ async fn deleted_org_agent_call_names_deletion_until_retention() -> Result<()> {
         let one_hour = Duration::from_secs(3_600);
         let org = past_org_id(1);
         let (harness, auth) =
-            setup_retention_org_with_window(db, org, "org-a", one_hour, long_lived_auth_config())
-                .await?;
+            setup_retention_org_with_window(db, org, "org-a", one_hour, Some("24h")).await?;
         // The deletion is stamped by the database's clock, so the test clock starts at real time.
         let t0 = aligned_now()?;
         harness.clock.set(t0);
@@ -5529,9 +5526,8 @@ async fn deleted_org_expired_agent_token_names_deletion_until_retention() -> Res
         let one_hour = Duration::from_secs(3_600);
         let org = past_org_id(1);
         // The default access token lives 15 minutes, and a minute's leeway.
-        let config = lorebay_auth::Config::builder().hash_key(Secret::from("0".repeat(64)));
         let (harness, auth) =
-            setup_retention_org_with_window(db, org, "org-a", one_hour, config.build()).await?;
+            setup_retention_org_with_window(db, org, "org-a", one_hour, None).await?;
         // The deletion is stamped by the database's clock, so the test clock starts at real time.
         let t0 = aligned_now()?;
         harness.clock.set(t0);
@@ -5584,14 +5580,16 @@ async fn verify_retention_matrix_for_window(
         Some(custom) => super::helpers::timers_with_retention(custom),
         None => super::helpers::agent_timers(),
     };
+    harness.sign_in.advanced.access_token = Some("24h".into());
     harness
         .configure_with_timers(
-            long_lived_auth_config(),
+            harness.state.config.clone(),
             timers,
             harness.store.clone(),
             Vec::new(),
         )
         .await?;
+    harness.state.settings.agent_sign_in_rate_limit = MANY_STARTS;
     let org = past_org_id(1);
     harness.create_org(org, "org-a").await?;
     let (auth, _) = harness.apply_org(org, "org-a", &["alice"]).await?;
@@ -5599,32 +5597,19 @@ async fn verify_retention_matrix_for_window(
     harness.clock.set(t0);
     let person = cli_sign_in(&auth, "alice").await?;
     let seed = seed_retention_window_cases(&auth, &harness.clock, &person, t0).await?;
-    verify_exact_window_boundary(&auth, &harness.clock, &person, &seed, (t0, window)).await?;
+    verify_exact_window_boundary(&auth, &harness.clock, &seed, (t0, window)).await?;
     let beta_visibility = if override_window.is_some() {
         BetaAgentVisibility::ListedWithEmptySignIns
     } else {
         BetaAgentVisibility::Hidden
     };
-    verify_past_window_cutoff(
-        &auth,
-        &harness.clock,
-        &person,
-        &seed,
-        (t0, window, beta_visibility),
-    )
-    .await
+    verify_past_window_cutoff(&auth, &harness.clock, &seed, (t0, window, beta_visibility)).await
 }
 
 async fn verify_submillisecond_sweep_agreement(db: &super::helpers::TestDatabase) -> Result<()> {
     let one_hour = Duration::from_secs(3_600);
-    let (harness, auth) = setup_retention_org_with_window(
-        db,
-        past_org_id(2),
-        "org-b",
-        one_hour,
-        long_lived_auth_config(),
-    )
-    .await?;
+    let (harness, auth) =
+        setup_retention_org_with_window(db, past_org_id(2), "org-b", one_hour, Some("24h")).await?;
     let t0 = aligned_now()?;
     harness.clock.set(t0 - Duration::from_secs(10));
     let person = cli_sign_in(&auth, "alice").await?;
@@ -5648,7 +5633,7 @@ async fn verify_submillisecond_sweep_agreement(db: &super::helpers::TestDatabase
     .await?;
     sweep_auth_retention(&harness, &auth, "org-b", one_hour, (&person, &sid_old)).await?;
     let mut widened = auth.clone();
-    widened.agent_timers.retention = Duration::from_secs(3_650 * 86_400);
+    widened.agent_timers.ended_shown_for = Duration::from_secs(3_650 * 86_400);
     auth_json(
         &widened,
         (Method::GET, &format!("/namespaces/org-b/sign-ins/{sid_eq}")),
@@ -5713,7 +5698,7 @@ async fn seed_retention_window_cases(
     let (c1, s1) = connect_client_for_retention(auth, token(person)?, "Ret Shared").await?;
     let (_c2, s2) = connect_client_for_retention(auth, token(person)?, "Ret 2").await?;
     let (c3, s3) = connect_client_for_retention(auth, token(person)?, "Ret 3").await?;
-    let (_c4, s4) = connect_client_for_retention(auth, token(person)?, "Ret Shared").await?;
+    let (c4, s4) = connect_client_for_retention(auth, token(person)?, "Ret Shared").await?;
     let (c5, s5) = connect_client_for_retention(auth, token(person)?, "Ret 5").await?;
     let (sid0, sid1, sid2, sid3, sid4, sid5) = (
         token_sid(&s0)?,
@@ -5739,6 +5724,7 @@ async fn seed_retention_window_cases(
         s3,
         s4,
         s5,
+        c4,
         sid0: sid0.to_string(),
         sid1: sid1.to_string(),
         sid2: sid2.to_string(),
@@ -5841,12 +5827,18 @@ async fn disconnect_agent_ok(
 async fn verify_exact_window_boundary(
     auth: &lorebay_auth::AuthState,
     clock: &super::helpers::SettableClock,
-    person: &Value,
     seed: &RetentionWindowSeed,
     (t0, window): (SystemTime, Duration),
 ) -> Result<()> {
     clock.set(t0 + window);
-    assert_equality_reads_and_tokens(auth, person, seed).await?;
+    let person = &cli_sign_in(auth, "alice").await?;
+    // Past the longest access token, an ended sign-in's token no longer gives its reason.
+    let ended_code = if window < LONGEST_ACCESS_TOKEN {
+        "agent_sign_in.ended"
+    } else {
+        "auth.unauthorized"
+    };
+    assert_equality_reads_and_tokens(auth, (person, ended_code), seed).await?;
     clock.set(t0 + window + Duration::from_micros(500));
     auth_json(
         auth,
@@ -5864,7 +5856,7 @@ async fn verify_exact_window_boundary(
 
 async fn assert_equality_reads_and_tokens(
     auth: &lorebay_auth::AuthState,
-    person: &Value,
+    (person, ended_code): (&Value, &str),
     seed: &RetentionWindowSeed,
 ) -> Result<()> {
     for sid in [&seed.sid0, &seed.sid1, &seed.sid3] {
@@ -5889,7 +5881,7 @@ async fn assert_equality_reads_and_tokens(
             StatusCode::UNAUTHORIZED,
         )
         .await?;
-        assert_eq!(ended["code"], "agent_sign_in.ended");
+        assert_eq!(ended["code"], ended_code);
         assert_eq!(ended["exit_code"], 3);
         assert_refresh_invalid_grant(auth, client, tok).await?;
     }
@@ -5918,18 +5910,18 @@ async fn assert_equality_reads_and_tokens(
 async fn verify_past_window_cutoff(
     auth: &lorebay_auth::AuthState,
     clock: &super::helpers::SettableClock,
-    person: &Value,
     seed: &RetentionWindowSeed,
     (t0, window, beta_visibility): (SystemTime, Duration, BetaAgentVisibility),
 ) -> Result<()> {
     clock.set(t0 + window + Duration::from_millis(1));
+    let person = &cli_sign_in(auth, "alice").await?;
     let ids = paginate_sign_ins_limit_two(auth, token(person)?).await?;
     assert_eq!(
         ids,
         vec![seed.sid4.clone(), seed.sid5.clone(), seed.sid2.clone()]
     );
     assert_expired_sign_ins_hidden_and_unauthorized(auth, person, seed).await?;
-    assert_boundary_s5_and_agents(auth, person, seed, beta_visibility).await
+    assert_boundary_s5_and_agents(auth, person, seed, (window, beta_visibility)).await
 }
 
 async fn assert_expired_sign_ins_hidden_and_unauthorized(
@@ -6051,7 +6043,7 @@ async fn assert_boundary_s5_and_agents(
     auth: &lorebay_auth::AuthState,
     person: &Value,
     seed: &RetentionWindowSeed,
-    beta_visibility: BetaAgentVisibility,
+    (window, beta_visibility): (Duration, BetaAgentVisibility),
 ) -> Result<()> {
     let sid5_path = format!("/namespaces/org-a/sign-ins/{}", seed.sid5);
     auth_json(
@@ -6070,15 +6062,19 @@ async fn assert_boundary_s5_and_agents(
         StatusCode::UNAUTHORIZED,
     )
     .await?;
-    assert_eq!(s5_ended["code"], "agent_sign_in.ended");
+    // Past the longest access token, only a refresh gives the live sign-in a usable one.
+    let (ended_code, live) = if window < LONGEST_ACCESS_TOKEN {
+        ("agent_sign_in.ended", seed.s4.clone())
+    } else {
+        (
+            "auth.unauthorized",
+            refreshed(auth, &seed.c4, &seed.s4).await?,
+        )
+    };
+    assert_eq!(s5_ended["code"], ended_code);
     assert_eq!(s5_ended["exit_code"], 3);
     assert_refresh_invalid_grant(auth, &seed.c5, &seed.s5).await?;
-    assert!(
-        start(auth, token(&seed.s4)?, "")
-            .await?
-            .get("agent")
-            .is_some()
-    );
+    assert!(start(auth, token(&live)?, "").await?.get("agent").is_some());
     assert_embedded_agent_sign_ins(auth, token(person)?, &seed.alpha, &[seed.sid4.as_str()])
         .await?;
     assert_eq!(
@@ -6115,20 +6111,40 @@ async fn setup_retention_org_with_window(
     org_id: Uuid,
     slug: &str,
     window: Duration,
-    config: lorebay_auth::Config,
+    access_token: Option<&str>,
 ) -> Result<(AuthHarness, lorebay_auth::AuthState)> {
     let mut harness = AuthHarness::new(db).await?;
+    harness.sign_in.advanced.access_token = access_token.map(Into::into);
     harness
         .configure_with_timers(
-            config,
+            harness.state.config.clone(),
             super::helpers::timers_with_retention(window),
             harness.store.clone(),
             Vec::new(),
         )
         .await?;
+    harness.state.settings.agent_sign_in_rate_limit = MANY_STARTS;
     harness.create_org(org_id, slug).await?;
     let (auth, _) = harness.apply_org(org_id, slug, &["alice"]).await?;
     Ok((harness, auth))
+}
+
+async fn refreshed(auth: &lorebay_auth::AuthState, client: &str, tokens: &Value) -> Result<Value> {
+    let refresh = tokens["refresh_token"]
+        .as_str()
+        .context("missing refresh_token")?;
+    response_json(
+        auth_request(
+            auth,
+            Method::POST,
+            "/oauth/token",
+            json!({"grant_type": "refresh_token", "client_id": client, "refresh_token": refresh}),
+            None,
+        )
+        .await?,
+        StatusCode::OK,
+    )
+    .await
 }
 
 async fn assert_refresh_invalid_grant(
@@ -6365,14 +6381,16 @@ async fn disconnect_sign_in_idempotency_replays_and_refusals() -> Result<()> {
     with_database(async |db| {
         let mut harness = AuthHarness::new(db).await?;
         let timers = super::helpers::timers_with_retention(Duration::from_secs(3_600));
+        harness.sign_in.advanced.access_token = Some("24h".into());
         harness
             .configure_with_timers(
-                long_lived_auth_config(),
+                harness.state.config.clone(),
                 timers,
                 harness.store.clone(),
                 Vec::new(),
             )
             .await?;
+        harness.state.settings.agent_sign_in_rate_limit = MANY_STARTS;
         let org = past_org_id(1);
         harness.create_org(org, "org-a").await?;
         let (auth, _) = harness.apply_org(org, "org-a", &["alice", "bob"]).await?;
@@ -6575,7 +6593,7 @@ async fn sweep_auth_retention(
 ) -> Result<()> {
     let leases: Arc<dyn lorebay_jobs::JobLeases> =
         Arc::new(lorebay_jobs::InProcessLeases::default());
-    let mut numbers = super::helpers::settings(&long_lived_auth_config())?;
+    let mut numbers = super::helpers::settings(&harness.state.config)?;
     numbers.ended_sign_ins = window;
     let runner = JobRunner::start(
         lorebay_jobs::RunnerSettings::builder()
@@ -6591,7 +6609,7 @@ async fn sweep_auth_retention(
     )
     .await?;
     let mut widened = auth.clone();
-    widened.agent_timers.retention = Duration::from_secs(3_650 * 86_400);
+    widened.agent_timers.ended_shown_for = Duration::from_secs(3_650 * 86_400);
     let path = format!("/namespaces/{org}/sign-ins/{deleted_sid}");
     timeout(Duration::from_secs(10), async {
         loop {
@@ -6626,8 +6644,7 @@ async fn verify_short_sign_in_keeps_thirty_day_agent(
     let one_hour = Duration::from_secs(3_600);
     let org = past_org_id(1);
     let (harness, auth) =
-        setup_retention_org_with_window(db, org, "org-a", one_hour, long_lived_auth_config())
-            .await?;
+        setup_retention_org_with_window(db, org, "org-a", one_hour, Some("24h")).await?;
     let t0 = aligned_now()?;
     harness.clock.set(t0);
     let person = cli_sign_in(&auth, "alice").await?;
@@ -6705,6 +6722,7 @@ async fn assert_agent_kept_then_expired(
     harness
         .clock
         .set(t0 + Duration::from_secs(30 * 86_400) + Duration::from_millis(1));
+    let person = &cli_sign_in(auth, "alice").await?;
     let hidden = auth_json(
         auth,
         (Method::GET, "/namespaces/org-a/agents"),
@@ -6721,15 +6739,10 @@ async fn verify_long_sign_in_sweeps_thirty_day_browser_session(
     db: &super::helpers::TestDatabase,
 ) -> Result<()> {
     let ninety_days = Duration::from_secs(90 * 86_400);
-    let (harness, auth) = setup_retention_org_with_window(
-        db,
-        past_org_id(2),
-        "org-b",
-        ninety_days,
-        long_lived_auth_config(),
-    )
-    .await?;
-    let mut numbers = super::helpers::settings(&long_lived_auth_config())?;
+    let (harness, auth) =
+        setup_retention_org_with_window(db, past_org_id(2), "org-b", ninety_days, Some("24h"))
+            .await?;
+    let mut numbers = super::helpers::settings(&harness.state.config)?;
     numbers.ended_sign_ins = ninety_days;
     let rules = lorebay_auth::retention_rules(&numbers);
     let session_rule = rules
@@ -6763,6 +6776,7 @@ async fn verify_long_sign_in_sweeps_thirty_day_browser_session(
     let sid = token_sid(&agent_tok)?.to_string();
     disconnect_in_org(&auth, "org-b", token(&person)?, &sid).await?;
     harness.clock.set(t0 + Duration::from_secs(31 * 86_400));
+    let person = cli_sign_in(&auth, "alice").await?;
     sweep_auth_retention(&harness, &auth, "org-b", ninety_days, (&person, &sid_old)).await?;
     auth_json(
         &auth,
@@ -6788,8 +6802,7 @@ async fn verify_handoff_pre_sweep_expired_tool_omitted(
     let one_hour = Duration::from_secs(3_600);
     let org = past_org_id(1);
     let (harness, auth) =
-        setup_retention_org_with_window(db, org, "org-a", one_hour, long_lived_auth_config())
-            .await?;
+        setup_retention_org_with_window(db, org, "org-a", one_hour, Some("24h")).await?;
     let t0 = aligned_now()?;
     harness.clock.set(t0);
     let person = cli_sign_in(&auth, "alice").await?;
@@ -7475,8 +7488,8 @@ async fn purge_deleted_spaces(harness: &AuthHarness, db: &TestDatabase) -> Resul
 async fn run_session_starts_in_its_space() -> Result<()> {
     with_database(async |db| {
         let mut harness = AuthHarness::new(db).await?;
-        let mut config = harness.state.config.clone();
-        config.fresh_sign_in_for = Some("15m".into());
+        harness.sign_in.fresh_for = Some("15m".into());
+        let config = harness.state.config.clone();
         let store = harness.store.clone();
         harness.configure(config, store, Vec::new()).await?;
         let org = past_org_id(1);
@@ -8901,8 +8914,8 @@ async fn lead_ok_names_no_recipient_while_server_ok_is_pending() -> Result<()> {
 async fn second_sign_in_handoff_omits_unattended_run() -> Result<()> {
     with_database(async |db| {
         let mut harness = AuthHarness::new(db).await?;
-        let mut config = harness.state.config.clone();
-        config.fresh_sign_in_for = Some("15m".into());
+        harness.sign_in.fresh_for = Some("15m".into());
+        let config = harness.state.config.clone();
         let (store, timers) = (harness.store.clone(), super::helpers::timers_with_retention(Duration::from_secs(3_600)));
         harness.configure_with_timers(config, timers, store, Vec::new()).await?;
         let org = past_org_id(1);

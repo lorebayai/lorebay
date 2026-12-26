@@ -10,8 +10,8 @@ use axum::http::{Method, Request, StatusCode};
 use futures_util::future::{BoxFuture, pending, ready};
 use lorebay_auth::{
     AccountStore, BotCheck, BotCheckCapabilities, BotCheckConfig, BotCheckProvider, Config,
-    DatabaseAccounts, Identity, NewSetupLink, OrgRole, OrgTenant, bot_check_route,
-    create_account_route, create_setup_link, default_bot_check, token_verifier,
+    DatabaseAccounts, Identity, NewSetupLink, OrgRole, OrgTenant, ProviderSettings,
+    bot_check_route, create_account_route, create_setup_link, default_bot_check, token_verifier,
 };
 use lorebay_config::{SectionSources, load_sections};
 use lorebay_http::{ClientIp, ListenerKind, ProblemSettings, apply_problems};
@@ -51,7 +51,9 @@ fn bot_config_disables_checks_when_settings_are_invalid() {
             .with_ansi(false)
             .with_writer(File::create(&log_file).unwrap())
             .finish();
-        let fallback = with_default(subscriber, || default_bot_check(&config));
+        let fallback = with_default(subscriber, || {
+            default_bot_check(&config, &ProviderSettings::default())
+        });
         assert!(fallback.capabilities().provider.is_none());
         let log = read_to_string(&log_file).unwrap();
         for key in keys {
@@ -75,12 +77,12 @@ fn bot_config_disables_checks_when_settings_are_invalid() {
             .site_key(Some("widget-key".into()))
             .secret_key(Some(Secret::from("verify-key".to_owned())))
             .build();
-        let check = default_bot_check(&config);
+        let check = default_bot_check(&config, &ProviderSettings::default());
         assert_eq!(check.capabilities().provider.as_deref(), Some(name));
         assert_eq!(check.site_key(), Some("widget-key"));
     }
     assert!(
-        default_bot_check(&BotCheckConfig::default())
+        default_bot_check(&BotCheckConfig::default(), &ProviderSettings::default())
             .capabilities()
             .provider
             .is_none()
@@ -324,7 +326,6 @@ async fn check_invited_sign_up(
         NewSetupLink::builder()
             .tenant_id(org)
             .role(OrgRole::Member)
-            .lifetime(lorebay_auth::SETUP_LINK_LIFETIME)
             .build(),
     )
     .await?;

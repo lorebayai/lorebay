@@ -230,11 +230,15 @@ fn code(url: &Url) -> String {
 }
 
 /// The first email states when its link, asked for between `asked_at` and now, stops working.
-async fn assert_states_expiry(stub: &MailStub, asked_at: DateTime<Utc>) -> Result<()> {
+async fn assert_states_expiry(
+    stub: &MailStub,
+    asked_at: DateTime<Utc>,
+    lifetime: TimeDelta,
+) -> Result<()> {
     let mails = stub.wait_for_messages(1, MAIL_BUDGET).await?;
     let text = mails[0].text.as_deref().context("missing email text")?;
     let until = [asked_at, Utc::now()].map(|at| {
-        let expiry = at + TimeDelta::hours(24);
+        let expiry = at + lifetime;
         expiry
             .format("until %-I:%M %p UTC on %B %-d, %Y")
             .to_string()
@@ -278,7 +282,7 @@ async fn create_confirm_link_lets_another_address_accept_once() -> Result<()> {
         .await;
     }
     let confirm = code(&mail_url(&stub, 1, INVITED).await?);
-    assert_states_expiry(&stub, asked_at).await?;
+    assert_states_expiry(&stub, asked_at, TimeDelta::hours(24)).await?;
     assert_eq!(
         server.events.0.load(Ordering::Relaxed),
         1,
@@ -298,10 +302,32 @@ async fn create_confirm_link_lets_another_address_accept_once() -> Result<()> {
 }
 
 #[tokio::test]
+async fn create_confirm_link_email_states_configured_lifetime() -> Result<()> {
+    let stub = MailStub::start().await?;
+    let mut fixture = email_fixture(&stub).await?;
+    fixture.config.sign_in.advanced.links.confirm = Some("2h".into());
+    let server = ConfirmServer::start(fixture, Vec::new()).await;
+    let (_, alice) = server.browser("alice", REQUESTER).await;
+    let link = server.issue(INVITED).await;
+
+    let asked_at = Utc::now();
+    done(server.confirm(link.id).bearer_auth(&alice)).await;
+
+    assert_states_expiry(&stub, asked_at, TimeDelta::hours(2)).await?;
+    server.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn create_confirm_link_sends_nothing_when_address_reaches_daily_limit() -> Result<()> {
     let stub = MailStub::start().await?;
     let mut fixture = email_fixture(&stub).await?;
-    fixture.config.identity.emails_per_address_per_day = Some(1);
+    fixture
+        .config
+        .sign_in
+        .advanced
+        .links
+        .emails_per_address_per_day = Some(1);
     let server = ConfirmServer::start(fixture, Vec::new()).await;
     let (_, alice) = server.browser("alice", REQUESTER).await;
     let (_, other) = server.browser("other", "other@example.com").await;

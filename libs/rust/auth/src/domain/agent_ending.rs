@@ -1,6 +1,8 @@
+use std::time::Duration;
+
 use chrono::{DateTime, FixedOffset, Utc};
 use lorebay_core::{ActorChannel, TenantError, namespace_name, person_by_id, tenants_by_id};
-use lorebay_messages::english_clock;
+use lorebay_messages::{Locale, Value, english_clock};
 use sea_orm::{DatabaseTransaction, DbErr};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -90,7 +92,7 @@ pub(super) async fn person_name(
 pub(super) async fn sign_in_ended_sentence(
     transaction: &DatabaseTransaction,
     sign_in: &agent_sign_in::Model,
-    disconnect_days: u64,
+    disconnect_after: Duration,
 ) -> Result<String, AccessError> {
     let tenant = sign_in.tenant_id.to_string();
     let sponsor = person_name(
@@ -137,9 +139,14 @@ pub(super) async fn sign_in_ended_sentence(
                 "{actor} disconnected this tool at {time}. {reconnect}"
             ))
         }
-        Some("unused") => Ok(format!(
-            "This tool went unused for {disconnect_days} days, so Lorebay disconnected it. {reconnect}"
-        )),
+        Some("unused") => {
+            let unused = Value::Duration(disconnect_after)
+                .render(&Locale::ENGLISH)
+                .ok_or_else(|| anyhow::anyhow!("Could not word the unused limit"))?;
+            Ok(format!(
+                "This tool went unused for {unused}, so Lorebay disconnected it. {reconnect}"
+            ))
+        }
         Some("refresh_reused" | "code_replayed") => Ok(format!(
             "Lorebay disconnected this tool because its credentials were used again after being replaced. {reconnect}"
         )),

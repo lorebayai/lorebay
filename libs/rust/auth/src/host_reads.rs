@@ -1,5 +1,5 @@
 use std::collections::HashSet;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use chrono::Utc;
 use lorebay_core::{OrgRole, TenantError, TenantKind, require_live_tenant, tenants_by_id};
@@ -135,15 +135,16 @@ pub async fn account_language_in(
     Ok(languages.get(&account).copied().unwrap_or_default())
 }
 
-/// Whether the ID is the account's browser session, not ended and used within 400 days.
+/// Whether the ID is the account's browser session, not ended and used within `browser_idle`.
 /// Before writing on the answer, lock the account with `lock_notification_account_in`.
 pub async fn session_is_live_in(
     connection: &impl ConnectionTrait,
     account: Uuid,
     session: Uuid,
+    browser_idle: Duration,
 ) -> Result<bool, InboundError> {
     // The read takes no clock, so it measures against the system's.
-    let cutoff = session_idle_cutoff(Utc::now().timestamp_millis())?;
+    let cutoff = session_idle_cutoff(Utc::now().timestamp_millis(), browser_idle)?;
     let row = SessionRepository::builder()
         .connection(connection)
         .build()
@@ -152,13 +153,15 @@ pub async fn session_is_live_in(
     Ok(row.is_some_and(|row| row.account_id == account))
 }
 
-/// Returns the IDs from `session_ids` that are not ended and were used within 400 days of `now`.
+/// Returns the IDs from `session_ids` not ended and used within `browser_idle` of `now`.
 pub async fn live_sessions_in(
     connection: &impl ConnectionTrait,
     now: SystemTime,
     session_ids: &[Uuid],
+    browser_idle: Duration,
 ) -> Result<HashSet<Uuid>, InboundError> {
-    let cutoff = session_idle_cutoff(unix_millis(now).map_err(anyhow::Error::from)?)?;
+    let now = unix_millis(now).map_err(anyhow::Error::from)?;
+    let cutoff = session_idle_cutoff(now, browser_idle)?;
     Ok(SessionRepository::builder()
         .connection(connection)
         .build()

@@ -6,9 +6,7 @@ use lorebay_http::{
 };
 use std::fmt::{Debug, Formatter, Result as FmtResult};
 use std::net::IpAddr;
-use std::num::{NonZeroU32, NonZeroUsize};
 use std::sync::Arc;
-use std::thread::available_parallelism;
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 
@@ -46,14 +44,13 @@ use super::authorization::CLI_CLIENT_ID;
 use super::client_document::ClientDocumentReads;
 use super::mcp_resource;
 use super::named_agents::build_keyed_write;
-use super::session::{SESSION_IDLE_MILLIS, session_idle_cutoff};
-use super::stored::{require_stored_id, stored_id, stored_time, truncate_hour, wire_time};
+use super::session::session_idle_cutoff;
+use super::stored::{millis, require_stored_id, stored_id, stored_time, wire_time};
 use super::tenant_deletion::{
     end_agent_sign_ins, end_browser_session, end_locked_browser_session, end_person_sign_ins,
 };
 use super::token::{
-    Claims, LocalTokens, REFRESH_REUSE_WINDOW_MILLIS, RefreshOwnerKind, SuccessorContext,
-    TokenKind, TokenSubject,
+    Claims, LocalTokens, RefreshOwnerKind, SuccessorContext, TokenKind, TokenSubject,
 };
 use super::write::{PreparedWrite, finish_write};
 use super::{primary_key, random_id};
@@ -72,11 +69,10 @@ use crate::repository::person_sign_in::{PersonSignInRepository, decode_end_reaso
 use crate::repository::refresh_token_history::RefreshTokenHistoryRepository;
 use crate::repository::session::SessionRepository;
 use crate::{
-    AccountStore, AuthState, CLI_INACTIVITY_SECONDS, Config, OrgTenant, OutsideTokens, Settings,
+    AccountStore, AuthState, Config, OrgTenant, OutsideTokens, PasswordTrySettings, Settings,
     SetupLinkUsedCallback,
 };
 
-pub(super) const CLI_INACTIVITY_MILLIS: i64 = CLI_INACTIVITY_SECONDS as i64 * 1000;
 const REFRESH_REUSED_REASON: &str = "refresh_reused";
 const SIGNED_OUT_REASON: &str = "signed_out";
 
@@ -93,11 +89,13 @@ pub(crate) enum LoginError {
     AgentSignInEnded { reason: String, sentence: String },
     #[error("{0}")]
     AgentSponsorDeparted(String),
-    #[error("{}", cli_sign_in_ended(device, *reason, host).english())]
+    #[error("{}", cli_sign_in_ended(device, *reason, host, *idle).english())]
     CliSignInEnded {
         device: String,
         reason: CliSignInEndReason,
         host: String,
+        /// `sign_in.cli_idle`, which an unused sign-in's sentence states.
+        idle: Duration,
     },
     #[error(transparent)]
     Database(#[from] sea_orm::DbErr),
@@ -143,20 +141,11 @@ pub struct Identity {
     pub(crate) outside_tokens: Arc<OutsideTokens>,
     pub(crate) rate_limits: Arc<dyn RateLimitStore>,
     pub(crate) hash_key: HashKey,
-    pub(crate) registration_window: FixedRateLimit,
-    pub(crate) sign_up_window: FixedRateLimit,
-    pub(crate) email_address_window: FixedRateLimit,
-    pub(crate) device_window: FixedRateLimit,
-    pub(crate) device_verification_window: FixedRateLimit,
-    /// The leading bits of an IPv6 address that share a rate limit.
-    pub(crate) ipv6_group: u8,
-    /// The least time between two saves of an agent sign-in's last use.
-    pub(crate) agent_use_saved_every: Duration,
+    /// Auth's checked numbers, for the checks that hold no more than this.
+    pub(crate) settings: Arc<Settings>,
     #[builder(default = Arc::new(Notify::new()))]
     pub(crate) account_changes: Arc<Notify>,
-    #[builder(default = password_check_slots())]
     pub(crate) password_checks: Arc<Semaphore>,
-    #[builder(default = Arc::default())]
     pub(crate) client_document_reads: Arc<ClientDocumentReads>,
     #[builder(default = None)]
     pub(crate) setup_link_used: Option<Arc<dyn SetupLinkUsedCallback>>,
@@ -202,12 +191,11 @@ impl Identity {
             .into());
         }
         let database_accounts = parts.get::<Arc<DatabaseAccounts>>();
+        let settings = Arc::new(parts.get::<Settings>().context("missing auth Settings")?);
         let password_checks = database_accounts
             .as_ref()
-            .map_or_else(password_check_slots, |store| {
-                Arc::clone(&store.password_checks)
-            });
-        let settings = parts.get::<Settings>().context("missing auth Settings")?;
+            .and_then(|store| store.password_checks())
+            .unwrap_or_else(|| Arc::new(Semaphore::new(settings.password.hash.checks_at_once)));
         Ok(Self::builder()
             .hash_key(hash_key)
             .org_tenant(org_tenant)
@@ -219,29 +207,23 @@ impl Identity {
             .database_accounts(database_accounts)
             .password_checks(password_checks)
             .tokens(tokens)
-            .outside_tokens(Arc::new(OutsideTokens::new(
-                config,
-                settings.access_token_lifetime,
-            )?))
+            .outside_tokens(Arc::new(OutsideTokens::new(config, &settings)?))
+            .client_document_reads(Arc::new(ClientDocumentReads::new(
+                settings.app_document.reads_at_once,
+            )))
             .rate_limits(
                 parts
                     .get::<Arc<dyn RateLimitStore>>()
                     .context("missing RateLimitStore")?,
             )
-            .registration_window(settings.registration_window)
-            .sign_up_window(settings.sign_up_window)
-            .email_address_window(settings.email_address_window)
-            .device_window(settings.device_window)
-            .device_verification_window(settings.device_verification_window)
-            .ipv6_group(settings.ipv6_group)
-            .agent_use_saved_every(settings.agent_use_saved_every)
+            .settings(settings)
             .setup_link_used(parts.get::<Arc<dyn SetupLinkUsedCallback>>())
             .build())
     }
 
     pub(crate) fn address_limit_key(&self, prefix: &str, address: IpAddr) -> LimiterKey {
         self.hash_key
-            .limiter_key(prefix, &address_key(address, self.ipv6_group))
+            .limiter_key(prefix, &address_key(address, self.settings.ipv6_group))
     }
 
     pub(crate) fn username_limit_key(&self, prefix: &str, username: &str) -> LimiterKey {
@@ -333,44 +315,22 @@ pub(super) fn password_limit_keys(
     )
 }
 
-const PASSWORD_LIMIT_WINDOW: Duration = Duration::from_secs(900);
-const PASSWORD_ADDRESS_ATTEMPTS: NonZeroU32 = non_zero(5);
-const PASSWORD_ADDRESS_FIRST_WAIT: Duration = Duration::from_secs(1);
-const PASSWORD_ADDRESS_MAX_WAIT: Duration = Duration::from_secs(900);
-const PASSWORD_USERNAME_ATTEMPTS: NonZeroU32 = non_zero(10);
-const PASSWORD_USERNAME_FIRST_WAIT: Duration = Duration::from_secs(1);
-const PASSWORD_USERNAME_MAX_WAIT: Duration = Duration::from_secs(60);
-
-const fn non_zero(value: u32) -> NonZeroU32 {
-    match NonZeroU32::new(value) {
-        Some(value) => value,
-        None => NonZeroU32::MIN,
-    }
-}
-
-pub(super) fn password_address_limit() -> FixedRateLimit {
+pub(super) fn password_address_limit(tries: &PasswordTrySettings) -> FixedRateLimit {
     FixedRateLimit::doubling(
-        PASSWORD_LIMIT_WINDOW,
-        PASSWORD_ADDRESS_ATTEMPTS,
-        PASSWORD_ADDRESS_FIRST_WAIT,
-        PASSWORD_ADDRESS_MAX_WAIT,
+        tries.within,
+        tries.per_address,
+        tries.first_wait,
+        tries.longest_wait,
     )
 }
 
-pub(super) fn password_username_limit() -> FixedRateLimit {
+pub(super) fn password_username_limit(tries: &PasswordTrySettings) -> FixedRateLimit {
     FixedRateLimit::doubling(
-        PASSWORD_LIMIT_WINDOW,
-        PASSWORD_USERNAME_ATTEMPTS,
-        PASSWORD_USERNAME_FIRST_WAIT,
-        PASSWORD_USERNAME_MAX_WAIT,
+        tries.within,
+        tries.per_name,
+        tries.first_wait,
+        tries.longest_wait_per_name,
     )
-}
-
-pub(crate) fn password_check_slots() -> Arc<Semaphore> {
-    // Each check holds a core for its whole run, so more at once only queue on the blocking pool.
-    Arc::new(Semaphore::new(
-        available_parallelism().map_or(1, NonZeroUsize::get),
-    ))
 }
 
 async fn check_in_slot(
@@ -393,8 +353,14 @@ async fn check_in_slot(
     let Some(account_id) = account_id else {
         hit_two_rate_limits(
             identity.rate_limits.as_ref(),
-            (&address_key, &password_address_limit()),
-            (&username_key, &password_username_limit()),
+            (
+                &address_key,
+                &password_address_limit(&identity.settings.password.tries),
+            ),
+            (
+                &username_key,
+                &password_username_limit(&identity.settings.password.tries),
+            ),
         )
         .await
         .map_err(PasswordAttemptError::HitRateLimit)?;
@@ -518,13 +484,13 @@ impl LockedOwner {
             .build()
     }
 
-    fn history_expiry(&self) -> Result<DateTimeWithTimeZone, DbErr> {
+    fn history_expiry(&self, browser_idle: Duration) -> Result<DateTimeWithTimeZone, DbErr> {
         match self {
             Self::AgentSignIn(row) => row
                 .refresh_expires_at
                 .ok_or_else(|| DbErr::Type("sign-in without a refresh expiry".into())),
             Self::PersonSignIn(row) => Ok(row.expires_at),
-            Self::Session(row) => stored_time(wire_time(row.last_used_at) + SESSION_IDLE_MILLIS),
+            Self::Session(row) => stored_time(wire_time(row.last_used_at) + millis(browser_idle)),
         }
     }
 
@@ -599,14 +565,15 @@ impl LockedOwner {
                 require_active_sign_in(
                     transaction,
                     &row.tenant_id.to_string(),
-                    state.identity.tokens.issuer(),
+                    (state.identity.tokens.issuer(), state.settings.cli_idle),
                     row,
                     now,
                 )
                 .await
             }
             Self::Session(row) => {
-                let cutoff = session_idle_cutoff(now).map_err(LoginError::from)?;
+                let cutoff = session_idle_cutoff(now, state.settings.browser_idle)
+                    .map_err(LoginError::from)?;
                 if row.ended_at.is_some() || row.last_used_at <= cutoff {
                     return Err(LoginError::SessionEnded.into());
                 }
@@ -692,13 +659,18 @@ fn stored_end_reason(row: &Model) -> Result<CliSignInEndReason, LoginError> {
         .ok_or_else(|| anyhow!("missing or invalid person_sign_in end_reason").into())
 }
 
-fn ended_cli_login_error(device: &str, reason: CliSignInEndReason, issuer: &str) -> LoginError {
+fn ended_cli_login_error(
+    device: &str,
+    reason: CliSignInEndReason,
+    (issuer, idle): (&str, Duration),
+) -> LoginError {
     match reason {
         CliSignInEndReason::Expired => LoginError::Unauthorized,
         reason => LoginError::CliSignInEnded {
             device: device.to_owned(),
             reason,
             host: cli_host(issuer),
+            idle,
         },
     }
 }
@@ -762,11 +734,12 @@ pub(crate) async fn refresh_with_transport(
     };
     locked.check_target_tenant(transport.target_tenant())?;
     let rotated_at = wire_time(history.rotated_at);
-    if rotated_at <= now && now < rotated_at.saturating_add(REFRESH_REUSE_WINDOW_MILLIS) {
+    let reused_until = rotated_at.saturating_add(millis(state.settings.refresh_reuse));
+    if rotated_at <= now && now < reused_until {
         let result = replay_within_grace(&context, &locked, &history).await;
         return finish_live_refresh(database, transaction, result).await;
     }
-    if now >= rotated_at.saturating_add(REFRESH_REUSE_WINDOW_MILLIS) {
+    if now >= reused_until {
         locked.end_on_late_reuse(&transaction, state, now).await?;
         database.commit_write(transaction).await?;
     }
@@ -812,7 +785,7 @@ async fn renew_locked_owner(
         &locked,
         context.hash,
         sealed,
-        context.now,
+        (context.now, context.state.settings.browser_idle),
     )
     .await?;
     update_rotated_owner(
@@ -885,7 +858,7 @@ async fn insert_refresh_history(
     locked: &LockedOwner,
     replaced_hash: &Secret<String>,
     sealed_successor: Vec<u8>,
-    now: i64,
+    (now, browser_idle): (i64, Duration),
 ) -> Result<(), DbErr> {
     let (agent_sign_in_id, person_sign_in_id, session_id) = match locked {
         LockedOwner::AgentSignIn(row) => (Some(row.id), None, None),
@@ -901,7 +874,7 @@ async fn insert_refresh_history(
             agent_sign_in_id: Set(agent_sign_in_id),
             person_sign_in_id: Set(person_sign_in_id),
             session_id: Set(session_id),
-            expires_at: Set(locked.history_expiry()?),
+            expires_at: Set(locked.history_expiry(browser_idle)?),
             rotated_at: Set(stored_time(now)?),
             encrypted_successor: Set(Some(sealed_successor)),
         })
@@ -937,12 +910,12 @@ async fn update_rotated_owner(
                 .await?;
         }
         LockedOwner::PersonSignIn(row) => {
-            let current_hour = truncate_hour(now);
-            let stored_hour = truncate_hour(wire_time(row.last_used_at));
+            let current = state.settings.cli_use_at(now);
+            let stored = state.settings.cli_use_at(wire_time(row.last_used_at));
             let mut model: ActiveModel = row.into();
             model.refresh_token_hash = Set(next_hash);
-            if current_hour > stored_hour {
-                model.last_used_at = Set(stored_time(current_hour)?);
+            if current > stored {
+                model.last_used_at = Set(stored_time(current)?);
             }
             model.expires_at = Set(stored_time(sign_in_expiry(state, now))?);
             PersonSignInRepository::builder()
@@ -954,7 +927,7 @@ async fn update_rotated_owner(
         LockedOwner::Session(row) => {
             let mut model: session_entity::ActiveModel = row.into();
             model.refresh_token_hash = Set(Some(next_hash));
-            model.last_used_at = Set(stored_time(truncate_hour(now))?);
+            model.last_used_at = Set(stored_time(state.settings.browser_use_at(now))?);
             SessionRepository::builder()
                 .connection(transaction)
                 .build()
@@ -1042,7 +1015,7 @@ async fn log_out_cli(
         return Err(ended_cli_login_error(
             &sign_in.device_name,
             reason,
-            state.identity.tokens.issuer(),
+            (state.identity.tokens.issuer(), state.settings.cli_idle),
         ));
     }
     let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
@@ -1256,7 +1229,8 @@ pub(crate) async fn list_cli_sign_ins(
 ) -> Result<(Vec<Model>, Option<KeysetPosition>), LoginError> {
     let owner = (require_stored_id(account)?, require_stored_id(tenant)?);
     let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
-    let cutoffs = (stored_time(now)?, stored_time(now - CLI_INACTIVITY_MILLIS)?);
+    let idle_since = now - millis(state.settings.cli_idle);
+    let cutoffs = (stored_time(now)?, stored_time(idle_since)?);
     let mut rows = PersonSignInRepository::builder()
         .connection(state.database.connection())
         .build()
@@ -1276,6 +1250,7 @@ pub(crate) async fn list_cli_sign_ins(
 pub(crate) async fn verify(
     database: &Database,
     claims: Claims,
+    settings: &Settings,
     clock: &dyn Clock,
 ) -> Result<PersonCaller, LoginError> {
     if claims.kind != TokenKind::PersonSignIn {
@@ -1292,17 +1267,17 @@ pub(crate) async fn verify(
     let (sign_in, now, person, kind, org_role) = verify_live_cli_sign_in(
         database,
         (account_id, sign_in_id, tenant_id),
-        &claims.iss,
+        (&claims.iss, settings.cli_idle),
         now,
         clock,
     )
     .await?;
-    let current_hour = truncate_hour(now);
-    if truncate_hour(wire_time(sign_in.last_used_at)) < current_hour {
+    let current = settings.cli_use_at(now);
+    if settings.cli_use_at(wire_time(sign_in.last_used_at)) < current {
         save_use(database, async |write| {
             let sign_ins = PersonSignInRepository::builder().connection(write).build();
-            let hour = stored_time(current_hour)?;
-            Ok(sign_ins.touch_last_used(sign_in.id, hour).await?)
+            let used_at = stored_time(current)?;
+            Ok(sign_ins.touch_last_used(sign_in.id, used_at).await?)
         })
         .await;
     }
@@ -1324,7 +1299,7 @@ pub(crate) async fn verify(
 async fn verify_live_cli_sign_in(
     database: &Database,
     (account_id, sign_in_id, tenant_id): (Uuid, Uuid, Uuid),
-    issuer: &str,
+    (issuer, idle): (&str, Duration),
     now: i64,
     clock: &dyn Clock,
 ) -> Result<(Model, i64, Person, TenantKind, Option<OrgRole>), LoginError> {
@@ -1342,17 +1317,21 @@ async fn verify_live_cli_sign_in(
     }
     if sign_in.ended_at.is_some() {
         let reason = stored_end_reason(&sign_in)?;
-        return Err(ended_cli_login_error(&sign_in.device_name, reason, issuer));
+        return Err(ended_cli_login_error(
+            &sign_in.device_name,
+            reason,
+            (issuer, idle),
+        ));
     }
-    if wire_time(sign_in.last_used_at) <= now - CLI_INACTIVITY_MILLIS {
+    if wire_time(sign_in.last_used_at) <= now - millis(idle) {
         transaction.commit().await?;
-        let renewed = end_idle_cli_sign_in(database, &sign_in, issuer, clock).await?;
+        let renewed = end_idle_cli_sign_in(database, &sign_in, (issuer, idle), clock).await?;
         let renewed_now = unix_millis(clock.now()).map_err(anyhow::Error::from)?;
         if wire_time(renewed.expires_at) <= renewed_now {
             return Err(ended_cli_login_error(
                 &renewed.device_name,
                 CliSignInEndReason::Expired,
-                issuer,
+                (issuer, idle),
             ));
         }
         let reopened = database.connection().begin().await?;
@@ -1365,7 +1344,7 @@ async fn verify_live_cli_sign_in(
         return Err(ended_cli_login_error(
             &sign_in.device_name,
             CliSignInEndReason::Expired,
-            issuer,
+            (issuer, idle),
         ));
     }
     let (person, kind, org_role) = finish_verified_caller(&transaction, &sign_in).await?;
@@ -1392,7 +1371,7 @@ async fn finish_verified_caller(
 async fn end_idle_cli_sign_in(
     database: &Database,
     sign_in: &Model,
-    issuer: &str,
+    origin: (&str, Duration),
     clock: &dyn Clock,
 ) -> Result<Model, LoginError> {
     // One more try: a rolled-back check saved nothing, and the next one rereads the row.
@@ -1400,7 +1379,7 @@ async fn end_idle_cli_sign_in(
         // A wait for a connection fails here and is never tried again.
         let write = database.begin_write().await?;
         let opened = Instant::now();
-        match end_idle_in(database, write, sign_in, issuer, clock).await {
+        match end_idle_in(database, write, sign_in, origin, clock).await {
             Err(error) if let Some(code) = rolled_back_code(&error) => {
                 let open_ms = opened.elapsed().as_millis();
                 warn!(code, open_ms, attempt, "sign-in check rolled back");
@@ -1417,7 +1396,7 @@ async fn end_idle_in(
     database: &Database,
     write: DatabaseTransaction,
     sign_in: &Model,
-    issuer: &str,
+    (issuer, idle): (&str, Duration),
     clock: &dyn Clock,
 ) -> Result<Model, LoginError> {
     if let Err(error) =
@@ -1437,7 +1416,11 @@ async fn end_idle_in(
             .ok_or(LoginError::Unauthorized)?;
         if current.ended_at.is_some() {
             let reason = stored_end_reason(&current)?;
-            return Err(ended_cli_login_error(&current.device_name, reason, issuer));
+            return Err(ended_cli_login_error(
+                &current.device_name,
+                reason,
+                (issuer, idle),
+            ));
         }
         if !account_has_active_person(&write, current.account_id, current.tenant_id).await? {
             return Err(LoginError::Unauthorized);
@@ -1453,16 +1436,21 @@ async fn end_idle_in(
         .ok_or(LoginError::Unauthorized)?;
     if locked.ended_at.is_some() {
         let reason = stored_end_reason(&locked)?;
-        return Err(ended_cli_login_error(&locked.device_name, reason, issuer));
+        return Err(ended_cli_login_error(
+            &locked.device_name,
+            reason,
+            (issuer, idle),
+        ));
     }
     let now = unix_millis(clock.now()).map_err(anyhow::Error::from)?;
-    if wire_time(locked.last_used_at) <= now - CLI_INACTIVITY_MILLIS {
+    if wire_time(locked.last_used_at) <= now - millis(idle) {
         end_person_sign_ins(&write, &[locked.id], now, CliSignInEndReason::Unused).await?;
         database.commit_write(write).await?;
         return Err(LoginError::CliSignInEnded {
             device: locked.device_name,
             reason: CliSignInEndReason::Unused,
             host: cli_host(issuer),
+            idle,
         });
     }
     write.rollback().await?;
@@ -1547,14 +1535,26 @@ pub(crate) fn new_refresh_token() -> anyhow::Result<Secret<String>> {
     Ok(Secret::from(format!("{}{}", random_id()?, random_id()?)))
 }
 
+/// When a sign-in's stored refresh token stops: past anything the idle rule can reach, so an
+/// unused sign-in ends as unused.
 pub(crate) fn sign_in_expiry(state: &AuthState, now: i64) -> i64 {
-    now + state.settings.refresh_token_lifetime.as_millis() as i64
+    let settings = &state.settings;
+    let last_token = [
+        settings.access_token_lifetime,
+        settings.clock.skew,
+        settings.refresh_reuse,
+    ];
+    last_token
+        .iter()
+        .fold(now + millis(settings.cli_idle), |at, part| {
+            at.saturating_add(millis(*part))
+        })
 }
 
 async fn require_active_sign_in(
     connection: &DatabaseTransaction,
     tenant_id: &str,
-    issuer: &str,
+    (issuer, idle): (&str, Duration),
     sign_in: &Model,
     now: i64,
 ) -> Result<(), LiveCheckError> {
@@ -1563,10 +1563,10 @@ async fn require_active_sign_in(
         return Err(LiveCheckError::Login(ended_cli_login_error(
             &sign_in.device_name,
             reason,
-            issuer,
+            (issuer, idle),
         )));
     }
-    if wire_time(sign_in.last_used_at) <= now - CLI_INACTIVITY_MILLIS {
+    if wire_time(sign_in.last_used_at) <= now - millis(idle) {
         let _ =
             end_person_sign_ins(connection, &[sign_in.id], now, CliSignInEndReason::Unused).await?;
         return Err(LiveCheckError::CommitAndReturn(
@@ -1574,6 +1574,7 @@ async fn require_active_sign_in(
                 device: sign_in.device_name.clone(),
                 reason: CliSignInEndReason::Unused,
                 host: cli_host(issuer),
+                idle,
             },
         ));
     }
@@ -1581,7 +1582,7 @@ async fn require_active_sign_in(
         return Err(LiveCheckError::Login(ended_cli_login_error(
             &sign_in.device_name,
             CliSignInEndReason::Expired,
-            issuer,
+            (issuer, idle),
         )));
     }
     linked_person(connection, sign_in.account_id, tenant_id)
@@ -1591,10 +1592,10 @@ async fn require_active_sign_in(
     Ok(())
 }
 
-pub(crate) fn cli_sign_in_is_live(row: &Model, now: i64) -> bool {
+pub(crate) fn cli_sign_in_is_live(row: &Model, now: i64, idle: Duration) -> bool {
     row.ended_at.is_none()
         && wire_time(row.expires_at) > now
-        && wire_time(row.last_used_at) > now - CLI_INACTIVITY_MILLIS
+        && wire_time(row.last_used_at) > now - millis(idle)
 }
 
 pub(crate) fn cli_host(issuer: &str) -> String {
@@ -1756,7 +1757,7 @@ async fn missing_tenant_sign_in_account(
             .build()
             .read_by_refresh_hash(hash)
             .await?
-            .filter(|row| cli_sign_in_is_live(row, context.now))
+            .filter(|row| cli_sign_in_is_live(row, context.now, context.state.settings.cli_idle))
             .map(|row| (row.account_id, row.tenant_id))
             .ok_or(LoginError::Unauthorized);
     }

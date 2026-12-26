@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use super::agent_members::renew_join_code;
 use super::agent_only;
-use super::control_members::MemberChange;
+use super::control_members::{LeaveSpace, MemberChange};
 use super::key::{ItemRef, KeyKind};
 use super::person_request_input::PersonRequestError;
 use super::person_request_withdraw::PersonRequestTarget;
@@ -315,12 +315,13 @@ impl ControlOperation for RotateJoinCode {
     }
 }
 
-static OPERATIONS: [&dyn ControlOperation; 5] = [
+static OPERATIONS: [&dyn ControlOperation; 6] = [
     &ChangeSpace,
     &RotateJoinCode,
     &MemberChange::Add,
     &MemberChange::Change,
     &MemberChange::Remove,
+    &LeaveSpace,
 ];
 
 /// The operation an ask names; one only a person makes, or an unknown one, raises nothing.
