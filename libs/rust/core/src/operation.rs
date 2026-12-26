@@ -1213,11 +1213,20 @@ impl LibraryState {
         let result = self
             .run_server_read(async |handle| {
                 let prepared = prepare(handle).await.map_err(ReadFailure::Operation)?;
-                let space = match operation {
-                    CallOperation::Write(_) => {
+                let space = match (operation, target) {
+                    (
+                        CallOperation::Write(WriteOperation::NotMeRequest),
+                        CallTarget::Object(TargetKind::Request, id),
+                    ) => active_request_space(handle.transaction(), caller, id)
+                        .await?
+                        .map(|space| TargetSpace {
+                            id: space.id.to_string(),
+                            name: space.name,
+                        }),
+                    (CallOperation::Write(_), _) => {
                         space_of_target(handle.transaction(), caller, target).await?
                     }
-                    CallOperation::Read(_) => None,
+                    (CallOperation::Read(_), _) => None,
                 };
                 let call = CallContext {
                     caller,

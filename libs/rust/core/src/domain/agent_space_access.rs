@@ -188,12 +188,13 @@ pub(crate) async fn check_agent_in_space(
     if call.caller.agent.is_none() {
         return Ok(Ok(()));
     }
+    let id_only_not_me = call.operation == CallOperation::Write(WriteOperation::NotMeRequest)
+        && matches!(call.target, CallTarget::Object(TargetKind::Request, _));
     if !matches!(
         call.operation,
         CallOperation::Write(WriteOperation::JoinSpace)
             | CallOperation::Read("resolve_caller_namespace")
-    ) && !(call.operation == CallOperation::Write(WriteOperation::NotMeRequest)
-        && matches!(call.target, CallTarget::Object(TargetKind::Request, _)))
+    ) && !id_only_not_me
     {
         let target = call
             .space
@@ -221,7 +222,12 @@ pub(crate) async fn check_agent_in_space(
     if no_space_exempt(call.operation) {
         return Ok(Ok(()));
     }
-    require_named_agent_space(state, transaction, call.caller, call.target).await
+    let target = if id_only_not_me {
+        CallTarget::None
+    } else {
+        call.target
+    };
+    require_named_agent_space(state, transaction, call.caller, target).await
 }
 
 /// The refusal of a withdrawn join, with the reason of the request that ended it.

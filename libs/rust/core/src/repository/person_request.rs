@@ -19,7 +19,7 @@ use uuid::Uuid;
 
 use super::DepartureSpaces;
 use super::knowledge::folded_condition;
-use super::member::{agent_active_spaces, readable_spaces_subquery, reader_active_spaces};
+use super::member::{active_member_exists, readable_spaces_subquery, reader_active_spaces};
 use super::request_hold::{
     PickDeadlines, RequestHoldRepository, effective_request_status, effective_waits_on,
     held_not_me_by, held_void_scope,
@@ -924,14 +924,23 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         let (Some(tenant), Some(id)) = (stored_id(tenant), stored_id(id)) else {
             return Ok(None);
         };
+        let space = Expr::col((Entity, Column::SpaceId));
         let mut query = Entity::find_by_id(id)
             .select_only()
             .column(Column::SpaceId)
             .filter(Column::TenantId.eq(tenant))
             .filter(Column::SpaceId.is_not_null())
-            .filter(Column::SpaceId.in_subquery(reader_active_spaces(sponsor)));
+            .filter(Expr::exists(active_member_exists(
+                (tenant, sponsor),
+                None,
+                space.clone(),
+            )));
         if let Some(agent) = agent {
-            query = query.filter(Column::SpaceId.in_subquery(agent_active_spaces(agent)));
+            query = query.filter(Expr::exists(active_member_exists(
+                (tenant, sponsor),
+                Some(agent),
+                space,
+            )));
         }
         query.into_tuple::<Uuid>().one(self.connection).await
     }

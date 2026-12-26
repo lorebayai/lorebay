@@ -33,6 +33,7 @@ use super::storage_totals::{live_scope, live_space};
 use super::tenant_input::TENANT_SLUG_MAX_BYTES;
 use super::tenants::{TenantError, namespace_name, resolve_tenant, tenants_by_id};
 use super::time::now_millis;
+use crate::caller_policy::active_request_space;
 use crate::domain::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use crate::entity::{member, space, space_person, space_tenant};
 use crate::members::{PersonMemberRoles, person_join_target};
@@ -1573,6 +1574,19 @@ async fn authorize_repeat_target(
             return super::person_request_withdraw::authorize_withdrawal_repeat(handle, caller, id)
                 .await
                 .map_err(SpaceError::from);
+        }
+        (WriteOperation::NotMeRequest, CallTarget::Object(crate::TargetKind::Request, id)) => {
+            let space = active_request_space(handle.transaction(), caller, id)
+                .await?
+                .ok_or(SpaceAccessError::NotFound)?;
+            check_space(
+                OperationAccess::Read(handle),
+                caller,
+                &space.id.to_string(),
+                roles,
+            )
+            .await?;
+            return Ok(());
         }
         (
             WriteOperation::OkAgent | WriteOperation::DeclineAgent,

@@ -38,6 +38,11 @@ struct ToolErrorContext {
 }
 
 impl ToolError {
+    pub fn is_space_not_found(&self) -> bool {
+        self.code.as_ref() == NOT_FOUND_GENERIC.code
+            && self.detail.as_ref() == SPACE_NOT_FOUND_DETAIL
+    }
+
     pub fn is_timeout(&self) -> bool {
         self.code.as_ref() == SERVER_TIMEOUT.code
     }
@@ -567,10 +572,12 @@ pub(super) fn timeout_response() -> Response {
     ProblemResponse::from(server_timeout()).into_response()
 }
 
+const SPACE_NOT_FOUND_DETAIL: &str = "This space doesn't exist or you don't have access. Call list_spaces for the IDs of spaces you can use.";
+
 fn not_found_detail(code: &str, error: &(dyn Error + 'static)) -> String {
     let object = match code {
         "space.not_found" => {
-            return "This space doesn't exist or you don't have access. Call list_spaces for the IDs of spaces you can use.".to_owned();
+            return SPACE_NOT_FOUND_DETAIL.to_owned();
         }
         "task.not_found" => "task",
         "checkpoint.not_found" => "checkpoint",

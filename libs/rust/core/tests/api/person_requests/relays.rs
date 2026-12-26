@@ -1342,9 +1342,40 @@ async fn other_person_refused_latest(fixture: &Fixture) {
     let id = answered_question_id(fixture, &state, &agent).await;
     let err = not_me_latest(&state, &other, &id).await.unwrap_err();
     assert_eq!(err.code(), "person_request.not_found");
-    let missing = not_me_latest(&state, &agent, &Uuid::now_v7().to_string())
+    let (waiting_id, hidden_id) = hidden_waiting_request(fixture, &state).await;
+    fixture.join_agent(&agent, &waiting_id).await;
+    assert_same_not_me_refusal(&state, &agent, &hidden_id).await;
+    let replay = lorebay_core::authorize_repeat(
+        &state,
+        &agent,
+        lorebay_core::WriteOperation::NotMeRequest,
+        lorebay_core::CallTarget::Object(lorebay_core::TargetKind::Request, &hidden_id),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(replay.code(), "space.not_found");
+    let first = Caller {
+        account_id: None,
+        agent: Some(lorebay_core::AgentIdentity {
+            id: Uuid::now_v7().to_string(),
+            name: "First".into(),
+        }),
+        ..fixture.person.clone()
+    };
+    fixture.join_agent(&first, &waiting_id).await;
+    assert_same_not_me_refusal(&state, &first, &hidden_id).await;
+}
+
+async fn assert_same_not_me_refusal(state: &LibraryState, caller: &Caller, hidden_id: &str) {
+    let missing = not_me_latest(state, caller, &Uuid::now_v7().to_string())
         .await
         .unwrap_err();
+    let hidden = not_me_latest(state, caller, hidden_id).await.unwrap_err();
+    assert_eq!(hidden.code(), missing.code());
+    assert_eq!(hidden.message(), missing.message());
+}
+
+async fn hidden_waiting_request(fixture: &Fixture, state: &LibraryState) -> (String, String) {
     let (waiting, _) = state
         .run_write(async |w| {
             let space = lorebay_core::NewSpace::new("Waiting".into(), None)
@@ -1355,7 +1386,6 @@ async fn other_person_refused_latest(fixture: &Fixture) {
         })
         .await
         .unwrap();
-    fixture.join_agent(&agent, &waiting.id).await;
     let hidden_id = state
         .run_write(async |w| {
             let src = PersonRequestSource::Space(&waiting.id);
@@ -1370,7 +1400,5 @@ async fn other_person_refused_latest(fixture: &Fixture) {
         .person_request
         .details
         .id;
-    let hidden = not_me_latest(&state, &agent, &hidden_id).await.unwrap_err();
-    assert_eq!(hidden.code(), missing.code());
-    assert_eq!(hidden.message(), missing.message());
+    (waiting.id, hidden_id)
 }
