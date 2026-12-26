@@ -275,13 +275,11 @@ impl ControlOperation for AgentOperation {
                     )
                     .await
                     .map_err(anyhow::Error::from)?;
-                    let sponsor = person
-                        .as_ref()
-                        .filter(|_| {
-                            reader.is_none_or(|reader| {
-                                reader.person_id != target.person_id.to_string()
-                            })
-                        })
+                    let show_sponsor = reader
+                        .is_none_or(|reader| reader.person_id != target.person_id.to_string());
+                    let sponsor = show_sponsor
+                        .then_some(person.as_ref())
+                        .flatten()
                         .map(|person| person.name.as_str());
                     ("agent", qualified_agent_name(&agent.name, sponsor))
                 }

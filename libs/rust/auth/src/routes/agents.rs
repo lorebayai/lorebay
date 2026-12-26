@@ -966,39 +966,44 @@ pub(crate) async fn disconnect(
     let namespace =
         read_namespace(&state.library, &caller.library_caller(), &path.namespace).await?;
     if caller.library_caller().is_agent() {
-        let mut arguments = serde_json::to_value(&input).map_err(anyhow::Error::from)?;
-        arguments["agent"] = serde_json::json!(path.agent);
-        return lorebay_web_api::ask_for_change(
-            &state.library,
-            &caller.library_caller(),
+        return ask_agent_disconnect(
+            &state,
+            &caller,
+            key,
             (
-                "POST",
-                None,
-                key,
                 "/v1/namespaces/{namespace}/agents/{agent}/disconnect",
+                "disconnect_agent",
             ),
-            Vec::new(),
-            ("disconnect_agent", arguments),
+            ("agent", &path.agent, &input),
         )
-        .await
-        .map_err(AuthProblem::from);
+        .await;
     }
+    disconnect_agent_as_person(&state, &caller, (&namespace, &path.agent), key, input).await
+}
+
+async fn disconnect_agent_as_person(
+    state: &AuthState,
+    caller: &VerifiedCaller,
+    (namespace, agent_ref): (&lorebay_core::Namespace, &str),
+    key: Option<IdempotencyKey>,
+    input: AgentControlRequest,
+) -> Result<Response, AuthProblem> {
     caller.person()?;
     let can_manage = namespace
         .permissions
         .iter()
         .any(|permission| permission == "manage_agents");
     let agent_id = agents::find_agent_id(
-        &state,
-        &caller,
-        (&path.agent, input.sponsor.as_deref()),
+        state,
+        caller,
+        (agent_ref, input.sponsor.as_deref()),
         (can_manage, &namespace.name),
     )
     .await
     .map_err(agent_problem)?;
     let keyed = agent_write_key(
-        &state,
-        &caller,
+        state,
+        caller,
         key,
         RouteCall::builder()
             .method("POST")
@@ -1015,18 +1020,18 @@ pub(crate) async fn disconnect(
         &serde_json::json!({"confirm":input.confirm.unwrap_or_default(), "sponsor":input.sponsor}),
     )?;
     let result = named_agents::disconnect_agent_keyed(
-        &state,
-        &caller,
+        state,
+        caller,
         &agent_id,
         (input.confirm.unwrap_or_default(), input.sponsor.as_deref()),
         keyed.as_ref(),
     )
     .await
     .map_err(named_problem)?;
-    let agent = agents::read_written_agent(&state, &caller, &agent_id)
+    let agent = agents::read_written_agent(state, caller, &agent_id)
         .await
         .map_err(agent_problem)?;
-    let result = readable_control(&state, &caller, result).await?;
+    let result = readable_control(state, caller, result).await?;
     let effects = AgentControlResponse::from(result.clone()).effects;
     Ok(Json(DisconnectedAgentResponse {
         outcome: result.outcome,
@@ -1035,6 +1040,26 @@ pub(crate) async fn disconnect(
         effects,
     })
     .into_response())
+}
+
+async fn ask_agent_disconnect(
+    state: &AuthState,
+    caller: &VerifiedCaller,
+    key: Option<IdempotencyKey>,
+    (route, operation): (&'static str, &'static str),
+    (field, target, input): (&'static str, &str, &impl Serialize),
+) -> Result<Response, AuthProblem> {
+    let mut arguments = serde_json::to_value(input).map_err(anyhow::Error::from)?;
+    arguments[field] = serde_json::json!(target);
+    lorebay_web_api::ask_for_change(
+        &state.library,
+        &caller.library_caller(),
+        ("POST", None, key, route),
+        Vec::new(),
+        (operation, arguments),
+    )
+    .await
+    .map_err(AuthProblem::from)
 }
 
 #[utoipa::path(
@@ -1062,22 +1087,17 @@ pub(crate) async fn disconnect_sign_in(
 ) -> Result<Response, AuthProblem> {
     let tenant = read_namespace(&state.library, &caller.library_caller(), &namespace).await?;
     if caller.library_caller().is_agent() {
-        let mut arguments = serde_json::to_value(&input).map_err(anyhow::Error::from)?;
-        arguments["sign_in"] = serde_json::json!(sign_in);
-        return lorebay_web_api::ask_for_change(
-            &state.library,
-            &caller.library_caller(),
+        return ask_agent_disconnect(
+            &state,
+            &caller,
+            key,
             (
-                "POST",
-                None,
-                key,
                 "/v1/namespaces/{namespace}/sign-ins/{sign_in}/disconnect",
+                "disconnect_sign_in",
             ),
-            Vec::new(),
-            ("disconnect_sign_in", arguments),
+            ("sign_in", &sign_in, &input),
         )
-        .await
-        .map_err(AuthProblem::from);
+        .await;
     }
     let keyed = key
         .map(|key| {
