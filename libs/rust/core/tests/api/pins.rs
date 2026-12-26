@@ -1205,7 +1205,7 @@ async fn assert_held_pin_writes(fixture: &Fixture, pins: &PinOps<'_>, record: &s
         let problem = error.problem().unwrap();
         assert_eq!(problem.code.code, "space.held");
         assert_eq!(problem.code.status, 409);
-        assert_eq!(problem.detail, review_hold().sentence);
+        assert_eq!(problem.detail, review_hold().sentence.english());
         assert_eq!(problem.reason.as_deref(), Some("review_required"));
     }
     let hidden = PinOps(state, &outsider);

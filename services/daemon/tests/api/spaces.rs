@@ -844,7 +844,7 @@ async fn outsider_lists_and_reads_an_open_space_by_its_summary_and_counts() {
         .set_test_space_hold(
             held["namespace"]["id"].as_str().unwrap(),
             Some(Uuid::parse_str(held["id"].as_str().unwrap()).unwrap()),
-            Some(("review_required", "Directory review in progress.")),
+            Some("review_required"),
         )
         .await
         .unwrap();

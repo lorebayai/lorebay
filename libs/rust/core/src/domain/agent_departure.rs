@@ -3,6 +3,7 @@ use std::slice::from_ref;
 
 use chrono::{DateTime, Utc};
 use lorebay_http::{Claim, KeyedWrite, RecordedOutcome, claim_write};
+use lorebay_messages::Message;
 use lorebay_storage::{Scope, ScopeKind};
 use sea_orm::{DatabaseTransaction, DbErr, Set};
 use serde::Serialize;
@@ -2197,7 +2198,7 @@ async fn locked_removal_target(
     {
         return Err(AgentMembershipError::from(SpaceAccessError::PermissionRequired).into());
     }
-    Ok((authorized.identity(write.transaction()).await?, member))
+    Ok((authorized.identity(write.handle()).await?, member))
 }
 
 // Judges nothing about the member, so a stale plan never surfaces as that member's 404 or 403.
@@ -2307,7 +2308,7 @@ async fn locked_sponsored_removal(
     )
     .await?;
     Ok((
-        super::spaces::space_identity(write.transaction(), &space.id.to_string()).await?,
+        super::spaces::space_identity(write.handle(), &space.id.to_string()).await?,
         member,
     ))
 }
@@ -2330,6 +2331,11 @@ async fn require_sponsored_removal_permission(
     }
     let sentence =
         sponsored_removal_words(write, caller, member, sponsor, space.to_owned()).await?;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "TODO(#1415): catalog the server's removal words"
+    )]
+    let sentence = Message::verbatim(sentence);
     Err(CallerError::Refused(
         Refusal::builder()
             .kind(RefusalKind::Rule)
@@ -2463,7 +2469,7 @@ async fn replay_agent_removal(
                         id: input.agent.clone(),
                         name: member.agent_name.ok_or(AgentMembershipError::NotFound)?,
                     },
-                    space: removal_replay_space(handle.transaction(), caller, space.id).await?,
+                    space: removal_replay_space(handle, caller, space.id).await?,
                     effects,
                 })
             },
@@ -2472,13 +2478,13 @@ async fn replay_agent_removal(
 }
 
 async fn removal_replay_space(
-    transaction: &DatabaseTransaction,
+    handle: OperationHandle<'_>,
     caller: &Caller,
     space: Uuid,
 ) -> Result<super::SpaceIdentity, AgentMembershipError> {
-    let mut identity = super::spaces::space_identity(transaction, &space.to_string()).await?;
+    let mut identity = super::spaces::space_identity(handle, &space.to_string()).await?;
     if identity.hold.is_some()
-        && super::space_access::readable_space_roles(transaction, caller, &[space])
+        && super::space_access::readable_space_roles(handle.transaction(), caller, &[space])
             .await?
             .is_empty()
     {

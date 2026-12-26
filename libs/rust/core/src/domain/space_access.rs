@@ -58,8 +58,8 @@ pub enum SpaceAccessError {
     GoalPersonRequired { goal: String, owner: String },
     #[error("{}", self.message().english())]
     GoalRoleRequired { space: String },
-    #[error("{sentence}")]
-    Held { reason: String, sentence: String },
+    #[error("{}", sentence.english())]
+    Held { reason: String, sentence: Message },
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
     #[error("{}", self.message().english())]
@@ -73,8 +73,8 @@ pub enum SpaceAccessError {
     PermissionRequired,
     #[error("{}", self.message().english())]
     PinRoleRequired { space: String },
-    #[error("{0}")]
-    RelayNotAllowed(String),
+    #[error("{}", self.message().english())]
+    RelayNotAllowed(Message),
     #[error("{0}")]
     SponsorRemoved(String),
     #[error("{}", self.message().english())]
@@ -166,9 +166,8 @@ impl SpaceAccessError {
             | Self::GoalPersonRequired { goal, owner } => goal_edit_owner(goal, owner),
             Self::GoalOwnerRequired => message!(messages, "goal-owner-required"),
             Self::GoalRoleRequired { space } => goal_role_required(text(space)),
-            Self::Held { .. } | Self::RelayNotAllowed(_) | Self::SponsorRemoved(_) => {
-                self.to_string().into()
-            }
+            Self::Held { sentence, .. } | Self::RelayNotAllowed(sentence) => sentence.clone(),
+            Self::SponsorRemoved(detail) => super::agent_only(detail.clone()),
         }
     }
 }

@@ -11,8 +11,7 @@ pub struct Model {
     pub space_id: Option<Uuid>,
     #[sea_orm(column_type = "Text")]
     pub reason: String,
-    #[sea_orm(column_type = "Text")]
-    pub sentence: String,
+    pub values: Json,
     pub revision: i64,
     pub set_at: DateTimeWithTimeZone,
     pub started_at: DateTimeWithTimeZone,

@@ -4,11 +4,9 @@ use uuid::Uuid;
 
 use super::space_access::AuthorizedSpace;
 use crate::domain::stored::stored_id;
-use crate::entity::space;
+use crate::entity::{space, space_hold};
 use crate::repository::{SpaceRepository, active_space_holds};
-use crate::{
-    Caller, SpaceAccessError, SpaceHold, SpaceRole, Write, WriteOperation, lock_tenant_for_write,
-};
+use crate::{Caller, SpaceAccessError, SpaceRole, Write, WriteOperation, lock_tenant_for_write};
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(crate) enum ArchiveRule {
@@ -91,7 +89,7 @@ pub(super) async fn open_space_for_visibility_change(
 pub(crate) async fn space_hold_at<C: sea_orm::ConnectionTrait>(
     connection: &C,
     space: &space::Model,
-) -> Result<Option<SpaceHold>, sea_orm::DbErr> {
+) -> Result<Option<space_hold::Model>, sea_orm::DbErr> {
     Ok(
         active_space_holds(connection, [(space.tenant_id, space.id)])
             .await?
@@ -165,7 +163,7 @@ async fn visible_hold_refusal(
     write: &Write<'_>,
     caller: &Caller,
     ids: &[Uuid],
-    holds: &HashMap<Uuid, SpaceHold>,
+    holds: &HashMap<Uuid, space_hold::Model>,
 ) -> Result<(), SpaceAccessError> {
     let blocked: Vec<_> = ids
         .iter()
@@ -177,7 +175,9 @@ async fn visible_hold_refusal(
     Err(blocked
         .iter()
         .find(|id| roles.contains_key(id))
-        .map_or(SpaceAccessError::NotFound, |id| holds[id].refusal()))
+        .map_or(SpaceAccessError::NotFound, |id| {
+            holds[id].refusal(&write.state().settings().catalogs)
+        }))
 }
 
 /// Checks a space loaded under a tenant lock that excludes archive and restore.
@@ -185,7 +185,7 @@ pub(super) fn open_locked_space(
     write: &Write<'_>,
     tenant: &str,
     space: &space::Model,
-    active_hold: Option<&SpaceHold>,
+    active_hold: Option<&space_hold::Model>,
     entry: SpaceEntry,
 ) -> Result<(), SpaceAccessError> {
     if Some(space.tenant_id) != stored_id(tenant) {
@@ -206,7 +206,7 @@ pub(super) fn open_locked_space(
     if let Some(hold) = active_hold
         && !allows_held(write.current_operation(), entry)
     {
-        return Err(hold.refusal());
+        return Err(hold.refusal(&write.state().settings().catalogs));
     }
     write.mark_space_open(space.id)?;
     Ok(())

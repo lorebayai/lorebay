@@ -41,7 +41,7 @@ use crate::entity::{space, space_goal, space_person_request, space_task};
 use crate::messages;
 use crate::repository::{
     GoalRepository, MemberRepository, PersonRepository, PersonRequestRepository, SpaceRepository,
-    TaskRepository,
+    SpaceSlugRepository, TaskRepository,
 };
 use crate::{
     ActorChannel, CallTarget, Caller, HostRequestKind, HostTarget, LibraryState, RequestAudience,
@@ -583,12 +583,12 @@ async fn space_record_destination(
         .map_err(anyhow::Error::from)?
         .remove(tenant_id)
         .ok_or(PersonRequestError::NotFound)?;
-    let space = SpaceRepository::builder()
+    let space = SpaceSlugRepository::builder()
         .connection(transaction)
         .build()
-        .identities(tenant_id, &[space_id])
+        .current(&space_id.to_string())
         .await?
-        .remove(&space_id)
+        .filter(|space| space.tenant_id.to_string() == tenant_id)
         .ok_or(PersonRequestError::NotFound)?;
     Ok(format!(
         "{}/{segment}/{record_key}",
@@ -1027,7 +1027,7 @@ async fn control_words(
     let space = SpaceRepository::builder()
         .connection(transaction)
         .build()
-        .identities(&caller.tenant_id, &[space_id])
+        .identities(&caller.tenant_id, &[space_id], &state.settings().catalogs)
         .await?
         .remove(&space_id)
         .ok_or(PersonRequestError::NotFound)?;

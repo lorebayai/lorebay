@@ -153,7 +153,7 @@ async fn lock_leave_target(
         .ok_or(SpaceAccessError::NotFound)?;
     let space = open_space(write, target.space_id, SpaceEntry::Target(authorized.role)).await?;
     if let Some(hold) = space_hold_at(transaction, &space).await? {
-        return Err(hold.refusal().into());
+        return Err(hold.refusal(&write.state().settings().catalogs).into());
     }
     super::keep_an_owner(transaction, &caller.tenant_id, &target, None).await?;
     Ok((target, account, space_name))
