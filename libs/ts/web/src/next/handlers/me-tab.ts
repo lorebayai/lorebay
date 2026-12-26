@@ -46,13 +46,10 @@ export async function GET(): Promise<Response> {
       );
     }
     if (devices) {
-      const t = await getTranslations();
       const liveBrowsers = devices.filter(
         (device) => device.current || device.session !== null,
       ).length;
-      summaries.sessions = t("web.shell.meSheet.activeBrowsers", {
-        count: liveBrowsers,
-      });
+      summaries.sessionCount = liveBrowsers;
     }
     if (Object.keys(summaries).length > 0) {
       payload.summaries = summaries;

@@ -492,6 +492,7 @@ function HomeScenario({
     })),
     namespace: personalStates.includes(state)
       ? {
+          id: world.me.personal,
           name: world.me.name,
           initial: world.me.initial,
           href: routePath("namespace", { namespace: world.me.personal }),

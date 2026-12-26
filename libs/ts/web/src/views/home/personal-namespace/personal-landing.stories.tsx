@@ -665,6 +665,7 @@ function LostAccessLanding({
   const frame = {
     ...noSpacesFrame,
     namespace: {
+      id: world.me.personal,
       name: `${world.me.name}'s org`,
       person: world.me.name,
       initial: world.me.initial,

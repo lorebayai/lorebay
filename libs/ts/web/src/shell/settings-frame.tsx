@@ -199,7 +199,7 @@ export function SettingsFrame({
   const namespaceSettingsLabel = t("web.shell.frame.namespaceSettings", {
     name: namespace.name,
   });
-  const namespaceScope = namespace.id ?? namespace.href;
+  const namespaceScope = namespace.id;
   const [visit, setVisit] = useState<{
     index: SettingsIndex | null;
     scope: string;

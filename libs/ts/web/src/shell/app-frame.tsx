@@ -189,7 +189,7 @@ export interface AppFrameProps {
   frameDialogs?: ReactNode;
   rail?: readonly Area[];
   namespace: {
-    id?: string;
+    id: string;
     name: string;
     /** The person whose own org this is; a short label cuts this name alone. */
     person?: string;
@@ -409,10 +409,11 @@ const spaceIcons = new Map([
 
 const spaceTones = { 1: "tint-1", 2: "tint-2", 3: "tint-3" } as const;
 
-// The rail has room for a first name only; keep non-Latin names whole.
+// The rail has room for a first name only; keep non-Latin or mixed-script names whole.
 function shortName(name: string) {
-  const first = name.split(" ")[0] ?? name;
-  return /^[\p{Script=Latin}\p{Mark}'’-]+$/u.test(first) ? first : name;
+  return /^[\p{Script=Latin}\p{Mark}\s'’-]+$/u.test(name)
+    ? (name.split(" ")[0] ?? name)
+    : name;
 }
 
 function isPlainClick(event: MouseEvent) {
@@ -1178,6 +1179,7 @@ export function AppFrame({
       >
         <MenuTrigger
           ref={compact ? phoneNamespaceTrigger : desktopNamespaceTrigger}
+          data-namespace-menu-trigger=""
           aria-label={t("web.shell.frame.namespaceMenu", {
             initial: namespace.initial,
             name: namespace.name,
@@ -1195,6 +1197,7 @@ export function AppFrame({
           {namespace.settingsHref && (
             <MenuItem
               label={settingsLabel}
+              data-namespace-settings=""
               render={<a href={namespace.settingsHref} />}
             >
               <Icon icon={Settings} />

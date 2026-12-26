@@ -500,7 +500,7 @@ export function useJoinControl({
           targets,
           target,
           connected: connectedTool !== null,
-          connectedToolCode: connectedTool,
+          connectedToolCode: connectedTool ?? undefined,
           connectedTool: connectedTool
             ? joinToolLabel(connectedTool, t)
             : undefined,
@@ -520,6 +520,7 @@ export function useJoinControl({
             view,
             tools,
             tool: activeTool,
+            connectedToolCode: connectedTool ?? undefined,
             plugin: offeredUnder(toolId ?? connectedTool),
             connection: shownConnection,
             ownServer,

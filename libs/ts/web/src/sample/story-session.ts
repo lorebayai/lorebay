@@ -463,6 +463,7 @@ function useOwnedSpaceStorySession(
   );
   const viewerName = personalIdentity?.viewer.name ?? world.me.name;
   const personalNamespace = {
+    id: namespace,
     slug: namespace,
     name: `${viewerName}'s org`,
     person: viewerName,

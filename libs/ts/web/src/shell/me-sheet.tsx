@@ -25,6 +25,7 @@ const meTabDataSchema = z.object({
     .object({
       notifications: z.string().optional(),
       sessions: z.string().optional(),
+      sessionCount: z.number().int().nonnegative().optional(),
     })
     .optional(),
 });
@@ -281,16 +282,19 @@ const graphemeSegmenter = new Intl.Segmenter(undefined, {
 });
 
 function avatarInitials(name: string): string {
-  return name
-    .trim()
+  const trimmed = name.trim();
+  if (!trimmed) return "";
+  const firstGrapheme = (word: string) =>
+    graphemeSegmenter.segment(word)[Symbol.iterator]().next().value?.segment ??
+    "";
+  if (!/^[\p{Script=Latin}\p{Mark}\s'’-]+$/u.test(trimmed)) {
+    return firstGrapheme(trimmed).toUpperCase();
+  }
+  return trimmed
     .split(/\s+/u)
     .filter(Boolean)
     .slice(0, 2)
-    .map(
-      (word) =>
-        graphemeSegmenter.segment(word)[Symbol.iterator]().next().value
-          ?.segment ?? "",
-    )
+    .map(firstGrapheme)
     .join("")
     .toUpperCase();
 }
@@ -453,7 +457,11 @@ export function MeSheet({
       </>
     ) : undefined;
   const sessionsSummary = personalLinks.sessions
-    ? (activeLive?.summaries?.sessions ?? summaries?.sessions)
+    ? activeLive?.summaries?.sessionCount !== undefined
+      ? t("web.shell.meSheet.activeBrowsers", {
+          count: activeLive.summaries.sessionCount,
+        })
+      : (activeLive?.summaries?.sessions ?? summaries?.sessions)
     : undefined;
   const notificationsSummary = personalLinks.notifications
     ? (activeLive?.summaries?.notifications ?? summaries?.notifications)

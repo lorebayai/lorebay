@@ -295,6 +295,7 @@ export const longKnowledgeChange = proposalNotice(
   },
   {
     namespace: {
+      id: longOrg.slug,
       name: longOrg.name,
       initial: longOrg.initial,
       href: routePath("namespace", { namespace: longOrg.slug }),

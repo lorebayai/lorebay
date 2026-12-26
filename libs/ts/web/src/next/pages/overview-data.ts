@@ -86,17 +86,17 @@ async function walk<Item>(
 }
 
 async function readWaiting(context: OverviewContext) {
-  const { t, namespace, space, nowMs } = context;
+  const { t, namespaceId, space, nowMs } = context;
   const timeZone = await readFrameTimeZone();
   const scope = {
     namespace: context.namespace,
-    namespaceId: context.namespaceId,
+    namespaceId,
     viewer: context.userId,
   };
   const format = formats(context.locale, timeZone);
   const rows = await walk((cursor) =>
     call(listSpaceRequestRows, {
-      namespace,
+      namespace: namespaceId,
       space: space.id,
       status: "pending",
       limit: 100,
@@ -305,7 +305,7 @@ const recordKindKeys: Readonly<Record<string, Parameters<Translate>[0]>> = {
 
 async function readActivity(context: OverviewContext) {
   const { items } = await call(listFeed, {
-    namespace: context.namespace,
+    namespace: context.namespaceId,
     space: context.space.id,
     kind: [],
     // The most rows any size draws.

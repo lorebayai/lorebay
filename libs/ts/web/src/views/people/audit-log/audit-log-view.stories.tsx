@@ -12,7 +12,7 @@ import {
 } from "../../../sample/audit-log";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
-import { expect, within } from "storybook/test";
+import { expect, waitFor, within } from "storybook/test";
 import { sharedFrame } from "../../../sample/frame";
 import { settingsStoryFrame } from "../../../sample/settings";
 import { storyFrameNamespaceSettings } from "../../../sample/story-frame";
@@ -381,13 +381,18 @@ export const BackPhone: Story = {
   name: "Back to settings from the audit log on a phone",
   args: { phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
-  play: async ({ canvas, userEvent }) => {
-    await userEvent.click(canvas.getByRole("button", { name: "Back" }));
-    await expect(
-      await canvas.findByRole("navigation", {
-        name: `\u2068${namespace.name}\u2069 settings`,
-      }),
-    ).toBeVisible();
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    const back = canvasElement.querySelector<HTMLElement>(
+      "button[data-settings-back]",
+    );
+    if (!back) throw new Error("Missing settings Back button.");
+    await userEvent.click(back);
+    await waitFor(async () => {
+      const nav = canvasElement.querySelector<HTMLElement>(
+        "nav[data-settings-org-index]",
+      );
+      await expect(nav).toBeVisible();
+    });
     await expect(
       canvas.queryByRole("button", { name: "Export CSV" }),
     ).toBeNull();

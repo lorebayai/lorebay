@@ -7,6 +7,7 @@ import { useRef, useState, type ReactNode } from "react";
 
 import type { SpaceLayoutAnswer } from "../../api/layouts";
 import { newIdempotencyKey, refusalText } from "../../shell/action-result";
+import type { WebMessageKey } from "../../../messages";
 import { saveLayoutFailed } from "../../views/spaces/spaces/space-overview/model";
 import type { SpaceLayout } from "../../views/spaces/spaces/space-layout-editor";
 import { saveLayoutAction } from "../actions/space-layout";
@@ -18,13 +19,18 @@ import {
   pageWidgets,
 } from "./overview-layout";
 
+type LayoutError = {
+  messageKey?: WebMessageKey;
+  detail?: string;
+};
+
 type Editing = {
   /** A new one starts the editor's draft over from `base`. */
   session: number;
   /** What the lead opened, or took with See theirs; a save is checked against its revision. */
   base: SpaceLayoutAnswer;
   conflict?: { title: string; revision: number; theirs: SpaceLayoutAnswer };
-  error?: string;
+  error?: LayoutError;
   locked?: boolean;
   saving?: boolean;
 };
@@ -113,7 +119,7 @@ export function useLayoutEditor({
       change({
         saving: false,
         conflict: undefined,
-        error: saveLayoutFailed(t),
+        error: {},
       });
       throw error;
     } finally {
@@ -129,7 +135,7 @@ export function useLayoutEditor({
       change({
         saving: false,
         conflict: undefined,
-        error: refusalText(t, result) ?? saveLayoutFailed(t),
+        error: { messageKey: result.messageKey, detail: result.detail },
         locked: lasting.some((code) => code === result.code),
       });
     }
@@ -183,7 +189,7 @@ export function useLayoutEditor({
           <>
             {editing?.error && (
               <Notice ref={reveal} tone="danger" role="alert">
-                {editing.error}
+                {refusalText(t, editing.error) ?? saveLayoutFailed(t)}
               </Notice>
             )}
             {tools}

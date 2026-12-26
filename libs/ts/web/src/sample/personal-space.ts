@@ -8,6 +8,7 @@ import { initialMemberState, type MemberState } from "./space-access";
 import type { SpaceData } from "./space-settings-story";
 
 export const personalSpaceNamespace = {
+  id: world.me.personal,
   name: `${world.me.name}'s org`,
   person: world.me.name,
   initial: world.me.initial,

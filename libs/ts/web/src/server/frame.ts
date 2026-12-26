@@ -65,8 +65,12 @@ function firstGrapheme(word: string): string {
 }
 
 function initials(name: string, limit: number): string {
-  return name
-    .trim()
+  const trimmed = name.trim();
+  if (!trimmed) return "";
+  if (!/^[\p{Script=Latin}\p{Mark}\s'’-]+$/u.test(trimmed)) {
+    return firstGrapheme(trimmed).toUpperCase();
+  }
+  return trimmed
     .split(/\s+/u)
     .filter(Boolean)
     .slice(0, limit)

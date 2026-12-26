@@ -3036,7 +3036,12 @@ function SpaceStoryRouteBody({
   const namespaceAccount = personal
     ? ownSpace
       ? session.personalNamespace
-      : { name: personalId, initial: viewer.initial, href: personalHref }
+      : {
+          id: personalId,
+          name: personalId,
+          initial: viewer.initial,
+          href: personalHref,
+        }
     : sharedFrame.namespace;
   const namespaceQuery = namespaceScope
     ? "?namespace=" + encodeURIComponent(namespaceScope)

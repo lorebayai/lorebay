@@ -952,6 +952,7 @@ export function PeopleAgentsStory({
       (ownsOrganization
         ? frame.namespace
         : {
+            id: personalSpaceNamespace.id,
             name: personalSpaceNamespace.name,
             person: personalSpaceNamespace.person,
             initial: world.me.initial,

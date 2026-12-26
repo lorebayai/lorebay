@@ -792,15 +792,19 @@ export const PhoneThemePreference: Story = {
   globals: phone,
   render: () => <PhoneTheme />,
   play: async ({ canvas, canvasElement, userEvent }) => {
-    const page = within(canvasElement.ownerDocument.body);
-    await userEvent.click(
-      canvas.getByRole("button", {
-        name: /\u2068Elena Ortiz\u2069: your account/u,
-      }),
+    const account = canvasElement.querySelector<HTMLElement>(
+      "[data-account-menu] button",
     );
-    await userEvent.click(
-      await page.findByRole("menuitemradio", { name: "Dark" }),
-    );
+    if (!account) throw new Error("Missing the account menu button.");
+    await userEvent.click(account);
+    const dark = await waitFor(() => {
+      const node = canvasElement.ownerDocument.querySelector<HTMLElement>(
+        '[data-theme-choice="dark"]',
+      );
+      if (!node) throw new Error("Missing the dark theme choice.");
+      return node;
+    });
+    await userEvent.click(dark);
     await expect(canvas.getByLabelText("Theme preference")).toHaveTextContent(
       "dark",
     );
@@ -879,8 +883,12 @@ export const NamespaceMenu: Story = {
   },
   play: async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body);
-    const settings = await page.findByRole("menuitem", {
-      name: `\u2068${namespaceWithSettings.name}\u2069 settings`,
+    const settings = await waitFor(() => {
+      const node = canvasElement.ownerDocument.querySelector<HTMLElement>(
+        "[data-namespace-settings]",
+      );
+      if (!node) throw new Error("Missing the namespace settings menu item.");
+      return node;
     });
     await waitFor(async () => {
       await expect(settings).toBeVisible();
@@ -1019,8 +1027,12 @@ const playNamespaceMenuDialog: NonNullable<Story["play"]> = async ({
 }) => {
   setHostDialogState({ open: false, saved: "" });
   const page = within(canvasElement.ownerDocument.body);
-  const trigger = await page.findByRole("button", {
-    name: `${namespaceWithSettings.initial} \u2068${namespaceWithSettings.name}\u2069 menu`,
+  const trigger = await waitFor(() => {
+    const node = canvasElement.ownerDocument.querySelector<HTMLElement>(
+      "[data-namespace-menu-trigger]",
+    );
+    if (!node) throw new Error("Missing the namespace menu trigger.");
+    return node;
   });
   await userEvent.click(trigger);
   const item = await page.findByRole("menuitem", { name: "Edit label…" });

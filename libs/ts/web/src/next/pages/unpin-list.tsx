@@ -9,6 +9,7 @@ import {
   refusalText,
   type ActionResult,
 } from "../../shell/action-result";
+import type { WebMessageKey } from "../../../messages";
 import { repinAction, unpinAction } from "../actions/space-layout";
 import { networkResult } from "./network-result";
 import type { OverviewAnswers } from "./overview-data";
@@ -24,6 +25,14 @@ const kindKeys = {
   "live-view": "web.spaces.unpin.kindLiveView",
 } as const;
 
+type PinError =
+  | string
+  | {
+      messageKey?: WebMessageKey;
+      detail?: string;
+      fallback: "web.spaces.unpin.failed" | "web.spaces.unpin.undoFailed";
+    };
+
 /** What this list has done to a pin, drawn over what the page last read. */
 type Row = {
   pin: OverviewAnswers["pins"][number];
@@ -33,7 +42,7 @@ type Row = {
   pending?: boolean;
   /** Undo is offered until then. */
   until?: number;
-  error?: string;
+  error?: PinError;
 };
 
 /** The pins a lead can take off the Overview, each at once and without waiting for Save. */
@@ -79,25 +88,38 @@ export function UnpinList({
     setChanged((current) => ({ ...current, [row.pin.id]: row }));
   }
 
+  function errorText(error: PinError | undefined): string | undefined {
+    if (error === undefined || typeof error === "string") return error;
+    return refusalText(t, error) ?? t(error.fallback);
+  }
+
   /** The write's value once it is done; a refusal stands in the row. */
   async function answer<T>(
     row: Row,
-    unanswered: string,
+    fallback: "web.spaces.unpin.failed" | "web.spaces.unpin.undoFailed",
     said: "web.spaces.unpin.stillPinned" | "web.spaces.unpin.notRestored",
     write: () => Promise<ActionResult<T>>,
   ) {
     // The row keeps its Undo only where trying again can help.
-    const refuse = (reason: string, final = false) => {
-      change({ ...row, until: final ? undefined : row.until, error: reason });
+    const refuse = (error: PinError, final = false) => {
+      change({ ...row, until: final ? undefined : row.until, error });
       if (closed.current)
-        say(t(said, { name: `\u2068${row.pin.title}\u2069`, reason }));
+        say(
+          t(said, {
+            name: `\u2068${row.pin.title}\u2069`,
+            reason: errorText(error) ?? t(fallback),
+          }),
+        );
     };
     const result = await networkResult(write).catch((thrown: unknown) => {
-      refuse(unanswered);
+      refuse({ fallback });
       throw thrown;
     });
     if (result.ok) return result;
-    refuse(refusalText(t, result) ?? unanswered, result.code !== "unavailable");
+    refuse(
+      { messageKey: result.messageKey, detail: result.detail, fallback },
+      result.code !== "unavailable",
+    );
   }
 
   async function unpin({ pin }: Pick<Row, "pin">, at: number) {
@@ -105,7 +127,7 @@ export function UnpinList({
     const input = { ...scope, record: pin.id, idempotencyKey: newKey() };
     const said = "web.spaces.unpin.stillPinned";
     const write = () => unpinAction(input);
-    if (!(await answer({ pin, at }, t("web.spaces.unpin.failed"), said, write)))
+    if (!(await answer({ pin, at }, "web.spaces.unpin.failed", said, write)))
       return;
     const until = undoEnd();
     change({ pin, at, unpinned: true, until });
@@ -138,7 +160,7 @@ export function UnpinList({
     };
     const done = await answer(
       { pin, at, unpinned: true, until },
-      t("web.spaces.unpin.undoFailed"),
+      "web.spaces.unpin.undoFailed",
       "web.spaces.unpin.notRestored",
       () => repinAction(input),
     );
@@ -164,7 +186,7 @@ export function UnpinList({
               pinned: !unpinned,
               pending,
               undoUntil: until,
-              error,
+              error: errorText(error),
             },
       )}
       onPinnedChange={(id, pinned) => {

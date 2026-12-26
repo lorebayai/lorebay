@@ -105,18 +105,21 @@ export type JoinTool = Tool;
 export type ToolConnection =
   "ready" | "admin" | "waiting" | "expired" | "connected" | "linked" | "shown";
 
-function connectedWords(label?: string): string {
-  if (!label || label === "Other compatible tool") return "Connected";
+function connectedWords(label?: string, code?: string): string {
+  if (code === "other" || !label || label === "Other compatible tool")
+    return "Connected";
   return `${label} is connected`;
 }
 
 function ConnectedLine({
   label,
+  code,
   words,
   status = false,
   ref,
 }: {
   label?: string;
+  code?: string;
   words?: string;
   status?: boolean;
   ref?: Ref<HTMLParagraphElement>;
@@ -129,7 +132,7 @@ function ConnectedLine({
       tabIndex={ref ? -1 : undefined}
     >
       <Check size={18} aria-hidden="true" />
-      {words ?? connectedWords(label)}
+      {words ?? connectedWords(label, code)}
     </p>
   );
 }
@@ -143,6 +146,7 @@ export interface JoinCardProps {
   namespace: string;
   connected: boolean;
   connectedTool?: string;
+  connectedToolCode?: string;
   offline: boolean;
   primary?: boolean;
   phone: boolean;
@@ -444,6 +448,7 @@ export function JoinCard(props: JoinCardProps) {
     target,
     connected,
     connectedTool,
+    connectedToolCode,
     phone,
     offline,
     onConnect,
@@ -469,7 +474,7 @@ export function JoinCard(props: JoinCardProps) {
             state: connected ? "done" : "current",
             title: "Connect your tool",
             children: connected ? (
-              <ConnectedLine label={connectedTool} />
+              <ConnectedLine label={connectedTool} code={connectedToolCode} />
             ) : (
               <Button
                 size={phone ? "touch" : "lg"}
@@ -953,13 +958,18 @@ function WaitingStatus({
 /** A tool that's connected: the prompt to paste, and the way back to its message. */
 function ConnectedBlock({
   label,
+  code,
   messageTool,
   ...props
-}: JoinFlowProps & { label?: string; messageTool?: MessageToolId }) {
+}: JoinFlowProps & {
+  label?: string;
+  code?: string;
+  messageTool?: MessageToolId;
+}) {
   const { target, phone, offline, onShowMessage } = props;
   return (
     <div className={styles.stack}>
-      <ConnectedLine status label={label} />
+      <ConnectedLine status label={label} code={code} />
       <SpacePicker {...props} />
       <JoinPrompt
         key={target.prompt}
@@ -1279,7 +1289,9 @@ export function JoinFlow(props: JoinFlowProps) {
   const connectView = view === "connect";
   // A person already connected gets the prompt until they pick a tool.
   const connectedPrompt = !connectView && !tool && props.connected;
-  const linked = tools.find(({ label }) => label === props.connectedTool);
+  const linked =
+    tools.find(({ id }) => id === props.connectedToolCode) ??
+    tools.find(({ label }) => label === props.connectedTool);
   return (
     <AgentPane
       title={
@@ -1298,6 +1310,7 @@ export function JoinFlow(props: JoinFlowProps) {
             <ConnectedBlock
               {...props}
               label={props.connectedTool}
+              code={props.connectedToolCode}
               messageTool={linked?.kind === "message" ? linked.id : undefined}
             />
             <ConnectAnother
