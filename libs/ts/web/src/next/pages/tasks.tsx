@@ -1,5 +1,4 @@
 import { host } from "@host";
-import { redirect } from "next/navigation";
 import { getLocale, getTranslations } from "next-intl/server";
 import { pageTitleMetadata } from "../page-metadata";
 
@@ -10,7 +9,8 @@ import { requestAddress } from "../../server/address";
 import { call } from "../../server/caller";
 import { readDiscovery } from "../../server/discovery";
 import { gate } from "../../server/gate";
-import { readMemberById, readMemberByUsername } from "../../server/people-data";
+import { redirectWithPageQuery } from "../../server/page-routes";
+import { readAllPeople, readMemberById } from "../../server/people-data";
 import { endSessionOnRefusal } from "../../server/session";
 import { viewStateKey } from "../../shell/route-navigation";
 import { slotContext } from "../../slots";
@@ -95,6 +95,17 @@ const canonicalId = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/u;
 const idShaped =
   /^(?:urn:uuid:)?\{?[\da-f]{8}-?(?:[\da-f]{4}-?){3}[\da-f]{12}\}?$/iu;
 
+async function readTaskPersonByUsername(namespace: string, username: string) {
+  const matches = (await readAllPeople(namespace)).filter(
+    (person) => person.username === username,
+  );
+  // Core accepts the active holder or an unambiguous former holder.
+  return (
+    matches.find(({ removed_at }) => removed_at === null) ??
+    (matches.length === 1 ? matches[0] : undefined)
+  );
+}
+
 // Each row of a list filtered by a person names them, so only an empty one asks.
 async function readChosenPerson(
   namespace: string,
@@ -107,7 +118,7 @@ async function readChosenPerson(
   if (row) return { value: row.person_id, label: row.person };
   const legacy = !idShaped.test(value);
   const lookup = legacy
-    ? readMemberByUsername(namespace, value)
+    ? readTaskPersonByUsername(namespace, value)
     : canonicalId.test(value)
       ? readMemberById(namespace, value)
       : undefined;
@@ -181,8 +192,10 @@ async function TasksPage({
   redirectToCurrentSpace(address, "tasks", await params, space);
   if (chosenPerson?.value && query.person !== chosenPerson.value) {
     const target = new URL(address, host.bases.web);
-    target.searchParams.set("person", chosenPerson.value);
-    redirect(target.pathname + target.search);
+    target.search = new URLSearchParams({
+      person: chosenPerson.value,
+    }).toString();
+    redirectWithPageQuery(host.bases.web, target.href, address);
   }
   return (
     <>

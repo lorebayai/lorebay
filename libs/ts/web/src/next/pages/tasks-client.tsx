@@ -106,9 +106,10 @@ function listAddress(query: TasksQuery): TasksListAddress {
   };
 }
 
-function queryFromAddress(next: TasksListAddress) {
+function queryFromAddress(next: TasksListAddress, unresolvedPerson?: string) {
   const { agent, sponsor, status, mine, group } = next.filters;
-  const person = sponsor?.at(-1);
+  // Clear all drops the sponsor field from the draft, even if another filter is then chosen.
+  const person = sponsor?.at(-1) ?? (sponsor ? unresolvedPerson : undefined);
   const state = status?.at(-1);
   return tasksQuery({
     q: next.query,
@@ -239,9 +240,15 @@ export function TasksClient({
       ? chosenPerson
       : known.get(optimistic.person)
     : undefined;
+  const unresolvedPerson =
+    optimistic.person === query.person && !chosenPerson?.value
+      ? optimistic.person
+      : undefined;
   const address = {
-    // The page names an old address's person by ID, which the filter ticks.
-    ...listAddress({ ...optimistic, person: chosen?.value }),
+    ...listAddress({
+      ...optimistic,
+      person: unresolvedPerson ? undefined : optimistic.person,
+    }),
     query: searchDraft.value,
     record: openTask,
   };
@@ -256,7 +263,10 @@ export function TasksClient({
     if (draft !== searchDraft.value)
       setSearchDraft({ ...searchDraft, value: draft });
     const keyword = keywordCharacter.test(draft) ? draft : "";
-    const updated = queryFromAddress({ ...next, query: keyword });
+    const updated = queryFromAddress(
+      { ...next, query: keyword },
+      unresolvedPerson,
+    );
     const search = searchParams(updated).toString();
     if (search === searchParams(optimistic).toString()) return;
     clearKeptRecord();
@@ -332,10 +342,12 @@ export function TasksClient({
   const state = paging?.kind === "offline" ? "offline" : "ready";
   const personField: FilterField = {
     id: "sponsor",
-    label: taskFilterLabel(t, "sponsor"),
+    label: unresolvedPerson
+      ? t("web.tasks.listFilters.personName", {
+          name: isolate(chosenPerson?.label ?? unresolvedPerson),
+        })
+      : taskFilterLabel(t, "sponsor"),
     single: true,
-    triggerLabel:
-      !chosen?.value && chosen?.label ? isolate(chosen.label) : undefined,
     options: chosen?.value ? [{ ...chosen, value: chosen.value }] : [],
     find: peopleFind(findSpacePeople(webBase, scene, known)),
   };

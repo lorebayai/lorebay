@@ -44,7 +44,8 @@
   "listFilters": {
     "mine": "Mine",
     "workingOrWaiting": "Working or waiting",
-    "unknownPerson": "Unknown person"
+    "unknownPerson": "Unknown person",
+    "personName": "For {name}"
   },
   "list": {
     "view": "Task view",
@@ -95,10 +96,9 @@
     "subtasks": "{count, plural, one {# sub-task} other {# sub-tasks}}",
     "foldedResults": "{count, plural, one {# result from {agent}} other {# results from {agent}}}",
     "viewVersion": "View v{version, number}",
-    "canceledCount": "{count, number} canceled",
-    "doneCount": "{count, number} done",
-    "foldedCount": "{count, number} {group, select, planned {planned} other {done}}",
-    "batch": "{agent} planned {count, number} for {target}, {started, number} started, {remaining, number} to start",
+    "canceledCount": "{count, plural, one {# canceled} other {# canceled}}",
+    "doneCount": "{count, plural, one {# done} other {# done}}",
+    "batch": "{agent} planned {count, plural, one {#} other {#}} for {target}, {started, plural, one {# started} other {# started}}, {remaining, plural, one {# to start} other {# to start}}",
     "thisSpace": "this space",
     "checked": "{passed, number} of {total, number} checked",
     "active": "Active",
@@ -107,7 +107,8 @@
     "moreDone": "More done",
     "moreInInbox": "More in the Inbox",
     "unfiled": "Unfiled",
-    "origin": "{origin, select, planned {Planned} other {Started}}"
+    "origin": "{origin, select, planned {Planned} other {Started}}",
+    "plannedCount": "{count, plural, one {# planned} other {# planned}}"
   },
   "groups": {
     "name": "{group, select, waiting {Waiting on people} review {To review} failed {Failed or quiet} returned {Returned} working {Working} planned {Planned} done {Done} other {Canceled}}"
@@ -123,8 +124,8 @@
   "fold": {
     "count": "<label></label><number> · {count, number}</number>",
     "fewer": "Show fewer",
-    "oldest": "+ {count, number} more, oldest first",
-    "more": "+ {count, number} more"
+    "oldest": "{count, plural, one {+ # more, oldest first} other {+ # more, oldest first}}",
+    "more": "{count, plural, one {+ # more} other {+ # more}}"
   },
   "people": {
     "find": "Find a person",

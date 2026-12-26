@@ -1,4 +1,4 @@
-import { expect, userEvent, within } from "storybook/test";
+import { expect, userEvent, waitFor } from "storybook/test";
 import { refuseClipboard } from "../../../../sample/story-clipboard";
 import { SpaceOverviewStory } from "../../../../sample/space-overview-story";
 import type { Meta, StoryObj } from "@storybook/react-vite";
@@ -454,13 +454,21 @@ export const LiveNowTasksPanelPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
+async function copyRefusedPrompt(scope: HTMLElement, expected: RegExp) {
+  const button = scope.querySelector<HTMLElement>('[data-copy-state="idle"]');
+  if (!button) throw new Error("Copy control is missing");
+  await userEvent.click(button);
+  await waitFor(async () => {
+    const fallback = scope.querySelector('pre[role="region"]');
+    await expect(fallback).toHaveTextContent(expected);
+  });
+}
+
 function copyListPrompt(expected: RegExp): NonNullable<Story["play"]> {
   return async ({ canvasElement }) => {
-    const page = within(canvasElement.ownerDocument.body);
-    await userEvent.click(await page.findByTestId("task-prompt"));
-    await expect(
-      await page.findByTestId("task-prompt-fallback"),
-    ).toHaveTextContent(expected);
+    const list = canvasElement.querySelector<HTMLElement>("[data-task-list]");
+    if (!list) throw new Error("Task list is missing");
+    await copyRefusedPrompt(list, expected);
   };
 }
 
@@ -483,11 +491,11 @@ export const SelectedTaskPromptCopyRefused: Story = {
   args: { state: "failed-sponsor" },
   beforeEach: refuseClipboard,
   async play({ canvasElement }) {
-    const page = within(canvasElement.ownerDocument.body);
-    await userEvent.click(await page.findByTestId("selected-task-prompt"));
-    await expect(
-      await page.findByTestId("selected-task-prompt-fallback"),
-    ).toHaveTextContent(/Start a new task linked to/u);
+    const record = canvasElement.querySelector<HTMLElement>(
+      "[data-record-pinned]",
+    );
+    if (!record) throw new Error("Pinned task is missing");
+    await copyRefusedPrompt(record, /Start a new task linked to/u);
   },
 };
 

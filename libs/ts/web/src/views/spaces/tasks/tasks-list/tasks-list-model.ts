@@ -96,6 +96,7 @@ export type Task = {
   canceledReason?: string;
   canceledAt?: number;
   blocker?: string;
+  quietFlag?: string | null;
   sponsorQuestion?: string;
   ownAgentAcceptance?: boolean;
   /** A finished result the reader hasn't opened, kept in view with Done. */

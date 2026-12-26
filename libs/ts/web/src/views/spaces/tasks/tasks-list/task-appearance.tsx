@@ -101,12 +101,21 @@ export function statusWord(
   return stylesFor[task.status].word;
 }
 
+export function taskQuietWords(task: Task) {
+  if (task.status !== "quiet") return undefined;
+  return (
+    (task.quietFlag === undefined ? task.reason : task.quietFlag) || undefined
+  );
+}
+
 export function localizedStatus(
   t: Translate,
   task: Task,
   reader?: string,
   readerId?: string,
 ) {
+  const quiet = taskQuietWords(task);
+  if (quiet) return quiet;
   if (task.status === "waiting") {
     if (isWaitingOnReader(task, reader, readerId))
       return t("web.tasks.appearance.waitingYou");
@@ -154,9 +163,10 @@ export function TaskAgent(props: ComponentProps<typeof Agent>) {
 }
 
 export function taskFirstName(name: string) {
-  return /[\p{Letter}&&\P{Script=Latin}]/v.test(name)
-    ? name
-    : (name.split(" ")[0] ?? name);
+  return /[\p{Letter}&&\p{Script=Latin}]/v.test(name) &&
+    !/[\p{Letter}&&\P{Script=Latin}]/v.test(name)
+    ? (name.split(" ")[0] ?? name)
+    : name;
 }
 
 export function spokenAgent(t: Translate, { agent, agentInfo }: Task) {

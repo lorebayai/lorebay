@@ -1,6 +1,7 @@
 "use client";
 
 import { useFormats } from "@lorebay/ui/format";
+import { LtrValue } from "@lorebay/ui/ltr-value";
 import type { Translate } from "@lorebay/ui/messages";
 import { matchesFoldedText } from "@lorebay/ui/format";
 import { useTranslations } from "#translator";
@@ -85,6 +86,7 @@ import {
   taskTone,
   spokenAgent,
   taskFirstName,
+  taskQuietWords,
   taskStatusLabel,
 } from "./task-appearance";
 import { localizedPeopleFind } from "./people-find";
@@ -294,7 +296,6 @@ function TaskPromptAction({
           </Button>
         )
       }
-      testId="task-prompt"
       fallbackLabel={t("web.tasks.list.copyFallback")}
       fallbackClassName={render ? css.headerFallback : css.promptFallback}
       render={render}
@@ -414,11 +415,11 @@ function filterValue(task: Task, key: FilterKey) {
     case "group":
       return task.group;
     case "status":
-      return task.status === "waiting" && task.waiterId
-        ? "waiting:" + task.waiterId
-        : task.status === "delivered"
-          ? "done"
-          : task.status;
+      if (task.status === "waiting" && task.waiterId)
+        return "waiting:" + task.waiterId;
+      if (task.status === "waiting" && task.waiter)
+        return "waiting-task:" + task.id;
+      return task.status === "delivered" ? "done" : task.status;
     case "vendor":
       return task.agentInfo?.harness;
     case "origin":
@@ -433,29 +434,26 @@ function filterValue(task: Task, key: FilterKey) {
       return task.age;
   }
 }
-function filterOptionLabel(
-  t: Translate,
-  key: FilterKey,
-  value: string,
-  task: Task,
-) {
+function filterOptionLabel(t: Translate, key: FilterKey, task: Task) {
   switch (key) {
     case "goal":
       return (
         task.goalLabel ??
-        (value === "Unfiled" ? t("web.tasks.list.unfiled") : undefined)
+        (filterValue(task, key) === "Unfiled"
+          ? t("web.tasks.list.unfiled")
+          : undefined)
       );
     case "group":
       return groupLabel(t, task.group);
     case "status":
     case "review":
-      return value.startsWith("waiting:") && task.waiter
+      return task.status === "waiting" && task.waiter
         ? t("web.tasks.appearance.waitingFor", {
             name: `\u2068${task.waiter}\u2069`,
           })
         : taskStatusLabel(t, task.status);
     case "origin":
-      return t("web.tasks.list.origin", { origin: value });
+      return t("web.tasks.list.origin", { origin: task.origin ?? "" });
     case "quiet":
     case "blocked":
     case "incomplete":
@@ -585,8 +583,10 @@ function rowReason(t: Translate, task: Task) {
       });
     return task.reviewReason ?? task.reason;
   }
-  if (task.status === "quiet")
-    return task.reason || task.checkpoint?.headline || "";
+  if (task.status === "quiet") {
+    const reason = task.checkpoint?.headline ?? task.reason;
+    return reason === taskQuietWords(task) ? "" : reason;
+  }
   return task.reason;
 }
 function RecordTitle({ task }: { task: Task }) {
@@ -820,6 +820,7 @@ function ScopedTasksList(props: TasksListViewProps) {
     className: css.page,
     "data-phone": phone || undefined,
     "data-presentation": props.presentation ?? "page",
+    "data-task-list": "",
   };
   const page = useRef<HTMLElement>(null);
   const noMatches = useRef<HTMLDivElement>(null);
@@ -997,6 +998,7 @@ function ScopedTasksList(props: TasksListViewProps) {
     );
   }
   function taskRecordRow(task: Task) {
+    const reason = rowReason(t, task);
     return (
       <Row
         key={task.key}
@@ -1008,13 +1010,13 @@ function ScopedTasksList(props: TasksListViewProps) {
           </>
         }
         reason={
-          <span className={css.taskReason}>
-            {keepTogether(rowReason(t, task))}
-          </span>
+          reason && (
+            <span className={css.taskReason}>{keepTogether(reason)}</span>
+          )
         }
         wrapReason
         status={localizedStatus(t, task, reader, readerId)}
-        age={task.age}
+        age={taskQuietWords(task) ? undefined : task.age}
         tone={taskTone(task)}
         selected={selected?.key === task.key}
         kept={selected?.key !== task.key && keptTask === task.key}
@@ -1044,7 +1046,7 @@ function ScopedTasksList(props: TasksListViewProps) {
             label: taskFilterLabel(t, id),
             options: Array.from(filterExamples(tasks, id), ([value, task]) => ({
               value,
-              label: filterOptionLabel(t, id, value, task),
+              label: filterOptionLabel(t, id, task),
               count: tasks.filter((task) =>
                 matches(task, { [id]: [value] }, search, goalKeys),
               ).length,
@@ -1210,9 +1212,9 @@ function ScopedTasksList(props: TasksListViewProps) {
                   </>
                 }
                 leading={<TaskAgent name={task.agent} {...task.agentInfo} />}
-                reason={task.reason}
+                reason={rowReason(t, task)}
                 status={localizedStatus(t, task, reader, readerId)}
-                age={task.age}
+                age={taskQuietWords(task) ? undefined : task.age}
                 tone={taskTone(task)}
               />
             ))}
@@ -1390,7 +1392,7 @@ function ScopedTasksList(props: TasksListViewProps) {
         <Group
           key={key}
           title={groupLabel(t, "done")}
-          count={past ? undefined : format.number(count)}
+          count={past ? undefined : count}
         >
           {unopened.map(row)}
           {restCount > 0 && (
@@ -1433,7 +1435,7 @@ function ScopedTasksList(props: TasksListViewProps) {
           (task) => task.agentInfo?.harness === burst.agentInfo?.harness,
         );
         return (
-          <Group key={key} title={heading(key)} count={format.number(count)}>
+          <Group key={key} title={heading(key)} count={count}>
             <RowGroup>
               <TaskFold
                 label={t("web.tasks.list.batch", {
@@ -1466,7 +1468,12 @@ function ScopedTasksList(props: TasksListViewProps) {
               ? JSON.stringify([key, shortcutOpen, stateSelected, servedSearch])
               : key
           }
-          label={t("web.tasks.list.foldedCount", { count, group: key })}
+          label={t(
+            key === "planned"
+              ? "web.tasks.list.plannedCount"
+              : "web.tasks.list.doneCount",
+            { count },
+          )}
           leading={<TaskMark task={first} />}
           defaultOpen={defaultOpen}
         >
@@ -1487,7 +1494,7 @@ function ScopedTasksList(props: TasksListViewProps) {
         <Group
           key={key}
           title={heading(key)}
-          count={format.number(Math.max(total ?? 0, review.length))}
+          count={Math.max(total ?? 0, review.length)}
           headingDetail={oldestWait(review, {
             more: hasMore,
             readerId,
@@ -1520,7 +1527,7 @@ function ScopedTasksList(props: TasksListViewProps) {
       );
     }
     return (
-      <Group key={key} title={heading(key)} count={format.number(count)}>
+      <Group key={key} title={heading(key)} count={count}>
         <PagedRows {...paging} />
       </Group>
     );
@@ -1537,7 +1544,9 @@ function ScopedTasksList(props: TasksListViewProps) {
       title={<RecordTitle task={selected} />}
       actions={
         <>
-          <small>{selected.key}</small>
+          <small>
+            <LtrValue>{selected.key}</LtrValue>
+          </small>
           {!unavailable && renderRecordActions?.(selected)}
         </>
       }
