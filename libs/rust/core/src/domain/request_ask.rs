@@ -16,9 +16,7 @@ use uuid::Uuid;
 
 use super::agent_waiting_list::audience_refusal;
 use super::control_members::member_name;
-use super::control_operations::{
-    self, ControlOperation, OwnSubject, PRIVATE_CHANGE_PROMPT, ResolveAsk, ResolvedAsk,
-};
+use super::control_operations::{self, ControlOperation, OwnSubject, ResolveAsk, ResolvedAsk};
 use super::key::{KeyKind, format_key};
 use super::people::people_names;
 use super::person_request_list::effective_requests;
@@ -531,7 +529,7 @@ fn prepare_control_words(
         values.insert(0, change);
         row.details = Some(serde_json::to_value(&values).map_err(anyhow::Error::from)?);
         values.clear();
-        row.prompt = Some(PRIVATE_CHANGE_PROMPT.into());
+        row.prompt = Some(message!(messages, "core-request-private-change").english());
     } else {
         row.prompt = Some(resolved.prompt);
     }
