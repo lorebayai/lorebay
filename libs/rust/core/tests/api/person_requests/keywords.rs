@@ -1,8 +1,8 @@
 use lorebay_core::{
     AskApproval, AskQuestion, AskedRequest, Caller, NewSpace, PageOptions, PersonRequestFilters,
-    PersonRequestSource, PersonRequestStatus, RequestDecline, SpaceRole, SpaceVisibility,
-    TaskEnding, TaskFinishInput, TaskResultDraft, TaskResultInput, ask_approval, ask_question,
-    create_space_as_owner, decline_request, finish_task, list_person_requests,
+    PersonRequestSource, PersonRequestStatus, RequestDecline, ReviewerRef, SpaceRole,
+    SpaceVisibility, TaskEnding, TaskFinishInput, TaskResultDraft, TaskResultInput, ask_approval,
+    ask_question, create_space_as_owner, decline_request, finish_task, list_person_requests,
     submit_person_request,
 };
 use serde_json::json;
@@ -57,7 +57,7 @@ async fn ask_keyword_requests(f: &Fixture) -> anyhow::Result<()> {
         json!({
             "question":"José", "options":[{"label":"Kraków"},{"label":"Elsewhere"}],
             "why":"Zürich", "meanwhile":"Ångström",
-            "if_no_answer":{"text":"Dvořák", "by":"2030-01-01T00:00:00Z"},
+            "if_no_answer":{"text":"Dvořák", "by":"2030-01-01T00:00:00.000Z"},
         }),
     )
     .await?;
@@ -71,6 +71,7 @@ async fn ask_keyword_requests(f: &Fixture) -> anyhow::Result<()> {
     let input = TaskFinishInput::builder()
         .result(Some(result))
         .review(Some(true))
+        .reviewer(Some(ReviewerRef::Id(f.person.person_id.clone())))
         .ending(TaskEnding::Done)
         .build();
     f.state
