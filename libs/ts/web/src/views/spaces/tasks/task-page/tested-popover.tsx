@@ -314,7 +314,8 @@ function CheckThis({ item, view }: { item: Tested; view: TaskView }) {
 
 function testedMeta(t: Translate, item: Tested): ReactNode {
   if (!item.who) return item.stateLine ?? t("web.tasks.taskReview.notRun");
-  const first = item.who.split(" ")[0] ?? item.who;
+  const first =
+    item.whoKind === "agent" ? item.who : (item.who.split(" ")[0] ?? item.who);
   const fallback = t("web.tasks.taskReview.testedMetaFallback", {
     state: item.state,
     first,

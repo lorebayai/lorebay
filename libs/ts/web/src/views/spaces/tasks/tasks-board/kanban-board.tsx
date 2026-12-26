@@ -117,7 +117,8 @@ function ColumnMark({
   currentReader: string;
   currentReaderId?: string;
 }) {
-  if (column.agent) return <Agent name={column.agent} />;
+  if (column.agent)
+    return <Agent name={column.agent} {...column.tasks[0]?.agentInfo} />;
   if (groupBy === "goal") {
     return column.id.toLowerCase() === "unfiled" ? null : (
       <Target className={css.goalMark} size={16} aria-hidden="true" />
@@ -150,14 +151,18 @@ export function CardAgent({
     agent?.tint === 2 ? "tint-2" : agent?.tint === 3 ? "tint-3" : "tint-1";
   return (
     <span className={css.cardAgent}>
-      <Tile size="sm" tone={tone} letter={Array.from(name)[0] ?? "?"} />
+      <Tile
+        size="sm"
+        tone={tone}
+        letter={Array.from(agent?.bareName ?? name)[0] ?? "?"}
+      />
       <span className={css.agentName} dir="auto">
         {name}
       </span>
       {agent?.harness && (
         <HarnessLogo
           harness={agent.harness}
-          namedBy={name}
+          namedBy={agent.bareName ?? name}
           presentation="nested"
         />
       )}

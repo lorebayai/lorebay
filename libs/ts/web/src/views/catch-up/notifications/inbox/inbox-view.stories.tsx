@@ -8,6 +8,8 @@ import {
   type InboxStoryState,
 } from "../../../../sample/inbox";
 import {
+  otherAgentUpdateActivity,
+  otherAgentUpdateTitle,
   relayedAnswerActivity,
   relayedAnswerId,
   relayedTakenBackVerdictActivity,
@@ -111,6 +113,32 @@ export const AllServerUpdatesPhone = {
   ...AllServerUpdates,
   ...scenario("all-server", true),
   name: "All · server updates · phone",
+};
+
+export const AllOtherAgent: Story = {
+  ...scenario("all-server"),
+  name: "All · another person's agent",
+  args: { state: "all-server", served: [otherAgentUpdateActivity()] },
+  play: async ({ canvas }) => {
+    const row = canvas
+      .getByText(otherAgentUpdateTitle, { selector: "strong", exact: true })
+      .closest("li");
+    if (!row) throw new Error("Expected a result row");
+    const { sponsor, agent } = taskQuestionAskers;
+    await expect(
+      within(row).getByTitle(
+        (text) =>
+          text.replace(/[\u2068\u2069]/gu, "") === `${sponsor}'s ${agent}`,
+      ),
+    ).toBeVisible();
+  },
+};
+
+export const AllOtherAgentPhone: Story = {
+  ...AllOtherAgent,
+  ...scenario("all-server", true),
+  name: "All · another person's agent · phone",
+  args: { ...AllOtherAgent.args, phone: true },
 };
 
 const taskRequests = taskRequestActivities();

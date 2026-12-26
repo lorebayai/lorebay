@@ -97,6 +97,7 @@ export function spaceActor(name: string): FileActor & {
   const tint = (zeroBased + 1) as 1 | 2 | 3;
   return {
     name,
+    bareName: name,
     agent: true,
     letter: Array.from(name)[0] ?? "",
     tint,

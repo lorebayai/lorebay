@@ -1,5 +1,8 @@
 import "server-only";
 
+import { agentName } from "../agent-name";
+import { requestAskerName } from "../tables/request-name";
+
 import { getLocale, getTranslations } from "next-intl/server";
 import type { Translate } from "@lorebay/ui/messages";
 import { formats } from "@lorebay/ui/format";
@@ -283,11 +286,17 @@ function mapWithdrawal(
   req: SpaceRequestDetail,
   timeZone: string,
   nowMs: number,
+  reader: string | undefined,
   item?: KnowledgeProposalItem,
 ): ProposalWithdrawal {
   const cause = withdrawalCause(t, req);
-  const agent =
-    item?.requester_agent_name ?? req.requester_agent_name ?? undefined;
+  const bareName = item?.requester_agent_name ?? req.requester_agent_name;
+  const sponsor =
+    req.asker.kind === "agent" &&
+    (!item?.requester_agent_name || item.requester_agent_id === req.asker.id)
+      ? req.asker.sponsor
+      : undefined;
+  const agent = bareName ? agentName(t, bareName, sponsor, reader) : undefined;
   const requester = item?.requested_by ?? req.requested_by;
   const rawActor = item?.decided_by ?? req.decided_by ?? undefined;
   const at = item?.decided_at ?? req.decided_at ?? undefined;
@@ -373,7 +382,8 @@ function waitingBar(
       : {}),
     ...(oneAsker
       ? {
-          actor: req.requester_agent_name ?? req.requested_by,
+          actor: requestAskerName(t, req, viewerPersonId),
+          bareName: req.requester_agent_name ?? undefined,
           agent: Boolean(req.requester_agent_name),
           harness: harnessOf(req),
         }
@@ -636,7 +646,7 @@ export async function readKnowledgeReviewData({
       (req.proposals.length > 0 &&
         req.proposals.every((p) => p.status === "withdrawn"));
     const withdrawal = withdrawn
-      ? mapWithdrawal(t, locale, req, timeZone, nowMs)
+      ? mapWithdrawal(t, locale, req, timeZone, nowMs, viewerPersonId)
       : undefined;
     const mine = whoseChange(req, viewerPersonId);
     const condition: ReviewProposal["condition"] = withdrawn
@@ -778,7 +788,17 @@ export async function readKnowledgeReviewData({
               }
             : {}),
         ...(!withdrawn && item.status === "withdrawn"
-          ? { withdrawn: mapWithdrawal(t, locale, req, timeZone, nowMs, item) }
+          ? {
+              withdrawn: mapWithdrawal(
+                t,
+                locale,
+                req,
+                timeZone,
+                nowMs,
+                viewerPersonId,
+                item,
+              ),
+            }
           : {}),
         revision: String(item.revision),
         ...(rights(item).mayTakeBack ? { mayTakeBack: true } : {}),
@@ -810,7 +830,8 @@ export async function readKnowledgeReviewData({
         ).at(0) ?? "knowledge",
       age,
       hours,
-      agent: req.requester_agent_name ?? req.requested_by,
+      agent: requestAskerName(t, req, viewerPersonId),
+      bareAgentName: req.requester_agent_name ?? undefined,
       harness: harnessOf(req),
       sponsor: req.requested_by,
       ...(person ? { person } : {}),

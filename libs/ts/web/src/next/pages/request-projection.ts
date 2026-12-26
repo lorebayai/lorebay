@@ -9,6 +9,7 @@ import {
 } from "../../api/requests";
 import {
   isAgentJoinRequest,
+  requestAskerName,
   knowledgeProposalName,
 } from "../../tables/request-name";
 import { isKnowledgeProposal } from "../../tables/request-notice";
@@ -140,6 +141,7 @@ function buildTarget(
   ctx: {
     webBase: string;
     namespace: string;
+    reader?: string;
     task?: { key: string; title: string };
   },
 ): Target {
@@ -204,7 +206,7 @@ function buildTarget(
   return spaceOnlyTarget(
     t,
     spaceId,
-    req.requester_agent_name ?? req.requested_by,
+    requestAskerName(t, req, ctx.reader),
     requestKind(req.kind),
   );
 }
@@ -415,9 +417,15 @@ export function projectFocusedRequest(
     : 0;
   const age = formats(ctx.locale).age(minutes);
 
-  const requesterName = req.requester_agent_name ?? req.requested_by;
+  const bareName = req.requester_agent_name;
+  const requesterName = requestAskerName(t, req, ctx.reader);
   const actor: KindActor = req.requester_agent_id
-    ? { name: requesterName, type: "agent", tint: 1 }
+    ? {
+        name: requesterName,
+        type: "agent",
+        tint: 1,
+        initial: Array.from(bareName ?? requesterName)[0],
+      }
     : { name: requesterName, type: "person" };
 
   const harness =
@@ -427,9 +435,8 @@ export function projectFocusedRequest(
         {
           kind: "agent",
           name: requesterName,
+          bareName: bareName ?? undefined,
           harness: harness ? { harness } : undefined,
-          forName:
-            req.requested_by !== requesterName ? req.requested_by : undefined,
         },
       ]
     : [{ kind: "text", text: requesterName }];
@@ -455,7 +462,7 @@ export function projectFocusedRequest(
   const words = req.words;
 
   const questionText = knowledgeProposal
-    ? knowledgeProposalName(t, req)
+    ? knowledgeProposalName(t, req, ctx.reader)
     : words && "question" in words
       ? words.question
       : words && "action" in words
@@ -612,13 +619,15 @@ export function projectFocusedRequest(
   }
 
   const key = req.key ?? undefined;
+  const asker = bareName ?? requesterName;
   const request: Request = {
     id: key ?? req.id,
     kind,
-    asker: requesterName,
+    asker,
+    askerLabel: requesterName,
     askerHarness: harness,
     askerSponsor:
-      req.requester_agent_id && req.requested_by !== requesterName
+      req.requester_agent_id && req.requested_by !== asker
         ? req.requested_by
         : undefined,
     age,

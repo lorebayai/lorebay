@@ -125,7 +125,7 @@ function waitingBody(
     others: rows.map(({ request, waitsOnId, href }) => ({
       id: request.id,
       preview: false,
-      agent: request.asker,
+      agent: request.askerLabel ?? request.asker,
       q: request.question,
       who: request.assignedTo || nobody,
       whoId: waitsOnId,
@@ -144,6 +144,7 @@ function waitingBody(
                   kind: "agent" as const,
                   agent: {
                     ...spaceActor(request.asker),
+                    name: request.askerLabel ?? request.asker,
                     harness: request.askerHarness,
                   },
                 },
@@ -178,7 +179,13 @@ function deadlinesBody(
     );
   const credit = ({ request }: (typeof due)[number]) =>
     request.askerId
-      ? { kind: "agent" as const, agent: spaceActor(request.asker) }
+      ? {
+          kind: "agent" as const,
+          agent: {
+            ...spaceActor(request.asker),
+            name: request.askerLabel ?? request.asker,
+          },
+        }
       : {
           kind: "person" as const,
           person: {
@@ -197,7 +204,11 @@ function deadlinesBody(
       title: request.question,
       spaceId: space.id,
       asker: request.askerId
-        ? { ...spaceActor(request.asker), kind: "agent" }
+        ? {
+            ...spaceActor(request.asker),
+            name: request.askerLabel ?? request.asker,
+            kind: "agent",
+          }
         : { kind: "person", name: request.asker },
       recipient: request.assignedTo || nobody,
       recipientId: waitsOnId,
