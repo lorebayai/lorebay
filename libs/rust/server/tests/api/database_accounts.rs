@@ -19,7 +19,7 @@ use lorebay_types::Secret;
 use reqwest::{Client, RequestBuilder, Response, StatusCode};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend};
 use serde_json::{Value, json};
-use tokio::task::JoinHandle;
+use tokio::task::{JoinHandle, yield_now};
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
@@ -307,7 +307,7 @@ async fn check_deleted_account_link(auth: &AuthState, client: &Client, internal:
             .unwrap()
             .is_empty()
         {
-            sleep(NOTICE_POLL).await;
+            yield_now().await;
         }
     })
     .await
