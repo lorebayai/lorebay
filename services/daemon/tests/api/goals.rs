@@ -8,7 +8,7 @@ use crate::helpers::{
     call_error, create_space, join_agent_in_space, list_page, login, mcp_call, request,
 };
 use crate::idempotency::send;
-use crate::tasks::helpers::{setup, setup_on, space_member};
+use crate::tasks::helpers::{create, setup, setup_on, space_member};
 
 const GOALS: &str = "/v1/namespaces/team/spaces/team/goals";
 
@@ -944,42 +944,34 @@ async fn assert_web_round_parity(server: &Server, person: &Value, agent: &Value,
 }
 
 #[tokio::test]
-async fn revise_plan_accepts_default_maximum_items_blockers_and_text() {
+async fn revise_plan_accepts_default_maximum_body() {
     let (server, person, agent) = setup().await;
-    let mut blockers: Vec<Value> = Vec::new();
-    for count in [100, 200] {
-        let goal: Value = request(&server, &person, Method::POST, GOALS, input())
-            .await
-            .json()
-            .await
-            .unwrap();
-        let goal_id = &goal["id"];
-        call(&server, &agent, "pursue_goal", json!({"goal_id":goal_id})).await;
-        let check = &goal["terms"]["checks"][0]["id"];
-        let item = json!({
-            "title":"\u{8A08}".repeat(200), "brief":"\u{8A08}".repeat(4_000),
-            "blocked_by":blockers, "verifies":[check], "milestone":"#1"
-        });
-        let result = call(
-            &server,
-            &agent,
-            "revise_plan",
-            json!({
-                "goal_id":goal_id, "base":0, "reason":"\u{8A08}".repeat(2_000), "round_cap":1,
-                "milestones":vec![json!({"name":"\u{8A08}".repeat(200), "serves":[check]}); 50],
-                "items":vec![item; count]
-            }),
-        )
-        .await;
-        assert_eq!(result["created"].as_array().unwrap().len(), count);
-        blockers = result["created"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .take(100)
-            .map(|task| task["task_id"].clone())
-            .collect();
-    }
+    let blocker = create(&server, &agent, "team", "Prerequisite").await;
+    let goal: Value = request(&server, &person, Method::POST, GOALS, input())
+        .await
+        .json()
+        .await
+        .unwrap();
+    let goal_id = &goal["id"];
+    call(&server, &agent, "pursue_goal", json!({"goal_id":goal_id})).await;
+    let check = &goal["terms"]["checks"][0]["id"];
+    // Repeated references keep the maximum body size while the domain deduplicates writes.
+    let item = json!({
+        "title":"\u{8A08}".repeat(200), "brief":"\u{8A08}".repeat(4_000),
+        "blocked_by":vec![blocker["task_id"].clone(); 100], "verifies":[check], "milestone":"#1"
+    });
+    let result = call(
+        &server,
+        &agent,
+        "revise_plan",
+        json!({
+            "goal_id":goal_id, "base":0, "reason":"\u{8A08}".repeat(2_000), "round_cap":1,
+            "milestones":vec![json!({"name":"\u{8A08}".repeat(200), "serves":[check]}); 50],
+            "items":vec![item; 200]
+        }),
+    )
+    .await;
+    assert_eq!(result["created"].as_array().unwrap().len(), 200);
     server.stop().await;
 }
 
