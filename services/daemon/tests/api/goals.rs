@@ -1304,3 +1304,46 @@ async fn goal_proposal_answers_the_same_through_web_api_and_mcp() {
     assert_eq!(read["state"], "declined");
     server.stop().await;
 }
+
+#[tokio::test]
+async fn goal_views_separate_active_proposed_and_declined() {
+    let (server, person, agent) = setup().await;
+    let proposed = json!({"title":"Launch plan","outcome":{"parts":[{"quoted":"Ship the release"}]},"checks":[{"wording":{"parts":[{"inferred":"The export opens"}]}}],"due":"2099-12-31"});
+    for _ in 0..2 {
+        let response = request(
+            &server,
+            &agent,
+            Method::POST,
+            &format!("{GOALS}/propose"),
+            proposed.clone(),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::CREATED);
+    }
+    let response = request(
+        &server,
+        &person,
+        Method::POST,
+        &format!("{GOALS}/G-2/decline"),
+        json!({"version":1,"reason":"Not now"}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let response = request(&server, &person, Method::POST, GOALS, input()).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let active = list_page(&server, &person, GOALS, &[("view", "active")]).await;
+    let declined = list_page(&server, &person, GOALS, &[("state", "declined")]).await;
+    let keys = |page: &Value| {
+        page["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|goal| goal["key"].clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        (keys(&active), keys(&declined)),
+        (vec![json!("G-3")], vec![json!("G-2")])
+    );
+    server.stop().await;
+}

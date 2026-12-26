@@ -711,8 +711,9 @@ async fn owner_filter(
 
 fn states(query: &GoalQuery) -> Vec<&str> {
     let allowed = match query.view.as_deref() {
-        Some("active") => vec!["active", "proposed"],
+        Some("active") => vec!["active"],
         Some("finished") => vec!["achieved", "dropped"],
+        _ if query.state.as_deref() == Some("declined") => vec!["declined"],
         _ => vec!["active", "proposed", "achieved", "dropped"],
     };
     match query.state.as_deref() {
