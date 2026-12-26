@@ -1,5 +1,6 @@
 import type { AvatarStackPerson } from "@lorebay/ui/avatar";
 import { formats as readerFormats } from "@lorebay/ui/format";
+import type { Translate } from "@lorebay/ui/messages";
 
 import type { TaskDetail, TaskSummary } from "../../api/tasks";
 import { recordKey, type Outline, type Person } from "../../live/live-outline";
@@ -47,6 +48,10 @@ export function liveTask(
       planner_agent_vendor: header.summary.planner_agent_vendor,
     }),
     parent: header.summary?.parent ?? detail.parent,
+    goal:
+      header.summary && "goal" in header.summary
+        ? header.summary.goal
+        : detail.goal,
     started_at: header.started_at ?? detail.started_at,
     ended_at: header.ended_at === undefined ? detail.ended_at : header.ended_at,
     result: header.draft ?? detail.result,
@@ -610,6 +615,7 @@ function faces(
 }
 
 export function projectLiveScene({
+  t,
   detail,
   index,
   open,
@@ -625,6 +631,7 @@ export function projectLiveScene({
   download,
   fileHref,
 }: {
+  t: Translate;
   detail: TaskDetail;
   index: Outline | null;
   open: OpenChapter;
@@ -694,7 +701,9 @@ export function projectLiveScene({
     harness: agent.harness,
     sponsor: task.person,
     viewer: task.person_id === reader ? task.person : "",
-    goal: "Unfiled",
+    goal: task.goal
+      ? `${task.goal.key} · ${task.goal.title}`
+      : t("web.tasks.list.unfiled"),
     goalHref: "",
     elapsed:
       task.started_at && task.state !== "planned"

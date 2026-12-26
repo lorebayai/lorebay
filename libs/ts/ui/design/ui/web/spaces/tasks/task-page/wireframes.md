@@ -123,6 +123,13 @@ dialog says its sponsor is told why.
 
 Story: Cancel a task.
 
+## Goal
+
+On the Goal row of a Working, Waiting or Done task, the task's person, Owner or Admin chooses Unfiled or an Active goal. Choosing applies at once, and a refusal appears below the row.
+
+- Task page, working, goal picker
+- Task page, working, goal picker on a phone
+
 ## Phone, a result waiting for review
 
 Crew FAQ opens under its own sticky header row: Back to Tasks, Details as ⓘ and the task menu, with no shell header or space section tabs. The title sits on one line where it fits; the facts line shows the agent and the version, and the files sit as chips above the text. The ask sits under its passage. The dock holds `Waiting on you`, the asks count, the checks summary and a 44px `Review`; the page ends above the dock without covering its last line.

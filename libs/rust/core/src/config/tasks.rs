@@ -38,6 +38,8 @@ pub struct AdvancedTasksConfig {
     pub goals_done_shown_for: Option<DurationText>,
     /// The Done tasks, and the open questions, one goal read gives: 1 to 100, 20 by default.
     pub goal_items_shown: Option<i64>,
+    /// The active goals a start without a goal offers to file under: 1 to 50, 5 by default.
+    pub start_goals_offered: Option<i64>,
     /// The tasks a plan is blocked by, the entries it links, and the tasks a read says it blocks: 1 to 1,000, 100 by default.
     pub links_per_task: Option<i64>,
     /// The items one plan revision of a goal takes: 1 to 200, 200 by default.
@@ -72,6 +74,8 @@ pub struct TaskSettings {
     pub goals_done_shown_for: Duration,
     #[builder(default = 20_u64)]
     pub goal_items_shown: u64,
+    #[builder(default = 5_u64)]
+    pub start_goals_offered: u64,
     #[builder(default = 100_usize)]
     pub links_per_task: usize,
     #[builder(default = 200_usize)]
@@ -189,6 +193,14 @@ impl AdvancedTasksConfig {
                 GOAL_ITEMS_SHOWN_RANGE,
             )
             .value;
+        settings.start_goals_offered = group
+            .count(
+                "start_goals_offered",
+                self.start_goals_offered,
+                settings.start_goals_offered,
+                START_GOALS_OFFERED_RANGE,
+            )
+            .value;
         settings.links_per_task = group
             .count(
                 "links_per_task",
@@ -235,6 +247,7 @@ const GOALS_DONE_SHOWN_FOR_RANGE: RangeInclusive<Duration> =
 const QUIET_FACTOR_RANGE: RangeInclusive<u32> = 1..=20;
 const QUIET_SAMPLES_RANGE: RangeInclusive<u32> = 1..=100;
 const GOAL_ITEMS_SHOWN_RANGE: RangeInclusive<u64> = 1..=100;
+const START_GOALS_OFFERED_RANGE: RangeInclusive<u64> = 1..=50;
 const LINKS_PER_TASK_RANGE: RangeInclusive<usize> = 1..=1_000;
 const OUTLINE_CHANGES_RANGE: RangeInclusive<u64> = 10..=5_000;
 const GOAL_PLAN_ITEMS_RANGE: RangeInclusive<usize> = 1..=200;

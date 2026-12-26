@@ -557,5 +557,12 @@
     "youAskedForChanges": "You asked for changes to version {version, number}",
     "youDeclinedVersion": "You declined version {version, number}",
     "youJustNowOwnAgent": "You, just now · {first}’s own agent’s work"
+  },
+  "goalPicker": {
+    "label": "Goal",
+    "search": "Find a goal",
+    "empty": "No matching goals",
+    "saveFailed": "Lorebay couldn’t save the goal. Try again.",
+    "taskUnavailable": "This task is unavailable."
   }
 }

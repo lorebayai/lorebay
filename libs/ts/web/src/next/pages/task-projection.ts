@@ -80,6 +80,21 @@ export function canCancelTask(
   );
 }
 
+export function canFileTask(
+  task: TaskDetail,
+  reader: string | undefined,
+  space: TaskSpaceAccess,
+) {
+  return (
+    (task.state === "working" ||
+      task.state === "waiting" ||
+      task.state === "done") &&
+    (space.role === "owner" ||
+      space.role === "admin" ||
+      (isTaskSponsor(task, reader) && canActInSpace(space)))
+  );
+}
+
 /** A returned plan keeps the agent that let it go, which may act for someone else. */
 export function taskAgent(task: TaskSummary) {
   return task.state === "planned" && task.planner_agent_name !== null
@@ -203,6 +218,18 @@ function extraWaitingRequests(task: TaskDetail, primaryRequestId?: string) {
     : [];
 }
 
+function goalFacts(t: Translate, task: TaskDetail): Fact[] {
+  return task.goal
+    ? [
+        {
+          id: "goal",
+          label: t("web.tasks.goalPicker.label"),
+          value: `${task.goal.key} · ${task.goal.title}`,
+        },
+      ]
+    : [];
+}
+
 function taskFacts(
   t: Translate,
   task: TaskDetail,
@@ -214,6 +241,7 @@ function taskFacts(
   const { name: agent, harness } = taskAgent(task);
   const extraWaits = extraWaitingRequests(task, primaryRequestId);
   return [
+    ...goalFacts(t, task),
     ...(agent
       ? [
           {
@@ -1030,6 +1058,7 @@ export function projectTask(
       agents.map((name) => [name, { agent: true }]),
     );
     const facts: Fact[] = [
+      ...goalFacts(t, task),
       {
         id: "agent",
         label: t("web.tasks.taskPage.agentLabel"),
