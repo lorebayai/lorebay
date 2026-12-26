@@ -7,13 +7,13 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::id::encode_task_id;
-use super::live::readable_live_tasks;
+use super::live::readable_live_tasks_by_policy;
 use super::space_access::readable_space_roles;
 use super::{InboxScope, TaskState};
 use crate::entity::space_task;
 use crate::events::tombstone_read_error;
 use crate::repository::{KnowledgeRepository, PersonRequestRepository, TaskRepository};
-use crate::{Caller, LibraryState};
+use crate::{Caller, CallerPolicy, LibraryState};
 
 /// What the Inbox reads of a task an update names.
 #[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
@@ -58,6 +58,16 @@ pub async fn read_inbox_records_in(
     scope: &InboxScope,
     records: &[Uuid],
 ) -> Result<InboxRecords> {
+    read_inbox_records_by_policy(tx, (state.caller_policy(), caller), scope, records).await
+}
+
+/// Projects records as an authorized recipient using the caller policy of their Host.
+pub async fn read_inbox_records_by_policy(
+    tx: &DatabaseTransaction,
+    (policy, caller): (&dyn CallerPolicy, &Caller),
+    scope: &InboxScope,
+    records: &[Uuid],
+) -> Result<InboxRecords> {
     let mut tasks = TaskRepository::builder()
         .connection(tx)
         .build()
@@ -71,10 +81,29 @@ pub async fn read_inbox_records_in(
         spaces.dedup();
         let roles = readable_space_roles(tx, caller, &spaces).await?;
         tasks.retain(|task| roles.contains_key(&task.space_id));
-        let allowed = readable_live_tasks(state, tx, Some(caller), &tasks).await?;
+        let allowed = readable_live_tasks_by_policy(policy, tx, Some(caller), &tasks).await?;
         tasks.retain(|task| allowed.contains(&task.id));
     }
     Ok(project_inbox_records(tx, scope.person_id, records, tasks).await?)
+}
+
+/// The stored ID an update keeps for the namespace's task with the public ID `id`, while kept.
+pub async fn inbox_task_record(
+    connection: &impl ConnectionTrait,
+    tenant_id: Uuid,
+    id: &str,
+) -> Result<Option<Uuid>, DbErr> {
+    let task = TaskRepository::builder()
+        .connection(connection)
+        .build()
+        .by_random_id(id)
+        .await?
+        .filter(|task| task.tenant_id == tenant_id);
+    let Some(task) = task else {
+        return Ok(None);
+    };
+    let gone = tombstoned(connection, &[task.id]).await?;
+    Ok((!gone.contains(&task.id)).then_some(task.id))
 }
 
 async fn project_inbox_records(
@@ -121,25 +150,6 @@ async fn project_inbox_records(
         })
         .collect();
     Ok(InboxRecords { tasks, gone })
-}
-
-/// The stored ID an update keeps for the namespace's task with the public ID `id`, while kept.
-pub async fn inbox_task_record(
-    connection: &impl ConnectionTrait,
-    tenant_id: Uuid,
-    id: &str,
-) -> Result<Option<Uuid>, DbErr> {
-    let task = TaskRepository::builder()
-        .connection(connection)
-        .build()
-        .by_random_id(id)
-        .await?
-        .filter(|task| task.tenant_id == tenant_id);
-    let Some(task) = task else {
-        return Ok(None);
-    };
-    let gone = tombstoned(connection, &[task.id]).await?;
-    Ok((!gone.contains(&task.id)).then_some(task.id))
 }
 
 async fn tombstoned(

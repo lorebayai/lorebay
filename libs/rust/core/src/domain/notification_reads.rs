@@ -19,6 +19,7 @@ use uuid::Uuid;
 
 use self::NotificationObjectKind::RelayDecision;
 use self::NotificationReadDecision::{Denied, Ready};
+use super::InboxRecords;
 use super::id::encode_task_id;
 use super::key::{KeyKind, format_key};
 use super::knowledge::display_name_or_derived;
@@ -209,16 +210,31 @@ pub async fn inbox_scope_in(
     })
 }
 
-/// Reads current record facts for Inbox detail, distinguishing removed records from lost access.
+/// Reads current record facts without an authorized task title batch.
 pub async fn read_inbox_record(
     connection: &impl ConnectionTrait,
     scope: &InboxScope,
     target: &InboxRecordRef,
-    task_title: Option<&str>,
+) -> Result<Option<InboxRecordFact>, DbErr> {
+    read_authorized_inbox_record(connection, scope, target, &InboxRecords::default()).await
+}
+
+/// Reads Inbox detail using titles from the same reader's authorized record batch.
+pub async fn read_authorized_inbox_record(
+    connection: &impl ConnectionTrait,
+    scope: &InboxScope,
+    target: &InboxRecordRef,
+    records: &InboxRecords,
 ) -> Result<Option<InboxRecordFact>, DbErr> {
     match target.kind.as_str() {
         "knowledge" => read_inbox_knowledge(connection, scope, target).await,
-        "task" => read_inbox_task(connection, scope, target, task_title).await,
+        "task" => {
+            let title = records
+                .tasks
+                .get(&target.id)
+                .map(|task| task.title.as_str());
+            read_inbox_task(connection, scope, target, title).await
+        }
         _ => Ok(target.key.clone().map(key_only_fact)),
     }
 }

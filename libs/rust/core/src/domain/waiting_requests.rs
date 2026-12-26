@@ -10,13 +10,18 @@ use uuid::Uuid;
 
 use crate::domain::stored::{valid_wire_time, wire_time};
 use crate::entity::space_person_request;
-use crate::repository::{WaitingAfter, WaitingRequestRepository, WaitingSelection};
+use crate::repository::{
+    SpaceRepository, WaitingAfter, WaitingRequestRepository, WaitingSelection,
+};
 use crate::{CallTarget, Caller, LibraryState, OperationHandle};
 
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::people::people_names;
 use super::person_request_list::{RequestProjectionMode, project_requests_at};
-use super::space_access::{check_active_person, tenant_space};
+use super::space_access::{
+    READ_ROLES, SpaceAccessError, check_active_person, read_operation_allowed,
+    readable_space_roles, tenant_space,
+};
 use super::{PageOptions, PersonRequestError, PersonRequestListItem};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
@@ -152,7 +157,7 @@ pub async fn list_waiting_requests(
     state
         .run_read(caller, "list_requests", CallTarget::None, async |handle| {
             check_active_person(handle, caller).await?;
-            let space = resolve_request_space(handle, caller, &mut filters.space).await?;
+            let space = resolve_request_space((handle, state), caller, &mut filters.space).await?;
             let (binding, after) = waiting_binding(caller, &filters, &options)?;
             waiting_page(
                 handle,
@@ -173,22 +178,42 @@ pub async fn list_waiting_requests(
 }
 
 pub(super) async fn resolve_request_space(
-    handle: OperationHandle<'_>,
+    (handle, state): (OperationHandle<'_>, &LibraryState),
     caller: &Caller,
     reference: &mut Option<String>,
 ) -> Result<Option<Uuid>, PersonRequestError> {
     let Some(value) = reference else {
         return Ok(None);
     };
-    let id = match Uuid::parse_str(value) {
-        Ok(id) => id,
-        Err(_) => {
-            tenant_space(handle.transaction(), caller, value)
-                .await?
-                .0
-                .id
-        }
+    let tx = handle.transaction();
+    let space = match Uuid::parse_str(value) {
+        Ok(id) => SpaceRepository::builder()
+            .connection(tx)
+            .build()
+            .live_by_id(&id.to_string())
+            .await?
+            .filter(|space| space.tenant_id.to_string() == caller.tenant_id)
+            .ok_or(PersonRequestError::NotFound)?,
+        Err(_) => match tenant_space(tx, caller, value).await {
+            Ok((space, _)) => space,
+            Err(SpaceAccessError::NotFound) => return Err(PersonRequestError::NotFound),
+            Err(error) => return Err(error.into()),
+        },
     };
+    let id = space.id;
+    let roles = readable_space_roles(tx, caller, &[id]).await?;
+    if !roles.get(&id).is_some_and(|role| READ_ROLES.contains(role))
+        || !read_operation_allowed(
+            tx,
+            state,
+            caller,
+            CallTarget::Space(&id.to_string()),
+            "list_requests",
+        )
+        .await?
+    {
+        return Err(PersonRequestError::NotFound);
+    }
     *value = id.to_string();
     Ok(Some(id))
 }

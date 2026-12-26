@@ -14,12 +14,12 @@ use lorebay_auth::{
     personal_tenants_in, previous_account_addresses_in, sign_in_names_in,
 };
 use lorebay_core::{
-    Caller, CallerPolicy, FactsReader, IdenticalQuestionAsk, NotificationObjectKind,
+    Caller, CallerPolicy, FactsReader, IdenticalQuestionAsk, InboxTask, NotificationObjectKind,
     NotificationReadCandidate, NotificationReadDecision, RequestNotificationFacts,
     RequestNotificationRead, TenantKind, active_tenant_links_in, identical_questions_in,
-    moment_facts, namespace_name, notification_names_in, qualified_agent_name,
-    read_comment_notifications_in, read_notifications_in, request_notifications_in,
-    savable_exports_in, space_paths_in, waiting_agent_sponsors_in,
+    inbox_scope_in, moment_facts, namespace_name, notification_names_in, qualified_agent_name,
+    read_comment_notifications_in, read_inbox_records_by_policy, read_notifications_in,
+    request_notifications_in, savable_exports_in, space_paths_in, waiting_agent_sponsors_in,
 };
 use lorebay_database::{Database, begin_read};
 use lorebay_messages::{AccountLanguage, Catalogs};
@@ -315,6 +315,35 @@ impl RecipientDirectory for ServerNotificationDirectory {
         cands: &'a [NotificationCandidate],
     ) -> BoxFuture<'a, Result<HashMap<Uuid, CurrentNotification>>> {
         Box::pin(async move { self.read_on(tx, r, cands).await })
+    }
+
+    fn read_digest_tasks<'a>(
+        &'a self,
+        reader: &'a NotificationReader,
+        records: &'a [Uuid],
+    ) -> BoxFuture<'a, Result<HashMap<Uuid, InboxTask>>> {
+        Box::pin(async move {
+            if records.is_empty() {
+                return Ok(HashMap::new());
+            }
+            let tx = begin_read(self.db()).await?;
+            let mut tasks = HashMap::new();
+            if account_is_readable(&tx, reader).await?
+                && let Some(caller) = self.reader_caller(&tx, reader).await?
+            {
+                let scope = inbox_scope_in(&tx, &caller, &caller.tenant_id).await?;
+                tasks = read_inbox_records_by_policy(
+                    &tx,
+                    (self.policy.as_ref(), &caller),
+                    &scope,
+                    records,
+                )
+                .await?
+                .tasks;
+            }
+            tx.commit().await?;
+            Ok(tasks)
+        })
     }
 
     fn previous_address(&self, id: Uuid) -> BoxFuture<'_, Result<Option<String>>> {

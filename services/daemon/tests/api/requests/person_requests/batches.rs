@@ -44,6 +44,12 @@ async fn inbox_names_the_source_task_of_a_proposal_batch() {
     assert_eq!(row["target"], Value::Null);
     assert_eq!(row["task"]["task_id"], task["task_id"]);
     assert_eq!(row["task"]["title"], title);
+    let id = row["id"].as_str().unwrap();
+    let detail_path = format!("{}/{id}", requests_path());
+    let detail = web_page(&server, &web, &detail_path, &[("inbox", "true")]).await;
+    assert_eq!(detail["task"]["title"], title);
+    let regular = web_page(&server, &web, &detail_path, &[]).await;
+    assert_eq!(regular["task"].get("title"), None);
     server.stop().await;
 }
 

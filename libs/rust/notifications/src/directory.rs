@@ -4,7 +4,7 @@ use std::fmt::{self, Debug, Formatter};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use futures_util::future::{BoxFuture, ready};
-use lorebay_core::{Caller, CommentNoticeRemoval, InboxRecordFact};
+use lorebay_core::{Caller, CommentNoticeRemoval, InboxRecordFact, InboxTask};
 use lorebay_messages::AccountLanguage;
 use sea_orm::DatabaseTransaction;
 use serde::{Deserialize, Serialize};
@@ -81,6 +81,15 @@ pub trait RecipientDirectory: Send + Sync {
         candidates: &'a [NotificationCandidate],
     ) -> BoxFuture<'a, Result<HashMap<Uuid, CurrentNotification>>> {
         self.read_notifications(reader, candidates)
+    }
+
+    /// Current task facts for a digest, after checking the recipient's task and space access.
+    fn read_digest_tasks<'a>(
+        &'a self,
+        _reader: &'a NotificationReader,
+        _records: &'a [Uuid],
+    ) -> BoxFuture<'a, Result<HashMap<Uuid, InboxTask>>> {
+        Box::pin(ready(Ok(HashMap::new())))
     }
 
     /// The address an `account.email_changed` event replaced, while it is kept.

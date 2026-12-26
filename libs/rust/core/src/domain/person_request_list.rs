@@ -681,9 +681,11 @@ async fn project_parents(
         .cloned()
         .collect::<Vec<_>>();
     let readable = readable_live_tasks(state, handle.transaction(), reader, &candidates).await?;
-    let browser_inbox = reader.is_some_and(|reader| {
-        projection.mode == RequestProjectionMode::Inbox
-            && !reader.is_agent()
+    let browser_title = reader.is_some_and(|reader| {
+        matches!(
+            projection.mode,
+            RequestProjectionMode::Inbox | RequestProjectionMode::Full
+        ) && !reader.is_agent()
             && reader.channel == Some(ActorChannel::Web)
     });
     rows.iter()
@@ -696,7 +698,7 @@ async fn project_parents(
             {
                 target.title = title.clone().unwrap_or_else(|| task.key.clone());
             }
-            if browser_inbox {
+            if browser_title {
                 item.source_task_title = title;
             }
             Ok(item)

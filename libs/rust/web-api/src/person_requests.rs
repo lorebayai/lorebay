@@ -145,6 +145,8 @@ pub(crate) struct ListQuery {
 pub(crate) struct OpeningQuery {
     /// The opening's UUIDv7, which the web sends once the request is on screen.
     opening: Option<String>,
+    /// Include the current reader's authorized source task title for Inbox focus.
+    inbox: Option<bool>,
 }
 
 #[derive(Clone, Debug, Deserialize, IntoParams, TypedBuilder)]
@@ -1019,6 +1021,15 @@ impl TryFrom<PersonRequestListItem> for PersonRequestListItemResponse {
 impl TryFrom<PersonRequest> for PersonRequestResponse {
     type Error = ApiProblem;
     fn try_from(request: PersonRequest) -> Result<Self, Self::Error> {
+        Self::from_read(request, false)
+    }
+}
+
+impl PersonRequestResponse {
+    fn from_read(mut request: PersonRequest, include_title: bool) -> Result<Self, ApiProblem> {
+        if !include_title {
+            request.details.source_task_title = None;
+        }
         Ok(Self {
             details: (*request.details).try_into()?,
             from_task_key: request.from_task_key,
@@ -1281,17 +1292,24 @@ pub(crate) async fn read<S: WebApiState>(
         read_person_request(state.library(), &caller, &path.space, &path.request).await?;
     record_pickup_if_needed(state.library(), &caller, &mut request).await?;
     record_request_opening_if_needed(state.library(), &caller, &request, opening).await?;
-    read_answer(state.library(), &caller, request).await
+    read_answer(
+        state.library(),
+        &caller,
+        request,
+        query.inbox.unwrap_or(false),
+    )
+    .await
 }
 
 async fn read_answer(
     state: &LibraryState,
     caller: &Caller,
     request: PersonRequest,
+    include_title: bool,
 ) -> Result<Json<ReadRequestResponse>, ApiProblem> {
     let say = approval_words(state, caller, &request).await?;
     let step_up = read_request_step_up(state, caller, &request).await?;
-    let request = request.try_into()?;
+    let request = PersonRequestResponse::from_read(request, include_title)?;
     Ok(Json(ReadRequestResponse {
         say,
         step_up,
@@ -2083,7 +2101,13 @@ pub(crate) async fn read_namespace<S: WebApiState>(
         read_person_request_in_namespace(state.library(), &caller, &path.request).await?;
     record_pickup_if_needed(state.library(), &caller, &mut request).await?;
     record_request_opening_if_needed(state.library(), &caller, &request, opening).await?;
-    read_answer(state.library(), &caller, request).await
+    read_answer(
+        state.library(),
+        &caller,
+        request,
+        query.inbox.unwrap_or(false),
+    )
+    .await
 }
 
 fn is_step_up_channel(headers: &HeaderMap) -> bool {

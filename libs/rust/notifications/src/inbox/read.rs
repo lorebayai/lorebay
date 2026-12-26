@@ -6,7 +6,8 @@ use chrono::{DateTime, TimeDelta, Utc};
 use lorebay_core::{
     CallTarget, Caller, CallerError, InboxRecordFact, InboxRecordRef, InboxRecords, InboxScope,
     LibraryState, SpaceAccessError, SpaceError, Write, WriteCall, WriteOperation, Written,
-    inbox_scope_in, inbox_task_record, read_inbox_record, read_inbox_records_in, write_once,
+    inbox_scope_in, inbox_task_record, read_authorized_inbox_record, read_inbox_records_in,
+    write_once,
 };
 use lorebay_database::{begin_read, cursor_timestamp};
 use lorebay_http::{IdempotencyError, KeyedWrite, RecordedOutcome};
@@ -1071,10 +1072,13 @@ impl<'a> InboxReader<'a> {
                 key: record_key(fields),
                 kind: rec.kind,
             };
-            let title = named.tasks.get(&rec.id).map(|task| task.title.as_str());
-            if let Some(fact) =
-                read_inbox_record(self.state.database.connection(), self.scope, &target, title)
-                    .await?
+            if let Some(fact) = read_authorized_inbox_record(
+                self.state.database.connection(),
+                self.scope,
+                &target,
+                named,
+            )
+            .await?
             {
                 seen.insert(fact.key.clone());
                 records.push(record_response(fact));

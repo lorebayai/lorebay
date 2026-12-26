@@ -8,7 +8,8 @@ use chrono::{DateTime, TimeDelta, Utc};
 use futures_util::future::BoxFuture;
 use jiff::tz::TimeZone;
 use lorebay_core::{
-    Actor, ActorChannel, ActorKind, Event, LogHandler, Position, RecordRef, read_events,
+    Actor, ActorChannel, ActorKind, Event, LogHandler, Position, RecordRef, inbox_records,
+    read_events,
 };
 use lorebay_live::InProcessLiveBus;
 use lorebay_notifications::{
@@ -1021,6 +1022,7 @@ async fn digest_names_other_persons_agent_with_its_person() -> Result<()> {
         let event = finished_task_event(db, &harness).await?;
         let agent = event.actor.as_ref().and_then(|actor| actor.agent_id);
         let mut directory = acme_reader(&harness, event.id);
+        allow_finished_task(db, &harness, &mut directory, &event).await?;
         let facts = NotificationFacts::builder()
             .names(BTreeMap::from([
                 (harness.tenant, "Acme".into()),
@@ -1033,7 +1035,7 @@ async fn digest_names_other_persons_agent_with_its_person() -> Result<()> {
             CurrentNotification::Ready(facts),
         );
 
-        let text = finished_task_digest(db, &harness, directory, event).await?;
+        let text = finished_task_digest(db, &harness, directory, event, QuietDays::Skip).await?;
 
         assert!(
             text.contains("Dana's Harbor delivered a result on Ship it"),
@@ -1050,11 +1052,24 @@ async fn finished_task_digest(
     harness: &InboxHarness,
     directory: Directory,
     event: Event,
+    quiet_days: QuietDays,
 ) -> Result<String> {
     let clock = Arc::new(TestClock::new(event.occurred_at));
     let account = harness.account;
     let timer = DEFAULT_DIGEST_TIMER;
-    seed_schedule(db, &clock, account, (8, "Europe/Berlin"), timer).await?;
+    set_digest_setting(
+        &db.database,
+        &DigestSetting {
+            account_id: account,
+            frequency: DigestFrequency::Daily,
+            hour: 8,
+            quiet_days,
+            zone: TimeZone::get("Europe/Berlin")?,
+        },
+        &clock,
+        &EmailSettings::builder().digest_every(timer).build(),
+    )
+    .await?;
     let bus = Arc::new(InProcessLiveBus::default());
     let producer = consumer(core_types(), directory.clone(), bus, 0)?;
     db.register(producer.clone()).await?;
@@ -1092,9 +1107,10 @@ async fn digest_names_finished_task_by_its_title() -> Result<()> {
     with_database(async |db| {
         let harness = InboxHarness::new(db).await?;
         let event = finished_task_event(db, &harness).await?;
-        let directory = acme_reader(&harness, event.id);
+        let mut directory = acme_reader(&harness, event.id);
+        allow_finished_task(db, &harness, &mut directory, &event).await?;
 
-        let text = finished_task_digest(db, &harness, directory, event).await?;
+        let text = finished_task_digest(db, &harness, directory, event, QuietDays::Skip).await?;
 
         assert!(text.contains("delivered a result on Ship it"), "{text}");
         assert!(
@@ -1104,6 +1120,35 @@ async fn digest_names_finished_task_by_its_title() -> Result<()> {
         Ok(())
     })
     .await
+}
+
+#[tokio::test]
+async fn digest_omits_task_when_the_recipient_cannot_read_it() -> Result<()> {
+    with_database(async |db| {
+        let harness = InboxHarness::new(db).await?;
+        let event = finished_task_event(db, &harness).await?;
+        let directory = acme_reader(&harness, event.id);
+        let text = finished_task_digest(db, &harness, directory, event, QuietDays::Send).await?;
+        assert!(!text.contains("Ship it"), "{text}");
+        assert!(!text.contains("delivered a result"), "{text}");
+        Ok(())
+    })
+    .await
+}
+
+async fn allow_finished_task(
+    db: &TestDatabase,
+    harness: &InboxHarness,
+    directory: &mut Directory,
+    event: &Event,
+) -> Result<()> {
+    let id = event.refs.record.as_ref().context("no finished task")?.id;
+    let records = inbox_records(db.database.connection(), harness.person, &[id]).await?;
+    let task = records.tasks.get(&id).context("no stored task")?;
+    directory
+        .digest_tasks
+        .insert((harness.account, id), task.clone());
+    Ok(())
 }
 
 /// Alice's agent finishes "Ship it"; returns the event, addressed to her at the digest floor.

@@ -116,7 +116,7 @@ pub async fn list_inbox_requests(
     state
         .run_read(caller, "list_requests", CallTarget::None, async |handle| {
             check_active_person(handle, caller).await?;
-            let space = resolve_request_space(handle, caller, &mut filters.space).await?;
+            let space = resolve_request_space((handle, state), caller, &mut filters.space).await?;
             let (binding, after) = inbox_binding(caller, &filters, &options, &place)?;
             let db_now = inbox_now(handle).await?;
             let db_ms = db_now.timestamp_millis();

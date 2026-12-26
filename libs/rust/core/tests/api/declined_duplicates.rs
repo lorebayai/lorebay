@@ -8,9 +8,9 @@ use lorebay_core::{
     LibraryState, PersonRequestFilters, PersonRequestStatus, Refusal, RefusalKind, Task,
     TaskDeclineReason, TaskError, TaskOutlineContent, TaskOutlineInput, TaskVerdict,
     TaskVerdictOutcome, WaitingRequestFilters, decline_task, inbox_scope_in, list_inbox_requests,
-    list_person_requests, list_waiting_requests, read_inbox_record, read_inbox_records_in,
-    read_person_request, read_space, read_task, read_task_outline, read_task_results,
-    read_task_verdict, resolve_task_viewer,
+    list_person_requests, list_waiting_requests, read_authorized_inbox_record,
+    read_inbox_records_in, read_person_request, read_space, read_task, read_task_outline,
+    read_task_results, read_task_verdict, resolve_task_viewer,
 };
 use lorebay_storage::{Erasure, ErasureCause, ErasureParts, PurgeClass, Scope, ScopeKind, erase};
 use sea_orm::DatabaseTransaction;
@@ -143,6 +143,7 @@ async fn assert_unreadable_source_title(fixture: &Fixture) {
     let detail = read_person_request(&denied, &reader, SPACE, &key)
         .await
         .unwrap();
+    assert_eq!(detail.details.source_task_title, None);
     assert_eq!(detail.details.target.unwrap().title, source.key);
 
     let source_id = task_id(fixture, &source.key).await;
@@ -182,7 +183,7 @@ async fn assert_update_task_title(
             let title = records.tasks.get(&id).map(|task| task.title.as_str());
             assert_eq!(title, list_title);
             let target = InboxRecordRef::builder().id(id).kind("task").build();
-            let detail = read_inbox_record(tx, &scope, &target, title).await?;
+            let detail = read_authorized_inbox_record(tx, &scope, &target, &records).await?;
             assert_eq!(detail.and_then(|fact| fact.title).as_deref(), detail_title);
             Ok::<_, anyhow::Error>(())
         })

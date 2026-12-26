@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use crate::helpers::{
     DEVICE_A, REDIRECT_URI, Server, TEST_PASSWORD, TEST_USERNAME, assert_problem, authorize_for,
-    call, create_password_session_for, create_password_session_ok, create_space,
+    call, create_password_session_for, create_password_session_ok, create_space, done_result,
     exchange_client_with, join_agent_in_space, list, list_page, list_response, login,
     namespace_path, namespace_space_path, password_session, request, two_people, web_page,
     web_response,
@@ -629,6 +629,7 @@ async fn inbox_view_isolates_second_account_and_second_tenant() {
     let bob_web: Value = bob_resp.json().await.unwrap();
     let bob_team = web_page(&server, &bob_web, &team_inbox, &[("view", "inbox")]).await;
     assert_eq!(bob_team["items"], json!([]));
+    assert_private_request_space_answers_not_found(&server, &alice, &bob_web, &team_inbox).await;
     assert_problem(
         web_response(
             &server,
@@ -642,6 +643,37 @@ async fn inbox_view_isolates_second_account_and_second_tenant() {
     )
     .await;
     server.stop().await;
+}
+
+async fn assert_private_request_space_answers_not_found(
+    server: &Server,
+    owner: &Value,
+    other: &Value,
+    inbox: &str,
+) {
+    let private = body(
+        request(
+            server,
+            owner,
+            Method::POST,
+            &namespace_path("/spaces"),
+            json!({"name":"Private team", "visibility":"private"}),
+        )
+        .await,
+        StatusCode::CREATED,
+    )
+    .await;
+    let id = done_result(private)["id"].as_str().unwrap().to_owned();
+    for view in ["waiting", "inbox"] {
+        for space in ["private-team", "missing-space", &id] {
+            assert_problem(
+                web_response(server, other, inbox, &[("view", view), ("space", space)]).await,
+                StatusCode::NOT_FOUND,
+                "not_found.generic",
+            )
+            .await;
+        }
+    }
 }
 
 #[tokio::test]

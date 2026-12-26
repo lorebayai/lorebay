@@ -53,7 +53,7 @@ pub async fn list_agent_waiting_requests(
                 .await
                 .map_err(audience_refusal)?;
             validate_audience_filters(audience, &filters)?;
-            let space = resolve_request_space(handle, caller, &mut filters.space).await?;
+            let space = resolve_request_space((handle, state), caller, &mut filters.space).await?;
             let scope = serde_json::to_string(&(&caller.tenant_id, &filters))
                 .map_err(anyhow::Error::from)?;
             let binding = cursor_binding(
