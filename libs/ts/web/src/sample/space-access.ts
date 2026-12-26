@@ -505,7 +505,7 @@ export function recordGoalMembershipEffects(
     const pending = current.pendingGoals[before.key];
     if (
       !actor ||
-      actor.name !== before.owner ||
+      actor.id !== before.ownerId ||
       (pending && pending.lead !== actor.id)
     )
       return prior;
@@ -559,7 +559,7 @@ export function recordGoalMembershipEffects(
             }
           : current.releasedPursuits,
       goalRecords: current.goalRecords?.map((goal) =>
-        goal.href === before.href ? { ...goal, ...changes } : goal,
+        goal.id === before.id ? { ...goal, ...changes } : goal,
       ),
       pendingGoals:
         closed && pending?.offeredTo

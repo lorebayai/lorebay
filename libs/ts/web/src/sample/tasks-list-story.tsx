@@ -3,6 +3,7 @@
 import type { DecisionDetails } from "../views/spaces/requests/request";
 import { isReleased } from "../capabilities";
 import { everySurface, sampleNavigation } from "./frame";
+import { sampleBases } from "./ways-in";
 import { matchRoute, routePath } from "../routes";
 
 import { withStoryPins } from "./story-pin-controls";
@@ -772,10 +773,21 @@ function TasksListScenario({
       (decision.version === 1
         ? decisionSample?.earlierTested
         : decisionSample?.tested));
+  const addressedRoute = location
+    ? matchRoute(new URL(location, sampleBases.web).pathname)
+    : undefined;
+  const addressedKey =
+    addressedRoute?.id === "goal" &&
+    addressedRoute.params.namespace === world.org.slug &&
+    addressedRoute.params.space === space
+      ? addressedRoute.params.key
+      : undefined;
   const addressed =
     location &&
-    (savedGoals.find(({ href }) => href === location) ??
-      addressedGoal(location, canAct, reader));
+    ((addressedKey
+      ? savedGoals.find(({ key }) => key === addressedKey)
+      : undefined) ??
+      addressedGoal(location, canAct, reader, undefined, access.id));
   const linkedGoal = addressed ? effectiveGoal(addressed) : undefined;
   if (spaceMenu.route) return spaceMenu.route;
   if (location === orgPath)

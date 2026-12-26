@@ -3157,10 +3157,10 @@ function SpaceStoryRouteBody({
         })
       : undefined;
   const goalSource =
-    goalHref && canOpenSpace(space)
+    goalHref && goalRoute?.params.key && canOpenSpace(space)
       ? (scopeMembers.findings
           .collection(space)
-          ?.goals.find(({ href }) => href === goalHref) ??
+          ?.goals.find(({ key }) => key === goalRoute.params.key) ??
         addressedGoal(
           goalHref,
           writable,

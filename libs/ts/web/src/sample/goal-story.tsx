@@ -531,7 +531,9 @@ function GoalRecordStory({
       cadence: record.cadence ?? "Weekly",
       period: record.period,
       gate: record.gate,
-      editorTerms: termsOwner?.terms.get(goalStateKey(record)),
+      editorTerms: termsOwner?.terms.get(
+        goalStateKey(record, termsOwner.orgId),
+      ),
     });
   }
   const canEditTerms = record

@@ -191,12 +191,14 @@ function GoalsListScenario({
           ),
       terms,
       nextAchievement: resumed?.nextGoalAchievement ?? 1,
+      nextCreatedGoal: 1,
     };
   });
   const {
     goals: savedGoals,
     terms,
     nextAchievement,
+    nextCreatedGoal = 1,
   } = session.findings.collection(space.id) ?? initialGoalState;
   function setGoalState(
     change: (current: typeof initialGoalState) => typeof initialGoalState,
@@ -220,7 +222,8 @@ function GoalsListScenario({
           ? goalWithTerms(
               current,
               draft,
-              previous ?? terms.get(goalStateKey(record)),
+              previous ??
+                terms.get(goalStateKey(record, session.findings.orgId)),
             )
           : current,
       draft,
@@ -374,7 +377,7 @@ function GoalsListScenario({
         canCheck: true,
         mayDecide: !check.decider || check.decider === reader,
       })),
-      id: `created-${space.id}-${String(next)}-${String(goals.length)}`,
+      id: `created-${space.id}-${String(nextCreatedGoal)}`,
       key,
       spaceId: space.id,
       ownerId: access.id,
@@ -407,7 +410,11 @@ function GoalsListScenario({
           }
         : undefined,
     };
-    setGoals((records) => [...records, goal]);
+    setGoalState((previous) => ({
+      ...previous,
+      goals: [...previous.goals, goal],
+      nextCreatedGoal: (previous.nextCreatedGoal ?? 1) + 1,
+    }));
     setDialog(undefined);
     setNotice("Goal created.");
     setAddress((value) => ({ ...value, mode: undefined, record: key }));
@@ -529,7 +536,8 @@ function GoalsListScenario({
             reason: "New · no agent yet",
             checks: approvedProposalChecks(
               record.checks,
-              savedTerms ?? terms.get(goalStateKey(record)),
+              savedTerms ??
+                terms.get(goalStateKey(record, session.findings.orgId)),
               crewProposals.find(({ key }) => key === record.key),
             ),
           };

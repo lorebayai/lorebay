@@ -85,6 +85,7 @@ import {
   goalWithFileTombstones,
   type useLinkedGoalFindings,
 } from "./goal-findings";
+import { sampleBases } from "./ways-in";
 import { addressedGoal } from "./space-goals";
 import { resultHistory } from "./task-history";
 import { AddressedTaskStory, type TaskReviewSession } from "./task-story";
@@ -516,14 +517,24 @@ function FileRecordStory({
   );
   const crewRequests = members.state?.crewRequests;
   function storedGoalAtHref(href: string) {
-    const key = matchRoute(href)?.params.key;
+    const route = matchRoute(new URL(href, sampleBases.web).pathname);
+    if (
+      route?.id !== "goal" ||
+      route.params.namespace !== world.org.slug ||
+      route.params.space !== spaceId ||
+      !route.params.key
+    )
+      return undefined;
     const records =
       goals.collection(spaceId)?.goals ??
       (spaceId === "crew" ? members.state?.goalRecords : undefined);
-    return key ? records?.find((goal) => goal.key === key) : undefined;
+    return records?.find((goal) => goal.key === route.params.key);
   }
   function goalAtHref(href: string) {
-    return storedGoalAtHref(href) ?? addressedGoal(href, canWrite, viewer);
+    return (
+      storedGoalAtHref(href) ??
+      addressedGoal(href, canWrite, viewer, undefined, access.id)
+    );
   }
   const files = sourceFiles.map((file): FileViewRecord => {
     const loaded = fileAtAddress(

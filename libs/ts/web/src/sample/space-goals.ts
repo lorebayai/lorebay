@@ -18,7 +18,7 @@ export const notInForceGoal = {
   key: "G-7",
   title: "Crew partner onboarding",
   owner: "Sam Ortiz",
-  ownerId: person("Sam Ortiz")?.id,
+  ownerId: "sam",
   health: "Proposed",
   reason: "Waiting for Sam to approve",
   outcome: "Give Crew partners one guide for getting started.",
@@ -38,7 +38,7 @@ function goalRecord(key: "G-1" | "G-4" | "G-5"): FixtureGoal {
   const crew = key === "G-1";
   const scene = goalSample(pricing ? "target" : "default");
   return {
-    id: key,
+    id: `gid-crew-${key}`,
     key,
     title: record.name,
     health: crew ? "Off track" : pricing ? "At risk" : "On track",
@@ -51,7 +51,9 @@ function goalRecord(key: "G-1" | "G-4" | "G-5"): FixtureGoal {
         ? "48% of budget spent, 35% of time gone"
         : "Speakers confirmed · Nov 12",
     owner: record.owner,
+    ownerId: person(record.owner)?.id,
     agent: record.agent,
+    agentId: record.agent ? agent(record.agent)?.id : undefined,
     due: record.due,
     spend: record.budget?.used,
     budget: record.budget?.cap,
@@ -151,6 +153,8 @@ const finished = [
     reader,
     3,
     {
+      id: "gid-crew-launch-checklist",
+      ownerId: "elena",
       finished: "Achieved",
       due: "Nov 19",
       finishedOn: "2026-11-19",
@@ -163,6 +167,8 @@ const finished = [
     "Priya Nair",
     1,
     {
+      id: "gid-crew-print-kit",
+      ownerId: "priya",
       finished: "Dropped",
       due: "Nov 29",
       finishedOn: "2026-11-21",
@@ -176,6 +182,8 @@ const newGoal = fixture(
   reader,
   0,
   {
+    id: "gid-crew-customer-questions",
+    ownerId: "elena",
     due: "Dec 12",
     budget: 400,
     prompt: {
@@ -193,9 +201,12 @@ const passedTo = fixture(
   reader,
   1,
   {
+    id: "gid-crew-buyer-follow-up",
+    ownerId: "elena",
     health: "On track",
     due: "Dec 11",
     agent: "Quill",
+    agentId: "quill",
   },
 );
 const standing = fixture(
@@ -205,8 +216,11 @@ const standing = fixture(
   "Miles Carter",
   3,
   {
+    id: "gid-crew-answer-within-day",
+    ownerId: "miles",
     health: "On track",
     agent: "Lark",
+    agentId: "lark",
     period: "week",
     periodEnds: "2026-11-29",
     periods: [1, 2, 3, 4, 5, 6, 7, 8, 9].map((week) => ({
@@ -224,9 +238,12 @@ const healthExamples = [
     "Priya Nair",
     1,
     {
+      id: "gid-crew-partner-materials",
+      ownerId: "priya",
       health: "Off track",
       due: "Nov 22",
       agent: "Quill",
+      agentId: "quill",
     },
   ),
   fixture(
@@ -236,19 +253,23 @@ const healthExamples = [
     reader,
     1,
     {
+      id: "gid-crew-support-coverage",
+      ownerId: "elena",
       health: "Update missing",
       due: "Dec 6",
       agent: "Lark",
+      agentId: "lark",
     },
   ),
   newGoal,
 ];
 
 const proposalGoals: readonly FixtureGoal[] = crewProposals.map((proposal) => ({
-  id: proposal.key,
+  id: `gid-crew-proposal-${proposal.key}`,
   key: proposal.key,
   title: proposal.title,
   owner: proposal.owner,
+  ownerId: person(proposal.owner)?.id,
   health: "Proposed",
   reason: `Proposed by ${proposal.asker} for ${proposal.owner.split(" ")[0] ?? proposal.owner} · ${proposal.age}`,
   due: proposal.due?.date,
@@ -288,9 +309,12 @@ function waitingExamples(webinar: FixtureGoal): FixtureGoal[] {
       reader,
       1,
       {
+        id: "gid-crew-partner-training",
+        ownerId: "elena",
         health: "On track",
         due: "Dec 18",
         agent: "Lark",
+        agentId: "lark",
         request: {
           id: "R-52",
           spaceId: "crew",
@@ -314,9 +338,12 @@ function waitingExamples(webinar: FixtureGoal): FixtureGoal[] {
       reader,
       3,
       {
+        id: "gid-crew-partner-handout",
+        ownerId: "elena",
         health: "On track",
         due: "Dec 2",
         agent: "Lark",
+        agentId: "lark",
         request: {
           id: "R-53",
           spaceId: "crew",
@@ -339,9 +366,12 @@ function waitingExamples(webinar: FixtureGoal): FixtureGoal[] {
       "Priya Nair",
       1,
       {
+        id: "gid-crew-launch-dry-run",
+        ownerId: "priya",
         health: "Blocked goal",
         due: "Nov 29",
         agent: "Quill",
+        agentId: "quill",
         request: {
           id: "R-54",
           spaceId: "crew",
@@ -387,7 +417,7 @@ function worldGoal(source: (typeof world.goals)[number]): FixtureGoal {
     achieved: undefined,
   } as const;
   return {
-    id: source.key,
+    id: `gid-${source.space}-world-${source.key}`,
     key: source.key,
     title: source.name,
     reason: ("reason" in source ? source.reason : undefined) ?? source.name,
@@ -395,7 +425,9 @@ function worldGoal(source: (typeof world.goals)[number]): FixtureGoal {
     finished: source.state === "achieved" ? "Achieved" : undefined,
     finishedOn: "achievedOn" in source ? source.achievedOn : undefined,
     owner: source.owner,
+    ownerId: person(source.owner)?.id,
     agent: source.agent,
+    agentId: source.agent ? agent(source.agent)?.id : undefined,
     due: source.due,
     spend: source.budget?.used,
     budget: source.budget?.cap,
@@ -492,8 +524,10 @@ function listFixtures(worst: boolean, state: string, spaceId: string) {
         "María Alejandra von Überlingen-Fernández · Александра",
         1,
         {
+          id: `gid-worst-${String(index + 1)}`,
           health: "On track",
           agent: "Harbor",
+          agentId: "harbor",
           ownerId: `worst-owner-${String(index + 1)}`,
           due: "Dec 19",
         },
