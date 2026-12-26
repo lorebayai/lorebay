@@ -1460,12 +1460,16 @@ export function InboxClient({
                       change.hash === binding.version),
                 )
               : undefined;
-          if (proposal)
+          if (proposal && review?.kind === "knowledge")
             setSettledProposals((previous) => ({
               ...previous,
               [subject.id]: {
                 ...previous[subject.id],
-                [proposal.id]: { ...proposal, state },
+                [proposal.id]: {
+                  ...proposal,
+                  state,
+                  ...(review.entries ? { entries: review.entries } : {}),
+                },
               },
             }));
           setReceipt({

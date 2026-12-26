@@ -21,6 +21,7 @@ pub(crate) const DEVICE_VERIFICATION_PREFIX: &str = "device-verification";
 pub(crate) const DOCUMENT_ACCOUNT_PREFIX: &str = "client-document-account";
 pub(crate) const DOCUMENT_HOST_PREFIX: &str = "client-document-host";
 pub(crate) const EMAIL_ADDRESS_PREFIX: &str = "email-address";
+pub(crate) const RECOVERY_PREFIX: &str = "recovery";
 pub(crate) const REGISTRATION_PREFIX: &str = "registration";
 pub(crate) const REGISTRATION_REFUSED_PREFIX: &str = "registration-refused";
 pub(crate) const SIGN_IN_PREFIX: &str = "sign-in";
@@ -179,4 +180,19 @@ pub(crate) async fn reset_rate_limit(
         .reset(key.as_str())
         .await
         .map_err(RateLimitError::Unavailable)
+}
+
+pub(crate) async fn reserve_address_email(
+    tx: &DatabaseTransaction,
+    hash_key: &HashKey,
+    store: &dyn RateLimitStore,
+    window: &FixedRateLimit,
+    (address_key, reservations): (&str, &mut Vec<RateLimitReservation>),
+) -> Result<bool, RateLimitError> {
+    let key = hash_key.limiter_key(EMAIL_ADDRESS_PREFIX, address_key);
+    match window.reserve(store, tx, &key, reservations).await {
+        Ok(()) => Ok(true),
+        Err(RateLimitError::Exceeded { .. }) => Ok(false),
+        Err(error) => Err(error),
+    }
 }

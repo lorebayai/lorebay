@@ -17,7 +17,10 @@ import {
 import { HarnessLogo } from "@lorebay/ui/harness-logo";
 import { Link } from "@lorebay/ui/link";
 import { LtrValue } from "@lorebay/ui/ltr-value";
-import { MarkdownView } from "@lorebay/ui/markdown-view";
+import {
+  MarkdownView,
+  type MarkdownEntryLink,
+} from "@lorebay/ui/markdown-view";
 import { Notice } from "@lorebay/ui/notice";
 import { RelativeTime } from "@lorebay/ui/relative-time";
 import { StatusLabel } from "@lorebay/ui/status-label";
@@ -711,6 +714,7 @@ function proposalFacts(
 
 export function KnowledgeProposal({
   proposal,
+  entries,
   phone,
   approve,
   decline,
@@ -725,6 +729,7 @@ export function KnowledgeProposal({
   around?: { why?: string; named?: boolean };
   headingLevel?: EvidenceHeadingLevel;
   proposal: Proposal;
+  entries?: Readonly<Record<string, MarkdownEntryLink>>;
   phone: boolean;
   approve?: () => void;
   decline?: ReturnType<KnowledgeReviewActions["decline"]>;
@@ -874,6 +879,7 @@ export function KnowledgeProposal({
                   {typeof entry.body === "string" ? (
                     <MarkdownView
                       markdown={entry.body}
+                      entries={entries}
                       headingLevel={sub}
                       variant="compact"
                     />
@@ -902,6 +908,7 @@ export function KnowledgeProposal({
           (typeof entry.body === "string" ? (
             <MarkdownView
               markdown={entry.body}
+              entries={entries}
               headingLevel={sub}
               topDepth="first"
               variant="compact"
@@ -917,6 +924,7 @@ export function KnowledgeProposal({
           >
             <MarkdownView
               markdown={proposal.previousBody}
+              entries={entries}
               headingLevel={sub}
               variant="compact"
             />
@@ -927,6 +935,7 @@ export function KnowledgeProposal({
           <DiffView
             path=""
             title=""
+            entries={entries}
             changes={[{ byline: null, body }]}
             surface="embedded"
             context={proposal.rule_change ? "full" : "folded"}
@@ -1385,6 +1394,7 @@ export function SelectedReview({
           {...context}
           phone={phone}
           proposal={proposal}
+          entries={review.entries ?? request.knowledgeEntries}
           around={
             headShown
               ? { why: request.why, named: review.proposals.length === 1 }

@@ -17,9 +17,10 @@ import { readInboxTask, type TaskDetail } from "../../api/tasks";
 import { routePath } from "../../routes";
 import { call, WebApiError } from "../../server/caller";
 import { readSpace } from "../../server/space";
+import type { RouteNavigation } from "../../shell/route-navigation";
 import { isKnowledgeProposal } from "../../tables/request-notice";
 import { duplicateStoredFileNames, fileVersionHref } from "./files-data";
-import { readKnowledgeBatch } from "./knowledge-batch";
+import { readKnowledgeBatch, withKnowledgeEntryLinks } from "./knowledge-batch";
 import { withUnlisted } from "./knowledge-unlisted";
 import { deliverableFiles } from "./task-projection";
 
@@ -518,18 +519,22 @@ export async function readInboxReview(
   namespace: { id: string; slug: string },
   row: InboxRequest,
   viewerPersonId?: string,
+  navigation?: RouteNavigation,
 ): Promise<DecisionReview | undefined> {
   const { space, target, words } = row;
   if (!space || row.state !== "open") return;
   if (isKnowledgeProposal(row)) {
     const standing = await readSpace(namespace.id, space.id);
-    return withUnlisted(
+    const review = await withUnlisted(
       namespace.id,
       standing,
       row,
       viewerPersonId,
       await readKnowledgeBatch(namespace.id, standing, row, viewerPersonId),
     );
+    return navigation
+      ? withKnowledgeEntryLinks(namespace, standing, navigation, review)
+      : review;
   }
   if (!target) return;
   const scope = { namespace: namespace.id, space: space.id };
