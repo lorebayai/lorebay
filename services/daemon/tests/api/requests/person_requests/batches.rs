@@ -23,15 +23,14 @@ async fn inbox_names_the_source_task_of_a_proposal_batch() {
     let agent = authorize_for(&server, &owner, "Batch writer").await;
     let title = "Update the team handbook";
     let task = create_task(&server, &agent, "team", title).await;
-    let proposal = with_task(
-        json!({"proposals": [creation("Onboarding"), creation("Expenses")]}),
-        &task,
-    );
-    body(
-        request(&server, &agent, Method::POST, &submit_path(), proposal).await,
-        StatusCode::CREATED,
-    )
-    .await;
+    let proposals = ["Onboarding", "Expenses"].map(|name| {
+        let mut proposal = creation(name);
+        proposal["rationale"] = json!("Update the handbook");
+        proposal
+    });
+    let proposal = with_task(json!({"proposals": proposals}), &task);
+    let submitted = request(&server, &agent, Method::POST, &submit_path(), proposal).await;
+    assert_eq!(submitted.status(), StatusCode::CREATED);
 
     let web = create_password_session_ok(&server, DEVICE_A).await;
     let page = web_page(
