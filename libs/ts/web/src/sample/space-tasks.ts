@@ -1615,6 +1615,7 @@ export function recordAnswer(task: Task, id: string): Task {
     group: next ? "waiting" : "working",
     status: next ? "waiting" : "working",
     waiter: next?.answerer,
+    waiterId: next?.id === task.requests[0]?.id ? task.waiterId : undefined,
     ask: next?.title,
     age: next?.age ?? task.age,
     reason:

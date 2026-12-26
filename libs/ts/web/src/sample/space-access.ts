@@ -817,6 +817,7 @@ export function taskAfterMemberChange(source: Task, state?: MemberState): Task {
         ? {
             ...task,
             waiter: request.name,
+            waiterId: request.id,
             passedOn: request.assignment ? undefined : request.reason,
             requestAssignment:
               request.assignment && assignmentWords(request.assignment),
@@ -844,6 +845,7 @@ export function taskAfterMemberChange(source: Task, state?: MemberState): Task {
     ? {
         ...task,
         waiter: request?.name ?? task.waiter,
+        waiterId: request?.id ?? task.waiterId,
         passedOn: request?.assignment
           ? undefined
           : (request?.reason ?? task.passedOn),
