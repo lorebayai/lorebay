@@ -1,11 +1,10 @@
-use lorebay_types::CursorBinding;
+use lorebay_types::{CursorBinding, Reference, SortKey, is_id_shaped};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::iter;
 use std::slice::from_ref;
 
 use chrono::{DateTime, Utc};
 use lorebay_messages::{Value as MessageValue, message};
-use lorebay_types::SortKey;
 use sea_orm::DatabaseTransaction;
 use sea_orm::prelude::DateTimeWithTimeZone;
 use uuid::Uuid;
@@ -622,8 +621,10 @@ async fn pursuer_filter(
     let Some(pursuer) = pursuer else {
         return Ok(None);
     };
-    if let Ok(id) = Uuid::parse_str(pursuer) {
-        return Ok(Some(vec![id]));
+    match Reference::parse(pursuer) {
+        Reference::Id(id) => return Ok(Some(vec![id])),
+        Reference::Name(name) if is_id_shaped(name) => return Ok(Some(Vec::new())),
+        Reference::Name(_) => {}
     }
     let active: HashSet<Uuid> = GoalPursuitRepository::builder()
         .connection(tx)
@@ -675,11 +676,13 @@ async fn owner_filter(
     let Some(owner) = owner else {
         return Ok(None);
     };
-    if let Ok(id) = Uuid::parse_str(owner) {
-        return Ok(Some(id));
-    }
+    let name = match Reference::parse(owner) {
+        Reference::Id(id) => return Ok(Some(id)),
+        Reference::Name(name) if is_id_shaped(name) => return Ok(Some(Uuid::nil())),
+        Reference::Name(name) => name,
+    };
     Ok(Some(
-        person_by_username(tx, &caller.tenant_id, owner)
+        person_by_username(tx, &caller.tenant_id, name)
             .await?
             .and_then(|person| Uuid::parse_str(&person.id).ok())
             .unwrap_or(Uuid::nil()),

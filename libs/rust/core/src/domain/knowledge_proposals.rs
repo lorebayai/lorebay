@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use chrono::{DateTime, Utc};
 use lorebay_http::ApiTime;
 use lorebay_messages::message;
-use lorebay_types::{CursorBinding, SortKey, sha256_hex};
+use lorebay_types::{CursorBinding, Reference, SortKey, sha256_hex};
 use sea_orm::DatabaseTransaction;
 use sea_orm::prelude::DateTimeWithTimeZone;
 use serde::{Serialize, Serializer};
@@ -417,7 +417,7 @@ fn validate_batch_filter(raw: String) -> Result<String, PersonRequestError> {
     }
     match ItemRef::parse(KeyKind::Request, &raw) {
         ItemRef::Key(_) => Ok(raw),
-        ItemRef::Id(id) if Uuid::parse_str(id).is_ok() => Ok(raw),
+        ItemRef::Id(id) if matches!(Reference::parse(id), Reference::Id(_)) => Ok(raw),
         ItemRef::Id(_) => Err(PersonRequestError::Validation {
             field: "batch",
             detail: message!(messages, "core-validation-failed-batch-filter"),

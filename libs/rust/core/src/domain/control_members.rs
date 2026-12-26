@@ -2,6 +2,7 @@ use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 use lorebay_http::present;
 use lorebay_messages::message;
+use lorebay_types::{Reference, is_id_shaped};
 use sea_orm::{DatabaseTransaction, DbErr};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -663,9 +664,10 @@ async fn find_person(
 ) -> Result<space_person::Model, PersonRequestError> {
     let people = PersonRepository::builder().connection(transaction).build();
     // An ID that finds nothing is not tried as a name.
-    let found = match Uuid::parse_str(reference) {
-        Ok(id) => people.by_id(tenant, &id.to_string()).await?,
-        Err(_) => people.active_by_username(tenant, reference).await?,
+    let found = match Reference::parse(reference) {
+        Reference::Id(id) => people.by_id(tenant, &id.to_string()).await?,
+        Reference::Name(name) if is_id_shaped(name) => None,
+        Reference::Name(name) => people.active_by_username(tenant, name).await?,
     };
     Ok(found.ok_or(SpaceMemberError::NotFound)?)
 }

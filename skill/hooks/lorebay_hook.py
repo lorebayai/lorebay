@@ -1577,7 +1577,7 @@ def handle_agent_sign_in(harness: str, server: str, session_id: str) -> int:
     entry = sessions.get(session_id) if isinstance(sessions.get(session_id), dict) else None
     if entry is not None and _normalize_url(entry.get("server")) == mcp_url:
         agent_id = _nonempty_str(entry.get("agent_id"))
-        space = _nonempty_str(entry.get("space_slug")) or _nonempty_str(entry.get("space_id"))
+        space = _nonempty_str(entry.get("space_id")) or _nonempty_str(entry.get("space_slug"))
     else:
         agent_id = None
         space = None
