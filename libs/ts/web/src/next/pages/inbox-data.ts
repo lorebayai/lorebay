@@ -27,7 +27,7 @@ const size = 50;
 const filter = z.string().min(1);
 export const inboxFilters = z.object({
   tab: z.enum(["waiting", "all"]),
-  space: filter.optional(),
+  space: z.uuidv7().optional(),
   kind: filter.optional(),
   agent: z.uuidv7().optional(),
   order: z.enum(["default", "oldest", "space", "kind"]),
@@ -45,7 +45,7 @@ export async function readInboxSpaceFilter(
     return (await readSpace(namespace, reference)).id;
   } catch (error) {
     if (error instanceof WebApiError && [403, 404].includes(error.status))
-      return reference;
+      return undefined;
     throw error;
   }
 }
@@ -345,6 +345,28 @@ export async function readFocusedRequest(
   return row;
 }
 
+export async function withInboxSourceTitle(
+  namespace: string,
+  row: InboxRequest,
+) {
+  const { space, task } = row;
+  if (!space || !task) return row;
+  try {
+    const read = await call(getTask, {
+      namespace,
+      space: space.id,
+      task: task.task_id,
+    });
+    if (read.task_id !== task.task_id || read.space.id !== space.id)
+      invalidProjection();
+    return { ...row, task: { ...task, title: read.title } };
+  } catch (error) {
+    if (error instanceof WebApiError && [403, 404].includes(error.status))
+      return row;
+    throw error;
+  }
+}
+
 export async function readAuthorizedSpace(
   namespace: string,
   space: NonNullable<InboxRequestAddress["space"]>,
@@ -371,6 +393,12 @@ export async function readInboxTarget(namespace: string, row: InboxRequest) {
   const { target } = row;
   const scope = { namespace, space: row.space.slug };
   if (target.kind === "task" || target.kind === "result") {
+    if (row.task?.task_id === target.id && row.task.title)
+      return {
+        kind: "task" as const,
+        key: row.task.key,
+        title: row.task.title,
+      };
     const record = await call(getTask, { ...scope, task: target.id });
     if (record.task_id !== target.id || record.space.id !== row.space.id)
       invalidProjection();

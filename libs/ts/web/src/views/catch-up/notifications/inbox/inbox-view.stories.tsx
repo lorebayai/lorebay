@@ -119,7 +119,7 @@ export const AllTaskRequests: Story = {
   ...scenario("all-server"),
   name: "All · requests from a task",
   args: { state: "all-server", served: taskRequests },
-  play: async ({ canvas }) => {
+  play: async ({ canvas, canvasElement, userEvent }) => {
     const unisolate = (text: string) => text.replace(/[\u2068\u2069]/gu, "");
     const { title, agent, sponsor } = taskQuestionAskers;
     for (const label of [agent, `${sponsor}'s ${agent}`]) {
@@ -170,6 +170,20 @@ export const AllTaskRequests: Story = {
         }
       }
     }
+    const decline = canvas.getByRole("button", {
+      name: (name) => unisolate(name).includes(`${world.me.name} declined v1`),
+    });
+    await userEvent.click(decline);
+    const pane =
+      canvas.queryByRole("region", { name: "Selected record" }) ??
+      (await within(canvasElement.ownerDocument.body).findByRole("dialog"));
+    const receipt = within(pane).getByText(
+      (_, element) =>
+        !!element?.textContent &&
+        unisolate(element.textContent) ===
+          `${world.me.name} declined v1 · wrong approach · taken back by ${world.me.name} (Not me)`,
+    );
+    await expect(receipt).toBeVisible();
   },
 };
 

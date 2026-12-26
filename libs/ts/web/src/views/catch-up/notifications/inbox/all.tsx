@@ -26,6 +26,7 @@ import { ResultCard } from "../../../spaces/requests/waiting-on-you/result-card"
 import {
   kindLabel,
   kindSelectKey,
+  taskVerdict,
   verbLabel,
   verbSelectKey,
 } from "./inbox-model";
@@ -65,44 +66,31 @@ function taskRequestParts(t: Translate, item: Activity, actor: string) {
   }
   const { text, attribution } = item.receipt;
   const verb = item.outcomeVerb ?? item.receipt.verb;
-  const declineVersion =
-    verb === "Declined" ? request.submittedVersion : undefined;
-  const answer =
-    declineVersion !== undefined
-      ? text.replace(/^declined(?:: | · |$)/iu, "")
-      : text.trim().toLowerCase() === verb.toLowerCase()
-        ? undefined
-        : text;
-  const verdict =
-    request.submittedVersion !== undefined &&
-    declineVersion === undefined &&
-    answer;
+  const verdict = taskVerdict(t, {
+    version: request.submittedVersion,
+    verb,
+    actor,
+    text,
+  });
+  const answer = verdict
+    ? verdict.reason
+    : text.trim().toLowerCase() === verb.toLowerCase()
+      ? undefined
+      : text;
   const decision =
-    declineVersion !== undefined
-      ? t("web.catchUp.inbox.declinedResultVersion", {
-          actor: actor ? `\u2068${actor}\u2069` : "missing",
-          version: declineVersion,
+    verdict?.decision ??
+    (actor
+      ? t("web.catchUp.inbox.requestResolvedNote", {
+          actor: `\u2068${actor}\u2069`,
+          verb: verbSelectKey(verb),
         })
-      : verdict ||
-        (actor
-          ? t("web.catchUp.inbox.requestResolvedNote", {
-              actor: `\u2068${actor}\u2069`,
-              verb: verbSelectKey(verb),
-            })
-          : verbLabel(t, verb));
+      : verbLabel(t, verb));
   const asker =
     task.asker &&
     t("web.catchUp.inbox.requestAskedBy", {
       asker: `\u2068${task.asker}\u2069`,
     });
-  return [
-    decision,
-    asker,
-    words,
-    verdict ? undefined : answer,
-    item.after,
-    attribution,
-  ];
+  return [decision, asker, words, answer, item.after, attribution];
 }
 
 function Sentence({ item }: { item: Activity }) {

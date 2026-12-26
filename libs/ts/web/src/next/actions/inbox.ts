@@ -51,6 +51,7 @@ import {
   readInboxReview,
   readOlderInbox,
   requestAddress,
+  withInboxSourceTitle,
   type InboxCursor,
   type InboxFilters,
   type InboxRequestAddress,
@@ -399,9 +400,12 @@ export async function focusInbox(scope: InboxScope, focus: InboxFocus) {
         : undefined;
       return { kind: "update" as const, update, navigation, destination };
     }
-    const row = await readFocusedRequest(scope.namespace, input.request);
+    const record = await readFocusedRequest(scope.namespace, input.request);
     const canRead =
-      !row.space || access.namespace.permissions.includes("read_content");
+      !record.space || access.namespace.permissions.includes("read_content");
+    const row = canRead
+      ? await withInboxSourceTitle(scope.namespace, record)
+      : record;
     const navigation = canRead
       ? await targetNavigation(scope, access, row.space)
       : undefined;

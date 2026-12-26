@@ -92,7 +92,7 @@ export function WaitingList({
         detail={
           error ??
           (outcome
-            ? quietOutcome(t, outcome)
+            ? quietOutcome(t, outcome, row.submittedVersion)
             : (unavailable?.[row.id]?.words ?? otherwise))
         }
         detailError={!!error}

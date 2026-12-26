@@ -345,13 +345,33 @@ export function kindSelectKey(kind: string) {
   return kind === "Goal decision" ? "Goal_decision" : kind;
 }
 
-export function quietOutcome(t: Translate, outcome: Outcome) {
+export function taskVerdict(
+  t: Translate,
+  verdict: { version?: number; verb: string; actor?: string; text: string },
+) {
+  const { version, verb, actor, text } = verdict;
+  if (version === undefined) return;
+  if (verb === "Declined") {
+    return {
+      decision: t("web.catchUp.inbox.declinedResultVersion", {
+        actor: actor ? `\u2068${actor}\u2069` : "missing",
+        version,
+      }),
+      reason: text.replace(/^declined(?:: | · |$)/iu, ""),
+    };
+  }
+  if (text && (verb === "Accepted" || verb === "Changes requested"))
+    return { decision: text };
+}
+
+export function quietOutcome(t: Translate, outcome: Outcome, version?: number) {
+  const verdict = taskVerdict(t, { ...outcome, version, text: outcome.answer });
   return (
     outcome.rich ??
-    outcome.message ??
+    (verdict ? undefined : outcome.message) ??
     t("web.catchUp.inbox.quietOutcome", {
-      verb: verbLabel(t, outcome.verb),
-      answer: outcome.answer,
+      verb: verdict?.decision ?? verbLabel(t, outcome.verb),
+      answer: verdict ? (verdict.reason ?? "") : outcome.answer,
       channel: outcome.channel ?? t("web.catchUp.inbox.onTheWeb"),
     })
   );
