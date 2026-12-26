@@ -578,7 +578,9 @@ function ownerStory(step: OwnerStep, phone = false): Story {
     async play({ canvasElement }) {
       const scope = within(canvasElement.ownerDocument.body);
       await userEvent.click(
-        scope.getByRole("button", { name: "More for Priya Nair’s comment" }),
+        scope.getByRole("button", {
+          name: "More for \u2068Priya Nair\u2069’s comment",
+        }),
       );
       const remove = await scope.findByText("Remove text…");
       if (step === "menu") return;
@@ -590,7 +592,11 @@ function ownerStory(step: OwnerStep, phone = false): Story {
       await userEvent.click(
         within(confirm).getByRole("button", { name: "Remove text" }),
       );
-      await scope.findByText("removed by Elena · Nov 19");
+      await scope.findByText(
+        (_, element) =>
+          element?.tagName === "P" &&
+          element.textContent === "removed by Elena · Nov 19",
+      );
     },
   };
 }
@@ -731,7 +737,11 @@ export const DeleteRemovedComment: Story = {
   render: () => <ModeratedComment />,
   async play({ canvasElement }) {
     const scope = within(canvasElement.ownerDocument.body);
-    await scope.findByText("removed by Dana · Nov 19");
+    await scope.findByText(
+      (_, element) =>
+        element?.tagName === "P" &&
+        element.textContent === "removed by Dana · Nov 19",
+    );
     if (scope.queryByRole("button", { name: "Edit" }))
       throw new Error("Removed text cannot be edited");
     await userEvent.click(scope.getByRole("button", { name: /^Delete$/u }));
@@ -789,7 +799,9 @@ export const ErasedConfirmationCloses: Story = {
   async play({ canvasElement }) {
     const scope = within(canvasElement.ownerDocument.body);
     await userEvent.click(
-      scope.getByRole("button", { name: "More for Priya Nair’s comment" }),
+      scope.getByRole("button", {
+        name: "More for \u2068Priya Nair\u2069’s comment",
+      }),
     );
     await userEvent.click(
       await scope.findByRole("menuitem", { name: "Remove text…" }),
@@ -805,7 +817,11 @@ export const ErasedConfirmationCloses: Story = {
       if (scope.queryByRole("alertdialog") || scope.queryByText(root.text))
         throw new Error("Confirmation still shows the erased record");
     });
-    await scope.findByText("removed by Dana · Nov 19");
+    await scope.findByText(
+      (_, element) =>
+        element?.tagName === "P" &&
+        element.textContent === "removed by Dana · Nov 19",
+    );
   },
 };
 
