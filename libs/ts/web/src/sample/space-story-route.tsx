@@ -3037,7 +3037,10 @@ function SpaceStoryRouteBody({
     ? ownSpace
       ? session.personalNamespace
       : {
-          id: personalId,
+          id:
+            session.personalNamespace.slug === personalId
+              ? session.personalNamespace.id
+              : `ns-personal-${signedIn ? signedIn.access.id : personalId}`,
           name: personalId,
           initial: viewer.initial,
           href: personalHref,

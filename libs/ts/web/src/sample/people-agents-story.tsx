@@ -1164,6 +1164,7 @@ export function PeopleAgentsStory({
               targets,
               target,
               connected: joinConnected,
+              connectedToolCode: joinConnected ? connectedToolId : undefined,
               connectedTool: joinConnected
                 ? tools.find(({ id }) => id === connectedToolId)?.label
                 : undefined,

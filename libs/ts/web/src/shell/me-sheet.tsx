@@ -1,6 +1,7 @@
 "use client";
 
-import { useTranslations } from "#translator";
+import { useLocale, useTranslations } from "#translator";
+import { formats } from "@lorebay/ui/format";
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { z } from "zod";
 import { Link } from "@lorebay/ui/link";
@@ -19,8 +20,20 @@ import {
 } from "./route-navigation";
 import { SettingsSheet } from "./settings-sheet";
 
+const notificationSettingsSchema = z.object({
+  waiting_on_you: z.enum(["on", "off"]),
+  digest: z.object({
+    frequency: z.enum(["daily", "weekly", "off"]),
+    hour: z.string().regex(/^(?:[01][0-9]|2[0-3]):00$/),
+    skip_quiet_days: z.enum(["on", "off"]),
+    time_zone: z.string(),
+  }),
+  always_sent: z.string().optional(),
+});
+
 const meTabDataSchema = z.object({
   name: z.string().optional(),
+  notificationSettings: notificationSettingsSchema.optional(),
   summaries: z
     .object({
       notifications: z.string().optional(),
@@ -342,6 +355,7 @@ export function MeSheet({
   onSignOut: () => void;
 }) {
   const t = useTranslations();
+  const locale = useLocale();
   const themes = {
     light: t("web.shell.account.themeLight"),
     dark: t("web.shell.account.themeDark"),
@@ -464,7 +478,17 @@ export function MeSheet({
       : (activeLive?.summaries?.sessions ?? summaries?.sessions)
     : undefined;
   const notificationsSummary = personalLinks.notifications
-    ? (activeLive?.summaries?.notifications ?? summaries?.notifications)
+    ? activeLive?.notificationSettings
+      ? t("web.shell.meSheet.notificationSummary", {
+          requestEnabled: String(
+            activeLive.notificationSettings.waiting_on_you === "on",
+          ),
+          digestFrequency: activeLive.notificationSettings.digest.frequency,
+          time: formats(locale, "UTC").clockTime(
+            activeLive.notificationSettings.digest.hour,
+          ),
+        })
+      : (activeLive?.summaries?.notifications ?? summaries?.notifications)
     : undefined;
   const agentsSummary = personalLinks.agents ? summaries?.agents : undefined;
   const entries = (personalSettingsNavItems ?? []).map(

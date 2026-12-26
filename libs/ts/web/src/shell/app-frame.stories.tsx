@@ -427,9 +427,11 @@ export const MeOnAPhone: Story = {
   name: "Me on a phone",
   args: { ...home, phone: true, helpEmail: sampleHelpEmail },
   globals: phone,
-  play: async ({ canvas, canvasElement, userEvent }) => {
+  play: async ({ canvasElement, userEvent }) => {
     const page = within(canvasElement.ownerDocument.body);
-    await userEvent.click(canvas.getByRole("button", { name: /^Me$/ }));
+    const me = canvasElement.querySelector<HTMLElement>('[data-area="me"]');
+    if (!me) throw new Error("Me tab not found");
+    await userEvent.click(me);
     await expect(await page.findByRole("dialog")).toBeVisible();
   },
 };
@@ -621,7 +623,9 @@ function retainedStory(name: string, base: string): Story {
     render: () => <RetainedNavigation base={base} />,
     play: async ({ canvas, canvasElement, userEvent }) => {
       const document = canvasElement.ownerDocument;
-      const home = canvas.getByRole("link", { name: "Home" });
+      const home =
+        canvasElement.querySelector<HTMLElement>('[data-area="home"]');
+      if (!home) throw new Error("Home link not found");
       await expect(home).toHaveAttribute("href", basedRouteHref(base, "home"));
       await userEvent.click(home);
       await expect(
@@ -629,7 +633,11 @@ function retainedStory(name: string, base: string): Story {
       ).toHaveTextContent(/^\/home$/u);
 
       const page = within(document.body);
-      await userEvent.click(canvas.getByRole("button", { name: "Search" }));
+      const search = canvasElement.querySelector<HTMLElement>(
+        '[data-area="search"]',
+      );
+      if (!search) throw new Error("Search button not found");
+      await userEvent.click(search);
       const query = await page.findByRole("combobox");
       await userEvent.type(query, "T-89");
       await userEvent.click(await page.findByRole("option", { name: /T-89/u }));
@@ -814,14 +822,13 @@ export const PhoneThemePreference: Story = {
 export const OrganizationNamespaceRail: Story = {
   ...InboxSelected,
   name: "Organization namespace and Home",
-  play: async ({ canvas }) => {
+  play: async ({ canvas, canvasElement }) => {
     await expect(
       canvas.getByText(world.org.name, { exact: true }),
     ).toBeVisible();
-    await expect(canvas.getByRole("link", { name: "Home" })).toHaveAttribute(
-      "href",
-      routePath("home"),
-    );
+    const home = canvasElement.querySelector<HTMLElement>('[data-area="home"]');
+    if (!home) throw new Error("Home link not found");
+    await expect(home).toHaveAttribute("href", routePath("home"));
   },
 };
 

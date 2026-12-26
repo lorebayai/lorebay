@@ -260,7 +260,8 @@
     "developer": "Developer",
     "help": "Help",
     "pluginCommands": "Plugin commands",
-    "activeBrowsers": "{count, plural, one {# active browser} other {# active browsers}}"
+    "activeBrowsers": "{count, plural, one {# active browser} other {# active browsers}}",
+    "notificationSummary": "{requestEnabled, select, true {Waiting on you} other {Request emails off}} · {digestFrequency, select, off {Summary email off} weekly {weekly summary email at {time}} other {daily summary email at {time}}}"
   },
   "pinUndo": {
     "undo": "Undo",

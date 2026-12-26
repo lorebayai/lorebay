@@ -25,6 +25,7 @@ import {
   personalMemberState,
   personalSpaceData,
   personalSpaceHolder,
+  personalSpaceNamespace,
   personalSpaceOwner,
   type PersonalStart,
 } from "./personal-space";
@@ -463,7 +464,9 @@ function useOwnedSpaceStorySession(
   );
   const viewerName = personalIdentity?.viewer.name ?? world.me.name;
   const personalNamespace = {
-    id: namespace,
+    id: personalIdentity
+      ? `ns-personal-${personalIdentity.access.id}`
+      : personalSpaceNamespace.id,
     slug: namespace,
     name: `${viewerName}'s org`,
     person: viewerName,

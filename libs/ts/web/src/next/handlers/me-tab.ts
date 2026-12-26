@@ -1,3 +1,4 @@
+import type { Translate } from "@lorebay/ui/messages";
 import { getLocale, getTranslations } from "next-intl/server";
 import { getNotificationSettings } from "../../api/notifications";
 import { emailOffered, isReleased, releasedSurfaces } from "../../capabilities";
@@ -37,19 +38,25 @@ export async function GET(): Promise<Response> {
     }
 
     const summaries: NonNullable<MeTabData["summaries"]> = {};
-    if (notificationSettings) {
-      const [t, locale] = await Promise.all([getTranslations(), getLocale()]);
+    const t: Translate | undefined =
+      notificationSettings || devices ? await getTranslations() : undefined;
+    if (notificationSettings && t) {
+      const locale = await getLocale();
+      payload.notificationSettings = notificationSettings;
       summaries.notifications = notificationSummary(
         t,
         notificationSettings,
         locale,
       );
     }
-    if (devices) {
+    if (devices && t) {
       const liveBrowsers = devices.filter(
         (device) => device.current || device.session !== null,
       ).length;
       summaries.sessionCount = liveBrowsers;
+      summaries.sessions = t("web.shell.meSheet.activeBrowsers", {
+        count: liveBrowsers,
+      });
     }
     if (Object.keys(summaries).length > 0) {
       payload.summaries = summaries;

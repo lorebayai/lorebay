@@ -1,6 +1,7 @@
 "use client";
 
 import { sampleCounts } from "./frame";
+import { personalSpaceNamespace } from "./personal-space";
 import { matchRoute, routePath } from "../routes";
 import { FrameWebBase } from "../shell/app-frame";
 
@@ -492,7 +493,7 @@ function HomeScenario({
     })),
     namespace: personalStates.includes(state)
       ? {
-          id: world.me.personal,
+          id: personalSpaceNamespace.id,
           name: world.me.name,
           initial: world.me.initial,
           href: routePath("namespace", { namespace: world.me.personal }),

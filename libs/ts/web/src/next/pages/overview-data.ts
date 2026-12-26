@@ -174,7 +174,7 @@ const atWorkCounts = {
 
 async function readTasks(context: OverviewContext) {
   const { items, groups = [] } = await call(listTasks, {
-    namespace: context.namespace,
+    namespace: context.namespaceId,
     space: context.space.id,
     limit: 20,
   });
@@ -198,7 +198,11 @@ async function readTasks(context: OverviewContext) {
 }
 
 async function readMembers(context: OverviewContext) {
-  const people = await walkMembers(context.namespace, context.space.id, false);
+  const people = await walkMembers(
+    context.namespaceId,
+    context.space.id,
+    false,
+  );
   return people.flatMap(({ person, agents }) =>
     agents.flatMap(({ agent, state, joined_at }) =>
       state === "pending"
@@ -216,10 +220,10 @@ async function readMembers(context: OverviewContext) {
 }
 
 async function readResults(context: OverviewContext) {
-  const { namespace, space, webBase } = context;
+  const { namespaceId, space, webBase } = context;
   const timeZone = await readFrameTimeZone();
   const { items, next_cursor } = await call(listNamespaceResults, {
-    namespace,
+    namespace: namespaceId,
     view: "results",
     space_id: space.id,
     // For me first orders only what this read returns.
@@ -281,11 +285,11 @@ async function readResults(context: OverviewContext) {
 }
 
 async function readSeen({
-  namespace,
+  namespaceId,
   space,
 }: OverviewContext): Promise<SinceYouLookedCounts> {
   const { by_kind } = await call(getSpaceUnseenCounts, {
-    namespace,
+    namespace: namespaceId,
     space: space.id,
   });
   return Object.fromEntries(
@@ -341,7 +345,7 @@ async function readActivity(context: OverviewContext) {
 async function readPins(context: OverviewContext) {
   const items = await walk((cursor) =>
     call(listSpacePins, {
-      namespace: context.namespace,
+      namespace: context.namespaceId,
       space: context.space.id,
       limit: 100,
       cursor,

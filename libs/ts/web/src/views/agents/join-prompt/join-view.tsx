@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import type { OverlayLifecycle } from "../../../shell/overlay-presence";
 import { Button, type ButtonProps } from "@lorebay/ui/button";
 import { Card } from "@lorebay/ui/card";
@@ -105,12 +106,6 @@ export type JoinTool = Tool;
 export type ToolConnection =
   "ready" | "admin" | "waiting" | "expired" | "connected" | "linked" | "shown";
 
-function connectedWords(label?: string, code?: string): string {
-  if (code === "other" || !label || label === "Other compatible tool")
-    return "Connected";
-  return `${label} is connected`;
-}
-
 function ConnectedLine({
   label,
   code,
@@ -124,6 +119,12 @@ function ConnectedLine({
   status?: boolean;
   ref?: Ref<HTMLParagraphElement>;
 }) {
+  const t = useTranslations();
+  const text =
+    words ??
+    (code === "other" || !code || !label
+      ? t("web.agents.joinControl.connected")
+      : t("web.agents.joinControl.connectedTool", { tool: label }));
   return (
     <p
       className={styles.connected}
@@ -132,7 +133,7 @@ function ConnectedLine({
       tabIndex={ref ? -1 : undefined}
     >
       <Check size={18} aria-hidden="true" />
-      {words ?? connectedWords(label, code)}
+      {text}
     </p>
   );
 }
@@ -1013,6 +1014,7 @@ function MessagePanel({
         {...props}
         plugin={plugin}
         label={tool.label}
+        code={tool.id}
         messageTool={tool.id}
       />
     );
@@ -1163,7 +1165,14 @@ export function ClaudeConnect({
 function ChatPanel({ tool, ...props }: JoinFlowProps & { tool: ChatTool }) {
   const { connection, phone, offline } = props;
   if (connection === "connected" || connection === "linked")
-    return <ConnectedBlock {...props} plugin={undefined} label={tool.label} />;
+    return (
+      <ConnectedBlock
+        {...props}
+        plugin={undefined}
+        label={tool.label}
+        code={tool.id}
+      />
+    );
   return (
     <div className={styles.stack}>
       <SpacePicker {...props} />
@@ -1201,10 +1210,7 @@ function AddressPanel({
           children: (
             <div className={styles.stack}>
               {connected ? (
-                <ConnectedLine
-                  status
-                  label={tool.id === "other" ? undefined : tool.label}
-                />
+                <ConnectedLine status label={tool.label} code={tool.id} />
               ) : (
                 <>
                   <AddressStep
@@ -1289,9 +1295,7 @@ export function JoinFlow(props: JoinFlowProps) {
   const connectView = view === "connect";
   // A person already connected gets the prompt until they pick a tool.
   const connectedPrompt = !connectView && !tool && props.connected;
-  const linked =
-    tools.find(({ id }) => id === props.connectedToolCode) ??
-    tools.find(({ label }) => label === props.connectedTool);
+  const linked = tools.find(({ id }) => id === props.connectedToolCode);
   return (
     <AgentPane
       title={

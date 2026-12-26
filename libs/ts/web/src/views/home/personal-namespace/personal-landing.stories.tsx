@@ -12,6 +12,7 @@ import {
   noSpacesFrame,
   sampleNavigation,
 } from "../../../sample/frame";
+import { personalSpaceNamespace } from "../../../sample/personal-space";
 import { mountedStoryFrame } from "../../../sample/frame-search";
 import { PersonalNamespaceStory } from "../../../sample/personal-first-space-story";
 import {
@@ -665,7 +666,7 @@ function LostAccessLanding({
   const frame = {
     ...noSpacesFrame,
     namespace: {
-      id: world.me.personal,
+      id: personalSpaceNamespace.id,
       name: `${world.me.name}'s org`,
       person: world.me.name,
       initial: world.me.initial,

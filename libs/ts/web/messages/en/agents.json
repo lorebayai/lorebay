@@ -8,6 +8,8 @@
   },
   "joinControl": {
     "otherTool": "Other compatible tool",
+    "connected": "Connected",
+    "connectedTool": "{tool} is connected",
     "readError": "{brand} couldn’t check that tool right now. Try again.",
     "notConnected": "{tool} hasn’t connected yet. Finish signing in from {tool}, then check again."
   }

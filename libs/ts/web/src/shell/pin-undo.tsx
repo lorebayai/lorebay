@@ -1,6 +1,7 @@
 "use client";
 
 import { useTranslations } from "#translator";
+import type { Translate } from "@lorebay/ui/messages";
 import type { PinnedProps, UnavailablePin } from "@lorebay/ui/pinned";
 import {
   createToaster,
@@ -22,25 +23,31 @@ import css from "./pin-undo.module.css";
 
 type RemovePin = NonNullable<PinnedProps["onUnpin"]>;
 type Restore = Extract<ReturnType<RemovePin>, () => unknown>;
+type LiveText = string | ((t: Translate) => string);
 type UndoNotice = {
   key: string;
-  message: string;
+  message: LiveText;
   unpinnedTitle?: string;
-  restoredMessage: string;
+  restoredMessage: LiveText;
   restoredTitle?: string;
   restore: Restore;
   focusUndo?: boolean;
   onDismiss?: (focusInsideToast: boolean) => void;
 };
 type Announcement =
-  | { kind: "raw"; text: string; revision: number }
+  | { kind: "raw"; text: LiveText; revision: number }
   | { kind: "pinned"; title: string; revision: number };
+type ToastEntry = { text: LiveText };
 type PendingUndo = { id: string; key: string; settle: () => void };
+
+function resolveLiveText(text: LiveText, t: Translate): string {
+  return typeof text === "function" ? text(t) : text;
+}
 
 export type PinUndoFeedback = {
   actionOrigin: () => HTMLElement | null;
   withActionOrigin: <T>(element: HTMLElement | null, action: () => T) => T;
-  pinned: (key: string, message: string) => void;
+  pinned: (key: string, message: LiveText) => void;
   unpinned: (notice: UndoNotice) => void;
   removeHomePin: (
     pin: UnavailablePin,
@@ -114,10 +121,9 @@ export function AppPinUndoRegion({ children }: { children: ReactNode }) {
     text: "",
     revision: 0,
   });
-  const [activeToast, setActiveToast] = useState<{
-    id: string;
-    unpinnedTitle?: string;
-  }>();
+  const [toastEntries, setToastEntries] = useState<Record<string, ToastEntry>>(
+    {},
+  );
   const toast = useRef<HTMLLIElement>(null);
   const focusUndo = useRef(false);
   const current = useRef<PendingUndo>(undefined);
@@ -135,7 +141,7 @@ export function AppPinUndoRegion({ children }: { children: ReactNode }) {
     [toaster],
   );
 
-  function announce(text: string) {
+  function announce(text: LiveText) {
     setAnnouncement(({ revision }) => ({
       kind: "raw",
       text,
@@ -161,7 +167,7 @@ export function AppPinUndoRegion({ children }: { children: ReactNode }) {
     }
   }
 
-  function pinned(key: string, message: string) {
+  function pinned(key: string, message: LiveText) {
     const pending = current.current;
     if (pending?.key === key) {
       try {
@@ -192,7 +198,6 @@ export function AppPinUndoRegion({ children }: { children: ReactNode }) {
       if (restoring || settled) return;
       settled = true;
       if (current.current?.id === id) current.current = undefined;
-      setActiveToast((shown) => (shown?.id === id ? undefined : shown));
       if (!restored) {
         try {
           notice.onDismiss?.(
@@ -204,7 +209,7 @@ export function AppPinUndoRegion({ children }: { children: ReactNode }) {
       }
     }
 
-    const id = toaster(notice.message, {
+    const id = toaster(resolveLiveText(notice.message, t), {
       action: {
         label: t("web.shell.pinUndo.undo"),
         dismiss: false,
@@ -234,7 +239,23 @@ export function AppPinUndoRegion({ children }: { children: ReactNode }) {
       },
       onDismiss: settle,
     });
-    setActiveToast({ id, unpinnedTitle: notice.unpinnedTitle });
+    setToastEntries((entries) => {
+      const next: Record<string, ToastEntry> = {
+        ...entries,
+        [id]: {
+          text:
+            notice.unpinnedTitle !== undefined
+              ? (currentT) =>
+                  currentT("web.shell.pinUndo.unpinned", {
+                    title: notice.unpinnedTitle ?? "",
+                  })
+              : notice.message,
+        },
+      };
+      const kept = Object.entries(next);
+      if (kept.length <= 4) return next;
+      return Object.fromEntries(kept.slice(-4));
+    });
     current.current = { id, key: notice.key, settle };
   }
 
@@ -319,7 +340,7 @@ export function AppPinUndoRegion({ children }: { children: ReactNode }) {
         <span key={announcement.revision}>
           {announcement.kind === "pinned"
             ? t("web.shell.pinUndo.pinned", { title: announcement.title })
-            : announcement.text}
+            : resolveLiveText(announcement.text, t)}
         </span>
       </VisuallyHidden>
       <ToastRegion
@@ -328,30 +349,31 @@ export function AppPinUndoRegion({ children }: { children: ReactNode }) {
         toaster={toaster}
         maxVisible={1}
       >
-        {() => (
-          <Toast ref={toast} className={css.toast}>
-            {activeToast?.unpinnedTitle !== undefined ? (
-              <ToastTitle className={css.title}>
-                {t("web.shell.pinUndo.unpinned", {
-                  title: activeToast.unpinnedTitle,
-                })}
-              </ToastTitle>
-            ) : (
-              <ToastTitle className={css.title} />
-            )}
-            <ToastAction
-              className={css.action}
-              ref={(button) => {
-                if (!button || !focusUndo.current) return;
-                focusUndo.current = false;
-                button.focus({ preventScroll: true });
-              }}
-            >
-              {t("web.shell.pinUndo.undo")}
-            </ToastAction>
-            <UndoTimer />
-          </Toast>
-        )}
+        {(item) => {
+          const entry = toastEntries[item.id];
+          return (
+            <Toast ref={toast} className={css.toast}>
+              {entry ? (
+                <ToastTitle className={css.title}>
+                  {resolveLiveText(entry.text, t)}
+                </ToastTitle>
+              ) : (
+                <ToastTitle className={css.title} />
+              )}
+              <ToastAction
+                className={css.action}
+                ref={(button) => {
+                  if (!button || !focusUndo.current) return;
+                  focusUndo.current = false;
+                  button.focus({ preventScroll: true });
+                }}
+              >
+                {t("web.shell.pinUndo.undo")}
+              </ToastAction>
+              <UndoTimer />
+            </Toast>
+          );
+        }}
       </ToastRegion>
     </PinUndoContext.Provider>
   );
