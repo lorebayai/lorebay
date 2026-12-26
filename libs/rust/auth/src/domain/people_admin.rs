@@ -297,7 +297,8 @@ struct RemovePersonBody {
     added_at: Option<i64>,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 struct RemovalChallengeBinding<'a> {
     request_digest: &'a [u8],
     member_added_at: i64,
