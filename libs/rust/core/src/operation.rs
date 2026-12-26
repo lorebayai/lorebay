@@ -830,6 +830,17 @@ impl LibraryState {
         self.caller_policy.permissions(transaction, caller).await
     }
 
+    /// Whether Open spaces the caller isn't in are discovered by Open visibility alone.
+    pub async fn sees_open_spaces(
+        &self,
+        transaction: &DatabaseTransaction,
+        caller: &Caller,
+    ) -> InterfaceResult<bool> {
+        self.caller_policy
+            .sees_open_spaces(transaction, caller)
+            .await
+    }
+
     pub async fn resolve_caller(
         &self,
         headers: &HeaderMap,
