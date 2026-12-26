@@ -6,14 +6,14 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use lorebay_core::{
-    AgentMemberTarget, AskControlOperation, Caller, KnowledgeProposalVendor, LeaveRecipients,
-    LibraryState, RemovalConfirmation, SpaceMember, SpaceMemberAgent, SpaceMemberAgentState,
-    SpaceMemberCounts, SpaceMemberFilters, SpaceMemberFormer, SpaceMemberGroup, SpaceMemberKind,
+    AgentMemberTarget, Caller, KnowledgeProposalVendor, LeaveRecipients, LibraryState,
+    RemovalConfirmation, SpaceMember, SpaceMemberAgent, SpaceMemberAgentState, SpaceMemberCounts,
+    SpaceMemberError, SpaceMemberFilters, SpaceMemberFormer, SpaceMemberGroup, SpaceMemberKind,
     SpaceRole, SpaceVisibility, TaskKeyword, add_space_member_at_in, add_space_member_in,
     change_agent_member_role_in, change_space_member_role_in, leave_space_in, list_space_members,
     read_space_agent_member, read_space_member, remove_space_member_in, resolve_add_member_space,
-    resolve_control_member_ask, resolve_leave_space, resolve_space_agent_member,
-    resolve_tenant_person_id, retry_stale_plan, write_add_member_once,
+    resolve_leave_call, resolve_space_agent_member, resolve_tenant_person_id, retry_stale_plan,
+    write_add_member_once,
 };
 use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
 use lorebay_http::OutcomeResponse;
@@ -415,8 +415,20 @@ async fn add_attempt(
     } else {
         None
     };
-    let route = ("POST", MEMBERS_ROUTE, pinned.into_iter().collect());
-    let keyed = keyed_write(caller, key, route, Some(request))?;
+    let mut ids: Vec<Uuid> = pinned.into_iter().collect();
+    let mut hash_request = request.clone();
+    if key.is_some() {
+        match resolve_tenant_person_id(library, caller, &request.person).await {
+            Ok(person_id) => {
+                ids.push(person_id);
+                hash_request.person = person_id.to_string();
+            }
+            Err(SpaceMemberError::NotFound) => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    let route = ("POST", MEMBERS_ROUTE, ids);
+    let keyed = keyed_write(caller, key, route, Some(&hash_request))?;
     let call = WriteCall {
         caller,
         keyed: keyed.as_ref(),
@@ -425,7 +437,8 @@ async fn add_attempt(
     };
     let written = write_add_member_once(library, call, (pinned, role), async |write| {
         let (addition, person_id) = if let Some(id) = pinned {
-            add_space_member_at_in(write, caller, (reference, id), &request.person, role).await?
+            add_space_member_at_in(write, caller, (reference, id), &hash_request.person, role)
+                .await?
         } else {
             add_space_member_in(write, caller, reference, (&request.person, None), role).await?
         };
@@ -555,45 +568,9 @@ async fn member_as_agent<S: WebApiState>(
     (method, operation): (&'static str, &'static str),
     body: &impl Serialize,
 ) -> Result<Response, ApiProblem> {
-    let mut arguments = member_arguments(&path.member, body)?;
-    if key.is_none() {
-        let route = (path.space.as_str(), key, MEMBER_ROUTE);
-        return ask_for_change(state, caller, route, (operation, arguments)).await;
-    }
-    let ask_args = arguments
-        .as_object()
-        .cloned()
-        .ok_or_else(|| anyhow::anyhow!("Member request is not an object"))?;
-    let input = AskControlOperation {
-        operation: operation.to_owned(),
-        arguments: ask_args,
-    };
-    let (space_id, person_id, agent_id) =
-        resolve_control_member_ask(state.library(), caller, &path.space, input).await?;
-    let space = space_id.to_string();
-    let extra_ids = set_member_ask_ids(&mut arguments, person_id, agent_id)?;
-    let route = (method, space.as_str(), key, MEMBER_ROUTE);
-    ask_for_member_change(state, caller, route, extra_ids, (operation, arguments)).await
-}
-
-/// Replaces name references in a member approval ask with their resolved IDs.
-fn set_member_ask_ids(
-    arguments: &mut Value,
-    person_id: Uuid,
-    agent_id: Option<Uuid>,
-) -> Result<Vec<Uuid>, ApiProblem> {
-    let fields = arguments
-        .as_object_mut()
-        .ok_or_else(|| anyhow::anyhow!("Member request is not an object"))?;
-    let mut ids = vec![person_id];
-    if let Some(agent_id) = agent_id {
-        fields.insert("sponsor".to_owned(), person_id.to_string().into());
-        fields.insert("member".to_owned(), agent_id.to_string().into());
-        ids.push(agent_id);
-    } else {
-        fields.insert("member".to_owned(), person_id.to_string().into());
-    }
-    Ok(ids)
+    let arguments = member_arguments(&path.member, body)?;
+    let route = (method, path.space.as_str(), key, MEMBER_ROUTE);
+    ask_for_member_change(state, caller, route, (operation, arguments)).await
 }
 
 /// An agent's call names the member in the path, so the ask carries it with the body.
@@ -840,18 +817,21 @@ pub(crate) async fn leave<S: WebApiState>(
         return ask_for_change(&state, &caller, route, ("leave_space", arguments)).await;
     }
     let library = state.library();
-    let (space, ids) = if key.is_some() {
-        let space = resolve_leave_space(library, &caller, &path.space).await?;
-        let id = Uuid::parse_str(&space).map_err(anyhow::Error::from)?;
-        (space, vec![id])
+    let (space, ids, hash_request, recipients) = if key.is_some() {
+        resolve_leave_keyed(library, &caller, &path.space, &request).await?
     } else {
-        (path.space, Vec::new())
+        let recipients = LeaveRecipients {
+            goals: request.goals.clone().unwrap_or_default(),
+            requests: request.requests.clone(),
+        };
+        (path.space, Vec::new(), request.clone(), recipients)
     };
-    let keyed = keyed_write(&caller, key, ("POST", LEAVE_ROUTE, ids), Some(&request))?;
-    let recipients = LeaveRecipients {
-        goals: request.goals.unwrap_or_default(),
-        requests: request.requests,
-    };
+    let keyed = keyed_write(
+        &caller,
+        key,
+        ("POST", LEAVE_ROUTE, ids),
+        Some(&hash_request),
+    )?;
     let confirmation = if request.confirm.unwrap_or_default() {
         RemovalConfirmation::Confirmed
     } else {
@@ -907,6 +887,45 @@ fn parse_role(role: &str) -> Result<SpaceRole, ApiProblem> {
 const LEAVE_ROUTE: &str = "/v1/namespaces/{namespace}/spaces/{space}/leave";
 const MEMBERS_ROUTE: &str = "/v1/namespaces/{namespace}/spaces/{space}/members";
 const MEMBER_ROUTE: &str = "/v1/namespaces/{namespace}/spaces/{space}/members/{member}";
+
+async fn resolve_leave_keyed(
+    library: &LibraryState,
+    caller: &Caller,
+    space: &str,
+    request: &LeaveSpaceRequest,
+) -> Result<(String, Vec<Uuid>, LeaveSpaceRequest, LeaveRecipients), ApiProblem> {
+    let raw = LeaveRecipients {
+        goals: request.goals.clone().unwrap_or_default(),
+        requests: request.requests.clone(),
+    };
+    let (space_id, resolved) = resolve_leave_call(library, caller, space, &raw).await?;
+    let mut ids = vec![space_id];
+    let goals = request.goals.as_ref().map(|_| {
+        resolved
+            .goals
+            .iter()
+            .map(|(goal, person)| {
+                ids.push(*goal);
+                ids.push(*person);
+                (goal.to_string(), person.to_string())
+            })
+            .collect()
+    });
+    if let Some(person) = resolved.requests {
+        ids.push(person);
+    }
+    let requests = resolved.requests.map(|id| id.to_string());
+    let hash_request = LeaveSpaceRequest {
+        goals: goals.clone(),
+        requests: requests.clone(),
+        confirm: request.confirm,
+    };
+    let recipients = LeaveRecipients {
+        goals: goals.unwrap_or_default(),
+        requests,
+    };
+    Ok((space_id.to_string(), ids, hash_request, recipients))
+}
 
 async fn resolve_member_write<S: WebApiState>(
     state: &S,

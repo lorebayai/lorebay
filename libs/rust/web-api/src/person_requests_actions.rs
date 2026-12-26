@@ -14,7 +14,8 @@ use lorebay_core::{
     WriteCall, WriteOperation, Written, answer_request, answer_request_in_namespace,
     approve_request, approve_request_in_namespace, ask_control_operation, ask_question,
     control_wait, decline_request, decline_request_in_namespace, offer_task, read_person_request,
-    read_person_request_by_id, read_person_request_in_namespace, resent_approval_words, write_once,
+    read_person_request_by_id, read_person_request_in_namespace, resent_approval_words,
+    resolve_control_member_ask, write_once,
 };
 use lorebay_http::{IdempotencyKey, RecordedOutcome, WriteResult};
 use lorebay_messages::{Message, message};
@@ -753,7 +754,7 @@ pub(crate) async fn ask_for_change<S: WebApiState>(
         state,
         caller,
         (ActionTarget::Space { space, request: "" }, key),
-        (WriteOperation::AskApproval, "POST", route, Vec::new()),
+        (WriteOperation::AskApproval, "POST", route),
         json!({"operation": operation, "arguments": arguments}),
     )
     .await
@@ -763,14 +764,13 @@ pub(crate) async fn ask_for_member_change<S: WebApiState>(
     state: &S,
     caller: &Caller,
     (method, space, key, route): (&str, &str, Option<IdempotencyKey>, &str),
-    extra_ids: Vec<Uuid>,
     (operation, arguments): (&str, Value),
 ) -> Result<Response, ApiProblem> {
     perform_with_route(
         state,
         caller,
         (ActionTarget::Space { space, request: "" }, key),
-        (WriteOperation::AskApproval, method, route, extra_ids),
+        (WriteOperation::AskApproval, method, route),
         json!({"operation": operation, "arguments": arguments}),
     )
     .await
@@ -789,24 +789,18 @@ async fn perform<S: WebApiState>(
     (operation, route): (WriteOperation, &str),
     body: Value,
 ) -> Result<Response, ApiProblem> {
-    perform_with_route(
-        state,
-        caller,
-        target,
-        (operation, "POST", route, Vec::new()),
-        body,
-    )
-    .await
+    perform_with_route(state, caller, target, (operation, "POST", route), body).await
 }
 
 async fn perform_with_route<S: WebApiState>(
     state: &S,
     caller: &Caller,
     (path, key): (ActionTarget<'_>, Option<IdempotencyKey>),
-    (operation, method, route, extra_ids): (WriteOperation, &str, &str, Vec<Uuid>),
+    (operation, method, route): (WriteOperation, &str, &str),
     body: Value,
 ) -> Result<Response, ApiProblem> {
-    let (space, request, action) = prepare_action(state, caller, path, operation, &body).await?;
+    let (space, request, action, extra_ids, hash_body) =
+        prepare_action(state, caller, (path, key.is_some()), operation, body).await?;
     let mut ids = Vec::new();
     if let Some(space) = &space {
         ids.push(Uuid::parse_str(space).map_err(anyhow::Error::from)?);
@@ -820,7 +814,7 @@ async fn perform_with_route<S: WebApiState>(
         caller,
         ((space, request, action), ids),
         (operation, method, route, key),
-        &body,
+        &hash_body,
     )
     .await
 }
@@ -930,18 +924,20 @@ async fn finish_action<S: WebApiState>(
         .into_response())
 }
 
+type PreparedAction = (Option<String>, String, Action, Vec<Uuid>, Value);
+
 async fn prepare_action<S: WebApiState>(
     state: &S,
     caller: &Caller,
-    target: ActionTarget<'_>,
+    (target, keyed): (ActionTarget<'_>, bool),
     operation: WriteOperation,
-    body: &Value,
-) -> Result<(Option<String>, String, Action), ApiProblem> {
+    mut body: Value,
+) -> Result<PreparedAction, ApiProblem> {
     // Core judges every other caller, since a person's own agent may decide for them.
     if operation == WriteOperation::AskApproval {
         caller.agent()?;
     }
-    let action = Action::parse(operation, body.clone())?;
+    let mut action = Action::parse(operation, body.clone())?;
     action.validate(caller)?;
     let asking = matches!(
         operation,
@@ -949,6 +945,12 @@ async fn prepare_action<S: WebApiState>(
     );
     match target {
         ActionTarget::Space { space, request } => {
+            if keyed
+                && let Some(resolved) =
+                    resolve_control_ask(state, caller, space, &mut action, &mut body).await?
+            {
+                return Ok((Some(resolved.0), String::new(), action, resolved.1, body));
+            }
             let space = resolve_write_space(state.library(), caller, space, operation).await?;
             let request = if asking {
                 String::new()
@@ -958,13 +960,38 @@ async fn prepare_action<S: WebApiState>(
                     .details
                     .id
             };
-            Ok((Some(space), request, action))
+            Ok((Some(space), request, action, Vec::new(), body))
         }
         ActionTarget::Namespace { request } => {
             let resolved =
                 read_person_request_in_namespace(state.library(), caller, request).await?;
             let space = resolved.details.space.map(|space| space.id);
-            Ok((space, resolved.details.id, action))
+            Ok((space, resolved.details.id, action, Vec::new(), body))
         }
     }
+}
+
+async fn resolve_control_ask<S: WebApiState>(
+    state: &S,
+    caller: &Caller,
+    space: &str,
+    action: &mut Action,
+    body: &mut Value,
+) -> Result<Option<(String, Vec<Uuid>)>, ApiProblem> {
+    let Action::AskControl(input) = action else {
+        return Ok(None);
+    };
+    if !matches!(
+        input.operation.as_str(),
+        "add_member" | "change_member" | "remove_member" | "leave_space"
+    ) {
+        return Ok(None);
+    }
+    let (space_id, extra_ids, arguments) =
+        resolve_control_member_ask(state.library(), caller, space, input.clone()).await?;
+    input.arguments = arguments.clone();
+    if let Some(fields) = body.as_object_mut() {
+        fields.insert("arguments".to_owned(), Value::Object(arguments));
+    }
+    Ok(Some((space_id.to_string(), extra_ids)))
 }
