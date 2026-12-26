@@ -13,6 +13,7 @@ use lorebay_core::{
 };
 use lorebay_database::begin_read;
 use lorebay_jobs::{JobRunner, RunningJobs};
+use lorebay_storage::Settings as StorageSettings;
 use lorebay_storage::{
     Erasure, ErasureCause, ErasureParts, ErasureRegistry, PurgeClass, Root, Scope, ScopeKind,
     erase, jobs as storage_jobs, journal_entry,
@@ -172,7 +173,10 @@ async fn run_purge(harness: &AuthHarness, db: &TestDatabase) -> Result<RunningJo
         registry,
         Root::new("lorebay")?,
         harness.clock.clone(),
-        lorebay_storage::DeletionLate::default(),
+        (
+            &StorageSettings::default(),
+            lorebay_storage::DeletionLate::default(),
+        ),
     );
     Ok(JobRunner::start(db.runner_settings(harness.parts.clone()), jobs).await?)
 }
@@ -311,7 +315,13 @@ async fn erase_org_scope(harness: &AuthHarness, org: Uuid) -> Result<()> {
     let registry = &harness.state.erasure;
     let record = erase(&tx, registry, &[erasure], &ErasureParts::new()).await?;
     database.commit_write(tx).await?;
-    journal_entry(database, harness.blobs.as_ref(), &record).await?;
+    journal_entry(
+        database,
+        harness.blobs.as_ref(),
+        StorageSettings::default().storage_timeout,
+        &record,
+    )
+    .await?;
     Ok(())
 }
 

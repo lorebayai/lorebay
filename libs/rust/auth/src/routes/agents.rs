@@ -1409,12 +1409,7 @@ fn space_failure_problem(error: SpaceError) -> AuthProblem {
             field_problem(error.field(), error.field_code(), error.message()).into()
         }
         SpaceError::InvalidCursor => cursor_problem(),
-        SpaceError::InvalidPageSize(_) => field_problem(
-            "limit",
-            "out_of_range",
-            message!(lorebay_http, "validation-failed-limit"),
-        )
-        .into(),
+        SpaceError::InvalidPageSize(error) => lorebay_http::invalid_limit(error.largest).into(),
         SpaceError::FeatureUnsupported => {
             lorebay_http::feature_unsupported("personal_spaces").into()
         }

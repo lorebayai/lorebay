@@ -2,6 +2,7 @@ use std::fs;
 use std::sync::Arc;
 
 use bytes::Bytes;
+use lorebay_storage::Settings as StorageSettings;
 use lorebay_storage::{
     FRAME_LEN, Location, ObjectHeader, ObjectKind, PART_LEN, PartBounds, Root, Scope, ScopeChain,
     ScopeKey, ScopeKeys, ScopeKind, SealedPart, StorageError, open, open_range, seal, seal_part,
@@ -20,6 +21,7 @@ async fn sealed_bytes_do_not_open_without_the_key() {
         fixture.runtime.clone(),
         fixture.provider(),
         Arc::new(TestClock::new()),
+        &StorageSettings::default(),
     );
     let scopes = version_scopes();
     let chain = chain(&scopes);
@@ -74,6 +76,7 @@ async fn stored_bytes_unreadable_without_key() {
         fixture.runtime.clone(),
         fixture.provider(),
         Arc::new(TestClock::new()),
+        &StorageSettings::default(),
     );
     let scopes = version_scopes();
     let key = keys.for_write(&chain(&scopes)).await.unwrap();
@@ -321,6 +324,7 @@ async fn seal_part_opens_split_object() {
         fixture.runtime.clone(),
         fixture.provider(),
         Arc::new(TestClock::new()),
+        &StorageSettings::default(),
     );
     let key = keys.for_write(&chain(&version_scopes())).await.unwrap();
     let location = Location::ext("ext/parts/version").unwrap();

@@ -251,7 +251,8 @@ async fn run_deletion(
     auth.library
         .finish_write(tx, &outcome.records, outcome.rate_limit_reservation)
         .await?;
-    journal_entry(&auth.database, auth.blobs.as_ref(), &outcome.value)
+    let limit = auth.settings.storage_timeout;
+    journal_entry(&auth.database, auth.blobs.as_ref(), limit, &outcome.value)
         .await
         .map_err(anyhow::Error::from)?;
     Ok(deletion_response(StatusCode::OK, id))
@@ -307,6 +308,7 @@ async fn replay(
     journal_entry(
         &auth.database,
         auth.blobs.as_ref(),
+        auth.settings.storage_timeout,
         &ErasureRecord {
             entry_id,
             tombstone_ids: vec![],

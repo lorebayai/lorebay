@@ -3,9 +3,7 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use futures_util::future::BoxFuture;
 use lorebay_database::RetentionRule;
-use lorebay_jobs::{
-    Job, JobContext, LeaseKey, ProcessRole, RETENTION_BATCH, RETENTION_INTERVAL, RunMode, every,
-};
+use lorebay_jobs::{Job, JobContext, LeaseKey, ProcessRole, RETENTION_BATCH, RunMode, every};
 use sea_orm::sea_query::{Expr, ExprTrait, LockBehavior, LockType, Order, Query};
 use sea_orm::{ColumnTrait, ConnectionTrait, DatabaseTransaction, DbBackend, DbErr};
 use uuid::Uuid;
@@ -75,7 +73,7 @@ impl Job for ExportRetentionJob {
                 .get::<LibraryState>()
                 .context("export retention needs the library state")?;
             let kept = state.settings().core.export_record_kept;
-            every(context, RETENTION_INTERVAL, async move || {
+            every(context, context.clean_up_every(), async move || {
                 sweep(&tick, kept).await
             })
             .await
