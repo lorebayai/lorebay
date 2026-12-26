@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 use super::key::{KeyKind, format_key};
 use super::knowledge_input::KNOWLEDGE_CONTENT_MAX_CHARACTERS;
-use super::person_request_apply::told;
+use super::person_request_apply::{keep_channel, told};
 use super::person_request_events::request_event_metadata;
 use super::request_decide::{HoldAction, settle_held_voids};
 use super::stored::stored_time;
@@ -283,6 +283,7 @@ async fn settle_stale_parent(
     let refs = vec![object_refs("request", parent.id, parent.space_id)];
     let mut model = parent.into_active_model();
     model.decision_id = Set(last.and_then(|child| child.decision_id));
+    keep_channel(&mut model, last);
     model.status = Set(if last.is_some() { "resolved" } else { "stale" }.into());
     model.open_task_id = Set(None);
     model.waits_on = Set(None);
