@@ -6,3 +6,6 @@ setup-link-ended = [qaa] This setup link was used or has expired. Ask for a new 
 auth-validation-failed-prompt-name-required = [qaa] Give the agent's new name.
 step-add-run = [qaa] Confirm adding an unattended run to { $target } from the Lorebay CLI on { $device }? Code { $code }
 step-unnamed-computer = [qaa] an unnamed computer
+
+auth-validation-failed-appearance-language = [qaa] Send one of these languages: { $tags }.
+auth-validation-failed-appearance-detection = [qaa] Send the browser language only when choosing Automatic.

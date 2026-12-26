@@ -5,10 +5,12 @@ use anyhow::Result;
 use axum::http::{Method, StatusCode};
 use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
+use lorebay_auth::account_language_in;
 use lorebay_core::{
     Allowance, Entitlements, EntitlementsCapabilities, FreedBytes, Limit, LimitSubject, Preview,
     Refusal, RefusalKind, StorageOrigin, StoreAsk, WriteAsk, WriteOperation, WriteSubject,
 };
+use lorebay_messages::Locale;
 use sea_orm::{DatabaseExecutor, DatabaseTransaction};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -218,6 +220,54 @@ async fn change_appearance_writes_nothing_when_entitlements_refuse() -> Result<(
         assert_eq!(body["outcome"], "done");
         assert_eq!(body["theme"], "dark");
         assert_eq!(body["revision"], 1);
+        account.guard.finish().await
+    })
+    .await
+}
+
+#[tokio::test]
+async fn automatic_language_clears_the_choice_and_records_browser_language() -> Result<()> {
+    with_database(async |db| {
+        let account = org_free_account(db).await?;
+        let auth = &account.harness.state;
+        let browser = hosted_token(&account, 0).await?;
+        let token = browser.expose();
+        register_browser(auth, token).await?;
+        let profile = auth_json(
+            auth,
+            (Method::GET, "/me/profile"),
+            Value::Null,
+            Some(token),
+            StatusCode::OK,
+        )
+        .await?;
+        let alice = Uuid::parse_str(profile["id"].as_str().unwrap())?;
+        let patch = (Method::PATCH, "/me/appearance");
+        auth_json(
+            auth,
+            patch.clone(),
+            json!({"language": "en"}),
+            Some(token),
+            StatusCode::OK,
+        )
+        .await?;
+
+        let result = auth_json(
+            auth,
+            patch,
+            json!({"language": null, "language_detected": "en"}),
+            Some(token),
+            StatusCode::OK,
+        )
+        .await?;
+
+        assert_eq!(result["language"], Value::Null);
+        assert_eq!(result["revision"], 2);
+        let stored = account_language_in(auth.database.connection(), alice).await?;
+        assert_eq!(
+            (stored.language, stored.language_detected),
+            (None, Some(Locale::ENGLISH))
+        );
         account.guard.finish().await
     })
     .await

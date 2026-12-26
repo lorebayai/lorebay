@@ -5,7 +5,7 @@ use lorebay_core::{AccountCall, ActorChannel, WriteOperation};
 use lorebay_http::{
     IdempotencyCaller, IdempotencyKey, RouteCall, WriteResult, feature_unsupported,
 };
-use lorebay_messages::{Message, Value as MessageValue, message};
+use lorebay_messages::{Locale, Message, Value as MessageValue, message};
 use lorebay_problem::ProblemDocument;
 use lorebay_types::Surface;
 use serde::de::DeserializeOwned;
@@ -104,11 +104,14 @@ pub(crate) struct AppearanceRecord {
     single_key_shortcuts: bool,
     #[schema(required = true)]
     time_zone_offered: Option<String>,
+    #[schema(required = true)]
+    language: Option<String>,
     revision: i64,
 }
 
 impl AppearanceRecord {
-    fn from_snapshot(snapshot: AppearanceSnapshot, show_appearance: bool) -> Self {
+    fn from_snapshot(state: &AuthState, snapshot: AppearanceSnapshot) -> Self {
+        let show_appearance = surface_released(state, APPEARANCE_SURFACE);
         let values = snapshot.values;
         Self::builder()
             .theme(show_appearance.then_some(ThemeDto::from(values.theme)))
@@ -117,6 +120,7 @@ impl AppearanceRecord {
             .underline_links(show_appearance.then_some(values.underline_links))
             .single_key_shortcuts(values.single_key_shortcuts)
             .time_zone_offered(values.time_zone_offered)
+            .language(snapshot.language.filter(|tag| offers_language(state, tag)))
             .revision(snapshot.revision)
             .build()
     }
@@ -139,6 +143,9 @@ pub(crate) struct ChangeAppearanceRequest {
     #[schema(nullable = false)]
     single_key_shortcuts: Option<bool>,
     time_zone_offered: Option<Option<String>>,
+    language: Option<Option<String>>,
+    #[schema(nullable = false)]
+    language_detected: Option<String>,
 }
 
 #[utoipa::path(
@@ -152,7 +159,6 @@ pub(crate) struct ChangeAppearanceRequest {
         (status = 403, description = "caller.browser_only", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 503, description = "server.timeout", body = ProblemDocument, content_type = "application/problem+json"),
     ),
 )]
@@ -163,10 +169,9 @@ pub(crate) async fn read(
     let snapshot = read_appearance(&state, caller.account_id)
         .await
         .map_err(|error| profile_problem(error, &state, ""))?;
-    let show_appearance = surface_released(&state, APPEARANCE_SURFACE);
     Ok((
         no_store_headers(),
-        Json(AppearanceRecord::from_snapshot(snapshot, show_appearance)),
+        Json(AppearanceRecord::from_snapshot(&state, snapshot)),
     )
         .into_response())
 }
@@ -218,12 +223,10 @@ pub(crate) async fn change(
     let snapshot = read_appearance(&state, caller.account_id)
         .await
         .map_err(|error| profile_problem(error, &state, ""))?;
-    let show_appearance = surface_released(&state, APPEARANCE_SURFACE);
     Ok((
         no_store_headers(),
         Json(WriteResult::done(AppearanceRecord::from_snapshot(
-            snapshot,
-            show_appearance,
+            &state, snapshot,
         ))),
     )
         .into_response())
@@ -273,6 +276,8 @@ fn parse_change(
                 | "underline_links"
                 | "single_key_shortcuts"
                 | "time_zone_offered"
+                | "language"
+                | "language_detected"
         ) {
             return Err(field_problem(
                 field,
@@ -287,6 +292,7 @@ fn parse_change(
         }
     }
     check_member_surfaces(state, body)?;
+    let (language, language_detected) = parse_language_change(state, body)?;
     Ok(AppearanceChange::builder()
         .theme(parse_enum::<Theme>(
             body.get("theme"),
@@ -309,7 +315,70 @@ fn parse_change(
             "single_key_shortcuts",
         )?)
         .time_zone_offered(parse_time_zone_offered(body.get("time_zone_offered"))?)
+        .language(language)
+        .language_detected(language_detected)
         .build())
+}
+
+type LanguageChange = (Option<Option<String>>, Option<String>);
+
+fn parse_language_change(
+    state: &AuthState,
+    body: &Map<String, Value>,
+) -> Result<LanguageChange, AuthProblem> {
+    let language = match body.get("language") {
+        None => None,
+        Some(Value::Null) => Some(None),
+        Some(value) => Some(Some(parse_language(state, "language", value)?)),
+    };
+    let detected = body
+        .get("language_detected")
+        .map(|value| {
+            if language != Some(None) {
+                return Err(field_problem(
+                    "language_detected",
+                    "invalid",
+                    message!(messages, "auth-validation-failed-appearance-detection"),
+                )
+                .into());
+            }
+            parse_language(state, "language_detected", value)
+        })
+        .transpose()?;
+    Ok((language, detected))
+}
+
+fn offers_language(state: &AuthState, tag: &str) -> bool {
+    state
+        .library
+        .settings()
+        .catalogs
+        .offered()
+        .iter()
+        .any(|locale| locale.as_str() == tag)
+}
+
+fn parse_language(state: &AuthState, field: &str, value: &Value) -> Result<String, AuthProblem> {
+    if let Some(tag) = value.as_str().filter(|tag| offers_language(state, tag)) {
+        return Ok(tag.to_owned());
+    }
+    let offered = state.library.settings().catalogs.offered();
+    let tags = offered
+        .iter()
+        .copied()
+        .map(Locale::as_str)
+        .collect::<Vec<_>>()
+        .join(", ");
+    Err(field_problem(
+        field,
+        "invalid",
+        message!(
+            messages,
+            "auth-validation-failed-appearance-language",
+            tags = MessageValue::Text(tags)
+        ),
+    )
+    .into())
 }
 
 fn check_member_surfaces(state: &AuthState, body: &Map<String, Value>) -> Result<(), AuthProblem> {

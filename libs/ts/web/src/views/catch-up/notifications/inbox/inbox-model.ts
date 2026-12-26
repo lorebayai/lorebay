@@ -357,7 +357,7 @@ export function taskVerdict(
         actor: actor ? `\u2068${actor}\u2069` : "missing",
         version,
       }),
-      reason: text.replace(/^declined(?:: | · |$)/iu, ""),
+      reason: text,
     };
   }
   if (text && (verb === "Accepted" || verb === "Changes requested"))

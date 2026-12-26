@@ -124,10 +124,7 @@ fn core_route_released(path: &str, method: &str, released: &Released) -> bool {
                 || released.contains(Surface("search_by_name")));
     }
     if path == "/v1/me/appearance" {
-        return released.contains(Surface("web_api"))
-            && (released.contains(Surface("appearance"))
-                || released.contains(Surface("single_key_shortcuts"))
-                || released.contains(Surface("profile")));
+        return released.contains(Surface("web_api"));
     }
     if path == "/v1/me/notification-settings" && method == "patch" {
         return released.contains(Surface("web_api"))

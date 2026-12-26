@@ -34,6 +34,7 @@ pub(crate) struct KnowledgeListRow {
     pub link_token: String,
     pub path: String,
     pub display_name: Option<String>,
+    pub derived_display_name: Option<String>,
     pub summary: String,
     pub position: String,
 }
@@ -56,6 +57,7 @@ pub(crate) struct KnowledgeRuleRow {
     pub link_token: String,
     pub path: String,
     pub display_name: Option<String>,
+    pub derived_display_name: Option<String>,
     pub position: String,
     pub characters: i64,
 }
@@ -68,6 +70,7 @@ pub(crate) struct KnowledgeFullRuleRow {
     pub link_token: String,
     pub path: String,
     pub display_name: Option<String>,
+    pub derived_display_name: Option<String>,
     pub summary: String,
     pub content: String,
 }
@@ -77,6 +80,7 @@ pub(crate) struct KnowledgeFullRuleRow {
 pub(crate) struct KnowledgeMapRow {
     pub path: String,
     pub display_name: Option<String>,
+    pub derived_display_name: Option<String>,
     pub rule: bool,
     pub summary: String,
 }
@@ -88,6 +92,7 @@ pub(crate) struct PublishedFolderEntryRow {
     pub path: String,
     pub path_key: String,
     pub display_name: Option<String>,
+    pub derived_display_name: Option<String>,
 }
 
 impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
@@ -519,6 +524,7 @@ impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
                 Column::Path,
                 Column::PathKey,
                 Column::DisplayName,
+                Column::DerivedDisplayName,
             ])
             .from(Entity)
             .and_where(Expr::col((Entity, Column::SpaceId)).eq(space))
@@ -618,6 +624,7 @@ fn latest_rows(space: &str) -> SelectStatement {
                 Column::LinkToken,
                 Column::Path,
                 Column::DisplayName,
+                Column::DerivedDisplayName,
             ]
             .map(|column| (Entity, column)),
         )

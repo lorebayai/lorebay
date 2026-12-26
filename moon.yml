@@ -228,7 +228,14 @@ tasks:
     toolchains: ["javascript", "node", "typescript"]
     command: "pnpm --dir tests/e2e exec playwright test"
     # A Host lists tests/e2e but not these applications, so the journeys run from the root project.
-    deps: ["lorebay-daemon:build", "lorebay-cli:build", "@lorebay/app:build"]
+    deps:
+      [
+        "lorebay-daemon:build-journeys",
+        "lorebay-cli:build",
+        "@lorebay/app:build",
+      ]
+    env:
+      WEB__LOCALE__FIXTURE: "true"
     options:
       # The servers it starts and the installed browser sit outside moon's hash, so a cached pass proves nothing.
       cache: false

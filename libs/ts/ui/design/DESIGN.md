@@ -1262,14 +1262,6 @@ here.
   show the current goals of the relevant space with the worst health
   first. When there is nothing new, show the dashed bars and the empty
   line.
-- **Feed widget.** S shows three compact headlines with kind, Space and
-  age. M shows up to five and adds the author and current status. L shows
-  up to eight and adds the delivered file preview, amount or goal check
-  progress where present. Mark unseen cards with a dot. Unseen first
-  preserves the Feed order within the unseen and seen groups. On phones
-  show the three newest headlines. The Space Overview uses its own Space
-  for the cards and opens its Feed. The empty sheet says “Nothing happened
-  yet.”
 - **Latest results.** S shows three results and M and phone show five in a
   still horizontal shelf with a clipped next card when there is more to
   scroll. L shows up to eight results in a four-column mosaic with 30 days
@@ -1284,15 +1276,6 @@ here.
   them, leave the line out.
   The empty sheet shows a dashed Deck, Sheet and Link marked “Sample” beside
   “No results yet.”
-- **To review.** S shows up to three previews in a keyboard-scrollable
-  shelf. M places the waiting histogram beside up to five previews. L
-  shows up to eight previews with waiting ages and a per-goal breakdown
-  below. Narrow layouts stack the charts and shelves. The phone shows
-  the compact waiting ages and up to three rows. Results assigned to the
-  reader come first, followed by the longest waits in each group. M, L and
-  phone show Review for the reader's results and identify the person
-  the remaining results wait on. The empty sheet says “Nothing waiting
-  for review.”
 - **Can't open.** Show reported and access-unknown links and the subset
   backing a check. S shows three links, M shows five with avatars and
   check tags, and L groups the first eight by source and charts all
@@ -2549,13 +2532,6 @@ components:
   asked-by-you-story-phone-narrow: {width: 278px}
   asked-by-you-story-case: {width: 860px}
   asked-by-you-compact-state: {height: 230px}
-  knowledge-to-review-chart: {width: 340px}
-  knowledge-to-review-chart-gap: {width: 36px}
-  knowledge-to-review-meta-separator: {width: 11px}
-  knowledge-to-review-story-medium: {width: 770px}
-  knowledge-to-review-story-phone: {width: 346px}
-  knowledge-to-review-story-phone-narrow: {width: 278px}
-  knowledge-to-review-story-case: {width: 860px}
   knowledge-health-column: {width: 260px}
   knowledge-health-pending: {height: 249px}
   knowledge-health-story-medium: {width: 770px}
@@ -2572,19 +2548,6 @@ components:
   latest-results-story-medium: {width: 770px}
   latest-results-story-phone: {width: 346px}
   latest-results-story-phone-narrow: {width: 278px}
-  to-review-shelf-min: {width: 108px}
-  to-review-shelf-max: {width: 176px}
-  to-review-shelf-item: {size: 3px, padding: 5px}
-  to-review-preview: {height: 104px}
-  to-review-meta: {width: 11px}
-  to-review-history-min: {width: 180px}
-  to-review-history-max: {width: 220px}
-  to-review-state: {height: 238px}
-  to-review-state-narrow: {height: 259px}
-  to-review-story-medium: {width: 770px}
-  to-review-story-phone: {width: 346px}
-  to-review-story-phone-narrow: {width: 278px}
-  to-review-story-case: {width: 860px}
   evidence-for-checks-source: {size: 14px}
   evidence-for-checks-separator: {width: 11px}
   evidence-for-checks-state: {height: 306px}
@@ -2618,13 +2581,6 @@ components:
   since-you-looked-story-phone: {width: 346px}
   since-you-looked-story-phone-narrow: {width: 278px}
   since-you-looked-story-case: {width: 860px}
-  feed-thumbnail: {width: 80px, height: "{spacing.2xl}"}
-  feed-state: {height: 250px}
-  feed-story-medium: {width: 770px}
-  feed-story-shell: {width: 388px, height: 560px}
-  feed-story-phone: {width: 346px}
-  feed-story-phone-narrow: {width: 278px}
-  feed-story-case: {width: 860px}
   this-week-day: {rounded: "{spacing.xs}", typography: "500 0.9375rem/1 var(--font-ibm-plex-mono)"}
   this-week-today: {width: 1.5px}
   this-week-dot: {size: 6px}

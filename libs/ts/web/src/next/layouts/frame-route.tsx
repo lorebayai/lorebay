@@ -236,6 +236,8 @@ function pageArea(
 export default function FrameRoute({
   frame,
   reader,
+  locale,
+  direction,
   namespace,
   namespaceBanner,
   personalBanner,
@@ -249,6 +251,8 @@ export default function FrameRoute({
 }: {
   frame: FrameData;
   reader: string;
+  locale: string;
+  direction: string;
   namespace: {
     id: string;
     slug: string;
@@ -266,6 +270,10 @@ export default function FrameRoute({
   panel?: ReactNode;
 }) {
   const t = useTranslations();
+  useLayoutEffect(() => {
+    document.documentElement.lang = locale;
+    document.documentElement.dir = direction;
+  }, [locale, direction]);
   const pages = useMemo(
     () => createPageRoutes(frame.hostPages, frame.pageNames),
     [frame.hostPages, frame.pageNames],
@@ -833,7 +841,7 @@ export default function FrameRoute({
         pageShowsHint ||
         (!openingFailed && !resync && shellMetadataHints.has(kind));
       if (!recheckNamespace && !reconcileSeen && hintedSpaces.length === 0) {
-        if (pageShowsHint) {
+        if (pageShowsHint || (kind === "display" && frame.multipleLanguages)) {
           refresh();
           return;
         }
@@ -942,6 +950,7 @@ export default function FrameRoute({
 
   const navigation = {
     released: frame.released,
+    multipleLanguages: frame.multipleLanguages,
     restrictedTo: frame.restrictedTo,
     permissions: namespace.permissions,
     namespace: namespace.slug,
