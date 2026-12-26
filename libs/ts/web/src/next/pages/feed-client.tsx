@@ -621,6 +621,11 @@ export function FeedClient({
   const loadRequest = useRef<AbortController>(undefined);
   const refreshRequest = useRef<AbortController>(undefined);
   const loadVersion = useRef(0);
+  const latestData = useRef(data);
+  const reconcilePending = useRef(false);
+  useLayoutEffect(() => {
+    latestData.current = data;
+  }, [data]);
   const allowed = (card: FeedCard) => access.has(card.space.id);
   const retained = view.shown.filter(({ card }) => allowed(card));
   const shown = view.awaitingBulkRead ? [] : retained;
@@ -691,7 +696,8 @@ export function FeedClient({
   }
 
   const reconcile = useEffectEvent(async ({ signal }: AbortController) => {
-    if (view.source === data) return;
+    if (view.source === data && !reconcilePending.current) return;
+    reconcilePending.current = false;
     const startLoadVersion = loadVersion.current;
     const settled = [...acknowledged.current];
     const previous = new Map(retained.map((row) => [row.card.id, row]));
@@ -932,7 +938,6 @@ export function FeedClient({
       const canonical = resolved.get(id) ?? id;
       return drawable.has(canonical) ? canonical : undefined;
     });
-    if (!loadRequest.current) setContinuation(undefined);
     for (const key of settled) acknowledged.current.delete(key);
     if (settled.length)
       setOptimistic(
@@ -1093,6 +1098,7 @@ export function FeedClient({
     )
       return;
     const controller = new AbortController();
+    const startData = data;
     loadRequest.current = controller;
     setContinuation({ mode, kind: "loading" });
     const earlier = mode === "earlier";
@@ -1143,6 +1149,7 @@ export function FeedClient({
       if (earlier && view.missing.length) {
         const { items, staged, missing } = await historyItems(view.missing);
         if (controller.signal.aborted) return;
+        const stale = latestData.current !== startData;
         loadVersion.current += 1;
         draw((before) => ({
           ...before,
@@ -1157,6 +1164,10 @@ export function FeedClient({
           },
         }));
         setContinuation(undefined);
+        if (stale) {
+          reconcilePending.current = true;
+          restart((n) => n + 1);
+        }
         return;
       }
       const first =
@@ -1183,6 +1194,7 @@ export function FeedClient({
         };
       }
       if (controller.signal.aborted) return;
+      const stale = latestData.current !== startData;
       loadVersion.current += 1;
       draw((before) =>
         earlier
@@ -1197,15 +1209,24 @@ export function FeedClient({
                 ).map(({ card }) => card),
               },
             }
-          : {
-              ...before,
-              shown: combine(rows(page), before.shown),
-              cursor: page.cursor,
-              pages: before.pages + 1,
-            },
+          : stale
+            ? {
+                ...before,
+                cursor: page.cursor,
+                pages: page.items.length ? before.pages + 1 : before.pages,
+              }
+            : {
+                ...before,
+                shown: combine(rows(page), before.shown),
+                cursor: page.cursor,
+                pages: before.pages + 1,
+              },
       );
       setContinuation(undefined);
-      if (!earlier && data.asOf && !view.nextBulk && page.items.length)
+      if (stale) {
+        reconcilePending.current = true;
+        restart((n) => n + 1);
+      } else if (!earlier && data.asOf && !view.nextBulk && page.items.length)
         refresh();
     } catch {
       if (!controller.signal.aborted) setContinuation({ mode, kind: "failed" });
