@@ -60,6 +60,7 @@ import { renderWaysInHandoff } from "./ways-in-handoff";
 import {
   waysInAddresses,
   waysInCliCode,
+  waysInCliNamespaces,
   waysInEmailError,
   waysInFixture,
   waysInPassword,
@@ -1021,7 +1022,7 @@ function WaysInScenario({
             asked="just now"
             email={entry.email ?? cast.email}
             namespace={namespace}
-            namespaces={terminals}
+            namespaces={waysInCliNamespaces(cast)}
             busy={Boolean(busy)}
             offline={offline}
             onNamespaceChange={setNamespace}

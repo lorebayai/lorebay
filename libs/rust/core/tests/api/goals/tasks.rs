@@ -541,7 +541,7 @@ async fn drop_goal_cancels_planned_tasks_and_tells_working_agents() {
         let unfiled_parent = start(&f.state, &f.agent, SPACE, "Unfiled parent", None).await;
         let unfiled = try_plan(&f.state, (&f.agent, SPACE), unfiled_parent.task_id.expose(), "Unfiled plan", None).await.unwrap();
         let preview = drop_g(&f.state, &f.person, (SPACE, "G-1"), ("Partner pulled out", false)).await.unwrap_err();
-        assert!(matches!(preview, GoalError::DropPreview { ref preview, .. } if preview == &vec!["Cancels 2 planned tasks".to_owned(), format!("Tells {}'s agent", w4.key)]));
+        assert!(matches!(preview, GoalError::DropPreview { ref preview, .. } if preview.iter().map(|line| line.english()).collect::<Vec<_>>() == vec!["Cancels 2 planned tasks".to_owned(), format!("Tells {}'s agent", w4.key)]));
         assert_eq!(read_t(&f.state, &f.person, SPACE, &p1.key).await.state, TaskState::Planned);
         list_arrivals(&f.state, &f.agent, None).await.unwrap();
         drop_g(&f.state, &f.person, (SPACE, "G-1"), ("Partner pulled out", true)).await.unwrap();

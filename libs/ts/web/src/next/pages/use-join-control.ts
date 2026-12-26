@@ -56,13 +56,13 @@ const joinPromptReadError =
 
 function joinPromptEndpoint(
   webBase: string,
-  namespaceSlug: string,
+  namespaceId: string,
   spaceId: string,
   tool: JoinPromptTool | undefined,
   use: ToolUse,
 ): string {
   const url = new URL(webBase.replace(/\/+$/u, "") + "/web/join-prompt");
-  url.searchParams.set("namespace", namespaceSlug);
+  url.searchParams.set("namespace", namespaceId);
   // A slug can be renamed and then taken by another space; the ID stays this one.
   url.searchParams.set("space", spaceId);
   if (tool) url.searchParams.set("tool", tool);
@@ -74,14 +74,14 @@ function joinPromptEndpoint(
 
 async function fetchJoinPrompt(
   webBase: string,
-  namespaceSlug: string,
+  namespaceId: string,
   spaceId: string,
   tool: JoinPromptTool | undefined,
   use: ToolUse,
 ): Promise<FetchResult> {
   try {
     const response = await fetch(
-      joinPromptEndpoint(webBase, namespaceSlug, spaceId, tool, use),
+      joinPromptEndpoint(webBase, namespaceId, spaceId, tool, use),
       { cache: "no-store" },
     );
     if (response.status === 401) return { ok: false, reload: true };
@@ -162,7 +162,7 @@ export function useJoinControl({
   check,
   onReceipt,
 }: {
-  namespace: { slug: string; name: string };
+  namespace: { id: string; slug: string; name: string };
   memberSpaces: readonly AgentMemberSpace[];
   initialJoin?: InitialJoin;
   initialView?: "prompt" | "connect";
@@ -399,7 +399,7 @@ export function useJoinControl({
       void (async () => {
         const result = await fetchJoinPrompt(
           webBase,
-          namespace.slug,
+          namespace.id,
           space,
           tool,
           use,
@@ -413,7 +413,7 @@ export function useJoinControl({
         then?.(result.answer);
       })();
     },
-    [applyAnswer, failed, namespace.slug, webBase],
+    [applyAnswer, failed, namespace.id, webBase],
   );
 
   const unread =
@@ -425,7 +425,7 @@ export function useJoinControl({
     const load = async () => {
       const result = await fetchJoinPrompt(
         webBase,
-        namespace.slug,
+        namespace.id,
         spaceId,
         unread,
         "look",
@@ -436,7 +436,7 @@ export function useJoinControl({
     return () => {
       current = false;
     };
-  }, [applyAnswer, namespace.slug, spaceId, unread, webBase]);
+  }, [applyAnswer, namespace.id, spaceId, unread, webBase]);
 
   const open = useCallback(
     (nextView: "prompt" | "connect") => {
@@ -516,12 +516,12 @@ export function useJoinControl({
     if (parsed.success && currentSpace)
       void fetchJoinPrompt(
         webBase,
-        namespace.slug,
+        namespace.id,
         currentSpace.id,
         parsed.data,
         "keep",
       );
-  }, [currentSpace, namespace.slug, toolId, webBase]);
+  }, [currentSpace, namespace.id, toolId, webBase]);
 
   const onAdmin = useCallback(() => {
     requestSeq.current += 1;
@@ -540,7 +540,7 @@ export function useJoinControl({
       if (!watched || !spaceId) return undefined;
       const result = await fetchJoinPrompt(
         webBase,
-        namespace.slug,
+        namespace.id,
         spaceId,
         watched,
         "look",

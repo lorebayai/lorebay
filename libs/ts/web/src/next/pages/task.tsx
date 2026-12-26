@@ -107,7 +107,7 @@ async function readTaskPage(
   ) {
     return {
       kind: "other",
-      namespace: page.namespace.slug,
+      namespace: page.namespace.id,
       request: focusedRaw.id,
     } as const;
   }

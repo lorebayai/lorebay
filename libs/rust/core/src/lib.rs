@@ -14,6 +14,7 @@ pub use messages::*;
 pub use migration::*;
 pub use operation::*;
 pub use org_role::*;
+pub use problems::*;
 pub use rate_limit::*;
 pub use request_kinds::*;
 pub use retention::*;

@@ -1364,16 +1364,7 @@ pub async fn agent_join_destination(
             other => AgentMembershipError::Internal(other.into()),
         });
     }
-    let key = tenant_id.to_owned();
-    let namespace = super::tenants_by_id(transaction, from_ref(&key))
-        .await
-        .map_err(anyhow::Error::from)?
-        .remove(tenant_id)
-        .ok_or(AgentMembershipError::NotFound)?;
-    Ok(super::request_ask::inbox_destination(
-        web_base,
-        &namespace.slug,
-    ))
+    Ok(super::request_ask::inbox_destination(web_base, tenant_id))
 }
 
 /// Reads the CLI browser hand-off metadata for a pending lead OK.
@@ -1420,14 +1411,9 @@ pub async fn read_pending_join_handoff(
                 )
                 .await?
                 .english();
-                let namespace = super::tenants_by_id(transaction, from_ref(&caller.tenant_id))
-                    .await
-                    .map_err(anyhow::Error::from)?
-                    .remove(&caller.tenant_id)
-                    .ok_or(AgentMembershipError::NotFound)?;
                 let destination = super::request_ask::inbox_destination(
                     &state.settings().web_base,
-                    &namespace.slug,
+                    &caller.tenant_id,
                 );
                 Ok(PendingJoinHandoff {
                     agent,

@@ -108,38 +108,6 @@ pub fn without_marks(value: Value) -> Value {
     }
 }
 
-/// The MCP form of a Web API answer: times in milliseconds and no tool marks.
-pub fn with_millis(value: Value) -> Value {
-    times_in_millis(without_marks(value))
-}
-
-fn times_in_millis(value: Value) -> Value {
-    match value {
-        Value::Object(fields) => Value::Object(
-            fields
-                .into_iter()
-                .map(|(key, field)| match field {
-                    // Request `asked_at`, `resolved_at` and space `archived_at` stay RFC 3339 (`ApiTime`) on MCP too.
-                    Value::String(_)
-                        if key == "time"
-                            || key == "at"
-                            || (key.ends_with("_at")
-                                && !matches!(
-                                    key.as_str(),
-                                    "archived_at" | "asked_at" | "resolved_at"
-                                )) =>
-                    {
-                        (key, millis(&field))
-                    }
-                    field => (key, times_in_millis(field)),
-                })
-                .collect(),
-        ),
-        Value::Array(items) => Value::Array(items.into_iter().map(times_in_millis).collect()),
-        value => value,
-    }
-}
-
 mod addresses;
 mod database;
 mod files;
