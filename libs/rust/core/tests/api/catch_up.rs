@@ -27,10 +27,11 @@ use lorebay_core::{
 
 use http::{Extensions, HeaderMap};
 use lorebay_core::{
-    AgentVendorMark, CallerResolver, FeedLine, Goal, GoalCheckKind, GoalDirection, GoalVerdict,
-    NewFinding, NewGoal, NewGoalCheck, NewGoalReading, NewGoalTarget, NewPlanItem, NewPlanRevision,
-    NewRound, PursuitTarget, TaskTarget, add_finding, add_round, claim_task, join_goal,
-    pursue_goal, revise_plan, set_goal,
+    ActorChannel, AgentVendorMark, CallerResolver, CreateStepUpInput, DecisionPages, FeedLine,
+    Goal, GoalCheckKind, GoalConfirm, GoalDirection, GoalVerdict, NewFinding, NewGoal,
+    NewGoalCheck, NewGoalReading, NewGoalTarget, NewPlanItem, NewPlanRevision, NewRound,
+    PursuitTarget, StepUpTarget, TaskTarget, add_finding, add_round, claim_task, confirm_goal,
+    create_step_up, get_goal, join_goal, pursue_goal, revise_plan, set_goal,
 };
 use lorebay_database::Database;
 use lorebay_jobs::{
@@ -3851,4 +3852,62 @@ async fn feed_verifier_finding(f: &Fixture) -> (Goal, Caller, LibraryState) {
         ..Default::default()
     });
     (goal, scout, state)
+}
+
+#[tokio::test]
+async fn feed_goal_confirmation_keeps_claimed_evidence_attribution() {
+    let scenario = async |f: &Fixture| {
+        f.space().await;
+        let goal = feed_goal(f, super::goals::input()).await;
+        feed_finding(f, &goal.key, "C-1", GoalVerdict::Pass).await;
+        let state = f.state_with(Gates {
+            decision_pages: DecisionPages {
+                step_up: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        let owner = Caller {
+            channel: Some(ActorChannel::Web),
+            person_sign_in_id: Some(Uuid::now_v7().to_string()),
+            ..f.person.clone()
+        };
+        let goal = get_goal(&state, &owner, SPACE, &goal.key, None)
+            .await
+            .unwrap()
+            .goal;
+        let request_id = goal.waiting[0].request.id;
+        let step_up = CreateStepUpInput {
+            request_id,
+            target: StepUpTarget::Goal,
+        };
+        state
+            .run_write(async |w| create_step_up(w, &owner, step_up).await)
+            .await
+            .unwrap();
+        let input = GoalConfirm {
+            confirm: true,
+            revision: Some(goal.revision),
+            request: Some(request_id.to_string()),
+            passes: vec!["C-1".into()],
+            ..Default::default()
+        };
+        state
+            .run_write(async |w| confirm_goal(w, &owner, feed_goal_at(&goal.key), input).await)
+            .await
+            .unwrap();
+        index_goal_events(f, "finding.added", 2).await;
+        let page = read_feed(f, &state, goal_filter(&goal.key)).await;
+        let lines = flat_lines(&page.items[0].lines);
+        assert!(
+            lines.iter().any(|line| {
+                line.counts.contains_key("check_changed")
+                    && line.text.contains("checked this")
+                    && line.text.ends_with("research's evidence")
+            }),
+            "{lines:?}"
+        );
+    };
+    with_postgres(scenario).await;
+    with_sqlite(async |f, _| scenario(f).await).await;
 }

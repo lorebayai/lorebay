@@ -365,6 +365,10 @@ impl Records {
             .chain(rows.clone().filter_map(|row| {
                 let finding = findings.get(&value_id(row, "finding_id")?)?;
                 Some((row.space_id, finding.agent_id?))
+            }))
+            .chain(rows.clone().filter_map(|row| {
+                let finding = findings.get(&value_id(row, "finding_id")?)?;
+                Some((row.space_id, finding.evidence_agent_id?))
             }));
         let agents = load_agents(access, pairs).await?;
         let people = rows
@@ -677,7 +681,16 @@ impl Records {
             let removed = message!(messages, "core-feed-removed").english();
             (removed.clone(), removed)
         });
-        let state = state_words(finding, wording, (&author, &checker)).ok()?;
+        let evidence_agent = finding
+            .evidence_agent_id
+            .and_then(|id| self.agent_for_reader(row.tenant_id, row.space_id, id));
+        let state = state_words(
+            finding,
+            wording,
+            (&author, &checker),
+            evidence_agent.as_deref(),
+        )
+        .ok()?;
         Some(format!("{key} · {state}"))
     }
 
