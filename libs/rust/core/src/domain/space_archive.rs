@@ -57,7 +57,7 @@ pub async fn archive_space_in(
         return Err(SpaceError::ArchiveConfirm(plan.preview(write, id).await?));
     }
     plan.lock(write.transaction()).await?;
-    let effects = plan.end(write, caller, at).await?;
+    let effects = plan.end(write, caller, at, &authorized.space.name).await?;
     let mut model = authorized.space.into_active_model();
     model.state = Set("archived".into());
     model.archived_by = Set(Some(require_stored_id(caller.person_id())?));

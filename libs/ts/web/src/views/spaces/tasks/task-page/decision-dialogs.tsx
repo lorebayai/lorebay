@@ -31,6 +31,7 @@ export function AskForReview({
   onSelect: (name: string) => void;
   initialOpen?: boolean;
 }) {
+  const t = useTranslations();
   return (
     <Menu presentation={phone ? "sheet" : "popover"} defaultOpen={initialOpen}>
       <MenuTrigger
@@ -42,9 +43,9 @@ export function AskForReview({
           />
         }
       >
-        Ask for review
+        {t("web.tasks.taskReview.askForReview")}
       </MenuTrigger>
-      <MenuContent aria-label="Choose a reviewer">
+      <MenuContent aria-label={t("web.tasks.taskReview.chooseReviewer")}>
         {reviewers.map((name) => (
           <MenuItem
             key={name}
@@ -195,6 +196,7 @@ export function StopPromptDialog({
   onClose: () => void;
   finalFocus: () => HTMLElement | null;
 }) {
+  const t = useTranslations();
   const prompt = useRef<HTMLParagraphElement>(null);
   return (
     <Dialog
@@ -215,10 +217,16 @@ export function StopPromptDialog({
         <div className={css.form}>
           <div className={css.body}>
             <DialogTitle className={css.title}>
-              Stop prompt for {agent}
+              {t.rich("web.tasks.taskPage.stopPromptTitle", {
+                agent,
+                bdi: (chunks) => <bdi>{chunks}</bdi>,
+              })}
             </DialogTitle>
             <DialogDescription className={css.description}>
-              Stopping happens in {agent}’s own chat.
+              {t.rich("web.tasks.taskPage.stoppingInOwnChat", {
+                agent,
+                bdi: (chunks) => <bdi>{chunks}</bdi>,
+              })}
             </DialogDescription>
             <p className={css.promptText} ref={prompt}>
               {text}
@@ -227,9 +235,9 @@ export function StopPromptDialog({
           <div className={css.actions}>
             <CopyButton
               text={text}
-              label="Copy stop prompt"
+              label={t("web.tasks.taskPage.copyStopPrompt")}
               selectionRef={prompt}
-              copiedLabel="Copied"
+              copiedLabel={t("web.tasks.taskPage.copied")}
               size={phone ? "touch" : "lg"}
             />
           </div>
@@ -257,6 +265,7 @@ export function AskSponsorDialog({
   onSend: (words: string) => void;
   finalFocus?: () => HTMLElement | null;
 }) {
+  const t = useTranslations();
   const [words, setWords] = useState("");
   const input = useId();
   return (
@@ -286,10 +295,15 @@ export function AskSponsorDialog({
           <div className={css.body}>
             <DialogTitle className={css.title}>{subject}</DialogTitle>
             <DialogDescription className={css.description}>
-              Your question will wait on {sponsor}.
+              {t.rich("web.tasks.taskPage.questionWillWaitOn", {
+                sponsor,
+                bdi: (chunks) => <bdi>{chunks}</bdi>,
+              })}
             </DialogDescription>
             <div className={css.field}>
-              <label htmlFor={input}>Your question</label>
+              <label htmlFor={input}>
+                {t("web.tasks.taskPage.yourQuestion")}
+              </label>
               <Textarea
                 id={input}
                 rows={3}
@@ -307,7 +321,7 @@ export function AskSponsorDialog({
               size={phone ? "touch" : "lg"}
               disabled={!words.trim()}
             >
-              Send question
+              {t("web.tasks.taskPage.sendQuestion")}
             </Button>
           </div>
         </form>

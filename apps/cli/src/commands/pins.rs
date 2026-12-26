@@ -262,7 +262,7 @@ async fn resolve(
     let (store, address, version) = match link {
         Link::Address(address) => (store.clone(), address, version),
         Link::Short(short) => {
-            let version = merge_version(records::version_query(&short.query)?, version)?;
+            let version = records::merge_version(records::version_query(&short.query)?, version)?;
             if version.is_some() && short.kind != "f" {
                 return Err(wrong_kind());
             }
@@ -271,7 +271,7 @@ async fn resolve(
             (store, address, version)
         }
     };
-    let version = merge_version(records::version_query(&address.query)?, version)?;
+    let version = records::merge_version(records::version_query(&address.query)?, version)?;
     let parts: Vec<_> = address.segments.iter().map(String::as_str).collect();
     let (namespace, slug, rest) = records::address_parts(&parts)?;
     let space = records::link_space(&store, namespace, slug, &api, PIN_GROUP).await?;
@@ -485,18 +485,6 @@ fn address_path(space: &Space, section: &str, item: &str) -> Result<String> {
 
 fn web_path(parts: &[&str]) -> Result<String> {
     Ok(api_path(parts)?.replacen("/v1/", "/", 1))
-}
-
-fn merge_version(link: Option<i64>, flag: Option<i64>) -> Result<Option<i64>> {
-    if let (Some(link), Some(flag)) = (link, flag)
-        && link != flag
-    {
-        return Err(Failure::local(
-            CLI_USAGE,
-            format!("The link names version {link}, and --version names {flag}."),
-        ));
-    }
-    Ok(flag.or(link))
 }
 
 fn wrong_kind() -> Failure {

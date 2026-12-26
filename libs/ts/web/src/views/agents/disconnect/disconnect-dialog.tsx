@@ -1,9 +1,12 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   ConfirmDialog,
   type ConfirmDialogSection,
 } from "@lorebay/ui/confirm-dialog";
+import { useFormats, type Formats } from "@lorebay/ui/format";
+import type { Translate } from "@lorebay/ui/messages";
 import { Notice } from "@lorebay/ui/notice";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AgentPromptCopy } from "../join-prompt/join-view";
@@ -73,10 +76,14 @@ function targetKey(subject: DisconnectSubject) {
   }
 }
 
-function workSummary(work?: Work): ConfirmDialogSection[] {
+function workSummary(
+  t: Translate,
+  format: Formats,
+  work?: Work,
+): ConfirmDialogSection[] {
   const future = (count: number, labels: readonly string[]) => {
     if (!labels.length || labels.length > 4) {
-      return <p className={styles.stopValue}>{String(count)}</p>;
+      return <p className={styles.stopValue}>{format.number(count)}</p>;
     }
     const hidden = count - labels.length;
     if (labels.length === 1 && hidden <= 0) {
@@ -89,7 +96,7 @@ function workSummary(work?: Work): ConfirmDialogSection[] {
         ))}
         {hidden > 0 && (
           <li>
-            {hidden} in {hidden === 1 ? "a private space" : "private spaces"}
+            {t("web.agents.disconnect.privateSpaceCount", { count: hidden })}
           </li>
         )}
       </ul>
@@ -108,10 +115,9 @@ function workSummary(work?: Work): ConfirmDialogSection[] {
       ? [
           {
             key: "working",
-            label:
-              workingCount === 1
-                ? "Working task canceled"
-                : "Working tasks canceled",
+            label: t("web.agents.disconnect.workingTasksCanceled", {
+              count: workingCount,
+            }),
             detail: future(workingCount, tasks),
           },
         ]
@@ -120,10 +126,9 @@ function workSummary(work?: Work): ConfirmDialogSection[] {
       ? [
           {
             key: "planned",
-            label:
-              plannedCount === 1
-                ? "Planned task returned for another agent"
-                : "Planned tasks returned for other agents",
+            label: t("web.agents.disconnect.plannedTasksReturned", {
+              count: plannedCount,
+            }),
             detail: future(plannedCount, planned),
           },
         ]
@@ -132,10 +137,12 @@ function workSummary(work?: Work): ConfirmDialogSection[] {
       ? [
           {
             key: "requests",
-            label: requests === 1 ? "Request withdrawn" : "Requests withdrawn",
+            label: t("web.agents.disconnect.requestsWithdrawn", {
+              count: requests,
+            }),
             detail: (
               <p className={styles.stopValue}>
-                {`${String(requests)} ${requests === 1 ? "request" : "requests"}`}
+                {t("web.agents.disconnect.requestCount", { count: requests })}
               </p>
             ),
           },
@@ -145,17 +152,22 @@ function workSummary(work?: Work): ConfirmDialogSection[] {
   if (!goalsCount && !groups.length) return [];
   return [
     {
-      heading: "What stops",
+      heading: t("web.agents.disconnect.whatStops"),
       content: (
         <>
           {goals.map((goal, index) => (
-            <p key={`${String(index)}:${goal}`}>{goal} loses its agent.</p>
+            <p key={`${String(index)}:${goal}`}>
+              {t.rich("web.agents.disconnect.goalLosesAgent", {
+                goal,
+                v: (chunks) => <bdi>{chunks}</bdi>,
+              })}
+            </p>
           ))}
           {hiddenGoals > 0 && (
             <p>
-              {hiddenGoals === 1
-                ? "1 goal in a private space loses its agent."
-                : `${String(hiddenGoals)} goals in private spaces lose their agent.`}
+              {t("web.agents.disconnect.privateGoalLosesAgent", {
+                count: hiddenGoals,
+              })}
             </p>
           )}
           {groups.map((group) => (
@@ -217,6 +229,8 @@ function DisconnectConfirmation({
   phone: boolean;
   offline: boolean;
 }) {
+  const t = useTranslations();
+  const format = useFormats();
   const { subject, onClose, onConfirm } = selection;
   const open = presence.open;
   const [dialog, setDialog] = useState<{
@@ -267,28 +281,37 @@ function DisconnectConfirmation({
     if (active.current === intent) onClose();
   }
   const endsTool = "tool" in subject;
-  const name = endsTool
-    ? ""
-    : subject.kind === "all"
-      ? "your agents"
-      : subject.name;
+  const isAll = !endsTool && subject.kind === "all";
+  const name = endsTool || subject.kind === "all" ? "" : subject.name;
+  const isolatedName = `\u2068${name}\u2069`;
   const room = endsTool
     ? ""
     : subject.kind === "space"
       ? subject.space
       : subject.namespace;
+  const isolatedRoom = `\u2068${room}\u2069`;
   const title = endsTool
-    ? `Disconnect this ${subject.tool}?`
+    ? t("web.agents.disconnect.titleTool", {
+        tool: `\u2068${subject.tool}\u2069`,
+      })
     : subject.kind === "space"
-      ? `Remove ${name} from ${room}?`
-      : subject.kind === "all"
-        ? `Disconnect all your agents in ${room}?`
-        : `Disconnect ${name} from ${room}?`;
+      ? t("web.agents.disconnect.titleSpace", {
+          name: isolatedName,
+          room: isolatedRoom,
+        })
+      : isAll
+        ? t("web.agents.disconnect.titleAll", { room: isolatedRoom })
+        : t("web.agents.disconnect.titleAgent", {
+            name: isolatedName,
+            room: isolatedRoom,
+          });
   const confirm = endsTool
-    ? "Disconnect this tool"
+    ? t("web.agents.disconnect.confirmTool")
     : subject.kind === "space"
-      ? `Remove ${name}`
-      : `Disconnect ${name}`;
+      ? t("web.agents.disconnect.confirmSpace", { name: isolatedName })
+      : isAll
+        ? t("web.agents.disconnect.confirmAll")
+        : t("web.agents.disconnect.confirmAgent", { name: isolatedName });
 
   return (
     <ConfirmDialog
@@ -298,11 +321,19 @@ function DisconnectConfirmation({
       confirmDisabled={offline || dialog.blocked}
       confirmLoading={dialog.phase === "saving" || undefined}
       confirmLoadingLabel={
-        subject.kind === "space" ? "Removing…" : "Disconnecting…"
+        subject.kind === "space"
+          ? t("web.agents.disconnect.removing")
+          : t("web.agents.disconnect.disconnecting")
       }
       presentation={phone ? "sheet" : "dialog"}
       title={title}
-      cancelLabel={endsTool ? "Keep it" : `Keep ${name}`}
+      cancelLabel={
+        endsTool
+          ? t("web.agents.disconnect.keepIt")
+          : isAll
+            ? t("web.agents.disconnect.keepAll")
+            : t("web.agents.disconnect.keepName", { name: isolatedName })
+      }
       confirmLabel={confirm}
       tone="danger"
       onOpenChange={(open, details) => {
@@ -320,31 +351,45 @@ function DisconnectConfirmation({
         endsTool
           ? [
               {
-                heading: "Access",
+                heading: t("web.agents.disconnect.access"),
                 rows: [
                   [
                     subject.tool,
                     <Fragment key="ends">
-                      1 <span className={styles.nowrap}>sign-in</span> ends
+                      {t.rich("web.agents.disconnect.signInEnds", {
+                        nowrap: (chunks) => (
+                          <span className={styles.nowrap}>{chunks}</span>
+                        ),
+                      })}
                     </Fragment>,
                   ],
                 ],
               },
               {
-                heading: "Agents affected",
+                heading: t("web.agents.disconnect.agentsAffected"),
                 rows: subject.agents.map((agent) => {
                   const value = dialog.blocked ? (
                     <Fragment key="no-other">
-                      No other <span className={styles.nowrap}>sign-in</span>{" "}
-                      works for it
+                      {t.rich("web.agents.disconnect.noOtherSignIn", {
+                        nowrap: (chunks) => (
+                          <span className={styles.nowrap}>{chunks}</span>
+                        ),
+                      })}
                     </Fragment>
                   ) : agent.keepsWorking ? (
                     <Fragment key="keeps-working">
-                      Keeps working through another{" "}
-                      <span className={styles.nowrap}>sign-in</span>
+                      {t.rich("web.agents.disconnect.keepsWorkingOtherSignIn", {
+                        nowrap: (chunks) => (
+                          <span className={styles.nowrap}>{chunks}</span>
+                        ),
+                      })}
                     </Fragment>
                   ) : (
-                    `Sign in again from ${subject.tool} to reach ${subject.namespace}`
+                    t.rich("web.agents.disconnect.signInAgain", {
+                      tool: subject.tool,
+                      namespace: subject.namespace,
+                      v: (chunks) => <bdi>{chunks}</bdi>,
+                    })
                   );
                   return agent.harness || agent.tone
                     ? ([
@@ -361,26 +406,40 @@ function DisconnectConfirmation({
                     : ([agent.name, value, agent.id] as const);
                 }),
               },
-              ...workSummary(subject.work),
+              ...workSummary(t, format, subject.work),
             ]
           : [
               {
-                heading: "Access",
+                heading: t("web.agents.disconnect.access"),
                 content: (
                   <>
                     <p>
                       {subject.kind !== "all"
-                        ? `${name} loses access to ${room}.`
-                        : `${String(subject.count)} ${subject.count === 1 ? "agent loses" : "agents lose"} access to ${room}.`}
+                        ? t.rich("web.agents.disconnect.losesAccess", {
+                            name,
+                            room,
+                            v: (chunks) => <bdi>{chunks}</bdi>,
+                          })
+                        : t.rich("web.agents.disconnect.agentsLoseAccess", {
+                            count: subject.count,
+                            room,
+                            v: (chunks) => <bdi>{chunks}</bdi>,
+                          })}
                     </p>
                     <p>
                       {subject.kind !== "all"
-                        ? `Lorebay can’t stop ${name}’s own runtime. Stopping happens in ${name}’s own chat.`
-                        : "Lorebay can’t stop an agent’s own runtime. Stopping happens in each agent’s own chat."}
+                        ? t.rich("web.agents.disconnect.cantStopRuntime", {
+                            brand: t("brand"),
+                            name,
+                            v: (chunks) => <bdi>{chunks}</bdi>,
+                          })
+                        : t("web.agents.disconnect.cantStopAllRuntimes", {
+                            brand: t("brand"),
+                          })}
                     </p>
                     {subject.stopPrompt && (
                       <AgentPromptCopy
-                        label="Copy a stop prompt"
+                        label={t("web.agents.disconnect.copyStopPrompt")}
                         text={subject.stopPrompt}
                         size={phone ? "touch" : "md"}
                         variant="secondary"
@@ -390,22 +449,29 @@ function DisconnectConfirmation({
                   </>
                 ),
               },
-              ...workSummary(subject.work),
+              ...workSummary(t, format, subject.work),
               {
-                heading: "What stays",
+                heading: t("web.agents.disconnect.whatStays"),
                 content: (
                   <>
                     <p>
                       {subject.kind !== "all"
-                        ? `${name}’s records keep their agent and sponsor.`
-                        : "Existing records keep their agent and sponsor."}
+                        ? t.rich("web.agents.disconnect.recordsKeep", {
+                            name,
+                            v: (chunks) => <bdi>{chunks}</bdi>,
+                          })
+                        : t("web.agents.disconnect.allRecordsKeep")}
                     </p>
                     {subject.remaining?.map((item) => (
                       <p key={item}>{item}</p>
                     ))}
                     <p>
-                      To bring {name} back, paste a join prompt into chat after
-                      reconnecting the tool if needed.
+                      {isAll
+                        ? t("web.agents.disconnect.bringBackAll")
+                        : t.rich("web.agents.disconnect.bringBack", {
+                            name,
+                            v: (chunks) => <bdi>{chunks}</bdi>,
+                          })}
                     </p>
                   </>
                 ),
@@ -420,7 +486,7 @@ function DisconnectConfirmation({
           tone={dialog.blocked ? "warning" : "danger"}
           variant="tinted"
         >
-          {dialog.error ?? "Couldn’t disconnect. Try again."}
+          {dialog.error ?? t("web.agents.disconnect.failed")}
         </Notice>
       )}
     </ConfirmDialog>

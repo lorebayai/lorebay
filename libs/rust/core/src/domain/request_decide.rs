@@ -30,8 +30,10 @@ use super::request_arrivals::queue_withdrawal;
 use super::request_arrivals_format::request_name as quoted_name;
 use super::request_ask::{approval_page, clean_optional, invalid, person_in_cli, unapprovable};
 use super::request_not_me::{record_hold, settle_void};
+use super::request_reads::conceals_request_details;
 use super::request_relays::{
     RelayAct, RelayContext, RelayTarget, kept_for_web, needs_click, refusal_words, relay_context,
+    shared_relay_refusal,
 };
 use super::request_routing::{caller_error, lock_caller_for_people_change, lock_request_space};
 use super::short_links::request_short_link;
@@ -44,6 +46,7 @@ use super::{
     CHECKPOINT_MAX_CHARACTERS, PERSON_REQUEST_REASON_MAX_CHARACTERS, PersonRequest,
     PersonRequestError, PersonRequestStatus, agent_only, lock_tenant_for_write,
 };
+use crate::StoredReason;
 use crate::entity::{space_person_request, space_request_hold, space_task};
 use crate::events::{
     MEMBER_CHANGED, REQUEST_ASKER, REQUEST_ASKER_AGENT, REQUEST_STALE, REQUEST_WAITS_ON_AFTER,
@@ -1081,9 +1084,13 @@ pub(super) async fn withdraw_offer_rows(
     let repo = PersonRequestRepository::builder()
         .connection(write.transaction())
         .build();
-    let mut by_reason: BTreeMap<&str, Vec<Uuid>> = BTreeMap::new();
-    for (row, reason) in &rows {
-        by_reason.entry(reason.as_str()).or_default().push(row.id);
+    let stored: Vec<_> = rows
+        .iter()
+        .map(|(row, reason)| (row.id, StoredReason::Words(reason.clone())))
+        .collect();
+    let mut by_reason: BTreeMap<&StoredReason, Vec<Uuid>> = BTreeMap::new();
+    for (id, reason) in &stored {
+        by_reason.entry(reason).or_default().push(*id);
     }
     repo.withdraw_with_reasons(&by_reason, None, at, cause)
         .await?;
@@ -1886,6 +1893,11 @@ async fn refuse_before_settle(
     row: &space_person_request::Model,
     (operation, entry): (WriteOperation, SpaceEntry),
 ) -> Result<(), PersonRequestError> {
+    if conceals_request_details(write.state(), write.transaction(), caller).await? {
+        return Err(
+            shared_relay_refusal((write.state(), write.transaction()), caller, Some(row)).await?,
+        );
+    }
     // Settling a Knowledge batch writes its entry, which the lock order puts before the request.
     if matches!(row.kind.as_str(), "achievement" | "knowledge" | "result") {
         caller.person()?;

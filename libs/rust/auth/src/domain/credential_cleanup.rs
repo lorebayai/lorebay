@@ -19,6 +19,7 @@ use super::tenant_deletion::end_person_sign_ins;
 use crate::Settings;
 use crate::repository::OAuthClientRepository;
 use crate::repository::account::AccountRepository;
+use crate::repository::account_link::AccountLinkRepository;
 use crate::repository::agent_sign_in::AgentSignInRepository;
 use crate::repository::device_sign_in_request::DeviceSignInRequestRepository;
 use crate::repository::oauth_code::OauthCodeRepository;
@@ -63,6 +64,7 @@ pub async fn remove_expired_credentials(
         library,
         now,
     };
+    remove_account_links(&target).await?;
     let consent_hand_offs = remove_hand_offs(&target).await?;
     let authorization_codes = remove_tenant_kind(&target, TenantCleanup::Codes).await?;
     let refresh_token_history = remove_refresh_history(&target).await?
@@ -204,6 +206,7 @@ impl TenantCleanup {
 
 #[derive(Clone, Copy)]
 enum AccountCleanup {
+    AccountLinks,
     DeviceRequests,
     RefreshHistory,
 }
@@ -211,6 +214,10 @@ enum AccountCleanup {
 impl AccountCleanup {
     const fn member(self) -> CleanupMember {
         match self {
+            Self::AccountLinks => CleanupMember {
+                operation: WriteOperation::DeleteExpiredAccountLinks,
+                kind: "account_link",
+            },
             Self::DeviceRequests => CleanupMember {
                 operation: WriteOperation::DeleteExpiredDeviceSignInRequests,
                 kind: "device_sign_in_request",
@@ -230,6 +237,13 @@ impl AccountCleanup {
         now: i64,
     ) -> Result<Vec<Uuid>, DbErr> {
         match self {
+            Self::AccountLinks => {
+                AccountLinkRepository::builder()
+                    .connection(transaction)
+                    .build()
+                    .delete_expired(account, now)
+                    .await
+            }
             Self::DeviceRequests => {
                 DeviceSignInRequestRepository::builder()
                     .connection(transaction)
@@ -441,6 +455,26 @@ async fn remove_tenant_kind(
         }
     }
     Ok(removed)
+}
+
+async fn remove_account_links(target: &CleanupTarget<'_>) -> Result<(), CredentialCleanupError> {
+    let mut after = None;
+    loop {
+        let page = AccountLinkRepository::builder()
+            .connection(target.database.connection())
+            .build()
+            .expired_page(target.now, after, CLEANUP_BATCH_SIZE)
+            .await?;
+        let full = is_full_page(page.len());
+        after = page.last().map(|(id, _)| *id);
+        let groups = group_by_owner(page);
+        if !groups.is_empty() {
+            run_account_groups(target, AccountCleanup::AccountLinks, groups).await?;
+        }
+        if !full {
+            return Ok(());
+        }
+    }
 }
 
 async fn remove_device_requests(target: &CleanupTarget<'_>) -> Result<u64, CredentialCleanupError> {

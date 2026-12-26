@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   Drawer,
   DrawerBackdrop,
@@ -16,9 +17,13 @@ import type { TaskView } from "./use-task";
 import css from "./details-drawer.module.css";
 
 function TaskFiles({ view }: { view: TaskView }) {
+  const t = useTranslations();
   if (!view.files.length) return null;
   return (
-    <section className={css.files} aria-label="Files">
+    <section
+      className={css.files}
+      aria-label={t("web.tasks.taskPage.filesTab")}
+    >
       <TaskFilesTab view={view} active={view.detailsOpen} />
     </section>
   );
@@ -36,6 +41,7 @@ function DetailsBody({ view }: { view: TaskView }) {
 
 /** The task's record, kept off the result so the page reads first. */
 export function DetailsDrawer({ view }: { view: TaskView }) {
+  const t = useTranslations();
   const open = view.detailsOpen;
   if (view.phone) {
     return (
@@ -43,7 +49,7 @@ export function DetailsDrawer({ view }: { view: TaskView }) {
         <PhoneSheetContent
           variant="question"
           size="tall"
-          title="Details"
+          title={t("web.tasks.taskPage.detailsTab")}
           context={view.scene.title}
           detail={<DetailsBody view={view} />}
         >
@@ -56,7 +62,9 @@ export function DetailsDrawer({ view }: { view: TaskView }) {
     <Drawer side="end" open={open} onOpenChange={view.setDetailsOpen}>
       <DrawerBackdrop />
       <DrawerContent className={css.drawer}>
-        <DrawerTitle className={css.title}>Details</DrawerTitle>
+        <DrawerTitle className={css.title}>
+          {t("web.tasks.taskPage.detailsTab")}
+        </DrawerTitle>
         <DrawerDescription className={css.context}>
           {view.scene.title}
         </DrawerDescription>

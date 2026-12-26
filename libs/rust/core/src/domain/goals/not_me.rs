@@ -4,8 +4,6 @@ use lorebay_messages::{Message, Value, message};
 use sea_orm::{ActiveModelTrait, IntoActiveModel};
 use uuid::Uuid;
 
-use super::change::goal_key;
-use super::words::goal_achieved_reason;
 use super::{confirmation, pursuit};
 use crate::domain::key::{KeyKind, format_key};
 use crate::domain::people::people_names;
@@ -160,7 +158,6 @@ async fn restorable_pursuit(
     let Some(finished_at) = goal.finished_at else {
         return Ok(None);
     };
-    let achieved_reason = goal_achieved_reason(&goal_key(goal));
     let Some(pursuit) = GoalPursuitRepository::builder()
         .connection(write.transaction())
         .build()
@@ -169,7 +166,7 @@ async fn restorable_pursuit(
         .into_iter()
         .filter(|row| {
             row.ended_at == Some(finished_at)
-                && row.end_reason.as_deref() == Some(achieved_reason.as_str())
+                && row.end_reason_code.as_deref() == Some("work_end.goal_achieved")
         })
         .max_by_key(|row| (row.started_at, row.id))
     else {

@@ -209,3 +209,17 @@ task-review-open-unassigned = { $task }'s result already waits on a reviewer ({ 
 task-reviewer-swapped = { $named } can't review their own task's result, so { $reviewer } was asked.
 task-reviewer-swapped-none = { $named } can't review their own task's result, and no one else can yet.
 verified-item-not-found = Verified item not found
+
+work-end-became-viewer = { $name } became a Viewer of { $space }
+work-end-nothing-recorded = Ended without a result: nothing recorded for { $count } { $unit }
+work-end-disconnected = disconnected by { $name }
+work-end-dropped-from-plan = dropped from { $agent }'s plan
+work-end-duplicate = duplicate of { $task }
+work-end-goal-achieved = not needed: { $goal } was achieved
+work-end-goal-dropped = not needed: { $goal } was dropped by { $name }
+work-end-goal-dropped-by-former-member = not needed: { $goal } was dropped by a former member
+work-end-not-needed = not needed
+work-end-claim-lapsed = { $agent } recorded nothing for { $count } { $unit }
+work-end-stopped = stopped by { $name }
+work-end-task-canceled = not needed: { $task } was canceled
+work-end-wont-do = { $agent } won't do this

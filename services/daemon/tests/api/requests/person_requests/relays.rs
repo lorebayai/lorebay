@@ -553,7 +553,7 @@ async fn decline_knowledge_records_nothing_when_relay_is_refused() {
         "not_found.generic"
     );
     assert_pending(&server, &sam, &unjoined).await;
-    assert_shared_channel_refusal(&server, &sam, &pending, &link).await;
+    assert_generic_shared_channel_refusal(&server, &sam, &pending).await;
     assert_rule_refusal(&server, &sam, &juno).await;
 }
 
@@ -568,7 +568,7 @@ async fn assert_pending(server: &Server, sam: &Value, pending: &Value) {
     assert_eq!(current["proposals"][0]["status"], "pending");
 }
 
-async fn assert_shared_channel_refusal(server: &Server, sam: &Value, pending: &Value, link: &str) {
+async fn assert_generic_shared_channel_refusal(server: &Server, sam: &Value, pending: &Value) {
     let client = server.register_client("Ledger").await;
     let bot = authorize_for_client_with(server, &client, sam, REDIRECT_URI, Some(true))
         .await
@@ -581,12 +581,7 @@ async fn assert_shared_channel_refusal(server: &Server, sam: &Value, pending: &V
     )
     .await;
     assert_eq!(error["code"], "request.relay_not_allowed");
-    assert_eq!(
-        error["detail"],
-        format!(
-            "bob's Harbor's change to Harbor guide isn't declined yet (R-1). Ledger posts in a shared channel, so alice declines it at {link}."
-        )
-    );
+    super::arrivals::assert_shared_decision_link(server, &error, pending["id"].as_str().unwrap());
     let path = format!(
         "{}/decline",
         proposal_path(server, pending["proposals"][0]["id"].as_str().unwrap()).await
@@ -605,6 +600,7 @@ async fn assert_shared_channel_refusal(server: &Server, sam: &Value, pending: &V
     )
     .await;
     assert_eq!(problem["exit_code"], 1);
+    super::arrivals::assert_shared_decision_link(server, &problem, pending["id"].as_str().unwrap());
     assert_pending(server, sam, pending).await;
 }
 
@@ -801,10 +797,10 @@ async fn not_me_request_answers_documented_refusals() {
         "request.relay_not_allowed",
     )
     .await;
-    let detail = problem["detail"].as_str().unwrap();
-    assert!(
-        detail.contains("isn't taken back yet") && detail.contains("takes it back at"),
-        "{detail}"
+    super::arrivals::assert_shared_decision_link(
+        &server,
+        &problem,
+        pending["id"].as_str().unwrap(),
     );
     assert_problem(
         take_back(&server, &juno, &declined, None).await,

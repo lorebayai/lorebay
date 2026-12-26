@@ -46,6 +46,7 @@ use super::exports::{READY_LIFETIME, READY_RETENTION, export_scopes, tenant_scop
 use super::key::{KeyKind, format_key};
 use super::person_request_list::approval_values;
 use super::request_decide::{database_now, live_database_now};
+use crate::StoredReason;
 use crate::entity::{
     event, export, space, space_agent_file as file, space_agent_file_version as version,
     space_knowledge as knowledge, space_person_request as request, space_task as task,
@@ -952,7 +953,7 @@ struct ExportFile {
 enum Entry {
     File {
         file: Box<ExportFile>,
-        task_key: String,
+        task_token: String,
     },
     Text(Box<TextEntry>),
 }
@@ -1163,8 +1164,8 @@ impl ExportWriter<'_> {
                 }
                 Ok(Some(item))
             }
-            Entry::File { file, task_key } => {
-                let item = self.write_file(archive, root, &file, task_key).await?;
+            Entry::File { file, task_token } => {
+                let item = self.write_file(archive, root, &file, task_token).await?;
                 if let Some(item) = &item {
                     targets
                         .entry(item.id)
@@ -1199,7 +1200,7 @@ impl ExportWriter<'_> {
         archive: &mut Archive<'_>,
         root: &str,
         file: &ExportFile,
-        task_key: String,
+        task_token: String,
     ) -> Result<Option<ManifestItem>> {
         let Some(name) = file.parent.file_name.as_deref().map(safe_segment) else {
             return Ok(None);
@@ -1227,7 +1228,7 @@ impl ExportWriter<'_> {
         let version = format!("v{number}");
         let folder = self
             .paths
-            .folders(root, ["files", task_key.as_str(), &version]);
+            .folders(root, ["files", task_token.as_str(), &version]);
         let path = self.paths.unique(&folder, &name);
         archive.file(&path, size, bytes).await?;
         let mut item = manifest_item(
@@ -1285,9 +1286,11 @@ async fn read_batch(
         }
         Contents::Requests => {
             let query = request::Entity::find().filter(request::Column::SpaceId.eq(scope));
-            read_requests(tx, query, after).await
+            read_requests((tx, handle.catalogs()), query, after).await
         }
-        Contents::NamespaceRequests => read_requests(tx, namespace_requests(scope), after).await,
+        Contents::NamespaceRequests => {
+            read_requests((tx, handle.catalogs()), namespace_requests(scope), after).await
+        }
         Contents::Files => read_files(tx, scope, after).await,
     }
 }
@@ -1299,7 +1302,7 @@ fn namespace_requests(tenant: Uuid) -> Select<request::Entity> {
 }
 
 async fn read_requests(
-    tx: &DatabaseTransaction,
+    (tx, catalogs): (&DatabaseTransaction, &lorebay_messages::Catalogs),
     query: Select<request::Entity>,
     after: Option<Uuid>,
 ) -> Result<(Vec<Entry>, Option<Uuid>)> {
@@ -1314,11 +1317,15 @@ async fn read_requests(
     .all(tx)
     .await?;
     let next = rows.last().map(|row| row.id);
-    let task_keys = task_keys(tx, rows.iter().filter_map(|row| row.from_task_id)).await?;
+    let task_keys = live_tasks(tx, rows.iter().filter_map(|row| row.from_task_id))
+        .await?
+        .into_iter()
+        .map(|(id, task)| (id, format_key(KeyKind::Task, task.number)))
+        .collect();
     let goals = goal_names(tx, &rows).await?;
     let entries = rows
         .into_iter()
-        .map(|row| request_entry(row, &task_keys, &goals))
+        .map(|row| request_entry(row, &task_keys, &goals, catalogs))
         .collect::<Result<_>>()?;
     Ok((entries, next))
 }
@@ -1414,7 +1421,7 @@ async fn read_files(
     let query = live_versions().filter(version::Column::SpaceId.eq(space));
     let rows = page(query, version::Column::Id, after).all(tx).await?;
     let next = rows.last().map(|row| row.id);
-    let tasks = task_keys(tx, rows.iter().map(|row| row.task_id)).await?;
+    let tasks = live_tasks(tx, rows.iter().map(|row| row.task_id)).await?;
     let mut ids: Vec<_> = rows.iter().map(|row| row.file_id).collect();
     ids.sort_unstable();
     ids.dedup();
@@ -1429,11 +1436,11 @@ async fn read_files(
     let entries = rows
         .into_iter()
         .filter_map(|version| {
-            let task_key = tasks.get(&version.task_id)?.clone();
+            let task_token = tasks.get(&version.task_id)?.link_token.clone();
             let parent = parents.get(&version.file_id)?.clone();
             Some(Entry::File {
                 file: Box::new(ExportFile { parent, version }),
-                task_key,
+                task_token,
             })
         })
         .collect();
@@ -1459,10 +1466,10 @@ async fn goal_names(
         .collect())
 }
 
-async fn task_keys(
+async fn live_tasks(
     tx: &DatabaseTransaction,
     ids: impl Iterator<Item = Uuid>,
-) -> Result<HashMap<Uuid, String>> {
+) -> Result<HashMap<Uuid, task::Model>> {
     let mut ids = ids.collect::<Vec<_>>();
     ids.sort_unstable();
     ids.dedup();
@@ -1475,7 +1482,7 @@ async fn task_keys(
         .await?
         .into_iter()
         .filter(|task| !erased.contains(&task.id))
-        .map(|task| (task.id, format_key(KeyKind::Task, task.number)))
+        .map(|task| (task.id, task))
         .collect())
 }
 
@@ -1530,11 +1537,26 @@ fn strip_short_links(value: &mut serde_json::Value) {
     }
 }
 
+fn strip_task_reason_codes(task: &mut serde_json::Value) {
+    if let Some(task) = task.as_object_mut() {
+        task.remove("state_reason_code");
+        task.remove("state_reason_values");
+        if let Some(failure) = task
+            .get_mut("failure")
+            .and_then(serde_json::Value::as_object_mut)
+        {
+            failure.remove("reason_code");
+            failure.remove("reason_values");
+        }
+    }
+}
+
 fn task_entry(
     ExportTask {
         db_id,
         deliverable_scopes,
         id,
+        link_token,
         result_ids,
         task,
         checkpoints,
@@ -1548,9 +1570,11 @@ fn task_entry(
         "results": results,
     });
     strip_short_links(&mut exported);
+    strip_task_reason_codes(&mut exported["task"]);
     let data = serde_json::to_vec_pretty(&exported)?;
     let parts = vec!["tasks".to_owned(), task.key.clone()];
-    let item = manifest_item(id, task.key, task.title);
+    let mut item = manifest_item(id, task.key, task.title);
+    item.token = Some(link_token);
     let scopes = once((ScopeKind::Record, db_id))
         .chain(
             result_ids
@@ -1646,6 +1670,7 @@ fn request_entry(
     row: request::Model,
     task_keys: &HashMap<Uuid, String>,
     goals: &HashMap<Uuid, String>,
+    catalogs: &lorebay_messages::Catalogs,
 ) -> Result<Entry> {
     let values = (row.kind == "approval")
         .then(|| approval_values(row.values.as_ref()))
@@ -1687,7 +1712,7 @@ fn request_entry(
             .map_or_else(|| "the server".to_owned(), |id| id.to_string());
         writeln!(markdown, "Decided by {by} at {at}.")?;
     }
-    let data = request_data(&row, (&key, &title), values.as_deref(), task_key);
+    let data = request_data(&row, (&key, &title), values.as_deref(), task_key, catalogs);
     let parts = vec!["requests".to_owned(), row.id.to_string()];
     Ok(Entry::Text(Box::new(TextEntry {
         scopes: once((ScopeKind::Record, row.id))
@@ -1711,6 +1736,7 @@ fn request_data(
     (key, title): (&str, &str),
     values: Option<&[ApprovalValue]>,
     task_key: Option<&str>,
+    catalogs: &lorebay_messages::Catalogs,
 ) -> serde_json::Value {
     let mut data = json!({
         "id": row.id,
@@ -1721,7 +1747,7 @@ fn request_data(
         "requested_by": row.requested_by,
         "requester_agent_id": row.requester_agent_id,
         "created_at": row.created_at,
-        "reason": row.reason,
+        "reason": StoredReason::request(row).map(|reason| reason.message(catalogs).english()),
         "options": row.options,
         "why": row.why,
         "meanwhile": row.meanwhile,

@@ -472,10 +472,21 @@ export function widgetOptions(
       {
         key: "agent",
         label: agentLabel,
-        options: values(
-          widgets.feed.map((item) => item.by),
-          compare,
-        ),
+        options: [
+          ...new Map(
+            widgets.feed.flatMap((item) => {
+              const value = item.byId ?? item.by;
+              if (!value || !item.by) return [];
+              const label = item.bySponsor
+                ? t("web.home.widgetOptions.filters.agentFor", {
+                    agent: item.by,
+                    sponsor: item.bySponsor,
+                  })
+                : item.by;
+              return [[value, { value, label }] as const];
+            }),
+          ).values(),
+        ].sort((a, b) => compare(a.label, b.label)),
       },
       {
         key: "kind",

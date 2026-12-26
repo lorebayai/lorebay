@@ -488,7 +488,7 @@ pub struct DecisionPages {
     /// The Inbox, with the request open.
     #[builder(default = true)]
     pub inbox: bool,
-    /// The step-up page for Rule changes.
+    /// The step-up page for decisions that need fresh proof.
     #[builder(default = false)]
     pub step_up: bool,
 }
@@ -3360,6 +3360,7 @@ pub enum WriteOperation {
     DeleteAgentFile,
     DeleteCliSignIn,
     DeleteComment,
+    DeleteExpiredAccountLinks,
     DeleteExpiredAuthorizationCodes,
     DeleteExpiredConsentHandOffs,
     DeleteExpiredDeviceSignInRequests,

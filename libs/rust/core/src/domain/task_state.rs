@@ -7,6 +7,7 @@ use utoipa::ToSchema;
 use super::TASK_REASON_MAX_CHARACTERS;
 use super::task_access::{TaskAccessError, TaskStateHint, invalid_state_hint};
 use super::tasks::TaskError;
+use crate::StoredReason;
 use crate::domain::stored::{require_stored_id, stored_time};
 use crate::entity::space_task::Model;
 use crate::{Caller, messages};
@@ -72,7 +73,7 @@ impl TryFrom<&str> for TaskState {
 pub(in crate::domain) fn change_state(
     task: &mut Model,
     next: TaskState,
-    reason: Option<String>,
+    reason: Option<StoredReason>,
     caller: &Caller,
     time: i64,
 ) -> Result<(), TaskError> {
@@ -103,10 +104,10 @@ pub(in crate::domain) fn change_state(
     if !allowed {
         return Err(transition_error(task, current, next).into());
     }
-    validate_reason(next, reason.as_deref())?;
+    validate_reason(next, reason.as_ref())?;
     record_state_change(task, caller, time)?;
     task.state = next.as_str().to_owned();
-    task.state_reason = reason;
+    StoredReason::set_task(reason.as_ref(), task);
     if matches!(
         next,
         TaskState::Done | TaskState::Failed | TaskState::Canceled
@@ -143,10 +144,11 @@ pub(super) fn record_state_change(
     Ok(())
 }
 
-fn validate_reason(state: TaskState, reason: Option<&str>) -> Result<(), TaskError> {
+fn validate_reason(state: TaskState, reason: Option<&StoredReason>) -> Result<(), TaskError> {
     let required = matches!(state, TaskState::Failed | TaskState::Canceled);
     let valid = match reason {
-        Some(value) => {
+        Some(StoredReason::Coded { .. }) => required,
+        Some(StoredReason::Words(value)) => {
             required
                 && !value.trim().is_empty()
                 && value.chars().count() <= TASK_REASON_MAX_CHARACTERS

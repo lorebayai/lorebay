@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { isReleased } from "../../../capabilities";
 import { FrameWebBase } from "../../../shell/app-frame";
 import { ActionDialog } from "../../../shell/dialog-parts";
@@ -142,6 +143,7 @@ export function AgentView({
   phoneFooter,
   agentViewLines,
 }: AgentViewProps) {
+  const t = useTranslations();
   const panel = layout === "panel";
   const webBase = useContext(FrameWebBase);
   const [toaster] = useState(() => createToaster({ duration: 5000 }));
@@ -168,7 +170,7 @@ export function AgentView({
       <AddressStateView
         state={state}
         headingLevel={panel ? 2 : undefined}
-        backLabel="Back to My agents"
+        backLabel={t("web.agents.agent.backToMyAgents")}
         backHref={backHref}
         onNavigate={onNavigate}
         phone={phone}
@@ -180,9 +182,13 @@ export function AgentView({
         className={css.loading}
         data-panel={panel || undefined}
         role="status"
-        aria-label="Loading the agent view"
+        aria-label={t("web.agents.agent.loading")}
       >
-        {!panel && <VisuallyHidden render={<h1 />}>Agent</VisuallyHidden>}
+        {!panel && (
+          <VisuallyHidden render={<h1 />}>
+            {t("web.agents.agent.title")}
+          </VisuallyHidden>
+        )}
         {!panel && <Skeleton className={css.loadingTitle} />}
         <div className={css.loadingGroups} data-in-pane={panel || undefined}>
           {[1, 2].map((group) => (
@@ -216,12 +222,14 @@ export function AgentView({
     !waiting.outcome &&
     isReleased("focused_view", navigation.released);
   const promptLabel = identity
-    ? `Copy a prompt for ${identity.name}`
-    : "Copy a prompt";
-  const shortLabel = phone ? "Copy a prompt" : promptLabel;
+    ? t("web.agents.agent.copyPromptFor", {
+        name: `\u2068${identity.name}\u2069`,
+      })
+    : t("web.agents.agent.copyPrompt");
+  const shortLabel = phone ? t("web.agents.agent.copyPrompt") : promptLabel;
   const prompt = record?.onReturn ? (
     <Button size="page-action" variant="primary" onClick={record.onReturn}>
-      Reconnect
+      {t("web.agents.agent.reconnect")}
     </Button>
   ) : record?.prompts?.length ? (
     <MenuButton
@@ -236,7 +244,7 @@ export function AgentView({
     ...(answer && phone ? (record?.prompts ?? []) : []),
   ];
   const optionButton = options.length ? (
-    <MenuButton actions={options} label="Agent actions" />
+    <MenuButton actions={options} label={t("web.agents.agent.actions")} />
   ) : undefined;
   const back = backHref && (
     <Button
@@ -248,7 +256,7 @@ export function AgentView({
         followRouteLink(event, backHref, onNavigate);
       }}
     >
-      My agents
+      {t("web.agents.agent.myAgents")}
     </Button>
   );
   const action =
@@ -260,7 +268,9 @@ export function AgentView({
           waiting.onOpenChange(true);
         }}
       >
-        {inline.kind === "Question" ? "Answer" : "Review"}
+        {inline.kind === "Question"
+          ? t("web.agents.agent.answer")
+          : t("web.agents.agent.review")}
       </Button>
     ) : (
       prompt
@@ -284,16 +294,20 @@ export function AgentView({
     />
   );
   const dock = !panel && phone && action && (
-    <Dock variant="workspace" label="Agent actions">
+    <Dock variant="workspace" label={t("web.agents.agent.actions")}>
       {action}
     </Dock>
   );
   const rosterContent = roster && (
     <div className={css.roster}>
-      <PageHeader variant="list" title="My agents" metadata={roster.label} />
+      <PageHeader
+        variant="list"
+        title={t("web.agents.agent.myAgents")}
+        metadata={roster.label}
+      />
       <SearchField
         data-section-search=""
-        label="Find an agent"
+        label={t("web.agents.agent.findAgent")}
         value={roster.query}
         onValueChange={roster.onQueryChange}
       />
@@ -328,7 +342,7 @@ export function AgentView({
   );
   const pane = {
     open: !!record,
-    label: identity?.name ?? "My agents",
+    label: identity?.name ?? t("web.agents.agent.myAgents"),
     onOpenChange: (open: boolean) => {
       if (!open) roster?.onClose();
     },
@@ -338,7 +352,10 @@ export function AgentView({
       <>
         {record?.onDisconnect && (
           <Button variant="ghost" onClick={record.onDisconnect}>
-            Disconnect {identity?.name}…
+            {t.rich("web.agents.agent.disconnectAction", {
+              name: identity?.name ?? "",
+              v: (chunks) => <bdi>{chunks}</bdi>,
+            })}
           </Button>
         )}
         {action}
@@ -354,7 +371,10 @@ export function AgentView({
             size="page-action"
             onClick={record.onDisconnect}
           >
-            Disconnect {identity?.name}…
+            {t.rich("web.agents.agent.disconnectAction", {
+              name: identity?.name ?? "",
+              v: (chunks) => <bdi>{chunks}</bdi>,
+            })}
           </Button>
         )}
         {!record?.onDisconnect && optionButton}
@@ -373,7 +393,7 @@ export function AgentView({
             <SidePanel
               {...pane}
               variant="record"
-              closeLabel="Close agent"
+              closeLabel={t("web.agents.agent.closeAgent")}
               recordHeader={{ title, actions: optionButton }}
             >
               {cards}
@@ -413,7 +433,7 @@ export function AgentView({
             )}
           {offline && (
             <OfflineNotice onRetry={offline}>
-              You’re offline. This is the last saved copy.
+              {t("web.agents.agent.offlineNotice")}
             </OfflineNotice>
           )}
           {readOnlyNote && (
@@ -445,7 +465,7 @@ export function AgentView({
           )}
           {offline ? (
             <OfflineNotice onRetry={offline}>
-              You’re offline. This is the last saved copy.
+              {t("web.agents.agent.offlineNotice")}
             </OfflineNotice>
           ) : (
             <FrameOfflineNotice />
@@ -472,7 +492,7 @@ export function AgentView({
       {modal && (
         <ActionDialog
           title={modal.title}
-          backLabel="Back to agent"
+          backLabel={t("web.agents.agent.backToAgent")}
           description={modal.description}
           phone={phone}
           actions={modal.actions}
@@ -483,8 +503,8 @@ export function AgentView({
       )}
       {waiting?.open && inline && waiting.decide && (
         <ActionDialog
-          title="Waiting on you"
-          backLabel="Back to agent"
+          title={t("web.agents.agent.waitingOnYou")}
+          backLabel={t("web.agents.agent.backToAgent")}
           phone={phone}
           onClose={() => {
             waiting.onOpenChange(false);
@@ -507,12 +527,12 @@ export function AgentView({
         toaster={toaster}
         variant={phone ? "phone" : undefined}
         className={css.toastRegion}
-        aria-label="Agent updates"
+        aria-label={t("web.agents.agent.updates")}
       >
         {() => (
           <Toast>
             <ToastTitle />
-            <ToastClose aria-label="Dismiss" />
+            <ToastClose aria-label={t("web.agents.agent.dismiss")} />
             <ToastProgress />
           </Toast>
         )}

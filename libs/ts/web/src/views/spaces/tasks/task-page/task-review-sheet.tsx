@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   Drawer,
   DrawerBackdrop,
@@ -17,6 +18,7 @@ type TaskReviewSheetProps = Omit<TaskPageViewProps, "layout"> & {
 };
 
 export function TaskReviewSheet({ onClose, ...task }: TaskReviewSheetProps) {
+  const t = useTranslations();
   const title = useRef<HTMLHeadingElement>(null);
   const phone = task.device === "phone";
   return (
@@ -40,9 +42,13 @@ export function TaskReviewSheet({ onClose, ...task }: TaskReviewSheetProps) {
             tabIndex={-1}
             inlineActions
           >
-            Review result
+            {t("web.tasks.taskReview.sheetTitle")}
           </DrawerTitle>
-          <IconButton icon={X} label="Close" onClick={onClose} />
+          <IconButton
+            icon={X}
+            label={t("web.tasks.taskPage.closeAction")}
+            onClick={onClose}
+          />
         </header>
         <TaskPageView {...task} layout="sheet" />
       </DrawerContent>

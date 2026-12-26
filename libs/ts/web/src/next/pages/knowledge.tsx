@@ -386,7 +386,7 @@ async function KnowledgePage({
 export default withAreas(
   [
     "ui.charts",
-    "web.comments",
+    "comments",
     "ui.diffView",
     "knowledge",
     "web.library",
