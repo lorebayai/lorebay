@@ -32,8 +32,9 @@ export function ResultCard({
   const { number } = useFormats();
   const summary = checks
     ? t("web.requests.resultCard.testedSummary", {
-        checked: number(checks.passed),
-        total: number(checks.total),
+        checked: number(checks.passed, { useGrouping: false }),
+        total: number(checks.total, { useGrouping: false }),
+        totalNumber: checks.total,
       })
     : fact;
   if (excerpt !== undefined) {

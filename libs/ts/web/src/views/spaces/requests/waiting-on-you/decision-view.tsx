@@ -156,11 +156,13 @@ export function DecisionEvidence({
           <strong>
             {goalFact.passed === goalFact.total
               ? t("web.requests.decisionView.allChecksPass", {
-                  total: number(goalFact.total),
+                  total: number(goalFact.total, { useGrouping: false }),
+                  totalNumber: goalFact.total,
                 })
               : t("web.requests.decisionView.someChecksPass", {
-                  passed: number(goalFact.passed),
-                  total: number(goalFact.total),
+                  passed: number(goalFact.passed, { useGrouping: false }),
+                  total: number(goalFact.total, { useGrouping: false }),
+                  totalNumber: goalFact.total,
                 })}
           </strong>
           {!request.achievement && (
@@ -720,15 +722,17 @@ export function DecisionActions({
         {review && total > 0 && (
           <p className={css.evidence}>
             {t("web.requests.decisionView.reviewTested", {
-              checked: number(checked),
-              total: number(total),
+              checked: number(checked, { useGrouping: false }),
+              total: number(total, { useGrouping: false }),
+              totalNumber: total,
             })}
           </p>
         )}
         {hidden > 0 && (
           <p className={css.evidence}>
             {t("web.requests.decisionView.filesWithHiddenText", {
-              count: hidden,
+              count: number(hidden, { useGrouping: false }),
+              countNumber: hidden,
             })}
           </p>
         )}

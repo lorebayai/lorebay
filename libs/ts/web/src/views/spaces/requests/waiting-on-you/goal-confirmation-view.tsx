@@ -97,7 +97,8 @@ export function GoalConfirmationView({
       {left > 0 && (
         <p role="status">
           {t("web.requests.goalConfirmation.remainingToCheck", {
-            count: number(left),
+            count: number(left, { useGrouping: false }),
+            countNumber: left,
           })}
         </p>
       )}

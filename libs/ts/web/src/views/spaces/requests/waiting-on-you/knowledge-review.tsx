@@ -275,8 +275,9 @@ export function ChangeActions({
       data-progress
     >
       {t("web.requests.knowledgeReview.progress", {
-        seen: number(seen),
-        total: number(changes.length),
+        seen: number(seen, { useGrouping: false }),
+        total: number(changes.length, { useGrouping: false }),
+        totalNumber: changes.length,
       })}
     </span>
   );
@@ -309,11 +310,13 @@ export function ChangeActions({
             ? (approvalLabel ??
               (open.length === changes.length
                 ? t("web.requests.knowledgeReview.approveAll", {
-                    count: number(changes.length),
+                    count: number(changes.length, { useGrouping: false }),
+                    countNumber: changes.length,
                   })
                 : open.length > 1
                   ? t("web.requests.knowledgeReview.approveOther", {
-                      count: number(open.length),
+                      count: number(open.length, { useGrouping: false }),
+                      countNumber: open.length,
                     })
                   : t("web.requests.knowledgeReview.approveLastOne")))
             : t("web.requests.knowledgeReview.nextChange")}

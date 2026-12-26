@@ -1,13 +1,13 @@
 {
   "decisionView": {
-    "reviewTested": "Tested · {checked} of {total} checked",
-    "filesWithHiddenText": "{count, plural, one {# file has hidden text.} other {# files have hidden text.}}",
+    "reviewTested": "{totalNumber, plural, other {Tested · {checked} of {total} checked}}",
+    "filesWithHiddenText": "{countNumber, plural, one {{count} file has hidden text.} other {{count} files have hidden text.}}",
     "acceptVersion": "Accept version {version}",
     "askBeforeGate": "{hasKey, select, yes {<key></key> · } other {}}<strong>Ask before:</strong> <q><g></g></q>",
     "checksLabel": "Checks",
     "evidenceLabel": "Evidence",
-    "allChecksPass": "All {total} checks pass",
-    "someChecksPass": "{passed} of {total} checks pass",
+    "allChecksPass": "{totalNumber, plural, other {All {total} checks pass}}",
+    "someChecksPass": "{totalNumber, plural, other {{passed} of {total} checks pass}}",
     "dueDate": "Due {date}",
     "checkConfirmedBy": "<checker>{by}</checker> checked this · {when} · <proof></proof>",
     "confirmAchieved": "Confirm achieved",
@@ -75,7 +75,7 @@
     "addReasonToDecline": "Add a reason to decline"
   },
   "resultCard": {
-    "testedSummary": "Tested · {checked} of {total} checked",
+    "testedSummary": "{totalNumber, plural, other {Tested · {checked} of {total} checked}}",
     "tested": "Tested",
     "checkState": "Check {index}: {state, select, passed {passed} says {reported passing} failed {failed} other {unchecked}}",
     "summaryWithAfter": "{summary} · <after></after>",
@@ -88,9 +88,9 @@
     "declineChange": "Decline change",
     "approve": "Approve",
     "markViewed": "Mark viewed",
-    "progress": "{seen} of {total} viewed",
-    "approveAll": "Approve all {count}",
-    "approveOther": "Approve the other {count}",
+    "progress": "{totalNumber, plural, other {{seen} of {total} viewed}}",
+    "approveAll": "{countNumber, plural, other {Approve all {count}}}",
+    "approveOther": "{countNumber, plural, other {Approve the other {count}}}",
     "approveLastOne": "Approve the last one",
     "nextChange": "Next change"
   },
@@ -104,7 +104,7 @@
     "title": "Confirm achieved",
     "backToInbox": "Back to Inbox",
     "tryAgain": "Try again",
-    "remainingToCheck": "{count} to check",
+    "remainingToCheck": "{countNumber, plural, other {{count} to check}}",
     "reportedSpend": "Reported spend",
     "checkPassed": ". Passed",
     "checkClaimed": ". Claimed pass",
