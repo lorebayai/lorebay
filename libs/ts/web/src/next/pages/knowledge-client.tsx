@@ -82,7 +82,6 @@ import {
 } from "../../views/spaces/knowledge/editor/entry-workflow";
 import {
   KnowledgeView,
-  type KnowledgeFocusRequest,
   type KnowledgeFocusStore,
 } from "../../views/spaces/knowledge/library/knowledge-view";
 import {
@@ -250,7 +249,7 @@ function buildEntryPath(
 type WorkspaceProps = Omit<KnowledgeClientProps, "resolved" | "address"> & {
   resolved: ResolvedKnowledge;
   gone: boolean;
-  focusStore: KnowledgeFocusStore;
+  focusStore: KnowledgeFocusStore | undefined;
 };
 
 export function KnowledgeClient({
@@ -260,17 +259,6 @@ export function KnowledgeClient({
 }: KnowledgeClientProps) {
   const { scene, reviewMode, focusedRequestKey } = props;
   const { knowledgeFocus } = useSpacePanelKept();
-  const focusRequestRef = useRef<KnowledgeFocusRequest | undefined>(undefined);
-  const localFocusStore = useMemo<KnowledgeFocusStore>(
-    () => ({
-      read: () => focusRequestRef.current,
-      write: (request) => {
-        focusRequestRef.current = request;
-      },
-    }),
-    [],
-  );
-  const focusStore = knowledgeFocus ?? localFocusStore;
   const [held, setHeld] = useState(resolved && { resolved, address });
   if (resolved && held?.resolved !== resolved) setHeld({ resolved, address });
   const shown =
@@ -297,7 +285,7 @@ export function KnowledgeClient({
       {...props}
       resolved={shown}
       gone={!resolved}
-      focusStore={focusStore}
+      focusStore={knowledgeFocus}
     />
   );
 }

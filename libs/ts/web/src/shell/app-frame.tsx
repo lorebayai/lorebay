@@ -616,27 +616,33 @@ export function AppFrame({
     },
     [],
   );
+  const captureLocalSearch = useCallback(() => {
+    const control = findPageSearch(frameRoot.current);
+    const label = control?.getAttribute("aria-label");
+    setLocalSearch(
+      control && label
+        ? {
+            label,
+            onSelect: () => {
+              // Resolve live at activation in case layout resized while Search was open.
+              if (!focusPageSearch(frameRoot.current)) {
+                if (control instanceof HTMLButtonElement) control.click();
+                else control.focus();
+              }
+            },
+          }
+        : undefined,
+    );
+  }, []);
   useEffect(() => {
     if (sectionSearch || searchOpen) return;
     const tick = requestAnimationFrame(() => {
-      const control = findPageSearch(frameRoot.current);
-      const label = control?.getAttribute("aria-label");
-      setLocalSearch(
-        control && label
-          ? {
-              label,
-              onSelect: () => {
-                if (control instanceof HTMLButtonElement) control.click();
-                else control.focus();
-              },
-            }
-          : undefined,
-      );
+      captureLocalSearch();
     });
     return () => {
       cancelAnimationFrame(tick);
     };
-  }, [searchOpen, helpOpen, sectionSearch, pageKey]);
+  }, [captureLocalSearch, searchOpen, helpOpen, sectionSearch, pageKey]);
   const fallbackSearch = sectionSearch ?? localSearch;
   const helpOrigin = useRef<HTMLElement>(null);
   const chord = useRef<{ key: string; time: number }>(undefined);
@@ -1321,11 +1327,13 @@ export function AppFrame({
   }
 
   function showSearch(origin: HTMLElement) {
+    if (!sectionSearch) captureLocalSearch();
     searchOrigin.current = origin;
     setSearchOpen(true);
   }
 
   function changeSearchOpen(open: boolean) {
+    if (open && !sectionSearch) captureLocalSearch();
     setSearchOpen(open);
     if (open) {
       const focused = document.activeElement;
@@ -1446,7 +1454,8 @@ export function AppFrame({
     } else if (
       area === "inbox" &&
       (matches("list-focus") ||
-        (matches("open-item") &&
+        (singleKeyShortcuts &&
+          matches("open-item") &&
           !(
             target instanceof HTMLElement &&
             target.closest("button, a, summary, [role=button], [role=tab]")

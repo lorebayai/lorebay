@@ -203,7 +203,7 @@ export function FilesClient({
   const format = useFormats();
   const router = useRouter();
   const refresh = useAppRefresh();
-  const { panelOpen, activeFile } = useSpacePanelKept();
+  const { panelOpen, activeFileId } = useSpacePanelKept();
   const openFileRoute = (href: string) => {
     if (panelOpen) router.replace(href, { scroll: false });
     else router.push(href, { scroll: false });
@@ -597,13 +597,7 @@ export function FilesClient({
                     : spaceFileRoleLabel(t, file),
                 warning: unscanned,
                 phone,
-                selected: Boolean(
-                  activeFile &&
-                  activeFile.path === targetPath &&
-                  (activeFile.version === null ||
-                    file.version === undefined ||
-                    activeFile.version === String(file.version)),
-                ),
+                selected: activeFileId === file.id,
                 onOpen: href
                   ? () => {
                       openFileRoute(href);

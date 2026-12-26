@@ -111,6 +111,7 @@ export function moveListFocus(root: HTMLElement | null, key: string): boolean {
         );
   const index = focusedIndex >= 0 ? focusedIndex : selectedIndex;
   const nextIndex = listStep(index, key, picked.length);
+  if (focusedIndex >= 0 && nextIndex === focusedIndex) return true;
   const next = picked[nextIndex];
   if (!next) return false;
   if (root.ownerDocument.activeElement === next.target) return true;

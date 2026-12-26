@@ -402,6 +402,7 @@ function KnowledgeLibrary(
     if (request.path !== undefined && request.path !== pathKey) return;
     if (request.entryId !== undefined && request.entryId !== location.entryId)
       return;
+    if (width === 0 && !invalidAddress) return;
     writeFocus(undefined);
     const trail = trailRef.current;
     if (!trail) return;
@@ -428,9 +429,10 @@ function KnowledgeLibrary(
     focusRow();
   });
 
+  const hasWidth = width > 0;
   useLayoutEffect(() => {
     syncFocus();
-  }, [pathKey, location.entryId, searching, spaceId]);
+  }, [pathKey, location.entryId, searching, spaceId, hasWidth]);
 
   const shownEntry = useRef<string>(undefined);
   const noticed = props.pageNotice ?? Boolean(props.spaceBanner);

@@ -11,6 +11,7 @@ import {
 import {
   createContext,
   Fragment,
+  useCallback,
   useContext,
   useEffect,
   useMemo,
@@ -30,13 +31,15 @@ const SpacePanelKeptContext = createContext<{
   keptRecord: string | undefined;
   clearKeptRecord: () => void;
   panelOpen: boolean;
-  activeFile: { path: string; version: string | null } | undefined;
+  activeFileId: string | undefined;
+  reportActiveFileId: (id: string | undefined) => void;
   knowledgeFocus: KnowledgeFocusStore | undefined;
 }>({
   keptRecord: undefined,
   clearKeptRecord: () => undefined,
   panelOpen: false,
-  activeFile: undefined,
+  activeFileId: undefined,
+  reportActiveFileId: () => undefined,
   knowledgeFocus: undefined,
 });
 
@@ -91,15 +94,32 @@ export function SpacePanel({
   const chosen =
     active?.key.startsWith("file:") && version ? `?v=${version}` : "";
   const panelOpen = active !== undefined;
-  const activeFile = active?.key.startsWith("file:")
-    ? {
-        path: active.contentKey
-          .split("/")
-          .map((segment) => decodeSegment(segment))
-          .join("/"),
-        version,
-      }
+  const activeFileKey = active?.key.startsWith("file:")
+    ? active.key
     : undefined;
+  const [reportedFile, setReportedFile] = useState<{
+    key: string;
+    id: string;
+  }>();
+  const activeFileId =
+    activeFileKey && reportedFile?.key === activeFileKey
+      ? reportedFile.id
+      : undefined;
+  const reportActiveFileId = useCallback(
+    (id: string | undefined) => {
+      if (!activeFileKey) return;
+      setReportedFile((prev) =>
+        id === undefined
+          ? prev?.key === activeFileKey
+            ? undefined
+            : prev
+          : prev?.key === activeFileKey && prev.id === id
+            ? prev
+            : { key: activeFileKey, id },
+      );
+    },
+    [activeFileKey],
+  );
   const knowledgeFocusRef = useRef<KnowledgeFocusRequest | undefined>(
     undefined,
   );
@@ -130,7 +150,8 @@ export function SpacePanel({
           setKeptRecord(undefined);
         },
         panelOpen,
-        activeFile,
+        activeFileId,
+        reportActiveFileId,
         knowledgeFocus,
       }}
     >
