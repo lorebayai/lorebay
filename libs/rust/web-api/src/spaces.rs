@@ -510,6 +510,10 @@ pub(crate) struct JoinPromptResponse {
     connected_tools: Option<Vec<String>>,
     /// The request a person copies into Claude Code or Codex, while Lorebay suggests the plugin there.
     plugin_request: Option<String>,
+    /// The request for `connected_tools[0]` when `connected_tool` names a different tool; web answers only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    recent_plugin_request: Option<String>,
 }
 
 impl From<lorebay_core::SpaceJoinPrompt> for JoinPromptResponse {
@@ -526,6 +530,7 @@ impl From<lorebay_core::SpaceJoinPrompt> for JoinPromptResponse {
             last_named_tool: prompt.last_named_tool,
             connected_tools: None,
             plugin_request: None,
+            recent_plugin_request: None,
         }
     }
 }
@@ -573,11 +578,15 @@ pub(crate) async fn join_prompt<S: WebApiState>(
     if caller.channel == Some(ActorChannel::Web) {
         prompt.connected_tools = Some(live_tools);
     }
-    let tool = plugin_tool(
+    let (plugin_request, recent_plugin_request) = offered_plugin_requests(
+        &state,
+        &caller,
         prompt.connected_tool.as_deref(),
         prompt.connected_tools.as_deref(),
-    );
-    prompt.plugin_request = offered_plugin_request(&state, &caller, tool).await?;
+    )
+    .await?;
+    prompt.plugin_request = plugin_request;
+    prompt.recent_plugin_request = recent_plugin_request;
     Ok(Json(prompt))
 }
 
@@ -600,6 +609,10 @@ pub(crate) struct AccountJoinPromptResponse {
     connected_tools: Option<Vec<String>>,
     /// The request a person copies into Claude Code or Codex, while Lorebay suggests the plugin there.
     plugin_request: Option<String>,
+    /// The request for `connected_tools[0]` when `connected_tool` names a different tool; web answers only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    recent_plugin_request: Option<String>,
     /// Whether the person is in any space of the namespace.
     in_space: bool,
 }
@@ -616,6 +629,7 @@ impl From<lorebay_core::AccountJoinPrompt> for AccountJoinPromptResponse {
             last_named_tool: prompt.last_named_tool,
             connected_tools: None,
             plugin_request: None,
+            recent_plugin_request: None,
             in_space: prompt.in_space,
         }
     }
@@ -665,23 +679,34 @@ pub(crate) async fn account_join_prompt<S: WebApiState>(
     .await?
     .into();
     prompt.connected_tools = seen.into_inner();
-    let tool = plugin_tool(
+    let (plugin_request, recent_plugin_request) = offered_plugin_requests(
+        &state,
+        &caller,
         prompt.connected_tool.as_deref(),
         prompt.connected_tools.as_deref(),
-    );
-    prompt.plugin_request = offered_plugin_request(&state, &caller, tool).await?;
+    )
+    .await?;
+    prompt.plugin_request = plugin_request;
+    prompt.recent_plugin_request = recent_plugin_request;
     Ok(Json(prompt))
 }
 
-fn plugin_tool<'a>(
-    connected_tool: Option<&'a str>,
-    connected_tools: Option<&'a [String]>,
-) -> Option<&'a str> {
-    connected_tool.or_else(|| {
-        connected_tools
-            .and_then(|tools| tools.first())
-            .map(String::as_str)
-    })
+async fn offered_plugin_requests<S: WebApiState>(
+    state: &S,
+    caller: &Caller,
+    connected_tool: Option<&str>,
+    connected_tools: Option<&[String]>,
+) -> Result<(Option<String>, Option<String>), ApiProblem> {
+    let plugin = offered_plugin_request(state, caller, connected_tool).await?;
+    let recent_tool = connected_tools
+        .and_then(|tools| tools.first())
+        .map(String::as_str)
+        .filter(|tool| Some(*tool) != connected_tool);
+    let recent = match recent_tool {
+        Some(tool) => offered_plugin_request(state, caller, Some(tool)).await?,
+        None => None,
+    };
+    Ok((plugin, recent))
 }
 
 /// The request a page offers where the connected tool hasn't run the plugin.

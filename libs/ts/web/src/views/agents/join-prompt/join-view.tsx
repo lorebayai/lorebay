@@ -148,6 +148,9 @@ export interface JoinCardProps {
   primary?: boolean;
   phone: boolean;
   plugin?: PluginOffer;
+  loading?: boolean;
+  error?: string;
+  onRetry?: () => void;
 }
 
 export interface JoinFlowProps extends JoinCardProps {
@@ -490,22 +493,33 @@ export function JoinCard(props: JoinCardProps) {
             state: connected ? "current" : "pending",
             title: "Paste the join prompt",
             children: connected ? (
-              <>
-                <JoinPrompt
-                  key={target.prompt}
-                  text={target.prompt}
-                  phone={phone}
-                  primary={primary}
-                  offline={offline}
-                  plugin={props.plugin}
-                />
-                <ConnectAnother
-                  onClick={onConnect}
+              props.error ? (
+                <JoinReadError
+                  error={props.error}
                   phone={phone}
                   offline={offline}
-                  buttonRef={connectButton}
+                  onRetry={props.onRetry}
                 />
-              </>
+              ) : props.loading ? (
+                <GettingMessage />
+              ) : (
+                <>
+                  <JoinPrompt
+                    key={target.prompt}
+                    text={target.prompt}
+                    phone={phone}
+                    primary={primary}
+                    offline={offline}
+                    plugin={props.plugin}
+                  />
+                  <ConnectAnother
+                    onClick={onConnect}
+                    phone={phone}
+                    offline={offline}
+                    buttonRef={connectButton}
+                  />
+                </>
+              )
             ) : undefined,
           },
         ]}
@@ -1278,6 +1292,13 @@ function ToolPanel({ tool, ...props }: JoinFlowProps & { tool: Tool }) {
   return <AddressPanel {...props} tool={tool} />;
 }
 
+function GettingMessage() {
+  const t = useTranslations();
+  return (
+    <Spinner size="md" label={t("web.agents.connectStatus.gettingMessage")} />
+  );
+}
+
 function JoinReadError({
   error,
   phone,
@@ -1338,17 +1359,28 @@ export function JoinFlow(props: JoinFlowProps) {
       <div className={styles.stack} data-phone={phone || undefined}>
         {connectedPrompt ? (
           <>
-            <ConnectedBlock
-              {...props}
-              label={props.connectedTool}
-              messageTool={linked?.kind === "message" ? linked.id : undefined}
-            />
-            {props.error && (
-              <JoinReadError
-                error={props.error}
-                phone={phone}
-                offline={offline}
-                onRetry={props.onRetry}
+            {props.error ? (
+              <>
+                <ConnectedLine label={props.connectedTool} />
+                <SpacePicker {...props} />
+                <JoinReadError
+                  error={props.error}
+                  phone={phone}
+                  offline={offline}
+                  onRetry={props.onRetry}
+                />
+              </>
+            ) : props.loading ? (
+              <>
+                <ConnectedLine label={props.connectedTool} />
+                <SpacePicker {...props} />
+                <GettingMessage />
+              </>
+            ) : (
+              <ConnectedBlock
+                {...props}
+                label={props.connectedTool}
+                messageTool={linked?.kind === "message" ? linked.id : undefined}
               />
             )}
             <ConnectAnother
@@ -1362,7 +1394,9 @@ export function JoinFlow(props: JoinFlowProps) {
           </>
         ) : (
           <>
-            {!tool && <SpacePicker {...props} />}
+            {(!tool || props.error || props.loading) && (
+              <SpacePicker {...props} />
+            )}
             <ToolList {...props} />
             {props.error ? (
               <JoinReadError
@@ -1371,6 +1405,8 @@ export function JoinFlow(props: JoinFlowProps) {
                 offline={offline}
                 onRetry={props.onRetry}
               />
+            ) : props.loading && tool ? (
+              <GettingMessage />
             ) : (
               tool && <ToolPanel key={tool.id} {...props} tool={tool} />
             )}

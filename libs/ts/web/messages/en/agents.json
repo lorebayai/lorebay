@@ -3,6 +3,9 @@
     "waitingFor": "Waiting for {label}…",
     "notConnectedYet": "{label} hasn’t connected yet.",
     "checkConnection": "Check connection",
-    "tryAgain": "Try again"
+    "tryAgain": "Try again",
+    "readError": "{brand} couldn’t check that tool right now. Try again.",
+    "finishSigningIn": "{label} hasn’t connected yet. Finish signing in from {label}, then check again.",
+    "gettingMessage": "Getting the message…"
   }
 }

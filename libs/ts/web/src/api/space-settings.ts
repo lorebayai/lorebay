@@ -59,6 +59,7 @@ export const joinPromptAnswer = z.object({
   connected_tools: z.array(z.string()).optional(),
   last_named_tool: z.string().nullable(),
   plugin_request: z.string().nullable(),
+  recent_plugin_request: z.string().nullable().optional(),
 });
 
 export type JoinPromptAnswer = z.infer<typeof joinPromptAnswer>;
@@ -150,6 +151,7 @@ export const toolConnectAnswer = z.object({
   connected_tools: z.array(z.string()).optional(),
   last_named_tool: z.string().nullable(),
   plugin_request: z.string().nullable(),
+  recent_plugin_request: z.string().nullable().optional(),
   // A lookup names the one it answered for: the space, or the namespace where none was asked.
   namespace: z.object({ id: z.string() }).optional(),
   space: z.object({ id: z.string() }).optional(),
