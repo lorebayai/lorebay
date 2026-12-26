@@ -6,8 +6,9 @@ use super::key::{KeyKind, format_key};
 use super::person_request_apply::{StepUpWait, waiting_person_name};
 use super::person_requests::is_asking_agent;
 use super::request_ask::{
-    approval_page, clean_text, inbox_with_request, invalid, space_goal_destination,
-    space_record_destination, space_request_destination, space_task_destination, unapprovable,
+    approval_page, clean_text, inbox_destination, inbox_with_request, invalid,
+    space_goal_destination, space_record_destination, space_request_destination,
+    space_task_destination, unapprovable,
 };
 use super::request_decide::named_request;
 use super::short_links::request_short_link;
@@ -256,9 +257,7 @@ pub(super) async fn shared_relay_refusal(
                     .await?
             }
             None => {
-                let inbox = agent_join_destination(tx, base, &caller.tenant_id, &id)
-                    .await
-                    .map_err(anyhow::Error::from)?;
+                let inbox = inbox_destination(base, &caller.tenant_id);
                 inbox_with_request(&inbox, &id)
             }
         };
