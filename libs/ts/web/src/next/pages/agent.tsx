@@ -176,4 +176,7 @@ function AgentPage({
   );
 }
 
-export default withAreas(["agents", "requests", "ui.widgets"], AgentPage);
+export default withAreas(
+  ["agents", "web.connectAi", "requests", "ui.widgets"],
+  AgentPage,
+);

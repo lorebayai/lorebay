@@ -45,6 +45,7 @@ export type ConnectAiProps = {
   phone: boolean;
   /** The page a phone's person opens on their computer. */
   route: Extract<RouteId, "home" | "inbox" | "my_agents">;
+  computerAddress?: string;
   line?: ReactNode;
   /** A banner above holds the page's primary action. */
   secondary?: boolean;
@@ -58,6 +59,7 @@ export function ConnectAi({
   restrictedTo,
   phone,
   route,
+  computerAddress,
   line,
   secondary,
   onSteps,
@@ -233,9 +235,10 @@ export function ConnectAi({
       space !== undefined ||
       isReleased("personal_spaces", released));
   const address =
-    onlyNamespace && rootShowsCard
+    computerAddress ??
+    (onlyNamespace && rootShowsCard
       ? webBase.replace(/\/+$/u, "")
-      : `${basedRouteHref(webBase, route) ?? webBase}?namespace=${namespace.slug}`;
+      : `${basedRouteHref(webBase, route) ?? webBase}?namespace=${namespace.slug}`);
   return (
     <>
       {state.kind === "card" && (

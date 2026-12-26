@@ -460,6 +460,7 @@ pub struct TaskOffer {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// How the reader can offer the task, subject to their space role.
 pub enum TaskOffering {
     ByAgent,
     ByHand,
@@ -2404,11 +2405,13 @@ pub(super) async fn goals_for(
     handle: OperationHandle<'_>,
     tasks: &[task::Model],
 ) -> Result<HashMap<Uuid, TaskGoal>, DbErr> {
-    Ok(goal_rows_for(handle, tasks)
-        .await?
-        .iter()
+    Ok(goal_references(&goal_rows_for(handle, tasks).await?))
+}
+
+fn goal_references(rows: &[space_goal::Model]) -> HashMap<Uuid, TaskGoal> {
+    rows.iter()
         .map(|goal| (goal.id, TaskGoal::from(goal)))
-        .collect())
+        .collect()
 }
 
 async fn goal_rows_for(
@@ -2545,10 +2548,7 @@ async fn read_full_task(
     let task = load_snapshot_task(tx, task.id, db_now, timers.claim_lease).await?;
     let parents = parents_for((state, Some(caller)), handle, from_ref(&task)).await?;
     let goal_rows = goal_rows_for(handle, from_ref(&task)).await?;
-    let goals = goal_rows
-        .iter()
-        .map(|goal| (goal.id, TaskGoal::from(goal)))
-        .collect();
+    let goals = goal_references(&goal_rows);
     let holding = PersonRequestRepository::builder()
         .connection(tx)
         .build()
@@ -2567,7 +2567,8 @@ async fn read_full_task(
     let silent_flag =
         waiting_silent_flag(tx, &caller.tenant_id, &task, (now, timers.stalled_after)).await?;
     let result = boxed(|| load_single_task_result(tx, (caller, state.settings()), &task)).await?;
-    let (task_id, task_space_id, task_goal_id) = (task.id, task.space_id, task.goal_id);
+    let task_id = task.id;
+    let filing = (task.space_id, task_id, task.goal_id);
     let episodes = task_episodes(tx, from_ref(&task))
         .await?
         .remove(&task.space_id)
@@ -2588,14 +2589,7 @@ async fn read_full_task(
         (db_now, timers.claim_lease),
     )
     .await?;
-    boxed(|| {
-        add_plan_flag(
-            (tx, caller),
-            &mut task,
-            (task_space_id, task_id, task_goal_id),
-        )
-    })
-    .await?;
+    boxed(|| add_plan_flag((tx, caller), &mut task, filing)).await?;
     let review = (open_result, space.name.as_str(), &names);
     boxed(|| populate_full_task_review(((state, caller), task_id), handle, &mut task, review))
         .await?;

@@ -60,19 +60,19 @@ export function parseConnectStep(step: string): readonly StepBlock[] {
 export function blockLabel(lang: string, t?: Translate): string {
   switch (lang) {
     case "toml":
-      return t ? t("web.agents.join.codeToml") : "TOML";
+      return t ? t("web.connectAi.join.codeToml") : "TOML";
     case "yaml":
     case "yml":
-      return t ? t("web.agents.join.codeYaml") : "YAML";
+      return t ? t("web.connectAi.join.codeYaml") : "YAML";
     case "bash":
     case "sh":
     case "shell":
-      return t ? t("web.agents.join.codeCommands") : "Commands";
+      return t ? t("web.connectAi.join.codeCommands") : "Commands";
     default:
       return lang
         ? lang.toUpperCase()
         : t
-          ? t("web.agents.join.codeSnippet")
+          ? t("web.connectAi.join.codeSnippet")
           : "Snippet";
   }
 }
@@ -158,7 +158,7 @@ export function ConnectSteps({
             <CodeBlock
               key={index}
               variant="json"
-              label={t("web.agents.join.codeJson")}
+              label={t("web.connectAi.join.codeJson")}
               text={block.text}
               onCopyResult={
                 onCopy

@@ -1167,7 +1167,7 @@ impl From<TaskOffer> for TaskOfferResponse {
 
 #[derive(Clone, Copy, Debug, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
-enum TaskOfferingResponse {
+pub(crate) enum TaskOfferingResponse {
     ByAgent,
     ByHand,
 }

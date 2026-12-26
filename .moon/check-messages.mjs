@@ -62,6 +62,10 @@ const owners = [
   ],
   [/^product\/([a-z]+)\//],
   [/^views\/agents\/joining\/(consent-view|org-pick)/, "account"],
+  [
+    /^views\/agents\/(connect-ai\/|join-prompt\/|joining\/connector-view)/,
+    ["agents", "connectAi"],
+  ],
   [/^views\/people\/audit-log\//, "audit"],
   [/^shell\/api-reference\//, "apiReference"],
   [/^views\/(home|agents|people|account)\//],
@@ -69,6 +73,7 @@ const owners = [
   [/^views\/catch-up\//, "catchUp"],
   [/^views\/spaces\/files\/files-page\/files-loading\./, "spaces"],
   [/^views\/spaces\/tasks\/task-page\/task-loading\./, "spaces"],
+  [/^views\/spaces\/tasks\/task-page\/offer-/, "taskOffer"],
   [
     /^views\/spaces\/knowledge\/(library|editor|health|personal-context)\//,
     "library",
@@ -98,7 +103,7 @@ const owners = [
   [/^next\/auth\//, "account"],
   [byName("api-reference"), "apiReference"],
   [byName("audit"), "audit"],
-  [byName("join-tools|connect-ai"), "connectAi"],
+  [byName("join-tools|connect-ai|use-join-control"), "connectAi"],
   [/^next\/pages\/agent-panel-error\./, "shell"],
   [byName("agent|my-agents|connector|use-agent|use-join"), "agents"],
   [byName("space-(settings|members)(?!-loading)"), "spaceManage"],
@@ -107,6 +112,7 @@ const owners = [
   [byName("member|people"), "people"],
   [/^next\/pages\/(file|task)-panel-error\./, "spaces"],
   [byName("file|notice-files"), "files"],
+  [byName("task-offer"), "taskOffer"],
   [byName("task|use-task"), "tasks"],
   [
     byName("request-step-up"),

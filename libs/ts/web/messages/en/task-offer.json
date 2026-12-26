@@ -1,0 +1,33 @@
+{
+  "dialog": {
+    "menu": "Give to someone…",
+    "title": "Give to someone",
+    "agentTitle": "Ask <bdi>{agent}</bdi> to hand it over",
+    "person": "Person",
+    "choosePerson": "Choose a person",
+    "searchPeople": "Find by name or username",
+    "noMatch": "No matching people.",
+    "noPeople": "Nobody else in this space can take it.",
+    "peopleFailed": "Couldn’t load the people in this space.",
+    "note": "Note (optional)",
+    "send": "Send offer",
+    "cancel": "Cancel",
+    "sent": "Offer sent to {name}",
+    "sendFailed": "{brand} couldn’t send the offer. Try again.",
+    "unavailable": "You can’t offer this task right now.",
+    "givePrompt": "Give {key} to {username} ({person}): {reference}",
+    "taskReference": "task {task} in space {space}",
+    "copy": "Copy prompt"
+  },
+  "status": {
+    "offeredTo": "Offered to",
+    "takenBy": "Taken by"
+  },
+  "taker": {
+    "heading": "You took {key}",
+    "claimPrompt": "Claim {key} and continue it: {reference}",
+    "hint": "Paste this into your agent’s chat.",
+    "failed": "Couldn’t check whether your agent can take this task.",
+    "retry": "Try again"
+  }
+}

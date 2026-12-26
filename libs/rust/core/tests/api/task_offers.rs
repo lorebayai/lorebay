@@ -99,7 +99,7 @@ fn clock_state(fixture: &Fixture) -> (Arc<StepClock>, LibraryState) {
 
 #[tokio::test]
 async fn holder_offer_puts_task_down_and_yes_waits_for_claim() {
-    with_sqlite(async |fixture, _| {
+    let run = async |fixture: &Fixture| {
         fixture.space().await;
         let (sam, sam_id) = member(fixture, "sam", &[SPACE]).await;
         let sam_agent = fixture.agent_named(&sam, "Sam worker").await;
@@ -158,13 +158,14 @@ async fn holder_offer_puts_task_down_and_yes_waits_for_claim() {
             .unwrap();
         assert_eq!(claimed.task.state, TaskState::Working);
         assert!(claimed.offer.is_none());
-    })
-    .await;
+    };
+    with_sqlite(async |fixture, _| run(fixture).await).await;
+    with_postgres(run).await;
 }
 
 #[tokio::test]
 async fn put_down_checks_holder_and_lapse_before_allowing_sponsor_by_hand() {
-    with_sqlite(async |fixture, _| {
+    let run = async |fixture: &Fixture| {
         fixture.space().await;
         let (sam, sam_id) = member(fixture, "sam", &[SPACE]).await;
         let (clock, state) = clock_state(fixture);
@@ -217,8 +218,9 @@ async fn put_down_checks_holder_and_lapse_before_allowing_sponsor_by_hand() {
             read_task(&state, &fixture.person, &task).await.task.state,
             TaskState::Planned
         );
-    })
-    .await;
+    };
+    with_sqlite(async |fixture, _| run(fixture).await).await;
+    with_postgres(run).await;
 }
 
 async fn answer_option(state: &LibraryState, caller: &Caller, request_id: &str, option: String) {

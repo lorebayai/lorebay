@@ -385,6 +385,16 @@ function TaskPage({
   const delivered = scene.kind === "delivered";
   const resultPage = isResultPage(view);
   const detailed = hasDetails(view);
+  const claimDock =
+    phone && !waiting && !receipt ? props.claimOffer : undefined;
+  const offerFollowup = !view.historyRequest && (
+    <>
+      {props.offerConnect}
+      {props.claimOffer && !claimDock && (
+        <WaitingCard action={props.claimOffer} />
+      )}
+    </>
+  );
   const phoneFactsFirst = !result || Boolean(scene.noReviewerReason);
   const phoneFacts = phone && (
     <div className={css.phoneFacts}>
@@ -392,6 +402,7 @@ function TaskPage({
       <DeliveredActs view={view} />
       <AcceptanceAuthorityNotice view={view} />
       {!resultPage && <Facts view={view} />}
+      {offerFollowup}
     </div>
   );
   const cancel = (
@@ -743,6 +754,7 @@ function TaskPage({
             <DeliveredActs view={view} />
             <AcceptanceAuthorityNotice view={view} />
             {!resultPage && <Facts view={view} />}
+            {offerFollowup}
           </>
         )}
         {pinnedActions && <SidePanelActions main={pinnedActions} />}
@@ -801,7 +813,12 @@ function TaskPage({
           action={waiting}
           receipt={receipt}
           pager={pager}
-          retry={retry}
+          retry={
+            <>
+              {retry}
+              {offerFollowup}
+            </>
+          }
         />
       )}
     </>
@@ -810,7 +827,7 @@ function TaskPage({
   const dock = phone && !view.historyRequest && !reviewDock && (
     <WaitingDock
       view={view}
-      action={waiting}
+      action={waiting ?? claimDock}
       pager={pager}
       counted={Boolean(action)}
       receipt={receipt}

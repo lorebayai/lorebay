@@ -5,7 +5,7 @@ import type { WriteOutcome } from "@lorebay/ui/outcome-line";
 import { useTranslations } from "#translator";
 import { useSidePanelPhone } from "@lorebay/ui/side-panel";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import type {
   TaskDetail,
@@ -24,6 +24,7 @@ import { refreshErrorCodes } from "./request-decision";
 import { standingVerdict } from "./task-review";
 import { OpenedSignal, Opening } from "../../shell/opening";
 import {
+  allowedRouteHref,
   basedRouteHref,
   sceneRouteHref,
   type SceneNavigation,
@@ -65,6 +66,13 @@ import { waitingRequestsForReader } from "./task-request";
 import { taskFileContentUrl, useTaskFiles } from "./task-texts";
 import { useTaskReview } from "./use-task-review";
 import { usePhone } from "./use-phone";
+import { taskOfferFact } from "./task-offer";
+import { useTaskOffer } from "./task-offer-client";
+import type { OfferPerson, OfferTaker } from "./task-offer-data";
+import {
+  OfferCheckFailed,
+  claimOfferAction,
+} from "../../views/spaces/tasks/task-page/offer-claim";
 
 const noop = () => {};
 
@@ -120,6 +128,9 @@ export function TaskClient({
   focusedRequest,
   verdictNotMe,
   filingGoals = [],
+  offerPeople,
+  offerTaker,
+  offerConnect,
   clock,
 }: {
   layout: "page" | "panel";
@@ -134,6 +145,9 @@ export function TaskClient({
   focusedRequest?: FocusedRequestModel;
   verdictNotMe?: { requestId: string; decisionId: string };
   filingGoals?: readonly TaskGoalOption[];
+  offerPeople?: readonly OfferPerson[];
+  offerTaker?: OfferTaker["kind"];
+  offerConnect?: ReactNode;
   clock: TaskClock;
 }) {
   const t = useTranslations();
@@ -263,6 +277,7 @@ export function TaskClient({
   const permissions = scene.navigation.permissions;
   const writable = permissions?.has("write_content") ?? false;
   const canAct = writable && canActInSpace(space);
+  const offer = useTaskOffer(source, refresh);
   const allowCheck =
     writable &&
     reader !== undefined &&
@@ -384,6 +399,39 @@ export function TaskClient({
           return target.href;
         }
       : undefined;
+  const offerInbox = basedRouteHref(webBase, "inbox");
+  const offerHref = task.offer
+    ? (requestHref?.(task.offer.key) ??
+      (offerInbox &&
+        allowedRouteHref(
+          webBase,
+          navigation,
+          `${offerInbox}?${new URLSearchParams({ namespace: namespaceId, request: task.offer.request_id })}`,
+          "inbox",
+        )))
+    : undefined;
+  const shortLink = allowedRouteHref(
+    webBase,
+    navigation,
+    task.short_link ?? undefined,
+    "task_link",
+    { spaceId: task.space.id },
+  );
+  const taker =
+    canAct &&
+    task.offering === "by_hand" &&
+    task.state === "planned" &&
+    task.offer?.taken &&
+    task.offer.to.id === reader &&
+    first.offer?.request_id === task.offer.request_id;
+  const claim =
+    taker && offerTaker === "copy"
+      ? claimOfferAction(
+          t,
+          { key: task.key, id: task.task_id, spaceId: task.space.id },
+          shortLink,
+        )
+      : undefined;
   const projected = projectTask(task, {
     t,
     reader,
@@ -396,6 +444,7 @@ export function TaskClient({
     historyRows,
     files: completed || version === 0 ? (fileData?.files ?? []) : [],
     waitingRequest: activeWaitingRequest,
+    offerFact: taskOfferFact(t, task, clock, offerHref),
     taskHref: fullTaskHref,
     requestHref,
     linkHrefs: {
@@ -690,6 +739,21 @@ export function TaskClient({
         historyPage={historyPage}
         canAct={canAct}
         canCancelTask={canCancel || cancel.held}
+        offer={{
+          ...offer,
+          people: offerPeople,
+          mode: canAct ? task.offering : undefined,
+          link: shortLink,
+        }}
+        claimOffer={claim}
+        offerConnect={
+          taker &&
+          (offerTaker === "failed" ? (
+            <OfferCheckFailed onRetry={refresh} />
+          ) : (
+            offerConnect
+          ))
+        }
         canTakeBackVerdict={Boolean(activeVerdictNotMe)}
         takeBackVerdictId={activeVerdictNotMe?.decisionId}
         onTakeBackVerdict={
