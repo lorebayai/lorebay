@@ -303,6 +303,7 @@ export function FeedView(props: FeedViewProps) {
             key={card.id}
             className={css.streamCard}
             data-feed-card={card.id}
+            data-selected={selected?.id === card.id ? "" : undefined}
             data-reading-version={card.readingVersion}
             data-unseen={seen && card.unseen ? "" : undefined}
           >
@@ -333,7 +334,13 @@ export function FeedView(props: FeedViewProps) {
       data-has-cards={hasCards || undefined}
       data-with-rail={rail ? "" : undefined}
     >
-      <div className={css.stream} ref={stream} tabIndex={-1}>
+      <div
+        className={css.stream}
+        ref={stream}
+        tabIndex={-1}
+        data-list-keys="[data-feed-card]"
+        data-list-opener="h3 button"
+      >
         {dayGroups(days)}
         {props.more && (
           <FeedMore

@@ -11,25 +11,46 @@ import {
 import {
   createContext,
   Fragment,
+  useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
 } from "react";
 
 import { decodeSegment } from "../../routes/web-address";
+import type {
+  KnowledgeFocusRequest,
+  KnowledgeFocusStore,
+} from "../../views/spaces/knowledge/library/knowledge-view";
 import { FileViewActivity } from "../../views/spaces/files/file-view/file-view-activity";
 
 const SpacePanelKeptContext = createContext<{
   keptRecord: string | undefined;
   clearKeptRecord: () => void;
   panelOpen: boolean;
+  activeFileId: string | undefined;
+  activeFilePath: string | undefined;
+  reportActiveFileId: (id: string | undefined) => void;
+  knowledgeFocus: KnowledgeFocusStore | undefined;
 }>({
   keptRecord: undefined,
   clearKeptRecord: () => undefined,
   panelOpen: false,
+  activeFileId: undefined,
+  activeFilePath: undefined,
+  reportActiveFileId: () => undefined,
+  knowledgeFocus: undefined,
 });
+
+function decodedFilePath(raw: string): string {
+  return raw
+    .split("/")
+    .map((segment) => decodeSegment(segment))
+    .join("/");
+}
 
 export function useSpacePanelKept() {
   return useContext(SpacePanelKeptContext);
@@ -82,6 +103,46 @@ export function SpacePanel({
   const chosen =
     active?.key.startsWith("file:") && version ? `?v=${version}` : "";
   const panelOpen = active !== undefined;
+  const activeFilePath = active?.key.startsWith("file:")
+    ? decodedFilePath(active.contentKey)
+    : undefined;
+  const activeFileKey =
+    activeFilePath !== undefined ? `file:${activeFilePath}` : undefined;
+  const [reportedFile, setReportedFile] = useState<{
+    key: string;
+    id: string;
+  }>();
+  const activeFileId =
+    activeFileKey && reportedFile?.key === activeFileKey
+      ? reportedFile.id
+      : undefined;
+  const reportActiveFileId = useCallback(
+    (id: string | undefined) => {
+      if (!activeFileKey) return;
+      setReportedFile((prev) =>
+        id === undefined
+          ? prev?.key === activeFileKey
+            ? undefined
+            : prev
+          : prev?.key === activeFileKey && prev.id === id
+            ? prev
+            : { key: activeFileKey, id },
+      );
+    },
+    [activeFileKey],
+  );
+  const knowledgeFocusRef = useRef<KnowledgeFocusRequest | undefined>(
+    undefined,
+  );
+  const knowledgeFocus = useMemo<KnowledgeFocusStore>(
+    () => ({
+      read: () => knowledgeFocusRef.current,
+      write: (request) => {
+        knowledgeFocusRef.current = request;
+      },
+    }),
+    [],
+  );
   const leaving = useRef(false);
   const [previous, setPrevious] = useState(active);
   const [keptRecord, setKeptRecord] = useState<string>();
@@ -100,6 +161,10 @@ export function SpacePanel({
           setKeptRecord(undefined);
         },
         panelOpen,
+        activeFileId,
+        activeFilePath,
+        reportActiveFileId,
+        knowledgeFocus,
       }}
     >
       <SidePanel

@@ -227,6 +227,7 @@ export function MembersView({
         <div className={styles.memberList}>
           <div className={styles.filters} data-phone={phone || undefined}>
             <SearchField
+              data-section-search=""
               inputRef={search}
               data-member-search
               label={t("web.people.membersView.findAMemberByName")}

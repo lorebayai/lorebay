@@ -37,6 +37,8 @@ export type SearchFieldProps = Omit<PartProps<"div">, "children"> & {
   scope?: SearchFieldScope;
   /** Owns the slash shortcut while focus is in this region. */
   shortcutScope?: RefObject<HTMLElement | null>;
+  /** Shows the slash shortcut hint when the shell handles the key. */
+  showShortcutHint?: boolean;
   inputRef?: RefObject<HTMLInputElement | null>;
   onCancel?: () => void;
   /** Names the clear button. */
@@ -55,6 +57,7 @@ export function SearchField({
   variant = "list",
   scope,
   shortcutScope,
+  showShortcutHint = false,
   inputRef,
   onCancel,
   clearLabel,
@@ -74,6 +77,8 @@ export function SearchField({
   const [focused, setFocused] = useState(false);
   const phone = variant === "phone";
   const hasShortcut = variant === "list" && !!shortcutScope && !disabled;
+  const showsHint =
+    variant === "list" && (hasShortcut || showShortcutHint) && !disabled;
   const focus = () => input.current?.focus({ preventScroll: true });
 
   useEffect(() => {
@@ -158,7 +163,7 @@ export function SearchField({
                 type="search"
                 name={name}
                 aria-label={label}
-                aria-keyshortcuts={hasShortcut ? "/" : undefined}
+                aria-keyshortcuts={showsHint ? "/" : undefined}
                 placeholder={placeholder}
                 autoComplete="off"
                 spellCheck={false}
@@ -226,7 +231,7 @@ export function SearchField({
                 >
                   <Icon icon={X} className={styles.clearIcon} />
                 </button>
-              ) : hasShortcut ? (
+              ) : showsHint ? (
                 <Kbd aria-hidden="true" className={styles.shortcut} hideOnTouch>
                   /
                 </Kbd>

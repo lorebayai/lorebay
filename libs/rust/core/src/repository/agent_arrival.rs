@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use sea_orm::prelude::DateTimeWithTimeZone;
+use sea_orm::prelude::{DateTimeWithTimeZone, Json};
 use sea_orm::sea_query::{Expr, LockType, OnConflict};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
@@ -105,7 +105,7 @@ impl<C: ConnectionTrait> AgentArrivalRepository<'_, C> {
         Ok(row.is_some())
     }
 
-    /// Return and decline rows no session start has named yet, oldest first.
+    /// Return and decline rows the agent isn't known to have been told of, oldest first.
     pub async fn unnamed_sent_back(
         &self,
         tenant_id: Uuid,
@@ -119,6 +119,7 @@ impl<C: ConnectionTrait> AgentArrivalRepository<'_, C> {
             .await
     }
 
+    /// Flags those of `ids` that are the agent's own returns and declines, ignoring the others.
     pub async fn mark_sent_back_named(
         &self,
         tenant_id: Uuid,
@@ -128,14 +129,23 @@ impl<C: ConnectionTrait> AgentArrivalRepository<'_, C> {
         if ids.is_empty() {
             return Ok(());
         }
-        // Delivery never acknowledges agent-route rows, so the flag is free to record the naming.
-        Entity::update_many()
-            .col_expr(Column::Acknowledged, Expr::value(true))
-            .filter(sent_back_scope(tenant_id, agent_id))
-            .filter(Column::Route.eq("agent"))
-            .filter(Column::Id.is_in(ids.iter().copied()))
-            .exec(self.connection)
+        // Delivery never acknowledges agent-route rows, so the flag is free to record the telling.
+        let rows = self
+            .lock_rows(
+                sent_back_scope(tenant_id, agent_id)
+                    .add(Column::Route.eq("agent"))
+                    .add(Column::Acknowledged.eq(false))
+                    .add(Column::Id.is_in(ids.iter().copied())),
+            )
             .await?;
+        if !rows.is_empty() {
+            // Only the locked rows: one already flagged, outside the `seq` order, could deadlock.
+            Entity::update_many()
+                .col_expr(Column::Acknowledged, Expr::value(true))
+                .filter(Column::Id.is_in(rows.iter().map(|row| row.id)))
+                .exec(self.connection)
+                .await?;
+        }
         Ok(())
     }
 
@@ -301,18 +311,47 @@ impl<C: ConnectionTrait> AgentArrivalRepository<'_, C> {
         Ok(())
     }
 
+    /// Raises the request floor, never lowering it, and, given `named`, replaces the arrivals
+    /// the Session's last start named.
     pub async fn advance_request_floor(
         &self,
         ack: agent_arrival_ack::Model,
-        floor_seq: i64,
+        (floor_seq, named): (i64, Option<&[Uuid]>),
         now: DateTimeWithTimeZone,
     ) -> Result<(), DbErr> {
-        if floor_seq > ack.request_floor_seq {
-            let mut active = ack.into_active_model();
-            active.request_floor_seq = Set(floor_seq);
-            active.updated_at = Set(now);
-            active.update(self.connection).await?;
+        let floor = (floor_seq > ack.request_floor_seq).then_some(floor_seq);
+        let named = named
+            .map(start_named_value)
+            .filter(|named| *named != ack.start_named);
+        if floor.is_none() && named.is_none() {
+            return Ok(());
         }
+        let mut active = ack.into_active_model();
+        if let Some(floor) = floor {
+            active.request_floor_seq = Set(floor);
+        }
+        if let Some(named) = named {
+            active.start_named = Set(named);
+        }
+        active.updated_at = Set(now);
+        active.update(self.connection).await?;
+        Ok(())
+    }
+
+    /// Drops the list the Session's last start named, unless a later start has replaced `told`.
+    pub async fn clear_start_named(
+        &self,
+        ack: agent_arrival_ack::Model,
+        told: &[Uuid],
+        now: DateTimeWithTimeZone,
+    ) -> Result<(), DbErr> {
+        if ack.start_named.is_none() || ack.start_named != start_named_value(told) {
+            return Ok(());
+        }
+        let mut active = ack.into_active_model();
+        active.start_named = Set(None);
+        active.updated_at = Set(now);
+        active.update(self.connection).await?;
         Ok(())
     }
 
@@ -499,6 +538,7 @@ impl<C: ConnectionTrait> AgentArrivalRepository<'_, C> {
             news_space_id: Set(None),
             news_read_at: Set(now),
             called_at: Set(now),
+            start_named: Set(None),
             updated_at: Set(now),
             created_at: Set(now),
         })
@@ -524,6 +564,11 @@ fn unique_ids(ids: &[Uuid]) -> Vec<Uuid> {
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect()
+}
+
+// An empty list is stored as NULL, so that later answers find nothing to confirm.
+fn start_named_value(ids: &[Uuid]) -> Option<Json> {
+    (!ids.is_empty()).then(|| ids.iter().map(Uuid::to_string).collect())
 }
 
 fn session_scope(key: AckSessionKey<'_>) -> Condition {
