@@ -20,9 +20,12 @@ const byName = (names) =>
   new RegExp(`^(next/(pages|actions)|tables|server)/(${names})`);
 const owners = [
   [/^(primitives|patterns|blocks|brand|marketing)\//],
+  [/^product\/widgets\/goals\/home-content\./, "homeWidgets"],
+  [/^product\/widgets\/(waiting-on-people|deadlines)\//, "spaceOverview"],
   [/^product\/([a-z]+)\//],
   [/^views\/agents\/joining\/(consent-view|org-pick)/, "account"],
   [/^views\/people\/audit-log\//, "audit"],
+  [/^shell\/api-reference\//, "apiReference"],
   [/^views\/(home|agents|people|account)\//],
   [/^views\/catch-up\/catch-up\/feed\/feed-loading\./, "shell"],
   [/^views\/catch-up\//, "catchUp"],
@@ -41,6 +44,7 @@ const owners = [
     "spaceManage",
   ],
   [/^views\/spaces\/spaces\/space-overview\/(?!model\.)/, "spaceOverview"],
+  [/^views\/spaces\/outlines\/goal-live-view\//, "goalOutlines"],
   [
     /^views\/spaces\/goals\/(goal-page|goals-list)\/(?!checks-tab\.)/,
     "goalPages",
@@ -49,10 +53,17 @@ const owners = [
   [/^(views\/spaces\/|widgets\.|next\/layouts\/space)/, "spaces"],
   [/^core-roles\./, "people"],
   [/^next\/auth\//, "account"],
+  [byName("api-reference"), "apiReference"],
   [byName("audit"), "audit"],
-  [byName("agent|my-agents|connector|join-tools|use-agent|use-join"), "agents"],
+  [
+    byName(
+      "agent|my-agents|connector|join-tools|use-agent|use-join|connect-ai",
+    ),
+    "agents",
+  ],
   [byName("space-(settings|members|exports)(?!-loading)"), "spaceManage"],
   [byName("space|unpin|join-space|namespace|notice-namespace"), "spaces"],
+  [/^next\/pages\/(overview|use-setup-card)/, "spaceOverview"],
   [byName("member|people"), "people"],
   [/^next\/pages\/file-panel-error\./, "spaces"],
   [byName("file|notice-files"), "files"],
@@ -133,19 +144,31 @@ function routeAreas() {
   const app = "apps/app/src/app";
   // Route folders hold brackets, which a glob pattern reads as character classes.
   const layouts = globSync("**/layout.tsx", { cwd: app });
-  const areasOf = (file) => {
+  const listAreas = (text) =>
+    [...text.matchAll(/"([\w.]+)"/g)].map(([, area]) => area);
+  const sourceOf = (file) => {
     const web = read(path.join(app, file)).match(
       /@lorebay\/web\/next\/([\w/-]+)/,
     );
-    const list = web && read(`libs/ts/web/src/next/${web[1]}.tsx`);
-    const given = list?.match(/withAreas\(\s*\[([^\]]*)\]/)?.[1] ?? "";
-    return [...given.matchAll(/"([\w.]+)"/g)].map(([, area]) => area);
+    return web ? read(`libs/ts/web/src/next/${web[1]}.tsx`) : "";
   };
-  return globSync("**/page.tsx", { cwd: app }).map((page) => {
+  const areasOf = (file) => {
+    const given = sourceOf(file).match(/withAreas\(\s*\[([^\]]*)\]/)?.[1] ?? "";
+    return listAreas(given);
+  };
+  const branchAreasOf = (file) =>
+    [...sourceOf(file).matchAll(/<Messages\s+areas=\{\s*\[([^\]]*)\]/g)].map(
+      ([, given]) => listAreas(given),
+    );
+  return globSync("**/page.tsx", { cwd: app }).flatMap((page) => {
     const above = layouts.filter((layout) =>
       page.startsWith(layout.slice(0, -"layout.tsx".length)),
     );
-    return { page, areas: [...above, page].flatMap(areasOf) };
+    const base = [...above, page].flatMap(areasOf);
+    const branches = branchAreasOf(page);
+    return branches.length
+      ? branches.map((branch) => ({ page, areas: [...base, ...branch] }))
+      : [{ page, areas: base }];
   });
 }
 

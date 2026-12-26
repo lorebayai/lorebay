@@ -496,7 +496,7 @@ async fn call_get_person_request_returns_rejection_reason() {
     assert_eq!(pending["space"], space);
     assert_eq!(
         pending["target"],
-        json!({"kind":"entry","id":guide["id"],"key":knowledge_key(1),"path":"Guide","title":"Guide","version":guide["version"]})
+        json!({"kind":"entry","id":guide["id"],"key":knowledge_key(1),"short_link":guide["short_link"],"path":"Guide","title":"Guide","version":guide["version"]})
     );
     assert!(serde_json::from_value::<ApiTime>(pending["created_at"].clone()).is_ok());
     person_requests::change_entry(

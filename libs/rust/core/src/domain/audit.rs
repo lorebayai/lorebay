@@ -76,7 +76,7 @@ pub struct AuditTargetName {
     pub public_id: Option<String>,
     pub key: Option<String>,
     pub name: Option<String>,
-    /// A request's short-link token; `None` for other targets.
+    /// A request, task, entry, or file's short-link token; `None` for other targets.
     #[builder(default = None)]
     pub token: Option<String>,
 }
@@ -481,7 +481,7 @@ async fn read_task_names(
     if ids.is_empty() {
         return Ok(());
     }
-    let rows: Vec<(Uuid, Uuid, Uuid, String, i64)> = space_task::Entity::find()
+    let rows: Vec<(Uuid, Uuid, Uuid, String, i64, String)> = space_task::Entity::find()
         .select_only()
         .columns([
             space_task::Column::Id,
@@ -489,6 +489,7 @@ async fn read_task_names(
             space_task::Column::RandomId,
             space_task::Column::Title,
             space_task::Column::Number,
+            space_task::Column::LinkToken,
         ])
         .join(JoinType::InnerJoin, space_task::Relation::Space.def())
         .filter(space::Column::TenantId.eq(tenant_id))
@@ -496,7 +497,7 @@ async fn read_task_names(
         .into_tuple()
         .all(connection)
         .await?;
-    for (id, space_id, random_id, title, number) in rows {
+    for (id, space_id, random_id, title, number, link_token) in rows {
         parents.insert(id, (space_id, None));
         targets.insert(
             id,
@@ -504,7 +505,7 @@ async fn read_task_names(
                 public_id: Some(encode_task_id(random_id)),
                 key: Some(format_key(KeyKind::Task, number)),
                 name: Some(title),
-                token: None,
+                token: Some(link_token),
             },
         );
     }
@@ -521,7 +522,16 @@ async fn read_knowledge_names(
     if ids.is_empty() {
         return Ok(());
     }
-    let rows: Vec<(Uuid, Uuid, String, Option<String>, i64)> = space_knowledge::Entity::find()
+    type KnowledgeParentRow = (
+        Uuid,
+        Uuid,
+        String,
+        Option<String>,
+        i64,
+        Option<chrono::DateTime<chrono::FixedOffset>>,
+        String,
+    );
+    let rows: Vec<KnowledgeParentRow> = space_knowledge::Entity::find()
         .select_only()
         .columns([
             space_knowledge::Column::Id,
@@ -529,6 +539,8 @@ async fn read_knowledge_names(
             space_knowledge::Column::Path,
             space_knowledge::Column::DisplayName,
             space_knowledge::Column::Number,
+            space_knowledge::Column::DeletedAt,
+            space_knowledge::Column::LinkToken,
         ])
         .join(JoinType::InnerJoin, space_knowledge::Relation::Space.def())
         .filter(space::Column::TenantId.eq(tenant_id))
@@ -536,7 +548,7 @@ async fn read_knowledge_names(
         .into_tuple()
         .all(connection)
         .await?;
-    for (id, space_id, path, display_name, number) in rows {
+    for (id, space_id, path, display_name, number, deleted_at, link_token) in rows {
         parents.insert(id, (space_id, None));
         targets.insert(
             id,
@@ -544,7 +556,7 @@ async fn read_knowledge_names(
                 public_id: None,
                 key: Some(format_key(KeyKind::Knowledge, number)),
                 name: Some(display_name_or_derived(&path, display_name.as_deref())),
-                token: None,
+                token: deleted_at.is_none().then_some(link_token),
             },
         );
     }
@@ -559,6 +571,8 @@ type AuditFileRow = (
     Option<String>,
     Option<String>,
     i64,
+    Option<chrono::DateTime<chrono::FixedOffset>>,
+    String,
 );
 
 async fn read_file_names(
@@ -581,6 +595,8 @@ async fn read_file_names(
             space_agent_file::Column::LinkTitle,
             space_agent_file::Column::LinkAddress,
             space_agent_file::Column::Number,
+            space_agent_file::Column::CompletedAt,
+            space_agent_file::Column::LinkToken,
         ])
         .join(JoinType::InnerJoin, space_agent_file::Relation::Space.def())
         .filter(space::Column::TenantId.eq(tenant_id))
@@ -588,7 +604,18 @@ async fn read_file_names(
         .into_tuple()
         .all(connection)
         .await?;
-    for (id, space_id, task_id, file_name, link_title, link_address, number) in rows {
+    for (
+        id,
+        space_id,
+        task_id,
+        file_name,
+        link_title,
+        link_address,
+        number,
+        completed_at,
+        link_token,
+    ) in rows
+    {
         parents.insert(id, (space_id, Some(task_id)));
         targets.insert(
             id,
@@ -596,7 +623,7 @@ async fn read_file_names(
                 public_id: None,
                 key: Some(format_key(KeyKind::File, number)),
                 name: file_name.or(link_title).or(link_address),
-                token: None,
+                token: completed_at.is_some().then_some(link_token),
             },
         );
     }

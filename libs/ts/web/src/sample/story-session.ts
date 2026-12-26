@@ -8,6 +8,8 @@ import {
   useSyncExternalStore,
 } from "react";
 import { world } from "@lorebay/ui/story-data";
+import type { InboxOperation } from "../api/requests";
+import type { DecisionDetails } from "../views/spaces/requests/request";
 import type { UserMenuTheme } from "@lorebay/ui/user-menu";
 import type { PageWidget } from "@lorebay/ui/widget-grid";
 import type { HomeLayout } from "../views/home/home-page/model";
@@ -20,14 +22,17 @@ import type { SignedInStoryReader } from "./space-story-route";
 import type { AgentStoryRecord } from "./agent-view-story";
 import { crewAgentMembers, rosterSample, stressAgents } from "./people";
 import {
+  defaultPersonalOwnerId,
   fieldNotesSpace,
   firstPersonalSpaceName,
   personalMemberState,
+  personalNamespaceId,
   personalSpaceData,
   personalSpaceHolder,
   personalSpaceOwner,
   type PersonalStart,
 } from "./personal-space";
+import { webinarOwnershipRequest } from "./inbox";
 import { defaultOrgId, personalOrgId } from "./goal-findings";
 import { initialMemberState, useMemberSession } from "./space-access";
 import { useRoomFiles } from "./space-file-session";
@@ -37,6 +42,14 @@ import { partnerSpace, useStoryAccount } from "./story-account";
 import { useStoryPins } from "./story-pin-controls";
 
 export type StoryOutcome = Outcome & {
+  actorId?: string;
+  at?: number;
+  reason?: string;
+  details?: DecisionDetails;
+  operation?: InboxOperation;
+  optionId?: string;
+  requestVersion?: number;
+  replacedPick?: boolean;
   confirmation?: {
     revision: number;
     passes: readonly string[];
@@ -168,7 +181,7 @@ export function useStandaloneAgentAnswers(mode: string) {
 }
 
 export type PersonalCreateSubject = {
-  namespace: string;
+  namespaceId: string;
   actorId: string;
   revision: number;
 };
@@ -236,8 +249,13 @@ function useOwnedSpaceStorySession(
         ? { minutes: 2, label: "2 min", joined: "Nov 25" }
         : undefined;
   const members = useMemberSession(() => {
-    if (!worst) return;
     const state = initialMemberState("default");
+    const { askerId, assignedToId, recordId, target } = webinarOwnershipRequest;
+    const key = target.objectKey;
+    state.pendingGoals = key
+      ? { [key]: { lead: askerId, offeredTo: assignedToId, recordId } }
+      : {};
+    if (!worst) return state;
     return {
       ...state,
       rows: state.rows.map((person) =>
@@ -466,6 +484,9 @@ function useOwnedSpaceStorySession(
   );
   const viewerName = personalIdentity?.viewer.name ?? world.me.name;
   const personalNamespace = {
+    id: personalNamespaceId(
+      personalIdentity?.access.id ?? defaultPersonalOwnerId,
+    ),
     slug: namespace,
     name: `${viewerName}'s org`,
     person: viewerName,
@@ -503,7 +524,7 @@ function useOwnedSpaceStorySession(
   ) {
     const current = currentPersonalRecord.current;
     if (
-      accepted.namespace !== namespace ||
+      accepted.namespaceId !== personalNamespace.id ||
       accepted.actorId !== personalHolder.id ||
       accepted.revision !== current.revision ||
       (current.space && !current.space.deleted) ||
@@ -650,7 +671,8 @@ export function useSpaceStorySession(
   return parent &&
     (!personalReader ||
       (parent.personalHolder.id === personalReader.access.id &&
-        parent.personalNamespace.slug === personalReader.personal))
+        parent.personalNamespace.id ===
+          personalNamespaceId(personalReader.access.id)))
     ? parent
     : owned;
 }

@@ -21,6 +21,8 @@ pub struct Model {
     pub recorded_for_person_id: Option<Uuid>,
     #[sea_orm(unique_key = "space_agent_file_space_number")]
     pub number: i64,
+    #[sea_orm(column_type = "Text", unique)]
+    pub link_token: String,
     #[sea_orm(
         column_type = "Text",
         nullable,

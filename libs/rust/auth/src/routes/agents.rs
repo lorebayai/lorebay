@@ -462,6 +462,8 @@ pub(crate) struct SessionStartOtherTasksResponse {
 pub(crate) struct SessionStartOtherTaskResponse {
     task_id: String,
     key: String,
+    #[schema(required = true)]
+    short_link: Option<String>,
     title: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     agent_id: Option<String>,
@@ -500,6 +502,8 @@ pub(crate) struct SessionStartLatestCheckpointResponse {
 pub(crate) struct SessionStartParentTaskResponse {
     task_id: String,
     key: String,
+    #[schema(required = true)]
+    short_link: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
@@ -511,6 +515,8 @@ pub(crate) struct SessionStartTaskResponse {
     #[schema(required = true)]
     parent: Option<SessionStartParentTaskResponse>,
     key: String,
+    #[schema(required = true)]
+    short_link: Option<String>,
     task_id: String,
     title: String,
     state: String,
@@ -558,6 +564,8 @@ pub(crate) struct SessionSpaceResponse {
 pub(crate) struct SessionRuleResponse {
     id: String,
     key: String,
+    #[schema(required = true)]
+    short_link: Option<String>,
     path: String,
     name: String,
     summary: String,
@@ -627,6 +635,7 @@ impl From<SessionRule> for SessionRuleResponse {
         Self {
             id: value.id,
             key: value.key,
+            short_link: value.short_link,
             path: value.path,
             name: value.name,
             summary: value.summary,

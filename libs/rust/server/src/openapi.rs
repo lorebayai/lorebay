@@ -368,6 +368,7 @@ fn core_surfaces(path: &str, method: &str) -> &'static [&'static str] {
         "/v1/discovery" => &[],
         "/v1/openapi.json" => &["api_reference"],
         path if path.starts_with("/v1/me/") => me_surfaces(path, method),
+        path if path.starts_with("/v1/server/") => &["web_api", "server_settings"],
         "/v1/namespaces/{namespace}/links/{token}" => &["web_api", "short_links"],
         "/v1/namespaces/{namespace}/step-ups" => &["web_api", "step_up"],
         "/v1/namespaces/{namespace}/sign-ins" if method == "post" => &["oauth"],
@@ -396,7 +397,7 @@ fn me_surfaces(path: &str, method: &str) -> &'static [&'static str] {
         "/v1/me/profile" => &["web_api", "profile"],
         "/v1/me/account" => &["sign_in", "sign_up"],
         "/v1/me/bot-checks" => &["sign_in", "sign_up", "recovery"],
-        "/v1/me/password" => &["sign_in", "recovery"],
+        "/v1/me/password" => &["sign_in", "recovery", "sign_in_security"],
         "/v1/me/identities" | "/v1/me/identities/{identity}" => identity_surfaces(path, method),
         "/v1/me/sessions" | "/v1/me/sessions/{session}" => session_surfaces(path, method),
         "/v1/me/sessions/refresh"

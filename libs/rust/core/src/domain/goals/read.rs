@@ -293,6 +293,7 @@ async fn goal_work(
         .map(|summary| GoalWorkResult {
             task_id: summary.task_id.expose().clone(),
             key: summary.key,
+            short_link: summary.short_link,
             title: summary.title,
             review: summary.review_words.unwrap_or_default(),
         })

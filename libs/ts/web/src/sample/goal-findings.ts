@@ -774,6 +774,7 @@ export function withAchievementRequest(
   };
   const request: GoalListRequest = {
     id: `${after.key}-achievement-${String(ticket)}`,
+    recordId: `${after.id}-achievement-${String(ticket)}`,
     spaceId: after.spaceId,
     goalKey: after.key,
     goalId: after.id,

@@ -75,7 +75,7 @@ pub struct ArrivalItem {
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub address: Option<String>,
-    /// The request's short link, on an answer, a handoff and a withdrawal outside a shared channel.
+    /// The request's or task's short link outside a shared channel.
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub short_link: Option<String>,

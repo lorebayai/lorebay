@@ -1,19 +1,18 @@
-use std::iter::once;
-
 use lorebay_core::{
-    Caller, FileAt, FileDetailBody, FileVersion, GoalError, GoalLink, KnowledgeEntry,
-    KnowledgeError, KnowledgeTarget, LibraryState, LinkReadError, LinkedSpace, RequestLink,
-    SpaceIdentity, SpaceNamespace, decode_task_id, get_goal, goal_link_error, goal_link_value,
-    read_knowledge_entry, read_namespace, read_person_request, read_person_request_in_namespace,
-    read_space, read_space_file_detail, read_space_link, read_task, request_link_value,
-    resolve_short_link, space_address, space_link_json, space_link_value,
+    Caller, FileAt, FileDetailBody, GoalError, GoalLink, KnowledgeEntry, KnowledgeError,
+    KnowledgeTarget, LibraryState, LinkReadError, LinkedSpace, RequestLink, SpaceIdentity,
+    SpaceNamespace, decode_task_id, file_link_value, get_goal, goal_link_error, goal_link_value,
+    knowledge_link_value, read_knowledge_entry, read_namespace, read_person_request,
+    read_person_request_in_namespace, read_space, read_space_file_detail, read_space_link,
+    read_task, request_link_value, resolve_short_link, space_link_json, space_link_value,
+    task_link_value,
 };
 use lorebay_http::SERVER_INTERNAL;
 use lorebay_types::{
-    ParsedLink, ParsedShortLink, SPACE_LINK_SECTIONS, canonical_link_key, encoded_record_url,
-    is_reserved, parse_file_version, parse_link_on_server, parse_link_url, positive_link_number,
+    ParsedLink, ParsedShortLink, SPACE_LINK_SECTIONS, canonical_link_key, is_reserved,
+    parse_file_version, parse_link_on_server, parse_link_url, positive_link_number,
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 use url::Url;
 use uuid::Uuid;
 
@@ -60,8 +59,13 @@ async fn open_short(
     if short.kind != "s" && has_query(&short.query, "compare") {
         return Err(ToolError::link_not_found());
     }
-    let version = if short.kind == "g" {
+    let version = if short.kind == "g" || short.kind == "f" {
         version_query(&short.query)?
+    } else if short.kind == "k" {
+        if has_query(&short.query, "v") {
+            return Err(ToolError::link_not_found());
+        }
+        revision_query(&short.query)?
     } else if short.kind != "s" && has_query(&short.query, "v") {
         return Err(ToolError::link_not_found());
     } else {
@@ -248,22 +252,12 @@ async fn resolve_task(
     let read = read_task(state, caller, space_ref.slug, task, None)
         .await
         .map_err(|error| ToolError::link_error(error.code(), error.into()))?;
-    let web = &state.settings().web_base;
-    let address = format!(
-        "{}/tasks/{}",
-        space_address(web, &space_ref.namespace.slug, &read.space.slug),
-        read.task.key
-    );
-    Ok(json!({
-        "kind": "task",
-        "task_id": read.task.task_id.expose(),
-        "key": read.task.key,
-        "short_link": null,
-        "address": address,
-        "namespace": space_ref.namespace,
-        "space": space_identity_json(&read.space),
-        "notice": null,
-    }))
+    Ok(task_link_value(
+        &state.settings().web_base,
+        space_ref.namespace,
+        &read,
+        read.task.short_link.as_deref(),
+    ))
 }
 
 async fn resolve_goal(
@@ -332,68 +326,15 @@ async fn resolve_file(
     let FileDetailBody::Live(detail) = detail else {
         return Err(ToolError::link_not_found());
     };
-    let web = &state.settings().web_base;
-    let file_record = &detail.file.file;
-    let prefix = [
-        space_ref.namespace.slug.as_str(),
-        &detail.space.slug,
-        "files",
-    ];
-    let address = file_address(
-        web,
-        &prefix,
-        detail.task.as_ref().map(|task| task.key.as_str()),
-        (file_record.file_name.as_deref(), file_record.key.as_str()),
+    let task_key = detail.task.as_ref().map(|task| task.key.as_str());
+    file_link_value(
+        &state.settings().web_base,
+        (space_ref.namespace, &detail.space),
+        (&detail.file.file, task_key),
+        (&detail.versions, version),
+        detail.file.file.short_link.as_deref(),
     )
-    .ok_or_else(ToolError::link_not_found)?;
-    let mut body = json!({
-        "kind": "file",
-        "id": file_record.id,
-        "key": file_record.key,
-        "short_link": null,
-        "address": address,
-        "namespace": space_ref.namespace,
-        "space": space_identity_json(&detail.space),
-        "notice": null,
-    });
-    if let Some(requested) = version {
-        attach_file_version(&mut body, &detail.versions, requested);
-    }
-    Ok(body)
-}
-
-fn file_address(
-    web: &str,
-    prefix: &[&str; 3],
-    task_key: Option<&str>,
-    (file_name, file_key): (Option<&str>, &str),
-) -> Option<String> {
-    if let (Some(task), Some(name)) = (task_key, file_name) {
-        let segments: Vec<&str> = once(task).chain(name.split('/')).collect();
-        if segments
-            .iter()
-            .all(|segment| !matches!(*segment, "" | "." | ".."))
-        {
-            return encoded_record_url(web, prefix, &segments);
-        }
-    }
-    encoded_record_url(web, prefix, &[file_key])
-}
-
-fn attach_file_version(body: &mut Value, versions: &[FileVersion], requested: i64) {
-    let latest = versions
-        .iter()
-        .map(|entry| match entry {
-            FileVersion::Live { number, .. } => *number,
-            FileVersion::Erased(erased) => erased.number,
-        })
-        .max()
-        .unwrap_or(requested as u64);
-    body["version"] = json!(requested);
-    body["latest_version"] = json!(latest);
-    if latest > requested as u64 {
-        body["notice"] = json!(format!("A later version exists: version {latest}."));
-    }
+    .map_err(ToolError::from)
 }
 
 async fn resolve_knowledge(
@@ -424,33 +365,14 @@ async fn resolve_knowledge(
     {
         return Err(ToolError::link_not_found());
     }
-    let space = entry.space.ok_or_else(ToolError::link_not_found)?;
-    let path_parts: Vec<&str> = entry.path.split('/').collect();
-    let address = encoded_record_url(
+    knowledge_link_value(
         &state.settings().web_base,
-        &[&space_ref.namespace.slug, &space.slug, "knowledge"],
-        &path_parts,
+        space_ref.namespace,
+        &entry,
+        revision,
+        entry.short_link.as_deref(),
     )
-    .ok_or_else(ToolError::link_not_found)?;
-    let mut body = json!({
-        "kind": "knowledge",
-        "id": entry.id,
-        "key": entry.key,
-        "path": entry.path,
-        "short_link": null,
-        "address": address,
-        "namespace": space_ref.namespace,
-        "space": space_identity_json(&space),
-        "notice": null,
-    });
-    if let (Some(requested), Some(latest)) = (revision, entry.version) {
-        body["version"] = json!(requested);
-        body["latest_version"] = json!(latest);
-        if latest > requested {
-            body["notice"] = json!(format!("A later version exists: version {latest}."));
-        }
-    }
-    Ok(body)
+    .map_err(ToolError::from)
 }
 
 async fn read_knowledge_target(
@@ -461,10 +383,6 @@ async fn read_knowledge_target(
 ) -> Result<KnowledgeEntry, KnowledgeError> {
     let target = KnowledgeTarget::from_reference(path.to_owned())?;
     read_knowledge_entry(state, caller, space, target).await
-}
-
-fn space_identity_json(space: &SpaceIdentity) -> Value {
-    json!({"id": space.id, "slug": space.slug, "name": space.name})
 }
 
 fn goal_err(error: GoalError) -> ToolError {

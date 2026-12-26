@@ -1,4 +1,6 @@
+use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{IntoActiveModel, Set};
+use uuid::Uuid;
 
 use super::super::id::primary_key;
 use super::super::key::{KeyKind, format_key};
@@ -37,45 +39,66 @@ pub async fn add_pin(
     let repeated = existing
         .as_ref()
         .is_some_and(|row| row.version_id == target.version);
-    let row = if let Some(row) = existing {
-        if repeated {
-            row
-        } else {
-            let now = stored_time(write.now_millis()?)?;
-            let mut row = row.into_active_model();
-            row.version_id = Set(target.version);
-            row.pinned_by = Set(require_stored_id(caller.person_id())?);
-            row.pinned_at = Set(now);
-            row.updated_at = Set(now);
-            repo.update(row).await?
-        }
-    } else {
-        let now = stored_time(write.now_millis()?)?;
-        repo.insert(space_pin::ActiveModel {
-            id: Set(primary_key()),
-            tenant_id: Set(open.space.tenant_id),
-            space_id: Set(open.space.id),
-            target_kind: Set(kind_key(target.kind).to_owned()),
-            target_id: Set(target.id),
-            outer_id: Set(target.outer),
-            version_id: Set(target.version),
-            place: Set(repo.max_place(open.space.id).await?.unwrap_or(0) + 1),
-            pinned_by: Set(require_stored_id(caller.person_id())?),
-            pinned_at: Set(now),
-            created_at: Set(now),
-            updated_at: Set(now),
-        })
-        .await?
-    };
+    let now = stored_time(write.now_millis()?)?;
+    let row = save_pin(
+        &repo,
+        (open.space.tenant_id, open.space.id),
+        require_stored_id(caller.person_id())?,
+        (existing, &target, repeated),
+        now,
+    )
+    .await?;
     let visible = visible_pins(tx, write.state(), caller, (space, open.space.id)).await?;
     let (_, place, _) = pin_places(tx, visible, row.id, None).await?;
-    let pin = render_pin(tx, caller, place.ok_or(PinError::NotFound)?, row.clone()).await?;
+    let pin = render_pin(
+        tx,
+        write.state().settings(),
+        caller,
+        place.ok_or(PinError::NotFound)?,
+        row.clone(),
+    )
+    .await?;
     if repeated {
         write.finish_without_record();
     } else {
         record(write, caller, operation, &row);
     }
     Ok(pin)
+}
+
+async fn save_pin(
+    repo: &PinRepository<'_>,
+    (tenant_id, space_id): (Uuid, Uuid),
+    person_id: Uuid,
+    (existing, target, repeated): (Option<space_pin::Model>, &Target, bool),
+    now: DateTimeWithTimeZone,
+) -> Result<space_pin::Model, sea_orm::DbErr> {
+    if let Some(row) = existing {
+        if repeated {
+            return Ok(row);
+        }
+        let mut row = row.into_active_model();
+        row.version_id = Set(target.version);
+        row.pinned_by = Set(person_id);
+        row.pinned_at = Set(now);
+        row.updated_at = Set(now);
+        return repo.update(row).await;
+    }
+    repo.insert(space_pin::ActiveModel {
+        id: Set(primary_key()),
+        tenant_id: Set(tenant_id),
+        space_id: Set(space_id),
+        target_kind: Set(kind_key(target.kind).to_owned()),
+        target_id: Set(target.id),
+        outer_id: Set(target.outer),
+        version_id: Set(target.version),
+        place: Set(repo.max_place(space_id).await?.unwrap_or(0) + 1),
+        pinned_by: Set(person_id),
+        pinned_at: Set(now),
+        created_at: Set(now),
+        updated_at: Set(now),
+    })
+    .await
 }
 
 /// Moves a pin to a caller-visible place under the space pin lock.
@@ -98,7 +121,7 @@ pub async fn move_pin(
         count,
     })?;
     if old == place {
-        let pin = render_pin(tx, caller, place, row).await?;
+        let pin = render_pin(tx, write.state().settings(), caller, place, row).await?;
         write.finish_without_record();
         return Ok(pin);
     }
@@ -108,7 +131,7 @@ pub async fn move_pin(
         .by_id(row.space_id, row.id)
         .await?
         .ok_or(PinError::NotFound)?;
-    let pin = render_pin(tx, caller, place, updated).await?;
+    let pin = render_pin(tx, write.state().settings(), caller, place, updated).await?;
     record(write, caller, operation, &row);
     Ok(pin)
 }
