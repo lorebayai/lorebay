@@ -15,7 +15,7 @@ use super::feed_query::{
     live_cards, readable_changes,
 };
 use super::mapping::scopes;
-use crate::domain::goals::{compute_diff, state_words, summaries};
+use crate::domain::goals::{GoalAgent, compute_diff, state_words, summaries};
 use crate::domain::key::{KeyKind, format_key};
 use crate::domain::knowledge::{readable_entries, resolved_display_name};
 use crate::domain::live_database_now;
@@ -320,7 +320,6 @@ impl Records {
                 .iter()
                 .map(|space| (space.identity.id, space.identity.name.clone()))
                 .collect(),
-            vendor_marks: load_vendor_marks(access, rows.clone()).await?,
             verdicts: load_verdicts(access, rows.clone()).await?,
             reader: stored_id(access.caller.person_id()),
             settings: Some(access.state.settings().clone()),
@@ -354,6 +353,13 @@ impl Records {
             finding,
             Id
         ));
+        let vendor_marks = load_vendor_marks(
+            access,
+            rows.clone()
+                .filter_map(|row| row.actor_agent_id)
+                .chain(findings.values().filter_map(|finding| finding.agent_id)),
+        )
+        .await?;
         let pairs = agent_pairs(rows.clone(), requests)
             .into_iter()
             .chain(rows.clone().filter_map(|row| {
@@ -373,6 +379,7 @@ impl Records {
             people: by_id!(load!(tx, tenant, people, person, Id)),
             findings,
             agents,
+            vendor_marks,
             ..Self::default()
         })
     }
@@ -647,15 +654,29 @@ impl Records {
         if removed || self.words.cause([record_scope(finding.id)]).is_some() {
             return Some(message!(messages, "core-feed-removed").english());
         }
-        let author = finding
-            .agent_id
-            .and_then(|id| self.agent_for_reader(row.tenant_id, row.space_id, id))
-            .or_else(|| self.person(finding.person_id).map(|person| person.name))
-            .unwrap_or_else(|| message!(messages, "core-feed-removed").english());
-        let checker = self.person(finding.person_id).map_or_else(
-            || message!(messages, "core-feed-removed").english(),
-            |person| person.name,
-        );
+        let names = match finding.agent_id {
+            Some(id) => self
+                .agent_for_reader(row.tenant_id, row.space_id, id)
+                .map(|name| {
+                    let checker = GoalAgent {
+                        id,
+                        name: name.clone(),
+                        vendor: self
+                            .vendor_marks
+                            .get(&id)
+                            .map_or_else(String::new, |mark| mark.vendor_name.clone()),
+                    }
+                    .label();
+                    (name, checker)
+                }),
+            None => self
+                .person(finding.person_id)
+                .map(|person| (person.name.clone(), person.name)),
+        };
+        let (author, checker) = names.unwrap_or_else(|| {
+            let removed = message!(messages, "core-feed-removed").english();
+            (removed.clone(), removed)
+        });
         let state = state_words(finding, wording, (&author, &checker)).ok()?;
         Some(format!("{key} · {state}"))
     }
@@ -1527,15 +1548,11 @@ async fn load_agents(
     Ok(agents)
 }
 
-async fn load_vendor_marks<'a>(
+async fn load_vendor_marks(
     access: &FeedAccess<'_>,
-    rows: impl Iterator<Item = &'a change::Model>,
+    ids: impl Iterator<Item = Uuid>,
 ) -> Result<HashMap<Uuid, AgentVendorMark>, FeedError> {
-    let ids = rows
-        .filter_map(|row| row.actor_agent_id)
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect::<Vec<_>>();
+    let ids = ids.collect::<BTreeSet<_>>().into_iter().collect::<Vec<_>>();
     let now = access.state.read_time();
     let mut marks = HashMap::new();
     for batch in ids.chunks(200) {

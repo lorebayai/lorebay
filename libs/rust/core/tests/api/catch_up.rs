@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::io;
 use std::iter::once;
 use std::mem::take;
@@ -23,10 +23,13 @@ use lorebay_core::{
     read_events, register_positions, remove_space_member, resolve_live_open, resolve_task_viewer,
     resolve_viewer_scopes_in_namespace, space_of_target,
 };
+
+use http::{Extensions, HeaderMap};
 use lorebay_core::{
-    FeedLine, Goal, GoalCheckKind, GoalDirection, GoalVerdict, NewFinding, NewGoal, NewGoalCheck,
-    NewGoalReading, NewGoalTarget, NewPlanItem, NewPlanRevision, NewRound, PursuitTarget,
-    TaskTarget, add_finding, add_round, claim_task, pursue_goal, revise_plan, set_goal,
+    AgentVendorMark, CallerResolver, FeedLine, Goal, GoalCheckKind, GoalDirection, GoalVerdict,
+    NewFinding, NewGoal, NewGoalCheck, NewGoalReading, NewGoalTarget, NewPlanItem, NewPlanRevision,
+    NewRound, PursuitTarget, TaskTarget, add_finding, add_round, claim_task, join_goal,
+    pursue_goal, revise_plan, set_goal,
 };
 use lorebay_database::Database;
 use lorebay_jobs::{
@@ -3726,4 +3729,116 @@ async fn feed_goal_policy_refusal_keeps_task_result_without_goal_identity() {
     };
     with_postgres(scenario).await;
     with_sqlite(async |f, _| scenario(f).await).await;
+}
+
+struct FeedVendor {
+    agent: Uuid,
+    sponsor: Uuid,
+}
+
+impl CallerResolver for FeedVendor {
+    fn resolve<'a>(
+        &'a self,
+        _headers: &'a HeaderMap,
+        _extensions: &'a Extensions,
+    ) -> BoxFuture<'a, Result<Option<Caller>>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn agent_vendor_marks_in_transaction<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        _tenant: Uuid,
+        agents: &'a [Uuid],
+        _now: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<HashMap<Uuid, AgentVendorMark>>> {
+        Box::pin(async move {
+            Ok(agents
+                .iter()
+                .filter(|&&id| id == self.agent)
+                .map(|&id| {
+                    (
+                        id,
+                        AgentVendorMark {
+                            vendor_name: "Codex".into(),
+                            vendor_code: None,
+                            strength: None,
+                            sponsor_id: self.sponsor,
+                        },
+                    )
+                })
+                .collect())
+        })
+    }
+}
+
+#[tokio::test]
+async fn feed_goal_finding_names_verifier_agent_and_removed_agent() {
+    let scenario = async |f: &Fixture| {
+        let (goal, scout, state) = feed_verifier_finding(f).await;
+        let page = read_feed(f, &state, goal_filter(&goal.key)).await;
+        let texts = flat_lines(&page.items[0].lines)
+            .into_iter()
+            .filter(|line| line.counts.contains_key("check_changed"))
+            .map(|line| line.text.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(texts.len(), 1);
+        assert!(
+            texts[0].contains("bob's Scout (Codex) checked this"),
+            "{texts:?}"
+        );
+        let event = request_event(f, &goal.id.to_string(), "finding.added").await;
+        remove_feed_words(f, &event, ScopeKind::Record, scout.agent_id().unwrap()).await;
+        let page = read_feed(f, &state, goal_filter(&goal.key)).await;
+        let lines = flat_lines(&page.items[0].lines);
+        let removed = lines
+            .iter()
+            .find(|line| line.counts.contains_key("check_changed"))
+            .unwrap();
+        assert!(
+            removed.text.contains("Removed checked this"),
+            "{}",
+            removed.text
+        );
+        assert!(!removed.text.contains("bob"));
+    };
+    with_postgres(scenario).await;
+    with_sqlite(async |f, _| scenario(f).await).await;
+}
+
+async fn feed_verifier_finding(f: &Fixture) -> (Goal, Caller, LibraryState) {
+    f.space().await;
+    let goal = feed_goal(f, super::goals::input()).await;
+    let (sponsor, _) = org_member(
+        &f.state,
+        &TestCallerResolver::default(),
+        &f.person,
+        "bob",
+        &[SPACE],
+    )
+    .await;
+    let scout = f.agent_named(&sponsor, "Scout").await;
+    f.state
+        .run_write(async |w| join_goal(w, &scout, feed_goal_at(&goal.key)).await)
+        .await
+        .unwrap();
+    let input = NewFinding {
+        verdict: Some(GoalVerdict::Pass),
+        wording_version: Some(1),
+        evidence: Some("https://ci.example.com/run/4821".into()),
+        ..Default::default()
+    };
+    f.state
+        .run_write(async |w| add_finding(w, &scout, feed_goal_at(&goal.key), "C-1", input).await)
+        .await
+        .unwrap();
+    index_goal_events(f, "finding.added", 1).await;
+    let state = f.state_with(Gates {
+        caller: Some(Arc::new(FeedVendor {
+            agent: scout.agent_id().unwrap(),
+            sponsor: uid(sponsor.person_id()),
+        })),
+        ..Default::default()
+    });
+    (goal, scout, state)
 }
