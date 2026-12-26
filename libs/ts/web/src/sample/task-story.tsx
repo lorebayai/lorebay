@@ -915,9 +915,17 @@ function TaskState({
                           record.requestMembers ?? record.workSession?.state,
                         )
                       : sampleRequestConnections(currentScene.space),
-                    recipient: currentScene.ask.answerer,
-                    reader: currentScene.viewer,
-                    authoringAgents: [currentScene.agent],
+                    recipientId:
+                      currentScene.ask.answererId ??
+                      record?.task.waiterId ??
+                      "elena",
+                    readerId: record?.workAccess?.id ?? "elena",
+                    askerId: currentScene.ask.askerId ?? record?.task.agentId,
+                    authoringAgents: record?.task.agentId
+                      ? [record.task.agentId]
+                      : currentScene.ask.askerId
+                        ? [currentScene.ask.askerId]
+                        : undefined,
                   })
                 : undefined,
           },

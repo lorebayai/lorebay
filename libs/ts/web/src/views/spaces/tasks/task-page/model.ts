@@ -199,6 +199,9 @@ export interface RequestPager {
 }
 
 export interface Ask {
+  recordId?: string;
+  askerId?: string;
+  answererId?: string;
   taskId: string;
   spaceId: string;
   id: string;

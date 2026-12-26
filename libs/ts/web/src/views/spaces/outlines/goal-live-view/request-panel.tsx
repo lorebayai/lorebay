@@ -662,11 +662,21 @@ export function RequestPanel({
       }}
       stacked={!compactFoot || Boolean(request.stepUpHref)}
       onConfirmGoal={() => {
-        if (!canConfirm || !revision || attempted.current === decisionKey)
+        if (
+          !canConfirm ||
+          !revision ||
+          !request.recordId ||
+          attempted.current === decisionKey
+        )
           return;
         attempted.current = decisionKey;
         view.onStepUpDecision({
           requestId: request.id,
+          goalBinding: {
+            spaceId: view.scene.decisionScope.spaceId,
+            goalId: view.scene.decisionScope.goalId,
+            requestId: request.recordId,
+          },
           channel: "on the web",
           action: "confirm",
           version: revision,
@@ -690,7 +700,7 @@ export function RequestPanel({
     view.phone ? undefined : (
       <AnswerReceipt view={view} ask={ask} />
     )
-  ) : !canDecide ? undefined : held ? (
+  ) : held ? (
     <HeldAnswer
       view={view}
       ask={ask}
@@ -699,7 +709,7 @@ export function RequestPanel({
         view.undo(label);
       }}
     />
-  ) : question && handoff ? (
+  ) : !canDecide ? undefined : question && handoff ? (
     decision
   ) : question ? (
     subject &&

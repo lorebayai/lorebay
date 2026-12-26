@@ -80,6 +80,7 @@ export interface TaskLiveQuestion {
   title: string;
   short: string;
   asker: string;
+  askerId?: string;
   askerHarness?: string;
   answerer: string;
   /** Names only label; IDs decide who may answer. */
@@ -209,6 +210,7 @@ export interface TaskLiveScene {
   harness?: string;
   sponsor: string;
   viewer: string;
+  viewerId?: string;
   goal: string;
   goalHref: string;
   elapsed: string;

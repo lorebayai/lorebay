@@ -41,6 +41,7 @@ export type TaskResultBinding = {
 
 export type Task = {
   id: string;
+  recordId?: string;
   spaceId: string;
   key: string;
   title: string;

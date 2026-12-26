@@ -2,6 +2,7 @@
 
 import { isolateText } from "../task-live-view/model";
 import type { ReactNode } from "react";
+import { paymentValues } from "./receipt-text";
 import { outlineWords } from "../outline-words";
 import { useTranslations } from "#translator";
 import {
@@ -57,7 +58,12 @@ export function StoryTask({
     ? t("web.goalOutlines.request.pending", {
         answer: isolateText(held.answer.answer),
       })
-    : receipt?.answer;
+    : receipt?.payment
+      ? t(
+          "web.goalOutlines.request.paymentFigure",
+          paymentValues(receipt.payment),
+        )
+      : receipt?.answer;
   const row = (
     <TaskRow
       thing={thing}

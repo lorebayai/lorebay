@@ -62,7 +62,7 @@ function scopeChapter(chapter: SampleChapter, spaceId: string): ScopedChapter {
 function scopeScene(scene: SampleScene): PublishedScene {
   const match = matchRoute(new URL(scene.goalHref, sampleBases.web).pathname);
   const spaceId = fixture(match?.params.space);
-  const id = fixture(scene.key);
+  const id = scene.decisionScope.goalId;
   return {
     ...scene,
     id,
@@ -184,6 +184,10 @@ const resultHref =
   routePath("task", { namespace: "rowanfield", space: "crew", key: "T-19" }) +
   "#result";
 const blockedRecordId = "r-42";
+
+export function goalDecisionRecordId(askId: string) {
+  return askId === "blocked" ? blockedRecordId : `d-${askId}`;
+}
 const agents = world.agents.filter(({ name }) =>
   ["Harbor", "Tide", "Quill", "Scout"].includes(name),
 );
@@ -750,7 +754,7 @@ const question: Request = {
 };
 
 const payAsk: Ask = {
-  goalId: "G-1",
+  goalId: "goal-demo-1",
   id: "payment",
   barTitle: `Pay ${payment.payee ?? "the vendor"}?`,
   who: payment.asker,
@@ -768,7 +772,7 @@ const payAsk: Ask = {
   why: "The printer needs approval before Tide sends the launch card order.",
 };
 const resultAsk: Ask = {
-  goalId: "G-1",
+  goalId: "goal-demo-1",
   id: "result",
   who: result.asker,
   age: result.age,
@@ -783,7 +787,7 @@ const resultAsk: Ask = {
   why: "Support will use version 2 to answer questions about plan limits.",
 };
 const questionAsk: Ask = {
-  goalId: "G-1",
+  goalId: "goal-demo-1",
   id: "question",
   who: question.asker,
   verb: "asks",
@@ -842,7 +846,7 @@ const confirmation: NonNullable<Scene["confirmation"]> = {
   revision: 1,
 };
 const confirmAsk: Ask = {
-  goalId: "G-1",
+  goalId: "goal-demo-1",
   id: "confirm",
   who: "Harbor",
   verb: "reports done",
@@ -1032,7 +1036,9 @@ const things = (
   chapters: scene.chapters.map((chapter) => ({
     ...chapter,
     things: [
-      ...chapter.things.flatMap((thing) => change(thing) ?? []),
+      ...chapter.things.flatMap((thing) =>
+        thing.id === add?.id ? [] : (change(thing) ?? []),
+      ),
       ...(add && chapter.live ? [{ ...add, spaceId: scene.spaceId }] : []),
     ],
   })),
@@ -1083,7 +1089,7 @@ export function settle(
       )
         return scene;
       return {
-        ...(scene.spaceId === "crew" && scene.id === "G-1"
+        ...(scene.spaceId === "crew" && scene.key === "G-1"
           ? {
               ...scopeScene(claimed.length ? claimedFinished : finished),
               reader: scene.reader,
@@ -1191,7 +1197,7 @@ export function settle(
               ? undefined
               : thing,
           {
-            id: ask === "blocked" ? blockedRecordId : `d-${ask}`,
+            id: goalDecisionRecordId(ask),
             kind: "decided",
             title: answered.title,
             line: `${author} answered on the web`,
@@ -1696,6 +1702,7 @@ const claimedDone: Scene = {
           ? {
               ...entry,
               who: "Harbor",
+              authorId: "harbor",
               name: "Harbor reports a pass",
               links: ["r-faq"],
             }
@@ -1712,6 +1719,7 @@ const claimedDone: Scene = {
               ...thing,
               state: "says",
               who: "Harbor",
+              authorId: "harbor",
               line: "Harbor says it passes",
               evidence: "Launch asset checklist · Harbor",
             }
@@ -2505,7 +2513,7 @@ const nineAsks: readonly Ask[] = [
       options: ["Crew launch", "Partner operations"],
     },
   ].map(({ who, askerId, topic, short, options }, index): Ask => ({
-    goalId: "G-1",
+    goalId: "goal-demo-1",
     id: `demo-question-${String(index + 1)}`,
     who,
     age: `${String(index + 3)} h`,
@@ -2943,14 +2951,16 @@ export function goalLiveAsksWithChat(
       ...ask,
       waitsOn: recipient?.name ?? ask.waitsOn,
       waitsOnId: recipientId,
-      chat: sampleRequestChat({
-        request: ask.request,
-        recipientId,
-        readerId,
-        askerId: ask.request.askerId,
-        connections: connectionsFor(ask.request),
-        authoringAgents: pursuingAgentId ? [pursuingAgentId] : undefined,
-      }),
+      chat:
+        recipientId === readerId
+          ? sampleRequestChat({
+              request: ask.request,
+              recipientId,
+              askerId: ask.request.askerId,
+              connections: connectionsFor(ask.request),
+              authoringAgents: pursuingAgentId ? [pursuingAgentId] : undefined,
+            })
+          : undefined,
     };
   });
 }
@@ -3524,7 +3534,7 @@ function withGoalConfirmation(
     ...confirmAsk,
     who: request.asker,
     age: request.age,
-    goalId: goal.key,
+    goalId: goal.id,
     title: request.question,
     short: request.question,
     figure: undefined,
@@ -3544,6 +3554,7 @@ function withGoalConfirmation(
         section: "goals",
         spaceId: goal.spaceId,
         objectKey: goal.key,
+        objectId: goal.id,
         href: goal.href,
         title: goal.title,
       },
@@ -3555,6 +3566,8 @@ function withGoalConfirmation(
   };
   return {
     ...scene,
+    id: goal.id,
+    decisionScope: { ...scene.decisionScope, goalId: goal.id },
     endState: undefined,
     ended: undefined,
     owner: goal.owner,
@@ -3617,7 +3630,7 @@ export function addressedGoalLive(
         spaceId: "space-demo-3",
         goalId: goal.id,
       },
-      id: goal.key,
+      id: goal.id,
       key: goal.key,
       goal: goal.title,
       goalHref: goal.href,

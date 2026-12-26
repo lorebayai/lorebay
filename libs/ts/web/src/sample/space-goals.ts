@@ -37,7 +37,7 @@ function goalRecord(key: "G-1" | "G-4" | "G-5"): FixtureGoal {
   const crew = key === "G-1";
   const scene = goalSample(pricing ? "target" : "default");
   return {
-    id: key,
+    id: record.id,
     key,
     title: record.name,
     health: crew ? "Off track" : pricing ? "At risk" : "On track",

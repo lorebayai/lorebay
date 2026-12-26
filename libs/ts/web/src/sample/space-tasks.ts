@@ -80,6 +80,7 @@ const webinarAsk: Ask = {
   taskId: "T-61",
   spaceId: "crew",
   id: "T-61-question",
+  answererId: "miles",
   kind: "answer",
   who: "Harbor",
   verb: "asks",
@@ -99,6 +100,8 @@ const webinarAsk: Ask = {
 const crewTasks: Task[] = [
   {
     id: "T-22",
+    recordId: "task-demo-launch-schedule",
+    waiterId: "elena",
     spaceId: "crew",
     key: "T-22",
     title: scenes.waiting.title,
@@ -128,6 +131,7 @@ const crewTasks: Task[] = [
     status: "waiting",
     goal: "G-5",
     waiter: "Miles Carter",
+    waiterId: "miles",
     ask: webinarAsk.title,
     requests: [webinarAsk],
     age: "3 h",
@@ -1317,7 +1321,10 @@ export function sponsorTaskQuestion(id: string) {
 
 export function pendingTaskRequests(
   task: Task,
-): readonly Pick<Ask, "id" | "title" | "answerer">[] {
+): readonly Pick<
+  Ask,
+  "id" | "recordId" | "title" | "answerer" | "answererId" | "version"
+>[] {
   if (task.group === "waiting" || task.group === "working")
     return task.requests ?? [];
   const questions =

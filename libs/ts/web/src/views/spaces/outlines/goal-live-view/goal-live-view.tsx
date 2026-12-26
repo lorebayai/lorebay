@@ -115,6 +115,7 @@ export function GoalLiveView(props: GoalLiveViewProps) {
       ? words("web.goalOutlines.now.unavailableOutcome", {
           state: unavailable.state,
           kind,
+          brand: words("brand"),
           destination: isolateText(
             source.availabilityDetails?.destination ?? "",
           ),
@@ -374,7 +375,11 @@ export function GoalLiveView(props: GoalLiveViewProps) {
   };
   const settled = props.answers?.filter(scopedAnswer);
   const held = props.heldAnswers?.filter(
-    ({ answer }) => !!answer.optionId && scopedAnswer(answer),
+    ({ answer }) =>
+      writable &&
+      answer.actorId === scene.readerId &&
+      !!answer.optionId &&
+      scopedAnswer(answer),
   );
   const mayDecide = (id: string) => {
     const current = currentRequests.get(id);
@@ -441,6 +446,10 @@ export function GoalLiveView(props: GoalLiveViewProps) {
             : request.achievement;
         if (
           request.goalAction !== "confirm" ||
+          (request.recordId &&
+            (focused.goalBinding?.requestId !== request.recordId ||
+              focused.goalBinding.goalId !== scene.decisionScope.goalId ||
+              focused.goalBinding.spaceId !== scene.decisionScope.spaceId)) ||
           info?.revision !== subject.revision ||
           (request.submittedVersion !== undefined &&
             request.submittedVersion !== subject.revision) ||
@@ -669,7 +678,7 @@ export function GoalLiveView(props: GoalLiveViewProps) {
             );
             if (
               current &&
-              canDecide(current.id) &&
+              writable &&
               !needsStepUp(current.request) &&
               matchedQuestion(
                 subjectFor(current),
@@ -689,7 +698,12 @@ export function GoalLiveView(props: GoalLiveViewProps) {
           }}
           onDecision={(ask, decision) => {
             const current = currentRequests.get(ask.id);
-            if (!current || !canDecide(current.id)) return;
+            if (
+              !current ||
+              current.request.recordId !== ask.request.recordId ||
+              !canDecide(current.id)
+            )
+              return;
             if (current.request.kind === "Question") {
               const subject = subjectFor(current);
               if (
@@ -984,9 +998,7 @@ function LiveSurface({
   const ask = requests[askAt];
   const openRequest = openId ? requestFor(openId) : undefined;
   const heldFor = (id?: string) =>
-    id && canDecide(id)
-      ? incomingHeld.find(({ answer }) => answer.ask === id)
-      : undefined;
+    id ? incomingHeld.find(({ answer }) => answer.ask === id) : undefined;
   const view: LiveView = {
     scene,
     namespace,

@@ -28,6 +28,7 @@ export const partnerRequest: Request = {
     ...firstRequest.target,
     title: "Partner launch note",
     objectKey: "T-51",
+    objectId: "T-51",
     spaceId: "partner-launch",
     href: routePath("task", {
       namespace: "rowanfield",
@@ -103,7 +104,42 @@ export function requestInventory(
   partnerScene?: string,
 ): InventoryRecord[] {
   const base = stateRequests("default", false, true);
-  const records = base.map((request) => ({ request, queueId: request.id }));
+  const records = base.flatMap((request): InventoryRecord[] => {
+    const { target } = request;
+    if (
+      request.kind !== "Question" ||
+      !request.recordId ||
+      target.section !== "tasks"
+    )
+      return [{ request, queueId: request.id }];
+    const task = tasks.find(
+      (item) =>
+        item.spaceId === target.spaceId &&
+        (item.recordId ?? item.id) === target.objectId,
+    );
+    const question = task?.requests?.find(
+      ({ recordId }) => recordId === request.recordId,
+    );
+    if (!task || !question) return [];
+    return [
+      {
+        queueId: question.id,
+        request: {
+          ...request,
+          id: question.id,
+          submittedVersion: question.version,
+          question: question.title,
+          options: question.options,
+          target: {
+            ...target,
+            objectKey: task.key,
+            title: task.title,
+            href: task.href,
+          },
+        },
+      },
+    ];
+  });
 
   records.push({ request: pricingRequest, queueId: pricingRequest.id });
   if (
@@ -146,6 +182,7 @@ export function requestInventory(
         queueId: `${task.href}#request-${ask.id}`,
         request: {
           id: ask.id,
+          recordId: ask.recordId,
           kind: review
             ? "Review"
             : original?.kind === "approval"
@@ -155,7 +192,8 @@ export function requestInventory(
           askerSponsor: task.sponsor,
           assignedTo: ask.answerer,
           assignedToId:
-            ask.answerer === task.waiter ? task.waiterId : undefined,
+            ask.answererId ??
+            (ask.answerer === task.waiter ? task.waiterId : undefined),
           askerId: fromPerson ? undefined : task.agentId,
           age: age ?? formats("en").age(minutes),
           minutes,
@@ -175,9 +213,11 @@ export function requestInventory(
             spaceId,
             section: "tasks",
             objectKey: task.key,
+            objectId: task.recordId ?? task.id,
             title: task.title,
             href: task.href,
           },
+          ...(!review && { submittedVersion: ask.version }),
           ...(review && {
             submittedVersion: task.version,
             result: { name: task.result ?? task.title },

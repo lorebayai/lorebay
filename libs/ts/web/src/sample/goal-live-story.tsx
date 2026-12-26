@@ -77,6 +77,7 @@ import { sharedFrame } from "./frame";
 import {
   goalLiveActors,
   goalLiveAsksWithChat,
+  goalDecisionRecordId,
   goalLiveSample,
   settle,
 } from "./goal-live";
@@ -156,7 +157,7 @@ function receiptRecord(scene: Scene, ask: Ask) {
           ? ["d-send", "Launch email send-date decision"]
           : ask.id === "confirm"
             ? undefined
-            : ["d-" + ask.id, ask.title];
+            : [goalDecisionRecordId(ask.id), ask.title];
   if (!record) return scope;
   return { ...scope, addressed: record[1], addressedRecordId: record[0] };
 }
@@ -647,11 +648,21 @@ function confirmationPreview(
 function stepUpRequest(scene: Scene): StepUpRequest | undefined {
   const evidence = scene.confirmation;
   const request = evidence?.request;
-  if (!evidence || !request || evidence.revision === undefined) return;
+  if (
+    !evidence ||
+    !request?.request.recordId ||
+    evidence.revision === undefined
+  )
+    return;
   const actor = goalLiveActors[scene.agent];
   const revision = evidence.revision;
   return {
     id: request.request.id,
+    goalBinding: {
+      spaceId: scene.decisionScope.spaceId,
+      goalId: scene.decisionScope.goalId,
+      requestId: request.request.recordId,
+    },
     namespace: world.org.slug,
     target: { ...request.request.target, objectId: scene.id },
     asker: {
@@ -829,10 +840,11 @@ function GoalOutlineStory({
           at: outcome.at,
           alreadyAnswered:
             outcome.replacedPick && outcome.channel === "in chat",
-          picked: until !== undefined && outcome.optionId !== undefined,
-          details: outcome.confirmation && {
-            version: outcome.confirmation.revision,
-          },
+          picked: outcome.optionId !== undefined,
+          operation: outcome.operation,
+          details: outcome.confirmation
+            ? { ...outcome.details, version: outcome.confirmation.revision }
+            : outcome.details,
           passes: outcome.confirmation?.passes,
           ...receiptRecord(start, ask),
         };
@@ -841,7 +853,13 @@ function GoalOutlineStory({
           : { ...current, held: [...current.held, { answer, until }] };
       }, empty)
     : local.answers;
-  const last = answers.answered.at(-1);
+  const last = answers.answered.reduce<StoredAnswer | undefined>(
+    (latest, answer) =>
+      !latest || (answer.at ?? -Infinity) >= (latest.at ?? -Infinity)
+        ? answer
+        : latest,
+    undefined,
+  );
   const clock = linked
     ? Math.max(
         linkedClock,
@@ -1129,28 +1147,37 @@ function GoalOutlineStory({
       scene.confirmation?.request,
       ...scene.asks,
       ...(scene.otherAsks ?? []),
-    ].find((item) => item?.request.id === decision.requestId);
+    ].find(
+      (item) =>
+        item?.request.recordId === decision.goalBinding?.requestId &&
+        item?.request.id === decision.requestId,
+    );
     if (
+      !decision.goalBinding ||
+      decision.goalBinding.goalId !== scene.decisionScope.goalId ||
+      decision.goalBinding.spaceId !== scene.decisionScope.spaceId ||
       scene.offlineWithData ||
       !ask ||
       !canDecide(ask.id) ||
-      decision.action === "answered"
+      (decision.action !== "confirm" && decision.action !== "declined")
+    )
+      return;
+    const evidence: ConfirmationEvidence | undefined =
+      scene.confirmation?.request?.request.recordId === ask.request.recordId
+        ? scene.confirmation
+        : ask.request.achievement;
+    if (
+      evidence?.revision === undefined ||
+      decision.version !== evidence.revision
     )
       return;
     if (decision.action === "confirm") {
-      const evidence: ConfirmationEvidence | undefined =
-        scene.confirmation?.request?.id === ask.id
-          ? scene.confirmation
-          : ask.request.achievement;
-      const required = evidence?.checks
+      const required = evidence.checks
         .filter((check) => check.needsOwnerPass ?? Boolean(check.claim))
         .map(({ key }) => key);
       const reported = new Set(decision.passes);
       if (
-        !evidence ||
-        evidence.revision === undefined ||
-        decision.version !== evidence.revision ||
-        required?.length !== reported.size ||
+        required.length !== reported.size ||
         !required.every((id) => reported.has(id))
       )
         return;
@@ -1169,9 +1196,25 @@ function GoalOutlineStory({
     });
   }
 
-  function navigateLocation(href: string) {
+  function navigateLocation(
+    href: string,
+    setAddress?: Dispatch<SetStateAction<LiveViewAddress>>,
+  ) {
     const target = sampleNavigationAddress(webBase, href, frame);
-    if (target) setLocation(target.href);
+    if (!target) return;
+    setLocation(target.href);
+    const url = new URL(target.href, webBase);
+    const id = decodeURIComponent(url.hash.slice(1));
+    if (setAddress && target.id === "goal_live") {
+      const record = scene.chapters
+        .flatMap(({ things }) => things)
+        .find((thing) => thing.id === id || thing.aliases?.includes(id));
+      if (record)
+        setAddress((current) => ({
+          ...current,
+          open: { kind: "record", id: record.id },
+        }));
+    }
   }
 
   function followLink(
@@ -1277,7 +1320,12 @@ function GoalOutlineStory({
         onRetry={() => {
           setOnline(true);
         }}
-        onNavigate={linked?.navigate ?? navigateLocation}
+        onNavigate={
+          linked?.navigate ??
+          ((href) => {
+            navigateLocation(href, setAddress);
+          })
+        }
         onCopyLink={() => {}}
         canDecide={canDecide}
         canStepUp={(id) => {

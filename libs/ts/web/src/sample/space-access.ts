@@ -15,7 +15,7 @@ import type { GoalListGoal } from "../views/spaces/goals/goals-list/goals-list-m
 import { statusWord } from "../views/spaces/tasks/tasks-list/task-appearance";
 import { agent, member, person } from "@lorebay/ui/story-data";
 import { useCallback, useRef, useState } from "react";
-import { requests } from "./inbox";
+import { storySpaceRecordId } from "./story-records";
 import type { CrewRequestState } from "./crew-request-session";
 import { assignmentWords, type RequestAssignment } from "./request-assignment";
 import {
@@ -49,72 +49,74 @@ export type SpaceAccess = {
 };
 
 export type MemberAnswer = AnswerRecord & {
-  targetKey: string;
-  requestRecordId?: string;
   actorId: string;
   actorName: string;
   pickedAt?: number;
   replacedPick?: boolean;
 };
 
-function fixtureRequestId(spaceId: string, key: string, id: string) {
-  const request: Request | undefined = requests.find(
-    (item) =>
-      item.id === id &&
-      item.target.spaceId === spaceId &&
-      ("objectKey" in item.target
-        ? item.target.objectKey
-        : item.target.href) === key,
-  );
-  return request?.recordId;
+export function memberAnswerKey(
+  spaceId: string,
+  targetId: string,
+  requestId: string,
+) {
+  return JSON.stringify([storySpaceRecordId(spaceId), targetId, requestId]);
 }
 
-function memberAnswerKey(
-  answers: MemberState["answers"] | undefined,
-  id: string,
-  key: string,
-  recordId: string | undefined,
-  spaceId: string,
+type TaskQuestion = Pick<
+  NonNullable<Task["requests"]>[number],
+  "id" | "recordId"
+>;
+
+export function memberTaskAnswerKey(
+  task: Pick<Task, "id" | "recordId" | "spaceId">,
+  question: TaskQuestion,
 ) {
-  if (!recordId) return id;
-  const previous = Object.entries(answers ?? {}).find(
-    ([, answer]) =>
-      answer?.spaceId === spaceId && answer.requestRecordId === recordId,
+  return memberAnswerKey(
+    task.spaceId,
+    task.recordId ?? task.id,
+    question.recordId ?? question.id,
   );
-  if (previous) return previous[0];
-  const old = answers?.[id];
-  return !old ||
-    (!old.requestRecordId &&
-      old.spaceId === spaceId &&
-      old.targetKey === key &&
-      fixtureRequestId(spaceId, key, id) === recordId)
-    ? id
-    : recordId;
+}
+
+export function memberAnswerForTask(
+  state: Pick<MemberState, "answers"> | undefined,
+  task: Pick<Task, "id" | "recordId" | "spaceId">,
+  question: TaskQuestion,
+) {
+  const answer = state?.answers[memberTaskAnswerKey(task, question)];
+  return (
+    answer && {
+      ...answer,
+      id: question.id,
+      taskId: task.id,
+      spaceId: task.spaceId,
+    }
+  );
+}
+
+type AnswerRequest = Pick<
+  Request,
+  "id" | "target" | "recordId" | "targetRequestId"
+>;
+
+export function memberRequestAnswerKey(request: AnswerRequest) {
+  const { target } = request;
+  const targetId = target.objectId ?? target.objectKey;
+  if (!targetId) return;
+  return memberAnswerKey(
+    target.spaceId,
+    targetId,
+    request.recordId ?? request.targetRequestId ?? request.id,
+  );
 }
 
 export function memberAnswerForRequest(
-  state: MemberState | undefined,
-  request: Request,
+  state: Pick<MemberState, "answers"> | undefined,
+  request: AnswerRequest,
 ) {
-  const key = request.target.objectKey ?? request.target.href;
-  if (!key) return;
-  const id = request.targetRequestId ?? request.id;
-  const answer =
-    state?.answers[
-      memberAnswerKey(
-        state.answers,
-        id,
-        key,
-        request.recordId,
-        request.target.spaceId,
-      )
-    ];
-  if (
-    answer &&
-    ((answer.requestRecordId === request.recordId && request.recordId) ||
-      answer.targetKey === key)
-  )
-    return answer;
+  const key = memberRequestAnswerKey(request);
+  return key ? state?.answers[key] : undefined;
 }
 
 function mayRecordAnswer(
@@ -294,13 +296,13 @@ function goalWorkAfterTaskDepartures(goal: GoalListGoal, state: MemberState) {
       task.version !== undefined &&
       state.results[task.href]?.[task.version]?.decision,
     ) ||
-    pendingTaskRequests(task).some(({ id }) => {
-      const key = taskRequestKey(task, id);
-      const answer = state.answers[id];
+    pendingTaskRequests(task).some((request) => {
+      const key = taskRequestKey(task, request.id);
+      const answer = memberAnswerForTask(state, task, request);
       return (
         state.withdrawnTaskRequests[key] ||
         state.passedRequests[key] ||
-        (answer?.targetKey === task.key && answer.due === undefined)
+        (answer && answer.due === undefined)
       );
     });
   if (
@@ -893,19 +895,22 @@ export function taskAfterMemberChange(source: Task, state?: MemberState): Task {
     ?.filter((item) => {
       if (state?.withdrawnTaskRequests[taskRequestKey(task, item.id)])
         return false;
-      const answered = state?.answers[item.id];
+      const answered = memberAnswerForTask(state, task, item);
       return (
         !sponsorTaskQuestion(item.id) || !answered || answered.due !== undefined
       );
     })
     .map((item) => {
       const passed = state?.passedRequests[taskRequestKey(task, item.id)];
-      return passed ? { ...item, answerer: passed.name } : item;
+      return passed
+        ? { ...item, answerer: passed.name, answererId: passed.id }
+        : item;
     });
   return questions
     ? {
         ...task,
         waiter: request?.name ?? task.waiter,
+        waiterId: request?.id ?? task.waiterId,
         passedOn: request?.assignment
           ? undefined
           : (request?.reason ?? task.passedOn),
@@ -930,9 +935,9 @@ export function taskWaitingDelta(
 
 export function taskAfterAnswers(task: Task, state?: MemberState): Task {
   return pendingTaskRequests(task).reduce((current, request) => {
-    const answer = state?.answers[request.id];
-    return answer?.targetKey === task.key && answer.due === undefined
-      ? recordAnswer(current, answer.id)
+    const answer = memberAnswerForTask(state, task, request);
+    return answer && answer.due === undefined
+      ? recordAnswer(current, request.id)
       : current;
   }, task);
 }
@@ -944,7 +949,7 @@ export function changeMemberAnswer(
   access: SpaceAccess,
   answer: AnswerRecord | null,
   initial?: MemberState,
-  recordId?: string,
+  binding?: Request,
 ) {
   if (
     !contentWritable(access) ||
@@ -957,17 +962,29 @@ export function changeMemberAnswer(
       : (target.target.objectKey ?? target.target.href);
   if (!key) return false;
   const spaceId = "key" in target ? target.spaceId : target.target.spaceId;
+  const taskRequest =
+    "key" in target
+      ? target.requests?.find((item) =>
+          binding?.recordId
+            ? item.recordId === binding.recordId
+            : item.id === requestId,
+        )
+      : undefined;
+  const targetId =
+    "key" in target
+      ? (target.recordId ?? target.id)
+      : (target.target.objectId ?? target.target.objectKey);
+  if (binding?.target.objectId && binding.target.objectId !== targetId)
+    return false;
+  if (!targetId) return false;
   const requestRecordId =
-    recordId ??
+    binding?.recordId ??
     ("key" in target
-      ? fixtureRequestId(spaceId, key, requestId)
-      : target.recordId);
+      ? (taskRequest?.recordId ?? requestId)
+      : (target.recordId ?? requestId));
+  const storeAt = memberAnswerKey(spaceId, targetId, requestRecordId);
   const at = Date.now();
-  const priorAnswers = (session.read() ?? initial)?.answers;
-  const undoing =
-    priorAnswers?.[
-      memberAnswerKey(priorAnswers, requestId, key, requestRecordId, spaceId)
-    ];
+  const undoing = (session.read() ?? initial)?.answers[storeAt];
   const changed = session.update((prior) => {
     const current =
       prior ?? initial ?? initialMemberState("menu-members", access);
@@ -979,25 +996,22 @@ export function changeMemberAnswer(
     if ("key" in target) {
       const request = pendingTaskRequests(
         taskAfterMemberChange(target, current),
-      ).find(({ id }) => id === requestId);
-      if (!request || (answer && request.answerer !== reader.name))
+      ).find((item) => (item.recordId ?? item.id) === requestRecordId);
+      if (
+        !request ||
+        (answer &&
+          (request.answererId
+            ? request.answererId !== reader.id
+            : request.answerer !== reader.name))
+      )
         return prior;
-    } else if (target.id !== requestId || target.kind !== "Question")
-      return prior;
-    const storeAt = memberAnswerKey(
-      current.answers,
-      requestId,
-      key,
-      requestRecordId,
-      spaceId,
-    );
-    const previous = current.answers[storeAt];
-    if (
-      previous &&
-      ((!requestRecordId && previous.targetKey !== key) ||
-        previous.due === undefined ||
-        previous.due <= at)
+    } else if (
+      (target.targetRequestId ?? target.id) !== requestId ||
+      target.kind !== "Question"
     )
+      return prior;
+    const previous = current.answers[storeAt];
+    if (previous && (previous.due === undefined || previous.due <= at))
       return prior;
     if (
       answer
@@ -1012,8 +1026,6 @@ export function changeMemberAnswer(
         [storeAt]: answer
           ? {
               ...answer,
-              targetKey: key,
-              requestRecordId,
               actorId: reader.id,
               actorName: reader.name,
               pickedAt: at,
@@ -1024,15 +1036,7 @@ export function changeMemberAnswer(
     };
   });
   if (changed && answer?.due !== undefined) {
-    const after = session.read()?.answers;
-    const storeAt = memberAnswerKey(
-      after,
-      requestId,
-      key,
-      requestRecordId,
-      spaceId,
-    );
-    const accepted = after?.[storeAt];
+    const accepted = session.read()?.answers[storeAt];
     window.setTimeout(
       () => {
         session.update((current) =>
@@ -1079,13 +1083,10 @@ export function taskAnswerControls(
     : active.group === "waiting"
       ? active.requests?.[0]
       : undefined;
-  const answers = session.state?.answers;
-  const answer = request && answers?.[request.id];
-  const answered = source.requests?.flatMap(({ id }) => {
-    const item = answers?.[id];
-    return item && item.due === undefined && item.targetKey === source.key
-      ? [item]
-      : [];
+  const answer = request && memberAnswerForTask(session.state, source, request);
+  const answered = source.requests?.flatMap((question) => {
+    const item = memberAnswerForTask(session.state, source, question);
+    return item && item.due === undefined ? [item] : [];
   });
   const recorded = requestId
     ? answered?.find(({ id }) => id === requestId)
@@ -1093,8 +1094,7 @@ export function taskAnswerControls(
   return {
     addressed,
     record:
-      answer?.targetKey === source.key &&
-      (answer.due === undefined || answer.actorId === access.id)
+      answer && (answer.due === undefined || answer.actorId === access.id)
         ? answer
         : null,
     receipt:

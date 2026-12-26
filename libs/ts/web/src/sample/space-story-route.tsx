@@ -1,3 +1,6 @@
+import type { GoalListGoal } from "../views/spaces/goals/goals-list/goals-list-model";
+import { settle as settleGoalLive } from "./goal-live";
+import { storySpaceRecordId } from "./story-records";
 import { currentPersonalSpace } from "./personal-space-route";
 import { decisionActions, decisionVerb } from "./inbox";
 import { matchRoute, routePath, type RouteId } from "../routes";
@@ -137,6 +140,7 @@ import css from "./space-story-route.module.css";
 import { partnerTask, requestInventory } from "./space-waiting";
 import { taskAddress } from "./task-address";
 import {
+  sampleRequestChat,
   sampleRequestChatHint,
   type RequestChatConnection,
 } from "./request-chat";
@@ -784,7 +788,10 @@ function spaceAssignment(
   const source = answeringTask(session, request, name);
   const task =
     source &&
-    taskAfterMemberChange(taskWithCurrentWork(source, effects), effects);
+    (!request.target.objectId ||
+      (source.recordId ?? source.id) === request.target.objectId)
+      ? taskAfterMemberChange(taskWithCurrentWork(source, effects), effects)
+      : undefined;
   const localId =
     task && request.kind === "Review"
       ? taskReviewRequestId(task)
@@ -813,6 +820,7 @@ function spaceAssignment(
     assignedId:
       transfer?.id ??
       crew?.recipient ??
+      task?.requests?.find(({ id }) => id === localId)?.answererId ??
       request.assignedToId ??
       (task?.waiter === assigned ? task.waiterId : undefined),
     assignmentKey,
@@ -855,6 +863,8 @@ export function spaceRequestAuthority(
     access,
     reader,
     assigned,
+    assignedId: assignment.assignedId,
+    task,
     own,
     canAct: own && writable && currentRequestPending(request, assignment),
   };
@@ -903,10 +913,17 @@ function currentRequestPending(
     request.target.section !== "tasks" ||
     Boolean(
       task &&
-      (request.submittedVersion === undefined ||
-        request.submittedVersion === task.version) &&
       pendingTaskRequests(task).some(
-        ({ id, answerer }) => id === localId && answerer === assigned,
+        (pending) =>
+          (request.kind === "Question" && request.recordId
+            ? pending.recordId === request.recordId
+            : pending.id === localId) &&
+          pending.answerer === assigned &&
+          (request.submittedVersion === undefined ||
+            request.submittedVersion ===
+              (request.kind === "Question"
+                ? (pending.version ?? 1)
+                : task.version)),
       ),
     )
   );
@@ -916,12 +933,7 @@ function sampleHoldUntil() {
   return Date.now() + 10_000;
 }
 
-type SpaceAnswerDetails = Pick<
-  DecisionDetails,
-  "pickedOptionId" | "reason" | "version"
-> & {
-  passes?: readonly string[];
-};
+type SpaceAnswerDetails = DecisionDetails & { passes?: readonly string[] };
 
 export type SpaceAnswerResult =
   | { kind: "refused" }
@@ -950,7 +962,7 @@ export function writeSpaceAnswer(
   const basis = goal && goalConfirmationRecord(goal);
   if (
     request.goalAction === "confirm" &&
-    (!basis || basis.request.id !== (request.targetRequestId ?? request.id))
+    (!basis || !matchesGoalConfirmation(request, goal))
   )
     return refused;
   const { access, reader, canAct } = spaceRequestAuthority(
@@ -997,7 +1009,7 @@ export function writeSpaceAnswer(
           }
         : null,
       undefined,
-      request.recordId,
+      request,
     );
     if (!recorded) return refused;
     if (!next) return { kind: "undone" };
@@ -1040,8 +1052,7 @@ export function writeSpaceAnswer(
   if (
     !goal ||
     !basis ||
-    basis.request.decider !== reader.name ||
-    goal.owner !== reader.name ||
+    goal.ownerId !== access.id ||
     version === undefined ||
     version !== basis.revision ||
     (request.submittedVersion !== undefined &&
@@ -1098,10 +1109,28 @@ function requestOutcomeKey(
   request: Pick<Request, "id" | "target" | "recordId" | "targetRequestId">,
 ) {
   return request.recordId
-    ? `${request.target.spaceId}#record-${request.recordId}`
+    ? JSON.stringify([
+        storySpaceRecordId(request.target.spaceId),
+        request.target.objectId ?? request.target.href,
+        request.recordId,
+      ])
     : (request.target.href ?? request.target.spaceId) +
         "#request-" +
         (request.targetRequestId ?? request.id);
+}
+
+function matchesGoalConfirmation(
+  request: Request,
+  goal: GoalListGoal | undefined,
+) {
+  const basis = goal && goalConfirmationRecord(goal);
+  return Boolean(
+    goal &&
+    basis &&
+    request.recordId &&
+    request.target.objectId === goal.id &&
+    request.recordId === basis.request.recordId,
+  );
 }
 
 function currentConfirmationGoal(
@@ -1227,6 +1256,13 @@ export function savedSpaceRequest(
       actor: settled.actor,
       message: settled.reason,
       reason: settled.reason,
+      details: settled.details,
+      operation:
+        settled.verdict === "accepted"
+          ? "accept_task"
+          : settled.verdict === "changes"
+            ? "return_task"
+            : "decline_task",
       at: Date.parse(settled.at),
       channel: "on the web",
     };
@@ -1523,10 +1559,7 @@ export function spaceRequestConnections(
     )
       return [];
     const member = rows.find(
-      ({ name, left, agents }) =>
-        !left &&
-        (!current?.sponsor || name === current.sponsor) &&
-        agents.some(({ id }) => id === agent.id),
+      ({ left, agents }) => !left && agents.some(({ id }) => id === agent.id),
     );
     const connected = member?.agents.find(({ id }) => id === agent.id);
     return member &&
@@ -2017,25 +2050,28 @@ function currentRequest(
   if (!goal || goal.finished) return;
   if (request.goalAction === "confirm") {
     const basis = goalConfirmationRecord(goal);
-    if (!basis || basis.request.id !== (request.targetRequestId ?? request.id))
-      return;
+    if (!basis || !matchesGoalConfirmation(request, goal)) return;
     return {
       ...request,
       submittedVersion: basis.revision,
       target: { ...target, title: goal.title },
       assignedTo: basis.request.decider,
+      assignedToId: goal.ownerId,
     };
   }
   if (
     request.kind === "Question" &&
     !request.person &&
-    goal.agent?.name !== request.asker
+    (request.askerId
+      ? goal.agent?.id !== request.askerId
+      : goal.agent?.name !== request.asker)
   )
     return;
   return {
     ...request,
     target: { ...target, title: goal.title },
     assignedTo: goal.owner,
+    assignedToId: goal.ownerId,
   };
 }
 
@@ -2083,39 +2119,38 @@ function taskOutlineQuestions(
 ) {
   const effects = membersOf(session, space).state;
   const connections = spaceRequestConnections(session, space, effects);
-  function hasRecordedAnswer(id: string) {
-    const answer = effects?.answers[id];
-    return answer?.targetKey === scene.key && answer.due === undefined;
-  }
   const sceneQuestions = new Map(
     scene.requests.map((question) => [question.id, question]),
   );
-  const questions = new Map(
-    [...sceneQuestions].filter(([id]) => hasRecordedAnswer(id)),
-  );
+  const questions = new Map<string, TaskLiveScene["requests"][number]>();
+  const records = new Map<string, MemberAnswer>();
   let selected: string | undefined;
   for (const { request } of sessionRequestInventory(session)) {
     if (!isTaskOutlineRequest(request, space, scene.key)) continue;
     const id = request.targetRequestId ?? request.id;
     const saved = savedSpaceRequest(session, request, effects);
-    if (saved && (saved.verb !== "Answered" || !hasRecordedAnswer(id)))
-      continue;
+    const answer = memberAnswerForRequest(effects, request);
+    if (saved && (saved.verb !== "Answered" || !answer)) continue;
+    if (answer && (answer.due === undefined || answer.actorId === reader.id))
+      records.set(id, {
+        ...answer,
+        id,
+        taskId: scene.id,
+        spaceId: scene.spaceId,
+      });
     const existing = sceneQuestions.get(id);
     const assignment = spaceAssignment(session, request, reader.name, effects);
     if (!saved && !currentRequestPending(request, assignment)) continue;
     const answerer = assignment.assigned;
-    const chatHint = saved
-      ? undefined
-      : sampleRequestChatHint({
-          request,
-          recipientId: assignment.assignedId,
-          readerId: reader.id ?? "",
-          askerId: request.askerId,
-          connections,
-          authoringAgents: assignment.task?.agentId
-            ? [assignment.task.agentId]
-            : undefined,
-        });
+    const chat = {
+      request,
+      recipientId: assignment.assignedId,
+      askerId: request.askerId,
+      connections,
+      authoringAgents: assignment.task?.agentId
+        ? [assignment.task.agentId]
+        : undefined,
+    };
     questions.set(id, {
       id,
       taskId: scene.id,
@@ -2132,14 +2167,21 @@ function taskOutlineQuestions(
       why: existing?.why ?? reason ?? request.question,
       meanwhile: request.meanwhile ?? existing?.meanwhile ?? "",
       fallback: existing?.fallback,
-      chat: Boolean(chatHint),
+      answererId: assignment.assignedId,
+      chat: !saved && Boolean(sampleRequestChat(chat)),
       chatHint:
-        reader.writable && answerer === reader.name ? chatHint : undefined,
+        !saved && reader.writable
+          ? sampleRequestChatHint({ ...chat, readerId: reader.id })
+          : undefined,
       options: request.options ?? [],
     });
     if (!saved && id === addressedRequest) selected = id;
   }
-  return { requests: [...questions.values()], selected };
+  return {
+    requests: [...questions.values()],
+    selected,
+    records: Object.fromEntries(records),
+  };
 }
 
 export function personalRequestQueue(
@@ -2170,11 +2212,14 @@ export function personalRequestQueue(
       !request.who
     )
       return [];
+    const assignment = spaceAssignment(session, request, name);
     if (
       !(signedIn
         ? mayReadSignedInSpace(session, space, signedIn)
         : actorId && mayReadSpace(session, space, actorId)) ||
-      spaceAssignment(session, request, name).assigned !== name
+      (assignment.assignedId
+        ? assignment.assignedId !== actorId
+        : assignment.assigned !== name)
     )
       return [];
     return [queuedRequest(record, name)];
@@ -2249,13 +2294,10 @@ function linkedRequestAssignments(
         ? addressedGoal(request.target.href, false, reader.viewer.name)
         : undefined;
     const namedGate = goal && goal.request?.id === current.localId && goal.gate;
-    const answered = state?.answers[current.localId];
+    const answered = memberAnswerForRequest(state, request);
     const open =
       !outcome &&
-      !(
-        answered &&
-        answered.targetKey === (request.target.objectKey ?? request.target.href)
-      ) &&
+      !(answered && answered.due === undefined) &&
       currentRequestPending(request, current);
     const eligible =
       writable && open && (own || lead) && !namedGate
@@ -3320,6 +3362,7 @@ function SpaceStoryRouteBody({
           section: "goals",
           title: projectedGoal.title,
           href: projectedGoal.href,
+          objectId: projectedGoal.id,
         },
       }),
     );
@@ -3334,7 +3377,26 @@ function SpaceStoryRouteBody({
     liveGoal && !version ? addressedGoalLive(liveGoal, anchor) : undefined;
   const at = url.searchParams.get("at");
   const chapterRef = at ?? anchor;
-  const liveChapter = goalLive?.chapters.find(
+  const liveForAddress =
+    anchor && goalLive
+      ? goalLive.asks.reduce((scene, ask) => {
+          const outcome = savedSpaceRequest(session, ask.request);
+          return !outcome ||
+            outcome.verb === "Withdrawn" ||
+            ask.request.goalAction === "confirm"
+            ? scene
+            : settleGoalLive(scene, {
+                ask: ask.id,
+                verb: outcome.verb,
+                answer: outcome.answer,
+                picked: outcome.optionId !== undefined,
+                actor: outcome.actor,
+                actorId: outcome.actorId,
+                reason: outcome.reason,
+              });
+        }, goalLive)
+      : goalLive;
+  const liveChapter = liveForAddress?.chapters.find(
     (item, index) =>
       item.id === chapterRef ||
       item.id === chapterRef.replace("chapter-", "ch") ||
@@ -3346,7 +3408,7 @@ function SpaceStoryRouteBody({
       (item) => item.id === anchor || item.aliases?.includes(anchor),
     );
   const validGoalLive =
-    goalLive &&
+    liveForAddress &&
     (!chapterRef || liveChapter) &&
     (!at || !anchor || thing || anchor === liveChapter?.id);
   function inboxCanDecide(request: Request) {
@@ -4166,8 +4228,7 @@ function SpaceStoryRouteBody({
                 : goal?.ownerId === access.id
                   ? "owner"
                   : "member",
-            canDecide: (request) =>
-              inboxCanDecide(request) || Boolean(heldPicks[request.id]),
+            canDecide: (request) => inboxCanDecide(request),
             recipientFor: (request) => {
               const { assigned, assignedId } = spaceAssignment(
                 session,
@@ -4360,19 +4421,13 @@ function SpaceStoryRouteBody({
           state={taskLiveState ?? "working"}
           scene={taskLive}
           linkedAnswers={{
-            records: Object.fromEntries(
-              Object.entries(memberEffects?.answers ?? {}).filter(
-                ([, answer]) =>
-                  answer?.targetKey === taskLive.key &&
-                  (answer.due === undefined || answer.actorId === access.id),
-              ),
-            ),
+            records: taskQuestions?.records ?? {},
             onPick: (id, text, optionId) => {
-              const request = inbox.find(
-                (request) =>
+              const request = inboxInventory.find(
+                ({ request }) =>
                   (request.targetRequestId ?? request.id) === id &&
                   isTaskOutlineRequest(request, space, taskLive.key),
-              );
+              )?.request;
               if (request)
                 updateRequest(
                   request,

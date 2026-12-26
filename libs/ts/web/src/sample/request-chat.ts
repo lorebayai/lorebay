@@ -1,4 +1,4 @@
-import { person, world } from "@lorebay/ui/story-data";
+import { world } from "@lorebay/ui/story-data";
 import type { Request } from "../views/spaces/requests/request";
 
 export type RequestChatConnection = {
@@ -16,7 +16,6 @@ export function sampleRequestConnections(space: string) {
 export function sampleRequestChat({
   request,
   recipientId,
-  readerId,
   askerId,
   connections,
   stepsUp,
@@ -33,14 +32,13 @@ export function sampleRequestChat({
     | "stepUpHref"
   >;
   recipientId?: string;
-  readerId: string;
   askerId?: string;
   connections: readonly RequestChatConnection[];
   stepsUp?: boolean;
   authoringAgents?: readonly string[];
 }): "asking-agent" | "own-agent" | undefined {
   if (
-    recipientId !== readerId ||
+    !recipientId ||
     stepsUp ||
     // Only a server's own kind says this, and no agent's chat decides those.
     request.alreadyHolds ||
@@ -67,39 +65,13 @@ export function sampleRequestChat({
 }
 
 type ChatInput = Parameters<typeof sampleRequestChat>[0];
-type FixtureChatInput = Omit<
-  ChatInput,
-  "readerId" | "recipientId" | "askerId" | "authoringAgents"
-> & {
-  reader: string;
-  recipient?: string;
-  authoringAgents?: readonly string[];
-};
 
-export function sampleRequestChatHint(options: ChatInput | FixtureChatInput) {
-  const resolved =
-    "readerId" in options
-      ? options
-      : {
-          ...options,
-          readerId: person(options.reader)?.id ?? "",
-          recipientId: options.recipient
-            ? person(options.recipient)?.id
-            : undefined,
-          askerId: fixtureAgentId(options.request.asker),
-          authoringAgents: options.authoringAgents?.flatMap((name) =>
-            world.agents
-              .filter((agent) => agent.name === name)
-              .map(({ id }) => id),
-          ),
-        };
-  const chat = sampleRequestChat(resolved);
+export function sampleRequestChatHint(
+  options: ChatInput & { readerId?: string },
+) {
+  if (options.readerId !== options.recipientId) return;
+  const chat = sampleRequestChat(options);
   if (chat === "asking-agent")
-    return `or reply to ${resolved.request.asker} in your chat`;
+    return `or reply to ${options.request.asker} in your chat`;
   if (chat === "own-agent") return "or in your own agent's chat";
-}
-
-function fixtureAgentId(name: string) {
-  const matches = world.agents.filter((agent) => agent.name === name);
-  return matches.length === 1 ? matches[0]?.id : undefined;
 }

@@ -37,6 +37,10 @@
     "confirmation": "Confirm achievement",
     "confirmPayment": "Confirm payment",
     "checksEvidence": "Checks and evidence",
+    "proofPassed": ". Passed",
+    "proofClaimed": ". Claimed pass",
+    "proofMissing": "no evidence linked",
+    "passThisCheck": "Pass this check",
     "checkUnavailable": "Check evidence unavailable",
     "ownerApproval": "Owner approval required",
     "confirmAchieved": "Confirm achieved",
@@ -65,6 +69,7 @@
     "alreadyAnswered": "Already answered by {actor} in chat at {time}",
     "approve": "Approve",
     "approvePayment": "Approve {detail, select, both {{amount} to {payee}} amount {{amount}} other {payment to {payee}}}",
+    "paymentFigure": "{detail, select, both {{amount} to {payee}} amount {{amount}} other {{payee}}}",
     "approvedPayment": "{detail, select, both {Approved · {amount} to {payee}} amount {Approved · {amount}} other {Approved · Payment to {payee}}}",
     "decline": "Decline…",
     "declineReason": "Why decline?",
@@ -79,7 +84,7 @@
   },
   "now": {
     "unavailableRequests": "{state, select, archived {Archived requests} moved {Decisions moved} other {Previous requests}}",
-    "unavailableOutcome": "{kind, select, work {{state, select, archived {Canceled · disconnected by Lorebay} other {Last update · {work}}}} other {{state, select, archived {{kind, select, review {Review withdrawn · space archived} other {Withdrawn · space archived}}} moved {Open in {destination}} other {{kind, select, question {Question removed · {agent} needs to ask again} other {Decisions unavailable}}}}}}",
+    "unavailableOutcome": "{kind, select, work {{state, select, archived {Canceled · disconnected by {brand}} other {Last update · {work}}}} other {{state, select, archived {{kind, select, review {Review withdrawn · space archived} other {Withdrawn · space archived}}} moved {Open in {destination}} other {{kind, select, question {Question removed · {agent} needs to ask again} other {Decisions unavailable}}}}}}",
     "waitingOnOther": "Waiting on someone else",
     "lastWork": "Last work",
     "underWay": "Under way"

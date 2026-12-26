@@ -8,6 +8,8 @@ import {
   useSyncExternalStore,
 } from "react";
 import { world } from "@lorebay/ui/story-data";
+import type { InboxOperation } from "../api/requests";
+import type { DecisionDetails } from "../views/spaces/requests/request";
 import type { UserMenuTheme } from "@lorebay/ui/user-menu";
 import type { PageWidget } from "@lorebay/ui/widget-grid";
 import type { HomeLayout } from "../views/home/home-page/model";
@@ -39,6 +41,8 @@ export type StoryOutcome = Outcome & {
   actorId?: string;
   at?: number;
   reason?: string;
+  details?: DecisionDetails;
+  operation?: InboxOperation;
   optionId?: string;
   requestVersion?: number;
   replacedPick?: boolean;

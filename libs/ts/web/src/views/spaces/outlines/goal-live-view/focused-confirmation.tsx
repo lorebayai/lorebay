@@ -135,6 +135,7 @@ function ScopedConfirmation({
       setSubmissionAttempt((attempt) => attempt + 1);
       const intent = {
         requestId: request.id,
+        goalBinding: request.goalBinding,
         action,
         operation: action === "confirm" ? "confirm_goal" : "not_yet_goal",
         version: preview.revision,
@@ -273,6 +274,12 @@ function ScopedConfirmation({
               <ProofCheck
                 key={check.key}
                 check={check}
+                words={{
+                  passed: t("web.goalOutlines.request.proofPassed"),
+                  claimed: t("web.goalOutlines.request.proofClaimed"),
+                  missing: t("web.goalOutlines.request.proofMissing"),
+                  pass: t("web.goalOutlines.request.passThisCheck"),
+                }}
                 base={scope.base}
                 navigation={props.navigation}
                 spaceId={props.spaceId}

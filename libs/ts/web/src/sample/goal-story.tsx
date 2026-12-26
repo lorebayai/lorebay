@@ -715,11 +715,14 @@ function GoalRecordStory({
                   requestMembers,
                 )
               : sampleRequestConnections(visible.space),
-          recipient:
-            addressedRequest?.decider ?? request.assignedTo ?? world.me.name,
-          reader: visible.reader,
+          recipientId: request.assignedToId ?? record?.ownerId ?? "elena",
+          readerId:
+            routedPinReader?.access.id ?? recordAccess?.id ?? visible.readerId,
+          askerId: request.askerId,
           stepsUp: request.id === proposedChange.id,
-          authoringAgents: visible.agent ? [visible.agent] : [],
+          authoringAgents: record?.agent?.id
+            ? [record.agent.id]
+            : [visible.agentId],
         })
       : undefined;
   const actor = (name: string, size: "sm" | "md" = "sm") => {

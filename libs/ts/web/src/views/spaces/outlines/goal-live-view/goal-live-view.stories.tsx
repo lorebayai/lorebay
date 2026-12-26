@@ -918,11 +918,14 @@ export const ConfirmClaimedPass: Story = {
     await expect(
       page.getByText("Launch asset checklist · Harbor"),
     ).toBeVisible();
-    const passes = page.getAllByRole("checkbox", { name: "Pass this check" });
+    const passes =
+      canvasElement.querySelectorAll<HTMLElement>("[data-proof-check]");
     await expect(passes).toHaveLength(1);
-    await userEvent.click(
-      page.getByRole("checkbox", { name: "Pass this check" }),
+    const pass = requiredFixture(passes[0], "claimed proof check");
+    await expect(pass).toHaveAccessibleName(
+      t("web.goalOutlines.request.passThisCheck"),
     );
+    await userEvent.click(pass);
     await userEvent.click(confirm);
     await expect(
       await page.findByText("Achieved Nov 25", { exact: true }),
@@ -963,13 +966,17 @@ export const GoalLiveStopCopyRefused: Story = {
   name: "Goal live view stop prompt copy refused",
   render: () => <RoutedGoalLive sponsor />,
   beforeEach: liveClipboard.beforeEach,
-  async play({ canvasElement }) {
+  async play({ canvasElement, globals }) {
     const page = within(canvasElement.ownerDocument.body);
     await userEvent.click(await page.findByTestId("live-menu"));
     await userEvent.click(await page.findByTestId("live-extra-action"));
     await userEvent.click(await page.findByTestId("goal-copy-stop"));
     const selection = canvasElement.ownerDocument.getSelection()?.toString();
-    await expect(selection).toMatch(/Stop work on \u2068Crew launch\u2069/u);
+    await expect(selection).toBe(
+      storyTranslator(globals)("web.goalOutlines.panel.stopPrompt", {
+        goal: "\u2068Crew launch\u2069",
+      }),
+    );
     await expect(liveClipboard.writes).toEqual([selection]);
   },
 };
@@ -1071,7 +1078,7 @@ export const DifferentFocusRequestRefused: Story = {
       page.queryByTestId("goal-confirm-achieved"),
     ).not.toBeInTheDocument();
     await expect(
-      page.queryByRole("checkbox", { name: "Pass this check" }),
+      canvasElement.querySelector("[data-proof-check]"),
     ).not.toBeInTheDocument();
   },
 };

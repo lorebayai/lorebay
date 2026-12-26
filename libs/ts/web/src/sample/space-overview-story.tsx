@@ -745,8 +745,12 @@ function OverviewStory({
     request && mayAct && assignment?.canAct && !answer && !held
       ? sampleRequestChatHint({
           request,
-          recipient: assignment.assigned,
-          reader: profile.name,
+          recipientId: assignment.assignedId,
+          readerId: assignment.access.id,
+          askerId: request.askerId,
+          authoringAgents: assignment.task?.agentId
+            ? [assignment.task.agentId]
+            : undefined,
           connections: spaceRequestConnections(
             linkSession,
             request.target.spaceId,
