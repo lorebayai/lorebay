@@ -335,11 +335,10 @@ impl McpServer {
         if !delivery_eligible(&result) {
             return result;
         }
-        let selection = explicit_agent
-            .and(caller.agent.as_ref().map(|agent| agent.id.as_str()))
-            .map_or(DeliveryAgentSource::Implicit, |agent| {
-                DeliveryAgentSource::Explicit(agent.to_owned())
-            });
+        let selection = match (explicit_agent, &caller.agent) {
+            (Some(_), Some(agent)) => DeliveryAgentSource::Explicit(agent.id.clone()),
+            _ => DeliveryAgentSource::Implicit,
+        };
         let request = DeliveryRequest::builder()
             .mode(DeliveryMode::Ordinary)
             .selection(selection)
@@ -377,6 +376,9 @@ impl McpServer {
             }
         };
         times::convert_value(&mut payload);
+        if let (None, Value::Object(start)) = (&caller.agent_session_key, &mut payload) {
+            omit_session(start);
+        }
         if let Some(content) = result
             .structured_content
             .as_mut()
@@ -451,6 +453,17 @@ impl McpServer {
         let notice = self.departure_notice(caller, &request, origin).await?;
         let (name, session) = (request.name.clone(), session.map(str::to_owned));
         let mut result = self.run_selected(tool, caller, request, target).await;
+        if session.is_none()
+            && origin == ToolOrigin::ServerBuiltIn
+            && let Ok(result) = &mut result
+        {
+            edit_answer(result, |answer| {
+                omit_session(answer);
+                if let Some(Value::Object(start)) = answer.get_mut("session_start") {
+                    omit_session(start);
+                }
+            });
+        }
         if let Ok(result) = &mut result {
             say_ids(result, &name, session.as_deref(), caller);
         }
@@ -773,14 +786,13 @@ fn say_ids(result: &mut CallToolResult, tool: &str, session: Option<&str>, calle
         }
         _ => None,
     };
-    let (Some(agent), Some(sign_in)) = (agent, caller.agent_sign_in_id.as_deref()) else {
+    let Some(agent) = agent else {
         return;
     };
-    let session = session.map_or_else(
-        || format!("session_id on every Lorebay call: the Lorebay session_id shown at this chat's start, or else {sign_in}."),
-        |session| format!("session_id {session} on every Lorebay call."),
+    let words = session.map_or_else(
+        || format!("Pass agent_id {agent} on every Lorebay call. If this chat's start showed a Lorebay session_id, pass that as session_id too; if not, leave session_id out."),
+        |session| format!("Pass agent_id {agent} and session_id {session} on every Lorebay call."),
     );
-    let words = format!("Pass agent_id {agent} and {session}");
     attach_field(result, "next_calls", serde_json::json!(words));
 }
 
@@ -808,19 +820,32 @@ fn attach_arrived(caller: &Caller, result: &mut CallToolResult, arrivals: &Arriv
         .push(ContentBlock::text(format!("{ARRIVED_HEADER}\n{words}")));
 }
 
+/// Without a named session, the shared start uses the connection's ID as its session.
+fn omit_session(start: &mut JsonObject) {
+    if let Some(Value::Object(binding)) = start.get_mut("binding") {
+        binding.remove("session");
+    }
+}
+
 fn attach_field(result: &mut CallToolResult, key: &str, value: Value) {
+    edit_answer(result, |answer| {
+        answer.insert(key.into(), value.clone());
+    });
+}
+
+fn edit_answer(result: &mut CallToolResult, edit: impl Fn(&mut JsonObject)) {
     if let Some(content) = result
         .structured_content
         .as_mut()
         .and_then(Value::as_object_mut)
     {
-        content.insert(key.into(), value.clone());
+        edit(content);
     }
     for block in &mut result.content {
         if let ContentBlock::Text(text) = block
             && let Ok(Value::Object(mut object)) = serde_json::from_str::<Value>(&text.text)
         {
-            object.insert(key.into(), value.clone());
+            edit(&mut object);
             text.text = Value::Object(object).to_string();
             break;
         }
