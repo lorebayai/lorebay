@@ -196,6 +196,7 @@ export function goalWithCrewPayment(
     request: {
       ...goal.request,
       decider: transfer.name,
+      deciderId: transfer.id,
       mayDecide: transfer.id === access.id && contentWritable(access),
     },
   };

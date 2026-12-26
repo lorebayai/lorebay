@@ -7,6 +7,7 @@ import {
   SampleRouteScope,
 } from "./sample-destination";
 import { sampleCounts } from "./frame";
+import { sampleBases } from "./ways-in";
 import { matchRoute, routePath } from "../routes";
 import { routeIsVisible } from "../shell/route-navigation";
 
@@ -367,11 +368,21 @@ function MembersScenario({
   const writable = readerRole !== "Viewer" && available;
   const authority = { name: frameViewer.name, role: readerRole, writable };
   const savedGoals =
-    linkedFindings.collection(crewPath)?.goals ?? memberState.goalRecords;
+    linkedFindings.collection(spaceId)?.goals ??
+    (crew ? memberState.goalRecords : undefined);
   function goalSourceAtHref(href: string) {
+    const route = matchRoute(new URL(href, sampleBases.web).pathname);
+    const localKey =
+      route?.id === "goal" &&
+      route.params.namespace === world.org.slug &&
+      route.params.space === spaceId
+        ? route.params.key
+        : undefined;
     return (
-      savedGoals?.find((goal) => goal.href === href) ??
-      addressedGoal(href, writable, frameViewer.name)
+      (localKey
+        ? savedGoals?.find((goal) => goal.key === localKey)
+        : undefined) ??
+      addressedGoal(href, writable, frameViewer.name, undefined, readerId)
     );
   }
   const canAdd =
@@ -1131,7 +1142,12 @@ function MembersScenario({
   function effectiveGoal(source: GoalListGoal) {
     const saved = linkedFindings.read(source) ?? source;
     return goalWithCrewPayment(
-      goalAfterMemberChange(saved, memberState, frameViewer.name),
+      goalAfterMemberChange(
+        saved,
+        memberState,
+        frameViewer.name,
+        crewAccess.id,
+      ),
       crewAccess,
       crewRequests,
     );
@@ -1205,6 +1221,7 @@ function MembersScenario({
               );
             },
             goalOwnershipCandidates(session, crewAccess),
+            crewAccess.id,
           )}
         >
           <GoalStory
@@ -1216,7 +1233,7 @@ function MembersScenario({
             recordViewer={frameViewer}
             recordFrame={memberFrame}
             onCheckRecorded={(check) => {
-              linkedFindings.save(record.href, check);
+              linkedFindings.save(record, check, readerId);
             }}
             paymentHistory={
               record.key === "G-1" ? crewRequests.payment : undefined
