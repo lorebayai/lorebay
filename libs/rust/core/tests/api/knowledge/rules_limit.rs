@@ -1,7 +1,7 @@
 use anyhow::{Result, bail};
 use lorebay_core::{
     ApprovePersonRequestOutcome, Caller, CreateStepUpInput, DisplayNameChange, KnowledgeChanges,
-    KnowledgeTarget, LibraryState, PersonRequestContent, PersonRequestSource,
+    KnowledgeTarget, LibraryState, PersonRequestContent, PersonRequestSource, StepUpTarget,
     SubmittedPersonRequest, VersionedKnowledgeTarget, approve_person_request, create_step_up,
     read_knowledge_entry, roll_back_knowledge_entry, submit_person_request,
 };
@@ -144,6 +144,7 @@ async fn confirm(f: &Fixture, caller: &Caller, proposed: &SubmittedPersonRequest
     let state = rules_state(f, Gates::default());
     let hash = &proposed.person_request.details.proposals[0].hash;
     let request_id = proposed.person_request.details.id.parse::<Uuid>()?;
+    let proposal_id = proposed.proposal_ids[0].parse::<Uuid>()?;
     state
         .run_write(async |write| {
             create_step_up(
@@ -151,9 +152,10 @@ async fn confirm(f: &Fixture, caller: &Caller, proposed: &SubmittedPersonRequest
                 caller,
                 CreateStepUpInput::builder()
                     .request_id(request_id)
-                    .decision("approve")
-                    .proposal(proposed.proposal_ids[0].as_str())
-                    .hash(hash.as_str())
+                    .target(StepUpTarget::Proposal {
+                        proposal: proposal_id,
+                        hash: hash.as_str(),
+                    })
                     .build(),
             )
             .await
