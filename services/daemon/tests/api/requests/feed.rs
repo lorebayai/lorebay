@@ -488,57 +488,34 @@ async fn seed_nested_fold_task(
     )
     .await;
     assert_eq!(created.status(), StatusCode::CREATED);
-    let task: Value = created.json().await.unwrap();
-    let key = task["task_id"].as_str().unwrap().to_owned();
+    let key = created.json::<Value>().await.unwrap()["task_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     let path = format!("{tasks_url}/{key}");
     for (version, headline) in [(1, "First pass"), (2, "Second pass")] {
-        let claimed = request(
-            server,
-            agent,
-            Method::POST,
-            &format!("{path}/claim"),
-            Value::Null,
-        )
-        .await;
-        assert_eq!(claimed.status(), StatusCode::OK);
-        let finished = request(
-            server,
-            agent,
-            Method::POST,
-            &format!("{path}/finish"),
-            json!({"state": "done", "result": {"headline": headline}}),
-        )
-        .await;
-        assert_eq!(finished.status(), StatusCode::OK);
-        let state: Value = request(server, owner, Method::GET, &path, Value::Null)
-            .await
-            .error_for_status()
-            .unwrap()
-            .json()
-            .await
+        post_ok(server, agent, &format!("{path}/claim"), Value::Null).await;
+        let finish = json!({"state": "done", "result": {"headline": headline}});
+        post_ok(server, agent, &format!("{path}/finish"), finish).await;
+        let rev = list_page(server, owner, &path, &[]).await["review_revision"]
+            .as_i64()
             .unwrap();
-        let review_revision = state["review_revision"].as_i64().unwrap();
-        let returned = request(
-            server,
-            owner,
-            Method::POST,
-            &format!("{path}/return"),
-            json!({
-                "version": version,
-                "reason": "Try again",
-                "tag": "needs_evidence",
-                "review_revision": review_revision,
-            }),
-        )
-        .await;
-        assert_eq!(
-            returned.status(),
-            StatusCode::OK,
-            "{}",
-            returned.text().await.unwrap()
-        );
+        let ret = json!({
+            "version": version, "reason": "Try again", "tag": "needs_evidence", "review_revision": rev
+        });
+        post_ok(server, owner, &format!("{path}/return"), ret).await;
     }
     key
+}
+
+async fn post_ok(server: &Server, tokens: &Value, path: &str, body: Value) {
+    let res = request(server, tokens, Method::POST, path, body).await;
+    assert_eq!(
+        res.status(),
+        StatusCode::OK,
+        "{}",
+        res.text().await.unwrap()
+    );
 }
 
 async fn setup_shared_run(server: &Server, owner: &Value) -> (Value, Value) {
@@ -591,7 +568,8 @@ async fn list_feed_shared_channel_omits_requests_arrivals_and_delivery() {
     let owner = server.tokens().await;
     let _space = create_space(&server, &owner, "Team").await;
     let (juno, run_token) = setup_shared_run(&server, &owner).await;
-    let _task = create(&server, &run_token, "team", "Shared task").await;
+    let task = create(&server, &run_token, "team", "Shared task").await;
+    let task_id = task["task_id"].as_str().unwrap().to_owned();
     let people = crate::helpers::call(&server, &run_token, "list_people", json!({})).await;
     let alice_id = people["items"][0]["id"].as_str().unwrap();
     let asked = crate::helpers::call(
@@ -608,11 +586,11 @@ async fn list_feed_shared_channel_omits_requests_arrivals_and_delivery() {
         .to_owned();
     let _ = wait_for_mcp_feed(&server, &juno, json!({"period": "today"}), |value| {
         let dump = value.to_string();
-        dump.contains("Shared task") && dump.contains("SECRET-CHANNEL-Q")
+        dump.contains(&task_id) && dump.contains("SECRET-CHANNEL-Q")
     })
     .await;
     assert_direct_feed_keeps_arrival(&server, &owner, &juno, &question_id).await;
-    assert_shared_mcp_and_http(&server, &run_token).await;
+    assert_shared_mcp_and_http(&server, &run_token, &task_id).await;
     server.stop().await;
 }
 
@@ -647,7 +625,7 @@ async fn assert_direct_feed_keeps_arrival(
     );
 }
 
-async fn assert_shared_mcp_and_http(server: &Server, run_token: &Value) {
+async fn assert_shared_mcp_and_http(server: &Server, run_token: &Value, task_id: &str) {
     let mcp_raw = crate::helpers::invoke(
         server,
         run_token,
@@ -658,10 +636,18 @@ async fn assert_shared_mcp_and_http(server: &Server, run_token: &Value) {
     .await;
     assert_eq!(mcp_raw["isError"], false, "{mcp_raw}");
     let dumped = mcp_raw.to_string();
-    assert!(dumped.contains("Shared task"), "{dumped}");
     assert!(!dumped.contains("SECRET-CHANNEL-Q"), "{dumped}");
     assert!(!dumped.contains("Arrived"), "{dumped}");
     let structured = &mcp_raw["structuredContent"];
+    assert!(
+        structured["spaces"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .flat_map(|space| space["items"].as_array().into_iter().flatten())
+            .any(|item| item["id"] == task_id),
+        "shared MCP Feed missing task {task_id}: {structured}"
+    );
     assert!(structured.get("arrived").is_none(), "{structured}");
     assert!(structured.get("space_context").is_none(), "{structured}");
     assert!(structured.get("session_start").is_none(), "{structured}");
@@ -671,18 +657,16 @@ async fn assert_shared_mcp_and_http(server: &Server, run_token: &Value) {
         "{structured}"
     );
 
-    let http_res = request(
-        server,
-        run_token,
-        Method::GET,
-        &namespace_path("/feed"),
-        Value::Null,
-    )
-    .await;
-    assert_eq!(http_res.status(), StatusCode::OK);
-    let http_body: Value = http_res.json().await.unwrap();
+    let http_body = list_page(server, run_token, &namespace_path("/feed"), &[]).await;
     let http_dumped = http_body.to_string();
-    assert!(http_dumped.contains("Shared task"), "{http_dumped}");
+    assert!(
+        http_body["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|item| item["record"]["id"] == task_id),
+        "shared HTTP Feed missing task {task_id}: {http_body}"
+    );
     assert!(!http_dumped.contains("SECRET-CHANNEL-Q"), "{http_dumped}");
     assert!(http_body.get("space_context").is_none(), "{http_body}");
     assert!(http_body.get("session_start").is_none(), "{http_body}");

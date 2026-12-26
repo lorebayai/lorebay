@@ -518,6 +518,48 @@ pub(super) async fn check_people_filters(
     Ok(())
 }
 
+fn finish_page(
+    (namespace, space): (NamespaceIdentity, Option<FeedIdentity>),
+    items: Vec<(FeedKey, FeedCard)>,
+    (total, shared_channel): (usize, bool),
+    next: Option<FeedKey>,
+    page: &FeedPageRequest,
+) -> Result<FeedPage, FeedError> {
+    let next = if let Some((&((ms, id), _), (next_ms, _))) = items.last().zip(next) {
+        let second = ms.div_euclid(1000) * 1000;
+        let timestamp = if second > next_ms { second } else { ms };
+        let at = DateTime::from_timestamp_millis(timestamp)
+            .ok_or_else(|| anyhow::anyhow!("Feed position is outside the timestamp range"))?
+            .to_rfc3339_opts(
+                if second > next_ms {
+                    SecondsFormat::Secs
+                } else {
+                    SecondsFormat::Millis
+                },
+                true,
+            );
+        let before = FeedBefore {
+            at,
+            card: (ms == next_ms).then_some(id),
+        };
+        Some((page.feed_cursor((ms, id), total)?, before))
+    } else {
+        None
+    };
+    let (next_cursor, next_before) = next.map_or((None, None), |(cursor, before)| {
+        (Some(cursor), Some(before))
+    });
+    Ok(FeedPage {
+        namespace,
+        space,
+        items: items.into_iter().map(|(_, item)| item).collect(),
+        total,
+        next_cursor,
+        next_before,
+        shared_channel,
+    })
+}
+
 #[cfg(test)]
 mod cursor_tests {
     use super::*;
@@ -559,46 +601,4 @@ mod cursor_tests {
             Some(goal_id.to_string()).as_deref()
         );
     }
-}
-
-fn finish_page(
-    (namespace, space): (NamespaceIdentity, Option<FeedIdentity>),
-    items: Vec<(FeedKey, FeedCard)>,
-    (total, shared_channel): (usize, bool),
-    next: Option<FeedKey>,
-    page: &FeedPageRequest,
-) -> Result<FeedPage, FeedError> {
-    let next = if let Some((&((ms, id), _), (next_ms, _))) = items.last().zip(next) {
-        let second = ms.div_euclid(1000) * 1000;
-        let timestamp = if second > next_ms { second } else { ms };
-        let at = DateTime::from_timestamp_millis(timestamp)
-            .ok_or_else(|| anyhow::anyhow!("Feed position is outside the timestamp range"))?
-            .to_rfc3339_opts(
-                if second > next_ms {
-                    SecondsFormat::Secs
-                } else {
-                    SecondsFormat::Millis
-                },
-                true,
-            );
-        let before = FeedBefore {
-            at,
-            card: (ms == next_ms).then_some(id),
-        };
-        Some((page.feed_cursor((ms, id), total)?, before))
-    } else {
-        None
-    };
-    let (next_cursor, next_before) = next.map_or((None, None), |(cursor, before)| {
-        (Some(cursor), Some(before))
-    });
-    Ok(FeedPage {
-        namespace,
-        space,
-        items: items.into_iter().map(|(_, item)| item).collect(),
-        total,
-        next_cursor,
-        next_before,
-        shared_channel,
-    })
 }

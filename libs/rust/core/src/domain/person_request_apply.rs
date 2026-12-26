@@ -112,18 +112,25 @@ pub async fn approve_person_request(
         (WriteOperation::ApprovePersonRequest, None, quote),
     )
     .await?;
-    let (entry, spent_step_up) =
+    let (entry, spent_step_up, before_rule) =
         match apply_bound_proposal(write, caller, (&parent, &model), entry, &hash).await? {
             BoundProposalApply::Applied {
                 entry,
                 spent_step_up,
-            } => (entry, spent_step_up),
+                before_rule,
+            } => (entry, spent_step_up, before_rule),
             BoundProposalApply::Waiting(wait) => {
                 return Ok(ApprovePersonRequestOutcome::Waiting(wait));
             }
         };
-    let (decision, removed_words) =
-        persist_approval(write, caller, (&parent, model), &entry, relay.as_ref()).await?;
+    let (decision, removed_words) = persist_approval(
+        write,
+        caller,
+        (&parent, model),
+        (&entry, before_rule),
+        relay.as_ref(),
+    )
+    .await?;
     let request = finish_decision(
         write,
         caller,
@@ -143,7 +150,7 @@ fn record_approval(
     caller: &Caller,
     parent: &person_request::Model,
     (entry, version_id): (&entry::Model, Uuid),
-    (decision, action, removed, relayed, proposer): (Uuid, String, bool, bool, Uuid),
+    fact: ApprovalFact,
 ) {
     let mut refs = object_refs("knowledge", entry.id, Some(entry.space_id));
     refs.version = entry.latest_version;
@@ -152,15 +159,15 @@ fn record_approval(
     }
     let operation = WriteOperation::ApprovePersonRequest;
     let mut metadata = BTreeMap::from([
-        ("decision".into(), json!(decision)),
+        ("decision".into(), json!(fact.decision)),
         ("request".into(), json!(parent.id)),
         ("version_id".into(), json!(version_id)),
-        ("action".into(), json!(action)),
-        ("relayed".into(), json!(relayed)),
+        ("action".into(), json!(fact.action)),
+        ("relayed".into(), json!(fact.relayed)),
         ("edited".into(), json!(false)),
         ("task_id".into(), json!(parent.from_task_id)),
     ]);
-    if removed {
+    if fact.removed {
         write.record_kind_metadata(
             operation,
             KNOWLEDGE_REMOVED,
@@ -168,13 +175,26 @@ fn record_approval(
             (vec![refs.clone()], metadata.clone()),
         );
     }
-    name_proposer(&mut metadata, caller, (proposer, parent));
+    metadata.insert("replaces_content".into(), json!(fact.replaces_content));
+    metadata.insert("before".into(), json!({"rule": fact.before_rule}));
+    metadata.insert("after".into(), json!({"rule": entry.rule}));
+    name_proposer(&mut metadata, caller, (fact.proposer, parent));
     write.record_kind_metadata(
         operation,
         KNOWLEDGE_APPROVED,
         &caller.tenant_id,
         (vec![refs], metadata),
     );
+}
+
+struct ApprovalFact {
+    decision: Uuid,
+    action: String,
+    removed: bool,
+    relayed: bool,
+    proposer: Uuid,
+    replaces_content: bool,
+    before_rule: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -1106,6 +1126,7 @@ enum BoundProposalApply {
     Applied {
         entry: entry::Model,
         spent_step_up: bool,
+        before_rule: bool,
     },
     Waiting(StepUpWait),
 }
@@ -1186,6 +1207,7 @@ async fn apply_bound_proposal(
     Ok(BoundProposalApply::Applied {
         entry,
         spent_step_up,
+        before_rule,
     })
 }
 
@@ -1461,11 +1483,12 @@ async fn persist_approval(
     write: &mut Write<'_>,
     caller: &Caller,
     (parent, model): (&person_request::Model, proposal::Model),
-    entry: &entry::Model,
+    (entry, before_rule): (&entry::Model, bool),
     relay: Option<&RelayContext>,
 ) -> Result<((Uuid, DateTimeWithTimeZone), Vec<String>), PersonRequestError> {
     let version = latest(write.transaction(), entry).await?;
     let removed = model.action == "delete" && model.base_version != entry.latest_version;
+    let replaces_content = model.new_content.is_some() || model.new_summary.is_some();
     let action = model.action.clone();
     let (proposal_id, proposer) = (model.id, model.requested_by);
     let decision = save_decision(write.transaction(), caller, model, "approved", None).await?;
@@ -1493,7 +1516,15 @@ async fn persist_approval(
         caller,
         parent,
         (entry, version.id),
-        (decision.0, action, removed, relay.is_some(), proposer),
+        ApprovalFact {
+            decision: decision.0,
+            action,
+            removed,
+            relayed: relay.is_some(),
+            proposer,
+            replaces_content,
+            before_rule,
+        },
     );
     Ok((decision, removed_words))
 }

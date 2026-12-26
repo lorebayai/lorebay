@@ -587,6 +587,7 @@ fn change_values(event: &Event) -> Value {
             "edited",
             "kind",
             "relayed",
+            "replaces_content",
             "request",
             "verdict",
             "before",
@@ -608,7 +609,7 @@ fn change_values(event: &Event) -> Value {
                     *value,
                     "at_risk" | "off_track" | "not_checked" | "claimed_pass" | "failed" | "passed"
                 ))?),
-                "edited" | "relayed" => json!(input.as_bool()?),
+                "edited" | "relayed" | "replaces_content" => json!(input.as_bool()?),
                 "before" | "after" => json!({"rule": input.get("rule")?.as_bool()?}),
                 "action" => json!(
                     input

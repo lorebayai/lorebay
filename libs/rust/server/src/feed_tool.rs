@@ -716,7 +716,7 @@ mod tests {
             short_link: Some("http://127.0.0.1:8080/k/abc".into()),
         };
         let target = ("goal", "alpha", "http://127.0.0.1:8080/team/alpha");
-        let task_about = pick_about(&[task.clone()], &ctx, target).unwrap();
+        let task_about = pick_about(from_ref(&task), &ctx, target).unwrap();
         assert_eq!(task_about.kind, "task");
         assert_eq!(task_about.id, "task-1");
         assert_eq!(task_about.key.as_deref(), Some("T-1"));
@@ -724,26 +724,19 @@ mod tests {
             task_about.link.as_deref(),
             Some("http://127.0.0.1:8080/team/alpha/tasks/T-1")
         );
+        assert!(
+            pick_about(
+                from_ref(&task),
+                &ctx,
+                ("space", "alpha", "http://127.0.0.1:8080/team/alpha"),
+            )
+            .is_none()
+        );
         let preferred = pick_about(&[task, knowledge], &ctx, target).unwrap();
         assert_eq!(preferred.kind, "knowledge");
         assert_eq!(
             preferred.link.as_deref(),
             Some("http://127.0.0.1:8080/k/abc")
-        );
-        assert!(
-            pick_about(
-                &[FeedRecord {
-                    kind: "task".into(),
-                    id: "task-1".into(),
-                    key: Some("T-1".into()),
-                    path: None,
-                    version: None,
-                    short_link: None,
-                }],
-                &ctx,
-                ("space", "alpha", "http://127.0.0.1:8080/team/alpha"),
-            )
-            .is_none()
         );
     }
 }
