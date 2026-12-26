@@ -40,14 +40,14 @@ pub(super) async fn send(
 ) -> Result<Value> {
     let write = WriteKey::begin(&session.store, &session.sign_in, digest).await?;
     let report = if request.get("spend").is_some() {
-        request.get_mut("spend")
+        request.get_mut("spend").and_then(Value::as_object_mut)
     } else if request.get("amount").is_some() {
-        Some(&mut request)
+        request.as_object_mut()
     } else {
         None
     };
     if let Some(report) = report
-        && report.get("as_of").is_none()
+        && !report.contains_key("as_of")
     {
         let (seconds, nanos) = write
             .key
@@ -65,7 +65,7 @@ pub(super) async fn send(
                     "The pending write has an invalid report time.",
                 )
             })?;
-        report["as_of"] = json!(at.to_rfc3339());
+        report.insert("as_of".into(), json!(at.to_rfc3339()));
     }
     let result = Http::new()?
         .authorized_keyed(session, target, Some(&request), &write)
