@@ -484,29 +484,7 @@ async fn rank_space(
     requested: Option<&HashMap<Uuid, RequestedCard>>,
     (boundary, limit, skip_total): (Option<FeedKey>, usize, bool),
 ) -> Result<(usize, Vec<FeedKey>), FeedError> {
-    let mut cards = live_cards(access.tenant).filter(D::SpaceId.eq(space.identity.id));
-    if let Some(goal) = space.goal {
-        cards = cards
-            .filter(D::AnchorKind.eq("goal"))
-            .filter(D::AnchorId.eq(goal));
-    }
-    if let Some(ids) = requested {
-        cards = cards.filter(
-            D::Id.is_in(
-                ids.iter()
-                    .filter(|(_, card)| card.space == space.identity.id)
-                    .map(|(&id, _)| id),
-            ),
-        );
-    }
-    if let Some(since) = filters.since {
-        cards = cards.filter(D::LastAt.gte(since.fixed_offset()));
-    }
-    if let Some((start, end)) = filters.within {
-        cards = cards
-            .filter(D::LastAt.gte(start.fixed_offset()))
-            .filter(D::FirstAt.lt(end.fixed_offset()));
-    }
+    let cards = space_cards(access.tenant, space, filters, requested);
     let mut best = BinaryHeap::new();
     let mut total = 0;
     let mut after = None;
@@ -544,6 +522,38 @@ async fn rank_space(
             .map(|Reverse(key)| key)
             .collect(),
     ))
+}
+
+fn space_cards(
+    tenant: Uuid,
+    space: &FeedSpace,
+    filters: &FeedFilters,
+    requested: Option<&HashMap<Uuid, RequestedCard>>,
+) -> Select<card::Entity> {
+    let mut cards = live_cards(tenant).filter(D::SpaceId.eq(space.identity.id));
+    if let Some(goal) = space.goal {
+        cards = cards
+            .filter(D::AnchorKind.eq("goal"))
+            .filter(D::AnchorId.eq(goal));
+    }
+    if let Some(ids) = requested {
+        cards = cards.filter(
+            D::Id.is_in(
+                ids.iter()
+                    .filter(|(_, card)| card.space == space.identity.id)
+                    .map(|(&id, _)| id),
+            ),
+        );
+    }
+    if let Some(since) = filters.since {
+        cards = cards.filter(D::LastAt.gte(since.fixed_offset()));
+    }
+    if let Some((start, end)) = filters.within {
+        cards = cards
+            .filter(D::LastAt.gte(start.fixed_offset()))
+            .filter(D::FirstAt.lt(end.fixed_offset()));
+    }
+    cards
 }
 
 async fn seek_cards(

@@ -3749,8 +3749,12 @@ async fn create_and_remove_guide(fixture: &Fixture) {
         })
         .await
         .unwrap();
+    assert!(
+        matches!(outcome, lorebay_core::KnowledgeWriteOutcome::Direct(_)),
+        "expected direct knowledge write"
+    );
     let lorebay_core::KnowledgeWriteOutcome::Direct(entry) = outcome else {
-        panic!("expected direct knowledge write");
+        return;
     };
     let target =
         VersionedKnowledgeTarget::new(KnowledgeTarget::from_reference(entry.entry.id).unwrap(), 1)

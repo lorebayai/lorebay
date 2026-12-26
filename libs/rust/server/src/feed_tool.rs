@@ -359,9 +359,10 @@ fn build_notes(
     notes
 }
 
+type SpaceGroup = (SpaceItem, HashMap<(String, String), RecordItem>);
+
 fn shape_spaces(cards: &[FeedCard], ctx: &ShapeContext<'_>) -> Vec<SpaceItem> {
-    let mut spaces: BTreeMap<Uuid, (SpaceItem, HashMap<(String, String), RecordItem>)> =
-        BTreeMap::new();
+    let mut spaces: BTreeMap<Uuid, SpaceGroup> = BTreeMap::new();
     for card in cards {
         let space_link = space_address(ctx.web_base, ctx.namespace_slug, &card.space.slug);
         let entry = spaces.entry(card.space.id).or_insert_with(|| {
