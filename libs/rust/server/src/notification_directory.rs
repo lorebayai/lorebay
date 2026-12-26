@@ -14,25 +14,27 @@ use lorebay_auth::{
     personal_tenants_in, previous_account_addresses_in, sign_in_names_in,
 };
 use lorebay_core::{
-    Caller, CallerPolicy, FactsReader, IdenticalQuestionAsk, NotificationObjectKind,
+    Caller, CallerPolicy, FactsReader, IdenticalQuestionAsk, InboxTask, NotificationObjectKind,
     NotificationReadCandidate, NotificationReadDecision, RequestNotificationFacts,
     RequestNotificationRead, TenantKind, active_tenant_links_in, identical_questions_in,
-    moment_facts, namespace_name, notification_names_in, qualified_agent_name,
-    read_comment_notifications_in, read_notifications_in, request_notifications_in,
+    inbox_scope_in, moment_facts, notification_names_in, read_comment_notifications_in,
+    read_inbox_records_by_policy, read_notifications_in, request_notifications_in,
     savable_exports_in, space_paths_in, waiting_agent_sponsors_in,
 };
 use lorebay_database::{Database, begin_read};
-use lorebay_messages::{AccountLanguage, Catalogs};
+use lorebay_messages::{AccountLanguage, Catalogs, Value, message};
 use lorebay_notifications::{
     AccountEmailRead, AccountEmailState, AccountStop, CommentNoticeFacts, CurrentNotification,
     EXPORT_READY_TYPE_KEY, EmailLookup, IdenticalAsk, NotificationCandidate, NotificationFacts,
     NotificationReadKind, NotificationReader, NotificationSource, RecipientDirectory,
-    RelayDecision, RenderedText, RequestFacts,
+    RelayDecision, RenderedText, RequestFacts, personal_org, qualified_agent,
 };
 use lorebay_storage::{ErasureCause, Scope, ScopeKind, covering_tombstones};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction};
 use url::Url;
 use uuid::Uuid;
+
+use crate::messages;
 
 const COMMENT_TYPE_KEY: &str = "comments.mentioned";
 
@@ -118,7 +120,7 @@ impl ServerNotificationDirectory {
                     };
                     CurrentNotification::Ready(
                         NotificationFacts::builder()
-                            .names(read.names)
+                            .names(as_values(read.names))
                             .comment(Some(Box::new(facts)))
                             .build(),
                     )
@@ -150,7 +152,8 @@ impl ServerNotificationDirectory {
         Ok(candidates
             .iter()
             .map(|candidate| {
-                let found = export(candidate).and_then(|id| Some((id, names.get(&id)?.clone())));
+                let found =
+                    export(candidate).and_then(|id| Some((id, export_name(names.get(&id)?))));
                 let current = found.map_or(CurrentNotification::Denied, |named| {
                     CurrentNotification::Ready(
                         NotificationFacts::builder()
@@ -317,6 +320,35 @@ impl RecipientDirectory for ServerNotificationDirectory {
         Box::pin(async move { self.read_on(tx, r, cands).await })
     }
 
+    fn read_digest_tasks<'a>(
+        &'a self,
+        reader: &'a NotificationReader,
+        records: &'a [Uuid],
+    ) -> BoxFuture<'a, Result<HashMap<Uuid, InboxTask>>> {
+        Box::pin(async move {
+            if records.is_empty() {
+                return Ok(HashMap::new());
+            }
+            let tx = begin_read(self.db()).await?;
+            let mut tasks = HashMap::new();
+            if account_is_readable(&tx, reader).await?
+                && let Some(caller) = self.reader_caller(&tx, reader).await?
+            {
+                let scope = inbox_scope_in(&tx, &caller, &caller.tenant_id).await?;
+                tasks = read_inbox_records_by_policy(
+                    &tx,
+                    (self.policy.as_ref(), &caller),
+                    &scope,
+                    records,
+                )
+                .await?
+                .tasks;
+            }
+            tx.commit().await?;
+            Ok(tasks)
+        })
+    }
+
     fn previous_address(&self, id: Uuid) -> BoxFuture<'_, Result<Option<String>>> {
         Box::pin(async move { Ok(self.previous_addresses(&[id]).await?.remove(&id).flatten()) })
     }
@@ -360,7 +392,7 @@ impl RecipientDirectory for ServerNotificationDirectory {
         })
     }
 
-    fn names<'a>(&'a self, ids: &'a [Uuid]) -> BoxFuture<'a, Result<BTreeMap<Uuid, String>>> {
+    fn names<'a>(&'a self, ids: &'a [Uuid]) -> BoxFuture<'a, Result<BTreeMap<Uuid, Value>>> {
         Box::pin(async move {
             let mut names = notification_names_in(self.db(), ids).await?;
             let miss: Vec<_> = ids
@@ -369,6 +401,7 @@ impl RecipientDirectory for ServerNotificationDirectory {
                 .filter(|id| !names.contains_key(id))
                 .collect();
             names.extend(resolve_auth_names(self.db(), &miss).await?);
+            let mut names = as_values(names);
             word_namespaces(self.db(), [&mut names]).await?;
             Ok(names)
         })
@@ -403,7 +436,7 @@ impl RecipientDirectory for ServerNotificationDirectory {
         &'a self,
         r: &'a NotificationReader,
         eids: &'a [Uuid],
-    ) -> BoxFuture<'a, Result<HashMap<Uuid, BTreeMap<Uuid, String>>>> {
+    ) -> BoxFuture<'a, Result<HashMap<Uuid, BTreeMap<Uuid, Value>>>> {
         Box::pin(async move { moment_facts_on(self.db(), r, eids).await })
     }
 
@@ -412,7 +445,7 @@ impl RecipientDirectory for ServerNotificationDirectory {
         tx: &'a DatabaseTransaction,
         r: &'a NotificationReader,
         eids: &'a [Uuid],
-    ) -> BoxFuture<'a, Result<HashMap<Uuid, BTreeMap<Uuid, String>>>> {
+    ) -> BoxFuture<'a, Result<HashMap<Uuid, BTreeMap<Uuid, Value>>>> {
         Box::pin(async move { moment_facts_on(tx, r, eids).await })
     }
 }
@@ -698,6 +731,7 @@ fn map_request_current(
         }
     }
     let asker_id = facts.asker_agent_id.unwrap_or(facts.asker_person_id);
+    let mut names = as_values(names);
     let provenance = request_provenance(&facts, &names, reader_person_id)?;
     if let Some(agent_id) = facts.asker_agent_id {
         names.insert(agent_id, provenance.clone());
@@ -744,6 +778,7 @@ fn map_summary_current(
             names.insert(id, name.clone());
         }
     }
+    let mut names = as_values(names);
     let agent = agent_for_reader(agent_id, sponsor_id, &names, reader_person_id)?;
     names.insert(agent_id, agent);
     Some(CurrentNotification::Ready(
@@ -754,23 +789,22 @@ fn map_summary_current(
 fn agent_for_reader(
     agent_id: Uuid,
     asker_person_id: Uuid,
-    names: &BTreeMap<Uuid, String>,
+    names: &BTreeMap<Uuid, Value>,
     reader_person_id: Uuid,
-) -> Option<String> {
-    let agent = names.get(&agent_id)?;
-    let sponsor = if asker_person_id == reader_person_id {
-        None
-    } else {
-        Some(names.get(&asker_person_id)?.as_str())
-    };
-    Some(qualified_agent_name(agent, sponsor))
+) -> Option<Value> {
+    let agent = names.get(&agent_id)?.clone();
+    if asker_person_id == reader_person_id {
+        return Some(agent);
+    }
+    let person = names.get(&asker_person_id)?.clone();
+    Some(Value::Message(qualified_agent(agent, person)))
 }
 
 fn request_provenance(
     facts: &RequestNotificationFacts,
-    names: &BTreeMap<Uuid, String>,
+    names: &BTreeMap<Uuid, Value>,
     reader_person_id: Uuid,
-) -> Option<String> {
+) -> Option<Value> {
     let Some(agent_id) = facts.asker_agent_id else {
         return names.get(&facts.asker_person_id).cloned();
     };
@@ -781,7 +815,7 @@ async fn moment_facts_on<C: ConnectionTrait + Sync>(
     conn: &C,
     r: &NotificationReader,
     eids: &[Uuid],
-) -> Result<HashMap<Uuid, BTreeMap<Uuid, String>>> {
+) -> Result<HashMap<Uuid, BTreeMap<Uuid, Value>>> {
     if eids.is_empty() {
         return Ok(HashMap::new());
     }
@@ -798,7 +832,11 @@ async fn moment_facts_on<C: ConnectionTrait + Sync>(
         account_id: r.account_id,
         person_ids: Vec::from_iter(pids),
     };
-    let mut facts = moment_facts(conn, &reader, eids).await?;
+    let facts = moment_facts(conn, &reader, eids).await?;
+    let mut facts: HashMap<_, _> = facts
+        .into_iter()
+        .map(|(event, names)| (event, as_values(names)))
+        .collect();
     word_namespaces(conn, facts.values_mut()).await?;
     Ok(facts)
 }
@@ -806,7 +844,7 @@ async fn moment_facts_on<C: ConnectionTrait + Sync>(
 /// Words each Personal namespace's stored name in `maps` as answers do.
 async fn word_namespaces<'a, C: ConnectionTrait + Sync>(
     conn: &C,
-    maps: impl IntoIterator<Item = &'a mut BTreeMap<Uuid, String>>,
+    maps: impl IntoIterator<Item = &'a mut BTreeMap<Uuid, Value>>,
 ) -> Result<()> {
     let mut maps: Vec<_> = maps.into_iter().collect();
     let ids: Vec<_> = maps
@@ -816,10 +854,26 @@ async fn word_namespaces<'a, C: ConnectionTrait + Sync>(
     let personal = personal_tenants_in(conn, &ids).await?;
     for (id, name) in maps.iter_mut().flat_map(|names| names.iter_mut()) {
         if personal.contains(id) {
-            *name = namespace_name(TenantKind::Personal, mem::take(name)).name;
+            let person = mem::replace(name, Value::Text(String::new()));
+            *name = Value::Message(personal_org(person));
         }
     }
     Ok(())
+}
+
+/// Stored names as the values notices say.
+fn as_values(names: BTreeMap<Uuid, String>) -> BTreeMap<Uuid, Value> {
+    let value = |(id, name)| (id, Value::Text(name));
+    names.into_iter().map(value).collect()
+}
+
+/// What an export holds, as `savable_exports_in` answers it.
+fn export_name((kind, stored): &(TenantKind, String)) -> Value {
+    let name = Value::Text(stored.clone());
+    match kind {
+        TenantKind::Org => name,
+        TenantKind::Personal => Value::Message(personal_org(name)),
+    }
 }
 
 fn from_auth_email(state: AuthEmailState) -> AccountEmailState {
@@ -958,7 +1012,10 @@ fn map_decisions(
                 }
                 let relay = relay_decision.map(|r| {
                     let text = RenderedText {
-                        subject: r.subject.into(),
+                        subject: r.subject.map_or_else(
+                            || message!(messages, "server-relay-decision-recorded"),
+                            Into::into,
+                        ),
                         preheader: None,
                         lines: r.lines.into_iter().map(Into::into).collect(),
                         action: None,
@@ -970,7 +1027,7 @@ fn map_decisions(
                     })
                 });
                 let f = NotificationFacts::builder()
-                    .names(names)
+                    .names(as_values(names))
                     .relay_decision(relay)
                     .build();
                 CurrentNotification::Ready(f)

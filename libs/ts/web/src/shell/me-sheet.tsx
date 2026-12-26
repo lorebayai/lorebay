@@ -1,6 +1,7 @@
 "use client";
 
-import { useTranslations } from "#translator";
+import { useLocale, useTranslations } from "#translator";
+import { formats } from "@lorebay/ui/format";
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { z } from "zod";
 import { Link } from "@lorebay/ui/link";
@@ -19,32 +20,30 @@ import {
 } from "./route-navigation";
 import { SettingsSheet } from "./settings-sheet";
 
+const notificationSettingsSchema = z.object({
+  waiting_on_you: z.enum(["on", "off"]),
+  digest: z.object({
+    frequency: z.enum(["daily", "weekly", "off"]),
+    hour: z.string().regex(/^(?:[01][0-9]|2[0-3]):00$/),
+    skip_quiet_days: z.enum(["on", "off"]),
+    time_zone: z.string(),
+  }),
+  always_sent: z.string().optional(),
+});
+
 const meTabDataSchema = z.object({
   name: z.string().optional(),
+  notificationSettings: notificationSettingsSchema.optional(),
   summaries: z
     .object({
       notifications: z.string().optional(),
       sessions: z.string().optional(),
+      sessionCount: z.number().int().nonnegative().optional(),
     })
     .optional(),
 });
 
 export type MeTabData = z.output<typeof meTabDataSchema>;
-
-const themes = { light: "Light", dark: "Dark", system: "Match my device" };
-
-const meLabels: UserMenuMeLabels = {
-  navigation: "Your account",
-  agents: "My agents",
-  notifications: "Notifications",
-  appearance: "Appearance",
-  sessions: "Sign-in & security",
-  developer: "Developer",
-  help: "Help",
-  signOut: "Sign out",
-  themes,
-  themeChoices: themes,
-};
 
 const personalRoutes: Readonly<Record<keyof FramePersonalLinks, RouteId>> = {
   settings: "settings",
@@ -291,13 +290,24 @@ export function useMeSheetHistory(
   }, [enabled, routeKey]);
 }
 
+const graphemeSegmenter = new Intl.Segmenter(undefined, {
+  granularity: "grapheme",
+});
+
 function avatarInitials(name: string): string {
-  return name
-    .trim()
+  const trimmed = name.trim();
+  if (!trimmed) return "";
+  const firstGrapheme = (word: string) =>
+    graphemeSegmenter.segment(word)[Symbol.iterator]().next().value?.segment ??
+    "";
+  if (!/^[\p{Script=Latin}\p{Mark}\s'’-]+$/u.test(trimmed)) {
+    return firstGrapheme(trimmed).toUpperCase();
+  }
+  return trimmed
     .split(/\s+/u)
     .filter(Boolean)
     .slice(0, 2)
-    .map((word) => Array.from(word)[0] ?? "")
+    .map(firstGrapheme)
     .join("")
     .toUpperCase();
 }
@@ -345,6 +355,24 @@ export function MeSheet({
   onSignOut: () => void;
 }) {
   const t = useTranslations();
+  const locale = useLocale();
+  const themes = {
+    light: t("web.shell.account.themeLight"),
+    dark: t("web.shell.account.themeDark"),
+    system: t("web.shell.account.themeSystem"),
+  };
+  const meLabels: UserMenuMeLabels = {
+    navigation: t("web.shell.meSheet.navigation"),
+    agents: t("web.shell.pageNames.my_agents"),
+    notifications: t("web.shell.pageNames.settings_notifications"),
+    appearance: t("web.shell.pageNames.settings_appearance"),
+    sessions: t("web.shell.pageNames.settings_security"),
+    developer: t("web.shell.meSheet.developer"),
+    help: t("web.shell.meSheet.help"),
+    signOut: t("web.shell.account.signOut"),
+    themes,
+    themeChoices: themes,
+  };
   const [live, setLive] = useState<MeTabData>();
   const [prevOpen, setPrevOpen] = useState(open);
   const cycleRef = useRef(0);
@@ -404,19 +432,19 @@ export function MeSheet({
   if (personalLinks.tokens)
     developer.push({
       id: "tokens",
-      label: "Tokens",
+      label: t("web.shell.pageNames.settings_tokens"),
       href: personalLinks.tokens,
     });
   if (personalLinks.webhooks)
     developer.push({
       id: "webhooks",
-      label: "Webhooks",
+      label: t("web.shell.pageNames.settings_webhooks"),
       href: personalLinks.webhooks,
     });
   if (externals.includes("plugin-commands") && pluginCommandsHref)
     developer.push({
       id: "plugin-commands",
-      label: "Plugin commands",
+      label: t("web.shell.meSheet.pluginCommands"),
       href: pluginCommandsHref,
       external: true,
     });
@@ -443,10 +471,24 @@ export function MeSheet({
       </>
     ) : undefined;
   const sessionsSummary = personalLinks.sessions
-    ? (activeLive?.summaries?.sessions ?? summaries?.sessions)
+    ? activeLive?.summaries?.sessionCount !== undefined
+      ? t("web.shell.meSheet.activeBrowsers", {
+          count: activeLive.summaries.sessionCount,
+        })
+      : (activeLive?.summaries?.sessions ?? summaries?.sessions)
     : undefined;
   const notificationsSummary = personalLinks.notifications
-    ? (activeLive?.summaries?.notifications ?? summaries?.notifications)
+    ? activeLive?.notificationSettings
+      ? t("web.shell.meSheet.notificationSummary", {
+          requestEnabled: String(
+            activeLive.notificationSettings.waiting_on_you === "on",
+          ),
+          digestFrequency: activeLive.notificationSettings.digest.frequency,
+          time: formats(locale, "UTC").clockTime(
+            activeLive.notificationSettings.digest.hour,
+          ),
+        })
+      : (activeLive?.summaries?.notifications ?? summaries?.notifications)
     : undefined;
   const agentsSummary = personalLinks.agents ? summaries?.agents : undefined;
   const entries = (personalSettingsNavItems ?? []).map(
@@ -459,7 +501,7 @@ export function MeSheet({
 
   return (
     <SettingsSheet
-      title="Me"
+      title={t("web.shell.frame.me")}
       open={open}
       onOpenChange={onOpenChange}
       finalFocus={finalFocus}
@@ -472,7 +514,7 @@ export function MeSheet({
         labels={meLabels}
         settingsIndex={{
           current,
-          profileLabel: "Profile",
+          profileLabel: t("web.shell.pageNames.settings_profile"),
           profileHref: personalLinks.profile ?? "",
           appearanceHref: personalLinks.appearance,
           entries: entries.length > 0 ? entries : undefined,

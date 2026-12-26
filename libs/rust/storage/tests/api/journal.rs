@@ -11,7 +11,7 @@ use lorebay_database::Database;
 use lorebay_storage::{
     BlobStore, Erasure, ErasureCause, ErasureParts, ErasureRecord, ErasureRegistry,
     JOURNAL_ENTRY_MAX_BYTES, JournalEntry, PurgeClass, S3BlobStore, S3Config, Scope, ScopeKeys,
-    ScopeKind, StorageError, covering_tombstones, purge_functions, reapply_journal,
+    ScopeKind, StorageError, covering_tombstones, erase, purge_functions, reapply_journal,
 };
 use lorebay_testkit::object_store::{LockMode, TestObjectStore, object_store};
 use sea_orm::prelude::DateTimeWithTimeZone;
@@ -29,7 +29,8 @@ use wiremock::matchers::{body_bytes, header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use crate::erasure::support::{
-    Fixture, ObservedStore, Records, count, database_now, lose_entry, mark, scope, set_mark, until,
+    Fixture, ObservedStore, Records, count, database_now, lose_entry, mark, postgres, scope,
+    set_mark, until, write_tx,
 };
 use crate::helpers::{LogCapture, TIMEOUT, chain, journal_store, version_scopes};
 
@@ -39,6 +40,41 @@ const JOURNAL_LOCK_XML: &str = "<ObjectLockConfiguration><ObjectLockEnabled>Enab
 const PURGE_DELAY: Duration = Duration::from_secs(3);
 const MARK_LAG: Duration = Duration::from_secs(2);
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+
+#[tokio::test]
+async fn journal_mark_is_bounded_by_an_open_erasure() {
+    let fixture = Fixture::new(ScopeKind::Version, None).await;
+    let db = &fixture.db.database;
+    if !postgres(db) {
+        fixture.db.close().await;
+        return;
+    }
+    let server = MockServer::start().await;
+    let store = accepted_journal_store(&server).await;
+    server.reset().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(
+            "<ListVersionsResult><IsTruncated>false</IsTruncated></ListVersionsResult>",
+            "application/xml",
+        ))
+        .mount(&server)
+        .await;
+    let before = database_now(db).await - DAY;
+    set_mark(db, before).await;
+    let tx = write_tx(db).await;
+    let held_mark = database_now(&tx).await - MARK_LAG;
+    erase(&tx, &fixture.registry, &[], &parts()).await.unwrap();
+    reapply_journal(&fixture.db.runtime, &store, &fixture.registry)
+        .await
+        .unwrap();
+    assert_eq!(mark(db).await, held_mark);
+    tx.rollback().await.unwrap();
+    reapply_journal(&fixture.db.runtime, &store, &fixture.registry)
+        .await
+        .unwrap();
+    assert_mark_advanced(db, held_mark).await;
+    fixture.db.close().await;
+}
 
 #[tokio::test]
 async fn erasure_is_journaled_before_it_answers() {

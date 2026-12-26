@@ -16,13 +16,13 @@ use futures_util::stream::BoxStream;
 use futures_util::{FutureExt, StreamExt};
 use lorebay_core::{
     Actor, ActorChannel, ActorKind, Applied, ChangeConsumer, Event, EventWake, FactsReader,
-    HandlerFailure, Hint, LiveBus, LiveBusCapabilities, LiveMessage, LogConsumerJob, LogHandler,
-    Presence, Scope, UNSUPPORTED_VERSION, moment_facts, parked_events,
+    HandlerFailure, Hint, InboxTask, LiveBus, LiveBusCapabilities, LiveMessage, LogConsumerJob,
+    LogHandler, Presence, Scope, UNSUPPORTED_VERSION, moment_facts, parked_events,
 };
 use lorebay_database::{Database, DatabaseTimeout};
 use lorebay_jobs::{JobRunner, RunningJobs};
 use lorebay_live::InProcessLiveBus;
-use lorebay_messages::AccountLanguage;
+use lorebay_messages::{AccountLanguage, Value as MessageValue};
 use lorebay_notifications::{
     AccountEmailRead, AccountEmailState, AccountStop, CurrentNotification, EmailLookup, EmailPace,
     EmailRule, IdenticalAsk, InboxQuery, NOTIFICATIONS_CONSUMER, NoNotifier, NotificationCandidate,
@@ -38,8 +38,8 @@ use tokio::time::timeout;
 use uuid::Uuid;
 
 use super::helpers::{
-    CapturingNotifier, TestDatabase, WAIT, append_positioned, moment, released, seed_directory,
-    take_hints, until, with_database,
+    CapturingNotifier, TestDatabase, WAIT, append_positioned, moment, moment_values, released,
+    seed_directory, take_hints, until, values, with_database,
 };
 
 #[tokio::test]
@@ -229,6 +229,7 @@ pub(super) struct Directory {
     pub unavailable_reader: Arc<RwLock<Option<Uuid>>>,
     pub unavailable_kept_reader: Arc<RwLock<Option<Uuid>>>,
     pub current_digest: HashMap<(Uuid, Uuid), CurrentNotification>,
+    pub digest_tasks: HashMap<(Uuid, Uuid), InboxTask>,
     pub summaries: HashMap<(Uuid, Uuid), CurrentNotification>,
     pub digest_scopes: HashMap<(Uuid, Uuid), CurrentNotification>,
     pub previous: HashMap<Uuid, String>,
@@ -246,6 +247,20 @@ pub(super) struct Directory {
 }
 
 impl RecipientDirectory for Directory {
+    fn read_digest_tasks<'a>(
+        &'a self,
+        reader: &'a NotificationReader,
+        records: &'a [Uuid],
+    ) -> BoxFuture<'a, Result<HashMap<Uuid, InboxTask>>> {
+        let tasks = records.iter().filter_map(|&id| {
+            self.digest_tasks
+                .get(&(reader.account_id, id))
+                .cloned()
+                .map(|task| (id, task))
+        });
+        Box::pin(ready(Ok(tasks.collect())))
+    }
+
     fn accounts<'a>(
         &'a self,
         _tenant: Uuid,
@@ -416,8 +431,9 @@ impl RecipientDirectory for Directory {
         Box::pin(ready(Ok(select(&self.memberships, accounts))))
     }
 
-    fn names<'a>(&'a self, ids: &'a [Uuid]) -> BoxFuture<'a, Result<BTreeMap<Uuid, String>>> {
-        let names = select_locked(&self.names, ids).map(|names| names.into_iter().collect());
+    fn names<'a>(&'a self, ids: &'a [Uuid]) -> BoxFuture<'a, Result<BTreeMap<Uuid, MessageValue>>> {
+        let names =
+            select_locked(&self.names, ids).map(|names| values(names.into_iter().collect()));
         Box::pin(ready(names))
     }
 
@@ -452,7 +468,7 @@ impl RecipientDirectory for Directory {
         &'a self,
         reader: &'a NotificationReader,
         event_ids: &'a [Uuid],
-    ) -> BoxFuture<'a, Result<HashMap<Uuid, BTreeMap<Uuid, String>>>> {
+    ) -> BoxFuture<'a, Result<HashMap<Uuid, BTreeMap<Uuid, MessageValue>>>> {
         let unavailable = match self.unavailable_kept_reader.read() {
             Ok(account) => *account,
             Err(error) => return Box::pin(ready(Err(anyhow::anyhow!("{error}")))),
@@ -461,7 +477,7 @@ impl RecipientDirectory for Directory {
             return Box::pin(ready(Err(anyhow::anyhow!("kept facts read unavailable"))));
         }
         let Some(database) = &self.database else {
-            return Box::pin(ready(Ok(select(&self.kept, event_ids))));
+            return Box::pin(ready(Ok(moment_values(select(&self.kept, event_ids)))));
         };
         let person_ids = self
             .accounts
@@ -473,9 +489,10 @@ impl RecipientDirectory for Directory {
             account_id: reader.account_id,
             person_ids,
         };
-        Box::pin(
-            async move { Ok(moment_facts(database.connection(), &recipient, event_ids).await?) },
-        )
+        Box::pin(async move {
+            let facts = moment_facts(database.connection(), &recipient, event_ids).await?;
+            Ok(moment_values(facts))
+        })
     }
 }
 

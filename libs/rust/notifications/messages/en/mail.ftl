@@ -34,6 +34,22 @@ notifications-why-waiting = You're receiving this email because of your Waiting 
 notifications-unsubscribe-digest = Unsubscribe from Summary email
 notifications-unsubscribe-waiting = Unsubscribe from Waiting on you email
 notifications-manage = Manage email notifications
+# The footer of request and reminder mail; $kind is the request's kind.
+notifications-why-request = { $kind ->
+        [achievement] Sent because this achievement waits on you in { $namespace }.
+        [approval] Sent because this approval waits on you in { $namespace }.
+        [blocked_goal] Sent because this blocked goal waits on you in { $namespace }.
+        [ownership] Sent because this ownership waits on you in { $namespace }.
+        [proposal] Sent because this proposal waits on you in { $namespace }.
+        [question] Sent because this question waits on you in { $namespace }.
+        [result] Sent because this result waits on you in { $namespace }.
+       *[other] Sent because this request waits on you in { $namespace }.
+    }
+notifications-why-request-chat = Answer on the page or in your own agent's chat.
+# The footer of a relay copy.
+notifications-relay-not-me = Not you? Open it and choose Not me.
+notifications-relay-always = Lorebay always sends this copy.
+notifications-why-relay = You're receiving this email because it's a copy of what your agent decided for you.
 
 # Account security notices.
 notifications-account-email-changed = Your Lorebay email address changed
@@ -74,6 +90,8 @@ notifications-your-tool = your tool
 # An agent named with its person, for a reader who is someone else.
 notifications-agent-of = { $person }'s { $agent }
 notifications-agent-of-unnamed = { $person }'s agent
+# A person's own org.
+notifications-personal-org = { $person }'s org
 
 # Notices' buttons and the sentences beside them.
 notifications-open = Open { $name }
@@ -169,13 +187,34 @@ notifications-org-removed-canceled-untitled = { $count ->
     }
 
 # Task notices. $task is its key, or its title in a digest.
-notifications-task-delivered = { $agent } delivered a result on { $task } · { $space }
-notifications-task-failed = { $agent }'s { $task } failed · { $space }
-notifications-task-canceled = { $actor } canceled { $agent }'s { $task } · { $space }
-notifications-result-accepted = { $decider } accepted { $agent }'s result v{ $version } on { $task } · { $space }
-notifications-result-accepted-own = { $decider } accepted { $agent }'s result v{ $version } on { $task } · { $decider }'s own agent's work · { $space }
-notifications-result-changes-requested = { $decider } requested changes on { $agent }'s result v{ $version } on { $task } · { $space }
-notifications-result-declined = { $decider } declined { $agent }'s result v{ $version } on { $task } · { $space }
+notifications-task-delivered = { $form ->
+        [activity] { $agent } delivered a result · { $space }
+       *[sentence] { $agent } delivered a result on { $task } · { $space }
+    }
+notifications-task-failed = { $form ->
+        [activity] { $agent }’s task failed · { $space }
+       *[sentence] { $agent }'s { $task } failed · { $space }
+    }
+notifications-task-canceled = { $form ->
+        [activity] { $actor } canceled { $agent }’s task · { $space }
+       *[sentence] { $actor } canceled { $agent }'s { $task } · { $space }
+    }
+notifications-result-accepted = { $form ->
+        [activity] { $decider } accepted { $agent }'s result v{ $version } · { $space }
+       *[sentence] { $decider } accepted { $agent }'s result v{ $version } on { $task } · { $space }
+    }
+notifications-result-accepted-own = { $form ->
+        [activity] { $decider } accepted { $agent }'s result v{ $version } · { $decider }'s own agent's work · { $space }
+       *[sentence] { $decider } accepted { $agent }'s result v{ $version } on { $task } · { $decider }'s own agent's work · { $space }
+    }
+notifications-result-changes-requested = { $form ->
+        [activity] { $decider } requested changes on { $agent }'s result v{ $version } · { $space }
+       *[sentence] { $decider } requested changes on { $agent }'s result v{ $version } on { $task } · { $space }
+    }
+notifications-result-declined = { $form ->
+        [activity] { $decider } declined { $agent }'s result v{ $version } · { $space }
+       *[sentence] { $decider } declined { $agent }'s result v{ $version } on { $task } · { $space }
+    }
 
 # Knowledge notices, to a proposal's proposer.
 notifications-proposal-erased = A notice about a proposed change was erased · { $space }
@@ -215,3 +254,214 @@ notifications-comment-removed = Removed
 notifications-comment-removed-on = Removed · { $date }
 notifications-comment-removed-by = Removed by { $name } · { $date }
 notifications-comment-quote = “{ $quote }”
+
+# Request and reminder mail. $title names what a request is on, and $place its space or org.
+notifications-a-space = a space
+notifications-your-org = your org
+notifications-request-question = { $asker } asks you: "{ $words }"
+notifications-request-question-place = { $asker } asks you: "{ $words }" · { $place }
+notifications-request-question-target = { $asker } asks you: "{ $words }" · { $title } · { $place }
+notifications-request-approval = { $asker } asks you to approve: { $words }
+notifications-request-approval-place = { $asker } asks you to approve: { $words } · { $place }
+notifications-request-approval-target = { $asker } asks you to approve: { $words } · { $title } · { $place }
+notifications-request-unblock-place = { $asker } asks you to unblock { $place }: "{ $words }"
+notifications-request-unblock-target = { $asker } asks you to unblock { $title }: "{ $words }"
+notifications-request-unblock-target-place = { $asker } asks you to unblock { $title }: "{ $words }" · { $place }
+# $kind is the request's kind, which picks the sentence.
+notifications-request-handed-off = { $kind ->
+        [achievement] { $actor } handed you { $asker }'s achievement
+        [approval] { $actor } handed you { $asker }'s approval
+        [blocked_goal] { $actor } handed you { $asker }'s blocked goal
+        [ownership] { $actor } handed you { $asker }'s ownership
+        [proposal] { $actor } handed you { $asker }'s proposal
+        [question] { $actor } handed you { $asker }'s question
+        [result] { $actor } handed you { $asker }'s result
+       *[other] { $actor } handed you { $asker }'s request
+    }
+notifications-request-handed-off-place = { $kind ->
+        [achievement] { $actor } handed you { $asker }'s achievement on { $place }
+        [approval] { $actor } handed you { $asker }'s approval on { $place }
+        [blocked_goal] { $actor } handed you { $asker }'s blocked goal on { $place }
+        [ownership] { $actor } handed you { $asker }'s ownership on { $place }
+        [proposal] { $actor } handed you { $asker }'s proposal on { $place }
+        [question] { $actor } handed you { $asker }'s question on { $place }
+        [result] { $actor } handed you { $asker }'s result on { $place }
+       *[other] { $actor } handed you { $asker }'s request on { $place }
+    }
+notifications-request-handed-off-target = { $kind ->
+        [achievement] { $actor } handed you { $asker }'s achievement on { $title } · { $place }
+        [approval] { $actor } handed you { $asker }'s approval on { $title } · { $place }
+        [blocked_goal] { $actor } handed you { $asker }'s blocked goal on { $title } · { $place }
+        [ownership] { $actor } handed you { $asker }'s ownership on { $title } · { $place }
+        [proposal] { $actor } handed you { $asker }'s proposal on { $title } · { $place }
+        [question] { $actor } handed you { $asker }'s question on { $title } · { $place }
+        [result] { $actor } handed you { $asker }'s result on { $title } · { $place }
+       *[other] { $actor } handed you { $asker }'s request on { $title } · { $place }
+    }
+notifications-request-reassigned = { $kind ->
+        [achievement] { $actor } reassigned you { $asker }'s achievement
+        [approval] { $actor } reassigned you { $asker }'s approval
+        [blocked_goal] { $actor } reassigned you { $asker }'s blocked goal
+        [ownership] { $actor } reassigned you { $asker }'s ownership
+        [proposal] { $actor } reassigned you { $asker }'s proposal
+        [question] { $actor } reassigned you { $asker }'s question
+        [result] { $actor } reassigned you { $asker }'s result
+       *[other] { $actor } reassigned you { $asker }'s request
+    }
+notifications-request-reassigned-place = { $kind ->
+        [achievement] { $actor } reassigned you { $asker }'s achievement on { $place }
+        [approval] { $actor } reassigned you { $asker }'s approval on { $place }
+        [blocked_goal] { $actor } reassigned you { $asker }'s blocked goal on { $place }
+        [ownership] { $actor } reassigned you { $asker }'s ownership on { $place }
+        [proposal] { $actor } reassigned you { $asker }'s proposal on { $place }
+        [question] { $actor } reassigned you { $asker }'s question on { $place }
+        [result] { $actor } reassigned you { $asker }'s result on { $place }
+       *[other] { $actor } reassigned you { $asker }'s request on { $place }
+    }
+notifications-request-reassigned-target = { $kind ->
+        [achievement] { $actor } reassigned you { $asker }'s achievement on { $title } · { $place }
+        [approval] { $actor } reassigned you { $asker }'s approval on { $title } · { $place }
+        [blocked_goal] { $actor } reassigned you { $asker }'s blocked goal on { $title } · { $place }
+        [ownership] { $actor } reassigned you { $asker }'s ownership on { $title } · { $place }
+        [proposal] { $actor } reassigned you { $asker }'s proposal on { $title } · { $place }
+        [question] { $actor } reassigned you { $asker }'s question on { $title } · { $place }
+        [result] { $actor } reassigned you { $asker }'s result on { $title } · { $place }
+       *[other] { $actor } reassigned you { $asker }'s request on { $title } · { $place }
+    }
+notifications-request-passed-on = { $kind ->
+        [achievement] { $asker }'s achievement passed to you from { $from }
+        [approval] { $asker }'s approval passed to you from { $from }
+        [blocked_goal] { $asker }'s blocked goal passed to you from { $from }
+        [ownership] { $asker }'s ownership passed to you from { $from }
+        [proposal] { $asker }'s proposal passed to you from { $from }
+        [question] { $asker }'s question passed to you from { $from }
+        [result] { $asker }'s result passed to you from { $from }
+       *[other] { $asker }'s request passed to you from { $from }
+    }
+notifications-request-passed-on-place = { $kind ->
+        [achievement] { $asker }'s achievement on { $place } passed to you from { $from }
+        [approval] { $asker }'s approval on { $place } passed to you from { $from }
+        [blocked_goal] { $asker }'s blocked goal on { $place } passed to you from { $from }
+        [ownership] { $asker }'s ownership on { $place } passed to you from { $from }
+        [proposal] { $asker }'s proposal on { $place } passed to you from { $from }
+        [question] { $asker }'s question on { $place } passed to you from { $from }
+        [result] { $asker }'s result on { $place } passed to you from { $from }
+       *[other] { $asker }'s request on { $place } passed to you from { $from }
+    }
+notifications-request-passed-on-target = { $kind ->
+        [achievement] { $asker }'s achievement on { $title } passed to you from { $from } · { $place }
+        [approval] { $asker }'s approval on { $title } passed to you from { $from } · { $place }
+        [blocked_goal] { $asker }'s blocked goal on { $title } passed to you from { $from } · { $place }
+        [ownership] { $asker }'s ownership on { $title } passed to you from { $from } · { $place }
+        [proposal] { $asker }'s proposal on { $title } passed to you from { $from } · { $place }
+        [question] { $asker }'s question on { $title } passed to you from { $from } · { $place }
+        [result] { $asker }'s result on { $title } passed to you from { $from } · { $place }
+       *[other] { $asker }'s request on { $title } passed to you from { $from } · { $place }
+    }
+notifications-request-reminder = { $kind ->
+        [achievement] Still waiting on you since { $since }: { $asker } asks to confirm
+        [approval] Still waiting on you since { $since }: { $asker }'s approval
+        [blocked_goal] Still waiting on you since { $since }: { $asker }'s blocked goal
+        [ownership] Still waiting on you since { $since }: { $asker }'s ownership
+        [proposal] Still waiting on you since { $since }: { $asker }'s proposal
+        [question] Still waiting on you since { $since }: { $asker }'s question
+        [result] Still waiting on you since { $since }: { $asker }'s result
+       *[other] Still waiting on you since { $since }: { $asker }'s request
+    }
+notifications-request-reminder-place = { $kind ->
+        [achievement] Still waiting on you since { $since }: { $asker } asks to confirm on { $place }
+        [approval] Still waiting on you since { $since }: { $asker }'s approval on { $place }
+        [blocked_goal] Still waiting on you since { $since }: { $asker }'s blocked goal on { $place }
+        [ownership] Still waiting on you since { $since }: { $asker }'s ownership on { $place }
+        [proposal] Still waiting on you since { $since }: { $asker }'s proposal on { $place }
+        [question] Still waiting on you since { $since }: { $asker }'s question on { $place }
+        [result] Still waiting on you since { $since }: { $asker }'s result on { $place }
+       *[other] Still waiting on you since { $since }: { $asker }'s request on { $place }
+    }
+notifications-request-reminder-target = { $kind ->
+        [achievement] Still waiting on you since { $since }: { $asker } asks to confirm on { $title } · { $place }
+        [approval] Still waiting on you since { $since }: { $asker }'s approval on { $title } · { $place }
+        [blocked_goal] Still waiting on you since { $since }: { $asker }'s blocked goal on { $title } · { $place }
+        [ownership] Still waiting on you since { $since }: { $asker }'s ownership on { $title } · { $place }
+        [proposal] Still waiting on you since { $since }: { $asker }'s proposal on { $title } · { $place }
+        [question] Still waiting on you since { $since }: { $asker }'s question on { $title } · { $place }
+        [result] Still waiting on you since { $since }: { $asker }'s result on { $title } · { $place }
+       *[other] Still waiting on you since { $since }: { $asker }'s request on { $title } · { $place }
+    }
+notifications-request-header = { $provenance } · { $place }
+notifications-request-header-target = { $provenance } · { $place } · { $title }
+notifications-request-header-keyed = { $provenance } · { $place } · { $key } { $title }
+notifications-request-words = "{ $words }"
+# The words of an Achievement request are its goal's checks, which the asker didn't write.
+notifications-request-confirm-words = { $asker } asks to confirm: "{ $checks }"
+notifications-request-options = Options: { $options }, or an answer in your own words.
+# Joins one more option to those before it.
+notifications-request-option-next = { $list } · { $next }
+notifications-request-blocking = Blocking since { $since }
+notifications-request-passed-left = It was waiting on { $from }, who is no longer in { $place }.
+notifications-request-passed-role = It was waiting on { $from }, whose role in { $place } no longer allows it.
+notifications-request-answer = Answer in Lorebay
+notifications-request-open = Open in Lorebay
+
+# Requests waiting on the reader, gathered in one mail or counted on one.
+notifications-batched-subject = More from { $agent } are waiting
+notifications-batched-line = They're in { $namespace }.
+notifications-open-waiting = Open Waiting on you
+notifications-open-waiting-sentence = Open Waiting on you to answer them.
+notifications-identical-requests = { $count ->
+        [one] { $count } identical request is waiting on you.
+       *[other] { $count } identical requests are waiting on you.
+    }
+
+# The relay copy of decisions an agent recorded in the reader's name.
+notifications-relay-subject = { $count ->
+        [one] { $agents } recorded { $count } decision in your name · { $spaces }
+       *[other] { $agents } recorded { $count } decisions in your name · { $spaces }
+    }
+# Joins one more agent or space to those before it.
+notifications-relay-names = { $list }, { $next }
+notifications-relay-entry-place = { $agent } · { $space }
+
+# Summary email. $org and $namespace name an org, and $date is the day it covers up to.
+notifications-digest-nothing = { $org }: nothing new · { $date }
+notifications-digest-updates = { $count ->
+        [one] { $org }: { $count } update · { $date }
+       *[other] { $org }: { $count } updates · { $date }
+    }
+notifications-digest-waiting = { $org }: { $waiting } waiting on you · { $date }
+notifications-digest-waiting-updates = { $count ->
+        [one] { $org }: { $waiting } waiting on you, { $count } update · { $date }
+       *[other] { $org }: { $waiting } waiting on you, { $count } updates · { $date }
+    }
+notifications-digest-nothing-personal = For you: nothing new · { $date }
+notifications-digest-updates-personal = { $count ->
+        [one] For you: { $count } update · { $date }
+       *[other] For you: { $count } updates · { $date }
+    }
+notifications-digest-waiting-personal = For you: { $waiting } waiting on you · { $date }
+notifications-digest-waiting-updates-personal = { $count ->
+        [one] For you: { $waiting } waiting on you, { $count } update · { $date }
+       *[other] For you: { $waiting } waiting on you, { $count } updates · { $date }
+    }
+notifications-digest-title = What's new in { $namespace } · { $date }
+notifications-digest-title-personal = What's new for you · { $date }
+notifications-digest-quiet-daily = Nothing new since yesterday
+notifications-digest-quiet-weekly = Nothing new since last Monday
+notifications-digest-waiting-heading = Waiting on you ({ $count })
+notifications-digest-updates-heading = New for you ({ $count })
+# The heading over a space's changed goals.
+notifications-digest-space-heading = { $space }
+notifications-digest-more-waiting = +{ $count } more waiting on you
+notifications-digest-more-updates = +{ $count } more in your Inbox
+# A request that blocks work, and how long it has waited: days, hours or minutes.
+notifications-digest-blocking = Blocking
+notifications-digest-wait-days = { $count } d
+notifications-digest-wait-hours = { $count } h
+notifications-digest-wait-minutes = { $count } min
+notifications-open-your-inbox = Open your Inbox
+notifications-digest-answer = Answer what waits on you
+# When a summary comes. $time is the chosen hour and $zone the reader's, such as "Berlin time".
+notifications-digest-daily = Sent daily at { $time } { $zone }.
+notifications-digest-daily-news = Sent daily at { $time } { $zone } when something is new.
+notifications-digest-weekly = Sent each Monday at { $time } { $zone }.
+notifications-digest-weekly-news = Sent each Monday at { $time } { $zone } when something is new.

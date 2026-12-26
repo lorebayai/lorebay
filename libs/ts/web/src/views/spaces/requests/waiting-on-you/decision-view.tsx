@@ -225,9 +225,28 @@ export function DecisionEvidence({
   return null;
 }
 
+export type ConfirmationWords = {
+  confirm: string;
+  notYet: string;
+  reason: DecisionReason;
+};
+
+export type PaymentWords = {
+  approve: string;
+  decline: string;
+  reason: DecisionReason;
+};
+
+export type ProvideWords = {
+  field: string;
+  send: string;
+};
+
 function decisionsFor(
   request: Request,
   isProposal: boolean,
+  confirmationWords?: ConfirmationWords,
+  paymentWords?: PaymentWords,
 ):
   | {
       yes: string;
@@ -244,14 +263,14 @@ function decisionsFor(
   const asker = request.asker;
   if (request.goalAction === "confirm")
     return {
-      yes: "Confirm achieved",
+      yes: confirmationWords?.confirm ?? "Confirm achieved",
       verb: "Confirmed",
       answer: "Achieved",
       others: [
         {
-          label: "Not yet…",
+          label: confirmationWords?.notYet ?? "Not yet…",
           verb: "Not yet",
-          form: {
+          form: confirmationWords?.reason ?? {
             label: "What remains?",
             variant: "required",
             options: [],
@@ -306,15 +325,16 @@ function decisionsFor(
       .filter(Boolean)
       .join(" ");
     return {
-      yes: values ? `Approve ${values}` : "Approve",
+      yes: paymentWords?.approve ?? (values ? `Approve ${values}` : "Approve"),
       verb: "Approved",
       answer:
-        values || (shownTarget(request.target)?.title ?? request.question),
+        (!paymentWords && values) ||
+        (shownTarget(request.target)?.title ?? request.question),
       others: [
         {
-          label: "Decline…",
+          label: paymentWords?.decline ?? "Decline…",
           verb: "Declined",
-          form: {
+          form: paymentWords?.reason ?? {
             label: "Why decline?",
             variant: "optional",
             options: [],
@@ -329,6 +349,7 @@ function decisionsFor(
 
 function ProvideAnswer({
   request,
+  words,
   decide,
   stacked,
   size,
@@ -339,6 +360,7 @@ function ProvideAnswer({
   children,
 }: DialogPlacement & {
   request: Request;
+  words?: ProvideWords;
   decide: (...details: Parameters<Decide>) => void;
   stacked?: boolean;
   size: NonNullable<ButtonProps["size"]>;
@@ -363,7 +385,7 @@ function ProvideAnswer({
         density={density}
         disabled={!text.trim()}
       >
-        Send to {request.asker}
+        {words?.send ?? `Send to ${request.asker}`}
       </Button>
     </ActionRow>
   );
@@ -376,7 +398,7 @@ function ProvideAnswer({
         if (text.trim()) decide("Provided", text.trim());
       }}
     >
-      <label htmlFor={id}>Text or a link</label>
+      <label htmlFor={id}>{words?.field ?? "Text or a link"}</label>
       <Textarea
         id={id}
         rows={2}
@@ -476,6 +498,11 @@ export function DecisionActions({
   stacked,
   presentation,
   decide,
+  onConfirmGoal,
+  confirmationWords,
+  paymentWords,
+  provideWords,
+  handoffLabel,
   navigation,
   isDecisionAllowed = () => true,
   editorKeys,
@@ -490,6 +517,11 @@ export function DecisionActions({
   stacked?: boolean;
   presentation?: "record" | "compact-record" | "proposal";
   decide: (...details: Parameters<Decide>) => void;
+  onConfirmGoal?: () => void;
+  confirmationWords?: ConfirmationWords;
+  paymentWords?: PaymentWords;
+  provideWords?: ProvideWords;
+  handoffLabel?: string;
   navigation: RouteNavigation;
   isDecisionAllowed?: (verb: string) => boolean;
   editorKeys?: Readonly<Record<string, string>>;
@@ -521,7 +553,7 @@ export function DecisionActions({
       variant="primary"
       size={size}
     >
-      Continue to approval
+      {handoffLabel ?? "Continue to approval"}
     </Button>
   );
   const finish = (actions: ReactNode, fields?: ReactNode) =>
@@ -560,6 +592,7 @@ export function DecisionActions({
       <ProvideAnswer
         key={editorKeys?.Provided}
         request={request}
+        words={provideWords}
         decide={decide}
         stacked={presentation ? phone : stacked}
         size={size}
@@ -573,7 +606,12 @@ export function DecisionActions({
     );
   }
 
-  const decisions = decisionsFor(request, presentation === "proposal");
+  const decisions = decisionsFor(
+    request,
+    presentation === "proposal",
+    confirmationWords,
+    paymentWords,
+  );
   if (!decisions) {
     const verbs: Record<ResultVerdict, string> = {
       accepted: "Accepted",
@@ -641,7 +679,7 @@ export function DecisionActions({
         }
         onDecide={(verdict, reason, pointer, details) => {
           const verb = verbs[verdict];
-          decide(verb, request.result?.name ?? "", pointer, {
+          decide(verb, reason ?? "", pointer, {
             ...details,
             reason,
             message: reason ? `${verb} · ${reason}` : undefined,
@@ -678,7 +716,7 @@ export function DecisionActions({
   if (form?.form && isDecisionAllowed(form.verb))
     return (
       <ReasonForm
-        key={editorKeys?.[form.verb] ?? form.label}
+        key={editorKeys?.[form.verb] ?? form.verb}
         form={form.form}
         phone={phone}
         stacked={stacked}
@@ -727,8 +765,11 @@ export function DecisionActions({
           variant="primary"
           size={size}
           density={density}
+          data-decision-verb={verb}
           onClick={(event) => {
-            decide(verb, answer, event.detail > 0);
+            if (request.goalAction === "confirm" && onConfirmGoal)
+              onConfirmGoal();
+            else decide(verb, answer, event.detail > 0);
           }}
         >
           {yes}
@@ -738,7 +779,7 @@ export function DecisionActions({
         (other, index) =>
           isDecisionAllowed(other.verb) && (
             <Button
-              key={other.label}
+              key={other.verb}
               data-decision-option={index}
               size={size}
               density={density}

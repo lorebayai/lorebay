@@ -270,7 +270,7 @@ async fn items(
     let mut files = load_deliverables_for_results(
         tx,
         (&caller.tenant_id, Uuid::nil(), Some(caller)),
-        (&numbers, &agents),
+        (&numbers, &agents, state.settings()),
         &rows,
         |_, _, _| {},
     )
@@ -288,7 +288,7 @@ async fn items(
             delivered.retain(requested);
             Ok(LatestResult {
                 space: space.clone(),
-                task: task.clone().into(),
+                task: FileTaskIdentity::from_model(task.clone(), state.settings()),
                 version: row.version,
                 delivered_at: wire_time(row.created_at),
                 review,

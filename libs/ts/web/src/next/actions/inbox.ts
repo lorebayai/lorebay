@@ -161,17 +161,31 @@ export type InboxReceipt =
   | { kind: "goal-preview"; preview: GoalConfirmation }
   | { kind: "goal-changed" };
 
+function localError(
+  status: number,
+  code: string,
+  detail: string,
+  messageKey: NonNullable<WebApiError["messageKey"]>,
+): WebApiError {
+  const error = new WebApiError(status, code, "problem", detail);
+  error.messageKey = messageKey;
+  return error;
+}
+
 function changed(): never {
-  throw new WebApiError(
+  throw localError(
     409,
     "request.version_changed",
-    "problem",
     "This decision changed. Open the request again.",
+    "web.catchUp.inbox.decisionChanged",
   );
 }
 
-function invalidTaskDecline(detail: string): never {
-  throw new WebApiError(422, "validation.failed", "problem", detail);
+function invalidTaskDecline(
+  detail: string,
+  messageKey: NonNullable<WebApiError["messageKey"]>,
+): never {
+  throw localError(422, "validation.failed", detail, messageKey);
 }
 
 function actionResult<T>(run: () => Promise<T>) {
@@ -191,19 +205,19 @@ async function authorize(scope: InboxScope) {
     readReleasedSurfaces(),
   ]);
   if (viewer.userId !== scope.viewer || !isReleased("inbox", released))
-    throw new WebApiError(
+    throw localError(
       403,
       "access.denied",
-      "problem",
       "This Inbox is unavailable.",
+      "web.catchUp.inbox.inboxUnavailable",
     );
   const namespace = await call(getNamespace, { namespace: scope.namespaceId });
   if (namespace.id !== scope.namespaceId)
-    throw new WebApiError(
+    throw localError(
       404,
       "not_found.generic",
-      "problem",
       "This namespace is unavailable.",
+      "web.catchUp.inbox.namespaceUnavailable",
     );
   const mode = host.restrictedTo?.({
     namespace: { ...namespace, permissions: new Set(namespace.permissions) },
@@ -213,11 +227,11 @@ async function authorize(scope: InboxScope) {
     locale: await getLocale(),
   });
   if (inboxNavigation(mode).kind !== "open")
-    throw new WebApiError(
+    throw localError(
       403,
       "access.denied",
-      "problem",
       "This Inbox is unavailable.",
+      "web.catchUp.inbox.inboxUnavailable",
     );
   return { namespace, released, mode };
 }
@@ -405,13 +419,21 @@ export async function focusInbox(scope: InboxScope, focus: InboxFocus) {
         : undefined;
       return { kind: "update" as const, update, navigation, destination };
     }
-    const row = await readFocusedRequest(scope.namespaceId, input.request);
     const canRead =
-      !row.space || access.namespace.permissions.includes("read_content");
+      !input.request.space ||
+      access.namespace.permissions.includes("read_content");
+    const row = await readFocusedRequest(
+      scope.namespaceId,
+      input.request,
+      canRead,
+    );
     const navigation = canRead
       ? await targetNavigation(scope, access, row.space)
       : undefined;
-    const canDecide = !!navigation && routeIsVisible(navigation, "inbox");
+    const canDecide =
+      !!navigation &&
+      routeIsVisible(navigation, "inbox") &&
+      !(row.state === "open" && row.kind === "result" && !row.task?.title);
     const [target, review] = canDecide
       ? await Promise.all([
           readInboxTarget(scope.namespaceId, row),
@@ -624,9 +646,15 @@ async function prepareDecision(
       ? targetWrites.decline_task.input.shape.reason.safeParse(fields.reason)
       : undefined;
   if (taskDecline && !taskDecline.success)
-    invalidTaskDecline("Choose a reason to decline the result.");
+    invalidTaskDecline(
+      "Choose a reason to decline the result.",
+      "web.catchUp.inbox.declineReasonRequired",
+    );
   if (taskDecline?.data === "duplicate" && !fields.ofKey && !fields.of)
-    invalidTaskDecline("Enter another task’s key in this space.");
+    invalidTaskDecline(
+      "Enter another task’s key in this space.",
+      "web.catchUp.inbox.duplicateTaskKeyRequired",
+    );
 
   if (!undo && authorized) {
     const entered = {
@@ -735,7 +763,10 @@ async function prepareDecision(
           task: reference,
         }).catch((error: unknown) => {
           if (error instanceof WebApiError && error.status === 404)
-            invalidTaskDecline("Enter another task’s key in this space.");
+            invalidTaskDecline(
+              "Enter another task’s key in this space.",
+              "web.catchUp.inbox.duplicateTaskKeyRequired",
+            );
           throw error;
         });
         if (
@@ -744,7 +775,10 @@ async function prepareDecision(
           duplicate.space.id !== row.space?.id ||
           duplicate.task_id === bound.task
         )
-          invalidTaskDecline("Enter another task’s key in this space.");
+          invalidTaskDecline(
+            "Enter another task’s key in this space.",
+            "web.catchUp.inbox.duplicateTaskKeyRequired",
+          );
         of = duplicate.task_id;
       }
       return prepareWrite(
@@ -1148,6 +1182,7 @@ export async function prepareInboxSubmission(
     )
       invalidTaskDecline(
         "Choose a reason and enter another task’s key if it’s a duplicate.",
+        "web.catchUp.inbox.declineReasonAndDuplicateRequired",
       );
     if (!intent.success || !idempotencyKey.success) changed();
     const write = intent.data;

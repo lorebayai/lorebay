@@ -21,6 +21,7 @@ use uuid::Uuid;
 
 use super::tombstones::{
     CLOCK_MARGIN, TombstoneStamp, erase_key, lock_erasure_scopes, lock_order, record_tombstone,
+    sample_tombstone_clock,
 };
 use super::{database_error, database_time, scope_kind};
 use crate::entity::{
@@ -245,17 +246,12 @@ pub async fn reapply_journal(
     Ok(applied)
 }
 
-pub(super) async fn check_entry_size<C: ConnectionTrait>(
-    tx: &C,
+pub(super) fn check_entry_size(
     id: Uuid,
     now: DateTimeWithTimeZone,
     erasures: &[Erasure],
+    parts: &ErasureParts,
 ) -> Result<(), StorageError> {
-    let entry = entries::Entity::find_by_id(id)
-        .one(tx)
-        .await
-        .map_err(database_error)?
-        .ok_or(StorageError::Corrupt)?;
     let tombstones = erasures
         .iter()
         .map(|erasure| TombstoneForm {
@@ -268,7 +264,7 @@ pub(super) async fn check_entry_size<C: ConnectionTrait>(
             class: erasure.class.as_str().to_owned(),
         })
         .collect();
-    let form = form(id, now, entry.parts, tombstones)?;
+    let form = form(id, now, parts.clone(), tombstones);
     let bytes = serde_json::to_vec(&form).map_err(anyhow::Error::from)?;
     if bytes.len() as u64 > JOURNAL_ENTRY_MAX_BYTES {
         return Err(StorageError::TooLarge {
@@ -323,9 +319,9 @@ pub(super) async fn entry_forms<C: ConnectionTrait>(
             let form = form(
                 entry.id,
                 entry.created_at,
-                entry.parts.clone(),
+                serde_json::from_value(entry.parts.clone()).map_err(anyhow::Error::from)?,
                 grouped.remove(&entry.id).unwrap_or_default(),
-            )?;
+            );
             Ok((
                 entry.id,
                 JournalEntry {
@@ -425,8 +421,11 @@ async fn pending_batch<C: ConnectionTrait>(
 pub(super) async fn move_mark(database: &Database, journal: bool) -> Result<(), StorageError> {
     let lag = database.write_time() + CLOCK_MARGIN;
     database
-        .write(async |tx| {
-            let now = database_time(tx).await?;
+        .write_with_transaction_timeout(async |tx| {
+            // A commit can outlive the lag while its erasure entry is still invisible.
+            let Some(bound) = sample_tombstone_clock(tx).await? else {
+                return Ok(());
+            };
             let oldest = if journal {
                 entries::Entity::find()
                     .filter(entries::Column::JournaledAt.is_null())
@@ -438,13 +437,13 @@ pub(super) async fn move_mark(database: &Database, journal: bool) -> Result<(), 
             } else {
                 None
             };
-            let lagged = SystemTime::from(now) - lag;
+            let lagged = SystemTime::from(bound) - lag;
             let mark: DateTimeWithTimeZone =
                 DateTimeUtc::from(oldest.map_or(lagged, |oldest| oldest.min(lagged))).into();
             let result = marks::Entity::update_many()
                 .filter(marks::Column::Id.eq(true))
                 .col_expr(marks::Column::Mark, Expr::val(mark))
-                .col_expr(marks::Column::UpdatedAt, Expr::val(now))
+                .col_expr(marks::Column::UpdatedAt, Expr::current_timestamp())
                 .exec(tx)
                 .await
                 .map_err(database_error)?;
@@ -509,18 +508,18 @@ async fn set_journaled<C: ConnectionTrait>(tx: &C, ids: &[Uuid]) -> Result<(), S
 fn form(
     id: Uuid,
     created_at: DateTimeWithTimeZone,
-    parts: Value,
+    parts: ErasureParts,
     tombstones: Vec<TombstoneForm>,
-) -> Result<EntryForm, StorageError> {
-    Ok(EntryForm {
+) -> EntryForm {
+    EntryForm {
         version: ENTRY_VERSION,
         id,
         created_at: DateTimeUtc::from(created_at)
             .format(FORM_TIME_FORMAT)
             .to_string(),
-        parts: serde_json::from_value(parts).map_err(anyhow::Error::from)?,
+        parts,
         tombstones,
-    })
+    }
 }
 
 fn entry_name(created_at: DateTimeWithTimeZone, id: Uuid) -> String {

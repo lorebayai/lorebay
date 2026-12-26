@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { SpaceNotice, type SpaceNoticeData } from "../../spaces/space-notice";
 import { AddressStateView } from "../../../../shell/not-found/address-state-view";
 import { CopyButton } from "@lorebay/ui/copy-button";
@@ -59,6 +60,7 @@ export type GoalHistoryViewProps = SceneNavigation & {
   );
 
 export function GoalHistoryView(props: GoalHistoryViewProps) {
+  const t = useTranslations();
   const frameBase = useContext(FrameWebBase);
   const scope = sceneScopeKey(props, props.goalId);
   const [manual, setManual] = useState<{
@@ -79,9 +81,11 @@ export function GoalHistoryView(props: GoalHistoryViewProps) {
         data-loading=""
         aria-busy="true"
         role="status"
-        aria-label="Loading goal history"
+        aria-label={t("web.goalPages.history.loadingLabel")}
       >
-        <VisuallyHidden render={<h1 />}>Goal history</VisuallyHidden>
+        <VisuallyHidden render={<h1 />}>
+          {t("web.goalPages.history.heading")}
+        </VisuallyHidden>
         <Skeleton className={css.titlePlaceholder} />
         <div className={css.loadingChapters}>
           <Skeleton className={css.chapterTitle} />
@@ -99,7 +103,7 @@ export function GoalHistoryView(props: GoalHistoryViewProps) {
       <AddressStateView
         state={props.state}
         phone={props.phone}
-        backLabel="Back to Spaces"
+        backLabel={t("web.goalPages.history.backToSpaces")}
         onBack={back}
       />
     );
@@ -143,7 +147,7 @@ export function GoalHistoryView(props: GoalHistoryViewProps) {
         key={manualAttempt}
         className={css.manualCopy}
         hidden={chapter.id !== props.selection}
-        label="Chapter link to copy by hand"
+        label={t("web.goalPages.history.chapterLinkManual")}
         value={manual.value}
       />
     ) : undefined;
@@ -165,11 +169,11 @@ export function GoalHistoryView(props: GoalHistoryViewProps) {
       </p>
       {chapter.id === props.selection && (
         <>
-          <h3>Key events</h3>
+          <h3>{t("web.goalPages.history.keyEvents")}</h3>
           {chapter.href && (
             <CopyButton
               text={chapter.href}
-              label="Copy link"
+              label={t("web.goalPages.history.copyLink")}
               failureAnnouncement=""
               onResult={(result) => {
                 if (result === "failed")
@@ -229,7 +233,7 @@ export function GoalHistoryView(props: GoalHistoryViewProps) {
           leadingIcon={ArrowLeft}
           render={<a href={goalHref} />}
         >
-          Goal
+          {t("web.goalPages.history.goal")}
         </Button>
       )}
       <PageHeader
@@ -279,8 +283,10 @@ export function GoalHistoryView(props: GoalHistoryViewProps) {
           initialChapterRef={props.initialChapterRef}
         />
       ) : (
-        <section aria-label="History">
-          <h2>History · {props.count}</h2>
+        <section aria-label={t("web.goalPages.history.regionLabel")}>
+          <h2>
+            {t("web.goalPages.history.countHeading", { count: props.count })}
+          </h2>
           {recent.map(chapterRow)}
           {earlier.map((group) => (
             <details
