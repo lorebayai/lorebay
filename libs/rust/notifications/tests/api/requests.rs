@@ -1268,6 +1268,60 @@ fn assert_answered_without_words(decision: DecisionFacts) -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn requests_answered_words_dismissed_approved_and_declined() -> Result<()> {
+    let registry = TypeRegistry::new(core_types())?;
+    let notice = registry
+        .get(REQUESTS_ANSWERED_TYPE_KEY)
+        .context("missing type")?;
+    let base = sample_decision_facts()?;
+    for (op, req_kind, dec, words, expected) in [
+        (
+            "DeclineRequest",
+            "question",
+            "decline_request",
+            Some("Already handled"),
+            "Sam dismissed your question on T-59: \"Already handled\" · Annual plans",
+        ),
+        (
+            "ApproveRequest",
+            "approval",
+            "approve_request",
+            Some("Should not appear"),
+            "Sam approved your request on T-59 · Annual plans",
+        ),
+        (
+            "DeclineRequest",
+            "approval",
+            "decline_request",
+            Some("Out of scope"),
+            "Sam declined your request on T-59: \"Out of scope\" · Annual plans",
+        ),
+    ] {
+        let mut event =
+            resolved_event(op, req_kind, Some(SAM), Some(Uuid::now_v7()), "resolved")?;
+        event.recipients = vec![SAM];
+        let fields = notice.handler.fields(&event).context("fields")?;
+        let mut ctx = render_context()?;
+        ctx.names = names();
+        ctx.decision = Some(Box::new(DecisionFacts {
+            request_kind: req_kind.to_owned(),
+            decision: Some(dec.to_owned()),
+            words: words.map(str::to_owned),
+            ..base.clone()
+        }));
+        let rendered = notice.handler.render(&fields, &ctx).context("rendered")?;
+        assert_eq!(
+            rendered
+                .subject
+                .render(&lorebay_messages::Locale::ENGLISH)
+                .as_deref(),
+            Some(expected)
+        );
+    }
+    Ok(())
+}
+
 fn resolved_event(
     operation: &str,
     kind: &str,
