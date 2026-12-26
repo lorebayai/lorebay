@@ -334,7 +334,7 @@ pub async fn offer_task(
         recipient,
         stored_time(write.now_millis()?)?.with_timezone(&Utc),
     )?;
-    let ask = offer_question(&task_key, &task.title, recipient, note);
+    let ask = offer_question(&task_key, recipient, note);
     prepare_question_with(&mut row, ask, &mut cleaner, "note")?;
     row.take_option_id = first_option_id(&row);
     persist_ask(write, caller, row, WriteOperation::AskQuestion, cleaner).await
@@ -357,19 +357,13 @@ fn clean_offer_note(
     Ok((note, cleaner))
 }
 
-fn offer_question(
-    task_key: &str,
-    title: &str,
-    recipient: Uuid,
-    note: Option<String>,
-) -> AskQuestion {
+fn offer_question(task_key: &str, recipient: Uuid, note: Option<String>) -> AskQuestion {
     AskQuestion {
         to: Some(recipient.to_string()),
         question: message!(
             messages,
             "core-offer-question",
-            task = MessageValue::Text(task_key.to_owned()),
-            title = MessageValue::Text(title.to_owned())
+            task = MessageValue::Text(task_key.to_owned())
         )
         .english(),
         options: vec![

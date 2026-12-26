@@ -88,11 +88,7 @@ async fn finish_take_over(
     set_holding_session(&mut task, caller);
     task.claimed_at = Some(stored_time(now)?);
     // Save before renew, because reconcile_wait reloads the row and would restore the old holder.
-    let mut task = TaskRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .update(task.into_active_model().reset_all())
-        .await?;
+    let mut task = update_task(write, task).await?;
     renew(write, caller, &mut task).await?;
     PersonRequestRepository::builder()
         .connection(write.transaction())
@@ -166,6 +162,8 @@ async fn claim_locked(
     if matches!(original.state.as_str(), "planned" | "done") {
         task.claim_lapsed_at = None;
         task.lapsed_holder = None;
+        // Save before renew, because reconcile_wait reloads the row and would restore the old holder.
+        task = update_task(write, task).await?;
     }
 
     renew(write, caller, &mut task).await?;
@@ -259,6 +257,17 @@ async fn begin_claim(
     Ok((agent, task))
 }
 
+async fn update_task(
+    write: &mut Write<'_>,
+    task: space_task::Model,
+) -> Result<space_task::Model, TaskError> {
+    Ok(TaskRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .update(task.into_active_model().reset_all())
+        .await?)
+}
+
 async fn save_hold(
     write: &mut Write<'_>,
     caller: &Caller,
@@ -273,11 +282,7 @@ async fn save_hold(
     {
         record.key = Some(format_key(KeyKind::Task, task.number));
     }
-    let task = TaskRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .update(task.into_active_model().reset_all())
-        .await?;
+    let task = update_task(write, task).await?;
     let mut metadata = BTreeMap::from([
         ("before".into(), json!(before)),
         ("after".into(), json!(task.state)),

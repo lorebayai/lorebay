@@ -13,9 +13,10 @@ use lorebay_core::{
 use lorebay_types::Secret;
 use uuid::Uuid;
 
+use super::declined_duplicates::refused_state;
 use super::helpers::{
     Fixture, Gates, SPACE, TestCallerResolver, new_task, org_member, target, wait_for_events,
-    with_sqlite,
+    with_postgres, with_sqlite,
 };
 use super::task_claims::StepClock;
 
@@ -104,6 +105,13 @@ async fn holder_offer_puts_task_down_and_yes_waits_for_claim() {
         let task = fixture.task("Press release").await;
 
         let asked = offer_as(&fixture.state, &fixture.agent, &task, &sam_id).await;
+        let denied = refused_state(fixture, task.task_id.expose().clone());
+        let unread_task = read_person_request(&denied, &sam, SPACE, &asked.request.details.id)
+            .await
+            .unwrap();
+        let json = serde_json::to_string(&unread_task).unwrap();
+        assert!(!json.contains("Press release"), "{json}");
+        assert_eq!(unread_task.details.target.unwrap().title, task.key);
         let after_offer = read_task(&fixture.state, &sam, &task).await;
         assert_eq!(after_offer.task.state, TaskState::Planned);
         assert!(after_offer.task.holder.is_none());
@@ -540,48 +548,56 @@ async fn propose_entry(
 
 #[tokio::test]
 async fn take_over_proposal_opens_own_request() {
-    with_sqlite(async |fixture, _| {
-        fixture.space().await;
-        let (sam, _) = member(fixture, "sam", &[SPACE]).await;
-        let sam_agent = fixture.agent_named(&sam, "Sam worker").await;
-        let (clock, state) = clock_state(fixture);
-        let task = new_task(&state, &fixture.agent, "Handed task").await;
-        let first = propose_entry(&state, &fixture.agent, &task, "first-note").await;
-        clock.advance(15);
-        state
-            .run_write(async |w| take_over_task(w, &sam_agent, target(&task)).await)
-            .await
-            .unwrap();
-        let second = propose_entry(&state, &sam_agent, &task, "second-note").await;
-        assert_ne!(first, second);
-        let first_after = read_person_request(&state, &fixture.person, SPACE, &first)
-            .await
-            .unwrap();
-        assert_eq!(first_after.details.status, PersonRequestStatus::Pending);
-    })
-    .await;
+    with_postgres(assert_take_over_proposal_opens_own_request).await;
+    with_sqlite(async |fixture, _| assert_take_over_proposal_opens_own_request(fixture).await)
+        .await;
+}
+
+async fn assert_take_over_proposal_opens_own_request(fixture: &Fixture) {
+    fixture.space().await;
+    let (sam, _) = member(fixture, "sam", &[SPACE]).await;
+    let sam_agent = fixture.agent_named(&sam, "Sam worker").await;
+    let (clock, state) = clock_state(fixture);
+    let task = new_task(&state, &fixture.agent, "Handed task").await;
+    let first = propose_entry(&state, &fixture.agent, &task, "first-note").await;
+    clock.advance(15);
+    state
+        .run_write(async |w| take_over_task(w, &sam_agent, target(&task)).await)
+        .await
+        .unwrap();
+    let second = propose_entry(&state, &sam_agent, &task, "second-note").await;
+    assert_ne!(first, second);
+    let first_after = read_person_request(&state, &fixture.person, SPACE, &first)
+        .await
+        .unwrap();
+    assert_eq!(first_after.details.status, PersonRequestStatus::Pending);
 }
 
 #[tokio::test]
 async fn same_agent_proposal_joins_batch_on_failed_task() {
+    with_postgres(assert_same_agent_proposal_joins_batch_on_failed_task).await;
     with_sqlite(async |fixture, _| {
-        fixture.space().await;
-        let task = fixture.task("Ended task").await;
-        let first = propose_entry(&fixture.state, &fixture.agent, &task, "ended-first").await;
-        fixture
-            .state
-            .run_write(async |w| {
-                let reason = TaskReason::try_from("Stopped".to_owned()).unwrap();
-                let failure = TaskFailureInput::builder().reason(reason).build();
-                let finish = TaskFinishInput::builder()
-                    .ending(TaskEnding::Failed(failure))
-                    .build();
-                finish_task(w, &fixture.agent, target(&task), finish).await
-            })
-            .await
-            .unwrap();
-        let second = propose_entry(&fixture.state, &fixture.agent, &task, "ended-second").await;
-        assert_eq!(first, second);
+        assert_same_agent_proposal_joins_batch_on_failed_task(fixture).await
     })
     .await;
+}
+
+async fn assert_same_agent_proposal_joins_batch_on_failed_task(fixture: &Fixture) {
+    fixture.space().await;
+    let task = fixture.task("Ended task").await;
+    let first = propose_entry(&fixture.state, &fixture.agent, &task, "ended-first").await;
+    fixture
+        .state
+        .run_write(async |w| {
+            let reason = TaskReason::try_from("Stopped".to_owned()).unwrap();
+            let failure = TaskFailureInput::builder().reason(reason).build();
+            let finish = TaskFinishInput::builder()
+                .ending(TaskEnding::Failed(failure))
+                .build();
+            finish_task(w, &fixture.agent, target(&task), finish).await
+        })
+        .await
+        .unwrap();
+    let second = propose_entry(&fixture.state, &fixture.agent, &task, "ended-second").await;
+    assert_eq!(first, second);
 }
