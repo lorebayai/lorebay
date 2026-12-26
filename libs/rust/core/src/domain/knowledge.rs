@@ -969,7 +969,12 @@ async fn knowledge_content_lock(
     space: &str,
     target: &KnowledgeTarget,
 ) -> Result<SpaceWriteLock, KnowledgeError> {
-    let (space, _) = super::space_access::tenant_space(write.transaction(), caller, space).await?;
+    write.check_tenant(&caller.tenant_id)?;
+    let space = match super::space_access::tenant_space(write.transaction(), caller, space).await {
+        Ok((space, _)) => space,
+        Err(SpaceAccessError::NotFound) => return Ok(SpaceWriteLock::Share),
+        Err(error) => return Err(error.into()),
+    };
     let entry = KnowledgeRepository::builder()
         .connection(write.transaction())
         .build()

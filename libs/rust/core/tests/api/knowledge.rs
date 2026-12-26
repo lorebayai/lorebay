@@ -10,7 +10,8 @@ use lorebay_core::{
     PersonRequestContent, PersonRequestSource, VersionedKnowledgeTarget, WriteOperation,
     add_comment, change_knowledge_entry, comment_purge_functions, create_knowledge_entry,
     delete_knowledge_entry, list_comments, list_knowledge, prepare_comment_call,
-    read_comment_notifications_in, read_knowledge_entry, replay_comment, submit_person_requests,
+    read_comment_notifications_in, read_knowledge_entry, replay_comment, roll_back_knowledge_entry,
+    submit_person_requests,
 };
 use lorebay_database::begin_read;
 use lorebay_storage::{
@@ -818,4 +819,32 @@ async fn change(
 
 fn target() -> Result<KnowledgeTarget, KnowledgeInputError> {
     KnowledgeTarget::new(None, Some("K-1".to_owned()))
+}
+
+#[tokio::test]
+async fn knowledge_content_write_on_missing_tenant_returns_not_found() {
+    with_sqlite(async |fixture, _| {
+        let mut missing = fixture.person.clone();
+        missing.tenant_id = Uuid::now_v7().to_string();
+        let edit = change(&fixture.state, &missing, Some("Updated"), None, 1)
+            .await
+            .unwrap_err();
+        assert_eq!(edit.code(), "not_found.generic");
+        let rollback = fixture
+            .state
+            .run_write(async |write| {
+                roll_back_knowledge_entry(
+                    write,
+                    &missing,
+                    SPACE,
+                    VersionedKnowledgeTarget::new(target()?, 1)?,
+                    1,
+                )
+                .await
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(rollback.code(), "not_found.generic");
+    })
+    .await;
 }
