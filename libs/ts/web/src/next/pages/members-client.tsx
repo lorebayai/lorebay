@@ -288,12 +288,6 @@ export function MembersClient({
       };
     }
     if (result.code === "not_found.generic") return noLongerInOrg();
-    if (result.code === "person.membership_changed") {
-      return {
-        refusal: "",
-        messageKey: "web.people.removal.resumeUnavailable",
-      };
-    }
     return {
       refusal: result.detail ?? "",
       messageKey:
@@ -758,8 +752,11 @@ export function MembersClient({
     if (result.code === "not_found.generic") return noLongerInOrg();
     if (result.code === "person.membership_changed") {
       return {
-        refusal: "",
-        messageKey: "web.people.removal.resumeUnavailable",
+        refusal: result.detail ?? "",
+        messageKey:
+          result.detail === undefined
+            ? "web.people.removal.resumeUnavailable"
+            : undefined,
       };
     }
     return {
@@ -1019,6 +1016,20 @@ export function MembersClient({
       removeKey.current = undefined;
       if (result.code === "person.membership_changed") {
         removalPreview.current = undefined;
+        router.refresh();
+        setResumed({
+          id: `membership-changed:${entry.key}`,
+          personId: target.personId,
+          operation: {
+            kind: "outcome",
+            intent,
+            outcome: {
+              kind: "refused",
+              ...resumeRefusalText(removalRefusal(result, true)),
+            },
+          },
+        });
+        return;
       }
       setResumed({
         id: `refused:${entry.key}`,
@@ -1319,6 +1330,21 @@ export function MembersClient({
         removeKey.current = undefined;
         if (result.code === "person.membership_changed") {
           removalPreview.current = undefined;
+          const refusal = removalRefusal(result);
+          router.refresh();
+          setResumed({
+            id: `membership-changed:${idempotencyKey}`,
+            personId: target.personId,
+            operation: {
+              kind: "outcome",
+              intent: { kind: "removal" },
+              outcome: {
+                kind: "refused",
+                ...resumeRefusalText(refusal),
+              },
+            },
+          });
+          return refusal;
         }
         return removalRefusal(result);
       }
