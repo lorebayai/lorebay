@@ -55,6 +55,7 @@ import {
   type TaskClock,
   type TaskSpaceAccess,
 } from "./task-projection";
+import { taskAgent } from "./tasks-data";
 import { useTaskDecision } from "./task-session";
 import { taskFileContentUrl } from "./task-texts";
 import { useDevice } from "./use-phone";
@@ -532,9 +533,12 @@ export function TaskLiveClient({
                   t,
                   reader,
                   request,
-                  { name: live.agent },
+                  {
+                    name: live.agent,
+                    bareName: taskAgent(task).name ?? undefined,
+                  },
                   t("web.tasks.taskPage.formerMember"),
-                ).name,
+                ),
                 outcome:
                   settledBy &&
                   formats(clock.locale, clock.timeZone).list(

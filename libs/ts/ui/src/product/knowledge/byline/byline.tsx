@@ -59,6 +59,7 @@ export interface BylineProps {
   provenance: readonly ProvenanceRow[];
   proposer?: {
     actor: string;
+    bareName?: string;
     agent?: boolean;
     harness?: string;
     age: string;
@@ -220,6 +221,7 @@ export function Byline({
   const visible = proposer
     ? {
         name: proposer.actor,
+        bareName: proposer.bareName,
         agent: proposer.agent,
         harness: proposer.harness,
       }

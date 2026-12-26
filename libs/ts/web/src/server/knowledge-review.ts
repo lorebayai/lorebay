@@ -383,6 +383,7 @@ function waitingBar(
     ...(oneAsker
       ? {
           actor: requestAskerName(t, req, viewerPersonId),
+          bareName: req.requester_agent_name ?? undefined,
           agent: Boolean(req.requester_agent_name),
           harness: harnessOf(req),
         }

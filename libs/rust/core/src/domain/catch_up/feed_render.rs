@@ -1982,8 +1982,7 @@ fn fold(records: &Records, lines: Vec<FeedLine>) -> Vec<FeedLine> {
                 return lines;
             }
             let text = format!("{} · replaced an earlier version", latest.text);
-            let text_names_actor = latest.text_names_actor;
-            vec![combine(lines, text, None, text_names_actor)]
+            vec![combine(lines, text, None, None)]
         },
     );
     let lines = group(

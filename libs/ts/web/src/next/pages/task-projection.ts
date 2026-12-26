@@ -935,6 +935,7 @@ function waitingAsk(
       canDecide: isReader && version !== undefined,
       blocking: waitingItem.blocking,
       who,
+      bareName,
       harness,
       verb: t("web.tasks.taskPage.askedForApprovalVerb"),
       age: askedAge,

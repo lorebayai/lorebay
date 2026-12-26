@@ -45,18 +45,22 @@ export function useTaskActor(name: string) {
 
 export function Mark({
   name,
+  bareName,
   size = "sm",
 }: {
   name: string;
+  bareName?: string;
   size?: "xs" | "sm" | "md" | "lg";
 }) {
   const actor = useTaskActor(name);
-  const initial = (Array.from(actor?.initials ?? name)[0] ?? "").toUpperCase();
-  return actor?.agent ? (
+  const initial = (
+    Array.from(bareName ?? actor?.initials ?? name)[0] ?? ""
+  ).toUpperCase();
+  return bareName !== undefined || actor?.agent ? (
     <Tile
       size={size}
       letter={initial}
-      tone={actorTints[actor.tint ?? 1]}
+      tone={actorTints[actor?.tint ?? 1]}
       aria-hidden="true"
     />
   ) : (
@@ -68,10 +72,12 @@ export function Mark({
 
 export function Name({
   name,
+  bareName,
   label = name,
   harness,
 }: {
   name: string;
+  bareName?: string;
   label?: string;
   harness?: string;
 }) {
@@ -85,7 +91,7 @@ export function Name({
         {"\u2060"}
         <HarnessLogo
           harness={harness}
-          namedBy={actor?.initials ?? label}
+          namedBy={bareName ?? actor?.initials ?? label}
           presentation="nested"
         />
       </span>

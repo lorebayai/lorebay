@@ -42,7 +42,11 @@ export function KnowledgeWaiting({
     heading,
     actor: waiting.actor && (
       <span aria-hidden="true">
-        <Agent name={waiting.actor} harness={waiting.harness} />
+        <Agent
+          name={waiting.actor}
+          bareName={waiting.bareName}
+          harness={waiting.harness}
+        />
       </span>
     ),
     lead: subtitle,

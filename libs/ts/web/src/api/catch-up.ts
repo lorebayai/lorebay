@@ -109,13 +109,7 @@ const feedCard = z.object({
 export type FeedCard = z.output<typeof feedCard>;
 
 export function feedSentenceNamesActor(line: FeedCard["lines"][number]) {
-  const { actor } = line;
-  return (
-    line.text_names_actor ??
-    (actor?.kind === "agent" &&
-      line.kind === "people" &&
-      line.records.some(({ kind, id }) => kind === "agent" && id === actor.id))
-  );
+  return line.text_names_actor === true;
 }
 
 const requestChipEntries = [
