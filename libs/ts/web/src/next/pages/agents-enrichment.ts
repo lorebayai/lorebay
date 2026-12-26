@@ -148,9 +148,9 @@ function requestLine(
 
 async function runBounded<T, R>(
   items: readonly T[],
-  limit: number,
   worker: (item: T) => Promise<R>,
 ): Promise<R[]> {
+  const parallelReads = 6;
   const results = new Array<R>(items.length);
   let nextIndex = 0;
   async function runNext() {
@@ -161,7 +161,9 @@ async function runBounded<T, R>(
     }
   }
   await Promise.all(
-    Array.from({ length: Math.min(limit, items.length) }, () => runNext()),
+    Array.from({ length: Math.min(parallelReads, items.length) }, () =>
+      runNext(),
+    ),
   );
   return results;
 }
@@ -198,7 +200,6 @@ export async function readAgentTasks(
   if (!uniqueTasks.size) return { taskTitles, taskHeadlines, taskDetails };
   const resolved = await runBounded(
     [...uniqueTasks.values()],
-    6,
     async (entry) => {
       try {
         const detail = await call(readTask, {
@@ -331,7 +332,6 @@ export async function readAgentPageFacts(
   if (requests && waitingRows.size) {
     const fetched = await runBounded(
       [...waitingRows.entries()],
-      6,
       async ([agentId, row]) => {
         try {
           const detail = await readRequestDetail(
@@ -377,7 +377,7 @@ export async function readAgentPageFacts(
   }
 
   if (fallbackRequests.length) {
-    const fetched = await runBounded(fallbackRequests, 6, async (target) => {
+    const fetched = await runBounded(fallbackRequests, async (target) => {
       try {
         const detail = await readRequestDetail(
           namespaceSlug,
@@ -425,7 +425,7 @@ async function readFailedTasks(
       ? [item.status_task]
       : [],
   );
-  const details = await runBounded(tasks, 6, async (task) => {
+  const details = await runBounded(tasks, async (task) => {
     try {
       const detail = await call(readTaskById, {
         namespace,
