@@ -804,6 +804,9 @@ impl Reader<'_> {
             true
         })
         .await?;
+        if self.filters.space.is_none() {
+            return Ok(grouped);
+        }
         let goals = grouped.keys().flatten().copied().map(RecordRead::Goal);
         let allowed = allow_targets(&self.access, goals).await?;
         let mut visible = BTreeMap::<Option<Uuid>, Counts>::new();
