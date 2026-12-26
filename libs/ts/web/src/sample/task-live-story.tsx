@@ -338,12 +338,23 @@ function StoryView({
   const scene = useMemo<TaskLiveScene>(() => {
     const chapters = initial.chapters;
     const newest = chapters.at(-1);
+    const routeParams = matchRoute(initial.href)?.params;
+    const requestHref = (key: string) =>
+      routeParams?.namespace && routeParams.space
+        ? routePath("request", {
+            namespace: routeParams.namespace,
+            space: routeParams.space,
+            key,
+          })
+        : undefined;
     const records = initial.requests.map<TaskLiveRecord>((question) => {
       const answer = answers[question.id];
+      const keyHref = requestHref(question.id);
       return answer?.status === "recorded"
         ? {
-            id: question.id,
+            id: `answer:${question.id}`,
             key: question.id,
+            keyHref,
             title: answer.text,
             kind: "answer",
             actor: question.answerer,
@@ -353,8 +364,10 @@ function StoryView({
             detail: `“${question.title}” · ${answer.channel ?? "on the web"}`,
           }
         : {
-            id: question.id,
+            id: `request:${question.id}`,
             key: question.id,
+            keyHref,
+            requestId: question.id,
             title: question.short,
             kind: "event",
             actor: question.asker,

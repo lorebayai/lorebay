@@ -1,11 +1,10 @@
 import { useTranslations } from "#translator";
-import { useFormats } from "@lorebay/ui/format";
 import { Button } from "@lorebay/ui/button";
 import { RecordList, RecordRow } from "@lorebay/ui/goal-live-road";
 import { fileAtVersion, fileDetail } from "./files-panel";
 import { isolateText, laneFor, laneLabel, type TaskLiveRecord } from "./model";
 import type { TaskPanelContext } from "./panel-context";
-import { PanelFrame } from "./panel-frame";
+import { PanelFrame, RecordRevision } from "./panel-frame";
 import { PersonLine } from "../goal-live-view/request-panel";
 import { TaskFileCover } from "./task-now";
 import css from "./task-panel.module.css";
@@ -18,7 +17,6 @@ export function SelectedRecordPanel({
   record: TaskLiveRecord;
 }) {
   const t = useTranslations();
-  const format = useFormats();
   const { scene } = view;
   const request = scene.requests.find(
     ({ id }) => id === (record.requestId ?? record.id),
@@ -27,7 +25,9 @@ export function SelectedRecordPanel({
     ({ id }) => id === (record.testId ?? record.id),
   );
   const related = record.linkTo ? view.latest.get(record.linkTo) : undefined;
-  const files = [...new Set([record.fileId, test?.evidence])].flatMap((id) => {
+  const resolvedFiles = [
+    ...new Set([record.fileId, test?.evidence, test && record.detail]),
+  ].flatMap((id) => {
     const file = id && view.files.get(id);
     return file
       ? [
@@ -38,8 +38,22 @@ export function SelectedRecordPanel({
         ]
       : [];
   });
+  const files = [
+    ...new Map(resolvedFiles.map((file) => [file.id, file])).values(),
+  ];
+  const fileKeys = new Set(
+    files.flatMap((file) =>
+      file.filename ? [file.id, file.filename] : [file.id],
+    ),
+  );
+  const evidence = test
+    ? [...new Set([record.detail, test.evidence])].filter(
+        (value): value is string =>
+          value !== undefined && value !== "" && !fileKeys.has(value),
+      )
+    : [];
   const lane = laneFor(record.kind);
-  const line = [lane && laneLabel(t, lane), record.mark]
+  const line = [lane && laneLabel(t, lane), test?.stateLine ?? record.mark]
     .filter(Boolean)
     .join(" · ");
   return (
@@ -78,7 +92,31 @@ export function SelectedRecordPanel({
       }
     >
       {line && <p>{line}</p>}
-      {(test?.words ?? record.detail) && <p>{test?.words ?? record.detail}</p>}
+      {test?.words ? (
+        <div className={css.group}>
+          {test.who && (
+            <PersonLine
+              name={test.who}
+              actor={view.actor(test.who, test.harness)}
+            >
+              {test.when && test.whenKind !== "claimed_pass"
+                ? ` · ${test.when}`
+                : null}
+            </PersonLine>
+          )}
+          <p>{test.words}</p>
+        </div>
+      ) : (
+        !test && record.detail && <p>{record.detail}</p>
+      )}
+      {evidence.length > 0 && (
+        <section className={css.group}>
+          <h3>{t("web.outlines.result.evidence")}</h3>
+          {evidence.map((item) => (
+            <p key={item}>{item}</p>
+          ))}
+        </section>
+      )}
       {record.deadEnd && (
         <section className={css.group}>
           <h3>{t("web.outlines.record.deadEnd")}</h3>
@@ -141,14 +179,7 @@ export function SelectedRecordPanel({
         </RecordList>
       )}
       <p className={css.muted}>
-        {record.key
-          ? t("web.outlines.task.revision", {
-              id: record.key,
-              revision: format.number(record.revision),
-            })
-          : t("web.outlines.task.revisionOnly", {
-              revision: format.number(record.revision),
-            })}
+        <RecordRevision view={view} record={record} />
       </p>
     </PanelFrame>
   );

@@ -39,6 +39,7 @@
     "version": "Version {version}",
     "versionDraft": "Version {version} · Draft",
     "revision": "{id} · Revision {revision}",
+    "revisionLinked": "<link>{id}</link> · Revision {revision}",
     "revisionOnly": "Revision {revision}",
     "liveViewLinkManual": "Live view link to copy by hand",
     "noRecordsYet": "No records yet",

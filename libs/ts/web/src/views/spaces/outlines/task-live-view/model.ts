@@ -43,6 +43,8 @@ export interface TaskLiveRecord {
   when: string;
   /** Human-readable ID shown beside the revision; omitted when the record has none. */
   key?: string;
+  /** Where this record's key links, such as a request's page. */
+  keyHref?: string;
   /** The waiting request this record belongs to, when different from `id`. */
   requestId?: string;
   /** The tested item this record represents, when different from `id`. */

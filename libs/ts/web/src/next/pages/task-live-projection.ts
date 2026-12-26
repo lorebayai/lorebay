@@ -213,7 +213,8 @@ function record(
   agent: Named,
   clock: TaskClock,
   checks: ReadonlyMap<string, string>,
-  resultVersion: number,
+  testedVersion: number | undefined,
+  requestHref: (key: string) => string | undefined,
 ): TaskLiveRecord | undefined {
   const base = {
     id: recordKey(row),
@@ -228,6 +229,7 @@ function record(
         ...base,
         kind: "event",
         key: row.record.key ?? undefined,
+        keyHref: row.record.key ? requestHref(row.record.key) : undefined,
         requestId: row.record.id,
         ...actorOf(requester(row.record, agent)),
         title: requestWording(row.record),
@@ -246,6 +248,7 @@ function record(
         ...base,
         kind: "answer",
         key: row.record.key ?? undefined,
+        keyHref: row.record.key ? requestHref(row.record.key) : undefined,
         ...actorOf({ name: by ?? "Former member" }),
         title: answer ?? asked,
         mark,
@@ -260,6 +263,7 @@ function record(
         ...base,
         kind: "event",
         key: row.record,
+        keyHref: requestHref(row.record),
         title: `Sign-in asked in ${row.record}`,
       };
     case "decision":
@@ -283,7 +287,9 @@ function record(
         kind: "check",
         key: row.record.key,
         testId:
-          row.result_version === resultVersion ? row.record.key : undefined,
+          testedVersion !== undefined && row.result_version === testedVersion
+            ? row.record.key
+            : undefined,
         title: row.record.what,
         mark: row.record.state_line,
         detail: row.record.evidence ?? undefined,
@@ -359,11 +365,17 @@ function checkKey(version: number | undefined, item: string | undefined) {
 }
 
 /** What each check says, by result version and item. */
-function checkTitles(task: TaskDetail, rows: readonly OutlineObject[]) {
+function checkTitles(
+  task: TaskDetail,
+  rows: readonly OutlineObject[],
+  testedVersion: number | undefined,
+) {
   return new Map([
-    ...(task.result?.verified ?? []).map(
-      ({ key, what }) => [checkKey(task.result_version, key), what] as const,
-    ),
+    ...(testedVersion !== undefined
+      ? (task.result?.verified ?? []).map(
+          ({ key, what }) => [checkKey(testedVersion, key), what] as const,
+        )
+      : []),
     ...rows.flatMap((row) =>
       row.kind === "verification"
         ? [
@@ -390,6 +402,8 @@ function sceneChapters(
   clock: TaskClock,
   chapterHref: (chapter: number) => string | undefined,
   task: TaskDetail,
+  testedVersion: number | undefined,
+  requestHref: (key: string) => string | undefined,
 ): TaskLiveChapter[] {
   const body = open.body;
   const headings = new Map(
@@ -408,7 +422,7 @@ function sceneChapters(
     ],
     (row) => row.chapter,
   );
-  const checks = checkTitles(task, [...rows.values()].flat());
+  const checks = checkTitles(task, [...rows.values()].flat(), testedVersion);
   const chapters = [...headings.values()]
     .sort((a, b) => a.number - b.number)
     .map((chapter): TaskLiveChapter => {
@@ -425,7 +439,8 @@ function sceneChapters(
             ? (checkpoint.record.body ?? undefined)
             : undefined,
         records: own.flatMap(
-          (row) => record(row, agent, clock, checks, task.result_version) ?? [],
+          (row) =>
+            record(row, agent, clock, checks, testedVersion, requestHref) ?? [],
         ),
         notes: own.flatMap((row) =>
           row.kind === "open_note" ? [row.record.text] : [],
@@ -625,8 +640,18 @@ export function projectLiveScene({
   fileHref: FileSource["fileHref"];
 }): TaskLiveScene {
   const task = liveTask(detail, index);
+  const testedVersion = index?.header?.draft ? undefined : task.result_version;
   const agent = liveAgent(task);
-  const chapters = sceneChapters(index, open, agent, clock, chapterHref, task);
+  const chapters = sceneChapters(
+    index,
+    open,
+    agent,
+    clock,
+    chapterHref,
+    task,
+    testedVersion,
+    requestHref,
+  );
   const waits = index?.header?.waits ?? [];
   const terminal =
     task.state === "done" ||

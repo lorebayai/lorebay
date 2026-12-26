@@ -1112,7 +1112,7 @@ function ScopedTaskLive(
     if (selection.kind === "request" && props.requestCard) {
       // A sheet already up on a phone gives way to the request's own.
       const covered = phone && !!address.selection;
-      props.requestCard.select(selection.id, covered);
+      props.requestCard.select(selection.id, phone);
       if (covered) close();
       if (phone) return;
     }
