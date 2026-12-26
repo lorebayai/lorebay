@@ -716,7 +716,7 @@ fn cursor_sort(
     serde_json::to_string(&(sort, row.number)).map_err(|error| anyhow::Error::from(error).into())
 }
 
-async fn summaries(
+pub(in crate::domain) async fn summaries(
     tx: &DatabaseTransaction,
     state: &LibraryState,
     caller: &Caller,
