@@ -201,7 +201,7 @@ impl From<GetPersonalContextResult> for PersonalContextResponse {
             writer: result.writer.map(Into::into),
             approved_by: result.approved_by.map(Into::into),
             updated_at: result.updated_at,
-            disclosure: result.disclosure.to_owned(),
+            disclosure: result.disclosure,
             proposals: result
                 .proposals
                 .map(|items| items.into_iter().map(Into::into).collect()),
@@ -266,7 +266,7 @@ impl From<ProposePersonalContextResult> for ProposePersonalContextResponse {
             revision: result.revision,
             proposal: result.proposal.into(),
             current_text: result.current_text,
-            disclosure: result.disclosure.to_owned(),
+            disclosure: result.disclosure,
             removed: result.removed.into_iter().map(Into::into).collect(),
         }
     }

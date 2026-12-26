@@ -1032,6 +1032,7 @@ export function projectTask(
     return {
       scene,
       isSponsor,
+      hearsNextChat: task.hears_next_chat,
       canAccept: review.canAccept,
       canDecideResult: review.canDecideResult,
       canAnswer: review.canAnswer,

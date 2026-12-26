@@ -396,13 +396,12 @@ async fn require_named_agent_space(
         return Ok(Err(CallerError::AgentNoSpace(detail)));
     }
     let input = space_words_input(state, transaction, caller, &memberships).await?;
-    Ok(Err(CallerError::AgentNoSpace(
+    Ok(Err(CallerError::AgentNoSpace(super::agent_only(
         state
             .settings()
             .server_words
-            .render(ServerWordPlace::AgentNoSpace, &input)
-            .into(),
-    )))
+            .render(ServerWordPlace::AgentNoSpace, &input),
+    ))))
 }
 
 async fn inactive_agent_space_words(

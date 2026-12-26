@@ -730,7 +730,7 @@ async fn check_accept_party(
     let person = names
         .remove(caller.person_id())
         .ok_or_else(|| anyhow::anyhow!("Missing caller person name"))?;
-    let space = space_identity(write.transaction(), &task.space_id.to_string()).await?;
+    let space = space_identity(write.handle(), &task.space_id.to_string()).await?;
     let link = if caller.is_agent() {
         let target = RelayTarget::Result {
             task,

@@ -37,7 +37,7 @@ pub struct AgentSessionTasks {
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub other_agent_tasks: Option<OtherAgentTasks>,
-    /// The return and decline arrivals of the listed tasks, for a session start to record as named.
+    /// The return and decline arrivals of the listed tasks, for a session start to keep or hand out.
     #[serde(skip)]
     #[builder(default = Vec::new())]
     pub sent_back_arrivals: Vec<Uuid>,
@@ -75,8 +75,8 @@ struct UnfittedOtherTasks {
     more: u64,
 }
 
-/// Reads the agent's held working and waiting tasks, and those returned or declined that no
-/// session start has named, across allowed spaces under 2,000 characters.
+/// Reads the agent's held working and waiting tasks, and those returned or declined that it isn't
+/// known to have been told of, across allowed spaces under 2,000 characters.
 pub async fn read_agent_session_start_tasks(
     state: &LibraryState,
     caller: &Caller,
@@ -150,7 +150,12 @@ async fn read_agent_session_start_tasks_unlocked(
         .build();
     let total = repository.count_namespace(&query, &spaces).await?;
     let records = repository
-        .list_namespace(&query, &spaces, None, SESSION_START_TASKS_CANDIDATE_LIMIT)
+        .list_namespace(
+            &query,
+            &spaces,
+            None,
+            state.settings().core.agents.start_tasks_considered,
+        )
         .await?;
     let listed: Vec<_> = records
         .iter()
@@ -334,7 +339,7 @@ struct SentBack {
     arrivals: Vec<Uuid>,
 }
 
-/// The agent's unnamed returns and declines whose task still shows its own result that way.
+/// The agent's untold returns and declines whose task still shows its own result that way.
 async fn read_sent_back(
     handle: OperationHandle<'_>,
     caller: &Caller,
@@ -379,8 +384,6 @@ async fn read_sent_back(
 const SESSION_START_TASKS_TEXT_LIMIT: usize = 2000;
 // Half the part at most, so long titles there never push out the agent's own tasks.
 const OTHER_AGENT_TASKS_TEXT_LIMIT: usize = SESSION_START_TASKS_TEXT_LIMIT / 2;
-// Shortest task line exceeds 20 bytes, so 200 candidates always fills < 2,000.
-const SESSION_START_TASKS_CANDIDATE_LIMIT: u64 = 200;
 
 fn pack_session_start_tasks(
     items: Vec<NamespaceTaskSummary>,

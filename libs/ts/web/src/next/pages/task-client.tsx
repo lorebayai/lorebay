@@ -708,7 +708,6 @@ export function TaskClient({
         verdictConflict={versionConflict}
         decidedNow={review.decidedNow}
         cancelPending={cancel.pending}
-        cancelPreview={cancel.preview}
         cancelError={cancel.error}
         cancelRefused={cancel.refused}
         onCancel={cancel.onCancel}

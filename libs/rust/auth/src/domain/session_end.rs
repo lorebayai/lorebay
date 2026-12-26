@@ -175,7 +175,7 @@ async fn end_single(
             input.account_id,
             target,
             now.fixed_offset(),
-            session_idle_cutoff(now.timestamp_millis())?,
+            session_idle_cutoff(now.timestamp_millis(), state.settings.browser_idle)?,
         )
         .await?;
     if ended == 0 {

@@ -6,6 +6,7 @@ use std::time::{Duration, SystemTime};
 
 use chrono::DateTime;
 
+use lorebay_core::Caller;
 use lorebay_core::{
     AGENT_NAME_MAX_CHARS, AgentDetailFacts, AgentListError, AgentListFacts, AgentListFactsRequest,
     AgentListItemFacts, AgentPromptError, AgentPromptInput, AgentTaskFacts, CallerError,
@@ -15,7 +16,7 @@ use lorebay_core::{
     load_agent_list_facts, person_by_id, person_by_username, read_agent_after_write,
     read_agent_prompt_transaction, read_agent_transaction,
 };
-use lorebay_database::cursor_timestamp;
+use lorebay_database::{Database, cursor_timestamp};
 use lorebay_http::ApiTime;
 use lorebay_messages::{Catalogs, Message, Value as MessageValue, message};
 use lorebay_types::{
@@ -667,6 +668,30 @@ pub async fn audit_agent_names(
         .into_iter()
         .map(|agent| (agent.id, agent.name))
         .collect())
+}
+
+/// Whether the agent has a live sign-in and all its live sign-ins are for private chats.
+pub async fn agent_hears_next_chat(
+    database: &Database,
+    caller: &Caller,
+    agent: &str,
+    now: SystemTime,
+) -> anyhow::Result<bool> {
+    let Some(account) = caller.account_id.as_deref() else {
+        return Ok(false);
+    };
+    let ids = (
+        require_stored_id(&caller.tenant_id)?,
+        require_stored_id(account)?,
+        require_stored_id(caller.person_id())?,
+        require_stored_id(agent)?,
+    );
+    let sign_ins = AgentSignInRepository::builder()
+        .connection(database.connection())
+        .build()
+        .live_for_agent(ids, unix_millis(now)?)
+        .await?;
+    Ok(!sign_ins.is_empty() && sign_ins.iter().all(is_personal_tool))
 }
 
 /// Reads live tool identities without updating activity or storing a tool preference.

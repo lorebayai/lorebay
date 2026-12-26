@@ -21,7 +21,7 @@ const ENDED: &str = "The run's sign-in in LOREBAY_RUN_CREDENTIAL has ended. A pe
 
 /// A browser session is fresh for a while, so it adds a run without a second step.
 fn settings() -> Value {
-    json!({"identity": {"fresh_sign_in_for": "15m", "device_poll_interval_seconds": 1}})
+    json!({"sign_in": {"fresh_for": "15m", "advanced": {"device": {"poll": "1s"}}}})
 }
 
 async fn exchange(server: &Server, client: &str, code: &str) -> String {

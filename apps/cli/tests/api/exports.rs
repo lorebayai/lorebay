@@ -13,7 +13,7 @@ use crate::helpers::{Server, WAIT, assert_success, create};
 #[tokio::test]
 async fn export_saves_ready_export_without_new_one() {
     let server = Server::signed_in_with(
-        json!({"identity": {"fresh_sign_in_for": "15m", "device_poll_interval_seconds": 1}}),
+        json!({"sign_in": {"fresh_for": "15m", "advanced": {"device": {"poll": "1s"}}}}),
     )
     .await;
     let space = create(&server, "Export reports").await;
@@ -51,7 +51,7 @@ async fn export_saves_ready_export_without_new_one() {
 #[tokio::test]
 async fn export_starts_new_one_when_newest_was_voided() {
     let server = Server::signed_in_with(
-        json!({"identity": {"fresh_sign_in_for": "15m", "device_poll_interval_seconds": 1}}),
+        json!({"sign_in": {"fresh_for": "15m", "advanced": {"device": {"poll": "1s"}}}}),
     )
     .await;
     let space = create(&server, "Export reports").await;

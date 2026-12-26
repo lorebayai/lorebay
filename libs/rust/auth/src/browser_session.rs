@@ -5,6 +5,8 @@ use lorebay_types::{Clock, unix_millis};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use std::time::Duration;
+
 use crate::domain::access::{
     AccessError, PersonCaller, PersonSignIn, linked_caller_person, tenant_kind,
 };
@@ -31,13 +33,14 @@ pub async fn browser_session_caller(
     database: &Database,
     clock: &dyn Clock,
     ids: BrowserSessionIds,
+    browser_idle: Duration,
 ) -> Result<Option<Caller>> {
     let now = unix_millis(clock.now())?;
     let transaction = begin_read(database.connection()).await?;
     let session = SessionRepository::builder()
         .connection(&transaction)
         .build()
-        .live_session(ids.session_id, session_idle_cutoff(now)?)
+        .live_session(ids.session_id, session_idle_cutoff(now, browser_idle)?)
         .await?;
     if session.is_none_or(|session| session.account_id != ids.account_id)
         || !account_is_live_in(&transaction, ids.account_id).await?

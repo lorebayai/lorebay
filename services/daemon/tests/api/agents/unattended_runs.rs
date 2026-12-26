@@ -14,13 +14,13 @@ use crate::helpers::{
     DEVICE_A, REDIRECT_URI, Server, TEST_PASSWORD, TEST_USERNAME, assert_problem, authorize_for,
     authorize_for_client, call, call_error, create_password_session_for,
     create_password_session_ok, create_space, join_agent_in_namespace, list_page, login,
-    namespace_path, namespace_space_path, request,
+    namespace_path, namespace_space_path, request, web_page,
 };
 use crate::idempotency::send;
 use crate::requests::inbox::get_inbox;
 use crate::requests::person_requests::helpers::{creation, submit};
 use crate::space_members::person_id;
-use crate::tasks::helpers::space_member;
+use crate::tasks::helpers::{create, space_member};
 
 const RUN_CODE_GRANT: &str = "urn:lorebay:params:oauth:grant-type:run-code";
 
@@ -47,7 +47,7 @@ async fn register_tool(server: &Server, name: &str, software_id: &str) -> String
 
 /// A server whose browser sessions stay fresh for a while; by default none does.
 async fn sponsor() -> Sponsor {
-    let fresh = |config: &mut Value| config["identity"]["fresh_sign_in_for"] = json!("15m");
+    let fresh = |config: &mut Value| config["sign_in"]["fresh_for"] = json!("15m");
     sponsor_on(Server::configured(fresh).await).await
 }
 
@@ -139,6 +139,20 @@ async fn new_sign_in_notices(sponsor: &Sponsor, expected: usize) -> usize {
     })
     .await
     .unwrap()
+}
+
+#[tokio::test]
+async fn hears_next_chat_is_omitted_with_an_unattended_run() {
+    let sponsor = sponsor().await;
+    let server = &sponsor.server;
+    let run = add_run(&sponsor).await;
+    let tokens = exchanged(server, &sponsor.client, &run).await;
+    let task = create(server, &tokens, "team", "Prepare a report").await;
+    let key = task["key"].as_str().unwrap();
+    let path = format!("{}/tasks/{key}", namespace_space_path("team"));
+    let read = web_page(server, &sponsor.browser, &path, &[]).await;
+    assert!(read.get("hears_next_chat").is_none(), "{read}");
+    sponsor.server.stop().await;
 }
 
 #[tokio::test]
@@ -272,7 +286,7 @@ async fn unattended_run_is_no_connected_tool_and_leaves_the_plugin_suggestion() 
 #[tokio::test]
 async fn add_run_is_refused() {
     let server = Server::configured(|config| {
-        config["identity"]["agent_sign_in_limit"] = json!(3);
+        config["agents"]["sign_ins_per_person"] = json!(3);
     })
     .await;
     let sponsor = sponsor_on(server).await;
@@ -417,7 +431,7 @@ async fn unattended_run_is_no_chat_when_asking_its_sponsor() {
     let users = [(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)];
     let server = Server::configured_with_users(&users, |config| {
         config["release"]["inbox"] = json!(false);
-        config["identity"]["fresh_sign_in_for"] = json!("15m");
+        config["sign_in"]["fresh_for"] = json!("15m");
     })
     .await;
     let alice = server.tokens().await;
@@ -482,7 +496,7 @@ impl StoppedRunFixture {
         let directory = server.stop().await;
         let server = restart_on_database_accounts_with(directory, &[TEST_USERNAME], |config| {
             config["release"]["personal_spaces"] = json!(true);
-            config["identity"]["fresh_sign_in_for"] = json!("15m");
+            config["sign_in"]["fresh_for"] = json!("15m");
         })
         .await;
         let (browser, ren_id) = join_ren(&server).await;

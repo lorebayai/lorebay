@@ -36,6 +36,7 @@ use lorebay_core::{
     tenants_by_id, tenants_by_slug, tenants_without_creator, write_once,
 };
 use lorebay_http::RecordedOutcome;
+use lorebay_messages::{Value as MessageValue, message};
 use lorebay_storage::{ErasureCause, PurgeClass, Scope, ScopeKind, covering_tombstones};
 use lorebay_types::RESERVED_WORDS;
 use sea_orm::sea_query::{Alias, ColumnDef, Expr, ExprTrait, Func, Query, Table};
@@ -50,6 +51,7 @@ use uuid::Uuid;
 
 use super::agent_file_stores::erase_storage_scope;
 use super::agent_file_stores::support::FixedClock;
+use super::helpers::messages as hold_messages;
 use super::helpers::{
     FIRST_TENANT_ID, Fixture, Gates, OTHER_TENANT_ID, PERSON_ID, Pause, Records, SECOND_TENANT_ID,
     SPACE, TENANT_ID, TIMEOUT, change_space_member_role, new_space, next_pid, now_millis,
@@ -3858,7 +3860,11 @@ async fn check_person_join_state(
     ] {
         let hold = lorebay_core::SpaceHoldInput::builder()
             .reason("review_required")
-            .sentence(sentence)
+            .sentence(message!(
+                hold_messages,
+                "review-required",
+                sentence = MessageValue::Text(sentence.into())
+            ))
             .build();
         change_space_hold(state, &owner.tenant_id, scope, Some(hold)).await?;
         for caller in [member, &outsider] {

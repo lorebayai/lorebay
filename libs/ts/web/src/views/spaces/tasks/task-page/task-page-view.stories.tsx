@@ -1076,75 +1076,16 @@ export const CancelPendingPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
-async function previewCancel(
-  context: Parameters<NonNullable<Story["play"]>>[0],
-) {
-  const page = await submitCancel(context);
-  const sentence = await page.findByText(
-    (_content, element) =>
-      element?.tagName === "SPAN" &&
-      element.hasAttribute("tabindex") &&
-      /^Cancel T-62\? Closes the task\. Harbor can keep working\. Miles Carter is told why\.$/u.test(
-        element.textContent.replace(/\s+/gu, " ").trim(),
-      ),
-    undefined,
-    { timeout: 3_000 },
-  );
-  await expect(sentence).toHaveFocus();
-  const confirm = page.getByRole("button", { name: "Yes, cancel task" });
-  await waitFor(() => expect(confirm).toBeEnabled());
-  return { page, confirm };
-}
-
-export const CancelConfirmation: Story = {
-  name: "Cancel confirmation",
-  args: { state: "served-cancel-confirm" },
-  async play(context) {
-    await previewCancel(context);
-  },
-};
-
-export const CancelConfirmationPhone: Story = {
-  ...CancelConfirmation,
-  name: "Cancel confirmation on a phone",
-  args: { ...CancelConfirmation.args, phone: true },
-  globals: { viewport: { value: "phone", isRotated: false } },
-};
-
-export const CancelConfirmPending: Story = {
-  name: "Cancel confirm pending",
-  args: { state: "served-cancel-confirm" },
-  async play(context) {
-    const { page, confirm } = await previewCancel(context);
-    await context.userEvent.click(confirm);
-    await expect(confirm).toHaveAttribute("aria-busy", "true");
-    await expect(confirm).toHaveAttribute("data-loading", "");
-    const keep = page.getByRole("button", { name: "Keep the task" });
-    await expect(keep).toHaveAttribute("aria-disabled", "true");
-    await expect(keep).toHaveAttribute("data-disabled", "");
-    await context.userEvent.click(keep);
-    await expect(page.getByRole("alertdialog")).toBeInTheDocument();
-  },
-};
-
-export const CancelConfirmPendingPhone: Story = {
-  ...CancelConfirmPending,
-  name: "Cancel confirm pending on a phone",
-  args: { ...CancelConfirmPending.args, phone: true },
-  globals: { viewport: { value: "phone", isRotated: false } },
-};
-
 export const CancelRefused: Story = {
   name: "Cancel refused",
   args: { state: "served-cancel-refused" },
   async play(context) {
-    const { page, confirm } = await previewCancel(context);
-    await context.userEvent.click(confirm);
+    const page = await submitCancel(context);
     await expect(
       await page.findByRole("alert", undefined, { timeout: 3_000 }),
     ).toHaveTextContent("T-62 isn’t abandoned, so only its agent ends it.");
     const refusedConfirm = page.getByRole("button", {
-      name: "Yes, cancel task",
+      name: "Cancel task",
     });
     await expect(refusedConfirm).toBeVisible();
     await expect(refusedConfirm).toHaveAttribute("aria-disabled", "true");

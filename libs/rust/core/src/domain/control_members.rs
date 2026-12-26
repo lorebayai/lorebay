@@ -1,9 +1,11 @@
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
 use futures_util::FutureExt;
-use futures_util::future::BoxFuture;
+use futures_util::future::{BoxFuture, ready};
 use lorebay_http::present;
-use lorebay_messages::message;
+use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_types::{Reference, is_id_shaped};
-use sea_orm::{DatabaseTransaction, DbErr};
+use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use typed_builder::TypedBuilder;
@@ -11,32 +13,603 @@ use uuid::Uuid;
 
 use super::agent_departure::lock_sponsor_work;
 use super::agent_names::{
-    agent_name, agent_names_for_reader, qualified_agent_name, stored_agent_names,
+    agent_name, agent_names_by_space, agent_names_for_reader, qualified_agent_name,
+    stored_agent_names,
 };
 use super::agent_only;
 use super::control_operations::{
     ControlOperation, OwnSubject, ResolveAsk, ResolvedAsk, Verdict, current_space,
     lock_request_and_space, parse, row_space,
 };
+use super::key::{KeyKind, format_key};
 use super::person_request_input::PersonRequestError;
+use super::person_request_list::{ApprovalWords, LeaveHandoffs};
 use super::request_ask::{ApprovalValue, invalid};
 use super::request_routing::lock_control_caller;
 use super::space_access::{
-    AuthorizedSpace, READ_ROLES, SpaceAccessError, SpaceRole, check_space_membership,
+    AuthorizedSpace, READ_ROLES, SpaceAccessError, SpaceRole, WRITE_ROLES, check_space_membership,
 };
 use super::stored::require_stored_id;
-use crate::entity::{member, space_person, space_person_request};
+use crate::entity::{member, space_goal, space_person, space_person_request};
 use crate::messages;
 use crate::repository::{
-    GoalRepository, MemberRepository, PersonRepository, PersonalContextRepository,
+    GoalRepository, MemberRepository, PersonRepository, PersonRequestRepository,
+    PersonalContextRepository,
 };
 use crate::{
-    AgentMemberTarget, AgentMembershipEffect, Caller, MemberRemovalPreview, OperationAccess,
-    OperationHandle, RemovalConfirmation, SpaceMemberError, TextSanitizer, Write, WriteOperation,
-    active_sponsor_role, add_member, change_agent_role, change_member_role, check_adder,
-    check_agent_role_cap, eligible_addition, find_agent_member, keep_an_owner, may_change_role,
-    removal_preview, remove_member,
+    AgentMemberTarget, AgentMembershipEffect, CallTarget, Caller, LeaveRecipients,
+    MemberRemovalPreview, OperationAccess, OperationHandle, RemovalConfirmation,
+    ResolvedRecipients, SpaceMemberError, TextSanitizer, Write, WriteOperation,
+    active_sponsor_role, add_member, apply_leave_member, change_agent_role, change_member_role,
+    check_adder, check_agent_role_cap, eligible_addition, find_agent_member, keep_an_owner,
+    leave_preview, lock_and_validate_leave, may_change_role, removal_preview, remove_member,
+    resolve_leave_recipients,
 };
+
+/// A person's own departure from a space, asked for by their agent.
+pub(super) struct LeaveSpace;
+
+/// The goal destinations, open-request counts and agent effects shown for a `leave_space` Approval.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+struct LeaveSnapshot {
+    #[builder(default = BTreeMap::new())]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    goals: BTreeMap<Uuid, Uuid>,
+    #[builder(default = BTreeMap::new())]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    requests: BTreeMap<Uuid, u64>,
+    #[builder(default = BTreeMap::new())]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    agents: BTreeMap<Uuid, StoredAgentCounts>,
+}
+
+/// Destructive effect counts captured per sponsored agent, keyed by agent ID.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+struct StoredAgentCounts {
+    goals_released: u64,
+    tasks_canceled: u64,
+    planned_tasks_returned: u64,
+    requests_withdrawn: u64,
+}
+
+/// What a `leave_space` request stores: resolved IDs and the exact previewed effects.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+struct StoredLeave {
+    #[builder(default = ResolvedRecipients::default())]
+    #[serde(default)]
+    recipients: ResolvedRecipients,
+    snapshot: LeaveSnapshot,
+}
+
+/// Batched non-locking records needed to render pending `leave_space` Approvals with live names.
+#[derive(Clone, Debug, Default, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(super) struct LeaveProjectionData {
+    #[builder(default = HashMap::new())]
+    people: HashMap<Uuid, space_person::Model>,
+    #[builder(default = HashMap::new())]
+    goals: HashMap<Uuid, space_goal::Model>,
+    #[builder(default = HashMap::new())]
+    agents: HashMap<(Uuid, Uuid), String>,
+}
+
+/// Loads live person, goal and agent rows (without locks) for any pending `leave_space` rows.
+pub(super) async fn load_leave_projection(
+    transaction: &DatabaseTransaction,
+    tenant: &str,
+    reader: Option<&Caller>,
+    rows: &[space_person_request::Model],
+) -> Result<LeaveProjectionData, PersonRequestError> {
+    let (person_ids, goal_ids, agent_spaces) = collect_leave_ids(rows);
+    if person_ids.is_empty() && goal_ids.is_empty() && agent_spaces.is_empty() {
+        return Ok(LeaveProjectionData::default());
+    }
+    let id_strings: Vec<String> = person_ids.into_iter().map(|id| id.to_string()).collect();
+    let people = if id_strings.is_empty() {
+        HashMap::new()
+    } else {
+        PersonRepository::builder()
+            .connection(transaction)
+            .build()
+            .by_ids(tenant, &id_strings)
+            .await?
+            .into_iter()
+            .map(|row| (row.id, row))
+            .collect()
+    };
+    let goal_list: Vec<Uuid> = goal_ids.into_iter().collect();
+    let goals = GoalRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_ids(&goal_list)
+        .await?
+        .into_iter()
+        .map(|row| (row.id, row))
+        .collect();
+    let spaces: Vec<Uuid> = agent_spaces.into_iter().collect();
+    let agents = agent_names_by_space(transaction, tenant, &spaces, reader).await?;
+    Ok(LeaveProjectionData {
+        people,
+        goals,
+        agents,
+    })
+}
+
+fn collect_leave_ids(
+    rows: &[space_person_request::Model],
+) -> (BTreeSet<Uuid>, BTreeSet<Uuid>, BTreeSet<Uuid>) {
+    let mut person_ids = BTreeSet::new();
+    let mut goal_ids = BTreeSet::new();
+    let mut agent_spaces = BTreeSet::new();
+    for row in rows.iter().filter(is_pending_leave) {
+        let Some(stored) = row
+            .arguments
+            .clone()
+            .and_then(|raw| serde_json::from_value::<StoredLeave>(raw).ok())
+        else {
+            continue;
+        };
+        person_ids.extend(row.waits_on);
+        person_ids.extend(stored.recipients.requests);
+        person_ids.extend(stored.snapshot.goals.values().copied());
+        person_ids.extend(stored.snapshot.requests.keys().copied());
+        goal_ids.extend(stored.snapshot.goals.keys().copied());
+        if !stored.snapshot.agents.is_empty() {
+            agent_spaces.extend(row.space_id);
+        }
+    }
+    (person_ids, goal_ids, agent_spaces)
+}
+
+fn is_pending_leave(row: &&space_person_request::Model) -> bool {
+    row.status == "pending" && row.operation.as_deref() == Some("leave_space")
+}
+
+/// Renders live `ApprovalWords` for a pending `leave_space` Approval from stored IDs.
+pub(super) fn pending_leave_words(
+    row: &space_person_request::Model,
+    space_name: &str,
+    data: &LeaveProjectionData,
+) -> Result<Option<ApprovalWords>, PersonRequestError> {
+    let Some(raw) = row.arguments.clone() else {
+        return Ok(None);
+    };
+    let stored: StoredLeave = serde_json::from_value(raw).map_err(anyhow::Error::from)?;
+    let space_id = row_space(row)?;
+    let person_id = row
+        .waits_on
+        .ok_or_else(|| anyhow::anyhow!("Control Approval has no person"))?;
+    let Some(person) = data.people.get(&person_id) else {
+        return Ok(None);
+    };
+    let values = render_leave_values((space_id, space_name, person), &stored, data)?;
+    Ok(Some(ApprovalWords {
+        action: leave_prompt(space_name),
+        values,
+        meanwhile: row.meanwhile.clone(),
+        leave_handoffs: leave_handoffs(row),
+    }))
+}
+
+/// The resolved goal and recipient IDs stored on a `leave_space` Approval.
+pub(super) fn leave_handoffs(row: &space_person_request::Model) -> Option<LeaveHandoffs> {
+    if row.operation.as_deref() != Some("leave_space") {
+        return None;
+    }
+    let stored: StoredLeave = serde_json::from_value(row.arguments.clone()?).ok()?;
+    Some(LeaveHandoffs {
+        goals: stored
+            .recipients
+            .goals
+            .into_iter()
+            .map(|(goal, person)| (goal.to_string(), person.to_string()))
+            .collect(),
+        requests: stored.recipients.requests.map(|id| id.to_string()),
+    })
+}
+
+impl ControlOperation for LeaveSpace {
+    fn name(&self) -> &'static str {
+        "leave_space"
+    }
+
+    fn operation(&self) -> WriteOperation {
+        WriteOperation::LeaveSpace
+    }
+
+    fn asks(&self, space: &str, _member: &str, _arguments: &Value) -> String {
+        format!("leaving {space}")
+    }
+
+    fn resolve<'a>(
+        &'a self,
+        write: &'a Write<'_>,
+        ask: ResolveAsk<'a>,
+    ) -> BoxFuture<'a, Result<ResolvedAsk, PersonRequestError>> {
+        resolve_leave(write, ask).boxed()
+    }
+
+    fn lock<'a>(
+        &'a self,
+        write: &'a Write<'_>,
+        caller: &'a Caller,
+        observed: &'a space_person_request::Model,
+    ) -> BoxFuture<'a, Result<space_person_request::Model, PersonRequestError>> {
+        lock_leave_change(write, caller, observed).boxed()
+    }
+
+    fn rights<'a>(
+        &'a self,
+        write: &'a Write<'_>,
+        approver: &'a Caller,
+        space: &'a str,
+        _arguments: &'a Value,
+    ) -> BoxFuture<'a, Result<CallTarget<'a>, PersonRequestError>> {
+        async move {
+            check_space_membership(write.access(), approver, space, WRITE_ROLES, false).await?;
+            Ok(CallTarget::Space(space))
+        }
+        .boxed()
+    }
+
+    fn check<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        _row: &'a space_person_request::Model,
+    ) -> BoxFuture<'a, Result<Verdict, PersonRequestError>> {
+        ready(Ok(Verdict::Ready(None))).boxed()
+    }
+
+    fn change<'a>(
+        &'a self,
+        write: &'a mut Write<'_>,
+        approver: &'a Caller,
+        row: &'a space_person_request::Model,
+    ) -> BoxFuture<'a, Result<(), PersonRequestError>> {
+        approve_leave(write, approver, row).boxed()
+    }
+}
+
+async fn resolve_leave(
+    write: &Write<'_>,
+    ask: ResolveAsk<'_>,
+) -> Result<ResolvedAsk, PersonRequestError> {
+    let recipients: LeaveRecipients = parse(ask.arguments)?;
+    let transaction = write.transaction();
+    let tenant = &ask.approver.tenant_id;
+    let person_id = require_stored_id(&ask.approver.person_id)?;
+    let person = read_person(transaction, tenant, person_id).await?;
+    let member = read_member(transaction, ask.space, person_id)
+        .await?
+        .ok_or(SpaceMemberError::NotFound)?;
+    keep_an_owner(transaction, tenant, &member, None).await?;
+    let resolved =
+        resolve_leave_recipients(transaction, ask.approver, &member, &recipients).await?;
+    let names = (person.name.clone(), ask.space_name.to_owned());
+    let preview = leave_preview(write, ask.approver, &member, names, &resolved).await?;
+    let snapshot = capture_leave_snapshot(&preview)?;
+    let named_requests = match resolved.requests {
+        Some(id) if !snapshot.requests.contains_key(&id) => {
+            Some(read_person(transaction, tenant, id).await?)
+        }
+        _ => None,
+    };
+    let values = leave_approval_values(&person, preview, named_requests.as_ref());
+    let stored = StoredLeave {
+        recipients: resolved,
+        snapshot,
+    };
+    Ok(ResolvedAsk::builder()
+        .prompt(leave_prompt(ask.space_name))
+        .values(values)
+        .subject(None)
+        .arguments(serde_json::to_value(stored).map_err(anyhow::Error::from)?)
+        .removed(TextSanitizer::new())
+        .build())
+}
+
+async fn approve_leave(
+    write: &mut Write<'_>,
+    approver: &Caller,
+    row: &space_person_request::Model,
+) -> Result<(), PersonRequestError> {
+    let stored: StoredLeave = serde_json::from_value(row.arguments.clone().unwrap_or_default())
+        .map_err(anyhow::Error::from)?;
+    let space = row_space(row)?.to_string();
+    let (target, account, space_name) =
+        lock_and_validate_leave(write, approver, &space, &stored.recipients).await?;
+    let names = (account.name.clone(), space_name.clone());
+    let preview = leave_preview(write, approver, &target, names, &stored.recipients).await?;
+    let actual = capture_leave_snapshot(&preview)?;
+    if stored.snapshot != actual {
+        let detail = message!(
+            messages,
+            "request-leave-preview-changed",
+            space = MessageValue::Text(space_name)
+        );
+        return Err(PersonRequestError::LeavePreviewChanged {
+            detail,
+            preview: leave_preview_messages(&preview),
+        });
+    }
+    let named_requests = match stored.recipients.requests {
+        Some(id) if !actual.requests.contains_key(&id) => {
+            Some(read_person(write.transaction(), &approver.tenant_id, id).await?)
+        }
+        _ => None,
+    };
+    let approved_values = leave_approval_values(&account, preview, named_requests.as_ref());
+    let mut active = row.clone().into_active_model();
+    active.prompt = Set(Some(leave_prompt(&space_name)));
+    active.values = Set(Some(
+        serde_json::to_value(approved_values).map_err(anyhow::Error::from)?,
+    ));
+    PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .update(active)
+        .await?;
+    apply_leave_member(write, approver, target, stored.recipients).await?;
+    Ok(())
+}
+
+fn render_leave_values(
+    (space_id, space_name, person): (Uuid, &str, &space_person::Model),
+    stored: &StoredLeave,
+    data: &LeaveProjectionData,
+) -> Result<Vec<ApprovalValue>, PersonRequestError> {
+    let mut values = leave_base_values(person, space_name);
+    for (goal_id, recipient_id) in &stored.snapshot.goals {
+        let goal = data
+            .goals
+            .get(goal_id)
+            .filter(|goal| goal.space_id == space_id);
+        if let (Some(goal), Some(recipient)) = (goal, data.people.get(recipient_id)) {
+            let key = format_key(KeyKind::Goal, goal.number);
+            values.push(leave_goal_value(
+                &key,
+                &goal.title,
+                &recipient.name,
+                &recipient.username,
+            ));
+        }
+    }
+    for (agent_id, counts) in &stored.snapshot.agents {
+        let name = data
+            .agents
+            .get(&(space_id, *agent_id))
+            .cloned()
+            .ok_or_else(|| DbErr::Type("Missing agent membership display name".into()))?;
+        values.push(leave_agent_value(&name, counts));
+    }
+    for (recipient_id, count) in &stored.snapshot.requests {
+        if let Some(recipient) = data.people.get(recipient_id) {
+            values.push(leave_requests_value(
+                *count,
+                &recipient.name,
+                &recipient.username,
+            ));
+        }
+    }
+    if let Some(explicit_id) = stored.recipients.requests
+        && !stored.snapshot.requests.contains_key(&explicit_id)
+        && let Some(recipient) = data.people.get(&explicit_id)
+    {
+        values.push(leave_requests_value(
+            0,
+            &recipient.name,
+            &recipient.username,
+        ));
+    }
+    Ok(values)
+}
+
+fn capture_leave_snapshot(
+    preview: &MemberRemovalPreview,
+) -> Result<LeaveSnapshot, PersonRequestError> {
+    let mut goals = BTreeMap::new();
+    for goal in &preview.goals {
+        goals.insert(
+            require_stored_id(&goal.goal_id)?,
+            require_stored_id(&goal.recipient.id)?,
+        );
+    }
+    let mut requests = BTreeMap::new();
+    for group in &preview.requests {
+        *requests
+            .entry(require_stored_id(&group.recipient.id)?)
+            .or_default() += group.count;
+    }
+    let mut agents = BTreeMap::new();
+    for agent in &preview.agents {
+        agents.insert(
+            require_stored_id(&agent.agent_id)?,
+            StoredAgentCounts {
+                goals_released: agent.goals_released,
+                tasks_canceled: agent.tasks_canceled,
+                planned_tasks_returned: agent.planned_tasks_returned,
+                requests_withdrawn: agent.requests_withdrawn,
+            },
+        );
+    }
+    Ok(LeaveSnapshot {
+        goals,
+        requests,
+        agents,
+    })
+}
+
+fn leave_prompt(space: &str) -> String {
+    message!(
+        messages,
+        "request-leave-prompt",
+        space = MessageValue::Text(space.to_owned())
+    )
+    .english()
+}
+
+fn leave_base_values(person: &space_person::Model, space: &str) -> Vec<ApprovalValue> {
+    let preview = MemberRemovalPreview::builder()
+        .person_name(person.name.clone())
+        .space_name(space.to_owned())
+        .goals(Vec::new())
+        .agents(Vec::new())
+        .requests(Vec::new())
+        .build();
+    let [access, work] = preview.leave_lines();
+    vec![
+        value(
+            message!(messages, "request-leave-label-person").english(),
+            person_label(person),
+        ),
+        value(
+            message!(messages, "request-leave-label-access").english(),
+            access.english(),
+        ),
+        value(
+            message!(messages, "request-leave-label-work").english(),
+            work.english(),
+        ),
+    ]
+}
+
+fn leave_approval_values(
+    person: &space_person::Model,
+    preview: MemberRemovalPreview,
+    named_requests: Option<&space_person::Model>,
+) -> Vec<ApprovalValue> {
+    let mut values = leave_base_values(person, &preview.space_name);
+    for goal in &preview.goals {
+        let to = &goal.recipient;
+        values.push(leave_goal_value(
+            &goal.key,
+            &goal.title,
+            &to.name,
+            &to.username,
+        ));
+    }
+    for agent in &preview.agents {
+        let counts = StoredAgentCounts {
+            goals_released: agent.goals_released,
+            tasks_canceled: agent.tasks_canceled,
+            planned_tasks_returned: agent.planned_tasks_returned,
+            requests_withdrawn: agent.requests_withdrawn,
+        };
+        values.push(leave_agent_value(&agent.agent_name, &counts));
+    }
+    for group in &preview.requests {
+        let to = &group.recipient;
+        values.push(leave_requests_value(group.count, &to.name, &to.username));
+    }
+    if let Some(recipient) = named_requests {
+        values.push(leave_requests_value(
+            0,
+            &recipient.name,
+            &recipient.username,
+        ));
+    }
+    values
+}
+
+fn message_count(value: u64) -> MessageValue {
+    MessageValue::Count(i64::try_from(value).unwrap_or(i64::MAX))
+}
+
+fn leave_preview_messages(preview: &MemberRemovalPreview) -> Vec<Message> {
+    let mut lines = preview.leave_lines().to_vec();
+    for goal in &preview.goals {
+        let to = &goal.recipient;
+        lines.push(message!(
+            messages,
+            "request-leave-goal-passes",
+            title = MessageValue::Text(goal.title.clone()),
+            name = MessageValue::Text(to.name.clone()),
+            username = MessageValue::Text(to.username.clone())
+        ));
+    }
+    for agent in &preview.agents {
+        lines.push(message!(
+            messages,
+            "request-leave-agent-preview",
+            name = MessageValue::Text(agent.agent_name.clone()),
+            goals = message_count(agent.goals_released),
+            tasks = message_count(agent.tasks_canceled),
+            planned = message_count(agent.planned_tasks_returned),
+            requests = message_count(agent.requests_withdrawn)
+        ));
+    }
+    for group in &preview.requests {
+        let to = &group.recipient;
+        lines.push(message!(
+            messages,
+            "request-leave-requests-pass",
+            count = message_count(group.count),
+            name = MessageValue::Text(to.name.clone()),
+            username = MessageValue::Text(to.username.clone())
+        ));
+    }
+    lines
+}
+
+fn leave_goal_value(key: &str, title: &str, name: &str, username: &str) -> ApprovalValue {
+    let label = message!(
+        messages,
+        "request-leave-label-goal",
+        key = MessageValue::Text(key.to_owned())
+    );
+    let text = message!(
+        messages,
+        "request-leave-goal-passes",
+        title = MessageValue::Text(title.to_owned()),
+        name = MessageValue::Text(name.to_owned()),
+        username = MessageValue::Text(username.to_owned())
+    );
+    value(label.english(), text.english())
+}
+
+fn leave_agent_value(name: &str, counts: &StoredAgentCounts) -> ApprovalValue {
+    let label = message!(
+        messages,
+        "request-leave-label-agent",
+        name = MessageValue::Text(name.to_owned())
+    );
+    let text = message!(
+        messages,
+        "request-leave-agent-effects",
+        goals = message_count(counts.goals_released),
+        tasks = message_count(counts.tasks_canceled),
+        planned = message_count(counts.planned_tasks_returned),
+        requests = message_count(counts.requests_withdrawn)
+    );
+    value(label.english(), text.english())
+}
+
+fn leave_requests_value(count: u64, name: &str, username: &str) -> ApprovalValue {
+    let label = message!(messages, "request-leave-label-requests");
+    let text = if count > 0 {
+        message!(
+            messages,
+            "request-leave-requests-pass",
+            count = message_count(count),
+            name = MessageValue::Text(name.to_owned()),
+            username = MessageValue::Text(username.to_owned())
+        )
+    } else {
+        message!(
+            messages,
+            "request-leave-requests-named",
+            name = MessageValue::Text(name.to_owned()),
+            username = MessageValue::Text(username.to_owned())
+        )
+    };
+    value(label.english(), text.english())
+}
 
 /// The three member changes; they differ only where an arm names one.
 #[derive(Clone, Copy)]
@@ -523,6 +1096,15 @@ async fn removal_words(
     let names = (person.name.clone(), ask.space_name.to_owned());
     let membership = (AgentMembershipEffect::Remove, lead);
     let preview = removal_preview(write, ask.approver, &member, names, membership).await?;
+    let values = departure_values(person, preview);
+    let prompt = format!("Remove {} from {}", person.name, ask.space_name);
+    Ok((prompt, values))
+}
+
+fn departure_values(
+    person: &space_person::Model,
+    preview: MemberRemovalPreview,
+) -> Vec<ApprovalValue> {
     let [access, work] = preview.departure_lines();
     let mut values = vec![
         value("Person", person_label(person)),
@@ -530,8 +1112,7 @@ async fn removal_words(
         value("Work", work.english()),
     ];
     values.extend(effect_values(preview, " leaves"));
-    let prompt = format!("Remove {} from {}", person.name, ask.space_name);
-    Ok((prompt, values))
+    values
 }
 
 /// Whom the request's change is about; none where its operation names no member.
@@ -562,6 +1143,22 @@ pub(super) async fn member_name(
     Ok(agent_name(&names, agent)?)
 }
 
+async fn lock_leave_change(
+    write: &Write<'_>,
+    caller: &Caller,
+    observed: &space_person_request::Model,
+) -> Result<space_person_request::Model, PersonRequestError> {
+    let person = observed
+        .waits_on
+        .ok_or_else(|| anyhow::anyhow!("Control Approval has no person"))?;
+    let stored = StoredMember {
+        person,
+        agent: None,
+        role: None,
+    };
+    lock_member_with(MemberChange::Remove, write, caller, observed, stored).await
+}
+
 /// Locks in the member change's own order, then every request it touches in one ascending pass.
 async fn lock_member_change(
     change: MemberChange,
@@ -569,8 +1166,18 @@ async fn lock_member_change(
     caller: &Caller,
     observed: &space_person_request::Model,
 ) -> Result<space_person_request::Model, PersonRequestError> {
-    let space = row_space(observed)?;
     let stored = stored_row(observed)?;
+    lock_member_with(change, write, caller, observed, stored).await
+}
+
+async fn lock_member_with(
+    change: MemberChange,
+    write: &Write<'_>,
+    caller: &Caller,
+    observed: &space_person_request::Model,
+    stored: StoredMember,
+) -> Result<space_person_request::Model, PersonRequestError> {
+    let space = row_space(observed)?;
     lock_control_caller(write, caller).await?;
     let transaction = write.transaction();
     // Finds a person already removed from the organization too.

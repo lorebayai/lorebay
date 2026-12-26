@@ -23,11 +23,16 @@ const SESSION_PAGE_SIZE: u64 = 500;
 
 pub(crate) struct PreviewGrantRetentionJob {
     clock: Arc<dyn Clock>,
+    /// `sign_in.browser_idle`, after which a session's tab grants are dropped.
+    browser_idle: Duration,
 }
 
 impl PreviewGrantRetentionJob {
-    pub(crate) fn new(clock: Arc<dyn Clock>) -> Self {
-        Self { clock }
+    pub(crate) fn new(clock: Arc<dyn Clock>, browser_idle: Duration) -> Self {
+        Self {
+            clock,
+            browser_idle,
+        }
     }
 }
 
@@ -47,13 +52,14 @@ impl Job for PreviewGrantRetentionJob {
     fn run<'a>(&'a self, context: &'a JobContext) -> BoxFuture<'a, Result<()>> {
         let tick = context.clone();
         let clock = self.clock.clone();
+        let idle = self.browser_idle;
         Box::pin(every(context, RETENTION_INTERVAL, async move || {
-            sweep(&tick, clock.as_ref()).await
+            sweep(&tick, clock.as_ref(), idle).await
         }))
     }
 }
 
-async fn sweep(context: &JobContext, clock: &dyn Clock) -> Result<()> {
+async fn sweep(context: &JobContext, clock: &dyn Clock, browser_idle: Duration) -> Result<()> {
     let now = clock.now();
     let cutoff = DateTimeUtc::from(
         now.checked_sub(EXPIRED_WINDOW)
@@ -83,7 +89,12 @@ async fn sweep(context: &JobContext, clock: &dyn Clock) -> Result<()> {
         let last = page.last().copied();
         let full = page.len() as u64 == SESSION_PAGE_SIZE;
         let live = context
-            .step(live_sessions_in(database.connection(), now, &page))
+            .step(live_sessions_in(
+                database.connection(),
+                now,
+                &page,
+                browser_idle,
+            ))
             .await?;
         let dead: Vec<Uuid> = page.into_iter().filter(|id| !live.contains(id)).collect();
         if !dead.is_empty() {

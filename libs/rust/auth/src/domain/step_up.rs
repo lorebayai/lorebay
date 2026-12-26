@@ -2,7 +2,6 @@ use std::net::IpAddr;
 use std::time::Duration;
 
 use axum::http::Method;
-use chrono::TimeDelta;
 use lorebay_core::{
     CallerError, CreateStepUpInput, FreshAction, FreshAsk, FreshNeed, PersonRequestError,
     SpaceAccessError, StepUp, TenantError, check_step_up_target,
@@ -29,7 +28,7 @@ use super::account_deletion::refuse_inactive_account;
 use super::caller::VerifiedCaller;
 use super::person_sign_in::{PasswordAge, PasswordAttemptError, check_password_attempt};
 use super::session::{SessionError, require_same_password, retry_at};
-use super::stored::stored_time;
+use super::stored::{millis, stored_time};
 use super::write::{PreparedWrite, finish_write};
 use crate::caller::SignedInAccount;
 use crate::fresh_sign_in::{FreshCaller, FreshParts, Freshness, freshness};
@@ -44,7 +43,6 @@ use crate::repository::session::SessionRepository;
 use crate::{AuthState, messages};
 
 const STEP_UP_ROUTE: &str = "/v1/namespaces/{namespace}/step-ups";
-const LINK_SIGN_IN_WINDOW_MINUTES: i64 = 10;
 
 pub(crate) const STEP_UP_PASSWORD_MISMATCH: ErrorCode = ErrorCode {
     code: "step_up.password_mismatch",
@@ -491,8 +489,7 @@ async fn consume_request_link(
     link_token: &str,
 ) -> Result<(), StepUpWriteExit> {
     let now_ms = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
-    let cutoff =
-        stored_time(now_ms - TimeDelta::minutes(LINK_SIGN_IN_WINDOW_MINUTES).num_milliseconds())?;
+    let cutoff = stored_time(now_ms - millis(state.settings.step))?;
     let cleared = SessionRepository::builder()
         .connection(transaction)
         .build()

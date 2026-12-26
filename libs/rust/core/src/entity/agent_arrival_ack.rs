@@ -20,6 +20,8 @@ pub struct Model {
     pub news_space_id: Option<Uuid>,
     pub news_read_at: DateTimeWithTimeZone,
     pub called_at: DateTimeWithTimeZone,
+    #[sea_orm(column_type = "JsonBinary", nullable)]
+    pub start_named: Option<Json>,
     pub updated_at: DateTimeWithTimeZone,
     pub created_at: DateTimeWithTimeZone,
 }

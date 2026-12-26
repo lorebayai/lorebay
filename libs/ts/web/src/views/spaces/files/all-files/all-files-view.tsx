@@ -296,7 +296,12 @@ export function AllFilesView(props: AllFilesViewProps) {
           />
         ))}
       {props.groups.length > 0 && (
-        <ul className={css.rows} role="list">
+        <ul
+          className={css.rows}
+          role="list"
+          data-list-keys="[data-file]"
+          data-list-opener="[data-open-file]"
+        >
           {props.groups.flatMap((group) => [
             <li
               className={css.groupHeading}

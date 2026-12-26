@@ -114,8 +114,7 @@ test("core/spaces/tasks: Cancel an abandoned task from its page", async ({
   await view.open(org.slug, renamed, key);
   const dialog = await view.openCancel(title);
   await view.cancelReason(dialog).fill("The roadmap moved");
-  await view.previewCancel(dialog, key);
-  await view.confirmCancel(dialog);
+  await view.sendReason(dialog).click();
   await view.expectState("Canceled");
 
   if (!test.needs("surface.focused_view")) return;

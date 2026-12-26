@@ -178,16 +178,18 @@ export function RuleStepUpView({
       (change) => change.kind === "decided" || change.kind === "not_rule",
     );
   const askerName = model.asker.name;
-  const title = t("web.requests.stepUp.titleMultiple", {
+  const title = t("web.requestStepUp.dialog.titleMultiple", {
     count: Math.max(1, model.changes.length),
   });
 
   const openingLine = useMemo(() => {
     if (!model.opener) return undefined;
     if (model.opener.kind === "cli") {
-      return t("web.requests.stepUp.openerCli");
+      return t("web.requestStepUp.dialog.openerCli");
     }
-    return t("web.requests.stepUp.openerTool", { tool: model.opener.name });
+    return t("web.requestStepUp.dialog.openerTool", {
+      tool: model.opener.name,
+    });
   }, [model.opener, t]);
 
   const provenanceAsker = useMemo(
@@ -211,23 +213,23 @@ export function RuleStepUpView({
   function signInNoticeText(notice: RuleStepUpSignInNotice) {
     switch (notice) {
       case "unfinished":
-        return t("web.requests.stepUp.signInUnfinished");
+        return t("web.requestStepUp.dialog.signInUnfinished");
       case "too_long":
-        return t("web.requests.stepUp.signInTooLong");
+        return t("web.requestStepUp.dialog.signInTooLong");
       case "other_account":
-        return t("web.requests.stepUp.signInOtherAccount");
+        return t("web.requestStepUp.dialog.signInOtherAccount");
       case "cant_approve":
-        return t("web.requests.stepUp.signInCantApprove", {
+        return t("web.requestStepUp.dialog.signInCantApprove", {
           brand: t("brand"),
         });
       case "check_request":
-        return t("web.requests.stepUp.signInCheckRequest");
+        return t("web.requestStepUp.dialog.signInCheckRequest");
       case "check_request_expired":
-        return t("web.requests.stepUp.signInCheckRequestExpired");
+        return t("web.requestStepUp.dialog.signInCheckRequestExpired");
       case "other_account_sent":
-        return t("web.requests.stepUp.signInOtherAccountSent");
+        return t("web.requestStepUp.dialog.signInOtherAccountSent");
       case "missing":
-        return t("web.requests.stepUp.signInMissing");
+        return t("web.requestStepUp.dialog.signInMissing");
     }
   }
 
@@ -235,15 +237,15 @@ export function RuleStepUpView({
     switch (status) {
       case "approved":
       case "resolved":
-        return t("web.requests.stepUp.decidedApproved");
+        return t("web.requestStepUp.dialog.decidedApproved");
       case "rejected":
-        return t("web.requests.stepUp.decidedRejected");
+        return t("web.requestStepUp.dialog.decidedRejected");
       case "dismissed":
-        return t("web.requests.stepUp.decidedDismissed");
+        return t("web.requestStepUp.dialog.decidedDismissed");
       case "withdrawn":
-        return t("web.requests.stepUp.decidedWithdrawn");
+        return t("web.requestStepUp.dialog.decidedWithdrawn");
       case "stale":
-        return t("web.requests.stepUp.decidedStale");
+        return t("web.requestStepUp.dialog.decidedStale");
     }
   }
 
@@ -269,16 +271,16 @@ export function RuleStepUpView({
       {model.hears && (
         <p className={css.next} dir="auto">
           {model.hears.kind === "both"
-            ? t("web.requests.stepUp.hearsBoth", {
+            ? t("web.requestStepUp.dialog.hearsBoth", {
                 agent: model.hears.agent,
                 person: model.hears.person,
               })
-            : t("web.requests.stepUp.hears", { name: model.hears.name })}
+            : t("web.requestStepUp.dialog.hears", { name: model.hears.name })}
         </p>
       )}
       {!online && !allDecided && (
         <OfflineNotice onRetry={onRetryOnline}>
-          {t("web.requests.stepUp.offline")}
+          {t("web.requestStepUp.dialog.offline")}
         </OfflineNotice>
       )}
       {signInNotice && !allDecided && (
@@ -309,13 +311,16 @@ export function RuleStepUpView({
           tabIndex={-1}
         >
           <Notice tone="warning" role="status">
-            {t("web.requests.stepUp.recordedRefreshFailed")}
+            {t("web.requestStepUp.dialog.recordedRefreshFailed")}
           </Notice>
         </div>
       )}
       {model.status === "withdrawn" && (
-        <Notice tone="stale" title={t("web.requests.stepUp.withdrawnTitle")}>
-          {t("web.requests.stepUp.withdrawnDetail")}
+        <Notice
+          tone="stale"
+          title={t("web.requestStepUp.dialog.withdrawnTitle")}
+        >
+          {t("web.requestStepUp.dialog.withdrawnDetail")}
         </Notice>
       )}
       <div className={ruleCss.cards}>
@@ -367,7 +372,7 @@ export function RuleStepUpView({
                   {isolateValues(change.title)}
                 </h2>
                 <p className={css.next} data-settled-line="" tabIndex={-1}>
-                  {t("web.requests.stepUp.notRule")}
+                  {t("web.requestStepUp.dialog.notRule")}
                 </p>
               </Card>
             );
@@ -385,7 +390,7 @@ export function RuleStepUpView({
                 </h2>
                 {!refreshFailed && (
                   <p className={css.next} data-settled-line="" tabIndex={-1}>
-                    {t("web.requests.stepUp.readOnly")}
+                    {t("web.requestStepUp.dialog.readOnly")}
                   </p>
                 )}
               </Card>
@@ -417,7 +422,7 @@ export function RuleStepUpView({
               {change.rationale && (
                 <figure className={css.claim}>
                   <figcaption>
-                    {t("web.requests.stepUp.claim", { name: askerName })}
+                    {t("web.requestStepUp.dialog.claim", { name: askerName })}
                   </figcaption>
                   <blockquote>
                     <q dir="auto">{isolateValues(change.rationale)}</q>
@@ -427,7 +432,7 @@ export function RuleStepUpView({
               <section
                 id={sectionId}
                 className={css.evidence}
-                aria-label={t("web.requests.stepUp.evidenceLabel")}
+                aria-label={t("web.requestStepUp.dialog.evidenceLabel")}
                 aria-labelledby={`${sectionId} ${titleId}`}
               >
                 <FrameWebBase.Provider value={webBase}>
@@ -453,7 +458,7 @@ export function RuleStepUpView({
                     action={
                       isRefreshFailed && onReload
                         ? {
-                            label: t("web.requests.stepUp.reload"),
+                            label: t("web.requestStepUp.dialog.reload"),
                             onClick: onReload,
                           }
                         : undefined
@@ -462,7 +467,7 @@ export function RuleStepUpView({
                     <div className={ruleCss.refusalBody}>
                       {isLocked && refusal.retryAtLabel ? (
                         <p>
-                          {t("web.requests.stepUp.lockedRetryAt", {
+                          {t("web.requestStepUp.dialog.lockedRetryAt", {
                             time: refusal.retryAtLabel,
                           })}
                         </p>
@@ -470,7 +475,7 @@ export function RuleStepUpView({
                         <p dir="auto">{refusal.detail}</p>
                       )}
                       {isPasswordRefusal && (
-                        <p>{t("web.requests.stepUp.stillOpen")}</p>
+                        <p>{t("web.requestStepUp.dialog.stillOpen")}</p>
                       )}
                     </div>
                   </Notice>
@@ -478,15 +483,15 @@ export function RuleStepUpView({
               )}
               {refreshFailed ? null : !mayAct ? (
                 <p className={css.next} data-settled-line="" tabIndex={-1}>
-                  {t("web.requests.stepUp.readOnly")}
+                  {t("web.requestStepUp.dialog.readOnly")}
                 </p>
               ) : card.mode === "declining" ? (
                 <ReasonForm
                   form={{
-                    label: t("web.requests.stepUp.declineNote"),
+                    label: t("web.requestStepUp.dialog.declineNote"),
                     variant: "optional",
                     options: declineKnowledge(t),
-                    submit: t("web.requests.stepUp.declineSubmit"),
+                    submit: t("web.requestStepUp.dialog.declineSubmit"),
                   }}
                   phone={phone}
                   stacked={phone}
@@ -527,7 +532,7 @@ export function RuleStepUpView({
                 >
                   {card.needsPassword && (
                     <AccountPasswordField
-                      label={t("web.requests.stepUp.passwordLabel")}
+                      label={t("web.requestStepUp.dialog.passwordLabel")}
                       required
                       autoComplete="current-password"
                       value={card.password}
@@ -544,7 +549,7 @@ export function RuleStepUpView({
                       disabled={disabled}
                       focusableWhenDisabled
                     >
-                      {t("web.requests.stepUp.approveRule")}
+                      {t("web.requestStepUp.dialog.approveRule")}
                     </Button>
                     <Button
                       type="button"
@@ -559,7 +564,7 @@ export function RuleStepUpView({
                         onCloseConfirm(change.id);
                       }}
                     >
-                      {t("web.requests.stepUp.back")}
+                      {t("web.requestStepUp.dialog.back")}
                     </Button>
                   </div>
                 </form>
@@ -581,7 +586,7 @@ export function RuleStepUpView({
                         onOpenConfirm(change.id);
                       }}
                     >
-                      {t("web.requests.stepUp.continueToApproval")}
+                      {t("web.requestStepUp.dialog.continueToApproval")}
                     </Button>
                   )}
                   {change.canDecline && (
@@ -604,8 +609,8 @@ export function RuleStepUpView({
                       }}
                     >
                       {change.isReversal
-                        ? t("web.requests.stepUp.dismiss")
-                        : t("web.requests.stepUp.decline")}
+                        ? t("web.requestStepUp.dialog.dismiss")
+                        : t("web.requestStepUp.dialog.decline")}
                     </Button>
                   )}
                 </div>

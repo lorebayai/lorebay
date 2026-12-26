@@ -10,6 +10,7 @@ use super::named_agents::{NamedAgentError, live_agent_in_connection};
 use super::person_sign_in::cli_sign_in_is_live;
 use super::session::session_idle_cutoff;
 use super::stored::stored_id;
+use crate::Settings;
 use crate::entity::agent_sign_in;
 use crate::repository::agent_sign_in::AgentSignInRepository;
 use crate::repository::person_sign_in::PersonSignInRepository;
@@ -23,6 +24,7 @@ pub(super) fn is_personal_tool(sign_in: &agent_sign_in::Model) -> bool {
 pub(crate) async fn personal_context_access_in_transaction(
     transaction: &DatabaseTransaction,
     caller: &Caller,
+    settings: &Settings,
     clock: &dyn Clock,
 ) -> Result<PersonalContextAccess, AccessError> {
     let now = unix_millis(clock.now()).map_err(anyhow::Error::from)?;
@@ -36,7 +38,8 @@ pub(crate) async fn personal_context_access_in_transaction(
     let Some(sign_in) = caller.person_sign_in_id.as_deref().and_then(stored_id) else {
         return Ok(UNVERIFIED);
     };
-    let live = person_sign_in_is_live(transaction, caller, (account, sign_in), now).await?;
+    let live =
+        person_sign_in_is_live(transaction, caller, (account, sign_in), (now, settings)).await?;
     Ok(if live {
         PersonalContextAccess::Person
     } else {
@@ -73,12 +76,12 @@ async fn person_sign_in_is_live(
     transaction: &DatabaseTransaction,
     caller: &Caller,
     (account, sign_in): (Uuid, Uuid),
-    now: i64,
+    (now, settings): (i64, &Settings),
 ) -> Result<bool, AccessError> {
     let session = SessionRepository::builder()
         .connection(transaction)
         .build()
-        .live_session(sign_in, session_idle_cutoff(now)?)
+        .live_session(sign_in, session_idle_cutoff(now, settings.browser_idle)?)
         .await?;
     if let Some(session) = session {
         return Ok(session.account_id == account);
@@ -92,7 +95,7 @@ async fn person_sign_in_is_live(
         row.account_id == account
             && row.tenant_id.to_string() == caller.tenant_id
             && row.person_id.to_string() == caller.person_id
-            && cli_sign_in_is_live(&row, now)
+            && cli_sign_in_is_live(&row, now, settings.cli_idle)
     }))
 }
 

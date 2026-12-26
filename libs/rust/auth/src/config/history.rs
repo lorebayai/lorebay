@@ -21,8 +21,8 @@ pub struct HistoryConfig {
 
 impl HistoryConfig {
     /// Checks them through the `history` group and sets them in `settings`, returning the checked
-    /// `ended_sign_ins`, which other keys follow.
-    pub fn check(&self, group: &mut Group<'_>, settings: &mut Settings) -> Checked<Duration> {
+    /// `ended_sign_ins` and `ended_sessions`, which other keys follow.
+    pub fn check(&self, group: &mut Group<'_>, settings: &mut Settings) -> [Checked<Duration>; 2] {
         let mut advanced = group.group("advanced");
         let ended_sign_ins = advanced.duration(
             "ended_sign_ins",
@@ -52,7 +52,7 @@ impl HistoryConfig {
         settings.ended_sessions = sessions.value.min(LONGEST_KEPT);
         settings.unused_devices = devices.value.min(LONGEST_KEPT);
         settings.old_setup_links = links.value.min(LONGEST_KEPT);
-        ended_sign_ins
+        [ended_sign_ins, sessions]
     }
 }
 
