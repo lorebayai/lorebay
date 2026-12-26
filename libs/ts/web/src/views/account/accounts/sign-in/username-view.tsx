@@ -7,7 +7,9 @@ import {
   FieldError,
   FieldLabel,
 } from "@lorebay/ui/field";
+import { browserTimeZone } from "@lorebay/ui/format";
 import { SlugInput } from "@lorebay/ui/slug-field";
+import { useTranslations } from "#translator";
 import { useId, useState, useSyncExternalStore } from "react";
 import {
   AccountAlert,
@@ -16,12 +18,13 @@ import {
   UsernameSuggestion,
   type AccountFormControls,
 } from "../sign-up/account-parts";
-import { usernameRule } from "../sign-up/account-validation";
+import { validation } from "../sign-up/account-validation";
 
 export type UsernameViewProps = {
   suggestion: string;
   webBase: string;
   refusal?: { sentence: string; suggestion?: string };
+  focusKey?: unknown;
   busy: boolean;
   offline: boolean;
   onSubmit: (username: string) => void;
@@ -38,24 +41,27 @@ export function UsernameView({
   suggestion,
   webBase,
   refusal,
+  focusKey,
   busy,
   offline,
   onSubmit,
   controls,
 }: UsernameViewProps) {
+  const t = useTranslations();
   const id = useId();
   const [username, setUsername] = useState(suggestion);
   const timeZone = useSyncExternalStore(
     unchanging,
-    () => Intl.DateTimeFormat().resolvedOptions().timeZone,
+    browserTimeZone,
     () => "",
   );
   const nextSuggestion = refusal?.suggestion;
   const disabled = busy || offline;
   const canSubmit = !disabled && username.trim().length > 0;
+  const rule = t(validation.usernameRule);
   return (
     <AccountFocused
-      title="Choose your username"
+      title={t("web.account.username.title")}
       primaryAction={
         <Button
           size="lg"
@@ -63,10 +69,10 @@ export function UsernameView({
           form={id}
           variant="primary"
           loading={busy}
-          loadingLabel="Saving…"
+          loadingLabel={t("web.account.username.loading")}
           disabled={controls ? disabled : !canSubmit}
         >
-          Confirm
+          {t("web.account.username.submit")}
         </Button>
       }
     >
@@ -75,6 +81,7 @@ export function UsernameView({
         id={id}
         busy={disabled}
         errors={refusal?.sentence}
+        focusKey={focusKey}
         controls={controls}
         onSubmit={() => {
           if (canSubmit) onSubmit(username.trim());
@@ -82,7 +89,7 @@ export function UsernameView({
       >
         {controls && <input type="hidden" name="timeZone" value={timeZone} />}
         <Field name="username" invalid={Boolean(refusal)}>
-          <FieldLabel>Username</FieldLabel>
+          <FieldLabel>{t("web.account.username.label")}</FieldLabel>
           <SlugInput
             prefix={`${usernameWebBase(webBase)}/`}
             autoComplete="username"
@@ -104,8 +111,9 @@ export function UsernameView({
             />
           )}
           <FieldDescription>
-            {!suggestion && "Type a username. "}
-            {usernameRule}
+            {!suggestion
+              ? t("web.account.username.emptyPrompt", { rule })
+              : rule}
           </FieldDescription>
         </Field>
       </AccountForm>

@@ -21,6 +21,7 @@ import {
   PasswordInputToggle,
 } from "@lorebay/ui/password-input";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
+import { useTranslations } from "#translator";
 import type {
   ComponentProps,
   Ref,
@@ -31,7 +32,9 @@ import type {
 import { followRouteLink } from "../../../../shell/route-navigation";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import styles from "./account-parts.module.css";
-import { securityCheckMessage } from "./account-validation";
+import { validation } from "./account-validation";
+
+const isolate = (value: string) => `\u2068${value}\u2069`;
 
 export type AccountProvider = { id: string; name: string };
 export type AccountMethods = {
@@ -62,31 +65,44 @@ export type AuthChallenge = {
 };
 
 export { passwordRule } from "./account-validation";
-const accountOfflineMessage =
-  "You’re offline, so nothing was sent. Try again when you’re back.";
 
 export type ProviderRefusal =
   | { kind: "allowlist" | "unfinished" }
   | { kind: "unverified-email"; provider?: AccountProvider; sentence?: string };
 
+function ProviderRefusalText({ refusal }: { refusal: ProviderRefusal }) {
+  const t = useTranslations();
+  switch (refusal.kind) {
+    case "allowlist":
+      return t("web.account.entry.allowlist");
+    case "unfinished":
+      return t("web.account.entry.unfinished");
+    case "unverified-email":
+      if (refusal.sentence) return refusal.sentence;
+      if (refusal.provider)
+        return t.rich("web.account.entry.unverifiedEmailNamed", {
+          provider: () => <bdi>{refusal.provider?.name}</bdi>,
+        });
+      return t("web.account.entry.unverifiedEmail");
+  }
+}
+
 export function providerRefusalNotice(refusal: ProviderRefusal): AccountNotice {
   switch (refusal.kind) {
     case "allowlist":
-      return {
-        tone: "warning",
-        message:
-          "Sign-up is open only to addresses this server’s admins added.",
-      };
-    case "unfinished":
-      return { message: "That sign-in didn't finish. Try again." };
     case "unverified-email":
       return {
         tone: "warning",
-        message:
-          refusal.sentence ??
-          `${refusal.provider?.name ?? "Your sign-in provider"} didn't share a verified email address, so sign up with your email instead.`,
+        message: <ProviderRefusalText refusal={refusal} />,
       };
+    case "unfinished":
+      return { message: <ProviderRefusalText refusal={refusal} /> };
   }
+}
+
+function AccountOfflineText() {
+  const t = useTranslations();
+  return t("web.account.entry.offline");
 }
 
 export function AccountAlert({
@@ -109,7 +125,7 @@ export function AccountAlert({
       ref={ref}
     >
       <span className={styles.noticeText}>
-        {offline ? accountOfflineMessage : notice?.message}
+        {offline ? <AccountOfflineText /> : notice?.message}
       </span>
     </Notice>
   );
@@ -139,6 +155,47 @@ function showsCheckNotice({ state }: AuthChallenge) {
   return state === "refused" || state === "failed" || state === "checking";
 }
 
+function ChallengeNoticeContent({
+  challenge,
+  disabled,
+  offline,
+  refusal,
+  next,
+}: {
+  challenge: AuthChallenge;
+  disabled?: boolean;
+  offline?: boolean;
+  refusal?: AccountNotice;
+  next: string;
+}) {
+  const t = useTranslations();
+  const detail = offline
+    ? t("web.account.entry.offline")
+    : refusal?.message;
+  return (
+    <>
+      <span>{t(validation.securityCheck)}</span>
+      {challenge.onRetry && (
+        <>
+          {" "}
+          <RetryLink
+            onClick={challenge.onRetry}
+            waiting={challenge.state === "checking"}
+            disabled={disabled || offline}
+            next={next}
+          />
+        </>
+      )}
+      {detail && (
+        <>
+          <br />
+          {detail}
+        </>
+      )}
+    </>
+  );
+}
+
 export function challengeNotice(
   challenge: AuthChallenge | undefined,
   {
@@ -157,29 +214,15 @@ export function challengeNotice(
 ): AccountNotice | undefined {
   if (!challenge || !showsCheckNotice(challenge)) return refusal;
   if (refusal && !challenge.onRetry) return refusal;
-  const detail = offline ? accountOfflineMessage : refusal?.message;
   return {
     message: (
-      <>
-        <span>{securityCheckMessage}</span>
-        {challenge.onRetry && (
-          <>
-            {" "}
-            <RetryLink
-              onClick={challenge.onRetry}
-              waiting={challenge.state === "checking"}
-              disabled={disabled || offline}
-              next={next}
-            />
-          </>
-        )}
-        {detail && (
-          <>
-            <br />
-            {detail}
-          </>
-        )}
-      </>
+      <ChallengeNoticeContent
+        challenge={challenge}
+        disabled={disabled}
+        offline={offline}
+        refusal={refusal}
+        next={next}
+      />
     ),
   };
 }
@@ -190,6 +233,7 @@ function RetryLink({
 }: Omit<ComponentProps<typeof NoticeLink>, "ref" | "children"> & {
   next: string;
 }) {
+  const t = useTranslations();
   const link = useRef<HTMLButtonElement>(null);
 
   // Only a layout effect's cleanup runs while the leaving link still has the focus.
@@ -211,12 +255,13 @@ function RetryLink({
 
   return (
     <NoticeLink {...props} ref={link}>
-      Try again
+      {t("web.account.entry.tryAgain")}
     </NoticeLink>
   );
 }
 
 export function ChallengeStatus({ challenge }: { challenge?: AuthChallenge }) {
+  const t = useTranslations();
   const state = challenge?.state;
   const [last, setLast] = useState<{
     state: typeof state;
@@ -232,12 +277,12 @@ export function ChallengeStatus({ challenge }: { challenge?: AuthChallenge }) {
   // Once shown it stays: a live region reads out only words that go into it later.
   if (!last) return null;
   const unseen = isChecking(challenge)
-    ? "Checking…"
-    : last.retryFailed && securityCheckMessage;
+    ? t("web.account.entry.checking")
+    : last.retryFailed && t(validation.securityCheck);
   return (
     <p role="status" className={styles.challengeStatus} data-state={state}>
       {state === "ready"
-        ? "Security check ready. Your details are kept."
+        ? t("web.account.entry.securityCheckReady")
         : unseen && <VisuallyHidden>{unseen}</VisuallyHidden>}
     </p>
   );
@@ -257,6 +302,7 @@ export function UsernameSuggestion({
   disabled?: boolean;
   onUse: () => void;
 }) {
+  const t = useTranslations();
   return (
     <>
       {/* Enter presses a form's first submit button, which must send what the person typed. */}
@@ -274,7 +320,9 @@ export function UsernameSuggestion({
           onUse();
         }}
       >
-        Use {suggestion}
+        {t.rich("web.account.entry.useSuggestion", {
+          suggestion: () => <bdi>{suggestion}</bdi>,
+        })}
       </Button>
     </>
   );
@@ -361,6 +409,7 @@ export function AccountProviders({
   /** Blocks the buttons without taking the focus off the pressed one. */
   waiting?: boolean;
 }) {
+  const t = useTranslations();
   if (choices.length === 0) return null;
   return (
     <>
@@ -372,7 +421,9 @@ export function AccountProviders({
             name: form ? "provider" : undefined,
             value: form ? provider.id : undefined,
             loading: typeof busy === "object" && busy.provider === provider.id,
-            loadingLabel: `Opening ${provider.name}…`,
+            loadingLabel: t("web.account.entry.openingProvider", {
+              name: isolate(provider.name),
+            }),
             disabled: disabled || waiting || busy !== undefined,
             focusableWhenDisabled: waiting,
             onClick: form
@@ -380,14 +431,16 @@ export function AccountProviders({
               : () => {
                   onPick(provider.id);
                 },
-            children: `Continue with ${provider.name}`,
+            children: t.rich("web.account.entry.continueWithProvider", {
+              name: () => <bdi>{provider.name}</bdi>,
+            }),
           };
           return (
             <OAuthButton key={provider.id} provider={provider} {...props} />
           );
         })}
       </OAuthButtons>
-      {divider && <OrDivider>or</OrDivider>}
+      {divider && <OrDivider>{t("web.account.entry.or")}</OrDivider>}
     </>
   );
 }
@@ -474,6 +527,7 @@ export function AccountPasswordField({
   onChange,
   error,
   hint,
+  hintHidden = false,
   autoComplete,
   aside,
   readOnly,
@@ -483,6 +537,8 @@ export function AccountPasswordField({
   autoComplete: "current-password" | "new-password";
   aside?: ReactNode;
   hint?: ReactNode;
+  /** Hides the hint when the error already states the same rule. */
+  hintHidden?: boolean;
   required?: boolean;
 }) {
   return (
@@ -500,7 +556,7 @@ export function AccountPasswordField({
         <PasswordInputControl aria-required />
         <PasswordInputToggle />
       </PasswordInput>
-      {hint && hint !== error && <FieldDescription>{hint}</FieldDescription>}
+      {hint && !hintHidden && <FieldDescription>{hint}</FieldDescription>}
       <FieldNote error={error} />
     </Field>
   );
@@ -515,6 +571,7 @@ export function AccountForm({
   id,
   busy,
   errors,
+  focusKey,
   onSubmit,
   action,
   controls,
@@ -526,6 +583,8 @@ export function AccountForm({
   id: string;
   busy?: boolean;
   errors?: object | string;
+  /** A stable refusal or submission identity that triggers focus without comparing error words. */
+  focusKey?: unknown;
   onSubmit: () => void;
   action?: AccountFormAction;
   controls?: AccountFormControls;
@@ -536,16 +595,17 @@ export function AccountForm({
   children: ReactNode;
 }) {
   const form = useRef<HTMLFormElement>(null);
-  const previous = useRef(errors);
+  const focusTarget = focusKey !== undefined ? focusKey : errors;
+  const previous = useRef(focusTarget);
 
   useLayoutEffect(() => {
-    if (errors && errors !== previous.current) {
+    if (errors && focusTarget !== previous.current) {
       form.current
         ?.querySelector<HTMLInputElement>('input[aria-invalid="true"]')
         ?.focus();
     }
-    previous.current = errors;
-  }, [errors]);
+    previous.current = focusTarget;
+  }, [errors, focusTarget]);
 
   return (
     <form
@@ -596,6 +656,7 @@ export function AccountAuthPanel({
   checksEmailLink,
   formId,
   errors,
+  focusKey,
   providers,
   alternative,
   footer,
@@ -619,11 +680,13 @@ export function AccountAuthPanel({
   checksEmailLink?: boolean;
   formId?: string;
   errors?: object | string;
+  focusKey?: unknown;
   providers?: ReactNode;
   alternative?: ReactNode;
   footer?: ReactNode;
   children?: ReactNode;
 }) {
+  const t = useTranslations();
   const generatedId = useId();
   const id = formId ?? generatedId;
   const submitId = useId();
@@ -659,6 +722,7 @@ export function AccountAuthPanel({
             id={id}
             busy={disabled}
             errors={errors}
+            focusKey={focusKey}
             onSubmit={onSubmit}
             action={action}
             controls={controls}
@@ -675,7 +739,7 @@ export function AccountAuthPanel({
             type="submit"
             form={id}
             loading={checking || busy === "submit" || busy === submitIntent}
-            loadingLabel={checking ? "Checking…" : loadingLabel}
+            loadingLabel={checking ? t("web.account.entry.checking") : loadingLabel}
             disabled={disabled}
           >
             {submitLabel}

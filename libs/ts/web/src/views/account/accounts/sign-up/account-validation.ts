@@ -1,47 +1,92 @@
 import { z } from "zod";
 
-import type { Host } from "../../../../host";
+import type { PasswordRule } from "../../../../host";
+import type { WebMessageKey } from "../../../../messages";
 
+/** Kept for story fixtures only; pages word the rule from the catalog or `Host.passwordRule`. */
 export const passwordRule = "Use at least 12 characters.";
-export const usernameRule =
-  "Use 1 to 63 lowercase letters, numbers or hyphens. Start and end with a letter or number.";
+
+export const validation = {
+  passwordRule: "web.account.validation.passwordRule",
+  passwordTooLong: "web.account.validation.passwordTooLong",
+  usernameRule: "web.account.validation.usernameRule",
+  emailMissing: "web.account.validation.emailMissing",
+  emailInvalid: "web.account.validation.emailInvalid",
+  loginMissing: "web.account.validation.loginMissing",
+  passwordMissing: "web.account.validation.passwordMissing",
+  nameMissing: "web.account.validation.nameMissing",
+  nameLength: "web.account.validation.nameLength",
+  usernameMissing: "web.account.validation.usernameMissing",
+  codeMissing: "web.account.validation.codeMissing",
+  timeZoneInvalid: "web.account.validation.timeZoneInvalid",
+  retry: "web.account.validation.retry",
+  securityCheck: "web.account.validation.securityCheck",
+  passwordMismatch: "web.account.newPassword.mismatch",
+} as const satisfies Record<string, WebMessageKey>;
+
+export type FieldRefusal = {
+  messageKey?: WebMessageKey;
+  detail?: string;
+  /** True when the refusal repeats the field's rule hint without comparing translated text. */
+  isRule?: boolean;
+};
+
+const validationKeys = new Set<string>(Object.values(validation));
+
+export function fieldRefusal(message: string, isRule = false): FieldRefusal {
+  if (validationKeys.has(message)) {
+    const messageKey = message as WebMessageKey;
+    return {
+      messageKey,
+      ...(isRule || messageKey === validation.passwordRule
+        ? { isRule: true }
+        : undefined),
+    };
+  }
+  return { detail: message, ...(isRule ? { isRule: true } : undefined) };
+}
 
 export const emailInput = z
   .string()
   .trim()
-  .min(1, "Enter your email address.")
+  .min(1, validation.emailMissing)
   .pipe(
     z.email({
       pattern: /^[^\s@]+@[^\s@]+\.[^\s@]+$/,
-      error: "Enter an email address like maya@lorebay.example.com.",
+      error: validation.emailInvalid,
     }),
   );
 
 export const signInInput = z.object({
-  login: z.string().trim().min(1, "Enter your username or email."),
-  password: z.string().min(1, "Enter your password."),
+  login: z.string().trim().min(1, validation.loginMissing),
+  password: z.string().min(1, validation.passwordMissing),
 });
 
 export const newPasswordInput = z
   .string()
-  .min(12, passwordRule)
-  .max(128, "Use at most 128 characters.");
+  .min(12, validation.passwordRule)
+  .max(128, validation.passwordTooLong);
 
 export const signUpInput = z.object({
-  name: z.string().trim().min(1, "Enter your name."),
+  name: z.string().trim().min(1, validation.nameMissing),
   email: emailInput,
   password: newPasswordInput,
 });
 
 /** The account store's password rule is its own: no normalizing or trimming. */
-export function hostedPassword(rule?: Host["passwordRule"]) {
-  const password = z.string().min(1, "Enter your password.");
+export function hostedPassword(rule?: PasswordRule) {
+  const password = z.string().min(1, validation.passwordMissing);
   if (!rule) return password;
   const { tooLong } = rule;
-  const long = password.refine(
-    (value) => Array.from(value).length >= rule.minLength,
-    rule.sentence,
-  );
+  const long = password.superRefine((value, context) => {
+    if (Array.from(value).length < rule.minLength) {
+      context.addIssue({
+        code: "custom",
+        message: rule.sentence,
+        params: { isRule: true },
+      });
+    }
+  });
   return tooLong
     ? long.refine(
         (value) => new TextEncoder().encode(value).length <= tooLong.maxBytes,
@@ -50,16 +95,12 @@ export function hostedPassword(rule?: Host["passwordRule"]) {
     : long;
 }
 
-export function newAccountInput(rule?: Host["passwordRule"]) {
+export function newAccountInput(rule?: PasswordRule) {
   return z.object({
     name: signUpInput.shape.name.refine(
       (value) => Array.from(value).length <= 100,
-      "A name has 1 to 100 characters.",
+      validation.nameLength,
     ),
     password: hostedPassword(rule),
   });
 }
-
-export const retryMessage = "Try again in a minute.";
-export const securityCheckMessage =
-  "We couldn’t finish the security check. Your details are kept.";

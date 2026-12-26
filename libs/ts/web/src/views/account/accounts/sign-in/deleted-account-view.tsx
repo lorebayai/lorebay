@@ -3,11 +3,13 @@
 import { AddressStateView } from "../../../../shell/not-found/address-state-view";
 import { Button } from "@lorebay/ui/button";
 import { FocusedPageLead } from "@lorebay/ui/focused-page";
+import { useFormats } from "@lorebay/ui/format";
 import { Link } from "@lorebay/ui/link";
 import { Seal } from "@lorebay/ui/seal";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
-import { useId } from "react";
+import { useTranslations } from "#translator";
+import { useId, type ReactNode } from "react";
 import {
   AccountAlert,
   AccountFocused,
@@ -36,6 +38,8 @@ export type DeletedAccountViewProps =
   | { state: "unknown" | "no-access"; onBack: () => void };
 
 export function DeletedAccountView(props: DeletedAccountViewProps) {
+  const t = useTranslations();
+  const format = useFormats();
   const formId = useId();
 
   if ("onBack" in props)
@@ -51,7 +55,7 @@ export function DeletedAccountView(props: DeletedAccountViewProps) {
       <AddressStateView
         state="offline"
         outside="standalone"
-        detail="Connect to the internet and try again."
+        detail={t("web.account.deleted.offlineDetail")}
         onRetry={props.onRetry}
       />
     );
@@ -61,7 +65,7 @@ export function DeletedAccountView(props: DeletedAccountViewProps) {
         appearance="outcome"
         title={
           <>
-            <VisuallyHidden>Loading</VisuallyHidden>
+            <VisuallyHidden>{t("web.account.deleted.loading")}</VisuallyHidden>
             <Skeleton className={styles.titleShape} />
           </>
         }
@@ -80,23 +84,33 @@ export function DeletedAccountView(props: DeletedAccountViewProps) {
     ? (props.controls?.action ?? props.formAction)
     : undefined;
   const organizations = props.state === "deleted" ? props.organizations : [];
-  const names = new Intl.ListFormat("en").format(organizations);
-  const message = other
-    ? "Continue to sign out of this browser."
-    : props.state === "signed-out"
-      ? "You’re signed out of this browser."
-      : names
-        ? `What you made in ${names} stays there as a former member’s work.`
-        : undefined;
+  let message: ReactNode;
+  if (other) message = t("web.account.deleted.continueMessage");
+  else if (props.state === "signed-out")
+    message = t("web.account.deleted.signedOutMessage");
+  else if (organizations.length > 0)
+    message = t.rich("web.account.deleted.staysInOrganizations", {
+      organizations: () =>
+        format.list(
+          organizations.map((name, index) => <bdi key={index}>{name}</bdi>),
+          "and",
+        ),
+    });
 
   return (
     <AccountFocused
       appearance="outcome"
-      title={other ? "This account was deleted" : "Your account is deleted"}
+      title={t(
+        other
+          ? "web.account.deleted.otherTitle"
+          : "web.account.deleted.title",
+      )}
       trust={<Seal pose="approved" size="moment" />}
       actionLayout="stack"
       status={
-        props.state === "signed-out" ? "This browser has signed out" : undefined
+        props.state === "signed-out"
+          ? t("web.account.deleted.signedOutStatus")
+          : undefined
       }
       primaryAction={
         other && (
@@ -108,7 +122,7 @@ export function DeletedAccountView(props: DeletedAccountViewProps) {
             loading={props.busy}
             onClick={formAction ? undefined : props.onContinue}
           >
-            Continue
+            {t("web.account.deleted.continue")}
           </Button>
         )
       }
@@ -132,7 +146,7 @@ export function DeletedAccountView(props: DeletedAccountViewProps) {
               })
             }
           >
-            Create a new account
+            {t("web.account.deleted.createNew")}
           </Link>
         )
       }
