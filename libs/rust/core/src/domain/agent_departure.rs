@@ -124,6 +124,17 @@ pub struct AgentDepartureInput {
     pub membership: AgentMembershipEffect,
 }
 
+impl AgentDepartureInput {
+    fn task_canceler(&self) -> Result<Option<Uuid>, DbErr> {
+        match self.cause.as_str() {
+            "agent_disconnected" | "agent_removed" => {
+                self.actor_id.as_deref().map(require_stored_id).transpose()
+            }
+            _ => Ok(None),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AgentMembershipEffect {
     Keep,
@@ -1673,11 +1684,7 @@ async fn end_tasks(
         claim_lapsed_at: Set(None),
         lapsed_holder: Set(None),
         quiet: Set(false),
-        state_changed_by: Set(input
-            .actor_id
-            .as_deref()
-            .map(require_stored_id)
-            .transpose()?),
+        state_changed_by: Set(input.task_canceler()?),
         state_changed_agent_id: Set(None),
         state_changed_at: Set(now),
         last_activity_at: Set(now),
@@ -1721,11 +1728,7 @@ fn queue_departure_cancellations(
         return Ok(());
     }
     let tenant = require_stored_id(tenant)?;
-    let actor = input
-        .actor_id
-        .as_deref()
-        .map(require_stored_id)
-        .transpose()?;
+    let actor = input.task_canceler()?;
     let now = stored_time(input.now)?;
     let held = rows
         .tasks
@@ -1760,11 +1763,7 @@ async fn queue_pursuer_departure_cancellations(
         return Ok(());
     }
     let tenant = require_stored_id(tenant)?;
-    let actor = input
-        .actor_id
-        .as_deref()
-        .map(require_stored_id)
-        .transpose()?;
+    let actor = input.task_canceler()?;
     let now = stored_time(input.now)?;
     for task in &canceled_tasks {
         if let Some(pursuit) = pursuers.get(&task.id) {

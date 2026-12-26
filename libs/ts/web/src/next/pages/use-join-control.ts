@@ -1,5 +1,7 @@
 "use client";
 
+import { useTranslations } from "#translator";
+import type { Translate } from "@lorebay/ui/messages";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
@@ -41,17 +43,14 @@ type FetchResult =
   | { readonly ok: true; readonly answer: JoinPromptAnswer }
   | { readonly ok: false; readonly reload?: boolean };
 
-const joinPromptReadError =
-  "Lorebay couldn’t check that tool right now. Try again.";
-
 function joinPromptEndpoint(
   webBase: string,
-  namespaceSlug: string,
+  namespaceId: string,
   spaceId: string,
   tool: JoinPromptTool,
 ): string {
   const url = new URL(webBase.replace(/\/+$/u, "") + "/web/join-prompt");
-  url.searchParams.set("namespace", namespaceSlug);
+  url.searchParams.set("namespace", namespaceId);
   // A slug can be renamed and then taken by another space; the ID stays this one.
   url.searchParams.set("space", spaceId);
   url.searchParams.set("tool", tool);
@@ -62,13 +61,13 @@ function joinPromptEndpoint(
 
 async function fetchJoinPrompt(
   webBase: string,
-  namespaceSlug: string,
+  namespaceId: string,
   spaceId: string,
   tool: JoinPromptTool,
 ): Promise<FetchResult> {
   try {
     const response = await fetch(
-      joinPromptEndpoint(webBase, namespaceSlug, spaceId, tool),
+      joinPromptEndpoint(webBase, namespaceId, spaceId, tool),
       { cache: "no-store" },
     );
     if (response.status === 401) return { ok: false, reload: true };
@@ -109,15 +108,16 @@ export function useJoinControl({
   check,
   onReceipt,
 }: {
-  namespace: { slug: string; name: string };
+  namespace: { id: string; slug: string; name: string };
   memberSpaces: readonly AgentMemberSpace[];
   initialJoin?: InitialJoin;
   initialView?: "prompt" | "connect";
   webBase: string;
   flowOpen: boolean;
   check: ConnectCheck;
-  onReceipt: (message: string) => void;
+  onReceipt: (message: (t: Translate) => string) => void;
 }) {
+  const t = useTranslations();
   const [spaceId, setSpaceId] = useState<string | undefined>(
     () => initialJoin?.spaceId,
   );
@@ -281,7 +281,12 @@ export function useJoinControl({
     (result: FetchResult) => {
       if (!result.ok) {
         if (result.reload) window.location.reload();
-        else onReceipt(joinPromptReadError);
+        else
+          onReceipt((currentT) =>
+            currentT("web.agents.joinControl.readError", {
+              brand: currentT("brand"),
+            }),
+          );
       }
     },
     [onReceipt],
@@ -325,7 +330,7 @@ export function useJoinControl({
       void (async () => {
         const result = await fetchJoinPrompt(
           webBase,
-          namespace.slug,
+          namespace.id,
           space,
           tool,
         );
@@ -338,7 +343,7 @@ export function useJoinControl({
         then?.(result.answer);
       })();
     },
-    [applyAnswer, failed, namespace.slug, webBase],
+    [applyAnswer, failed, namespace.id, webBase],
   );
 
   const open = useCallback(
@@ -378,12 +383,13 @@ export function useJoinControl({
     if (!toolId || !currentSpace || !ownServer) return;
     const parsed = joinPromptTool.safeParse(toolId);
     if (!parsed.success) return;
-    const label = joinToolLabel(parsed.data);
     read(currentSpace.id, parsed.data, (answer) => {
       if (answer.connected_tool === parsed.data) setConnection("connected");
       else
-        onReceipt(
-          `${label} hasn’t connected yet. Finish signing in from ${label}, then check again.`,
+        onReceipt((currentT) =>
+          currentT("web.agents.joinControl.notConnected", {
+            tool: joinToolLabel(parsed.data, currentT),
+          }),
         );
     });
   }, [currentSpace, onReceipt, ownServer, read, toolId]);
@@ -435,7 +441,7 @@ export function useJoinControl({
       reading = true;
       const result = await fetchJoinPrompt(
         webBase,
-        namespace.slug,
+        namespace.id,
         spaceId,
         watched,
       );
@@ -462,7 +468,7 @@ export function useJoinControl({
     applyAnswer,
     checkDurationSeconds,
     checkIntervalSeconds,
-    namespace.slug,
+    namespace.id,
     spaceId,
     watched,
     webBase,
@@ -501,8 +507,9 @@ export function useJoinControl({
           targets,
           target,
           connected: connectedTool !== null,
+          connectedToolCode: connectedTool ?? undefined,
           connectedTool: connectedTool
-            ? joinToolLabel(connectedTool)
+            ? joinToolLabel(connectedTool, t)
             : undefined,
           plugin: offeredUnder(connectedTool),
           onTargetChange,
@@ -520,6 +527,7 @@ export function useJoinControl({
             view,
             tools,
             tool: activeTool,
+            connectedToolCode: connectedTool ?? undefined,
             plugin: offeredUnder(toolId ?? connectedTool),
             connection: shownConnection,
             ownServer,

@@ -315,14 +315,16 @@ export function TaskLiveClient({
     const place = next ? restorePlace : optimisticPin?.place;
     const key = `live-view:${detail.task_id}`;
     const spaceName = space.name ?? "";
-    const pinnedText = t("web.tasks.liveViewPin.pinned", {
-      key: detail.key,
-      space: spaceName,
-    });
-    const unpinnedText = t("web.tasks.liveViewPin.unpinned", {
-      key: detail.key,
-      space: spaceName,
-    });
+    const pinnedText = (translate: typeof t) =>
+      translate("web.tasks.liveViewPin.pinned", {
+        key: detail.key,
+        space: spaceName,
+      });
+    const unpinnedText = (translate: typeof t) =>
+      translate("web.tasks.liveViewPin.unpinned", {
+        key: detail.key,
+        space: spaceName,
+      });
     startPin(async () => {
       setOptimisticPin(
         next ? { pinned: true, place, pinnedBy: undefined } : { pinned: false },
@@ -391,8 +393,8 @@ export function TaskLiveClient({
   );
   const source = {
     webBase,
-    namespace: scene.namespace,
-    space: scene.spaceSlug,
+    namespace: namespaceId,
+    space: scene.spaceId,
     task: detail.task_id,
   };
   const permissions = scene.navigation.permissions;

@@ -22,7 +22,7 @@ use lorebay_core::{
 use lorebay_database::{Database, DatabaseTimeout};
 use lorebay_jobs::{JobRunner, RunningJobs};
 use lorebay_live::InProcessLiveBus;
-use lorebay_messages::AccountLanguage;
+use lorebay_messages::{AccountLanguage, Value as MessageValue};
 use lorebay_notifications::{
     AccountEmailRead, AccountEmailState, AccountStop, CurrentNotification, EmailLookup, EmailPace,
     EmailRule, IdenticalAsk, InboxQuery, NOTIFICATIONS_CONSUMER, NoNotifier, NotificationCandidate,
@@ -38,8 +38,8 @@ use tokio::time::timeout;
 use uuid::Uuid;
 
 use super::helpers::{
-    CapturingNotifier, TestDatabase, WAIT, append_positioned, moment, released, seed_directory,
-    take_hints, until, with_database,
+    CapturingNotifier, TestDatabase, WAIT, append_positioned, moment, moment_values, released,
+    seed_directory, take_hints, until, values, with_database,
 };
 
 #[tokio::test]
@@ -224,7 +224,6 @@ pub(super) struct Directory {
     pub zones: Arc<RwLock<HashMap<Uuid, String>>>,
     pub languages: Arc<RwLock<HashMap<Uuid, AccountLanguage>>>,
     pub zone_failure: Option<HandlerFailure>,
-    pub slugs_failure: Option<HandlerFailure>,
     pub addresses: HashMap<Uuid, String>,
     pub current: HashMap<(Uuid, Uuid), CurrentNotification>,
     pub unavailable_reader: Arc<RwLock<Option<Uuid>>>,
@@ -238,7 +237,6 @@ pub(super) struct Directory {
     pub previous_batches: Arc<RwLock<Vec<Vec<Uuid>>>>,
     pub memberships: HashMap<Uuid, Vec<(Uuid, Uuid)>>,
     pub names: Arc<RwLock<HashMap<Uuid, String>>>,
-    pub slugs: HashMap<Uuid, String>,
     pub space_paths: HashMap<Uuid, String>,
     pub kept: HashMap<Uuid, BTreeMap<Uuid, String>>,
     pub identical: HashSet<(Uuid, Uuid)>,
@@ -418,20 +416,10 @@ impl RecipientDirectory for Directory {
         Box::pin(ready(Ok(select(&self.memberships, accounts))))
     }
 
-    fn names<'a>(&'a self, ids: &'a [Uuid]) -> BoxFuture<'a, Result<BTreeMap<Uuid, String>>> {
-        let names = select_locked(&self.names, ids).map(|names| names.into_iter().collect());
+    fn names<'a>(&'a self, ids: &'a [Uuid]) -> BoxFuture<'a, Result<BTreeMap<Uuid, MessageValue>>> {
+        let names =
+            select_locked(&self.names, ids).map(|names| values(names.into_iter().collect()));
         Box::pin(ready(names))
-    }
-
-    fn namespace_slugs<'a>(
-        &'a self,
-        tenant_ids: &'a [Uuid],
-    ) -> BoxFuture<'a, Result<BTreeMap<Uuid, String>>> {
-        let slugs = self.slugs_failure.map_or_else(
-            || Ok(select(&self.slugs, tenant_ids).into_iter().collect()),
-            |failure| Err(anyhow::Error::new(DatabaseTimeout).context(failure)),
-        );
-        Box::pin(ready(slugs))
     }
 
     fn space_paths<'a>(
@@ -465,7 +453,7 @@ impl RecipientDirectory for Directory {
         &'a self,
         reader: &'a NotificationReader,
         event_ids: &'a [Uuid],
-    ) -> BoxFuture<'a, Result<HashMap<Uuid, BTreeMap<Uuid, String>>>> {
+    ) -> BoxFuture<'a, Result<HashMap<Uuid, BTreeMap<Uuid, MessageValue>>>> {
         let unavailable = match self.unavailable_kept_reader.read() {
             Ok(account) => *account,
             Err(error) => return Box::pin(ready(Err(anyhow::anyhow!("{error}")))),
@@ -474,7 +462,7 @@ impl RecipientDirectory for Directory {
             return Box::pin(ready(Err(anyhow::anyhow!("kept facts read unavailable"))));
         }
         let Some(database) = &self.database else {
-            return Box::pin(ready(Ok(select(&self.kept, event_ids))));
+            return Box::pin(ready(Ok(moment_values(select(&self.kept, event_ids)))));
         };
         let person_ids = self
             .accounts
@@ -486,9 +474,10 @@ impl RecipientDirectory for Directory {
             account_id: reader.account_id,
             person_ids,
         };
-        Box::pin(
-            async move { Ok(moment_facts(database.connection(), &recipient, event_ids).await?) },
-        )
+        Box::pin(async move {
+            let facts = moment_facts(database.connection(), &recipient, event_ids).await?;
+            Ok(moment_values(facts))
+        })
     }
 }
 

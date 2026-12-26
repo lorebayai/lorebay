@@ -188,7 +188,7 @@ async fn change_and_finish_keep_note_passages() {
     assert_eq!(
         finished["result"]["open"][0]["passage"],
         json!({
-            "file": {"id": faq_file["id"], "key": "F-1", "name": "T-1/faq.md"},
+            "file": {"id": faq_file["id"], "key": "F-1", "name": "T-1/faq.md", "short_link": faq_file["short_link"]},
             "version": 1,
             "lines": {"start": 2, "end": 2},
             "quote": "Users: 25"
@@ -334,7 +334,7 @@ async fn finish_task_resolves_passage_from_file_and_quote() {
     assert_eq!(
         finished["result"]["open"][0]["passage"],
         json!({
-            "file": {"id": file["id"], "key": "F-1", "name": "T-1/faq.md"},
+            "file": {"id": file["id"], "key": "F-1", "name": "T-1/faq.md", "short_link": file["short_link"]},
             "version": 1,
             "lines": {"start": 2, "end": 2},
             "quote": "Users: 25"
@@ -826,7 +826,7 @@ async fn add_checkpoint_resolves_passage_from_file_and_quote() {
     assert_eq!(
         added["checkpoint"]["result"]["result"]["open"][0]["passage"],
         json!({
-            "file": {"id": file["id"], "key": "F-1", "name": "T-1/faq.md"},
+            "file": {"id": file["id"], "key": "F-1", "name": "T-1/faq.md", "short_link": file["short_link"]},
             "version": 1,
             "lines": {"start": 2, "end": 2},
             "quote": "Users: 25"

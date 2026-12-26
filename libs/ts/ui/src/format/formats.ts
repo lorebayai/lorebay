@@ -64,28 +64,40 @@ export function timeZoneNames(
   }
 }
 
-/** The last millisecond of a calendar day (`YYYY-MM-DD`) in `timeZone`, as an ISO instant. */
-export function endOfDay(day: string, timeZone: string) {
-  const next = new Date(Date.parse(day + "T00:00:00Z") + 86_400_000);
+function dayBoundary(at: number, timeZone: string) {
+  const date = new Date(at);
+  const day =
+    date.getUTCFullYear() * 10_000 +
+    (date.getUTCMonth() + 1) * 100 +
+    date.getUTCDate();
   const format = new Intl.DateTimeFormat("sv-SE", {
     timeZone,
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hourCycle: "h23",
   });
-  let midnight = next.getTime();
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const local = Date.parse(
-      format.format(new Date(midnight)).replace(" ", "T") + "Z",
-    );
-    if (local === next.getTime()) break;
-    midnight += next.getTime() - local;
+  let before = at - unitLength.day;
+  let after = at + unitLength.day;
+  // Search by local date so the boundary also works when a clock skips midnight.
+  while (after - before > 1) {
+    const middle = Math.floor((before + after) / 2);
+    const localDay = Number(format.format(middle).replaceAll("-", ""));
+    if (localDay < day) before = middle;
+    else after = middle;
   }
-  return new Date(midnight - 1).toISOString();
+  return after;
+}
+
+/** The first instant of a calendar day (`YYYY-MM-DD`) in `timeZone`, including days that skip midnight. */
+export function startOfDay(day: string, timeZone: string) {
+  const midnight = Date.parse(day + "T00:00:00Z");
+  return new Date(dayBoundary(midnight, timeZone)).toISOString();
+}
+
+/** The last millisecond of a calendar day (`YYYY-MM-DD`) in `timeZone`, as an ISO instant. */
+export function endOfDay(day: string, timeZone: string) {
+  const next = Date.parse(day + "T00:00:00Z") + unitLength.day;
+  return new Date(dayBoundary(next, timeZone) - 1).toISOString();
 }
 
 function largestUnit(minutes: number) {
@@ -106,6 +118,9 @@ function create(tag: string, zone: string) {
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
     timeZone,
   });
 
@@ -125,6 +140,13 @@ function create(tag: string, zone: string) {
     const part = (type: Intl.DateTimeFormatPartTypes) =>
       parts.find((found) => found.type === type)?.value ?? "";
     return `${part("year")}-${part("month")}-${part("day")}`;
+  }
+
+  function isoTime(at: DateInput) {
+    const parts = dayParts.formatToParts(new Date(at));
+    const part = (type: Intl.DateTimeFormatPartTypes) =>
+      parts.find((found) => found.type === type)?.value ?? "";
+    return `${part("hour")}:${part("minute")}`;
   }
 
   const number = (value: number, options?: NumberFormatOptions) =>
@@ -190,6 +212,7 @@ function create(tag: string, zone: string) {
     },
     dateTime,
     isoDay,
+    isoTime,
     age,
     ago,
     number,

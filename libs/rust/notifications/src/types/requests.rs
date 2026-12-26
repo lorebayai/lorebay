@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use lorebay_core::Event;
-use lorebay_messages::Locale;
+use lorebay_messages::{Message, Value as MessageValue, message};
 use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -13,8 +13,8 @@ use super::{
     Action, Category, EmailPace, EmailRule, Fields, Link, NotificationClass, NotificationType,
     RenderContext, RenderedText, TypeHandler, moments,
 };
-use crate::RequestFacts;
 use crate::zone::{waiting_since, zoned_time};
+use crate::{RequestFacts, messages};
 
 const REQUEST_ID: &str = "request_id";
 const REQUEST_KEY: &str = "request_key";
@@ -25,10 +25,7 @@ const CAUSE: &str = "cause";
 const QUESTION: &str = "question";
 const APPROVAL: &str = "approval";
 const BLOCKED_GOAL: &str = "blocked_goal";
-const PROPOSAL: &str = "proposal";
-const RESULT: &str = "result";
 const ACHIEVEMENT: &str = "achievement";
-const OWNERSHIP: &str = "ownership";
 
 /// The key of the type that emails a request waiting on its reader.
 pub(crate) const WAITING_KEY: &str = "requests.waiting";
@@ -96,20 +93,6 @@ pub(super) fn types() -> [NotificationType; 2] {
     ]
 }
 
-/// The word a request's kind reads as in a subject, a body and the footer.
-pub(crate) fn request_kind_word(kind: Option<&str>) -> &'static str {
-    match kind {
-        Some(QUESTION) => "question",
-        Some(APPROVAL) => "approval",
-        Some(PROPOSAL) => "proposal",
-        Some(RESULT) => "result",
-        Some(ACHIEVEMENT) => "achievement",
-        Some(OWNERSHIP) => "ownership",
-        Some(BLOCKED_GOAL) => "blocked goal",
-        _ => "request",
-    }
-}
-
 /// Whether a type key belongs to Core's request types, whose emails state what Core reads at send.
 pub(crate) fn is_request_type(key: &str) -> bool {
     matches!(key, WAITING_KEY | REMINDER_KEY)
@@ -125,9 +108,13 @@ pub(crate) fn is_question(fields: &Value) -> bool {
     fields.get(KIND).and_then(Value::as_str) == Some(QUESTION)
 }
 
-/// The kind word of a request type's stored fields.
-pub(crate) fn stored_kind_word(fields: &Fields) -> &'static str {
-    request_kind_word(fields.text(KIND))
+/// The kind in a request type's stored fields, which a message picks its words by.
+pub(crate) fn stored_kind(fields: &Fields) -> MessageValue {
+    kind_value(fields.text(KIND).unwrap_or_default())
+}
+
+fn kind_value(kind: &str) -> MessageValue {
+    MessageValue::Text(kind.into())
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -212,7 +199,7 @@ impl TypeHandler for Waiting {
         let mut text = view.text(headline.heading, headline.holds_words, context);
         // It reads under the provenance line, ahead of the asker's words.
         if let Some(why) = view.why_passed(fields, context) {
-            text.lines.insert(1, why.into());
+            text.lines.insert(1, why);
         }
         Some(text)
     }
@@ -223,9 +210,16 @@ fn waiting<'a>(fields: &'a Fields, context: &'a RenderContext) -> Option<(View<'
     let view = View::read(fields, context, request)?;
     let trigger = Trigger::parse(fields.text(TRIGGER)?)?;
     let actor = fields.optional_uuid(ACTOR_PERSON_ID)?;
-    let actor = context.name(actor).unwrap_or("someone");
-    let from = context.name(request.passed_from).unwrap_or("someone");
-    let headline = view.waiting_headline(trigger, actor, from);
+    let actor = context.name_or(actor, someone());
+    let headline = match trigger {
+        Trigger::Created => view.asked_headline(),
+        Trigger::HandedOff => view.handed_off_headline(actor),
+        Trigger::PassedOn => {
+            let from = context.name_or(request.passed_from, someone());
+            view.passed_on_headline(from)
+        }
+        Trigger::Reassigned => view.reassigned_headline(actor),
+    };
     Some((view, headline))
 }
 
@@ -262,20 +256,7 @@ fn reminder<'a>(fields: &'a Fields, context: &'a RenderContext) -> Option<(View<
     let view = View::read(fields, context, request)?;
     let due = fields.text(AT)?.parse::<DateTime<Utc>>().ok()?;
     let since = waiting_since(request.waiting_since, due, &context.zone);
-    let (asker, word) = (view.asker, view.kind_word);
-    let waits = if view.kind == ACHIEVEMENT {
-        format!("{asker} asks to confirm")
-    } else {
-        format!("{asker}'s {word}")
-    };
-    let headline = Headline {
-        subject: format!(
-            "Still waiting on you since {since}: {waits} on {}",
-            view.on()
-        ),
-        heading: format!("Still waiting on you since {since}: {waits}"),
-        holds_words: false,
-    };
+    let headline = view.reminder_headline(since);
     Some((view, headline))
 }
 
@@ -307,8 +288,8 @@ fn request_fields(event: &Event, kind: &str) -> Option<BTreeMap<String, Value>> 
 
 /// The mail's subject line and the shorter heading over its body, each a whole sentence.
 struct Headline {
-    subject: String,
-    heading: String,
+    subject: Message,
+    heading: Message,
     /// Whether both hold the asker's words in full.
     holds_words: bool,
 }
@@ -316,9 +297,8 @@ struct Headline {
 struct View<'a> {
     request: &'a RequestFacts,
     kind: &'a str,
-    kind_word: &'static str,
-    asker: &'a str,
-    place: String,
+    asker: MessageValue,
+    place: MessageValue,
     in_space: bool,
     verb: Verb,
     quote: QuoteLimits,
@@ -335,8 +315,10 @@ impl<'a> View<'a> {
         let space = fields.optional_uuid(SPACE_ID)?;
         let kind = fields.text(KIND)?;
         let place = match space {
-            Some(space) => context.name(Some(space)).unwrap_or("a space"),
-            None => context.name(Some(tenant)).unwrap_or("your org"),
+            Some(space) => {
+                context.name_or(Some(space), message!(messages, "notifications-a-space"))
+            }
+            None => context.name_or(Some(tenant), message!(messages, "notifications-your-org")),
         };
         let verb = if matches!(kind, QUESTION | BLOCKED_GOAL) {
             Verb::Answer
@@ -347,149 +329,383 @@ impl<'a> View<'a> {
             request,
             kind,
             verb,
-            kind_word: request_kind_word(Some(kind)),
-            asker: context.name(Some(request.asker_id)).unwrap_or("someone"),
-            place: place.to_owned(),
+            asker: context.name_or(Some(request.asker_id), someone()),
+            place,
             in_space: space.is_some(),
             quote: context.quote,
         })
     }
 
-    fn on(&self) -> String {
-        match &self.request.target_title {
-            Some(title) => format!("{title} · {}", self.place),
-            None => self.place.clone(),
-        }
+    fn title(&self) -> Option<MessageValue> {
+        let title = self.request.target_title.as_deref()?;
+        Some(MessageValue::Text(title.into()))
     }
 
-    fn waiting_headline(&self, trigger: Trigger, actor: &str, from: &str) -> Headline {
-        let (asker, word, place) = (self.asker, self.kind_word, &self.place);
-        let title = self.request.target_title.as_deref();
-        let (subject, heading) = match trigger {
-            Trigger::Created => return self.asked_headline(),
-            Trigger::HandedOff => (
-                format!("{actor} handed you {asker}'s {word} on {}", self.on()),
-                format!("{actor} handed you {asker}'s {word}"),
+    fn handed_off_headline(&self, actor: MessageValue) -> Headline {
+        let kind = || kind_value(self.kind);
+        let subject = match self.title() {
+            Some(title) => message!(
+                messages,
+                "notifications-request-handed-off-target",
+                kind = kind(),
+                actor = actor.clone(),
+                asker = self.asker.clone(),
+                title = title,
+                place = self.place.clone(),
             ),
-            Trigger::Reassigned => (
-                format!("{actor} reassigned you {asker}'s {word} on {}", self.on()),
-                format!("{actor} reassigned you {asker}'s {word}"),
-            ),
-            Trigger::PassedOn => (
-                match title {
-                    Some(title) => {
-                        format!("{asker}'s {word} on {title} passed to you from {from} · {place}")
-                    }
-                    None => format!("{asker}'s {word} on {place} passed to you from {from}"),
-                },
-                format!("{asker}'s {word} passed to you from {from}"),
+            None => message!(
+                messages,
+                "notifications-request-handed-off-place",
+                kind = kind(),
+                actor = actor.clone(),
+                asker = self.asker.clone(),
+                place = self.place.clone(),
             ),
         };
-        Headline {
-            subject,
-            heading,
-            holds_words: false,
-        }
+        let heading = message!(
+            messages,
+            "notifications-request-handed-off",
+            kind = kind(),
+            actor = actor,
+            asker = self.asker.clone(),
+        );
+        Headline::new(subject, heading)
+    }
+
+    fn reassigned_headline(&self, actor: MessageValue) -> Headline {
+        let kind = || kind_value(self.kind);
+        let subject = match self.title() {
+            Some(title) => message!(
+                messages,
+                "notifications-request-reassigned-target",
+                kind = kind(),
+                actor = actor.clone(),
+                asker = self.asker.clone(),
+                title = title,
+                place = self.place.clone(),
+            ),
+            None => message!(
+                messages,
+                "notifications-request-reassigned-place",
+                kind = kind(),
+                actor = actor.clone(),
+                asker = self.asker.clone(),
+                place = self.place.clone(),
+            ),
+        };
+        let heading = message!(
+            messages,
+            "notifications-request-reassigned",
+            kind = kind(),
+            actor = actor,
+            asker = self.asker.clone(),
+        );
+        Headline::new(subject, heading)
+    }
+
+    fn passed_on_headline(&self, from: MessageValue) -> Headline {
+        let kind = || kind_value(self.kind);
+        let subject = match self.title() {
+            Some(title) => message!(
+                messages,
+                "notifications-request-passed-on-target",
+                kind = kind(),
+                asker = self.asker.clone(),
+                title = title,
+                from = from.clone(),
+                place = self.place.clone(),
+            ),
+            None => message!(
+                messages,
+                "notifications-request-passed-on-place",
+                kind = kind(),
+                asker = self.asker.clone(),
+                place = self.place.clone(),
+                from = from.clone(),
+            ),
+        };
+        let heading = message!(
+            messages,
+            "notifications-request-passed-on",
+            kind = kind(),
+            asker = self.asker.clone(),
+            from = from,
+        );
+        Headline::new(subject, heading)
+    }
+
+    fn reminder_headline(&self, since: MessageValue) -> Headline {
+        let kind = || kind_value(self.kind);
+        let subject = match self.title() {
+            Some(title) => message!(
+                messages,
+                "notifications-request-reminder-target",
+                kind = kind(),
+                since = since.clone(),
+                asker = self.asker.clone(),
+                title = title,
+                place = self.place.clone(),
+            ),
+            None => message!(
+                messages,
+                "notifications-request-reminder-place",
+                kind = kind(),
+                since = since.clone(),
+                asker = self.asker.clone(),
+                place = self.place.clone(),
+            ),
+        };
+        let heading = message!(
+            messages,
+            "notifications-request-reminder",
+            kind = kind(),
+            since = since,
+            asker = self.asker.clone(),
+        );
+        Headline::new(subject, heading)
     }
 
     /// Why a passed-on request is with the reader now.
-    fn why_passed(&self, fields: &Fields, context: &RenderContext) -> Option<String> {
+    fn why_passed(&self, fields: &Fields, context: &RenderContext) -> Option<Message> {
         if Trigger::parse(fields.text(TRIGGER)?)? != Trigger::PassedOn {
             return None;
         }
-        let from = context.name(self.request.passed_from)?;
-        let place = &self.place;
+        let from = context.name_value(self.request.passed_from)?;
+        let place = self.place.clone();
         Some(match fields.text(CAUSE)? {
-            "role_changed" => {
-                format!("It was waiting on {from}, whose role in {place} no longer allows it.")
-            }
-            _ => format!("It was waiting on {from}, who is no longer in {place}."),
+            "role_changed" => message!(
+                messages,
+                "notifications-request-passed-role",
+                from = from,
+                place = place,
+            ),
+            _ => message!(
+                messages,
+                "notifications-request-passed-left",
+                from = from,
+                place = place,
+            ),
         })
     }
 
     fn asked_headline(&self) -> Headline {
-        let (asker, place) = (self.asker, &self.place);
         let words = cut(&self.request.words, self.quote.line);
-        let (subject, heading) = match (self.kind, self.request.target_title.as_deref()) {
-            (QUESTION, _) => (
-                format!("{asker} asks you: \"{words}\" · {}", self.on()),
-                format!("{asker} asks you: \"{words}\""),
-            ),
-            (APPROVAL, _) => (
-                format!("{asker} asks you to approve: {words} · {}", self.on()),
-                format!("{asker} asks you to approve: {words}"),
-            ),
-            (_, Some(title)) => (
-                format!("{asker} asks you to unblock {title}: \"{words}\" · {place}"),
-                format!("{asker} asks you to unblock {title}: \"{words}\""),
-            ),
+        let holds_words = words == one_line(&self.request.words);
+        let words = MessageValue::Text(words);
+        let (subject, heading) = match (self.kind, self.title()) {
+            (QUESTION, title) => self.question(words, title),
+            (APPROVAL, title) => self.approval(words, title),
+            (_, Some(title)) => self.unblock_target(words, title),
             (_, None) => {
-                let whole = format!("{asker} asks you to unblock {place}: \"{words}\"");
+                let whole = message!(
+                    messages,
+                    "notifications-request-unblock-place",
+                    asker = self.asker.clone(),
+                    place = self.place.clone(),
+                    words = words,
+                );
                 (whole.clone(), whole)
             }
         };
         Headline {
             subject,
             heading,
-            holds_words: words == one_line(&self.request.words),
+            holds_words,
         }
     }
 
-    fn quoted_words(&self) -> String {
+    /// The subject and heading of a new question.
+    fn question(&self, words: MessageValue, title: Option<MessageValue>) -> (Message, Message) {
+        let subject = match title {
+            Some(title) => message!(
+                messages,
+                "notifications-request-question-target",
+                asker = self.asker.clone(),
+                words = words.clone(),
+                title = title,
+                place = self.place.clone(),
+            ),
+            None => message!(
+                messages,
+                "notifications-request-question-place",
+                asker = self.asker.clone(),
+                words = words.clone(),
+                place = self.place.clone(),
+            ),
+        };
+        let heading = message!(
+            messages,
+            "notifications-request-question",
+            asker = self.asker.clone(),
+            words = words,
+        );
+        (subject, heading)
+    }
+
+    /// The subject and heading of a new approval request.
+    fn approval(&self, words: MessageValue, title: Option<MessageValue>) -> (Message, Message) {
+        let subject = match title {
+            Some(title) => message!(
+                messages,
+                "notifications-request-approval-target",
+                asker = self.asker.clone(),
+                words = words.clone(),
+                title = title,
+                place = self.place.clone(),
+            ),
+            None => message!(
+                messages,
+                "notifications-request-approval-place",
+                asker = self.asker.clone(),
+                words = words.clone(),
+                place = self.place.clone(),
+            ),
+        };
+        let heading = message!(
+            messages,
+            "notifications-request-approval",
+            asker = self.asker.clone(),
+            words = words,
+        );
+        (subject, heading)
+    }
+
+    /// The subject and heading of a new request that blocks its target.
+    fn unblock_target(&self, words: MessageValue, title: MessageValue) -> (Message, Message) {
+        let subject = message!(
+            messages,
+            "notifications-request-unblock-target-place",
+            asker = self.asker.clone(),
+            title = title.clone(),
+            words = words.clone(),
+            place = self.place.clone(),
+        );
+        let heading = message!(
+            messages,
+            "notifications-request-unblock-target",
+            asker = self.asker.clone(),
+            title = title,
+            words = words,
+        );
+        (subject, heading)
+    }
+
+    /// Who asks, where, and on what.
+    fn header(&self) -> Message {
+        let request = self.request;
+        let provenance = request.provenance.clone();
+        let place = self.place.clone();
+        let text = |words: &String| MessageValue::Text(words.clone());
+        match (&request.target_key, self.in_space, &request.target_title) {
+            (Some(key), true, Some(title)) => message!(
+                messages,
+                "notifications-request-header-keyed",
+                provenance = provenance,
+                place = place,
+                key = text(key),
+                title = text(title),
+            ),
+            (_, _, Some(title)) => message!(
+                messages,
+                "notifications-request-header-target",
+                provenance = provenance,
+                place = place,
+                title = text(title),
+            ),
+            _ => message!(
+                messages,
+                "notifications-request-header",
+                provenance = provenance,
+                place = place,
+            ),
+        }
+    }
+
+    fn quoted_words(&self) -> Message {
         let words = &self.request.words;
         if self.kind != ACHIEVEMENT {
-            return format!("\"{}\"", format_email_quote(words, self.quote.text));
+            let words = MessageValue::Quote(format_email_quote(words, self.quote.text));
+            return message!(messages, "notifications-request-words", words = words);
         }
         // The words are the goal's checks, which the asker didn't write.
-        let checks = format_email_quote(&one_line(words), self.quote.text);
-        format!("{} asks to confirm: \"{checks}\"", self.asker)
+        let checks = MessageValue::Text(format_email_quote(&one_line(words), self.quote.text));
+        message!(
+            messages,
+            "notifications-request-confirm-words",
+            asker = self.asker.clone(),
+            checks = checks,
+        )
     }
 
-    fn text(&self, subject: String, holds_words: bool, context: &RenderContext) -> RenderedText {
+    fn text(&self, subject: Message, holds_words: bool, context: &RenderContext) -> RenderedText {
         let request = self.request;
-        let target = match (&request.target_key, self.in_space, &request.target_title) {
-            (Some(key), true, Some(title)) => format!("{key} {title}"),
-            (_, _, Some(title)) => title.clone(),
-            _ => String::new(),
-        };
-        let header = if target.is_empty() {
-            format!("{} · {}", request.provenance, self.place)
-        } else {
-            format!("{} · {} · {target}", request.provenance, self.place)
-        };
-        let mut lines = vec![header];
+        let mut lines = vec![self.header()];
         if !holds_words {
             lines.push(self.quoted_words());
         }
-        if self.kind == QUESTION && !request.options.is_empty() {
-            lines.push(format!(
-                "Options: {}, or an answer in your own words.",
-                request.options.join(" · ")
-            ));
+        if self.kind == QUESTION {
+            lines.extend(options_line(&request.options));
         }
         if let Some(since) = request.blocking_since {
-            let since = zoned_time(since, &context.zone)
-                .render(&Locale::ENGLISH)
-                .unwrap_or_default();
-            lines.push(format!("Blocking since {since}"));
+            let since = zoned_time(since, &context.zone);
+            lines.push(message!(
+                messages,
+                "notifications-request-blocking",
+                since = since
+            ));
         }
         let label = match self.verb {
-            Verb::Answer => "Answer in Lorebay",
-            Verb::Open => "Open in Lorebay",
+            Verb::Answer => message!(messages, "notifications-request-answer"),
+            Verb::Open => message!(messages, "notifications-request-open"),
         };
         RenderedText {
-            subject: one_line(&subject).into(),
+            subject,
             preheader: None,
-            lines: lines.into_iter().map(Into::into).collect(),
+            lines,
             action: Some(Action {
                 sentence: None,
                 link: Some(Link {
-                    label: label.into(),
+                    label,
                     url: request.link.clone(),
                 }),
             }),
         }
     }
+}
+
+impl Headline {
+    /// A headline that leaves the asker's words to the body.
+    fn new(subject: Message, heading: Message) -> Self {
+        Self {
+            subject,
+            heading,
+            holds_words: false,
+        }
+    }
+}
+
+/// The options a question offers, as one line; `None` where it offers none.
+fn options_line(options: &[String]) -> Option<Message> {
+    let options = options
+        .iter()
+        .map(|option| MessageValue::Text(option.clone()))
+        .reduce(|list, next| {
+            MessageValue::Message(message!(
+                messages,
+                "notifications-request-option-next",
+                list = list,
+                next = next,
+            ))
+        })?;
+    Some(message!(
+        messages,
+        "notifications-request-options",
+        options = options
+    ))
+}
+
+fn someone() -> Message {
+    message!(messages, "notifications-someone")
 }
 
 /// A subject is a header, so every whitespace run, line breaks included, becomes one space.

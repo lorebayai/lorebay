@@ -29,7 +29,8 @@ use url::Url;
 
 use crate::delivery::email_consumer;
 use crate::helpers::{
-    CapturingNotifier, InboxHarness, TestClock, TestDatabase, run_worker, until, worker_settings,
+    CapturingNotifier, InboxHarness, TestClock, TestDatabase, run_worker, until, values,
+    worker_settings,
 };
 use crate::inbox::inbox_query;
 use crate::pipeline::{Directory, commit_part};
@@ -83,7 +84,6 @@ pub(super) async fn check(db: &TestDatabase) -> Result<()> {
     let clock = Arc::new(TestClock::new(event.occurred_at + TimeDelta::seconds(21)));
     let mut directory = Directory {
         accounts: HashMap::from([(harness.person, harness.account)]),
-        slugs: HashMap::from([(harness.tenant, "team".into())]),
         database: Some(db.database.clone()),
         ..Directory::default()
     };
@@ -113,7 +113,7 @@ pub(super) async fn check(db: &TestDatabase) -> Result<()> {
         }
         directory.current.insert(
             (harness.account, notice.id),
-            CurrentNotification::Ready(NotificationFacts::builder().names(current).build()),
+            CurrentNotification::Ready(NotificationFacts::builder().names(values(current)).build()),
         );
     }
     let consumer = Arc::new(email_consumer(
@@ -1351,7 +1351,6 @@ async fn agent_inbox(db: &TestDatabase, harness: &InboxHarness, events: &[Event]
     .await?;
     let mut directory = Directory {
         accounts: HashMap::from([(harness.person, harness.account)]),
-        slugs: HashMap::from([(harness.tenant, "team".into())]),
         database: Some(db.database.clone()),
         ..Directory::default()
     };
@@ -1360,7 +1359,7 @@ async fn agent_inbox(db: &TestDatabase, harness: &InboxHarness, events: &[Event]
             (harness.account, event.id),
             CurrentNotification::Ready(
                 NotificationFacts::builder()
-                    .names(names.get(&event.id).cloned().unwrap_or_default())
+                    .names(values(names.get(&event.id).cloned().unwrap_or_default()))
                     .build(),
             ),
         );

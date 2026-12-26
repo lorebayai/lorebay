@@ -13,7 +13,7 @@ import {
   redirectWithPageQuery,
   readPageRoutes,
 } from "../../server/page-routes";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 
 import { getLink } from "../../api/keys";
 import { isReleased } from "../../capabilities";
@@ -34,6 +34,7 @@ import {
   routePath,
   type RouteId,
 } from "../../routes";
+import { withPageQuery } from "../../routes/web-address";
 import { requestAddress, webAddress } from "../../server/address";
 import { call, WebApiError } from "../../server/caller";
 import { readReleasedSurfaces } from "../../server/discovery";
@@ -76,7 +77,10 @@ import { isDeletedVersion } from "../handlers/file-content";
 import { FileNoticeClient } from "./file-notice-client";
 import { Messages } from "../messages";
 import { readRuleStepUp } from "../../server/request-step-up";
-import { RequestStepUpClient } from "./request-step-up-client";
+import {
+  RequestStepUpClient,
+  RequestStepUpLost,
+} from "./request-step-up-client";
 import { StandaloneNoticeClient } from "./standalone-notice-client";
 import { noteMovedSpace } from "./space-page";
 import { guardedRead } from "./read-guard";
@@ -329,6 +333,47 @@ const shortLinks = {
   suggestion_link: "suggestion",
 } as const;
 
+function requestLinkDestination(
+  link: {
+    id: string;
+    namespace: { id: string; slug: string };
+    space?: { slug: string } | null;
+  },
+  query: URLSearchParams,
+): string {
+  const scope = link.space && {
+    namespace: link.namespace.slug,
+    space: link.space.slug,
+  };
+  let target: URL;
+  if (scope) {
+    target = webAddress(
+      host.bases,
+      routePath("request", { ...scope, key: link.id }),
+    );
+  } else {
+    target = webAddress(host.bases, routePath("inbox"));
+    target.searchParams.set("namespace", link.namespace.id);
+    target.searchParams.set("request", link.id);
+  }
+  return withPageQuery(
+    host.bases.web,
+    target.href,
+    query,
+    scope ? ["namespace", "request", "resume"] : ["resume"],
+  );
+}
+
+async function normalRequestHref(
+  token: string,
+  query: URLSearchParams,
+): Promise<string | undefined> {
+  const namespace = await pageNamespace();
+  const link = await call(getLink, { namespace: namespace.slug, token });
+  if (link.kind !== "request") return undefined;
+  return requestLinkDestination(link, query);
+}
+
 async function shortNotice(
   id: keyof typeof shortLinks,
   token: string,
@@ -352,26 +397,16 @@ async function shortNotice(
   };
   // A person decides a request on a page, never from a notice.
   if (link.kind === "request") {
-    let target: URL;
-    if (scope) {
-      target = webAddress(
-        host.bases,
-        routePath("request", { ...scope, key: link.id }),
-      );
-    } else {
-      target = webAddress(host.bases, routePath("inbox"));
-      // TODO(#1525): pass the namespace's ID once `?namespace=` takes one.
-      target.searchParams.set("namespace", link.namespace.slug);
-      target.searchParams.set("request", link.id);
-    }
-    redirectWithPageQuery(
-      host.bases.web,
-      target.href,
-      query,
-      scope ? ["namespace", "request"] : undefined,
-    );
+    redirect(requestLinkDestination(link, query));
   }
   if (!scope) notFound();
+  if (
+    link.kind === "task" ||
+    link.kind === "file" ||
+    link.kind === "knowledge"
+  ) {
+    return redirectWithPageQuery(host.bases.web, link.address, query);
+  }
   if (link.kind === "space") {
     const space = await readSpaceAddress(
       scope.namespace,
@@ -392,33 +427,15 @@ async function shortNotice(
       within,
     };
   }
-  if (link.kind === "file") {
-    const fileQuery = new URLSearchParams(query);
-    if (!fileQuery.has("v") && link.version !== undefined) {
-      fileQuery.set("v", String(link.version));
-    }
-    const notice = await readObject(
-      "file",
-      scope,
-      space.name,
-      link.key ?? link.id,
-      fileQuery,
-    );
-    const change = notice.change ?? shortChange(t, link, undefined);
-    return { ...notice, change, within };
-  }
   // Other explained links may name a version that's gone.
   const read = link.notice ? new URLSearchParams() : query;
-  const notice =
-    link.kind === "task"
-      ? await readObject(link.kind, scope, space.name, link.key, read)
-      : await readObject(
-          link.kind,
-          scope,
-          space.name,
-          link.key ?? link.id,
-          read,
-        );
+  const notice = await readObject(
+    link.kind,
+    scope,
+    space.name,
+    link.key ?? link.id,
+    read,
+  );
   return { ...notice, change: shortChange(t, link, notice.change), within };
 }
 
@@ -584,7 +601,7 @@ export default async function LinkNoticePage() {
     new URL(host.bases.web).origin,
   );
   full.searchParams.delete("notice", "moved");
-  if (["file", "file_link", "goal_check_file"].includes(match.id)) {
+  if (["file", "goal_check_file"].includes(match.id)) {
     const viewer = await requireViewer(address);
     await gate(match.id);
     noticeFileVersion(parsed.searchParams);
@@ -645,13 +662,41 @@ export default async function LinkNoticePage() {
         isReleased("step_up", released) &&
         isReleased("short_links", released)
       ) {
-        const ruleStepUp = await readRuleStepUp(match.params.token);
-        if (ruleStepUp) {
+        // A held approval returns here, to say what became of the request.
+        const resumed = parsed.searchParams.has("resume");
+        let ruleStepUp;
+        try {
+          ruleStepUp = await readRuleStepUp(match.params.token, {
+            allowClosed: resumed,
+          });
+        } catch (error) {
+          if (
+            resumed &&
+            error instanceof WebApiError &&
+            (error.status === 404 || error.status === 403)
+          ) {
+            return {
+              kind: "rule_step_up_lost" as const,
+              viewerId: viewer.userId,
+              token: match.params.token,
+            };
+          }
+          throw error;
+        }
+        if (ruleStepUp && ruleStepUp.changes.length > 0) {
+          const isOpenStepUp =
+            ruleStepUp.status === "pending" &&
+            ruleStepUp.changes.some((item) => item.kind === "open");
+          const normalHref =
+            resumed && !isOpenStepUp
+              ? await normalRequestHref(match.params.token, parsed.searchParams)
+              : undefined;
           return {
             kind: "rule_step_up" as const,
             viewerId: viewer.userId,
             model: ruleStepUp,
             webBase: host.bases.web,
+            normalHref,
           };
         }
       }
@@ -697,17 +742,36 @@ export default async function LinkNoticePage() {
         retryHref={full.href}
       />,
     );
+  if (page.value.kind === "rule_step_up_lost") {
+    return (
+      <StandaloneNoticeClient
+        webBase={host.bases.web}
+        reader={page.value.viewerId}
+        returnPath={address}
+      >
+        <Messages areas={["requests", "knowledge"]}>
+          <RequestStepUpLost
+            token={page.value.token}
+            viewerId={page.value.viewerId}
+          />
+        </Messages>
+      </StandaloneNoticeClient>
+    );
+  }
   if (page.value.kind === "rule_step_up") {
     return (
       <StandaloneNoticeClient
         webBase={page.value.webBase}
         reader={page.value.viewerId}
         returnPath={address}
+        reloadOnRestore
       >
         <Messages areas={["requests", "knowledge"]}>
           <RequestStepUpClient
             initial={page.value.model}
             webBase={page.value.webBase}
+            viewerId={page.value.viewerId}
+            normalHref={page.value.normalHref}
           />
         </Messages>
       </StandaloneNoticeClient>

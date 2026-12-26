@@ -1,3 +1,4 @@
+import type { Translate } from "@lorebay/ui/messages";
 import type {
   FileKind,
   FileThumbnailPreview,
@@ -32,6 +33,10 @@ export type TaskStatus =
   | "canceled";
 
 export const order = Object.keys(groupNames) as TaskGroup[];
+
+export function groupLabel(t: Translate, group: TaskGroup) {
+  return t("web.tasks.groups.name", { group });
+}
 export type TaskResultBinding = {
   spaceId: string;
   taskId: string;
@@ -41,11 +46,13 @@ export type TaskResultBinding = {
 
 export type Task = {
   id: string;
+  recordId?: string;
   spaceId: string;
   key: string;
   title: string;
   reason: string;
   agent: string;
+  agentId?: string;
   sponsor: string;
   group: TaskGroup;
   status: TaskStatus;
@@ -87,6 +94,7 @@ export type Task = {
   canceledReason?: string;
   canceledAt?: number;
   blocker?: string;
+  quietFlag?: string | null;
   sponsorQuestion?: string;
   ownAgentAcceptance?: boolean;
   /** A finished result the reader hasn't opened, kept in view with Done. */

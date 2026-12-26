@@ -12,6 +12,7 @@ fileGroups:
     - "/Cargo.toml"
     - "/Cargo.lock"
     - "/locales.json"
+    - "/skill/.claude-plugin/plugin.json"
     - "/rust-toolchain.toml"
     - "/clippy.toml"
     - "/rustfmt.toml"

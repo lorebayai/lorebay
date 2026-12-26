@@ -1,3 +1,4 @@
+import { englishTranslator } from "../../../sample/translator";
 import { formats } from "@lorebay/ui/format";
 import { Dock } from "@lorebay/ui/dock";
 import type { WriteOutcome } from "@lorebay/ui/outcome-line";
@@ -12,7 +13,7 @@ import {
 } from "../../../sample/audit-log";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
-import { expect, within } from "storybook/test";
+import { expect, waitFor, within } from "storybook/test";
 import { sharedFrame } from "../../../sample/frame";
 import { settingsStoryFrame } from "../../../sample/settings";
 import { storyFrameNamespaceSettings } from "../../../sample/story-frame";
@@ -26,7 +27,7 @@ import {
   type AuditLogViewProps,
 } from "./audit-log-view";
 import {
-  auditActor,
+  auditActorText,
   auditTarget,
   auditChoices,
   newestAuditEvents,
@@ -35,19 +36,23 @@ import {
 } from "./model";
 
 function csvRow(fields: readonly string[]) {
-  return fields.map((field) => `"${field.replaceAll('"', '""')}"`).join(",");
+  return fields
+    .map(
+      (field) =>
+        `"${field.replace(/[\u2068\u2069]/gu, "").replaceAll('"', '""')}"`,
+    )
+    .join(",");
 }
 
 function downloadAuditCsv(records: readonly AuditEvent[]) {
   const csv = [
     csvRow(["Time", "Actor", "Action", "Target"]),
     ...records.map((record) => {
-      const actor = auditActor(record.actor);
       return csvRow([
         record.occurred_at,
-        actor.name + (actor.actorNote ?? ""),
+        auditActorText(englishTranslator, record.actor),
         record.action,
-        record.target ? auditTarget(record.target) : "",
+        record.target ? auditTarget(englishTranslator, record.target) : "",
       ]);
     }),
   ].join("\r\n");
@@ -124,7 +129,11 @@ function AuditStory({
   const [settings, showSettings] = useState(false);
   const [shortcuts, setShortcuts] = useState(false);
   const [records, setRecords] = useState(seed);
-  const choices = auditChoices(records, formats("en").compare);
+  const choices = auditChoices(
+    englishTranslator,
+    records,
+    formats("en").compare,
+  );
   const hidden = withPrivate
     ? privateEvents.filter((event) => matches(event, filters)).length
     : 0;
@@ -142,7 +151,7 @@ function AuditStory({
     availability === "ready" ||
     availability === "stale";
   const pagerVisible = ready && pageState.count > 1;
-  const showExport = !ready || pageEvents.length > 0;
+  const showExport = ready && pageEvents.length > 0;
   function handleExport(selected: AuditFilters) {
     const csvRecords = newestAuditEvents(
       records.filter((event) => matches(event, selected)),
@@ -189,6 +198,7 @@ function AuditStory({
         ) : undefined
       }
       headerAction={({ compact }) =>
+        ready &&
         !compact &&
         !settings && (
           <AuditLogExport
@@ -313,14 +323,25 @@ export const LongNames: Story = {
   args: { records: longEvents, withPrivate: false },
 };
 
+const expectExportUnavailable: NonNullable<Story["play"]> = async ({
+  canvasElement,
+}) => {
+  const page = within(canvasElement.ownerDocument.body);
+  await expect(
+    page.queryByRole("button", { name: "Export CSV" }),
+  ).not.toBeInTheDocument();
+};
+
 export const Loading: Story = {
   name: "The audit log loading",
   args: { availability: "loading" },
+  play: expectExportUnavailable,
 };
 
 export const LoadFailed: Story = {
   name: "The audit log can’t load",
   args: { availability: "failed" },
+  play: expectExportUnavailable,
 };
 
 export const Offline: Story = {
@@ -381,13 +402,18 @@ export const BackPhone: Story = {
   name: "Back to settings from the audit log on a phone",
   args: { phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
-  play: async ({ canvas, userEvent }) => {
-    await userEvent.click(canvas.getByRole("button", { name: "Back" }));
-    await expect(
-      await canvas.findByRole("navigation", {
-        name: `${namespace.name} settings`,
-      }),
-    ).toBeVisible();
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    const back = canvasElement.querySelector<HTMLElement>(
+      "button[data-settings-back]",
+    );
+    if (!back) throw new Error("Missing settings Back button.");
+    await userEvent.click(back);
+    await waitFor(async () => {
+      const nav = canvasElement.querySelector<HTMLElement>(
+        "nav[data-settings-org-index]",
+      );
+      await expect(nav).toBeVisible();
+    });
     await expect(
       canvas.queryByRole("button", { name: "Export CSV" }),
     ).toBeNull();
@@ -421,6 +447,7 @@ export const LoadFailedPhone: Story = {
   name: "The audit log can’t load on a phone",
   args: { phone: true, availability: "failed" },
   globals: { viewport: { value: "phone", isRotated: false } },
+  play: expectExportUnavailable,
 };
 
 export const LongNamesPhone: Story = {

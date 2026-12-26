@@ -4,6 +4,7 @@ import { useLocale, useTranslations } from "#translator";
 import { useRouter } from "next/navigation";
 import {
   startTransition,
+  useCallback,
   useContext,
   useEffect,
   useEffectEvent,
@@ -12,6 +13,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import type { Translate } from "@lorebay/ui/messages";
 
 import type { AgentListPage } from "../../api/agents";
 import { isReleased } from "../../capabilities";
@@ -66,6 +68,10 @@ import {
   type InitialJoin,
 } from "./use-join-control";
 import { usePhone } from "./use-phone";
+
+function LiveToastMessage({ render }: { render: (t: Translate) => ReactNode }) {
+  return render(useTranslations());
+}
 
 export type MyAgentsClientProps = {
   namespace: {
@@ -205,7 +211,13 @@ function MyAgentsClientInNamespace({
     }
   }
   const shownQuery = queryState.shown;
-  const [receipt, setReceipt] = useState<string>();
+  const [receipt, setReceipt] = useState<ReactNode>();
+  const showLiveReceipt = useCallback(
+    (render: (translate: Translate) => string) => {
+      setReceipt(<LiveToastMessage render={render} />);
+    },
+    [],
+  );
   const [selection, setSelection] = useState<MyAgentsViewProps["selection"]>(
     openConnect ? { kind: "join" } : null,
   );
@@ -310,7 +322,7 @@ function MyAgentsClientInNamespace({
     initialPage,
     initialFacts,
     initialNowMs,
-    namespace: namespace.slug,
+    namespace: namespace.id,
     query: initialQuery,
     webBase,
   });
@@ -328,7 +340,6 @@ function MyAgentsClientInNamespace({
 
   const disconnect = useAgentDisconnect({
     namespaceId: namespace.id,
-    namespaceSlug: namespace.slug,
     namespaceName: namespace.name,
     viewerId,
     readUnfilteredAll: roster.readUnfilteredAll,
@@ -341,7 +352,7 @@ function MyAgentsClientInNamespace({
     joinFlow,
     open: openJoin,
   } = useJoinControl({
-    namespace: { slug: namespace.slug, name: namespace.name },
+    namespace: { id: namespace.id, slug: namespace.slug, name: namespace.name },
     memberSpaces,
     initialJoin,
     initialView:
@@ -349,7 +360,7 @@ function MyAgentsClientInNamespace({
     webBase,
     flowOpen: selection?.kind === "join",
     check: connectCheck,
-    onReceipt: setReceipt,
+    onReceipt: showLiveReceipt,
   });
   const join = joinControl && {
     ...joinControl,

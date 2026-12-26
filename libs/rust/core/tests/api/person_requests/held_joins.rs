@@ -331,7 +331,7 @@ async fn pending_until_approved(fixture: &Fixture) -> anyhow::Result<()> {
     assert!(read.details.key.is_none());
     assert_eq!(
         serde_json::to_value(read.details.target)?,
-        json!({"kind":"agent","id":agent_id,"key":null,"title":"Held T7","version":1})
+        json!({"kind":"agent","id":agent_id,"key":null,"short_link":null,"title":"Held T7","version":1})
     );
     assert_eq!(read.details.waits_on.unwrap().id, host.person_id);
 

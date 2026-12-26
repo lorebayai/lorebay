@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   ArrowRight,
   BookOpen,
@@ -23,15 +24,23 @@ import {
 import type { RouteId } from "../../routes";
 import { basedRouteHref } from "../../shell/route-navigation";
 
-const words = {
-  space: "Spaces",
-  goal: "Goals",
-  task: "Tasks",
-  knowledge: "Knowledge",
-  file: "Files",
-  request: "Requests",
-  more: (kind: string) => `More ${kind}`,
-};
+const labelKeys = {
+  space: "web.shell.pageTitles.spaces",
+  goal: "web.shell.pageNames.goals",
+  task: "web.shell.pageNames.tasks",
+  knowledge: "web.shell.pageNames.knowledge",
+  file: "web.shell.pageNames.files",
+  request: "web.shell.search.requests",
+} as const;
+
+const moreKeys = {
+  space: "web.shell.search.moreSpaces",
+  goal: "web.shell.search.moreGoals",
+  task: "web.shell.search.moreTasks",
+  knowledge: "web.shell.search.moreKnowledge",
+  file: "web.shell.search.moreFiles",
+  request: "web.shell.search.moreRequests",
+} as const;
 
 const icons = {
   space: Layers,
@@ -105,6 +114,7 @@ export function useRecordSearch(
   reaches: (route: RouteId) => boolean,
   onRefused: (signal: AbortSignal) => void,
 ) {
+  const t = useTranslations();
   const namespaceId = namespace.id;
   const spaceId = space?.id;
   const { items, status, setQuery, reload } = useAsyncOptions<Answer>(
@@ -119,14 +129,13 @@ export function useRecordSearch(
       // A failure is an answer, so an older one never comes back while it is retried.
       const failure = [{ ...asked, failed: true, groups: [] }];
       const url = new URL(base + "/web/search");
-      url.searchParams.set("namespace", namespace.slug);
-      url.searchParams.set("namespace_id", namespaceId);
+      url.searchParams.set("namespace", namespaceId);
       if (spaceId) url.searchParams.set("space", spaceId);
       url.searchParams.set("q", q);
       try {
         const response = await fetch(url, { signal });
-        // A renamed or lost namespace or space, or an ended session.
-        if ([204, 401, 404].includes(response.status)) onRefused(signal);
+        // A lost namespace or space, or an ended session.
+        if ([401, 404].includes(response.status)) onRefused(signal);
         if (response.status !== 200) return failure;
         const { groups } = searchResults.parse(await response.json());
         return [{ ...asked, failed: false, groups }];
@@ -146,7 +155,7 @@ export function useRecordSearch(
   const hrefs = new Map<string, string>();
   const found: CommandPaletteGroup[] = [];
   for (const group of answer?.groups ?? []) {
-    const label = words[group.kind];
+    const label = t(labelKeys[group.kind]);
     const rows: CommandPaletteGroup["items"][number][] = [];
     for (const hit of group.items) {
       const id = `record:${hit.kind}:${hit.id}`;
@@ -172,7 +181,12 @@ export function useRecordSearch(
     if (rest) {
       const id = `more:${group.kind}`;
       hrefs.set(id, rest);
-      rows.push({ id, title: words.more(label), icon: ArrowRight, more: true });
+      rows.push({
+        id,
+        title: t(moreKeys[group.kind]),
+        icon: ArrowRight,
+        more: true,
+      });
     }
     if (rows.length)
       found.push({ id: `record:${group.kind}`, label, items: rows });

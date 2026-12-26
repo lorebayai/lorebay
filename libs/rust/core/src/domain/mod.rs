@@ -457,7 +457,7 @@ pub(crate) mod agent_space_access;
 mod agent_waiting;
 mod agent_waiting_list;
 
-pub use agent_names::qualified_agent_name;
+pub(crate) use agent_names::qualified_agent_name;
 mod agent_names;
 
 /// Validates the optional opaque session key before a transport selects or drops it.
@@ -469,7 +469,7 @@ pub fn validate_agent_session_key(session: Option<&str>) -> Result<(), CallerErr
 }
 
 /// A sentence only an agent reads, which stays English.
-pub(super) fn agent_only(sentence: impl Into<String>) -> Message {
+pub(in crate::domain) fn agent_only(sentence: impl Into<String>) -> Message {
     #[expect(
         clippy::disallowed_methods,
         reason = "agent-only refusal stays English"

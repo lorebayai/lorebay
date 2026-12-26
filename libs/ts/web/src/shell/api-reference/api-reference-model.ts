@@ -108,3 +108,23 @@ export type ApiReferenceViewProps = {
       retryHref?: string;
     }
 );
+
+export function sharedPathPrefix(paths: readonly string[]): string {
+  const unique = [...new Set(paths)];
+  if (unique.length < 2) return "";
+  const split = unique.map((path) => path.split("/"));
+  const minLength = Math.min(...split.map((parts) => parts.length));
+  let shared = 0;
+  // Keep at least one segment on every shortened path.
+  while (shared < minLength - 1) {
+    const segment = split[0]?.[shared];
+    if (
+      segment === undefined ||
+      !split.every((parts) => parts[shared] === segment)
+    ) {
+      break;
+    }
+    shared += 1;
+  }
+  return split[0]?.slice(0, shared).join("/") ?? "";
+}

@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { useId, type ReactNode } from "react";
 import { Button } from "../../../primitives/button";
 import { Field, FieldDescription, FieldLabel } from "../../../primitives/field";
@@ -38,6 +39,7 @@ export function InvitePeopleForm({
   onSend,
   onCancel,
 }: InvitePeopleFormProps) {
+  const t = useTranslations();
   const id = useId();
   const entries = emails.split(/[\s,;]+/u).filter(Boolean);
   const isEmail = (entry: string) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/u.test(entry);
@@ -47,13 +49,17 @@ export function InvitePeopleForm({
   const availableRole = roles.some(({ id }) => id === role);
   const blockedReason =
     invalid.length === 1
-      ? `${invalid[0] ?? ""} isn't an email`
+      ? t("ui.people.invitePeopleForm.invalidEmail", {
+          email: `\u2068${invalid[0] ?? ""}\u2069`,
+        })
       : invalid.length > 1
-        ? `${String(invalid.length)} addresses aren't emails`
+        ? t("ui.people.invitePeopleForm.invalidEmails", {
+            count: invalid.length,
+          })
         : !count
-          ? "Add an email first"
+          ? t("ui.people.invitePeopleForm.addEmail")
           : !availableRole
-            ? "Choose a role you can assign"
+            ? t("ui.people.invitePeopleForm.chooseRole")
             : null;
 
   return (
@@ -71,13 +77,16 @@ export function InvitePeopleForm({
           <div id={`${id}-title`}>
             {heading ?? (
               <h2 className={styles.inviteTitle}>
-                Add people to {organization}
+                {t.rich("ui.people.invitePeopleForm.addTo", {
+                  organization,
+                  name: (chunks) => <bdi>{chunks}</bdi>,
+                })}
               </h2>
             )}
           </div>
         )}
         <Field>
-          <FieldLabel>Emails</FieldLabel>
+          <FieldLabel>{t("ui.people.invitePeopleForm.emails")}</FieldLabel>
           <Input
             inputMode="email"
             autoComplete="off"
@@ -87,15 +96,17 @@ export function InvitePeopleForm({
               onEmailsChange(event.currentTarget.value);
             }}
           />
-          <FieldDescription>Separate addresses with commas</FieldDescription>
+          <FieldDescription>
+            {t("ui.people.invitePeopleForm.separateAddressesWithCommas")}
+          </FieldDescription>
         </Field>
         <div className={styles.inviteChoices}>
           <span id={`${id}-role`} className={styles.inviteLabel}>
-            Role
+            {t("ui.people.invitePeopleForm.role")}
           </span>
           <RolePickerRadios
             variant="cards"
-            label="Role"
+            label={t("ui.people.invitePeopleForm.role")}
             aria-labelledby={`${id}-role`}
             current={role}
             roles={roles}
@@ -114,7 +125,7 @@ export function InvitePeopleForm({
           size={variant === "phone" ? "touch" : "md"}
           onClick={onCancel}
         >
-          Cancel
+          {t("ui.people.invitePeopleForm.cancel")}
         </Button>
         <Button
           type="submit"
@@ -124,12 +135,14 @@ export function InvitePeopleForm({
           disabled={blockedReason !== null}
           focusableWhenDisabled
           loading={sending}
-          aria-label={sending ? "Adding people" : undefined}
+          aria-label={
+            sending ? t("ui.people.invitePeopleForm.adding") : undefined
+          }
           aria-describedby={blockedReason ? `${id}-why` : undefined}
         >
           {count
-            ? `Add ${String(count)} ${count === 1 ? "person" : "people"}`
-            : "Add people"}
+            ? t("ui.people.invitePeopleForm.addCount", { count })
+            : t("ui.people.invitePeopleForm.addPeople")}
         </Button>
       </div>
     </form>

@@ -588,7 +588,9 @@ async fn require_adder(
 ) -> Result<(), PersonRequestError> {
     let handle = OperationHandle::Read(write.transaction(), &write.state().settings().catalogs);
     match check_adder(handle, approver, space, role).await {
-        Err(SpaceMemberError::Access(SpaceAccessError::PermissionRequired)) => {
+        Err(SpaceMemberError::Access(
+            SpaceAccessError::PermissionRequired | SpaceAccessError::ViewerOnly { .. },
+        )) => {
             let (found, _) = current_space(write.transaction(), require_stored_id(space)?).await?;
             let owner = role.filter(|role| *role == SpaceRole::Owner);
             Err(role_required(owner.unwrap_or(SpaceRole::Admin), found.name))

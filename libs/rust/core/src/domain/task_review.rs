@@ -109,6 +109,7 @@ pub struct ReviewTaskInput {
 pub struct ReviewTaskResult {
     pub task_id: Secret<String>,
     pub key: String,
+    pub short_link: Option<String>,
     pub title: String,
     pub version: i64,
     pub review: TaskReviewState,
@@ -118,6 +119,10 @@ pub struct ReviewTaskResult {
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub say: Option<String>,
+    /// Explains why the named reviewer was passed over, omitted on keyed replays.
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reviewer_note: Option<String>,
     /// The review request's web address, given with `say`.
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -164,7 +169,7 @@ pub async fn review_task(
     ensure_no_open_result(write.transaction(), caller, &task).await?;
     ensure_result_unreviewed(write.transaction(), &caller.tenant_id, &task).await?;
     let now = write.now_millis()?;
-    let outcome = ask_task_review(
+    let (outcome, reviewer_note) = ask_task_review(
         write,
         caller,
         (&task, input.reviewer.as_ref()),
@@ -180,7 +185,7 @@ pub async fn review_task(
             .await?;
     }
     record_review_asked_event(write, caller, &task, &outcome);
-    build_review_result(write, caller, &task, outcome).await
+    build_review_result(write, caller, &task, outcome, reviewer_note).await
 }
 
 /// Reconstructs the `review_task` outcome for idempotent replay.
@@ -197,6 +202,7 @@ pub async fn read_review_outcome(
             CallTarget::Object(TargetKind::Task, task_id),
             async |handle| {
                 let task = readable_task(handle, caller, task_id).await?;
+                let settings = state.settings();
                 if let Some(request_id) = request_id {
                     let request = person_request_result(
                         &caller.tenant_id,
@@ -208,18 +214,13 @@ pub async fn read_review_outcome(
                     .await
                     .map_err(anyhow::Error::from)?;
                     let review_words = open_review_words(handle.transaction(), &task).await?;
-                    return Ok(ReviewTaskResult::builder()
-                        .task_id(Secret::from(encode_task_id(task.random_id)))
-                        .key(format_key(KeyKind::Task, task.number))
-                        .title(task.title)
-                        .version(task.result_version)
-                        .review(TaskReviewState::Unreviewed)
-                        .review_words(review_words)
-                        .review_reason(None)
-                        .request(Some(request))
-                        .task_random_id(task.random_id)
-                        .request_id(Some(request_id))
-                        .build());
+                    return Ok(review_task_result(
+                        settings,
+                        &task,
+                        (review_words, None),
+                        None,
+                        Some((request, request_id, None)),
+                    ));
                 }
                 let (person, space) = review_reason_context(
                     handle.transaction(),
@@ -228,18 +229,16 @@ pub async fn read_review_outcome(
                     task.space_id,
                 )
                 .await?;
-                Ok(ReviewTaskResult::builder()
-                    .task_id(Secret::from(encode_task_id(task.random_id)))
-                    .key(format_key(KeyKind::Task, task.number))
-                    .title(task.title)
-                    .version(task.result_version)
-                    .review(TaskReviewState::Unreviewed)
-                    .review_words("No reviewer yet")
-                    .review_reason(Some(no_reviewer_yet_reason(&person, &space)))
-                    .request(None)
-                    .task_random_id(task.random_id)
-                    .request_id(None)
-                    .build())
+                Ok(review_task_result(
+                    settings,
+                    &task,
+                    (
+                        "No reviewer yet".into(),
+                        Some(no_reviewer_yet_reason(&person, &space)),
+                    ),
+                    None,
+                    None,
+                ))
             },
         )
         .await
@@ -303,15 +302,22 @@ pub(super) async fn ask_task_review(
     (task, reviewer): (&space_task::Model, Option<&ReviewerRef>),
     operation: WriteOperation,
     now: i64,
-) -> Result<ReviewAskOutcome, TaskError> {
-    let chosen = resolve_review_target(write.transaction(), caller, task, reviewer).await?;
+) -> Result<(ReviewAskOutcome, Option<String>), TaskError> {
+    let (chosen, swapped) =
+        resolve_review_target(write.transaction(), caller, task, reviewer).await?;
+    let reviewer_note = match swapped {
+        Some(named) => {
+            Some(review_swap_words(write.transaction(), &caller.tenant_id, named, chosen).await?)
+        }
+        None => None,
+    };
     let Some(reviewer_id) = chosen else {
         TaskResultRepository::builder()
             .connection(write.transaction())
             .build()
             .set_no_reviewer_yet(task.id, task.result_version, true, stored_time(now)?)
             .await?;
-        return Ok(ReviewAskOutcome::NoReviewerYet);
+        return Ok((ReviewAskOutcome::NoReviewerYet, reviewer_note));
     };
     let row = insert_result_request(write.transaction(), caller, task, reviewer_id, now).await?;
     write.queue_arrival(
@@ -347,11 +353,14 @@ pub(super) async fn ask_task_review(
             .map_err(anyhow::Error::from)?
             .unzip()
     };
-    Ok(ReviewAskOutcome::Opened {
-        request: Box::new(row),
-        say,
-        address,
-    })
+    Ok((
+        ReviewAskOutcome::Opened {
+            request: Box::new(row),
+            say,
+            address,
+        },
+        reviewer_note,
+    ))
 }
 
 pub(super) struct TaskReviewContext<'a> {
@@ -589,23 +598,61 @@ async fn resolve_review_target(
     caller: &Caller,
     task: &space_task::Model,
     reviewer: Option<&ReviewerRef>,
-) -> Result<Option<Uuid>, TaskError> {
+) -> Result<(Option<Uuid>, Option<Uuid>), TaskError> {
     let members = MemberRepository::builder()
         .connection(transaction)
         .build()
         .active_in_space(&caller.tenant_id, &task.space_id.to_string())
         .await?;
     let Some(reviewer) = reviewer else {
-        return rotate_outside_lead(transaction, &caller.tenant_id, task).await;
+        return Ok((
+            rotate_outside_lead(transaction, &caller.tenant_id, task).await?,
+            None,
+        ));
     };
     let member = find_reviewer_member(transaction, &caller.tenant_id, &members, reviewer).await?;
     let Some(member) = member.filter(|member| member.role != "viewer") else {
         return Err(invalid_reviewer());
     };
     if matches!(member.role.as_str(), "owner" | "admin") || member.account_id != task.person_id {
-        return Ok(Some(member.account_id));
+        return Ok((Some(member.account_id), None));
     }
-    rotate_outside_lead(transaction, &caller.tenant_id, task).await
+    Ok((
+        rotate_outside_lead(transaction, &caller.tenant_id, task).await?,
+        Some(member.account_id),
+    ))
+}
+
+async fn review_swap_words(
+    transaction: &DatabaseTransaction,
+    tenant: &str,
+    named: Uuid,
+    chosen: Option<Uuid>,
+) -> Result<String, TaskError> {
+    let ids = [Some(named), chosen]
+        .into_iter()
+        .flatten()
+        .map(|id| id.to_string())
+        .collect::<Vec<_>>();
+    let names = people_names(transaction, tenant, &ids).await?;
+    let name = |id: Uuid| {
+        names
+            .get(&id.to_string())
+            .cloned()
+            .map(Value::Text)
+            .ok_or_else(|| anyhow::anyhow!("Missing reviewer name"))
+    };
+    let named = name(named)?;
+    let words = match chosen {
+        Some(chosen) => message!(
+            messages,
+            "task-reviewer-swapped",
+            named = named,
+            reviewer = name(chosen)?
+        ),
+        None => message!(messages, "task-reviewer-swapped-none", named = named),
+    };
+    Ok(words.english())
 }
 
 async fn find_reviewer_member<'a>(
@@ -743,8 +790,9 @@ async fn build_review_result(
     caller: &Caller,
     task: &space_task::Model,
     outcome: ReviewAskOutcome,
+    reviewer_note: Option<String>,
 ) -> Result<ReviewTaskResult, TaskError> {
-    let key = format_key(KeyKind::Task, task.number);
+    let settings = write.state().settings();
     match outcome {
         ReviewAskOutcome::Opened {
             request,
@@ -761,20 +809,15 @@ async fn build_review_result(
             .await
             .map_err(anyhow::Error::from)?;
             let review_words = open_review_words(write.transaction(), task).await?;
-            Ok(ReviewTaskResult::builder()
-                .task_id(Secret::from(encode_task_id(task.random_id)))
-                .key(key)
-                .title(task.title.clone())
-                .version(task.result_version)
-                .review(TaskReviewState::Unreviewed)
-                .review_words(review_words)
-                .review_reason(None)
-                .request(Some(projected))
-                .say(say)
-                .address(address)
-                .task_random_id(task.random_id)
-                .request_id(Some(request.id))
-                .build())
+            let mut result = review_task_result(
+                settings,
+                task,
+                (review_words, None),
+                reviewer_note,
+                Some((projected, request.id, address)),
+            );
+            result.say = say;
+            Ok(result)
         }
         ReviewAskOutcome::NoReviewerYet => {
             let (person, space) = review_reason_context(
@@ -784,21 +827,50 @@ async fn build_review_result(
                 task.space_id,
             )
             .await?;
-            Ok(ReviewTaskResult::builder()
-                .task_id(Secret::from(encode_task_id(task.random_id)))
-                .key(key)
-                .title(task.title.clone())
-                .version(task.result_version)
-                .review(TaskReviewState::Unreviewed)
-                .review_words("No reviewer yet")
-                .review_reason(Some(no_reviewer_yet_reason(&person, &space)))
-                .request(None)
-                .say(None)
-                .task_random_id(task.random_id)
-                .request_id(None)
-                .build())
+            Ok(review_task_result(
+                settings,
+                task,
+                (
+                    "No reviewer yet".into(),
+                    Some(no_reviewer_yet_reason(&person, &space)),
+                ),
+                reviewer_note,
+                None,
+            ))
         }
     }
+}
+
+fn review_task_result(
+    settings: &crate::LibrarySettings,
+    task: &space_task::Model,
+    (review_words, review_reason): (String, Option<String>),
+    reviewer_note: Option<String>,
+    request: Option<(PersonRequest, Uuid, Option<String>)>,
+) -> ReviewTaskResult {
+    let (request, request_id, address) = match request {
+        Some((request, id, address)) => (Some(request), Some(id), address),
+        None => (None, None, None),
+    };
+    ReviewTaskResult::builder()
+        .task_id(Secret::from(encode_task_id(task.random_id)))
+        .key(format_key(KeyKind::Task, task.number))
+        .short_link(super::short_links::short_link(
+            settings,
+            super::short_links::LinkKind::Task,
+            &task.link_token,
+        ))
+        .title(task.title.clone())
+        .version(task.result_version)
+        .review(TaskReviewState::Unreviewed)
+        .review_words(review_words)
+        .review_reason(review_reason)
+        .request(request)
+        .reviewer_note(reviewer_note)
+        .address(address)
+        .task_random_id(task.random_id)
+        .request_id(request_id)
+        .build()
 }
 
 async fn review_reason_context(

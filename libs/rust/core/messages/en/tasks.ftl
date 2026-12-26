@@ -5,6 +5,8 @@ core-access-role-not-allowed-own-party-accept = { $task }'s result isn't accepte
 core-access-role-not-allowed-own-party-accept-at = { $task }'s result isn't accepted yet. { $person }'s own agent made it, so an owner or admin of { $space } accepts it at { $link }.
 core-task-canceled = { $task } was canceled by { $who } at { $at }. Record follow-up work by starting a new task.
 core-task-canceled-reason = { $task } was canceled by { $who } at { $at }: { $reason }. Record follow-up work by starting a new task.
+core-task-canceled-unattributed = { $task } was canceled at { $at }. Record follow-up work by starting a new task.
+core-task-canceled-reason-unattributed = { $task } was canceled at { $at }: { $reason }. Record follow-up work by starting a new task.
 core-task-claim-lapsed = Your claim on { $task } lapsed at { $at }; { $task } is Planned again.
 core-task-claim-lapsed-overdue = { $task }'s claim lapsed; its overdue return must be applied.
 core-task-failed = { $task } failed at { $at }. Retry it by starting a new task linked to { $task }.
@@ -132,6 +134,50 @@ task-not-abandoned = { $task } isn’t abandoned, so only its agent ends it. Sto
     .title = Task not abandoned
 task-other-sponsor = Only { $sponsor }'s agents may take { $task }'s next attempt.
     .title = Other sponsor
+task-passage-ambiguous =
+    .title = Passage quote ambiguous
+task-passage-ambiguous-lines = { $more ->
+    [0] Nothing was recorded. Note { $note }'s quote is on { $count } lines of { $file } v{ $version } (lines { $lines }). Quote more words to pick one, or give version and lines.
+   *[other] Nothing was recorded. Note { $note }'s quote is on { $count } lines of { $file } v{ $version } (lines { $lines }, and { $more } more). Quote more words to pick one, or give version and lines.
+}
+task-passage-not-deliverable =
+    .title = Passage file not delivered
+task-passage-not-deliverable-file = Nothing was recorded. Note { $note }'s passage names a file { $task } didn't store. Name one of { $task }'s own files.
+task-passage-not-text =
+    .title = Passage file has no lines
+task-passage-not-text-file = Nothing was recorded. { $file } is { $kind ->
+    [link] a link
+    [pdf] a PDF
+    [image] an image
+    [svg] an SVG image
+    [document] a document
+    [slides] a slide deck
+    [spreadsheet] a spreadsheet
+    [video] a video
+    [audio] an audio file
+    [page] a web page
+    [archive] an archive
+   *[other] a file with no text
+}, so note { $note }'s passage can't name its lines. Say where to look in the note instead.
+task-passage-out-of-range =
+    .title = Passage lines out of range
+task-passage-out-of-range-empty = Nothing was recorded. { $file } v{ $version } is empty, so note { $note }'s passage can't name its lines. Say where to look in the note instead.
+task-passage-out-of-range-lines = { $span ->
+    [single] Nothing was recorded. { $file } v{ $version } has { $lines ->
+        [one] 1 line
+       *[other] { $lines } lines
+    }, and note { $note }'s passage names line { $start }. Name lines from 1 to { $lines }.
+   *[range] Nothing was recorded. { $file } v{ $version } has { $lines ->
+        [one] 1 line
+       *[other] { $lines } lines
+    }, and note { $note }'s passage names lines { $start } to { $end }. Name lines from 1 to { $lines }.
+}
+task-passage-quote-missing =
+    .title = Passage quote not found
+task-passage-quote-missing-file = Nothing was recorded. Note { $note }'s quote doesn't appear in { $file } v{ $version }. Copy an exact line or phrase from the file, or give version and lines.
+task-passage-version-mismatch =
+    .title = Passage version mismatch
+task-passage-version-mismatch-result = Nothing was recorded. { $task }'s result has { $file } at v{ $holds }, and note { $note }'s passage names v{ $given }. Name lines of v{ $holds }.
 task-result-changed = Nothing was recorded. { $task }'s result is at v{ $latest }; the answer was for v{ $given }.
     .title = Result changed
 task-result-section = { $section ->
@@ -146,4 +192,6 @@ task-result-section = { $section ->
 task-review-open = { $task }'s result already waits on { $reviewer } ({ $request }).
     .title = Review already open
 task-review-open-unassigned = { $task }'s result already waits on a reviewer ({ $request }).
+task-reviewer-swapped = { $named } can't review their own task's result, so { $reviewer } was asked.
+task-reviewer-swapped-none = { $named } can't review their own task's result, and no one else can yet.
 verified-item-not-found = Verified item not found

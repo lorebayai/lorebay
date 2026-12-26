@@ -246,6 +246,10 @@ macro_rules! __identity_store {
                     self.inbound.get().context("adapter not bound")
                 }
 
+                pub fn subject_of(&self, account: &str) -> Result<String> {
+                    self.subject(account)
+                }
+
                 fn subject(&self, account: &str) -> Result<String> {
                     self.identities
                         .lock()

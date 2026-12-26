@@ -10,11 +10,11 @@ use axum::{
 };
 use lorebay_core::{
     AgentDeparture, AgentDepartureKey, CallTarget, Caller, SpaceAccessError, TaskAccessError,
-    TaskError, WriteCall, WriteOperation, Written, write_once,
+    TaskError, WriteCall, WriteOperation, Written, mark_general_role_refusal, write_once,
 };
 use lorebay_core::{
     AgentMembershipError, ArrivalsList, KnowledgeError, KnowledgeMap, KnowledgeMapItem,
-    PageOptions, SessionRule, SpaceError, SpaceNews, decode_task_id,
+    PageOptions, SessionRule, SpaceError, SpaceNews, decode_task_id, plugin_version,
     resolve_caller_namespace as read_namespace,
 };
 use lorebay_http::WriteOutcome;
@@ -368,6 +368,14 @@ pub(crate) enum SessionStartResponse {
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+pub struct ServerPluginResponse {
+    version: String,
+    #[serde(rename = "ref")]
+    reference: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub struct NamedStartResponse {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     notice: Option<String>,
@@ -410,6 +418,9 @@ pub struct NamedStartResponse {
     #[builder(default = None)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     news: Option<SpaceNews>,
+    #[builder(default = None)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    plugin: Option<ServerPluginResponse>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
@@ -446,6 +457,8 @@ pub(crate) struct SessionStartOtherTasksResponse {
 pub(crate) struct SessionStartOtherTaskResponse {
     task_id: String,
     key: String,
+    #[schema(required = true)]
+    short_link: Option<String>,
     title: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     agent_id: Option<String>,
@@ -484,6 +497,8 @@ pub(crate) struct SessionStartLatestCheckpointResponse {
 pub(crate) struct SessionStartParentTaskResponse {
     task_id: String,
     key: String,
+    #[schema(required = true)]
+    short_link: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
@@ -495,6 +510,8 @@ pub(crate) struct SessionStartTaskResponse {
     #[schema(required = true)]
     parent: Option<SessionStartParentTaskResponse>,
     key: String,
+    #[schema(required = true)]
+    short_link: Option<String>,
     task_id: String,
     title: String,
     state: String,
@@ -542,6 +559,8 @@ pub(crate) struct SessionSpaceResponse {
 pub(crate) struct SessionRuleResponse {
     id: String,
     key: String,
+    #[schema(required = true)]
+    short_link: Option<String>,
     path: String,
     name: String,
     summary: String,
@@ -611,6 +630,7 @@ impl From<SessionRule> for SessionRuleResponse {
         Self {
             id: value.id,
             key: value.key,
+            short_link: value.short_link,
             path: value.path,
             name: value.name,
             summary: value.summary,
@@ -1408,6 +1428,7 @@ pub(crate) struct SessionQuery {
     session_id: Option<String>,
     space: Option<String>,
     news: Option<bool>,
+    plugin: Option<bool>,
 }
 
 #[utoipa::path(
@@ -1420,7 +1441,8 @@ pub(crate) struct SessionQuery {
         ("check"=Option<bool>,Query),
         ("session_id"=Option<String>,Query),
         ("space"=Option<String>,Query),
-        ("news"=Option<bool>,Query,description="`true` to hear others' work in the space")
+        ("news"=Option<bool>,Query,description="`true` to hear others' work in the space"),
+        ("plugin"=Option<bool>,Query,description="`true` to receive the server's plugin version and ref")
     ),
     responses(
         (status=200,body=SessionStartResponse),
@@ -1464,7 +1486,18 @@ pub(crate) async fn session_start(
         let agent = query.agent_id.as_deref();
         read_session_start(&state, &caller.library_caller(), agent, &query).await
     };
-    let response = value.map_err(named_problem).and_then(session_response)?;
+    let mut response = value.map_err(named_problem).and_then(session_response)?;
+    if !query.check.unwrap_or(false)
+        && query.plugin == Some(true)
+        && let SessionStartResponse::Named(named) = &mut response
+    {
+        named.plugin = Some(
+            ServerPluginResponse::builder()
+                .version(plugin_version())
+                .reference(&state.library.settings().source_ref)
+                .build(),
+        );
+    }
     Ok((
         StatusCode::OK,
         [(header::CACHE_CONTROL, "private, no-store")],
@@ -2406,6 +2439,7 @@ fn space_access_problem(error: SpaceAccessError) -> AuthProblem {
 
 fn task_access_problem(error: TaskAccessError) -> AuthProblem {
     let detail = error.message();
+    let is_general = matches!(error, TaskAccessError::PermissionRequired);
     let code = match error {
         TaskAccessError::Canceled(_) => TASK_CANCELED,
         TaskAccessError::ClaimLapsed(_) => TASK_CLAIM_LAPSED,
@@ -2423,7 +2457,11 @@ fn task_access_problem(error: TaskAccessError) -> AuthProblem {
         }
         error => return internal_problem(&error, "task access failed").into(),
     };
-    Problem::builder().code(code).detail(detail).build().into()
+    let mut problem = Problem::builder().code(code).detail(detail).build();
+    if is_general {
+        mark_general_role_refusal(&mut problem);
+    }
+    problem.into()
 }
 
 fn task_renewal_problem(error: TaskError) -> AuthProblem {

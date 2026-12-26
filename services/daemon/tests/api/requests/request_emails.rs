@@ -21,7 +21,7 @@ use crate::helpers::{
     create_password_session_ok, decode_claims, join_agent_in_namespace, login, namespace_path,
     namespace_space_path, observe_postgres_event_log,
 };
-use crate::requests::inbox::{email_cfg, mail_contains, wait_for_mail};
+use crate::requests::inbox::{email_cfg, mail_contains, wait_for_mail, without_bdi};
 use crate::tasks::helpers::create as create_task;
 
 const ACT_DOMAIN: &str = "act.example.com";
@@ -688,10 +688,11 @@ async fn assert_summary_delivered(
             && summary
                 .html
                 .as_deref()
-                .is_some_and(|html| html.contains("They&#39;re in Team.")),
+                .is_some_and(|html| without_bdi(html).contains("They&#39;re in Team.")),
         "{summary:?}"
     );
-    let link = format!("{WEB_BASE}/inbox?namespace=team");
+    let team_id = server.namespace_id(None, "team").await;
+    let link = format!("{WEB_BASE}/inbox?namespace={team_id}");
     ensure!(mail_contains(&summary, &link), "{summary:?}");
     let delivered = harbor_emails_for(stub, address);
     ensure!(delivered == 6, "{address}: got {delivered}");

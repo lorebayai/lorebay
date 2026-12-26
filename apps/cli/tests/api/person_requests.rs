@@ -120,7 +120,7 @@ async fn person_request_delete_submits_person_request_without_confirmation() {
         assert_eq!(person_request["proposals"][0]["action"], "delete");
         assert_eq!(
             person_request["target"],
-            json!({"kind":"entry","id":expected["id"],"key":expected["key"],"path":expected["path"],"title":expected["name"],"version":expected["version"]})
+            json!({"kind":"entry","id":expected["id"],"key":expected["key"],"short_link":expected["short_link"],"path":expected["path"],"title":expected["name"],"version":expected["version"]})
         );
         assert_eq!(
             show_entry(&server, &space, expected["key"].as_str().unwrap()).await,
@@ -916,7 +916,7 @@ fn assert_proposal_snapshot(person_request: &Value, prior: &Value, current: &Val
     assert_eq!(person_request["proposals"][0]["action"], "change");
     assert_eq!(
         person_request["target"],
-        json!({"kind":"entry","id":current["id"],"key":current["key"],"path":current["path"],"title":current["name"],"version":current["version"]})
+        json!({"kind":"entry","id":current["id"],"key":current["key"],"short_link":current["short_link"],"path":current["path"],"title":current["name"],"version":current["version"]})
     );
     assert_eq!(person_request["proposals"][0]["new_path"], Value::Null);
     assert_eq!(
@@ -1641,7 +1641,11 @@ async fn request_approve_hands_off_agent_join_without_wait_and_refuses_non_lead(
             .await,
     );
     let (agent_id, key, req_id) = server.pending_agent_join(&space, "Join request").await;
-    let inbox = format!("{}/inbox?namespace=team", server.url);
+    let team_id = body(&server.run(&["namespace", "show", "team", "--json"]).await)["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let inbox = format!("{}/inbox?namespace={team_id}", server.url);
     for args in [
         vec!["request", "approve", &key, "--space", &space, "--no-wait"],
         vec!["request", "approve", &req_id, "--no-wait", "--json"],
@@ -1692,7 +1696,11 @@ async fn request_approve_agent_join_opens_inbox_and_polls_until_web_ok() {
             .await,
     );
     let (opener, marker) = server.browser_opener();
-    let inbox = format!("{}/inbox?namespace=team", server.url);
+    let team_id = body(&server.run(&["namespace", "show", "team", "--json"]).await)["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let inbox = format!("{}/inbox?namespace={team_id}", server.url);
     for (index, name) in ["Approve key", "Approve uuid"].into_iter().enumerate() {
         let _ = fs::remove_file(&marker);
         let (agent_id, key, req_id) = server.pending_agent_join(&space, name).await;

@@ -13,7 +13,7 @@ use super::health;
 use super::input::invalid;
 use super::plan_input::{BlockerRef, CleanedItem, CleanedPlanRevision, clean_plan_input};
 use super::pursuit::{Pursuit, PursuitTarget, enter, named_agents_and_sponsors, update_goal};
-use super::rounds::require_pursuer;
+use super::rounds::{PursuerAction, require_pursuer};
 use super::{
     GoalAgent, GoalError, GoalPlan, GoalPlanCheckRef, GoalPlanItem, GoalPlanMilestone,
     GoalPlanTaskRef, NewPlanRevision, PlanRevisionDiff, RecordedPlanRevision,
@@ -27,6 +27,7 @@ use crate::domain::live::readable_live_tasks;
 use crate::domain::people::people_names;
 use crate::domain::request_arrivals::NewArrival;
 use crate::domain::request_decide::live_database_now;
+use crate::domain::short_links::{LinkKind, short_link};
 use crate::domain::stored::{require_stored_id, stored_id};
 use crate::domain::task_leases::{
     TaskFlag, TaskFlagKind, cancel_target, finish_canceled_task, flags_by_task,
@@ -62,7 +63,7 @@ pub async fn revise_plan(
 ) -> Result<(Uuid, Uuid), GoalError> {
     let (_, row) = enter(write, caller, target, WriteOperation::RevisePlan).await?;
     require_state(write, &row).await?;
-    let pursuit = require_pursuer(write, caller, (&row, "revises its plan")).await?;
+    let pursuit = require_pursuer(write, caller, (&row, PursuerAction::Plan)).await?;
     let base_plan = load_checked_base_plan(write.transaction(), &row, input.base).await?;
     let current_rev = input_base(base_plan.as_ref());
     let cleaned = prepare_cleaned_input(write, caller, &row, input).await?;
@@ -172,7 +173,10 @@ async fn settle_and_record_revision(
         now,
     )
     .await?;
-    let flagged_refs: Vec<_> = left_out.iter().map(task_ref).collect();
+    let flagged_refs: Vec<_> = left_out
+        .iter()
+        .map(|task| task_ref(task, write.state().settings()))
+        .collect();
     record_plan_flag_changes(
         write,
         &pursuit.agent.name,
@@ -618,7 +622,10 @@ async fn materialize_items(
             })
         })
         .collect::<Result<_, GoalError>>()?;
-    let created_refs = created.iter().map(task_ref).collect();
+    let created_refs = created
+        .iter()
+        .map(|task| task_ref(task, write.state().settings()))
+        .collect();
     Ok((created_refs, task_ids, item_rows))
 }
 
@@ -758,7 +765,10 @@ async fn cancel_dropped_planned(
     let names = stored_agent_names(write.transaction(), &caller.tenant_id, &[space_id]).await?;
     let reason = format!("dropped from {}'s plan", agent_name(&names, agent_id)?);
     let now_ms = now.timestamp_millis();
-    let references = roots.iter().map(task_ref).collect();
+    let references = roots
+        .iter()
+        .map(|task| task_ref(task, write.state().settings()))
+        .collect();
     let root_ids: HashSet<_> = roots.iter().map(|task| task.id).collect();
     for task in &mut roots {
         change_state(
@@ -922,10 +932,14 @@ async fn build_recorded_plan_revision(
     let created = current_items
         .iter()
         .filter(|i| i.created)
-        .filter_map(|i| tasks.get(&i.task_id).map(task_ref))
+        .filter_map(|i| {
+            tasks
+                .get(&i.task_id)
+                .map(|task| task_ref(task, reader.1.settings()))
+        })
         .collect();
-    let canceled = drops_of_outcome(&drops, &tasks, "canceled");
-    let flagged = drops_of_outcome(&drops, &tasks, "left_out");
+    let canceled = drops_of_outcome(&drops, &tasks, "canceled", reader.1.settings());
+    let flagged = drops_of_outcome(&drops, &tasks, "left_out", reader.1.settings());
     let say = match plan.round_cap {
         Some(cap) => format!("Plan rev {} recorded · round cap {cap}.", plan.number),
         None => format!("Plan rev {} recorded · no round cap stated.", plan.number),
@@ -985,11 +999,12 @@ fn drops_of_outcome(
     drops: &[space_goal_plan_drop::Model],
     tasks: &HashMap<Uuid, space_task::Model>,
     outcome: &str,
+    settings: &crate::LibrarySettings,
 ) -> Vec<GoalPlanTaskRef> {
     drops
         .iter()
         .filter(|d| d.outcome == outcome)
-        .filter_map(|d| tasks.get(&d.task_id).map(task_ref))
+        .filter_map(|d| tasks.get(&d.task_id).map(|task| task_ref(task, settings)))
         .collect()
 }
 
@@ -1218,6 +1233,7 @@ async fn build_goal_plan(
         &parts.check_numbers,
     );
     let item_sources = ItemBuildSources {
+        settings: reader.1.settings(),
         tasks: &sources.tasks,
         results: &sources.latest_results,
         earliest_agents: &sources.earliest_agents,
@@ -1311,6 +1327,7 @@ fn build_milestones(
 }
 
 struct ItemBuildSources<'a> {
+    settings: &'a crate::LibrarySettings,
     tasks: &'a HashMap<Uuid, space_task::Model>,
     results: &'a HashMap<Uuid, space_task_result::Model>,
     earliest_agents: &'a HashMap<Uuid, Uuid>,
@@ -1339,6 +1356,7 @@ fn build_one_item(
     sources: &ItemBuildSources<'_>,
 ) -> Result<GoalPlanItem, GoalError> {
     let ItemBuildSources {
+        settings,
         tasks,
         results,
         people,
@@ -1363,7 +1381,7 @@ fn build_one_item(
     let follows_up = item
         .follows_up_id
         .and_then(|id| tasks.get(&id))
-        .map(task_ref);
+        .map(|task| task_ref(task, settings));
     let follows_up_words = follows_up.as_ref().map(|t| format!("from {}", t.key));
     let (serves, verifies) = item_check_refs(task.id, item_checks, check_numbers);
     let words = item_words(
@@ -1375,6 +1393,7 @@ fn build_one_item(
     Ok(GoalPlanItem {
         task_id: encode_task_id(task.random_id),
         key,
+        short_link: short_link(settings, LinkKind::Task, &task.link_token),
         title: task.title.clone(),
         brief: task.brief.clone().or_else(|| item.brief.clone()),
         milestone: item.milestone_number.map(|n| format!("M{n}")),
@@ -1495,10 +1514,11 @@ fn check_ref(check_id: Uuid, numbers: &HashMap<Uuid, i64>) -> Option<GoalPlanChe
     })
 }
 
-fn task_ref(task: &space_task::Model) -> GoalPlanTaskRef {
+fn task_ref(task: &space_task::Model, settings: &crate::LibrarySettings) -> GoalPlanTaskRef {
     GoalPlanTaskRef {
         task_id: encode_task_id(task.random_id),
         key: format_key(KeyKind::Task, task.number),
+        short_link: short_link(settings, LinkKind::Task, &task.link_token),
         title: task.title.clone(),
     }
 }

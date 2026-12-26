@@ -1,5 +1,5 @@
 import { host } from "@host";
-import { getLocale } from "next-intl/server";
+import { getLocale, getTranslations } from "next-intl/server";
 
 import { getSpaceLayout, type SpaceLayoutAnswer } from "../../api/layouts";
 import { requestAddress } from "../../server/address";
@@ -23,13 +23,16 @@ export async function readOverview(
   { namespace, space, navigation }: Awaited<ReturnType<typeof readSpacePage>>,
   userId: string,
 ): Promise<OverviewClientProps> {
-  const [layout, { frame }, timeZone, discovery, locale] = await Promise.all([
-    call(getSpaceLayout, { namespace: namespace.slug, space: space.id }),
-    readFrameProjection(),
-    readFrameTimeZone(),
-    readDiscovery(),
-    getLocale(),
-  ]);
+  const [layout, { frame }, timeZone, discovery, locale, t] = await Promise.all(
+    [
+      call(getSpaceLayout, { namespace: namespace.id, space: space.id }),
+      readFrameProjection(),
+      readFrameTimeZone(),
+      readDiscovery(),
+      getLocale(),
+      getTranslations(),
+    ],
+  );
   const archived = space.state === "archived";
   const asOf = Date.now();
   const due = cardDue(layout);
@@ -45,6 +48,7 @@ export async function readOverview(
     setupCardLine: host.slots.setupCardLine?.(context),
     navigation: {
       namespace: namespace.slug,
+      namespaceId: namespace.id,
       released: [...navigation.released],
       permissions: [...namespace.permissions],
       restrictedTo: navigation.restrictedTo,
@@ -65,9 +69,9 @@ export async function readOverview(
     },
     layout,
     headline: archived
-      ? "This space is archived."
+      ? t("web.spaceOverview.header.archived")
       : space.held
-        ? (space.hold?.sentence ?? "This space is read-only.")
+        ? (space.hold?.sentence ?? t("web.spaceOverview.header.readOnly"))
         : undefined,
     today: formats(locale, timeZone).isoDay(asOf),
     asOf,

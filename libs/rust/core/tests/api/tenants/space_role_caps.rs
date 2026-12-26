@@ -3,10 +3,10 @@ use std::sync::Arc;
 use anyhow::Context;
 use lorebay_core::{
     AgentIdentity, Caller, CreatedTask, Event, NewSpace, OrgRole, PageOptions, PeopleListOptions,
-    PersonDetails, Position, RemovalConfirmation, SpaceChanges, SpaceMemberFilters,
-    SpaceMemberKind, SpaceRole, SpaceRoleCapError, SpaceRoleCapInput, SpaceRoleCapResult,
-    SpaceRoleCaps, TaskState, TenantKind, add_person, add_space_member, archive_space,
-    change_person, change_space, change_space_role_cap, create_space, create_task,
+    PersonDetails, Position, RemovalConfirmation, SpaceAccessError, SpaceChanges,
+    SpaceMemberFilters, SpaceMemberKind, SpaceRole, SpaceRoleCapError, SpaceRoleCapInput,
+    SpaceRoleCapResult, SpaceRoleCaps, TaskState, TenantKind, add_person, add_space_member,
+    archive_space, change_person, change_space, change_space_role_cap, create_space, create_task,
     list_directory_people, list_space_members, read_events, read_space, remove_space_member,
     restore_space,
 };
@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::super::events::{WAIT, eventually};
-use super::super::helpers::{Gates, RefuseRead, change_space_member_role, wait_for_events};
+use super::super::helpers::{Gates, RefuseRead, change_space_member_role, title, wait_for_events};
 use super::super::isolation::other_tenant;
 use super::{Fixture, SPACE, page, with_postgres, with_sqlite};
 
@@ -29,6 +29,33 @@ async fn change_space_role_cap_lowers_authorization_and_lifting_restores_it() {
 async fn change_space_member_role_tells_a_capped_viewer_nothing_new() {
     with_postgres(async |fixture| capped_viewer_told_once(fixture).await.unwrap()).await;
     with_sqlite(async |fixture, _| capped_viewer_told_once(fixture).await.unwrap()).await;
+}
+
+#[tokio::test]
+async fn create_task_keeps_generic_refusal_for_capped_viewer_agent() {
+    with_postgres(async |fixture| assert_capped_agent_refusal(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| assert_capped_agent_refusal(fixture).await.unwrap()).await;
+}
+
+async fn assert_capped_agent_refusal(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let bob = Caller {
+        person_id: member(fixture, "bob", "Bob Lange", SpaceRole::Contributor).await?,
+        ..fixture.person.clone()
+    };
+    let agent = fixture.agent_named(&bob, "Bob helper").await;
+    set_cap_on(fixture, bob.person_id(), Some(SpaceRole::Viewer), true).await?;
+    let Err(error) = fixture
+        .state
+        .run_write(async |write| create_task(write, &agent, SPACE, title("Field notes")).await)
+        .await
+    else {
+        anyhow::bail!("A capped Viewer cannot start work");
+    };
+    let generic = SpaceAccessError::PermissionRequired;
+    assert_eq!(error.code(), generic.code());
+    assert_eq!(error.to_string(), generic.to_string());
+    Ok(())
 }
 
 #[tokio::test]

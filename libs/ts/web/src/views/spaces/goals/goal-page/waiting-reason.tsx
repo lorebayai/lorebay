@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { ReasonField } from "@lorebay/ui/reason-field";
 import { useEffect, useRef, useState } from "react";
@@ -16,6 +17,7 @@ export function WaitingReason({
   onSend: (reason: string) => void;
   onCancel: () => void;
 }) {
+  const t = useTranslations();
   const [value, setValue] = useState({
     selectedId: null as string | null,
     text: "",
@@ -56,7 +58,7 @@ export function WaitingReason({
     >
       <ReasonField
         size={phone ? "phone" : "default"}
-        label="Reason"
+        label={t("web.goalPages.waitingReason.reason")}
         variant="required"
         value={value}
         onValueChange={setValue}
@@ -67,7 +69,7 @@ export function WaitingReason({
           {submit}
         </Button>
         <Button variant="ghost" size={size} type="button" onClick={onCancel}>
-          Cancel
+          {t("web.goalPages.waitingReason.cancel")}
         </Button>
       </div>
     </form>

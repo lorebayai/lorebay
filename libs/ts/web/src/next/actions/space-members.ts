@@ -100,6 +100,7 @@ async function ensureMembersPageReleased(): Promise<void> {
 function formatActionFailure(result: {
   code: string;
   detail?: string;
+  messageCode?: string;
   messageKey?: WebMessageKey;
   fieldErrors?: readonly { field: string; detail: string }[];
 }): ActionResult<never> {
@@ -107,6 +108,9 @@ function formatActionFailure(result: {
     ok: false,
     code: result.code,
     detail: result.fieldErrors?.[0]?.detail ?? result.detail,
+    ...(result.messageCode !== undefined && {
+      messageCode: result.messageCode,
+    }),
     messageKey: result.messageKey,
   };
 }

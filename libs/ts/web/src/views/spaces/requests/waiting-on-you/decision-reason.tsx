@@ -28,6 +28,7 @@ import type { SplitDecisionLayout } from "./action-row";
 import css from "./decision-view.module.css";
 
 export type DecisionReason = {
+  cancelLabel?: string;
   label: string;
   variant: "optional" | "required";
   options: readonly ReasonFieldOption[];
@@ -352,7 +353,7 @@ export function ReasonForm({
       disabled={formDisabled}
       onClick={cancel}
     >
-      {focused ? "Back" : "Cancel"}
+      {form.cancelLabel ?? (focused ? "Back" : "Cancel")}
     </Button>
   );
   const actions =

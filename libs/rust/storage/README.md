@@ -15,6 +15,9 @@ frames; aligned parts share one object header.
 bytes into any blob store. `erase` commits permanent tombstones, erased
 keys and purge obligations in a caller's write. `PurgeJob` clears those
 obligations every second in each work process through `JobRunner`.
+`erase` accepts replay parts alone for writes that need no tombstone.
+`ErasureEntryParts::Replay` lets retries reuse a stable entry ID. For parts held
+in an `Arc`, pass the underlying reference with `parts.as_ref()`.
 `OrphanScan` runs at startup and daily under its lease, keeping locations
 named by purge rows or owners. Both jobs use the runner context database, and
 `jobs` returns both for the server to run.

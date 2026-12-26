@@ -24,6 +24,7 @@ const meta = {
     cards: {},
     navigation: sampleNavigation(sharedFrame, fn()),
     onRetryOnline: fn(),
+    onReload: fn(),
     onOpenConfirm: fn(),
     onCloseConfirm: fn(),
     onPasswordChange: fn(),
@@ -112,6 +113,70 @@ export const LockedPhone: Story = {
   args: { cards: lockedCard, phone: true },
 };
 
+export const SignInCannotApprove: Story = {
+  args: { signInNotice: "cant_approve" },
+};
+
+export const SignInCannotApprovePhone: Story = {
+  args: { signInNotice: "cant_approve", phone: true },
+};
+
+export const SignInOtherAccount: Story = {
+  args: { signInNotice: "other_account" },
+};
+
+export const SignInOtherAccountPhone: Story = {
+  args: { signInNotice: "other_account", phone: true },
+};
+
+export const SignInUnfinished: Story = {
+  args: { signInNotice: "unfinished" },
+};
+
+export const SignInUnfinishedPhone: Story = {
+  args: { signInNotice: "unfinished", phone: true },
+};
+
+export const SignInTooLong: Story = {
+  args: { signInNotice: "too_long" },
+};
+
+export const SignInTooLongPhone: Story = {
+  args: { signInNotice: "too_long", phone: true },
+};
+
+export const SignInCheckRequest: Story = {
+  args: { signInNotice: "check_request" },
+};
+
+export const SignInCheckRequestPhone: Story = {
+  args: { signInNotice: "check_request", phone: true },
+};
+
+export const SignInCheckRequestExpired: Story = {
+  args: { signInNotice: "check_request_expired" },
+};
+
+export const SignInCheckRequestExpiredPhone: Story = {
+  args: { signInNotice: "check_request_expired", phone: true },
+};
+
+export const SignInOtherAccountSent: Story = {
+  args: { signInNotice: "other_account_sent" },
+};
+
+export const SignInOtherAccountSentPhone: Story = {
+  args: { signInNotice: "other_account_sent", phone: true },
+};
+
+export const SignInMissing: Story = {
+  args: { signInNotice: "missing" },
+};
+
+export const SignInMissingPhone: Story = {
+  args: { signInNotice: "missing", phone: true },
+};
+
 export const TwoChanges: Story = {
   args: { model: sampleRuleStepUp.twoChanges },
 };
@@ -162,4 +227,24 @@ export const RefreshFailedPhone: Story = {
     refreshFailed: true,
     phone: true,
   },
+};
+
+const cardRefreshFailedCard: Record<string, RuleStepUpCardState> = {
+  [sampleRuleOpenChange.id]: {
+    ...initialCardState,
+    pending: true,
+    refusal: {
+      code: "refresh_failed",
+      detail:
+        "Couldn’t refresh this request. Reload to check the latest state.",
+    },
+  },
+};
+
+export const CardRefreshFailed: Story = {
+  args: { cards: cardRefreshFailedCard },
+};
+
+export const CardRefreshFailedPhone: Story = {
+  args: { cards: cardRefreshFailedCard, phone: true },
 };

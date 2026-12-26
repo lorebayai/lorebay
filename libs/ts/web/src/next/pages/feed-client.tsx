@@ -70,7 +70,7 @@ function version({ card, markId }: Pick<Row, "card" | "markId">) {
 
 function markFor(row: Row, asOf: string) {
   return {
-    space: row.card.space.slug,
+    space: row.card.space.id,
     mark: {
       kind: "card" as const,
       card: row.markId ?? row.card.id,
@@ -315,8 +315,11 @@ function project(
       const members = basedRouteHref(base, "space_members", scope);
       return allowedRouteHref(base, navigation, members, "space_members");
     }
-    // A request with a key opens its page: its short link only opens a notice.
-    const paged = record.kind === "request" && record.key;
+    // Open the direct page route when its route key is present, skipping the short-link redirect.
+    const paged =
+      (record.kind === "request" && record.key) ||
+      (record.kind === "task" && record.key) ||
+      (record.kind === "knowledge" && record.path);
     const short = allowedRouteHref(
       base,
       navigation,
@@ -345,7 +348,7 @@ function project(
     const provenance = ["answer", "knowledge", "goal_update"].includes(
       line.kind,
     );
-    // TODO(#1424): feed line schema has no request kind or blocking field yet.
+    // TODO(#1997): feed line schema has no request kind or blocking field yet.
     const requestKind =
       line.kind === "request_opened"
         ? /^Asked for review of\b/u.test(line.text)
@@ -418,7 +421,7 @@ function project(
     const record = records[0];
     if (!record) continue;
     if (counts.result_delivered) {
-      // TODO(#1424): feed line schema has no structured delivered result title yet.
+      // TODO(#1997): feed line schema has no structured delivered result title yet.
       const raw = text.replace(/^Delivered /u, "");
       if (raw !== "a removed result") {
         const title =
@@ -628,7 +631,7 @@ export function FeedClient({
     : (view.earlier ?? data.earlier);
   const marks = useFeedMarks(
     webBase,
-    scope.namespace,
+    navigation.namespaceId ?? scope.namespace,
     viewerId,
     Boolean(data.asOf),
     () => {
@@ -1014,11 +1017,11 @@ export function FeedClient({
           ]
         : [],
     );
-    const { agent, person, kind, space } = scope;
+    const { agent, person, kind } = scope;
     const result = await sender.enqueue(
       "all",
       {
-        space,
+        space: space?.id ?? data.spaceId,
         mark: {
           kind: "all",
           as_of: position,

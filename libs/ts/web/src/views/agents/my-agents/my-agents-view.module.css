@@ -486,7 +486,7 @@
 }
 
 @media (width <= 640px) {
-  :global(body:has(nav[aria-label="Phone navigation"])) .toastRegion {
+  :global(body:has(nav[data-shell-nav="sections"])) .toastRegion {
     --toast-bottom-offset: var(--my-agents-dock-offset);
   }
 }

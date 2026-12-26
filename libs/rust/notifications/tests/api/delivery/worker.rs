@@ -11,7 +11,7 @@ use futures_util::future::BoxFuture;
 use lorebay_config::Checks;
 use lorebay_core::{Actor, ActorChannel, ActorKind, Event, RecordRef};
 use lorebay_live::InProcessLiveBus;
-use lorebay_messages::{AccountLanguage, Message};
+use lorebay_messages::{AccountLanguage, Locale, Message};
 use lorebay_notifications::{
     AccountStop, Action, AddressRead, AddressedSend, CLAIM_EVERY, Category, Channel,
     CurrentNotification, Delivery, DeliveryIntent, DeliverySettings, DeliveryState, EmailClass,
@@ -32,8 +32,8 @@ use super::{
 };
 use crate::batching::{asked, batch_declaration};
 use crate::helpers::{
-    AT, CapturingNotifier, TestClock, TestDatabase, WAIT, moment, run_worker, seed_directory,
-    seed_tenant, until, with_database, worker_settings,
+    AT, CapturingNotifier, TestClock, TestDatabase, WAIT, moment, named, run_worker,
+    seed_directory, seed_tenant, until, with_database, worker_settings,
 };
 use crate::pipeline::{Directory, fan_out, set_unavailable_kept_reader};
 use crate::unsubscribe::keys;
@@ -505,7 +505,7 @@ fn asks_around(restarted: DateTime<Utc>) -> Result<(Vec<Event>, Directory)> {
         directory.current.insert((account, event.id), ready.clone());
     }
     let tenant = template.tenant_id.context("missing org")?;
-    let names = BTreeMap::from([(agent, "Harbor".into()), (tenant, "Acme".into())]);
+    let names = BTreeMap::from([(agent, named("Harbor")), (tenant, named("Acme"))]);
     let summary = NotificationFacts::builder().names(names).build();
     directory
         .summaries
@@ -1037,7 +1037,7 @@ impl TypeHandler for RecordAuthority {
 
     fn render(&self, fields: &Fields, context: &RenderContext) -> Option<RenderedText> {
         let sender = fields.0.get("sender")?.as_str()?.parse().ok()?;
-        let name = context.names.get(&sender)?;
+        let name = context.names.get(&sender)?.render(&Locale::ENGLISH)?;
         Some(
             RenderedText::builder()
                 .subject("Your update")
@@ -1080,7 +1080,7 @@ impl AddressRead for RecordAuthority {
                 .join("confirm")?;
             url.set_query(Some(&format!("authority-{attempt}")));
             Ok(AddressedSend::Owed {
-                names: BTreeMap::from([(self.sender, "Sam Ortiz".into())]),
+                names: BTreeMap::from([(self.sender, named("Sam Ortiz"))]),
                 language: AccountLanguage::default(),
                 action: Some(
                     Action::builder()
@@ -1098,16 +1098,13 @@ async fn extra_policies_deliver_individual_and_batched_summary_emails() -> Resul
     with_database(async |db| {
         let start = AT.parse::<DateTime<Utc>>()?;
         let clock = Arc::new(TestClock::new(start));
-        let (notice, account, mut directory, events) = extra_policy_fixture(start)?;
+        let (notice, account, directory, events) = extra_policy_fixture(start)?;
         seed_directory(db, events[0].tenant_id, &directory).await?;
         queue_mail(db, vec![notice.clone()], &directory, &clock, &events).await?;
         let queued = list_deliveries(db.database.connection(), account).await?;
         assert_extra_policy_intents(&queued, &events[0]);
 
-        directory.slugs.insert(
-            events[0].tenant_id.context("missing tenant")?,
-            "acme".into(),
-        );
+        let tenant = events[0].tenant_id.context("missing tenant")?;
         let notifier = Arc::new(CapturingNotifier::default());
         let settings = worker_settings(directory, clock, notifier.clone(), Some(keys()?))?;
         let jobs = run_worker(db, TypeRegistry::new(vec![notice])?, settings).await?;
@@ -1126,7 +1123,7 @@ async fn extra_policies_deliver_individual_and_batched_summary_emails() -> Resul
             settled.iter().all(|row| row.state == DeliveryState::Sent),
             "every extra-policy email including the batched summary must deliver, got {settled:?}"
         );
-        assert_extra_policy_emails(&notifier.emails())
+        assert_extra_policy_emails(&notifier.emails(), tenant)
     })
     .await
 }
@@ -1186,8 +1183,8 @@ fn extra_policy_fixture(
         CurrentNotification::Ready(
             NotificationFacts::builder()
                 .names(BTreeMap::from([
-                    (agent, "Harbor".into()),
-                    (tenant, "Acme".into()),
+                    (agent, named("Harbor")),
+                    (tenant, named("Acme")),
                 ]))
                 .build(),
         ),
@@ -1259,7 +1256,7 @@ fn assert_extra_policy_intents(queued: &[DeliveryIntent], never_event: &Event) {
     );
 }
 
-fn assert_extra_policy_emails(emails: &[RenderedEmail]) -> Result<()> {
+fn assert_extra_policy_emails(emails: &[RenderedEmail], tenant: Uuid) -> Result<()> {
     assert_eq!(emails.len(), 7);
     let transactional: Vec<_> = emails
         .iter()
@@ -1286,11 +1283,9 @@ fn assert_extra_policy_emails(emails: &[RenderedEmail]) -> Result<()> {
         .context("missing batched summary email")?;
     assert_eq!(summary.class, EmailClass::Activity);
     assert!(summary.unsubscribe.is_some());
-    assert!(
-        summary
-            .text
-            .contains("Open Waiting on you: https://lorebay.example.com/team/inbox?namespace=acme")
-    );
+    assert!(summary.text.contains(&format!(
+        "Open Waiting on you: https://lorebay.example.com/team/inbox?namespace={tenant}"
+    )));
     Ok(())
 }
 

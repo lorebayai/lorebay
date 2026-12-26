@@ -3,9 +3,9 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use crate::helpers::{
-    Server, assert_problem, authorize_for, call, call_error, create_space, grant_org_admin,
-    join_agent_in_space, list_page, login, namespace_path, namespace_space_path, request, task_key,
-    two_people, upload_ok, without_marks,
+    REDIRECT_URI, Server, assert_problem, authorize_for, call, call_error, create_space,
+    exchange_client_with, grant_org_admin, join_agent_in_space, list_page, login, namespace_path,
+    namespace_space_path, request, task_key, two_people, upload_ok, without_marks,
 };
 use crate::requests::person_requests::helpers::{proposal_path, requests_path};
 use crate::tasks::helpers::{self as tasks, SPACE, tasks_path};
@@ -1488,7 +1488,6 @@ async fn get_task_outline_returns_text_and_validates_arguments_after_access() {
     assert_eq!(outline["key"], task["key"]);
     assert_eq!(outline["part"], 1);
     assert_eq!(outline["parts"], 1);
-    assert!(outline.get("short_link").is_none(), "{outline}");
     assert!(outline["revision"].as_str().is_some_and(|r| !r.is_empty()));
     let text = outline["text"].as_str().unwrap();
     assert!(
@@ -1572,6 +1571,116 @@ async fn start_task_without_space_id_uses_sole_space() {
     .await;
     assert_eq!(started["space"]["id"], server.space_id());
     assert_eq!(started["task_title"], "In sole space");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn start_task_tells_viewer_agent_who_can_change_role() {
+    let (server, owner, _) = tasks::setup().await;
+    tasks::space_member(&server, &owner, Method::POST, "contributor").await;
+    let bob = login(&server, "bob").await;
+    let agent = authorize_for(&server, &bob, "Viewer agent").await;
+    tasks::space_member(&server, &owner, Method::PATCH, "viewer").await;
+    let error = call_error(
+        &server,
+        &agent,
+        "start_task",
+        json!({"space_id":server.space_id(), "title":"View only"}),
+    )
+    .await;
+    assert_eq!(error["code"], "access.role_not_allowed");
+    let detail = error["detail"].as_str().unwrap();
+    for expected in ["Viewer", "Team", "Owner", "Admin"] {
+        assert!(detail.contains(expected), "{detail}");
+    }
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn finish_task_says_reviewer_was_swapped() {
+    let (server, owner, _) = tasks::setup().await;
+    tasks::space_member(&server, &owner, Method::POST, "contributor").await;
+    let bob = login(&server, "bob").await;
+    let agent = authorize_for(&server, &bob, "Research agent").await;
+    let task = call(
+        &server,
+        &agent,
+        "start_task",
+        json!({"space_id":server.space_id(), "title":"Reviewer swap"}),
+    )
+    .await;
+    let arguments = json!({
+        "task_id":task["task_id"], "state":"done", "reviewer":task["person_id"],
+        "result":{"headline":"Ready"}, "idempotency_key":"019b0200-0000-7000-8000-000000000088"
+    });
+    let result = call(&server, &agent, "finish_task", arguments.clone()).await;
+    let note = result["reviewer_note"].as_str().unwrap();
+    assert!(note.contains("bob") && note.contains("alice"), "{note}");
+    assert_eq!(result["review_request"]["waits_on"]["name"], "alice");
+    let repeated = call(&server, &agent, "finish_task", arguments).await;
+    assert!(repeated.get("reviewer_note").is_none());
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn list_tasks_says_space_is_archived_when_agent_has_no_other() {
+    let (server, owner, agent) = tasks::setup().await;
+    let archive = format!("{}/archive", namespace_space_path(SPACE));
+    let response = request(
+        &server,
+        &owner,
+        Method::POST,
+        &archive,
+        json!({"confirm":true}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let error = call_error(&server, &agent, "list_tasks", json!({})).await;
+    assert_eq!(error["code"], "agent.no_space");
+    assert!(
+        error["detail"].as_str().unwrap().contains("archived"),
+        "{error}"
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn list_spaces_says_join_is_waiting() {
+    let server = Server::start().await;
+    let owner = server.tokens().await;
+    let response = request(
+        &server,
+        &owner,
+        Method::POST,
+        &namespace_path("/spaces"),
+        json!({"name":"Ops", "visibility":"private", "agent_ok":true}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let prompt = list_page(
+        &server,
+        &owner,
+        &format!("{}/join-prompt?tool=other", namespace_space_path("ops")),
+        &[],
+    )
+    .await;
+    let client = server.register_client("Echo").await;
+    let agent = exchange_client_with(&server, &client, &owner, REDIRECT_URI, Some(false)).await;
+    let joined = call(
+        &server,
+        &agent,
+        "join_space",
+        json!({"name":"Echo", "code":prompt["join_code"]}),
+    )
+    .await;
+    assert_eq!(joined["join"], "pending");
+    let error = call_error(&server, &agent, "list_spaces", json!({})).await;
+    assert_eq!(error["code"], "agent.no_space");
+    let detail = error["detail"].as_str().unwrap();
+    assert!(
+        detail.contains("Echo") && detail.contains("waits for") && detail.contains("Ops"),
+        "{detail}"
+    );
     server.stop().await;
 }
 
