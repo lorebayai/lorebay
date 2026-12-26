@@ -137,7 +137,7 @@ function finalizeWork(t: Translate, summary: WorkSummary) {
     const detail = summary.goalDetails[taskTitleKey(entry.spaceId, entry.key)];
     if (!detail) return entry.key;
     return multipleSpaces
-      ? t("web.agents.disconnect.goalTitleInSpace", {
+      ? t("web.agentPages.disconnect.goalTitleInSpace", {
           key: entry.key,
           title: `\u2068${detail.title}\u2069`,
           space: `\u2068${detail.spaceName}\u2069`,
@@ -148,7 +148,7 @@ function finalizeWork(t: Translate, summary: WorkSummary) {
     const detail = summary.taskDetails[taskTitleKey(entry.spaceId, entry.key)];
     if (!detail) return entry.key;
     return multipleSpaces
-      ? t("web.agents.disconnect.taskTitleInSpace", {
+      ? t("web.agentPages.disconnect.taskTitleInSpace", {
           title: `\u2068${detail.title}\u2069`,
           space: `\u2068${detail.spaceName}\u2069`,
         })
@@ -212,15 +212,15 @@ export function useAgentDisconnect({
       busy.current = true;
       const { space } = target;
       const previewFailed = space
-        ? t("web.agents.disconnect.previewRemoveFailed", {
+        ? t("web.agentPages.disconnect.previewRemoveFailed", {
             name: `\u2068${target.name}\u2069`,
           })
-        : t("web.agents.disconnect.previewDisconnectFailed", {
+        : t("web.agentPages.disconnect.previewDisconnectFailed", {
             name: `\u2068${target.name}\u2069`,
           });
       const failed = space
-        ? t("web.agents.disconnect.removeFailed")
-        : t("web.agents.disconnect.failed");
+        ? t("web.agentPages.disconnect.removeFailed")
+        : t("web.agentPages.disconnect.failed");
       const send = (confirm: boolean, idempotencyKey: string) => {
         const input = {
           namespace: namespaceId,
@@ -275,7 +275,7 @@ export function useAgentDisconnect({
                   kind: "space" as const,
                   spaceId: space.id,
                   space: space.name,
-                  remaining: [t("web.agents.disconnect.otherSpacesStay")],
+                  remaining: [t("web.agentPages.disconnect.otherSpacesStay")],
                 }
               : { kind: "agent" as const }),
             namespaceId,
@@ -299,11 +299,11 @@ export function useAgentDisconnect({
             await reloadRoster().catch(() => undefined);
             onReceipt(
               space
-                ? t("web.agents.disconnect.removedFromSpace", {
+                ? t("web.agentPages.disconnect.removedFromSpace", {
                     name: `\u2068${target.name}\u2069`,
                     space: `\u2068${space.name}\u2069`,
                   })
-                : t("web.agents.disconnect.agentDisconnected", {
+                : t("web.agentPages.disconnect.agentDisconnected", {
                     name: `\u2068${target.name}\u2069`,
                   }),
             );
@@ -326,7 +326,7 @@ export function useAgentDisconnect({
       try {
         allItems = await readUnfilteredAll();
       } catch {
-        onReceipt(t("web.agents.disconnect.loadAllFailed"));
+        onReceipt(t("web.agentPages.disconnect.loadAllFailed"));
         return;
       }
       const liveTargets: AgentTarget[] = allItems
@@ -334,7 +334,7 @@ export function useAgentDisconnect({
         .map(({ id, name }) => ({ id, name, confirmKey: newIdempotencyKey() }));
       if (!liveTargets.length) {
         await reloadRoster().catch(() => undefined);
-        onReceipt(t("web.agents.disconnect.noCurrentAgents"));
+        onReceipt(t("web.agentPages.disconnect.noCurrentAgents"));
         return;
       }
 
@@ -362,14 +362,14 @@ export function useAgentDisconnect({
           if (result.code === "not_found.generic") continue;
           previewError ??=
             refusalText(t, result) ??
-            t("web.agents.disconnect.prepareFailed", {
+            t("web.agentPages.disconnect.prepareFailed", {
               name: `\u2068${target.name}\u2069`,
             });
           activeTargets.push(target);
           continue;
         }
         if (result.value.outcome !== "preview") {
-          previewError ??= t("web.agents.disconnect.prepareFailed", {
+          previewError ??= t("web.agentPages.disconnect.prepareFailed", {
             name: `\u2068${target.name}\u2069`,
           });
           activeTargets.push(target);
@@ -389,7 +389,7 @@ export function useAgentDisconnect({
 
       if (!activeTargets.length) {
         await reloadRoster().catch(() => undefined);
-        onReceipt(t("web.agents.disconnect.noCurrentAgents"));
+        onReceipt(t("web.agentPages.disconnect.noCurrentAgents"));
         return;
       }
       if (previewError) {
@@ -443,9 +443,9 @@ export function useAgentDisconnect({
                 refused.push({
                   target,
                   detail: confirmed.ok
-                    ? t("web.agents.disconnect.failed")
+                    ? t("web.agentPages.disconnect.failed")
                     : (refusalText(t, confirmed) ??
-                      t("web.agents.disconnect.failed")),
+                      t("web.agentPages.disconnect.failed")),
                 });
               }
             }
@@ -459,7 +459,7 @@ export function useAgentDisconnect({
           if (refused.length > 0) {
             const failedList = refused
               .map(({ target, detail }) =>
-                t("web.agents.disconnect.failedListItem", {
+                t("web.agentPages.disconnect.failedListItem", {
                   name: `\u2068${target.name}\u2069`,
                   detail,
                 }),
@@ -467,11 +467,11 @@ export function useAgentDisconnect({
               .join("; ");
             const message =
               succeededIds.size > 0
-                ? t("web.agents.disconnect.disconnectedPartial", {
+                ? t("web.agentPages.disconnect.disconnectedPartial", {
                     count: succeededIds.size,
                     failed: failedList,
                   })
-                : t("web.agents.disconnect.couldntDisconnectList", {
+                : t("web.agentPages.disconnect.couldntDisconnectList", {
                     failed: failedList,
                   });
             onReceipt(message);
@@ -490,7 +490,7 @@ export function useAgentDisconnect({
           }
 
           onReceipt(
-            t("web.agents.disconnect.disconnectedCount", {
+            t("web.agentPages.disconnect.disconnectedCount", {
               count: succeededIds.size,
             }),
           );
@@ -519,7 +519,7 @@ export function useAgentDisconnect({
       if (busy.current) return;
       busy.current = true;
       const toolName = target.signIn.tool.name;
-      const previewFailed = t("web.agents.disconnect.previewDisconnectFailed", {
+      const previewFailed = t("web.agentPages.disconnect.previewDisconnectFailed", {
         name: `\u2068${toolName}\u2069`,
       });
       try {
@@ -584,15 +584,15 @@ export function useAgentDisconnect({
                 const owner =
                   agents.find(({ id }) => id === target.agentId)?.name ??
                   agents[0]?.name ??
-                  t("web.agents.disconnect.thisAgent");
+                  t("web.agentPages.disconnect.thisAgent");
                 throw new DisconnectBlocked(
-                  t("web.agents.disconnect.blocked", {
+                  t("web.agentPages.disconnect.blocked", {
                     owner: `\u2068${owner}\u2069`,
                     tool: `\u2068${toolName}\u2069`,
                   }),
                 );
               }
-              const failed = t("web.agents.disconnect.failedToDisconnect", {
+              const failed = t("web.agentPages.disconnect.failedToDisconnect", {
                 name: `\u2068${toolName}\u2069`,
               });
               throw new Error(
@@ -601,7 +601,7 @@ export function useAgentDisconnect({
             }
             await reloadRoster().catch(() => undefined);
             onReceipt(
-              t("web.agents.disconnect.toolDisconnected", {
+              t("web.agentPages.disconnect.toolDisconnected", {
                 tool: `\u2068${toolName}\u2069`,
               }),
             );
@@ -630,8 +630,8 @@ function formatStopTasks(
   const hidden = Math.max(0, count - keys.length);
   return t(
     kind === "working"
-      ? "web.agents.disconnect.stopWorkingTasks"
-      : "web.agents.disconnect.stopPlannedTasks",
+      ? "web.agentPages.disconnect.stopWorkingTasks"
+      : "web.agentPages.disconnect.stopPlannedTasks",
     {
       count,
       hasKeys: keys.length > 0 ? "yes" : "no",
@@ -654,11 +654,11 @@ function registryStops(
     const detail = goalDetails?.[taskTitleKey(entry.space_id, entry.key)];
     stops.push(
       detail
-        ? t("web.agents.disconnect.stopGoal", {
+        ? t("web.agentPages.disconnect.stopGoal", {
             key: entry.key,
             title: `\u2068${detail.title}\u2069`,
           })
-        : t("web.agents.disconnect.stopGoalNoTitle", { key: entry.key }),
+        : t("web.agentPages.disconnect.stopGoalNoTitle", { key: entry.key }),
     );
   }
   const hiddenGoals = Math.max(
@@ -667,7 +667,7 @@ function registryStops(
   );
   if (hiddenGoals > 0) {
     stops.push(
-      t("web.agents.disconnect.stopPrivateGoal", { count: hiddenGoals }),
+      t("web.agentPages.disconnect.stopPrivateGoal", { count: hiddenGoals }),
     );
   }
   if (effects.working_tasks > 0) {
@@ -694,7 +694,7 @@ function registryStops(
   }
   if (effects.requests > 0) {
     stops.push(
-      t("web.agents.disconnect.stopWithdrawn", { count: effects.requests }),
+      t("web.agentPages.disconnect.stopWithdrawn", { count: effects.requests }),
     );
   }
   return stops;
@@ -739,7 +739,7 @@ export function useRegistryDisconnect({
 
       for (const { result } of responses) {
         if (!result.ok || result.value.outcome !== "preview") {
-          const fallback = t("web.agents.disconnect.stopCheckFailed");
+          const fallback = t("web.agentPages.disconnect.stopCheckFailed");
           throw new Error(
             result.ok ? fallback : (refusalText(t, result) ?? fallback),
           );
@@ -809,7 +809,7 @@ export function useRegistryDisconnect({
             });
           } else if (confirmed.ok || confirmed.code !== "unavailable") {
             confirmKeys.current.set(target.id, newIdempotencyKey());
-            const fallback = t("web.agents.disconnect.couldntDisconnectAgent");
+            const fallback = t("web.agentPages.disconnect.couldntDisconnectAgent");
             results.push({
               id: target.id,
               refusal: confirmed.ok

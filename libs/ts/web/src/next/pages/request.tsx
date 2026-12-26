@@ -171,7 +171,7 @@ async function RequestPage({ params }: { params: Promise<Params> }) {
         navigation={page.navigation}
         back={{
           href: backHref,
-          label: t("web.requests.focused.backToSpace", {
+          label: t("web.requestPages.focused.backToSpace", {
             name: `\u2068${page.space.name}\u2069`,
           }),
         }}
@@ -181,6 +181,14 @@ async function RequestPage({ params }: { params: Promise<Params> }) {
 }
 
 export default withAreas(
-  ["ui.diffView", "ui.files", "goals", "web.knowledge", "requests", "spaces"],
+  [
+    "ui.diffView",
+    "ui.files",
+    "goals",
+    "web.knowledge",
+    "web.requestPages",
+    "requests",
+    "spaces",
+  ],
   RequestPage,
 );

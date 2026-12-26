@@ -139,10 +139,10 @@ export function PeoplePanel({
   const base = webBase ?? inheritedBase;
   const isSpace = mode === "waiting-on-people";
   const title = isSpace
-    ? t("web.requests.waitingOnPeople.titleSpace")
-    : t("web.requests.waitingOnPeople.titleAsked");
+    ? t("web.requestPages.waitingOnPeople.titleSpace")
+    : t("web.requestPages.waitingOnPeople.titleAsked");
   const parent = isSpace ? "space" : "home";
-  const noGoalLabel = t("web.requests.waitingOnPeople.noGoal");
+  const noGoalLabel = t("web.requestPages.waitingOnPeople.noGoal");
   const readable = (id: string) =>
     navigation.spaces?.some(
       (space) =>
@@ -175,7 +175,7 @@ export function PeoplePanel({
         ? [
             {
               id: "goal",
-              label: t("web.requests.waitingOnPeople.filterGoal"),
+              label: t("web.requestPages.waitingOnPeople.filterGoal"),
               read: (entry: PeopleRequest) =>
                 entry.goal
                   ? named(entry.goal)
@@ -186,7 +186,7 @@ export function PeoplePanel({
       : [
           {
             id: "space",
-            label: t("web.requests.waitingOnPeople.filterSpace"),
+            label: t("web.requestPages.waitingOnPeople.filterSpace"),
             read: (entry: PeopleRequest) => ({
               value: entry.request.target.spaceId,
               label: spaces[entry.request.target.spaceId]?.name ?? "",
@@ -195,7 +195,7 @@ export function PeoplePanel({
         ]),
     {
       id: "agent",
-      label: t("web.requests.waitingOnPeople.filterAgent"),
+      label: t("web.requestPages.waitingOnPeople.filterAgent"),
       read: ({
         request: { asker, askerLabel, askerId, person },
       }: PeopleRequest) => {
@@ -207,7 +207,7 @@ export function PeoplePanel({
     },
     {
       id: "kind",
-      label: t("web.requests.waitingOnPeople.filterKind"),
+      label: t("web.requestPages.waitingOnPeople.filterKind"),
       read: (entry: PeopleRequest) => ({
         value: entry.request.kind,
         label: t("web.requests.name.spaceOnlyUnnamed", {
@@ -266,7 +266,7 @@ export function PeoplePanel({
         ? row.person
         : groupBy === "Goal"
           ? (row.goal ?? noGoalLabel)
-          : t("web.requests.waitingOnPeople.heading", { kind: kindKey });
+          : t("web.requestPages.waitingOnPeople.heading", { kind: kindKey });
     const key =
       groupBy === "Person"
         ? (row.personId ?? row.person)
@@ -287,7 +287,7 @@ export function PeoplePanel({
   if (yours.length)
     sections.unshift({
       key: "yours",
-      name: t("web.requests.waitingOnPeople.yours"),
+      name: t("web.requestPages.waitingOnPeople.yours"),
       items: yours,
     });
   const counts = countPeopleRequestVerbs(rows.map(({ request }) => request));
@@ -321,12 +321,12 @@ export function PeoplePanel({
             <span className={css.summary}>
               {format.list(
                 [
-                  t("web.requests.waitingOnPeople.waitingCount", {
+                  t("web.requestPages.waitingOnPeople.waitingCount", {
                     countNumber: rows.length,
                     count: format.number(rows.length, { useGrouping: false }),
                   }),
                   isSpace &&
-                    t("web.requests.waitingOnPeople.blockingCount", {
+                    t("web.requestPages.waitingOnPeople.blockingCount", {
                       countNumber: blocking,
                       count: format.number(blocking, { useGrouping: false }),
                     }),
@@ -339,10 +339,10 @@ export function PeoplePanel({
           </div>
           <div className={css.peopleFilters}>
             <div className={css.groupControl}>
-              <span>{t("web.requests.waitingOnPeople.group")}</span>
+              <span>{t("web.requestPages.waitingOnPeople.group")}</span>
               <SegmentedControl
                 className={css.groupSelect}
-                aria-label={t("web.requests.waitingOnPeople.group")}
+                aria-label={t("web.requestPages.waitingOnPeople.group")}
                 value={groupBy}
                 onValueChange={(value) => {
                   if (typeof value === "string") setGroupBy(value);
@@ -350,7 +350,7 @@ export function PeoplePanel({
               >
                 {groupings.map((value) => (
                   <SegmentedControlItem key={value} value={value}>
-                    {t("web.requests.waitingOnPeople.groupBy", {
+                    {t("web.requestPages.waitingOnPeople.groupBy", {
                       group: value,
                     })}
                   </SegmentedControlItem>
@@ -372,7 +372,7 @@ export function PeoplePanel({
         rows.length === 0 &&
         (source.length ? (
           <NoListMatches
-            message={t("web.requests.waitingOnPeople.noMatches")}
+            message={t("web.requestPages.waitingOnPeople.noMatches")}
             onClear={() => {
               setFilters({});
             }}
@@ -381,13 +381,13 @@ export function PeoplePanel({
           <PageListState
             title={
               isSpace
-                ? t("web.requests.waitingOnPeople.emptySpaceTitle")
-                : t("web.requests.waitingOnPeople.emptyAskedTitle")
+                ? t("web.requestPages.waitingOnPeople.emptySpaceTitle")
+                : t("web.requestPages.waitingOnPeople.emptyAskedTitle")
             }
             line={
               isSpace
-                ? t("web.requests.waitingOnPeople.emptySpaceLine")
-                : t("web.requests.waitingOnPeople.emptyAskedLine")
+                ? t("web.requestPages.waitingOnPeople.emptySpaceLine")
+                : t("web.requestPages.waitingOnPeople.emptyAskedLine")
             }
           />
         ))}
@@ -405,7 +405,7 @@ export function PeoplePanel({
           [
             ageHistogramLabels(t).oldest(items[0]?.request.age ?? ""),
             ...parts.map(({ tick, count }) =>
-              t("web.requests.waitingOnPeople.bucketCount", {
+              t("web.requestPages.waitingOnPeople.bucketCount", {
                 tick,
                 countNumber: count,
                 count: format.number(count, { useGrouping: false }),
@@ -426,7 +426,7 @@ export function PeoplePanel({
               <div className={css.peopleAges}>
                 {phone && (
                   <StackedBar
-                    name={t("web.requests.waitingOnPeople.stackedBarName", {
+                    name={t("web.requestPages.waitingOnPeople.stackedBarName", {
                       name,
                     })}
                     parts={parts}
@@ -450,10 +450,10 @@ export function PeoplePanel({
                     ? peopleRequestHref(base, navigation, request, href)
                     : undefined;
                 const actor = actors[personId ?? person] ?? { name: person };
-                const words = t("web.requests.waitingOnPeople.quotedWords", {
+                const words = t("web.requestPages.waitingOnPeople.quotedWords", {
                   question: request.question,
                 });
-                const detail = t.rich("web.requests.waitingOnPeople.detail", {
+                const detail = t.rich("web.requestPages.waitingOnPeople.detail", {
                   who: reader ? "you" : "other",
                   name: person,
                   target: request.target.title,
@@ -493,7 +493,7 @@ export function PeoplePanel({
                     detail={detail}
                     detailSuffix={
                       acts && !reader
-                        ? t("web.requests.waitingOnPeople.alsoDecide")
+                        ? t("web.requestPages.waitingOnPeople.alsoDecide")
                         : undefined
                     }
                     pressed={false}
@@ -521,8 +521,8 @@ export function PeoplePanel({
       title={title}
       back={
         isSpace
-          ? t("web.requests.waitingOnPeople.backOverview")
-          : t("web.requests.waitingOnPeople.backHome")
+          ? t("web.requestPages.waitingOnPeople.backOverview")
+          : t("web.requestPages.waitingOnPeople.backHome")
       }
       close={close}
     >

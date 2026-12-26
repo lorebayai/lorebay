@@ -63,9 +63,9 @@ function recipientChoices(t: Translate, options: readonly ChoiceOption[]) {
     names.add(name);
   }
   const label = ({ id, name }: PersonChoice) =>
-    t("web.requests.handOff.recipientWithId", { name, id });
+    t("web.requestPages.handOff.recipientWithId", { name, id });
   const displayLabel = ({ id, name }: PersonChoice) =>
-    t("web.requests.handOff.recipientWithId", {
+    t("web.requestPages.handOff.recipientWithId", {
       name: `\u2068${name}\u2069`,
       id: `\u2068${id}\u2069`,
     });
@@ -186,7 +186,7 @@ export function RequestManagementMenu({
   const [open, setOpen] = useState(openInitially ?? false);
 
   if (!transfer?.eligible.length && !days.length) return null;
-  const moreActions = t("web.requests.handOff.moreActions");
+  const moreActions = t("web.requestPages.handOff.moreActions");
   return (
     <span
       className={css.menu}
@@ -219,7 +219,7 @@ export function RequestManagementMenu({
                 onMode("hand-off");
               }}
             >
-              {t("web.requests.handOff.menuHandOff")}
+              {t("web.requestPages.handOff.menuHandOff")}
             </MenuItem>
           )}
           {days.length > 0 && (
@@ -230,7 +230,7 @@ export function RequestManagementMenu({
                 onMode("answer-later");
               }}
             >
-              {t("web.requests.handOff.menuAnswerLater")}
+              {t("web.requestPages.handOff.menuAnswerLater")}
             </MenuItem>
           )}
         </MenuContent>
@@ -277,7 +277,7 @@ export function RequestManagementForm({
   const action = mode === "hand-off" ? transfer : undefined;
   const reassign = action?.intent === "reassign" ? action : undefined;
   const actionKind = reassign ? "reassign" : "handOff";
-  const label = t("web.requests.handOff.fieldLabel", { action: actionKind });
+  const label = t("web.requestPages.handOff.fieldLabel", { action: actionKind });
   const dayOptions = days.map((value) => {
     const formatted = formatCalendarDay(format, value);
     return { id: value, name: formatted, displayName: formatted };
@@ -325,12 +325,12 @@ export function RequestManagementForm({
       >
         {action
           ? recipient
-            ? t("web.requests.handOff.submitTo", {
+            ? t("web.requestPages.handOff.submitTo", {
                 action: actionKind,
                 name: recipient.displayName,
               })
             : label
-          : t("web.requests.handOff.answerBy", { day: dayLabel })}
+          : t("web.requestPages.handOff.answerBy", { day: dayLabel })}
       </Button>
       <Button
         type="button"
@@ -338,7 +338,7 @@ export function RequestManagementForm({
         size={reassign ? "page-action" : undefined}
         onClick={cancel}
       >
-        {t("web.requests.handOff.cancel")}
+        {t("web.requestPages.handOff.cancel")}
       </Button>
     </>
   );
@@ -352,10 +352,10 @@ export function RequestManagementForm({
       }}
       aria-label={
         reassign
-          ? t("web.requests.handOff.formReassign")
+          ? t("web.requestPages.handOff.formReassign")
           : action
-            ? t("web.requests.handOff.formHandOff")
-            : t("web.requests.handOff.formAnswerLater")
+            ? t("web.requestPages.handOff.formHandOff")
+            : t("web.requestPages.handOff.formAnswerLater")
       }
       className={css.form}
       data-phone={phone || undefined}
@@ -379,13 +379,13 @@ export function RequestManagementForm({
             value={recipient?.id ?? ""}
             phone={phone}
             fullWidth={Boolean(reassign)}
-            empty={t("web.requests.handOff.choosePerson")}
+            empty={t("web.requestPages.handOff.choosePerson")}
             onChange={(id) => {
               setPerson({ id, bareId: eligible.includes(id) });
             }}
           />
           <label className={css.field}>
-            {t("web.requests.handOff.why")}
+            {t("web.requestPages.handOff.why")}
             <Textarea
               required
               rows={2}
@@ -398,13 +398,13 @@ export function RequestManagementForm({
           {recipient && (
             <p className={css.consequence}>
               {reassign
-                ? t.rich("web.requests.handOff.reassignConsequence", {
+                ? t.rich("web.requestPages.handOff.reassignConsequence", {
                     assignedTo: reassign.assignedTo,
                     to: recipient.displayName,
                     asker: request.asker,
                     bdi: (chunks) => <bdi>{chunks}</bdi>,
                   })
-                : t.rich("web.requests.handOff.handOffConsequence", {
+                : t.rich("web.requestPages.handOff.handOffConsequence", {
                     to: recipient.displayName,
                     asker: request.asker,
                     bdi: (chunks) => <bdi>{chunks}</bdi>,
@@ -415,14 +415,14 @@ export function RequestManagementForm({
       ) : (
         <>
           <Choice
-            label={t("web.requests.handOff.answerByLabel")}
+            label={t("web.requestPages.handOff.answerByLabel")}
             options={dayOptions}
             value={day}
             phone={phone}
             onChange={setDay}
           />
           <p className={css.consequence}>
-            {t.rich("web.requests.handOff.laterConsequence", {
+            {t.rich("web.requestPages.handOff.laterConsequence", {
               day: dayLabel,
               asker: request.asker,
               bdi: (chunks) => <bdi>{chunks}</bdi>,
@@ -440,8 +440,8 @@ export function RequestManagementForm({
   if (!reassign) return fields;
   return (
     <ActionDialog
-      backLabel={t("web.requests.handOff.cancel")}
-      title={t("web.requests.handOff.reassignTitle", {
+      backLabel={t("web.requestPages.handOff.cancel")}
+      title={t("web.requestPages.handOff.reassignTitle", {
         asker: `\u2068${request.asker}\u2069`,
         kind: requestKindKey(request.kind),
       })}

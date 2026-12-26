@@ -63,11 +63,11 @@ function node(
     ),
     mark: <Agent name={name} harness={harness} tint={tint} small />,
     quote: headline,
-    detail: t("web.tasks.board.map.doing", { working, planned }),
+    detail: t("web.taskBoard.board.map.doing", { working, planned }),
     badges: agent.badges,
     links: agent.waitingOn.map(({ name, age }, index) => ({
       id: `${String(index)}-${name}`,
-      label: t("web.tasks.board.map.waitingOn", { name: isolate(name) }),
+      label: t("web.taskBoard.board.map.waitingOn", { name: isolate(name) }),
       icon: <Icon icon={ArrowUp} />,
       mark: <Face name={name} size="sm" />,
       detail: age,
@@ -104,26 +104,26 @@ export function GoalMapView({ map, phone }: { map: GoalMap; phone: boolean }) {
           t,
           format,
           pursuer,
-          t("web.tasks.board.map.workingOn", { key: isolate(goal.key) }),
+          t("web.taskBoard.board.map.workingOn", { key: isolate(goal.key) }),
         )
       : {
           id: "nobody",
-          title: t("web.tasks.board.map.nobodyWorking", {
+          title: t("web.taskBoard.board.map.nobodyWorking", {
             key: isolate(goal.key),
           }),
           muted: true,
         },
     ...contributors.map((agent) =>
-      node(t, format, agent, t("web.tasks.board.map.contributing")),
+      node(t, format, agent, t("web.taskBoard.board.map.contributing")),
     ),
   ];
   const footer = unlinked.length
     ? {
         label: pursuer
-          ? t("web.tasks.board.map.notLinkedTo", {
+          ? t("web.taskBoard.board.map.notLinkedTo", {
               name: isolate(pursuer.name),
             })
-          : t("web.tasks.board.map.notLinked"),
+          : t("web.taskBoard.board.map.notLinked"),
         items: unlinked.map(
           ({ key, title, agent, harness, sponsor, status }) => ({
             id: key,
@@ -132,10 +132,10 @@ export function GoalMapView({ map, phone }: { map: GoalMap; phone: boolean }) {
             detail: format.list(
               [
                 harness
-                  ? t("web.tasks.board.map.agentHarness", { agent, harness })
+                  ? t("web.taskBoard.board.map.agentHarness", { agent, harness })
                   : agent,
                 sponsor &&
-                  t("web.tasks.board.map.forSponsor", {
+                  t("web.taskBoard.board.map.forSponsor", {
                     name: isolate(sponsor),
                   }),
                 status,
@@ -150,17 +150,17 @@ export function GoalMapView({ map, phone }: { map: GoalMap; phone: boolean }) {
   return (
     <MapGraph
       levels="tree"
-      name={t("web.tasks.board.map.name", { key: isolate(goal.key) })}
+      name={t("web.taskBoard.board.map.name", { key: isolate(goal.key) })}
       variant={phone ? "outline" : "graph"}
       root={root}
       nodes={nodes}
       footer={footer}
       labels={{
-        treeCaption: t("web.tasks.board.map.treeCaption"),
+        treeCaption: t("web.taskBoard.board.map.treeCaption"),
         treeColumns: {
-          name: t("web.tasks.board.map.colName"),
-          detail: t("web.tasks.board.map.colDetail"),
-          links: t("web.tasks.board.map.colLinks"),
+          name: t("web.taskBoard.board.map.colName"),
+          detail: t("web.taskBoard.board.map.colDetail"),
+          links: t("web.taskBoard.board.map.colLinks"),
         },
       }}
     />

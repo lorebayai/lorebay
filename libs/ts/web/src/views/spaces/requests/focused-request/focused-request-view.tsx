@@ -88,7 +88,7 @@ export function FocusedRequestRecovery({
           <span>{detail}</span>
           {unsentText && (
             <span className={css.unsentText}>
-              {t.rich("web.requests.focused.unsent", {
+              {t.rich("web.requestPages.focused.unsent", {
                 hasLabel: unsentLabel ? "yes" : "no",
                 label: unsentLabel ?? "",
                 text: unsentText,
@@ -98,7 +98,7 @@ export function FocusedRequestRecovery({
           )}
         </div>
         <Button size={phone ? "touch" : "sm"} loading={busy} onClick={onRetry}>
-          {t("web.requests.focused.tryAgain")}
+          {t("web.requestPages.focused.tryAgain")}
         </Button>
       </div>
     </Notice>
@@ -129,7 +129,7 @@ function RequestDrawerFrame({
 }) {
   const t = useTranslations();
   const drawerTitle = useRef<HTMLHeadingElement>(null);
-  const backLabel = back ?? t("web.requests.focused.back");
+  const backLabel = back ?? t("web.requestPages.focused.back");
   // The row may be gone, answered or never drawn; the Overview behind takes focus then.
   const returnFocus =
     finalFocus &&
@@ -176,7 +176,7 @@ function RequestDrawerFrame({
           </DrawerTitle>
           <IconButton
             icon={X}
-            label={t("web.requests.focused.close")}
+            label={t("web.requestPages.focused.close")}
             onClick={onClose}
           />
         </header>
@@ -211,7 +211,7 @@ export function FailedRequestDrawer({
     <RequestDrawerFrame
       phone={phone}
       open={open}
-      title={t("web.requests.focused.request")}
+      title={t("web.requestPages.focused.request")}
       back={back}
       onClose={onClose}
       finalFocus={finalFocus}
@@ -259,8 +259,8 @@ export function FocusedRequestView({
   const [viewed, setViewed] = useState<readonly string[]>([]);
 
   const heading = request.targetRequestId
-    ? t("web.requests.focused.requestWithId", { id: request.targetRequestId })
-    : t("web.requests.focused.request");
+    ? t("web.requestPages.focused.requestWithId", { id: request.targetRequestId })
+    : t("web.requestPages.focused.request");
   const detailRequest =
     variant === "drawer" ? { ...request, targetRequestId: undefined } : request;
   const detailSpace = variant === "page" && back ? undefined : space;
