@@ -28,10 +28,7 @@ const DELETION_START: &str = "auth.account_deletion";
 const MAX_PURGE_ROWS: u64 = 1_000;
 
 pub(crate) fn erasure_parts(account: Uuid, change: Uuid) -> ErasureParts {
-    ErasureParts::from([
-        (DELETION_START.into(), json!((account, change))),
-        (PREVIOUS_EMAIL.into(), json!(account)),
-    ])
+    ErasureParts::from([(DELETION_START.into(), json!((account, change)))])
 }
 
 enum AccountReplay {
@@ -117,9 +114,6 @@ impl PurgeFunction for AccountReplay {
             replay_deletion_start(tx, events, account, change)
                 .await
                 .map_err(StorageError::Other)?;
-            if matches!(self, Self::DeletionStart(_)) {
-                return Ok(());
-            }
             AccountPreviousEmailRepository::builder()
                 .connection(tx)
                 .build()

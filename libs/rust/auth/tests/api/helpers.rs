@@ -1388,7 +1388,7 @@ impl TestDatabase {
             while lease.try_take(&[key]).await?.is_empty() {
                 yield_now().await;
             }
-            Ok::<_, anyhow::Error>(())
+            Result::Ok(())
         })
         .await;
         lease.close().await?;

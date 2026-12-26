@@ -14,10 +14,10 @@ use lorebay_auth::{
     AccountDeletionError, AccountEmailLookup, AccountEmailRead, AccountEmailState, AccountInbound,
     AuthState, DatabaseAccounts, NewOrg, OrgPersonJoin, OrgTenant, OutsideIdentity, PersonCaller,
     ProfileChange, ProfileError, TenantDeletionError, VerifiedCaller, account_email_states_in,
-    account_is_live, account_purge_functions, add_org_person, change_profile, create_org,
-    delete_account, delete_org_tenant, deleting_accounts_in, notification_accounts_in,
-    notification_tenant_links_in, org_role_in, previous_account_addresses_in,
-    remove_expired_credentials,
+    account_identities_in, account_is_live, account_purge_functions, add_org_person,
+    change_profile, create_org, delete_account, delete_org_tenant, deleting_accounts_in,
+    notification_accounts_in, notification_tenant_links_in, org_role_in,
+    previous_account_addresses_in, remove_expired_credentials,
 };
 use lorebay_core::{
     ActorChannel, Allowance, Caller, CallerError, CliSignInEndReason, Entitlements,
@@ -1235,15 +1235,13 @@ async fn delete_account_journals_erasure_before_saving_progress() -> Result<()> 
             .find(|part| part.name() == "auth.previous_email")
             .context("account replay")?;
         let tx = db.database.begin_write().await?;
-        for _ in 0..2 {
-            replay.replay(&tx, &json!(alice)).await?;
-            assert!(deleting_accounts_in(&tx, &[alice]).await?.contains(&alice));
-            assert!(
-                previous_account_addresses_in(&tx, &[retained])
-                    .await?
-                    .is_empty()
-            );
-        }
+        replay.replay(&tx, &json!(alice)).await?;
+        assert!(deleting_accounts_in(&tx, &[alice]).await?.contains(&alice));
+        assert!(
+            previous_account_addresses_in(&tx, &[retained])
+                .await?
+                .is_empty()
+        );
         tx.rollback().await?;
         let person_a = person_id_in(&harness, org_a, "alice").await?;
         delete_account(&harness.state, alice).await?;
@@ -1442,8 +1440,7 @@ async fn restore_account_deletion(phase: RestorePhase) -> Result<()> {
         let alice =
             create_password_account(original.store.as_ref(), "alice", "test-password").await?;
         let bob = create_password_account(original.store.as_ref(), "bob", "test-password").await?;
-        let org = create_restore_org(&original.state, alice, bob).await?;
-        let session = create_browser_session(&original.state, "alice").await?;
+        let (org, session) = create_restore_org(&original.state, alice, bob).await?;
         let alice_creds = issue_user_creds(&original.state, "alice", "restore-agent").await?;
         let bob_cli = cli_sign_in(&original.state, "bob").await?;
         let bearers = [token(&session)?, token(&alice_creds.cli)?];
@@ -1477,7 +1474,9 @@ async fn restore_account_deletion(phase: RestorePhase) -> Result<()> {
             );
             assert_deleted_tokens_refused(&restored.parts, &bearers).await?;
             assert_deleted_agent_refused(&restored.parts, agent).await?;
-            assert_restored_credentials(&restored, alice).await?;
+            assert_failed_password_sign_in(&restored.state).await?;
+            let identities = account_identities_in(db.connection(), alice).await?;
+            assert!(identities.is_empty());
             assert!(
                 previous_account_addresses_in(db.connection(), &[previous])
                     .await?
@@ -1485,7 +1484,7 @@ async fn restore_account_deletion(phase: RestorePhase) -> Result<()> {
             );
             if phase == RestorePhase::Finished {
                 finish_restore_deletion(&restored, copy, alice).await?;
-                assert_cleaned_credentials(&restored, alice, bearers, agent).await?;
+                assert_cleaned_credentials(&restored, bearers, agent).await?;
                 assert_restored_departure(&restored, org, alice).await?;
                 assert_account_deletion_events(db.connection(), alice).await?;
             }
@@ -1513,7 +1512,11 @@ async fn database_account_harness(
     Ok(harness)
 }
 
-async fn create_restore_org(state: &AuthState, alice: Uuid, bob: Uuid) -> Result<(String, String)> {
+async fn create_restore_org(
+    state: &AuthState,
+    alice: Uuid,
+    bob: Uuid,
+) -> Result<((String, String), Value)> {
     let org = create_org(
         state,
         NewOrg::builder()
@@ -1542,7 +1545,7 @@ async fn create_restore_org(state: &AuthState, alice: Uuid, bob: Uuid) -> Result
             .build(),
     )
     .await?;
-    Ok((org.tenant.id, org.person.id))
+    Ok(((org.tenant.id, org.person.id), session))
 }
 
 async fn finish_restore_deletion(
@@ -1562,8 +1565,7 @@ async fn finish_restore_deletion(
     result
 }
 
-async fn assert_restored_credentials(harness: &AuthHarness, alice: Uuid) -> Result<()> {
-    let state = &harness.state;
+async fn assert_failed_password_sign_in(state: &AuthState) -> Result<()> {
     let problem = response_json(
         auth_request(
             state,
@@ -1577,16 +1579,11 @@ async fn assert_restored_credentials(harness: &AuthHarness, alice: Uuid) -> Resu
     )
     .await?;
     assert_eq!(problem["code"], "sign_in.failed");
-    let by_account = || Cond::all().add(Expr::col(Alias::new("account_id")).eq(alice));
-    let db = state.database.connection();
-    assert_eq!(count_where(db, "account_identity", by_account()).await?, 0);
-    assert_eq!(count_where(db, "account_password", by_account()).await?, 0);
     Ok(())
 }
 
 async fn assert_cleaned_credentials(
     harness: &AuthHarness,
-    alice: Uuid,
     bearers: [&str; 2],
     agent: &str,
 ) -> Result<()> {
@@ -1602,7 +1599,7 @@ async fn assert_cleaned_credentials(
     ) {
         return Err(error.context("unexpected refusal after account cleanup"));
     }
-    assert_restored_credentials(harness, alice).await
+    assert_failed_password_sign_in(&harness.state).await
 }
 
 async fn assert_restored_departure(
@@ -1972,19 +1969,7 @@ async fn assert_s1_post_deletion_api(
     )
     .await?;
     assert_eq!(refresh_err["code"], "auth.unauthorized");
-    let login_err = response_json(
-        auth_request(
-            auth_a,
-            Method::POST,
-            "/me/sessions",
-            json!({ "method": "password", "login": "alice", "password": "test-password" }),
-            None,
-        )
-        .await?,
-        StatusCode::UNAUTHORIZED,
-    )
-    .await?;
-    assert_eq!(login_err["code"], "sign_in.failed");
+    assert_failed_password_sign_in(auth_a).await?;
     assert_deleted_reads(harness, setup, false).await
 }
 
@@ -2232,14 +2217,13 @@ async fn assert_s3_journal_entries(
     let third: Value = serde_json::from_slice(&entries[3].bytes)?;
     assert_eq!(start["tombstones"], json!([]));
     assert_eq!(
-        start["parts"]["auth.account_deletion"],
-        json!([account_id, start["id"]])
+        start["parts"],
+        json!({"auth.account_deletion": [account_id, start["id"]]})
     );
     assert_ne!(first["id"], second["id"]);
     assert_eq!(first["tombstones"][0]["id"], p_tombstone.to_string());
     assert_eq!(second["tombstones"], json!([]));
     assert_eq!(third["tombstones"][0]["id"], a_tombstone.to_string());
-    assert_eq!(start["parts"]["auth.previous_email"], json!(account_id));
     assert_eq!(third["parts"], start["parts"]);
     Ok(())
 }

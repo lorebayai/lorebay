@@ -2,6 +2,7 @@ use std::cmp::{Ordering, min};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
+use anyhow::Result as AnyResult;
 use chrono::{DateTime, FixedOffset, Utc};
 use sea_orm::sea_query::{
     Alias, Expr, ExprTrait, Func, FunctionCall, Order, Query, SelectStatement,
@@ -37,7 +38,7 @@ impl EventLog {
         &self,
         transaction: &DatabaseTransaction,
         records: &[OperationWriteRecord],
-    ) -> anyhow::Result<()> {
+    ) -> AnyResult<()> {
         super::wire::append_write_events(self, transaction, records).await
     }
 
