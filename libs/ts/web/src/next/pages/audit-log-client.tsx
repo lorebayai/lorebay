@@ -1,6 +1,8 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Dock } from "@lorebay/ui/dock";
+import { useFormats } from "@lorebay/ui/format";
 import { useMedia } from "@lorebay/ui/goal-live-road";
 import { useRouter } from "next/navigation";
 import { useContext, useEffect, useEffectEvent, useMemo } from "react";
@@ -61,8 +63,7 @@ export function AuditLogClient({
   query,
   hasNext,
   who,
-  what = auditKinds,
-  today,
+  today: readDay,
   availability,
   onRetry,
 }: {
@@ -77,16 +78,18 @@ export function AuditLogClient({
   query: AuditQuery;
   hasNext: boolean;
   who: readonly AuditFilterChoice[];
-  what?: readonly AuditFilterChoice[];
-  today: string;
+  today?: string;
   availability?: MembersAvailability;
   onRetry?: () => void;
 }) {
+  const t = useTranslations();
+  const format = useFormats();
   const router = useRouter();
   const phone = useMedia(settingsCompactViewport);
   const frame = useContext(FrameContext);
   const setPhoneFooter = frame?.setPhoneWorkspaceFooter;
   const [shown, changeQuery] = useAddressQuery(query, auditSearch);
+  const today = readDay ?? format.isoDay(new Date());
   const filters = useMemo(() => auditFilters(shown, today), [shown, today]);
   const ready =
     availability === undefined ||
@@ -101,6 +104,7 @@ export function AuditLogClient({
   }
 
   async function handleExport(nextFilters: AuditFilters) {
+    if (!ready) throw new Error("Audit export requires a loaded log");
     const params = auditSearch({ ...auditChange(nextFilters), page: 1 });
     params.set("namespace", namespace.id);
     const endpoint = new URL(
@@ -114,12 +118,9 @@ export function AuditLogClient({
       const body = (await response.json().catch(() => null)) as {
         detail?: unknown;
       } | null;
-      return {
-        refusal:
-          typeof body?.detail === "string" && body.detail
-            ? body.detail
-            : `Only admins of ${namespace.name} can export its audit log.`,
-      };
+      return typeof body?.detail === "string" && body.detail
+        ? { refusal: body.detail }
+        : { organization: namespace.name };
     }
     if (!response.ok)
       throw new Error(`Audit export failed (${String(response.status)})`);
@@ -141,14 +142,17 @@ export function AuditLogClient({
   useEffect(() => {
     if (!setPhoneFooter) return;
     const showPager = ready && (shown.page > 1 || hasNext);
-    const showExport = !ready || hasEvents;
+    const showExport = ready && hasEvents;
     if (!phone || (!showPager && !showExport)) {
       setPhoneFooter(undefined);
       return;
     }
     setPhoneFooter(
       <div className={styles.workspaceDock}>
-        <Dock variant="workspace" label="Audit log actions">
+        <Dock
+          variant="workspace"
+          label={t("web.audit.auditLogClient.auditLogActions")}
+        >
           {showPager && (
             <AuditLogPager
               page={{ number: shown.page, hasNext }}
@@ -166,7 +170,16 @@ export function AuditLogClient({
         </Dock>
       </div>,
     );
-  }, [setPhoneFooter, phone, ready, shown.page, hasNext, hasEvents, filters]);
+  }, [
+    setPhoneFooter,
+    phone,
+    ready,
+    shown.page,
+    hasNext,
+    hasEvents,
+    filters,
+    t,
+  ]);
 
   // Keep the dock mounted across page and filter changes so its controls keep focus.
   useEffect(() => {
@@ -178,8 +191,9 @@ export function AuditLogClient({
 
   return (
     <SettingsSection
-      title="Audit log"
+      title={t("web.audit.auditLogClient.auditLog")}
       headerAction={({ compact }) =>
+        ready &&
         !compact && <AuditLogExport filters={filters} onExport={handleExport} />
       }
     >
@@ -199,7 +213,7 @@ export function AuditLogClient({
         filters={filters}
         onFiltersChange={handleFiltersChange}
         who={who}
-        what={what}
+        what={auditKinds(t)}
         today={today}
         page={{ number: shown.page, hasNext }}
         onPageChange={(nextPage) => {
@@ -217,7 +231,7 @@ export function AuditLogFailure({
   today,
 }: {
   query: AuditQuery;
-  today: string;
+  today?: string;
 }) {
   const context = useContext(FrameContext);
   const webBase = useContext(FrameWebBase);

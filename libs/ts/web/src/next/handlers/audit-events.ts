@@ -1,8 +1,11 @@
+import { formats } from "@lorebay/ui/format";
+import { getLocale } from "next-intl/server";
 import { exportAuditEvents } from "../../api/audit";
 import { isReleased } from "../../capabilities";
 import { liveSlug } from "../../live/scope";
 import { stream, WebApiError } from "../../server/caller";
 import { readReleasedSurfaces } from "../../server/discovery";
+import { readFrameTimeZone } from "../../server/frame";
 import { getViewer } from "../../server/session";
 import { auditInput, auditQuery } from "../pages/audit-query";
 import type { Search } from "../pages/query-values";
@@ -38,11 +41,12 @@ export async function GET(request: Request): Promise<Response> {
     if (!isReleased("audit_log", await readReleasedSurfaces()))
       return emptyResponse(404);
 
-    const today = new Date().toISOString().slice(0, 10);
+    const format = formats(await getLocale(), await readFrameTimeZone());
+    const today = format.isoDay(Date.now());
     const query = auditQuery(searchRecord(params));
     const upstream = await stream(
       exportAuditEvents,
-      { namespace, ...auditInput(query, today) },
+      { namespace, ...auditInput(query, today, format.timeZone) },
       request,
     );
     const contentType = upstream.headers.get("Content-Type");

@@ -1,3 +1,4 @@
+import type { Translate } from "@lorebay/ui/messages";
 import type { AuditItem } from "../../api/audit";
 import type { Person } from "../../api/people";
 import {
@@ -10,7 +11,7 @@ import type {
   AuditPerson,
   AuditTarget,
 } from "../../views/people/audit-log/model";
-import { peopleHref } from "../../views/people/members/model";
+import { memberHref } from "../../views/people/members/model";
 import { auditAction } from "./audit-words";
 
 function namedPerson({
@@ -26,7 +27,10 @@ function namedPerson({
   return former ? { id, name, former } : { id, name };
 }
 
-function projectActor(actor: AuditItem["actor"]): AuditActorRecord {
+function projectActor(
+  t: Translate,
+  actor: AuditItem["actor"],
+): AuditActorRecord {
   switch (actor.kind) {
     case "person":
       return { kind: "person", person: namedPerson(actor.person) };
@@ -35,7 +39,7 @@ function projectActor(actor: AuditItem["actor"]): AuditActorRecord {
         kind: "agent",
         agent: {
           id: actor.agent.id,
-          name: actor.agent.name ?? "Removed agent",
+          name: actor.agent.name ?? t("web.audit.projection.removedAgent"),
           sponsor: namedPerson(actor.sponsor),
           harness: actor.agent.vendor?.name,
         },
@@ -46,7 +50,7 @@ function projectActor(actor: AuditItem["actor"]): AuditActorRecord {
         person: namedPerson(actor.person),
         token: {
           id: actor.token.id,
-          name: actor.token.name ?? "removed token",
+          name: actor.token.name ?? t("web.audit.projection.removedToken"),
         },
       };
     case "lorebay":
@@ -55,6 +59,7 @@ function projectActor(actor: AuditItem["actor"]): AuditActorRecord {
 }
 
 function projectTarget(
+  t: Translate,
   item: AuditItem,
   {
     organization,
@@ -69,7 +74,7 @@ function projectTarget(
   },
 ): AuditTarget | undefined {
   if (item.kind === "audit_log.exported") {
-    return { kind: "object", label: "CSV" };
+    return { kind: "object", label: t("web.audit.projection.csv") };
   }
   const { target, space } = item;
   if (!target) return undefined;
@@ -80,18 +85,11 @@ function projectTarget(
   };
   if (target.kind === "person") {
     const member = people.get(target.id);
-    // A removed person's username may belong to another active person now; the member route resolves by username.
-    const memberHref =
+    const address =
       member && !member.removed_at
-        ? peopleHref(
-            "member",
-            { namespace: organization, username: member.username },
-            { ...nav, webBase },
-          )
+        ? memberHref(organization, member, { ...nav, webBase })
         : undefined;
-    const href = memberHref
-      ? allowedRouteHref(webBase, nav, memberHref)
-      : undefined;
+    const href = address ? allowedRouteHref(webBase, nav, address) : undefined;
     return {
       kind: "person",
       person: namedPerson({
@@ -107,11 +105,16 @@ function projectTarget(
   const name = target.name || undefined;
   const label =
     key && name
-      ? `${key} ${name}`
+      ? t("web.audit.projection.keyAndName", {
+          key: `\u2068${key}\u2069`,
+          name: `\u2068${name}\u2069`,
+        })
       : (name ??
         key ??
         (target.kind === "account" ? target.id : undefined) ??
-        (target.kind === "agent" ? "Removed agent" : space?.name || undefined));
+        (target.kind === "agent"
+          ? t("web.audit.projection.removedAgent")
+          : space?.name || undefined));
   if (!label) return undefined;
 
   const href = target.short_link
@@ -126,21 +129,21 @@ function projectTarget(
 }
 
 export function auditEvent(
+  t: Translate,
   item: AuditItem,
   context: {
     organization: string;
     navigation: RouteNavigation;
     webBase: string;
     people: ReadonlyMap<string, Person>;
-    setupLinkGiven: string;
   },
 ): AuditEvent {
   return {
     event_id: item.event_id,
     occurred_at: item.occurred_at,
     kind: item.kind,
-    actor: projectActor(item.actor),
-    action: auditAction(item.kind, context.setupLinkGiven),
-    target: projectTarget(item, context),
+    actor: projectActor(t, item.actor),
+    action: auditAction(t, item.kind),
+    target: projectTarget(t, item, context),
   };
 }

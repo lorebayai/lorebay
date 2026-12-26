@@ -1,5 +1,7 @@
+import { formats } from "@lorebay/ui/format";
+import { getLocale, getTranslations } from "next-intl/server";
+import type { Translate } from "@lorebay/ui/messages";
 import { host } from "@host";
-import { getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";
 import { pageTitleMetadata } from "../page-metadata";
 
@@ -11,6 +13,7 @@ import {
 import type { Person } from "../../api/people";
 import { requestAddress } from "../../server/address";
 import { call } from "../../server/caller";
+import { readFrameTimeZone } from "../../server/frame";
 import { gate } from "../../server/gate";
 import { pageNamespace } from "../../server/namespace";
 import { readNamespaceNavigation } from "../../server/namespace-navigation";
@@ -21,8 +24,7 @@ import { DrawnNamespace } from "../layouts/current-namespace";
 import { withAreas } from "../messages";
 import { AuditLogClient, AuditLogFailure } from "./audit-log-client";
 import { auditEvent } from "./audit-projection";
-import { auditInput, auditQuery, type AuditQuery } from "./audit-query";
-import { auditKinds, setupLinkGivenKind } from "./audit-words";
+import { auditInput, auditQuery } from "./audit-query";
 import LinkNoticePage from "./link-notice";
 import type { Search } from "./query-values";
 import { guardedRead } from "./read-guard";
@@ -77,7 +79,10 @@ async function readAuditPage(
   return { items, hasNext, ...(hidden ? { hidden } : {}) };
 }
 
-function whoChoices(people: readonly Person[]): AuditFilterChoice[] {
+function whoChoices(
+  t: Translate,
+  people: readonly Person[],
+): AuditFilterChoice[] {
   const byUsername = new Map<string, Person>();
   for (const person of people) {
     const existing = byUsername.get(person.username);
@@ -94,7 +99,10 @@ function whoChoices(people: readonly Person[]): AuditFilterChoice[] {
     value: person.username,
     label:
       (nameCounts.get(person.name) ?? 0) > 1
-        ? `${person.name} (${person.username})`
+        ? t("web.audit.page.duplicateName", {
+            name: `\u2068${person.name}\u2069`,
+            username: `\u2068${person.username}\u2069`,
+          })
         : person.name,
   }));
 }
@@ -106,71 +114,71 @@ async function AuditLogPage({
 }) {
   const address = await requestAddress();
   const search = await searchParams;
-  const today = new Date().toISOString().slice(0, 10);
+  const now = new Date();
+  const locale = await getLocale();
+  const query = auditQuery(search);
 
-  const result = await guardedRead(address, async () => {
+  const scope = await guardedRead(address, async () => {
     const access = await gate("audit_log");
     if (access.kind === "notice") return { kind: "notice" } as const;
 
     const namespace = await pageNamespace();
     if (namespace.kind === "personal") return { kind: "personal" } as const;
 
-    const query: AuditQuery = auditQuery(search);
-    const filter = auditInput(query, today);
+    const format = formats(locale, await readFrameTimeZone());
+    return { kind: "organization", namespace, format } as const;
+  });
+  if (scope.kind === "failed") return <AuditLogFailure query={query} />;
+  if (scope.value.kind === "notice") return <LinkNoticePage />;
+  if (scope.value.kind === "personal") notFound();
 
-    const [page, { navigation }, people, t] = await Promise.all([
-      readAuditPage(namespace.slug, filter, query.page),
+  const { namespace, format } = scope.value;
+  const today = format.isoDay(now);
+  const filter = auditInput(query, today, format.timeZone);
+
+  const result = await guardedRead(address, async () => {
+    const [page, { navigation }, people] = await Promise.all([
+      readAuditPage(namespace.id, filter, query.page),
       readNamespaceNavigation(),
-      readAllPeople(namespace.slug).catch((error: unknown) => {
+      readAllPeople(namespace.id).catch((error: unknown) => {
         endSessionOnRefusal(error, address);
         return [] as Person[];
       }),
-      getTranslations(),
     ]);
 
-    const setupLinkGiven = t("web.audit.action.setupLinkGiven");
+    const t = await getTranslations();
     const peopleMap = new Map(people.map((person) => [person.id, person]));
     const events = page.items.map((item) =>
-      auditEvent(item, {
+      auditEvent(t, item, {
         organization: namespace.slug,
         navigation,
         webBase: host.bases.web,
         people: peopleMap,
-        setupLinkGiven,
       }),
     );
 
     return {
-      kind: "ready",
-      namespace,
       navigation,
-      query,
       events,
       hidden: page.hidden,
       hasNext: page.hasNext,
-      who: whoChoices(people),
-      what: [
-        ...auditKinds,
-        { value: setupLinkGivenKind, label: setupLinkGiven },
-      ],
-    } as const;
+      who: whoChoices(t, people),
+    };
   });
 
   if (result.kind === "failed") {
-    return <AuditLogFailure query={auditQuery(search)} today={today} />;
+    return <AuditLogFailure query={query} today={today} />;
   }
-  if (result.value.kind === "notice") return <LinkNoticePage />;
-  if (result.value.kind === "personal") notFound();
 
   const data = result.value;
   return (
     <>
-      <DrawnNamespace id={data.namespace.id} address={address} />
+      <DrawnNamespace id={namespace.id} address={address} />
       <AuditLogClient
         namespace={{
-          id: data.namespace.id,
-          slug: data.namespace.slug,
-          name: data.namespace.name,
+          id: namespace.id,
+          slug: namespace.slug,
+          name: namespace.name,
         }}
         released={[...data.navigation.released]}
         permissions={[...(data.navigation.permissions ?? [])]}
@@ -183,10 +191,9 @@ async function AuditLogPage({
         webBase={host.bases.web}
         events={data.events}
         hidden={data.hidden}
-        query={data.query}
+        query={query}
         hasNext={data.hasNext}
         who={data.who}
-        what={data.what}
         today={today}
       />
     </>
