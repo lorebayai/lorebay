@@ -452,15 +452,22 @@ function AgentRequest({
   return (
     <div className={styles.request}>
       <p className={styles.requestByline}>
-        <strong dir="auto">{record.name}</strong>
-        {record.harness && (
-          <HarnessLogo
-            harness={record.harness}
-            namedBy={record.name}
-            presentation="nested"
-          />
-        )}{" "}
-        {t("web.agents.myAgents.asksAge", { age: request.age })}
+        {t.rich("web.agents.myAgents.agentAsksAge", {
+          name: record.name,
+          age: request.age,
+          v: (chunks) => (
+            <>
+              <strong dir="auto">{chunks}</strong>
+              {record.harness && (
+                <HarnessLogo
+                  harness={record.harness}
+                  namedBy={record.name}
+                  presentation="nested"
+                />
+              )}
+            </>
+          ),
+        })}
       </p>
       {(space || shown) && (
         <p className={styles.requestTarget}>
@@ -543,7 +550,8 @@ function RosterDecision({
             words={
               outcome.message ??
               t("web.agents.myAgents.outcomeDot", {
-                verb: outcome.verb,
+                verb: outcome.verb.replaceAll(" ", "_"),
+                fallback: outcome.verb,
                 answer: outcome.answer,
               })
             }
@@ -902,13 +910,13 @@ export function MyAgentsView({
             },
             {
               value: "expired",
-              label: t("web.agents.myAgents.connectionNeedsSignIn"),
+              label: t("web.agents.myAgents.needsSignIn"),
             },
             ...(records.some((record) => connectionFor(record) === "read-only")
               ? [
                   {
                     value: "read-only",
-                    label: t("web.agents.myAgents.connectionReadsOnly"),
+                    label: t("web.agents.myAgents.readsOnly"),
                   },
                 ]
               : []),
@@ -1215,8 +1223,11 @@ export function MyAgentsView({
       actions={decisionFor(answer)}
     >
       <p className={styles.requestTarget}>
-        {answer.name}{" "}
-        {t("web.agents.myAgents.asksAge", { age: answer.request.age })}
+        {t.rich("web.agents.myAgents.agentAsksAge", {
+          name: answer.name,
+          age: answer.request.age,
+          v: (chunks) => <bdi>{chunks}</bdi>,
+        })}
         {shownTarget(answer.request.target) && (
           <>
             {"\u00a0· "}

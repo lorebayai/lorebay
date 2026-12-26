@@ -330,7 +330,6 @@ function homeAgent(
 ) {
   const { record } = agentRow(item, {
     nowMs: context.nowMs,
-    timeZone: context.timeZone,
     viewerId: context.personId,
     namespaceSlug: context.namespace,
     webBase: context.webBase,

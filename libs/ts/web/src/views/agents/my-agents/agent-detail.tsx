@@ -481,7 +481,8 @@ function AgentRecordCards({
                 <p role="status">
                   {waiting.outcome.message ??
                     t("web.agents.myAgents.outcomeSpace", {
-                      verb: waiting.outcome.verb,
+                      verb: waiting.outcome.verb.replaceAll(" ", "_"),
+                      fallback: waiting.outcome.verb,
                       answer: waiting.outcome.answer,
                     })}
                 </p>
@@ -1077,122 +1078,119 @@ function AgentRecordFacts({
   );
   if (signsIn.length) {
     facts.push(
-      ...signsIn.map((item, index) => {
-        const sharedList = item.sharedWith?.length
-          ? format.list(
-              item.sharedWith.map((person) => `\u2068${person}\u2069`),
-              "comma",
-            )
-          : "";
-        return {
-          label:
-            index === 0
-              ? t("web.agents.myAgents.tools")
-              : index === 1
-                ? t("web.agents.myAgents.signIn")
-                : t("web.agents.myAgents.signInNumber", { number: index + 1 }),
-          value: (
-            <AgentSignInRecord
-              fact
-              name={item.tool}
-              harness={record.harness}
-              summary={
-                <>
+      ...signsIn.map((item, index) => ({
+        label:
+          index === 0
+            ? t("web.agents.myAgents.tools")
+            : index === 1
+              ? t("web.agents.myAgents.signIn")
+              : t("web.agents.myAgents.signInNumber", { number: index + 1 }),
+        value: (
+          <AgentSignInRecord
+            fact
+            name={item.tool}
+            harness={record.harness}
+            summary={
+              <>
+                <small>
+                  {t("web.agents.myAgents.usedLabel", { used: item.used })}
+                </small>
+                {personalContextLabel(t, item.personalContext) && (
                   <small>
-                    {t("web.agents.myAgents.usedLabel", { used: item.used })}
+                    {" · "}
+                    <span className={styles.signInLabel}>
+                      {personalContextLabel(t, item.personalContext)}
+                    </span>
                   </small>
-                  {personalContextLabel(t, item.personalContext) && (
-                    <small>
-                      {" · "}
-                      <span className={styles.signInLabel}>
-                        {personalContextLabel(t, item.personalContext)}
-                      </span>
-                    </small>
-                  )}
-                  {Boolean(item.sharedWith?.length) && (
-                    <small>
-                      {t("web.agents.myAgents.sharedWithLabel", {
-                        names: sharedList,
-                      })}
-                    </small>
-                  )}
-                  {usage && !usage.verified && (
-                    <small> · {t("web.agents.myAgents.unverified")}</small>
-                  )}
-                </>
-              }
-              action={
-                <SignInFactAction note={reconnectNote(t, item.personalContext)}>
-                  {item.sharedWith?.length ? (
-                    <Popover presentation={phone ? "sheet" : "popover"}>
-                      <PopoverTrigger
-                        render={
-                          <IconButton
-                            icon={Info}
-                            size={phone ? "touch" : "sm"}
-                            label={t("web.agents.myAgents.detailsForToolUsed", {
-                              tool: `\u2068${item.tool}\u2069`,
-                              used: item.used,
-                            })}
-                          />
-                        }
-                      />
-                      <PopoverContent align="end">
-                        <PopoverTitle>
-                          {t("web.agents.myAgents.sharedSignIn")}
-                        </PopoverTitle>
-                        <PopoverDescription>
-                          {t.rich("web.agents.myAgents.sharedSignInBody", {
-                            name,
-                            others: format.list(item.sharedWith, "comma"),
+                )}
+                {Boolean(item.sharedWith?.length) && (
+                  <small>
+                    {t("web.agents.myAgents.sharedWithLabel", {
+                      names: format.list(
+                        (item.sharedWith ?? []).map(
+                          (person) => `\u2068${person}\u2069`,
+                        ),
+                        "comma",
+                      ),
+                    })}
+                  </small>
+                )}
+                {usage && !usage.verified && (
+                  <small> · {t("web.agents.myAgents.unverified")}</small>
+                )}
+              </>
+            }
+            action={
+              <SignInFactAction note={reconnectNote(t, item.personalContext)}>
+                {item.sharedWith?.length ? (
+                  <Popover presentation={phone ? "sheet" : "popover"}>
+                    <PopoverTrigger
+                      render={
+                        <IconButton
+                          icon={Info}
+                          size={phone ? "touch" : "sm"}
+                          label={t("web.agents.myAgents.detailsForToolUsed", {
+                            tool: `\u2068${item.tool}\u2069`,
                             used: item.used,
-                            v: (chunks) => <bdi>{chunks}</bdi>,
                           })}
-                        </PopoverDescription>
-                        {actions.toolDisconnects?.[item.id] && (
-                          <PopoverClose
-                            render={
-                              <Button
-                                size={size}
-                                variant="ghost"
-                                disabled={offline}
-                              />
-                            }
-                            onClick={actions.toolDisconnects[item.id]}
-                          >
-                            {t("web.agents.myAgents.disconnectThisTool")}
-                          </PopoverClose>
-                        )}
-                      </PopoverContent>
-                    </Popover>
-                  ) : actions.toolDisconnects?.[item.id] ? (
-                    <Menu presentation={phone ? "sheet" : "popover"}>
-                      <MenuTrigger
-                        render={
-                          <IconButton
-                            icon={Ellipsis}
-                            size={phone ? "touch" : "sm"}
-                            label={t("web.agents.myAgents.actionsForToolUsed", {
-                              tool: `\u2068${item.tool}\u2069`,
-                              used: item.used,
-                            })}
-                            disabled={offline}
-                          />
-                        }
-                      />
-                      <MenuContent align="end">
-                        <MenuItem onSelect={actions.toolDisconnects[item.id]}>
+                        />
+                      }
+                    />
+                    <PopoverContent align="end">
+                      <PopoverTitle>
+                        {t("web.agents.myAgents.sharedSignIn")}
+                      </PopoverTitle>
+                      <PopoverDescription>
+                        {t.rich("web.agents.myAgents.sharedSignInBody", {
+                          name,
+                          others: format.list(item.sharedWith, "comma"),
+                          used: item.used,
+                          v: (chunks) => <bdi>{chunks}</bdi>,
+                        })}
+                      </PopoverDescription>
+                      {actions.toolDisconnects?.[item.id] && (
+                        <PopoverClose
+                          render={
+                            <Button
+                              size={size}
+                              variant="ghost"
+                              disabled={offline}
+                            />
+                          }
+                          onClick={actions.toolDisconnects[item.id]}
+                        >
                           {t("web.agents.myAgents.disconnectThisTool")}
-                        </MenuItem>
-                      </MenuContent>
-                    </Menu>
-                  ) : null}
-                </SignInFactAction>
-              }
-            />
-          ),
-        };
-      }),
+                        </PopoverClose>
+                      )}
+                    </PopoverContent>
+                  </Popover>
+                ) : actions.toolDisconnects?.[item.id] ? (
+                  <Menu presentation={phone ? "sheet" : "popover"}>
+                    <MenuTrigger
+                      render={
+                        <IconButton
+                          icon={Ellipsis}
+                          size={phone ? "touch" : "sm"}
+                          label={t("web.agents.myAgents.actionsForToolUsed", {
+                            tool: `\u2068${item.tool}\u2069`,
+                            used: item.used,
+                          })}
+                          disabled={offline}
+                        />
+                      }
+                    />
+                    <MenuContent align="end">
+                      <MenuItem onSelect={actions.toolDisconnects[item.id]}>
+                        {t("web.agents.myAgents.disconnectThisTool")}
+                      </MenuItem>
+                    </MenuContent>
+                  </Menu>
+                ) : null}
+              </SignInFactAction>
+            }
+          />
+        ),
+      })),
     );
   }
   if (record.connection === "expired") {
@@ -1388,7 +1386,9 @@ export function AgentDetail({
               setPromptsOpen(!promptsOpen);
             }}
           >
-            {t("web.agents.myAgents.copyPromptFor", { name })}
+            {t("web.agents.myAgents.copyPromptFor", {
+              name: `\u2068${name}\u2069`,
+            })}
           </Button>
           {promptsOpen && (
             <div className={styles.actions}>

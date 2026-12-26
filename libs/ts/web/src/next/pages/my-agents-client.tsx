@@ -19,7 +19,7 @@ import type { Translate } from "@lorebay/ui/messages";
 import type { AgentListPage } from "../../api/agents";
 import { isReleased } from "../../capabilities";
 import { routePath } from "../../routes";
-import { newIdempotencyKey } from "../../shell/action-result";
+import { newIdempotencyKey, refusalText } from "../../shell/action-result";
 import { basedRouteHref } from "../../shell/route-navigation";
 import { FrameContext } from "../../shell/frame-context";
 import {
@@ -388,7 +388,6 @@ function MyAgentsClientInNamespace({
 
   const formatOptions = {
     nowMs: roster.nowMs,
-    timeZone,
     viewerId,
     namespaceSlug: namespace.slug,
     webBase,
@@ -538,7 +537,7 @@ function MyAgentsClientInNamespace({
       ),
     );
     if (!undone.ok) {
-      setReceipt(undone.detail ?? requestUnavailable(t));
+      setReceipt(refusalText(t, undone) ?? requestUnavailable(t));
       if (refreshErrorCodes.has(undone.code)) void reloadAll();
       return;
     }
@@ -630,7 +629,7 @@ function MyAgentsClientInNamespace({
       sendDecision(model.writeTarget, intent, newIdempotencyKey()),
     );
     if (!result.ok) {
-      setReceipt(result.detail ?? requestUnavailable(t));
+      setReceipt(refusalText(t, result) ?? requestUnavailable(t));
       if (refreshErrorCodes.has(result.code)) void reloadAll();
       return;
     }
@@ -638,10 +637,7 @@ function MyAgentsClientInNamespace({
       const hold = holdFromResult(result.value);
       if (hold) {
         recordDecision(id, {
-          outcome: {
-            verb: t("web.agents.myAgents.outcomeAnswered"),
-            answer: hold.optionLabel,
-          },
+          outcome: { verb: "Answered", answer: hold.optionLabel },
           undo: () => {
             void undoHeldDecision(id, model, intent.version);
           },
@@ -650,30 +646,21 @@ function MyAgentsClientInNamespace({
         return;
       }
       recordDecision(id, {
-        outcome: {
-          verb: t("web.agents.myAgents.outcomeAnswered"),
-          answer: intent.label,
-        },
+        outcome: { verb: "Answered", answer: intent.label },
       });
       void reloadAll();
       return;
     }
     if (intent.kind === "text") {
       recordDecision(id, {
-        outcome: {
-          verb: t("web.agents.myAgents.outcomeAnswered"),
-          answer: intent.text,
-        },
+        outcome: { verb: "Answered", answer: intent.text },
       });
       void reloadAll();
       return;
     }
     if (intent.kind === "approve") {
       recordDecision(id, {
-        outcome: {
-          verb: t("web.agents.myAgents.outcomeApproved"),
-          answer: model.request.question,
-        },
+        outcome: { verb: "Approved", answer: model.request.question },
       });
       void reloadAll();
       return;
@@ -681,7 +668,7 @@ function MyAgentsClientInNamespace({
     if (intent.kind !== "decline") return;
     recordDecision(id, {
       outcome: {
-        verb: t("web.agents.myAgents.outcomeDeclined"),
+        verb: "Declined",
         answer: model.request.question,
         message: intent.reason
           ? t("web.agents.myAgents.outcomeDeclinedReason", {

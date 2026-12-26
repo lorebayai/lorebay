@@ -202,12 +202,14 @@ async function runGatedAgentAction<T>(
         isReleased(surface, released),
       );
       if (!open.length) {
-        throw new WebApiError(
+        const err = new WebApiError(
           403,
           "access.denied",
           "problem",
           "Agents are unavailable here.",
         );
+        err.messageKey = "web.agents.disconnect.unavailable";
+        throw err;
       }
       const record = await call(getNamespace, { namespace });
       const mode = personalFrameMode(
@@ -217,12 +219,14 @@ async function runGatedAgentAction<T>(
       );
       const visible = visibleModeEntries(mode);
       if (visible && !open.some(({ entryId }) => visible.includes(entryId))) {
-        throw new WebApiError(
+        const err = new WebApiError(
           403,
           "access.denied",
           "problem",
           "Agents are unavailable here.",
         );
+        err.messageKey = "web.agents.disconnect.unavailable";
+        throw err;
       }
     } catch (error) {
       endSessionOnRefusal(error, address);
@@ -261,7 +265,7 @@ export async function disconnectAgentAction(
     entries,
     {
       detail: "Couldn’t disconnect. Try again.",
-      messageKey: "web.agents.disconnect.actionFailed",
+      messageKey: "web.agents.disconnect.failed",
     },
     async () => {
       const response = await call(disconnectAgent, payload, { idempotencyKey });

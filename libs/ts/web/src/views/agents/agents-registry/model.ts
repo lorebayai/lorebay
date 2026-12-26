@@ -1,3 +1,4 @@
+import type { RegistryAgentActivity } from "@lorebay/ui/agent-registry";
 import { matchesFoldedText, type Formats } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
 import type { StatusLabelValue } from "@lorebay/ui/status-label";
@@ -19,9 +20,15 @@ const statusLabels = {
 export type RegistryAgentStatusKey = keyof typeof statusLabels;
 type AgentStatus = RegistryAgentStatusKey;
 
+export type RegistryDisconnectActor =
+  | { kind: "you" | "admin" | "product" | "unknown" }
+  | { kind: "person"; name: string };
+
 export type RegistryDisconnection = {
   by: string | null;
-  reason: string;
+  actor?: RegistryDisconnectActor;
+  /** Legacy text kept only for story fixtures. */
+  reason?: string;
   at: string;
 };
 
@@ -275,22 +282,15 @@ export function withRegistryDisconnection(
     : { ...agent, disconnected: receipt };
 }
 
-export type RegistryLastSeen =
-  | { kind: "day"; at: string }
-  | { kind: "now" }
-  | { kind: "yesterday" }
-  | { kind: "ago"; minutes: number };
-
 export function registryLastSeenInfo(
   agent: RegistryAgentRecord,
   asOf: number,
-): RegistryLastSeen | undefined {
+): RegistryAgentActivity["seen"] | undefined {
   const latest = latestUse(agent);
   if (!latest) return undefined;
-  if (agent.disconnected) return { kind: "day", at: latest };
+  if (agent.disconnected) return { day: latest };
   const minutes = registryAgeMinutes(latest, asOf);
   if (minutes === undefined) return undefined;
-  if (minutes === 0) return { kind: "now" };
-  if (minutes >= 1440 && minutes < 2880) return { kind: "yesterday" };
-  return { kind: "ago", minutes };
+  if (minutes >= 1440 && minutes < 2880) return { yesterday: true };
+  return { minutes };
 }

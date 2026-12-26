@@ -282,12 +282,8 @@ function DisconnectConfirmation({
   }
   const endsTool = "tool" in subject;
   const isAll = !endsTool && subject.kind === "all";
-  const name = endsTool
-    ? ""
-    : subject.kind === "all"
-      ? t("web.agents.disconnect.yourAgents")
-      : subject.name;
-  const isolatedName = endsTool ? "" : isAll ? name : `\u2068${name}\u2069`;
+  const name = endsTool || subject.kind === "all" ? "" : subject.name;
+  const isolatedName = `\u2068${name}\u2069`;
   const room = endsTool
     ? ""
     : subject.kind === "space"
@@ -303,7 +299,7 @@ function DisconnectConfirmation({
           name: isolatedName,
           room: isolatedRoom,
         })
-      : subject.kind === "all"
+      : isAll
         ? t("web.agents.disconnect.titleAll", { room: isolatedRoom })
         : t("web.agents.disconnect.titleAgent", {
             name: isolatedName,
@@ -313,7 +309,9 @@ function DisconnectConfirmation({
     ? t("web.agents.disconnect.confirmTool")
     : subject.kind === "space"
       ? t("web.agents.disconnect.confirmSpace", { name: isolatedName })
-      : t("web.agents.disconnect.confirmAgent", { name: isolatedName });
+      : isAll
+        ? t("web.agents.disconnect.confirmAll")
+        : t("web.agents.disconnect.confirmAgent", { name: isolatedName });
 
   return (
     <ConfirmDialog
@@ -332,7 +330,9 @@ function DisconnectConfirmation({
       cancelLabel={
         endsTool
           ? t("web.agents.disconnect.keepIt")
-          : t("web.agents.disconnect.keepName", { name: isolatedName })
+          : isAll
+            ? t("web.agents.disconnect.keepAll")
+            : t("web.agents.disconnect.keepName", { name: isolatedName })
       }
       confirmLabel={confirm}
       tone="danger"
@@ -466,10 +466,12 @@ function DisconnectConfirmation({
                       <p key={item}>{item}</p>
                     ))}
                     <p>
-                      {t.rich("web.agents.disconnect.bringBack", {
-                        name,
-                        v: (chunks) => <bdi>{chunks}</bdi>,
-                      })}
+                      {isAll
+                        ? t("web.agents.disconnect.bringBackAll")
+                        : t.rich("web.agents.disconnect.bringBack", {
+                            name,
+                            v: (chunks) => <bdi>{chunks}</bdi>,
+                          })}
                     </p>
                   </>
                 ),

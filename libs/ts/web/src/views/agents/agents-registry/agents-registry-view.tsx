@@ -200,16 +200,13 @@ function RegistrySummary({
 }: RegistryCounts & { total: number }) {
   const t = useTranslations();
   const format = useFormats();
-  const agents = t("web.agents.registry.agentCount", { count: total });
   const states = [
-    ...statuses.map(({ label, count, status, who }) => {
-      const stateLabel = status
-        ? t("web.agents.registry.statusSummaryLabel", {
-            status,
-            hasWho: who ? "yes" : "no",
-            who: who ?? "",
-          })
-        : `${label.charAt(0).toLowerCase()}${label.slice(1)}`;
+    ...statuses.map(({ count, status, who }) => {
+      const stateLabel = t("web.agents.registry.statusSummaryLabel", {
+        status: status ?? "idle",
+        hasWho: who ? "yes" : "no",
+        who: who ?? "",
+      });
       return t("web.agents.registry.statusSummary", {
         count: format.number(count),
         label: stateLabel,
@@ -218,7 +215,7 @@ function RegistrySummary({
     ...(disconnected
       ? [
           t("web.agents.registry.disconnectedLast30Days", {
-            count: format.number(disconnected),
+            count: disconnected,
           }),
         ]
       : []),
@@ -230,12 +227,10 @@ function RegistrySummary({
           items={[
             sponsors
               ? t("web.agents.registry.agentsRunByPeople", {
-                  agents,
-                  people: t("web.agents.registry.personCount", {
-                    count: sponsors,
-                  }),
+                  agents: total,
+                  sponsors,
                 })
-              : agents,
+              : t("web.agents.registry.agentCount", { count: total }),
             ...vendors.map(({ label, count }) =>
               t("web.agents.registry.vendorCount", {
                 label,
@@ -253,8 +248,6 @@ function RegistrySummary({
     </div>
   );
 }
-
-const menuIds = ["sponsor", "vendor", "space", "status", "connection"] as const;
 
 function RegistryFiltersBar({
   options,
@@ -281,31 +274,31 @@ function RegistryFiltersBar({
   const [open, setOpen] = useState(false);
   const menus = [
     {
-      id: menuIds[0],
+      id: "sponsor",
       label: t("web.agents.registry.filterSponsor"),
       any: t("web.agents.registry.filterSponsorAny"),
       search: t("web.agents.registry.filterSponsorSearch"),
     },
     {
-      id: menuIds[1],
+      id: "vendor",
       label: t("web.agents.registry.filterVendor"),
       any: t("web.agents.registry.filterVendorAny"),
       search: undefined,
     },
     {
-      id: menuIds[2],
+      id: "space",
       label: t("web.agents.registry.filterSpace"),
       any: t("web.agents.registry.filterSpaceAny"),
       search: t("web.agents.registry.filterSpaceSearch"),
     },
     {
-      id: menuIds[3],
+      id: "status",
       label: t("web.agents.registry.filterStatus"),
       any: t("web.agents.registry.filterStatusAny"),
       search: undefined,
     },
     {
-      id: menuIds[4],
+      id: "connection",
       label: t("web.agents.registry.filterConnection"),
       any: t("web.agents.registry.filterConnectionAny"),
       search: undefined,
@@ -415,7 +408,6 @@ function RegistrySpaces({
   private_spaces,
 }: Pick<RegistryAgentRecord, "spaces" | "private_spaces">) {
   const t = useTranslations();
-  const format = useFormats();
   const [all, setAll] = useState(false);
   const rest = spaces.length - shownSpaces;
   const names = (all ? spaces : spaces.slice(0, shownSpaces)).map(
@@ -429,7 +421,7 @@ function RegistrySpaces({
           {names.length > 0 && ", "}
           <bdi>
             {t("web.agents.registry.privateSpacesMore", {
-              count: format.number(private_spaces),
+              count: private_spaces,
             })}
           </bdi>
         </>
@@ -447,7 +439,7 @@ function RegistrySpaces({
             {all
               ? t("web.agents.registry.showLess")
               : t("web.agents.registry.showMore", {
-                  count: format.number(rest),
+                  count: rest,
                 })}
           </Link>
         </>
@@ -485,17 +477,33 @@ function RegistryRow({
   const lastSeen = registryLastSeenInfo(agent, asOf);
   const seen = !lastSeen
     ? undefined
-    : lastSeen.kind === "yesterday"
-      ? t("web.agents.registry.seenYesterday")
+    : "yesterday" in lastSeen
+      ? t("web.agents.registry.seen", { yesterday: "yes", time: "" })
       : t("web.agents.registry.seen", {
+          yesterday: "no",
           time:
-            lastSeen.kind === "day"
-              ? registryDate(lastSeen.at, format)
-              : lastSeen.kind === "now"
-                ? format.ago(0)
-                : format.ago(lastSeen.minutes),
+            "day" in lastSeen
+              ? registryDate(lastSeen.day, format)
+              : format.ago(lastSeen.minutes),
         });
   const date = disconnected && registryDate(disconnected.at, format);
+  const disconnectedLabel =
+    disconnected &&
+    (disconnected.by === viewerId || disconnected.actor
+      ? t("web.agents.registry.disconnected", {
+          actor:
+            disconnected.by === viewerId
+              ? "you"
+              : (disconnected.actor?.kind ?? "unknown"),
+          name:
+            disconnected.actor?.kind === "person"
+              ? `\u2068${disconnected.actor.name}\u2069`
+              : "",
+          brand: t("brand"),
+          hasDate: date ? "yes" : "no",
+          date: date ?? "",
+        })
+      : undefined);
   const { object, state } = agentRegistryStatus(agent.status);
   const placed = spaces.length > 0 || private_spaces > 0;
   const since =
@@ -550,14 +558,13 @@ function RegistryRow({
             state={registryStatus(agent)}
             status={
               disconnected ? (
-                <Separated
-                  items={[
-                    disconnected.by === viewerId
-                      ? t("web.agents.registry.disconnectedByYou")
-                      : disconnected.reason,
-                    ...(date ? [date] : []),
-                  ]}
-                />
+                disconnectedLabel ? (
+                  disconnectedLabel
+                ) : (
+                  <Separated
+                    items={[disconnected.reason ?? "", ...(date ? [date] : [])]}
+                  />
+                )
               ) : agent.status === "idle" && !placed ? (
                 t("web.agents.registry.idleNoSpace")
               ) : (
@@ -869,9 +876,7 @@ function RegistryScope({
                 unanswered === ready.agents.length
                   ? t("web.agents.registry.noAnswer")
                   : t("web.agents.registry.noAnswerFor", {
-                      count: t("web.agents.registry.agentCount", {
-                        count: unanswered,
-                      }),
+                      count: unanswered,
                     }),
               ]
             : []),
@@ -887,9 +892,7 @@ function RegistryScope({
       labels={{
         cleared: disconnected
           ? t("web.agents.registry.agentsDisconnected", {
-              count: t("web.agents.registry.agentCount", {
-                count: disconnected,
-              }),
+              count: disconnected,
             })
           : t("web.agents.registry.selectionCleared"),
       }}

@@ -39,6 +39,7 @@ import {
   type RegistryAgentRecord,
   type RegistryChoices,
   type RegistryCounts,
+  type RegistryDisconnectActor,
   type RegistryDisconnection,
   type RegistryPastRequest,
 } from "../../views/agents/agents-registry/model";
@@ -192,7 +193,7 @@ function statusDisplay(
     case "waiting_on_you":
       return {
         status: "Waiting on you",
-        statusLabel: t?.("web.agents.myAgents.statusWaitingOnYou"),
+        statusLabel: t?.("web.agents.myAgents.waitingOnYou"),
       };
     case "failed":
       return {
@@ -278,12 +279,12 @@ function connectionDisplay(
     case "needs_sign_in":
       return {
         connection: "expired",
-        connectionLabel: t?.("web.agents.myAgents.connectionNeedsSignIn"),
+        connectionLabel: t?.("web.agents.myAgents.needsSignIn"),
       };
     case "reads_only":
       return {
         connection: "read-only",
-        connectionLabel: t?.("web.agents.myAgents.connectionReadsOnly"),
+        connectionLabel: t?.("web.agents.myAgents.readsOnly"),
       };
     case "unused":
       return {
@@ -351,13 +352,27 @@ function lineDisplay(
   return t("web.agents.myAgents.lineNoTasksYet");
 }
 
-function disconnectActorSummary(
+type DisconnectReasonCode =
+  | "removed"
+  | "left"
+  | "account_deleted"
+  | "you"
+  | "person"
+  | "admin"
+  | "product"
+  | "unknown";
+
+function disconnectActorInfo(
   ending: NonNullable<ListedAgent["disconnected"]>,
   viewerId: string | undefined,
   facts: AgentPageFacts | undefined,
-  t: Translate,
   peopleById?: ReadonlyMap<string, Pick<Person, "id" | "name">>,
-): { by: string | null; label: string; registryReason: string } {
+): {
+  by: string | null;
+  reasonCode: DisconnectReasonCode;
+  name?: string;
+  registryActor: RegistryDisconnectActor;
+} {
   const actorName = ending.actor
     ? (facts?.actorNames[ending.actor] ??
       peopleById?.get(ending.actor)?.name.trim())
@@ -366,104 +381,79 @@ function disconnectActorSummary(
     case "removed":
       return {
         by: null,
-        label: t("web.agents.registry.sponsorRemoved"),
-        registryReason: t("web.agents.registry.disconnectedByLorebay", {
-          brand: t("brand"),
-        }),
+        reasonCode: "removed",
+        registryActor: { kind: "product" },
       };
     case "left":
       return {
         by: null,
-        label: t("web.agents.registry.sponsorLeft"),
-        registryReason: t("web.agents.registry.disconnectedByLorebay", {
-          brand: t("brand"),
-        }),
+        reasonCode: "left",
+        registryActor: { kind: "product" },
       };
     case "account_deleted":
       return {
         by: null,
-        label: t("web.agents.registry.sponsorAccountDeleted"),
-        registryReason: t("web.agents.registry.disconnectedByLorebay", {
-          brand: t("brand"),
-        }),
+        reasonCode: "account_deleted",
+        registryActor: { kind: "product" },
       };
     case "disconnected":
       if (viewerId && ending.actor === viewerId) {
         return {
           by: viewerId,
-          label: t("web.agents.registry.byYou"),
-          registryReason: t("web.agents.registry.disconnectedByYou"),
+          reasonCode: "you",
+          registryActor: { kind: "you" },
         };
       }
       if (actorName) {
         return {
           by: ending.actor,
-          label: t("web.agents.registry.byPerson", {
-            name: `\u2068${actorName}\u2069`,
-          }),
-          registryReason: t("web.agents.registry.disconnectedByPerson", {
-            name: `\u2068${actorName}\u2069`,
-          }),
+          reasonCode: "person",
+          name: actorName,
+          registryActor: { kind: "person", name: actorName },
         };
       }
       return ending.actor
         ? {
             by: ending.actor,
-            label: t("web.agents.registry.byAdmin"),
-            registryReason: t("web.agents.registry.disconnectedByAdmin"),
+            reasonCode: "admin",
+            registryActor: { kind: "admin" },
           }
         : {
             by: ending.actor,
-            label: t("web.agents.registry.byLorebay", { brand: t("brand") }),
-            registryReason: t("web.agents.registry.disconnectedByLorebay", {
-              brand: t("brand"),
-            }),
+            reasonCode: "product",
+            registryActor: { kind: "product" },
           };
     default:
       return actorName
         ? {
             by: ending.actor,
-            label: t("web.agents.registry.byPerson", {
-              name: `\u2068${actorName}\u2069`,
-            }),
-            registryReason: t("web.agents.registry.disconnectedByPerson", {
-              name: `\u2068${actorName}\u2069`,
-            }),
+            reasonCode: "person",
+            name: actorName,
+            registryActor: { kind: "person", name: actorName },
           }
         : {
             by: ending.actor,
-            label: t("web.agents.registry.disconnected"),
-            registryReason: t("web.agents.registry.disconnected"),
+            reasonCode: "unknown",
+            registryActor: { kind: "unknown" },
           };
   }
-}
-
-function disconnectSummary(
-  ending: NonNullable<ListedAgent["disconnected"]>,
-  viewerId: string | undefined,
-  facts: AgentPageFacts | undefined,
-  t: Translate,
-): string {
-  return disconnectActorSummary(ending, viewerId, facts, t).label;
 }
 
 export function registryDisconnection(
   ending: NonNullable<ListedAgent["disconnected"]>,
   viewerId: string | undefined,
   facts: AgentPageFacts | undefined,
-  t: Translate,
   peopleById?: ReadonlyMap<string, Pick<Person, "id" | "name">>,
 ): RegistryDisconnection {
-  const { by, registryReason } = disconnectActorSummary(
+  const { by, registryActor } = disconnectActorInfo(
     ending,
     viewerId,
     facts,
-    t,
     peopleById,
   );
   return {
     by,
-    reason: registryReason,
+    actor: registryActor,
     at: ending.at,
   };
 }
@@ -475,16 +465,6 @@ export type RegistryQuery = {
   vendor?: AgentVendorCode;
   space?: string;
   q: string;
-};
-
-const registryStatusLabels: Record<AgentStatusCode, string> = {
-  waiting_on_you: "Waiting on you",
-  failed: "Failed",
-  quiet: "Quiet",
-  waiting_on: "Waiting",
-  blocked: "Blocked by a task",
-  working: "Working",
-  idle: "Idle",
 };
 
 export function registryQuery(
@@ -592,15 +572,15 @@ export function registryRow(
     last_used_at: item.last_used_at ?? null,
     sign_ins: item.sign_ins.map(({ last_used_at }) => ({ last_used_at })),
     disconnected: item.disconnected
-      ? registryDisconnection(item.disconnected, viewerId, facts, t, peopleById)
+      ? registryDisconnection(item.disconnected, viewerId, facts, peopleById)
       : null,
   };
 }
 
 export function registryCountsFromPage(
-  counts?: AgentCounts,
-  disconnected?: number,
-  t?: Translate,
+  counts: AgentCounts | undefined,
+  disconnected: number | undefined,
+  t: Translate,
 ): RegistryCounts {
   if (!counts) return disconnected !== undefined ? { disconnected } : {};
   const sponsors = counts.sponsor ? Object.keys(counts.sponsor).length : 0;
@@ -621,9 +601,7 @@ export function registryCountsFromPage(
     return count > 0
       ? [
           {
-            label: t
-              ? t("web.agents.registry.statusLabel", { status: state })
-              : registryStatusLabels[state],
+            label: t("web.agents.registry.statusLabel", { status: state }),
             count,
             status: state,
           },
@@ -728,7 +706,7 @@ export function pastRequest(
   const { resolution } = item;
   const verb =
     operationVerb(resolution.decision) ??
-    (resolution.outcome.trim() || t("web.agents.registry.resolved"));
+    (resolution.outcome.trim() || "Resolved");
   const title =
     item.target?.title ??
     spaceOnlyTarget(t, item.space?.id ?? "", item.asker.name, "Approval").title;
@@ -737,12 +715,12 @@ export function pastRequest(
     kind: item.kind,
     state: resolvedRequestStates.has(item.state) ? "resolved" : item.state,
     title,
-    decision: resolution.by?.name
-      ? t("web.agents.registry.decisionBy", {
-          verb,
-          name: `\u2068${resolution.by.name}\u2069`,
-        })
-      : verb,
+    decision: t("web.agents.registry.decisionBy", {
+      verb: verb.replaceAll(" ", "_"),
+      fallback: verb,
+      hasName: resolution.by?.name ? "yes" : "no",
+      name: resolution.by?.name ? `\u2068${resolution.by.name}\u2069` : "",
+    }),
     ...(item.space ? { spaceId: item.space.id } : {}),
     ...(item.short_link ? { href: item.short_link } : {}),
   };
@@ -836,7 +814,6 @@ export function agentRow(
   item: ListedAgent,
   options: {
     nowMs: number;
-    timeZone: string;
     viewerId?: string;
     namespaceSlug: string;
     webBase: string;
@@ -908,13 +885,17 @@ export function agentRow(
 
   if (!item.disconnected || !t || !format) return { record };
 
-  const who = disconnectSummary(item.disconnected, viewerId, facts, t);
+  const actor = disconnectActorInfo(item.disconnected, viewerId, facts);
   const when = sentenceAge(item.disconnected.at, nowMs, format, t);
   return {
     record,
-    historyLine: when
-      ? t("web.agents.myAgents.historyLine", { who, when })
-      : who,
+    historyLine: t("web.agents.myAgents.historyLine", {
+      actor: actor.reasonCode,
+      name: actor.name ? `\u2068${actor.name}\u2069` : "",
+      brand: t("brand"),
+      hasWhen: when ? "yes" : "no",
+      when,
+    }),
   };
 }
 
@@ -971,7 +952,7 @@ export function agentFilters(
       options: [
         {
           value: "waiting_on_you",
-          label: t("web.agents.myAgents.statusWaitingOnYou"),
+          label: t("web.agents.myAgents.waitingOnYou"),
           count: statusCounts?.waiting_on_you,
         },
         {
@@ -1026,7 +1007,7 @@ export function agentFilters(
         },
         {
           value: "needs_sign_in",
-          label: t("web.agents.myAgents.connectionNeedsSignIn"),
+          label: t("web.agents.myAgents.needsSignIn"),
         },
         {
           value: "waiting_for_ok",
@@ -1035,7 +1016,7 @@ export function agentFilters(
         { value: "unused", label: t("web.agents.myAgents.connectionUnused") },
         {
           value: "reads_only",
-          label: t("web.agents.myAgents.connectionReadsOnly"),
+          label: t("web.agents.myAgents.readsOnly"),
         },
         {
           value: "disconnected",
@@ -1089,19 +1070,23 @@ function signInPostsLine(
   sponsor: string | null,
   t: Translate,
 ): string {
-  const owner = sponsor
-    ? `\u2068${sponsor}\u2069`
-    : t("web.agents.myAgents.you");
-  const where = signIn.posts
-    ? t("web.agents.myAgents.postsShared")
-    : t("web.agents.myAgents.postsOnlyTo", { owner });
-  const source =
-    signIn.posts_set_by === "tool"
-      ? t("web.agents.myAgents.postsSetByTool")
-      : signIn.posts_set_by === "person"
-        ? t("web.agents.myAgents.postsSetByPerson", { owner })
-        : "";
-  return `${where}${source}`;
+  const sponsorKind =
+    sponsor === null
+      ? "you"
+      : sponsor === "its_sponsor"
+        ? "its_sponsor"
+        : "person";
+  return t("web.agents.myAgents.postsLine", {
+    shared: signIn.posts ? "yes" : "no",
+    sponsor: sponsorKind,
+    owner: sponsor && sponsor !== "its_sponsor" ? `\u2068${sponsor}\u2069` : "",
+    setBy:
+      signIn.posts_set_by === "tool"
+        ? "tool"
+        : signIn.posts_set_by === "person"
+          ? "person"
+          : "none",
+  });
 }
 
 function pluginToolForSignIn(signIn: AgentSignIn): PluginTool {
@@ -1132,7 +1117,6 @@ export function agentDetail(
   detail: AgentDetail,
   options: {
     nowMs: number;
-    timeZone: string | null;
     viewerId: string;
     namespaceSlug: string;
     webBase: string;
@@ -1142,14 +1126,8 @@ export function agentDetail(
   },
 ): { record: AgentViewRecord; isSponsor: boolean } {
   const { nowMs, viewerId, facts, t, format } = options;
-  const timeZone = options.timeZone ?? "UTC";
   const isSponsor = detail.sponsor === viewerId;
-  const { record: baseRow } = agentRow(detail, {
-    ...options,
-    timeZone,
-    t,
-    format,
-  });
+  const { record: baseRow } = agentRow(detail, options);
   const disconnected = detail.disconnected !== null;
   const joined = formatJoinedDate(detail.joined_at, nowMs, format);
 
@@ -1172,17 +1150,21 @@ export function agentDetail(
         (parseIsoMs(a.ending?.at ?? a.created_at) ?? 0),
     );
 
-  const disconnectedWho = detail.disconnected
-    ? disconnectSummary(detail.disconnected, viewerId, facts, t)
+  const disconnectedActor = detail.disconnected
+    ? disconnectActorInfo(detail.disconnected, viewerId, facts)
     : undefined;
   const disconnectedWhen = detail.disconnected
     ? sentenceAge(detail.disconnected.at, nowMs, format, t)
-    : undefined;
-  const disconnectedNote = detail.disconnected
+    : "";
+  const disconnectedNote = disconnectedActor
     ? t("web.agents.myAgents.disconnectedNote", {
+        actor: disconnectedActor.reasonCode,
+        name: disconnectedActor.name
+          ? `\u2068${disconnectedActor.name}\u2069`
+          : "",
+        brand: t("brand"),
         hasWhen: disconnectedWhen ? "yes" : "no",
-        who: disconnectedWho ?? "",
-        when: disconnectedWhen ?? "",
+        when: disconnectedWhen,
       })
     : undefined;
 
@@ -1208,9 +1190,7 @@ export function agentDetail(
       : t("web.agents.myAgents.neverUsed");
     const posts = signInPostsLine(
       signIn,
-      isSponsor
-        ? null
-        : detail.sponsor_name?.trim() || t("web.agents.myAgents.itsSponsor"),
+      isSponsor ? null : detail.sponsor_name?.trim() || "its_sponsor",
       t,
     );
     const sharedWith = signIn.agents
@@ -1247,21 +1227,27 @@ export function agentDetail(
   });
 
   const signInHistory = endedSignIns.map((signIn) => {
-    const who = signIn.ending
-      ? disconnectSummary(signIn.ending, viewerId, facts, t)
-      : t("web.agents.registry.disconnected");
+    const actor = signIn.ending
+      ? disconnectActorInfo(signIn.ending, viewerId, facts)
+      : undefined;
     const when = signIn.ending
       ? sentenceAge(signIn.ending.at, nowMs, format, t)
       : "";
     const used = signIn.last_used_at
-      ? t("web.agents.myAgents.lastUsedSummary", {
-          age: sentenceAge(signIn.last_used_at, nowMs, format, t),
-        })
-      : t("web.agents.myAgents.neverUsed");
+      ? sentenceAge(signIn.last_used_at, nowMs, format, t)
+      : "";
     return {
       id: signIn.id,
       name: signIn.tool.name,
-      detail: format.list([who, when, used].filter(Boolean), "dot"),
+      detail: t("web.agents.myAgents.signInHistoryDetail", {
+        actor: actor?.reasonCode ?? "unknown",
+        name: actor?.name ? `\u2068${actor.name}\u2069` : "",
+        brand: t("brand"),
+        hasWhen: when ? "yes" : "no",
+        when,
+        hasUsed: used ? "yes" : "no",
+        used,
+      }),
     };
   });
 

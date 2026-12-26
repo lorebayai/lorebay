@@ -192,7 +192,6 @@ export function useAgentDisconnect({
   onReceipt: (message: string) => void;
 }) {
   const t = useTranslations();
-  const format = useFormats();
   const [selection, setSelection] = useState<DisconnectSelection>();
   const busy = useRef(false);
   const remainingAll = useRef<readonly AgentTarget[]>([]);
@@ -458,15 +457,14 @@ export function useAgentDisconnect({
           await reloadRoster().catch(() => undefined);
 
           if (refused.length > 0) {
-            const failedList = format.list(
-              refused.map(({ target, detail }) =>
+            const failedList = refused
+              .map(({ target, detail }) =>
                 t("web.agents.disconnect.failedListItem", {
                   name: `\u2068${target.name}\u2069`,
                   detail,
                 }),
-              ),
-              "comma",
-            );
+              )
+              .join("; ");
             const message =
               succeededIds.size > 0
                 ? t("web.agents.disconnect.disconnectedPartial", {
@@ -503,7 +501,6 @@ export function useAgentDisconnect({
     }
   }, [
     close,
-    format,
     namespaceId,
     namespaceName,
     onReceipt,
@@ -625,24 +622,24 @@ export function useAgentDisconnect({
 function formatStopTasks(
   t: Translate,
   format: Formats,
+  kind: "working" | "planned",
   count: number,
   entries: readonly { key: string }[],
-  label: string,
 ): string {
   const keys = entries.map(({ key }) => key);
-  if (!keys.length) return label;
-  const hidden = count - keys.length;
-  const keyList = format.list(keys, "comma");
-  return hidden > 0
-    ? t("web.agents.disconnect.stopTasksPrivate", {
-        label,
-        keys: keyList,
-        hidden: format.number(hidden),
-      })
-    : t("web.agents.disconnect.stopTasks", {
-        label,
-        keys: keyList,
-      });
+  const hidden = Math.max(0, count - keys.length);
+  return t(
+    kind === "working"
+      ? "web.agents.disconnect.stopWorkingTasks"
+      : "web.agents.disconnect.stopPlannedTasks",
+    {
+      count,
+      hasKeys: keys.length > 0 ? "yes" : "no",
+      keys: keys.length > 0 ? format.list(keys, "comma") : "",
+      hasHidden: hidden > 0 ? "yes" : "no",
+      hidden,
+    },
+  );
 }
 
 function registryStops(
@@ -678,11 +675,9 @@ function registryStops(
       formatStopTasks(
         t,
         format,
+        "working",
         effects.working_tasks,
         effects.canceled_task_keys,
-        t("web.agents.disconnect.stopWorking", {
-          count: effects.working_tasks,
-        }),
       ),
     );
   }
@@ -691,11 +686,9 @@ function registryStops(
       formatStopTasks(
         t,
         format,
+        "planned",
         effects.planned_assignments,
         effects.returned_task_keys,
-        t("web.agents.disconnect.stopPlanned", {
-          count: effects.planned_assignments,
-        }),
       ),
     );
   }
@@ -807,10 +800,10 @@ export function useRegistryDisconnect({
             results.push({
               id: target.id,
               disconnected: ending
-                ? registryDisconnection(ending, viewerId, undefined, t)
+                ? registryDisconnection(ending, viewerId, undefined)
                 : {
                     by: viewerId,
-                    reason: t("web.agents.registry.disconnectedByYou"),
+                    actor: { kind: "you" },
                     at: new Date().toISOString(),
                   },
             });

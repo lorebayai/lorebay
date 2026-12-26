@@ -114,7 +114,6 @@ export default function AgentClient({
   managedSpaceIds,
   rejoinSpaceId,
   nowMs,
-  timeZone,
   backHref: initialBackHref,
   agentViewLines,
 }: {
@@ -128,7 +127,7 @@ export default function AgentClient({
   managedSpaceIds: readonly string[];
   rejoinSpaceId?: string;
   nowMs: number;
-  timeZone: string | null;
+  timeZone?: string | null;
   backHref?: string;
   agentViewLines?: ReactNode;
 }) {
@@ -408,7 +407,6 @@ export default function AgentClient({
 
   const mapped = agentDetail(detail, {
     nowMs,
-    timeZone,
     viewerId,
     namespaceSlug: namespace.slug,
     webBase,
@@ -468,7 +466,7 @@ export default function AgentClient({
     options: canAct
       ? [
           {
-            label: t("web.agents.agent.disconnectAction", {
+            label: t("web.agents.agent.disconnectActionPlain", {
               name: `\u2068${detail.name}\u2069`,
             }),
             onOpen: () => {
