@@ -51,15 +51,7 @@ pub(super) async fn run(
             yes,
             quote,
             no_wait,
-        } => {
-            let (space, goal) = goal_named(store, &target).await?;
-            confirm(
-                (&space, &goal),
-                None,
-                (yes, quote.as_deref(), mode, no_wait),
-            )
-            .await
-        }
+        } => confirm_named(store, &target, (yes, quote.as_deref(), mode, no_wait)).await,
         GoalCommand::NotYet {
             target,
             reason,
@@ -99,6 +91,15 @@ pub(super) async fn run(
             version,
         } => show(store, space.as_deref(), &goal, version).await,
     }
+}
+
+async fn confirm_named(
+    store: &Store,
+    target: &GoalReference,
+    choice: (bool, Option<&str>, OutputMode, bool),
+) -> Result<Outcome> {
+    let (space, goal) = goal_named(store, target).await?;
+    confirm((&space, &goal), None, choice).await
 }
 
 async fn show(
