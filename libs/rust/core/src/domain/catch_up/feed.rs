@@ -383,13 +383,10 @@ pub async fn list_feed(
             .await?;
             access.shared_channel = is_shared_channel(state, handle.transaction(), caller).await?;
             let spaces = access.spaces(&filters, LIST_FEED, None).await?;
-            let space = filters
-                .space
-                .as_ref()
-                .and_then(|_| spaces.first())
-                .map(|space| space.identity.clone());
-            // Bind cursors to resolved space IDs and effective audience, never mutable slugs.
-            let (list, bound) = cursor_scope(&filters, space.as_ref(), access.shared_channel);
+            let resolved_space = filters.space.as_ref().and_then(|_| spaces.first());
+            let space = resolved_space.map(|space| space.identity.clone());
+            // Bind cursors to resolved IDs and effective audience, never mutable slugs or keys.
+            let (list, bound) = cursor_scope(&filters, resolved_space, access.shared_channel);
             let page = position.page(caller, list, &bound, limit)?;
             let mut selection = Selection::read(&access, &spaces, &filters, &page).await?;
             let Hydrated { items, words } =
@@ -429,12 +426,15 @@ async fn is_shared_channel(
 
 fn cursor_scope(
     filters: &FeedFilters,
-    space: Option<&FeedIdentity>,
+    space: Option<&FeedSpace>,
     shared_channel: bool,
 ) -> (&'static str, FeedFilters) {
     let mut bound = filters.clone();
     if let Some(resolved) = space {
-        bound.space = Some(resolved.id.to_string());
+        bound.space = Some(resolved.identity.id.to_string());
+        if let Some(goal) = resolved.goal {
+            bound.goal = Some(goal.to_string());
+        }
     }
     let list = if shared_channel {
         "feed:shared"
@@ -516,6 +516,49 @@ pub(super) async fn check_people_filters(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod cursor_tests {
+    use super::*;
+
+    #[test]
+    fn cursor_scope_normalizes_space_and_goal_ids() {
+        let space_id = Uuid::now_v7();
+        let goal_id = Uuid::now_v7();
+        let space = FeedSpace {
+            identity: FeedIdentity {
+                id: space_id,
+                slug: "alpha".into(),
+                name: "Alpha".into(),
+            },
+            token: "tok".into(),
+            members: true,
+            history: true,
+            requests: true,
+            joined_at: None,
+            goal: Some(goal_id),
+        };
+        let by_key = FeedFilters {
+            space: Some("alpha".into()),
+            goal: Some("G-1".into()),
+            ..Default::default()
+        };
+        let by_id = FeedFilters {
+            space: Some(space_id.to_string()),
+            goal: Some(goal_id.to_string()),
+            ..Default::default()
+        };
+        let (list_key, bound_key) = cursor_scope(&by_key, Some(&space), false);
+        let (list_id, bound_id) = cursor_scope(&by_id, Some(&space), false);
+        assert_eq!(list_key, list_id);
+        assert_eq!(bound_key.space, bound_id.space);
+        assert_eq!(bound_key.goal, bound_id.goal);
+        assert_eq!(
+            bound_key.goal.as_deref(),
+            Some(goal_id.to_string()).as_deref()
+        );
+    }
 }
 
 fn finish_page(

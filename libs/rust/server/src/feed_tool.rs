@@ -123,16 +123,17 @@ struct ChangeAbout {
     link: Option<String>,
 }
 
+#[derive(Clone, Debug)]
 struct ResolvedCall {
     period_word: String,
     range: FeedPeriodRange,
     person_filter: Option<Uuid>,
     filters: FeedFilters,
     position: FeedPosition,
-    scoped_space: bool,
-    filtered: bool,
 }
 
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 struct ShapeContext<'a> {
     web_base: &'a str,
     namespace_slug: &'a str,
@@ -193,6 +194,8 @@ async fn call(
     limits: FeedToolLimits,
 ) -> anyhow::Result<Value> {
     let resolved = resolve_call(state, &caller, value, limits).await?;
+    let scoped_space = resolved.filters.space.is_some();
+    let filtered = scoped_space || resolved.person_filter.is_some();
     let page = list_feed(
         &state.library,
         &caller,
@@ -203,7 +206,7 @@ async fn call(
     .await
     .map_err(|error| feed_failure(state, error))?;
     let person = sponsor_name(state, &caller).await?;
-    let other_spaces = if !resolved.scoped_space {
+    let other_spaces = if !scoped_space {
         has_other_spaces(&state.library, &caller)
             .await
             .map_err(|error| feed_failure(state, error))?
@@ -211,19 +214,19 @@ async fn call(
         false
     };
     let settings = state.library.settings();
-    let ctx = ShapeContext {
-        web_base: &settings.web_base,
-        namespace_slug: &page.namespace.slug,
-        activity_released: settings.released.contains(ACTIVITY_SURFACE),
-        time_zone: Some(resolved.range.time_zone.as_str()),
-        limits,
-    };
+    let ctx = ShapeContext::builder()
+        .web_base(settings.web_base.as_str())
+        .namespace_slug(page.namespace.slug.as_str())
+        .activity_released(settings.released.contains(ACTIVITY_SURFACE))
+        .time_zone(Some(resolved.range.time_zone.as_str()))
+        .limits(limits)
+        .build();
     let answer = build_answer(
         &page,
         &ctx,
         (&caller, &person, resolved.person_filter),
         (&resolved.period_word, &resolved.range),
-        (other_spaces, resolved.filtered),
+        (other_spaces, filtered),
     );
     Ok(serde_json::to_value(answer)?)
 }
@@ -250,8 +253,6 @@ async fn resolve_call(
     let range = period
         .range(state.clock.now().into(), time_zone.as_deref())
         .map_err(period_failure)?;
-    let scoped_space = args.space_id.is_some();
-    let filtered = scoped_space || person_filter.is_some();
     Ok(ResolvedCall {
         period_word,
         filters: FeedFilters {
@@ -268,8 +269,6 @@ async fn resolve_call(
         },
         range,
         person_filter,
-        scoped_space,
-        filtered,
     })
 }
 
@@ -380,7 +379,7 @@ fn shape_spaces(cards: &[FeedCard], ctx: &ShapeContext<'_>) -> Vec<SpaceItem> {
         if card.newest_at > entry.0.newest_at {
             entry.0.newest_at.clone_from(&card.newest_at);
         }
-        let (changes, more) = card_changes(card, ctx, &card.space.slug);
+        let (changes, more) = card_changes(card, ctx, (&card.space.slug, &space_link));
         let key = (card.record.kind.clone(), card.record.id.clone());
         let item = entry.1.entry(key).or_insert_with(|| RecordItem {
             kind: card.record.kind.clone(),
@@ -420,7 +419,7 @@ fn shape_spaces(cards: &[FeedCard], ctx: &ShapeContext<'_>) -> Vec<SpaceItem> {
 fn card_changes(
     card: &FeedCard,
     ctx: &ShapeContext<'_>,
-    space_slug: &str,
+    (space_slug, space_link): (&str, &str),
 ) -> (Vec<ChangeItem>, usize) {
     let mut leaves = Vec::new();
     flatten_lines(&card.lines, &mut leaves);
@@ -430,7 +429,7 @@ fn card_changes(
     let more = card.count.saturating_sub(kept);
     let changes = leaves
         .into_iter()
-        .map(|leaf| shape_change(leaf, ctx, space_slug))
+        .map(|leaf| shape_change(leaf, ctx, (&card.record.kind, space_slug, space_link)))
         .collect();
     (changes, more)
 }
@@ -445,7 +444,7 @@ fn flatten_lines<'a>(lines: &'a [FeedLine], out: &mut Vec<&'a FeedLine>) {
     }
 }
 
-fn shape_change(line: &FeedLine, ctx: &ShapeContext<'_>, space_slug: &str) -> ChangeItem {
+fn shape_change(line: &FeedLine, ctx: &ShapeContext<'_>, target: (&str, &str, &str)) -> ChangeItem {
     let (who, who_kind, who_id, sponsor, for_id) = match &line.actor {
         Some(actor) => (
             Some(actor.name.clone()),
@@ -465,30 +464,38 @@ fn shape_change(line: &FeedLine, ctx: &ShapeContext<'_>, space_slug: &str) -> Ch
         what: truncate_chars(&line.text, ctx.limits.text),
         at: FeedPeriod::format_rfc3339_local(&line.at, ctx.time_zone),
         at_utc: line.at.clone(),
-        about: pick_about(&line.records, ctx, space_slug),
+        about: pick_about(&line.records, ctx, target),
     }
 }
 
 fn pick_about(
     records: &[FeedRecord],
     ctx: &ShapeContext<'_>,
-    space_slug: &str,
+    (parent_kind, space_slug, space_link): (&str, &str, &str),
 ) -> Option<ChangeAbout> {
     let record = records
         .iter()
         .find(|record| record.kind == "knowledge")
-        .or_else(|| records.iter().find(|record| record.kind == "request"))?;
-    let fallback_link = if record.kind == "knowledge" {
-        record.path.as_deref().and_then(|path| {
+        .or_else(|| records.iter().find(|record| record.kind == "request"))
+        .or_else(|| {
+            (parent_kind == "goal")
+                .then(|| records.iter().find(|record| record.kind == "task"))
+                .flatten()
+        })?;
+    let fallback_link = match record.kind.as_str() {
+        "knowledge" => record.path.as_deref().and_then(|path| {
             let parts: Vec<&str> = path.split('/').collect();
             encoded_record_url(
                 ctx.web_base,
                 &[ctx.namespace_slug, space_slug, "knowledge"],
                 &parts,
             )
-        })
-    } else {
-        None
+        }),
+        "task" => record
+            .key
+            .as_deref()
+            .map(|key| format!("{space_link}/tasks/{key}")),
+        _ => None,
     };
     let link = record.short_link.clone().or(fallback_link);
     Some(ChangeAbout {
@@ -632,13 +639,13 @@ mod tests {
 
     #[test]
     fn sorts_by_utc_across_seconds_and_dst_fallback_without_propagating_fold_text() {
-        let ctx = ShapeContext {
-            web_base: "http://127.0.0.1:8080",
-            namespace_slug: "team",
-            activity_released: true,
-            time_zone: Some("Europe/Berlin"),
-            limits: FeedToolLimits::default(),
-        };
+        let ctx = ShapeContext::builder()
+            .web_base("http://127.0.0.1:8080")
+            .namespace_slug("team")
+            .activity_released(true)
+            .time_zone(Some("Europe/Berlin"))
+            .limits(FeedToolLimits::default())
+            .build();
         let mut fold = line(
             "Edited Guide · replaced an earlier version",
             "2026-10-25T01:15:00.000Z",
@@ -680,6 +687,63 @@ mod tests {
         assert_eq!(
             texts,
             vec!["Wrote Guide", "Started", "Finished", "Edited Guide"]
+        );
+    }
+
+    #[test]
+    fn keeps_task_identity_on_goal_cards_with_knowledge_precedence() {
+        let ctx = ShapeContext::builder()
+            .web_base("http://127.0.0.1:8080")
+            .namespace_slug("team")
+            .activity_released(true)
+            .time_zone(Some("UTC"))
+            .limits(FeedToolLimits::default())
+            .build();
+        let task = FeedRecord {
+            kind: "task".into(),
+            id: "task-1".into(),
+            key: Some("T-1".into()),
+            path: None,
+            version: None,
+            short_link: None,
+        };
+        let knowledge = FeedRecord {
+            kind: "knowledge".into(),
+            id: "entry-1".into(),
+            key: Some("K-1".into()),
+            path: Some("guide".into()),
+            version: Some(1),
+            short_link: Some("http://127.0.0.1:8080/k/abc".into()),
+        };
+        let target = ("goal", "alpha", "http://127.0.0.1:8080/team/alpha");
+        let task_about = pick_about(&[task.clone()], &ctx, target).unwrap();
+        assert_eq!(task_about.kind, "task");
+        assert_eq!(task_about.id, "task-1");
+        assert_eq!(task_about.key.as_deref(), Some("T-1"));
+        assert_eq!(
+            task_about.link.as_deref(),
+            Some("http://127.0.0.1:8080/team/alpha/tasks/T-1")
+        );
+        let preferred = pick_about(&[task, knowledge], &ctx, target).unwrap();
+        assert_eq!(preferred.kind, "knowledge");
+        assert_eq!(
+            preferred.link.as_deref(),
+            Some("http://127.0.0.1:8080/k/abc")
+        );
+        assert!(
+            pick_about(
+                &[FeedRecord {
+                    kind: "task".into(),
+                    id: "task-1".into(),
+                    key: Some("T-1".into()),
+                    path: None,
+                    version: None,
+                    short_link: None,
+                }],
+                &ctx,
+                ("space", "alpha", "http://127.0.0.1:8080/team/alpha"),
+            )
+            .is_none()
         );
     }
 }

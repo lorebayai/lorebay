@@ -15,7 +15,7 @@ use super::feed_query::{
     live_cards, readable_changes,
 };
 use super::mapping::scopes;
-use crate::domain::goals::{GoalAgent, compute_diff, state_words, summaries};
+use crate::domain::goals::{GoalAgent, GoalConfirmation, compute_diff, state_words, summaries};
 use crate::domain::key::{KeyKind, format_key};
 use crate::domain::knowledge::{readable_entries, resolved_display_name};
 use crate::domain::live_database_now;
@@ -275,6 +275,7 @@ struct ProposalDecision {
     decline_reason: Option<String>,
     decline_duplicate_of: Option<Uuid>,
     reject_reason: Option<String>,
+    replaces_content: bool,
 }
 
 #[derive(sea_orm::FromQueryResult)]
@@ -522,12 +523,17 @@ impl Records {
         .map_err(anyhow::Error::from)?;
         self.goal_states = goals
             .into_iter()
-            .map(|goal| {
-                (
-                    goal.id,
-                    goal.finished
-                        .map_or(goal.health.reason, |finished| finished.words),
-                )
+            .filter_map(|goal| {
+                let state = if let Some(finished) = goal.finished {
+                    Some(finished.words)
+                } else if self.reader_kind == ReaderKind::SharedAgent
+                    && matches!(goal.confirmation, Some(GoalConfirmation::Label { .. }))
+                {
+                    None
+                } else {
+                    Some(goal.health.reason)
+                };
+                state.map(|state| (goal.id, state))
             })
             .collect();
         Ok(())
@@ -815,15 +821,23 @@ impl Records {
         access: &FeedAccess<'_>,
         rows: impl Iterator<Item = &'a change::Model>,
     ) -> Result<(), FeedError> {
-        let (rows, others): (Vec<_>, Vec<_>) =
-            rows.filter(|row| row.subkind == "answer").partition(|row| {
-                self.requests
-                    .get(&row.record_id)
-                    .is_some_and(|request| request.kind == "knowledge")
+        let (rows, others): (Vec<_>, Vec<_>) = rows
+            .filter(|row| matches!(row.subkind.as_str(), "answer" | "knowledge_approved"))
+            .partition(|row| {
+                row.subkind == "knowledge_approved"
+                    || self
+                        .requests
+                        .get(&row.record_id)
+                        .is_some_and(|request| request.kind == "knowledge")
             });
         let voided = voided_decisions(&self.requests, &others);
         let ids = rows
             .iter()
+            .filter_map(|row| stored_decision(row))
+            .collect::<BTreeSet<_>>();
+        let answer_ids = rows
+            .iter()
+            .filter(|row| row.subkind == "answer")
             .filter_map(|row| stored_decision(row))
             .collect::<BTreeSet<_>>();
         let proposals = load!(
@@ -838,7 +852,7 @@ impl Records {
             .into_iter()
             .filter_map(|row| row.decision_id.map(|id| (id, row)))
             .collect();
-        let missed = ids
+        let missed = answer_ids
             .into_iter()
             .filter(|id| !self.proposals_by_decision.contains_key(id))
             .chain(voided)
@@ -1183,10 +1197,24 @@ impl Records {
             "knowledge_written" => format!("Wrote {title}"),
             "knowledge_edited" => format!("Edited {title}"),
             "knowledge_restored" => format!("Restored {title}"),
-            "knowledge_rule_changed" => knowledge_rule_sentence(self.reader_kind, row, &title),
-            "knowledge_approved" => format!("Approved {title}"),
+            "knowledge_rule_changed" => {
+                knowledge_rule_sentence(self.reader_kind, &row.values, &title)
+            }
+            "knowledge_approved" => self.knowledge_approved_sentence(row, &title),
             _ => title,
         })
+    }
+
+    fn knowledge_approved_sentence(&self, row: &change::Model, title: &str) -> String {
+        if self.reader_kind == ReaderKind::Person {
+            return format!("Approved {title}");
+        }
+        let action = row.values.get("action").and_then(Value::as_str);
+        let edited = row.values.get("edited").and_then(Value::as_bool) == Some(true);
+        let replaces_content = stored_decision(row)
+            .and_then(|id| self.proposals_by_decision.get(&id))
+            .map(|proposal| proposal.replaces_content);
+        knowledge_approved_words(action, (edited, replaces_content), title)
     }
 
     fn identical_question(&self, line: &FeedLine) -> Option<(Option<Uuid>, QuestionKey)> {
@@ -1498,6 +1526,13 @@ fn proposal_decisions(
     query: sea_orm::Select<proposal::Entity>,
 ) -> sea_orm::Selector<sea_orm::SelectModel<ProposalDecision>> {
     use proposal::Column as P;
+    let replaces_content = Expr::case(
+        Expr::col(P::NewContent)
+            .is_not_null()
+            .or(Expr::col(P::NewSummary).is_not_null()),
+        true,
+    )
+    .finally(false);
     query
         .select_only()
         .columns([
@@ -1510,6 +1545,7 @@ fn proposal_decisions(
             P::DeclineDuplicateOf,
             P::RejectReason,
         ])
+        .expr_as(replaces_content, "replaces_content")
         .into_model()
 }
 
@@ -1719,15 +1755,13 @@ fn removed_task_sentence(subkind: &str) -> &'static str {
     }
 }
 
-fn knowledge_rule_sentence(reader: ReaderKind, row: &change::Model, title: &str) -> String {
+fn knowledge_rule_sentence(reader: ReaderKind, values: &Value, title: &str) -> String {
     if reader != ReaderKind::Person {
-        let before = row
-            .values
+        let before = values
             .get("before")
             .and_then(|value| value.get("rule"))
             .and_then(Value::as_bool);
-        let after = row
-            .values
+        let after = values
             .get("after")
             .and_then(|value| value.get("rule"))
             .and_then(Value::as_bool);
@@ -1738,6 +1772,22 @@ fn knowledge_rule_sentence(reader: ReaderKind, row: &change::Model, title: &str)
         }
     }
     format!("Changed rule {title}")
+}
+
+fn knowledge_approved_words(
+    action: Option<&str>,
+    (edited, replaces_content): (bool, Option<bool>),
+    title: &str,
+) -> String {
+    match (action, edited, replaces_content) {
+        (Some("create"), _, _) => format!("Approved new {title}"),
+        (Some("change"), true, _) | (Some("change"), false, Some(false)) => {
+            format!("Approved edit to {title}")
+        }
+        (Some("change"), false, _) => format!("Approved replacement of {title}"),
+        (Some("delete"), _, _) => format!("Approved removal of {title}"),
+        _ => format!("Approved {title}"),
+    }
 }
 
 fn removed_knowledge_sentence(subkind: &str) -> &'static str {
@@ -1784,7 +1834,7 @@ fn render_card(
     if pairs.is_empty() {
         return None;
     }
-    let lines = fold_approvals(pairs);
+    let lines = fold_approvals(pairs, records.reader_kind);
     Some(FeedCard {
         id: card.id,
         requested_ids: Vec::new(),
@@ -1797,7 +1847,7 @@ fn render_card(
     })
 }
 
-fn fold_approvals(pairs: Vec<(&change::Model, FeedLine)>) -> Vec<FeedLine> {
+fn fold_approvals(pairs: Vec<(&change::Model, FeedLine)>, reader: ReaderKind) -> Vec<FeedLine> {
     let answer_decisions = pairs
         .iter()
         .filter(|(row, line)| line.kind == "answer" && row.subkind == "answer")
@@ -1811,6 +1861,9 @@ fn fold_approvals(pairs: Vec<(&change::Model, FeedLine)>) -> Vec<FeedLine> {
             && answer_decisions.contains(&decision)
         {
             if let Some(&idx) = by_decision.get(&decision) {
+                if reader != ReaderKind::Person {
+                    lines[idx].text.clone_from(&line.text);
+                }
                 merge_into(&mut lines[idx], line);
                 continue;
             }
@@ -1821,6 +1874,9 @@ fn fold_approvals(pairs: Vec<(&change::Model, FeedLine)>) -> Vec<FeedLine> {
         {
             if let Some(&idx) = by_decision.get(&decision) {
                 let mut merged = line;
+                if reader != ReaderKind::Person {
+                    merged.text.clone_from(&lines[idx].text);
+                }
                 merge_into(&mut merged, lines[idx].clone());
                 lines[idx] = merged;
                 continue;
@@ -2005,39 +2061,10 @@ fn value_id(row: &change::Model, field: &str) -> Option<Uuid> {
 mod rule_tests {
     use super::*;
 
-    fn rule_row(before: bool, after: bool) -> change::Model {
-        change::Model {
-            instance_number: 1,
-            change_id: Uuid::nil(),
-            tenant_id: Uuid::nil(),
-            space_id: Uuid::nil(),
-            kind: "knowledge".into(),
-            subkind: "knowledge_rule_changed".into(),
-            values: serde_json::json!({"before": {"rule": before}, "after": {"rule": after}}),
-            task_id: None,
-            goal_id: None,
-            record_kind: "knowledge".into(),
-            record_id: Uuid::nil(),
-            version_id: None,
-            version_number: None,
-            outermost_kind: None,
-            outermost_id: None,
-            object_kind: "knowledge".into(),
-            object_id: Uuid::nil(),
-            request_id: None,
-            actor_kind: None,
-            actor_person_id: None,
-            actor_agent_id: None,
-            event_time: chrono::Utc::now().fixed_offset(),
-            card_id: Uuid::nil(),
-            write_order: 0,
-        }
-    }
-
     #[test]
     fn words_rule_direction_for_agents_and_keeps_person_words() {
-        let added = rule_row(false, true);
-        let removed = rule_row(true, false);
+        let added = serde_json::json!({"before": {"rule": false}, "after": {"rule": true}});
+        let removed = serde_json::json!({"before": {"rule": true}, "after": {"rule": false}});
         assert_eq!(
             knowledge_rule_sentence(ReaderKind::DirectAgent, &added, "Guide"),
             "Added rule Guide"
@@ -2049,6 +2076,34 @@ mod rule_tests {
         assert_eq!(
             knowledge_rule_sentence(ReaderKind::Person, &added, "Guide"),
             "Changed rule Guide"
+        );
+    }
+
+    #[test]
+    fn words_approved_knowledge_actions_for_agents() {
+        assert_eq!(
+            knowledge_approved_words(Some("create"), (false, Some(true)), "Guide"),
+            "Approved new Guide"
+        );
+        assert_eq!(
+            knowledge_approved_words(Some("change"), (false, Some(true)), "Guide"),
+            "Approved replacement of Guide"
+        );
+        assert_eq!(
+            knowledge_approved_words(Some("change"), (false, Some(false)), "Guide"),
+            "Approved edit to Guide"
+        );
+        assert_eq!(
+            knowledge_approved_words(Some("change"), (true, None), "Guide"),
+            "Approved edit to Guide"
+        );
+        assert_eq!(
+            knowledge_approved_words(Some("delete"), (false, None), "Guide"),
+            "Approved removal of Guide"
+        );
+        assert_eq!(
+            knowledge_approved_words(None, (false, None), "Guide"),
+            "Approved Guide"
         );
     }
 }

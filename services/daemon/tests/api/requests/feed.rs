@@ -437,15 +437,15 @@ async fn list_feed_mcp_pages_with_cursor_and_counts_omitted_nested_fold_changes(
     .await;
     let owner = server.tokens().await;
     let (_, _, agent) = join_harbor_two_spaces(&server, &owner).await;
-    let _other = create(&server, &agent, "alpha", "Other card").await;
-    seed_guide_versions(&server, &owner, "beta", 6).await;
+    let parent = create(&server, &agent, "alpha", "Parent task").await;
+    let child = seed_nested_fold_task(&server, &owner, &agent, &parent).await;
     let first = wait_for_mcp_feed(&server, &agent, json!({"period": "today"}), |value| {
         value["next_cursor"].is_string()
             && value["spaces"].as_array().is_some_and(|s| {
                 s.iter().any(|sp| {
                     sp["items"].as_array().is_some_and(|i| {
                         i.iter()
-                            .any(|it| it["more_changes"].as_u64().is_some_and(|n| n >= 2))
+                            .any(|it| it["id"] == child && it["more_changes"].as_u64() == Some(1))
                     })
                 })
             })
@@ -454,13 +454,7 @@ async fn list_feed_mcp_pages_with_cursor_and_counts_omitted_nested_fold_changes(
     let item = &first["spaces"][0]["items"][0];
     let changes = item["changes"].as_array().unwrap();
     assert_eq!(changes.len(), 5, "{first}");
-    assert_eq!(item["more_changes"], 2, "{first}");
-    assert!(
-        !changes.iter().any(|c| c["what"]
-            .as_str()
-            .is_some_and(|t| t.starts_with("Wrote ") && t.contains("replaced an earlier version"))),
-        "initial write must not carry replacement suffix: {first}"
-    );
+    assert_eq!(item["more_changes"], 1, "{first}");
     assert!(
         first["notes"].to_string().contains("more_changes"),
         "{first}"
@@ -478,30 +472,73 @@ async fn list_feed_mcp_pages_with_cursor_and_counts_omitted_nested_fold_changes(
     server.stop().await;
 }
 
-async fn seed_guide_versions(server: &Server, owner: &Value, space: &str, versions: i64) {
-    let entry_path = format!("{}/knowledge", namespace_space_path(space));
-    let created_res = request(
+async fn seed_nested_fold_task(
+    server: &Server,
+    owner: &Value,
+    agent: &Value,
+    parent: &Value,
+) -> String {
+    let tasks_url = format!("{}/tasks", namespace_space_path("alpha"));
+    let created = request(
         server,
-        owner,
+        agent,
         Method::POST,
-        &entry_path,
-        json!({"name":"Guide","path":"guide","summary":"Guide summary","content":"v1"}),
+        &tasks_url,
+        json!({"title": "Nested fold task", "parent": parent["task_id"]}),
     )
     .await;
-    assert_eq!(created_res.status(), StatusCode::CREATED);
-    let created: Value = created_res.json().await.unwrap();
-    let entry_id = created["id"].as_str().unwrap();
-    for version in 2..=versions {
-        let res = request(
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let task: Value = created.json().await.unwrap();
+    let key = task["task_id"].as_str().unwrap().to_owned();
+    let path = format!("{tasks_url}/{key}");
+    for (version, headline) in [(1, "First pass"), (2, "Second pass")] {
+        let claimed = request(
             server,
-            owner,
-            Method::PATCH,
-            &format!("{}/knowledge/{entry_id}", namespace_space_path(space)),
-            json!({"version": version - 1, "content": format!("v{version}")}),
+            agent,
+            Method::POST,
+            &format!("{path}/claim"),
+            Value::Null,
         )
         .await;
-        assert!(res.status().is_success());
+        assert_eq!(claimed.status(), StatusCode::OK);
+        let finished = request(
+            server,
+            agent,
+            Method::POST,
+            &format!("{path}/finish"),
+            json!({"state": "done", "result": {"headline": headline}}),
+        )
+        .await;
+        assert_eq!(finished.status(), StatusCode::OK);
+        let state: Value = request(server, owner, Method::GET, &path, Value::Null)
+            .await
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let review_revision = state["review_revision"].as_i64().unwrap();
+        let returned = request(
+            server,
+            owner,
+            Method::POST,
+            &format!("{path}/return"),
+            json!({
+                "version": version,
+                "reason": "Try again",
+                "tag": "needs_evidence",
+                "review_revision": review_revision,
+            }),
+        )
+        .await;
+        assert_eq!(
+            returned.status(),
+            StatusCode::OK,
+            "{}",
+            returned.text().await.unwrap()
+        );
     }
+    key
 }
 
 async fn setup_shared_run(server: &Server, owner: &Value) -> (Value, Value) {
@@ -548,7 +585,7 @@ async fn setup_shared_run(server: &Server, owner: &Value) -> (Value, Value) {
 #[tokio::test]
 async fn list_feed_shared_channel_omits_requests_arrivals_and_delivery() {
     let server = Server::configured(|settings| {
-        settings["identity"]["fresh_sign_in_for"] = json!("15m");
+        settings["sign_in"]["fresh_for"] = json!("15m");
     })
     .await;
     let owner = server.tokens().await;
@@ -611,30 +648,17 @@ async fn assert_direct_feed_keeps_arrival(
 }
 
 async fn assert_shared_mcp_and_http(server: &Server, run_token: &Value) {
-    let mcp_raw = timeout(Duration::from_secs(60), async {
-        loop {
-            let reply = crate::helpers::invoke(
-                server,
-                run_token,
-                "list_feed",
-                json!({"period": "today"}),
-                crate::helpers::NEWEST_VERSION,
-            )
-            .await;
-            assert_eq!(reply["isError"], false, "{reply}");
-            if !reply["structuredContent"]["spaces"]
-                .as_array()
-                .unwrap_or(&vec![])
-                .is_empty()
-            {
-                return reply;
-            }
-            sleep(Duration::from_millis(25)).await;
-        }
-    })
-    .await
-    .expect("timed out waiting for shared-channel list_feed projection");
+    let mcp_raw = crate::helpers::invoke(
+        server,
+        run_token,
+        "list_feed",
+        json!({"period": "today"}),
+        crate::helpers::NEWEST_VERSION,
+    )
+    .await;
+    assert_eq!(mcp_raw["isError"], false, "{mcp_raw}");
     let dumped = mcp_raw.to_string();
+    assert!(dumped.contains("Shared task"), "{dumped}");
     assert!(!dumped.contains("SECRET-CHANNEL-Q"), "{dumped}");
     assert!(!dumped.contains("Arrived"), "{dumped}");
     let structured = &mcp_raw["structuredContent"];
@@ -658,6 +682,7 @@ async fn assert_shared_mcp_and_http(server: &Server, run_token: &Value) {
     assert_eq!(http_res.status(), StatusCode::OK);
     let http_body: Value = http_res.json().await.unwrap();
     let http_dumped = http_body.to_string();
+    assert!(http_dumped.contains("Shared task"), "{http_dumped}");
     assert!(!http_dumped.contains("SECRET-CHANNEL-Q"), "{http_dumped}");
     assert!(http_body.get("space_context").is_none(), "{http_body}");
     assert!(http_body.get("session_start").is_none(), "{http_body}");

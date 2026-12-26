@@ -242,75 +242,72 @@ mod tests {
         );
     }
 
+    const RANGE_CASES: &[(FeedPeriod, &str, &str, &str, &str)] = &[
+        (
+            FeedPeriod::Today,
+            "2026-12-20T23:00:00Z",
+            "2026-12-21T23:00:00Z",
+            "2026-12-21T00:00+01:00",
+            "2026-12-21T15:10+01:00",
+        ),
+        (
+            FeedPeriod::Yesterday,
+            "2026-12-19T23:00:00Z",
+            "2026-12-20T23:00:00Z",
+            "2026-12-20T00:00+01:00",
+            "2026-12-21T00:00+01:00",
+        ),
+        (
+            FeedPeriod::ThisWeek,
+            "2026-12-20T23:00:00Z",
+            "2026-12-27T23:00:00Z",
+            "2026-12-21T00:00+01:00",
+            "2026-12-21T15:10+01:00",
+        ),
+        (
+            FeedPeriod::LastWeek,
+            "2026-12-13T23:00:00Z",
+            "2026-12-20T23:00:00Z",
+            "2026-12-14T00:00+01:00",
+            "2026-12-21T00:00+01:00",
+        ),
+        (
+            FeedPeriod::ThisMonth,
+            "2026-11-30T23:00:00Z",
+            "2026-12-31T23:00:00Z",
+            "2026-12-01T00:00+01:00",
+            "2026-12-21T15:10+01:00",
+        ),
+        (
+            FeedPeriod::LastMonth,
+            "2026-10-31T23:00:00Z",
+            "2026-11-30T23:00:00Z",
+            "2026-11-01T00:00+01:00",
+            "2026-12-01T00:00+01:00",
+        ),
+        // Asked on Monday, "monday" reaches back to last Monday.
+        (
+            FeedPeriod::Weekday(Weekday::Monday),
+            "2026-12-13T23:00:00Z",
+            "2026-12-21T23:00:00Z",
+            "2026-12-14T00:00+01:00",
+            "2026-12-21T15:10+01:00",
+        ),
+        (
+            FeedPeriod::SinceDate(Date::constant(2026, 12, 1)),
+            "2026-11-30T23:00:00Z",
+            "2026-12-21T23:00:00Z",
+            "2026-12-01T00:00+01:00",
+            "2026-12-21T15:10+01:00",
+        ),
+    ];
+
     #[test]
     fn resolves_named_periods_and_weekday_on_same_day() {
         // Monday 2026-12-21 15:10+01:00 in Europe/Berlin.
         let now = utc("2026-12-21T14:10:00Z");
-        let berlin = Some("Europe/Berlin");
-        let end_now = "2026-12-21T15:10+01:00";
-        let today_end = "2026-12-20T23:00:00Z";
-        let next_day = "2026-12-21T23:00:00Z";
-        let cases = [
-            (
-                FeedPeriod::Today,
-                today_end,
-                next_day,
-                "2026-12-21T00:00+01:00",
-                end_now,
-            ),
-            (
-                FeedPeriod::Yesterday,
-                "2026-12-19T23:00:00Z",
-                today_end,
-                "2026-12-20T00:00+01:00",
-                "2026-12-21T00:00+01:00",
-            ),
-            (
-                FeedPeriod::ThisWeek,
-                today_end,
-                "2026-12-27T23:00:00Z",
-                "2026-12-21T00:00+01:00",
-                end_now,
-            ),
-            (
-                FeedPeriod::LastWeek,
-                "2026-12-13T23:00:00Z",
-                today_end,
-                "2026-12-14T00:00+01:00",
-                "2026-12-21T00:00+01:00",
-            ),
-            (
-                FeedPeriod::ThisMonth,
-                "2026-11-30T23:00:00Z",
-                "2026-12-31T23:00:00Z",
-                "2026-12-01T00:00+01:00",
-                end_now,
-            ),
-            (
-                FeedPeriod::LastMonth,
-                "2026-10-31T23:00:00Z",
-                "2026-11-30T23:00:00Z",
-                "2026-11-01T00:00+01:00",
-                "2026-12-01T00:00+01:00",
-            ),
-            // Asked on Monday, "monday" reaches back to last Monday.
-            (
-                FeedPeriod::Weekday(Weekday::Monday),
-                "2026-12-13T23:00:00Z",
-                next_day,
-                "2026-12-14T00:00+01:00",
-                end_now,
-            ),
-            (
-                FeedPeriod::SinceDate(Date::constant(2026, 12, 1)),
-                "2026-11-30T23:00:00Z",
-                next_day,
-                "2026-12-01T00:00+01:00",
-                end_now,
-            ),
-        ];
-        for (period, start, end, from, to) in cases {
-            let range = period.range(now, berlin).unwrap();
+        for &(period, start, end, from, to) in RANGE_CASES {
+            let range = period.range(now, Some("Europe/Berlin")).unwrap();
             assert_eq!(
                 (range.start, range.end),
                 (utc(start), utc(end)),

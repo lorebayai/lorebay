@@ -3648,16 +3648,62 @@ async fn assert_shared_channel_redaction(fixture: &Fixture) {
         cursor: direct.next_cursor,
         ..FeedPosition::default()
     };
-    let err = list_feed(
-        &shared,
-        &fixture.agent,
-        "team",
-        FeedFilters::default(),
-        replay,
-    )
-    .await
-    .unwrap_err();
+    assert_shared_rejects_direct_cursor(&shared, &fixture.agent, replay).await;
+}
+
+async fn assert_shared_rejects_direct_cursor(
+    shared: &LibraryState,
+    agent: &Caller,
+    replay: FeedPosition,
+) {
+    let err = list_feed(shared, agent, "team", FeedFilters::default(), replay)
+        .await
+        .unwrap_err();
     assert!(matches!(err, FeedError::Invalid("cursor", _)), "{err:?}");
+}
+
+#[tokio::test]
+async fn shared_channel_omits_goal_confirmation_label_and_keeps_check() {
+    let scenario = async |f: &Fixture| {
+        f.space().await;
+        let agent = f.agent_named(&f.person, "Harbor").await;
+        let goal = feed_goal(f, super::goals::input()).await;
+        feed_finding(f, &goal.key, "C-1", GoalVerdict::Pass).await;
+        index_goal_events(f, "finding.added", 1).await;
+        let direct = list_feed(
+            &f.state,
+            &agent,
+            "team",
+            goal_filter(&goal.key),
+            FeedPosition::default(),
+        )
+        .await
+        .unwrap();
+        let direct_state = direct.items[0].record.state.as_deref().unwrap_or("");
+        assert!(
+            direct_state.contains("confirm"),
+            "direct reader should keep confirmation label: {direct_state:?}"
+        );
+        let shared = shared_channel_state(f);
+        let page = list_feed(
+            &shared,
+            &agent,
+            "team",
+            goal_filter(&goal.key),
+            FeedPosition::default(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(page.items[0].record.state, None);
+        let lines = flat_lines(&page.items[0].lines);
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.counts.contains_key("check_changed"))
+        );
+    };
+    with_postgres(scenario).await;
+    with_sqlite(async |f, _| scenario(f).await).await;
 }
 
 async fn read_feed_json(state: &LibraryState, caller: &Caller) -> String {
