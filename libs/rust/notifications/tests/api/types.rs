@@ -1098,6 +1098,7 @@ fn unreadable_required_cases() -> &'static [(
     &[
         ("spaces.added", &["space_id"], &[]),
         ("spaces.removed", &["space_id"], &[]),
+        ("goals.changed", &["space_id", "goal_id"], &["goal_key"]),
         (
             "tasks.finished",
             &["space_id", "agent_id"],
@@ -1175,6 +1176,14 @@ fn assert_malformed_optionals_render_nothing(registry: &TypeRegistry, context: &
             .is_none(),
         "tasks.finished renders nothing for an unexpected state"
     );
+    let mut unknown_health = valid_fields("goals.changed");
+    unknown_health.insert("to".into(), json!("unknown"));
+    assert!(
+        registry
+            .render("goals.changed", &Fields(unknown_health), context)
+            .is_none(),
+        "goals.changed renders nothing for an unexpected health value"
+    );
     context.request = None;
     for key in ["requests.waiting", "requests.reminder"] {
         assert!(
@@ -1214,6 +1223,7 @@ fn valid_fields(key: &str) -> BTreeMap<String, Value> {
     };
     let mut fields = match key {
         "spaces.added" | "spaces.removed" => ids(&["space_id"]),
+        "goals.changed" => ids(&["space_id", "goal_id"]),
         "tasks.finished" | "tasks.canceled" | "tasks.taken_over" => ids(&["space_id", "agent_id"]),
         "knowledge.out_of_date" => ids(&["space_id", "title_id"]),
         "agents.new_sign_in" => ids(&["agent_id", "tenant_id", "sign_in_id"]),
@@ -1226,6 +1236,8 @@ fn valid_fields(key: &str) -> BTreeMap<String, Value> {
         _ => ids(&["token_id", "tenant_id"]),
     };
     for (name, value) in [
+        ("goal_key", json!("G-1")),
+        ("to", json!("off_track")),
         ("task_key", json!("T-38")),
         ("state", json!("failed")),
         ("entry_key", json!("launch-notes")),
@@ -1238,10 +1250,12 @@ fn valid_fields(key: &str) -> BTreeMap<String, Value> {
     ] {
         if matches!(
             (key, name),
-            (
-                "tasks.finished" | "tasks.canceled" | "tasks.taken_over",
-                "task_key"
-            ) | ("tasks.finished", "state")
+            ("goals.changed", "goal_key" | "to")
+                | (
+                    "tasks.finished" | "tasks.canceled" | "tasks.taken_over",
+                    "task_key"
+                )
+                | ("tasks.finished", "state")
                 | ("knowledge.out_of_date", "entry_key")
                 | ("agents.new_sign_in", "at" | "verified")
                 | ("agents.sign_in_unused", "disconnects_at" | "agents")
@@ -1346,11 +1360,17 @@ fn catalog() -> Vec<CatalogRow> {
     rows
 }
 
-fn activity_catalog() -> [CatalogRow; 13] {
+fn activity_catalog() -> [CatalogRow; 15] {
     let activity = NotificationClass::Activity { category: None };
     [
         ("member.added", "spaces.added", UpdateKind::Space),
         ("member.removed", "spaces.removed", UpdateKind::Space),
+        (
+            "goal.owner_changed",
+            "spaces.goals_received",
+            UpdateKind::Space,
+        ),
+        ("goal.health_changed", "goals.changed", UpdateKind::Goal),
         ("task.finished", "tasks.finished", UpdateKind::Task),
         ("task.canceled", "tasks.canceled", UpdateKind::Task),
         ("task.claimed", "tasks.taken_over", UpdateKind::Task),

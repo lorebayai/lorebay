@@ -28,9 +28,10 @@ use super::proposal_notices::{ProposalSource, load_proposal_words};
 use super::space_access::{SpaceAccessError, check_caller_namespace};
 use super::stored::require_stored_id;
 use crate::entity::{
-    event, member, space as sp, space_agent_file as saf, space_knowledge as sk,
-    space_knowledge_version as skv, space_person as sperson, space_person_request as spr,
-    space_slug as spslug, space_task as stask, space_tenant as st, space_tenant_slug as sts,
+    event, member, space as sp, space_agent_file as saf, space_goal as sgoal,
+    space_knowledge as sk, space_knowledge_version as skv, space_person as sperson,
+    space_person_request as spr, space_slug as spslug, space_task as stask, space_tenant as st,
+    space_tenant_slug as sts,
 };
 use crate::events::tombstone_read_error;
 use crate::{CallTarget, Caller, LibraryState, NamespaceIdentity, TenantError};
@@ -240,6 +241,7 @@ pub async fn read_authorized_inbox_record(
     records: &InboxRecords,
 ) -> Result<Option<InboxRecordFact>, DbErr> {
     match target.kind.as_str() {
+        "goal" => read_inbox_goal(connection, settings, scope, target).await,
         "knowledge" => read_inbox_knowledge(connection, settings, scope, target).await,
         "task" => {
             let title = records
@@ -320,6 +322,7 @@ pub async fn notification_names_in(
     names.extend(fetch!(c, sperson, ids, Id, [Id, Name], NameRow));
     names.extend(fetch!(c, sp, ids, Id, [Id, Name], NameRow));
     names.extend(fetch!(c, st, ids, Id, [Id, Name], NameRow));
+    names.extend(fetch!(c, sgoal, ids, Id, [Id, Title], NameRow));
     Ok(names)
 }
 
@@ -356,6 +359,7 @@ struct BatchState {
     admitted: HashSet<Uuid>,
     events: HashMap<Uuid, EventIds>,
     files: ScopedMap,
+    goals: ScopedMap,
     knowledge: HashMap<Uuid, Uuid>,
     live_spaces: HashSet<Uuid>,
     live_tenants: HashMap<Uuid, bool>,
@@ -383,6 +387,7 @@ struct NameScope<'a> {
 
 struct Objects {
     files: ScopedMap,
+    goals: ScopedMap,
     knowledge: HashMap<Uuid, Uuid>,
     removed_records: HashSet<Uuid>,
     requests: HashMap<Uuid, spr::Model>,
@@ -402,6 +407,7 @@ impl BatchState {
         sids.extend(r_ids(cands, "space"));
         sids.extend(objs.requests.values().filter_map(|v| v.space_id));
         sids.extend(objs.tasks.values().map(|v| v.1));
+        sids.extend(objs.goals.values().map(|v| v.1));
         sids.extend(objs.knowledge.values().copied());
         sids.extend(objs.files.values().map(|v| v.1));
         let space_ids: Vec<_> = sids.into_iter().collect();
@@ -441,6 +447,7 @@ impl BatchState {
             admitted,
             events,
             files: objs.files,
+            goals: objs.goals,
             knowledge: objs.knowledge,
             live_spaces,
             live_tenants: live_t,
@@ -558,6 +565,7 @@ impl BatchState {
         match kind {
             "space" => self.space_ok(id),
             "tenant" => id == tid && self.live_tenants.get(&id) == Some(&true),
+            "goal" => owned(&self.goals),
             "task" => owned(&self.tasks),
             "knowledge" => self.knowledge.get(&id).is_some_and(|&s| self.space_ok(s)),
             "file" => !has_deletion(&self.tombstones, Record, id) && owned(&self.files),
@@ -716,6 +724,60 @@ async fn retained_space_slugs(
         slugs.extend(rows);
     }
     Ok(slugs)
+}
+
+async fn read_inbox_goal(
+    c: &impl ConnectionTrait,
+    settings: &crate::LibrarySettings,
+    scope: &InboxScope,
+    target: &InboxRecordRef,
+) -> Result<Option<InboxRecordFact>, DbErr> {
+    let row: Option<(Uuid, Uuid, i64, String, String, String)> =
+        sgoal::Entity::find_by_id(target.id)
+            .select_only()
+            .columns([
+                sgoal::Column::TenantId,
+                sgoal::Column::SpaceId,
+                sgoal::Column::Number,
+                sgoal::Column::Title,
+                sgoal::Column::State,
+                sgoal::Column::LinkToken,
+            ])
+            .into_tuple()
+            .one(c)
+            .await?;
+    let Some((tenant_id, space_id, number, title, state, token)) = row else {
+        return missing_record_fact(c, "goal", target).await;
+    };
+    let Some(space) = visible_space(scope, tenant_id, space_id) else {
+        return Ok(target.key.clone().map(key_only_fact));
+    };
+    let key = format_key(KeyKind::Goal, number);
+    if let Some(cause) = record_tombstone_cause(c, target.id).await? {
+        return Ok(Some(if cause == Erasure {
+            erased_fact("goal", key)
+        } else {
+            removed_fact("goal", key, "Removed".into())
+        }));
+    }
+    Ok(Some(InboxRecordFact {
+        short_link: super::short_links::short_link(
+            settings,
+            super::short_links::LinkKind::Goal,
+            &token,
+        ),
+        id: Some(target.id.to_string()),
+        kind: Some("goal".into()),
+        read_command: Some(read_command(
+            "goal",
+            &key,
+            &scope.namespace.slug,
+            &space.slug,
+        )),
+        state: Some(inbox_goal_state(&state)),
+        title: Some(title),
+        key,
+    }))
 }
 
 async fn read_inbox_task(
@@ -953,6 +1015,15 @@ pub(super) fn inbox_task_state(state: &str) -> String {
     }
 }
 
+fn inbox_goal_state(state: &str) -> String {
+    match state {
+        "achieved" => "Achieved".into(),
+        "active" => "Active".into(),
+        "dropped" => "Dropped".into(),
+        _ => state.to_owned(),
+    }
+}
+
 pub(super) fn inbox_knowledge_state(latest: Option<i64>) -> String {
     if latest.is_some() {
         "In force"
@@ -1005,10 +1076,10 @@ pub(super) fn removed_fact(kind: &str, key: String, title: String) -> InboxRecor
     }
 }
 
-async fn load_objects(
+async fn load_request_objects(
     c: &impl ConnectionTrait,
     cands: &[NotificationReadCandidate],
-) -> Result<Objects, DbErr> {
+) -> Result<HashMap<Uuid, spr::Model>, DbErr> {
     let mut rids = r_ids(cands, "request");
     for x in cands {
         if let RelayDecision {
@@ -1024,10 +1095,26 @@ async fn load_objects(
         let rows = spr::Entity::find().filter(rf).all(c).await?;
         reqs.extend(rows.into_iter().map(|r| (r.id, r)));
     }
+    Ok(reqs)
+}
+
+async fn load_objects(
+    c: &impl ConnectionTrait,
+    cands: &[NotificationReadCandidate],
+) -> Result<Objects, DbErr> {
+    let reqs = load_request_objects(c, cands).await?;
     let tr = fetch!(
         c,
         stask,
         &r_ids(cands, "task"),
+        Id,
+        [Id, TenantId, SpaceId],
+        IdTriple
+    );
+    let gr = fetch!(
+        c,
+        sgoal,
+        &r_ids(cands, "goal"),
         Id,
         [Id, TenantId, SpaceId],
         IdTriple
@@ -1060,6 +1147,7 @@ async fn load_objects(
     );
     Ok(Objects {
         files: key_pair(fr),
+        goals: key_pair(gr),
         knowledge,
         removed_records,
         requests: reqs,
