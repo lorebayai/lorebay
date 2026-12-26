@@ -28,8 +28,8 @@ use crate::repository::{
 use crate::search_text::fold;
 use crate::{
     CallContext, CallOperation, CallTarget, Caller, LibraryState, LinkKind, OperationHandle,
-    PersonRequestError, RequestWords, SHORT_LINKS_SURFACE, SpaceAccessError, TargetKind,
-    TenantError, TenantKind, encode_task_id, short_link, short_link_address,
+    PersonRequestError, RequestAudience, RequestWords, SHORT_LINKS_SURFACE, SpaceAccessError,
+    TargetKind, TenantError, TenantKind, encode_task_id, short_link, short_link_address,
 };
 
 const GROUP_HITS: usize = 5;
@@ -246,6 +246,15 @@ impl<'a> Search<'a> {
         let Some(kind) = letters.next().and_then(SearchKind::from_letter) else {
             return Ok(());
         };
+        if kind == SearchKind::Request
+            && self
+                .state
+                .request_audience(self.handle.transaction(), self.caller)
+                .await?
+                == RequestAudience::SharedChannel
+        {
+            return Ok(());
+        }
         let rest = letters.as_str();
         let digits = rest.strip_prefix(' ').unwrap_or(rest);
         if !digits.bytes().all(|byte| byte.is_ascii_digit()) {

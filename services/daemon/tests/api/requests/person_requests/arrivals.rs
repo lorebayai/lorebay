@@ -1569,3 +1569,23 @@ async fn shared_channel_pending_task_offer_shows_only_waiting_notice() {
     server.stop().await;
 }
 
+#[tokio::test]
+async fn shared_channel_search_returns_no_requests() {
+    let (server, owner, agent) = fixture().await;
+    let question = private_question(&server, &agent).await;
+    let shared = connect_shared_agent(&server, &owner).await;
+    for q in [question["key"].as_str().unwrap(), "team#R-1", "Which lane?"] {
+        let found = list_page(&server, &shared, &namespace_path("/search"), &[("q", q)]).await;
+        assert_eq!(found["groups"], json!([]), "{found}");
+    }
+    let found = list_page(
+        &server,
+        &agent,
+        &namespace_path("/search"),
+        &[("q", question["key"].as_str().unwrap())],
+    )
+    .await;
+    assert_eq!(found["groups"][0]["items"][0]["id"], question["id"]);
+    server.stop().await;
+}
+
