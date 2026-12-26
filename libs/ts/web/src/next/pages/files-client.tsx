@@ -203,9 +203,8 @@ export function FilesClient({
   const format = useFormats();
   const router = useRouter();
   const refresh = useAppRefresh();
-  const { panelOpen, activeFileId, reportOpenedFile } = useSpacePanelKept();
-  const openFileRoute = (href: string, fileId?: string) => {
-    if (fileId) reportOpenedFile(href, fileId);
+  const { panelOpen, activeFileId, activeFilePath } = useSpacePanelKept();
+  const openFileRoute = (href: string) => {
     if (panelOpen) router.replace(href, { scroll: false });
     else router.push(href, { scroll: false });
   };
@@ -598,10 +597,14 @@ export function FilesClient({
                     : spaceFileRoleLabel(t, file),
                 warning: unscanned,
                 phone,
-                selected: activeFileId === file.id,
+                selected:
+                  activeFileId !== undefined
+                    ? activeFileId === file.id
+                    : activeFilePath !== undefined &&
+                      activeFilePath === targetPath,
                 onOpen: href
                   ? () => {
-                      openFileRoute(href, file.id);
+                      openFileRoute(href);
                     }
                   : undefined,
               };
@@ -674,7 +677,7 @@ export function FilesClient({
               today,
               readerId: reader,
               onOpenResult: (result) => {
-                openFileRoute(result.href, result.id);
+                openFileRoute(result.href);
               },
             }
       }
