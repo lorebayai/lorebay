@@ -40,6 +40,7 @@ import {
   suggestSpaceSlug,
   validateSpaceSlug,
 } from "../../space-address";
+import { spaceAddressMessages } from "../../space-words";
 import { DirectoryDialog } from "../org-spaces/directory-dialog";
 import css from "./create-a-space-view.module.css";
 
@@ -113,12 +114,11 @@ export function CreateASpaceView({
   const validSlug = isValidSpaceSlug(slug);
   const nameError = name.trim() ? "" : t("web.spaces.createSpace.nameRequired");
   const addressError =
-    validateSpaceSlug(slug, takenSlugs, {
-      reserved: t("web.spaces.address.reserved", { organization }),
-      invalid: t("web.spaces.address.invalid"),
-      taken: (suggestion) =>
-        t("web.spaces.address.taken", { organization, suggestion }),
-    }) ?? "";
+    validateSpaceSlug(
+      slug,
+      takenSlugs,
+      spaceAddressMessages(t, organization),
+    ) ?? "";
   const shownRefusal =
     refusal &&
     name.trim() === refusal.draft.name &&

@@ -28,8 +28,8 @@ use lorebay_core::{
     LiveBus, LiveMessage, NewSpace, NewTenant, NotificationObjectKind, NotificationReadCandidate,
     NotificationReadDecision, PersonDetails, TenantDetails, TenantKind, TenantSlug, WriteOperation,
     WriteRecord, WriteScope, add_person, create_space, create_tenant, keep_moment_facts,
-    moment_facts, namespace_slugs_in, notification_names_in, people_in_tenant,
-    read_notifications_in, register_positions, tenants_by_id,
+    moment_facts, notification_names_in, people_in_tenant, read_notifications_in,
+    register_positions, tenants_by_id,
 };
 use lorebay_database::{Database, DatabaseOptions, HostMigrations, begin_read, migrate};
 use lorebay_http::{ListenerKind, default_rate_limit_store};
@@ -39,12 +39,12 @@ use lorebay_jobs::{
 use lorebay_live::InProcessLiveBus;
 use lorebay_messages::{AccountLanguage, Catalogs};
 use lorebay_notifications::{
-    AccountEmailRead, AccountEmailState, AccountStop, Channel, CurrentNotification, Delivery,
-    DeliverySettings, DeliveryWorker, EmailClass, EmailRule, IdenticalAsk, NoDigestSections,
-    NoNotifier, NotificationCandidate, NotificationFacts, NotificationReadKind, NotificationReader,
-    NotificationSource, NotificationsState, Notifier, NotifierCapabilities, RecipientDirectory,
-    RenderContext, RenderedEmail, RequestFacts, TypeRegistry, UnsubscribeKeys, core_types,
-    inbox_routes, routes, settings_routes,
+    AccountEmailRead, AccountEmailState, AccountStop, Action, Channel, CurrentNotification,
+    Delivery, DeliverySettings, DeliveryWorker, EmailClass, EmailRule, IdenticalAsk, Link,
+    NoDigestSections, NoNotifier, NotificationCandidate, NotificationFacts, NotificationReadKind,
+    NotificationReader, NotificationSource, NotificationsState, Notifier, NotifierCapabilities,
+    RecipientDirectory, RenderContext, RenderedEmail, RenderedText, RequestFacts, TypeRegistry,
+    UnsubscribeKeys, core_types, inbox_routes, routes, settings_routes,
 };
 use lorebay_storage::{
     Config as StorageConfig, ErasureRegistry, KeyProvider, LocalKeyFile, Scope, ScopeKind,
@@ -630,6 +630,31 @@ pub(super) fn worded(rule: &EmailRule) -> EmailRule {
         },
         other => other.clone(),
     }
+}
+
+/// The text with its messages worded in English, so a test compares them as text.
+pub(super) fn in_english(text: RenderedText) -> RenderedText {
+    RenderedText {
+        subject: text.subject.english().into(),
+        preheader: text.preheader.map(|words| words.english().into()),
+        lines: text
+            .lines
+            .iter()
+            .map(|line| line.english().into())
+            .collect(),
+        action: text.action.map(|action| Action {
+            sentence: action.sentence.map(|words| words.english().into()),
+            link: action.link.map(|link| Link {
+                label: link.label.english().into(),
+                url: link.url,
+            }),
+        }),
+    }
+}
+
+/// The mail's HTML without the isolation around names, so a sentence reads in one piece.
+pub(super) fn without_bdi(html: &str) -> String {
+    html.replace("<bdi>", "").replace("</bdi>", "")
 }
 
 pub(super) fn released(
@@ -1239,12 +1264,6 @@ impl RecipientDirectory for TestNotificationDirectory {
     }
     fn names<'a>(&'a self, ids: &'a [Uuid]) -> BoxFuture<'a, Result<BTreeMap<Uuid, String>>> {
         Box::pin(async move { Ok(notification_names_in(self.database.connection(), ids).await?) })
-    }
-    fn namespace_slugs<'a>(
-        &'a self,
-        tids: &'a [Uuid],
-    ) -> BoxFuture<'a, Result<BTreeMap<Uuid, String>>> {
-        Box::pin(async move { Ok(namespace_slugs_in(self.database.connection(), tids).await?) })
     }
     fn identical_questions<'a>(
         &'a self,

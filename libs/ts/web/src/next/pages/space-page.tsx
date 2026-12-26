@@ -33,6 +33,7 @@ export async function readSpacePage(scope: {
   const navigation: RouteNavigation = {
     released,
     namespace: namespace.slug,
+    namespaceId: namespace.id,
     permissions: namespace.permissions,
     restrictedTo: spaceModeEntries(
       discovery,
@@ -90,9 +91,7 @@ export function SpacePageFailure({
   return (
     <AddressStateView
       state="error"
-      detail={
-        detail && !/^Lorebay couldn['’]t/i.test(detail) ? detail : undefined
-      }
+      detail={detail}
       retryHref={new URL(pathname + search, base.origin).href}
     />
   );

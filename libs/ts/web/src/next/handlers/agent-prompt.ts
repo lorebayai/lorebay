@@ -59,7 +59,7 @@ export async function GET(request: Request): Promise<Response> {
 
     try {
       const prompt = await call(getAgentPrompt, {
-        namespace: record.slug,
+        namespace: record.id,
         agent: query.data.agent,
         kind: query.data.kind,
         ...(query.data.task !== undefined ? { task: query.data.task } : {}),

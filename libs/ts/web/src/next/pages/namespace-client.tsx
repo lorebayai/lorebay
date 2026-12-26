@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import type { DirectorySpace } from "@lorebay/ui/space-card";
 import type { WriteOutcome } from "@lorebay/ui/outcome-line";
 import { SpacePageLoading } from "@lorebay/ui/space-list";
@@ -14,7 +15,7 @@ import {
   type ReactNode,
 } from "react";
 
-import { newIdempotencyKey } from "../../shell/action-result";
+import { newIdempotencyKey, refusalText } from "../../shell/action-result";
 import { type RouteNavigation } from "../../shell/route-navigation";
 import { slugFromSpaceHref } from "../../views/spaces/space-address";
 import { PersonalLandingView } from "../../views/home/personal-namespace/personal-landing-view";
@@ -39,8 +40,6 @@ const keywordCharacter = /\P{White_Space}/u;
 const noop = () => {};
 
 type JoinFeedback = WriteOutcome & { accepted?: string };
-const unavailable =
-  "Lorebay couldn’t get the result of this change. Try again.";
 
 export function NamespaceLoading() {
   return <SpacePageLoading page="org-spaces" release={0} phone={usePhone()} />;
@@ -49,6 +48,7 @@ export function NamespaceLoading() {
 export function NamespaceClient({
   organization,
   namespace,
+  namespaceId,
   navigation,
   webBase,
   spaces,
@@ -59,6 +59,7 @@ export function NamespaceClient({
 }: {
   organization: string;
   namespace: string;
+  namespaceId: string;
   navigation: RouteNavigation;
   webBase: string;
   spaces: readonly DirectorySpace[];
@@ -67,6 +68,7 @@ export function NamespaceClient({
   personal: boolean;
   spacesTabEmpty?: ReactNode;
 }) {
+  const t = useTranslations();
   const router = useRouter();
   const startMove = useContext(StartMove);
   const refresh = useAppRefresh();
@@ -108,7 +110,11 @@ export function NamespaceClient({
       Object.fromEntries(Object.entries(joins).filter(([key]) => key !== id)),
     );
     if (result.accepted !== undefined) {
-      setReceipt(`You joined ${result.accepted}.`);
+      setReceipt(
+        t("web.spaces.namespace.joined", {
+          name: `\u2068${result.accepted}\u2069`,
+        }),
+      );
       if (dialog?.kind === "space" && dialog.id === id) setDialog(undefined);
     }
   }
@@ -125,6 +131,7 @@ export function NamespaceClient({
   );
   const createSpace = useCreateSpace({
     namespace,
+    namespaceId,
     organization,
     webBase,
     personal,
@@ -151,7 +158,11 @@ export function NamespaceClient({
     setReceipt(undefined);
     try {
       const result = await networkResult(() =>
-        joinSpaceAction({ namespace, space: id, idempotencyKey: key }),
+        joinSpaceAction({
+          namespace: namespaceId,
+          space: id,
+          idempotencyKey: key,
+        }),
       );
       if (result.ok) {
         joinKeys.current.delete(id);
@@ -170,7 +181,7 @@ export function NamespaceClient({
         ...current,
         [id]: {
           kind: unresolved ? "unknown" : "refused",
-          message: "detail" in result ? result.detail : undefined,
+          message: refusalText(t, result),
         },
       }));
       if (result.code === "not_found.generic") router.refresh();
@@ -178,7 +189,10 @@ export function NamespaceClient({
       // A gateway error page rejects the action, and the join may have landed.
       setJoins((current) => ({
         ...current,
-        [id]: { kind: "unknown", message: unavailable },
+        [id]: {
+          kind: "unknown",
+          message: t("web.spaces.namespace.unavailable", { brand: t("brand") }),
+        },
       }));
       throw error;
     } finally {

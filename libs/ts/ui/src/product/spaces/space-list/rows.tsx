@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Button as UiButton } from "@ui-sdk/react/button";
 import { ChevronRight } from "lucide-react";
 import type { ReactNode } from "react";
@@ -134,6 +135,7 @@ export function Agent({
   harness?: string;
   tint?: 1 | 2 | 3;
 }) {
+  const t = useTranslations();
   const tone = tint === 2 ? "tint-2" : tint === 3 ? "tint-3" : "tint-1";
   const tool =
     !small && harness && !harnessNamedBy(name, harness)
@@ -145,7 +147,16 @@ export function Agent({
         className={css.agentTile}
         title={name}
         role={label ? undefined : "img"}
-        aria-label={label ? undefined : tool ? `${name}, ${tool}` : name}
+        aria-label={
+          label
+            ? undefined
+            : tool
+              ? t("ui.spaces.rows.agentToolLabel", {
+                  name: `\u2068${name}\u2069`,
+                  tool: `\u2068${tool}\u2069`,
+                })
+              : name
+        }
       >
         <Tile
           tone={tone}

@@ -436,32 +436,12 @@ async fn sixth_request_email_in_hour_becomes_batched_summary() -> Result<()> {
         let emails = deliver_all(db, directory, clock).await?;
         let summary = by_subject(&emails, "More from Harbor are waiting")?;
         assert!(
-            summary.text.contains(
-                "Open Waiting on you: https://lorebay.example.com/team/inbox?namespace=acme"
-            ) && summary.html.contains("/team/inbox?namespace=acme"),
+            summary.text.contains(&format!(
+                "Open Waiting on you: https://lorebay.example.com/team/inbox?namespace={TENANT}"
+            )) && summary
+                .html
+                .contains(&format!("/team/inbox?namespace={TENANT}")),
             "the summary links to the Waiting on you page under the web prefix"
-        );
-        Ok(())
-    })
-    .await
-}
-
-#[tokio::test]
-async fn batched_summary_keeps_sentence_when_namespace_slug_is_blank() -> Result<()> {
-    with_database(async |db| {
-        let hours = Hours::new()?;
-        let mut directory = hours.directory()?;
-        seed_directory(db, Some(TENANT), &directory).await?;
-        directory.slugs.insert(TENANT, " ".into());
-        let clock = Arc::new(TestClock::new(AT.parse()?));
-        queue_mail(db, core_types(), &directory, &clock, &hours.harbor[..6]).await?;
-
-        let emails = deliver_all(db, directory, clock).await?;
-        let summary = by_subject(&emails, "More from Harbor are waiting")?;
-        assert!(
-            summary.text.contains("Open Waiting on you to answer them.")
-                && !summary.text.contains("namespace="),
-            "a blank slug names no namespace, so the summary keeps its sentence without a link"
         );
         Ok(())
     })
@@ -1036,7 +1016,6 @@ fn names() -> BTreeMap<Uuid, String> {
 fn directory(asks: &[(Event, CurrentNotification)]) -> Directory {
     let directory = Directory {
         accounts: HashMap::from([(LARK, LARK_ACCOUNT)]),
-        slugs: HashMap::from([(TENANT, "acme".into())]),
         addresses: HashMap::from([(LARK_ACCOUNT, "member@example.test".into())]),
         current: asks
             .iter()

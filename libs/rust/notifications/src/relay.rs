@@ -21,7 +21,9 @@ use crate::erasure::{RowScopes, deleted_scopes};
 use crate::repository::notification_delivery::DeliveryRows;
 use crate::repository::notification_relay_item::{RelayItemRows, RelayPartition};
 use crate::zone::{TIME_ZONE_UNAVAILABLE, require_time_zone};
-use crate::{EmailClass, NotifierCapabilities, RELAY_COPY_TYPE_KEY, RecipientDirectory};
+use crate::{
+    EmailClass, EmailSettings, NotifierCapabilities, RELAY_COPY_TYPE_KEY, RecipientDirectory,
+};
 
 /// Time between relay copy scheduling ticks.
 pub const RELAY_COPY_EVERY: Duration = Duration::from_secs(15);
@@ -33,6 +35,7 @@ pub const RELAY_COPY_LEASE: LeaseKey = LeaseKey::new(6);
 pub struct RelayCopyJob {
     directory: Arc<dyn RecipientDirectory>,
     clock: Arc<dyn Clock>,
+    emails: EmailSettings,
     notifier: NotifierCapabilities,
 }
 
@@ -40,11 +43,13 @@ impl RelayCopyJob {
     pub fn new(
         directory: Arc<dyn RecipientDirectory>,
         clock: Arc<dyn Clock>,
+        emails: EmailSettings,
         notifier: NotifierCapabilities,
     ) -> Self {
         Self {
             directory,
             clock,
+            emails,
             notifier,
         }
     }
@@ -103,11 +108,9 @@ impl RelayCopyJob {
                 continue;
             };
             context
-                .step(
-                    context
-                        .database()
-                        .write(async |tx| schedule_partition(tx, partition, now, &zone).await),
-                )
+                .step(context.database().write(async |tx| {
+                    schedule_partition(tx, partition, now, &zone, &self.emails).await
+                }))
                 .await?;
         }
         if unavailable > 0 {
@@ -156,6 +159,7 @@ async fn schedule_partition(
     partition: RelayPartition,
     now: DateTime<Utc>,
     zone: &TimeZone,
+    emails: &EmailSettings,
 ) -> Result<(), DbErr> {
     let scopes = RowScopes::builder()
         .tenant_id(partition.tenant)
@@ -174,7 +178,7 @@ async fn schedule_partition(
         let at = at.to_utc();
         let day = local_day(at, zone)?;
         let due = (day.ends_at <= now).then_some(&day);
-        if schedule_copy(tx, partition, now, due).await? {
+        if schedule_copy(tx, partition, now, due, emails).await? {
             continue;
         }
         // A clock change across midnight can return to an earlier date after this range.
@@ -196,6 +200,7 @@ async fn schedule_copy(
     partition: RelayPartition,
     now: DateTime<Utc>,
     held_day: Option<&LocalDay>,
+    emails: &EmailSettings,
 ) -> Result<bool, DbErr> {
     let items = RelayItemRows::new(tx);
     let id = Uuid::now_v7();
@@ -225,7 +230,7 @@ async fn schedule_copy(
     };
     let intent = ActiveModel {
         id: Set(id),
-        ..intent.for_slot(source, slot, now)
+        ..intent.for_slot(source, slot, emails, now)
     };
     // Claimers cannot see the intent until the whole partition's assignment commits.
     DeliveryRows::new(tx).insert_relay(intent).await?;

@@ -6,8 +6,8 @@ use std::sync::Arc;
 use anyhow::Result;
 use futures_util::future::BoxFuture;
 use jiff::tz::TimeZone;
-use lorebay_core::{Event, HOME_SURFACE, qualified_agent_name};
-use lorebay_messages::{AccountLanguage, Locale, Message, Value as MessageValue};
+use lorebay_core::{Event, HOME_SURFACE};
+use lorebay_messages::{AccountLanguage, Locale, Message, Value as MessageValue, message};
 use lorebay_types::Surface;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -17,7 +17,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::email::action_url;
-use crate::{CommentNoticeFacts, RequestFacts};
+use crate::{CommentNoticeFacts, RequestFacts, messages};
 
 pub use exports::*;
 pub use kind::*;
@@ -25,7 +25,7 @@ pub(crate) use knowledge::{
     KNOWLEDGE_DECLINED, PROPOSAL_ID, PROPOSAL_KEY, is_erased, readable_fields,
 };
 pub use registry::*;
-pub use requests::email_quote;
+pub use requests::{QuoteLimits, email_quote};
 pub(crate) use requests::{
     WAITING_KEY, format_email_quote, is_question, is_request_type, is_waiting_question,
     stored_kind_word,
@@ -239,9 +239,6 @@ pub struct RenderContext {
     /// by ID; a proposal's notice also finds its entry's title and why it was declined.
     #[builder(default = BTreeMap::new())]
     pub names: BTreeMap<Uuid, String>,
-    /// Each namespace's current slug by tenant ID, for web addresses.
-    #[builder(default = BTreeMap::new())]
-    pub slugs: BTreeMap<Uuid, String>,
     /// Each space's `namespace/space` web path by space ID; only a digest reads them.
     #[builder(default = BTreeMap::new())]
     pub space_paths: BTreeMap<Uuid, String>,
@@ -256,6 +253,9 @@ pub struct RenderContext {
     /// The name of the person of the update's agent, set only where the reader is someone else.
     #[builder(default = None)]
     pub agent_person: Option<String>,
+    /// How much of someone's words a notice quotes.
+    #[builder(default = QuoteLimits::default())]
+    pub quote: QuoteLimits,
 }
 
 /// What rendered words call a task.
@@ -361,29 +361,44 @@ impl RenderContext {
         self.name(id).map(|name| MessageValue::Text(name.into()))
     }
 
-    /// What a line calls the update's agent: with its person for anyone but them.
-    pub(crate) fn agent_name(&self, id: Uuid) -> String {
-        let person = self.agent_person.as_deref();
-        match self.name(Some(id)) {
-            Some(name) => qualified_agent_name(name, person),
-            None if person.is_some() => qualified_agent_name("agent", person),
-            None => "your agent".into(),
-        }
+    /// The name, or `missing` where it can't be read.
+    pub(crate) fn name_or(&self, id: Option<Uuid>, missing: Message) -> MessageValue {
+        self.name_value(id)
+            .unwrap_or(MessageValue::Message(missing))
     }
 
-    /// A web link to a path in the tenant's namespace; absent without a web base or a non-blank slug.
+    pub(crate) fn space_name(&self, id: Option<Uuid>) -> MessageValue {
+        self.name_or(id, message!(messages, "notifications-space-gone"))
+    }
+
+    pub(crate) fn org_name(&self, id: Option<Uuid>) -> MessageValue {
+        self.name_or(id, message!(messages, "notifications-org-gone"))
+    }
+
+    /// What a line calls the update's agent: with its person for anyone but them.
+    pub(crate) fn agent_name(&self, id: Uuid) -> MessageValue {
+        let name = self.name_value(Some(id));
+        let Some(person) = self.agent_person.clone() else {
+            let missing = message!(messages, "notifications-your-agent");
+            return name.unwrap_or(MessageValue::Message(missing));
+        };
+        let person = MessageValue::Text(person);
+        MessageValue::Message(match name {
+            Some(agent) => qualified_agent(agent, person),
+            None => message!(messages, "notifications-agent-of-unnamed", person = person),
+        })
+    }
+
+    /// A web link to a path in the tenant's namespace; absent without a web base.
     pub(crate) fn namespace_link(
         &self,
         tenant: Uuid,
         path: &str,
         label: impl Into<Message>,
     ) -> Option<Link> {
-        let slug = self
-            .slugs
-            .get(&tenant)
-            .filter(|slug| !slug.trim().is_empty())?;
         let mut url = action_url(self.web_base.as_ref()?, path)?;
-        url.query_pairs_mut().append_pair("namespace", slug);
+        url.query_pairs_mut()
+            .append_pair("namespace", &tenant.to_string());
         Some(Link {
             label: label.into(),
             url,
@@ -395,20 +410,16 @@ impl RenderContext {
     }
 
     /// Names the page the start page opens, which is Home only where Home is released.
-    pub(crate) fn start_label(&self) -> &'static str {
+    pub(crate) fn start_label(&self) -> Message {
         if (self.released)(HOME_SURFACE) {
-            "Open Home"
+            message!(messages, "notifications-open-home")
         } else {
-            "Open Inbox"
+            message!(messages, "notifications-open-inbox")
         }
     }
 
     pub(crate) fn namespace_page(&self, tenant: Uuid, label: impl Into<Message>) -> Option<Link> {
-        let slug = self
-            .slugs
-            .get(&tenant)
-            .filter(|slug| !slug.trim().is_empty())?;
-        self.page_link(slug, label)
+        self.page_link(&tenant.to_string(), label)
     }
 
     /// A web link to a page under the space, such as `/tasks/T-4`, or to the space itself.
@@ -439,6 +450,15 @@ impl Action {
             None => Some(sentence.into()),
         };
         Self { sentence, link }
+    }
+
+    /// The link beside a sentence that says what to open in Lorebay.
+    pub(crate) fn open_in_lorebay(name: MessageValue, link: Option<Link>) -> Self {
+        let sentence = message!(messages, "notifications-open-in-lorebay", name = name);
+        Self {
+            sentence: Some(sentence),
+            link,
+        }
     }
 
     /// A button that needs no sentence beside it; none without a link.
@@ -552,6 +572,20 @@ impl Debug for RenderContext {
             .field("offers_email", &self.offers_email)
             .finish_non_exhaustive()
     }
+}
+
+/// The label of a button that opens `name`.
+pub(crate) fn open_label(name: MessageValue) -> Message {
+    message!(messages, "notifications-open", name = name)
+}
+
+fn qualified_agent(agent: MessageValue, person: MessageValue) -> Message {
+    message!(
+        messages,
+        "notifications-agent-of",
+        agent = agent,
+        person = person,
+    )
 }
 
 pub(super) fn activity_policy(update_kind: UpdateKind) -> EventPolicy {

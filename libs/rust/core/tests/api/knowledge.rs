@@ -227,9 +227,11 @@ async fn assert_removed_and_erased_entry(
         .await
         .remove(&reply)
         .unwrap();
-    let removed = read.removal_tombstone.unwrap();
-    assert!(removed.starts_with("Removed by "));
-    assert_eq!(read.records[0].title.as_deref(), Some(removed.as_str()));
+    let removal = read.removal.unwrap();
+    assert!(removal.at.is_some());
+    let removed = format!("Removed by {} · ", removal.by.unwrap());
+    let title = read.records[0].title.as_deref().unwrap();
+    assert!(title.starts_with(&removed), "{title}");
     assert!(read.quote.is_some(), "Removal keeps the live comment");
     let scope = Scope {
         kind: ScopeKind::Record,

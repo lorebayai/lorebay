@@ -3,16 +3,15 @@ use std::sync::Arc;
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use lorebay_core::Event;
-use lorebay_messages::{Locale, message};
+use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_types::Surface;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::moments::{ACTOR_PERSON_ID, AGENT_ID, SPACE_ID, TENANT_ID};
-use super::spaces::join_keys;
 use super::{
     Action, EmailPace, EmailRule, EventPolicy, Fields, Link, NotificationClass, NotificationType,
-    RenderContext, RenderedText, TypeHandler, UpdateKind, moments,
+    RenderContext, RenderedText, TypeHandler, UpdateKind, moments, open_label,
 };
 use crate::messages;
 use crate::zone::{short_date, zoned_time};
@@ -143,34 +142,68 @@ fn new_sign_in(
     context: &RenderContext,
     under_subject: bool,
 ) -> Option<RenderedText> {
-    let tool = named(fields, context, SIGN_IN_ID, "your tool")?;
+    let your_tool = message!(messages, "notifications-your-tool");
+    let tool = named(fields, context, SIGN_IN_ID, your_tool)?;
     let tenant_id = fields.uuid(TENANT_ID)?;
     let at = fields.text(AT)?.parse::<DateTime<Utc>>().ok()?;
-    let agent = named(fields, context, AGENT_ID, "your agent")?;
-    let namespace = context.name(Some(tenant_id)).unwrap_or("your namespace");
-    let unverified = if fields.0.get(moments::VERIFIED).and_then(Value::as_bool) == Some(true) {
-        ""
-    } else {
-        " unverified"
-    };
-    let time = zoned_time(at, &context.zone)
-        .render(&Locale::ENGLISH)
-        .unwrap_or_default();
-    let line = if under_subject {
-        format!("{tool}{unverified} in {namespace} at {time}.")
-    } else {
-        format!("New sign-in for {agent}: {tool}{unverified} in {namespace} at {time}.")
-    };
-    let link = agent_link(context, tenant_id, fields.uuid(AGENT_ID), "Disconnect it");
+    let your_agent = message!(messages, "notifications-your-agent");
+    let agent = named(fields, context, AGENT_ID, your_agent)?;
+    let namespace = namespace_name(context, Some(tenant_id));
+    let verified = fields.0.get(moments::VERIFIED).and_then(Value::as_bool) == Some(true);
+    let time = zoned_time(at, &context.zone);
+    let line_agent = (!under_subject).then(|| agent.clone());
+    let line = new_sign_in_line(line_agent, [tool, namespace, time], verified);
+    let disconnect = message!(messages, "notifications-disconnect-it");
+    let link = agent_link(context, tenant_id, fields.uuid(AGENT_ID), disconnect);
     Some(RenderedText {
-        subject: format!("New sign-in for {agent}").into(),
+        subject: message!(messages, "notifications-new-sign-in-subject", agent = agent),
         preheader: None,
-        lines: vec![line.into()],
+        lines: vec![line],
         action: Some(Action {
-            sentence: Some("Was this you? If not, disconnect it.".into()),
+            sentence: Some(message!(messages, "notifications-new-sign-in-sentence")),
             link,
         }),
     })
+}
+
+/// With no `agent`, the line is the mail's, whose subject already names it.
+fn new_sign_in_line(
+    agent: Option<MessageValue>,
+    [tool, namespace, time]: [MessageValue; 3],
+    verified: bool,
+) -> Message {
+    match (agent, verified) {
+        (Some(agent), true) => message!(
+            messages,
+            "notifications-new-sign-in-line",
+            agent = agent,
+            tool = tool,
+            namespace = namespace,
+            time = time,
+        ),
+        (Some(agent), false) => message!(
+            messages,
+            "notifications-new-sign-in-line-unverified",
+            agent = agent,
+            tool = tool,
+            namespace = namespace,
+            time = time,
+        ),
+        (None, true) => message!(
+            messages,
+            "notifications-new-sign-in-detail",
+            tool = tool,
+            namespace = namespace,
+            time = time,
+        ),
+        (None, false) => message!(
+            messages,
+            "notifications-new-sign-in-detail-unverified",
+            tool = tool,
+            namespace = namespace,
+            time = time,
+        ),
+    }
 }
 
 struct SignInUnused;
@@ -213,35 +246,57 @@ fn unused_sign_in(
     context: &RenderContext,
     under_subject: bool,
 ) -> Option<RenderedText> {
-    let tool = named(fields, context, SIGN_IN_ID, "your tool")?;
+    let your_tool = message!(messages, "notifications-your-tool");
+    let tool = named(fields, context, SIGN_IN_ID, your_tool)?;
     let tenant_id = fields.uuid(TENANT_ID)?;
-    let namespace = context.name(Some(tenant_id)).unwrap_or("your namespace");
+    let namespace = namespace_name(context, Some(tenant_id));
     let disconnects_at = fields
         .text(moments::DISCONNECTS_AT)?
         .parse::<DateTime<Utc>>()
         .ok()?;
-    let date = short_date(disconnects_at, &context.zone)?;
-    let (_, agent_names) = connection_agents(fields, context)?;
-    let owner = if agent_names.is_empty() {
-        "Your sign-in".into()
-    } else {
-        format!("{}'s sign-in", join_keys(&agent_names))
+    let date = short_date(disconnects_at, &context.zone);
+    let (_, agents) = connection_agents(fields, context)?;
+    let subject = match agents.clone() {
+        Some(agents) => message!(
+            messages,
+            "notifications-sign-in-unused-subject-agents",
+            agents = agents,
+        ),
+        None => message!(messages, "notifications-sign-in-unused-subject"),
     };
-    let line = if under_subject {
-        format!("From {tool} in {namespace}. It disconnects {date} unless it makes a call first.")
-    } else {
-        format!(
-            "{owner} from {tool} in {namespace} is unused. It disconnects {date} unless it makes a call first."
-        )
+    let line = match agents {
+        _ if under_subject => message!(
+            messages,
+            "notifications-sign-in-unused-detail",
+            tool = tool,
+            namespace = namespace,
+            date = date,
+        ),
+        Some(agents) => message!(
+            messages,
+            "notifications-sign-in-unused-line-agents",
+            agents = agents,
+            tool = tool,
+            namespace = namespace,
+            date = date,
+        ),
+        None => message!(
+            messages,
+            "notifications-sign-in-unused-line",
+            tool = tool,
+            namespace = namespace,
+            date = date,
+        ),
     };
-    let link = context.namespace_link(tenant_id, AGENTS_PATH, "Open Agents");
+    let open_agents = message!(messages, "notifications-open-agents");
+    let link = context.namespace_link(tenant_id, AGENTS_PATH, open_agents);
     Some(RenderedText {
-        subject: format!("{owner} is unused").into(),
+        subject,
         preheader: None,
-        lines: vec![line.into()],
+        lines: vec![line],
         action: Some(Action::button_or(
             link,
-            "Open Agents in Lorebay to check or disconnect it.",
+            message!(messages, "notifications-sign-in-unused-sentence"),
         )),
     })
 }
@@ -277,38 +332,63 @@ fn cut_off_sign_in(
     context: &RenderContext,
     under_subject: bool,
 ) -> Option<RenderedText> {
-    let tool = named(fields, context, SIGN_IN_ID, "your tool")?;
+    let your_tool = message!(messages, "notifications-your-tool");
+    let tool = named(fields, context, SIGN_IN_ID, your_tool)?;
     let tenant_id = fields.uuid(TENANT_ID)?;
-    let namespace = context.name(Some(tenant_id)).unwrap_or("your namespace");
+    let namespace = namespace_name(context, Some(tenant_id));
     let at = fields.text(AT)?.parse::<DateTime<Utc>>().ok()?;
-    let time = zoned_time(at, &context.zone)
-        .render(&Locale::ENGLISH)
-        .unwrap_or_default();
+    let time = zoned_time(at, &context.zone);
     let (agents, agent_names) = connection_agents(fields, context)?;
-    let for_agents = if agent_names.is_empty() {
-        String::new()
-    } else {
-        format!(" for {}", join_keys(&agent_names))
+    let subject = match agent_names.clone() {
+        Some(agents) => message!(
+            messages,
+            "notifications-cut-off-subject-agents",
+            tool = tool.clone(),
+            agents = agents,
+        ),
+        None => message!(
+            messages,
+            "notifications-cut-off-subject",
+            tool = tool.clone()
+        ),
     };
-    let subject = format!("Lorebay disconnected {tool}{for_agents}");
-    let line = if under_subject {
-        format!("In {namespace} at {time}: its credentials were used again after being replaced.")
-    } else {
-        format!(
-            "{subject} in {namespace} at {time}: its credentials were used again after being replaced."
-        )
+    let line_tool = tool.clone();
+    let line = match agent_names {
+        _ if under_subject => message!(
+            messages,
+            "notifications-cut-off-detail",
+            namespace = namespace,
+            time = time,
+        ),
+        Some(agents) => message!(
+            messages,
+            "notifications-cut-off-line-agents",
+            tool = line_tool,
+            agents = agents,
+            namespace = namespace,
+            time = time,
+        ),
+        None => message!(
+            messages,
+            "notifications-cut-off-line",
+            tool = line_tool,
+            namespace = namespace,
+            time = time,
+        ),
     };
     let only_agent = match agents.as_slice() {
         [only] => Some(*only),
         _ => None,
     };
-    let link = agent_link(context, tenant_id, only_agent, "Review sign-ins");
+    let review = message!(messages, "notifications-review-sign-ins");
+    let link = agent_link(context, tenant_id, only_agent, review);
+    let sentence = message!(messages, "notifications-cut-off-sentence", tool = tool);
     Some(RenderedText {
-        subject: subject.into(),
+        subject,
         preheader: None,
-        lines: vec![line.into()],
+        lines: vec![line],
         action: Some(Action {
-            sentence: Some(format!("If you still use {tool}, reconnect it.").into()),
+            sentence: Some(sentence),
             link,
         }),
     })
@@ -345,34 +425,84 @@ impl TypeHandler for Disconnected {
 }
 
 fn render_plain_disconnect(fields: &Fields, context: &RenderContext) -> Option<RenderedText> {
-    let agent = named(fields, context, AGENT_ID, "your agent")?;
+    let your_agent = message!(messages, "notifications-your-agent");
+    let agent = named(fields, context, AGENT_ID, your_agent)?;
     let actor = match fields.optional_uuid(ACTOR_PERSON_ID)? {
-        Some(person) => context.name(Some(person)).unwrap_or("someone"),
-        None => "Lorebay",
+        Some(person) => context.name_or(Some(person), message!(messages, "notifications-someone")),
+        None => MessageValue::Text("Lorebay".into()),
     };
-    let namespace = fields
+    let namespace = namespace_name(context, fields.uuid(TENANT_ID));
+    let name = context.name_value(Some(fields.uuid(AGENT_ID)?));
+    let reason = match fields.text(moments::REASON) {
+        Some(moments::SPACE_ARCHIVED) => Some(Disconnect::SpaceArchived(
+            context.space_name(fields.optional_uuid(SPACE_ID)?),
+        )),
+        Some(moments::SERVER_LIMIT) => Some(Disconnect::ServerLimit),
+        _ => None,
+    };
+    let words = disconnected(actor, name, namespace, reason);
+    let link = fields
         .uuid(TENANT_ID)
-        .and_then(|tenant| context.name(Some(tenant)))
-        .unwrap_or("your namespace");
-    let mut words = match context.name(Some(fields.uuid(AGENT_ID)?)) {
-        Some(name) => format!("{actor} disconnected your agent {name} from {namespace}"),
-        None => format!("{actor} disconnected your agent from {namespace}"),
-    };
-    match fields.text(moments::REASON) {
-        Some(moments::SPACE_ARCHIVED) => {
-            let space = context
-                .name(fields.optional_uuid(SPACE_ID)?)
-                .unwrap_or("a space you were in");
-            words.push_str(&format!(" · {space} was archived"));
-        }
-        Some(moments::SERVER_LIMIT) => words.push_str(" · a server limit refuses it"),
-        _ => {}
+        .and_then(|tenant| agent_link(context, tenant, fields.uuid(AGENT_ID), open_label(agent)));
+    Some(RenderedText::sentence(words, Action::button(link)))
+}
+
+/// Why a person's agent was disconnected, where the notice says it.
+enum Disconnect {
+    ServerLimit,
+    SpaceArchived(MessageValue),
+}
+
+/// `agent` is its name, where it can be read.
+fn disconnected(
+    actor: MessageValue,
+    agent: Option<MessageValue>,
+    namespace: MessageValue,
+    reason: Option<Disconnect>,
+) -> Message {
+    match (agent, reason) {
+        (Some(agent), Some(Disconnect::SpaceArchived(space))) => message!(
+            messages,
+            "notifications-disconnected-named-space-archived",
+            actor = actor,
+            agent = agent,
+            namespace = namespace,
+            space = space,
+        ),
+        (Some(agent), Some(Disconnect::ServerLimit)) => message!(
+            messages,
+            "notifications-disconnected-named-server-limit",
+            actor = actor,
+            agent = agent,
+            namespace = namespace,
+        ),
+        (Some(agent), None) => message!(
+            messages,
+            "notifications-disconnected-named",
+            actor = actor,
+            agent = agent,
+            namespace = namespace,
+        ),
+        (None, Some(Disconnect::SpaceArchived(space))) => message!(
+            messages,
+            "notifications-disconnected-space-archived",
+            actor = actor,
+            namespace = namespace,
+            space = space,
+        ),
+        (None, Some(Disconnect::ServerLimit)) => message!(
+            messages,
+            "notifications-disconnected-server-limit",
+            actor = actor,
+            namespace = namespace,
+        ),
+        (None, None) => message!(
+            messages,
+            "notifications-disconnected",
+            actor = actor,
+            namespace = namespace,
+        ),
     }
-    let link = fields.uuid(TENANT_ID).and_then(|tenant| {
-        let label = format!("Open {agent}");
-        agent_link(context, tenant, fields.uuid(AGENT_ID), &label)
-    });
-    Some(RenderedText::sentence(words.into(), Action::button(link)))
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -412,22 +542,38 @@ impl TypeHandler for SpaceDecision {
     }
 
     fn render(&self, fields: &Fields, context: &RenderContext) -> Option<RenderedText> {
-        let agent = named(fields, context, AGENT_ID, "your agent")?;
-        let space = named(fields, context, SPACE_ID, "a space you were in")?;
-        let link = context.space_page(fields.uuid(SPACE_ID)?, "", format!("Open {space}"));
-        let actor = context
-            .name(fields.optional_uuid(ACTOR_PERSON_ID)?)
-            .unwrap_or("Someone");
+        let your_agent = message!(messages, "notifications-your-agent");
+        let agent = named(fields, context, AGENT_ID, your_agent)?;
+        let space = context.space_name(Some(fields.uuid(SPACE_ID)?));
+        let link = context.space_page(fields.uuid(SPACE_ID)?, "", open_label(space.clone()));
+        let actor = context.name_or(
+            fields.optional_uuid(ACTOR_PERSON_ID)?,
+            message!(messages, "notifications-someone-first"),
+        );
         let words = match self {
-            Self::Declined => {
-                format!("{actor} declined {agent} in {space}, so {agent} can't work there.")
-            }
-            Self::Removed => {
-                format!("{actor} removed {agent} from {space}, so {agent} can't work there.")
-            }
-            Self::OkGiven => format!("{actor} gave {agent}'s OK, so {agent} can work in {space}."),
+            Self::Declined => message!(
+                messages,
+                "notifications-agent-declined",
+                actor = actor,
+                agent = agent,
+                space = space,
+            ),
+            Self::Removed => message!(
+                messages,
+                "notifications-agent-removed",
+                actor = actor,
+                agent = agent,
+                space = space,
+            ),
+            Self::OkGiven => message!(
+                messages,
+                "notifications-agent-ok-given",
+                actor = actor,
+                agent = agent,
+                space = space,
+            ),
         };
-        Some(RenderedText::sentence(words.into(), Action::button(link)))
+        Some(RenderedText::sentence(words, Action::button(link)))
     }
 }
 
@@ -435,7 +581,7 @@ fn agent_link(
     context: &RenderContext,
     tenant_id: Uuid,
     agent: Option<Uuid>,
-    label: &str,
+    label: Message,
 ) -> Option<Link> {
     match agent.filter(|_| (context.released)(AGENT_VIEW)) {
         Some(id) => context.namespace_link(tenant_id, &format!("{AGENTS_PATH}/{id}"), label),
@@ -450,25 +596,34 @@ fn only_connection_agent(event: &Event) -> Option<Uuid> {
     only.as_str()?.parse().ok()
 }
 
-fn connection_agents<'a>(
+/// The connection's agents, and the names of those that can be read, as one list.
+fn connection_agents(
     fields: &Fields,
-    context: &'a RenderContext,
-) -> Option<(Vec<Uuid>, Vec<&'a str>)> {
+    context: &RenderContext,
+) -> Option<(Vec<Uuid>, Option<MessageValue>)> {
     let agents = parse_uuid_array(fields.0.get(moments::AGENTS)?)?;
-    let names = agents
+    let names: Vec<_> = agents
         .iter()
-        .filter_map(|id| context.name(Some(*id)))
+        .filter_map(|id| context.name_value(Some(*id)))
         .collect();
+    let names = (!names.is_empty()).then_some(MessageValue::List(names));
     Some((agents, names))
 }
 
-fn named<'a>(
+fn named(
     fields: &Fields,
-    context: &'a RenderContext,
+    context: &RenderContext,
     key: &str,
-    fallback: &'a str,
-) -> Option<&'a str> {
-    Some(context.name(Some(fields.uuid(key)?)).unwrap_or(fallback))
+    missing: Message,
+) -> Option<MessageValue> {
+    Some(context.name_or(Some(fields.uuid(key)?), missing))
+}
+
+// TODO(#1413): word the fallback from the catalog.
+fn namespace_name(context: &RenderContext, tenant: Option<Uuid>) -> MessageValue {
+    context
+        .name_value(tenant)
+        .unwrap_or_else(|| MessageValue::Text("your namespace".into()))
 }
 
 fn parse_uuid_array(value: &Value) -> Option<Vec<Uuid>> {

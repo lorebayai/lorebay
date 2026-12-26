@@ -83,14 +83,9 @@ impl DeliveryWorker {
             .filter(|base| valid_email_url_base(base))
             .ok_or_else(|| unconfigured("web_base"))?;
         let identical = facts.identical_open_requests;
-        let slugs = if row.recipient_kind == ACCOUNT_RECIPIENT && row.tenant_id.is_some() {
-            reads.slugs().await?
-        } else {
-            BTreeMap::new()
-        };
         let context = RenderContext {
             agent_person: facts.agent_person(row.person_id),
-            ..self.render_context(zone, base, facts, slugs)
+            ..self.render_context(zone, base, facts)
         };
         let mut content = match &policy {
             Policy::Declared(notice, _) => self.notice(row, notice, &context).await?,
@@ -181,7 +176,6 @@ impl DeliveryWorker {
         zone: TimeZone,
         base: &Url,
         facts: NotificationFacts,
-        slugs: BTreeMap<Uuid, String>,
     ) -> RenderContext {
         RenderContext {
             zone,
@@ -189,12 +183,12 @@ impl DeliveryWorker {
             released: self.settings.released.clone(),
             offers_email: true,
             names: facts.names,
-            slugs,
             space_paths: BTreeMap::new(),
             request: facts.request,
             comment: facts.comment,
             task_names: TaskNames::Keys,
             agent_person: None,
+            quote: self.settings.emails.quote,
         }
     }
 
@@ -332,7 +326,14 @@ impl DeliveryWorker {
         let now = self.now();
         if now >= row.expires_at {
             Some(Resolution::failed(Reason::Expired))
-        } else if now >= row.next_attempt_at {
+        } else if !row
+            .next_attempt_at
+            .to_utc()
+            .signed_duration_since(now)
+            .to_std()
+            .is_ok_and(|left| left > self.settings.emails.provider_timeout)
+        {
+            // A send that can outlive its claim could go out again under the next one.
             Some(Resolution::Discarded)
         } else {
             None

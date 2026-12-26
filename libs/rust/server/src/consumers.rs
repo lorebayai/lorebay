@@ -3,7 +3,7 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use lorebay_core::{ChangeConsumer, Entitlements, LiveBus, REQUEST_HELD, REQUEST_HOLD_TAKEN_BACK};
 use lorebay_notifications::{
-    DigestTimer, Instance, Notifier, PipelineSettings, RecipientDirectory, TypeRegistry,
+    EmailSettings, Instance, Notifier, PipelineSettings, RecipientDirectory, TypeRegistry,
     consumers as build_notification_consumers, digest_defaults_consumer,
 };
 use lorebay_renderer::PreviewKind;
@@ -14,7 +14,7 @@ use lorebay_types::{Clock, Parts, Released, Surface};
 pub(crate) struct NotificationHandlerVersion(pub(crate) i32);
 
 pub(crate) fn oss_consumers(
-    digest: DigestTimer,
+    emails: EmailSettings,
     bus: &Arc<dyn LiveBus>,
     entitlements: &Arc<dyn Entitlements>,
     clock: &Arc<dyn Clock>,
@@ -43,7 +43,7 @@ pub(crate) fn oss_consumers(
                 .flatten()
                 .collect(),
         ),
-        vec![digest_defaults_consumer(clock.clone(), digest.0)],
+        vec![digest_defaults_consumer(clock.clone(), emails)],
         lorebay_audit::consumers(entitlements.clone(), bus.clone(), audit_kinds),
     ]
     .concat()
@@ -75,7 +75,11 @@ pub(crate) fn notification_consumers(
         .host_handler_version(host_handler_version)
         .notifier(notifier.capabilities())
         .clock(clock)
-        .digest_timer(parts.get::<DigestTimer>().context("missing DigestTimer")?.0)
+        .emails(
+            parts
+                .get::<EmailSettings>()
+                .context("missing EmailSettings")?,
+        )
         .build();
     Ok(build_notification_consumers(
         &registry, &settings, instances,

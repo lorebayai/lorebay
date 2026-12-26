@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { ListFilter } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 import { Button } from "../../../primitives/button";
@@ -166,6 +167,7 @@ function PhoneToolbar({
   getResultCount,
   children,
 }: PhoneListToolsProps & { children?: ReactNode }) {
+  const t = useTranslations();
   const [draft, setDraft] = useState(filters);
   const [opening, setOpening] = useState(0);
   const [order, setOrder] = useState(sort);
@@ -207,7 +209,7 @@ function PhoneToolbar({
       <SearchField
         className={css.phoneListSearch}
         label={label}
-        placeholder="Search"
+        placeholder={t("ui.spaces.toolbar.search")}
         value={query}
         onValueChange={onQueryChange}
       />
@@ -227,21 +229,23 @@ function PhoneToolbar({
           >
             <span className={css.filterCaption}>
               <ListFilter className={css.filterIcon} aria-hidden="true" />
-              {active ? `Filters · ${String(active)}` : "Filters"}
+              {active
+                ? t("ui.spaces.toolbar.filtersActive", { count: active })
+                : t("ui.spaces.toolbar.filters")}
             </span>
           </PhoneSheetTrigger>
           <PhoneSheetContent
             className={css.phoneFilterSheet}
-            title="Filters"
+            title={t("ui.spaces.toolbar.filters")}
             variant="question"
             initialFocus="content"
             detail={
               <div className={css.filterFields} data-drawer-no-drag="">
                 {canOrder && (
                   <fieldset className={css.filterField}>
-                    <legend>Order</legend>
+                    <legend>{t("ui.spaces.toolbar.order")}</legend>
                     <RadioGroup
-                      aria-label="Order"
+                      aria-label={t("ui.spaces.toolbar.order")}
                       size="phone"
                       value={order}
                       onValueChange={(value) => {
@@ -261,9 +265,9 @@ function PhoneToolbar({
                 )}
                 {grouping && (
                   <fieldset className={css.filterField}>
-                    <legend>Group by</legend>
+                    <legend>{t("ui.spaces.toolbar.groupBy")}</legend>
                     <RadioGroup
-                      aria-label="Group by"
+                      aria-label={t("ui.spaces.toolbar.groupBy")}
                       size="phone"
                       value={grouped}
                       onValueChange={(value) => {
@@ -330,10 +334,10 @@ function PhoneToolbar({
               }}
             >
               {matches === undefined
-                ? "Show results"
+                ? t("ui.spaces.toolbar.showResults")
                 : matches > 0
-                  ? `Show ${String(matches)} ${matches === 1 ? "result" : "results"}`
-                  : "No matches"}
+                  ? t("ui.spaces.toolbar.showMatchCount", { count: matches })
+                  : t("ui.spaces.toolbar.noMatches")}
             </PhoneSheetAction>
             {fields.length > 0 && (
               <Button
@@ -344,7 +348,7 @@ function PhoneToolbar({
                   setDraft({});
                 }}
               >
-                Clear all
+                {t("ui.spaces.toolbar.clearAll")}
               </Button>
             )}
           </PhoneSheetContent>
@@ -396,6 +400,7 @@ function FoundOptions({
   selected: readonly string[];
   row: (option: FilterOption) => ReactNode;
 }) {
+  const t = useTranslations();
   const found = useFind(find, true);
   const input = useRef<HTMLInputElement>(null);
   const [seen, setSeen] = useState<readonly FilterOption[]>([]);
@@ -457,7 +462,7 @@ function FoundOptions({
             found.reload();
           }}
         >
-          Try again
+          {t("ui.spaces.toolbar.tryAgain")}
         </Button>
       )}
     </>

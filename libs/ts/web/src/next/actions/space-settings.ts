@@ -2,8 +2,10 @@
 
 import { host } from "@host";
 import { redirect, RedirectType } from "next/navigation";
+import { getTranslations } from "next-intl/server";
 import { z } from "zod";
 
+import { getNamespace } from "../../api/namespaces";
 import {
   archiveSpace,
   changeSpace,
@@ -111,8 +113,11 @@ export type SpaceSettingsActionResult<T> =
       readonly field?: string;
     };
 
-const unavailableMessage =
-  "Lorebay couldn’t get the result of this change. Try again.";
+const unavailableMessage = {
+  detail: "Lorebay couldn’t get the result of this change. Try again.",
+  messageKey:
+    "web.spaceManage.settingsAction.unavailable" as const satisfies WebMessageKey,
+};
 
 async function spaceSettingsAnswer<T>(
   run: () => Promise<T>,
@@ -132,11 +137,12 @@ async function spaceSettingsAnswer<T>(
 async function ensureSettingsReleased(): Promise<void> {
   await requireViewer(await requestAddress());
   if (!isReleased("space_settings", await readReleasedSurfaces())) {
+    const t = await getTranslations();
     throw new WebApiError(
       403,
       "access.denied",
       "problem",
-      "This space’s settings are unavailable.",
+      t("web.spaceManage.settingsAction.settingsUnavailable"),
     );
   }
 }
@@ -246,11 +252,11 @@ export async function deleteSpaceAction(
     if (payload.name !== undefined) {
       await announceDeleted(payload.name);
     }
+    const slug = await call(getNamespace, { namespace: payload.namespace })
+      .then((record) => record.slug)
+      .catch(() => payload.namespace);
     redirect(
-      webAddress(
-        host.bases,
-        routePath("namespace", { namespace: payload.namespace }),
-      ).href,
+      webAddress(host.bases, routePath("namespace", { namespace: slug })).href,
       RedirectType.replace,
     );
   }

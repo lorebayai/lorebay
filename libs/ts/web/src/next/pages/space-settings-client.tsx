@@ -1,6 +1,7 @@
 "use client";
 
 import { useLocale, useTranslations } from "#translator";
+import type { Translate } from "@lorebay/ui/messages";
 import { CopyButton } from "@lorebay/ui/copy-button";
 import { Banner } from "@lorebay/ui/banner";
 import { Button } from "@lorebay/ui/button";
@@ -74,6 +75,8 @@ import {
   slugFromSpaceHref,
   validateSpaceSlug,
 } from "../../views/spaces/space-address";
+import { spaceAddressMessages } from "../../views/spaces/space-words";
+import { spaceRoleName } from "../../views/spaces/spaces/members/members-model";
 import {
   SpaceAddress,
   SpaceExportProgress,
@@ -99,12 +102,6 @@ import {
 } from "../actions/space-settings";
 import { StartMove } from "../layouts/moved-address";
 import { networkResult } from "./network-result";
-import { viewRole } from "./space-members-data";
-
-const addersLabels = {
-  leads: "Owners and Admins",
-  contributors: "Contributors too",
-} as const;
 
 export interface SpaceSettingsNamespace {
   readonly id: string;
@@ -146,7 +143,7 @@ export interface SpaceSettingsClientProps {
   readonly spaceAdvancedSettings?: ReactNode;
 }
 
-const toolChoices: readonly { code: JoinPromptTool; label: string }[] = [
+const toolChoices: readonly { code: JoinPromptTool; label?: string }[] = [
   { code: "claude-code", label: "Claude Code" },
   { code: "claude-app", label: "Claude" },
   { code: "codex", label: "Codex" },
@@ -154,13 +151,8 @@ const toolChoices: readonly { code: JoinPromptTool; label: string }[] = [
   { code: "copilot-cli", label: "Copilot CLI" },
   { code: "gemini-cli", label: "Gemini CLI" },
   { code: "antigravity", label: "Antigravity" },
-  { code: "other", label: "Other compatible tool" },
+  { code: "other" },
 ];
-
-const unavailableMessage =
-  "Lorebay couldn’t get the result of this change. Try again.";
-const joinPromptReadError =
-  "Lorebay couldn’t check that tool right now. Try again.";
 
 type PendingOp =
   | { readonly kind: "edit"; readonly id: string }
@@ -213,12 +205,14 @@ function messageToolFor(code: string): MessageToolId | undefined {
     : undefined;
 }
 
-function toolLabelFor(code: string): string {
-  return toolChoices.find((choice) => choice.code === code)?.label ?? code;
+function toolLabelFor(t: Translate, code: string): string {
+  const match = toolChoices.find((choice) => choice.code === code);
+  if (!match) return code;
+  return match.label ?? t("web.spaceManage.settingsClient.otherCompatibleTool");
 }
 
-function toolCodeFor(label: string): JoinPromptTool | undefined {
-  return toolChoices.find((choice) => choice.label === label)?.code;
+function isJoinPromptTool(code: string): code is JoinPromptTool {
+  return toolChoices.some((choice) => choice.code === code);
 }
 
 function formatSpaceAddress(
@@ -298,12 +292,12 @@ function readFreshResume(
 
 function joinPromptEndpoint(
   webBase: string,
-  namespaceSlug: string,
+  namespaceId: string,
   spaceId: string,
   tool: JoinPromptTool,
 ): string {
   const url = new URL(webBase.replace(/\/+$/u, "") + "/web/join-prompt");
-  url.searchParams.set("namespace", namespaceSlug);
+  url.searchParams.set("namespace", namespaceId);
   // A slug can be renamed and then taken by another space; the ID stays this one.
   url.searchParams.set("space", spaceId);
   url.searchParams.set("tool", tool);
@@ -312,24 +306,28 @@ function joinPromptEndpoint(
 }
 
 async function fetchJoinPrompt(
+  t: Translate,
   webBase: string,
-  namespaceSlug: string,
+  namespaceId: string,
   spaceId: string,
   tool: JoinPromptTool,
 ): Promise<
   | { readonly ok: true; readonly answer: JoinPromptAnswer }
   | { readonly ok: false; readonly reload?: boolean; readonly detail: string }
 > {
+  const readError = t("web.spaceManage.settingsClient.joinPromptReadError", {
+    brand: t("brand"),
+  });
   try {
     const response = await fetch(
-      joinPromptEndpoint(webBase, namespaceSlug, spaceId, tool),
+      joinPromptEndpoint(webBase, namespaceId, spaceId, tool),
       { cache: "no-store" },
     );
     if (response.status === 401) {
       return {
         ok: false,
         reload: true,
-        detail: "Sign in again to check this tool.",
+        detail: t("web.spaceManage.settingsClient.signInAgainTool"),
       };
     }
     if (!response.ok) {
@@ -338,17 +336,16 @@ async function fetchJoinPrompt(
       } | null;
       return {
         ok: false,
-        detail:
-          typeof body?.detail === "string" ? body.detail : joinPromptReadError,
+        detail: typeof body?.detail === "string" ? body.detail : readError,
       };
     }
     const parsed = joinPromptAnswer.safeParse(await response.json());
     if (!parsed.success || parsed.data.space.id !== spaceId) {
-      return { ok: false, detail: joinPromptReadError };
+      return { ok: false, detail: readError };
     }
     return { ok: true, answer: parsed.data };
   } catch {
-    return { ok: false, detail: joinPromptReadError };
+    return { ok: false, detail: readError };
   }
 }
 
@@ -493,8 +490,8 @@ export function SpaceSettingsClient({
     if (inFlightRef.current) return;
     inFlightRef.current = true;
     const key = keyForWrite(slot, {
-      namespace: namespace.slug,
-      space: space.slug,
+      namespace: namespace.id,
+      space: space.id,
       ...patch,
     });
     setPending({ kind: mode, id: rowId });
@@ -507,20 +504,26 @@ export function SpaceSettingsClient({
     try {
       const result = await networkResult(() =>
         changeSpaceAction({
-          namespace: namespace.slug,
-          space: space.slug,
+          namespace: namespace.id,
+          space: space.id,
           ...patch,
           idempotencyKey: key,
         }),
       );
       if (!result.ok) {
         clearKeyAfterResult(slot, false, result.code);
-        const detail = result.detail ?? unavailableMessage;
+        const detail =
+          refusalText(t, result) ??
+          t("web.spaceManage.settingsClient.unavailable", {
+            brand: t("brand"),
+          });
         if (result.code === "space.name_changed") {
           setEdit(undefined);
           setEditError(undefined);
           setSaved(undefined);
-          setRefusal(result.detail ?? t("web.spaces.settings.nameChanged"));
+          setRefusal(
+            refusalText(t, result) ?? t("web.spaceManage.settings.nameChanged"),
+          );
           router.refresh();
         } else if (rowId === "visibility") {
           setConfirmation((current) =>
@@ -580,10 +583,9 @@ export function SpaceSettingsClient({
     }
   }
 
-  async function submitToolChoice(label: string) {
-    if (!joinPrompt || inFlightRef.current) return;
-    const code = toolCodeFor(label);
-    if (!code) return;
+  async function submitToolChoice(code: string) {
+    if (!joinPrompt || inFlightRef.current || !isJoinPromptTool(code)) return;
+    const label = toolLabelFor(t, code);
     inFlightRef.current = true;
     setPending({ kind: "edit", id: "tool" });
     setEditError(undefined);
@@ -592,8 +594,9 @@ export function SpaceSettingsClient({
 
     try {
       const result = await fetchJoinPrompt(
+        t,
         webBase,
-        namespace.slug,
+        namespace.id,
         space.id,
         code,
       );
@@ -618,8 +621,12 @@ export function SpaceSettingsClient({
       setEdit(undefined);
       setEditError(undefined);
       if (next.connected_tool) {
-        const connectedLabel = toolLabelFor(next.connected_tool);
-        setReceipt(`${connectedLabel} is connected.`);
+        const connectedLabel = toolLabelFor(t, next.connected_tool);
+        setReceipt(
+          t("web.spaceManage.settingsClient.toolConnected", {
+            tool: connectedLabel,
+          }),
+        );
         setRefusal(undefined);
         setSaved(undefined);
       } else if (next.connect_step !== null) {
@@ -646,8 +653,9 @@ export function SpaceSettingsClient({
     setRefusal(undefined);
     try {
       const result = await fetchJoinPrompt(
+        t,
         webBase,
-        namespace.slug,
+        namespace.id,
         space.id,
         tool,
       );
@@ -659,7 +667,7 @@ export function SpaceSettingsClient({
       setConfirmation({
         kind: "connect",
         tool,
-        label: toolLabelFor(tool),
+        label: toolLabelFor(t, tool),
         view: joinTool(tool, result.answer, {
           namespaceSlug: namespace.slug,
           webBase,
@@ -685,8 +693,9 @@ export function SpaceSettingsClient({
 
     try {
       const result = await fetchJoinPrompt(
+        t,
         webBase,
-        namespace.slug,
+        namespace.id,
         space.id,
         confirmation.tool,
       );
@@ -713,13 +722,19 @@ export function SpaceSettingsClient({
       );
       setManualCopy(undefined);
       if (next.connected_tool) {
-        const connectedLabel = toolLabelFor(next.connected_tool);
+        const connectedLabel = toolLabelFor(t, next.connected_tool);
         setConfirmation(undefined);
-        setReceipt(`${connectedLabel} is connected.`);
+        setReceipt(
+          t("web.spaceManage.settingsClient.toolConnected", {
+            tool: connectedLabel,
+          }),
+        );
         setRefusal(undefined);
         setSaved(undefined);
       } else {
-        const status = `${confirmation.label} hasn’t connected yet.`;
+        const status = t("web.spaceManage.settingsClient.toolNotConnected", {
+          tool: confirmation.label,
+        });
         setConfirmation((current) =>
           current?.kind === "connect" ? { ...current, status } : current,
         );
@@ -736,8 +751,8 @@ export function SpaceSettingsClient({
     inFlightRef.current = true;
     const slot = "rotate-join-code";
     const key = keyForWrite(slot, {
-      namespace: namespace.slug,
-      space: space.slug,
+      namespace: namespace.id,
+      space: space.id,
     });
     setPending({ kind: "code" });
     setConfirmation((current) =>
@@ -747,14 +762,18 @@ export function SpaceSettingsClient({
     try {
       const result = await networkResult(() =>
         rotateJoinCodeAction({
-          namespace: namespace.slug,
-          space: space.slug,
+          namespace: namespace.id,
+          space: space.id,
           idempotencyKey: key,
         }),
       );
       if (!result.ok) {
         clearKeyAfterResult(slot, false, result.code);
-        const detail = result.detail ?? unavailableMessage;
+        const detail =
+          refusalText(t, result) ??
+          t("web.spaceManage.settingsClient.unavailable", {
+            brand: t("brand"),
+          });
         setConfirmation((current) =>
           current?.kind === "code" ? { ...current, error: detail } : current,
         );
@@ -773,8 +792,7 @@ export function SpaceSettingsClient({
       setManualCopy(undefined);
       setConfirmation(undefined);
       finishWrite({
-        receipt:
-          "New join code ready. Prompts with the old code will stop working.",
+        receipt: t("web.spaceManage.settingsClient.newJoinCodeReceipt"),
       });
     } finally {
       inFlightRef.current = false;
@@ -863,7 +881,9 @@ export function SpaceSettingsClient({
         if (!result.ok && result.messageKey === connectionMissingKey) {
           setExportError(
             refusalText(t, result) ??
-              t("web.spaces.spaceExport.unavailable", { brand: t("brand") }),
+              t("web.spaceManage.spaceExport.unavailable", {
+                brand: t("brand"),
+              }),
           );
           return;
         }
@@ -923,14 +943,14 @@ export function SpaceSettingsClient({
           }
           setExportConflict(
             refusalText(t, result) ??
-              t("web.spaces.spaceExport.conflictFallback"),
+              t("web.spaceManage.spaceExport.conflictFallback"),
           );
           setConfirmation(undefined);
           return;
         }
         const detail =
           refusalText(t, result) ??
-          t("web.spaces.spaceExport.unavailable", { brand: t("brand") });
+          t("web.spaceManage.spaceExport.unavailable", { brand: t("brand") });
         if (resume) {
           setExportError(detail);
           setConfirmation(undefined);
@@ -992,7 +1012,7 @@ export function SpaceSettingsClient({
       current?.kind === "archive" ? { ...current, error: undefined } : current,
     );
     const payload = {
-      namespace: namespace.slug,
+      namespace: namespace.id,
       space: space.id,
       confirm,
     };
@@ -1005,7 +1025,11 @@ export function SpaceSettingsClient({
       );
       clearKeyAfterResult(slot, result.ok, result.ok ? undefined : result.code);
       if (!result.ok) {
-        const detail = result.detail ?? unavailableMessage;
+        const detail =
+          refusalText(t, result) ??
+          t("web.spaceManage.settingsClient.unavailable", {
+            brand: t("brand"),
+          });
         if (confirm) {
           setConfirmation((current) =>
             current?.kind === "archive"
@@ -1038,7 +1062,7 @@ export function SpaceSettingsClient({
         }));
         setConfirmation(undefined);
         setReceipt(
-          t("web.spaces.archive.archivedReceipt", { space: updated.name }),
+          t("web.spaceManage.archive.archivedReceipt", { space: updated.name }),
         );
         router.refresh();
       }
@@ -1056,7 +1080,7 @@ export function SpaceSettingsClient({
     setRefusal(undefined);
     setReceipt(undefined);
     const payload = {
-      namespace: namespace.slug,
+      namespace: namespace.id,
       space: space.id,
     };
     try {
@@ -1068,7 +1092,12 @@ export function SpaceSettingsClient({
       );
       clearKeyAfterResult(slot, result.ok, result.ok ? undefined : result.code);
       if (!result.ok) {
-        setRefusal(result.detail ?? unavailableMessage);
+        setRefusal(
+          refusalText(t, result) ??
+            t("web.spaceManage.settingsClient.unavailable", {
+              brand: t("brand"),
+            }),
+        );
         return;
       }
       const updated = result.value;
@@ -1079,7 +1108,7 @@ export function SpaceSettingsClient({
         archivedAt: null,
       }));
       setReceipt(
-        t("web.spaces.archive.restoredReceipt", { space: updated.name }),
+        t("web.spaceManage.archive.restoredReceipt", { space: updated.name }),
       );
       router.refresh();
     } finally {
@@ -1101,7 +1130,7 @@ export function SpaceSettingsClient({
       current?.kind === "delete" ? { ...current, error: undefined } : current,
     );
     const payload = {
-      namespace: namespace.slug,
+      namespace: namespace.id,
       space: space.id,
       confirm,
       name: confirmed?.name,
@@ -1121,7 +1150,11 @@ export function SpaceSettingsClient({
           result.ok ? undefined : result.code,
         );
         if (!result.ok) {
-          const detail = result.detail ?? unavailableMessage;
+          const detail =
+            refusalText(t, result) ??
+            t("web.spaceManage.settingsClient.unavailable", {
+              brand: t("brand"),
+            });
           if (confirm) {
             setConfirmation((current) =>
               current?.kind === "delete"
@@ -1144,14 +1177,17 @@ export function SpaceSettingsClient({
           deleted = true;
           throw error;
         }
+        const message = t("web.spaceManage.settingsClient.unavailable", {
+          brand: t("brand"),
+        });
         if (confirm) {
           setConfirmation((current) =>
             current?.kind === "delete"
-              ? { ...current, error: unavailableMessage }
+              ? { ...current, error: message }
               : current,
           );
         } else {
-          setRefusal(unavailableMessage);
+          setRefusal(message);
         }
       } finally {
         if (!deleted) {
@@ -1163,10 +1199,6 @@ export function SpaceSettingsClient({
     if (confirm) startMove(run);
     else void run();
   }
-
-  const connectedToolLabel = joinPrompt?.connected_tool
-    ? toolLabelFor(joinPrompt.connected_tool)
-    : undefined;
 
   const connectedMessageTool = messageToolFor(joinPrompt?.connected_tool ?? "");
   // The view opens no dialog for a held space or a reader, so neither is offered the message.
@@ -1187,14 +1219,14 @@ export function SpaceSettingsClient({
   const generalRows: readonly SpaceSetting[] = [
     {
       id: "name",
-      label: "Name",
+      label: t("web.spaceManage.settingsClient.name"),
       value: space.name,
       saved: saved === "name",
       edit: {
-        label: "Edit Name",
+        label: t("web.spaceManage.settingsClient.editName"),
         field: {
           kind: "text",
-          label: "Space name",
+          label: t("web.spaceManage.settingsClient.spaceName"),
           initial: space.name,
           maxLength: 100,
         },
@@ -1211,38 +1243,28 @@ export function SpaceSettingsClient({
     },
     {
       id: "slug",
-      label: "Address",
+      label: t("web.spaceManage.settingsClient.address"),
       value: (
         <SpaceAddress
           address={formatSpaceAddress(webBase, namespace.slug, space.slug)}
         />
       ),
-      hint: "Old links work until another space takes the name.",
+      hint: t("web.spaceManage.settingsClient.addressHint"),
       saved: saved === "slug",
       edit: {
-        label: "Edit Address",
+        label: t("web.spaceManage.settingsClient.editAddress"),
         field: {
           kind: "text",
-          label: "Address",
+          label: t("web.spaceManage.settingsClient.address"),
           initial: space.slug,
-          hint: "Old links work until another space takes the name.",
+          hint: t("web.spaceManage.settingsClient.addressHint"),
           validate: (value) =>
             value === ""
               ? undefined
               : validateSpaceSlug(
                   value,
                   takenSlugs,
-                  {
-                    reserved: t("web.spaces.address.reserved", {
-                      organization: namespace.name,
-                    }),
-                    invalid: t("web.spaces.address.invalid"),
-                    taken: (suggestion) =>
-                      t("web.spaces.address.taken", {
-                        organization: namespace.name,
-                        suggestion,
-                      }),
-                  },
+                  spaceAddressMessages(t, namespace.name),
                   space.slug,
                 ),
         },
@@ -1256,16 +1278,18 @@ export function SpaceSettingsClient({
     },
     {
       id: "about",
-      label: "About",
-      value: space.about ?? (edit === "about" ? "" : "Add a line…"),
+      label: t("web.spaceManage.settingsClient.about"),
+      value:
+        space.about ??
+        (edit === "about" ? "" : t("web.spaceManage.settingsClient.addLine")),
       saved: saved === "about",
       edit: {
-        label: "Edit About",
+        label: t("web.spaceManage.settingsClient.editAbout"),
         field: {
           kind: "text",
-          label: "About",
+          label: t("web.spaceManage.settingsClient.about"),
           initial: space.about ?? "",
-          hint: "One line, up to 120 characters.",
+          hint: t("web.spaceManage.settingsClient.aboutHint"),
           maxLength: 120,
           optional: true,
         },
@@ -1284,11 +1308,11 @@ export function SpaceSettingsClient({
   const agentRows: readonly SpaceSetting[] = [
     {
       id: "join",
-      label: "Join prompt",
+      label: t("web.spaceManage.settingsClient.joinPrompt"),
       value: (
         <Disclosure>
           <DisclosureTrigger variant="inline">
-            Show join prompt
+            {t("web.spaceManage.settingsClient.showJoinPrompt")}
           </DisclosureTrigger>
           <DisclosurePanel>
             <div className={css.joinPromptBody}>
@@ -1304,7 +1328,7 @@ export function SpaceSettingsClient({
           size="page-action"
           hideIcon
           text={currentPrompt}
-          failedLabel="Copy"
+          failedLabel={t("web.spaceManage.settingsClient.copy")}
           onResult={(result) => {
             if (currentPrompt !== latestPromptRef.current) return;
             if (result === "copied") {
@@ -1319,11 +1343,13 @@ export function SpaceSettingsClient({
     },
     {
       id: "tool",
-      label: "Connected tool",
+      label: t("web.spaceManage.settingsClient.connectedTool"),
       value: joinPrompt?.connected_tool ? (
         <>
           <ToolName tool={joinPrompt.connected_tool}>
-            {`${toolLabelFor(joinPrompt.connected_tool)} is connected`}
+            {t("web.spaceManage.settingsClient.toolConnectedValue", {
+              tool: toolLabelFor(t, joinPrompt.connected_tool),
+            })}
           </ToolName>
           {connectedMessageTool && mayShowMessage && (
             <Button
@@ -1339,22 +1365,23 @@ export function SpaceSettingsClient({
           )}
         </>
       ) : (
-        "Choose the tool you use with your agent."
+        t("web.spaceManage.settingsClient.chooseTool")
       ),
       saved: saved === "tool",
       edit: {
-        label: "Edit connected tool",
+        label: t("web.spaceManage.settingsClient.editConnectedTool"),
         field: {
           kind: "select",
-          label: "Tool",
-          initial: connectedToolLabel ?? "",
-          choices: toolChoices.map(({ code, label }) => ({
-            value: label,
+          label: t("web.spaceManage.settingsClient.toolLabel"),
+          initial: joinPrompt?.connected_tool ?? "",
+          choices: toolChoices.map(({ code }) => ({
+            value: code,
+            label: toolLabelFor(t, code),
             tool: code,
           })),
-          hint: "Finish connecting in the tool. Your join prompt stays the same.",
+          hint: t("web.spaceManage.settingsClient.toolHint"),
         },
-        verb: "Connect tool",
+        verb: t("web.spaceManage.settingsClient.connectTool"),
         error: edit === "tool" ? editError : undefined,
         pending: pending?.kind === "edit" && pending.id === "tool",
         onSave: (value) => {
@@ -1388,15 +1415,15 @@ export function SpaceSettingsClient({
       ? {}
       : {
           agentApproval: {
-            value: space.agentOk ? "Waits for a lead’s OK" : "Joins at once",
-            defaultValue: "Joins at once",
+            value: space.agentOk ? "ok" : "join",
+            defaultValue: "join",
             saved: saved === "agent-approval",
             error: edit === "agent-approval" ? editError : undefined,
             pending:
               pending?.kind === "edit" && pending.id === "agent-approval",
             onSave: (value) => {
               void savePatch("edit:agent-approval", "agent-approval", "edit", {
-                agent_ok: value === "Waits for a lead’s OK",
+                agent_ok: value === "ok",
               });
               return undefined;
             },
@@ -1423,12 +1450,12 @@ export function SpaceSettingsClient({
       : undefined,
   };
 
-  const peopleRole = viewRole(space.joiningRole);
+  const peopleRoleLabel = spaceRoleName(t, space.joiningRole);
   const joiningRow: SpaceSetting = {
     id: "joining-role",
-    label: "People who join",
-    value: peopleRole,
-    defaultValue: "Contributor",
+    label: t("web.spaceManage.settingsClient.peopleWhoJoin"),
+    value: peopleRoleLabel,
+    defaultValue: spaceRoleName(t, "contributor"),
     saved: saved === "joining-role",
     reset: () => {
       void savePatch("reset:joining-role", "joining-role", "reset", {
@@ -1436,18 +1463,21 @@ export function SpaceSettingsClient({
       });
     },
     edit: {
-      label: "Edit joining role",
+      label: t("web.spaceManage.settingsClient.editJoiningRole"),
       field: {
         kind: "select",
-        label: "People who join",
-        initial: peopleRole,
-        choices: joiningRole.options.map((role) => ({ value: viewRole(role) })),
-        hint: "Space roles set what people can do here.",
+        label: t("web.spaceManage.settingsClient.peopleWhoJoin"),
+        initial: space.joiningRole,
+        choices: joiningRole.options.map((role) => ({
+          value: role,
+          label: spaceRoleName(t, role),
+        })),
+        hint: t("web.spaceManage.settingsClient.joiningRoleHint"),
       },
       error: edit === "joining-role" ? editError : undefined,
       pending: pending?.kind === "edit" && pending.id === "joining-role",
       onSave: (value) => {
-        const role = joiningRole.safeParse(value.toLowerCase());
+        const role = joiningRole.safeParse(value);
         if (role.success)
           void savePatch("edit:joining-role", "joining-role", "edit", {
             joining_role: role.data,
@@ -1457,34 +1487,39 @@ export function SpaceSettingsClient({
     },
   };
 
-  const addersValue = addersLabels[space.adders];
+  const addersLabel = (adders: SpaceAdders) =>
+    adders === "contributors"
+      ? t("web.spaceManage.settingsClient.addersContributors")
+      : t("web.spaceManage.settingsClient.addersLeads");
   const addersRow: SpaceSetting = {
     id: "adders",
-    label: "Who adds people",
-    value: addersValue,
-    defaultValue: addersLabels.leads,
+    label: t("web.spaceManage.settingsClient.whoAddsPeople"),
+    value: addersLabel(space.adders),
+    defaultValue: addersLabel("leads"),
     saved: saved === "adders",
     reset: () => {
       void savePatch("reset:adders", "adders", "reset", { adders: "leads" });
     },
     edit: {
-      label: "Edit who adds people",
+      label: t("web.spaceManage.settingsClient.editWhoAddsPeople"),
       field: {
         kind: "select",
-        label: "Who adds people",
-        initial: addersValue,
+        label: t("web.spaceManage.settingsClient.whoAddsPeople"),
+        initial: space.adders,
         choices: spaceAdders.options.map((adders) => ({
-          value: addersLabels[adders],
+          value: adders,
+          label: addersLabel(adders),
         })),
-        hint: "Contributors add people as Contributor or Viewer.",
+        hint: t("web.spaceManage.settingsClient.addersHint"),
       },
       error: edit === "adders" ? editError : undefined,
       pending: pending?.kind === "edit" && pending.id === "adders",
       onSave: (value) => {
-        const adders = spaceAdders.options.find(
-          (option) => addersLabels[option] === value,
-        );
-        if (adders) void savePatch("edit:adders", "adders", "edit", { adders });
+        const adders = spaceAdders.safeParse(value);
+        if (adders.success)
+          void savePatch("edit:adders", "adders", "edit", {
+            adders: adders.data,
+          });
         return undefined;
       },
     },
@@ -1498,14 +1533,14 @@ export function SpaceSettingsClient({
       dialogKey: id,
       dialog: {
         tone: "danger",
-        title: t("web.spaces.archive.confirmTitle", { space: space.name }),
+        title: t("web.spaceManage.archive.confirmTitle", { space: space.name }),
         description: personal
-          ? t("web.spaces.archive.descriptionPersonal")
-          : t("web.spaces.archive.descriptionOrg"),
-        confirmLabel: t("web.spaces.archive.confirmLabel"),
-        cancelLabel: t("web.spaces.archive.cancelLabel"),
+          ? t("web.spaceManage.archive.descriptionPersonal")
+          : t("web.spaceManage.archive.descriptionOrg"),
+        confirmLabel: t("web.spaceManage.archive.confirmLabel"),
+        cancelLabel: t("web.spaceManage.archive.cancelLabel"),
         confirmLoading: pending?.kind === "archive" || undefined,
-        confirmLoadingLabel: t("web.spaces.archive.confirmLoadingLabel"),
+        confirmLoadingLabel: t("web.spaceManage.archive.confirmLoadingLabel"),
         finalFocus: () => archiveButton.current,
         onOpenChange: (open, details) => {
           if (open) return;
@@ -1519,33 +1554,33 @@ export function SpaceSettingsClient({
         consequences: (
           <ul>
             <li>
-              {t("web.spaces.archive.agentsDisconnected", {
+              {t("web.spaceManage.archive.agentsDisconnected", {
                 count: counts.agents_disconnected,
               })}
             </li>
             <li>
-              {t("web.spaces.archive.tasksCanceled", {
+              {t("web.spaceManage.archive.tasksCanceled", {
                 count: counts.tasks_canceled,
               })}
             </li>
             {counts.planned_tasks_returned > 0 && (
               <li>
-                {t("web.spaces.archive.plannedTasksReturned", {
+                {t("web.spaceManage.archive.plannedTasksReturned", {
                   count: counts.planned_tasks_returned,
                 })}
               </li>
             )}
             <li>
-              {t("web.spaces.archive.requestsWithdrawn", {
+              {t("web.spaceManage.archive.requestsWithdrawn", {
                 count: counts.requests_withdrawn,
               })}
             </li>
             <li>
-              {t("web.spaces.archive.goalsFrozen", {
+              {t("web.spaceManage.archive.goalsFrozen", {
                 count: counts.goals_frozen,
               })}
             </li>
-            {!personal && <li>{t("web.spaces.archive.notified")}</li>}
+            {!personal && <li>{t("web.spaceManage.archive.notified")}</li>}
           </ul>
         ),
         children: error && (
@@ -1557,25 +1592,29 @@ export function SpaceSettingsClient({
     };
   } else if (confirmation?.kind === "delete" && mayDelete) {
     const { id, counts, name, error } = confirmation;
-    const instruction = `Type ${name} exactly to confirm.`;
+    const instruction = t("web.spaceManage.settingsClient.deleteInstruction", {
+      name: `\u2068${name}\u2069`,
+    });
     viewConfirmation = {
       kind: "danger",
       dialogKey: id,
       dialog: {
         variant: "type-to-confirm",
         tone: "danger",
-        title: `Delete ${name} for good?`,
-        description: "This happens now. There is no trash or restore window.",
-        confirmLabel: "Delete for good",
-        blockedLabel: "Delete for good",
-        cancelLabel: "Keep the space",
+        title: t("web.spaceManage.settingsClient.deleteTitle", {
+          name: `\u2068${name}\u2069`,
+        }),
+        description: t("web.spaceManage.settingsClient.deleteDescription"),
+        confirmLabel: t("web.spaceManage.settingsClient.deleteConfirm"),
+        blockedLabel: t("web.spaceManage.settingsClient.deleteConfirm"),
+        cancelLabel: t("web.spaceManage.settingsClient.deleteCancel"),
         confirmationText: name,
         exactConfirmation: true,
-        confirmationLabel: "Space name",
+        confirmationLabel: t("web.spaceManage.settingsClient.deleteNameLabel"),
         mismatchMessage: instruction,
         confirmationDescription: instruction,
         confirmLoading: pending?.kind === "delete" || undefined,
-        confirmLoadingLabel: "Deleting…",
+        confirmLoadingLabel: t("web.spaceManage.settingsClient.deleting"),
         finalFocus: () => deleteButton.current,
         onOpenChange: (open, details) => {
           if (open) return;
@@ -1587,17 +1626,19 @@ export function SpaceSettingsClient({
         consequences: (
           <ul>
             <li>
-              {t("web.spaces.archive.goalsAndTasks", {
+              {t("web.spaceManage.archive.goalsAndTasks", {
                 goals: counts.goals,
                 tasks: counts.tasks,
               })}
             </li>
             <li>
-              {t("web.spaces.archive.knowledgeEntries", {
+              {t("web.spaceManage.archive.knowledgeEntries", {
                 count: counts.knowledge_entries,
               })}
             </li>
-            <li>{t("web.spaces.archive.files", { count: counts.files })}</li>
+            <li>
+              {t("web.spaceManage.archive.files", { count: counts.files })}
+            </li>
           </ul>
         ),
         children: error && (
@@ -1611,11 +1652,11 @@ export function SpaceSettingsClient({
     viewConfirmation = {
       kind: "action",
       intent: "export",
-      title: t("web.spaces.spaceExport.dialogTitle", { name: space.name }),
-      description: t("web.spaces.spaceExport.dialogDescription"),
-      children: <p>{t("web.spaces.spaceExport.dialogNote")}</p>,
-      label: t("web.spaces.spaceExport.dialogConfirm"),
-      cancelLabel: t("web.spaces.spaceExport.dialogCancel"),
+      title: t("web.spaceManage.spaceExport.dialogTitle", { name: space.name }),
+      description: t("web.spaceManage.spaceExport.dialogDescription"),
+      children: <p>{t("web.spaceManage.spaceExport.dialogNote")}</p>,
+      label: t("web.spaceManage.spaceExport.dialogConfirm"),
+      cancelLabel: t("web.spaceManage.spaceExport.dialogCancel"),
       pending: pending?.kind === "export",
       error: confirmation.error,
       onConfirm: () => {
@@ -1625,9 +1666,16 @@ export function SpaceSettingsClient({
   } else if (confirmation?.kind === "code" && joinPrompt) {
     viewConfirmation = {
       kind: "action",
-      title: "Make a new join code?",
-      description: `Prompts for ${space.name} that carry ${joinPrompt.join_code} will stop working. Agents already joined can keep working.`,
-      label: "Make a new join code",
+      title: t("web.spaceManage.settingsClient.newJoinCodeTitle"),
+      description: t.rich(
+        "web.spaceManage.settingsClient.newJoinCodeDescription",
+        {
+          space: space.name,
+          code: joinPrompt.join_code,
+          bdi: (chunks) => <bdi>{chunks}</bdi>,
+        },
+      ),
+      label: t("web.spaceManage.settingsClient.newJoinCodeConfirm"),
       pending: pending?.kind === "code",
       error: confirmation.error,
       onConfirm: () => {
@@ -1638,7 +1686,9 @@ export function SpaceSettingsClient({
     const { shown = false, view, prompt } = confirmation;
     viewConfirmation = {
       kind: "action",
-      title: `Connect ${confirmation.label}`,
+      title: t("web.spaceManage.settingsClient.connectTitle", {
+        label: confirmation.label,
+      }),
       description: undefined,
       children:
         view.kind === "message" ? (
@@ -1673,7 +1723,9 @@ export function SpaceSettingsClient({
             onConnectStart={() => undefined}
           />
         ),
-      label: shown ? "Done" : "Check connection",
+      label: shown
+        ? t("web.spaceManage.settingsClient.done")
+        : t("web.spaceManage.settingsClient.checkConnection"),
       cancelLabel: null,
       quiet: true,
       status: confirmation.status,
@@ -1689,13 +1741,30 @@ export function SpaceSettingsClient({
     viewConfirmation = {
       kind: "visibility",
       value,
-      title: `Make ${space.name} ${value}?`,
+      title:
+        value === "Open"
+          ? t.rich("web.spaceManage.settingsClient.makeOpenTitle", {
+              space: space.name,
+              bdi: (chunks) => <bdi>{chunks}</bdi>,
+            })
+          : t.rich("web.spaceManage.settingsClient.makePrivateTitle", {
+              space: space.name,
+              bdi: (chunks) => <bdi>{chunks}</bdi>,
+            }),
       description:
         value === "Open"
-          ? `Anyone in ${namespace.name} can find and join this space.`
-          : "Only its members and anyone with reach into every space can find it.",
-      children: <p>Current members keep their roles.</p>,
-      label: `Make ${value}`,
+          ? t.rich("web.spaceManage.settingsClient.makeOpenDescription", {
+              organization: namespace.name,
+              bdi: (chunks) => <bdi>{chunks}</bdi>,
+            })
+          : t("web.spaceManage.settingsClient.makePrivateDescription"),
+      children: (
+        <p>{t("web.spaceManage.settingsClient.currentMembersKeepRoles")}</p>
+      ),
+      label:
+        value === "Open"
+          ? t("web.spaceManage.settingsClient.makeOpen")
+          : t("web.spaceManage.settingsClient.makePrivate"),
       pending: pending?.kind === "edit" && pending.id === "visibility",
       error: confirmation.error,
       onConfirm: () => {
@@ -1732,7 +1801,7 @@ export function SpaceSettingsClient({
           }
         }}
       >
-        {t("web.spaces.spaceExport.action")}
+        {t("web.spaceManage.spaceExport.action")}
       </Button>
     );
     const expired =
@@ -1742,41 +1811,41 @@ export function SpaceSettingsClient({
     if (exportError) {
       exportRow = {
         id: "export",
-        label: t("web.spaces.spaceExport.label"),
+        label: t("web.spaceManage.spaceExport.label"),
         value: <bdi>{exportError}</bdi>,
         action: startAction,
       };
     } else if (exportConflict) {
       exportRow = {
         id: "export",
-        label: t("web.spaces.spaceExport.label"),
+        label: t("web.spaceManage.spaceExport.label"),
         value: <bdi>{exportConflict}</bdi>,
-        hint: t("web.spaces.spaceExport.conflictHint"),
+        hint: t("web.spaceManage.spaceExport.conflictHint"),
         action: startAction,
       };
     } else if (spaceExport?.state === "running") {
       const progress = spaceExport.progress;
       const counted = progress !== null && progress.total > 0;
       const progressText = counted
-        ? t("web.spaces.spaceExport.runningProgress", {
+        ? t("web.spaceManage.spaceExport.runningProgress", {
             done: progress.done,
             total: progress.total,
           })
-        : t("web.spaces.spaceExport.running");
+        : t("web.spaceManage.spaceExport.running");
       exportRow = {
         id: "export",
-        label: t("web.spaces.spaceExport.label"),
+        label: t("web.spaceManage.spaceExport.label"),
         value: (
           <SpaceExportProgress
             done={progress?.done}
             total={progress?.total}
             label={progressText}
-            meterLabel={t("web.spaces.spaceExport.progressLabel")}
+            meterLabel={t("web.spaceManage.spaceExport.progressLabel")}
           />
         ),
         hint: exportPollError
-          ? t("web.spaces.spaceExport.refreshError")
-          : t("web.spaces.spaceExport.runningHint"),
+          ? t("web.spaceManage.spaceExport.refreshError")
+          : t("web.spaceManage.spaceExport.runningHint"),
       };
     } else if (spaceExport?.state === "ready" && !expired) {
       const fmt = formats(locale, timeZone);
@@ -1788,17 +1857,20 @@ export function SpaceSettingsClient({
           : undefined;
       const value =
         size && expires
-          ? t("web.spaces.spaceExport.readyWithSizeUntil", { size, expires })
+          ? t("web.spaceManage.spaceExport.readyWithSizeUntil", {
+              size,
+              expires,
+            })
           : size
-            ? t("web.spaces.spaceExport.readyWithSize", { size })
+            ? t("web.spaceManage.spaceExport.readyWithSize", { size })
             : expires
-              ? t("web.spaces.spaceExport.readyUntil", { expires })
-              : t("web.spaces.spaceExport.ready");
+              ? t("web.spaceManage.spaceExport.readyUntil", { expires })
+              : t("web.spaceManage.spaceExport.ready");
       exportRow = {
         id: "export",
-        label: t("web.spaces.spaceExport.label"),
+        label: t("web.spaceManage.spaceExport.label"),
         value,
-        hint: t("web.spaces.spaceExport.readyHint"),
+        hint: t("web.spaceManage.spaceExport.readyHint"),
         action: (
           <Button
             variant="secondary"
@@ -1815,39 +1887,39 @@ export function SpaceSettingsClient({
               />
             }
           >
-            {t("web.spaces.spaceExport.download")}
+            {t("web.spaceManage.spaceExport.download")}
           </Button>
         ),
       };
     } else if (expired) {
       exportRow = {
         id: "export",
-        label: t("web.spaces.spaceExport.label"),
-        value: t("web.spaces.spaceExport.expired"),
-        hint: t("web.spaces.spaceExport.expiredHint"),
+        label: t("web.spaceManage.spaceExport.label"),
+        value: t("web.spaceManage.spaceExport.expired"),
+        hint: t("web.spaceManage.spaceExport.expiredHint"),
         action: startAction,
       };
     } else if (spaceExport?.state === "failed") {
       exportRow = {
         id: "export",
-        label: t("web.spaces.spaceExport.label"),
-        value: t("web.spaces.spaceExport.failed"),
-        hint: t("web.spaces.spaceExport.failedHint"),
+        label: t("web.spaceManage.spaceExport.label"),
+        value: t("web.spaceManage.spaceExport.failed"),
+        hint: t("web.spaceManage.spaceExport.failedHint"),
         action: startAction,
       };
     } else if (spaceExport?.state === "voided") {
       exportRow = {
         id: "export",
-        label: t("web.spaces.spaceExport.label"),
-        value: t("web.spaces.spaceExport.voided"),
-        hint: t("web.spaces.spaceExport.voidedHint"),
+        label: t("web.spaceManage.spaceExport.label"),
+        value: t("web.spaceManage.spaceExport.voided"),
+        hint: t("web.spaceManage.spaceExport.voidedHint"),
         action: startAction,
       };
     } else {
       exportRow = {
         id: "export",
-        label: t("web.spaces.spaceExport.label"),
-        value: t("web.spaces.spaceExport.idle"),
+        label: t("web.spaceManage.spaceExport.label"),
+        value: t("web.spaceManage.spaceExport.idle"),
         action: startAction,
       };
     }
@@ -1900,8 +1972,8 @@ export function SpaceSettingsClient({
             ? [
                 {
                   id: "archive",
-                  label: t("web.spaces.archive.rowLabel"),
-                  value: t("web.spaces.archive.rowValue"),
+                  label: t("web.spaceManage.archive.rowLabel"),
+                  value: t("web.spaceManage.archive.rowValue"),
                   action: mayArchive ? (
                     <Button
                       ref={archiveButton}
@@ -1910,7 +1982,7 @@ export function SpaceSettingsClient({
                         void requestArchive();
                       }}
                     >
-                      {t("web.spaces.archive.button")}
+                      {t("web.spaceManage.archive.button")}
                     </Button>
                   ) : undefined,
                 },
@@ -1918,10 +1990,10 @@ export function SpaceSettingsClient({
             : []),
           {
             id: "delete",
-            label: "Delete",
+            label: t("web.spaceManage.settingsClient.delete"),
             value: archived
-              ? "Permanently deletes the space and everything it holds."
-              : "Only an archived space can be deleted.",
+              ? t("web.spaceManage.settingsClient.deleteRowArchived")
+              : t("web.spaceManage.settingsClient.deleteRowActive"),
             action: mayDelete ? (
               <Button
                 ref={deleteButton}
@@ -1930,7 +2002,7 @@ export function SpaceSettingsClient({
                   requestDeletion();
                 }}
               >
-                Delete…
+                {t("web.spaceManage.settingsClient.deleteButton")}
               </Button>
             ) : undefined,
           },
@@ -1956,13 +2028,12 @@ export function SpaceSettingsClient({
             ? {
                 byline: (
                   <>
-                    Archived
-                    {space.archivedBy && (
-                      <>
-                        {" "}
-                        by <bdi>{space.archivedBy}</bdi>
-                      </>
-                    )}
+                    {space.archivedBy
+                      ? t.rich("web.spaceManage.settingsClient.archivedBy", {
+                          by: space.archivedBy,
+                          bdi: (chunks) => <bdi>{chunks}</bdi>,
+                        })
+                      : t("web.spaceManage.settingsClient.archived")}
                     {space.archivedAt && (
                       <>
                         {" "}
@@ -2003,8 +2074,8 @@ export function SpaceSettingsClient({
         manualCopy !== undefined &&
         manualCopy === currentPrompt && (
           <ActionDialog
-            title="Copy the join prompt"
-            backLabel="Back to space settings"
+            title={t("web.spaceManage.settingsClient.copyJoinPrompt")}
+            backLabel={t("web.spaceManage.spaceSettings.backToSpaceSettings")}
             phone={false}
             onClose={() => {
               setManualCopy(undefined);
@@ -2013,7 +2084,7 @@ export function SpaceSettingsClient({
             <ManualCopy
               key={manualAttempt}
               value={manualCopy}
-              label="Join prompt to copy by hand"
+              label={t("web.spaceManage.settingsClient.manualPromptLabel")}
             />
           </ActionDialog>
         )}

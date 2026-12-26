@@ -1,10 +1,11 @@
+use lorebay_http::ApiTime;
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use crate::helpers::join_agent_in_space;
 use crate::helpers::{
     NEWEST_VERSION, Server, assert_problem, authorize_for, call_error, call_version, initialize,
-    invoke, login, request, task_key, with_millis,
+    invoke, login, request, task_key, without_marks,
 };
 use crate::tasks::helpers::{self as tasks, SPACE, tasks_path};
 
@@ -214,7 +215,9 @@ async fn update_and_refuse_reopen(
     );
     assert_eq!(updated["result_version"], 1);
     assert_eq!(updated["agent_name"], "Research agent");
-    assert!(updated["ended_at"].as_i64().unwrap() >= updated["started_at"].as_i64().unwrap());
+    assert!(serde_json::from_value::<ApiTime>(updated["started_at"].clone()).is_ok());
+    assert!(serde_json::from_value::<ApiTime>(updated["ended_at"].clone()).is_ok());
+    assert!(updated["ended_at"].as_str().unwrap() >= updated["started_at"].as_str().unwrap());
     assert_readback(server, person, &updated).await;
     let error = call_error(
         server,
@@ -277,7 +280,7 @@ async fn assert_readback(server: &Server, person: &Value, updated: &Value) {
     object.remove("say");
     assert_eq!(object.remove("outcome"), Some(json!("done")));
     assert_eq!(
-        with_millis(tasks::read(server, person, updated["key"].as_str().unwrap()).await),
+        without_marks(tasks::read(server, person, updated["key"].as_str().unwrap()).await),
         expected
     );
 }
