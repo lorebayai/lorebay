@@ -33,6 +33,14 @@ pub(super) async fn run(
     matches: &ArgMatches,
 ) -> Result<Outcome> {
     match command {
+        GoalCommand::Bearings(target) => context_read(store, &target, "bearings", None).await,
+        GoalCommand::DoneCondition(target) => {
+            context_read(store, &target, "done-condition", None).await
+        }
+        GoalCommand::DeadEnds { target, part } => {
+            context_read(store, &target, "dead-ends", part).await
+        }
+        GoalCommand::Bind { target, goal_mode } => bind_mode(store, &target, &goal_mode).await,
         GoalCommand::Change(options) => {
             change(store, *options, goal_matches(matches, "change")?).await
         }
@@ -698,12 +706,23 @@ async fn pursuit_write(
     let body = Http::new()?
         .authorized(&space.session, Method::POST, &path, request)
         .await?;
+    if verb == "bind" {
+        let text = format!(
+            "{}\n{}",
+            display_value(&body["goal_mode"]["words"]),
+            display_value(&body["bearings"]["text"])
+        );
+        return Ok(Outcome::text(body, text));
+    }
     let mut lines = vec![record_line(&body)];
     lines.extend(pursuit_line(&body));
     if verb == "join" {
         lines.extend(verifier_lines(&body));
     }
     if verb == "pursue" {
+        if let Some(text) = body["bearings"]["text"].as_str() {
+            lines.extend(text.lines().map(str::to_owned));
+        }
         if let Some(progress) = body["plan"]["progress_words"].as_str() {
             lines.push(progress.to_owned());
         }
@@ -1373,4 +1392,27 @@ fn no_agent_lines(body: &Value, space: &Space, lines: &mut Vec<String>) {
 
 fn usage(text: impl Into<String>) -> Failure {
     Failure::local(CLI_USAGE, text)
+}
+
+async fn context_read(
+    store: &Store,
+    target: &GoalReference,
+    verb: &str,
+    part: Option<i64>,
+) -> Result<Outcome> {
+    let (space, goal) = goal_named(store, target).await?;
+    let mut path = space.path(&[GOALS, &goal, verb])?;
+    if let Some(part) = part {
+        path.push_str(&format!("?part={part}"));
+    }
+    let body = Http::new()?
+        .authorized(&space.session, Method::GET, &path, None)
+        .await?;
+    let text = display_value(&body["text"]);
+    Ok(Outcome::text(body, text))
+}
+
+async fn bind_mode(store: &Store, target: &GoalReference, mode: &str) -> Result<Outcome> {
+    let body = json!({"goal_mode":mode});
+    pursuit_write(store, target, "bind", Some(&body)).await
 }

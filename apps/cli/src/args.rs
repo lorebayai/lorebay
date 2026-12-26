@@ -180,6 +180,15 @@ pub(crate) enum AuditCommand {
 
 #[derive(Clone, Debug, Subcommand)]
 pub(crate) enum GoalCommand {
+    /// Read a goal's compact bearings.
+    Bearings(GoalReference),
+    /// Record the goal mode running toward a goal you pursue.
+    Bind {
+        #[command(flatten)]
+        target: GoalReference,
+        #[arg(long)]
+        goal_mode: String,
+    },
     /// Change a goal's terms and checks.
     Change(Box<GoalChange>),
     /// Record a pass, a failure or a reading on a goal's check.
@@ -193,6 +202,15 @@ pub(crate) enum GoalCommand {
         #[arg(long, value_name = "TEXT", help = QUOTE_HELP)]
         quote: Option<String>,
     },
+    /// Read a part of the goal's dead ends.
+    DeadEnds {
+        #[command(flatten)]
+        target: GoalReference,
+        #[arg(long)]
+        part: Option<i64>,
+    },
+    /// Read the goal's current done condition.
+    DoneCondition(GoalReference),
     /// Drop a goal with a reason, keeping it read-only.
     Drop {
         #[command(flatten)]

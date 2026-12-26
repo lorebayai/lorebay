@@ -1,8 +1,13 @@
-use sea_orm::{ConnectionTrait, DbErr};
+use sea_orm::{
+    ColumnTrait, ConnectionTrait, DbErr, EntityTrait, JoinType, QueryFilter, QueryOrder,
+    QuerySelect, RelationTrait,
+};
 use typed_builder::TypedBuilder;
 
 use super::insert_batched;
-use crate::entity::space_goal_round_decision::{ActiveModel, Entity};
+use crate::entity::space_goal_round;
+use crate::entity::space_goal_round_decision::{ActiveModel, Column, Entity, Model, Relation};
+use uuid::Uuid;
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -11,6 +16,29 @@ pub(crate) struct GoalRoundDecisionRepository<'a, C> {
 }
 
 impl<C: ConnectionTrait> GoalRoundDecisionRepository<'_, C> {
+    pub async fn latest(
+        &self,
+        goal: Uuid,
+    ) -> Result<Vec<(Model, Option<space_goal_round::Model>)>, DbErr> {
+        Entity::find()
+            .filter(space_goal_round::Column::GoalId.eq(goal))
+            .order_by_desc(Column::Number)
+            .limit(5)
+            .find_also_related(space_goal_round::Entity)
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn dead_ends(&self, goal: Uuid) -> Result<Vec<Model>, DbErr> {
+        Entity::find()
+            .join(JoinType::InnerJoin, Relation::SpaceGoalRound.def())
+            .filter(space_goal_round::Column::GoalId.eq(goal))
+            .filter(Column::DeadEnds.is_not_null())
+            .order_by_desc(Column::Number)
+            .all(self.connection)
+            .await
+    }
+
     pub async fn insert_many(&self, rows: Vec<ActiveModel>) -> Result<(), DbErr> {
         insert_batched::<Entity, _>(self.connection, rows).await
     }

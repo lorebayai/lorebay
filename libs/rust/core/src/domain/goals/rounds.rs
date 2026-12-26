@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashMap};
+use std::mem::take;
 
 use chrono::{DateTime, Utc};
 use lorebay_messages::{Value as MessageValue, message};
@@ -30,8 +31,8 @@ use crate::entity::{
 use crate::operation::object_refs;
 use crate::repository::{
     GoalCheckRepository, GoalFindingRepository, GoalPlanItemRepository,
-    GoalRoundDecisionRepository, GoalRoundFoundRepository, GoalRoundRepository, TaskRepository,
-    TaskResultRepository,
+    GoalRoundDecisionRepository, GoalRoundFoundRepository, GoalRoundRepository, SpaceRepository,
+    TaskRepository, TaskResultRepository,
 };
 use crate::{
     CallTarget, Caller, LibraryState, TargetKind, TextSanitizer, Write, WriteOperation, messages,
@@ -75,7 +76,7 @@ pub async fn add_round(
         .latest_number(row.id)
         .await?
         + 1;
-    let cleaned = clean_round(
+    let mut cleaned = clean_round(
         &row,
         number,
         (input.headline, input.plan_read_back),
@@ -84,6 +85,7 @@ pub async fn add_round(
     )?;
     let used_results = resolve_used(write, (&row, &space.space), &input.used).await?;
     let now = health::now(write)?;
+    let decisions = take(&mut cleaned.decisions);
     let round = insert_round(write, caller, (&row, &pursuit.row, number), cleaned, now).await?;
     let findings = record_findings(
         write,
@@ -94,6 +96,7 @@ pub async fn add_round(
     )
     .await?;
     mark_used_results(write, pursuit.row.agent_id, &used_results, now).await?;
+    insert_decisions(write, &row, round.id, decisions).await?;
     let updated = update_goal(write, &row, Some(&pursuit.row), now).await?;
     record_round_event(write, caller, &row, &round, (&findings, &used_results));
     let at = (write.transaction(), write.state());
@@ -486,25 +489,6 @@ async fn insert_round(
             created_at: Set(now.fixed_offset()),
         })
         .await?;
-    let decisions: Vec<_> = cleaned
-        .decisions
-        .into_iter()
-        .enumerate()
-        .map(|(position, item)| space_goal_round_decision::ActiveModel {
-            round_id: Set(round.id),
-            position: Set(position as i32),
-            tenant_id: Set(row.tenant_id),
-            choice: Set(item.choice),
-            reason: Set(item.reason),
-            alternatives_ruled_out: Set(item.alternatives_ruled_out),
-            dead_ends: Set(item.dead_ends),
-        })
-        .collect();
-    GoalRoundDecisionRepository::builder()
-        .connection(tx)
-        .build()
-        .insert_many(decisions)
-        .await?;
     let found: Vec<_> = cleaned
         .found
         .into_iter()
@@ -615,4 +599,46 @@ fn record_round_event(
         vec![object_refs("goal", row.id, Some(row.space_id))],
         metadata,
     );
+}
+
+async fn insert_decisions(
+    write: &Write<'_>,
+    row: &space_goal::Model,
+    round: Uuid,
+    decisions: Vec<DecisionInput>,
+) -> Result<(), GoalError> {
+    if decisions.is_empty() {
+        return Ok(());
+    }
+    let tx = write.transaction();
+    let first = SpaceRepository::builder()
+        .connection(tx)
+        .build()
+        .take_numbers(
+            &row.space_id.to_string(),
+            space::Column::NextDecisionNumber,
+            decisions.len() as i64,
+        )
+        .await?;
+    let decisions: Vec<_> = decisions
+        .into_iter()
+        .enumerate()
+        .map(|(position, item)| space_goal_round_decision::ActiveModel {
+            round_id: Set(round),
+            position: Set(position as i32),
+            tenant_id: Set(row.tenant_id),
+            space_id: Set(row.space_id),
+            number: Set(first + position as i64),
+            choice: Set(item.choice),
+            reason: Set(item.reason),
+            alternatives_ruled_out: Set(item.alternatives_ruled_out),
+            dead_ends: Set(item.dead_ends),
+        })
+        .collect();
+    GoalRoundDecisionRepository::builder()
+        .connection(tx)
+        .build()
+        .insert_many(decisions)
+        .await?;
+    Ok(())
 }

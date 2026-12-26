@@ -37,6 +37,7 @@ const IGNORED: &[&str] = &[
     "goal.reopened",
     "goal.verifier_joined",
     "goal.terms_changed",
+    "goal.goal_mode_bound",
     "goal.owner_changed",
     "goal.pursuit_released",
     "goal.pursuit_started",

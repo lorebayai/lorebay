@@ -32,6 +32,7 @@ pub(crate) enum ToolName {
     ApproveKnowledge,
     AskApproval,
     AskQuestion,
+    BindGoal,
     CancelTask,
     ChangeTask,
     ClaimTask,
@@ -44,6 +45,9 @@ pub(crate) enum ToolName {
     GetAgentFileUrl,
     GetFile,
     GetGoal,
+    GetGoalBearings,
+    GetGoalDeadEnds,
+    GetGoalDoneCondition,
     GetKnowledge,
     GetLink,
     GetPersonRequest,
@@ -83,6 +87,10 @@ pub(crate) enum ToolName {
 }
 
 impl ToolName {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "Tool names form one exhaustive catalog mapping."
+    )]
     fn as_str(self) -> &'static str {
         match self {
             Self::AcceptTask => "accept_task",
@@ -108,6 +116,10 @@ impl ToolName {
             Self::FinishTask => "finish_task",
             Self::GetAgentFileUrl => "get_file_url",
             Self::GetFile => "get_file",
+            Self::BindGoal => "bind_goal",
+            Self::GetGoalBearings => "get_goal_bearings",
+            Self::GetGoalDeadEnds => "get_goal_dead_ends",
+            Self::GetGoalDoneCondition => "get_goal_done_condition",
             Self::GetGoal => "get_goal",
             Self::GetKnowledge => "get_knowledge",
             Self::GetLink => "get_link",
@@ -178,6 +190,10 @@ pub(crate) fn tool_target(
         ToolName::AddFinding
         | ToolName::AddRound
         | ToolName::ConfirmGoal
+        | ToolName::BindGoal
+        | ToolName::GetGoalBearings
+        | ToolName::GetGoalDeadEnds
+        | ToolName::GetGoalDoneCondition
         | ToolName::GetGoal
         | ToolName::JoinGoal
         | ToolName::NotYetGoal

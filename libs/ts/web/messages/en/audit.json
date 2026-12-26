@@ -122,6 +122,7 @@
     "findingAdded": "Added a finding",
     "goalAchieved": "Marked a goal achieved",
     "goalDropped": "Dropped a goal",
+    "goalModeBound": "Started a goal mode",
     "goalHealthChanged": "Changed a goal’s health",
     "goalNotYet": "Marked a goal not yet achieved",
     "goalOwnerChanged": "Changed a goal’s owner",

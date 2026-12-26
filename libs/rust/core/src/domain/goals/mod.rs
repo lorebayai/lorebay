@@ -14,6 +14,10 @@ use super::comments::PersonRef;
 use super::task_result_sections::DecisionInput;
 use crate::{CallerError, SpaceAccessError, TenantError, messages};
 
+pub use bearings::{
+    GoalBearings, GoalDeadEnds, GoalDoneCondition, get_goal_bearings, get_goal_dead_ends,
+    get_goal_done_condition,
+};
 pub(crate) use change::authorize_owner_repeat;
 pub use change::{change_goal, change_goal_gates};
 pub(crate) use confirm::authorize_decision_repeat;
@@ -31,7 +35,9 @@ pub(in crate::domain) use plan::{
     current_plan_pursuer, current_plan_pursuers, left_out_drop_agent, not_in_plan_flag,
 };
 pub use plan::{read_plan_revision, revise_plan};
-pub use pursuit::{PursuitTarget, pursue_goal, read_pursuit, release_goal};
+pub use pursuit::{
+    BoundGoal, PursuitTarget, bind_goal, pursue_goal, read_bound_goal, read_pursuit, release_goal,
+};
 pub(super) use pursuit::{end_departed_pursuits, named_agents};
 pub(in crate::domain) use pursuit::{refresh_if_reopened, refresh_reopened_many};
 pub use read::{get_goal, get_goal_by_id, list_goals, list_namespace_goals};
@@ -40,6 +46,7 @@ pub use verifying::join_goal;
 pub(super) use words::{goal_achieved_reason, goal_dropped_reason};
 pub use write::set_goal;
 
+mod bearings;
 mod change;
 mod check_state;
 mod confirm;
@@ -624,6 +631,8 @@ pub struct RecordedPlanRevision {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct PursuedGoal {
+    /// A compact account of the goal as it stands.
+    pub bearings: GoalBearings,
     /// The goal record as it stands now.
     #[serde(flatten)]
     pub goal: Goal,

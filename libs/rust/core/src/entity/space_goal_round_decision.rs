@@ -10,6 +10,10 @@ pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
     pub position: i32,
     pub tenant_id: Uuid,
+    #[sea_orm(unique_key = "space_goal_round_decision_space_id_number_key")]
+    pub space_id: Uuid,
+    #[sea_orm(unique_key = "space_goal_round_decision_space_id_number_key")]
+    pub number: i64,
     #[sea_orm(column_type = "Text")]
     pub choice: String,
     #[sea_orm(column_type = "Text", nullable)]
@@ -23,6 +27,14 @@ pub struct Model {
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
 pub enum Relation {
     #[sea_orm(
+        belongs_to = "super::space::Entity",
+        from = "(Column::TenantId, Column::SpaceId)",
+        to = "(super::space::Column::TenantId, super::space::Column::Id)",
+        on_update = "NoAction",
+        on_delete = "NoAction"
+    )]
+    Space,
+    #[sea_orm(
         belongs_to = "super::space_goal_round::Entity",
         from = "(Column::TenantId, Column::RoundId)",
         to = "(super::space_goal_round::Column::TenantId, super::space_goal_round::Column::Id)",
@@ -30,6 +42,12 @@ pub enum Relation {
         on_delete = "NoAction"
     )]
     SpaceGoalRound,
+}
+
+impl Related<super::space::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::Space.def()
+    }
 }
 
 impl Related<super::space_goal_round::Entity> for Entity {
