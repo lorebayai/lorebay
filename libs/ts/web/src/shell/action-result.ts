@@ -8,7 +8,13 @@ import type { WebMessageKey } from "../../messages";
  */
 export type ActionResult<T = undefined, K extends string = WebMessageKey> =
   | { ok: true; value: T }
-  | { ok: false; code: string; detail?: string; messageKey?: K };
+  | {
+      ok: false;
+      code: string;
+      detail?: string;
+      messageCode?: string;
+      messageKey?: K;
+    };
 
 /** Makes the UUIDv7 idempotency key for one submission. */
 export function newIdempotencyKey(): string {
