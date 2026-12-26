@@ -1537,6 +1537,42 @@ async fn shared_channel_task_reads_and_lists_show_only_waiting_notice() {
 }
 
 #[tokio::test]
+async fn shared_channel_done_task_conceals_review_request() {
+    let (server, owner, agent) = fixture().await;
+    space_member(&server, &owner, Method::POST, "admin").await;
+    let task = create_task(&server, &agent, "team", "Route planning").await;
+    finish_result(&server, &agent, &task).await;
+    let reviewed = post_json(
+        &server,
+        &agent,
+        &task_path(&task, "review"),
+        json!({"reviewer":"bob"}),
+        StatusCode::OK,
+    )
+    .await;
+    assert!(reviewed["request"]["key"].is_string(), "{reviewed}");
+    let shared = connect_shared_agent(&server, &owner).await;
+    let id = task["task_id"].as_str().unwrap();
+    let path = format!("{}/{id}", tasks_path());
+    let web = list_page(&server, &shared, &path, &[]).await;
+    assert_eq!(web["state"], "done");
+    assert_waiting_notice(&web["review_request"]);
+    let mcp = call(&server, &shared, "get_task", json!({"task_id":id})).await;
+    assert_eq!(mcp["review_request"], web["review_request"]);
+    let listed = list_page(&server, &shared, &tasks_path(), &[("state", "done")]).await;
+    assert_waiting_notice(&listed["items"][0]["review_request"]);
+    let listed = call(
+        &server,
+        &shared,
+        "list_tasks",
+        json!({"space_id":server.space_id(),"state":"done"}),
+    )
+    .await;
+    assert_waiting_notice(&listed["items"][0]["review_request"]);
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn shared_channel_pending_task_offer_shows_only_waiting_notice() {
     let (server, owner, agent) = fixture().await;
     space_member(&server, &owner, Method::POST, "contributor").await;
