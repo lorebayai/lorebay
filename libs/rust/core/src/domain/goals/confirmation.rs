@@ -150,10 +150,11 @@ impl StandingCheck {
         let Some(evidence) = &finding.evidence else {
             return Vec::new();
         };
-        let attached = finding.source.sponsor.is_none().then(|| {
-            let day = format_month_day(evidence.at.0.fixed_offset());
-            format!("attached by {} · {day}", evidence.by.name)
-        });
+        let attached = (finding.source.sponsor.is_none() && evidence.by.id == finding.source.by.id)
+            .then(|| {
+                let day = format_month_day(evidence.at.0.fixed_offset());
+                format!("attached by {} · {day}", evidence.by.name)
+            });
         let link = evidence.link.iter().map(|link| (link, Some(link.clone())));
         let note = evidence.note.iter().map(|note| (note, None));
         link.chain(note)

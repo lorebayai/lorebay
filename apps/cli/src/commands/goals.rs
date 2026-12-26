@@ -19,7 +19,7 @@ use crate::credentials::{Store, WriteTarget};
 use crate::error::{Failure, Result};
 use crate::http::{Http, invalid_response};
 use crate::output::{self, Outcome, Render};
-use crate::writes::WriteKey;
+use crate::writes::{WriteKey, bound_elsewhere};
 
 use super::context::confirm_or_preview;
 use super::records::{self, RecordKind};
@@ -37,9 +37,19 @@ pub(super) async fn run(
             change(store, *options, goal_matches(matches, "change")?).await
         }
         GoalCommand::Check(options) => check(store, options).await,
-        GoalCommand::Confirm { target, yes, quote } => {
+        GoalCommand::Confirm {
+            target,
+            yes,
+            quote,
+            no_wait,
+        } => {
             let (space, goal) = goal_named(store, &target).await?;
-            confirm((&space, &goal), None, (yes, quote.as_deref(), mode)).await
+            confirm(
+                (&space, &goal),
+                None,
+                (yes, quote.as_deref(), mode, no_wait),
+            )
+            .await
         }
         GoalCommand::NotYet {
             target,
@@ -64,8 +74,7 @@ pub(super) async fn run(
         GoalCommand::Plan(options) => plan(store, options).await,
         GoalCommand::Pursue(target) => pursuit_write(store, &target, "pursue", None).await,
         GoalCommand::Release { target, reason } => {
-            let body = json!({"reason": reason});
-            pursuit_write(store, &target, "release", Some(&body)).await
+            pursuit_write(store, &target, "release", Some(&json!({"reason": reason}))).await
         }
         GoalCommand::Reopen(target) => reopen(store, &target).await,
         GoalCommand::Round(options) => round(store, options).await,
@@ -511,15 +520,18 @@ enum Previewed {
 pub(super) async fn confirm(
     (space, goal): (&Space, &str),
     request: Option<&str>,
-    (yes, quote, mode): (bool, Option<&str>, OutputMode),
+    (yes, quote, mode, no_wait): (bool, Option<&str>, OutputMode, bool),
 ) -> Result<Outcome> {
-    let store = &space.session.store;
-    let write = WriteKey::begin_with_target(store, &space.session.sign_in).await?;
-    let result = confirm_bound((space, goal), request, (yes, quote, mode), &write).await;
-    write
-        .finish(store, result.as_ref().err().map_or(0, Failure::exit_code))
-        .await?;
-    result
+    let outcome = confirm_bound((space, goal), request, (yes, quote, mode)).await?;
+    if outcome.body["outcome"] == OUTCOME_WAITING && outcome.body["destination"].is_string() {
+        return super::person_requests::hand_off_goal_step_up(
+            &space.session,
+            outcome.body,
+            no_wait,
+        )
+        .await;
+    }
+    Ok(outcome)
 }
 
 /// Binds the previewed revision to the write, so a retry sends what was confirmed.
@@ -527,11 +539,10 @@ async fn confirm_bound(
     (space, goal): (&Space, &str),
     request: Option<&str>,
     (yes, quote, mode): (bool, Option<&str>, OutputMode),
-    write: &WriteKey,
 ) -> Result<Outcome> {
     let store = &space.session.store;
     let http = Http::new()?;
-    let target = match write.target(store).await? {
+    let target = match WriteKey::saved_target(store, &space.session.sign_in).await? {
         Some(target) => target,
         None => {
             let current = http
@@ -557,19 +568,31 @@ async fn confirm_bound(
             let key = current["key"].as_str().unwrap_or(goal);
             confirm_or_preview("Confirm", key, preview, yes, mode)?;
             let observed = WriteTarget::builder().id(id).version(Some(revision));
-            write.bind_target(store, observed.build()).await?
+            observed.build()
         }
     };
-    let path = space.path(&[GOALS, &target.id.to_string(), "confirm"])?;
-    let input = confirm_body(request, target.version, true, quote);
-    let body = http
-        .authorized_write(&space.session, (Method::POST, &path), &input, write)
-        .await?;
-    let mut lines = vec![record_line(&body)];
-    if let Some(words) = body["finished"]["words"].as_str() {
-        lines.push(words.to_owned());
+    let write = WriteKey::begin_with_target(store, &space.session.sign_in).await?;
+    let bound = write.bind_target(store, target.clone()).await?;
+    if bound.id != target.id || bound.version != target.version {
+        return Err(bound_elsewhere());
     }
-    Ok(goal_outcome(body, lines))
+    let result = async {
+        let path = space.path(&[GOALS, &target.id.to_string(), "confirm"])?;
+        let input = confirm_body(request, target.version, true, quote);
+        let body = http
+            .authorized_write(&space.session, (Method::POST, &path), &input, &write)
+            .await?;
+        let mut lines = vec![record_line(&body)];
+        if let Some(words) = body["finished"]["words"].as_str() {
+            lines.push(words.to_owned());
+        }
+        Ok(goal_outcome(body, lines))
+    }
+    .await;
+    write
+        .finish(store, result.as_ref().err().map_or(0, Failure::exit_code))
+        .await?;
+    result
 }
 
 fn confirm_body(

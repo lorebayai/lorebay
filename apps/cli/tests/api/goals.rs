@@ -1,12 +1,18 @@
+use crate::network::{LOSE_REQUEST_WRITE, Proxy};
 use reqwest::Method;
 use serde_json::{Value, json};
-use std::fs;
+use std::fs::{self, File};
+use std::io::Write;
 use std::process::Output;
+use std::sync::atomic::Ordering;
+use tokio::io::{AsyncBufReadExt, BufReader, Lines};
+use tokio::process::{Child, ChildStderr};
+use tokio::time::timeout;
 
 use crate::agent_shell::{agent_shell, find_agent_id, run_shell};
 use crate::helpers::{
-    SECOND_USERNAME, Server, assert_json_error, assert_success, body, create, knowledge_context,
-    list_items, space_path, task_context, team,
+    PASSWORD, SECOND_USERNAME, Server, WAIT, assert_json_error, assert_success, body, create,
+    knowledge_context, list_items, space_path, task_context, team, terminal, terminal_answer,
 };
 
 #[tokio::test]
@@ -1341,4 +1347,274 @@ async fn assert_declined_pursuer_excluded(server: &Server, space: &str) {
         .await;
     assert_success(&empty);
     assert!(list_items(&empty).is_empty());
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "The scenario requires its goal records, responses and terminal handles."
+)]
+async fn claimed_confirmation() -> (Server, String, Value) {
+    let (server, space) = knowledge_context().await;
+    assert_success(&set(&server, &space, &["--check", "Ready"]).await);
+    let agent = server.agent("Quill").await;
+    let path = format!("{}/goals/G-1", space_path(&space));
+    server
+        .json(
+            Method::POST,
+            &format!("{path}/pursue"),
+            json!(null),
+            agent["access_token"].as_str(),
+        )
+        .await;
+    server
+        .json(
+            Method::POST,
+            &format!("{path}/checks/C-1/findings"),
+            json!({"verdict":"pass","evidence":"https://ci.example.com/runs/1"}),
+            agent["access_token"].as_str(),
+        )
+        .await;
+    let goal = get(&server, &path).await;
+    let req = get(
+        &server,
+        &format!(
+            "{}/requests/{}",
+            space_path(&space),
+            goal["waiting"][0]["request"]["id"].as_str().unwrap()
+        ),
+    )
+    .await;
+    (server, space, req)
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "The scenario requires its goal records, responses and terminal handles."
+)]
+async fn goal_page_decision(server: &Server, space: &str, request: &Value, not_yet: bool) {
+    let session = server.web_session(&server.username).await;
+    let path = format!("{}/goals/G-1", space_path(space));
+    let input = if not_yet {
+        json!({"request":request["id"],"reason":"The EU page isn't live"})
+    } else {
+        server
+            .internal_json(
+                Method::POST,
+                "/v1/namespaces/team/step-ups",
+                json!({"request":request["id"],"decision":"confirm","password":PASSWORD}),
+                Some(&session),
+            )
+            .await;
+        let goal = get(server, &path).await;
+        json!({"request":request["id"],"revision":goal["revision"],"passes":["C-1"],"confirm":true})
+    };
+    let response = server
+        .client
+        .post(format!(
+            "{}{path}/{}",
+            server.internal_url,
+            if not_yet { "not-yet" } else { "confirm" }
+        ))
+        .bearer_auth(&session)
+        .header("Lorebay-Channel", "step-up")
+        .json(&input)
+        .send()
+        .await
+        .unwrap();
+    assert!(
+        response.status().is_success(),
+        "{}",
+        response.text().await.unwrap()
+    );
+}
+
+#[tokio::test]
+async fn goal_confirm_no_wait_exits_five() {
+    let (server, space, request) = claimed_confirmation().await;
+    let shown = server
+        .run(&[
+            "request",
+            "show",
+            request["key"].as_str().unwrap(),
+            "--space",
+            &space,
+        ])
+        .await;
+    assert!(
+        String::from_utf8_lossy(&shown.stdout).contains("Confirm (requires step-up · ordinary)")
+    );
+    let (opener, marker) = server.browser_opener();
+    for (command, key) in [
+        ("goal", "G-1"),
+        ("request", request["key"].as_str().unwrap()),
+    ] {
+        let output = server
+            .cli(&[command, "confirm", key, "--space", &space, "--no-wait"])
+            .env("BROWSER", &opener)
+            .output()
+            .await
+            .unwrap();
+        assert_eq!(output.status.code(), Some(5));
+        assert!(
+            String::from_utf8_lossy(&output.stderr)
+                .contains(request["short_link"].as_str().unwrap())
+        );
+        assert!(!marker.exists());
+    }
+}
+
+#[cfg_attr(target_os = "macos", ignore = "webbrowser ignores BROWSER on macOS")]
+#[tokio::test]
+async fn goal_confirm_prints_what_was_decided_on_the_step_up_page() {
+    for not_yet in [false, true] {
+        let (server, space, request) = claimed_confirmation().await;
+        let (opener, marker) = server.browser_opener();
+        let child = server
+            .cli(&["goal", "confirm", "G-1", "--space", &space])
+            .env("BROWSER", &opener)
+            .spawn()
+            .unwrap();
+        assert_eq!(
+            server.wait_for_browser_url(&marker).await,
+            request["short_link"].as_str().unwrap()
+        );
+        goal_page_decision(&server, &space, &request, not_yet).await;
+        let output = timeout(WAIT, child.wait_with_output())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_success(&output);
+        let text = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            text.contains(if not_yet {
+                "answered not yet by"
+            } else {
+                "confirmed by"
+            }),
+            "{text}"
+        );
+        assert!(text.contains("on the step-up page · "), "{text}");
+        if not_yet {
+            assert!(text.contains(": The EU page isn't live"), "{text}");
+        }
+    }
+}
+
+#[cfg_attr(target_os = "macos", ignore = "webbrowser ignores BROWSER on macOS")]
+#[tokio::test]
+async fn goal_confirm_stops_when_its_request_closes() {
+    for archived in [false, true] {
+        let (server, space, request) = claimed_confirmation().await;
+        let (opener, marker) = server.browser_opener();
+        let child = server
+            .cli(&[
+                "request",
+                "confirm",
+                request["key"].as_str().unwrap(),
+                "--space",
+                &space,
+                "--json",
+            ])
+            .env("BROWSER", &opener)
+            .spawn()
+            .unwrap();
+        server.wait_for_browser_url(&marker).await;
+        if archived {
+            assert_success(&server.run(&["space", "archive", &space, "--yes"]).await);
+        } else {
+            assert_success(
+                &server
+                    .run(&[
+                        "goal",
+                        "check",
+                        "G-1",
+                        "C-1",
+                        "--fail",
+                        "--evidence",
+                        "https://ci.example.com/runs/2",
+                        "--wording-version",
+                        "1",
+                        "--space",
+                        &space,
+                    ])
+                    .await,
+            );
+        }
+        let output = timeout(WAIT, child.wait_with_output())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let problem: Value = serde_json::from_str(stderr.lines().last().unwrap()).unwrap();
+        assert_eq!(
+            problem["code"],
+            if archived {
+                "request.already_withdrawn"
+            } else {
+                "request.already_stale"
+            },
+        );
+    }
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "The scenario requires its goal records, responses and terminal handles."
+)]
+async fn asking_goal(
+    server: &Server,
+    args: &[&str],
+) -> (Child, File, Lines<BufReader<ChildStderr>>) {
+    let (mut child, keyboard) = terminal(server, args);
+    let mut shown = BufReader::new(child.stderr.take().unwrap()).lines();
+    let asked = async { while !shown.next_line().await.unwrap().unwrap().ends_with("[y/N]") {} };
+    timeout(WAIT, asked).await.unwrap();
+    (child, keyboard, shown)
+}
+
+#[tokio::test]
+async fn goal_confirm_does_not_replay_another_runs_completed_receipt() {
+    let (server, space) = knowledge_context().await;
+    assert_success(&set(&server, &space, &["--check", "Ready"]).await);
+    pass_and_read_request(&server, &space).await;
+    let args = ["goal", "confirm", "G-1", "--space", &space, "--json"];
+    let (mut first, mut keyboard, _shown) = asking_goal(&server, &args).await;
+    assert_success(&terminal_answer(&server, &args, b"y\n").await);
+    assert_success(&goal_command(&server, &space, "reopen", &[]).await);
+    pass_and_read_request(&server, &space).await;
+    keyboard.write_all(b"y\n").unwrap();
+    let status = timeout(WAIT, first.wait()).await.unwrap().unwrap();
+    assert_eq!(status.code(), Some(1));
+    assert_eq!(
+        get(&server, &format!("{}/goals/G-1", space_path(&space))).await["state"],
+        "active"
+    );
+    assert_eq!(server.credentials()["pending"], json!([]));
+}
+
+#[tokio::test]
+async fn goal_confirm_cancellation_keeps_another_runs_lost_reply_target() {
+    let proxy = Proxy::start().await;
+    proxy.login().await;
+    let server = &proxy.server;
+    let space = create(server, "Team").await;
+    assert_success(&set(server, &space, &["--check", "Ready"]).await);
+    pass_and_read_request(server, &space).await;
+    let args = ["goal", "confirm", "G-1", "--space", &space, "--json"];
+    let (mut first, mut keyboard, _shown) = asking_goal(server, &args).await;
+    let (mut other, mut answer, _preview) = asking_goal(server, &args).await;
+    proxy.fault.store(LOSE_REQUEST_WRITE, Ordering::SeqCst);
+    answer.write_all(b"y\n").unwrap();
+    let lost = timeout(WAIT, other.wait()).await.unwrap().unwrap();
+    assert_eq!(lost.code(), Some(8));
+    let pending = server.credentials()["pending"].clone();
+    keyboard.write_all(b"n\n").unwrap();
+    let cancelled = timeout(WAIT, first.wait()).await.unwrap().unwrap();
+    assert_eq!(cancelled.code(), Some(2));
+    let kept = server.credentials()["pending"].clone();
+    let again = server.run(&args).await;
+    assert_success(&again);
+    assert_eq!(kept, pending);
+    assert_eq!(server.credentials()["pending"], json!([]));
 }

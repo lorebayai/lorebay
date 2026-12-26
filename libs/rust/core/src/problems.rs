@@ -782,7 +782,9 @@ impl crate::GoalError {
             Self::NotTargetCheck { .. } => ("goal.not_target_check", 409, "Not a target check"),
             Self::PlanChanged { .. } => ("goal.plan_changed", 409, "Plan changed"),
             Self::Pursued(_) => ("goal.pursued", 409, "Goal pursued"),
-            Self::RelayNotAllowed(_) => ("request.relay_not_allowed", 403, "Relay not allowed"),
+            Self::RelayNotAllowed(_) | Self::StepUpRelay { .. } => {
+                ("request.relay_not_allowed", 403, "Relay not allowed")
+            }
             Self::RoleHeld(_) => ("goal.role_held", 409, "Role held"),
             Self::RoleNotAllowed(_) => ("access.role_not_allowed", 403, "Role not allowed"),
             Self::StateInvalid(_) => ("goal.state_invalid", 409, "Goal state invalid"),

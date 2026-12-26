@@ -29,3 +29,13 @@ Its states, in [the wireframes](wireframes.md):
 - [Rule step-up: signed in again, nothing recorded](wireframes.md#rule-step-up-signed-in-again-nothing-recorded)
 - [Rule step-up: signed in again, check request](wireframes.md#rule-step-up-signed-in-again-check-request)
 - [Rule step-up: signed in as an account without access](wireframes.md#rule-step-up-signed-in-as-an-account-without-access)
+- [Goal step-up: review checks &
+  confirm](wireframes.md#goal-step-up-review-checks--confirm)
+- [Goal step-up: password step](wireframes.md#goal-step-up-password-step)
+- [Goal step-up: revised checks](wireframes.md#goal-step-up-revised-checks)
+- [Goal step-up: Not yet takes a
+  reason](wireframes.md#goal-step-up-not-yet-takes-a-reason)
+- [Goal step-up: confirmed
+  receipt](wireframes.md#goal-step-up-confirmed-receipt)
+- [Goal step-up: Not yet receipt](wireframes.md#goal-step-up-not-yet-receipt)
+- [Goal step-up: stale](wireframes.md#goal-step-up-stale)

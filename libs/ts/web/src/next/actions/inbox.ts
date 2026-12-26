@@ -462,12 +462,8 @@ export async function focusInbox(scope: InboxScope, focus: InboxFocus) {
           ),
         ])
       : [undefined, undefined];
-    // The step-up page takes no goal confirmation: its link would lead back to the request.
     const handoff =
-      row.short_link &&
-      navigation &&
-      isReleased("step_up", navigation.released) &&
-      !(row.words && "checks" in row.words)
+      row.short_link && navigation && isReleased("step_up", navigation.released)
         ? allowedRouteHref(
             host.bases.web,
             navigation,

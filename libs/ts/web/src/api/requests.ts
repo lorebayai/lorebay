@@ -670,14 +670,22 @@ export const openPersonRequest = {
 export const createStepUp = {
   method: "POST",
   path: "/v1/namespaces/{namespace}/step-ups",
-  input: z.object({
-    namespace: z.string().min(1),
-    request: z.string().min(1),
-    decision: z.literal("approve"),
-    proposal: z.string().min(1),
-    hash: z.string().min(1),
-    password: z.string().min(1).optional(),
-  }),
+  input: z.discriminatedUnion("decision", [
+    z.object({
+      namespace: z.string().min(1),
+      request: z.string().min(1),
+      decision: z.literal("approve"),
+      proposal: z.string().min(1),
+      hash: z.string().min(1),
+      password: z.string().min(1).optional(),
+    }),
+    z.object({
+      namespace: z.string().min(1),
+      request: z.string().min(1),
+      decision: z.literal("confirm"),
+      password: z.string().min(1).optional(),
+    }),
+  ]),
   answer: z.object({
     outcome: z.literal("done"),
     id: z.string(),

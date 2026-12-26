@@ -34,7 +34,6 @@ import {
   routePath,
   type RouteId,
 } from "../../routes";
-import { withPageQuery } from "../../routes/web-address";
 import { requestAddress, webAddress } from "../../server/address";
 import { call, WebApiError } from "../../server/caller";
 import { readReleasedSurfaces } from "../../server/discovery";
@@ -76,7 +75,11 @@ import {
 import { isDeletedVersion } from "../handlers/file-content";
 import { FileNoticeClient } from "./file-notice-client";
 import { Messages } from "../messages";
-import { readRuleStepUp } from "../../server/request-step-up";
+import {
+  readRuleStepUp,
+  normalRequestHref,
+  requestLinkDestination,
+} from "../../server/request-step-up";
 import {
   RequestStepUpClient,
   RequestStepUpLost,
@@ -332,47 +335,6 @@ const shortLinks = {
   file_link: "file",
   suggestion_link: "suggestion",
 } as const;
-
-function requestLinkDestination(
-  link: {
-    id: string;
-    namespace: { id: string; slug: string };
-    space?: { slug: string } | null;
-  },
-  query: URLSearchParams,
-): string {
-  const scope = link.space && {
-    namespace: link.namespace.slug,
-    space: link.space.slug,
-  };
-  let target: URL;
-  if (scope) {
-    target = webAddress(
-      host.bases,
-      routePath("request", { ...scope, key: link.id }),
-    );
-  } else {
-    target = webAddress(host.bases, routePath("inbox"));
-    target.searchParams.set("namespace", link.namespace.id);
-    target.searchParams.set("request", link.id);
-  }
-  return withPageQuery(
-    host.bases.web,
-    target.href,
-    query,
-    scope ? ["namespace", "request", "resume"] : ["resume"],
-  );
-}
-
-async function normalRequestHref(
-  token: string,
-  query: URLSearchParams,
-): Promise<string | undefined> {
-  const namespace = await pageNamespace();
-  const link = await call(getLink, { namespace: namespace.slug, token });
-  if (link.kind !== "request") return undefined;
-  return requestLinkDestination(link, query);
-}
 
 async function shortNotice(
   id: keyof typeof shortLinks,
@@ -682,10 +644,15 @@ export default async function LinkNoticePage() {
           }
           throw error;
         }
-        if (ruleStepUp && ruleStepUp.changes.length > 0) {
+        if (ruleStepUp?.kind === "redirect") redirect(ruleStepUp.href);
+        if (
+          ruleStepUp &&
+          (ruleStepUp.kind === "goal" || ruleStepUp.changes.length > 0)
+        ) {
           const isOpenStepUp =
             ruleStepUp.status === "pending" &&
-            ruleStepUp.changes.some((item) => item.kind === "open");
+            (ruleStepUp.kind === "goal" ||
+              ruleStepUp.changes.some((item) => item.kind === "open"));
           const normalHref =
             resumed && !isOpenStepUp
               ? await normalRequestHref(match.params.token, parsed.searchParams)
@@ -748,7 +715,7 @@ export default async function LinkNoticePage() {
         reader={page.value.viewerId}
         returnPath={address}
       >
-        <Messages areas={["requests", "knowledge"]}>
+        <Messages areas={["stepUp", "goalStepUp", "requests"]}>
           <RequestStepUpLost
             token={page.value.token}
             viewerId={page.value.viewerId}
@@ -758,6 +725,14 @@ export default async function LinkNoticePage() {
     );
   }
   if (page.value.kind === "rule_step_up") {
+    const client = (
+      <RequestStepUpClient
+        initial={page.value.model}
+        webBase={page.value.webBase}
+        viewerId={page.value.viewerId}
+        normalHref={page.value.normalHref}
+      />
+    );
     return (
       <StandaloneNoticeClient
         webBase={page.value.webBase}
@@ -765,14 +740,15 @@ export default async function LinkNoticePage() {
         returnPath={address}
         reloadOnRestore
       >
-        <Messages areas={["requests", "knowledge"]}>
-          <RequestStepUpClient
-            initial={page.value.model}
-            webBase={page.value.webBase}
-            viewerId={page.value.viewerId}
-            normalHref={page.value.normalHref}
-          />
-        </Messages>
+        {page.value.model.kind === "goal" ? (
+          <Messages areas={["stepUp", "goalStepUp", "ui.goals"]}>
+            {client}
+          </Messages>
+        ) : (
+          <Messages areas={["requests", "stepUp", "knowledge"]}>
+            {client}
+          </Messages>
+        )}
       </StandaloneNoticeClient>
     );
   }

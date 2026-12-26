@@ -137,8 +137,12 @@ sign-up-provider-email-unverified = Your sign-in provider didn't share a verifie
 step-add-run = Confirm adding an unattended run to { $target } from the Lorebay CLI on { $device }? Code { $code }
 step-approve-rule-change = Confirm approving a Rule change from the Lorebay CLI on { $device }? Code { $code }
 step-change-password = Confirm changing your password from the Lorebay CLI on { $device }? Code { $code }
+step-confirm-goal-achieved = Confirm confirming a goal achieved from the Lorebay CLI on { $device }? Code { $code }
 step-create-own-setup-link = Confirm making a setup link for your account from the Lorebay CLI on { $device }? Code { $code }
 step-create-setup-link = Confirm making a setup link for { $target } from the Lorebay CLI on { $device }? Code { $code }
 step-unnamed-computer = an unnamed computer
 step-up-password-mismatch = That password doesn't match. Nothing was recorded.
     .title = Password mismatch
+
+auth-validation-failed-step-up-goal-field = Omit this field when confirming a goal.
+auth-validation-failed-step-up-decision = Send `approve` or `confirm`.

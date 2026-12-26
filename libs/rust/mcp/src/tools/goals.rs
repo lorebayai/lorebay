@@ -323,6 +323,7 @@ pub(super) async fn not_yet(
     args: &Arguments,
 ) -> Result<Value, ToolError> {
     let input = GoalNotYetAnswer {
+        from_step_up_page: false,
         request: args.optional_string("request"),
         reason: args.string("reason")?,
         quote: args.optional_string("quote"),
@@ -377,12 +378,56 @@ async fn write_goal(
         };
         let goal = write(context, target).await?;
         let outcome = recorded(goal.id);
-        Ok::<_, ToolError>((goal, outcome))
+        Ok::<_, GoalWriteExit>((goal, outcome))
     })
-    .await?;
+    .await;
+    let written = match written {
+        Ok(written) => written,
+        Err(error) => {
+            let error = match error {
+                GoalWriteExit::Goal(error) => error,
+                GoalWriteExit::Transport(error) => return Err(error),
+            };
+            if let GoalError::StepUpRelay {
+                request_id,
+                tool_name,
+                ..
+            } = &error
+            {
+                lorebay_core::record_step_up_opener(state, caller, *request_id, Some(tool_name))
+                    .await?;
+            }
+            return Err(error.into());
+        }
+    };
     let goal = match written {
         Written::First(goal) => goal,
         Written::Repeated(_) => get_goal_by_id(state, caller, &goal_id, None).await?.goal,
     };
     value(WriteResult::done(goal))
+}
+
+enum GoalWriteExit {
+    Goal(GoalError),
+    Transport(ToolError),
+}
+impl From<GoalError> for GoalWriteExit {
+    fn from(error: GoalError) -> Self {
+        Self::Goal(error)
+    }
+}
+impl From<lorebay_http::IdempotencyError> for GoalWriteExit {
+    fn from(error: lorebay_http::IdempotencyError) -> Self {
+        Self::Transport(error.into())
+    }
+}
+impl From<lorebay_core::SpaceError> for GoalWriteExit {
+    fn from(error: lorebay_core::SpaceError) -> Self {
+        Self::Transport(error.into())
+    }
+}
+impl From<anyhow::Error> for GoalWriteExit {
+    fn from(error: anyhow::Error) -> Self {
+        Self::Transport(error.into())
+    }
 }

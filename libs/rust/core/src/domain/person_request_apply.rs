@@ -903,7 +903,7 @@ async fn close_if_decided(
     Ok(true)
 }
 
-async fn resolution_channel_and_tool(
+pub(super) async fn resolution_channel_and_tool(
     transaction: &DatabaseTransaction,
     caller: &Caller,
     request_id: Uuid,
@@ -1203,9 +1203,10 @@ async fn try_spend_rule_step_up(
             caller,
             super::step_ups::StepUpFor {
                 request: parent.id,
-                decision: super::step_ups::STEP_UP_APPROVE_DECISION,
-                proposal: model.id,
-                hash,
+                target: super::step_ups::StepUpTarget::Proposal {
+                    proposal: model.id,
+                    hash,
+                },
             },
         )
         .await?

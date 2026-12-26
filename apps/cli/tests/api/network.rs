@@ -518,7 +518,7 @@ const WRITE_WAITING: u8 = 51;
 const WRITE_PARTLY_DONE: u8 = 52;
 const WRITE_REFUSED: u8 = 53;
 const STALE_REQUEST_READ: u8 = 54;
-const LOSE_REQUEST_WRITE: u8 = 55;
+pub(super) const LOSE_REQUEST_WRITE: u8 = 55;
 const LOSE_MEMBER_REMOVE: u8 = 56;
 pub(super) const LOSE_CONTEXT_WRITE: u8 = 57;
 pub(super) const LOSE_CONTEXT_DELETE: u8 = 58;
@@ -825,6 +825,7 @@ fn lose_write_reply(state: &ProxyState, headers: &str) -> bool {
             && [
                 ("/knowledge/", LOSE_KNOWLEDGE_WRITE),
                 ("/requests/", LOSE_REQUEST_WRITE),
+                ("/goals/", LOSE_REQUEST_WRITE),
                 ("/personal-context", LOSE_CONTEXT_WRITE),
             ]
             .into_iter()

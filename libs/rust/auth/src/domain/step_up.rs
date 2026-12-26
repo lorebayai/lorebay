@@ -5,7 +5,7 @@ use axum::http::Method;
 use chrono::TimeDelta;
 use lorebay_core::{
     CallerError, CreateStepUpInput, FreshAction, FreshAsk, FreshNeed, PersonRequestError,
-    SpaceAccessError, StepUp, TenantError, check_step_up_target,
+    SpaceAccessError, StepUp, StepUpTarget, TenantError, check_step_up_target,
     create_step_up_with_check as create_core_step_up_with_check, read_person_request_in_namespace,
     read_step_up_by_id, validate_proposal_hash,
 };
@@ -60,8 +60,8 @@ pub(crate) struct StepUpInput {
     pub tenant_id: Uuid,
     pub request: String,
     pub decision: String,
-    pub proposal: String,
-    pub hash: String,
+    pub proposal: Option<String>,
+    pub hash: Option<String>,
     pub password: Option<Secret<String>>,
     pub key: Option<IdempotencyKey>,
 }
@@ -299,11 +299,10 @@ async fn prepare_step_up_call(
     let resolved =
         read_person_request_in_namespace(&state.library, lib_caller, &input.request).await?;
     let request_id = Uuid::parse_str(&resolved.details.id).map_err(anyhow::Error::from)?;
-    let proposal_id =
-        Uuid::parse_str(&input.proposal).map_err(|_| PersonRequestError::InvalidProposal)?;
+    let target = step_up_target(input)?;
     let keyed = input
         .key
-        .map(|key| keyed_step_up(state, account_id, (input, request_id, proposal_id), key))
+        .map(|key| keyed_step_up(state, account_id, (input, request_id, target), key))
         .transpose()?;
     if let Some(keyed) = keyed.as_ref()
         && let Some(outcome) = find_outcome(state.database.connection(), keyed).await?
@@ -314,12 +313,7 @@ async fn prepare_step_up_call(
                 .ok_or(StepUpError::NotFound)?;
         return Ok(PreparedStepUpCall::Replay(step_up));
     }
-    check_step_up_target(
-        state.library.settings(),
-        &resolved,
-        proposal_id,
-        &input.hash,
-    )?;
+    check_step_up_target(state.library.settings(), &resolved, target)?;
     Ok(PreparedStepUpCall::Proceed { request_id, keyed })
 }
 
@@ -384,13 +378,11 @@ async fn write_step_up_in(
                 lib_caller,
                 CreateStepUpInput::builder()
                     .request_id(request_id)
-                    .decision(input.decision.as_str())
-                    .proposal(input.proposal.as_str())
-                    .hash(input.hash.as_str())
+                    .target(step_up_target(input)?)
                     .build(),
                 async |tx| match proof {
                     Proof::FreshSignIn(keyed) => {
-                        require_new_sign_in(state, tx, &account, keyed).await
+                        require_new_sign_in(state, tx, &account, keyed, &input.decision).await
                     }
                     Proof::LinkSignIn | Proof::Password(_) => Ok(()),
                 },
@@ -442,6 +434,7 @@ async fn require_new_sign_in(
     transaction: &sea_orm::DatabaseTransaction,
     account: &SignedInAccount,
     keyed: &KeyedWrite,
+    decision: &str,
 ) -> Result<(), StepUpError> {
     // One sign-in serves one decision, whatever `sign_in.fresh_for` allows elsewhere.
     let parts = FreshParts {
@@ -452,7 +445,11 @@ async fn require_new_sign_in(
         need: FreshNeed::Write(keyed),
         action: FreshAction {
             operation: "create_step_up",
-            step: "step.approve_rule_change",
+            step: if decision == "confirm" {
+                "step.confirm_goal_achieved"
+            } else {
+                "step.approve_rule_change"
+            },
             target: "",
         },
     };
@@ -505,18 +502,43 @@ async fn consume_request_link(
 }
 
 fn validate_fields(input: &StepUpInput) -> Result<(), StepUpError> {
-    if input.decision != lorebay_core::STEP_UP_APPROVE_DECISION {
-        return Err(PersonRequestError::Validation {
-            field: "decision",
-            detail: message!(lorebay_core, "core-validation-failed-step-up-decision"),
+    step_up_target(input).map(|_| ())
+}
+
+fn step_up_target(input: &StepUpInput) -> Result<StepUpTarget<'_>, StepUpError> {
+    match input.decision.as_str() {
+        "confirm" => {
+            for (field, value) in [("proposal", &input.proposal), ("hash", &input.hash)] {
+                if value.is_some() {
+                    return Err(PersonRequestError::Validation {
+                        field,
+                        detail: message!(messages, "auth-validation-failed-step-up-goal-field"),
+                    }
+                    .into());
+                }
+            }
+            return Ok(StepUpTarget::Goal);
         }
-        .into());
+        lorebay_core::STEP_UP_APPROVE_DECISION => {}
+        _ => {
+            return Err(PersonRequestError::Validation {
+                field: "decision",
+                detail: message!(messages, "auth-validation-failed-step-up-decision"),
+            }
+            .into());
+        }
     }
-    if Uuid::parse_str(&input.proposal).is_err() {
-        return Err(PersonRequestError::InvalidProposal.into());
-    }
-    validate_proposal_hash(&input.hash)?;
-    Ok(())
+    let proposal = input
+        .proposal
+        .as_deref()
+        .ok_or(PersonRequestError::InvalidProposal)?;
+    let proposal = Uuid::parse_str(proposal).map_err(|_| PersonRequestError::InvalidProposal)?;
+    let hash = input
+        .hash
+        .as_deref()
+        .ok_or(PersonRequestError::InvalidHash)?;
+    validate_proposal_hash(hash)?;
+    Ok(StepUpTarget::Proposal { proposal, hash })
 }
 
 async fn passwordless_proof<'a>(
@@ -596,17 +618,21 @@ fn map_step_up_attempt_error(state: &AuthState, error: PasswordAttemptError) -> 
 fn keyed_step_up(
     state: &AuthState,
     account_id: Uuid,
-    (input, request_id, proposal_id): (&StepUpInput, Uuid, Uuid),
+    (input, request_id, target): (&StepUpInput, Uuid, StepUpTarget<'_>),
     key: IdempotencyKey,
 ) -> Result<KeyedWrite, StepUpError> {
+    let object_ids = match target {
+        StepUpTarget::Goal => vec![request_id],
+        StepUpTarget::Proposal { proposal, .. } => vec![request_id, proposal],
+    };
     let call = RouteCall::builder()
         .method(Method::POST.as_str())
         .route(STEP_UP_ROUTE)
         .tenant_id(Some(input.tenant_id))
-        .object_ids(vec![request_id, proposal_id])
+        .object_ids(object_ids)
         .build();
     // Without a password the body holds no secret, so the key binds the version read.
-    let digest = if input.password.is_none() {
+    let digest = if input.password.is_none() || matches!(target, StepUpTarget::Goal) {
         let body = json!({"decision": &input.decision, "hash": &input.hash});
         RequestDigest::of(&call, &body)
     } else {

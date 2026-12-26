@@ -16,6 +16,7 @@ pub struct Model {
     pub wording_version: i64,
     pub person_id: Uuid,
     pub agent_id: Option<Uuid>,
+    pub evidence_agent_id: Option<Uuid>,
     pub independent: bool,
     pub sets_state: bool,
     #[sea_orm(column_type = "Text")]

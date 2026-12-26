@@ -5,6 +5,11 @@ import { getLocale } from "next-intl/server";
 
 import { formats } from "@lorebay/ui/format";
 import { getLink } from "../api/keys";
+import { targetWrites } from "../api/inbox-decisions";
+import { goalConfirmationPreview } from "../api/goal-confirmation";
+import { newIdempotencyKey } from "../shell/action-result";
+import { WebApiError } from "./caller";
+import { withPageQuery } from "../routes/web-address";
 import { getNamespace } from "../api/namespaces";
 import {
   getPersonRequest,
@@ -20,7 +25,8 @@ import type {
   RuleStepUpAsker,
   RuleStepUpChange,
   RuleStepUpHears,
-  RuleStepUpModel,
+  GoalStepUpModel,
+  RequestStepUpModel,
 } from "../views/spaces/requests/step-up/rule-step-up-model";
 import { webAddress } from "./address";
 import { call } from "./caller";
@@ -31,7 +37,10 @@ import { namesOf } from "./knowledge-review";
 import { pageNamespace, type PageNamespace } from "./namespace";
 import { readSpace } from "./space";
 
-export type { RuleStepUpModel } from "../views/spaces/requests/step-up/rule-step-up-model";
+export type {
+  GoalStepUpModel,
+  RequestStepUpModel,
+} from "../views/spaces/requests/step-up/rule-step-up-model";
 
 const hasOp = (ops: readonly { operation: string }[], name: string) =>
   ops.some((decision) => decision.operation === name);
@@ -155,7 +164,9 @@ function requestAsTitle(proposal: RequestKnowledgeProposal): string {
 export async function readRuleStepUp(
   token: string,
   options: { allowClosed?: boolean; shown?: readonly string[] } = {},
-): Promise<RuleStepUpModel | undefined> {
+): Promise<
+  RequestStepUpModel | { kind: "redirect"; href: string } | undefined
+> {
   const [namespace, resolved, released, locale, timeZone] = await Promise.all([
     pageNamespace(),
     resolveRuleStepUpLink(token),
@@ -171,11 +182,21 @@ export async function readRuleStepUp(
     request: resolved.requestId,
   });
 
-  if (!options.allowClosed && !request.step_up) return undefined;
+  if (
+    !options.allowClosed &&
+    !request.step_up &&
+    request.kind !== "achievement"
+  )
+    return undefined;
 
   const shown = new Set(options.shown);
   const ruleProposals = request.proposals.filter((item) => item.rule_change);
-  if (!options.allowClosed && ruleProposals.length === 0) return undefined;
+  if (
+    !options.allowClosed &&
+    ruleProposals.length === 0 &&
+    request.kind !== "achievement"
+  )
+    return undefined;
 
   const hasPendingRules = ruleProposals.some(
     (item) => item.status === "pending",
@@ -214,6 +235,106 @@ export async function readRuleStepUp(
       lead: space.role === "owner" || space.role === "admin",
     },
   ];
+  if (request.kind === "achievement") {
+    const closed = request.status !== "pending";
+    if (
+      (!closed && !hasOp(request.step_up?.decisions ?? [], "confirm_goal")) ||
+      (closed && !options.allowClosed)
+    ) {
+      return {
+        kind: "redirect",
+        href: requestLinkDestination(
+          {
+            id: request.id,
+            namespace: {
+              id: resolved.namespaceId,
+              slug: resolved.namespaceSlug,
+            },
+            space,
+          },
+          new URLSearchParams(),
+        ),
+      };
+    }
+    let preview: GoalStepUpModel["preview"];
+    const goal = request.target?.id;
+    if (!goal) return undefined;
+    if (!closed) {
+      try {
+        await call(
+          targetWrites.confirm_goal,
+          {
+            namespace: resolved.namespaceId,
+            space: resolved.spaceId,
+            goal,
+            request: request.id,
+          },
+          { idempotencyKey: newIdempotencyKey() },
+        );
+      } catch (error) {
+        if (
+          !(error instanceof WebApiError) ||
+          error.code !== "validation.failed"
+        )
+          throw error;
+        preview = goalConfirmationPreview.parse(error.preview)[0];
+      }
+      if (!preview) return undefined;
+    }
+    const asker = askerOf(request);
+    const fmt = formats(locale, timeZone);
+    return {
+      kind: "goal",
+      changes: [],
+      goal,
+      preview,
+      token,
+      namespaceId: resolved.namespaceId,
+      namespaceSlug: resolved.namespaceSlug,
+      spaceId: resolved.spaceId,
+      requestId: request.id,
+      requestKey: request.key,
+      status: request.status,
+      age: fmt.age(
+        Math.max(0, (Date.now() - Date.parse(request.created_at)) / 60000),
+      ),
+      asker,
+      hears: closed
+        ? null
+        : hearsOf(
+            request,
+            asker,
+            [
+              {
+                kind: "unlisted_open",
+                id: request.id,
+                title: request.target?.title ?? "",
+              },
+            ],
+            viewerPersonId,
+          ),
+      opener: request.step_up?.opener ?? null,
+      waitsOnReader: !closed && request.waits_on?.id === viewerPersonId,
+      target: {
+        title: request.target?.title ?? space.name,
+        objectKey: request.target?.key ?? undefined,
+        space: space.name,
+      },
+      inboxHref: isReleased("inbox", released)
+        ? inboxAddress(resolved.namespaceSlug).href
+        : undefined,
+      canNotYet: hasOp(request.decisions, "not_yet_goal"),
+      resolution: request.resolution,
+      decidedAt: request.decided_at,
+      time: request.decided_at ? fmt.time(request.decided_at) : "",
+      released: [...released],
+      navigation: {
+        permissions: [...record.permissions],
+        restrictedTo,
+        spaces,
+      },
+    };
+  }
   const batch = hasPendingRules
     ? await readKnowledgeBatch(
         resolved.namespaceId,
@@ -340,6 +461,7 @@ export async function readRuleStepUp(
 
   const asker = askerOf(request);
   return {
+    kind: "rule",
     token,
     namespaceId: resolved.namespaceId,
     namespaceSlug: resolved.namespaceSlug,
@@ -372,4 +494,45 @@ export async function readRuleStepUp(
       spaces,
     },
   };
+}
+
+export function requestLinkDestination(
+  link: {
+    id: string;
+    namespace: { id: string; slug: string };
+    space?: { slug: string } | null;
+  },
+  query: URLSearchParams,
+): string {
+  const scope = link.space && {
+    namespace: link.namespace.slug,
+    space: link.space.slug,
+  };
+  let target: URL;
+  if (scope) {
+    target = webAddress(
+      host.bases,
+      routePath("request", { ...scope, key: link.id }),
+    );
+  } else {
+    target = webAddress(host.bases, routePath("inbox"));
+    target.searchParams.set("namespace", link.namespace.id);
+    target.searchParams.set("request", link.id);
+  }
+  return withPageQuery(
+    host.bases.web,
+    target.href,
+    query,
+    scope ? ["namespace", "request", "resume"] : ["resume"],
+  );
+}
+
+export async function normalRequestHref(
+  token: string,
+  query: URLSearchParams,
+): Promise<string | undefined> {
+  const namespace = await pageNamespace();
+  const link = await call(getLink, { namespace: namespace.slug, token });
+  if (link.kind !== "request") return undefined;
+  return requestLinkDestination(link, query);
 }
