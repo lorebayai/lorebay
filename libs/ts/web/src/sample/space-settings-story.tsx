@@ -621,9 +621,10 @@ function SpaceSettingsScenario({
   }
   const exportStarter =
     world.people.find(({ id }) => id === "elena")?.name ?? world.me.name;
-  const exportAction = (
+  const editing = edit !== undefined;
+  const exportActionFor = (variant: "secondary" | "ghost") => (
     <Button
-      variant="secondary"
+      variant={variant}
       size="page-action"
       onClick={() => {
         setConfirmation("export");
@@ -632,6 +633,7 @@ function SpaceSettingsScenario({
       {englishTranslator("web.spaceManage.spaceExport.action")}
     </Button>
   );
+  const exportAction = exportActionFor("secondary");
   const exportRow: SpaceSetting =
     exportState === "running"
       ? {
@@ -663,9 +665,9 @@ function SpaceSettingsScenario({
             hint: englishTranslator("web.spaceManage.spaceExport.readyHint"),
             action: (
               <>
-                {exportAction}
+                {exportActionFor(editing ? "ghost" : "secondary")}
                 <Button
-                  variant="primary"
+                  variant={editing ? "secondary" : "primary"}
                   size="page-action"
                   leadingIcon={Download}
                   render={<a href="#export-download" />}

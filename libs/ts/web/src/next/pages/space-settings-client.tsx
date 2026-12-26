@@ -929,17 +929,23 @@ export function SpaceSettingsClient({
               space: space.id,
             }),
           );
-          if (
-            own.ok &&
-            (own.value.state === "running" || own.value.state === "ready")
-          ) {
-            setNow(Date.now());
-            setExportConflict(undefined);
-            setExportError(undefined);
-            setExportPollError(false);
-            setSpaceExport(own.value);
-            setConfirmation(undefined);
-            return;
+          if (own.ok) {
+            const unchangedReady =
+              spaceExport?.state === "ready" &&
+              own.value.state === "ready" &&
+              own.value.id === spaceExport.id;
+            if (
+              !unchangedReady &&
+              (own.value.state === "running" || own.value.state === "ready")
+            ) {
+              setNow(Date.now());
+              setExportConflict(undefined);
+              setExportError(undefined);
+              setExportPollError(false);
+              setSpaceExport(own.value);
+              setConfirmation(undefined);
+              return;
+            }
           }
           setExportConflict(
             refusalText(t, result) ??
@@ -1530,11 +1536,7 @@ export function SpaceSettingsClient({
     spaceExport.expires_at !== null &&
     Date.parse(spaceExport.expires_at) <= now;
   const exportReady =
-    isOwner &&
-    !exportError &&
-    !exportConflict &&
-    spaceExport?.state === "ready" &&
-    !exportExpired;
+    isOwner && spaceExport?.state === "ready" && !exportExpired;
 
   let viewConfirmation: SpaceSettingsConfirmation | undefined;
   if (confirmation?.kind === "archive" && mayArchive) {
@@ -1809,9 +1811,10 @@ export function SpaceSettingsClient({
 
   let exportRow: SpaceSetting | undefined;
   if (isOwner) {
-    const startAction = (
+    const editing = edit !== undefined;
+    const startActionFor = (variant: "secondary" | "ghost") => (
       <Button
-        variant="secondary"
+        variant={variant}
         size="page-action"
         onClick={() => {
           if (!inFlightRef.current) {
@@ -1822,7 +1825,77 @@ export function SpaceSettingsClient({
         {t("web.spaceManage.spaceExport.action")}
       </Button>
     );
-    if (exportError) {
+    const startAction = startActionFor("secondary");
+    if (exportReady) {
+      const fmt = formats(locale, timeZone);
+      const size =
+        spaceExport.size !== null ? fmt.size(spaceExport.size) : undefined;
+      const expires =
+        spaceExport.expires_at !== null
+          ? `${fmt.date(spaceExport.expires_at, now)}, ${fmt.time(spaceExport.expires_at)}`
+          : undefined;
+      const value =
+        size && expires
+          ? t("web.spaceManage.spaceExport.readyWithSizeUntil", {
+              size,
+              expires,
+            })
+          : size
+            ? t("web.spaceManage.spaceExport.readyWithSize", { size })
+            : expires
+              ? t("web.spaceManage.spaceExport.readyUntil", { expires })
+              : t("web.spaceManage.spaceExport.ready");
+      const readyHint = t("web.spaceManage.spaceExport.readyHint");
+      const readyRefusal = exportError ? (
+        <bdi>{exportError}</bdi>
+      ) : exportConflict ? (
+        <>
+          <bdi>{exportConflict}</bdi>{" "}
+          {t("web.spaceManage.spaceExport.conflictHint")}
+        </>
+      ) : undefined;
+      exportRow = {
+        id: "export",
+        label: t("web.spaceManage.spaceExport.label"),
+        value,
+        hint: readyRefusal ? (
+          <div className={css.exportHints}>
+            <p>{readyHint}</p>
+            <Notice
+              role="alert"
+              tone={exportError ? "danger" : "warning"}
+              variant="tinted"
+            >
+              {readyRefusal}
+            </Notice>
+          </div>
+        ) : (
+          readyHint
+        ),
+        action: (
+          <>
+            {startActionFor(editing ? "ghost" : "secondary")}
+            <Button
+              variant={editing ? "secondary" : "primary"}
+              size="page-action"
+              leadingIcon={Download}
+              render={
+                <a
+                  href={exportDownloadHref(
+                    webBase,
+                    spaceExport.id,
+                    namespace.id,
+                    space.id,
+                  )}
+                />
+              }
+            >
+              {t("web.spaceManage.spaceExport.download")}
+            </Button>
+          </>
+        ),
+      };
+    } else if (exportError) {
       exportRow = {
         id: "export",
         label: t("web.spaceManage.spaceExport.label"),
@@ -1860,53 +1933,6 @@ export function SpaceSettingsClient({
         hint: exportPollError
           ? t("web.spaceManage.spaceExport.refreshError")
           : t("web.spaceManage.spaceExport.runningHint"),
-      };
-    } else if (spaceExport?.state === "ready" && !exportExpired) {
-      const fmt = formats(locale, timeZone);
-      const size =
-        spaceExport.size !== null ? fmt.size(spaceExport.size) : undefined;
-      const expires =
-        spaceExport.expires_at !== null
-          ? `${fmt.date(spaceExport.expires_at, now)}, ${fmt.time(spaceExport.expires_at)}`
-          : undefined;
-      const value =
-        size && expires
-          ? t("web.spaceManage.spaceExport.readyWithSizeUntil", {
-              size,
-              expires,
-            })
-          : size
-            ? t("web.spaceManage.spaceExport.readyWithSize", { size })
-            : expires
-              ? t("web.spaceManage.spaceExport.readyUntil", { expires })
-              : t("web.spaceManage.spaceExport.ready");
-      exportRow = {
-        id: "export",
-        label: t("web.spaceManage.spaceExport.label"),
-        value,
-        hint: t("web.spaceManage.spaceExport.readyHint"),
-        action: (
-          <>
-            {startAction}
-            <Button
-              variant="primary"
-              size="page-action"
-              leadingIcon={Download}
-              render={
-                <a
-                  href={exportDownloadHref(
-                    webBase,
-                    spaceExport.id,
-                    namespace.id,
-                    space.id,
-                  )}
-                />
-              }
-            >
-              {t("web.spaceManage.spaceExport.download")}
-            </Button>
-          </>
-        ),
       };
     } else if (exportExpired) {
       exportRow = {
