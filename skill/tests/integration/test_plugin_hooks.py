@@ -3197,6 +3197,44 @@ class PluginHooksIntegrationTest(unittest.TestCase):
             server.shutdown()
             server.server_close()
 
+    def test_prompt_sends_told_arrivals_until_answered(self):
+        arrival_ids = [str(uuid.uuid4()), str(uuid.uuid4())]
+        start = {"agent": {"id": "agent-1", "name": "Harbor"}, "sent_back_arrivals": arrival_ids}
+        mode = {"start": (200, start), "arrivals": (422, {"detail": "Try again"})}
+        with _fake_server_ctx(
+            lambda _q, _a, _n: mode["start"],
+            arrivals_responder=lambda _p, _q, _a, _n: mode["arrivals"],
+        ) as server, _hook_tmpdir() as tmp:
+            root = Path(tmp)
+            mcp_url = f"http://127.0.0.1:{server.server_address[1]}{ACME_MCP}"
+            for harness, setup in (("claude", _setup_claude_env), ("codex", _setup_codex_env)):
+                with self.subTest(harness=harness):
+                    env, _ = setup(root / harness, mcp_url, "tok-told")
+                    payload = {"session_id": "sess-told", "cwd": str(root), "source": "startup"}
+                    mode["start"], mode["arrivals"] = (200, start), (422, {"detail": "Try again"})
+                    result = _run_hook("session-start", payload, env)
+                    self.assertEqual(result.returncode, 0)
+                    self.assertIn("Harbor", result.stdout)
+                    prompt = {"session_id": "sess-told", "cwd": str(root), "prompt": "continue"}
+                    _run_hook("user-prompt-submit", prompt, env)
+                    self.assertEqual(server.state["arrivals_requests"][-1]["query"].get("told"), ",".join(arrival_ids))
+                    mode["arrivals"] = (200, {"items": []})
+                    result = _run_hook("user-prompt-submit", prompt, env)
+                    self.assertEqual((result.returncode, result.stdout), (0, ""))
+                    self.assertEqual(server.state["arrivals_requests"][-1]["query"].get("told"), ",".join(arrival_ids))
+                    _run_hook("user-prompt-submit", prompt, env)
+                    self.assertNotIn("told", server.state["arrivals_requests"][-1]["query"])
+                    mode["start"] = (403, {"detail": "Start not delivered"})
+                    _run_hook("session-start", payload, env)
+                    _run_hook("user-prompt-submit", prompt, env)
+                    self.assertNotIn("told", server.state["arrivals_requests"][-1]["query"])
+                    mode["start"] = (200, start)
+                    _run_hook("session-start", payload, env)
+                    mode["start"] = (200, {"agent": start["agent"]})
+                    _run_hook("session-start", payload, env)
+                    _run_hook("user-prompt-submit", prompt, env)
+                    self.assertNotIn("told", server.state["arrivals_requests"][-1]["query"])
+
     def test_user_prompt_submit_delivers_arrivals_advances_seen_and_emits_nothing_when_empty(self):
         arr_mode = {"items": []}
         ss_responder = lambda _q, _a, _c: (200, {"agent": {"id": "agent-1", "name": "Harbor"}, "text": "Briefing"})

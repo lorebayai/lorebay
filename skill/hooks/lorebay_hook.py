@@ -194,8 +194,9 @@ SERVER_SCOPED_FIELDS = (
     "renewal_in_flight_until",
     "renewal_cursor",
     "last_seen_arrival_id",
+    "told_arrival_ids",
 )
-AGENT_SCOPED_FIELDS = ("agent_name", "space_id", "space_slug", "space_name", "last_seen_arrival_id")
+AGENT_SCOPED_FIELDS = ("agent_name", "space_id", "space_slug", "space_name", "last_seen_arrival_id", "told_arrival_ids")
 
 
 class _SingleOriginRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -2224,6 +2225,21 @@ def handle_session_start(payload: dict[str, Any], *, at_prompt: bool = False) ->
         _format_session_start(session_id, body, target.slug, harness, notes, plugin_offer=plugin_offer),
     )
 
+    def save_told_arrivals(doc: dict[str, Any]) -> dict[str, Any]:
+        current = doc.get("sessions") if isinstance(doc.get("sessions"), dict) else {}
+        entry = current.get(session_id)
+        if not isinstance(entry, dict) or not _same_organization(entry.get("server"), mcp_url) or entry.get("agent_id") != fields.get("agent_id"):
+            return doc
+        updated = dict(entry)
+        if body.get("sent_back_arrivals"):
+            updated["told_arrival_ids"] = body["sent_back_arrivals"]
+        else:
+            updated.pop("told_arrival_ids", None)
+        current[session_id] = updated
+        return _sessions_doc(doc, current)
+
+    update_json_file(paths["sessions"], save_told_arrivals)
+
     org_names = sessions_doc.get("org_names") if isinstance(sessions_doc.get("org_names"), dict) else {}
     if not _nonempty_str(org_names.get(mcp_url)) and (deadline - time.monotonic()) > 0.1:
         ns_resp = _get_api_json(
@@ -3039,6 +3055,9 @@ def handle_user_prompt_submit(payload: dict[str, Any]) -> int:
     last_seen = _nonempty_str(session_rec.get("last_seen_arrival_id"))
     if last_seen:
         params["seen"] = last_seen
+    told_arrival_ids = session_rec.get("told_arrival_ids")
+    if told_arrival_ids:
+        params["told"] = ",".join(told_arrival_ids)
     if harness != "antigravity":
         params["news"] = "true"
     response = _get_api_json(
@@ -3061,7 +3080,23 @@ def handle_user_prompt_submit(payload: dict[str, Any]) -> int:
         return _emit_hook_context("UserPromptSubmit", _unauthorized_line(harness, chat, body, signed_out))
     if status in {403, 404}:
         return _emit_hook_context("UserPromptSubmit", _problem_detail(status, body))
-    if status != 200 or not isinstance(body, dict):
+    if status != 200:
+        return 0
+
+    if told_arrival_ids:
+        def clear_told_arrivals(doc: dict[str, Any]) -> dict[str, Any]:
+            current = doc.get("sessions") if isinstance(doc.get("sessions"), dict) else {}
+            entry = current.get(session_id)
+            if not isinstance(entry, dict) or not _same_organization(entry.get("server"), mcp_url) or entry.get("agent_id") != agent_id or entry.get("told_arrival_ids") != told_arrival_ids:
+                return doc
+            updated = dict(entry)
+            updated.pop("told_arrival_ids", None)
+            current[session_id] = updated
+            return _sessions_doc(doc, current)
+
+        update_json_file(paths["sessions"], clear_told_arrivals)
+
+    if not isinstance(body, dict):
         return 0
 
     news = body.pop("news", None)
