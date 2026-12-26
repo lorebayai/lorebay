@@ -297,6 +297,7 @@ async fn renamed_agent_keeps_task_and_roster_identity() -> Result<()> {
             .build();
         let raw = agent_caller(&auth, token(&tool)?).await?;
         let renamed = lorebay_auth::join_space(&auth, &raw, input, None).await?;
+        assert_eq!(renamed.previous_name.as_deref(), Some("Alpha"));
         let agent = renamed.agent.context("renamed identity")?;
         assert_eq!(
             (agent.id.as_str(), agent.name.as_str()),
@@ -8985,6 +8986,19 @@ async fn mcp_caller(auth: &AuthState, bearer: &str) -> Result<AgentCaller> {
     Ok(caller)
 }
 
+async fn read_agent_name(auth: &AuthState, bearer: &str, org: &str, id: &str) -> Result<String> {
+    let path = format!("/namespaces/{org}/agents/{id}");
+    let body = auth_json(
+        auth,
+        (Method::GET, &path),
+        Value::Null,
+        Some(bearer),
+        StatusCode::OK,
+    )
+    .await?;
+    Ok(body["name"].as_str().context("agent name")?.to_owned())
+}
+
 async fn second_space_prompt(
     auth: &AuthState,
     person: &Value,
@@ -9068,7 +9082,8 @@ async fn rename_without_code_omits_session_start_in_two_spaces() -> Result<()> {
             .keys()
             .collect::<Vec<_>>();
         keys.sort();
-        assert_eq!(keys, ["agent", "join", "outcome"]);
+        assert_eq!(keys, ["agent", "join", "outcome", "previous_name"]);
+        assert_eq!(json["previous_name"], "Alpha");
         assert_eq!(json["agent"]["id"], id);
         assert_eq!(json["agent"]["name"], "Comet");
         for space in [&first.space.id, &second.space.id] {
@@ -9077,7 +9092,7 @@ async fn rename_without_code_omits_session_start_in_two_spaces() -> Result<()> {
                 &auth.library,
                 &owner,
                 space,
-                PageOptions::new(None, None)?,
+                PageOptions::new(None, None, PageSizes::default())?,
                 filters,
             )
             .await?;
@@ -9141,12 +9156,21 @@ async fn rename_without_code_returns_not_found_when_agent_is_not_carried() -> Re
             .context("foreign agent")?
             .id;
         let mcp = mcp_caller(&auth, token(&tool)?).await?;
-        for target in [other, bobs, foreign] {
+        for (target, (org, viewer, expected)) in [
+            (&other, ("org-a", &alice, "OtherAlpha")),
+            (&bobs, ("org-a", &bob, "Bobs")),
+            (&foreign, ("org-b", &alice_b, "Foreign")),
+        ] {
             let err =
-                lorebay_auth::join_space(&auth, &mcp, self_rename_input(&target, "X", None), None)
+                lorebay_auth::join_space(&auth, &mcp, self_rename_input(target, "X", None), None)
                     .await
                     .unwrap_err();
             assert!(matches!(err, NamedAgentError::NotFound), "{err:?}");
+            let store = if org == "org-b" { &auth_b } else { &auth };
+            assert_eq!(
+                read_agent_name(store, token(viewer)?, org, target).await?,
+                expected
+            );
         }
         Ok(())
     })
@@ -9177,6 +9201,10 @@ async fn rename_without_code_requires_bound_session_on_shared_sign_in() -> Resul
             .await
             .unwrap_err();
             assert_eq!(err.message().english(), expected);
+            assert_eq!(
+                read_agent_name(&auth, token(&alice)?, "org-a", &alpha).await?,
+                "Alpha"
+            );
         }
         let input = self_rename_input(&alpha, "Comet", Some("win-a"));
         let key = test_join_key(&mcp, &input, auth.clock.now())?;
@@ -9187,6 +9215,45 @@ async fn rename_without_code_requires_bound_session_on_shared_sign_in() -> Resul
             .await
             .unwrap_err();
         assert_eq!(err.message().english(), expected);
+        assert_eq!(
+            read_agent_name(&auth, token(&alice)?, "org-a", &beta).await?,
+            "Beta"
+        );
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn rename_without_code_after_bound_agent_disconnected_delivers_live_agent() -> Result<()> {
+    with_database(async |db| {
+        let (_, auth, _) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let tool = connection(&auth, token(&alice)?, "Workbench").await?;
+        let (alpha, beta) = share_connection(&auth, ("alice", &tool), &prompt).await?;
+        let caller = verified(&auth, token(&tool)?).await?.library_caller();
+        lorebay_auth::get_session_start(&auth, &caller, Some(&beta), Some("shared"), None).await?;
+        let path = format!("/namespaces/org-a/agents/{beta}/disconnect");
+        auth_json(
+            &auth,
+            (Method::POST, &path),
+            json!({"confirm": true}),
+            Some(token(&alice)?),
+            StatusCode::OK,
+        )
+        .await?;
+        let mcp = mcp_caller(&auth, token(&tool)?).await?;
+        let renamed = lorebay_auth::join_space(
+            &auth,
+            &mcp,
+            self_rename_input(&alpha, "Comet", Some("shared")),
+            None,
+        )
+        .await?;
+        assert_eq!(renamed.previous_name.as_deref(), Some("Alpha"));
+        assert_eq!(renamed.agent.context("alpha")?.name, "Comet");
+        assert_eq!(renamed.space_id.as_deref(), Some(prompt.space.id.as_str()));
         Ok(())
     })
     .await
@@ -9212,6 +9279,10 @@ async fn rename_without_code_refuses_taken_name() -> Result<()> {
             err.message().english(),
             "That name is already taken. Choose another name."
         );
+        assert_eq!(
+            read_agent_name(&auth, token(&alice)?, "org-a", &alpha).await?,
+            "Alpha"
+        );
         Ok(())
     })
     .await
@@ -9234,12 +9305,28 @@ async fn rename_without_code_replays_after_losing_latest_space() -> Result<()> {
         let initial =
             lorebay_auth::join_space(&auth, &mcp, input.clone(), Some(key.clone())).await?;
         assert!(initial.space_id.is_none());
+        assert_eq!(initial.previous_name.as_deref(), Some("Alpha"));
         lorebay_core::remove_agent(&auth.library, &owner, &second.space.id, &id, true).await?;
-        let replay = lorebay_auth::join_space(&auth, &mcp, input, Some(key)).await?;
+        let replay =
+            lorebay_auth::join_space(&auth, &mcp, input.clone(), Some(key.clone())).await?;
         assert_eq!(replay.join.as_deref(), Some("joined"));
         assert_eq!(replay.agent.context("replayed")?.name, "Comet");
         assert!(replay.previous_name.is_none());
         assert_eq!(replay.space_id.as_deref(), Some(first.space.id.as_str()));
+        lorebay_core::remove_agent(&auth.library, &owner, &first.space.id, &id, true).await?;
+        let err = lorebay_auth::join_space(&auth, &mcp, input, Some(key))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(
+                err,
+                NamedAgentError::Validation {
+                    field: "rename_of",
+                    ..
+                }
+            ) && err.message().english().contains("in no space"),
+            "{err:?}"
+        );
         Ok(())
     })
     .await

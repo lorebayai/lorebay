@@ -85,7 +85,7 @@ pub(crate) struct ControlRequest {
 pub(crate) struct JoinRequest {
     name: Option<String>,
     #[serde(default, deserialize_with = "present")]
-    #[schema(required = true)]
+    #[schema(required = true, nullable = false)]
     code: Option<String>,
     rename_of: Option<String>,
     #[serde(default)]
@@ -204,6 +204,8 @@ pub(crate) struct JoinResponse {
     join: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     agent: Option<NamedAgentResponse>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    previous_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     namespace: Option<SessionNamespaceResponse>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

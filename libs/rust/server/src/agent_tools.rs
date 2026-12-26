@@ -42,22 +42,11 @@ fn join_tool(state: AuthState) -> McpTool {
             let state = state.clone();
             async move { join_call(&state, caller, value).await }.boxed()
         }))
-        .result_formatter(Some(Arc::new(format_join_result)))
         .build()
-}
-
-fn format_join_result(mut value: Value) -> (Value, Option<String>) {
-    let text = value.as_object_mut().and_then(|object| {
-        let old = object.remove("_previous_name")?.as_str()?.to_owned();
-        let new = object.get("agent")?.get("name")?.as_str()?;
-        Some(format!("Renamed from {old} to {new}."))
-    });
-    (value, text)
 }
 
 async fn join_call(state: &AuthState, caller: Caller, value: Value) -> anyhow::Result<Value> {
     let args: JoinArguments = serde_json::from_value(value).map_err(invalid_input)?;
-    let codeless = args.code.is_none();
     let input = JoinSpaceInput {
         name: args.name,
         join_code: args.code,
@@ -89,14 +78,7 @@ async fn join_call(state: &AuthState, caller: Caller, value: Value) -> anyhow::R
     let result = lorebay_auth::join_space_as_caller_with_news(state, &caller, input, keyed)
         .await
         .map_err(|error| failure(state, error))?;
-    let mut value = serde_json::to_value(&result)?;
-    if codeless
-        && let Some(previous) = result.previous_name.as_deref()
-        && let Some(object) = value.as_object_mut()
-    {
-        object.insert("_previous_name".into(), json!(previous));
-    }
-    Ok(value)
+    Ok(serde_json::to_value(result)?)
 }
 
 fn start_tool(state: AuthState) -> McpTool {

@@ -5,17 +5,16 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use lorebay_core::{
-    ActorChannel, AgentAdmission, AgentAdmissionInput, AgentIdentity, AgentSelfRenameInput,
-    AgentWaiting, Allowance, CallTarget, Caller, CallerError, CreatedAgentSpace,
-    DeliveryAgentCheck, DeliveryAgentSource, DeliveryError, DeliveryMode, DeliveryRequest,
-    LibrarySettings, LinkKind, NamespaceTaskSummary, NewSpace, OtherAgentTasks,
-    PersonalContextDelivery, PersonalContextError, Refusal, RefusalKind, SessionBinding,
-    SessionDelivery, SessionNamespace, SessionSponsor, SessionStart, SessionStartMore, Space,
-    SpaceError, SpaceIdentity, TenantError, TenantKind, VerifiedDeliveryCaller, Write,
-    WriteOperation, admit_named_agent, agent_no_space_message, agent_rename_space, and_list,
-    create_space_for_agent_in, deliver_join_session, host_reason_values, is_admitted_agent,
-    namespace_name, own_space_named, read_space, rename_agent_in_space, rename_agent_memberships,
-    reserve_link_token, space_address, space_for_join, valid_link_token,
+    ActorChannel, AgentAdmission, AgentAdmissionInput, AgentIdentity, AgentWaiting, Allowance,
+    CallTarget, Caller, CallerError, CreatedAgentSpace, DeliveryAgentCheck, DeliveryAgentSource,
+    DeliveryError, DeliveryMode, DeliveryRequest, LibrarySettings, LinkKind, NamespaceTaskSummary,
+    NewSpace, OtherAgentTasks, PersonalContextDelivery, PersonalContextError, Refusal, RefusalKind,
+    SessionBinding, SessionDelivery, SessionNamespace, SessionSponsor, SessionStart,
+    SessionStartMore, Space, SpaceError, SpaceIdentity, TenantError, TenantKind,
+    VerifiedDeliveryCaller, Write, WriteOperation, admit_named_agent, agent_no_space_message,
+    agent_rename_space, and_list, create_space_for_agent_in, deliver_join_session,
+    host_reason_values, is_admitted_agent, namespace_name, own_space_named, read_space,
+    rename_agent_memberships, reserve_link_token, space_address, space_for_join, valid_link_token,
 };
 use lorebay_http::{
     Claim, FreshRun, IdempotencyCaller, IdempotencyError, IdempotencyKey, KeyedWrite,
@@ -319,9 +318,9 @@ pub struct NamedJoin {
     #[builder(default = false)]
     #[serde(skip)]
     pub first_agent: bool,
-    /// Previous agent name for a codeless self-rename that changed it.
+    /// Previous agent name when a rename changes it.
     #[builder(default = None)]
-    #[serde(skip)]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub previous_name: Option<String>,
     #[builder(default = None, setter(skip))]
     #[serde(skip)]
@@ -628,13 +627,81 @@ pub(super) async fn join_and_start(
         session,
     } = input;
     validate_session_key(session.as_deref())?;
+    let (mut caller, input, start) = prepare_join_start(
+        state,
+        caller,
+        (name, join_code, target_space, rename_of, new_agent),
+        session.as_deref(),
+    )
+    .await?;
+    let codeless = input.mode == JoinMode::Codeless;
+    let (mut answer, org_role, codeless_delivery) =
+        join_with_code(state, &caller, (input, start.inferred), keyed)
+            .await
+            .map_err(|error| departure_error(error, start.notice.as_ref()))?;
+    if let Some(agent) = &answer.agent
+        && (codeless || start.established.as_ref().map(|a| &a.id) != Some(&agent.id))
+    {
+        record_named_call(state, &caller, agent, session.as_deref())
+            .await
+            .map_err(|error| departure_error(error, start.notice.as_ref()))?;
+    }
+    if let Some(delivery) = codeless_delivery {
+        caller.org_role = org_role;
+        finish_codeless_join(
+            state,
+            &caller,
+            delivery,
+            (session.as_deref(), news),
+            &mut answer,
+        )
+        .await?;
+        return Ok(answer);
+    }
+    let delivery = (session.as_deref(), news);
+    attach_join_part5(state, &caller, org_role, delivery, &mut answer)
+        .await
+        .map_err(|error| departure_error(error, start.notice.as_ref()))?;
+    answer.plugin_suggestion = plugin_offer::suggestion_for(state, &answer, start.suggestion_due);
+    answer.notice = join_notice(&mut answer, start.notice);
+    Ok(answer)
+}
+
+#[derive(Default)]
+struct JoinStartContext {
+    inferred: Option<AgentIdentity>,
+    established: Option<AgentIdentity>,
+    notice: Option<lorebay_core::ConsumedDeparture>,
+    suggestion_due: Option<&'static str>,
+}
+
+async fn prepare_join_start(
+    state: &AuthState,
+    caller: &AgentCaller,
+    (name, join_code, target_space, rename_of, new_agent): (
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        bool,
+    ),
+    session: Option<&str>,
+) -> Result<(AgentCaller, NamedJoinInput, JoinStartContext), NamedAgentError> {
     let Some(join_code) = join_code else {
-        let args = SelfRenameArgs {
-            name,
-            rename_of,
-            session,
-        };
-        return join_self_rename(state, caller, args, (keyed, news)).await;
+        let (target, name, code) =
+            resolve_codeless_rename(state, caller, (rename_of.as_deref(), name, session)).await?;
+        let mut codeless_caller = caller.clone();
+        codeless_caller.agent = Some(target);
+        let input = NamedJoinInput::builder()
+            .name(name)
+            .join_code(code)
+            .target_space(None)
+            .rename_of(rename_of)
+            .new_agent(false)
+            .session(session.map(str::to_owned))
+            .mode(JoinMode::Codeless)
+            .build();
+        return Ok((codeless_caller, input, JoinStartContext::default()));
     };
     let (name, inferred) = join_name(state, caller, (name, rename_of.is_some(), new_agent)).await?;
     let (notice, established) = departure_for_join(
@@ -642,35 +709,26 @@ pub(super) async fn join_and_start(
         caller,
         &name,
         rename_of.as_deref(),
-        (inferred.as_ref(), session.as_deref()),
+        (inferred.as_ref(), session),
     )
     .await?;
-    let input = NamedJoinInput {
-        name,
-        join_code,
-        target_space,
-        rename_of,
-        new_agent,
-        session: session.clone(),
-    };
+    let input = NamedJoinInput::builder()
+        .name(name)
+        .join_code(join_code)
+        .target_space(target_space)
+        .rename_of(rename_of)
+        .new_agent(new_agent)
+        .session(session.map(str::to_owned))
+        .mode(JoinMode::Coded)
+        .build();
     let suggestion_due = plugin_offer::suggestion_due(state, caller).await?;
-    let (mut answer, org_role) = join_with_code(state, caller, (input, inferred), keyed)
-        .await
-        .map_err(|error| departure_error(error, notice.as_ref()))?;
-    if let Some(agent) = &answer.agent
-        && established.as_ref().map(|agent| &agent.id) != Some(&agent.id)
-    {
-        record_named_call(state, caller, agent, session.as_deref())
-            .await
-            .map_err(|error| departure_error(error, notice.as_ref()))?;
-    }
-    let delivery = (session.as_deref(), news);
-    attach_join_part5(state, caller, org_role, delivery, &mut answer)
-        .await
-        .map_err(|error| departure_error(error, notice.as_ref()))?;
-    answer.plugin_suggestion = plugin_offer::suggestion_for(state, &answer, suggestion_due);
-    answer.notice = join_notice(&mut answer, notice);
-    Ok(answer)
+    let context = JoinStartContext {
+        inferred,
+        established,
+        notice,
+        suggestion_due,
+    };
+    Ok((caller.clone(), input, context))
 }
 
 /// The name a join gives, or the carried agent's where it gives none.
@@ -827,7 +885,14 @@ async fn join_with_code(
     caller: &AgentCaller,
     (mut input, mut inferred): (NamedJoinInput, Option<AgentIdentity>),
     keyed: Option<KeyedWrite>,
-) -> Result<(NamedJoin, Option<lorebay_core::OrgRole>), NamedAgentError> {
+) -> Result<
+    (
+        NamedJoin,
+        Option<lorebay_core::OrgRole>,
+        Option<CodelessDelivery>,
+    ),
+    NamedAgentError,
+> {
     loop {
         let attempt = lorebay_core::retry_stale_plan(
             || {
@@ -856,8 +921,8 @@ async fn join_with_code(
             }
         };
         match attempt {
-            JoinExecution::Completed(answer, role) => {
-                return Ok((present_join(state, answer.into_result()?)?, role));
+            JoinExecution::Completed(answer, role, codeless) => {
+                return Ok((present_join(state, answer.into_result()?)?, role, codeless));
             }
             JoinExecution::RefreshName(refreshed) => {
                 if let Some(agent) = inferred.as_mut() {
@@ -2773,6 +2838,19 @@ pub(crate) async fn disconnect_agent_keyed(
     .await
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+enum JoinMode {
+    #[default]
+    Coded,
+    Codeless,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, TypedBuilder)]
+struct CodelessDelivery {
+    only: bool,
+    shared: bool,
+}
+
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct NamedJoinInput {
@@ -2782,6 +2860,8 @@ struct NamedJoinInput {
     rename_of: Option<String>,
     new_agent: bool,
     session: Option<String>,
+    #[builder(default)]
+    mode: JoinMode,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -2802,7 +2882,11 @@ enum JoinAttempt {
 }
 
 enum JoinExecution {
-    Completed(JoinAttempt, Option<lorebay_core::OrgRole>),
+    Completed(
+        JoinAttempt,
+        Option<lorebay_core::OrgRole>,
+        Option<CodelessDelivery>,
+    ),
     RefreshName(NamedJoinInput),
 }
 
@@ -2859,6 +2943,7 @@ async fn run_join(
         write.finish_without_record();
         return Ok(JoinExecution::RefreshName(NamedJoinInput { name, ..input }));
     }
+    let codeless = check_codeless_locked(write.transaction(), &mut caller, &input).await?;
     lorebay_core::check_join_target(
         write,
         &library_caller,
@@ -2869,20 +2954,10 @@ async fn run_join(
     .await?;
     let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
     if let Some(recorded) = repeated {
-        write.finish_without_record();
-        if let Allowance::Refused(refusal) = allowance {
-            let answer = JoinAttempt::Refused(refusal);
-            return Ok(JoinExecution::Completed(answer, caller.org_role));
-        }
-        return Box::pin(replay_join(
-            write.transaction(),
-            state.library.settings(),
-            &caller,
-            recorded,
-        ))
-        .await
-        .map(|answer| JoinExecution::Completed(answer, caller.org_role));
+        return finish_replayed_join(write, state, (&caller, codeless), (allowance, recorded))
+            .await;
     }
+    let delivery = codeless.map(|(_, delivery)| delivery);
     let answer = Box::pin(finish_join(
         write,
         &caller,
@@ -2901,7 +2976,32 @@ async fn run_join(
     if let Some(run) = run {
         record_join(write.transaction(), run, &answer).await?;
     }
-    Ok(JoinExecution::Completed(answer, caller.org_role))
+    Ok(JoinExecution::Completed(answer, caller.org_role, delivery))
+}
+
+async fn finish_replayed_join(
+    write: &mut Write<'_>,
+    state: &AuthState,
+    (caller, codeless): (&AgentCaller, Option<(agent::Model, CodelessDelivery)>),
+    (allowance, recorded): (Allowance, RecordedOutcome),
+) -> Result<JoinExecution, NamedAgentError> {
+    write.finish_without_record();
+    if let Allowance::Refused(refusal) = allowance {
+        let answer = JoinAttempt::Refused(refusal);
+        return Ok(JoinExecution::Completed(answer, caller.org_role, None));
+    }
+    if let Some((target, delivery)) = codeless {
+        return replay_codeless_join(&target, recorded)
+            .map(|answer| JoinExecution::Completed(answer, caller.org_role, Some(delivery)));
+    }
+    let replayed = Box::pin(replay_join(
+        write.transaction(),
+        state.library.settings(),
+        caller,
+        recorded,
+    ))
+    .await?;
+    Ok(JoinExecution::Completed(replayed, caller.org_role, None))
 }
 
 async fn refreshed_carried_name(
@@ -3391,6 +3491,7 @@ async fn prepare_hand_off(
             rename_of: None,
             new_agent: false,
             session: None,
+            mode: JoinMode::Coded,
         }),
         (None, None) if discovered.kind == "second_sign_in" && discovered.agent_id.is_some() => {
             None
@@ -3700,6 +3801,7 @@ async fn rename_join(
             .outcome("done")
             .join(Some("joined".into()))
             .agent(Some(identity(&renamed)))
+            .previous_name(intent.graph_changed.then(|| target.name.clone()))
             .status(admission.status.clone())
             .admission(Some(admission))
             .build(),
@@ -5094,24 +5196,6 @@ async fn record_named_call(
     Ok(())
 }
 
-struct SelfRenameArgs {
-    name: Option<String>,
-    rename_of: Option<String>,
-    session: Option<String>,
-}
-
-struct SelfRenameOutcome {
-    answer: NamedJoin,
-    deliver: bool,
-    shared: bool,
-    org_role: Option<lorebay_core::OrgRole>,
-}
-
-enum SelfRenameAttempt {
-    Answer(Box<SelfRenameOutcome>),
-    Refused(Refusal),
-}
-
 fn missing_code_error() -> NamedAgentError {
     NamedAgentError::Required {
         field: "code",
@@ -5188,13 +5272,13 @@ async fn require_self_rename(
     Ok((target, shared))
 }
 
-async fn precheck_self_rename(
+async fn resolve_codeless_rename(
     state: &AuthState,
     caller: &AgentCaller,
-    args: &SelfRenameArgs,
-) -> Result<(Uuid, String), NamedAgentError> {
+    (rename_of, name, session): (Option<&str>, Option<String>, Option<&str>),
+) -> Result<(AgentIdentity, String, String), NamedAgentError> {
     let transaction = lorebay_database::begin_read(state.database.connection()).await?;
-    let Some(rename_of) = args.rename_of.as_deref() else {
+    let Some(rename_of) = rename_of else {
         transaction.commit().await?;
         return Err(missing_code_error());
     };
@@ -5204,81 +5288,97 @@ async fn precheck_self_rename(
         return Err(missing_code_error());
     }
     if shared {
-        check_shared_binding(&transaction, caller, target.id, args.session.as_deref()).await?;
+        check_shared_binding(&transaction, caller, target.id, session).await?;
     }
-    transaction.commit().await?;
-    let name = args.name.as_deref().ok_or_else(missing_rename_name_error)?;
-    validate_agent_name(name)
-        .map_err(|error| NamedAgentError::InvalidName(agent_only(error.to_string())))?;
-    Ok((target.id, name.to_owned()))
-}
-
-async fn join_self_rename(
-    state: &AuthState,
-    caller: &AgentCaller,
-    args: SelfRenameArgs,
-    (keyed, news): (Option<KeyedWrite>, bool),
-) -> Result<NamedJoin, NamedAgentError> {
-    let (target_id, name) = precheck_self_rename(state, caller, &args).await?;
-    let target_str = target_id.to_string();
-    let attempt = lorebay_core::retry_stale_plan(
-        || {
-            Box::pin(try_self_rename(
-                state,
-                caller,
-                (&target_str, &name, args.session.as_deref()),
-                keyed.as_ref(),
-            ))
-        },
-        |error| {
-            matches!(
-                error,
-                NamedAgentError::Membership(lorebay_core::AgentMembershipError::Space(
-                    lorebay_core::SpaceAccessError::StalePlan
-                ))
-            )
-        },
-    )
-    .await?;
-    let mut outcome = match attempt {
-        SelfRenameAttempt::Answer(outcome) => *outcome,
-        SelfRenameAttempt::Refused(refusal) => return Err(CallerError::Refused(refusal).into()),
+    let Some(name) = name else {
+        transaction.commit().await?;
+        return Err(missing_rename_name_error());
     };
-    if let Some(agent) = &outcome.answer.agent {
-        record_named_call(state, caller, agent, args.session.as_deref()).await?;
-    }
-    if outcome.deliver {
-        let delivery = (
-            outcome.org_role,
-            outcome.shared,
-            args.session.as_deref(),
-            news,
-        );
-        attach_self_rename_start(state, caller, delivery, &mut outcome.answer).await?;
-    }
-    Ok(outcome.answer)
+    validate_agent_name(&name)
+        .map_err(|error| NamedAgentError::InvalidName(agent_only(error.to_string())))?;
+    let tenant = require_stored_id(&caller.tenant_id)?;
+    let sponsor = require_stored_id(&caller.person_id)?;
+    let space = agent_rename_space(&transaction, (tenant, sponsor), target.id)
+        .await?
+        .ok_or_else(|| NamedAgentError::Validation {
+            field: "rename_of",
+            detail: agent_no_space_message(&target.name),
+        })?;
+    transaction.commit().await?;
+    Ok((identity(&target), name, space.join_code))
 }
 
-async fn attach_self_rename_start(
+async fn check_codeless_locked(
+    transaction: &DatabaseTransaction,
+    caller: &mut AgentCaller,
+    input: &NamedJoinInput,
+) -> Result<Option<(agent::Model, CodelessDelivery)>, NamedAgentError> {
+    if input.mode != JoinMode::Codeless {
+        return Ok(None);
+    }
+    let rename_of = input.rename_of.as_deref().ok_or_else(missing_code_error)?;
+    let (target, shared) =
+        require_self_rename(transaction, caller, rename_of, input.session.as_deref()).await?;
+    let tenant = require_stored_id(&caller.tenant_id)?;
+    let sponsor = require_stored_id(&caller.person_id)?;
+    let space = agent_rename_space(transaction, (tenant, sponsor), target.id)
+        .await?
+        .ok_or_else(|| NamedAgentError::Validation {
+            field: "rename_of",
+            detail: agent_no_space_message(&target.name),
+        })?;
+    caller.agent = Some(identity(&target));
+    Ok(Some((
+        target,
+        CodelessDelivery::builder()
+            .only(space.only)
+            .shared(shared)
+            .build(),
+    )))
+}
+
+fn replay_codeless_join(
+    target: &agent::Model,
+    recorded: RecordedOutcome,
+) -> Result<JoinAttempt, NamedAgentError> {
+    if recorded.status != 200 || recorded.result_ids.first() != Some(&target.id) {
+        return Err(NamedAgentError::NotFound);
+    }
+    Ok(JoinAttempt::Answer(Box::new(
+        NamedJoin::builder()
+            .outcome("done")
+            .join(Some("joined".into()))
+            .agent(Some(identity(target)))
+            .build(),
+    )))
+}
+
+async fn finish_codeless_join(
     state: &AuthState,
     caller: &AgentCaller,
-    (org_role, shared, session, news): (Option<lorebay_core::OrgRole>, bool, Option<&str>, bool),
+    delivery: CodelessDelivery,
+    (session, news): (Option<&str>, bool),
     answer: &mut NamedJoin,
 ) -> Result<(), NamedAgentError> {
+    answer.status = None;
+    answer.admission = None;
+    answer.notice = None;
+    if !delivery.only {
+        return Ok(());
+    }
     let Some(agent) = &answer.agent else {
         return Ok(());
     };
     let mut start_caller = caller.clone();
-    start_caller.org_role = org_role;
     start_caller.agent = Some(agent.clone());
     let mut library_caller = VerifiedCaller::Agent(start_caller).library_caller();
     library_caller.agent_session_key = session.map(str::to_owned);
-    let selection = if shared {
+    let selection = if delivery.shared {
         DeliveryAgentSource::Bound(agent.id.clone())
     } else {
-        DeliveryAgentSource::Implicit
+        DeliveryAgentSource::Explicit(agent.id.clone())
     };
-    let delivery = deliver_join_session(
+    let delivered = deliver_join_session(
         &state.library,
         &library_caller,
         CallTarget::None,
@@ -5290,268 +5390,8 @@ async fn attach_self_rename_start(
             .build(),
     )
     .await?;
-    if let Some(SessionDelivery::Start(start)) = delivery {
+    if let Some(SessionDelivery::Start(start)) = delivered {
         apply_join_session_start(answer, *start);
     }
     Ok(())
-}
-
-async fn try_self_rename(
-    state: &AuthState,
-    caller: &AgentCaller,
-    target_and_session: (&str, &str, Option<&str>),
-    keyed: Option<&KeyedWrite>,
-) -> Result<SelfRenameAttempt, NamedAgentError> {
-    let transaction = state.database.begin_write().await?;
-    let outcome = state
-        .library
-        .run_write_in_transaction(&transaction, async |write| {
-            run_self_rename(write, state, caller, target_and_session, keyed).await
-        })
-        .await;
-    let outcome = match outcome {
-        Ok(outcome) => outcome,
-        Err(error) => {
-            transaction.rollback().await?;
-            return Err(error);
-        }
-    };
-    state
-        .library
-        .finish_write_with_erasures(
-            transaction,
-            &outcome.records,
-            &outcome.erasure_records,
-            outcome.rate_limit_reservation,
-        )
-        .await?;
-    Ok(outcome.value)
-}
-
-async fn rollback_claim(attempt: Option<(DatabaseTransaction, Claim)>) -> Result<(), DbErr> {
-    if let Some((attempt, _)) = attempt {
-        attempt.rollback().await?;
-    }
-    Ok(())
-}
-
-async fn run_self_rename(
-    write: &mut Write<'_>,
-    state: &AuthState,
-    caller: &AgentCaller,
-    (target_str, name, session): (&str, &str, Option<&str>),
-    keyed: Option<&KeyedWrite>,
-) -> Result<SelfRenameAttempt, NamedAgentError> {
-    let attempt = claim_self_rename(write, keyed).await?;
-    let mut caller = caller.clone();
-    let (_, org_role) =
-        locked_graph(state, write.transaction(), &caller, AgentTenantLock::Write).await?;
-    caller.org_role = org_role;
-    let (target, shared) =
-        match require_self_rename(write.transaction(), &caller, target_str, session).await {
-            Ok(found) => found,
-            Err(error) => {
-                rollback_claim(attempt).await?;
-                return Err(error);
-            }
-        };
-    caller.agent = Some(identity(&target));
-    let tenant = require_stored_id(&caller.tenant_id)?;
-    let sponsor = require_stored_id(&caller.person_id)?;
-    let space = agent_rename_space(write.transaction(), (tenant, sponsor), target.id).await?;
-    let library_caller = VerifiedCaller::Agent(caller.clone()).library_caller();
-    if let Some((attempt, Claim::Recorded(recorded))) = attempt {
-        attempt.commit().await?;
-        return replay_self_rename(
-            write,
-            &library_caller,
-            (&target, name, space.as_ref(), shared),
-            (recorded, caller.org_role),
-        )
-        .await;
-    }
-    run_fresh_self_rename(
-        write,
-        state,
-        (&caller, &library_caller),
-        (&target, name, space, shared),
-        attempt,
-    )
-    .await
-}
-
-async fn run_fresh_self_rename(
-    write: &mut Write<'_>,
-    state: &AuthState,
-    (caller, library_caller): (&AgentCaller, &Caller),
-    (target, name, space, shared): (
-        &agent::Model,
-        &str,
-        Option<lorebay_core::AgentRenameSpace>,
-        bool,
-    ),
-    attempt: Option<(DatabaseTransaction, Claim)>,
-) -> Result<SelfRenameAttempt, NamedAgentError> {
-    let Some(space) = space else {
-        rollback_claim(attempt).await?;
-        return Err(NamedAgentError::Validation {
-            field: "rename_of",
-            detail: agent_no_space_message(&target.name),
-        });
-    };
-    let allowance = write
-        .begin_agent_join(library_caller, &space.space_id.to_string(), name, false)
-        .await?;
-    let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
-    if let Allowance::Refused(refusal) = allowance {
-        rollback_claim(attempt).await?;
-        let stored = (refusal, state.library.settings().catalogs.as_ref());
-        return match retain_policy_refusal(write, target, stored, now).await? {
-            JoinAttempt::Refused(refusal) => Ok(SelfRenameAttempt::Refused(refusal)),
-            JoinAttempt::Answer(_) => Err(NamedAgentError::NotFound),
-        };
-    }
-    let run = match attempt {
-        Some((attempt, Claim::Fresh(run))) => {
-            attempt.commit().await?;
-            Some(run)
-        }
-        Some((_, Claim::Recorded(_))) | None => None,
-    };
-    execute_self_rename(
-        write,
-        (caller, library_caller),
-        (target, name, space.space_id, shared),
-        (run, now),
-    )
-    .await
-}
-
-async fn claim_self_rename(
-    write: &Write<'_>,
-    keyed: Option<&KeyedWrite>,
-) -> Result<Option<(DatabaseTransaction, Claim)>, NamedAgentError> {
-    let Some(keyed) = keyed else {
-        return Ok(None);
-    };
-    let attempt = write.transaction().begin().await?;
-    match claim_write(&attempt, keyed).await {
-        Ok(claim) => Ok(Some((attempt, claim))),
-        Err(error) => {
-            attempt.rollback().await?;
-            Err(error.into())
-        }
-    }
-}
-
-async fn replay_self_rename(
-    write: &mut Write<'_>,
-    library_caller: &Caller,
-    (target, name, space, shared): (
-        &agent::Model,
-        &str,
-        Option<&lorebay_core::AgentRenameSpace>,
-        bool,
-    ),
-    (recorded, org_role): (RecordedOutcome, Option<lorebay_core::OrgRole>),
-) -> Result<SelfRenameAttempt, NamedAgentError> {
-    if recorded.status != 200 || recorded.result_ids.as_slice() != [target.id] {
-        return Err(NamedAgentError::NotFound);
-    }
-    if let Some(space) = space {
-        let allowance = write
-            .begin_agent_join_repeat(library_caller, &space.space_id.to_string(), name, false)
-            .await?;
-        write.finish_without_record();
-        if let Allowance::Refused(refusal) = allowance {
-            return Ok(SelfRenameAttempt::Refused(refusal));
-        }
-    } else {
-        write.finish_without_record();
-    }
-    let answer = NamedJoin::builder()
-        .outcome("done")
-        .join(Some("joined".into()))
-        .agent(Some(identity(target)))
-        .build();
-    Ok(SelfRenameAttempt::Answer(Box::new(SelfRenameOutcome {
-        answer,
-        deliver: space.is_some_and(|found| found.only),
-        shared,
-        org_role,
-    })))
-}
-
-async fn check_self_rename_name(
-    transaction: &DatabaseTransaction,
-    caller: &AgentCaller,
-    target: &agent::Model,
-    name: &str,
-) -> Result<bool, NamedAgentError> {
-    let graph_changed = target.name != name;
-    if graph_changed && let Some(sentence) = refused_name_text(name) {
-        return Err(NamedAgentError::InvalidName(sentence));
-    }
-    let tenant = require_stored_id(&caller.tenant_id)?;
-    let sponsor = require_stored_id(&caller.person_id)?;
-    let existing = AgentRepository::builder()
-        .connection(transaction)
-        .build()
-        .by_name(tenant, sponsor, &name.to_lowercase())
-        .await?;
-    if existing.as_ref().is_some_and(|agent| agent.id != target.id) {
-        return Err(NamedAgentError::NameTaken);
-    }
-    Ok(graph_changed)
-}
-
-async fn execute_self_rename(
-    write: &mut Write<'_>,
-    (caller, library_caller): (&AgentCaller, &Caller),
-    (target, name, space_id, shared): (&agent::Model, &str, Uuid, bool),
-    (run, now): (Option<FreshRun>, i64),
-) -> Result<SelfRenameAttempt, NamedAgentError> {
-    let graph_changed = check_self_rename_name(write.transaction(), caller, target, name).await?;
-    write
-        .charge_agent_write(&target.id.to_string(), &target.name)
-        .await??;
-    let mut renamed = target.clone();
-    renamed.name = name.to_owned();
-    let only = rename_agent_in_space(
-        write,
-        library_caller,
-        AgentSelfRenameInput::builder()
-            .graph_changed(graph_changed)
-            .agent(identity(&renamed))
-            .space_id(space_id)
-            .now(now)
-            .build(),
-    )
-    .await?;
-    if graph_changed {
-        store_checked_name(write.transaction(), &renamed, now).await?;
-    }
-    if let Some(run) = run {
-        run.record(
-            write.transaction(),
-            &RecordedOutcome {
-                status: 200,
-                result_ids: vec![target.id],
-                erasure_entry_id: None,
-            },
-        )
-        .await?;
-    }
-    let answer = NamedJoin::builder()
-        .outcome("done")
-        .join(Some("joined".into()))
-        .agent(Some(identity(&renamed)))
-        .previous_name(graph_changed.then(|| target.name.clone()))
-        .build();
-    Ok(SelfRenameAttempt::Answer(Box::new(SelfRenameOutcome {
-        answer,
-        deliver: only,
-        shared,
-        org_role: caller.org_role,
-    })))
 }

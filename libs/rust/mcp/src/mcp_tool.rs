@@ -12,9 +12,6 @@ use typed_builder::TypedBuilder;
 pub type McpToolHandler =
     Arc<dyn Fn(Caller, Value) -> BoxFuture<'static, Result<Value>> + Send + Sync>;
 
-/// Optional formatter splitting a handler result into `structuredContent` and a text block.
-pub type McpResultFormatter = Arc<dyn Fn(Value) -> (Value, Option<String>) + Send + Sync>;
-
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum ToolOrigin {
     Core,
@@ -45,9 +42,6 @@ pub struct McpTool {
     pub read_only: bool,
     #[builder(setter(!into))]
     pub handler: McpToolHandler,
-    /// Optional formatter turning a handler result into structured content and a text block.
-    #[builder(default = None, setter(!into))]
-    pub result_formatter: Option<McpResultFormatter>,
 }
 
 impl Debug for McpTool {

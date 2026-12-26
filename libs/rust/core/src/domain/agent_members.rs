@@ -143,22 +143,12 @@ pub struct AgentAdmission {
     pub sponsor_added: Option<String>,
 }
 
-/// The target space for an agent's self-rename without a join code.
+/// The target space for an agent's self-rename without a supplied join code.
 #[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct AgentRenameSpace {
-    pub space_id: Uuid,
+    pub join_code: String,
     pub only: bool,
-}
-
-#[derive(Clone, Debug, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-pub struct AgentSelfRenameInput {
-    #[builder(default = false)]
-    pub graph_changed: bool,
-    pub agent: AgentIdentity,
-    pub space_id: Uuid,
-    pub now: i64,
 }
 
 /// The existing refusal message for an agent that belongs to no active space.
@@ -185,7 +175,7 @@ pub async fn agent_rename_space<C: ConnectionTrait>(
         return Ok(None);
     };
     Ok(Some(AgentRenameSpace {
-        space_id: first.id,
+        join_code: first.join_code.clone(),
         only: spaces.len() == 1,
     }))
 }
@@ -744,167 +734,54 @@ async fn prepare_held_join(
     Ok(Some((held.clone(), waiter, None)))
 }
 
-enum RenameTarget {
-    Code(String),
-    Space(Uuid),
-}
-
 pub async fn rename_agent_memberships(
     write: &mut Write<'_>,
     caller: &Caller,
     input: AgentAdmissionInput,
 ) -> Result<AgentAdmission, AgentMembershipError> {
-    let (admission, _) = rename_memberships_by(
-        write,
-        caller,
-        RenameTarget::Code(input.code),
-        (input.graph_changed, input.agent, input.now),
-    )
-    .await?;
-    Ok(admission)
-}
-
-/// Renames an agent across its tenant memberships without checking a rotating join code.
-/// Returns whether the target space is the agent's only active addressable membership.
-pub async fn rename_agent_in_space(
-    write: &mut Write<'_>,
-    caller: &Caller,
-    input: AgentSelfRenameInput,
-) -> Result<bool, AgentMembershipError> {
-    let (_, only) = rename_memberships_by(
-        write,
-        caller,
-        RenameTarget::Space(input.space_id),
-        (input.graph_changed, input.agent, input.now),
-    )
-    .await?;
-    Ok(only)
-}
-
-async fn space_for_self_rename(
-    transaction: &DatabaseTransaction,
-    caller: &Caller,
-    space_id: Uuid,
-    (agent, agent_name): (Uuid, &str),
-) -> Result<String, AgentMembershipError> {
-    require_live_tenant(transaction, &caller.tenant_id)
-        .await
-        .map_err(SpaceAccessError::from)?;
-    let tenant = require_stored_id(&caller.tenant_id)?;
-    let found = SpaceRepository::builder()
-        .connection(transaction)
-        .build()
-        .live_by_id(&space_id.to_string())
-        .await?
-        .filter(|space| space.tenant_id == tenant)
-        .ok_or(AgentMembershipError::NotFound)?;
-    let existing = MemberRepository::builder()
-        .connection(transaction)
-        .build()
-        .by_agent(found.id, agent)
-        .await?;
-    sponsor_standing(transaction, caller, &found, existing.as_ref(), agent_name).await?;
-    Ok(found.id.to_string())
-}
-
-async fn rename_memberships_by(
-    write: &mut Write<'_>,
-    caller: &Caller,
-    target_mode: RenameTarget,
-    (graph_changed, agent_identity, now): (bool, AgentIdentity, i64),
-) -> Result<(AgentAdmission, bool), AgentMembershipError> {
-    check_agent_name(&agent_identity.name).map_err(anyhow::Error::from)?;
+    check_agent_name(&input.agent.name).map_err(anyhow::Error::from)?;
     let transaction = write.transaction();
     lock_tenant_for_write(transaction, &caller.tenant_id)
         .await
         .map_err(SpaceAccessError::from)?;
-    let agent = require_stored_id(&agent_identity.id)?;
-    let found = resolve_rename_target(
-        transaction,
-        caller,
-        &target_mode,
-        (agent, &agent_identity.name),
-    )
-    .await?;
+    let found = space_for_join(transaction, caller, &input.code, &input.agent.name).await?;
+    let agent = require_stored_id(&input.agent.id)?;
     let target = require_stored_id(&found)?;
     let ids = lock_rename_memberships(write, caller, agent, target).await?;
     write.check_planned_space(target)?;
-    let (space, member, only) = verify_rename_member(
+    let members = MemberRepository::builder().connection(transaction).build();
+    let space = SpaceRepository::builder()
+        .connection(transaction)
+        .build()
+        .live_by_id(&found)
+        .await?
+        .filter(|space| space.join_code == input.code)
+        .ok_or(AgentMembershipError::InvalidCode)?;
+    let member = require_sponsor_member(
         transaction,
         caller,
-        &target_mode,
-        (&found, agent, &agent_identity.name),
+        &space,
+        &members,
+        (agent, &input.agent.name),
     )
-    .await?;
+    .await?
+    .filter(|row| row.state == "active" && row.account_id.to_string() == caller.person_id())
+    .ok_or(AgentMembershipError::NotJoined)?;
     let answer = admission_for_member(transaction, Some(write.state().settings()), &member).await?;
-    if graph_changed {
-        MemberRepository::builder()
-            .connection(transaction)
-            .build()
-            .rename_agent(&ids, &agent_identity.name, now)
+    if input.graph_changed {
+        members
+            .rename_agent(&ids, &input.agent.name, input.now)
             .await?;
         write.record_agent(
             (Some(crate::AGENT_RENAMED), None),
             &caller.tenant_id,
             vec![object_refs("agent", agent, Some(space.id))],
-            agent_identity,
+            input.agent,
         );
     } else {
         write.finish_without_record();
     }
-    Ok((answer, only))
-}
-
-async fn resolve_rename_target(
-    transaction: &DatabaseTransaction,
-    caller: &Caller,
-    target_mode: &RenameTarget,
-    (agent, name): (Uuid, &str),
-) -> Result<String, AgentMembershipError> {
-    match target_mode {
-        RenameTarget::Code(code) => space_for_join(transaction, caller, code, name).await,
-        RenameTarget::Space(space_id) => {
-            space_for_self_rename(transaction, caller, *space_id, (agent, name)).await
-        }
-    }
-}
-
-async fn verify_rename_member(
-    transaction: &DatabaseTransaction,
-    caller: &Caller,
-    target_mode: &RenameTarget,
-    (found, agent, name): (&str, Uuid, &str),
-) -> Result<(space::Model, member::Model, bool), AgentMembershipError> {
-    let members = MemberRepository::builder().connection(transaction).build();
-    let space = SpaceRepository::builder()
-        .connection(transaction)
-        .build()
-        .live_by_id(found)
-        .await?
-        .filter(|space| match target_mode {
-            RenameTarget::Code(code) => space.join_code == *code,
-            RenameTarget::Space(_) => space.tenant_id.to_string() == caller.tenant_id,
-        })
-        .ok_or(match target_mode {
-            RenameTarget::Code(_) => AgentMembershipError::InvalidCode,
-            RenameTarget::Space(_) => AgentMembershipError::NotFound,
-        })?;
-    let member = require_sponsor_member(transaction, caller, &space, &members, (agent, name))
-        .await?
-        .filter(|row| row.state == "active" && row.account_id.to_string() == caller.person_id())
-        .ok_or(AgentMembershipError::NotJoined)?;
-    let only = if matches!(target_mode, RenameTarget::Space(_)) {
-        let tenant = require_stored_id(&caller.tenant_id)?;
-        let sponsor = require_stored_id(caller.person_id())?;
-        members
-            .latest_agent_spaces(tenant, sponsor, agent, 2)
-            .await?
-            .len()
-            == 1
-    } else {
-        false
-    };
-    Ok((space, member, only))
+    Ok(answer)
 }
 
 async fn lock_rename_memberships(
