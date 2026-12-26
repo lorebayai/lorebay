@@ -247,15 +247,14 @@ async fn write_appearance_change(
         save_appearance(transaction, account_id, &next, (created_at, now)).await?;
     }
     if language.is_some() || detected.is_some() {
-        accounts
-            .update(AccountUpdate {
-                id: Set(account_id),
-                language: language.cloned().map_or(NotSet, Set),
-                language_detected: detected.cloned().map(Some).map_or(NotSet, Set),
-                updated_at: Set(now),
-                ..Default::default()
-            })
-            .await?;
+        save_language(
+            &accounts,
+            account_id,
+            language.cloned(),
+            detected.cloned(),
+            now,
+        )
+        .await?;
     }
     let display_changed = appearance_changed || language.is_some();
     if display_changed {
@@ -268,6 +267,25 @@ async fn write_appearance_change(
         account_id,
     );
     Ok(PreparedWrite::records(display_changed, vec![record]))
+}
+
+async fn save_language(
+    accounts: &AccountRepository<'_, DatabaseTransaction>,
+    account_id: Uuid,
+    language: Option<Option<String>>,
+    detected: Option<String>,
+    now: DateTime<FixedOffset>,
+) -> Result<(), ProfileError> {
+    accounts
+        .update(AccountUpdate {
+            id: Set(account_id),
+            language: language.map_or(NotSet, Set),
+            language_detected: detected.map(Some).map_or(NotSet, Set),
+            updated_at: Set(now),
+            ..Default::default()
+        })
+        .await?;
+    Ok(())
 }
 
 async fn save_appearance(

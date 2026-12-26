@@ -359,10 +359,7 @@ fn offers_language(state: &AuthState, tag: &str) -> bool {
 }
 
 fn parse_language(state: &AuthState, field: &str, value: &Value) -> Result<String, AuthProblem> {
-    let tag = value
-        .as_str()
-        .ok_or_else(|| field_problem(field, "invalid", string_field_message()))?;
-    if offers_language(state, tag) {
+    if let Some(tag) = value.as_str().filter(|tag| offers_language(state, tag)) {
         return Ok(tag.to_owned());
     }
     let offered = state.library.settings().catalogs.offered();

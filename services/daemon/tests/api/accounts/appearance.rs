@@ -132,12 +132,7 @@ async fn change_appearance_refuses_revision_and_changes_nothing() {
 
     for (body, field) in [
         (json!({"revision": 2}), "revision"),
-        (json!({"language": "zz"}), "language"),
         (json!({"language_detected": "en"}), "language_detected"),
-        (
-            json!({"language": null, "language_detected": null}),
-            "language_detected",
-        ),
         (json!({"theme": {"dark": null}}), "theme"),
         (
             json!({"time_zone_offered": "Not/A_Zone"}),
@@ -155,6 +150,32 @@ async fn change_appearance_refuses_revision_and_changes_nothing() {
     }
     let after: Value = get_appearance(&server, &alice).await.json().await.unwrap();
     assert_eq!(after["revision"], 0);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn invalid_appearance_language_lists_offered_values() {
+    let server = Server::start().await;
+    let alice = create_password_session_ok(&server, DEVICE_A).await;
+
+    for (body, field) in [
+        (json!({"language": "zz"}), "language"),
+        (json!({"language": false}), "language"),
+        (
+            json!({"language": null, "language_detected": null}),
+            "language_detected",
+        ),
+    ] {
+        let problem = assert_problem(
+            patch_appearance(&server, &alice, body).await,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        )
+        .await;
+        let error = &problem["errors"][0];
+        assert_eq!(error["field"], field);
+        assert_eq!(error["detail"], "Send one of these languages: en.");
+    }
     server.stop().await;
 }
 
