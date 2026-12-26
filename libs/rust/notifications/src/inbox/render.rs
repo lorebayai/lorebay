@@ -335,7 +335,7 @@ fn body(rendered: &RenderedText, locale: &Locale) -> String {
 
 /// Empty only where the catalog can't word it even in English, which it logs.
 fn worded(message: &Message, locale: &Locale) -> String {
-    message.render(locale).unwrap_or_default()
+    message.render_notice(locale).unwrap_or_default()
 }
 
 pub(crate) fn record_key(fields: &Fields) -> Option<String> {

@@ -11,7 +11,7 @@ use uuid::Uuid;
 use super::moments::{ACTOR_PERSON_ID, BLOCKING, KIND, REQUEST_RECORD, SPACE_ID, TENANT_ID};
 use super::{
     Action, Category, EmailPace, EmailRule, Fields, Link, NotificationClass, NotificationType,
-    RenderContext, RenderedText, TypeHandler, moments, on_one_line, one_line,
+    RenderContext, RenderedText, TypeHandler, moments, one_line,
 };
 use crate::zone::{waiting_since, zoned_time};
 use crate::{RequestFacts, messages};
@@ -213,12 +213,12 @@ fn waiting<'a>(fields: &'a Fields, context: &'a RenderContext) -> Option<(View<'
     let actor = context.name_or(actor, someone());
     let headline = match trigger {
         Trigger::Created => view.asked_headline(),
-        Trigger::HandedOff => view.handed_off_headline(on_one_line(actor)),
+        Trigger::HandedOff => view.handed_off_headline(actor),
         Trigger::PassedOn => {
             let from = context.name_or(request.passed_from, someone());
-            view.passed_on_headline(on_one_line(from))
+            view.passed_on_headline(from)
         }
-        Trigger::Reassigned => view.reassigned_headline(on_one_line(actor)),
+        Trigger::Reassigned => view.reassigned_headline(actor),
     };
     Some((view, headline))
 }
@@ -336,17 +336,9 @@ impl<'a> View<'a> {
         })
     }
 
-    fn asker(&self) -> MessageValue {
-        on_one_line(self.asker.clone())
-    }
-
-    fn place(&self) -> MessageValue {
-        on_one_line(self.place.clone())
-    }
-
     fn title(&self) -> Option<MessageValue> {
         let title = self.request.target_title.as_deref()?;
-        Some(MessageValue::Text(one_line(title)))
+        Some(MessageValue::Text(title.into()))
     }
 
     fn handed_off_headline(&self, actor: MessageValue) -> Headline {
@@ -357,17 +349,17 @@ impl<'a> View<'a> {
                 "notifications-request-handed-off-target",
                 kind = kind(),
                 actor = actor.clone(),
-                asker = self.asker(),
+                asker = self.asker.clone(),
                 title = title,
-                place = self.place(),
+                place = self.place.clone(),
             ),
             None => message!(
                 messages,
                 "notifications-request-handed-off-place",
                 kind = kind(),
                 actor = actor.clone(),
-                asker = self.asker(),
-                place = self.place(),
+                asker = self.asker.clone(),
+                place = self.place.clone(),
             ),
         };
         let heading = message!(
@@ -375,7 +367,7 @@ impl<'a> View<'a> {
             "notifications-request-handed-off",
             kind = kind(),
             actor = actor,
-            asker = self.asker(),
+            asker = self.asker.clone(),
         );
         Headline::new(subject, heading)
     }
@@ -388,17 +380,17 @@ impl<'a> View<'a> {
                 "notifications-request-reassigned-target",
                 kind = kind(),
                 actor = actor.clone(),
-                asker = self.asker(),
+                asker = self.asker.clone(),
                 title = title,
-                place = self.place(),
+                place = self.place.clone(),
             ),
             None => message!(
                 messages,
                 "notifications-request-reassigned-place",
                 kind = kind(),
                 actor = actor.clone(),
-                asker = self.asker(),
-                place = self.place(),
+                asker = self.asker.clone(),
+                place = self.place.clone(),
             ),
         };
         let heading = message!(
@@ -406,7 +398,7 @@ impl<'a> View<'a> {
             "notifications-request-reassigned",
             kind = kind(),
             actor = actor,
-            asker = self.asker(),
+            asker = self.asker.clone(),
         );
         Headline::new(subject, heading)
     }
@@ -418,17 +410,17 @@ impl<'a> View<'a> {
                 messages,
                 "notifications-request-passed-on-target",
                 kind = kind(),
-                asker = self.asker(),
+                asker = self.asker.clone(),
                 title = title,
                 from = from.clone(),
-                place = self.place(),
+                place = self.place.clone(),
             ),
             None => message!(
                 messages,
                 "notifications-request-passed-on-place",
                 kind = kind(),
-                asker = self.asker(),
-                place = self.place(),
+                asker = self.asker.clone(),
+                place = self.place.clone(),
                 from = from.clone(),
             ),
         };
@@ -436,7 +428,7 @@ impl<'a> View<'a> {
             messages,
             "notifications-request-passed-on",
             kind = kind(),
-            asker = self.asker(),
+            asker = self.asker.clone(),
             from = from,
         );
         Headline::new(subject, heading)
@@ -450,17 +442,17 @@ impl<'a> View<'a> {
                 "notifications-request-reminder-target",
                 kind = kind(),
                 since = since.clone(),
-                asker = self.asker(),
+                asker = self.asker.clone(),
                 title = title,
-                place = self.place(),
+                place = self.place.clone(),
             ),
             None => message!(
                 messages,
                 "notifications-request-reminder-place",
                 kind = kind(),
                 since = since.clone(),
-                asker = self.asker(),
-                place = self.place(),
+                asker = self.asker.clone(),
+                place = self.place.clone(),
             ),
         };
         let heading = message!(
@@ -468,7 +460,7 @@ impl<'a> View<'a> {
             "notifications-request-reminder",
             kind = kind(),
             since = since,
-            asker = self.asker(),
+            asker = self.asker.clone(),
         );
         Headline::new(subject, heading)
     }
@@ -508,8 +500,8 @@ impl<'a> View<'a> {
                 let whole = message!(
                     messages,
                     "notifications-request-unblock-place",
-                    asker = self.asker(),
-                    place = self.place(),
+                    asker = self.asker.clone(),
+                    place = self.place.clone(),
                     words = words,
                 );
                 (whole.clone(), whole)
@@ -528,23 +520,23 @@ impl<'a> View<'a> {
             Some(title) => message!(
                 messages,
                 "notifications-request-question-target",
-                asker = self.asker(),
+                asker = self.asker.clone(),
                 words = words.clone(),
                 title = title,
-                place = self.place(),
+                place = self.place.clone(),
             ),
             None => message!(
                 messages,
                 "notifications-request-question-place",
-                asker = self.asker(),
+                asker = self.asker.clone(),
                 words = words.clone(),
-                place = self.place(),
+                place = self.place.clone(),
             ),
         };
         let heading = message!(
             messages,
             "notifications-request-question",
-            asker = self.asker(),
+            asker = self.asker.clone(),
             words = words,
         );
         (subject, heading)
@@ -556,23 +548,23 @@ impl<'a> View<'a> {
             Some(title) => message!(
                 messages,
                 "notifications-request-approval-target",
-                asker = self.asker(),
+                asker = self.asker.clone(),
                 words = words.clone(),
                 title = title,
-                place = self.place(),
+                place = self.place.clone(),
             ),
             None => message!(
                 messages,
                 "notifications-request-approval-place",
-                asker = self.asker(),
+                asker = self.asker.clone(),
                 words = words.clone(),
-                place = self.place(),
+                place = self.place.clone(),
             ),
         };
         let heading = message!(
             messages,
             "notifications-request-approval",
-            asker = self.asker(),
+            asker = self.asker.clone(),
             words = words,
         );
         (subject, heading)
@@ -583,15 +575,15 @@ impl<'a> View<'a> {
         let subject = message!(
             messages,
             "notifications-request-unblock-target-place",
-            asker = self.asker(),
+            asker = self.asker.clone(),
             title = title.clone(),
             words = words.clone(),
-            place = self.place(),
+            place = self.place.clone(),
         );
         let heading = message!(
             messages,
             "notifications-request-unblock-target",
-            asker = self.asker(),
+            asker = self.asker.clone(),
             title = title,
             words = words,
         );
@@ -632,7 +624,7 @@ impl<'a> View<'a> {
     fn quoted_words(&self) -> Message {
         let words = &self.request.words;
         if self.kind != ACHIEVEMENT {
-            let words = MessageValue::Text(format_email_quote(words, self.quote.text));
+            let words = MessageValue::Quote(format_email_quote(words, self.quote.text));
             return message!(messages, "notifications-request-words", words = words);
         }
         // The words are the goal's checks, which the asker didn't write.

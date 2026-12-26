@@ -24,6 +24,8 @@ pub enum Value {
     Message(Message),
     /// A number, grouped as the language groups it.
     Number(i64),
+    /// A person's words, quoted: a notice keeps their lines.
+    Quote(String),
     /// A size in bytes.
     Size(u64),
     Text(String),
@@ -80,8 +82,14 @@ impl Message {
         self.worded(*locale, Marks::Plain)
     }
 
-    /// `render` as HTML for mail: the words escaped, and each value from outside the catalogs in
-    /// `<bdi>`, except one its message also selects on.
+    /// `render` for a notice, in mail or an Inbox: at any depth, each value from outside the
+    /// catalogs but a [`Value::Quote`] stays on one line.
+    pub fn render_notice(&self, locale: &Locale) -> Option<String> {
+        self.worded(*locale, Marks::Notice)
+    }
+
+    /// `render_notice` as HTML for mail: the words escaped, and each value from outside the catalogs
+    /// in `<bdi>`, except one its message also selects on.
     pub fn render_html(&self, locale: &Locale) -> Option<String> {
         let words = match self.0.as_ref() {
             Words::Verbatim(text) => unmarked(text),
@@ -106,7 +114,7 @@ impl Message {
     /// The words as another message's value, where words as they are are a name or an address.
     pub(crate) fn as_value(&self, locale: Locale, marks: Marks) -> Option<String> {
         match self.0.as_ref() {
-            Words::Verbatim(text) => Some(marks.value(text)),
+            Words::Verbatim(text) => Some(marks.name(text)),
             Words::Catalog { .. } => self.worded(locale, marks),
         }
     }
@@ -212,6 +220,8 @@ pub(crate) enum Marks {
     /// For markup, with no mark added.
     Bare,
     Isolate,
+    /// A notice's plain words.
+    Notice,
     Plain,
 }
 
@@ -221,13 +231,22 @@ impl Marks {
         match self {
             Self::Bare => unmarked(text),
             Self::Isolate => format!("{OPEN}{}{CLOSE}", unmarked(text)),
-            Self::Plain => text.to_owned(),
+            Self::Notice | Self::Plain => text.to_owned(),
+        }
+    }
+
+    /// A name, which a notice also keeps on one line, so it can't break a subject.
+    pub(crate) fn name(self, text: &str) -> String {
+        match self {
+            Self::Plain => self.value(text),
+            _ => self.value(&text.split_whitespace().collect::<Vec<_>>().join(" ")),
         }
     }
 
     pub(crate) fn unisolated(self) -> Self {
         match self {
             Self::Bare | Self::Isolate => Self::Bare,
+            Self::Notice => Self::Notice,
             Self::Plain => Self::Plain,
         }
     }

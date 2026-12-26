@@ -481,8 +481,8 @@ impl RenderedText {
         match self.lines.split_first() {
             Some((first, rest))
                 if first
-                    .render(locale)
-                    .is_some_and(|first| Some(first) == self.subject.render(locale)) =>
+                    .render_notice(locale)
+                    .is_some_and(|first| Some(first) == self.subject.render_notice(locale)) =>
             {
                 rest
             }
@@ -584,18 +584,14 @@ pub fn qualified_agent(agent: MessageValue, person: MessageValue) -> Message {
     message!(
         messages,
         "notifications-agent-of",
-        agent = on_one_line(agent),
-        person = on_one_line(person),
+        agent = agent,
+        person = person,
     )
 }
 
 /// What a person's own org is called, such as "Dana Lee's org".
 pub fn personal_org(person: MessageValue) -> Message {
-    message!(
-        messages,
-        "notifications-personal-org",
-        person = on_one_line(person)
-    )
+    message!(messages, "notifications-personal-org", person = person)
 }
 
 /// The label of a button that opens `name`.
@@ -606,14 +602,6 @@ pub(crate) fn open_label(name: MessageValue) -> Message {
 /// Text with every whitespace run, line breaks included, as one space, for a subject line.
 fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-/// A name on one line; a phrase was built from names that already are.
-fn on_one_line(value: MessageValue) -> MessageValue {
-    match value {
-        MessageValue::Text(text) => MessageValue::Text(one_line(&text)),
-        value => value,
-    }
 }
 
 pub(super) fn activity_policy(update_kind: UpdateKind) -> EventPolicy {

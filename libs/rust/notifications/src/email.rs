@@ -222,7 +222,10 @@ pub(crate) fn render_email(
         class: envelope.class,
         from: envelope.from.to_owned(),
         to: envelope.to,
-        subject: envelope.subject.render(locale).ok_or(Error::ValueMissing)?,
+        subject: envelope
+            .subject
+            .render_notice(locale)
+            .ok_or(Error::ValueMissing)?,
         text,
         html,
         unsubscribe: envelope.unsubscribe,
@@ -265,7 +268,7 @@ fn preheader(
     let Some(preheader) = &rendered.preheader else {
         return Ok(None);
     };
-    let words = preheader.render(locale).ok_or(Error::ValueMissing)?;
+    let words = preheader.render_notice(locale).ok_or(Error::ValueMissing)?;
     Ok(Some(match context.digest {
         Some(digest) => format_email_quote(&words, digest.preheader_chars),
         None => words,
@@ -365,7 +368,7 @@ mod filters {
     /// The words for a part askama escapes itself, or for the plain-text part.
     #[askama::filter_fn]
     pub fn plain(message: &Message, _: &dyn Values, locale: &Locale) -> Result<String> {
-        message.render(locale).ok_or(Error::ValueMissing)
+        message.render_notice(locale).ok_or(Error::ValueMissing)
     }
 
     /// The words as escaped HTML, each value of unknown direction isolated.

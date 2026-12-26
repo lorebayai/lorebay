@@ -140,7 +140,13 @@ impl TypeHandler for Outcome {
         let words = match self {
             Self::Approved => approved(Whose::of(fields, context)?, [actor, entry, space]),
             Self::Declined => {
-                let why = context.name_value(fields.uuid(PROPOSAL_ID));
+                // The names map also holds why it was declined, which is quoted words.
+                let why = context
+                    .name_value(fields.uuid(PROPOSAL_ID))
+                    .map(|why| match why {
+                        MessageValue::Text(words) => MessageValue::Quote(words),
+                        why => why,
+                    });
                 declined(Whose::of(fields, context)?, why, [actor, entry, space])
             }
             Self::OutOfDate => out_of_date(Whose::of(fields, context)?, entry, space),

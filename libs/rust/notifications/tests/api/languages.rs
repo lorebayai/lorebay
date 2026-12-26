@@ -6,13 +6,15 @@ use anyhow::{Context, Result};
 use chrono::{DateTime, TimeDelta, Utc};
 use futures_util::future::{BoxFuture, ready};
 use lorebay_core::{Actor, ActorChannel, ActorKind, Event, RecordRef};
-use lorebay_messages::{AccountLanguage, Catalog, Catalogs, File, Locale, message};
+use lorebay_messages::{
+    AccountLanguage, Catalog, Catalogs, File, Locale, Message, Value as MessageValue, message,
+};
 use lorebay_notifications::{
     AddressRead, AddressedSend, CONFIRM_LINK_TYPE_KEY, Category, ConfirmLinkNotice,
     CurrentNotification, DeliveryState, EmailClass, EmailPace, EmailRule, Fields, HostFooter,
     HostMail, NotificationClass, NotificationFacts, NotificationType, Notifier, RenderContext,
     RenderedEmail, RenderedText, TypeHandler, TypeRegistry, confirm_link_type, list_deliveries,
-    render_host_mail,
+    personal_org, render_host_mail,
 };
 use serde_json::{Map, json};
 use url::Url;
@@ -47,7 +49,8 @@ mod messages {
             "en",
             "host",
             "host-news = Your news\nhost-news-line = Something happened.\n\
-             host-reason = You asked us for this.\n",
+             host-reason = You asked us for this.\nhost-from = News from { $name }\n\
+             host-with = With { $names }.\n",
         ),
         File::new(
             "qaa",
@@ -163,6 +166,48 @@ async fn host_mail_is_worded_in_given_locale_with_notification_layout() -> Resul
     let logo = sent.inline_images.first().context("the logo")?;
     assert!(sent.html.contains(&format!("cid:{}", logo.name)));
     Ok(())
+}
+
+#[test]
+#[expect(clippy::disallowed_methods, reason = "a name as a test value")]
+fn mail_keeps_each_inserted_name_on_one_line() -> Result<()> {
+    let text = |words: &str| MessageValue::Text(words.into());
+    let person = MessageValue::Message(Message::verbatim("Ana\r\nLee"));
+    let org = MessageValue::Message(personal_org(person));
+    let list = MessageValue::List(vec![
+        MessageValue::Message(Message::verbatim("Bo\u{2028}Ray")),
+        text("Cy\nDee"),
+    ]);
+
+    let email = host_mail(
+        message!(messages, "host-from", name = org),
+        message!(messages, "host-with", names = list),
+    )?;
+
+    assert_eq!(email.subject, "News from Ana Lee's org");
+    assert!(
+        email.text.contains("With Bo Ray and Cy Dee."),
+        "{}",
+        email.text
+    );
+    Ok(())
+}
+
+/// A Host's email of this subject and line, in English.
+fn host_mail(subject: Message, line: Message) -> Result<RenderedEmail> {
+    let text = RenderedText::builder()
+        .subject(subject)
+        .lines(vec![line])
+        .build();
+    let mail = HostMail::builder()
+        .class(EmailClass::Security)
+        .to(ANA.address)
+        .text(text)
+        .footer(HostFooter::Security)
+        .build();
+    let notifier = CapturingNotifier::default();
+    let web = Url::parse(WEB_BASE)?;
+    Ok(render_host_mail(&mail, &notifier, &web, &Locale::ENGLISH)?)
 }
 
 #[derive(Clone, Copy)]
