@@ -122,15 +122,11 @@ async fn account_argument(
     let Some(person) = person else {
         return id.ok_or_else(Failure::not_found);
     };
-    match Reference::parse(person) {
-        Reference::Id(person) => {
-            return match id {
-                Some(id) if id != person => Err(disagree()),
-                _ => Ok(person),
-            };
-        }
-        Reference::Name(_) if is_id_shaped(person) => return Err(Failure::not_found()),
-        Reference::Name(_) => {}
+    let reference = Reference::parse(person);
+    match (reference, id) {
+        (Reference::Id(id), None) => return Ok(id),
+        (Reference::Name(name), _) if is_id_shaped(name) => return Err(Failure::not_found()),
+        _ => {}
     }
     if namespaces::read(session).await?["kind"] != "org" {
         return Err(Failure::local(
@@ -138,14 +134,10 @@ async fn account_argument(
             "Name a person of an org with --namespace <org>, or use their ID.",
         ));
     }
-    let matches = people_called(http, session, person).await?;
     if let Some(id) = id {
-        return matches
-            .iter()
-            .any(|person| person["id"] == id.to_string())
-            .then_some(id)
-            .ok_or_else(disagree);
+        return matching_selectors(http, session, reference, id).await;
     }
+    let matches = people_called(http, session, person).await?;
     match matches.as_slice() {
         [] => Err(Failure::local(
             NOT_FOUND_GENERIC,
@@ -153,6 +145,43 @@ async fn account_argument(
         )),
         [one] => canonical_id(required_text(one, "id")?).map_err(|_| invalid_response()),
         _ => Err(several_people(person, &matches)?),
+    }
+}
+
+async fn matching_selectors(
+    http: &Http,
+    session: &Session,
+    reference: Reference<'_>,
+    id: Uuid,
+) -> Result<Uuid> {
+    let id_text = id.to_string();
+    require_visible_person(http, session, &id_text).await?;
+    let matches = match reference {
+        Reference::Id(other) => {
+            if other != id {
+                require_visible_person(http, session, &other.to_string()).await?;
+            }
+            other == id
+        }
+        Reference::Name(name) => {
+            let people = people_called(http, session, name).await?;
+            if people.is_empty() {
+                return Err(Failure::not_found());
+            }
+            people.iter().any(|person| person["id"] == id_text)
+        }
+    };
+    matches.then_some(id).ok_or_else(disagree)
+}
+
+async fn require_visible_person(http: &Http, session: &Session, id: &str) -> Result<()> {
+    let people = api_path(&[NAMESPACES, &session.sign_in.namespace, USERS])?;
+    let path = format!("{people}?former=true&person_id={id}");
+    let page = http.authorized(session, Method::GET, &path, None).await?;
+    if page["items"][0]["id"] == id {
+        Ok(())
+    } else {
+        Err(Failure::not_found())
     }
 }
 
@@ -164,7 +193,13 @@ fn canonical_id(value: &str) -> Result<Uuid> {
 }
 
 fn disagree() -> Failure {
-    Failure::local(VALIDATION_FAILED, ReferenceError::Disagree.to_string())
+    Failure::server(json!({
+        "code": VALIDATION_FAILED,
+        "detail": "Check the person and ID.",
+        "errors": [{"field": "id", "code": "disagree", "detail": ReferenceError::Disagree.to_string()}],
+        "status": 422,
+        "exit_code": 2
+    }))
 }
 
 /// Current and former people, since the server's `find` matches names alone.

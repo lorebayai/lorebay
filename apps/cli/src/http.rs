@@ -63,7 +63,8 @@ pub(crate) struct Discovery {
     pub commands: Vec<DiscoveredCommand>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct DiscoveredCommand {
     pub group: String,
     pub verb: String,
