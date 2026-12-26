@@ -622,7 +622,6 @@ export function FeedClient({
   const refreshRequest = useRef<AbortController>(undefined);
   const loadVersion = useRef(0);
   const latestData = useRef(data);
-  const reconcilePending = useRef(false);
   useLayoutEffect(() => {
     latestData.current = data;
   }, [data]);
@@ -696,8 +695,7 @@ export function FeedClient({
   }
 
   const reconcile = useEffectEvent(async ({ signal }: AbortController) => {
-    if (view.source === data && !reconcilePending.current) return;
-    reconcilePending.current = false;
+    if (view.source === data) return;
     const startLoadVersion = loadVersion.current;
     const settled = [...acknowledged.current];
     const previous = new Map(retained.map((row) => [row.card.id, row]));
@@ -971,6 +969,7 @@ export function FeedClient({
     () => () => {
       loadRequest.current?.abort();
       loadRequest.current = undefined;
+      setContinuation(undefined);
     },
     [],
   );
@@ -1153,6 +1152,7 @@ export function FeedClient({
         loadVersion.current += 1;
         draw((before) => ({
           ...before,
+          ...(stale ? { source: startData } : {}),
           missing,
           staged: combine(staged, before.staged),
           earlier: before.earlier && {
@@ -1164,10 +1164,7 @@ export function FeedClient({
           },
         }));
         setContinuation(undefined);
-        if (stale) {
-          reconcilePending.current = true;
-          restart((n) => n + 1);
-        }
+        if (stale) restart((n) => n + 1);
         return;
       }
       const first =
@@ -1200,6 +1197,7 @@ export function FeedClient({
         earlier
           ? {
               ...before,
+              ...(stale ? { source: startData } : {}),
               staged: combine(first?.staged ?? [], before.staged),
               earlier: {
                 ...page,
@@ -1212,6 +1210,7 @@ export function FeedClient({
           : stale
             ? {
                 ...before,
+                source: startData,
                 cursor: page.cursor,
                 pages: page.items.length ? before.pages + 1 : before.pages,
               }
@@ -1223,10 +1222,8 @@ export function FeedClient({
               },
       );
       setContinuation(undefined);
-      if (stale) {
-        reconcilePending.current = true;
-        restart((n) => n + 1);
-      } else if (!earlier && data.asOf && !view.nextBulk && page.items.length)
+      if (stale) restart((n) => n + 1);
+      else if (!earlier && data.asOf && !view.nextBulk && page.items.length)
         refresh();
     } catch {
       if (!controller.signal.aborted) setContinuation({ mode, kind: "failed" });
