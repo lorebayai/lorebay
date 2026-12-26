@@ -649,7 +649,9 @@ function ScopedGoalsList({
     value,
     label: t(sortKeys[value]),
   }));
-  const ownerById = new Map(eligible.map(({ ownerId, owner }) => [ownerId, owner]));
+  const ownerById = new Map(
+    eligible.map(({ ownerId, owner }) => [ownerId, owner]),
+  );
   const filterFields = [
     filterField("view", t("web.goalPages.list.fieldView"), presets, (value) =>
       t(presetKeys[value]),
@@ -899,7 +901,9 @@ function ScopedGoalsList({
       {listBody}
     </NamedOrderMotion>
   );
-  const requester = request?.askerId ? requesters?.[request.askerId] : undefined;
+  const requester = request?.askerId
+    ? requesters?.[request.askerId]
+    : undefined;
   const byline =
     request &&
     (request.kind === "offer" ||
@@ -921,10 +925,7 @@ function ScopedGoalsList({
         label
         labelContent={t.rich("web.goalPages.waiting.asks", {
           who: () => (
-            <AgentName
-              name={request.asker}
-              harness={requester?.harness}
-            />
+            <AgentName name={request.asker} harness={requester?.harness} />
           ),
         })}
       />

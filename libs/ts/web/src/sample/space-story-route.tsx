@@ -4196,7 +4196,7 @@ function SpaceStoryRouteBody({
             }}
             onExit={searchVisit ? undefined : onBack}
             onCheckRecorded={(check) => {
-              linked.save(goal.href, check);
+              linked.save(goal, check);
             }}
             onRecordLink={(next) => {
               navigate(next);

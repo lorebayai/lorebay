@@ -1027,7 +1027,7 @@ function FileRecordStory({
                 : undefined
             }
             onCheckRecorded={(check) => {
-              goals.save(record.href, check);
+              goals.save(record, check);
             }}
             onRecordLink={(href) => {
               if (!href.includes("/files/")) return false;

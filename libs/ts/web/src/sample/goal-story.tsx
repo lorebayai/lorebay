@@ -1114,7 +1114,13 @@ function GoalRecordStory({
           ]
         : []),
       ...(record.cadence
-        ? [{ id: "check_in" as const, label: "Check-in", value: record.cadence }]
+        ? [
+            {
+              id: "check_in" as const,
+              label: "Check-in",
+              value: record.cadence,
+            },
+          ]
         : []),
       ...(visible.constraints
         ? [{ label: "Constraints", value: visible.constraints }]

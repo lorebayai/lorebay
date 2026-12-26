@@ -62,12 +62,6 @@ export function healthTone(health?: string): Tone {
 }
 
 function Pips({ checks }: { checks: readonly GoalListCheck[] }) {
-  const marksIcon = (status: string) =>
-    Object.hasOwn(marks, status) ? marks[status as keyof typeof marks] : Circle;
-  const targetLines = goal.checks.filter(
-    ({ target, targetTerms, hideTargetTerms }) =>
-      !hideTargetTerms && (target || targetTerms),
-  );
   return (
     <CheckPipsTrack
       states={checks.map(({ state }) => (state === "claimed" ? "says" : state))}
@@ -85,12 +79,6 @@ export function ChecksFigure({
 }) {
   const t = useTranslations();
   const tally = checkTally(checks);
-  const marksIcon = (status: string) =>
-    Object.hasOwn(marks, status) ? marks[status as keyof typeof marks] : Circle;
-  const targetLines = goal.checks.filter(
-    ({ target, targetTerms, hideTargetTerms }) =>
-      !hideTargetTerms && (target || targetTerms),
-  );
   return (
     <span
       className={css.checkFigure}
@@ -165,12 +153,6 @@ function GoalFacts({ goal, phone }: { goal: GoalListGoal; phone: boolean }) {
         ]),
   ];
   if (!phone) return <FactList facts={facts} phone={false} />;
-  const marksIcon = (status: string) =>
-    Object.hasOwn(marks, status) ? marks[status as keyof typeof marks] : Circle;
-  const targetLines = goal.checks.filter(
-    ({ target, targetTerms, hideTargetTerms }) =>
-      !hideTargetTerms && (target || targetTerms),
-  );
   return (
     <dl className={css.phoneFacts}>
       {facts.map(({ id, label, value, figure }) => (
@@ -486,13 +468,7 @@ export function GoalListRecord({
             )}
             {gates.map((gate) => {
               const words = gateWords(t, gate);
-              const marksIcon = (status: string) =>
-    Object.hasOwn(marks, status) ? marks[status as keyof typeof marks] : Circle;
-  const targetLines = goal.checks.filter(
-    ({ target, targetTerms, hideTargetTerms }) =>
-      !hideTargetTerms && (target || targetTerms),
-  );
-  return (
+              return (
                 <p key={words}>
                   {keepTogether(
                     t("web.goalPages.record.askBeforeGate", { value: words }),

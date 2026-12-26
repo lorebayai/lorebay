@@ -888,7 +888,7 @@ function TasksListScenario({
               : undefined
           }
           onCheckRecorded={(check) => {
-            linkedFindings.save(linkedGoal.href, check);
+            linkedFindings.save(linkedGoal, check);
           }}
           onRecordLink={(href) => {
             if (!href.startsWith(orgPath + "/" + space + "/files/"))
