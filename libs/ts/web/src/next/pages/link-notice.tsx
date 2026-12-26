@@ -746,7 +746,12 @@ export default async function LinkNoticePage() {
           </Messages>
         ) : (
           <Messages
-            areas={["web.requestStepUp", "web.stepUp", "web.knowledge"]}
+            areas={[
+              "web.requestStepUp",
+              "web.stepUp",
+              "web.knowledge",
+              "web.requests",
+            ]}
           >
             {client}
           </Messages>
