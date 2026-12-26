@@ -376,11 +376,8 @@ async fn assert_stale_close_channel(fixture: &Fixture) -> anyhow::Result<()> {
             .await
         })
         .await?;
-    let batch = &submitted[0];
-    let request = &batch.person_request.details.id;
+    let batch = &submitted[0].person_request.details;
     let first = batch
-        .person_request
-        .details
         .proposals
         .iter()
         .find(|child| child.target.id == entries[0].id)
@@ -397,7 +394,7 @@ async fn assert_stale_close_channel(fixture: &Fixture) -> anyhow::Result<()> {
             delete_knowledge_entry(write, &fixture.person, SPACE, removal).await
         })
         .await?;
-    let closed = read_person_request(&fixture.state, &fixture.person, SPACE, request)
+    let closed = read_person_request(&fixture.state, &fixture.person, SPACE, &batch.id)
         .await?
         .details;
     assert_eq!(closed.status, PersonRequestStatus::Resolved);
