@@ -198,7 +198,7 @@ async function authorize(scope: InboxScope) {
       "problem",
       "This Inbox is unavailable.",
     );
-  const namespace = await call(getNamespace, { namespace: scope.namespace });
+  const namespace = await call(getNamespace, { namespace: scope.namespaceId });
   if (namespace.id !== scope.namespaceId)
     throw new WebApiError(
       404,
@@ -229,7 +229,7 @@ export async function refreshInbox(scope: InboxScope, filters: InboxFilters) {
   return actionResult(async () => {
     await authorize(scope);
     return readInbox(
-      scope.namespace,
+      scope.namespaceId,
       scope.namespaceId,
       inboxFilters.parse(filters),
     );
@@ -246,7 +246,7 @@ export async function olderInbox(
   return actionResult(async () => {
     await authorize(scope);
     return readOlderInbox(
-      scope.namespace,
+      scope.namespaceId,
       scope.namespaceId,
       inboxFilters.parse(filters),
       inboxCursor.parse(cursor),
@@ -265,7 +265,7 @@ async function targetNavigation(
   const permissions = new Set(namespace.permissions);
   const readable =
     space && permissions.has("read_content")
-      ? await readAuthorizedSpace(scope.namespace, space)
+      ? await readAuthorizedSpace(scope.namespaceId, space)
       : null;
   const scopedMode = space
     ? host.restrictedTo?.({
@@ -287,6 +287,7 @@ async function targetNavigation(
     released,
     permissions,
     namespace: namespace.slug,
+    namespaceId: namespace.id,
     restrictedTo,
     spaces: readable
       ? [
@@ -304,11 +305,12 @@ async function targetNavigation(
 }
 
 async function updateDestination(
-  namespace: string,
+  scope: InboxScope,
   update: z.output<typeof getInboxUpdate.answer>,
+  namespaceSlug: string,
 ) {
   if (!["comment", "knowledge"].includes(update.kind) || !update.space) return;
-  const scope = { namespace, space: update.space.slug };
+  const pageScope = { namespace: namespaceSlug, space: update.space.slug };
   const record =
     update.records.find(({ kind }) => kind === "request") ?? update.records[0];
   if (
@@ -320,13 +322,17 @@ async function updateDestination(
   switch (record.kind) {
     case "request":
     case "task":
-      return routePath(record.kind, { ...scope, key: record.key });
+      return routePath(record.kind, { ...pageScope, key: record.key });
     case "file":
-      return routePath("file", { ...scope, path: record.key });
+      return routePath("file", { ...pageScope, path: record.key });
     case "knowledge": {
       try {
-        const entry = await call(getKnowledge, { ...scope, entry: record.key });
-        return routePath("knowledge", { ...scope, path: entry.path });
+        const entry = await call(getKnowledge, {
+          namespace: scope.namespaceId,
+          space: update.space.id,
+          entry: record.key,
+        });
+        return routePath("knowledge", { ...pageScope, path: entry.path });
       } catch (error) {
         if (
           error instanceof WebApiError &&
@@ -378,7 +384,7 @@ export async function focusInbox(scope: InboxScope, focus: InboxFocus) {
     const input = focusSchema.parse(focus);
     if ("update" in input) {
       const update = await call(getInboxUpdate, {
-        namespace: scope.namespace,
+        namespace: scope.namespaceId,
         update: input.update,
       });
       if (update.id !== input.update) changed();
@@ -396,15 +402,15 @@ export async function focusInbox(scope: InboxScope, focus: InboxFocus) {
               },
             );
       const destination = navigation
-        ? await updateDestination(scope.namespace, update)
+        ? await updateDestination(scope, update, access.namespace.slug)
         : undefined;
       return { kind: "update" as const, update, navigation, destination };
     }
-    const record = await readFocusedRequest(scope.namespace, input.request);
+    const record = await readFocusedRequest(scope.namespaceId, input.request);
     const canRead =
       !record.space || access.namespace.permissions.includes("read_content");
     const row = canRead
-      ? await withInboxSourceTitle(scope.namespace, record)
+      ? await withInboxSourceTitle(scope.namespaceId, record)
       : record;
     const navigation = canRead
       ? await targetNavigation(scope, access, row.space)
@@ -412,9 +418,9 @@ export async function focusInbox(scope: InboxScope, focus: InboxFocus) {
     const canDecide = !!navigation && routeIsVisible(navigation, "inbox");
     const [target, review] = canDecide
       ? await Promise.all([
-          readInboxTarget(scope.namespace, row),
+          readInboxTarget(scope.namespaceId, row),
           readInboxReview(
-            scope.namespace,
+            { id: scope.namespaceId, slug: access.namespace.slug },
             row,
             access.namespace.person_id,
           ).then(
@@ -494,7 +500,7 @@ async function prepareGoal(
   intent: Extract<InboxIntent, { kind: "goal-preview" | "goal-confirm" }>,
 ): Promise<PreparedWrite | { kind: "goal-changed" }> {
   const { request, revision, goal } = intent;
-  const row = await readFocusedRequest(scope.namespace, request);
+  const row = await readFocusedRequest(scope.namespaceId, request);
   if (
     !row.target ||
     row.target.id !== goal ||
@@ -512,13 +518,13 @@ async function prepareGoal(
   if (!decision || requiresInboxHandoff(decision))
     return { kind: "goal-changed" };
   if (decision.required_parts.length > 0) changed();
-  const target = await readInboxTarget(scope.namespace, row);
+  const target = await readInboxTarget(scope.namespaceId, row);
   if (target?.kind !== "goal") changed();
 
   const endpoint = targetWrites.confirm_goal;
   const argumentsForGoal = {
-    namespace: scope.namespace,
-    space: request.space.slug,
+    namespace: scope.namespaceId,
+    space: request.space.id,
     request: request.id,
     goal,
   };
@@ -547,7 +553,7 @@ async function prepareDecision(
 ): Promise<PreparedWrite> {
   const { request, targetId, operation, bound, fields, undo } = intent;
   if (operation === "confirm_goal") changed();
-  const row = await readFocusedRequest(scope.namespace, request);
+  const row = await readFocusedRequest(scope.namespaceId, request);
   const taskDecision =
     operation === "accept_task" ||
     operation === "return_task" ||
@@ -591,7 +597,10 @@ async function prepareDecision(
   const open = row.state === "open";
   const review =
     open && (taskDecision || goalProposal)
-      ? await readInboxReview(scope.namespace, row)
+      ? await readInboxReview(
+          { id: scope.namespaceId, slug: scope.namespace },
+          row,
+        )
       : undefined;
   if (open) {
     if (
@@ -607,7 +616,7 @@ async function prepareDecision(
     )
       changed();
     if (!review && operation !== "answer_request" && request.space)
-      await readInboxTarget(scope.namespace, row);
+      await readInboxTarget(scope.namespaceId, row);
   }
 
   const taskDecline =
@@ -639,22 +648,22 @@ async function prepareDecision(
   }
 
   const base = {
-    namespace: scope.namespace,
-    space: request.space?.slug,
+    namespace: scope.namespaceId,
+    space: request.space?.id,
     request: request.id,
   };
   const path = request.space ? "space" : "namespace";
   const { option, text, reason, answer, to, by, timeZone } = fields;
-  const space = request.space?.slug;
+  const space = request.space?.id;
   const goal = { ...base, goal: bound.goal };
   const task = {
-    namespace: scope.namespace,
+    namespace: scope.namespaceId,
     space,
     task: bound.task,
     version: bound.version,
   };
   const proposalInput = {
-    namespace: scope.namespace,
+    namespace: scope.namespaceId,
     space,
     proposal: bound.proposal,
     hash: bound.hash,
@@ -721,7 +730,7 @@ async function prepareDecision(
       const reference = fields.ofKey ?? fields.of;
       if (taskDecline?.data === "duplicate" && reference) {
         const duplicate = await call(getTask, {
-          namespace: scope.namespace,
+          namespace: scope.namespaceId,
           space,
           task: reference,
         }).catch((error: unknown) => {
@@ -752,7 +761,7 @@ async function prepareDecision(
       return prepareWrite(
         targetWrites.dismiss_knowledge,
         targetWrites.dismiss_knowledge.input.parse({
-          namespace: scope.namespace,
+          namespace: scope.namespaceId,
           space,
           proposal: bound.proposal,
         }),
@@ -762,7 +771,7 @@ async function prepareDecision(
       let duplicate_of = fields.duplicate_of;
       if (fields.duplicateKey) {
         const duplicate = await call(getKnowledge, {
-          namespace: scope.namespace,
+          namespace: scope.namespaceId,
           space,
           entry: fields.duplicateKey,
         });
@@ -851,7 +860,7 @@ async function prepareDecision(
       return prepareWrite(
         targetWrites[operation],
         targetWrites[operation].input.parse({
-          namespace: scope.namespace,
+          namespace: scope.namespaceId,
           agent: bound.agent,
           space: bound.space,
         }),
@@ -887,7 +896,7 @@ async function prepareReversal(
   let candidates: (NotMe | null | undefined)[];
   if ("update" in source) {
     const update = await call(getInboxUpdate, {
-      namespace: scope.namespace,
+      namespace: scope.namespaceId,
       update: source.update,
     });
     if (
@@ -899,7 +908,7 @@ async function prepareReversal(
       changed();
     candidates = [update.not_me];
   } else {
-    const row = await readFocusedRequest(scope.namespace, source.request);
+    const row = await readFocusedRequest(scope.namespaceId, source.request);
     if ((row.space?.id ?? null) !== (space?.id ?? null)) changed();
     candidates = [
       row.resolution?.not_me,
@@ -913,7 +922,7 @@ async function prepareReversal(
   if (!exact || exact.state !== (phase === "undo" ? "held" : "available"))
     changed();
 
-  const namespace = scope.namespace;
+  const namespace = scope.namespaceId;
   if (exact.operation === "not_me_knowledge") {
     if (!space || (phase !== "preview" && phase !== "confirm")) changed();
     const endpoint = targetWrites.not_me_knowledge;
@@ -921,7 +930,7 @@ async function prepareReversal(
       endpoint,
       endpoint.input.parse({
         namespace,
-        space: space.slug,
+        space: space.id,
         entry: exact.entry.id,
         ...(exact.version === undefined
           ? { mark: exact.mark }
@@ -938,7 +947,7 @@ async function prepareReversal(
     endpoint,
     endpoint.input.parse({
       namespace,
-      space: space?.slug,
+      space: space?.id,
       request: exact.request.id,
       decision: exact.decision,
       ...(phase === "hold"
@@ -1149,7 +1158,7 @@ export async function prepareInboxSubmission(
       switch (write.kind) {
         case "mark":
           prepared = prepareWrite(markInboxRead, {
-            namespace: scope.namespace,
+            namespace: scope.namespaceId,
             ...write.body,
           });
           break;

@@ -15,6 +15,16 @@ impl ApiTime {
         time.validate().ok().map(|()| time)
     }
 
+    /// Parses an RFC 3339 time in UTC (`Z` or `+00:00`), with or without a fraction.
+    pub fn parse_utc(value: &str) -> Option<Self> {
+        let time = DateTime::parse_from_rfc3339(value).ok()?;
+        if time.offset().local_minus_utc() != 0 {
+            return None;
+        }
+        let time = Self(time.to_utc());
+        time.validate().ok().map(|()| time)
+    }
+
     fn validate(self) -> Result<(), &'static str> {
         let time = self.0;
         if !(0..=9999).contains(&time.year()) {

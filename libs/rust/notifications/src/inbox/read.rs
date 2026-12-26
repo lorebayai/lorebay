@@ -186,7 +186,7 @@ pub(crate) async fn list_inbox_page(
     caller: &Caller,
 ) -> Result<InboxPageResponse, InboxReadError> {
     let reader = InboxReader::new(state, scope, options.account_id, caller)?;
-    let base = render_context_for(state, scope, options.account_id).await?;
+    let base = render_context_for(state, options.account_id).await?;
     let hash = filter_hash(options, scope);
     let list_b = binding(&format!("inbox:{hash}"), options.account_id);
     let pos_b = binding(&format!("inbox-pos:{hash}"), options.account_id);
@@ -223,7 +223,7 @@ pub(crate) async fn show_inbox_update(
 ) -> Result<InboxUpdateResponse, InboxReadError> {
     let canonical = parse_inbox_code(raw_code).ok_or(InboxReadError::InvalidCode)?;
     let reader = InboxReader::new(state, scope, account_id, caller)?;
-    let base = render_context_for(state, scope, account_id).await?;
+    let base = render_context_for(state, account_id).await?;
     let resolved = reader
         .visible_code(&canonical, &base)
         .await?
@@ -270,7 +270,7 @@ pub(crate) async fn inbox_counts(
     caller: &Caller,
 ) -> Result<(u64, u64), InboxReadError> {
     let reader = InboxReader::new(state, scope, account_id, caller)?;
-    let base = render_context_for(state, scope, account_id).await?;
+    let base = render_context_for(state, account_id).await?;
     let unread = reader.filter(None, None, None, true);
     let new_work = reader
         .filter(None, None, None, true)
@@ -316,7 +316,7 @@ async fn mark_inbox_in_tx(
     let tx = write.transaction();
     let scope = inbox_scope_in(tx, call.caller, call.namespace).await?;
     let reader = InboxReader::in_tx(tx, state, &scope, call.account_id, call.caller)?;
-    let base = render_context_in(tx, state, &scope, call.account_id).await?;
+    let base = render_context_in(tx, state, call.account_id).await?;
     let now = DateTime::<Utc>::from(state.clock.now());
     let (ids, read_state) = match call.target {
         InboxMarkTarget::Single { code, raw, read } => {
