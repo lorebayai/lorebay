@@ -23,7 +23,6 @@ const AT: &str = "at";
 /// Why a request passed on, as its event names it.
 const CAUSE: &str = "cause";
 const DECISION: &str = "decision";
-const ASKER_PERSON_ID: &str = "asker_person_id";
 const QUESTION: &str = "question";
 const APPROVAL: &str = "approval";
 const BLOCKED_GOAL: &str = "blocked_goal";
@@ -764,16 +763,14 @@ impl TypeHandler for Answered {
         if !matches!(kind, QUESTION | APPROVAL) {
             return None;
         }
-        let decision: Uuid = event.metadata.get(DECISION)?.as_str()?.parse().ok()?;
-        let asker: Uuid = event
+        let _: Uuid = event.metadata.get(DECISION)?.as_str()?.parse().ok()?;
+        let _: Uuid = event
             .metadata
             .get(moments::REQUEST_ASKER)?
             .as_str()?
             .parse()
             .ok()?;
         let mut fields = request_fields(event, kind)?;
-        fields.insert(DECISION.into(), json!(decision));
-        fields.insert(ASKER_PERSON_ID.into(), json!(asker));
         fields.insert(ACTOR_PERSON_ID.into(), json!(moments::actor_person(event)));
         Some(Fields(fields))
     }
