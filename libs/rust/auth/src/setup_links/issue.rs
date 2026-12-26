@@ -254,7 +254,7 @@ async fn bound_account_is_live(
     }
 }
 
-async fn lock_offering_org(
+pub(super) async fn lock_offering_org(
     state: &AuthState,
     transaction: &DatabaseTransaction,
     tenant_id: Uuid,

@@ -4,6 +4,7 @@ import { isIP } from "node:net";
 import { headers } from "next/headers.js";
 import { z } from "zod";
 
+import type { WebMessageKey } from "../../messages";
 import { newIdempotencyKey } from "../shell/action-result";
 import { getSetupLink } from "../api/accounts";
 import { getDiscovery } from "../api/discovery";
@@ -39,6 +40,8 @@ export class WebApiError extends Error {
   readonly #challenge?: string;
   /** The path template of the operation the Web API refused. */
   operation?: string;
+  /** Message key for locally worded failures, keeping `detail` as English fallback. */
+  messageKey?: WebMessageKey;
 
   get challenge(): string | undefined {
     return this.#challenge;

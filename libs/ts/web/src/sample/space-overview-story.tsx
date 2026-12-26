@@ -564,7 +564,13 @@ function OverviewStory({
         (record.options?.length || record.goalAction === "provide"),
     )?.record;
   const answer = request && savedSpaceRequest(linkSession, request);
-  const held = request && heldSpaceRequest(linkSession, request, profile.name);
+  const assignment =
+    request &&
+    spaceRequestAuthority(linkSession, request, state, requestReader);
+  const held =
+    request &&
+    assignment &&
+    heldSpaceRequest(linkSession, request, assignment.access);
   const answerSubject =
     request && overviewQuestionSubject(world.org.slug, spaceId, request);
   const undo: OverviewUndo | undefined =
@@ -735,15 +741,16 @@ function OverviewStory({
   );
   const taskTargets = new Map(roomTasks.map((task) => [task.key, task]));
   const workViewer = person(profile.name);
-  const assignment =
-    request &&
-    spaceRequestAuthority(linkSession, request, state, requestReader);
   const chatHint =
     request && mayAct && assignment?.canAct && !answer && !held
       ? sampleRequestChatHint({
           request,
-          recipient: assignment.assigned,
-          reader: profile.name,
+          recipientId: assignment.assignedId,
+          readerId: assignment.access.id,
+          askerId: request.askerId,
+          authoringAgents: assignment.task?.agentId
+            ? [assignment.task.agentId]
+            : undefined,
           connections: spaceRequestConnections(
             linkSession,
             request.target.spaceId,

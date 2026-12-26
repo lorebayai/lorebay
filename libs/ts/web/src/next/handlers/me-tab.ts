@@ -1,3 +1,4 @@
+import type { Translate } from "@lorebay/ui/messages";
 import { getLocale, getTranslations } from "next-intl/server";
 import { getNotificationSettings } from "../../api/notifications";
 import { emailOffered, isReleased, releasedSurfaces } from "../../capabilities";
@@ -9,10 +10,6 @@ import type { MeTabData } from "../../shell/me-sheet";
 import { notificationSummary } from "../../views/catch-up/notifications/notification-settings/model";
 import { call } from "../../server/caller";
 import { emptyResponse, privateHeaders, readFailure } from "./response";
-
-function formatActiveBrowsers(count: number): string {
-  return `${String(count)} active ${count === 1 ? "browser" : "browsers"}`;
-}
 
 export async function GET(): Promise<Response> {
   try {
@@ -41,19 +38,25 @@ export async function GET(): Promise<Response> {
     }
 
     const summaries: NonNullable<MeTabData["summaries"]> = {};
-    if (notificationSettings) {
-      const [t, locale] = await Promise.all([getTranslations(), getLocale()]);
+    const t: Translate | undefined =
+      notificationSettings || devices ? await getTranslations() : undefined;
+    if (notificationSettings && t) {
+      const locale = await getLocale();
+      payload.notificationSettings = notificationSettings;
       summaries.notifications = notificationSummary(
         t,
         notificationSettings,
         locale,
       );
     }
-    if (devices) {
+    if (devices && t) {
       const liveBrowsers = devices.filter(
         (device) => device.current || device.session !== null,
       ).length;
-      summaries.sessions = formatActiveBrowsers(liveBrowsers);
+      summaries.sessionCount = liveBrowsers;
+      summaries.sessions = t("web.shell.meSheet.activeBrowsers", {
+        count: liveBrowsers,
+      });
     }
     if (Object.keys(summaries).length > 0) {
       payload.summaries = summaries;

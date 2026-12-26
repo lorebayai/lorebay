@@ -895,11 +895,7 @@ export function PeopleAgentsStory({
             : undefined,
       };
     } else if (requestSession && reader) {
-      const held = heldSpaceRequest(
-        requestSession,
-        request,
-        reader.viewer.name,
-      );
+      const held = heldSpaceRequest(requestSession, request, reader.access);
       const outcome =
         savedSpaceRequest(requestSession, request) ?? held?.outcome;
       if (!outcome) continue;
@@ -952,6 +948,7 @@ export function PeopleAgentsStory({
       (ownsOrganization
         ? frame.namespace
         : {
+            id: personalSpaceNamespace.id,
             name: personalSpaceNamespace.name,
             person: personalSpaceNamespace.person,
             initial: world.me.initial,
@@ -1163,6 +1160,7 @@ export function PeopleAgentsStory({
               targets,
               target,
               connected: joinConnected,
+              connectedToolCode: joinConnected ? connectedToolId : undefined,
               connectedTool: joinConnected
                 ? tools.find(({ id }) => id === connectedToolId)?.label
                 : undefined,

@@ -2,7 +2,7 @@ import { expect, type Locator, type Page } from "@playwright/test";
 
 import { isSignInFor } from "../address";
 
-const yourAccount = /^\S+ (.+): your account$/;
+const yourAccount = /^\S+ \u2068(.+)\u2069: your account$/;
 
 /** The shell around a signed-in page: the area rail, the avatar menu and Help and shortcuts. */
 export class Shell {
@@ -110,7 +110,7 @@ export class Shell {
   async openNamespaceMenu(name: string): Promise<Locator> {
     const trigger = this.page.getByRole("button", {
       name: new RegExp(
-        `^\\S+ ${name.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")} menu$`,
+        `^\\S+ \u2068${name.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")}\u2069 menu$`,
         "u",
       ),
     });

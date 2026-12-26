@@ -298,7 +298,7 @@ macro_rules! isolation_sweep {
             CreateExport => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/exports"),
             CreateKnowledgeEntry => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces/{space}/knowledge"),
             CreateSession => $crate::IsolationWriteDriver::Http("POST", "/v1/me/sessions"),
-            CreateSetupLink => $crate::IsolationWriteDriver::Library("lorebay-auth/tests/api"),
+            CreateSetupLink => $crate::IsolationWriteDriver::Http("POST", "/v1/server/accounts/{account}/setup-links"),
             CreateSpace => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/spaces"),
             CreateStepUp => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/step-ups"),
             CreateTask => $crate::IsolationWriteDriver::Tool("create_task"),
