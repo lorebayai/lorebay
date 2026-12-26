@@ -36,7 +36,10 @@ Both guides keep a SQLite database in the data directory, which must be on a
 local filesystem. A crash of `lorebayd` can't lose saved writes or corrupt it,
 but a sudden power loss can lose the latest saved writes. Back up the data
 directory only while `lorebayd` is stopped: the latest writes can be in
-`lorebay.sqlite3-wal`, so a backup needs that file with the database.
+`lorebay.sqlite3-wal`, so a backup needs that file with the database. Before
+restoring over an existing database, stop `lorebayd`, remove its old
+`lorebay.sqlite3-wal` and `lorebay.sqlite3-shm` files, copy in the backed-up
+database (and its `lorebay.sqlite3-wal` if present), then start `lorebayd`.
 
 The shared [nginx policy](common/nginx.conf.in),
 [certificate replacement script](common/replace-certificate.py) and
