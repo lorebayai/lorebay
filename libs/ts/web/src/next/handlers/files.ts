@@ -7,8 +7,7 @@ import { browserRead } from "./browser-read";
 const querySchema = z
   .object({
     namespace: liveSlug,
-    space: liveSlug,
-    space_id: z.uuid(),
+    space: z.uuid(),
     cursor: z.string().min(1).optional(),
     name: z.string().min(1).optional(),
     task: z.string().min(1).optional(),

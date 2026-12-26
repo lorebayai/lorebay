@@ -48,8 +48,8 @@ pub enum SpaceAccessError {
     CommentRemovalRoleRequired { space: String },
     #[error(transparent)]
     Database(#[from] DbErr),
-    #[error("{0}")]
-    GoalDecisionOwnerRequired(String),
+    #[error("{}", .0.english())]
+    GoalDecisionOwnerRequired(Message),
     #[error("{}", self.message().english())]
     GoalEditOwnerRequired { goal: String, owner: String },
     #[error("{}", self.message().english())]
@@ -158,12 +158,12 @@ impl SpaceAccessError {
             Self::StalePlan => message!(messages, "core-server-timeout-stale-plan"),
             Self::Tenant(error) => error.message(),
             Self::AgentJoinWaiting { detail } => detail.clone(),
+            Self::GoalDecisionOwnerRequired(detail) => detail.clone(),
             Self::GoalEditOwnerRequired { goal, owner }
             | Self::GoalPersonRequired { goal, owner } => goal_edit_owner(goal, owner),
             Self::GoalOwnerRequired => message!(messages, "goal-owner-required"),
             Self::GoalRoleRequired { space } => goal_role_required(text(space)),
             Self::CommentRemovalRoleRequired { .. }
-            | Self::GoalDecisionOwnerRequired(_)
             | Self::Held { .. }
             | Self::LayoutRoleRequired { .. }
             | Self::PinRoleRequired { .. }
