@@ -151,6 +151,26 @@ struct ResolvedChange {
     access: ChangeAccess,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+enum ReaderKind {
+    DirectAgent,
+    #[default]
+    Person,
+    SharedAgent,
+}
+
+impl ReaderKind {
+    fn of(access: &FeedAccess<'_>) -> Self {
+        if !access.caller.is_agent() {
+            Self::Person
+        } else if access.shared_channel {
+            Self::SharedAgent
+        } else {
+            Self::DirectAgent
+        }
+    }
+}
+
 #[derive(Default)]
 struct Records {
     tasks: HashMap<Uuid, task::Model>,
@@ -172,6 +192,7 @@ struct Records {
     duplicates: HashMap<Uuid, String>,
     /// The reading person, whose own agents lines name alone.
     reader: Option<Uuid>,
+    reader_kind: ReaderKind,
     settings: Option<crate::LibrarySettings>,
     words: Words,
 }
@@ -293,6 +314,8 @@ impl Records {
         let delivered = refs("task")
             .filter(|row| row.subkind == "result_delivered")
             .filter_map(|row| row.version_id);
+        let reader_kind = ReaderKind::of(access);
+        let verdicts = load_reader_verdicts(access, reader_kind, rows.clone()).await?;
         let mut records = Self {
             tasks: by_id!(load!(tx, tenant, task_ids, task, Id)),
             entries: by_id!(load!(tx, tenant, ids("knowledge"), knowledge, Id)),
@@ -313,8 +336,9 @@ impl Records {
             people: by_id!(load!(tx, tenant, people, person, Id)),
             agents,
             vendor_marks: load_vendor_marks(access, rows.clone()).await?,
-            verdicts: load_verdicts(access, rows.clone()).await?,
+            verdicts,
             reader: stored_id(access.caller.person_id()),
+            reader_kind,
             settings: Some(access.state.settings().clone()),
             ..Self::default()
         };
@@ -730,6 +754,7 @@ impl Records {
                 .as_deref()
                 .filter(|text| !text.trim().is_empty())
                 .map_or_else(|| "Task failed".into(), |tried| format!("Failed · {tried}")),
+            "task_canceled" if self.reader_kind == ReaderKind::SharedAgent => "Canceled".into(),
             "task_canceled" => task
                 .cancel_words
                 .as_deref()
@@ -774,12 +799,20 @@ impl Records {
         let (entry, version) = self.knowledge_version(row)?;
         record.key = Some(format_key(KeyKind::Knowledge, entry.number));
         record.version = row.version_number;
+        let tombstoned = removed;
         let removed = removed || entry.deleted_at.is_some() || version.kind == "deletion";
         record.path = (!removed).then(|| entry.path.clone());
         record.short_link = (!removed)
             .then_some(self.settings.as_ref())
             .flatten()
             .and_then(|settings| short_link(settings, LinkKind::Knowledge, &entry.link_token));
+        if removed
+            && self.reader_kind == ReaderKind::DirectAgent
+            && !tombstoned
+            && row.subkind == "knowledge_removed"
+        {
+            return Some(format!("Removed {}", resolved_display_name(entry)));
+        }
         if removed {
             return Some(removed_knowledge_sentence(&row.subkind).into());
         }
@@ -1205,6 +1238,17 @@ async fn load_vendor_marks<'a>(
         );
     }
     Ok(marks)
+}
+
+async fn load_reader_verdicts<'a>(
+    access: &FeedAccess<'_>,
+    reader_kind: ReaderKind,
+    rows: impl Iterator<Item = &'a change::Model>,
+) -> Result<HashMap<Uuid, Vec<verdict::Model>>, DbErr> {
+    if reader_kind == ReaderKind::SharedAgent {
+        return Ok(HashMap::new());
+    }
+    load_verdicts(access, rows).await
 }
 
 async fn load_verdicts<'a>(

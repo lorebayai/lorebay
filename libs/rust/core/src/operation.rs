@@ -886,6 +886,14 @@ impl LibraryState {
             .await
     }
 
+    /// Reads the caller's request audience in a fresh read transaction.
+    pub async fn read_request_audience(&self, caller: &Caller) -> InterfaceResult<RequestAudience> {
+        self.run_server_read(async |handle| {
+            self.request_audience(handle.transaction(), caller).await
+        })
+        .await
+    }
+
     /// Re-reads and locks the caller inside the supplied write transaction via the active resolver.
     pub async fn refresh_caller(
         &self,

@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use anyhow::{Result, bail};
-use rmcp::model::Tool;
+use rmcp::model::{Tool, ToolAnnotations};
 
 use lorebay_core::{LibrarySettings, TenantKind};
 use lorebay_types::{Released, Surface};
@@ -63,17 +63,24 @@ impl ToolRegistry {
                     tool.name
                 );
             }
-            let definition = Tool::new(
+            let mut definition = Tool::new(
                 tool.name.clone(),
                 tool.description.clone(),
                 Arc::new(tool.input_schema.clone()),
             );
-            let personal_definition =
+            let mut personal_definition =
                 tool.personal_listing
                     .clone()
                     .map(|(description, input_schema)| {
                         Tool::new(tool.name.clone(), description, Arc::new(input_schema))
                     });
+            if tool.read_only {
+                let annotations = ToolAnnotations::new().read_only(true).open_world(false);
+                definition = definition.with_annotations(annotations.clone());
+                if let Some(personal) = personal_definition.as_mut() {
+                    *personal = personal.clone().with_annotations(annotations);
+                }
+            }
             tools.push(RegisteredTool {
                 definition,
                 personal_definition,

@@ -37,6 +37,9 @@ pub struct McpTool {
     /// Alternate description and input schema listed for callers in a Personal namespace.
     #[builder(default = None)]
     pub personal_listing: Option<(String, Map<String, Value>)>,
+    /// Marks a read-only built-in or host tool so chat clients can list it without write prompts.
+    #[builder(default = false)]
+    pub read_only: bool,
     #[builder(setter(!into))]
     pub handler: McpToolHandler,
 }

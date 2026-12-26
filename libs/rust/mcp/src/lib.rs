@@ -25,9 +25,9 @@ use url::Url;
 
 use lorebay_core::{
     AgentSpace, ArrivalItem, ArrivalsList, CallTarget, Caller, DeliveryAgentSource, DeliveryMode,
-    DeliveryRequest, FileStreams, INLINE_STORE_LIMIT, LibraryState, SessionDelivery,
-    deliver_ordinary_arrivals, deliver_ordinary_arrivals_with_news, deliver_session,
-    find_matching_repeat, resolve_agent_space,
+    DeliveryRequest, FileStreams, INLINE_STORE_LIMIT, LibraryState, RequestAudience,
+    SessionDelivery, deliver_ordinary_arrivals, deliver_ordinary_arrivals_with_news,
+    deliver_session, find_matching_repeat, resolve_agent_space,
 };
 use lorebay_http::IdempotencyKey;
 use lorebay_problem::InvalidField;
@@ -254,7 +254,15 @@ impl McpServer {
             .as_ref()
             .and_then(|value| value.get("replayed"))
             == Some(&Value::Bool(true));
+        let skip_extras = tool.definition.name.as_ref() == "list_feed"
+            && caller.agent.is_some()
+            && result.is_error != Some(true)
+            && !matches!(
+                self.state.read_request_audience(caller).await,
+                Ok(RequestAudience::Direct)
+            );
         if !is_private_replay
+            && !skip_extras
             && caller.agent.is_some()
             && result.is_error != Some(true)
             && let Some(target) = target
@@ -264,6 +272,7 @@ impl McpServer {
                 .await;
         }
         if !is_private_replay
+            && !skip_extras
             && caller.agent.is_some()
             && result.is_error != Some(true)
             && !skip_arrivals

@@ -939,10 +939,12 @@ fn assert_request_card_metadata(resource: &Value) {
 }
 
 fn assert_agent_tools(tools: &[Value], core_count: usize) {
-    assert_eq!(tools.len(), core_count + 3);
+    assert_eq!(tools.len(), core_count + 4);
     assert_eq!(tools[core_count]["name"], "join_space");
     assert_eq!(tools[core_count + 1]["name"], "create_space");
     assert_eq!(tools[core_count + 2]["name"], "get_session_start");
+    assert_eq!(tools[core_count + 3]["name"], "list_feed");
+    assert_eq!(tools[core_count + 3]["annotations"]["readOnlyHint"], true);
     assert!(
         tools[core_count + 2]["description"]
             .as_str()

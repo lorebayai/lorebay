@@ -21,6 +21,7 @@ use serde_json::Value;
 use typed_builder::TypedBuilder;
 use url::Url;
 
+use crate::agents_config::{AgentsConfig, FeedToolLimits};
 use crate::history::BuiltHistory;
 use crate::preview_grants::{DEFAULT_TAB_RENEWED_EVERY, TAB_RENEWED_EVERY_RANGE, TabRenewedEvery};
 use crate::{Capacity, History, Timers, bases, catalogs};
@@ -69,6 +70,8 @@ pub struct ServerConfig {
     pub release: BTreeMap<String, bool>,
     pub identity: lorebay_auth::Config,
     pub bot_check: lorebay_auth::BotCheckConfig,
+    /// Settings for agent MCP tools.
+    pub agents: AgentsConfig,
     pub core: lorebay_core::Config,
     /// How much the server takes on at once, and how long it gives each thing.
     pub capacity: Capacity,
@@ -194,6 +197,7 @@ impl ServerConfig {
         let live = self.live.check(&mut group.group("live"), &write_time);
         let emails = self.emails.check(&mut group.group("emails"));
         let mut core = self.core.check(&mut group.group("core"));
+        let feed_limits = self.agents.check(&mut group.group("agents"));
         let history = self
             .history
             .check(&mut group.group("history"), &mut core, &mut identity);
@@ -224,6 +228,7 @@ impl ServerConfig {
             core,
             database,
             emails,
+            feed_limits,
             history,
             http: limits,
             identity,
@@ -423,6 +428,7 @@ pub(crate) struct Built {
     core: lorebay_core::Settings,
     database: Option<DatabaseOptions>,
     emails: EmailSettings,
+    feed_limits: FeedToolLimits,
     history: BuiltHistory,
     http: HttpLimits,
     identity: lorebay_auth::Settings,
@@ -439,6 +445,7 @@ impl Built {
             parts.insert(database);
         }
         parts.insert(self.emails);
+        parts.insert(self.feed_limits);
         self.history.insert_into(parts);
         parts.insert(self.http);
         parts.insert(self.identity);
