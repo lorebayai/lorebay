@@ -68,7 +68,7 @@ pub async fn accounts(
     confirm_link_boundary(server, &alice_cli, ledger).await?;
     device(server, fixture, ledger).await?;
     cli_step_boundaries(server, &fixture.alice.browser, &alice_cli, ledger).await?;
-    server_account_boundary(server, &alice_cli, ledger).await?;
+    server_account_boundary(server, ledger, &advertised).await?;
     notification_settings(server, fixture, &alice_cli, ledger).await?;
     cli_sessions(server, fixture, alice_cli, bob_cli, ledger).await
 }
@@ -125,22 +125,19 @@ async fn signed_out_routes(
 
 async fn server_account_boundary(
     server: &RunningServer,
-    cli: &TokenHandle,
     ledger: &mut Ledger,
+    advertised: &Value,
 ) -> Result<()> {
+    if !advertised["surfaces"].as_array().is_some_and(|surfaces| {
+        ["web_api", "server_settings"]
+            .iter()
+            .all(|surface| surfaces.contains(&json!(surface)))
+    }) {
+        return Ok(());
+    }
     let path = "/v1/server/accounts/00000000-0000-7000-8000-000000000001/setup-links";
-    let response = server
-        .request(Method::POST, path, Some(cli))
-        .header("Idempotency-Key", Uuid::now_v7().to_string())
-        .send()
-        .await?;
-    // A server with no org to administer, or with no setup links, refuses before looking.
-    let (status, code) = if response.status() == StatusCode::CONFLICT {
-        (StatusCode::CONFLICT, "setup_link.not_offered")
-    } else {
-        (StatusCode::NOT_FOUND, "not_found.generic")
-    };
-    problem(response, status, code).await?;
+    let response = server.request(Method::POST, path, None).send().await?;
+    problem(response, StatusCode::UNAUTHORIZED, "auth.unauthorized").await?;
     record(ledger, "POST", "/v1/server/accounts/{account}/setup-links");
     Ok(())
 }

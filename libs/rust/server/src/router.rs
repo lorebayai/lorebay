@@ -127,6 +127,7 @@ pub(crate) const OSS_ROUTES: &[&str] = &[
     "/healthz",
     "/readyz",
     "/v1/me/setup-links",
+    "/v1/server/accounts",
 ];
 
 /// Reserved Core areas directly under a namespace; edits to Core routes must update this list.
