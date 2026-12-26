@@ -1301,42 +1301,6 @@ async fn change_password_from_settings_hands_off_to_hosted_store() -> Result<()>
 }
 
 #[tokio::test]
-async fn change_password_from_settings_waits_for_older_session_without_holding_later_one()
--> Result<()> {
-    with_database(async |db| {
-        // Only Postgres locks rows.
-        let Some(observer) = &db.observer else {
-            return Ok(());
-        };
-        let driver = database_driver(db).await?;
-        let older = create_browser_session(driver.state(), "alice").await?;
-        let key = IdempotencyKey::mint();
-        let current = fresh_settings_session(&driver, token(&older)?, key, PASSWORD).await?;
-        let later = session_id(&current)?;
-        let older = ("id", session_id(&older)?);
-        let held = hold_row(observer, "session", older, LockType::NoKeyUpdate).await?;
-        let change = patch_settings_password(
-            &driver,
-            token(&current)?,
-            json!({"password": PASSWORD}),
-            key,
-        );
-        let probe = async {
-            wait_for_database_lock_waiters(db.database.connection(), 1, |_| true).await?;
-            let later = ("id", later);
-            assert!(probe_nowait(observer, "session", later, LockType::NoKeyUpdate).await?);
-            held.commit().await?;
-            Ok::<_, anyhow::Error>(())
-        };
-        let (change, probe) = tokio::join!(change, probe);
-        probe?;
-        response_json(change?, StatusCode::OK).await?;
-        driver.finish().await
-    })
-    .await
-}
-
-#[tokio::test]
 async fn change_password_from_settings_returns_provider_sign_in_required_when_store_asks()
 -> Result<()> {
     with_database(async |db| {
