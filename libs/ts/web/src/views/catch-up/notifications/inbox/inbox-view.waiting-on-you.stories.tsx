@@ -812,9 +812,14 @@ function claimedGoal(
       await expect(
         canvas.queryByRole("button", { name: "Confirm achieved" }),
       ).toBeNull();
-      await expect(
-        canvas.getByRole("button", { name: "Continue to approval" }),
-      ).toBeVisible();
+      const handoff = canvas.getByRole("link", {
+        name: "Continue to approval",
+      });
+      await expect(handoff).toBeVisible();
+      await expect(handoff).toHaveAttribute(
+        "href",
+        routePath("request_link", { token: "R-41" }),
+      );
     },
   };
 }
