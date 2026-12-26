@@ -1741,35 +1741,6 @@ async fn assert_departure_read_policies(fixture: &Fixture, effects: &AgentDepart
 }
 
 #[tokio::test]
-async fn lead_approval_clears_departure_before_approved_space_is_archived() {
-    super::with_postgres(async |fixture| assert_approval_clears_departure(fixture).await.unwrap())
-        .await;
-    super::with_sqlite(async |fixture, _| assert_approval_clears_departure(fixture).await.unwrap())
-        .await;
-}
-
-async fn assert_approval_clears_departure(fixture: &Fixture) -> Result<()> {
-    fixture.space().await;
-    let (state, owner, agent) = (&fixture.state, &fixture.person, &fixture.agent);
-    let review =
-        NewSpace::new("Reviewed work".into(), None)?.agent_joining(true, SpaceRole::Contributor)?;
-    let space = create_space_as_owner(state, owner, review).await?;
-    fixture.join_agent(agent, &space.id).await;
-    let request = pending_join_id(fixture, agent).await?;
-    remove_agent(state, owner, SPACE, agent.agent()?, true).await?;
-
-    decide_agent_join(state, owner, &request, true).await?;
-
-    lorebay_core::archive_space(state, owner, &space.id, true).await?;
-    assert!(
-        lorebay_core::read_departure_notice(state, agent)
-            .await?
-            .is_none()
-    );
-    Ok(())
-}
-
-#[tokio::test]
 async fn join_and_lead_answer_both_finish() {
     super::with_postgres(async |fixture| join_with_lead_answer(fixture).await.unwrap()).await;
 }

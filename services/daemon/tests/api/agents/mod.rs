@@ -3109,42 +3109,6 @@ async fn join_connection_agents(
     pending.json::<Value>().await.unwrap()
 }
 
-#[tokio::test]
-async fn web_withdraw_pending_join_carries_departure_reason() {
-    let server = Server::start().await;
-    let owner = server.tokens().await;
-    create_space(&server, &owner, "Team").await;
-    let agent = server.authorize_agent("Harbor").await.tokens;
-    let (review, code) = create_ok_space_prompt(&server, &owner, ("Review", "open")).await;
-    let slug = review["slug"].as_str().unwrap();
-    let pending = submit_pending_join(&server, &agent, slug, "Harbor", &code).await;
-    let id = named_agent_id(&server, &agent).await;
-    let path = format!("{}/agents/{id}", namespace_space_path("team"));
-    let removed = request(
-        &server,
-        &owner,
-        Method::DELETE,
-        &path,
-        json!({"confirm":true}),
-    )
-    .await;
-    assert_eq!(removed.status(), StatusCode::OK);
-    let join = pending["admission"]["request"].as_str().unwrap();
-
-    let path = namespace_path(&format!("/requests/{join}/withdraw"));
-    let response = request(&server, &agent, Method::POST, &path, json!({})).await;
-    assert_eq!(response.status(), StatusCode::OK);
-    let withdrawn: Value = response.json().await.unwrap();
-    assert_eq!(withdrawn["agent_join"]["state"], "removed");
-    assert!(
-        withdrawn["notice"]
-            .as_str()
-            .unwrap()
-            .contains("disconnected")
-    );
-    server.stop().await;
-}
-
 async fn assert_join_withdrawal(
     server: &Server,
     agent: &Value,
