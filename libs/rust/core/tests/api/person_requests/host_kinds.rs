@@ -823,12 +823,7 @@ async fn settles(fixture: &Fixture) -> anyhow::Result<()> {
         None,
     )
     .await?;
-    assert!(
-        waiting
-            .items
-            .iter()
-            .any(|request| request.id == id)
-    );
+    assert!(waiting.items.iter().any(|request| request.id == id));
     let jobs = settlement_job_with(fixture, state.clone()).await?;
     let resolved = settled_read(&state, &caller, &id, "settled").await?;
     jobs.stop().await;
