@@ -40,6 +40,7 @@ pub(crate) use rules::{
 pub use setup_link::{
     SetupLinkGiver, SetupLinkSpace, SetupLinkSpaceOffer, add_setup_link_spaces_in,
     are_tenant_spaces, givable_setup_link_spaces, held_setup_link_spaces, open_space_ids,
+    stored_setup_link_offers,
 };
 
 /// Reads one person's memberships in a live tenant.

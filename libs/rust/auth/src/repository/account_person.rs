@@ -324,7 +324,7 @@ pub(crate) fn live_member_ids(tenant: Uuid) -> SelectStatement {
 }
 
 #[derive(DeriveIden)]
-pub(super) enum SpacePerson {
+enum SpacePerson {
     Id,
     Name,
     NameFolded,

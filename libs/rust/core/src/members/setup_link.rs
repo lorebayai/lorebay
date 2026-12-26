@@ -75,6 +75,35 @@ pub async fn are_tenant_spaces(
         .all(|offer| spaces.contains_key(&offer.space_id)))
 }
 
+/// Keeps offers in their stored order, including archived spaces and former givers.
+/// Deleted or foreign spaces and offers whose giver has no identity in the tenant are omitted.
+pub async fn stored_setup_link_offers(
+    tx: &DatabaseTransaction,
+    tenant: Uuid,
+    offers: &[SetupLinkSpaceOffer],
+) -> Result<Vec<SetupLinkSpaceOffer>, DbErr> {
+    let spaces = tenant_spaces(tx, tenant, offers).await?;
+    let in_tenant = offers
+        .iter()
+        .filter(|offer| spaces.contains_key(&offer.space_id));
+    let giver_ids: Vec<_> = in_tenant
+        .clone()
+        .filter_map(|offer| offer.given_by.map(|id| id.to_string()))
+        .collect();
+    let givers: HashSet<_> = PersonRepository::builder()
+        .connection(tx)
+        .build()
+        .by_ids(&tenant.to_string(), &giver_ids)
+        .await?
+        .into_iter()
+        .map(|person| person.id)
+        .collect();
+    Ok(in_tenant
+        .filter(|offer| offer.given_by.is_none_or(|giver| givers.contains(&giver)))
+        .copied()
+        .collect())
+}
+
 /// The offered spaces an acceptance would add now, in the link's order.
 /// `joiner` is the person who would get them; with none, no membership, cap or entitlement is read.
 pub async fn givable_setup_link_spaces(
