@@ -252,15 +252,7 @@ fn fit_bearings(
     let mut more = 0;
     loop {
         let suffix = context_tail(goal, (&decisions, earlier), (&ends, more), &requests);
-        let text = format!(
-            "{}{}",
-            head,
-            if suffix.is_empty() {
-                String::new()
-            } else {
-                format!("\n{suffix}")
-            }
-        );
+        let text = format!("{head}\n{suffix}").trim_end().to_owned();
         if text.chars().count() <= CONTEXT_CAP {
             return Ok(context(goal, text));
         }

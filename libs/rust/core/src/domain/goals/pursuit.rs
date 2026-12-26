@@ -3,7 +3,7 @@ use std::slice;
 
 use chrono::{DateTime, Utc};
 use lorebay_messages::{TimeStyle, Value as MessageValue, message};
-use sea_orm::{ActiveModelTrait, DatabaseTransaction, DbErr, IntoActiveModel, Set};
+use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use serde_json::json;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
