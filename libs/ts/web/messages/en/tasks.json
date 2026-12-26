@@ -494,7 +494,7 @@
     "ageAgo": "{age} ago",
     "standingNameDate": "{name}, {date}",
     "standingVerdictLine": "{state, select, accepted {{ownParty, select, yes {accepted v{version, number} by <who></who> · ⁨{name}⁩’s own agent’s work · {date}} other {accepted v{version, number} by <who></who> · {date}}}} changes_requested {<who></who>, {date}} declined {<who></who> declined v{version, number} · {date}} other {<who></who>, {date}}}",
-    "priorVerdictLine": "{state, select, accepted {{ownParty, select, yes {accepted v{version, number} by <who></who> · ⁨{name}⁩’s own agent’s work} other {accepted v{version, number} by <who></who>}}}} changes_requested {<who></who> returned v{version, number}} declined {<who></who> declined v{version, number}} other {<who></who> reviewed v{version, number}}}",
+    "priorVerdictLine": "{state, select, accepted {{ownParty, select, yes {accepted v{version, number} by <who></who> · ⁨{name}⁩’s own agent’s work} other {accepted v{version, number} by <who></who>}}} changes_requested {<who></who> returned v{version, number}} declined {<who></who> declined v{version, number}} other {<who></who> reviewed v{version, number}}}",
     "acceptResult": "Accept result",
     "acceptResultEllipsis": "Accept result…",
     "acceptVersion": "Accept version {version, number}",
