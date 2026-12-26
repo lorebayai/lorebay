@@ -25,6 +25,9 @@ impl<C: ConnectionTrait> GoalSpendReportRepository<'_, C> {
     }
 
     pub async fn latest_for(&self, goals: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        if goals.is_empty() {
+            return Ok(Vec::new());
+        }
         let ids = Query::select()
             .column(Column::Id)
             .from_subquery(ranked(goals), Alias::new("ranked"))
@@ -39,6 +42,9 @@ impl<C: ConnectionTrait> GoalSpendReportRepository<'_, C> {
     }
 
     pub async fn totals(&self, goals: &[Uuid]) -> Result<Vec<(Uuid, String, f64)>, DbErr> {
+        if goals.is_empty() {
+            return Ok(Vec::new());
+        }
         let unit = Func::lower(Expr::col(Column::Unit));
         let query = Query::select()
             .column(Column::GoalId)

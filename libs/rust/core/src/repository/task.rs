@@ -1144,6 +1144,9 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
         reader: Uuid,
         agents: &[Uuid],
     ) -> Result<HashMap<Uuid, i64>, DbErr> {
+        if agents.is_empty() {
+            return Ok(HashMap::new());
+        }
         let rows = visible_task_query(tenant, reader)
             .filter(
                 Condition::any()

@@ -16,7 +16,7 @@ use crate::domain::agent_names::{agent_names, qualifies_for_caller};
 use crate::domain::agent_prompts::stop_prompt_line;
 use crate::domain::stored::require_stored_id;
 use crate::entity::{space_goal, space_goal_spend_report, space_goal_terms};
-use crate::repository::{GoalSpendReportRepository, TaskRepository};
+use crate::repository::{GoalSpendReportRepository, TaskRepository, unique_uuids};
 use crate::{Caller, LibraryState, PersonRef, messages};
 
 pub(super) fn amount(amount: f64, unit: &str) -> String {
@@ -69,14 +69,14 @@ pub(super) async fn reads(
     terms: &[space_goal_terms::Model],
     (names, pursuers): (&super::words::Names, &HashMap<Uuid, GoalPursuer>),
 ) -> Result<HashMap<Uuid, GoalSpend>, GoalError> {
-    let ids: Vec<_> = rows.iter().map(|row| row.id).collect();
-    let spaces: Vec<_> = rows.iter().map(|row| row.space_id).collect();
+    let ids = unique_uuids(&rows.iter().map(|row| row.id).collect::<Vec<_>>());
+    let spaces = unique_uuids(&rows.iter().map(|row| row.space_id).collect::<Vec<_>>());
     let reports = GoalSpendReportRepository::builder()
         .connection(tx)
         .build()
         .latest_for(&ids)
         .await?;
-    let agents: Vec<_> = reports.iter().map(|row| row.agent_id).collect();
+    let agents = unique_uuids(&reports.iter().map(|row| row.agent_id).collect::<Vec<_>>());
     let agents =
         named_agents((tx, state), &caller.tenant_id, &spaces, &agents, Some(caller)).await?;
     let mut figures = figures(state, reports, &agents)?;
@@ -85,14 +85,16 @@ pub(super) async fn reads(
     } else {
         None
     };
-    let sponsored: Vec<_> = if caller.is_agent() {
+    let sponsored = if caller.is_agent() {
         Vec::new()
     } else {
-        pursuers
-            .values()
-            .filter(|p| p.sponsor.id.to_string() == caller.person_id())
-            .map(|p| p.agent.id)
-            .collect()
+        unique_uuids(
+            &pursuers
+                .values()
+                .filter(|p| p.sponsor.id.to_string() == caller.person_id())
+                .map(|p| p.agent.id)
+                .collect::<Vec<_>>(),
+        )
     };
     let prompts = if sponsored.is_empty() {
         HashMap::new()
