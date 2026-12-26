@@ -2898,9 +2898,7 @@ async fn read_response(
     if caller.person().is_ok()
         && caller.person_id() == read.task.person_id
         && let Some(agent_id) = read.task.agent_id.as_deref()
-        && state
-            .agent_hears_next_chat(&caller.tenant_id, caller.person_id(), agent_id)
-            .await?
+        && state.agent_hears_next_chat(caller, agent_id).await?
     {
         hears_next_chat = Some(true);
     }

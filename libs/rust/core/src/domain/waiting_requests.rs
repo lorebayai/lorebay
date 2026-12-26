@@ -449,7 +449,8 @@ fn local_day_start_millis(now: i64, time_zone: Option<&str>) -> Result<i64, Pers
         .as_millisecond())
 }
 
-#[derive(Default)]
+#[derive(Clone, Debug, Default, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 struct WaitingBands {
     also_decide: Option<Vec<PersonRequestListItem>>,
     resolved: Option<Vec<ResolvedWaitingRequest>>,
@@ -489,25 +490,20 @@ async fn waiting_bands(
     } else {
         (repository.now - settings.answered_shown_for).timestamp_millis()
     };
-    let resolved_rows = repository
+    let (resolved_rows, count) = repository
         .resolved(
             selection,
-            cutoff,
-            (total == 0).then_some(settings.answered_shown),
+            (cutoff, (total == 0).then_some(settings.answered_shown)),
+            today,
         )
         .await?;
-    let count = if total > 0 {
-        resolved_rows.len() as u64
-    } else {
-        repository.resolved_count(selection, today).await?
-    };
     let resolved =
         resolved_items((handle, read.state), caller, &resolved_rows, repository.now).await?;
-    Ok(WaitingBands {
-        also_decide: Some(also_decide),
-        resolved: Some(resolved),
-        resolved_today_count: Some(count),
-    })
+    Ok(WaitingBands::builder()
+        .also_decide(also_decide)
+        .resolved(resolved)
+        .resolved_today_count(count)
+        .build())
 }
 
 impl WaitingRequestsHead {

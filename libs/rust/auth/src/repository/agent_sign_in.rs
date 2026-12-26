@@ -90,18 +90,22 @@ impl<C: ConnectionTrait> AgentSignInRepository<'_, C> {
 
     pub async fn live_for_agent(
         &self,
-        (tenant, person, agent): (Uuid, Uuid, Uuid),
+        (tenant, account, person, agent): (Uuid, Uuid, Uuid, Uuid),
         now: i64,
     ) -> Result<Vec<Model>, DbErr> {
         let links = Query::select()
-            .column(link::Column::AgentSignInId)
+            .expr(Expr::val(1))
             .from(link::Entity)
             .and_where(link::Column::TenantId.eq(tenant))
+            .and_where(
+                Expr::col((link::Entity, link::Column::AgentSignInId)).equals((Entity, Column::Id)),
+            )
             .and_where(link::Column::AgentId.eq(agent))
             .and_where(link::Column::EndedAt.is_null())
             .to_owned();
         Self::live_for_sponsor(tenant, person, now)?
-            .filter(Column::Id.in_subquery(links))
+            .filter(Column::AccountId.eq(account))
+            .filter(Expr::exists(links))
             .all(self.connection)
             .await
     }

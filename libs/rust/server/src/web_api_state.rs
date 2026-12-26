@@ -113,13 +113,13 @@ impl WebApiState for AppState {
 
     fn agent_hears_next_chat<'a>(
         &'a self,
-        tenant_id: &'a str,
-        person_id: &'a str,
+        caller: &'a Caller,
         agent_id: &'a str,
     ) -> BoxFuture<'a, Result<bool>> {
         Box::pin(lorebay_auth::agent_hears_next_chat(
             &self.web_api.database,
-            (tenant_id, person_id, agent_id),
+            caller,
+            agent_id,
             self.web_api.clock.now(),
         ))
     }

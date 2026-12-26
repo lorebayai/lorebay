@@ -8,14 +8,14 @@ use chrono::DateTime;
 
 use lorebay_core::{
     AgentDetailFacts, AgentListError, AgentListFacts, AgentListFactsRequest, AgentListItemFacts,
-    AgentPromptError, AgentPromptInput, AgentTaskFacts, CallerError, JOIN_PROMPT_TOOLS, Page,
-    PageOptions, PromptKind, Refusal, RefusalKind, ResolvedAgentRequest,
+    AgentPromptError, AgentPromptInput, AgentTaskFacts, Caller, CallerError, JOIN_PROMPT_TOOLS,
+    Page, PageOptions, PromptKind, Refusal, RefusalKind, ResolvedAgentRequest,
     ResolvedAgentRequestsFacts, ServerWordPlace, ServerWordsInput, SpaceRole, TenantError, VENDORS,
     VendorSpec, WaitingProposal, agent_has_space, findable_space_names, fold_letters, folded_words,
     load_agent_list_facts, person_by_id, person_by_username, read_agent_after_write,
     read_agent_prompt_transaction, read_agent_transaction,
 };
-use lorebay_database::cursor_timestamp;
+use lorebay_database::{Database, cursor_timestamp};
 use lorebay_http::ApiTime;
 use lorebay_types::{
     CursorBinding, KeysetPosition, Reference, SortKey, decode_keyset_cursor, encode_keyset_cursor,
@@ -654,13 +654,18 @@ pub async fn audit_agent_names(
 
 /// Whether the agent has a live sign-in and all its live sign-ins are for private chats.
 pub async fn agent_hears_next_chat(
-    database: &lorebay_database::Database,
-    (tenant, person, agent): (&str, &str, &str),
+    database: &Database,
+    caller: &Caller,
+    agent: &str,
     now: SystemTime,
 ) -> anyhow::Result<bool> {
+    let Some(account) = caller.account_id.as_deref() else {
+        return Ok(false);
+    };
     let ids = (
-        require_stored_id(tenant)?,
-        require_stored_id(person)?,
+        require_stored_id(&caller.tenant_id)?,
+        require_stored_id(account)?,
+        require_stored_id(caller.person_id())?,
         require_stored_id(agent)?,
     );
     let sign_ins = AgentSignInRepository::builder()

@@ -543,39 +543,30 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
     pub async fn resolved(
         &self,
         selection: &WaitingSelection<'_>,
-        cutoff: i64,
-        limit: Option<u64>,
-    ) -> Result<Vec<Model>, DbErr> {
-        let (query, decided_at) = self.resolved_since(selection, cutoff).await?;
-        query
-            .order_by_desc(decided_at)
-            .order_by_desc(Column::Id)
-            .limit(limit)
-            .all(self.connection)
-            .await
-    }
-
-    pub async fn resolved_count(
-        &self,
-        selection: &WaitingSelection<'_>,
-        cutoff: i64,
-    ) -> Result<u64, DbErr> {
-        let (query, _) = self.resolved_since(selection, cutoff).await?;
-        query.count(self.connection).await
-    }
-
-    async fn resolved_since(
-        &self,
-        selection: &WaitingSelection<'_>,
-        cutoff: i64,
-    ) -> Result<(Select<Entity>, SimpleExpr), DbErr> {
+        (preview_cutoff, limit): (i64, Option<u64>),
+        today: i64,
+    ) -> Result<(Vec<Model>, u64), DbErr> {
         let query = self.selected(selection).filter(self.waited_on_person());
         let picks = self.picks(&query).await?;
         let decided_at = effective_decided_at(self.now, &picks);
-        let query = query
-            .filter(effective_request_status(self.now, &picks).eq("resolved"))
-            .filter(Expr::expr(decided_at.clone()).gte(stored_time(cutoff)?));
-        Ok((query, decided_at))
+        let query = query.filter(effective_request_status(self.now, &picks).eq("resolved"));
+        let rows = query
+            .clone()
+            .filter(Expr::expr(decided_at.clone()).gte(stored_time(preview_cutoff)?))
+            .order_by_desc(decided_at.clone())
+            .order_by_desc(Column::Id)
+            .limit(limit)
+            .all(self.connection)
+            .await?;
+        let count = if limit.is_none() && preview_cutoff == today {
+            rows.len() as u64
+        } else {
+            query
+                .filter(Expr::expr(decided_at).gte(stored_time(today)?))
+                .count(self.connection)
+                .await?
+        };
+        Ok((rows, count))
     }
 
     #[expect(

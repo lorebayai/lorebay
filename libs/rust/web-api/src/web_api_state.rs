@@ -50,8 +50,7 @@ pub trait WebApiState: Clone + Send + Sync + 'static {
     /// Whether all of this sponsor's agent's live sign-ins are for private chats.
     fn agent_hears_next_chat<'a>(
         &'a self,
-        _tenant_id: &'a str,
-        _person_id: &'a str,
+        _caller: &'a Caller,
         _agent_id: &'a str,
     ) -> BoxFuture<'a, anyhow::Result<bool>> {
         Box::pin(async { Ok(false) })
