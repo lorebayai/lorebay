@@ -637,6 +637,15 @@ async fn erasure_time(tx: &impl ConnectionTrait) -> Result<DateTimeWithTimeZone,
 async fn sample_tombstone_clock(
     tx: &impl ConnectionTrait,
 ) -> Result<Option<DateTimeWithTimeZone>, StorageError> {
+    match try_erasure_clock(tx).await? {
+        Some(now) => Ok(Some(now)),
+        None => oldest_open_erasure(tx).await,
+    }
+}
+
+pub(super) async fn try_erasure_clock(
+    tx: &impl ConnectionTrait,
+) -> Result<Option<DateTimeWithTimeZone>, StorageError> {
     if tx.get_database_backend() != DbBackend::Postgres {
         return database_time(tx).await.map(Some);
     }
@@ -650,13 +659,9 @@ async fn sample_tombstone_clock(
         .await
         .map_err(database_error)?
         .ok_or(StorageError::Corrupt)?;
-    match row
-        .try_get::<Option<DateTimeUtc>>("", "now")
-        .map_err(database_error)?
-    {
-        Some(now) => Ok(Some(now.into())),
-        None => oldest_open_erasure(tx).await,
-    }
+    row.try_get::<Option<DateTimeUtc>>("", "now")
+        .map(|now| now.map(Into::into))
+        .map_err(database_error)
 }
 
 // Work is bounded but commits are not, so an open erasure's start caps the cutoff.

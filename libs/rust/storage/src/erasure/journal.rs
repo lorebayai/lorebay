@@ -21,6 +21,7 @@ use uuid::Uuid;
 
 use super::tombstones::{
     CLOCK_MARGIN, TombstoneStamp, erase_key, lock_erasure_scopes, lock_order, record_tombstone,
+    try_erasure_clock,
 };
 use super::{database_error, database_time, scope_kind};
 use crate::entity::{
@@ -425,8 +426,11 @@ async fn pending_batch<C: ConnectionTrait>(
 pub(super) async fn move_mark(database: &Database, journal: bool) -> Result<(), StorageError> {
     let lag = database.write_time() + CLOCK_MARGIN;
     database
-        .write(async |tx| {
-            let now = database_time(tx).await?;
+        .write_with_transaction_timeout(async |tx| {
+            // A commit can outlive the lag while its erasure entry is still invisible.
+            let Some(now) = try_erasure_clock(tx).await? else {
+                return Ok(());
+            };
             let oldest = if journal {
                 entries::Entity::find()
                     .filter(entries::Column::JournaledAt.is_null())
