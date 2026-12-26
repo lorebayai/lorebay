@@ -41,6 +41,22 @@ function parseTag(tag: string): Intl.Locale | undefined {
   }
 }
 
+/** Matches one wanted tag against `offered` using language and script, else `undefined`. */
+export function matchSingleLocale(
+  tag: string,
+  offered: readonly string[],
+): string | undefined {
+  const locale = parseTag(tag);
+  if (!locale) return undefined;
+  const full = locale.maximize();
+  const sameScript = ({ language, script }: Intl.Locale) =>
+    language === full.language && script === full.script;
+  return (
+    offered.find((other) => other.toLowerCase() === tag.toLowerCase()) ??
+    offered.find((other) => sameScript(new Intl.Locale(other).maximize()))
+  );
+}
+
 /** The first wanted tag an offered locale of the same language and script serves, else `en`. */
 export function matchLocale(
   wanted: readonly string[],
@@ -62,9 +78,7 @@ export function matchLocale(
       );
     earlier.push(full);
     if (contradicted) continue;
-    const match =
-      offered.find((other) => other.toLowerCase() === tag.toLowerCase()) ??
-      offered.find((other) => sameScript(new Intl.Locale(other).maximize()));
+    const match = matchSingleLocale(tag, offered);
     if (match) return match;
   }
   return "en";

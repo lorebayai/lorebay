@@ -2,10 +2,13 @@
 
 import { Button } from "@lorebay/ui/button";
 import { FocusedPageLead } from "@lorebay/ui/focused-page";
+import { useFormats } from "@lorebay/ui/format";
 import { Icon } from "@lorebay/ui/icon";
 import { Seal } from "@lorebay/ui/seal";
+import { useTranslations } from "#translator";
 import { Check } from "lucide-react";
 import { useId, useState, type ReactNode } from "react";
+import type { WebMessageKey } from "../../../../../messages";
 import { EmailAddress } from "../../../../shell/dialog-parts";
 import {
   AccountAlert,
@@ -24,7 +27,7 @@ import {
   type AccountNotice,
   type AuthChallenge,
 } from "./account-parts";
-import { retryMessage } from "./account-validation";
+import { validation } from "./account-validation";
 import styles from "./email-link-view.module.css";
 
 export type ResendEmail = {
@@ -57,6 +60,7 @@ export function EmailSentView({
   before,
   after,
 }: EmailSentViewProps) {
+  const t = useTranslations();
   const resendId = useId();
   const checking = isChecking(challenge);
 
@@ -67,9 +71,9 @@ export function EmailSentView({
       description={children}
       status={
         resend?.status === "sent"
-          ? "Sent again"
+          ? t("web.account.emailLink.sentAgain")
           : resend?.status === "sending"
-            ? "Sending it again…"
+            ? t("web.account.emailLink.sendingAgain")
             : undefined
       }
     >
@@ -77,7 +81,8 @@ export function EmailSentView({
         notice={challengeNotice(challenge, {
           disabled: resend?.status === "sending",
           refusal:
-            notice ?? (resend?.failed ? { message: retryMessage } : undefined),
+            notice ??
+            (resend?.failed ? { message: t(validation.retry) } : undefined),
           next: resendId,
         })}
       />
@@ -88,11 +93,11 @@ export function EmailSentView({
           {before}
           {resend && (
             <p>
-              Nothing came?{" "}
+              {t("web.account.emailLink.nothingCame")}{" "}
               {resend.status === "sent" ? (
                 <span className={styles.sent}>
                   <Icon icon={Check} />
-                  Sent again
+                  {t("web.account.emailLink.sentAgain")}
                 </span>
               ) : (
                 <AccountLink
@@ -105,10 +110,10 @@ export function EmailSentView({
                   waiting={checking}
                 >
                   {resend.status === "sending"
-                    ? "Sending…"
+                    ? t("web.account.emailLink.sending")
                     : checking
-                      ? "Checking…"
-                      : "Send it again"}
+                      ? t("web.account.emailLink.checking")
+                      : t("web.account.emailLink.sendItAgain")}
                 </AccountLink>
               )}
             </p>
@@ -121,13 +126,18 @@ export function EmailSentView({
 }
 
 function ReceiptAddress({ email }: { email: string }) {
+  const t = useTranslations();
   return (
     <FocusedPageLead
       lines={[
-        <>
-          We sent a link to <strong className={styles.address}>{email}</strong>.
-        </>,
-        "Open it on any device.",
+        t.rich("web.account.emailLink.sentTo", {
+          address: () => (
+            <strong className={styles.address}>
+              <bdi>{email}</bdi>
+            </strong>
+          ),
+        }),
+        t("web.account.emailLink.openAnyDevice"),
       ]}
     />
   );
@@ -143,8 +153,6 @@ export type SignUpEmailSentViewProps = {
   providers?: readonly string[];
 };
 
-const eitherOf = new Intl.ListFormat("en", { type: "disjunction" });
-
 export function SignUpEmailSentView({
   email,
   onChangeEmail,
@@ -153,23 +161,36 @@ export function SignUpEmailSentView({
   notice,
   providers = [],
 }: SignUpEmailSentViewProps) {
+  const t = useTranslations();
+  const format = useFormats();
   return (
     <EmailSentView
-      title="Check your email"
+      title={t("web.account.emailLink.checkYourEmail")}
       resend={resend}
       notice={notice}
       after={
         providers.length > 0 && (
-          <p>Nothing after a few minutes? Try {eitherOf.format(providers)}.</p>
+          <p>
+            {t.rich("web.account.emailLink.tryProviders", {
+              providers: () =>
+                format.list(
+                  providers.map((name, index) => <bdi key={index}>{name}</bdi>),
+                  "or",
+                ),
+            })}
+          </p>
         )
       }
       before={
         (onChangeEmail || changeEmailForm) && (
           <p>
-            Wrong address?{" "}
-            <AccountLink onClick={onChangeEmail} form={changeEmailForm}>
-              Change it
-            </AccountLink>
+            {t.rich("web.account.emailLink.wrongAddress", {
+              link: (children) => (
+                <AccountLink onClick={onChangeEmail} form={changeEmailForm}>
+                  {children}
+                </AccountLink>
+              ),
+            })}
           </p>
         )
       }
@@ -190,43 +211,50 @@ export function SignInConfirmationSentView({
   email,
   ...props
 }: SignInConfirmationSentViewProps) {
+  const t = useTranslations();
   return (
-    <EmailSentView {...props} title="Check your email">
+    <EmailSentView {...props} title={t("web.account.emailLink.checkYourEmail")}>
       <ReceiptAddress email={email} />
     </EmailSentView>
   );
 }
 
-const confirmation = {
+const confirmationKeys = {
   sign_up: {
-    title: "Confirm your email address",
-    lead: "Press Confirm to finish. The link works once.",
+    title: "web.account.emailLink.confirmSignUpTitle",
+    lead: "web.account.emailLink.confirmSignUpLead",
   },
   sign_in: {
-    title: "Confirm your sign-in",
-    lead: "Press Confirm to finish signing in. The link works once.",
+    title: "web.account.emailLink.confirmSignInTitle",
+    lead: "web.account.emailLink.confirmSignInLead",
   },
   recovery: {
-    title: "Set a new password",
-    lead: "Press Confirm to go on. The link works once.",
+    title: "web.account.emailLink.confirmRecoveryTitle",
+    lead: "web.account.emailLink.confirmRecoveryLead",
   },
   email_change: {
-    title: "Confirm your new email",
-    lead: "Press Confirm to go on. The link works once.",
+    title: "web.account.emailLink.confirmEmailChangeTitle",
+    lead: "web.account.emailLink.confirmEmailChangeLead",
   },
-};
+} as const satisfies Record<
+  string,
+  { title: WebMessageKey; lead: WebMessageKey }
+>;
 
 type NewAccountDraft = { name: string; password: string };
 
 export type ConfirmEmailLinkViewProps = {
-  kind: keyof typeof confirmation;
+  kind: keyof typeof confirmationKeys;
   /** Asks for the name and password of the account the link creates. */
   newAccount?: {
     email: string;
     rule?: string;
+    /** Hides the rule hint when the password error already states the same rule. */
+    ruleHidden?: boolean;
     /** The name kept across a refusal. */
     name?: string;
     errors?: Partial<NewAccountDraft>;
+    focusKey?: unknown;
     /** A new object for each answer that refused the password. */
     refused?: object;
   };
@@ -248,7 +276,8 @@ export function ConfirmEmailLinkView({
   controls,
   formAction,
 }: ConfirmEmailLinkViewProps) {
-  const { title, lead } = confirmation[kind];
+  const t = useTranslations();
+  const { title, lead } = confirmationKeys[kind];
   const formId = useId();
   const action = controls?.action ?? formAction;
   const [name, setName] = useState(newAccount?.name ?? "");
@@ -256,18 +285,15 @@ export function ConfirmEmailLinkView({
 
   return (
     <AccountFocused
-      title={title}
+      title={t(title)}
       titleSize={kind === "recovery" ? "headline" : "section"}
       description={
         <FocusedPageLead>
-          {newAccount ? (
-            <>
-              For <EmailAddress address={newAccount.email} />. Enter your name,
-              choose a password and press Confirm. The link works once.
-            </>
-          ) : (
-            lead
-          )}
+          {newAccount
+            ? t.rich("web.account.emailLink.confirmNewAccountLead", {
+                address: () => <EmailAddress address={newAccount.email} />,
+              })
+            : t(lead)}
         </FocusedPageLead>
       }
       actionLayout="stack"
@@ -277,7 +303,7 @@ export function ConfirmEmailLinkView({
           variant="primary"
           loading={busy}
           disabled={offline}
-          loadingLabel="Confirming…"
+          loadingLabel={t("web.account.emailLink.confirmLoading")}
           type={action || newAccount ? "submit" : "button"}
           form={action || newAccount ? formId : undefined}
           onClick={
@@ -289,7 +315,7 @@ export function ConfirmEmailLinkView({
                 }
           }
         >
-          Confirm
+          {t("web.account.emailLink.confirm")}
         </Button>
       }
     >
@@ -304,6 +330,7 @@ export function ConfirmEmailLinkView({
           id={formId}
           busy={busy || offline}
           errors={newAccount.errors}
+          focusKey={newAccount.focusKey}
           action={formAction}
           controls={controls}
           onSubmit={() => {
@@ -319,7 +346,7 @@ export function ConfirmEmailLinkView({
             hidden
           />
           <AccountTextField
-            label="Name"
+            label={t("web.account.emailLink.nameLabel")}
             name="name"
             autoComplete="name"
             value={name}
@@ -328,12 +355,13 @@ export function ConfirmEmailLinkView({
             readOnly={busy}
           />
           <AccountPasswordField
-            label="Password"
+            label={t("web.account.emailLink.passwordLabel")}
             autoComplete="new-password"
             value={password}
             onChange={setPassword}
             error={newAccount.errors?.password}
             hint={newAccount.rule}
+            hintHidden={newAccount.ruleHidden}
             readOnly={busy}
           />
         </AccountForm>
@@ -347,15 +375,22 @@ export type EmailChangeConfirmedViewProps = { confirmBoth?: boolean };
 export function EmailChangeConfirmedView({
   confirmBoth,
 }: EmailChangeConfirmedViewProps = {}) {
+  const t = useTranslations();
   return (
     <AccountFocused
-      title={confirmBoth ? "Confirm your new email" : "Your email is confirmed"}
+      title={t(
+        confirmBoth
+          ? "web.account.emailLink.confirmEmailChangeTitle"
+          : "web.account.emailLink.emailConfirmedTitle",
+      )}
       titleSize="section"
       description={
         <FocusedPageLead>
-          {confirmBoth
-            ? "Confirmed. Now open the link we sent to your other email address."
-            : "Your new email address is saved."}
+          {t(
+            confirmBoth
+              ? "web.account.emailLink.confirmOtherAddress"
+              : "web.account.emailLink.newEmailSaved",
+          )}
         </FocusedPageLead>
       }
     />
@@ -381,18 +416,19 @@ export function ExpiredEmailLinkView({
   continueHref,
   signInHref,
 }: ExpiredEmailLinkViewProps) {
+  const t = useTranslations();
   const lines = [
-    newerEmail && "If a newer email from us arrived, use its link.",
-    setupLink && "If you signed up with a setup link, open it again.",
+    newerEmail && t("web.account.emailLink.newerEmail"),
+    setupLink && t("web.account.emailLink.setupLinkAgain"),
   ].filter(Boolean) as string[];
   const [label, target] = continueHref
-    ? ["Continue", continueHref]
+    ? [t("web.account.emailLink.continue"), continueHref]
     : signInHref
-      ? ["Sign in", signInHref]
-      : ["Send a new link", href];
+      ? [t("web.account.emailLink.signIn"), signInHref]
+      : [t("web.account.emailLink.sendNewLink"), href];
   return (
     <AccountFocused
-      title="This link expired, or was used already"
+      title={t("web.account.emailLink.expiredTitle")}
       titleSize="section"
       description={
         lines.length > 0 ? <FocusedPageLead lines={lines} /> : undefined
@@ -428,17 +464,20 @@ export function SignUpUnfinishedView({
   forgotPasswordHref,
   signInHref,
 }: SignUpUnfinishedViewProps) {
+  const t = useTranslations();
   const lines = [
     sentence,
     passwordUnsaved &&
-      (forgotPasswordHref
-        ? "Choose Forgot password to set a password."
-        : "Try to sign in with the password you chose."),
+      t(
+        forgotPasswordHref
+          ? "web.account.emailLink.chooseForgotPassword"
+          : "web.account.emailLink.trySignInPassword",
+      ),
   ].filter(Boolean) as string[];
   const href = forgotPasswordHref ?? signInHref;
   return (
     <AccountFocused
-      title="Sign-up didn’t finish"
+      title={t("web.account.emailLink.unfinishedTitle")}
       titleSize="section"
       description={
         lines.length > 0 ? <FocusedPageLead lines={lines} /> : undefined
@@ -447,7 +486,11 @@ export function SignUpUnfinishedView({
       primaryAction={
         href && (
           <Button size="lg" variant="primary" render={<a href={href} />}>
-            {forgotPasswordHref ? "Forgot password" : "Sign in"}
+            {t(
+              forgotPasswordHref
+                ? "web.account.emailLink.forgotPassword"
+                : "web.account.emailLink.signIn",
+            )}
           </Button>
         )
       }
