@@ -17,6 +17,7 @@ use lorebay_core::{
     ActorChannel, Caller, Event, FactsReader, LogHandler, OrgRole, Position, TenantKind,
     get_space_join_prompt, moment_facts, read_events,
 };
+use lorebay_http::PageSizes;
 use lorebay_http::{ClientIp, ListenerKind};
 use lorebay_live::InProcessLiveBus;
 use lorebay_notifications::{
@@ -312,7 +313,7 @@ async fn produced_removal(harness: &InboxHarness, first: &Event) -> Result<(Even
     let spaces = lorebay_core::list_spaces(
         &harness.auth.library,
         &person,
-        lorebay_core::PageOptions::new(None, None)?,
+        lorebay_core::PageOptions::new(None, None, PageSizes::default())?,
         None,
     )
     .await?;

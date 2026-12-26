@@ -8,6 +8,7 @@ use chrono::TimeDelta;
 use futures_util::{FutureExt, future::BoxFuture};
 use lorebay_database::{Database, WriteError, is_database_timeout};
 use lorebay_jobs::{Job, JobContext, ProcessRole, RetentionJob, RunMode};
+use lorebay_storage::Settings as StorageSettings;
 use lorebay_storage::{
     BlobStore, DeletionLate, Erasure, ErasureCause, ErasureParts, ErasureRegistry, Location,
     LocationOwner, ObjectKind, OrphanScan, PurgeClass, PurgeJob, Root, Scope, ScopeKeys, ScopeKind,
@@ -99,6 +100,7 @@ async fn erased_scope_bytes_are_unreadable_then_purged() {
         fixture.db.runtime.clone(),
         fixture.db.provider(),
         fixture.clock.clone(),
+        &StorageSettings::default(),
     );
     let locations = stored_objects(&fixture, store.clone(), &scopes, &keys).await;
     let entry = fixture.erase(scopes[3], PurgeClass::Hour).await;
@@ -178,6 +180,7 @@ async fn orphan_scan_lists_only_storage_root() {
             fixture.registry.clone(),
             root,
             fixture.clock.clone(),
+            &StorageSettings::default(),
         );
         let runner = fixture.start(vec![Arc::new(scan.clone())]).await;
         timeout(TIMEOUT, observed.swept.notified()).await.unwrap();
@@ -271,6 +274,7 @@ async fn orphan_scan_keeps_bytes_a_row_names() {
         registry,
         Root::new("scan").unwrap(),
         fixture.clock.clone(),
+        &StorageSettings::default(),
     );
     let runner = fixture.start(vec![Arc::new(scan)]).await;
     timeout(TIMEOUT, observed.swept.notified()).await.unwrap();
@@ -424,7 +428,7 @@ async fn large_scope_splits_into_child_rows() {
         registry,
         fixture.clock.clone(),
         provider_meter(),
-        DeletionLate::default(),
+        (&StorageSettings::default(), DeletionLate::default()),
     );
     let second_worker = fixture.start(vec![Arc::new(second.clone())]).await;
     {
@@ -478,7 +482,7 @@ async fn overdue_purge_rows_alert() {
         fixture.registry.clone(),
         fixture.clock.clone(),
         provider.meter("storage-tests"),
-        DeletionLate::default(),
+        (&StorageSettings::default(), DeletionLate::default()),
     );
     let capture = LogCapture::new();
     let subscriber = capture.dispatch.clone();
@@ -538,6 +542,7 @@ async fn done_purge_rows_leave_with_retention() {
         fixture.registry.clone(),
         Root::new("retention").unwrap(),
         fixture.clock.clone(),
+        &StorageSettings::default(),
     );
     let runner = fixture
         .start(vec![
@@ -1023,6 +1028,7 @@ async fn assert_membership_failure_keeps_objects(
         registry,
         Root::new("scan").unwrap(),
         fixture.clock.clone(),
+        &StorageSettings::default(),
     );
     let runner = fixture.start(vec![Arc::new(scan)]).await;
     timeout(TIMEOUT, observed.swept.notified()).await.unwrap();

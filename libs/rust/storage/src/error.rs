@@ -38,7 +38,7 @@ pub enum StorageError {
     KeyFile { path: PathBuf, reason: String },
     #[error("the key provider refused the key")]
     KeyRefused(#[source] KeyProviderError),
-    /// `storage.keys_unavailable`; retry after 1 second for throttling, 5 otherwise.
+    /// `storage.keys_unavailable`; `retry_after` is the busy delay when throttled, else the outage one.
     #[error("storage.keys_unavailable")]
     KeysUnavailable {
         retry_after: Duration,

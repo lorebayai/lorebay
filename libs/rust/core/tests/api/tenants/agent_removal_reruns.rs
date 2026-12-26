@@ -1,5 +1,4 @@
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
 
 use anyhow::{Context, Result};
 use futures_util::FutureExt;
@@ -70,7 +69,7 @@ async fn times_out(fixture: &Fixture) -> Result<()> {
         let problem = error.problem().context("expected a problem")?;
         assert_eq!(
             (problem.code.code, problem.code.status, problem.retry_after),
-            ("server.timeout", 503, Some(Duration::from_secs(1))),
+            ("server.timeout", 503, None),
             "row {row}"
         );
         let asked = (spaces.slug.clone(), Some(spaces.a.clone()));

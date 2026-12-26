@@ -9,7 +9,8 @@ use lorebay_auth::{
 };
 use lorebay_core::RemovalConfirmation;
 use lorebay_core::StorageOrigin;
-use lorebay_http::{DEFAULT_WRITE_REPLAY, ListenerKind, TargetNamespace};
+use lorebay_http::{DEFAULT_WRITE_REPLAY, ListenerKind, PageSizes, TargetNamespace};
+use lorebay_storage::Settings as StorageSettings;
 use lorebay_types::Parts;
 use std::future::pending;
 use std::num::NonZeroU32;
@@ -310,7 +311,7 @@ async fn renamed_agent_keeps_task_and_roster_identity() -> Result<()> {
             &auth.library,
             &owner,
             &prompt.space.id,
-            PageOptions::new(None, None)?,
+            PageOptions::new(None, None, PageSizes::default())?,
             lorebay_core::SpaceMemberFilters::default(),
         )
         .await?;
@@ -3547,7 +3548,7 @@ async fn agent_host_request(
     let inbox = list_waiting_requests(
         library,
         caller,
-        PageOptions::new(None, None)?,
+        PageOptions::new(None, None, PageSizes::default())?,
         WaitingRequestFilters::default(),
         None,
     )
@@ -4187,7 +4188,7 @@ async fn rename_avoids_person_locks(
         &auth.library,
         owner,
         &prompt.space.id,
-        PageOptions::new(None, None)?,
+        PageOptions::new(None, None, PageSizes::default())?,
         lorebay_core::SpaceMemberFilters::default(),
     )
     .await?;
@@ -4296,7 +4297,7 @@ async fn removed_membership_refuses_rename(
         &auth.library,
         owner,
         &prompt.space.id,
-        PageOptions::new(None, None)?,
+        PageOptions::new(None, None, PageSizes::default())?,
         lorebay_core::SpaceMemberFilters::default(),
     )
     .await?;
@@ -7237,6 +7238,7 @@ async fn named_agent_write_limit_resets_next_minute_and_releases_on_rollback() -
                     .get::<Arc<dyn lorebay_storage::KeyProvider>>()
                     .context("key provider")?,
                 harness.clock.clone(),
+                &StorageSettings::default(),
             ),
             lorebay_storage::Root::new("lorebay")?,
         );
@@ -7462,7 +7464,10 @@ async fn purge_deleted_spaces(harness: &AuthHarness, db: &TestDatabase) -> Resul
         registry,
         lorebay_storage::Root::new("lorebay")?,
         harness.clock.clone(),
-        lorebay_storage::DeletionLate::default(),
+        (
+            &StorageSettings::default(),
+            lorebay_storage::DeletionLate::default(),
+        ),
     );
     let runner = JobRunner::start(db.runner_settings(harness.parts.clone()), jobs).await?;
     let pending = Query::select()

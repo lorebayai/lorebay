@@ -11,6 +11,7 @@ use lorebay_core::{
     remove_agent, remove_space_member, request_notifications_in, resolve_tenant_person_id,
     set_goal, withdraw_person_request,
 };
+use lorebay_http::PageSizes;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use uuid::Uuid;
@@ -60,14 +61,14 @@ async fn shows_member_details(fixture: &Fixture) -> anyhow::Result<()> {
         &fixture.state,
         &bob,
         SPACE,
-        PageOptions::new(None, None)?,
+        PageOptions::new(None, None, PageSizes::default())?,
         PersonRequestFilters::new(None, None)?,
     )
     .await?;
     let waiting = list_waiting_requests(
         &fixture.state,
         &fixture.person,
-        PageOptions::new(None, None)?,
+        PageOptions::new(None, None, PageSizes::default())?,
         WaitingRequestFilters::default(),
         None,
     )
@@ -343,7 +344,7 @@ async fn demotes_approver(fixture: &Fixture) -> anyhow::Result<()> {
     let owner = browser(&fixture.person);
     assert_resolved(&approve(&fixture.state, &owner, &id).await?);
     // The list caps an agent's role at its person's.
-    let page = PageOptions::new(None, None)?;
+    let page = PageOptions::new(None, None, PageSizes::default())?;
     let filters = SpaceMemberFilters::default();
     let listed = list_space_members(&fixture.state, &bob, SPACE, page, filters).await?;
     let demoted = listed
@@ -633,7 +634,7 @@ async fn assert_renamed_recipient(
         state,
         bob_agent,
         SPACE,
-        PageOptions::new(None, None)?,
+        PageOptions::new(None, None, PageSizes::default())?,
         filters,
     )
     .await?;
@@ -671,7 +672,7 @@ async fn assert_leave_effects(
         state,
         &fixture.person,
         SPACE,
-        PageOptions::new(None, None)?,
+        PageOptions::new(None, None, PageSizes::default())?,
         PersonRequestFilters::new(
             Some(PersonRequestStatus::Resolved),
             Some("old-carol".into()),
@@ -683,7 +684,7 @@ async fn assert_leave_effects(
         state,
         &fixture.person,
         SPACE,
-        PageOptions::new(None, None)?,
+        PageOptions::new(None, None, PageSizes::default())?,
         PersonRequestFilters::new(Some(PersonRequestStatus::Resolved), Some("@carol".into()))?,
     )
     .await?;

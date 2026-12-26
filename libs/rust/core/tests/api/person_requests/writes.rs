@@ -23,6 +23,7 @@ use lorebay_core::{
     remove_space_member, revise_person_request, roll_back_knowledge_entry, rule_knowledge,
     submit_person_request, submit_person_requests, withdraw_person_request,
 };
+use lorebay_http::PageSizes;
 use sea_orm::sea_query::{Alias, Asterisk, Expr, ExprTrait, Query};
 use sea_orm::{ConnectionTrait, TransactionTrait};
 use serde_json::{Value, json};
@@ -412,7 +413,7 @@ async fn assert_proposed_visibility(
             &fixture.agent,
             SPACE,
             lookup.clone(),
-            PageOptions::new(None, Some("invalid".into()))?
+            PageOptions::new(None, Some("invalid".into()), PageSizes::default())?
         )
         .await
         .unwrap_err()
@@ -2441,7 +2442,7 @@ async fn assert_ownerless_waiting(
     let page = lorebay_core::list_waiting_requests(
         &fixture.state,
         decider,
-        PageOptions::new(None, None)?,
+        PageOptions::new(None, None, PageSizes::default())?,
         lorebay_core::WaitingRequestFilters::default(),
         Some("UTC"),
     )
@@ -2460,7 +2461,7 @@ async fn assert_ownerless_waiting(
         let page = lorebay_core::list_waiting_requests(
             &fixture.state,
             excluded,
-            PageOptions::new(None, None)?,
+            PageOptions::new(None, None, PageSizes::default())?,
             lorebay_core::WaitingRequestFilters::default(),
             Some("UTC"),
         )

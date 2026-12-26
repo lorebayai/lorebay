@@ -4,7 +4,7 @@ use lorebay_jobs::Job;
 use lorebay_types::Clock;
 use opentelemetry::global;
 
-use crate::{BlobStore, DeletionLate, ErasureRegistry, OrphanScan, PurgeJob, Root};
+use crate::{BlobStore, DeletionLate, ErasureRegistry, OrphanScan, PurgeJob, Root, Settings};
 
 /// The purge job and the orphan scan over `root`, run by the server's work processes.
 pub fn jobs(
@@ -12,7 +12,7 @@ pub fn jobs(
     registry: ErasureRegistry,
     root: Root,
     clock: Arc<dyn Clock>,
-    late: DeletionLate,
+    (settings, late): (&Settings, DeletionLate),
 ) -> Vec<Arc<dyn Job>> {
     let meter = global::meter(METER_SCOPE);
     vec![
@@ -21,9 +21,9 @@ pub fn jobs(
             registry.clone(),
             clock.clone(),
             meter,
-            late,
+            (settings, late),
         )),
-        Arc::new(OrphanScan::new(store, registry, root, clock)),
+        Arc::new(OrphanScan::new(store, registry, root, clock, settings)),
     ]
 }
 

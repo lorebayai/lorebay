@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 use futures_util::future::BoxFuture;
@@ -94,6 +95,10 @@ pub(crate) fn library_state(
                 registry: parts
                     .get::<ErasureRegistry>()
                     .context("missing ErasureRegistry")?,
+                storage_timeout: parts
+                    .get::<lorebay_storage::Settings>()
+                    .context("missing storage Settings")?
+                    .storage_timeout,
             }))
             .build(),
     )
@@ -103,6 +108,7 @@ struct PersonalContextErasure {
     blobs: Arc<dyn BlobStore>,
     database: Database,
     registry: ErasureRegistry,
+    storage_timeout: Duration,
 }
 
 impl PersonalContextJournal for PersonalContextErasure {
@@ -112,7 +118,8 @@ impl PersonalContextJournal for PersonalContextErasure {
 
     fn journal<'a>(&'a self, record: &'a ErasureRecord) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
-            journal_entry(&self.database, self.blobs.as_ref(), record)
+            let store = self.blobs.as_ref();
+            journal_entry(&self.database, store, self.storage_timeout, record)
                 .await
                 .map_err(anyhow::Error::from)
         })
