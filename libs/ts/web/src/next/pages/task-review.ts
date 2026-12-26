@@ -171,6 +171,7 @@ export function mergeEarlierVerdicts(
       relayBy: item.relay?.sponsor.name,
       relayAttribution: item.relay?.attribution ?? undefined,
       voidedBy: item.voided_by ?? undefined,
+      ownParty: item.own_party,
       reason: item.reason ?? undefined,
       tag: item.tag ? returnTagLabel(t, item.tag) : undefined,
       declineReason: item.decline_reason
@@ -202,6 +203,8 @@ export interface CompletedReviewProjection {
     | "verdictRelayAttribution"
     | "verdictWords"
     | "verdictState"
+    | "verdictVersion"
+    | "verdictOwnParty"
     | "verdictDate"
     | "verdictTag"
     | "verdictDeclineReason"
@@ -352,6 +355,8 @@ export function projectCompletedReview(
         verdictRelayAttribution: standing?.relay?.attribution ?? undefined,
         verdictWords: Boolean(standing),
         verdictState: standing ? "accepted" : undefined,
+        verdictVersion: standing?.version,
+        verdictOwnParty: standing?.own_party,
         verdictDate: standing ? day(standing.at, clock) : undefined,
       },
     };
@@ -404,6 +409,7 @@ export function projectCompletedReview(
         verdictRelayAttribution: standing?.relay?.attribution ?? undefined,
         verdictWords: Boolean(standing),
         verdictState: standing ? "changes_requested" : undefined,
+        verdictVersion: standing?.version,
         verdictDate: standing ? when : undefined,
         verdictTag: standing ? tagLabel : undefined,
       },
@@ -443,6 +449,7 @@ export function projectCompletedReview(
         verdictRelayAttribution: standing?.relay?.attribution ?? undefined,
         verdictWords: Boolean(standing),
         verdictState: standing ? "declined" : undefined,
+        verdictVersion: standing?.version,
         verdictDate: standing ? day(standing.at, clock) : undefined,
         verdictDeclineReason: standing ? declineLabel : undefined,
         verdictDeclineOfKey: standing?.decline_of?.key,

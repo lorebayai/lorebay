@@ -94,15 +94,20 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
           <>
             {t.rich("web.tasks.taskReview.standingVerdictLine", {
               state: scene.verdictState,
+              version: scene.verdictVersion ?? view.version,
+              ownParty: scene.verdictOwnParty ? "yes" : "no",
+              name: statusName,
               date: scene.verdictDate ?? "",
               who: () => (
                 <VerdictName name={statusName} channel={verdictChannel} />
               ),
             })}
             {scene.verdictTag && ` · ${scene.verdictTag}`}
-            {scene.verdictDeclineReason && ` · ${scene.verdictDeclineReason}`}
-            {scene.verdictDeclineOfKey &&
-              ` · ${t("web.tasks.taskReview.duplicateOf", { key: scene.verdictDeclineOfKey })}`}
+            {scene.verdictDeclineOfKey
+              ? ` · ${t("web.tasks.taskReview.duplicateOf", { key: scene.verdictDeclineOfKey })}`
+              : scene.verdictDeclineReason
+                ? ` · ${scene.verdictDeclineReason}`
+                : null}
             {recordedReason && (
               <>
                 {" · "}

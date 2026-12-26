@@ -156,6 +156,7 @@ export interface EarlierVerdict {
   relayBy?: string;
   relayAttribution?: string;
   voidedBy?: { id: string; name: string };
+  ownParty?: boolean;
   reason?: string;
   tag?: string;
   declineReason?: string;

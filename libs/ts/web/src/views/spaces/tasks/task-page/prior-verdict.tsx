@@ -29,8 +29,7 @@ export function PriorVerdict({
     !structured &&
       t("web.tasks.taskPage.versionLabel", { version: record.version }),
     record.tag,
-    record.declineReason,
-    dup,
+    dup ?? record.declineReason,
     record.when,
     record.channel,
     record.relayAttribution,
@@ -43,23 +42,23 @@ export function PriorVerdict({
       <Mark name={record.who} />
       <span>
         {record.review && !takenBack ? (
-          <>
-            {t.rich("web.tasks.taskReview.priorVerdictLine", {
-              state: record.review,
-              version: record.version,
-              who: () => (
-                <VerdictName name={record.who} channel={record.channel} />
-              ),
-            })}
-            {record.reason && (
-              <>
-                {" · "}
-                <q>{record.reason}</q>
-              </>
-            )}
-          </>
+          t.rich("web.tasks.taskReview.priorVerdictLine", {
+            state: record.review,
+            version: record.version,
+            ownParty: record.ownParty ? "yes" : "no",
+            name: record.who,
+            who: () => (
+              <VerdictName name={record.who} channel={record.channel} />
+            ),
+          })
         ) : (
           <q>{record.words}</q>
+        )}
+        {record.reason && (
+          <>
+            {" · "}
+            <q>{record.reason}</q>
+          </>
         )}
         <small>
           {takenBack ? (

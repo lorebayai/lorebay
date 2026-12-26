@@ -287,6 +287,8 @@ export interface Scene {
   /** Standing verdict words formatted server-side (not quoted as free text). */
   verdictWords?: boolean;
   verdictState?: "accepted" | "changes_requested" | "declined";
+  verdictVersion?: number;
+  verdictOwnParty?: boolean;
   verdictDate?: string;
   verdictTag?: string;
   verdictDeclineReason?: string;
