@@ -20,6 +20,7 @@ import {
   DocumentContinuation,
   refusalNotice,
   refusedPassword,
+  useFieldWords,
   useHydrated,
 } from "../auth/auth-forms";
 import { deadLink, endedRecovery } from "../auth/recovery-refusals";
@@ -28,6 +29,7 @@ import { useAuthSubmission, useStripCode } from "../auth/use-auth-submission";
 import { InvalidAuthLink } from "./auth-confirm-client";
 import { networkResult } from "./network-result";
 
+/** Kept for story fixtures only; pages word this from the catalog. */
 export const endedSetupLink =
   "This setup link was used or has expired. Ask for a new one.";
 
@@ -98,7 +100,8 @@ export function NewPasswordClient({
       ? response.value
       : {
           ...response,
-          detail: t("web.account.newPassword.unconfirmed"),
+          detail: undefined,
+          messageKey: "web.account.newPassword.unconfirmed",
           key,
         };
   }
@@ -108,11 +111,12 @@ export function NewPasswordClient({
     hydrated && recovery ? submitRecovery : action,
     { stripCode: true },
   );
+  const errors = useFieldWords(result?.fields);
   if (result?.ok === false && result.code === "setup_link.ended")
     return (
       <SetupLinkRefused
         state="ended"
-        sentence={result.detail ?? endedSetupLink}
+        sentence={result.detail ?? t("web.account.setupLink.endedSentence")}
         signInHref={signInHref}
       />
     );
@@ -147,8 +151,10 @@ export function NewPasswordClient({
       />
       <NewPasswordView
         passwordRule={passwordRule}
-        error={result?.fields?.password}
-        confirm={recovery && { error: result?.fields?.confirm }}
+        passwordHintHidden={Boolean(result?.fields?.password?.isRule)}
+        error={errors?.password}
+        focusKey={result}
+        confirm={recovery && { error: errors?.confirm }}
         refused={refusedPassword(result)}
         notice={refusalNotice(result)}
         busy={pending}

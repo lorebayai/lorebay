@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { useState, type ReactNode } from "react";
 import {
   AccountAuthPanel,
@@ -18,6 +19,7 @@ import type { AccountEntry } from "../sign-up/entry-context";
 export type ForgotPasswordViewProps = {
   entry?: AccountEntry;
   error?: string;
+  focusKey?: unknown;
   notice?: AccountNotice;
   offline?: boolean;
   busy?: boolean;
@@ -32,6 +34,7 @@ export type ForgotPasswordViewProps = {
 export function ForgotPasswordView({
   entry,
   error,
+  focusKey,
   notice,
   offline,
   busy,
@@ -42,20 +45,22 @@ export function ForgotPasswordView({
   challenge,
   challengeField,
 }: ForgotPasswordViewProps) {
+  const t = useTranslations();
   const [email, setEmail] = useState(entry?.email ?? "");
   const currentEntry = { ...entry, email };
 
   return (
     <AccountAuthPanel
-      title="Forgot your password?"
+      title={t("web.account.forgotPassword.title")}
       errors={error}
+      focusKey={focusKey}
       controls={controls}
       challenge={challenge}
       notice={notice}
       offline={offline}
       busy={busy ? "submit" : undefined}
-      submitLabel="Send the link"
-      loadingLabel="Sending the link…"
+      submitLabel={t("web.account.forgotPassword.submit")}
+      loadingLabel={t("web.account.forgotPassword.loading")}
       onSubmit={() => {
         onSubmit(currentEntry);
       }}
@@ -72,13 +77,13 @@ export function ForgotPasswordView({
             }
             disabled={busy}
           >
-            Back to sign in
+            {t("web.account.forgotPassword.backToSignIn")}
           </AccountLink>
         )
       }
     >
       <AccountTextField
-        label="Email"
+        label={t("web.account.forgotPassword.emailLabel")}
         name="email"
         type="email"
         autoComplete="email"
@@ -105,16 +110,17 @@ export function RecoveryEmailSentView({
   signInHref,
   ...props
 }: RecoveryEmailSentViewProps) {
+  const t = useTranslations();
   return (
     <EmailSentView
       {...props}
-      title="If an account uses that address, a link is on its way."
+      title={t("web.account.forgotPassword.sentTitle")}
       after={
         signInHref !== null &&
         (signInHref || onSignIn) && (
           <p>
             <AccountLink href={signInHref} onClick={onSignIn}>
-              Back to sign in
+              {t("web.account.forgotPassword.backToSignIn")}
             </AccountLink>
           </p>
         )

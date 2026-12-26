@@ -6,9 +6,11 @@ import {
   FocusedPageLoading,
 } from "@lorebay/ui/focused-page";
 import { Seal } from "@lorebay/ui/seal";
-import { useId, type Ref } from "react";
+import { useTranslations } from "#translator";
+import { useId, type ReactNode, type Ref } from "react";
 
 import type { SpaceMemberRole } from "../../../../api/space-members";
+import type { WebMessageKey } from "../../../../../messages";
 import { EmailAddress } from "../../../../shell/dialog-parts";
 import {
   AccountAlert,
@@ -20,13 +22,13 @@ import {
 import { EmailSentView, type ResendEmail } from "../sign-up/email-link-view";
 import styles from "./setup-link-view.module.css";
 
-const roleLabels = {
-  admin: "Admin",
-  member: "Member",
-  owner: "Owner",
-  contributor: "Contributor",
-  viewer: "Viewer",
-};
+const roleLabelKeys = {
+  admin: "web.account.setupLink.roles.admin",
+  member: "web.account.setupLink.roles.member",
+  owner: "web.account.setupLink.roles.owner",
+  contributor: "web.account.setupLink.roles.contributor",
+  viewer: "web.account.setupLink.roles.viewer",
+} as const satisfies Record<string, WebMessageKey>;
 
 export type SetupLinkSpace = {
   id: string;
@@ -77,7 +79,12 @@ export type SetupLinkViewProps =
       notice?: AccountNotice;
       offline?: boolean;
     })
-  | { state: "already_in"; organization: string; message: string; href: string }
+  | {
+      state: "already_in";
+      organization: string;
+      message: ReactNode;
+      href: string;
+    }
   | (SetupLinkRefusal & { signInHref?: string })
   | { state: "loading" };
 
@@ -87,10 +94,11 @@ export type SetupLinkRefusal = {
 };
 
 function SpaceName({ space }: { space: SetupLinkSpace }) {
+  const t = useTranslations();
   return (
     <span className={styles.spaceDetails}>
       <bdi>{space.name}</bdi>
-      <span className={styles.role}>{roleLabels[space.role]}</span>
+      <span className={styles.role}>{t(roleLabelKeys[space.role])}</span>
     </span>
   );
 }
@@ -107,11 +115,14 @@ function JoinOffer({
   offline,
   refresh,
 }: Extract<SetupLinkViewProps, { state: "offer" }>) {
+  const t = useTranslations();
   const formId = useId();
   const spacesTitle = useId();
   return (
     <AccountFocused
-      title={`Join ${offer.organization}`}
+      title={t.rich("web.account.setupLink.joinTitle", {
+        org: () => <bdi>{offer.organization}</bdi>,
+      })}
       actionLayout="stack"
       primaryAction={
         <Button
@@ -122,10 +133,18 @@ function JoinOffer({
           size="lg"
           variant="primary"
           loading={busy}
-          loadingLabel={refresh ? "Checking…" : "Joining…"}
+          loadingLabel={t(
+            refresh
+              ? "web.account.setupLink.checking"
+              : "web.account.setupLink.joining",
+          )}
           disabled={offline}
         >
-          {refresh ? "Check again" : "Accept"}
+          {t(
+            refresh
+              ? "web.account.setupLink.checkAgain"
+              : "web.account.setupLink.accept",
+          )}
         </Button>
       }
     >
@@ -139,18 +158,23 @@ function JoinOffer({
         <AccountAlert notice={notice} offline={offline} ref={noticeRef} />
         <FocusedPageFacts
           rows={[
-            ["Role", roleLabels[offer.role]],
-            ["Expires", offer.expires],
+            [t("web.account.setupLink.role"), t(roleLabelKeys[offer.role])],
+            [t("web.account.setupLink.expires"), offer.expires],
             ...(offer.email
               ? ([
-                  ["Signed in as", <EmailAddress address={offer.email} />],
+                  [
+                    t("web.account.setupLink.signedInAs"),
+                    <EmailAddress address={offer.email} />,
+                  ],
                 ] as const)
               : []),
           ]}
         />
         {offer.spaces && offer.spaces.length > 0 && (
           <section className={styles.spaces} aria-labelledby={spacesTitle}>
-            <h2 id={spacesTitle}>Included spaces</h2>
+            <h2 id={spacesTitle}>
+              {t("web.account.setupLink.includedSpaces")}
+            </h2>
             <ul role="list">
               {offer.spaces.map((space) => (
                 <li key={space.id}>
@@ -162,7 +186,7 @@ function JoinOffer({
         )}
         {offer.openSpaces && offer.openSpaces.length > 0 && (
           <fieldset className={styles.spaces} disabled={busy || offline}>
-            <legend>Open spaces</legend>
+            <legend>{t("web.account.setupLink.openSpaces")}</legend>
             {offer.openSpaces.map((space) => {
               const checked = selected.includes(space.id);
               return (
@@ -214,6 +238,7 @@ function AnotherAddress({
   noticeRef,
   offline,
 }: Extract<SetupLinkViewProps, { state: "another_address" }>) {
+  const t = useTranslations();
   const confirmForm = useId();
   const switchForm = useId();
   const switchButton = (
@@ -224,12 +249,12 @@ function AnotherAddress({
       variant={controls ? "secondary" : "primary"}
       disabled={busy || switching || offline}
     >
-      Switch account
+      {t("web.account.setupLink.switchAccount")}
     </Button>
   );
   return (
     <AccountFocused
-      title="This setup link is for another address"
+      title={t("web.account.setupLink.anotherAddressTitle")}
       titleSize="section"
       actionLayout="stack"
       description={
@@ -237,16 +262,16 @@ function AnotherAddress({
           lines={[
             ...(email
               ? [
-                  <>
-                    You’re signed in as <EmailAddress address={email} />.
-                  </>,
+                  t.rich("web.account.setupLink.anotherAddressSignedIn", {
+                    address: () => <EmailAddress address={email} />,
+                  }),
                 ]
               : []),
             ...(controls
-              ? ["Send a confirm link to the address this setup link names."]
+              ? [t("web.account.setupLink.anotherAddressSend")]
               : notice
                 ? []
-                : ["Email is unavailable on this server."]),
+                : [t("web.account.setupLink.emailUnavailable")]),
           ]}
         />
       }
@@ -258,10 +283,10 @@ function AnotherAddress({
             size="lg"
             variant="primary"
             loading={busy}
-            loadingLabel="Sending the link…"
+            loadingLabel={t("web.account.setupLink.sendingLink")}
             disabled={switching || offline}
           >
-            Send a confirm link
+            {t("web.account.setupLink.sendConfirmLink")}
           </Button>
         ) : (
           switchButton
@@ -284,11 +309,12 @@ function ConfirmSent({
   switchAccount,
   switching,
 }: Extract<SetupLinkViewProps, { state: "confirm_sent" }>) {
+  const t = useTranslations();
   const resendForm = useId();
   const switchForm = useId();
   return (
     <EmailSentView
-      title="Check your email"
+      title={t("web.account.emailLink.checkYourEmail")}
       resend={
         offline
           ? undefined
@@ -313,13 +339,13 @@ function ConfirmSent({
             form={switchForm}
             disabled={status === "sending" || switching || offline}
           >
-            Switch account
+            {t("web.account.setupLink.switchAccount")}
           </AccountLink>
         </p>
       }
     >
       <FocusedPageLead>
-        If the link is still available, a confirm link is on its way.
+        {t("web.account.setupLink.confirmSentLead")}
       </FocusedPageLead>
     </EmailSentView>
   );
@@ -339,13 +365,14 @@ function ConfirmForm({
   );
 }
 
-const refusalTitles = {
-  ended: "This setup link has ended",
-  not_offered: "Setup links are unavailable",
-  personal_namespace: "This namespace can’t be joined",
-};
+const refusalTitleKeys = {
+  ended: "web.account.setupLink.refusalEnded",
+  not_offered: "web.account.setupLink.refusalNotOffered",
+  personal_namespace: "web.account.setupLink.refusalPersonalNamespace",
+} as const satisfies Record<SetupLinkRefusal["state"], WebMessageKey>;
 
 export function SetupLinkView(props: SetupLinkViewProps) {
+  const t = useTranslations();
   switch (props.state) {
     case "offer":
       return <JoinOffer {...props} />;
@@ -365,7 +392,9 @@ export function SetupLinkView(props: SetupLinkViewProps) {
               variant="primary"
               render={<a href={props.href} />}
             >
-              Open {props.organization}
+              {t.rich("web.account.setupLink.openOrg", {
+                org: () => <bdi>{props.organization}</bdi>,
+              })}
             </Button>
           }
         />
@@ -375,7 +404,7 @@ export function SetupLinkView(props: SetupLinkViewProps) {
     case "personal_namespace":
       return (
         <AccountFocused
-          title={refusalTitles[props.state]}
+          title={t(refusalTitleKeys[props.state])}
           titleSize="section"
           actionLayout="stack"
           description={
@@ -390,7 +419,7 @@ export function SetupLinkView(props: SetupLinkViewProps) {
                 variant="primary"
                 render={<a href={props.signInHref} />}
               >
-                Sign in
+                {t("web.account.setupLink.signIn")}
               </Button>
             )
           }
@@ -398,7 +427,10 @@ export function SetupLinkView(props: SetupLinkViewProps) {
       );
     case "loading":
       return (
-        <FocusedPageLoading label="Loading the setup link…" shape="moment" />
+        <FocusedPageLoading
+          label={t("web.account.setupLink.loading")}
+          shape="moment"
+        />
       );
   }
 }
