@@ -213,6 +213,7 @@ async fn sign_up_sends_a_confirmation_link() {
     .await;
     let discovery = answer(server.request(Method::GET, "/v1/discovery"), StatusCode::OK).await;
     assert_eq!(discovery["capabilities"]["sign_up"], "open");
+    assert_eq!(signup["outcome"], "done");
     assert_eq!(signup["email_confirmation"], "link_sent");
     assert!(signup["session"].is_null());
     assert_eq!(
@@ -387,6 +388,7 @@ async fn setup_link_sign_up_confirms_an_unnamed_address() {
     .await;
     let first = code(&server.mail(1).await);
     let signup = server.setup(None, "alice").await;
+    assert_eq!(signup["outcome"], "done");
     assert!(signup["session"].is_object());
     assert_eq!(signup["email_confirmation"], "link_sent");
     server

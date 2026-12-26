@@ -9,8 +9,8 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use lorebay_core::{TenantError, TenantKind, TenantSlug, tenant_slug_availability};
 use lorebay_database::begin_read;
 use lorebay_http::{
-    ClientIp, RequestLanguage, check_idempotency_headers, feature_unsupported, malformed,
-    validation_failed,
+    ClientIp, RequestLanguage, WriteOutcome, check_idempotency_headers, feature_unsupported,
+    malformed, validation_failed,
 };
 use lorebay_messages::{Message, message};
 use lorebay_problem::{InvalidField, Problem, ProblemDocument};
@@ -21,7 +21,7 @@ use serde_json::value::RawValue;
 use tokio::time::Instant;
 use utoipa::ToSchema;
 
-use super::sessions::{CreateSessionResponse, device_headers};
+use super::sessions::{CreatedAccountSession, device_headers};
 use crate::PasswordSettings;
 use crate::bot_check::verify_bot_check;
 use crate::database_accounts::{
@@ -73,13 +73,14 @@ struct SignUpChallenge {
 
 #[derive(Serialize, ToSchema)]
 struct CreateAccountResponse {
+    outcome: WriteOutcome,
     email: String,
     email_confirmation: EmailConfirmation,
     #[schema(value_type = String)]
     sign_up: Secret<String>,
     #[serde(flatten)]
     #[serde(skip_serializing_if = "Option::is_none")]
-    session: Option<CreateSessionResponse>,
+    session: Option<CreatedAccountSession>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -177,13 +178,14 @@ pub(crate) async fn create(
 fn account_created(
     email: String,
     receipt: String,
-    session: Option<CreateSessionResponse>,
+    session: Option<CreatedAccountSession>,
     confirmation: bool,
 ) -> Response {
     (
         StatusCode::CREATED,
         no_store_headers(),
         Json(CreateAccountResponse {
+            outcome: WriteOutcome::Done,
             email,
             email_confirmation: if confirmation {
                 EmailConfirmation::LinkSent

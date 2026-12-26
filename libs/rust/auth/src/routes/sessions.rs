@@ -166,6 +166,29 @@ impl From<SessionCreated> for SignedInSession {
     }
 }
 
+/// The session a setup code signs in, nested under `session` for account creation.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct CreatedAccountSession {
+    session: SessionSummary,
+    #[schema(value_type = String)]
+    access_token: Secret<String>,
+    #[schema(value_type = String)]
+    refresh_token: Secret<String>,
+    expires_at: ApiTime,
+}
+
+impl From<SessionCreated> for CreatedAccountSession {
+    fn from(created: SessionCreated) -> Self {
+        Self::builder()
+            .session(session_summary(&created))
+            .access_token(created.access_token)
+            .refresh_token(created.refresh_token)
+            .expires_at(created.expires_at)
+            .build()
+    }
+}
+
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct SessionSummary {
