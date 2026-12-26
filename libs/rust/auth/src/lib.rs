@@ -1,5 +1,6 @@
 //! Accounts, sign-in, sessions, tokens and the OAuth server.
 
+pub use account_mail::*;
 pub use account_store::*;
 pub use bot_check::*;
 pub use browser_session::*;
@@ -81,6 +82,7 @@ pub use state::*;
 pub use tenant_rows_purge::tenant_purge_functions;
 pub use token_verifier::*;
 
+mod account_mail;
 mod account_store;
 mod bot_check;
 mod browser_session;

@@ -8,6 +8,7 @@ use super::events::{AccountEvent, AccountEventKind, append_account_event};
 use super::{AccountInbound, InboundError};
 use crate::domain::account::account_scoped_record;
 use crate::domain::account_deletion::refuse_inactive_account;
+use crate::domain::account_link::{self, RECOVERY};
 use crate::domain::write::{PreparedWrite, finish_write};
 use crate::entity::account;
 use crate::previous_email::keep_previous_account_address;
@@ -89,6 +90,8 @@ impl AccountInbound {
         if same_address && account.email_verified_at.is_some() {
             return Ok(PreparedWrite::empty(()));
         }
+
+        account_link::end_in(transaction, account_id, &[RECOVERY]).await?;
 
         let previous = account
             .email

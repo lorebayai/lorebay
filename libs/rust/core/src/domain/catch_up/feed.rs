@@ -72,7 +72,7 @@ pub enum FeedError {
     Invalid(&'static str, Message),
     #[error("{}", self.message().english())]
     NotFound,
-    #[error("lorebay feed runs only as a person. Ask {0} to run it from their own CLI sign-in.")]
+    #[error("lorebay feed runs only as a person. {0} reads the Feed in Lorebay's web.")]
     PersonOnly(String),
     #[error("{}", self.message().english())]
     SeenStateUnsupported,

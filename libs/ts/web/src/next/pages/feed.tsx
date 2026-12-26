@@ -170,6 +170,6 @@ async function FeedPage({
 }
 
 export default withAreas(
-  ["agents", "catchUp", "ui.files", "requests", "spaces"],
+  ["agents", "web.catchUp", "ui.files", "requests", "spaces"],
   FeedPage,
 );

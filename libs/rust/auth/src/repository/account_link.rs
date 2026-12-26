@@ -1,0 +1,52 @@
+use sea_orm::prelude::DateTimeWithTimeZone;
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, IntoActiveModel,
+    QueryFilter,
+};
+use typed_builder::TypedBuilder;
+use uuid::Uuid;
+
+use crate::entity::account_link::{Column, Entity, Model};
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct AccountLinkRepository<'a, C> {
+    pub connection: &'a C,
+}
+
+impl<C: ConnectionTrait> AccountLinkRepository<'_, C> {
+    pub async fn by_hash(&self, purpose: &str, hash: &str) -> Result<Option<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::Purpose.eq(purpose))
+            .filter(Column::CodeHash.eq(hash))
+            .one(self.connection)
+            .await
+    }
+
+    pub async fn replace(&self, model: Model) -> Result<(), DbErr> {
+        self.end(model.account_id, &[&model.purpose]).await?;
+        model.into_active_model().insert(self.connection).await?;
+        Ok(())
+    }
+
+    pub async fn take(&self, model: &Model, now: DateTimeWithTimeZone) -> Result<bool, DbErr> {
+        Ok(Entity::delete_many()
+            .filter(Column::AccountId.eq(model.account_id))
+            .filter(Column::Purpose.eq(&model.purpose))
+            .filter(Column::CodeHash.eq(&model.code_hash))
+            .filter(Column::ExpiresAt.gt(now))
+            .exec(self.connection)
+            .await?
+            .rows_affected
+            == 1)
+    }
+
+    pub async fn end(&self, account: Uuid, purposes: &[&str]) -> Result<(), DbErr> {
+        Entity::delete_many()
+            .filter(Column::AccountId.eq(account))
+            .filter(Column::Purpose.is_in(purposes.iter().copied()))
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
+}

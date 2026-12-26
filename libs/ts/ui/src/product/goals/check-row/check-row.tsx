@@ -48,13 +48,13 @@ function deciderWords(
 ) {
   const bdi = (chunks: ReactNode) => <bdi>{chunks}</bdi>;
   return inPlaceOf
-    ? t.rich("ui.goals.checkRow.deciderInPlace", {
+    ? t.rich("ui.goalChecks.checkRow.deciderInPlace", {
         decider,
         name: inPlaceOf.name,
         reason: inPlaceOf.reason,
         v: bdi,
       })
-    : t.rich("ui.goals.checkRow.decider", { decider, v: bdi });
+    : t.rich("ui.goalChecks.checkRow.decider", { decider, v: bdi });
 }
 
 export type CheckRowProps = Omit<
@@ -125,12 +125,12 @@ export function CheckRow({
           <span className={styles.metadata}>
             {demoCopy && (
               <span className={styles.tag}>
-                {t("ui.goals.checkRow.demoCopy")}
+                {t("ui.goalChecks.checkRow.demoCopy")}
               </span>
             )}
             {kind?.type === "target" && (
               <span className={styles.tag}>
-                {t("ui.goals.checkRow.target")}
+                {t("ui.goalChecks.checkRow.target")}
               </span>
             )}
             {kind?.type === "judgment" && (
@@ -176,7 +176,7 @@ export function CheckRow({
                 aria-controls={findingForm ? formId : undefined}
                 onClick={onCheck}
               >
-                {checkLabel ?? t("ui.goals.checkRow.checkThis")}
+                {checkLabel ?? t("ui.goalChecks.checkRow.checkThis")}
               </Button>
             )
           )}
@@ -189,7 +189,7 @@ export function CheckRow({
         <CollapsiblePanel className={styles.panel} keepMounted>
           <div className={styles.details}>
             <p className={styles.proof}>
-              {t.rich("ui.goals.checkRow.proof", {
+              {t.rich("ui.goalChecks.checkRow.proof", {
                 proof,
                 strong: (chunks) => <strong>{chunks}</strong>,
                 v: (chunks) => <bdi>{chunks}</bdi>,
@@ -204,7 +204,7 @@ export function CheckRow({
               />
             ) : (
               <div className={styles.well}>
-                <p>{finding?.text ?? t("ui.goals.checkRow.noFinding")}</p>
+                <p>{finding?.text ?? t("ui.goalChecks.checkRow.noFinding")}</p>
                 {evidence && (
                   <Link className={styles.evidence} href={evidence.href}>
                     <Icon icon={LinkIcon} className={styles.evidenceMark} />

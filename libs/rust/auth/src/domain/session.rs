@@ -4,7 +4,7 @@ use std::time::Duration;
 use anyhow::{Context, anyhow};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use chrono::DateTime;
+use chrono::{DateTime, Utc};
 use lorebay_core::{CallerError, WriteOperation};
 use lorebay_http::ApiTime;
 use lorebay_http::IdempotencyError;
@@ -19,11 +19,13 @@ use uuid::Uuid;
 use super::access::AccessError;
 use super::account::account_scoped_record;
 use super::account_deletion::refuse_deleted_account;
+use super::account_link;
 use super::person_sign_in::{
     LoginError, PasswordAge, PasswordAttemptError, check_password_attempt, holds_passwords,
     issue_tokens, new_refresh_token, token_audiences,
 };
 use super::primary_key;
+use super::recovery_proof::{self, RecoveryProof};
 use super::stored::{millis, stored_time};
 use super::token::{TokenKind, TokenSubject};
 use super::write::{PreparedWrite, finish_write};
@@ -119,7 +121,24 @@ pub(crate) struct PasswordSessionInput<'a> {
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+pub(crate) struct SessionStart<'a> {
+    #[builder(default = "password")]
+    pub method: &'static str,
+    #[builder(default = None)]
+    pub recovery: Option<RecoveryProof>,
+    #[builder(default = None)]
+    pub challenge: Option<&'a Secret<&'a str>>,
+    #[builder(default = None)]
+    pub request_link: Option<&'a str>,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct SessionCreated {
+    #[builder(default = "password".into())]
+    pub method: String,
+    #[builder(default = None)]
+    pub recovery: Option<RecoveryProof>,
     pub access_token: Secret<String>,
     pub expires_at: ApiTime,
     pub new_device: bool,
@@ -202,7 +221,10 @@ pub(crate) async fn create_password_session(
                 &transaction,
                 account_id,
                 &device,
-                (challenge, input.request_link),
+                SessionStart::builder()
+                    .challenge(challenge)
+                    .request_link(input.request_link)
+                    .build(),
             )
             .await
         }
@@ -222,6 +244,42 @@ pub(crate) async fn create_password_session(
         .await
         .map_err(rate_limit_unavailable)?;
     Ok(created)
+}
+
+pub(crate) async fn create_recovery_session(
+    state: &AuthState,
+    code: &Secret<String>,
+    device: &DeviceHeaders<'_>,
+) -> Result<SessionCreated, SessionError> {
+    let tx = state.database.begin_write().await?;
+    let result = recovery_in(state, &tx, code, device).await;
+    finish_write(&state.library, tx, result, "recovery session creation").await
+}
+
+async fn recovery_in(
+    state: &AuthState,
+    tx: &DatabaseTransaction,
+    code: &Secret<String>,
+    device: &DeviceHeaders<'_>,
+) -> Result<PreparedWrite<SessionCreated>, SessionError> {
+    let now = DateTime::<Utc>::from(state.clock.now());
+    let link = account_link::take_in(tx, &state.identity.hash_key, code, now)
+        .await?
+        .ok_or(SessionError::NotFound)?;
+    let proof = recovery_proof::mint(&state.identity.hash_key, link.expires_at.to_utc())
+        .map_err(anyhow::Error::from)?;
+    let start = SessionStart::builder()
+        .method("recovery")
+        .recovery(Some(proof))
+        .build();
+    let created = write_session_and_device(state, tx, link.account_id, device, start).await?;
+    let record = account_scoped_record(
+        WriteOperation::CreateSession,
+        link.account_id,
+        "session",
+        created.session_id,
+    );
+    Ok(PreparedWrite::records(created, vec![record]))
 }
 
 /// Clears the failed password sign-ins counted against a client address.
@@ -280,7 +338,7 @@ pub(crate) async fn write_session_and_device(
     transaction: &DatabaseTransaction,
     account_id: Uuid,
     headers: &DeviceHeaders<'_>,
-    (challenge, request_link): (Option<&Secret<&str>>, Option<&str>),
+    start: SessionStart<'_>,
 ) -> Result<SessionCreated, SessionError> {
     let accounts = AccountRepository::builder().connection(transaction).build();
     let account = accounts
@@ -301,12 +359,14 @@ pub(crate) async fn write_session_and_device(
         .signed_in_at(signed_in_at)
         .build();
     let (device_hash, new_device) = record_device(transaction, &device).await?;
-    let created = build_session_created(state, session_id, account.id, new_device, now)?;
+    let mut created = build_session_created(state, session_id, account.id, new_device, now)?;
+    created.method = start.method.into();
+    created.recovery = start.recovery;
     let fresh_challenge = bind_challenge(
         transaction,
         &state.identity.hash_key,
         account.id,
-        challenge,
+        start.challenge,
         FreshProof::Password(signed_in_at.timestamp()),
     )
     .await?;
@@ -317,7 +377,7 @@ pub(crate) async fn write_session_and_device(
         &created,
         (
             fresh_challenge,
-            request_link,
+            start.request_link,
             state.settings.browser_use_at(now),
         ),
     )
@@ -350,7 +410,7 @@ async fn insert_password_session(
         .insert(session::ActiveModel {
             id: Set(created.session_id),
             account_id: Set(account_id),
-            method: Set("password".to_owned()),
+            method: Set(created.method.clone()),
             device_hash: Set(device_hash),
             new_device: Set(created.new_device),
             signed_in_at: Set(signed_in_at),
@@ -359,12 +419,15 @@ async fn insert_password_session(
             end_reason: Set(None),
             second_step_passed_at: Set(None),
             outside_session: Set(None),
-            qualifying_signed_in_at: Set(Some(signed_in_at)),
-            qualifying_method: Set(Some("password".to_owned())),
+            qualifying_signed_in_at: Set((created.method == "password").then_some(signed_in_at)),
+            qualifying_method: Set((created.method == "password").then(|| "password".to_owned())),
             fresh_challenge: Set(fresh_challenge),
             refresh_token_hash: Set(Some(sha256_hex(created.refresh_token.expose()))),
-            recovery_hash: Set(None),
-            recovery_expires_at: Set(None),
+            recovery_hash: Set(created.recovery.as_ref().map(|proof| proof.hash.clone())),
+            recovery_expires_at: Set(created
+                .recovery
+                .as_ref()
+                .map(|proof| proof.expires_at.fixed_offset())),
             recovery_key: Set(None),
             request_link: Set(request_link.map(str::to_owned)),
         })

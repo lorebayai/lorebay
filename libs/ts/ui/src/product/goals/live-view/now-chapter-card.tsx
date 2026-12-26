@@ -51,10 +51,11 @@ export function NowChapterCard({
         <div className={css.nowHead}>
           {onOpen && (
             <button type="button" className={css.nowLabel} onClick={onOpen}>
-              {label ?? t("ui.goals.nowCard.now")} <Icon icon={ChevronRight} />
+              {label ?? t("ui.goalLive.nowCard.now")}{" "}
+              <Icon icon={ChevronRight} />
               {taskCheckpoint?.incoming && (
                 <span className={css.checkpointNew}>
-                  {t("ui.goals.nowCard.new")}
+                  {t("ui.goalLive.nowCard.new")}
                 </span>
               )}
             </button>
@@ -71,7 +72,7 @@ export function NowChapterCard({
       {children}
       {more && (
         <button type="button" className={css.smallMore} onClick={more.open}>
-          {t("ui.goals.nowCard.more", { count: more.count })}{" "}
+          {t("ui.goalLive.nowCard.more", { count: more.count })}{" "}
           <Icon icon={ChevronRight} />
         </button>
       )}

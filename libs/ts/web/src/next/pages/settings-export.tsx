@@ -47,4 +47,4 @@ async function SettingsExportPage() {
   return renderExportPage(address, title, await readSettingsExport(address));
 }
 
-export default withAreas(["account", "dataExport"], SettingsExportPage);
+export default withAreas(["web.dataExport"], SettingsExportPage);
