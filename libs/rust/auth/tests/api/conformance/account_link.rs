@@ -104,6 +104,12 @@ async fn ask(
     Ok((status, response_json(response, status).await?))
 }
 
+fn link_code(answer: &Value) -> Result<String> {
+    let url = Url::parse(answer["setup_link"]["url"].as_str().context("setup link")?)?;
+    let (_, code) = url.query_pairs().next().context("code")?;
+    Ok(code.into_owned())
+}
+
 async fn profile_status(driver: &IdentityDriver, bearer: &str) -> Result<StatusCode> {
     let request = auth_request(
         driver.state(),
@@ -171,8 +177,7 @@ async fn create_setup_link_resets_sign_in_and_keeps_agents() -> Result<()> {
         let (_, _, answer) = confirmed(driver, "alice", &person).await?;
 
         assert_eq!(answer["account"]["username"], "bob");
-        let url = Url::parse(answer["setup_link"]["url"].as_str().context("url")?)?;
-        let (_, code) = url.query_pairs().next().context("code")?;
+        let code = link_code(&answer)?;
         assert_eq!(account(driver, "bob").await?, None);
         for ended in [token(&browser)?, token(&cli)?] {
             assert_eq!(
@@ -197,7 +202,7 @@ async fn create_setup_link_resets_sign_in_and_keeps_agents() -> Result<()> {
         let actors: Vec<_> = actors.map(|actor| actor.map(|one| one.person_id)).collect();
         assert_eq!(actors, [Some(server.alice_person)]);
         assert!(given[0].metadata["setup_link"].is_string());
-        assert!(!serde_json::to_string(&given)?.contains(code.as_ref()));
+        assert!(!serde_json::to_string(&given)?.contains(&code));
         Ok(())
     })
     .await
@@ -281,6 +286,25 @@ async fn create_setup_link_returns_person_only_when_agent_calls() -> Result<()> 
         assert_eq!(status, StatusCode::FORBIDDEN);
         assert_eq!(refusal["code"], "setup_link.person_only");
         assert_eq!(account(driver, "bob").await?, Some(server.bob));
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn create_setup_link_ends_earlier_link() -> Result<()> {
+    make_database(async |driver| {
+        let server = Server::new(driver).await?;
+        let person = server.add_bob(driver).await?;
+        let (_, _, first) = confirmed(driver, "alice", &person).await?;
+
+        confirmed(driver, "alice", &person).await?;
+
+        let state = driver.state_releasing(&["sign_in"])?;
+        let path = format!("/me/setup-links/by-code?code={}", link_code(&first)?);
+        let response = auth_request(&state, Method::GET, &path, Value::Null, None).await?;
+        let read = response_json(response, StatusCode::CONFLICT).await?;
+        assert_eq!(read["code"], "setup_link.ended");
         Ok(())
     })
     .await
