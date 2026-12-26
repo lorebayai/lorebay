@@ -13,7 +13,7 @@ use crate::helpers::{
     create_entry, create_task, knowledge_context, show_entry, show_person_request, space_path,
     terminal, terminal_answer,
 };
-use crate::network::{LOSE_REQUEST_WRITE, Proxy};
+use crate::network::{LOSE_KNOWLEDGE_WRITE, LOSE_REQUEST_WRITE, Proxy};
 
 /// A space where Harbor asks and Juno records its person's words.
 struct Team<'a> {
@@ -241,11 +241,52 @@ async fn request_not_me_asks_before_taking_back_a_knowledge_approval() {
 
 #[tokio::test]
 async fn request_not_me_refuses_another_runs_confirmed_knowledge_version() {
+    let proxy = Proxy::start().await;
+    proxy.login().await;
+    let server = &proxy.server;
+    let space = create(server, "Team").await;
+    let team = Team::new(server, space).await;
+    let (entry, key) = team.relayed_approval().await;
+    let args = ["request", "not-me", &key, "--space", &team.space, "--json"];
+    let (mut first, mut keyboard, mut shown) = asking(server, &args).await;
+    let path = format!("knowledge/{entry}/not-me");
+    let input = json!({"version":2,"confirm":true});
+    team.post(&server.credentials(), &path, input).await;
+    let pending = team.shown(&key).await;
+    team.approve(&team.juno, &pending, Some("Approve the change again."))
+        .await;
+    assert_eq!(show_entry(server, &team.space, &entry).await["version"], 4);
+
+    let (mut other, mut answer, _preview) = asking(server, &args).await;
+    proxy.fault.store(LOSE_KNOWLEDGE_WRITE, Ordering::SeqCst);
+    answer.write_all(b"y\n").unwrap();
+    let lost = timeout(WAIT, other.wait()).await.unwrap().unwrap();
+    assert_eq!(lost.code(), Some(8));
+    let current = show_entry(server, &team.space, &entry).await;
+    assert_eq!(current["version"], 5);
+    keyboard.write_all(b"y\n").unwrap();
+    let status = timeout(WAIT, first.wait()).await.unwrap().unwrap();
+
+    assert_eq!(status.code(), Some(1));
+    let refused = timeout(WAIT, shown.next_line()).await.unwrap().unwrap();
+    let refused: Value = serde_json::from_str(&refused.unwrap()).unwrap();
+    assert_eq!(refused["code"], "cli.credentials");
+    assert_eq!(
+        refused["detail"],
+        "Another run of this command is changing something else, so nothing was sent. Run it again."
+    );
+    assert_eq!(show_entry(server, &team.space, &entry).await, current);
+    assert_success(&server.run(&args).await);
+    assert_eq!(server.credentials()["pending"], json!([]));
+}
+
+#[tokio::test]
+async fn request_not_me_does_not_replay_another_runs_completed_receipt() {
     let (server, space) = knowledge_context().await;
     let team = Team::new(&server, space).await;
     let (entry, key) = team.relayed_approval().await;
     let args = ["request", "not-me", &key, "--space", &team.space, "--json"];
-    let (mut first, mut keyboard, mut shown) = asking(&server, &args).await;
+    let (mut first, mut keyboard, _shown) = asking(&server, &args).await;
     let path = format!("knowledge/{entry}/not-me");
     let input = json!({"version":2,"confirm":true});
     team.post(&server.credentials(), &path, input).await;
@@ -261,15 +302,54 @@ async fn request_not_me_refuses_another_runs_confirmed_knowledge_version() {
     keyboard.write_all(b"y\n").unwrap();
     let status = timeout(WAIT, first.wait()).await.unwrap().unwrap();
 
-    assert_eq!(status.code(), Some(1));
-    let refused = timeout(WAIT, shown.next_line()).await.unwrap().unwrap();
-    let refused: Value = serde_json::from_str(&refused.unwrap()).unwrap();
-    assert_eq!(refused["code"], "cli.credentials");
-    assert_eq!(
-        refused["detail"],
-        "Another run of this command is changing something else, so nothing was sent. Run it again."
-    );
+    assert!(!status.success());
     assert_eq!(show_entry(&server, &team.space, &entry).await, current);
+    assert_json_error(&server.run(&args).await, 1, "cli.nothing_to_take_back");
+    assert_eq!(server.credentials()["pending"], json!([]));
+}
+
+#[tokio::test]
+async fn not_me_cancellation_keeps_another_runs_lost_reply_target() {
+    for command in ["request", "knowledge"] {
+        let proxy = Proxy::start().await;
+        proxy.login().await;
+        let server = &proxy.server;
+        let space = create(server, "Team").await;
+        let team = Team::new(server, space).await;
+        let (entry, key) = team.relayed_approval().await;
+        let args = if command == "request" {
+            vec!["request", "not-me", &key, "--space", &team.space, "--json"]
+        } else {
+            vec![
+                "knowledge",
+                "not-me",
+                &entry,
+                "--version",
+                "2",
+                "--space",
+                &team.space,
+                "--json",
+            ]
+        };
+        let (mut first, mut keyboard, _shown) = asking(server, &args).await;
+        let (mut other, mut answer, _preview) = asking(server, &args).await;
+        proxy.fault.store(LOSE_KNOWLEDGE_WRITE, Ordering::SeqCst);
+        answer.write_all(b"y\n").unwrap();
+        let lost = timeout(WAIT, other.wait()).await.unwrap().unwrap();
+        assert_eq!(lost.code(), Some(8));
+        let pending = server.credentials()["pending"].clone();
+
+        keyboard.write_all(b"n\n").unwrap();
+        let cancelled = timeout(WAIT, first.wait()).await.unwrap().unwrap();
+        assert_eq!(cancelled.code(), Some(2));
+        let kept = server.credentials()["pending"].clone();
+        let again = server.run(&args).await;
+
+        assert_success(&again);
+        assert_eq!(body(&again)["entry"]["version"], 3);
+        assert_eq!(kept, pending);
+        assert_eq!(server.credentials()["pending"], json!([]));
+    }
 }
 
 #[tokio::test]

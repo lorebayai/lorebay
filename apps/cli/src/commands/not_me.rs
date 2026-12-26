@@ -24,17 +24,13 @@ struct Choice {
     target: WriteTarget,
     /// What the prompt calls it.
     named: String,
-    /// Only the request reopens, so there is nothing to ask about.
-    at_once: bool,
+    confirmation: Confirmation,
 }
 
-enum Step {
-    /// Another run of this command line bound another choice first.
-    BoundElsewhere,
-    /// The server took it back on the unconfirmed call.
-    Done(Value, WriteTarget),
-    /// Bound to the write key, to send now or again.
-    Send(WriteTarget),
+enum Confirmation {
+    Preview,
+    Skip,
+    TryWrite,
 }
 
 pub(super) async fn request(
@@ -49,15 +45,11 @@ pub(super) async fn request(
     let named = records::named(store, supplied.as_deref(), &item, RecordKind::Request).await?;
     let (place, key, current) = placed(&named.store, named.space.as_deref(), &named.item).await?;
     let session = place.session().clone();
-    let write = WriteKey::begin_with_target(&session.store, &session.sign_in).await?;
-    let step = match write.target(&session.store).await? {
-        Some(bound) => Ok(Step::Send(bound)),
-        None => match offered((place, &key), current, decision).await {
-            Ok(choice) => agreed(&session, &write, choice, (yes, mode)).await,
-            Err(error) => Err(error),
-        },
-    };
-    deliver(&session, &write, step).await
+    if let Some(bound) = WriteKey::saved_target(&session.store, &session.sign_in).await? {
+        return deliver(&session, bound).await;
+    }
+    let choice = offered((place, &key), current, decision).await?;
+    agreed(&session, choice, (yes, mode)).await
 }
 
 pub(super) async fn knowledge(
@@ -72,15 +64,11 @@ pub(super) async fn knowledge(
     let (space, entry, _) =
         entry_named(store, supplied.as_deref(), &entry, KNOWLEDGE_GROUP).await?;
     let session = space.session.clone();
-    let write = WriteKey::begin_with_target(&session.store, &session.sign_in).await?;
-    let step = match write.target(&session.store).await? {
-        Some(bound) => Ok(Step::Send(bound)),
-        None => match named_approval(space, &entry, version).await {
-            Ok(choice) => agreed(&session, &write, choice, (yes, mode)).await,
-            Err(error) => Err(error),
-        },
-    };
-    deliver(&session, &write, step).await
+    if let Some(bound) = WriteKey::saved_target(&session.store, &session.sign_in).await? {
+        return deliver(&session, bound).await;
+    }
+    let choice = named_approval(space, &entry, version).await?;
+    agreed(&session, choice, (yes, mode)).await
 }
 
 async fn named_approval(space: Space, entry: &str, version: i64) -> Result<Choice> {
@@ -143,7 +131,13 @@ async fn offered(
     Ok(Choice::builder()
         .target(target)
         .named(named)
-        .at_once(chosen && not_me["mode"] == "hold")
+        .confirmation(if chosen && not_me["mode"] == "hold" {
+            Confirmation::Skip
+        } else if chosen {
+            Confirmation::Preview
+        } else {
+            Confirmation::TryWrite
+        })
         .build())
 }
 
@@ -168,7 +162,7 @@ fn approval(
     Ok(Choice::builder()
         .target(target)
         .named(format!("the approval of {key}'s v{version}"))
-        .at_once(false)
+        .confirmation(Confirmation::Preview)
         .build())
 }
 
@@ -191,26 +185,36 @@ fn noun(request: &Value) -> &'static str {
     }
 }
 
-/// Lets the server say whether more than the request reopens, asks if so, and binds the choice.
+/// A preview never holds a write key while waiting for the person's answer.
 async fn agreed(
     session: &Session,
-    write: &WriteKey,
     choice: Choice,
     (yes, mode): (bool, OutputMode),
-) -> Result<Step> {
+) -> Result<Outcome> {
     let Choice {
         mut target,
         named,
-        at_once,
+        confirmation,
     } = choice;
-    if !at_once {
-        let preview = match send(session, write, &target, false).await {
+    if !matches!(confirmation, Confirmation::Skip) {
+        let answer = match confirmation {
+            Confirmation::TryWrite => {
+                // An unoffered --decision may succeed without confirmation, so it needs a retry key.
+                let write = WriteKey::begin(&session.store, &session.sign_in, None).await?;
+                let result = send(session, Some(&write), &target, false).await;
+                let exit = result.as_ref().err().map_or(0, Failure::exit_code);
+                write.finish(&session.store, exit).await?;
+                result
+            }
+            _ => send(session, None, &target, false).await,
+        };
+        let preview = match answer {
             Err(Failure::Server { body, .. })
                 if body["code"] == VALIDATION_FAILED && body["preview"].is_array() =>
             {
                 body["preview"].clone()
             }
-            answered => return Ok(Step::Done(answered?, target)),
+            answered => return Ok(receipt(answered?, &target)),
         };
         confirm_list(preview.clone(), (mode, yes), "", ("Take back", &named))?;
         // A Knowledge approval is confirmed without its preview.
@@ -218,20 +222,12 @@ async fn agreed(
             target.preview = Some(serde_json::from_value(preview).map_err(|_| invalid_response())?);
         }
     }
-    let bound = write.bind_target(&session.store, target.clone()).await?;
-    if bound.id != target.id
-        || bound.path != target.path
-        || bound.version != target.version
-        || bound.preview != target.preview
-    {
-        return Ok(Step::BoundElsewhere);
-    }
-    Ok(Step::Send(bound))
+    deliver(session, target).await
 }
 
 async fn send(
     session: &Session,
-    write: &WriteKey,
+    write: Option<&WriteKey>,
     target: &WriteTarget,
     confirmed: bool,
 ) -> Result<Value> {
@@ -243,21 +239,33 @@ async fn send(
         }
         (None, None) => json!({"decision": target.id}),
     };
-    Http::new()?
-        .authorized_write(session, (Method::POST, path), &input, write)
-        .await
+    let http = Http::new()?;
+    match write {
+        Some(write) => {
+            http.authorized_write(session, (Method::POST, path), &input, write)
+                .await
+        }
+        None => {
+            http.authorized_without_key(session, Method::POST, path, Some(&input))
+                .await
+        }
+    }
 }
 
-async fn deliver(session: &Session, write: &WriteKey, step: Result<Step>) -> Result<Outcome> {
-    let result = match step {
-        // Returns without finishing, which could drop the choice the other run still needs.
-        Ok(Step::BoundElsewhere) => return Err(bound_elsewhere()),
-        Ok(Step::Send(target)) => send(session, write, &target, true)
-            .await
-            .map(|body| receipt(body, &target)),
-        Ok(Step::Done(body, target)) => Ok(receipt(body, &target)),
-        Err(error) => Err(error),
-    };
+async fn deliver(session: &Session, target: WriteTarget) -> Result<Outcome> {
+    let write = WriteKey::begin_with_target(&session.store, &session.sign_in).await?;
+    let bound = write.bind_target(&session.store, target.clone()).await?;
+    // Returns without finishing, which could drop the choice the other run still needs.
+    if bound.id != target.id
+        || bound.path != target.path
+        || bound.version != target.version
+        || bound.preview != target.preview
+    {
+        return Err(bound_elsewhere());
+    }
+    let result = send(session, Some(&write), &bound, true)
+        .await
+        .map(|body| receipt(body, &bound));
     let exit = result.as_ref().err().map_or(0, Failure::exit_code);
     write.finish(&session.store, exit).await?;
     result
