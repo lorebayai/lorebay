@@ -1072,7 +1072,7 @@ export function MyAgentsView({
                   phone={phone}
                   offline={offline}
                   readPrompt={
-                    readRetryPrompt
+                    canOpenAgent && readRetryPrompt
                       ? (task) => readRetryPrompt(record.id, task)
                       : undefined
                   }

@@ -139,6 +139,11 @@ button.agentRow {
 .agentRow[data-linked-status] .rosterMark {
   z-index: 1;
   justify-self: start;
+  pointer-events: none;
+}
+
+.agentRow[data-linked-status] .rosterMark a {
+  pointer-events: auto;
 }
 
 .agentRow[data-linked-status] .rosterMark bdi {

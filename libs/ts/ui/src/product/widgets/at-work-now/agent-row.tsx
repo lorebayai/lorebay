@@ -273,6 +273,7 @@ export function AgentRow(props: AgentRowProps) {
             {...opener}
             className={styles.rowOpener}
             aria-labelledby={nameId}
+            title={line}
           />
         </div>
       ) : (

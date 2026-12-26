@@ -5,7 +5,7 @@ import { Button } from "@lorebay/ui/button";
 import { ManualCopy } from "@lorebay/ui/manual-copy";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { Copy } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { copyText } from "../../../shell/copy-text";
 import type { RouteNavigation } from "../../../shell/route-navigation";
@@ -31,6 +31,17 @@ export function FailedRecovery({
 }) {
   const t = useTranslations();
   const [state, setState] = useState<CopyState>();
+  const copied = state?.kind === "copied";
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => {
+      setState(undefined);
+    }, 2000);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [copied]);
+
   const copy = async () => {
     if (!readPrompt) return;
     setState({ kind: "pending" });
@@ -61,7 +72,7 @@ export function FailedRecovery({
           leadingIcon={Copy}
           disabled={offline}
           loading={state?.kind === "pending"}
-          successful={state?.kind === "copied"}
+          successful={copied}
           successLabel={t("web.agents.agent.retryPromptCopied")}
           onClick={() => void copy()}
         >
@@ -72,7 +83,7 @@ export function FailedRecovery({
         <p role="alert">{t("web.agents.agent.promptLoadFailed")}</p>
       )}
       <VisuallyHidden role="status">
-        {state?.kind === "copied" && t("web.agents.agent.retryPromptCopied")}
+        {copied && t("web.agents.agent.retryPromptCopied")}
       </VisuallyHidden>
       {state?.kind === "manual" && (
         <ManualCopy

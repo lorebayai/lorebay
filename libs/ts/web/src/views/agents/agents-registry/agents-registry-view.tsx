@@ -564,9 +564,7 @@ function RegistryRow({
                       <StatusLabel
                         object={object}
                         state={state}
-                        who={
-                          agent.status === "blocked" ? undefined : detail?.who
-                        }
+                        who={detail?.who}
                         since={since}
                       />
                     ))
