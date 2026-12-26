@@ -783,7 +783,7 @@ impl ServerBuilder {
         let erasure = ErasureRegistry::new(
             [
                 purge_functions(),
-                account_purge_functions(),
+                account_purge_functions(events.clone()),
                 space_purge_functions(),
                 comment_purge_functions(),
                 pin_purge_functions(),

@@ -60,7 +60,7 @@ use lorebay_storage::{
     ErasureRegistry, JournalEntry, JournalPage, KeyProvider, LocalKeyFile, Part, StorageError,
     Upload, default_blob_store, journal_entry, purge_functions,
 };
-use lorebay_testkit::database::{postgres, sqlite};
+use lorebay_testkit::database::{PostgresDatabase, postgres, sqlite};
 use lorebay_types::{Bases, Clock, HashKey, Parts, Released, Secret, Surface};
 use sea_orm::sea_query::{
     Alias, Asterisk, Cond, Expr, ExprTrait, Func, LockBehavior, LockType, Query,
@@ -302,10 +302,10 @@ impl BlobStore for JournalingBlobStore {
                     "simulated journal failure"
                 )));
             }
-            self.entries
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .push(JournalEntry::builder().name(name).bytes(entry).build());
+            let mut entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
+            if !entries.iter().any(|entry| entry.name == name) {
+                entries.push(JournalEntry::builder().name(name).bytes(entry).build());
+            }
             Ok(())
         })
     }
@@ -348,9 +348,14 @@ impl BlobStore for JournalingBlobStore {
     fn list_journal<'a>(
         &'a self,
         after: &'a str,
-        cursor: Option<&'a str>,
+        _cursor: Option<&'a str>,
     ) -> BoxFuture<'a, Result<JournalPage, StorageError>> {
-        self.inner.list_journal(after, cursor)
+        Box::pin(async move {
+            let mut entries = self.journal_entries();
+            entries.retain(|entry| entry.name.as_str() > after);
+            entries.sort_by(|left, right| left.name.cmp(&right.name));
+            Ok(JournalPage::builder().entries(entries).cursor(None).build())
+        })
     }
 
     fn put_part<'a>(
@@ -738,7 +743,10 @@ impl AuthHarness {
         parts.insert(org_tenant.clone());
         parts.insert(db.database.clone());
         parts.insert(db.database.connection().clone());
-        parts.insert(account_erasure_registry()?);
+        parts.insert(account_erasure_registry(EventLog::new(
+            Vec::new(),
+            EventWake::default(),
+        ))?);
         parts.insert(blobs.clone() as Arc<dyn BlobStore>);
         let clock = Arc::new(SettableClock::default());
         parts.insert(clock.clone() as Arc<dyn Clock>);
@@ -1358,6 +1366,12 @@ impl TestDatabase {
 pub(super) async fn with_database(
     scenario: impl AsyncFnOnce(&TestDatabase) -> Result<()>,
 ) -> Result<()> {
+    with_database_source(async |db, _| scenario(db).await).await
+}
+
+pub(super) async fn with_database_source(
+    scenario: impl AsyncFnOnce(&TestDatabase, Option<&PostgresDatabase>) -> Result<()>,
+) -> Result<()> {
     if env::var("LOREBAY_TEST_DATABASE").as_deref() == Ok("postgres") {
         let guard = postgres().await?;
         let url = Secret::from(guard.url());
@@ -1367,7 +1381,7 @@ pub(super) async fn with_database(
             ObserverMode::Enabled,
         )
         .await?;
-        let outcome = scenario(&db).await;
+        let outcome = scenario(&db, Some(&guard)).await;
         if let Some(observer) = db.observer {
             observer.close().await?;
         }
@@ -1377,6 +1391,47 @@ pub(super) async fn with_database(
     } else {
         let guard = sqlite()?;
         let url = Secret::from(format!("sqlite://{}", guard.path().display()));
+        let db = open_database(
+            url,
+            Arc::new(InProcessLeases::default()),
+            ObserverMode::Disabled,
+        )
+        .await?;
+        scenario(&db, None).await
+    }
+}
+
+#[expect(clippy::disallowed_methods, reason = "create atomic SQLite snapshot")]
+pub(super) async fn with_database_snapshot(
+    source: &TestDatabase,
+    postgres: Option<&PostgresDatabase>,
+    scenario: impl AsyncFnOnce(&TestDatabase) -> Result<()>,
+) -> Result<()> {
+    if let Some(postgres) = postgres {
+        let guard = postgres.snapshot().await?;
+        let url = Secret::from(guard.url());
+        let result = async {
+            let db = open_database(
+                url.clone(),
+                Arc::new(PostgresLeases::new(url)),
+                ObserverMode::Disabled,
+            )
+            .await?;
+            scenario(&db).await
+        }
+        .await;
+        guard.remove().await?;
+        result
+    } else {
+        let guard = sqlite()?;
+        let path = guard.path().display().to_string();
+        let sql = format!("VACUUM INTO '{}'", path.replace('\'', "''"));
+        source
+            .database
+            .connection()
+            .execute_unprepared(&sql)
+            .await?;
+        let url = Secret::from(format!("sqlite://{path}"));
         let db = open_database(
             url,
             Arc::new(InProcessLeases::default()),
@@ -2609,7 +2664,7 @@ fn auth_personal_context_erasure(parts: &Parts) -> Result<Arc<dyn PersonalContex
     }))
 }
 
-fn account_erasure_registry() -> Result<ErasureRegistry> {
+fn account_erasure_registry(events: EventLog) -> Result<ErasureRegistry> {
     let scoped = [
         lorebay_auth::space_purge_functions(),
         lorebay_core::comment_purge_functions(),
@@ -2636,7 +2691,7 @@ fn account_erasure_registry() -> Result<ErasureRegistry> {
     Ok(ErasureRegistry::new(
         [
             purge_functions(),
-            lorebay_auth::account_purge_functions(),
+            lorebay_auth::account_purge_functions(events),
             lorebay_core::catch_up_purge_functions(),
             lorebay_core::home_purge_functions(lorebay_core::Settings::default().purge_batch_rows),
             lorebay_core::view_choice_purge_functions(),

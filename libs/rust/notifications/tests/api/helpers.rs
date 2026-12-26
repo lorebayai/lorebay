@@ -954,15 +954,15 @@ async fn auth_parts(
     parts.insert(org.clone());
     parts.insert(database.clone());
     parts.insert(database.connection().clone());
-    parts.insert(library);
     parts.insert(ErasureRegistry::new(
         [
             lorebay_storage::purge_functions(),
-            lorebay_auth::account_purge_functions(),
+            lorebay_auth::account_purge_functions(library.events().clone()),
         ]
         .concat(),
         Vec::new(),
     )?);
+    parts.insert(library);
     let storage = StorageConfig::builder().path(path.join("blobs")).build();
     parts.insert(default_blob_store(&storage).await?);
     parts.insert(clock);
