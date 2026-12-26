@@ -1,6 +1,8 @@
 use anyhow::anyhow;
 use chrono::{DateTime, Utc};
-use lorebay_core::{AccountCall, ActorChannel, CallerError, WriteOperation};
+use lorebay_core::{
+    AccountCall, ActorChannel, CallerError, FreshAction, FreshAsk, FreshNeed, WriteOperation,
+};
 use lorebay_http::{
     Claim, IdempotencyError, KeyedWrite, RecordedOutcome, claim_write, find_outcome,
 };
@@ -25,6 +27,7 @@ use crate::account_store::{AccountChangeError, EndedCounts, FlowMode, PasswordCh
 use crate::database_accounts::{PasswordError, PasswordSet, PreparedPassword};
 use crate::database_accounts::{prepare_password, set_password_in};
 use crate::entity::{account, session};
+use crate::fresh_sign_in::{FreshCaller, FreshSignIn, Freshness, freshness};
 use crate::inbound::sessions::{SessionEndDetail, SessionEndInput};
 use crate::inbound::{AccountInbound, SessionsEnd};
 use crate::repository::session::SessionRepository;
@@ -41,6 +44,8 @@ pub(crate) struct PasswordRecovery {
     /// Absent is refused as a wrong one is, after the right to change is checked.
     pub reference_hash: Option<String>,
     pub write: KeyedWrite,
+    #[builder(default = PasswordChangeReason::Recovery)]
+    pub reason: PasswordChangeReason,
 }
 
 #[derive(Debug, Error)]
@@ -141,12 +146,7 @@ async fn check_before_hashing(
 ) -> Result<PreparedWrite<Option<EndedCounts>>, PasswordChangeError> {
     let (_, replayed) = authorize_and_replay(state, transaction, input).await?;
     if replayed.is_none() {
-        let session = SessionRepository::builder()
-            .connection(transaction)
-            .build()
-            .by_id(input.session_id)
-            .await?;
-        check_proof(state, session.as_ref(), input)?;
+        check_authority(state, transaction, input).await?;
     }
     Ok(PreparedWrite::empty(replayed))
 }
@@ -181,14 +181,16 @@ async fn set_in_write(
         Claim::Fresh(run) => run,
     };
     allow_write(state, transaction, input).await?;
-    lock_proof(state, transaction, input).await?;
+    lock_authority(state, transaction, input).await?;
     if set_password_in(transaction, input.account_id, prepared).await? == PasswordSet::Unchanged {
         return Err(PasswordChangeError::Store(
             AccountChangeError::PasswordUnchanged,
         ));
     }
     let ended = end_other_sign_ins(state, transaction, input).await?;
-    spend_proof(transaction, input.session_id).await?;
+    if input.reason == PasswordChangeReason::Recovery {
+        spend_proof(transaction, input.session_id).await?;
+    }
     run.record(transaction, &recorded(ended)).await?;
     Ok(changed(input.account_id, ended))
 }
@@ -198,10 +200,15 @@ async fn end_other_sign_ins(
     transaction: &DatabaseTransaction,
     input: &PasswordRecovery,
 ) -> Result<EndedCounts, PasswordChangeError> {
+    let reason = if input.reason == PasswordChangeReason::Settings {
+        SessionsEnd::PasswordChanged
+    } else {
+        SessionsEnd::PasswordRecovered
+    };
     let end = SessionEndInput {
         account_id: input.account_id,
         except: Some(input.session_id),
-        reason: SessionsEnd::PasswordRecovered,
+        reason,
         call: None,
         cutoff: None,
     };
@@ -251,8 +258,10 @@ async fn acquire(
         return Err(IdempotencyError::InProgress.into());
     }
     allow_write(state, transaction, input).await?;
-    lock_proof(state, transaction, input).await?;
-    hold_proof(transaction, input.session_id, Some(input.write.key.get())).await?;
+    lock_authority(state, transaction, input).await?;
+    if input.reason == PasswordChangeReason::Recovery {
+        hold_proof(transaction, input.session_id, Some(input.write.key.get())).await?;
+    }
     let claim = HostedClaim::builder()
         .id(primary_key())
         .expires_at(stored_time(
@@ -276,7 +285,7 @@ async fn call_store(
         input.password.clone(),
         Some(&session),
         input.write.key,
-        PasswordChangeReason::Recovery,
+        input.reason,
     );
     let outcome = timeout(state.settings.quick_request_timeout, call)
         .await
@@ -316,7 +325,9 @@ async fn record_change(
     if !has_live_claim(&account, claim, state.clock.now())? {
         return Err(IdempotencyError::InProgress.into());
     }
-    spend_proof(transaction, input.session_id).await?;
+    if input.reason == PasswordChangeReason::Recovery {
+        spend_proof(transaction, input.session_id).await?;
+    }
     run.record(transaction, &recorded(ended)).await?;
     set_claim(transaction, input.account_id, None).await?;
     Ok(changed(input.account_id, ended))
@@ -337,11 +348,62 @@ async fn release(
         };
         return Ok(PreparedWrite::empty(Some(ended_counts(&outcome)?)));
     }
-    if *error != AccountChangeError::Unsettled {
+    if *error != AccountChangeError::Unsettled && input.reason == PasswordChangeReason::Recovery {
         hold_proof(transaction, input.session_id, None).await?;
     }
     set_claim(transaction, input.account_id, None).await?;
     Ok(PreparedWrite::empty(None))
+}
+
+async fn check_authority(
+    state: &AuthState,
+    transaction: &DatabaseTransaction,
+    input: &PasswordRecovery,
+) -> Result<(), PasswordChangeError> {
+    if input.reason == PasswordChangeReason::Settings {
+        return check_freshness(state, transaction, input, false).await;
+    }
+    let session = SessionRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_id(input.session_id)
+        .await?;
+    check_proof(state, session.as_ref(), input)
+}
+
+async fn lock_authority(
+    state: &AuthState,
+    transaction: &DatabaseTransaction,
+    input: &PasswordRecovery,
+) -> Result<(), PasswordChangeError> {
+    if input.reason == PasswordChangeReason::Settings {
+        return check_freshness(state, transaction, input, true).await;
+    }
+    lock_proof(state, transaction, input).await
+}
+
+async fn check_freshness(
+    state: &AuthState,
+    transaction: &DatabaseTransaction,
+    input: &PasswordRecovery,
+    lock: bool,
+) -> Result<(), PasswordChangeError> {
+    let caller = FreshCaller {
+        account_id: input.account_id,
+        sign_in: FreshSignIn::Browser(input.session_id),
+    };
+    let ask = FreshAsk {
+        need: FreshNeed::Write(&input.write),
+        action: FreshAction {
+            operation: "change_password",
+            label: "changing your password",
+            target: "",
+        },
+    };
+    match freshness(state.fresh_parts(), transaction, &caller, ask, lock).await? {
+        Freshness::Fresh => Ok(()),
+        Freshness::Stale(error) => Err(error.into()),
+    }
 }
 
 fn check_proof(

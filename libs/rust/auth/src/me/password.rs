@@ -19,6 +19,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::sessions::EndedCounts;
+use crate::account_store::{AccountFeature, AccountFlow, FlowMode, PasswordChangeReason};
 use crate::caller::{SignedInAccount, bearer};
 use crate::domain::password_change::{PasswordRecovery, recover_password};
 use crate::domain::password_setup::{PasswordSetup, set_up_password};
@@ -94,14 +95,16 @@ pub(crate) async fn change(
     let released = &state.library.settings().released;
     let setup = released.contains(Surface("sign_in")) && holds_passwords(&state);
     let recovery = recovery_flow(&state).filter(|_| released.contains(Surface("recovery")));
-    if !setup && recovery.is_none() {
+    let settings =
+        settings_password_flow(&state).filter(|_| released.contains(Surface("sign_in_security")));
+    if !setup && recovery.is_none() && settings.is_none() {
         return Err(feature_unsupported("recovery").into());
     }
     let presented = (&headers, request.extensions().clone());
     let mut body: BTreeMap<String, Secret<Value>> = read_json(request, &state).await?;
     let code = body.remove("code");
     let reference = body.remove("recovery_reference");
-    match (code, &reference) {
+    let (flow, reason) = match (code, &reference) {
         (Some(_), Some(_)) => {
             return Err(field_problem(
                 "code",
@@ -112,11 +115,8 @@ pub(crate) async fn change(
         }
         (Some(_), None) if !setup => return Err(feature_unsupported("sign_in").into()),
         (Some(code), None) => return change_by_code(&state, &headers, code, body).await,
-        (None, Some(_)) => {}
-        (None, None) => require_recovery_session(&state, presented).await?,
-    }
-    let Some(flow) = recovery else {
-        return Err(feature_unsupported("recovery").into());
+        (None, Some(_)) => recovery_branch(recovery)?,
+        (None, None) => session_branch(&state, presented, recovery, settings).await?,
     };
     let caller = caller?;
     let key = require_key(&headers)?;
@@ -126,16 +126,17 @@ pub(crate) async fn change(
 
     let reference_hash =
         reference.map(|reference| hash_reference(&state.identity.hash_key, &reference));
-    let write = route_write(caller, key, state.clock.now())?;
-    let recovery = PasswordRecovery::builder()
+    let write = route_write(caller, key, state.clock.now(), reason)?;
+    let change = PasswordRecovery::builder()
         .account_id(caller.account_id)
         .session_id(caller.session_id)
         .credential(bearer(&headers))
         .password(password)
         .reference_hash(reference_hash)
         .write(write)
+        .reason(reason)
         .build();
-    let ended = recover_password(&state, flow, recovery).await?;
+    let ended = recover_password(&state, flow, change).await?;
     wait_for_next_second(&state, state.clock.now()).await;
     let body = PasswordChanged::builder()
         .ended(ended_record(ended))
@@ -169,15 +170,43 @@ async fn change_by_code(
     Ok(answer(body))
 }
 
-/// Without a code or a reference, only a recovery's session is built; Settings is not.
-async fn require_recovery_session(
+fn settings_password_flow(state: &AuthState) -> Option<FlowMode> {
+    let store = &state.identity.account_store;
+    if !store
+        .capabilities()
+        .features
+        .contains(&AccountFeature::Password)
+    {
+        return None;
+    }
+    if store.clone().database_accounts().is_some() {
+        return Some(FlowMode::Run);
+    }
+    store
+        .flow_mode(AccountFlow::SessionToken)
+        .filter(|mode| *mode == FlowMode::Hosted)
+}
+
+fn recovery_branch(
+    recovery: Option<FlowMode>,
+) -> Result<(FlowMode, PasswordChangeReason), AuthProblem> {
+    recovery
+        .map(|flow| (flow, PasswordChangeReason::Recovery))
+        .ok_or_else(|| feature_unsupported("recovery").into())
+}
+
+async fn session_branch(
     state: &AuthState,
     (headers, extensions): (&HeaderMap, Extensions),
-) -> Result<(), AuthProblem> {
+    recovery: Option<FlowMode>,
+    settings: Option<FlowMode>,
+) -> Result<(FlowMode, PasswordChangeReason), AuthProblem> {
     if is_recovery_session(state, headers, extensions).await? {
-        return Ok(());
+        return recovery_branch(recovery);
     }
-    Err(feature_unsupported("sign_in_security").into())
+    settings
+        .map(|flow| (flow, PasswordChangeReason::Settings))
+        .ok_or_else(|| feature_unsupported("sign_in_security").into())
 }
 
 fn require_key(headers: &HeaderMap) -> Result<IdempotencyKey, AuthProblem> {
@@ -234,15 +263,22 @@ async fn is_recovery_session(
 }
 
 /// The password is a secret, so the write digests its route alone and keeps no form of it.
+/// Settings omits the session ID so a fresh sign-in's new session can retry the same key.
 fn route_write(
     caller: SignedInAccount,
     key: IdempotencyKey,
     now: SystemTime,
+    reason: PasswordChangeReason,
 ) -> Result<KeyedWrite, AuthProblem> {
+    let object_ids = if reason == PasswordChangeReason::Settings {
+        vec![caller.account_id]
+    } else {
+        vec![caller.account_id, caller.session_id]
+    };
     let call = RouteCall::builder()
         .method("PATCH")
         .route("/v1/me/password")
-        .object_ids(vec![caller.account_id, caller.session_id])
+        .object_ids(object_ids)
         .build();
     let digest = RequestDigest::route_only(&call)
         .map_err(|error| internal_problem(&error, "password change claim"))?;
