@@ -127,7 +127,7 @@ export type KnowledgeActionAnswer =
       removed: readonly string[];
       error?: string;
       errorKey?: WebMessageKey;
-      conflict?: KnowledgeConflict;
+      conflict?: KnowledgeConflict["conflict"];
     };
 export type KnowledgeProposalOutcome =
   | { kind: "done" }
@@ -389,9 +389,9 @@ export async function moveEntryAction(input: z.input<typeof moveSchema>) {
           return {
             kind: "moved-partial",
             path: moved.path,
-            version: movedVersion,
+            version: conflict.version,
             removed: moved.removed_text,
-            conflict,
+            conflict: conflict.conflict,
           };
         }
         const serverDetail =
