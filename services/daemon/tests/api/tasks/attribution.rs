@@ -5,7 +5,7 @@ use crate::agents::agent_files::helpers::{complete, register};
 use crate::helpers::{
     DEVICE_A, Server, TEST_PASSWORD, TEST_USERNAME, authorize_for, call, call_error,
     create_password_session_for, done_result, login, millis, namespace_path, request, task_key,
-    upload_ok, web_page, with_millis,
+    upload_ok, web_page, without_marks,
 };
 
 use super::helpers::{SPACE, append, create, outline, read, setup, space_member, tasks_path};
@@ -101,14 +101,15 @@ async fn get_task_preserves_writer_after_refused_takeover_and_person_cancel() {
     .await;
     assert_eq!(
         fetched["outline"]["items"],
-        with_millis(json!([second["checkpoint"], first["checkpoint"]]))
+        without_marks(json!([second["checkpoint"], first["checkpoint"]]))
     );
     assert_latest_report(&fetched, &registered["file"]["id"]);
     super::helpers::abandon(&server, &task).await;
     let canceled = cancel_task(&server, &person, &task).await;
     assert_actor(&canceled, None);
     assert_eq!(canceled["state_changed_at"], canceled["ended_at"]);
-    assert!(millis(&canceled["state_changed_at"]).as_i64() >= changed["state_changed_at"].as_i64());
+    let canceled_at = canceled["state_changed_at"].as_str().unwrap();
+    assert!(canceled_at >= changed["state_changed_at"].as_str().unwrap());
     let mut fetched = call(
         &server,
         &peer,
@@ -117,7 +118,7 @@ async fn get_task_preserves_writer_after_refused_takeover_and_person_cancel() {
     )
     .await;
     fetched.as_object_mut().unwrap().remove("news");
-    assert_eq!(fetched, with_millis(canceled.clone()));
+    assert_eq!(fetched, without_marks(canceled.clone()));
     assert_eq!(read(&server, &person, &task_key(1)).await, canceled);
     server.stop().await;
 }
@@ -133,12 +134,7 @@ fn assert_latest_report(task: &Value, file_id: &Value) {
 fn assert_actor(task: &Value, agent: Option<&str>) {
     assert_eq!(task["state_changed_by"], "alice");
     assert_eq!(task["state_changed_agent_name"], json!(agent));
-    assert!(
-        with_millis(task.clone())["state_changed_at"]
-            .as_i64()
-            .unwrap()
-            > 0
-    );
+    assert!(millis(&task["state_changed_at"]).as_i64().unwrap() > 0);
 }
 
 async fn complete_ok(server: &Server, agent: &Value, _task: &Value, registered: &Value) {

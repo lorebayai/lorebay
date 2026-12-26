@@ -70,7 +70,7 @@ function version({ card, markId }: Pick<Row, "card" | "markId">) {
 
 function markFor(row: Row, asOf: string) {
   return {
-    space: row.card.space.slug,
+    space: row.card.space.id,
     mark: {
       kind: "card" as const,
       card: row.markId ?? row.card.id,
@@ -631,7 +631,7 @@ export function FeedClient({
     : (view.earlier ?? data.earlier);
   const marks = useFeedMarks(
     webBase,
-    scope.namespace,
+    navigation.namespaceId ?? scope.namespace,
     viewerId,
     Boolean(data.asOf),
     () => {
@@ -1017,11 +1017,11 @@ export function FeedClient({
           ]
         : [],
     );
-    const { agent, person, kind, space } = scope;
+    const { agent, person, kind } = scope;
     const result = await sender.enqueue(
       "all",
       {
-        space,
+        space: space?.id ?? data.spaceId,
         mark: {
           kind: "all",
           as_of: position,

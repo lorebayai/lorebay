@@ -469,7 +469,7 @@ pub fn validate_agent_session_key(session: Option<&str>) -> Result<(), CallerErr
 }
 
 /// A sentence only an agent reads, which stays English.
-pub(super) fn agent_only(sentence: impl Into<String>) -> Message {
+pub(in crate::domain) fn agent_only(sentence: impl Into<String>) -> Message {
     #[expect(
         clippy::disallowed_methods,
         reason = "agent-only refusal stays English"

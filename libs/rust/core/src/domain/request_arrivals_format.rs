@@ -962,7 +962,7 @@ fn request_web_address(
 ) -> String {
     let words = lookups.words_input;
     if request.space_id.is_none() {
-        let inbox = inbox_destination(&words.host, &words.namespace);
+        let inbox = inbox_destination(&words.host, &words.namespace_id);
         return inbox_with_request(&inbox, request.id);
     }
     if let (Some(space_id), Some(key)) = (request.space_id, key)
@@ -974,7 +974,7 @@ fn request_web_address(
             key
         );
     }
-    format!("{}/inbox?namespace={}", words.host, words.namespace)
+    inbox_destination(&words.host, &words.namespace_id)
 }
 
 fn task_web_address(lookups: &ArrivalLookups<'_>, space_id: Uuid, key: &str) -> String {
@@ -999,7 +999,7 @@ fn space_record_web_address(
             key
         );
     }
-    format!("{}/inbox?namespace={}", words.host, words.namespace)
+    inbox_destination(&words.host, &words.namespace_id)
 }
 
 fn person_name(names: &HashMap<String, String>, id: Option<Uuid>) -> String {

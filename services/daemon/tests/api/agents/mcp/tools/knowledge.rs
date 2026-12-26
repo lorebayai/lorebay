@@ -4,7 +4,7 @@ use tempfile::TempDir;
 
 use crate::helpers::{
     Server, TEST_PASSWORD, authorize_for, call, call_error, create_space, knowledge_key, list_page,
-    login, namespace_space_path, request, request_key, with_millis,
+    login, namespace_space_path, request, request_key, without_marks,
 };
 use crate::knowledge::helpers as knowledge;
 use crate::requests::person_requests::helpers as person_requests;
@@ -131,7 +131,7 @@ async fn call_get_knowledge_returns_latest_version_by_name_or_id() {
     ] {
         assert_eq!(
             call(&server, &agent, "get_knowledge", arguments).await,
-            with_millis(latest.clone())
+            without_marks(latest.clone())
         );
     }
     let first = call(
@@ -151,7 +151,7 @@ async fn call_get_knowledge_returns_latest_version_by_name_or_id() {
         json!({"entry_id":latest["id"], "session_id":"s-entry"}),
     )
     .await;
-    assert_eq!(second, with_millis(latest.clone()));
+    assert_eq!(second, without_marks(latest.clone()));
     assert_eq!(
         call_error(
             &server,
@@ -243,7 +243,7 @@ async fn call_get_knowledge_returns_approved_content_to_another_agent() {
     )
     .await;
     let mut expected =
-        with_millis(person_requests::entry(&server, &charlie, &knowledge_key(1)).await);
+        without_marks(person_requests::entry(&server, &charlie, &knowledge_key(1)).await);
     expected["provenance"]["written_by"]["agent"]["name"] = json!("alice's Proposing agent");
     assert_eq!(entry, expected);
     assert_eq!(entry["content"], "Content");

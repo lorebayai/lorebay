@@ -24,10 +24,47 @@ type Story = StoryObj<typeof meta>;
 
 export const ApiReference: Story = {
   name: "API reference",
+  tags: ["rtl"],
+  play: async ({ canvas }) => {
+    const nav = canvas.getByRole("navigation", { name: "Public routes" });
+    const group = within(nav).getByRole("heading", {
+      name: "Agents",
+    }).parentElement;
+    if (!group) throw new Error("Missing Agents index group");
+    await expect(
+      within(group).getByText(
+        (_, element) =>
+          element?.parentElement === group &&
+          !element.closest("ul") &&
+          element.textContent === "/v1/namespaces/{namespace}",
+      ),
+    ).toBeVisible();
+    const visibleSuffixes = new Set<string>();
+    for (const link of within(group).getAllByRole("link")) {
+      await expect(link.textContent).toContain("/v1/namespaces/{namespace}/");
+      const pathSpan = link.lastElementChild;
+      if (!(pathSpan instanceof HTMLElement)) {
+        throw new Error("Missing path span");
+      }
+      await expect(pathSpan.scrollWidth <= pathSpan.clientWidth).toBe(true);
+      await expect(pathSpan.scrollHeight <= pathSpan.clientHeight).toBe(true);
+      const visible = [...pathSpan.children]
+        .filter((child) => {
+          const box = child.getBoundingClientRect();
+          return box.width > 1 && box.height > 1;
+        })
+        .map((child) => child.textContent)
+        .join("");
+      await expect(visible).not.toBe("");
+      await expect(visibleSuffixes.has(visible)).toBe(false);
+      visibleSuffixes.add(visible);
+    }
+  },
 };
 
 export const ApiReferencePhone: Story = {
   name: "API reference on a phone",
+  tags: ["rtl"],
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 

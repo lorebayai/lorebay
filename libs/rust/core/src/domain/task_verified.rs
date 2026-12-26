@@ -418,7 +418,7 @@ fn parse_link_address(value: String) -> Result<LinkAddress, TaskError> {
         TaskError::Validation {
             field: "evidence",
             code,
-            detail: error.to_string().into(),
+            detail: error.message(),
         }
     })
 }

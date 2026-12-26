@@ -119,14 +119,13 @@ export function useRecordSearch(
       // A failure is an answer, so an older one never comes back while it is retried.
       const failure = [{ ...asked, failed: true, groups: [] }];
       const url = new URL(base + "/web/search");
-      url.searchParams.set("namespace", namespace.slug);
-      url.searchParams.set("namespace_id", namespaceId);
+      url.searchParams.set("namespace", namespaceId);
       if (spaceId) url.searchParams.set("space", spaceId);
       url.searchParams.set("q", q);
       try {
         const response = await fetch(url, { signal });
-        // A renamed or lost namespace or space, or an ended session.
-        if ([204, 401, 404].includes(response.status)) onRefused(signal);
+        // A lost namespace or space, or an ended session.
+        if ([401, 404].includes(response.status)) onRefused(signal);
         if (response.status !== 200) return failure;
         const { groups } = searchResults.parse(await response.json());
         return [{ ...asked, failed: false, groups }];

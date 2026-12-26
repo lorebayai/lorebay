@@ -7,7 +7,7 @@ use lorebay_core::{
     read_linked_agent_file, read_started_agent_file, report_agent_file, start_agent_file_store,
     store_start_upload_refusal,
 };
-use lorebay_http::{ApiTime, WriteResult};
+use lorebay_http::WriteResult;
 use serde_json::Value;
 
 use super::{Arguments, ToolError, page_response, target, value};
@@ -35,7 +35,7 @@ pub(super) async fn read(
     caller: &Caller,
     arguments: &Arguments,
 ) -> Result<Value, ToolError> {
-    let mut result = value(
+    value(
         read_agent_file(
             state,
             streams,
@@ -44,16 +44,7 @@ pub(super) async fn read(
             arguments.file_version(),
         )
         .await?,
-    )?;
-    if let Some(versions) = result.get_mut("versions").and_then(Value::as_array_mut) {
-        for version in versions {
-            if let Some(time) = version.get_mut("created_at") {
-                let millis = time.as_i64().ok_or_else(ToolError::internal)?;
-                *time = value(ApiTime::from_millis(millis).ok_or_else(ToolError::internal)?)?;
-            }
-        }
-    }
-    Ok(result)
+    )
 }
 
 pub(super) async fn download_url(

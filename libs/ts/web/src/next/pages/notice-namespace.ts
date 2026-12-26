@@ -15,7 +15,6 @@ export function noticeWayBack(): NoticeWayBack {
 /** A namespace's Inbox; an `id` selects that request, whichever space it is in. */
 export function inboxAddress(namespace: string, id?: string): URL {
   const inbox = webAddress(host.bases, routePath("inbox"));
-  // TODO(#1525): pass the namespace's ID once `?namespace=` takes one.
   inbox.searchParams.set("namespace", namespace);
   // A request key is unique only within its space, so the Inbox takes the ID.
   if (id) inbox.searchParams.set("request", id);

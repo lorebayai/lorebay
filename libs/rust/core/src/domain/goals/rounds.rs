@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use chrono::{DateTime, Utc};
+use lorebay_messages::{Value as MessageValue, message};
 use sea_orm::{DatabaseTransaction, Set};
 use serde_json::json;
 use uuid::Uuid;
@@ -15,7 +16,6 @@ use super::input::invalid;
 use super::pursuit::{Pursuit, PursuitTarget, enter, latest_pursuit, update_goal};
 use super::{GoalError, NewRound, NewRoundFinding, NewRoundFound, NewRoundUsed, RecordedRound};
 use crate::domain::agent_file_links::LinkAddress;
-use crate::domain::format_count;
 use crate::domain::id::primary_key;
 use crate::domain::key::{KeyKind, format_key};
 use crate::domain::space_access::AuthorizedSpace;
@@ -33,7 +33,24 @@ use crate::repository::{
     GoalRoundDecisionRepository, GoalRoundFoundRepository, GoalRoundRepository, TaskRepository,
     TaskResultRepository,
 };
-use crate::{CallTarget, Caller, LibraryState, TargetKind, TextSanitizer, Write, WriteOperation};
+use crate::{
+    CallTarget, Caller, LibraryState, TargetKind, TextSanitizer, Write, WriteOperation, messages,
+};
+
+#[derive(Clone, Copy, Debug)]
+pub(super) enum PursuerAction {
+    Plan,
+    Rounds,
+}
+
+impl PursuerAction {
+    const fn kind(self) -> &'static str {
+        match self {
+            Self::Plan => "plan",
+            Self::Rounds => "rounds",
+        }
+    }
+}
 
 struct CleanedRound {
     headline: String,
@@ -51,7 +68,7 @@ pub async fn add_round(
 ) -> Result<RecordedRound, GoalError> {
     let (space, row) = enter(write, caller, target, WriteOperation::AddRound).await?;
     require_state(write, &row).await?;
-    let pursuit = require_pursuer(write, caller, (&row, "records its rounds")).await?;
+    let pursuit = require_pursuer(write, caller, (&row, PursuerAction::Rounds)).await?;
     let number = GoalRoundRepository::builder()
         .connection(write.transaction())
         .build()
@@ -129,18 +146,27 @@ pub async fn read_round(
 pub(super) async fn require_pursuer(
     write: &Write<'_>,
     caller: &Caller,
-    (row, action): (&space_goal::Model, &str),
+    (row, action): (&space_goal::Model, PursuerAction),
 ) -> Result<Pursuit, GoalError> {
     let key = goal_key(row);
     let at = (write.transaction(), write.state());
     let pursuit = latest_pursuit(at, caller, row.id)
         .await?
         .filter(|pursuit| pursuit.row.ended_at.is_none())
-        .ok_or_else(|| GoalError::NotPursuer(format!("No agent is working on {key}.")))?;
+        .ok_or_else(|| {
+            GoalError::NotPursuer(message!(
+                messages,
+                "goal-not-pursuer-nobody",
+                goal = MessageValue::Text(key.clone()),
+            ))
+        })?;
     if caller.agent_id() != Some(pursuit.row.agent_id) {
-        return Err(GoalError::NotPursuer(format!(
-            "{} is working on {key}; only {} {action}.",
-            pursuit.agent.name, pursuit.agent.name
+        return Err(GoalError::NotPursuer(message!(
+            messages,
+            "goal-not-pursuer-only",
+            action = MessageValue::Text(action.kind().to_owned()),
+            agent = MessageValue::Text(pursuit.agent.name),
+            goal = MessageValue::Text(key),
         )));
     }
     Ok(pursuit)
@@ -160,13 +186,16 @@ fn clean_round(
     let decisions = clean_decisions(decisions, &mut total_chars, &mut sanitizer)?;
     let found = clean_found(found, &mut total_chars, &mut sanitizer)?;
     if total_chars > RESULT_SECTION_MAX_CHARACTERS {
+        let to_num = |value: usize| MessageValue::Number(i64::try_from(value).unwrap_or(i64::MAX));
         return Err(invalid(
             "round",
-            format!(
-                "{}'s round {number} is {} characters; the limit is {}. Store the rest as a file.",
-                goal_key(row),
-                format_count(total_chars),
-                format_count(RESULT_SECTION_MAX_CHARACTERS),
+            message!(
+                messages,
+                "core-validation-failed-goal-round-too-long",
+                goal = MessageValue::Text(goal_key(row)),
+                number = MessageValue::Count(number),
+                count = to_num(total_chars),
+                limit = to_num(RESULT_SECTION_MAX_CHARACTERS),
             ),
         ));
     }
@@ -186,11 +215,18 @@ fn clean_read_back(
         return Ok(None);
     };
     if text.contains('\0') {
-        return Err(invalid("plan_read_back", "Must not contain NUL bytes."));
+        return Err(invalid(
+            "plan_read_back",
+            message!(messages, "core-validation-failed-nul-byte"),
+        ));
     }
     sanitizer.clean(&mut text, "plan_read_back");
-    validate_one_line(&text, RESULT_SECTION_MAX_CHARACTERS)
-        .map_err(|_| invalid("plan_read_back", "Give a one-line plan read-back."))?;
+    validate_one_line(&text, RESULT_SECTION_MAX_CHARACTERS).map_err(|_| {
+        invalid(
+            "plan_read_back",
+            message!(messages, "core-validation-failed-goal-read-back-line"),
+        )
+    })?;
     Ok(Some(text))
 }
 
@@ -199,14 +235,23 @@ fn clean_headline(
     sanitizer: &mut TextSanitizer,
 ) -> Result<String, GoalError> {
     if headline.contains('\0') {
-        return Err(invalid("headline", "Must not contain NUL bytes."));
+        return Err(invalid(
+            "headline",
+            message!(messages, "core-validation-failed-nul-byte"),
+        ));
     }
     sanitizer.clean(&mut headline, "headline");
     if headline.trim().is_empty() {
-        return Err(invalid("headline", "A round needs a headline."));
+        return Err(invalid(
+            "headline",
+            message!(
+                messages,
+                "core-validation-failed-goal-round-headline-required"
+            ),
+        ));
     }
     validate_one_line(&headline, CHECKPOINT_HEADLINE_MAX_CHARACTERS)
-        .map_err(|error| invalid("headline", error.to_string()))?;
+        .map_err(|error| invalid("headline", error.message()))?;
     Ok(headline)
 }
 
@@ -257,9 +302,7 @@ fn clean_found(
             .map(|link| {
                 LinkAddress::try_from(link)
                     .map(String::from)
-                    .map_err(|error| {
-                        invalid(format!("found.{idx}.evidence_link"), error.to_string())
-                    })
+                    .map_err(|error| invalid(format!("found.{idx}.evidence_link"), error.message()))
             })
             .transpose()?;
         *total_chars += words.chars().count() + char_len(evidence_link.as_deref());
@@ -277,11 +320,17 @@ fn clean_round_text(
     sanitizer: &mut TextSanitizer,
 ) -> Result<String, GoalError> {
     if value.contains('\0') {
-        return Err(invalid(field, "Must not contain NUL bytes."));
+        return Err(invalid(
+            field,
+            message!(messages, "core-validation-failed-nul-byte"),
+        ));
     }
     sanitizer.clean(&mut value, &field);
     if value.trim().is_empty() {
-        return Err(invalid(field, "Must not be empty."));
+        return Err(invalid(
+            field,
+            message!(messages, "core-validation-failed-empty"),
+        ));
     }
     Ok(value)
 }
@@ -335,33 +384,49 @@ async fn resolve_used(
     let mut result_ids = Vec::with_capacity(used.len());
     for (idx, (item, task_id)) in used.iter().zip(resolved).enumerate() {
         let task = locked.get(&task_id).ok_or(GoalError::NotFound)?;
-        let task_key = format_key(KeyKind::Task, task.number);
-        if task.goal_id != Some(row.id)
-            || (task.planner_person_id.is_none() && !held_in_plan.contains(&task.id))
-        {
-            return Err(invalid(
-                format!("used.{idx}.task"),
-                format!("{task_key} isn't a planned task of {goal}."),
-            ));
-        }
-        if item.version < 1 {
-            return Err(invalid(
-                format!("used.{idx}.version"),
-                format!("{task_key} has no result v{}.", item.version),
-            ));
-        }
-        let result_id = results
-            .get(&(task.id, item.version))
-            .copied()
-            .ok_or_else(|| {
-                invalid(
-                    format!("used.{idx}.version"),
-                    format!("{task_key} has no result v{}.", item.version),
-                )
-            })?;
+        let in_plan = task.planner_person_id.is_some() || held_in_plan.contains(&task.id);
+        let result_id = check_used_item((row.id, &goal), (idx, item), (task, in_plan), &results)?;
         result_ids.push(result_id);
     }
     Ok(result_ids)
+}
+
+fn check_used_item(
+    (goal_id, goal): (Uuid, &str),
+    (idx, item): (usize, &NewRoundUsed),
+    (task, in_plan): (&space_task::Model, bool),
+    results: &HashMap<(Uuid, i64), Uuid>,
+) -> Result<Uuid, GoalError> {
+    let task_key = format_key(KeyKind::Task, task.number);
+    if task.goal_id != Some(goal_id) || !in_plan {
+        return Err(invalid(
+            format!("used.{idx}.task"),
+            message!(
+                messages,
+                "core-validation-failed-goal-not-planned-task",
+                task = MessageValue::Text(task_key),
+                goal = MessageValue::Text(goal.to_owned()),
+            ),
+        ));
+    }
+    let no_result = || {
+        invalid(
+            format!("used.{idx}.version"),
+            message!(
+                messages,
+                "core-validation-failed-goal-no-task-result",
+                task = MessageValue::Text(task_key.clone()),
+                version = MessageValue::Count(item.version),
+            ),
+        )
+    };
+    if item.version < 1 {
+        return Err(no_result());
+    }
+    results
+        .get(&(task.id, item.version))
+        .copied()
+        .ok_or_else(no_result)
 }
 
 async fn resolve_used_tasks(
@@ -378,9 +443,18 @@ async fn resolve_used_tasks(
         .map(|(idx, (item, task))| {
             task.map(|task| task.id).ok_or_else(|| {
                 let detail = if item.task.trim().is_empty() {
-                    format!("Give a planned task of {goal}.")
+                    message!(
+                        messages,
+                        "core-validation-failed-goal-planned-task-required",
+                        goal = MessageValue::Text(goal.to_owned()),
+                    )
                 } else {
-                    format!("{} isn't a planned task of {goal}.", item.task)
+                    message!(
+                        messages,
+                        "core-validation-failed-goal-not-planned-task",
+                        task = MessageValue::Text(item.task.clone()),
+                        goal = MessageValue::Text(goal.to_owned()),
+                    )
                 };
                 invalid(format!("used.{idx}.task"), detail)
             })

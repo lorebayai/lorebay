@@ -122,7 +122,7 @@ fn clean_reason(mut reason: String) -> Result<String, GoalError> {
     validate_one_line(&reason, TASK_REASON_MAX_CHARACTERS).map_err(|_| {
         invalid(
             "reason",
-            message!(messages, "core-validation-failed-goal-plan-reason-line"),
+            message!(messages, "core-validation-failed-goal-reason-line"),
         )
     })?;
     Ok(reason)

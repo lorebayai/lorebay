@@ -759,7 +759,7 @@ impl TaskError {
             Self::InvalidPageSize(error) => error.message(),
             Self::NoChanges(error) => error.message(),
             Self::NotFound => message!(messages, "task-not-found"),
-            Self::Passage(error) => error.to_string().into(),
+            Self::Passage(error) => error.message(),
             Self::ResultChanged { key, latest, given } => message!(
                 messages,
                 "task-result-changed",
