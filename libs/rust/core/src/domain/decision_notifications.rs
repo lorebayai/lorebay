@@ -14,10 +14,10 @@ use url::Url;
 use uuid::Uuid;
 
 use super::key::{KeyKind, format_key};
-use super::notification_reads::inbox_spaces;
+use super::notification_reads::{inbox_spaces, unique_ids};
 use super::person_request_list::request_wire_kind;
 use super::request_ask::{inbox_destination, inbox_with_request};
-use super::request_decide::option_label;
+use super::request_decide::own_words;
 use super::space_access::readable_space_roles;
 use super::spaces::space_address;
 use super::stored::require_stored_id;
@@ -25,7 +25,7 @@ use crate::entity::{
     event, space_person as person, space_person_request as request, space_task as task,
     space_tenant as tenant,
 };
-use crate::events::REQUEST_ASKER;
+use crate::events::{REQUEST_ASKER, REQUEST_RESOLVED};
 use crate::repository::{GoalRepository, PersonRepository};
 use crate::{
     Actor, Allowance, CallContext, CallOperation, CallTarget, Caller, CallerPolicy, HostTarget,
@@ -139,7 +139,7 @@ async fn load_events(
     for chunk in event_ids.chunks(READ_BATCH) {
         let rows = event::Entity::find()
             .filter(event::Column::TenantId.eq(tenant_id))
-            .filter(event::Column::Kind.eq("request.resolved"))
+            .filter(event::Column::Kind.eq(REQUEST_RESOLVED.name))
             .filter(event::Column::SchemaVersion.eq(1))
             .filter(event::Column::Id.is_in(chunk.iter().copied()))
             .all(tx)
@@ -503,12 +503,6 @@ fn decision_from_operation(operation: &str) -> Option<String> {
     }
 }
 
-fn own_words(row: &request::Model) -> Option<String> {
-    row.resolution_option_id
-        .and_then(|id| option_label(row, &id.to_string()))
-        .or_else(|| row.resolution_text.clone())
-}
-
 fn resolve_target(row: &request::Model, targets: &ReadTargets) -> (Option<String>, Option<String>) {
     if let Some(value) = &row.host_target {
         let title = serde_json::from_value::<HostTarget>(value.clone())
@@ -586,12 +580,4 @@ async fn erased_record_ids(tx: &DatabaseTransaction, ids: &[Uuid]) -> Result<Era
         }
     }
     Ok(erased)
-}
-
-fn unique_ids(ids: &[Uuid]) -> Vec<Uuid> {
-    ids.iter()
-        .copied()
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect()
 }

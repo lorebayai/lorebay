@@ -1267,6 +1267,6 @@ fn r_ids(cs: &[NotificationReadCandidate], k: &str) -> Vec<Uuid> {
         .collect()
 }
 
-fn unique_ids<T: Eq + Hash + Copy + Ord>(ids: &[T]) -> Vec<T> {
+pub(super) fn unique_ids<T: Eq + Hash + Copy + Ord>(ids: &[T]) -> Vec<T> {
     Vec::from_iter(BTreeSet::from_iter(ids.iter().copied()))
 }

@@ -566,7 +566,7 @@ fn outcome_words(row: &space_person_request::Model) -> Value {
     )
 }
 
-fn own_words(row: &space_person_request::Model) -> Option<String> {
+pub(super) fn own_words(row: &space_person_request::Model) -> Option<String> {
     row.resolution_option_id
         .and_then(|id| option_label(row, &id.to_string()))
         .or_else(|| row.resolution_text.clone())
