@@ -18,6 +18,7 @@ import {
 import { SlotPlaceholder } from "../../../primitives/slot-placeholder";
 import { registryScenario } from "../../story-data/registry";
 import { world } from "../../story-data/world";
+import type { RegistryAgentActivity } from "./agent-registry";
 import {
   AgentDepartureDialog,
   RegistryAgentMark,
@@ -37,7 +38,28 @@ export default meta;
 type Story = StoryObj;
 
 const phone = { viewport: { value: "phone", isRotated: false } };
-const { rows, departure } = registryScenario;
+const { departure } = registryScenario;
+const activityById: Readonly<Record<string, RegistryAgentActivity>> = {
+  harbor: { state: { kind: "working" }, seen: { minutes: 0 } },
+  quill: { state: { kind: "working" }, seen: { minutes: 2 } },
+  lark: { state: { kind: "idle", minutes: 180 }, seen: { minutes: 25 } },
+  moss: { state: { kind: "waiting", person: "Dana" }, seen: { minutes: 60 } },
+  ledger: {
+    state: { kind: "idle", minutes: 1_440 },
+    seen: { yesterday: true },
+  },
+  briar: {
+    state: { kind: "disconnected" },
+    seen: { day: "2026-11-12" },
+    disconnected: { by: "Lorebay", on: "2026-11-12" },
+  },
+};
+const rows = registryScenario.rows.map((agent) => {
+  const activity = activityById[agent.id];
+  if (!activity)
+    throw new Error("The registry story needs activity for each row");
+  return { ...agent, ...activity, disconnected: activity.disconnected };
+});
 const selectedIds = departure.agents.map(({ id }) => id);
 const settingsTitle = `${world.org.name} settings`;
 

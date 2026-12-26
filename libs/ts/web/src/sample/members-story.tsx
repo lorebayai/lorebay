@@ -2315,7 +2315,7 @@ export function OrgMembersStory({
           }}
           page={{ number: page, size: pageSize, total: visible.length }}
           onPageChange={setPage}
-          selectedMemberId={current?.id}
+          selectedUsername={selected}
           onNavigate={mountedFrame.onNavigate}
           availability={listAvailability}
           onRetry={retry}

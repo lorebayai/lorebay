@@ -65,6 +65,7 @@ export function MemberRoster({
   roles,
   viewerId,
   selectedMemberId,
+  selectedUsername,
   phone,
   navigation,
   memberRowEnd,
@@ -74,6 +75,7 @@ export function MemberRoster({
   roles: readonly HostRole[];
   viewerId: string;
   selectedMemberId?: string;
+  selectedUsername?: string;
   phone: boolean;
   navigation: PeopleNavigation;
   memberRowEnd?: Readonly<Record<string, ReactNode>>;
@@ -89,7 +91,10 @@ export function MemberRoster({
       >
         {members.map((member) => {
           const href = memberHref(namespace, member, navigation);
-          const selected = member.id === selectedMemberId;
+          const selected =
+            selectedMemberId !== undefined
+              ? member.id === selectedMemberId
+              : member.username === selectedUsername;
           const words = (
             <>
               <span className={styles.rowFace}>

@@ -45,7 +45,7 @@ import { Spinner } from "../../../primitives/spinner";
 import { AgentMark } from "../../shared/agent-mark";
 import {
   firstName,
-  matchesRoleChange,
+  currentRoleChange,
   roleLabel,
   snapshotRoleChange,
   type MemberRoleOption,
@@ -123,8 +123,8 @@ function useRolePreview(
     impact: RoleChangeImpact;
     closing?: true;
   } | null>(null);
-  function canConfirm() {
-    return (
+  function currentPreview() {
+    if (
       preview &&
       !preview.closing &&
       available &&
@@ -133,19 +133,21 @@ function useRolePreview(
       preview.person.current === person.current &&
       preview.person.name === person.name &&
       preview.person.self === person.self &&
-      preview.person.organization === person.organization &&
-      matchesRoleChange(preview, roles, impactFor)
-    );
+      preview.person.organization === person.organization
+    ) {
+      return currentRoleChange(preview, roles, impactFor);
+    }
   }
 
-  const open = !!canConfirm();
+  const current = currentPreview();
+  const open = !!current;
 
   if (preview && !preview.closing && !open) {
     setPreview({ ...preview, closing: true });
   }
 
   return {
-    preview,
+    preview: preview && { ...preview, ...current },
     open,
     choose: (next: string | null) => {
       if (lockedReason || next === person.current || preview) return;
@@ -166,7 +168,8 @@ function useRolePreview(
       setPreview(null);
     },
     confirm: () => {
-      if (preview && canConfirm()) onRoleChange(preview.option.id);
+      const current = currentPreview();
+      if (current) onRoleChange(current.option.id);
     },
   };
 }

@@ -119,12 +119,12 @@ async function openReaderPreview({
   if (args.phone) {
     await userEvent.click(
       await page.findByRole("button", {
-        name: /^Make \u2068Priya\u2069 a Reader$/u,
+        name: /^Make \u2068Priya\u2069 a reader$/u,
       }),
     );
   }
   const dialog = await page.findByRole("alertdialog", {
-    name: "Make \u2068Priya\u2069 a Reader?",
+    name: "Make \u2068Priya\u2069 a reader?",
   });
   await waitFor(async () => {
     await expect(dialog).toBeVisible();
@@ -445,7 +445,7 @@ export const RoleResumedChangedPreview: Story = {
   play: async ({ canvas, canvasElement, userEvent }) => {
     const page = within(canvasElement.ownerDocument.body);
     const dialog = await page.findByRole("alertdialog", {
-      name: "Make \u2068Priya\u2069 a Reader?",
+      name: "Make \u2068Priya\u2069 a reader?",
     });
     await waitFor(async () => {
       await expect(dialog).toBeVisible();
@@ -463,7 +463,7 @@ export const RoleResumedChangedPreview: Story = {
       }),
     ).toBeVisible();
     await userEvent.click(
-      inside.getByRole("button", { name: "Make \u2068Priya\u2069 a Reader" }),
+      inside.getByRole("button", { name: "Make \u2068Priya\u2069 a reader" }),
     );
     await expect(await canvas.findByText("Saved")).toBeVisible();
   },
@@ -579,7 +579,7 @@ export const CoreRoleChangesWhenHostListsCoreRoleIds: Story = {
     await expect(page.queryByRole("alertdialog")).toBeNull();
     await pick("Member", /^Reader\b/u);
     const dialog = await page.findByRole("alertdialog", {
-      name: "Make \u2068Priya\u2069 a Reader?",
+      name: "Make \u2068Priya\u2069 a reader?",
     });
     await waitFor(async () => {
       await expect(dialog).toBeVisible();

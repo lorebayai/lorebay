@@ -21,6 +21,8 @@ export type RoleChangeImpact = {
   }[];
   moreAgents?: number;
   passes: string;
+  /** Stable identity of the work and recipients described in `passes`. */
+  passesKey?: string;
 };
 
 type RoleChangePreview = {
@@ -39,19 +41,18 @@ export function snapshotRoleChange(
   };
 }
 
-export function matchesRoleChange(
+export function currentRoleChange(
   preview: RoleChangePreview,
   roles: readonly MemberRoleOption[],
   impactFor: ((roleId: string) => RoleChangeImpact | undefined) | undefined,
-): boolean {
-  const role = roles.find(({ id }) => id === preview.option.id);
-  if (!role) return false;
+): RoleChangePreview | undefined {
+  const option = roles.find(({ id }) => id === preview.option.id);
+  if (!option) return undefined;
 
-  const impact = impactFor?.(role.id);
+  const impact = impactFor?.(option.id);
   const previous = preview.impact;
-  return (
-    !!impact &&
-    impact.passes === previous.passes &&
+  return impact &&
+    impact.passesKey === previous.passesKey &&
     (impact.moreAgents ?? 0) === (previous.moreAgents ?? 0) &&
     impact.agents.length === previous.agents.length &&
     previous.agents.every((agent, index) => {
@@ -62,7 +63,8 @@ export function matchesRoleChange(
         current.tone === agent.tone
       );
     })
-  );
+    ? { option, impact }
+    : undefined;
 }
 
 export type RolePickerPerson = {

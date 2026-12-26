@@ -4,6 +4,7 @@ import { agent, world } from "../../story-data/world";
 import type { AgentRowProps } from "./agent-row";
 
 type RosterAgent = Extract<AgentRowProps, { variant?: "roster" }>;
+type ActivityUsage = NonNullable<RosterAgent["activity"]>["usage"];
 
 const tones = { 1: "tint-1", 2: "tint-2", 3: "tint-3" } as const;
 
@@ -17,7 +18,7 @@ function identity(
 
 function activity(
   writes: number[],
-  usage: string,
+  usage: ActivityUsage,
   spaces = 1,
   tools = 1,
 ): RosterAgent["activity"] {
@@ -27,10 +28,7 @@ function activity(
       writes: value,
     })),
     scale: 7,
-    usage: usage.split(" · ").map((part) => {
-      const match = /^(\$[\d,.]+|\d+%)(.*)$/u.exec(part);
-      return match ? { value: match[1], text: match[2] ?? "" } : { text: part };
-    }),
+    usage,
     spaces,
     tools,
   };
@@ -74,7 +72,10 @@ const tide: RosterAgent = {
   space: "Customer research",
   activity: activity(
     [3, 4, 2, 2, 1, 0, 0],
-    "9% of its Claude subscription used · 1 h ago",
+    [
+      { value: "9%", text: " of its Claude usage allowance" },
+      { text: "1 h ago" },
+    ],
   ),
   ...requestDecision("r8"),
 };
@@ -84,7 +85,10 @@ const harbor: RosterAgent = {
   status: { state: "waiting-you" },
   task: task("T-22"),
   space: "Crew launch",
-  activity: activity([1, 2, 5, 7, 3, 1, 1], "$4.10 today · 20 min ago"),
+  activity: activity(
+    [1, 2, 5, 7, 3, 1, 1],
+    [{ value: "$4.10", text: " today" }, { text: "20 min ago" }],
+  ),
   ...requestDecision("r14"),
 };
 
@@ -99,7 +103,10 @@ export const rosterStates = {
     status: { state: "failed" },
     age: "1 d",
     task: task("T-29"),
-    activity: activity([0, 0, 1, 0, 0, 0, 0], "$0.40 today · 1 d ago"),
+    activity: activity(
+      [0, 0, 1, 0, 0, 0, 0],
+      [{ value: "$0.40", text: " today" }, { text: "1 d ago" }],
+    ),
     decision: {
       kind: "copy",
       label: "Copy a prompt to retry",
@@ -120,7 +127,10 @@ export const rosterStates = {
     space: "Ops & support",
     activity: activity(
       [2, 1, 0, 0, 0, 0, 0],
-      "9% of its Claude subscription used · 6 h ago",
+      [
+        { value: "9%", text: " of its Claude usage allowance" },
+        { text: "6 h ago" },
+      ],
     ),
     decision: {
       kind: "copy",
@@ -137,7 +147,10 @@ export const rosterStates = {
     age: "3 h",
     task: task("T-48"),
     space: "Customer research",
-    activity: activity([0, 1, 2, 1, 0, 0, 0], "$1.30 today · 3 h ago"),
+    activity: activity(
+      [0, 1, 2, 1, 0, 0, 0],
+      [{ value: "$1.30", text: " today" }, { text: "3 h ago" }],
+    ),
     decision: undefined,
   },
   Blocked: {
@@ -146,7 +159,10 @@ export const rosterStates = {
     age: "2 h",
     task: task("T-45"),
     space: "Ops & support",
-    activity: activity([1, 0, 0, 0, 0, 0, 0], "$1.20 today · 2 h ago"),
+    activity: activity(
+      [1, 0, 0, 0, 0, 0, 0],
+      [{ value: "$1.20", text: " today" }, { text: "2 h ago" }],
+    ),
   },
   Working: {
     ...harbor,
@@ -160,7 +176,12 @@ export const rosterStates = {
     ...identity("Quill"),
     status: { state: "idle", since: "3 d" },
     space: "Crew launch",
-    activity: activity([0, 0, 0, 0, 0, 0, 0], "Nothing reported today", 1, 2),
+    activity: activity(
+      [0, 0, 0, 0, 0, 0, 0],
+      [{ text: "Nothing reported today" }],
+      1,
+      2,
+    ),
   },
   Sample: {
     name: "Your agent",
@@ -168,7 +189,10 @@ export const rosterStates = {
     status: { state: "working" },
     age: "18 min",
     task: { key: "T-1", title: "Draft the launch email" },
-    activity: activity([1, 3, 5, 5, 7, 5, 3], "$0.80 today"),
+    activity: activity(
+      [1, 3, 5, 5, 7, 5, 3],
+      [{ value: "$0.80", text: " today" }],
+    ),
     sample: true,
   },
   "No space yet": {
@@ -189,7 +213,7 @@ export const rosterStates = {
     space: "Ops & support",
     activity: activity(
       [7, 7, 6, 7, 7, 5, 7],
-      "$9,999.99 today · 1 min ago",
+      [{ value: "$9,999.99", text: " today" }, { text: "1 min ago" }],
       41,
     ),
     decision: {

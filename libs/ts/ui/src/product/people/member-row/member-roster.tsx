@@ -16,7 +16,7 @@ import {
   type MemberRoleOption,
   type RoleChangeImpact,
 } from "../role-picker";
-import { matchesRoleChange, snapshotRoleChange } from "../role-picker/roles";
+import { currentRoleChange, snapshotRoleChange } from "../role-picker/roles";
 import { MemberDetailsSheet, RemovalDialog } from "./member-dialogs";
 import { MemberRow } from "./member-row";
 import {
@@ -271,10 +271,14 @@ function Roster(props: MemberRosterProps) {
     const current = isAllowed(member, confirmationIntent(confirmation));
     if (!current) return;
     if (kind === "role") {
-      if (!matchesRoleChange(confirmation, current.roles, current.impactFor))
-        return;
+      const roleChange = currentRoleChange(
+        confirmation,
+        current.roles,
+        current.impactFor,
+      );
+      if (!roleChange) return;
       confirmationUsed.current = confirmation;
-      current.onRoleChange?.(member.id, confirmation.option.id);
+      current.onRoleChange?.(member.id, roleChange.option.id);
     } else if (removalPreview && approvedRemoval(removalPreview)) {
       confirmationUsed.current = confirmation;
       pendingRemoval.current = removalPreview;
@@ -398,12 +402,15 @@ function Roster(props: MemberRosterProps) {
     !!props.onRoleChange;
   const activeConfirmation =
     confirmation && resolveMember(props, confirmation.member);
+  const roleConfirmation =
+    confirmation?.kind === "role"
+      ? currentRoleChange(confirmation, roles, impactFor)
+      : undefined;
   const confirmationOpen =
     !!activeConfirmation &&
     !confirmation.closing &&
     allows(props, activeConfirmation, confirmationIntent(confirmation)) &&
-    (confirmation.kind !== "role" ||
-      matchesRoleChange(confirmation, roles, impactFor));
+    (confirmation.kind !== "role" || !!roleConfirmation);
   const confirmationMember = activeConfirmation || confirmation?.member;
   // The dialog and its confirmation must use the same rendered effects,
   // even when a caller mutates its records before React renders again.
@@ -627,8 +634,8 @@ function Roster(props: MemberRosterProps) {
           <RoleImpactDialog
             person={memberPerson(props, confirmationMember)}
             currentLabel={roleLabel(roles, confirmationMember.role)}
-            option={confirmation.option}
-            impact={confirmation.impact}
+            option={roleConfirmation?.option ?? confirmation.option}
+            impact={roleConfirmation?.impact ?? confirmation.impact}
             open={confirmationOpen}
             onOpenChange={(next) => {
               if (!next) closeConfirmation();

@@ -74,6 +74,12 @@ export type RegistryAgent = {
   sponsor: string;
   /** Private spaces the reader cannot see contribute only a count. */
   spaces: string;
+  status: string;
+  seen: string;
+  disconnected?: { by: string; on?: string };
+};
+
+export type RegistryAgentActivity = {
   state:
     | { kind: "working" | "approved" | "disconnected" }
     | { kind: "idle"; minutes: number }
@@ -115,7 +121,7 @@ export function RegistryAgentStatus({
   status,
   state,
 }: {
-  state: string;
+  state?: string;
   status: ReactNode;
 }) {
   return (
@@ -168,19 +174,39 @@ export function RegistryAgentRow({
   onOpen,
   view,
 }: {
-  agent: RegistryAgent;
+  agent:
+    | RegistryAgent
+    | (Omit<RegistryAgent, keyof RegistryAgentActivity | "status"> &
+        RegistryAgentActivity);
   open?: boolean;
   onOpen: () => void;
   view?: "history";
 }) {
   const t = useTranslations();
   const format = useFormats();
-  const { disconnected, seen, state } = agent;
-  const status = t("ui.agents.agentRegistry.status", {
-    state: state.kind,
-    age: state.kind === "idle" ? format.age(state.minutes) : "",
-    person: state.kind === "waiting" ? `\u2068${state.person}\u2069` : "",
-  });
+  const { disconnected, seen } = agent;
+  const status =
+    "state" in agent
+      ? t("ui.agents.agentRegistry.status", {
+          state: agent.state.kind,
+          age:
+            agent.state.kind === "idle" ? format.age(agent.state.minutes) : "",
+          person:
+            agent.state.kind === "waiting"
+              ? `\u2068${agent.state.person}\u2069`
+              : "",
+        })
+      : agent.status;
+  const state = disconnected
+    ? "disconnected"
+    : "state" in agent
+      ? agent.state.kind
+      : undefined;
+  const disconnectedOn = disconnected?.on;
+  const disconnectedDate =
+    disconnectedOn && "state" in agent
+      ? format.monthDay(disconnectedOn)
+      : disconnectedOn;
   return (
     <Button
       className={css.row}
@@ -206,7 +232,7 @@ export function RegistryAgentRow({
           sponsor={agent.sponsor}
           status={
             <RegistryAgentStatus
-              state={disconnected ? "disconnected" : state.kind}
+              state={state}
               status={
                 disconnected
                   ? t("ui.agents.agentRegistry.disconnected", {
@@ -214,23 +240,23 @@ export function RegistryAgentRow({
                       by: disconnected.by
                         ? `\u2068${disconnected.by}\u2069`
                         : "",
-                      hasDate: disconnected.on ? "yes" : "no",
-                      date: disconnected.on
-                        ? format.monthDay(disconnected.on)
-                        : "",
+                      hasDate: disconnectedDate ? "yes" : "no",
+                      date: disconnectedDate ?? "",
                     })
                   : status
               }
             />
           }
           seen={
-            "yesterday" in seen
+            typeof seen !== "string" && "yesterday" in seen
               ? t("ui.agents.agentRegistry.seenYesterday")
               : t("ui.agents.agentRegistry.seen", {
                   time:
-                    "day" in seen
-                      ? format.monthDay(seen.day)
-                      : format.ago(seen.minutes),
+                    typeof seen === "string"
+                      ? seen
+                      : "day" in seen
+                        ? format.monthDay(seen.day)
+                        : format.ago(seen.minutes),
                 })
           }
           spaces={agent.spaces}
