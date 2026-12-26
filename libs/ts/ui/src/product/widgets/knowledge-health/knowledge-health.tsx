@@ -449,7 +449,7 @@ export function KnowledgeHealth({
                   table={ageHistogramTable(
                     t,
                     waits,
-                    t("ui.spaceOverview.knowledgeHealth.changesColumn"),
+                    t("ui.spaceOverview.sinceYouLooked.valueColumn"),
                   )}
                 >
                   <AgeHistogram

@@ -55,7 +55,7 @@
     "openRequest": "Open {title} request: {question}",
     "openRun": "Open {title}",
     "open": "Open",
-    "lead": "{running, number} running. <muted>{asks, plural, =0 {Nothing asks you.} =1 {One asks you.} =2 {Two asks you.} =3 {Three asks you.} =4 {Four asks you.} =5 {Five asks you.} =6 {Six asks you.} =7 {Seven asks you.} =8 {Eight asks you.} other {# ask you.}}</muted>",
+    "lead": "{running, number} running. <muted>{asks, plural, =0 {Nothing asks you.} =1 {One asks you.} =2 {Two ask you.} =3 {Three ask you.} =4 {Four ask you.} =5 {Five ask you.} =6 {Six ask you.} =7 {Seven ask you.} =8 {Eight ask you.} other {# ask you.}}</muted>",
     "runningWork": "Running work",
     "seeAll": "See all working tasks"
   }

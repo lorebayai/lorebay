@@ -117,7 +117,7 @@ export function HomeLiveNow({
               });
               const parts = [
                 run.headline
-                  ? format.list([run.headline, ageAgo], "dot")
+                  ? format.list([`\u2068${run.headline}\u2069`, ageAgo], "dot")
                   : ageAgo,
                 run.sponsor
                   ? t("ui.homeWidgets.liveNow.agentSponsor", {

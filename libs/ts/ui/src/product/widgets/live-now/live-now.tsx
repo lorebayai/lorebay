@@ -240,7 +240,7 @@ function RunTally({
               size="md"
               aria-label={t("ui.homeWidgets.liveNow.checkLabel", {
                 key: check.key,
-                text: check.text,
+                text: `\u2068${check.text}\u2069`,
                 state: checkPipWords(t, check),
               })}
             />

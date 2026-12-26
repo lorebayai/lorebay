@@ -100,7 +100,6 @@
     "emptyInSpace": "No flags in {space}",
     "seeAll": "See all in Health",
     "changesWaitingByWait": "Changes waiting, by how long",
-    "changesColumn": "Changes",
     "changesWaitingChart": "Changes waiting, by wait"
   }
 }
