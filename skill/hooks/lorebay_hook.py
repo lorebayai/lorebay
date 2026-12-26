@@ -4827,21 +4827,50 @@ def _sigterm_as_cancel():
         signal.signal(signal.SIGTERM, prev)
 
 
-def _save_marketplace_backup(backup_path: Path, saved: dict[str, Any], target_ref: str) -> bool:
+def _save_marketplace_backup(backup_path: Path, saved: dict[str, Any], target_ref: str) -> bytes | None:
     try:
         backup_path.parent.mkdir(parents=True, exist_ok=True)
-        payload = {"lorebay": saved, "target_ref": target_ref}
-        _write_atomic_bytes(backup_path, (json.dumps(payload, indent=2) + "\n").encode("utf-8"), 0o600)
-        return True
+        payload = (json.dumps({"lorebay": saved, "target_ref": target_ref}, indent=2) + "\n").encode("utf-8")
+        _write_atomic_bytes(backup_path, payload, 0o600)
+        return payload
     except OSError:
-        return False
+        return None
 
 
-def _clear_marketplace_backup(backup_path: Path) -> None:
+def _clear_backup_if_matches(backup_path: Path, expected_bytes: bytes | None) -> None:
+    if expected_bytes is None:
+        return
     try:
-        backup_path.unlink()
+        if backup_path.read_bytes() == expected_bytes:
+            backup_path.unlink()
     except OSError:
         return
+
+
+def _read_matching_backup(
+    backup_path: Path,
+    expected_old_ref: str,
+    new_ref: str,
+) -> tuple[bytes | None, dict[str, Any] | None, bool]:
+    if not backup_path.exists():
+        return None, None, False
+    try:
+        raw_bytes = backup_path.read_bytes()
+        parsed = json.loads(raw_bytes.decode("utf-8"))
+    except (OSError, ValueError):
+        return None, None, True
+    if not isinstance(parsed, dict):
+        return None, None, True
+    saved = parsed.get("lorebay")
+    target_ref = parsed.get("target_ref")
+    if (
+        not isinstance(saved, dict)
+        or not isinstance(target_ref, str)
+        or not _claude_source_matches_ref(saved.get("source"), expected_old_ref)
+        or target_ref != new_ref
+    ):
+        return None, None, True
+    return raw_bytes, copy.deepcopy(saved), True
 
 
 def _restore_claude_marketplace(settings_path: Path, saved: dict[str, Any], target_ref: str | None) -> bool:
@@ -4894,17 +4923,16 @@ def _restore_claude_marketplace(settings_path: Path, saved: dict[str, Any], targ
     )
 
 
-def _recover_marketplace_backup(settings_path: Path, backup_path: Path) -> bool:
-    backup_data, _, exists = _read_strict_json_object(backup_path)
-    if not exists:
-        return True
-    saved = backup_data.get("lorebay") if isinstance(backup_data, dict) else None
-    target_ref = backup_data.get("target_ref") if isinstance(backup_data, dict) else None
-    if not isinstance(saved, dict) or (target_ref is not None and not isinstance(target_ref, str)):
-        return False
+def _recover_marketplace_backup(
+    settings_path: Path,
+    backup_path: Path,
+    saved: dict[str, Any],
+    target_ref: str,
+    expected_bytes: bytes,
+) -> bool:
     if not _restore_claude_marketplace(settings_path, saved, target_ref):
         return False
-    _clear_marketplace_backup(backup_path)
+    _clear_backup_if_matches(backup_path, expected_bytes)
     return True
 
 
@@ -4944,59 +4972,97 @@ def _update_claude_plugin(
     claude_bin: str,
     old_ref: str,
     new_ref: str,
-    pending_saved: dict[str, Any] | None = None,
+    pending_backup: tuple[bytes, dict[str, Any]] | None = None,
 ) -> int:
     settings_path = (claude_config_dir() / "settings.json").resolve()
     backup_path = settings_path.parent / PLUGIN_BACKUP_NAME
     data, mode, exists = _read_strict_json_object(settings_path)
     if data is None:
-        print(PLUGIN_NOT_UPDATED_LINE, flush=True)
+        print(_recovery_failed_line(backup_path) if pending_backup is not None else PLUGIN_NOT_UPDATED_LINE, flush=True)
         return 1
     marketplaces = data.get("extraKnownMarketplaces")
-    raw_saved = marketplaces.get("lorebay") if isinstance(marketplaces, dict) else None
-    saved = copy.deepcopy(raw_saved) if isinstance(raw_saved, dict) else None
-    if pending_saved is None and exists and saved is not None and not _claude_source_matches_ref(saved.get("source"), old_ref):
-        print(PLUGIN_CHANGED_LINE, flush=True)
-        return 1
+    raw_entry = marketplaces.get("lorebay") if isinstance(marketplaces, dict) else None
+    is_advanced_retry = False
+    backup_bytes: bytes | None = None
+    saved: dict[str, Any] | None = None
 
-    if pending_saved is None and new_ref == old_ref:
-        ok = _run_plugin_cli([claude_bin, "plugin", "marketplace", "update", "lorebay"]) and _run_plugin_cli(
-            [claude_bin, "plugin", "update", "lorebay@lorebay"]
-        )
-        print(PLUGIN_UPDATED_LINE if ok else PLUGIN_NOT_UPDATED_LINE, flush=True)
-        return 0 if ok else 1
+    if pending_backup is not None:
+        p_bytes, p_saved = pending_backup
+        if old_ref == new_ref:
+            if raw_entry is None:
+                saved = p_saved
+                backup_bytes = p_bytes
+                is_advanced_retry = True
+            elif isinstance(raw_entry, dict) and _claude_source_matches_ref(raw_entry.get("source"), new_ref):
+                if not _merge_claude_marketplace_keys(settings_path, p_saved, new_ref):
+                    print(_recovery_failed_line(backup_path), flush=True)
+                    return 1
+                _clear_backup_if_matches(backup_path, p_bytes)
+            else:
+                print(_recovery_failed_line(backup_path), flush=True)
+                return 1
+        else:
+            if not _recover_marketplace_backup(settings_path, backup_path, p_saved, new_ref, p_bytes):
+                print(_recovery_failed_line(backup_path), flush=True)
+                return 1
+            data, mode, exists = _read_strict_json_object(settings_path)
+            if data is None:
+                print(PLUGIN_NOT_UPDATED_LINE, flush=True)
+                return 1
+            marketplaces = data.get("extraKnownMarketplaces")
+            raw_entry = marketplaces.get("lorebay") if isinstance(marketplaces, dict) else None
 
-    if pending_saved is not None:
-        saved = pending_saved
-    elif exists and saved is not None:
-        if not _save_marketplace_backup(backup_path, saved, new_ref):
-            print(PLUGIN_NOT_UPDATED_LINE, flush=True)
+    if not is_advanced_retry:
+        saved = copy.deepcopy(raw_entry) if isinstance(raw_entry, dict) else None
+        if exists and saved is not None and not _claude_source_matches_ref(saved.get("source"), old_ref):
+            print(PLUGIN_CHANGED_LINE, flush=True)
             return 1
-        next_marketplaces = {k: v for k, v in marketplaces.items() if k != "lorebay"}
-        updated = {**data, "extraKnownMarketplaces": next_marketplaces}
-        try:
-            _write_atomic_bytes(settings_path, (json.dumps(updated, indent=2) + "\n").encode("utf-8"), mode)
-        except OSError:
-            _clear_marketplace_backup(backup_path)
-            print(PLUGIN_NOT_UPDATED_LINE, flush=True)
-            return 1
+        if new_ref == old_ref:
+            ok = _run_plugin_cli([claude_bin, "plugin", "marketplace", "update", "lorebay"]) and _run_plugin_cli(
+                [claude_bin, "plugin", "update", "lorebay@lorebay"]
+            )
+            print(PLUGIN_UPDATED_LINE if ok else PLUGIN_NOT_UPDATED_LINE, flush=True)
+            return 0 if ok else 1
+        if exists and saved is not None:
+            backup_bytes = _save_marketplace_backup(backup_path, saved, new_ref)
+            if backup_bytes is None:
+                print(PLUGIN_NOT_UPDATED_LINE, flush=True)
+                return 1
+            next_marketplaces = {k: v for k, v in marketplaces.items() if k != "lorebay"}
+            updated = {**data, "extraKnownMarketplaces": next_marketplaces}
+            try:
+                _write_atomic_bytes(settings_path, (json.dumps(updated, indent=2) + "\n").encode("utf-8"), mode)
+            except OSError:
+                _clear_backup_if_matches(backup_path, backup_bytes)
+                print(PLUGIN_NOT_UPDATED_LINE, flush=True)
+                return 1
 
     try:
         with _sigterm_as_cancel():
             add_ok = _run_plugin_cli([claude_bin, "plugin", "marketplace", "add", f"{PLUGIN_REPO}.git#{new_ref}"])
     except BaseException as exc:
-        restored = True if saved is None else _restore_claude_marketplace(settings_path, saved, new_ref)
-        if saved is not None and restored:
-            _clear_marketplace_backup(backup_path)
+        if is_advanced_retry and saved is not None:
+            restored = _merge_claude_marketplace_keys(settings_path, saved, new_ref)
+            if restored:
+                _clear_backup_if_matches(backup_path, backup_bytes)
+        else:
+            restored = True if saved is None else _restore_claude_marketplace(settings_path, saved, new_ref)
+            if saved is not None and restored:
+                _clear_backup_if_matches(backup_path, backup_bytes)
         if isinstance(exc, (_UpdateCancelled, KeyboardInterrupt)):
             print(PLUGIN_NOT_UPDATED_LINE if restored else _recovery_failed_line(backup_path), flush=True)
             return 1
         raise
 
     if not add_ok:
-        restored = True if saved is None else _restore_claude_marketplace(settings_path, saved, new_ref)
-        if saved is not None and restored:
-            _clear_marketplace_backup(backup_path)
+        if is_advanced_retry and saved is not None:
+            restored = _merge_claude_marketplace_keys(settings_path, saved, new_ref)
+            if restored:
+                _clear_backup_if_matches(backup_path, backup_bytes)
+        else:
+            restored = True if saved is None else _restore_claude_marketplace(settings_path, saved, new_ref)
+            if saved is not None and restored:
+                _clear_backup_if_matches(backup_path, backup_bytes)
         print(PLUGIN_NOT_UPDATED_LINE if restored else _recovery_failed_line(backup_path), flush=True)
         return 1
 
@@ -5004,7 +5070,7 @@ def _update_claude_plugin(
         if not _merge_claude_marketplace_keys(settings_path, saved, new_ref):
             print(_recovery_failed_line(backup_path), flush=True)
             return 1
-        _clear_marketplace_backup(backup_path)
+        _clear_backup_if_matches(backup_path, backup_bytes)
 
     ok = _run_plugin_cli([claude_bin, "plugin", "update", "lorebay@lorebay"])
     print(PLUGIN_UPDATED_LINE if ok else PLUGIN_NOT_UPDATED_LINE, flush=True)
@@ -5276,27 +5342,17 @@ def handle_update_plugin(harness: str, expected_old_ref: str, new_ref: str) -> i
     if old_ref is None or not _valid_plugin_ref(old_ref) or not _valid_plugin_ref(expected_old_ref) or not _valid_plugin_ref(new_ref):
         print(PLUGIN_NOT_UPDATED_LINE, flush=True)
         return 1
-    backup_matches_retry = False
-    pending_saved: dict[str, Any] | None = None
-    settings_path: Path | None = None
     backup_path: Path | None = None
     if harness == "claude":
-        settings_path = (claude_config_dir() / "settings.json").resolve()
-        backup_path = settings_path.parent / PLUGIN_BACKUP_NAME
-        if backup_path.exists():
-            backup_data, _, _ = _read_strict_json_object(backup_path)
-            b_saved = backup_data.get("lorebay") if isinstance(backup_data, dict) else None
-            b_target = backup_data.get("target_ref") if isinstance(backup_data, dict) else None
-            backup_matches_retry = (
-                isinstance(b_saved, dict)
-                and isinstance(b_target, str)
-                and _claude_source_matches_ref(b_saved.get("source"), expected_old_ref)
-                and b_target == new_ref
-            )
-            if not backup_matches_retry:
-                print(_recovery_failed_line(backup_path), flush=True)
-                return 1
-    if old_ref != expected_old_ref and not (backup_matches_retry and old_ref == new_ref):
+        backup_path = (claude_config_dir() / "settings.json").resolve().parent / PLUGIN_BACKUP_NAME
+        b_bytes, b_saved, b_exists = _read_matching_backup(backup_path, expected_old_ref, new_ref)
+        if b_exists and b_saved is None:
+            print(_recovery_failed_line(backup_path), flush=True)
+            return 1
+        if old_ref != expected_old_ref and not (b_saved is not None and old_ref == new_ref):
+            print(PLUGIN_CHANGED_LINE, flush=True)
+            return 1
+    elif old_ref != expected_old_ref:
         print(PLUGIN_CHANGED_LINE, flush=True)
         return 1
     cli_bin = shutil.which(harness)
@@ -5311,25 +5367,22 @@ def handle_update_plugin(harness: str, expected_old_ref: str, new_ref: str) -> i
         if version_check != "ok":
             print(PLUGIN_NOT_UPDATED_LINE, flush=True)
             return 1
-    if harness == "claude" and backup_matches_retry and settings_path is not None and backup_path is not None:
-        if old_ref == new_ref:
-            s_data, _, _ = _read_strict_json_object(settings_path)
-            s_mp = s_data.get("extraKnownMarketplaces") if isinstance(s_data, dict) else None
-            if s_data is not None and (s_mp is None or (isinstance(s_mp, dict) and "lorebay" not in s_mp)):
-                backup_data, _, _ = _read_strict_json_object(backup_path)
-                b_saved = backup_data.get("lorebay") if isinstance(backup_data, dict) else None
-                if not isinstance(b_saved, dict):
-                    print(_recovery_failed_line(backup_path), flush=True)
-                    return 1
-                pending_saved = copy.deepcopy(b_saved)
-            elif not _recover_marketplace_backup(settings_path, backup_path):
-                print(_recovery_failed_line(backup_path), flush=True)
-                return 1
-        elif not _recover_marketplace_backup(settings_path, backup_path):
+        old_ref = _installed_ref(harness)
+        if old_ref is None or not _valid_plugin_ref(old_ref):
+            print(PLUGIN_NOT_UPDATED_LINE, flush=True)
+            return 1
+    pending_backup: tuple[bytes, dict[str, Any]] | None = None
+    if harness == "claude" and backup_path is not None:
+        b_bytes, b_saved, b_exists = _read_matching_backup(backup_path, expected_old_ref, new_ref)
+        if b_exists and b_saved is None:
             print(_recovery_failed_line(backup_path), flush=True)
             return 1
-    if harness == "claude":
-        return _update_claude_plugin(cli_bin, old_ref, new_ref, pending_saved=pending_saved)
+        if old_ref != expected_old_ref and not (b_saved is not None and old_ref == new_ref):
+            print(PLUGIN_CHANGED_LINE, flush=True)
+            return 1
+        if b_bytes is not None and b_saved is not None:
+            pending_backup = (b_bytes, b_saved)
+        return _update_claude_plugin(cli_bin, old_ref, new_ref, pending_backup=pending_backup)
     return _update_codex_plugin(cli_bin, old_ref, new_ref)
 
 
