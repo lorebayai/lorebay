@@ -852,7 +852,7 @@ function Prompt({
           defaultDetailsOpen={defaultDetailsOpen}
         >
           {changeNamespaceHref && (
-            <FocusedPageLead>
+            <FocusedPageLead variant="aside">
               <Link variant="inline" href={changeNamespaceHref}>
                 {t("web.accountAccess.consent.prompt.changeNamespace")}
               </Link>
