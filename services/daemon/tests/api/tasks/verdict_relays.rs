@@ -315,12 +315,10 @@ async fn assert_shared_and_contributor_and_stale_refusals(
         "request.relay_not_allowed",
     )
     .await;
-    assert!(
-        shared_err["detail"]
-            .as_str()
-            .unwrap()
-            .contains("shared channel")
-    );
+    let detail = shared_err["detail"].as_str().unwrap();
+    for hidden in ["R-", "alice", "Harbor", "Moss"] {
+        assert!(!detail.contains(hidden), "{detail}");
+    }
     assert_eq!(read_request(server, alice, req_id).await["state"], "open");
     assert_eq!(
         history_verdicts(server, alice, open_key).await[0]["verdicts"],
