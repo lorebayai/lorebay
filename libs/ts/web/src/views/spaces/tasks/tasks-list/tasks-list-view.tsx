@@ -398,50 +398,85 @@ export function taskFilterLabel(t: Translate, key: FilterKey) {
   return t(filterNames[key]);
 }
 
+const waiterIdPrefix = "waiting:";
+const waiterLabelPrefix = "waiting-label:";
 const legacyWaitingPrefix = "waiting-task:";
 
-function legacyWaitingRequest(task: Task) {
-  if (task.status !== "waiting" || task.waiterId || !task.waiter) return;
-  const request = task.requests?.find(({ blocking }) => blocking !== false);
-  return `${encodeURIComponent(task.id)}:${encodeURIComponent(request?.id ?? "")}`;
-}
-
-function legacyWaitingSelections(tasks: readonly Task[]) {
-  const byName = new Map<string, string[]>();
-  for (const task of tasks) {
-    const request = legacyWaitingRequest(task);
-    if (!request || !task.waiter) continue;
-    const requests = byName.get(task.waiter) ?? [];
-    requests.push(request);
-    byName.set(task.waiter, requests);
+function waitingFilters(
+  tasks: readonly Task[],
+  reader?: string,
+  readerId?: string,
+) {
+  const idsByLabel = new Map<string, Set<string>>();
+  if (reader && readerId) idsByLabel.set(reader, new Set([readerId]));
+  for (const { waiter, waiterId } of tasks) {
+    if (!waiter || !waiterId) continue;
+    const ids = idsByLabel.get(waiter) ?? new Set<string>();
+    ids.add(waiterId);
+    idsByLabel.set(waiter, ids);
   }
-  return new Map(
-    Array.from(byName, ([name, requests]) => [
-      name,
-      legacyWaitingPrefix + requests.sort().join(","),
-    ]),
-  );
+  const byTask = new Map<string, string>();
+  const byRequest = new Map<string, string>();
+  const byLabel = new Map<string, string>();
+  const labels = new Map<string, string>();
+  for (const task of tasks) {
+    if (task.status !== "waiting") continue;
+    const ids = task.waiter ? idsByLabel.get(task.waiter) : undefined;
+    const id = task.waiterId ?? (ids?.size === 1 ? [...ids][0] : undefined);
+    const value = id
+      ? waiterIdPrefix + id
+      : task.waiter
+        ? waiterLabelPrefix + encodeURIComponent(task.waiter)
+        : undefined;
+    if (!value) continue;
+    byTask.set(task.id, value);
+    if (task.waiter) {
+      labels.set(value, task.waiter);
+      if (!task.waiterId)
+        byLabel.set(waiterLabelPrefix + encodeURIComponent(task.waiter), value);
+    }
+    // Old request selections carry no recipient, so a transfer cannot vouch for them.
+    if (task.requestAssignment || task.passedOn) continue;
+    const request = task.requests?.find(({ blocking }) => blocking !== false);
+    byRequest.set(
+      `${encodeURIComponent(task.id)}:${encodeURIComponent(request?.id ?? "")}`,
+      value,
+    );
+  }
+  return {
+    byTask,
+    byRequest,
+    byLabel,
+    labels,
+    available: new Set(byTask.values()),
+  };
 }
 
-function waitingRequests(value: string) {
-  return value.slice(legacyWaitingPrefix.length).split(",");
-}
+type WaitingFilters = ReturnType<typeof waitingFilters>;
 
 function reconcileWaitingFilters(
   filters: FilterSelections,
-  groups: ReadonlyMap<string, string>,
+  waiting: WaitingFilters,
 ) {
   const { status } = filters;
-  if (!status?.some((value) => value.startsWith(legacyWaitingPrefix)))
-    return filters;
+  if (!status?.length) return filters;
   const current = [
     ...new Set(
       status.flatMap((value) => {
-        if (!value.startsWith(legacyWaitingPrefix)) return [value];
-        const requests = new Set(waitingRequests(value));
-        return [...groups.values()].filter((group) =>
-          waitingRequests(group).some((request) => requests.has(request)),
-        );
+        if (value.startsWith(legacyWaitingPrefix)) {
+          const matches = new Set(
+            value
+              .slice(legacyWaitingPrefix.length)
+              .split(",")
+              .flatMap((key) => waiting.byRequest.get(key) ?? []),
+          );
+          return matches.size === 1 ? [...matches] : [];
+        }
+        if (value.startsWith(waiterLabelPrefix))
+          return waiting.byLabel.get(value) ?? [];
+        if (value.startsWith(waiterIdPrefix))
+          return waiting.available.has(value) ? [value] : [];
+        return [value];
       }),
     ),
   ];
@@ -451,11 +486,7 @@ function reconcileWaitingFilters(
     : { ...filters, status: current };
 }
 
-function filterValue(
-  task: Task,
-  key: FilterKey,
-  legacyWaiting?: ReadonlyMap<string, string>,
-) {
+function filterValue(task: Task, key: FilterKey, waiting?: WaitingFilters) {
   switch (key) {
     case "agent":
       return task.agent;
@@ -472,11 +503,10 @@ function filterValue(
     case "group":
       return task.group;
     case "status":
-      if (task.status === "waiting" && task.waiterId)
-        return "waiting:" + task.waiterId;
-      if (task.status === "waiting" && task.waiter)
-        return legacyWaiting?.get(task.waiter);
-      return task.status === "delivered" ? "done" : task.status;
+      return (
+        waiting?.byTask.get(task.id) ??
+        (task.status === "delivered" ? "done" : task.status)
+      );
     case "vendor":
       return task.agentInfo?.harness;
     case "origin":
@@ -523,11 +553,11 @@ function filterOptionLabel(t: Translate, key: FilterKey, task: Task) {
 function filterExamples(
   tasks: readonly Task[],
   key: FilterKey,
-  legacyWaiting: ReadonlyMap<string, string>,
+  waiting: WaitingFilters,
 ) {
   const examples = new Map<string, Task>();
   for (const task of tasks) {
-    const value = filterValue(task, key, legacyWaiting);
+    const value = filterValue(task, key, waiting);
     const previous = value ? examples.get(value) : undefined;
     if (
       value &&
@@ -550,17 +580,16 @@ function goalFilterKeys(tasks: readonly Task[]) {
   return new Set(tasks.map(goalFilterKey).filter((key) => key !== undefined));
 }
 
-function normalizedFilters(filters: FilterSelections, tasks: readonly Task[]) {
+function normalizedFilters(
+  filters: FilterSelections,
+  tasks: readonly Task[],
+  waiting?: WaitingFilters,
+) {
   const group = [
     ...new Set(filters.group?.flatMap((value) => groupCode(value) ?? [])),
   ];
-  const legacyWaiting = filters.status?.length
-    ? legacyWaitingSelections(tasks)
-    : undefined;
   const selected: Record<string, readonly string[]> = {
-    ...(legacyWaiting
-      ? reconcileWaitingFilters(filters, legacyWaiting)
-      : filters),
+    ...(waiting ? reconcileWaitingFilters(filters, waiting) : filters),
     ...(filters.group ? { group } : {}),
   };
 
@@ -570,10 +599,8 @@ function normalizedFilters(filters: FilterSelections, tasks: readonly Task[]) {
     selected[key] = [
       ...new Set(
         values.flatMap((value) => {
-          if (key === "status" && value.startsWith(legacyWaitingPrefix))
-            return [value];
           const codes = tasks.flatMap((task) => {
-            const code = filterValue(task, key, legacyWaiting);
+            const code = filterValue(task, key, waiting);
             return code && statusWord(task) === value ? [code] : [];
           });
           return codes.length ? codes : [value];
@@ -589,6 +616,7 @@ function matches(
   filters: FilterSelections,
   search: string,
   goalKeys: ReadonlySet<string>,
+  waiting: WaitingFilters,
 ) {
   const match = [
     task.key,
@@ -602,18 +630,12 @@ function matches(
     match &&
     filterKeys.every((key) => {
       const values = filters[key];
-      const actual = filterValue(task, key);
+      const actual = filterValue(task, key, waiting);
       return (
         !values?.length ||
         values.some((value) => {
           if (key === "goal" && goalKeys.has(value))
             return value === goalFilterKey(task);
-          if (key === "status" && value.startsWith(legacyWaitingPrefix)) {
-            const request = legacyWaitingRequest(task);
-            return (
-              request !== undefined && waitingRequests(value).includes(request)
-            );
-          }
           return (
             value === actual || (key === "goal" && value === task.goalLabel)
           );
@@ -629,10 +651,11 @@ export function orderedTasks(
   readerId?: string,
 ) {
   const search = address.query;
-  const filters = normalizedFilters(address.filters, tasks);
+  const waiting = waitingFilters(tasks, reader, readerId);
+  const filters = normalizedFilters(address.filters, tasks, waiting);
   const goalKeys = goalFilterKeys(tasks);
   return tasks
-    .filter((task) => matches(task, filters, search, goalKeys))
+    .filter((task) => matches(task, filters, search, goalKeys, waiting))
     .sort((a, b) => {
       if (address.sort === "oldest") return (b.minutes ?? 0) - (a.minutes ?? 0);
       if (address.sort === "newest")
@@ -822,10 +845,6 @@ export function TasksListView(props: TasksListViewProps) {
     <ScopedTasksList
       key={sceneScopeKey(props, props.goal?.key)}
       {...props}
-      address={{
-        ...props.address,
-        filters: normalizedFilters(props.address.filters, tasks),
-      }}
       webBase={base}
       tasks={tasks}
       onBack={back}
@@ -848,7 +867,6 @@ function ScopedTasksList(props: TasksListViewProps) {
     served,
     sample = [],
     goals,
-    address,
     keptTask,
     prompt,
     connect,
@@ -876,6 +894,20 @@ function ScopedTasksList(props: TasksListViewProps) {
     onRetry,
     onBack,
   } = props;
+  const waiting = waitingFilters(tasks, reader, readerId);
+  const current = served
+    ? props.address.filters
+    : reconcileWaitingFilters(props.address.filters, waiting);
+  const address = {
+    ...props.address,
+    filters: normalizedFilters(current, tasks, served ? undefined : waiting),
+  };
+  const [recentWaiters] = useState(() => new Map<string, string>());
+  useEffect(() => {
+    for (const [value, name] of waiting.labels) recentWaiters.set(value, name);
+    if (state === "ready" && current !== props.address.filters)
+      onAddress({ ...props.address, filters: current });
+  }, [current, onAddress, props.address, recentWaiters, state, waiting]);
   const t = useTranslations();
   const format = useFormats();
   const sidePanel = props.presentation === "side-panel";
@@ -1006,11 +1038,11 @@ function ScopedTasksList(props: TasksListViewProps) {
     const number = Math.max(served?.counts[key] ?? 0, loaded);
     return number ? [{ key, number }] : [];
   });
-  const waiting = tasks.filter(({ group }) => group === "waiting");
+  const waitingTasks = tasks.filter(({ group }) => group === "waiting");
   const allOnReader =
-    waiting.length > 0 &&
-    waiting.length >= (served?.counts.waiting ?? 0) &&
-    waiting.every((task) => isWaitingOnReader(task, reader, readerId));
+    waitingTasks.length > 0 &&
+    waitingTasks.length >= (served?.counts.waiting ?? 0) &&
+    waitingTasks.every((task) => isWaitingOnReader(task, reader, readerId));
   const heading = (key: TaskGroup) =>
     key === "waiting" && allOnReader
       ? t("web.tasks.list.waitingOnYou")
@@ -1108,7 +1140,6 @@ function ScopedTasksList(props: TasksListViewProps) {
     );
   }
   const availablePrompt = !mapped && !unavailable ? prompt : undefined;
-  const legacyWaiting = legacyWaitingSelections(tasks);
   const filterFields =
     props.filterFields?.map((field) =>
       field.id === "sponsor" && field.find
@@ -1118,20 +1149,42 @@ function ScopedTasksList(props: TasksListViewProps) {
     (!served
       ? filterKeys
           .filter((key) => key !== "goal" || !goal)
-          .map((id) => ({
-            id,
-            label: taskFilterLabel(t, id),
-            options: Array.from(
-              filterExamples(tasks, id, legacyWaiting),
+          .map((id) => {
+            const options = Array.from(
+              filterExamples(tasks, id, waiting),
               ([value, task]) => ({
                 value,
                 label: filterOptionLabel(t, id, task),
                 count: tasks.filter((task) =>
-                  matches(task, { [id]: [value] }, search, goalKeys),
+                  matches(task, { [id]: [value] }, search, goalKeys, waiting),
                 ).length,
               }),
-            ),
-          }))
+            );
+            return {
+              id,
+              label: taskFilterLabel(t, id),
+              options,
+              ...(id === "status" && {
+                optionsFor: (draft: FilterSelections) => [
+                  ...options,
+                  ...(draft.status ?? []).flatMap((value) => {
+                    const name = recentWaiters.get(value);
+                    return name && !waiting.available.has(value)
+                      ? [
+                          {
+                            value,
+                            label: t("web.tasks.appearance.waitingFor", {
+                              name: `\u2068${name}\u2069`,
+                            }),
+                            count: 0,
+                          },
+                        ]
+                      : [];
+                  }),
+                ],
+              }),
+            };
+          })
       : undefined);
   const sortOptions = taskSorts(t);
   const changesAction = !!dataChanges && (
@@ -1163,23 +1216,27 @@ function ScopedTasksList(props: TasksListViewProps) {
           fields={filterFields}
           filters={address.filters}
           onFiltersChange={(filters) => {
-            onAddress({ ...address, filters });
+            onAddress({
+              ...address,
+              filters: served
+                ? filters
+                : reconcileWaitingFilters(filters, waiting),
+            });
           }}
           {...(!served && {
-            reconcileDraft: (filters) =>
-              reconcileWaitingFilters(filters, legacyWaiting),
             onApply: ({ filters, sort, grouping }) => {
+              const current = reconcileWaitingFilters(filters, waiting);
               const groupBy =
                 grouping === "status" ||
                 grouping === "agent" ||
                 grouping === "goal"
                   ? grouping
                   : address.groupBy;
-              if (!board && sort && sameFilters(filters, address.filters))
+              if (!board && sort && sameFilters(current, address.filters))
                 selectOrder(sort);
               onAddress({
                 ...address,
-                filters,
+                filters: current,
                 sort: sort ?? address.sort,
                 groupBy,
               });
@@ -1218,9 +1275,12 @@ function ScopedTasksList(props: TasksListViewProps) {
               />
             ) : undefined,
             compactFilters: true,
-            getResultCount: (filters) =>
-              tasks.filter((task) => matches(task, filters, search, goalKeys))
-                .length,
+            getResultCount: (filters) => {
+              const current = reconcileWaitingFilters(filters, waiting);
+              return tasks.filter((task) =>
+                matches(task, current, search, goalKeys, waiting),
+              ).length;
+            },
           })}
         ></ListToolbar>
         {!phone && changesAction}

@@ -52,7 +52,6 @@ export function ListToolbar({
   sortControl,
   getResultCount,
   compactFilters,
-  reconcileDraft,
   children,
 }: {
   phone: boolean;
@@ -70,7 +69,6 @@ export function ListToolbar({
   sortControl?: ReactNode;
   getResultCount?: (value: FilterSelections) => number;
   compactFilters?: boolean;
-  reconcileDraft?: PhoneListToolsProps["reconcileDraft"];
   children?: ReactNode;
 }) {
   if (phone) {
@@ -88,7 +86,6 @@ export function ListToolbar({
         onSortChange={onSortChange}
         sortOptions={sortOptions}
         getResultCount={getResultCount}
-        reconcileDraft={reconcileDraft}
       >
         {children}
       </PhoneToolbar>
@@ -106,7 +103,6 @@ export function ListToolbar({
             {...filterProps}
             variant="staged"
             getResultCount={getResultCount}
-            reconcileDraft={reconcileDraft}
           />
         ) : (
           <FilterBar {...filterProps} getResultCount={getResultCount} />
@@ -150,7 +146,6 @@ type PhoneListToolsProps = {
   onSortChange?: (value: string) => void;
   sortOptions?: readonly SortOption[];
   getResultCount?: (value: FilterSelections) => number;
-  reconcileDraft?: (draft: FilterSelections) => FilterSelections;
 };
 
 export function PhoneListTools(props: PhoneListToolsProps) {
@@ -170,13 +165,10 @@ function PhoneToolbar({
   onSortChange,
   sortOptions,
   getResultCount,
-  reconcileDraft,
   children,
 }: PhoneListToolsProps & { children?: ReactNode }) {
   const t = useTranslations();
-  const [storedDraft, setDraft] = useState(filters);
-  const draft = reconcileDraft?.(storedDraft) ?? storedDraft;
-  if (draft !== storedDraft) setDraft(draft);
+  const [draft, setDraft] = useState(filters);
   const [opening, setOpening] = useState(0);
   const [order, setOrder] = useState(sort);
   const [grouped, setGrouped] = useState(grouping?.value);

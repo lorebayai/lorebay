@@ -104,8 +104,6 @@ type StagedProps = SharedProps & {
   /** Visible trigger label. An empty label uses the filter name on an icon button. */
   triggerLabel?: string;
   defaultOpen?: boolean;
-  /** Reconciles changes to available options, returning the same draft when it is current. */
-  reconcileDraft?: (draft: FilterSelections) => FilterSelections;
   /** Count results for the current draft, including any search applied by the caller. */
   getResultCount?: (value: FilterSelections) => number;
 };
@@ -416,7 +414,6 @@ function StagedFilterBar({
   triggerLabel,
   defaultOpen = false,
   onOpenChange,
-  reconcileDraft,
   getResultCount,
 }: StagedProps) {
   const t = useTranslations();
@@ -424,9 +421,7 @@ function StagedFilterBar({
   const { number } = useFormats();
   const resolvedTriggerLabel = triggerLabel ?? labels.filters;
   const [open, setOpen] = useState(defaultOpen);
-  const [storedDraft, setDraft] = useState(value);
-  const draft = reconcileDraft?.(storedDraft) ?? storedDraft;
-  if (draft !== storedDraft) setDraft(draft);
+  const [draft, setDraft] = useState(value);
   const matches = getResultCount?.(draft);
   const active = selectionCount(value);
   const draftFields = fields.map((field) => ({
