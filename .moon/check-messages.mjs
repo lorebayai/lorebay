@@ -88,7 +88,10 @@ const owners = [
     /^views\/spaces\/goals\/(goal-page|goals-list)\/(?!checks-tab\.)/,
     "goalPages",
   ],
-  [/^views\/spaces\/requests\/step-up\//, "requestStepUp"],
+  [
+    /^views\/spaces\/requests\/step-up\/(rule-step-up|goal-step-up|step-up-shell)/,
+    ["stepUp", "goalStepUp", "requestStepUp", "requests"],
+  ],
   [/^views\/spaces\/([a-z]+)\//],
   [/^(views\/spaces\/|widgets\.|next\/layouts\/space)/, "spaces"],
   [/^core-roles\./, "people"],
@@ -105,7 +108,10 @@ const owners = [
   [/^next\/pages\/(file|task)-panel-error\./, "spaces"],
   [byName("file|notice-files"), "files"],
   [byName("task|use-task"), "tasks"],
-  [byName("request-step-up"), "requestStepUp"],
+  [
+    byName("request-step-up"),
+    ["stepUp", "goalStepUp", "requestStepUp", "requests"],
+  ],
   [byName("request|focused-request|review-decision|answer-action"), "requests"],
   [/^next\/pages\/knowledge/, "library"],
   [/^next\/(actions|handlers)\/personal-context/, "knowledge"],
@@ -165,10 +171,12 @@ for (const root of ["libs/ts/ui/src", "libs/ts/web/src"]) {
     for (const [, key] of literals) {
       const [from, area] = key.split(".");
       used.add(key);
+      const owner = areaOf(name);
+      const areas = Array.isArray(owner) ? owner : [owner];
       if (!keys.has(key)) problems.push(`${root}/${name}: no message ${key}`);
-      else if (from !== pkg || area !== areaOf(name))
+      else if (from !== pkg || !areas.includes(area))
         problems.push(
-          `${root}/${name}: ${key} is not one of ${pkg}.${areaOf(name)}'s keys`,
+          `${root}/${name}: ${key} is not one of ${areas.map((name) => `${pkg}.${name}`).join(" or ")}'s keys`,
         );
     }
   }

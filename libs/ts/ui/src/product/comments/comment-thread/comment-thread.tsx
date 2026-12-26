@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { bindViewport } from "@ui-sdk/core";
 import {
   Collapsible,
@@ -222,6 +223,7 @@ function CommentEditor({
   onSave: (submission: CommentComposerSubmission) => Promise<void>;
   onCancel: () => void;
 }) {
+  const t = useTranslations();
   const [draft, setDraft] = useState<CommentComposerDraft>(() => ({
     text: comment.text,
     mentions: comment.mentions ?? [],
@@ -242,7 +244,7 @@ function CommentEditor({
       className={styles.editor}
       members={members}
       variant={phone ? "docked" : "inline"}
-      placeholder="Edit your comment"
+      placeholder={t("ui.comments.thread.editPlaceholder")}
       purpose="edit"
       draft={draft}
       previousRecipientIds={comment.mentions?.flatMap(({ id }) =>
@@ -265,10 +267,10 @@ function OwnerActions({
   phone: boolean;
   onRemove: (trigger: HTMLElement | null) => void;
 }) {
+  const t = useTranslations();
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const removeAfterClose = useRef(false);
-  const label = `${name}’s comment`;
   const trigger = (
     <IconButton
       ref={triggerRef}
@@ -276,7 +278,7 @@ function OwnerActions({
       icon={Ellipsis}
       variant="ghost"
       size={phone ? "touch" : "md"}
-      label={`More for ${label}`}
+      label={t("ui.comments.thread.moreFor", { name })}
     />
   );
 
@@ -290,7 +292,7 @@ function OwnerActions({
               onRemove(triggerRef.current);
             }}
           >
-            Remove text…
+            {t("ui.comments.thread.removeTextMenu")}
           </MenuItem>
         </MenuContent>
       </Menu>
@@ -313,7 +315,7 @@ function OwnerActions({
       <DrawerTrigger render={trigger} />
       <PointerSheetSurface className={styles.ownerActions}>
         <VisuallyHidden render={<DrawerTitle render={<h1 />} />}>
-          Actions for {label}
+          {t("ui.comments.thread.actionsFor", { name })}
         </VisuallyHidden>
         <Button
           variant="ghost"
@@ -325,7 +327,7 @@ function OwnerActions({
             setOpen(false);
           }}
         >
-          Remove text…
+          {t("ui.comments.thread.removeTextMenu")}
         </Button>
       </PointerSheetSurface>
     </Drawer>
@@ -415,6 +417,7 @@ function CommentItem({
   onRemove,
   children,
 }: CommentItemProps) {
+  const t = useTranslations();
   const item = useRef<HTMLLIElement>(null);
   const editButton = useRef<HTMLButtonElement>(null);
   const restoreEditFocus = useRef(false);
@@ -512,7 +515,7 @@ function CommentItem({
             )}
             {live && comment.edited && (
               <span className={styles.edited} title={comment.edited}>
-                (edited)
+                {t("ui.comments.thread.edited")}
               </span>
             )}
           </div>
@@ -525,7 +528,7 @@ function CommentItem({
           )}
         </div>
         {comment.deleted ? (
-          <p className={styles.notice}>Comment deleted</p>
+          <p className={styles.notice}>{t("ui.comments.thread.deleted")}</p>
         ) : live && editing && onEdit ? (
           <CommentEditor
             comment={comment}
@@ -541,7 +544,10 @@ function CommentItem({
           <>
             {comment.removedText ? (
               <p className={styles.notice}>
-                removed by {comment.removedText.by} · {comment.removedText.on}
+                {t.rich("ui.comments.thread.removedBy", {
+                  by: () => <bdi>{comment.removedText?.by}</bdi>,
+                  on: () => <bdi>{comment.removedText?.on}</bdi>,
+                })}
               </p>
             ) : (
               <CommentText comment={comment} mentions={mentions} />
@@ -558,7 +564,7 @@ function CommentItem({
                     variant="ghost"
                     onClick={onReply}
                   >
-                    Reply
+                    {t("ui.comments.thread.reply")}
                   </Button>
                 )}
                 {live && onEdit && (
@@ -569,7 +575,7 @@ function CommentItem({
                     variant="ghost"
                     onClick={onStartEdit}
                   >
-                    Edit
+                    {t("ui.comments.thread.edit")}
                   </Button>
                 )}
                 {onDelete && (
@@ -581,7 +587,7 @@ function CommentItem({
                       onDelete(event.currentTarget);
                     }}
                   >
-                    Delete
+                    {t("ui.comments.thread.delete")}
                   </Button>
                 )}
               </div>
@@ -604,7 +610,11 @@ type Decision = {
   id: string;
   sequence: number;
   phase: "entering" | "open" | "closing";
-  displayed?: { description: string; consequence?: string };
+  displayed?: {
+    key: string;
+    description: ReactNode;
+    consequence?: ReactNode;
+  };
   error?: string;
 };
 
@@ -646,6 +656,7 @@ export function CommentThread({
   render,
   ...props
 }: CommentThreadProps) {
+  const t = useTranslations();
   const postingLocked = readOnlyReason !== undefined;
   const onSend = postingLocked ? undefined : sendComment;
   const onEdit = readOnlyReason ? undefined : editComment;
@@ -700,19 +711,29 @@ export function CommentThread({
           .find(({ id }) => id === target.id)
           ?.replies?.filter(({ deleted }) => !deleted).length ?? 0)
       : 0;
+  const quoteLine = target?.text.split("\n", 1)[0];
   const details =
     target && mutate
       ? {
+          key: removing
+            ? `r\0${target.author.name}\0${recordLabel ?? ""}\0${quoteLine ?? ""}`
+            : `d\0${String(replies)}`,
           description: removing
-            ? `${target.author.name}'s comment on ${recordLabel ?? "this record"}.`
-            : "It can't be brought back.",
+            ? t.rich("ui.comments.thread.removeDescription", {
+                name: () => <bdi>{target.author.name}</bdi>,
+                record: () =>
+                  recordLabel ? (
+                    <bdi>{recordLabel}</bdi>
+                  ) : (
+                    t("ui.comments.thread.thisRecord")
+                  ),
+              })
+            : t("ui.comments.thread.deleteDescription"),
           consequence: removing
-            ? target.text.split("\n", 1)[0]
-            : replies === 1
-              ? "Its reply stays."
-              : replies > 1
-                ? `Its ${String(replies)} replies stay.`
-                : undefined,
+            ? quoteLine
+            : replies > 0
+              ? t("ui.comments.thread.deleteConsequence", { count: replies })
+              : undefined,
         }
       : undefined;
   if (decision && decision.phase !== "closing" && !mutate) {
@@ -724,8 +745,7 @@ export function CommentThread({
   } else if (
     decisionOpen &&
     details &&
-    (decision.displayed?.description !== details.description ||
-      decision.displayed.consequence !== details.consequence)
+    decision.displayed?.key !== details.key
   ) {
     setDecision({ ...decision, displayed: details });
   }
@@ -802,7 +822,7 @@ export function CommentThread({
     if (replyTo) openEarlierReplies(replyTo.id);
     setArrivingId(newId ?? undefined);
     setReplyToId((current) => (current === replyTo?.id ? undefined : current));
-    if (renderComposer) announce("Comment sent.");
+    if (renderComposer) announce(t("ui.comments.thread.sent"));
   }
 
   function itemProps(comment: CommentMessage): CommentItemProps {
@@ -828,7 +848,7 @@ export function CommentThread({
         own && onEdit
           ? async ({ text, ...metadata }) => {
               await onEdit(comment.id, text, metadata);
-              announce("Comment edited.");
+              announce(t("ui.comments.thread.editedStatus"));
             }
           : undefined,
       onDelete:
@@ -853,18 +873,21 @@ export function CommentThread({
       className={styles.stream}
       tabIndex={phone ? 0 : -1}
       role={phone ? "region" : undefined}
-      aria-label={phone ? "Comment thread" : undefined}
+      aria-label={phone ? t("ui.comments.thread.threadLabel") : undefined}
     >
       {anchor}
       {comments.length === 0 && recordLabel && context ? null : context}
-      <ul className={styles.list} aria-label="Comments">
+      <ul
+        className={styles.list}
+        aria-label={t("ui.comments.thread.listLabel")}
+      >
         {comments.length === 0 && (
           <li className={styles.empty}>
-            <b>No comments yet.</b>
+            <b>{t("ui.comments.thread.emptyTitle")}</b>
             {recordLabel && context ? (
               context
             ) : (
-              <span>Be the first to say something about this.</span>
+              <span>{t("ui.comments.thread.emptyLine")}</span>
             )}
           </li>
         )}
@@ -901,9 +924,9 @@ export function CommentThread({
       {onReadMore && totalCount !== undefined && all.length < totalCount && (
         <LoadMore
           state={loadingMore ? "loading" : pagingError ? "failed" : "more"}
-          label="Load more comments"
-          loadingLabel="Loading more comments"
-          failedLabel="Couldn't load more comments."
+          label={t("ui.comments.thread.loadMore")}
+          loadingLabel={t("ui.comments.thread.loadingMore")}
+          failedLabel={t("ui.comments.thread.loadMoreFailed")}
           onLoad={() => {
             void (async () => {
               setLoadingMore(true);
@@ -960,7 +983,9 @@ export function CommentThread({
           presentation={phone ? "sheet" : "dialog"}
           tone="danger"
           title={
-            removing ? "Remove this comment's text?" : "Delete this comment?"
+            removing
+              ? t("ui.comments.thread.confirmRemoveTitle")
+              : t("ui.comments.thread.confirmDeleteTitle")
           }
           description={displayed.description}
           consequences={
@@ -969,16 +994,22 @@ export function CommentThread({
                 <blockquote className={styles.confirmQuote}>
                   {displayed.consequence}
                 </blockquote>
-                <p>
-                  The text can't be brought back; the author and replies stay.
-                </p>
+                <p>{t("ui.comments.thread.confirmRemoveNote")}</p>
               </>
             ) : displayed.consequence ? (
               <p>{displayed.consequence}</p>
             ) : undefined
           }
-          cancelLabel={removing ? "Keep text" : "Keep comment"}
-          confirmLabel={removing ? "Remove text" : "Delete comment"}
+          cancelLabel={
+            removing
+              ? t("ui.comments.thread.keepText")
+              : t("ui.comments.thread.keepComment")
+          }
+          confirmLabel={
+            removing
+              ? t("ui.comments.thread.removeText")
+              : t("ui.comments.thread.deleteComment")
+          }
           finalFocus={() =>
             actionTrigger.current?.isConnected
               ? actionTrigger.current
@@ -1015,7 +1046,11 @@ export function CommentThread({
               setReplyToId((current) =>
                 current === decision.id ? undefined : current,
               );
-              announce(removing ? "Comment text removed." : "Comment deleted.");
+              announce(
+                removing
+                  ? t("ui.comments.thread.removedStatus")
+                  : t("ui.comments.thread.deletedStatus"),
+              );
             } catch (error) {
               setDecision((current) =>
                 current?.sequence === decision.sequence &&
@@ -1023,8 +1058,8 @@ export function CommentThread({
                   ? {
                       ...current,
                       error: removing
-                        ? "Couldn't remove the text. Try again."
-                        : "Couldn't delete the comment. Try again.",
+                        ? t("ui.comments.thread.removeFailed")
+                        : t("ui.comments.thread.deleteFailed"),
                     }
                   : current,
               );
@@ -1055,7 +1090,13 @@ export function CommentThread({
           <Tray>
             <TrayHeader
               icon={anchored ? Quote : MessageSquare}
-              heading={<h2>{anchored ? "On a line" : "Comments"}</h2>}
+              heading={
+                <h2>
+                  {anchored
+                    ? t("ui.comments.thread.headingAnchored")
+                    : t("ui.comments.thread.heading")}
+                </h2>
+              }
               actions={
                 anchored ? undefined : (
                   <span className={styles.count}>{count}</span>
@@ -1126,6 +1167,7 @@ function CommentReplies({
   onExpand: () => void;
   itemProps: (comment: CommentMessage) => CommentItemProps;
 }) {
+  const t = useTranslations();
   const list = useRef<HTMLUListElement>(null);
   const revealFocus = useRef(false);
   const folded = replies.length > maximumUnfoldedReplies && !expanded;
@@ -1139,7 +1181,11 @@ function CommentReplies({
   }, [folded]);
 
   return (
-    <ul ref={list} className={styles.replies} aria-label="Replies">
+    <ul
+      ref={list}
+      className={styles.replies}
+      aria-label={t("ui.comments.thread.repliesLabel")}
+    >
       {folded && (
         <li className={styles.earlierRow}>
           <Button
@@ -1153,7 +1199,9 @@ function CommentReplies({
               onExpand();
             }}
           >
-            Show {replies.length - visibleReplyCount} earlier replies
+            {t("ui.comments.thread.showEarlier", {
+              count: replies.length - visibleReplyCount,
+            })}
           </Button>
         </li>
       )}
@@ -1189,12 +1237,13 @@ export function CommentThreadDisclosure({
   className,
   ...props
 }: CommentThreadDisclosureProps) {
+  const t = useTranslations();
   const label =
     count === 0
-      ? "Add a comment"
-      : count === 1
-        ? "1 comment"
-        : `${count > 99 ? "99+" : String(count)} comments`;
+      ? t("ui.comments.thread.disclosureEmpty")
+      : count > 99
+        ? t("ui.comments.thread.disclosureCapped", { max: 99 })
+        : t("ui.comments.thread.disclosureCount", { count });
   return renderElement(
     "div",
     mergeProps(
@@ -1224,7 +1273,12 @@ export function CommentThreadDisclosure({
                   <> · {participantSummary}</>
                 )}
               </span>
-              <VisuallyHidden> on {title}</VisuallyHidden>
+              <VisuallyHidden>
+                {t.rich("ui.comments.thread.disclosureOn", {
+                  title,
+                  v: (chunks) => <bdi>{chunks}</bdi>,
+                })}
+              </VisuallyHidden>
             </CollapsibleTrigger>
             <CollapsiblePanel keepMounted className={styles.disclosurePanel}>
               {children}

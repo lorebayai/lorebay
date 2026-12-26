@@ -12,7 +12,6 @@ const unconverted = [
   //
   //
   //
-  "src/product/comments/**",
   //
   //
   //

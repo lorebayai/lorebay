@@ -9,10 +9,11 @@ use serde_json::{Value, json};
 use tokio::time::{Duration, sleep, timeout};
 use uuid::Uuid;
 
+use crate::exports::browser_request;
 use api_helpers::{
-    Server, TEST_TIMEOUT, assert_problem, authorize_for, create_space, grant_org_admin,
-    knowledge_key, list, list_page, list_response, login, namespace_path, namespace_space_path,
-    request, two_people, walk,
+    DEVICE_A, Server, TEST_TIMEOUT, assert_problem, authorize_for, call_error,
+    create_password_session_for, create_space, grant_org_admin, knowledge_key, list, list_page,
+    list_response, login, namespace_path, namespace_space_path, request, two_people, walk,
 };
 use task_helpers::space_member;
 
@@ -2708,4 +2709,48 @@ async fn assert_knowledge_body_cap(server: &Server, owner: &Value) {
         read(server, owner, &by_key(&knowledge_key(1))).await["version"],
         1
     );
+}
+
+#[tokio::test]
+async fn short_link_of_removed_entry_says_who_removed_it() {
+    let (server, owner) = setup().await;
+    let entry = seed(&server, &owner, "Guide").await;
+    let short_link = entry["short_link"].as_str().unwrap().to_owned();
+    let token = short_link.rsplit_once('/').unwrap().1;
+    delete(&server, &owner, &by_key(entry["key"].as_str().unwrap())).await;
+    let alice = create_password_session_for(&server, "alice", DEVICE_A).await;
+    for suffix in ["", "?r=1"] {
+        let response = browser_request(
+            &server,
+            &alice,
+            Method::GET,
+            &format!("/v1/namespaces/team/links/{token}{suffix}"),
+        )
+        .send()
+        .await
+        .unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{suffix}");
+        let body: Value = response.json().await.unwrap();
+        assert_eq!(body["id"], entry["id"]);
+        if suffix == "?r=1" {
+            assert_eq!(body["version"], 1);
+            assert_eq!(body["latest_version"], 2);
+        }
+        let notice = body["notice"].as_str().unwrap();
+        let rest = notice
+            .strip_prefix("Removed by alice · ")
+            .expect("notice should name the remover");
+        assert!(!rest.is_empty() && !rest.contains(','), "{notice}");
+    }
+    let agent = authorize_for(&server, &owner, "Link agent").await;
+    let unknown = call_error(
+        &server,
+        &agent,
+        "get_link",
+        json!({"link": short_link.replace(token, "zzzzzzzz")}),
+    )
+    .await;
+    let removed = call_error(&server, &agent, "get_link", json!({"link": short_link})).await;
+    assert_eq!(removed, unknown);
+    server.stop().await;
 }
