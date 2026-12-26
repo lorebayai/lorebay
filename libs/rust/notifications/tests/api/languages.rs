@@ -9,17 +9,19 @@ use lorebay_core::{Actor, ActorChannel, ActorKind, Event, RecordRef};
 use lorebay_messages::{AccountLanguage, Catalog, Catalogs, File, Locale, message};
 use lorebay_notifications::{
     AddressRead, AddressedSend, CONFIRM_LINK_TYPE_KEY, Category, ConfirmLinkNotice,
-    CurrentNotification, DeliveryState, EmailPace, EmailRule, Fields, NotificationClass,
-    NotificationFacts, NotificationType, RenderContext, RenderedEmail, RenderedText, TypeHandler,
-    TypeRegistry, confirm_link_type, list_deliveries,
+    CurrentNotification, DeliveryState, EmailClass, EmailPace, EmailRule, Fields, HostFooter,
+    HostMail, NotificationClass, NotificationFacts, NotificationType, Notifier, RenderContext,
+    RenderedEmail, RenderedText, TypeHandler, TypeRegistry, confirm_link_type, list_deliveries,
+    render_host_mail,
 };
 use serde_json::{Map, json};
+use url::Url;
 use uuid::Uuid;
 
 use super::delivery::queue_mail;
 use super::helpers::{
-    AT, CapturingNotifier, TestClock, TestDatabase, moment, run_worker, seed_directory,
-    seed_tenant, until, with_database, worker_settings,
+    AT, CapturingNotifier, TestClock, TestDatabase, WEB_BASE, moment, named, run_worker,
+    seed_directory, seed_tenant, until, with_database, worker_settings,
 };
 use super::pipeline::Directory;
 use super::unsubscribe::keys;
@@ -44,12 +46,14 @@ mod messages {
         File::new(
             "en",
             "host",
-            "host-news = Your news\nhost-news-line = Something happened.\n",
+            "host-news = Your news\nhost-news-line = Something happened.\n\
+             host-reason = You asked us for this.\n",
         ),
         File::new(
             "qaa",
             "host",
-            "host-news = [qaa] Your news\nhost-news-line = [qaa] Something happened.\n",
+            "host-news = [qaa] Your news\nhost-news-line = [qaa] Something happened.\n\
+             host-reason = [qaa] You asked us for this.\n",
         ),
     ];
     pub static MESSAGES: Catalog = Catalog::new(FILES);
@@ -133,6 +137,34 @@ async fn addressed_mail_without_language_uses_server_default() -> Result<()> {
     .await
 }
 
+#[tokio::test]
+async fn host_mail_is_worded_in_given_locale_with_notification_layout() -> Result<()> {
+    let notifier = CapturingNotifier::default();
+    let text = RenderedText::builder()
+        .subject(message!(messages, "host-news"))
+        .lines(vec![message!(messages, "host-news-line")])
+        .build();
+    let mail = HostMail::builder()
+        .class(EmailClass::Security)
+        .to(ANA.address)
+        .text(text)
+        .footer(HostFooter::Reason(message!(messages, "host-reason")))
+        .build();
+    let locale = Locale::from_tag("qaa").context("an offered language")?;
+
+    let email = render_host_mail(&mail, &notifier, &Url::parse(WEB_BASE)?, &locale)?;
+    notifier.deliver(&email).await;
+
+    let emails = notifier.emails();
+    let sent = to(&emails, ANA.address)?;
+    assert_eq!(sent.from, "Lorebay <notices@example.test>");
+    assert!(sent.text.contains("[qaa] You asked us for this."));
+    assert!(sent.html.contains("lang=\"qaa\""));
+    let logo = sent.inline_images.first().context("the logo")?;
+    assert!(sent.html.contains(&format!("cid:{}", logo.name)));
+    Ok(())
+}
+
 #[derive(Clone, Copy)]
 struct Reader {
     person: Uuid,
@@ -177,7 +209,7 @@ impl AddressRead for NoAccount {
             let url = context.web_base.clone().context("missing web base")?;
             Ok(AddressedSend::Owed {
                 action: Some(ConfirmLinkNotice::action("Acme", url)),
-                names: BTreeMap::from([(TENANT, "Acme".into())]),
+                names: BTreeMap::from([(TENANT, named("Acme"))]),
                 language: AccountLanguage::default(),
             })
         })

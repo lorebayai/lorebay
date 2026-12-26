@@ -29,7 +29,7 @@ const ERASED: &str = "erased";
 pub(crate) fn readable_fields(
     (type_key, record_id): (&str, Option<Uuid>),
     mut fields: Fields,
-    names: &BTreeMap<Uuid, String>,
+    names: &BTreeMap<Uuid, MessageValue>,
 ) -> Fields {
     let notices = [
         "knowledge.approved",
@@ -128,8 +128,11 @@ impl TypeHandler for Outcome {
             let words = message!(messages, "notifications-proposal-erased", space = space);
             return Some(RenderedText::sentence(words, None));
         }
-        let title = context.name(Some(fields.uuid(TITLE_ID)?))?;
-        let entry = MessageValue::Text(title.into());
+        let Some(MessageValue::Text(title)) = context.name_value(Some(fields.uuid(TITLE_ID)?))
+        else {
+            return None;
+        };
+        let entry = MessageValue::Text(title.clone());
         let actor = context.name_or(
             fields.optional_uuid(ACTOR_PERSON_ID)?,
             message!(messages, "notifications-someone-first"),
@@ -142,7 +145,7 @@ impl TypeHandler for Outcome {
             }
             Self::OutOfDate => out_of_date(Whose::of(fields, context)?, entry, space),
         };
-        let action = self.opening(fields, context, (space_id, title))?;
+        let action = self.opening(fields, context, (space_id, &title))?;
         Some(RenderedText::sentence(words, Some(action)))
     }
 }
@@ -156,17 +159,17 @@ impl Outcome {
         (space_id, title): (Uuid, &str),
     ) -> Option<Action> {
         let path = (self == Self::Approved)
-            .then(|| context.name(fields.uuid(PROPOSAL_ID)))
+            .then(|| context.name_value(fields.uuid(PROPOSAL_ID)))
             .flatten();
         let text = |words: &str| MessageValue::Text(words.into());
         let (name, page, label) = match (fields.text(PROPOSAL_KEY), path) {
             (Some(key), _) => (text(key), format!("/requests/{key}"), open_label(text(key))),
-            (None, Some(path)) => (
+            (None, Some(MessageValue::Text(path))) => (
                 text(title),
                 format!("/knowledge/{path}"),
                 open_label(text(title)),
             ),
-            (None, None) => (
+            (None, _) => (
                 text(fields.text(ENTRY_KEY)?),
                 "/knowledge".into(),
                 message!(messages, "notifications-open-knowledge"),

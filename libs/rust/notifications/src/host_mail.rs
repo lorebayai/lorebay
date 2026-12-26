@@ -1,0 +1,81 @@
+use std::fmt::{self, Debug, Formatter};
+
+use lorebay_messages::{Locale, Message, message};
+use thiserror::Error;
+use typed_builder::TypedBuilder;
+use url::Url;
+
+use crate::email::{EmailContext, Envelope, render_email, retain_local_action, sender};
+use crate::{EmailClass, Notifier, RenderedEmail, RenderedText, messages};
+
+/// A Host's own email, such as one of its sign-in mails, in the layout of every notification email.
+#[derive(Clone, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct HostMail {
+    /// Picks the sending identity.
+    pub class: EmailClass,
+    pub to: String,
+    /// The subject also heads the body; a link off the web base is dropped.
+    pub text: RenderedText,
+    pub footer: HostFooter,
+}
+
+/// What a Host's email says under its body.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum HostFooter {
+    /// One whole line saying why the reader gets the email.
+    Reason(Message),
+    /// The two lines every security notice ends with.
+    Security,
+}
+
+/// Why a Host's email has no rendered form.
+#[derive(Debug, Error)]
+pub enum HostMailError {
+    #[error("the notifier offers no {0:?} email")]
+    NotOffered(EmailClass),
+    #[error("the email's words can't be rendered")]
+    Unrenderable,
+}
+
+impl Debug for HostMail {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("HostMail")
+            .field("class", &self.class)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Renders a Host's email in `locale`, to pass to `Notifier::deliver` at once. It has no
+/// unsubscribe link.
+pub fn render_host_mail(
+    mail: &HostMail,
+    notifier: &dyn Notifier,
+    web_base: &Url,
+    locale: &Locale,
+) -> Result<RenderedEmail, HostMailError> {
+    let from = sender(notifier, mail.class).ok_or(HostMailError::NotOffered(mail.class))?;
+    let mut text = mail.text.clone();
+    retain_local_action(&mut text, web_base);
+    let footer = match &mail.footer {
+        HostFooter::Reason(reason) => vec![reason.clone()],
+        HostFooter::Security => vec![
+            message!(messages, "notifications-always-security"),
+            message!(messages, "notifications-why-account"),
+        ],
+    };
+    let envelope = Envelope {
+        class: mail.class,
+        from,
+        to: mail.to.clone(),
+        subject: &text.subject,
+        unsubscribe: None,
+    };
+    let context = EmailContext {
+        home: Some(web_base.clone()),
+        ..EmailContext::default()
+    };
+    render_email(envelope, &text, &footer, &context, locale)
+        .map_err(|_| HostMailError::Unrenderable)
+}

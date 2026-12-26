@@ -5,6 +5,7 @@ use std::sync::{Arc, PoisonError};
 use anyhow::{Context, Result};
 use chrono::{DateTime, TimeDelta, Utc};
 use lorebay_core::{Actor, ActorChannel, ActorKind, Event, HandlerFailure, RecordRef, Refs};
+use lorebay_messages::Value as MessageValue;
 use lorebay_notifications::{
     Category, Choice, CurrentNotification, DeliveryIntent, DeliveryState, EmailPace, EmailRule,
     IdenticalAsk, NotificationClass, NotificationFacts, NotificationType, RenderedEmail,
@@ -16,7 +17,7 @@ use uuid::Uuid;
 use crate::delivery::{declaration, delivery_when, queue_mail};
 use crate::helpers::{
     AT, CapturingNotifier, TestClock, TestDatabase, moment, request_facts, run_worker,
-    seed_directory, until, with_database, worker_settings,
+    seed_directory, until, values, with_database, worker_settings,
 };
 use crate::pipeline::Directory;
 use crate::unsubscribe::keys;
@@ -1020,7 +1021,11 @@ fn question(words: &str) -> Result<RequestFacts> {
     })
 }
 
-fn names() -> BTreeMap<Uuid, String> {
+fn names() -> BTreeMap<Uuid, MessageValue> {
+    values(stored_names())
+}
+
+fn stored_names() -> BTreeMap<Uuid, String> {
     BTreeMap::from([
         (TENANT, "Acme".into()),
         (SPACE, "Annual plans".into()),
@@ -1052,7 +1057,7 @@ fn directory(asks: &[(Event, CurrentNotification)]) -> Directory {
     *directory
         .names
         .write()
-        .unwrap_or_else(PoisonError::into_inner) = names().into_iter().collect();
+        .unwrap_or_else(PoisonError::into_inner) = stored_names().into_iter().collect();
     directory
 }
 

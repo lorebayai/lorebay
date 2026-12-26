@@ -1,9 +1,9 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use chrono::{DateTime, Utc};
 use jiff::tz::TimeZone;
 use lorebay_database::Database;
-use lorebay_messages::{AccountLanguage, Locale, Message};
+use lorebay_messages::{AccountLanguage, Locale, Message, Value as MessageValue, message};
 use sea_orm::ActiveEnum;
 use url::Url;
 use uuid::Uuid;
@@ -13,8 +13,8 @@ use crate::delivery::{
     RECORD_RECIPIENT, RELAY_COPY_TYPE_KEY, RELAY_PURPOSE, REMINDER_PURPOSE, REQUEST_PURPOSE,
 };
 use crate::email::{
-    DigestBody, EmailContext, EmailFooter, LOGO, RequestWhy, action_url, render_email,
-    valid_email_url_base,
+    DigestBody, EmailContext, EmailFooter, Envelope, RequestWhy, action_url, footer_lines,
+    is_local_target, render_email, retain_local_action, sender, valid_email_url_base,
 };
 use crate::entity::notification_delivery::Model;
 use crate::repository::notification_relay_item::{RelayItemRows, RelayPartition};
@@ -23,7 +23,7 @@ use crate::{
     EmailRule, EventPolicy, Fields, NotificationCandidate, NotificationClass, NotificationFacts,
     NotificationObject, NotificationReadKind, NotificationRefs, NotificationSource,
     NotificationType, RenderContext, RenderedEmail, RenderedText, TaskNames, is_request_type,
-    one_click_unsubscribe, stored_kind_word, unsubscribe_page, unsubscribe_token,
+    messages, one_click_unsubscribe, stored_kind, unsubscribe_page, unsubscribe_token,
     with_moment_facts,
 };
 
@@ -101,10 +101,11 @@ impl DeliveryWorker {
             Policy::Relay => self.compose_relay(database, row, restarted).await?,
         };
         if row.purpose == REQUEST_PURPOSE && identical > 1 {
-            content
-                .text
-                .lines
-                .push(format!("{identical} identical requests are waiting on you.").into());
+            content.text.lines.push(message!(
+                messages,
+                "notifications-identical-requests",
+                count = MessageValue::Count(identical.into()),
+            ));
         }
         content.language = language.unwrap_or(content.language);
         content.retain_local_links(base);
@@ -119,32 +120,27 @@ impl DeliveryWorker {
         to: String,
     ) -> Result<RenderedEmail, Resolution> {
         let class = EmailClass::from(policy.class());
-        let notifier = &self.settings.notifier;
-        let from = notifier
-            .capabilities()
-            .offers_email(class)
-            .then(|| notifier.from(class))
-            .flatten()
-            .filter(|from| !from.is_empty())
+        let from = sender(self.settings.notifier.as_ref(), class)
             .ok_or_else(|| unconfigured("notifier"))?;
         let locale = self.settings.catalogs.pick(&content.language);
         let (mut context, unsubscribe) = self.category_links(row, policy.category(), &locale)?;
         context.home.clone_from(&self.settings.web_base);
         context.relay_entries = &content.entries;
         context.digest = content.digest.as_ref();
-        context.request.clone_from(&content.request_why);
-        let (text, html) = render_email(&content.text, policy.footer(), &context, &locale)
-            .map_err(|_| unrenderable())?;
-        Ok(RenderedEmail {
+        let footer = footer_lines(
+            policy.footer(),
+            content.request_why.as_ref(),
+            context.digest,
+        );
+        let envelope = Envelope {
             class,
-            from: from.to_owned(),
+            from,
             to,
-            subject: content.subject.render(&locale).ok_or_else(unrenderable)?,
-            text,
-            html,
+            subject: &content.subject,
             unsubscribe,
-            inline_images: vec![LOGO],
-        })
+        };
+        render_email(envelope, &content.text, &footer, &context, &locale)
+            .map_err(|_| unrenderable())
     }
 
     fn category_links<'a>(
@@ -169,7 +165,7 @@ impl DeliveryWorker {
         let token =
             unsubscribe_token(keys, row.recipient_id, category).map_err(|_| unrenderable())?;
         let context = EmailContext {
-            unsubscribe_page: Some(unsubscribe_page(base, &token, locale)),
+            unsubscribe_page: Some((category, unsubscribe_page(base, &token, locale))),
             settings: action_url(base, "/settings/notifications"),
             ..EmailContext::default()
         };
@@ -348,13 +344,12 @@ impl DeliveryWorker {
     }
 }
 
-const WAITING_ACTION: &str = "Open Waiting on you to answer them.";
 const WAITING_PATH: &str = "/inbox";
 
 /// What an addressed send answers for one record recipient.
 struct Addressed {
     action: Option<Action>,
-    names: BTreeMap<Uuid, String>,
+    names: BTreeMap<Uuid, MessageValue>,
     language: AccountLanguage,
 }
 
@@ -450,48 +445,55 @@ impl<'a> Policy<'a> {
 }
 
 #[derive(Default)]
-struct RelayContent<'a> {
-    agents: BTreeSet<&'a str>,
-    spaces: BTreeSet<&'a str>,
+struct RelayContent {
+    /// Each agent once, ordered by its English name.
+    agents: BTreeMap<String, MessageValue>,
+    spaces: BTreeMap<String, MessageValue>,
     entries: Vec<RenderedText>,
 }
 
-impl<'a> RelayContent<'a> {
-    fn add(&mut self, facts: &'a NotificationFacts) -> Result<(), Resolution> {
+impl RelayContent {
+    fn add(&mut self, facts: &NotificationFacts) -> Result<(), Resolution> {
         let decision = facts
             .relay_decision
             .as_deref()
             .ok_or_else(Resolution::unavailable)?;
         let agent = named(&facts.names, decision.agent_id)?;
         let space = named(&facts.names, decision.space_id)?;
-        self.agents.insert(agent);
-        self.spaces.insert(space);
+        let english = |name: &MessageValue| name.render(&Locale::ENGLISH).unwrap_or_default();
+        self.agents.insert(english(&agent), agent.clone());
+        self.spaces.insert(english(&space), space.clone());
         let mut entry = decision.text.clone();
-        entry.lines.push(format!("{agent} · {space}").into());
+        entry.lines.push(message!(
+            messages,
+            "notifications-relay-entry-place",
+            agent = agent,
+            space = space,
+        ));
         self.entries.push(entry);
         Ok(())
     }
 
     fn finish(mut self) -> Result<Content, Resolution> {
         let count = self.entries.len();
-        if count == 0 {
-            return Err(Resolution::Skipped(Reason::NoAccess));
-        }
         // The subject already names a lone agent and space.
         if self.agents.len() == 1 && self.spaces.len() == 1 {
             for entry in &mut self.entries {
                 entry.lines.pop();
             }
         }
-        let agents = self.agents.into_iter().collect::<Vec<_>>().join(", ");
-        let spaces = self.spaces.into_iter().collect::<Vec<_>>().join(", ");
-        let decisions = if count == 1 {
-            "1 decision".into()
-        } else {
-            format!("{count} decisions")
+        let (Some(agents), Some(spaces)) = (listed(self.agents), listed(self.spaces)) else {
+            return Err(Resolution::Skipped(Reason::NoAccess));
         };
+        let subject = message!(
+            messages,
+            "notifications-relay-subject",
+            count = MessageValue::Count(i64::try_from(count).map_err(|_| unrenderable())?),
+            agents = agents,
+            spaces = spaces,
+        );
         let text = RenderedText {
-            subject: format!("{agents} recorded {decisions} in your name · {spaces}").into(),
+            subject,
             preheader: None,
             lines: Vec::new(),
             action: None,
@@ -501,6 +503,18 @@ impl<'a> RelayContent<'a> {
             ..Content::from(text)
         })
     }
+}
+
+/// The names as one value, a comma between them; `None` where there are none.
+fn listed(names: BTreeMap<String, MessageValue>) -> Option<MessageValue> {
+    names.into_values().reduce(|list, next| {
+        MessageValue::Message(message!(
+            messages,
+            "notifications-relay-names",
+            list = list,
+            next = next,
+        ))
+    })
 }
 
 async fn recipient(
@@ -550,10 +564,11 @@ fn request_why(row: &Model, fields: &Fields, context: &RenderContext) -> Option<
         return None;
     }
     let request = context.request.as_deref()?;
+    let your_org = message!(messages, "notifications-your-org");
     Some(
         RequestWhy::builder()
-            .kind_word(stored_kind_word(fields))
-            .namespace(context.name(row.tenant_id).unwrap_or("your org"))
+            .kind(stored_kind(fields))
+            .namespace(context.name_or(row.tenant_id, your_org))
             .has_chat(request.has_chat)
             .build(),
     )
@@ -597,48 +612,29 @@ fn batch_text(row: &Model, context: &RenderContext) -> Result<RenderedText, Reso
     };
     let agent = named(&context.names, agent)?;
     let namespace = named(&context.names, tenant)?;
+    let open = message!(messages, "notifications-open-waiting");
     Ok(RenderedText {
-        subject: format!("More from {agent} are waiting").into(),
+        subject: message!(messages, "notifications-batched-subject", agent = agent),
         preheader: None,
-        lines: vec![format!("They're in {namespace}.").into()],
+        lines: vec![message!(
+            messages,
+            "notifications-batched-line",
+            namespace = namespace
+        )],
         action: Some(Action::button_or(
-            context.namespace_link(tenant, WAITING_PATH, "Open Waiting on you"),
-            WAITING_ACTION,
+            context.namespace_link(tenant, WAITING_PATH, open),
+            message!(messages, "notifications-open-waiting-sentence"),
         )),
     })
 }
 
-fn named(names: &BTreeMap<Uuid, String>, id: Uuid) -> Result<&str, Resolution> {
+/// The ID's name, which a mail about it can't go without.
+fn named(names: &BTreeMap<Uuid, MessageValue>, id: Uuid) -> Result<MessageValue, Resolution> {
     names
         .get(&id)
-        .map(String::as_str)
-        .filter(|name| !name.trim().is_empty())
+        .filter(|name| !matches!(name, MessageValue::Text(text) if text.trim().is_empty()))
+        .cloned()
         .ok_or_else(Resolution::unavailable)
-}
-
-fn retain_local_action(text: &mut RenderedText, base: &Url) {
-    let Some(action) = &mut text.action else {
-        return;
-    };
-    if action
-        .link
-        .as_ref()
-        .is_some_and(|link| !is_local_target(&link.url, base))
-    {
-        action.link = None;
-    }
-}
-
-fn is_local_target(url: &Url, base: &Url) -> bool {
-    let prefix = base.path().trim_end_matches('/');
-    url.origin() == base.origin()
-        && url.username().is_empty()
-        && url.password().is_none()
-        && (url.path() == prefix
-            || url
-                .path()
-                .strip_prefix(prefix)
-                .is_some_and(|path| path.starts_with('/')))
 }
 
 fn unconfigured(key: &'static str) -> Resolution {

@@ -1,10 +1,13 @@
 use askama::{Error, Template};
-use lorebay_messages::{Locale, Message, message};
+use lorebay_messages::{Locale, Message, Value, message};
 use typed_builder::TypedBuilder;
 use url::{Host, Url};
 
 use crate::types::format_email_quote;
-use crate::{Category, EmailRule, InlineImage, NotificationClass, RenderedText, messages};
+use crate::{
+    Category, EmailClass, EmailRule, InlineImage, NotificationClass, Notifier, RenderedEmail,
+    RenderedText, messages,
+};
 
 /// The logo every email opens with: the light lockup at twice its shown size.
 pub(crate) const LOGO: InlineImage = InlineImage {
@@ -51,21 +54,32 @@ impl DigestRow {
 
 #[derive(Default)]
 pub(crate) struct EmailContext<'a> {
-    pub(crate) unsubscribe_page: Option<Url>,
+    /// The footer's page for turning off the category the email belongs to.
+    pub(crate) unsubscribe_page: Option<(Category, Url)>,
     pub(crate) settings: Option<Url>,
     /// Where the logo leads.
     pub(crate) home: Option<Url>,
     pub(crate) relay_entries: &'a [RenderedText],
     pub(crate) digest: Option<&'a DigestBody>,
-    pub(crate) request: Option<RequestWhy>,
+}
+
+/// What an email is sent under.
+pub(crate) struct Envelope<'a> {
+    pub(crate) class: EmailClass,
+    pub(crate) from: &'a str,
+    pub(crate) to: String,
+    pub(crate) subject: &'a Message,
+    /// The one-click address of a category's email.
+    pub(crate) unsubscribe: Option<Url>,
 }
 
 /// What the footer of a request or reminder email states of why it was sent.
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct RequestWhy {
-    pub(crate) kind_word: &'static str,
-    pub(crate) namespace: String,
+    /// The request's kind, which picks the sentence.
+    pub(crate) kind: Value,
+    pub(crate) namespace: Value,
     pub(crate) has_chat: bool,
 }
 
@@ -125,48 +139,62 @@ pub(crate) fn footer(
 }
 
 fn request_footer(why: &RequestWhy) -> Vec<Message> {
-    let mut lines = vec![
-        format!(
-            "Sent because this {} waits on you in {}.",
-            why.kind_word, why.namespace
-        )
-        .into(),
-    ];
+    let mut lines = vec![message!(
+        messages,
+        "notifications-why-request",
+        kind = why.kind.clone(),
+        namespace = why.namespace.clone(),
+    )];
     if why.has_chat {
-        lines.push("Answer on the page or in your own agent's chat.".into());
+        lines.push(message!(messages, "notifications-why-request-chat"));
     }
     lines
 }
 
-/// Renders the plain-text and HTML parts in `locale`, with the footer links supplied for this
-/// category.
-pub(crate) fn render_email(
-    rendered: &RenderedText,
+/// The footer's lines: when a digest comes, then why the reader gets the email.
+pub(crate) fn footer_lines(
     kind: EmailFooter<'_>,
+    request: Option<&RequestWhy>,
+    digest: Option<&DigestBody>,
+) -> Vec<Message> {
+    let mut lines = match (kind, request) {
+        (EmailFooter::Notification { .. }, Some(why)) => request_footer(why),
+        (
+            EmailFooter::Notification {
+                class,
+                rule,
+                reason,
+            },
+            None,
+        ) => footer(&class, rule, reason),
+        (EmailFooter::RelayCopy, _) => vec![
+            message!(messages, "notifications-relay-not-me"),
+            message!(messages, "notifications-relay-always"),
+            message!(messages, "notifications-why-relay"),
+        ],
+    };
+    lines.splice(0..0, digest.map(|digest| digest.schedule.clone()));
+    lines
+}
+
+/// The From value of email of `class`, where the notifier sends it.
+pub(crate) fn sender(notifier: &dyn Notifier, class: EmailClass) -> Option<&str> {
+    notifier
+        .capabilities()
+        .offers_email(class)
+        .then(|| notifier.from(class))
+        .flatten()
+        .filter(|from| !from.is_empty())
+}
+
+/// Words the email in `locale`, in the one layout every email has.
+pub(crate) fn render_email(
+    envelope: Envelope<'_>,
+    rendered: &RenderedText,
+    footer: &[Message],
     context: &EmailContext<'_>,
     locale: &Locale,
-) -> Result<(String, String), Error> {
-    let (category, footer) = match kind {
-        EmailFooter::Notification { class, rule, reason } => {
-            let category = match class {
-                NotificationClass::Activity { category } => category,
-                NotificationClass::Security | NotificationClass::Transactional => None,
-            };
-            let mut lines = match &context.request {
-                Some(why) => request_footer(why),
-                None => footer(&class, rule, reason),
-            };
-            if let Some(digest) = context.digest {
-                lines.insert(0, digest.schedule.clone());
-            }
-            (category, lines)
-        }
-        EmailFooter::RelayCopy => (None, vec![
-            "Not you? Open it and choose Not me.".into(),
-            "Lorebay always sends this copy.".into(),
-            "You're receiving this email because it's a copy of what your agent decided for you.".into(),
-        ]),
-    };
+) -> Result<RenderedEmail, Error> {
     let data = Layout {
         locale: *locale,
         preheader: preheader(rendered, context, locale)?,
@@ -176,19 +204,56 @@ pub(crate) fn render_email(
             .map_or(&rendered.subject, |digest| &digest.title),
         logo: LOGO.name,
         home: context.home.as_ref(),
-        footer: &footer,
+        footer,
         entries: context.relay_entries,
         sections: context.digest.map_or(&[][..], |digest| &digest.sections),
-        unsubscribe: category
-            .zip(context.unsubscribe_page.as_ref())
+        unsubscribe: context
+            .unsubscribe_page
+            .as_ref()
             .map(|(category, url)| UnsubscribeLink {
-                words: unsubscribe_words(category),
+                words: unsubscribe_words(*category),
                 url,
             }),
-        settings: category.and(context.settings.as_ref()),
+        settings: context.settings.as_ref(),
         manage: message!(messages, "notifications-manage"),
     };
-    data.render()
+    let (text, html) = data.render()?;
+    Ok(RenderedEmail {
+        class: envelope.class,
+        from: envelope.from.to_owned(),
+        to: envelope.to,
+        subject: envelope.subject.render(locale).ok_or(Error::ValueMissing)?,
+        text,
+        html,
+        unsubscribe: envelope.unsubscribe,
+        inline_images: vec![LOGO],
+    })
+}
+
+/// Drops the action's link unless it stays on the server's web base.
+pub(crate) fn retain_local_action(text: &mut RenderedText, base: &Url) {
+    let Some(action) = &mut text.action else {
+        return;
+    };
+    if action
+        .link
+        .as_ref()
+        .is_some_and(|link| !is_local_target(&link.url, base))
+    {
+        action.link = None;
+    }
+}
+
+pub(crate) fn is_local_target(url: &Url, base: &Url) -> bool {
+    let prefix = base.path().trim_end_matches('/');
+    url.origin() == base.origin()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && (url.path() == prefix
+            || url
+                .path()
+                .strip_prefix(prefix)
+                .is_some_and(|path| path.starts_with('/')))
 }
 
 /// A digest's preview quotes its first news, so it is cut once worded.

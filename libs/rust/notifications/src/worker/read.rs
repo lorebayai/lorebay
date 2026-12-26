@@ -6,7 +6,7 @@ use chrono::{DateTime, Utc};
 use futures_util::future::{BoxFuture, FutureExt, Shared};
 use jiff::tz::TimeZone;
 use lorebay_database::Database;
-use lorebay_messages::AccountLanguage;
+use lorebay_messages::{AccountLanguage, Value as MessageValue};
 use sea_orm::ActiveEnum;
 use uuid::Uuid;
 
@@ -28,7 +28,7 @@ use super::claim::{Reason, Resolution};
 
 type Cached<T> = Shared<BoxFuture<'static, Arc<T>>>;
 type AccountRead<T> = Cached<Option<HashMap<Uuid, T>>>;
-type KeptRead = Cached<Option<HashMap<Uuid, BTreeMap<Uuid, String>>>>;
+type KeptRead = Cached<Option<HashMap<Uuid, BTreeMap<Uuid, MessageValue>>>>;
 struct ScopedRead {
     reader: NotificationReader,
     current: AccountRead<CurrentNotification>,
@@ -237,7 +237,7 @@ impl BatchReads {
     pub(super) async fn kept(
         &self,
         row: &Model,
-    ) -> Result<Option<BTreeMap<Uuid, String>>, Resolution> {
+    ) -> Result<Option<BTreeMap<Uuid, MessageValue>>, Resolution> {
         let Some(event_id) = row.event_id else {
             return Ok(None);
         };
