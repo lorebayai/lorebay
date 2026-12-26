@@ -56,6 +56,7 @@ import {
   canActInSpace,
   projectTask,
   requester,
+  waitingAsk,
   waitingHoldEntry,
   type TaskClock,
   type TaskSpaceAccess,
@@ -596,14 +597,26 @@ export function TaskLiveClient({
   const canShowRequest = (entry: (typeof waits)[number] | undefined) =>
     Boolean(
       entry &&
-      task.state !== "done" &&
       entry.words &&
       ("question" in entry.words || "action" in entry.words),
     );
+  // A pending question stays answerable after completion, so keep its own ask
+  // mounted instead of falling back to the completed result's verdict ask.
+  const completedAsk =
+    task.state === "done" && asking && canShowRequest(request)
+      ? waitingAsk(asking, reader, clock, request, links.request)
+      : undefined;
+  const cardProjected = completedAsk
+    ? {
+        ...projected,
+        canAnswer: canAct,
+        scene: { ...projected.scene, ask: completedAsk },
+      }
+    : projected;
   const cardRequest =
     request &&
     (closed ||
-      (canShowRequest(request) && projected.scene.ask?.id === request.id))
+      (canShowRequest(request) && cardProjected.scene.ask?.id === request.id))
       ? request
       : undefined;
   const close = () => {
@@ -638,7 +651,7 @@ export function TaskLiveClient({
             : undefined
         }
         {...scene}
-        {...projected}
+        {...cardProjected}
         canAct={canAct}
         webBase={webBase}
         taskId={detail.task_id}
@@ -738,17 +751,7 @@ export function TaskLiveClient({
           fallbackHref: (id) => {
             const entry = waits.find((item) => item.id === id);
             if (canShowRequest(entry)) return undefined;
-            const key =
-              entry?.key ??
-              [...(index?.objects ?? []), ...(body?.objects ?? [])].flatMap(
-                (row) =>
-                  (row.kind === "request" || row.kind === "outcome") &&
-                  row.record.id === id &&
-                  row.record.key
-                    ? [row.record.key]
-                    : [],
-              )[0];
-            return key ? links.route("request", key) : undefined;
+            return links.route("request", entry?.key || id);
           },
           card: () => (cardRequest ? card("card") : undefined),
           dock: phone && cardRequest ? card("dock") : undefined,
@@ -794,7 +797,7 @@ export function TaskLiveClient({
         canDecideProposal={false}
         onAnswer={noop}
         onUndo={(pick) => {
-          const ask = projected.scene.ask;
+          const ask = cardProjected.scene.ask;
           if (ask?.id === pick.subject.requestId && answerRecord)
             void decision.onUndoAnswer(ask, answerRecord);
         }}

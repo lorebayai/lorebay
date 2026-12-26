@@ -206,7 +206,13 @@ export function ResultPanel({ view }: { view: TaskPanelContext }) {
               <h3>{t("web.outlines.result.evidence")}</h3>
               <RecordList>
                 {scene.tested.map((item) => {
-                  const proof = item.evidence && view.files.get(item.evidence);
+                  const evidence = item.outcomeEvidence ?? item.evidence;
+                  const originalEvidence =
+                    item.outcomeEvidence &&
+                    item.outcomeEvidence !== item.evidence
+                      ? item.evidence
+                      : undefined;
+                  const proof = evidence && view.files.get(evidence);
                   const record = view.latest.get(item.id)?.record;
                   return (
                     <RecordRow
@@ -220,7 +226,7 @@ export function ResultPanel({ view }: { view: TaskPanelContext }) {
                       }
                       line={
                         <span className={css.evidenceLine}>
-                          <span>
+                          <span dir="auto">
                             {verifiedStamp(item.state)}
                             {item.words && ` · ${item.words}`}
                           </span>
@@ -234,7 +240,13 @@ export function ResultPanel({ view }: { view: TaskPanelContext }) {
                                 ` · ${item.when}`}
                             </PersonLine>
                           )}
-                          {item.evidence && <span>{item.evidence}</span>}
+                          {evidence && <span dir="auto">{evidence}</span>}
+                          {originalEvidence && (
+                            <span dir="auto">
+                              {t("web.outlines.record.originalEvidence")} ·{" "}
+                              {originalEvidence}
+                            </span>
+                          )}
                         </span>
                       }
                       onClick={

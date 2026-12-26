@@ -640,15 +640,18 @@ export function projectLiveScene({
   fileHref: FileSource["fileHref"];
 }): TaskLiveScene {
   const task = liveTask(detail, index);
-  // `detail.result` may hold a version-0 draft until `detail` is read after completion.
-  const testedVersion =
-    !index?.header?.draft &&
-    detail.state === "done" &&
-    task.state === "done" &&
+  // `detail.result` may hold a version-0 draft when `detail.state` is not `done`.
+  // Failed and canceled tasks fall back to `result_version` only when the header confirms no draft.
+  const confirmedPublished =
     detail.result_version > 0 &&
-    detail.attempt === task.attempt
-      ? detail.result_version
-      : undefined;
+    detail.attempt === task.attempt &&
+    ((detail.state === "done" &&
+      task.state === "done" &&
+      !index?.header?.draft) ||
+      ((detail.state === "failed" || detail.state === "canceled") &&
+        detail.state === task.state &&
+        index?.header?.draft === null));
+  const testedVersion = confirmedPublished ? detail.result_version : undefined;
   const agent = liveAgent(task);
   const chapters = sceneChapters(
     index,
