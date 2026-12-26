@@ -720,19 +720,13 @@ impl SealedMark {
             return Ok((Cond::all().add(C::TaskId.eq(confirmed)), Some(confirmed)));
         }
         if let SeenMark::All {
-            goal: Some(goal),
+            goal: Some(_),
             task: None,
             ..
         } = mark
             && matches!(self.token.read_kind, ReadKind::LiveView)
         {
-            let confirmed = access
-                .live_goal(
-                    OperationHandle::Write(access.tx, &access.state.settings().catalogs),
-                    id,
-                    goal,
-                )
-                .await?;
+            let confirmed = space.goal.ok_or_else(invalid_position)?;
             if self.token.target != Some(confirmed) {
                 return Err(invalid_position());
             }

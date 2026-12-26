@@ -926,8 +926,7 @@ impl Reader<'_> {
     ) -> Result<SeenState, FeedError> {
         let space = self.spaces.first().ok_or(FeedError::NotFound)?;
         let space_id = space.identity.id;
-        let (object_id, condition) = if self.filters.goal.is_some() {
-            let id = self.access.live_goal(handle, space_id, key).await?;
+        let (object_id, condition) = if let Some(id) = space.goal {
             (id, C::GoalId.eq(id))
         } else {
             let id = self.access.live_task(handle, space_id, key).await?;
