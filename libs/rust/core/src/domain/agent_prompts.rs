@@ -366,8 +366,10 @@ async fn build_rename_prompt(
     let space = MemberRepository::builder()
         .connection(tx)
         .build()
-        .latest_agent_space(tenant, sponsor, input.agent_id)
-        .await?;
+        .latest_agent_spaces(tenant, sponsor, input.agent_id, 1)
+        .await?
+        .into_iter()
+        .next();
     let Some(space) = space else {
         return Err(AgentPromptError::Validation {
             field: "agent",
