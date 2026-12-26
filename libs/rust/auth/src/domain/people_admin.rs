@@ -145,6 +145,8 @@ pub(crate) enum PeopleError {
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
     #[error("{}", self.message().english())]
+    MembershipChanged,
+    #[error("{}", self.message().english())]
     MissingKey,
     #[error("Person not found")]
     NotFound,
@@ -164,6 +166,7 @@ impl PeopleError {
             Self::ConfirmPreview(_) => confirm_removal_message(),
             Self::Database(_) | Self::Internal(_) | Self::NotFound => Message::default(),
             Self::Idempotency(error) => error.message(),
+            Self::MembershipChanged => message!(messages, "person-membership-changed"),
             Self::MissingKey => message!(messages, "auth-validation-failed-idempotency-key"),
             Self::Person(error) => error.message(),
             Self::PersonalNamespace { name } => message!(
@@ -238,11 +241,19 @@ pub(crate) async fn change_person(
         .build())
 }
 
+#[derive(Clone, Copy, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct RemovePersonInput {
+    pub(crate) confirm: bool,
+    #[builder(default = None)]
+    pub(crate) added_at: Option<i64>,
+}
+
 pub(crate) async fn remove_person(
     state: &AuthState,
     caller: &PersonCaller,
     target: PeopleTarget,
-    confirm: bool,
+    input: RemovePersonInput,
 ) -> Result<StatusCode, PeopleError> {
     let context = WriteContext::new(caller, target)?;
     let keyed = context
@@ -253,11 +264,14 @@ pub(crate) async fn remove_person(
                 &context,
                 Method::DELETE,
                 key,
-                &RemovePersonBody { confirm },
+                &RemovePersonBody {
+                    confirm: input.confirm,
+                    added_at: input.added_at,
+                },
             )
         })
         .transpose()?;
-    if !confirm {
+    if !input.confirm {
         let preview = preview_removal(state, &context, keyed.as_ref()).await?;
         return Err(PeopleError::ConfirmPreview(Box::new(preview)));
     }
@@ -271,7 +285,13 @@ pub(crate) async fn remove_person(
     };
     let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
     run_fresh_write(state, tx, fresh, context.target_id, async |write| {
-        run_person_removal(write, state, &context, (keyed.as_ref(), now)).await
+        run_person_removal(
+            write,
+            state,
+            &context,
+            (keyed.as_ref(), input.added_at, now),
+        )
+        .await
     })
     .await?;
     Ok(StatusCode::OK)
@@ -280,6 +300,8 @@ pub(crate) async fn remove_person(
 #[derive(Serialize)]
 struct RemovePersonBody {
     confirm: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    added_at: Option<i64>,
 }
 
 #[derive(Debug)]
@@ -689,13 +711,18 @@ async fn run_person_removal(
     write: &mut Write<'_>,
     state: &AuthState,
     context: &WriteContext,
-    (keyed, now): (Option<&KeyedWrite>, i64),
+    (keyed, added_at, now): (Option<&KeyedWrite>, Option<i64>, i64),
 ) -> Result<(), PeopleError> {
     let locked = lock_and_authorize(write, context, WriteMode::Remove).await?;
     check_removal_source(state, &context.namespace)?;
     write
         .allow_person_removal(&context.library_caller, &context.target_id_str)
         .await??;
+    if let Some(expected_added_at) = added_at
+        && locked.target_person.created_at != expected_added_at
+    {
+        return Err(PeopleError::MembershipChanged);
+    }
     let mut held_refusal = None;
     if locked.target_person.removed_at.is_none() {
         let locked_caller = locked_removal_caller(&locked.actor_link, context)?;

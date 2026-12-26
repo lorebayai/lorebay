@@ -21,6 +21,7 @@ use utoipa::ToSchema;
 use crate::domain::caller::VerifiedCaller;
 use crate::domain::people_admin::{
     self, OrgPersonChange as ChangePersonBody, PeopleError, PeopleTarget, PersonRemovalPreview,
+    RemovePersonInput,
 };
 use crate::domain::stored::stored_id;
 use crate::problem::{
@@ -136,6 +137,8 @@ pub(crate) async fn change(
 pub(crate) struct RemovePersonRequest {
     #[serde(default)]
     confirm: bool,
+    #[serde(default)]
+    added_at: Option<ApiTime>,
 }
 
 #[utoipa::path(
@@ -162,7 +165,7 @@ pub(crate) struct RemovePersonRequest {
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; caller.person_only; session.fresh_sign_in_required; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "goal.owner_required; person.users_file; tenant.personal_namespace; a refusal's own code, for a conflict", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "goal.owner_required; person.membership_changed; person.users_file; tenant.personal_namespace; a refusal's own code, for a conflict", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed includes a preview when confirmation is missing, or names Idempotency-Key when required; idempotency.key_expired; idempotency.key_reused", body = ProblemDocument, content_type = "application/problem+json"),
@@ -192,7 +195,11 @@ pub(crate) async fn remove(
         .person_id(person_id)
         .key(key)
         .build();
-    match people_admin::remove_person(&state, caller, target, body.confirm).await {
+    let input = RemovePersonInput::builder()
+        .confirm(body.confirm)
+        .added_at(body.added_at.map(|time| time.0.timestamp_millis()))
+        .build();
+    match people_admin::remove_person(&state, caller, target, input).await {
         Ok(status) => Ok(removal_done_response(status, &namespace_id, &person_id_str)),
         Err(PeopleError::ConfirmPreview(preview)) => Ok(confirmation_response(*preview)),
         Err(error) => Err(people_problem(error)),
@@ -397,6 +404,13 @@ fn record<const N: usize>(kind: &str, fields: [(&str, Value); N]) -> PreviewItem
     )
 }
 
+pub(crate) const PERSON_MEMBERSHIP_CHANGED: ErrorCode = ErrorCode {
+    code: "person.membership_changed",
+    status: 409,
+    title: "Membership changed",
+    exit_code: 1,
+};
+
 pub(crate) const PERSON_USERS_FILE: ErrorCode = ErrorCode {
     code: "person.users_file",
     status: 409,
@@ -526,6 +540,11 @@ fn people_problem(error: PeopleError) -> ProblemResponse {
         }
         PeopleError::Idempotency(error) => error.into(),
         PeopleError::Internal(error) => internal(error.as_ref(), "people write"),
+        PeopleError::MembershipChanged => Problem::builder()
+            .code(PERSON_MEMBERSHIP_CHANGED)
+            .detail(error.message())
+            .build()
+            .into(),
         PeopleError::MissingKey => {
             field_problem("Idempotency-Key", "required", error.message()).into()
         }

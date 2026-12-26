@@ -223,6 +223,63 @@ async fn remove_person_asks_fresh_sign_in_when_policy_requires_one() -> Result<(
 }
 
 #[tokio::test]
+async fn remove_person_refuses_when_added_at_does_not_match() -> Result<()> {
+    with_database(async |db| {
+        let (h, configured, org, _) = fixture(db, &["alice", "bob"]).await?;
+        let state = h.with_policy(&configured, Arc::new(FreshRemovalPolicy))?;
+        let bob = person_id_in(&h, Uuid::parse_str(&org.tenant.id)?, "bob").await?;
+        let (path, bob_id) = (format!("/namespaces/first/people/{bob}"), bob.to_string());
+        let alice = create_browser_session(&state, "alice").await?;
+        let alice_token = token(&alice)?;
+        let list = auth_json(
+            &state,
+            (
+                Method::GET,
+                &format!("/namespaces/first/people?person_id={bob_id}"),
+            ),
+            Value::Null,
+            Some(alice_token),
+            StatusCode::OK,
+        )
+        .await?;
+        let added_at = list["items"][0]["added_at"]
+            .as_str()
+            .context("missing added_at")?;
+
+        let wrong_key = Uuid::now_v7().to_string();
+        let wrong = auth_request_with_headers(
+            &state,
+            (Method::DELETE, &path),
+            json!({"confirm": true, "added_at": "2020-01-01T00:00:00.000Z"}),
+            Some(alice_token),
+            &[("Idempotency-Key", &wrong_key)],
+        )
+        .await?;
+        assert_eq!(
+            response_json(wrong, StatusCode::CONFLICT).await?["code"],
+            "person.membership_changed"
+        );
+        assert_bob_removed(&state, &org.tenant.id, &bob_id, false).await?;
+
+        let match_key = Uuid::now_v7().to_string();
+        let matching = auth_request_with_headers(
+            &state,
+            (Method::DELETE, &path),
+            json!({"confirm": true, "added_at": added_at}),
+            Some(alice_token),
+            &[("Idempotency-Key", &match_key)],
+        )
+        .await?;
+        assert_eq!(
+            response_json(matching, StatusCode::FORBIDDEN).await?["code"],
+            "session.fresh_sign_in_required"
+        );
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
 async fn org_role_read_returns_none_for_removed_person() -> Result<()> {
     with_database(async |db| {
         let (harness, configured, org, other) = fixture(db, &["alice", "bob"]).await?;
