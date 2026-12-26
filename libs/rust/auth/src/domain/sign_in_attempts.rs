@@ -34,7 +34,9 @@ pub(crate) async fn report_failed_sign_in(
     report: Uuid,
 ) -> Result<(), SessionError> {
     let (address_key, login_key) = password_limit_keys(state, address, login);
-    let (address_limit, login_limit) = (password_address_limit(), password_username_limit());
+    let tries = &state.settings.password.tries;
+    let address_limit = password_address_limit(tries);
+    let login_limit = password_username_limit(tries);
     let store = state.identity.rate_limits.as_ref();
     let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
     let (received_at, cutoff) = (stored_time(now)?, stored_time(now - HOUR_MILLIS)?);

@@ -715,6 +715,7 @@ impl From<PersonRequestError> for ApiProblem {
         }
         match error {
             error @ (PersonRequestError::ConfirmRequired { .. }
+            | PersonRequestError::LeavePreviewChanged { .. }
             | PersonRequestError::PreviewChanged { .. }
             | PersonRequestError::ProposalChanged { .. }) => error
                 .problem()

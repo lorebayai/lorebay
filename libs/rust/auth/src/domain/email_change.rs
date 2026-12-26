@@ -1,6 +1,6 @@
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
-use chrono::{DateTime, FixedOffset, TimeDelta};
+use chrono::{DateTime, FixedOffset};
 use lorebay_core::{AccountCall, CallerError, WriteOperation};
 use lorebay_http::{
     Claim, IdempotencyError, IdempotencyKey, KeyedWrite, RecordedOutcome, claim_write, find_outcome,
@@ -23,8 +23,6 @@ use crate::account_store::{AccountChangeError, EmailChange, EmailChangeReason};
 use crate::entity::{account, account_email_change};
 use crate::repository::account::AccountRepository;
 use crate::repository::account_email_change::AccountEmailChangeRepository;
-
-const PENDING_TTL: TimeDelta = TimeDelta::hours(24);
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -275,6 +273,7 @@ async fn finish_success_in_tx(
     let pending_id = if email_change.addresses.is_empty() || already_confirmed {
         None
     } else {
+        let claim = (claim, state.settings.links.email_change);
         Some(store_pending_change(transaction, input, claim, &email_change.addresses).await?)
     };
     if let Some(run) = run {
@@ -364,11 +363,11 @@ async fn settle_write<T>(
 async fn store_pending_change(
     transaction: &DatabaseTransaction,
     input: &EmailChangeInput,
-    claim: ActiveClaim,
+    (claim, lifetime): (ActiveClaim, Duration),
     addresses: &[String],
 ) -> Result<Uuid, EmailChangeError> {
     let pending_id = primary_key();
-    let expires_at = claim.started_at + PENDING_TTL;
+    let expires_at = claim.started_at + lifetime;
     let addresses = serde_json::to_value(addresses).map_err(anyhow::Error::from)?;
     AccountEmailChangeRepository::builder()
         .connection(transaction)

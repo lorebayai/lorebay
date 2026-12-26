@@ -353,7 +353,7 @@ async fn erase_task_record(db: &(impl ConnectionTrait + TransactionTrait), task_
 async fn setup_exports() -> (Server, Value, Value) {
     let server = Server::configured_with_users(
         &[(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)],
-        |config| config["identity"]["fresh_sign_in_for"] = json!("15m"),
+        |config| config["sign_in"]["fresh_for"] = json!("15m"),
     )
     .await;
     let owner = server.tokens().await;
@@ -817,7 +817,7 @@ async fn restart_with_broken_expiry(server: Server, id: &str) -> Server {
     Server::restart_with_users_configured(
         directory,
         &[(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)],
-        |config| config["identity"]["fresh_sign_in_for"] = json!("15m"),
+        |config| config["sign_in"]["fresh_for"] = json!("15m"),
     )
     .await
 }
@@ -835,8 +835,7 @@ async fn start_keyed_export(server: &Server, browser: &Value, body: Value) -> St
 
 #[tokio::test]
 async fn export_start_and_save_take_a_sign_in_given_for_them_when_window_is_zero() {
-    let server =
-        Server::configured(|config| config["identity"]["fresh_sign_in_for"] = json!("0s")).await;
+    let server = Server::configured(|config| config["sign_in"]["fresh_for"] = json!("0s")).await;
     let owner = server.tokens().await;
     create_space(&server, &owner, "Team").await;
     let browser = create_password_session_ok(&server, DEVICE_A).await;
@@ -963,7 +962,7 @@ async fn create_export_includes_record_comments() {
     let server = Server::configured_with_users(
         &[(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)],
         |config| {
-            config["identity"]["fresh_sign_in_for"] = json!("15m");
+            config["sign_in"]["fresh_for"] = json!("15m");
             config["release"]["comments"] = json!(true);
         },
     )

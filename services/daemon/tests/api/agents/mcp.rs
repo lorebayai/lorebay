@@ -965,7 +965,7 @@ fn assert_agent_tools(tools: &[Value], core_count: usize) {
 async fn call_mcp_returns_bearer_challenge_when_agent_sign_in_past_retention() {
     let server = Server::configured(|config| {
         config["history"]["advanced"]["ended_sign_ins"] = json!("1h");
-        config["identity"]["access_token_lifetime_seconds"] = json!(7_200);
+        config["sign_in"]["advanced"]["access_token"] = json!("2h");
     })
     .await;
     let agent = server.authorize_agent("MCP retention").await;

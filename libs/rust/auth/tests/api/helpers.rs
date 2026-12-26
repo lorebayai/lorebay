@@ -25,14 +25,14 @@ use chrono::{DateTime, FixedOffset};
 use futures_util::{FutureExt, future::BoxFuture};
 use lorebay_auth::{
     AccountChangeError, AccountFeature, AccountFlow, AccountStore, AccountStoreCapabilities,
-    AgentSignInTimers, AuthState, Config, DatabaseAccounts, EmailChange, EmailChangeReason,
-    EndedCounts, FlowMode, Identity, MCP_SURFACE, NewAccount, OrgTenant, OutsideIdentity,
-    PasswordChangeReason, SecondStep, Settings, TokenVerifier, UsersFileAccountMap,
-    UsersFileAccounts, Verified, WEB_API_SURFACE, WaysToSignIn, add_identity_route,
-    caller_resolver, cli_sign_in_routes, consent_decision_route, consent_request_routes,
-    default_account_store, default_sign_up_policy, hash_password, jobs, link_routes,
-    list_identities_route, oauth_routes, password_route, profile_routes, remove_identity_route,
-    routes, session_routes, state as auth_state, token_verifier,
+    AgentSignInTimers, AgentsConfig, AuthState, Config, DatabaseAccounts, EmailChange,
+    EmailChangeReason, EndedCounts, FlowMode, HistoryConfig, Identity, MCP_SURFACE, NewAccount,
+    OrgTenant, OutsideIdentity, PasswordChangeReason, SecondStep, Settings, SignInConfig,
+    TokenVerifier, UsersFileAccountMap, UsersFileAccounts, Verified, WEB_API_SURFACE, WaysToSignIn,
+    add_identity_route, caller_resolver, cli_sign_in_routes, consent_decision_route,
+    consent_request_routes, default_account_store, default_sign_up_policy, hash_password, jobs,
+    link_routes, list_identities_route, oauth_routes, password_route, profile_routes,
+    remove_identity_route, routes, session_routes, state as auth_state, token_verifier,
 };
 use lorebay_config::Checks;
 use lorebay_core::{
@@ -54,7 +54,7 @@ use lorebay_jobs::{
     InProcessLeases, Job, JobLeases, JobRunner, PostgresLeases, ProcessRole, RunMode,
     RunnerSettings, RunningJobs,
 };
-use lorebay_messages::Catalogs;
+use lorebay_messages::{Catalogs, Locale, Value as MessageValue};
 use lorebay_problem::ExitCodes;
 use lorebay_storage::{
     BlobPage, BlobStore, BlobStoreCapabilities, ByteStream, Config as StorageConfig, ErasureRecord,
@@ -231,6 +231,9 @@ pub(super) struct AuthHarness {
     pub hold: Arc<CommitHold>,
     pub map: Arc<InMemoryAccountMap>,
     files_written: Arc<AtomicUsize>,
+    /// The `sign_in` keys the next `configure` builds from.
+    #[builder(default = SignInConfig::default())]
+    pub sign_in: SignInConfig,
 }
 
 // Stateful one-shot commit gate shared via Arc; Clone/TypedBuilder would split synchronization state.
@@ -670,15 +673,27 @@ fn rate_limit_store(db: &TestDatabase, clock: Arc<dyn Clock>) -> Arc<dyn RateLim
 
 /// What the server builds from `config`'s numbers.
 pub(super) fn settings(config: &Config) -> Result<Settings> {
+    settings_with(config, &SignInConfig::default())
+}
+
+fn settings_with(config: &Config, sign_in: &SignInConfig) -> Result<Settings> {
     let mut checks = Checks::new(Vec::new());
-    let settings = config.check(&mut checks.root().group("identity"));
+    let mut root = checks.root();
+    let mut settings = config.check(&mut root.group("identity"));
+    let history = HistoryConfig::default();
+    let [ended_sign_ins, ended_sessions] = history.check(&mut root.group("history"), &mut settings);
+    let mut agents = root.group("agents");
+    let (_, disconnect) =
+        AgentsConfig::default().check(&mut agents, &ended_sign_ins, &mut settings);
+    let mut group = root.group("sign_in");
+    sign_in.check(&mut group, &disconnect, &ended_sessions, &mut settings);
     checks.finish()?;
     Ok(settings)
 }
 
-fn insert_config(parts: &mut Parts, config: &Config) -> Result<()> {
+fn insert_config(parts: &mut Parts, config: &Config, sign_in: &SignInConfig) -> Result<()> {
     parts.insert(config.clone());
-    parts.insert(settings(config)?);
+    parts.insert(settings_with(config, sign_in)?);
     parts.insert(test_catalogs());
     Ok(())
 }
@@ -694,7 +709,7 @@ pub(super) fn timers_with_retention(retention: Duration) -> AgentSignInTimers {
     AgentSignInTimers {
         unused: Duration::from_secs(45 * 86400),
         disconnect: Duration::from_secs(90 * 86400),
-        retention,
+        ended_shown_for: retention,
     }
 }
 
@@ -754,7 +769,7 @@ impl AuthHarness {
             account_store.unwrap_or_else(default_account_store),
         ));
         let mut parts = Parts::default();
-        insert_config(&mut parts, &config)?;
+        insert_config(&mut parts, &config, &SignInConfig::default())?;
         parts.insert(agent_timers());
         parts.insert(org_tenant.clone());
         parts.insert(db.database.clone());
@@ -798,7 +813,12 @@ impl AuthHarness {
     pub async fn bind_database_accounts(&mut self, store: &DatabaseAccounts) -> Result<()> {
         let state = &self.state;
         store
-            .bind(state.database.clone(), &state.config, state.clock.clone())
+            .bind(
+                state.database.clone(),
+                &state.config,
+                &state.settings.password,
+                state.clock.clone(),
+            )
             .await?;
         let library = Arc::new(state.library.clone());
         store.bind_library(&library)?;
@@ -961,7 +981,7 @@ impl AuthHarness {
         consumers: Vec<Arc<dyn ChangeConsumer>>,
     ) -> Result<()> {
         let parts = Arc::get_mut(&mut self.parts).context("harness parts already shared")?;
-        insert_config(parts, &config)?;
+        insert_config(parts, &config, &self.sign_in)?;
         parts.insert(timers);
         parts.insert(store);
         parts.insert(default_sign_up_policy(&config));
@@ -1135,12 +1155,12 @@ impl AuthHarness {
     }
 
     pub async fn start_job(&self, db: &TestDatabase) -> Result<RunningJobs> {
-        let job = account_changes_job()?;
+        let job = account_changes_job(&self.state.settings)?;
         Ok(JobRunner::start(db.runner_settings(self.parts.clone()), vec![job]).await?)
     }
 
     pub async fn start_signing_keys_job(&self, db: &TestDatabase) -> Result<RunningJobs> {
-        let job = jobs(Duration::from_secs(60), Duration::from_secs(60))
+        let job = jobs(Duration::from_secs(60), &self.state.settings)
             .into_iter()
             .find(|job| job.key() == "signing_keys")
             .context("missing signing_keys job")?;
@@ -1396,7 +1416,7 @@ impl TestDatabase {
     }
 
     pub async fn wait_for_account_changes_lease(&self, wait: Duration) -> Result<()> {
-        let RunMode::Leased(key) = account_changes_job()?.mode() else {
+        let RunMode::Leased(key) = account_changes_job(&Settings::default())?.mode() else {
             bail!("account_changes needs a lease");
         };
         let mut lease = self.leases.open().await?;
@@ -1412,8 +1432,8 @@ impl TestDatabase {
     }
 }
 
-fn account_changes_job() -> Result<Arc<dyn Job>> {
-    jobs(Duration::from_secs(60), Duration::from_secs(60))
+fn account_changes_job(settings: &Settings) -> Result<Arc<dyn Job>> {
+    jobs(Duration::from_secs(60), settings)
         .into_iter()
         .find(|job| job.key() == "account_changes")
         .context("missing account_changes job")
@@ -2385,6 +2405,10 @@ pub async fn assert_cli_ended_http(
     assert_eq!(body["code"], "cli_sign_in.ended");
     assert_eq!(body["exit_code"], 3);
     let detail = body["detail"].as_str().context("missing detail")?;
+    let idle = MessageValue::Duration(state.settings.cli_idle)
+        .render(&Locale::ENGLISH)
+        .context("CLI idle duration")?;
+    let unused = format!("ended after {idle} unused");
     assert!(
         detail.contains(&format!(
             "Command line on an unnamed computer {}",
@@ -2397,7 +2421,7 @@ pub async fn assert_cli_ended_http(
                 CliSignInEndReason::Reset => "ended because your sign-in was reset",
                 CliSignInEndReason::SignedOut => "was signed out",
                 CliSignInEndReason::SignedOutElsewhere => "was signed out everywhere else",
-                CliSignInEndReason::Unused => "ended after 90 days unused",
+                CliSignInEndReason::Unused => &unused,
             }
         )),
         "{body}"

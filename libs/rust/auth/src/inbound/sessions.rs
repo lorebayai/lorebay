@@ -231,10 +231,10 @@ impl AccountInbound {
             .build()
             .end_others(&end)
             .await?;
-        let idle_cutoff = session_idle_cutoff(now.timestamp_millis())?;
+        let since = session_idle_cutoff(now.timestamp_millis(), self.state.settings.browser_idle)?;
         let live_sessions = ended
             .iter()
-            .filter(|(_, last_used)| *last_used > idle_cutoff)
+            .filter(|(_, last_used)| *last_used > since)
             .map(|(id, _)| *id)
             .collect::<Vec<_>>();
         if input.call.is_some() && live_sessions.is_empty() {

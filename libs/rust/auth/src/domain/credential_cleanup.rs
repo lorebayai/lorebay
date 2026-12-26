@@ -14,10 +14,9 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::account::scoped_record;
-use super::person_sign_in::CLI_INACTIVITY_MILLIS;
-use super::stored::wire_time;
+use super::stored::{millis, wire_time};
 use super::tenant_deletion::end_person_sign_ins;
-use super::token::REFRESH_REUSE_WINDOW_MILLIS;
+use crate::Settings;
 use crate::repository::OAuthClientRepository;
 use crate::repository::account::AccountRepository;
 use crate::repository::agent_sign_in::AgentSignInRepository;
@@ -53,14 +52,12 @@ pub async fn remove_expired_credentials(
     database: &Database,
     library: &LibraryState,
     clock: &dyn Clock,
-    unused_client_lifetime: Duration,
+    settings: &Settings,
     agent_timers: &crate::AgentSignInTimers,
 ) -> Result<RemovedCredentials, CredentialCleanupError> {
     let now = unix_millis(clock.now()).map_err(anyhow::Error::from)?;
-    let last_used_before = now.saturating_sub(CLI_INACTIVITY_MILLIS);
-    let client_created_before = now.saturating_sub(
-        i64::try_from(unused_client_lifetime.as_millis()).map_err(anyhow::Error::from)?,
-    );
+    let last_used_before = now.saturating_sub(millis(settings.cli_idle));
+    let client_created_before = now.saturating_sub(millis(settings.oauth_client_unused));
     let target = CleanupTarget {
         database,
         library,
@@ -75,7 +72,7 @@ pub async fn remove_expired_credentials(
         )
         .await?
         + remove_parent_refresh_history(&target, ParentHistoryCleanup::AgentSignIns).await?;
-    clear_expired_refresh_successors(&target).await?;
+    clear_expired_refresh_successors(&target, settings.refresh_reuse).await?;
     let person_sign_ins =
         remove_tenant_kind(&target, TenantCleanup::PersonSignIns { last_used_before }).await?;
     let agent_sign_ins =
@@ -495,8 +492,9 @@ async fn remove_refresh_history(target: &CleanupTarget<'_>) -> Result<u64, Crede
 
 async fn clear_expired_refresh_successors(
     target: &CleanupTarget<'_>,
+    refresh_reuse: Duration,
 ) -> Result<(), CredentialCleanupError> {
-    let cutoff = target.now.saturating_sub(REFRESH_REUSE_WINDOW_MILLIS);
+    let cutoff = target.now.saturating_sub(millis(refresh_reuse));
     for cleanup in [
         ParentHistoryCleanup::AgentSuccessors { cutoff },
         ParentHistoryCleanup::PersonSuccessors { cutoff },

@@ -206,7 +206,12 @@ impl LocalTokens {
         Ok(Secret::from(encode(&header, &claims, &key.signing)?))
     }
 
-    pub(crate) fn decode(&self, bearer: &str, clock: &dyn Clock) -> Result<DecodedToken> {
+    pub(crate) fn decode(
+        &self,
+        bearer: &str,
+        clock: &dyn Clock,
+        skew: Duration,
+    ) -> Result<DecodedToken> {
         let header = decode_header(bearer)?;
         let kid = header.kid.as_deref().context("missing token key id")?;
         let kid_id = stored_id(kid).context("unexpected token key id")?;
@@ -237,7 +242,7 @@ impl LocalTokens {
             "invalid token subject, session, or tenant id"
         );
         let now_secs = u64::try_from((now / 1000).max(0))?;
-        if data.claims.exp.saturating_add(TOKEN_EXPIRY_LEEWAY_SECONDS) > now_secs {
+        if data.claims.exp.saturating_add(skew.as_secs()) > now_secs {
             Ok(DecodedToken::Live(data.claims))
         } else {
             Ok(DecodedToken::Expired(data.claims))
@@ -379,8 +384,6 @@ const PUBLISH_BEFORE_SIGNING: Duration = Duration::from_secs(60);
 const KEY_CACHE: Duration = Duration::from_secs(10 * 60);
 const ROTATION_ATTEMPTS: u32 = 5;
 const ROTATION_RETRY_WAIT: Duration = Duration::from_millis(200);
-const TOKEN_EXPIRY_LEEWAY_SECONDS: u64 = 60;
-pub(crate) const REFRESH_REUSE_WINDOW_MILLIS: i64 = 10_000;
 const SUCCESSOR_KEY_LEN: usize = 32;
 const SUCCESSOR_NONCE_LEN: usize = 12;
 const SUCCESSOR_TAG_LEN: usize = 16;
