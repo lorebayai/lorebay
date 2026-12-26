@@ -165,7 +165,8 @@ export interface JoinFlowProps extends JoinCardProps {
   onViewChange: (view: "prompt" | "connect") => void;
   server: string;
   ownServer?: boolean;
-  switching?: boolean;
+  error?: string;
+  onRetry?: () => void;
   onServerChange: (server: string) => void;
   onClose: () => void;
   lifecycle?: OverlayLifecycle;
@@ -1277,6 +1278,34 @@ function ToolPanel({ tool, ...props }: JoinFlowProps & { tool: Tool }) {
   return <AddressPanel {...props} tool={tool} />;
 }
 
+function JoinReadError({
+  error,
+  phone,
+  offline,
+  onRetry,
+}: {
+  error: string;
+  phone: boolean;
+  offline: boolean;
+  onRetry?: () => void;
+}) {
+  const t = useTranslations();
+  return (
+    <div className={styles.stack}>
+      <p role="status">{error}</p>
+      {onRetry && (
+        <Button
+          size={phone ? "touch" : "lg"}
+          disabled={offline}
+          onClick={onRetry}
+        >
+          {t("web.agents.connectStatus.tryAgain")}
+        </Button>
+      )}
+    </div>
+  );
+}
+
 export function JoinFlow(props: JoinFlowProps) {
   const {
     view,
@@ -1291,7 +1320,6 @@ export function JoinFlow(props: JoinFlowProps) {
     lifecycle,
   } = props;
   const connectView = view === "connect";
-  const busy = offline || Boolean(props.switching);
   // A person already connected gets the prompt until they pick a tool.
   const connectedPrompt = !connectView && !tool && props.connected;
   const linked = tools.find(({ label }) => label === props.connectedTool);
@@ -1312,13 +1340,20 @@ export function JoinFlow(props: JoinFlowProps) {
           <>
             <ConnectedBlock
               {...props}
-              offline={busy}
               label={props.connectedTool}
               messageTool={linked?.kind === "message" ? linked.id : undefined}
             />
+            {props.error && (
+              <JoinReadError
+                error={props.error}
+                phone={phone}
+                offline={offline}
+                onRetry={props.onRetry}
+              />
+            )}
             <ConnectAnother
               phone={phone}
-              offline={busy}
+              offline={offline}
               onClick={() => {
                 onToolChange();
                 onViewChange("connect");
@@ -1328,9 +1363,16 @@ export function JoinFlow(props: JoinFlowProps) {
         ) : (
           <>
             {!tool && <SpacePicker {...props} />}
-            <ToolList {...props} offline={busy} />
-            {tool && (
-              <ToolPanel key={tool.id} {...props} offline={busy} tool={tool} />
+            <ToolList {...props} />
+            {props.error ? (
+              <JoinReadError
+                error={props.error}
+                phone={phone}
+                offline={offline}
+                onRetry={props.onRetry}
+              />
+            ) : (
+              tool && <ToolPanel key={tool.id} {...props} tool={tool} />
             )}
           </>
         )}

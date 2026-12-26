@@ -56,6 +56,7 @@ export const joinPromptAnswer = z.object({
   connect_message: z.string().nullable(),
   connect_step: z.string().nullable(),
   connected_tool: z.string().nullable(),
+  connected_tools: z.array(z.string()).optional(),
   last_named_tool: z.string().nullable(),
   plugin_request: z.string().nullable(),
 });
@@ -146,6 +147,7 @@ export const toolConnectAnswer = z.object({
   connect_message: z.string().nullable(),
   connect_step: z.string().nullable(),
   connected_tool: z.string().nullable(),
+  connected_tools: z.array(z.string()).optional(),
   last_named_tool: z.string().nullable(),
   plugin_request: z.string().nullable(),
   // A lookup names the one it answered for: the space, or the namespace where none was asked.

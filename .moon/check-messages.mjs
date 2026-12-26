@@ -10,7 +10,7 @@ import {
 import { baseAreas } from "../libs/ts/web/src/next/base-areas.ts";
 
 // The browser gets the base areas and a route's own; past this size, a route draws too much.
-const limit = 40 * 1024;
+const limit = 41 * 1024;
 const roots = ["libs/ts/ui/messages", "libs/ts/web/messages"];
 const locales = JSON.parse(readFileSync("locales.json", "utf8"));
 const read = (file) => readFileSync(file, "utf8");

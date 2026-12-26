@@ -21,6 +21,9 @@ export async function readInitialJoin(
       prompt: answer.prompt,
       mcpAddress: answer.mcp_address,
       connectedTool: answer.connected_tool,
+      connectedTools:
+        answer.connected_tools ??
+        (answer.connected_tool ? [answer.connected_tool] : []),
       lastTool: answer.last_named_tool,
       pluginRequest: answer.plugin_request,
     };

@@ -2,6 +2,7 @@
   "connectStatus": {
     "waitingFor": "Waiting for {label}…",
     "notConnectedYet": "{label} hasn’t connected yet.",
-    "checkConnection": "Check connection"
+    "checkConnection": "Check connection",
+    "tryAgain": "Try again"
   }
 }

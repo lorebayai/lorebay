@@ -232,6 +232,7 @@ async fn get_join_prompt_gives_last_named_tool_to_that_person_only() {
 
     let answer = list_page(&server, &alice, &path, &[]).await;
     assert_eq!(answer["last_named_tool"], "codex", "{answer}");
+    assert!(answer.get("connected_tools").is_none(), "{answer}");
     let step = answer["connect_step"].as_str().unwrap();
     assert!(step.contains("codex mcp add"), "{step}");
     let tasks = list_page(&server, &alice, &format!("{space}/tasks"), &[]).await;
@@ -241,6 +242,7 @@ async fn get_join_prompt_gives_last_named_tool_to_that_person_only() {
     let other = browser_join_prompt(&server, &bob, "").await;
     assert!(other["last_named_tool"].is_null(), "{other}");
     assert!(other["connect_step"].is_null(), "{other}");
+    assert_eq!(other["connected_tools"], json!([]), "{other}");
     server.stop().await;
 }
 
