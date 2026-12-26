@@ -63,6 +63,7 @@ export function TrailRow({
     "data-marked": marked || undefined,
     "data-folder": folder || undefined,
     "data-phone": phone || undefined,
+    "data-selected": expanded || undefined,
     "aria-current": chosen || undefined,
     "aria-expanded": expanded,
   };
