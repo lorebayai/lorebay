@@ -106,7 +106,8 @@ export function initials(name: string, limit = 2) {
       (word) =>
         graphemes.segment(word)[Symbol.iterator]().next().value?.segment ?? "",
     )
-    .join("");
+    .join("")
+    .toUpperCase();
 }
 
 export function memberRole(member: MemberRecord, roles: readonly HostRole[]) {

@@ -44,7 +44,7 @@ export type ActorMarkProps = SpanProps & {
 };
 
 function initial(name: string) {
-  return Array.from(name.trim())[0] ?? "";
+  return (Array.from(name.trim())[0] ?? "").toUpperCase();
 }
 
 function PersonFace({
@@ -65,7 +65,7 @@ function PersonFace({
     >
       {actor.src && !actor.state && <AvatarImage src={actor.src} alt="" />}
       <AvatarFallback>
-        {actor.initials ?? personInitials(actor.name)}
+        {(actor.initials ?? personInitials(actor.name)).toUpperCase()}
       </AvatarFallback>
     </Avatar>
   );

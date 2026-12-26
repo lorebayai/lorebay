@@ -117,7 +117,7 @@ function renderOnServer() {
 }
 
 function initial(name: string) {
-  return Array.from(name.trim())[0] ?? "";
+  return (Array.from(name.trim())[0] ?? "").toUpperCase();
 }
 
 function Face({

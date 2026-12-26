@@ -935,7 +935,7 @@ export function AppFrame({
     current: id === area,
     count: id === "inbox" ? inboxCount : undefined,
     changed: (id === "spaces" && changed) || (id === "inbox" && inboxDot),
-    phoneChanged: id === "inbox" && inboxDot,
+    phoneChanged: (id === "spaces" && changed) || (id === "inbox" && inboxDot),
     description:
       id === "inbox" && inboxCount > 0
         ? newResults
