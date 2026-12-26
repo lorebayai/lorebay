@@ -190,28 +190,14 @@ pub async fn change_knowledge_entry(
     check_version(&entry, target.version)?;
     let mut sanitizer = TextSanitizer::new();
     let changes = clean_changes(changes, &mut sanitizer, &entry.path)?;
-    let before = EntrySnapshot::read(write.transaction(), &entry).await?;
-    let entry = apply_changes(
-        write.transaction(),
+    let result = apply_direct_change(
+        write,
         caller,
+        WriteOperation::ChangeKnowledgeEntry,
         entry,
         changes,
-        (None, None, before.content.as_deref()),
     )
     .await?;
-    let operation = WriteOperation::ChangeKnowledgeEntry;
-    rebase_open_proposals(write, caller, operation, (&entry, &before), None).await?;
-    let version = latest(write.transaction(), &entry).await?;
-    let mut refs = object_refs("knowledge", entry.id, Some(entry.space_id));
-    refs.version = Some(version.version);
-    let version_id = version.id;
-    let result = named_entry((write.state(), caller), write.handle(), entry, version).await?;
-    write.record_metadata(
-        WriteOperation::ChangeKnowledgeEntry,
-        &caller.tenant_id,
-        vec![refs],
-        [("version_id".into(), serde_json::json!(version_id))].into(),
-    );
     Ok(KnowledgeWriteOutcome::Direct(KnowledgeEntryWrite {
         entry: result,
         removed: sanitizer.into_removals(),
