@@ -84,8 +84,8 @@ async fn claim_fresh_write_runs_cli_command_once_when_browser_confirms() -> Resu
         let org = past_org_id(1);
         harness.create_org(org, "team").await?;
         let (mut auth, _) = harness.apply_org(org, "team", &["alice", "bob"]).await?;
-        auth.settings.device_request_lifetime = Duration::from_secs(900);
-        auth.settings.device_poll_interval = Duration::from_secs(600);
+        auth.settings.device.code = Duration::from_secs(900);
+        auth.settings.device.poll = Duration::from_secs(600);
         let cli = cli_sign_in(&auth, "alice").await?;
         let other = cli_sign_in(&auth, "alice").await?;
         let alice = create_browser_session(&auth, "alice").await?;
@@ -362,7 +362,7 @@ async fn assert_step_issuance_limit(
     challenge: &str,
     issued: u32,
 ) -> Result<()> {
-    // `identity.device_rate_limit`'s default.
+    // `sign_in.advanced.device.starts_per_minute`'s default.
     for _ in issued..10 {
         start_step(auth, bearer, challenge, StatusCode::OK).await?;
     }

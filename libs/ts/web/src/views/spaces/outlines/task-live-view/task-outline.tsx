@@ -135,7 +135,9 @@ export function TaskOutline({
 
   function recordMenu(record: TaskLiveRecord) {
     if (!phone) return undefined;
-    const test = scene.tested.find(({ id }) => id === record.id);
+    const test = scene.tested.find(
+      ({ id }) => id === (record.testId ?? record.id),
+    );
     const request = scene.requests.find(({ id }) => id === record.id);
     const related = record.linkTo
       ? latestRecords.get(record.linkTo)
@@ -220,7 +222,17 @@ export function TaskOutline({
                 })}
               </PhoneSheetAction>
             )}
-            {request && (
+            {record.keyHref && onNavigate && (
+              <PhoneSheetAction
+                icon={ExternalLink}
+                onClick={() => {
+                  if (record.keyHref) onNavigate(record.keyHref);
+                }}
+              >
+                {t("web.outlines.menu.openRequest")}
+              </PhoneSheetAction>
+            )}
+            {!record.keyHref && request && (
               <PhoneSheetAction
                 icon={ArrowUpRight}
                 onClick={() => {

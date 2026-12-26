@@ -1388,6 +1388,7 @@ macro_rules! __identity_scenario_support {
             use ::chrono::{DateTime, Utc};
             use ::lorebay_auth::{AccountInbound, OutsideIdentity, Verified};
             use ::lorebay_http::{ApiTime, ClientIp, ListenerKind, TargetNamespace};
+            use ::lorebay_messages::{Locale, Value as MessageValue};
             use ::lorebay_types::Secret;
             use ::serde_json::{Value, json};
             use ::serde_json::{from_slice, to_value};
@@ -2183,13 +2184,16 @@ macro_rules! __identity_account_support {
                     .await
                     .err()
                     .context("ended CLI sign-in must be a typed refusal")?;
-                assert!(
-                    matches!(
-                        error.downcast_ref::<CallerError>(),
-                        Some(CallerError::CliSignInEnded { reason, .. }) if *reason == expected_reason
-                    ),
-                    "{error}"
-                );
+                let Some(CallerError::CliSignInEnded { reason, idle, .. }) =
+                    error.downcast_ref::<CallerError>()
+                else {
+                    anyhow::bail!("expected an ended CLI sign-in, got {error}");
+                };
+                assert_eq!(*reason, expected_reason);
+                let idle = MessageValue::Duration(*idle)
+                    .render(&Locale::ENGLISH)
+                    .context("CLI idle duration")?;
+                let unused = format!("ended after {idle} unused");
                 let response = self
                     .request(Method::GET, "/me/profile", Value::Null, Some(bearer))
                     .await?;
@@ -2207,7 +2211,7 @@ macro_rules! __identity_account_support {
                             CliSignInEndReason::Reset => "ended because your sign-in was reset",
                             CliSignInEndReason::SignedOut => "was signed out",
                             CliSignInEndReason::SignedOutElsewhere => "was signed out everywhere else",
-                            CliSignInEndReason::Unused => "ended after 90 days unused",
+                            CliSignInEndReason::Unused => &unused,
                         })),
                     "{body}"
                 );

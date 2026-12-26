@@ -164,8 +164,7 @@ async fn request_device_code_fails_when_client_is_not_cli() {
 #[tokio::test]
 async fn request_device_code_fails_when_rate_limit_is_exceeded() {
     let configure = |config: &mut Value| {
-        config["identity"]["device_rate_limit"] = json!(1);
-        config["identity"]["device_rate_window_seconds"] = json!(3_600);
+        config["sign_in"]["advanced"]["device"]["starts_per_minute"] = json!(1);
     };
     let server = Server::configured(configure).await;
     assert_eq!(
@@ -215,8 +214,7 @@ async fn approve_device_request_issues_cli_tokens_on_internal_route() {
         &[("alice", TEST_PASSWORD), ("bob", TEST_PASSWORD)],
         |config| {
             config["release"]["personal_spaces"] = json!(true);
-            config["identity"]["device_verification_rate_limit"] = json!(2);
-            config["identity"]["device_verification_rate_window_seconds"] = json!(3_600);
+            config["sign_in"]["advanced"]["device"]["wrong_codes_per_minute"] = json!(2);
         },
     )
     .await;
@@ -434,8 +432,8 @@ async fn exchange_device_code_fails_when_request_is_expired() {
 #[tokio::test]
 async fn exchange_device_code_fails_with_slow_down_when_polled_too_fast() {
     let server = Server::configured(|config| {
-        config["identity"]["device_request_lifetime_seconds"] = json!(3_601);
-        config["identity"]["device_poll_interval_seconds"] = json!(3_600);
+        config["sign_in"]["advanced"]["device"]["code"] = json!("1h");
+        config["sign_in"]["advanced"]["device"]["poll"] = json!("1m");
     })
     .await;
     let codes = codes(&server).await;
@@ -455,10 +453,7 @@ async fn exchange_device_code_fails_with_slow_down_when_polled_too_fast() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(
-        row.try_get::<i64>("", "poll_interval_seconds").unwrap(),
-        3_605
-    );
+    assert_eq!(row.try_get::<i64>("", "poll_interval_seconds").unwrap(), 65);
     database.close().await.unwrap();
     server.stop().await;
 }
@@ -466,8 +461,7 @@ async fn exchange_device_code_fails_with_slow_down_when_polled_too_fast() {
 #[tokio::test]
 async fn read_device_request_fails_when_user_code_is_unknown() {
     let server = Server::configured(|config| {
-        config["identity"]["device_verification_rate_limit"] = json!(2);
-        config["identity"]["device_verification_rate_window_seconds"] = json!(3_600);
+        config["sign_in"]["advanced"]["device"]["wrong_codes_per_minute"] = json!(2);
     })
     .await;
     let person = create_password_session_ok(&server, DEVICE_A).await;

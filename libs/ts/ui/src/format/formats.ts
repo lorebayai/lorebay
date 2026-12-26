@@ -185,6 +185,22 @@ function create(tag: string, zone: string) {
     return `${number(amount, { useGrouping: false })} ${unit}`;
   }
 
+  function list(items: Iterable<string>, type: "dot"): string;
+  function list<Value extends string | ReactElement>(
+    items: Iterable<Value>,
+    type: keyof typeof listStyles,
+  ): Value extends string ? string : Iterable<ReactElement>;
+  function list<Value extends string | ReactElement>(
+    items: Iterable<Value>,
+    type: keyof typeof listStyles | "dot",
+  ): string | Iterable<ReactElement> {
+    if (type === "dot") {
+      const values = [...items].map(String);
+      return english ? values.join(" · ") : intl.list(values, listStyles.comma);
+    }
+    return intl.list(items, listStyles[type]);
+  }
+
   return {
     locale,
     timeZone,
@@ -226,10 +242,7 @@ function create(tag: string, zone: string) {
     money: (amount: number, options?: NumberFormatOptions) =>
       number(amount, { style: "currency", currency: "USD", ...options }),
     size,
-    list: <Value extends string | ReactElement>(
-      items: Iterable<Value>,
-      type: keyof typeof listStyles,
-    ) => intl.list(items, listStyles[type]),
+    list,
     compare: (a: string, b: string) => collator.compare(a, b),
   };
 }

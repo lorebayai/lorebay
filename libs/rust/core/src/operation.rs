@@ -2,7 +2,6 @@ use crate::{StorageOrigin, StorageTotals};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::mem::{replace, take};
-use std::num::NonZeroU32;
 use std::pin::Pin;
 use std::result::Result;
 use std::slice::from_ref;
@@ -18,7 +17,7 @@ use lorebay_http::{
     ApiTime, AttemptLimit, Decision, KeyedWrite, MemoryRateLimitStore, RateLimitReservation,
     RateLimitStore, RouteCall, TransactionHit,
 };
-use lorebay_messages::Catalogs;
+use lorebay_messages::{AccountLanguage, Catalogs, Locale};
 use lorebay_renderer::PreviewKind;
 pub use lorebay_storage::ErasureRecord;
 use lorebay_storage::ErasureRegistry;
@@ -32,6 +31,7 @@ use typed_builder::TypedBuilder;
 use url::Url;
 use uuid::Uuid;
 
+use crate::AGENT_WRITE_WINDOW;
 use crate::FactName;
 use crate::STALE_PLAN_RERUNS;
 use crate::TenantSlug;
@@ -48,7 +48,6 @@ use crate::rate_limit::{AGENT_WRITE_PREFIX, counts_toward_agent_write_limit};
 use crate::repository::{
     AgentArrivalRepository, AgentDepartureNoticeRepository, PersonRequestRepository, TaskRepository,
 };
-use crate::{AGENT_WRITE_LIMIT, AGENT_WRITE_WINDOW};
 use crate::{RequestKinds, ServerWords};
 
 use crate::{
@@ -230,6 +229,11 @@ impl Caller {
 pub type PersonIdentities = HashMap<Uuid, (Uuid, Option<OrgRole>)>;
 
 pub trait CallerResolver: Send + Sync {
+    /// The caller account's language preferences, or none when the host has no account language.
+    fn account_language(&self, _account: Uuid) -> BoxFuture<'_, InterfaceResult<AccountLanguage>> {
+        Box::pin(async { Ok(AccountLanguage::default()) })
+    }
+
     /// People whose account deletion has been accepted are ineligible goal successors.
     fn pending_account_deletion_people_in_transaction<'a>(
         &'a self,
@@ -694,6 +698,16 @@ impl LibraryState {
                 tombstone_ids: Vec::new(),
             })
             .await
+    }
+
+    /// The language for words addressed to the caller's person, using current account preferences.
+    pub async fn person_locale(&self, caller: &Caller) -> InterfaceResult<Locale> {
+        let account = caller.account_id.as_deref().and_then(stored_id);
+        let language = match account {
+            Some(account) => self.caller.account_language(account).await?,
+            None => AccountLanguage::default(),
+        };
+        Ok(self.settings.catalogs.pick(&language))
     }
 
     pub(crate) async fn personal_context_access(
@@ -2097,9 +2111,8 @@ impl<'a> Write<'a> {
             .state
             .hash_key
             .limiter_key(AGENT_WRITE_PREFIX, agent_id);
-        let limit = AttemptLimit::builder()
-            .attempts(NonZeroU32::new(AGENT_WRITE_LIMIT).context("agent write limit is positive")?)
-            .build();
+        let writes = self.state.settings.core.agents.writes_per_minute;
+        let limit = AttemptLimit::builder().attempts(writes).build();
         let hit = match self.state.rate_limits.hit_in_transaction(
             transaction,
             key.as_str(),
@@ -2125,6 +2138,7 @@ impl<'a> Write<'a> {
             }
             return Ok(Err(CallerError::AgentTooManyWrites {
                 agent: agent_name.to_owned(),
+                limit: writes.get(),
                 retry_after,
                 retry_at: ApiTime(DateTime::<Utc>::from(self.state.clock.now() + retry_after)),
             }));

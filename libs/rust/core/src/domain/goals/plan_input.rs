@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use lorebay_messages::{Value, message};
+use lorebay_types::{Reference, is_id_shaped};
 use sea_orm::DatabaseTransaction;
 use uuid::Uuid;
 
@@ -286,10 +287,11 @@ async fn resolve_active_people(
     let mut id_strings = Vec::new();
     let mut usernames = Vec::new();
     for reference in &refs {
-        if stored_id(reference).is_some() {
-            id_strings.push(reference.clone());
-        } else if !reference.trim().is_empty() {
-            usernames.push(reference.clone());
+        match Reference::parse(reference) {
+            Reference::Id(id) => id_strings.push(id.to_string()),
+            Reference::Name(name) if is_id_shaped(name) => {}
+            Reference::Name(name) if !name.trim().is_empty() => usernames.push(name.to_owned()),
+            Reference::Name(_) => {}
         }
     }
     let repo = PersonRepository::builder().connection(tx).build();

@@ -213,8 +213,7 @@ export function initialSpaces(state: string, worst: boolean): Space[] {
   if (worst) return [...stressSpaces, handbook, training];
   const memberSpaces = yours
     .map((space) => {
-      if (state === "no-goals" && space.id === "research")
-        return { ...space, goals: [], entries: 120 };
+      if (state === "no-goals") return { ...space, goals: [], goalCount: 0 };
       if (state === "off-track-blocked" && space.id === "crew")
         return { ...space, goals: [...space.goals, "blocked" as const] };
       if (state === "changes-waiting" && space.id === "ops")

@@ -71,7 +71,8 @@ pub mod messages {
     pub const FILES: &[File] = &[File::new(
         "en",
         "testing",
-        "test-held-join = Agent waits for host verification.\n\
+        "review-required = { $sentence }\n\
+         test-held-join = Agent waits for host verification.\n\
          test-approve = Approve\n\
          test-decline = Decline\n\
          test-allow-vendor = Allow vendor\n\

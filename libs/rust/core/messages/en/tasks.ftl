@@ -27,7 +27,8 @@ core-validation-failed-agent-cancel-reason = Send an agent cancel reason with co
 core-validation-failed-brief-too-long = The brief is { $actual } characters; the limit is { $limit }. Store the rest as a file.
 core-validation-failed-cancel-code = Choose duplicate, not_needed, stopped or wont_do.
 core-validation-failed-cancel-duplicate-only = Send reason.of only when code is duplicate.
-core-validation-failed-cancel-preview = Cancel { $task }? This closes its record but cannot stop its agent. The person it acts for is told why.
+core-validation-failed-cancel-preview = Cancel { $task }? This closes its record but cannot stop its agent.
+core-validation-failed-cancel-preview-notify = Cancel { $task }? This closes its record but cannot stop its agent. The person it acts for is told why.
 core-validation-failed-checkpoint-steps = Steps must satisfy 0 <= done <= of and of >= 1.
 core-validation-failed-checkpoint-too-long = { $task }'s checkpoint is { $actual } characters; the limit is { $limit }. Store the rest as a file.
 core-validation-failed-decline-duplicate-only = Send of only when reason is duplicate.
@@ -77,7 +78,7 @@ core-validation-failed-task-group = Must be waiting_on_people, to_review, failed
 core-validation-failed-task-state = Expected planned, working, waiting, done, failed or canceled.
 core-validation-failed-too-many-links = Give at most { $max } { $kind ->
     [tasks] tasks
-   *[paths] paths
+   *[entries] Knowledge entries
 }.
 request-already-decided-changed = Nothing new was recorded. { $task }'s result v{ $version } changed before your verdict.
 request-already-decided-request = Nothing new was recorded. { $request } was already { $verdict ->

@@ -71,9 +71,7 @@ impl<C: ConnectionTrait> SpaceSlugRepository<'_, C> {
             OnConflict::columns([Column::TenantId, Column::Slug])
                 .update_columns([Column::SpaceId, Column::RetainedAt, Column::UpdatedAt])
                 .action_and_where(
-                    Expr::col((Entity, Column::RetainedAt))
-                        .is_not_null()
-                        .or(Expr::col((Entity, Column::SpaceId)).eq(require_stored_id(space)?)),
+                    Expr::col((Entity, Column::SpaceId)).eq(require_stored_id(space)?),
                 )
                 .to_owned(),
         )

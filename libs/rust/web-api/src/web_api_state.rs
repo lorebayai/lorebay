@@ -47,6 +47,15 @@ pub trait WebApiState: Clone + Send + Sync + 'static {
         person_id: &str,
     ) -> BoxFuture<'_, anyhow::Result<Vec<String>>>;
 
+    /// Whether all of this sponsor's agent's live sign-ins are for private chats.
+    fn agent_hears_next_chat<'a>(
+        &'a self,
+        _caller: &'a Caller,
+        _agent_id: &'a str,
+    ) -> BoxFuture<'a, anyhow::Result<bool>> {
+        Box::pin(async { Ok(false) })
+    }
+
     /// Tells whether the join prompt offers the plugin's request for the named tool.
     ///
     /// A Host without agents keeps the default, which offers nothing.

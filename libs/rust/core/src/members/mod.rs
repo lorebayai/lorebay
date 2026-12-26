@@ -14,6 +14,10 @@ pub(crate) use join::{
     may_join_open, person_join_target, save_joining_person, sponsor_may_join_open,
 };
 pub use leave::{LeaveRecipients, leave_space, leave_space_in, resolve_leave_space};
+pub(crate) use leave::{
+    ResolvedRecipients, apply_leave_member, leave_preview, lock_and_validate_leave,
+    resolve_leave_recipients,
+};
 pub use reach::{ReachJoin, join_space_as_owner_in};
 pub use rules::{
     AgentMemberTarget, AgentRemovalPreview, MemberAddition, MemberRemovalPreview,

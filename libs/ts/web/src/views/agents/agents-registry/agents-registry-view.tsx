@@ -271,6 +271,7 @@ function RegistryFiltersBar({
     return (
       <>
         <SearchField
+          data-section-search=""
           inputRef={searchRef}
           className={inSheet ? styles.sheetField : styles.search}
           label="Search agents"

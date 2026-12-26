@@ -13,6 +13,7 @@ use lorebay_core::{
     TaskGroup, WriteOperation,
 };
 use lorebay_http::{DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT};
+use lorebay_messages::{Locale, Value as MessageValue};
 
 use crate::arguments::parse_goal_id;
 use crate::error::ToolError;
@@ -360,7 +361,7 @@ pub(crate) fn core_tools(settings: &LibrarySettings) -> Vec<(ToolName, Tool)> {
         finish_task(),
         cancel_task(),
         list_tasks(settings.core.tasks.done_shown_for),
-        get_task(),
+        get_task(settings.core.agents.checkpoint_preview),
         get_task_history(),
         get_task_outline(),
         add_checkpoint(),
@@ -410,10 +411,16 @@ fn get_link() -> (ToolName, Tool) {
     )
 }
 
-fn get_task() -> (ToolName, Tool) {
+fn get_task(checkpoint_preview: usize) -> (ToolName, Tool) {
+    let preview = i64::try_from(checkpoint_preview).unwrap_or(i64::MAX);
+    let preview = MessageValue::Number(preview)
+        .render(&Locale::ENGLISH)
+        .unwrap_or_else(|| checkpoint_preview.to_string());
     tool(
         ToolName::GetTask,
-        "Read a task by task_id, including parent (task_id and key, or null), latest_checkpoint, who set its state and when, result ({headline, deliverables, decisions, verified, verified_count?, open, next, confidence, empty_sections} or null), result_version (count of done versions; 0 before done), failure ({reason, source, tried, needs, next} or null), cancel_reason ({code, words, of} or null), side_effects, state_reason, files with each registering agent and subtasks, the tasks already planned under it (task_id, key, title, state and agent_name, the agent that holds it or held it last, null while it is Planned; more_subtasks counts those left out). Before planning or starting a job, read them and offer the sub-task already planned for it. Set include_outline for its structured checkpoints (headline, body, steps, chapter, agent and at), newest first: as many whole ones as fit in 20,000 characters, with omitted counting those left out, the newest always there, its body cut to fit when it alone is longer, which body_cut says; read the rest with get_task_history. Set include_results instead for result history, newest first with each version, result, writer and time; limit and cursor page that history. Choose at most one.",
+        format!(
+            "Read a task by task_id, including parent (task_id and key, or null), latest_checkpoint, who set its state and when, result ({{headline, deliverables, decisions, verified, verified_count?, open, next, confidence, empty_sections}} or null), result_version (count of done versions; 0 before done), failure ({{reason, source, tried, needs, next}} or null), cancel_reason ({{code, words, of}} or null), side_effects, state_reason, files with each registering agent and subtasks, the tasks already planned under it (task_id, key, title, state and agent_name, the agent that holds it or held it last, null while it is Planned; more_subtasks counts those left out). Before planning or starting a job, read them and offer the sub-task already planned for it. Set include_outline for its structured checkpoints (headline, body, steps, chapter, agent and at), newest first: as many whole ones as fit in {preview} characters, with omitted counting those left out, the newest always there, its body cut to fit when it alone is longer, which body_cut says; read the rest with get_task_history. Set include_results instead for result history, newest first with each version, result, writer and time; limit and cursor page that history. Choose at most one."
+        ),
         paged(
             json!({"task_id":{"type":"string"}, "include_outline":{"type":"boolean", "default":false}, "include_results":{"type":"boolean", "default":false}}),
         ),
@@ -722,7 +729,7 @@ fn create_task(links: usize) -> (ToolName, Tool) {
     tool(
         ToolName::CreateTask,
         format!(
-            "Plan a child task under parent, the ID of a Working task you hold. Takes a nonempty title (1-200 chars), required parent, and optional space_id (derived from parent when omitted); planning creates the child Planned and unheld (attributed to you as planner) and renews the parent's claim. The child takes its parent's goal. Optionally give brief, one line of at most 4,000 characters saying what the task is for (store more as a file); blocked_by, up to {links} task IDs of tasks in this space that it waits for; and knowledge, up to {links} paths of the Knowledge entries the brief links. Save the returned task_id for later claiming. Returns outcome done and the planned task with task_title."
+            "Plan a child task under parent, the ID of a Working task you hold. Takes a nonempty title (1-200 chars), required parent, and optional space_id (derived from parent when omitted); planning creates the child Planned and unheld (attributed to you as planner) and renews the parent's claim. The child takes its parent's goal. Optionally give brief, one line of at most 4,000 characters saying what the task is for (store more as a file); blocked_by, up to {links} task IDs of tasks in this space that it waits for; and knowledge, up to {links} paths or IDs of the Knowledge entries the brief links. Save the returned task_id for later claiming. Returns outcome done and the planned task with task_title."
         ),
         json!({
             "space_id": space_id(),
@@ -730,7 +737,7 @@ fn create_task(links: usize) -> (ToolName, Tool) {
             "parent":{"type":"string", "description":"Task ID of a Working task you hold in this space."},
             "brief":{"type":"string", "description":"One line saying what the task is for."},
             "blocked_by":{"type":"array", "items":{"type":"string"}, "description":"Task IDs in this space."},
-            "knowledge":{"type":"array", "items":{"type":"string"}, "description":"Knowledge entry paths in this space."}
+            "knowledge":{"type":"array", "items":{"type":"string"}, "description":"Knowledge entry paths or IDs in this space."}
         }),
         &["title", "parent"],
         false,
@@ -740,10 +747,10 @@ fn create_task(links: usize) -> (ToolName, Tool) {
 fn verify_task() -> (ToolName, Tool) {
     tool(
         ToolName::VerifyTask,
-        "Record a pass or failure on one Verified item (such as V-1) of a finished task's latest result using task_id. Every space member except Viewers, and their agents, may verify; agents and failures require an evidence link or a note. Defaults to the latest result version and refuses stale versions with task.result_changed. Returns outcome done, version, verified_count and the updated item.",
+        "Record a pass or failure on one Verified item (key such as V-1, or ID) of a finished task's latest result using task_id. Every space member except Viewers, and their agents, may verify; agents and failures require an evidence link or a note. Defaults to the latest result version and refuses stale versions with task.result_changed. Returns outcome done, version, verified_count and the updated item.",
         json!({
             "task_id":{"type":"string"},
-            "item":{"type":"string", "minLength":1, "description":"Verified item key, such as V-1."},
+            "item":{"type":"string", "minLength":1, "description":"Verified item key (such as V-1) or ID."},
             "pass":{"type":"boolean"},
             "evidence":{"type":"string", "minLength":1, "maxLength":LINK_ADDRESS_MAX_BYTES, "description":"http or https link to verification evidence; required for agents or failures unless note is sent."},
             "note":{"type":"string", "minLength":1, "maxLength":TASK_NOTE_MAX_CHARACTERS},

@@ -119,7 +119,6 @@ async fn host_groups_keep_independent_handler_timeouts() {
 #[tokio::test]
 async fn oauth_posts_refuse_large_or_mistyped_bodies_with_oauth_errors() {
     let mut fixture = Fixture::new().await;
-    fixture.config.identity.registration_body_limit_bytes = Some(HttpLimits::default().body_limit);
     let (serving, address) = start(&mut fixture, Listener::Public, Vec::new()).await;
     let large = "x".repeat(HttpLimits::default().body_limit + 1);
     let form = "application/x-www-form-urlencoded";

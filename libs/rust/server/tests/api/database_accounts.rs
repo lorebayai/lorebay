@@ -115,6 +115,24 @@ async fn password_sign_in_succeeds_when_host_supplies_default_account_store() {
 }
 
 #[tokio::test]
+async fn password_sign_in_succeeds_twice_for_account_made_before_rounds_were_raised() {
+    let (mut fixture, serving, _, auth) =
+        start_fixture(Fixture::new().await, |builder, _| builder).await;
+    create_account(&auth).await;
+    serving.abort();
+    let _ = serving.await;
+    fixture.config.sign_in.advanced.password_hash.rounds = Some(3);
+    let (fixture, serving, (_, internal, _), _) =
+        start_fixture(fixture, |builder, _| builder).await;
+    let client = Client::builder().no_proxy().build().unwrap();
+
+    assert_signed_in(sign_in(&client, internal, "alice", PASSWORD, 1).await);
+    assert_signed_in(sign_in(&client, internal, "alice", PASSWORD, 1).await);
+
+    stop(fixture, serving).await;
+}
+
+#[tokio::test]
 async fn accepting_a_setup_link_gives_no_added_update() {
     let (fixture, serving, internal, auth) = start(|builder, _| builder).await;
     let client = Client::builder().no_proxy().build().unwrap();
@@ -369,7 +387,7 @@ async fn fail_session_insert(auth: &AuthState, enable: bool) {
 }
 
 async fn give_link(auth: &AuthState, email: Option<String>) -> SetupLinkGiven {
-    issue_link(auth, email, lorebay_auth::SETUP_LINK_LIFETIME).await
+    issue_link(auth, email, auth.settings.links.setup_link).await
 }
 
 async fn issue_link(auth: &AuthState, email: Option<String>, lifetime: Duration) -> SetupLinkGiven {
@@ -453,7 +471,7 @@ async fn check_host_sign_up(client: &Client) {
     let mut fixture = Fixture::new().await;
     fixture.config.web_process_url = Some(origin);
     fixture.config.http.trusted_proxies = vec!["127.0.0.1/32".parse().unwrap()];
-    fixture.config.identity.sign_up_rate_limit = Some(3);
+    fixture.config.sign_in.advanced.links.tries_per_hour = Some(3);
     let (fixture, serving, (public, api, _), auth) = start_fixture(fixture, |builder, _| {
         builder.sign_up_policy(Arc::new(HostPolicy))
     })

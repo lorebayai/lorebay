@@ -1,6 +1,7 @@
 "use client";
 
 import { useTranslations } from "#translator";
+import type { Translate } from "../../../../messages";
 import {
   Collapsible,
   CollapsiblePanel,
@@ -383,4 +384,20 @@ export function SetupStepsContent({
       {!quiet && notes}
     </div>
   );
+}
+
+export function setupWords(t: Translate) {
+  return {
+    title: t("ui.spaces.setup.title"),
+    titleProgress: (done: number) =>
+      t("ui.spaces.setup.titleProgress", { done }),
+    hide: t("ui.spaces.setup.hide"),
+    bringYourOwn: t("ui.spaces.setup.bringYourOwn"),
+    connectTool: t("ui.spaces.setup.connectTool"),
+    pastePrompt: t("ui.spaces.setup.pastePrompt"),
+    setGoal: t("ui.spaces.setup.setGoal"),
+    copiedAnnounce: (tool: string) =>
+      t("ui.spaces.setup.copiedAnnounce", { tool }),
+    connectFailed: t("ui.spaces.setup.connectFailed"),
+  };
 }

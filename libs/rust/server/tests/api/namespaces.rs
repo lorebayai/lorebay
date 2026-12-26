@@ -16,10 +16,11 @@ use tokio::task::JoinHandle;
 use uuid::Uuid;
 
 use crate::audit_events::support::{add_space_member, connect_agent};
+use crate::auth_boundary::mounted_body;
 use crate::discovery::{MemberCalls, ShownLimits};
 use crate::helpers::{
-    ConfigurableReadPolicy, Fixture, browser_session, json_call, network_cli_credentials,
-    users_file_builder, write_users_file,
+    ConfigurableReadPolicy, Fixture, browser_session, json_call, mcp_tool_call,
+    network_cli_credentials, users_file_builder, write_users_file,
 };
 use crate::listeners::{configure, request_headers, serve};
 use crate::writes::promote_admin;
@@ -449,13 +450,13 @@ async fn prepare_restricted_spaces(internal: SocketAddr, url: &str, owner: &str,
     json_call(internal, ("POST", &archive), owner, confirm, 200).await;
     let space = create("Review room").await;
     let id = Uuid::parse_str(space["id"].as_str().unwrap()).unwrap();
-    let hold = ("review_required", "Review in progress.");
+    let hold = "review_required";
     set_fixture_hold(url.to_owned(), tenant, Some(id), Some(hold))
         .await
         .unwrap();
 }
 
-lorebay_testkit::__fixture_space_hold!();
+lorebay_testkit::__fixture_space_hold!(lorebay_testkit::hold_messages);
 
 async fn check_member_retries(
     internal: SocketAddr,
@@ -906,4 +907,166 @@ async fn assert_no_agent_member_policy_call(
             )
         )
     }));
+}
+
+#[tokio::test]
+async fn member_writes_accept_and_return_person_id() {
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    let users = write_users_file(fixture.directory.path(), "users.json", &["alice", "bob"]);
+    fixture.config.users_file = Some(users);
+    let (serving, (_, internal, _)) = serve(users_file_builder(fixture.config.clone())).await;
+    let alice = browser_session(internal, "alice").await;
+    let _bob = browser_session(internal, "bob").await;
+    json_call(
+        internal,
+        ("POST", SPACES),
+        &alice,
+        json!({"name":"Team"}),
+        201,
+    )
+    .await;
+    check_member_writes_by_id(internal, &alice).await;
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn verify_task_accepts_and_returns_item_id() {
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    let users = write_users_file(fixture.directory.path(), "users.json", &["alice"]);
+    fixture.config.users_file = Some(users);
+    let (serving, (public, internal, _)) = serve(users_file_builder(fixture.config.clone())).await;
+    let public = public.unwrap();
+    let alice = browser_session(internal, "alice").await;
+    json_call(
+        internal,
+        ("POST", SPACES),
+        &alice,
+        json!({"name":"Team"}),
+        201,
+    )
+    .await;
+    check_verify_by_item_id((public, internal), &alice).await;
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+}
+
+async fn check_member_writes_by_id(internal: SocketAddr, alice: &str) {
+    let members = format!("{SPACES}/team/members");
+    let added = json_call(
+        internal,
+        ("POST", &members),
+        alice,
+        json!({"person":"bob","role":"contributor"}),
+        201,
+    )
+    .await;
+    let roster = get(internal, &members, alice).await;
+    let bob_id = roster["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["person"]["username"] == "bob")
+        .unwrap()["person"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(added["person_id"], bob_id);
+    let path = format!("{members}/{bob_id}");
+    for keyed in [false, true] {
+        let patch_headers = member_headers(alice, keyed);
+        let delete_headers = member_headers(alice, keyed);
+        let body = json!({"role":"viewer","confirm":true}).to_string();
+        let patched = request_headers(internal, "PATCH", &path, &body, &patch_headers).await;
+        assert!(patched.starts_with("HTTP/1.1 200"), "{patched}");
+        assert_eq!(self::body(&patched)["person_id"], bob_id);
+        let removed = request_headers(
+            internal,
+            "DELETE",
+            &path,
+            r#"{"confirm":true}"#,
+            &delete_headers,
+        )
+        .await;
+        assert!(removed.starts_with("HTTP/1.1 200"), "{removed}");
+        if !keyed {
+            let readded = json_call(
+                internal,
+                ("POST", &members),
+                alice,
+                json!({"person":"bob","role":"contributor"}),
+                201,
+            )
+            .await;
+            assert_eq!(readded["person_id"], bob_id);
+        }
+    }
+}
+
+fn member_headers(alice: &str, keyed: bool) -> String {
+    let base = format!("Authorization: Bearer {alice}\r\nContent-Type: application/json\r\n");
+    if keyed {
+        format!("{base}Idempotency-Key: {}\r\n", Uuid::now_v7())
+    } else {
+        base
+    }
+}
+
+async fn check_verify_by_item_id((public, internal): (SocketAddr, SocketAddr), alice: &str) {
+    let agent = connect_agent((public, internal), "alice", "team", "Checker").await;
+    let start = mcp_tool_call(public, &agent, "start_task", json!({"title":"Check IDs"})).await;
+    let start_body = mounted_body(&start, 200)["result"].clone();
+    assert_ne!(start_body["isError"], true, "{start_body}");
+    let task_id = start_body["structuredContent"]["task_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let finish = json!({
+        "task_id": task_id,
+        "state": "done",
+        "result": {
+            "headline": "Finished.",
+            "verified": [{"what":"ID works","outcome":"pass","evidence":"https://example.com/e"}],
+        },
+    });
+    let finished = mcp_tool_call(public, &agent, "finish_task", finish).await;
+    let finished_body = mounted_body(&finished, 200)["result"].clone();
+    assert_ne!(finished_body["isError"], true, "{finished_body}");
+    let key = finished_body["structuredContent"]["key"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let task = get(internal, &format!("{SPACES}/team/tasks/{key}"), alice).await;
+    let item_id = task["result"]["verified"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        Uuid::parse_str(&item_id).unwrap().hyphenated().to_string(),
+        item_id
+    );
+    let verify_args = json!({
+        "task_id": task_id,
+        "item": item_id,
+        "pass": true,
+        "note": "Checked by ID via MCP",
+    });
+    let verified = mcp_tool_call(public, &agent, "verify_task", verify_args).await;
+    let body = mounted_body(&verified, 200)["result"].clone();
+    assert_ne!(body["isError"], true, "{body}");
+    assert_eq!(body["structuredContent"]["item"]["id"], item_id);
+    let web_path = format!("{SPACES}/team/tasks/{key}/verified/{item_id}/verify");
+    let web = json_call(
+        internal,
+        ("POST", &web_path),
+        alice,
+        json!({"pass":true,"note":"Checked by ID via Web API"}),
+        200,
+    )
+    .await;
+    assert_eq!(web["item"]["id"], item_id);
 }

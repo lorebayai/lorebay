@@ -107,7 +107,7 @@ pub trait FixtureHost: Send + Sync {
         &'a self,
         tenant_id: &'a str,
         space_id: Option<Uuid>,
-        hold: Option<(&'a str, &'a str)>,
+        hold: Option<&'a str>,
     ) -> LocalBoxFuture<'a, Result<()>>;
 
     fn finish(self: Box<Self>) -> LocalBoxFuture<'static, Result<()>>;

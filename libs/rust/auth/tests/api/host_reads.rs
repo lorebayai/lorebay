@@ -1,13 +1,14 @@
 use std::collections::HashSet;
 use std::sync::Arc;
+use std::time::Duration;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
 use chrono::Utc;
 use lorebay_auth::{
     AccountInbound, AccountPersonState, Config, DatabaseAccounts, NewSetupLink, OrgRole,
-    SETUP_LINK_LIFETIME, account_address_in, account_language_in, account_people_in,
-    create_setup_link, delete_account, delete_org_tenant, person_identities_in, tenant_kind_in,
+    account_address_in, account_language_in, account_people_in, create_setup_link, delete_account,
+    delete_org_tenant, person_identities_in, tenant_kind_in,
 };
 use lorebay_core::{TenantKind, remove_person};
 use lorebay_database::begin_read;
@@ -117,6 +118,31 @@ async fn account_address_read_returns_verified_state() -> Result<()> {
 }
 
 #[tokio::test]
+async fn create_setup_link_refuses_lifetime_past_configured_longest() -> Result<()> {
+    with_database(async |db| {
+        let mut harness = AuthHarness::new(db).await?;
+        harness.sign_in.setup_link = Some("1d".into());
+        harness.sign_in.advanced.links.longest_setup = Some("2d".into());
+        let config = harness.state.config.clone();
+        harness
+            .configure(config, harness.store.clone(), Vec::new())
+            .await?;
+        let offer = NewSetupLink::builder()
+            .tenant_id(past_org_id(1))
+            .role(OrgRole::Member)
+            .lifetime(Duration::from_secs(3 * 86_400))
+            .build();
+
+        let refused = create_setup_link(&harness.state, offer).await;
+
+        let error = refused.err().context("a 3-day link was made")?;
+        assert!(error.to_string().contains("at most 2 days"), "{error}");
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
 async fn sign_up_keeps_detected_language() -> Result<()> {
     with_database(async |db| {
         let org = past_org_id(2);
@@ -134,7 +160,7 @@ async fn sign_up_keeps_detected_language() -> Result<()> {
             ("bob", None, None),
         ] {
             let offer = NewSetupLink::builder().tenant_id(org).role(OrgRole::Member);
-            let offer = offer.lifetime(SETUP_LINK_LIFETIME).build();
+            let offer = offer.lifetime(auth.settings.links.setup_link).build();
             let body = json!({
                 "code": create_setup_link(&auth, offer).await?.code, "username": username,
                 "email": format!("{username}@example.com"), "name": username,

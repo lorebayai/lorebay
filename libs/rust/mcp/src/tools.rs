@@ -7,8 +7,8 @@ use lorebay_core::{
     finish_task, list_arrivals_with_news, list_directory_people, list_space_members,
     list_spaces_filtered, list_task_groups, plan_task, read_checkpoint, read_review_outcome,
     read_space, read_task_by_id, read_task_history, read_task_outline_text, read_task_verdict,
-    read_verified_item, resolve_result_passages, return_task, review_task, take_over_task,
-    verify_task,
+    read_verified_item, resolve_result_passages, resolve_verified_item_id, return_task,
+    review_task, take_over_task, verify_task,
 };
 use lorebay_http::WriteResult;
 use rmcp::model::{CallToolResult, ContentBlock};
@@ -532,9 +532,18 @@ async fn verify(
     arguments: &Arguments,
 ) -> Result<Value, ToolError> {
     let (task_id, item, input) = arguments.verify_task()?;
+    let mut arguments = arguments.clone();
+    let item_arg = if arguments.is_keyed() {
+        let item_id =
+            resolve_verified_item_id(state, caller, target(&task_id), &item, input.version).await?;
+        arguments.pin_verified_item(item_id)?;
+        item_id.to_string()
+    } else {
+        item
+    };
     let call = arguments.write_call(caller, WriteOperation::VerifyTask, target(&task_id));
     let written = write_once(state, call, async |write| {
-        let verified = verify_task(write, caller, target(&task_id), &item, input).await?;
+        let verified = verify_task(write, caller, target(&task_id), &item_arg, input).await?;
         let id = verified.item_id;
         Ok::<_, ToolError>((verified, recorded(id)))
     })

@@ -77,6 +77,47 @@ impl Group<'_> {
         self.number(key, written, Bytes(default), allowed)
             .map(|bytes| bytes.0)
     }
+
+    /// Refuses a duration that isn't a whole number of seconds; no later rule judges by it. The
+    /// message names the nearest one that stays below each of `below`, and above each of `above`
+    /// that the written one is above.
+    pub fn whole_seconds(
+        &mut self,
+        number: &mut Checked<Duration>,
+        above: &[&Checked<Duration>],
+        below: &[&Checked<Duration>],
+    ) {
+        let value = number.value;
+        if value.subsec_nanos() == 0 {
+            return;
+        }
+        let mut seconds = value.as_secs() + u64::from(value.subsec_millis() > 500);
+        for floor in above.iter().filter(|it| !it.failed && it.value < value) {
+            seconds = seconds.max(floor.value.as_secs() + 1);
+        }
+        for ceiling in below.iter().filter(|it| !it.failed) {
+            let under = ceiling.value.saturating_sub(Duration::from_nanos(1));
+            seconds = seconds.min(under.as_secs());
+        }
+        let named = format_duration(Duration::from_secs(seconds));
+        self.refuse_number(number, format!("whole seconds, such as {named}"), &[]);
+        number.failed = true;
+    }
+
+    /// Refuses a size that isn't a whole number of KiB; no later rule judges by it. The message
+    /// names the nearest one, at most `most` bytes if the written size is.
+    pub fn whole_kib(&mut self, number: &mut Checked<u64>, most: u64) {
+        let value = number.value;
+        let rest = value % 1024;
+        if rest == 0 {
+            return;
+        }
+        let down = value - rest;
+        let up = rest > 512 && (value > most || down + 1024 <= most);
+        let named = format_size(if up { down + 1024 } else { down });
+        self.refuse_number(number, format!("whole KiB, such as {named}"), &[]);
+        number.failed = true;
+    }
 }
 
 const DAY_MILLIS: u64 = 86_400_000;

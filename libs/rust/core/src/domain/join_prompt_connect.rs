@@ -204,7 +204,6 @@ pub(crate) fn connect_step(
     namespace_slug: &str,
     address: &str,
 ) -> String {
-    let source_ref = &state.settings().source_ref;
     match tool {
         "claude-app" => {
             let words = state.settings().server_words.render(
@@ -238,9 +237,12 @@ pub(crate) fn connect_step(
             "This replaces any other organization in Lorebay that agy is connected to. It installs no program. Run it in a terminal:\n```bash\n{}\n```\nThen start a new conversation in agy and type /mcp. Choose lorebay, then Authenticate, sign in and paste the code back into agy. Then paste the message above.",
             add_antigravity(address)
         ),
-        _ => format!(
-            "Add this address in {}'s settings, where it adds connections: {address}. When your browser opens, sign in and press Connect.\n\nIf your tool can use skills, also add Lorebay's skill: {PLUGIN_REPOSITORY}/tree/{source_ref}/skill",
-            tool_name(tool)
-        ),
+        _ => {
+            let api = state.settings().authorization_server.trim_end_matches('/');
+            format!(
+                "Add this address in {}'s settings, where it adds connections: {address}. When your browser opens, sign in and press Connect.\n\nIf your tool can use skills, also add Lorebay's skill: {api}/v1/skill",
+                tool_name(tool)
+            )
+        }
     }
 }

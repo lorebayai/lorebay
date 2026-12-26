@@ -159,7 +159,7 @@ async fn allowed_space(
     if !read_operation_allowed(tx, state, caller, target, operation).await? {
         return Err(SpaceAccessError::NotFound.into());
     }
-    Ok(found.identity(tx).await?)
+    Ok(found.identity(handle).await?)
 }
 
 async fn count(

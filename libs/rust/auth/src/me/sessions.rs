@@ -98,8 +98,10 @@ pub(crate) async fn list(
             .by_id(caller.session_id)
             .await?
             .ok_or(SessionError::NotFound)?;
-        let cutoff =
-            session_idle_cutoff(DateTime::<Utc>::from(state.clock.now()).timestamp_millis())?;
+        let cutoff = session_idle_cutoff(
+            DateTime::<Utc>::from(state.clock.now()).timestamp_millis(),
+            state.settings.browser_idle,
+        )?;
         let mut rows = DeviceRepository::builder()
             .connection(&transaction)
             .build()

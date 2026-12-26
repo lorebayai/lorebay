@@ -17,7 +17,6 @@ use super::person_requests::{PersonRequest, person_request_result};
 use super::request_ask::{answers_shared_channel, next_identifiers, waiting_words};
 use super::request_routing::next_leads_excluding;
 use super::space_access::{SpaceAccessError, tenant_space};
-use super::spaces::space_identity;
 use super::stored::{require_stored_id, stored_id, stored_time};
 use super::task_access::{TaskAccessError, TaskAction, check_task, resolve_task};
 use super::task_verdicts::already_decided_error;
@@ -28,7 +27,8 @@ use crate::entity::{
 use crate::events::REQUEST_CREATED;
 use crate::operation::object_refs;
 use crate::repository::{
-    MemberRepository, PersonRequestRepository, TaskResultRepository, TaskVerdictRepository,
+    MemberRepository, PersonRequestRepository, SpaceRepository, TaskResultRepository,
+    TaskVerdictRepository,
 };
 use crate::{
     AgentIdentity, CallTarget, Caller, EventKind, LibrarySettings, LibraryState, RequestWordClass,
@@ -885,7 +885,12 @@ async fn review_reason_context(
         .await?
         .remove(&person_id.to_string())
         .ok_or_else(|| anyhow::anyhow!("Missing task person name"))?;
-    let space = space_identity(transaction, &space_id.to_string()).await?;
+    let space = SpaceRepository::builder()
+        .connection(transaction)
+        .build()
+        .live_by_id(&space_id.to_string())
+        .await?
+        .ok_or(TaskError::NotFound)?;
     Ok((person, space.name))
 }
 

@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use anyhow::{Context, Result};
 use axum::Json;
 use axum::extract::Request;
-use axum::http::{StatusCode, header, request::Parts};
+use axum::http::{Method, StatusCode, header, request::Parts};
 use axum::response::{IntoResponse, Response};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, CustomRequest,
@@ -29,7 +29,7 @@ use lorebay_core::{
     deliver_ordinary_arrivals, deliver_ordinary_arrivals_with_news, deliver_session,
     find_matching_repeat, resolve_agent_space,
 };
-use lorebay_http::IdempotencyKey;
+use lorebay_http::{IdempotencyKey, ProblemResponse, malformed};
 use lorebay_problem::InvalidField;
 use lorebay_types::{Released, Surface};
 
@@ -915,7 +915,15 @@ async fn serve(state: &McpState, mut request: Request) -> Response {
     let private_response = PrivateResponse::default();
     request.extensions_mut().insert(timeout.clone());
     request.extensions_mut().insert(private_response.clone());
+    let refused = Arc::new(AtomicBool::new(false));
+    if request.method() == Method::POST {
+        let (parts, body) = request.into_parts();
+        request = Request::from_parts(parts, request_body::guard(body, Arc::clone(&refused)));
+    }
     let mut response = state.transport.handle(request).await.into_response();
+    if refused.load(Ordering::Relaxed) {
+        return ProblemResponse::from(malformed()).into_response();
+    }
     if timeout.0.load(Ordering::Relaxed) {
         let notice = timeout
             .1
@@ -948,6 +956,7 @@ mod idempotency;
 mod mcp_tool;
 mod messages;
 mod registry;
+mod request_body;
 mod request_card;
 mod routes;
 mod state;

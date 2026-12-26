@@ -207,7 +207,11 @@ function ReadStep({
                   disabled={Boolean(pending)}
                   onClick={onEdit}
                 >
-                  {t("web.library.personalContext.edit")}
+                  {t(
+                    document.text === null
+                      ? "web.library.personalContext.add"
+                      : "web.library.personalContext.edit",
+                  )}
                 </Button>
               )}
               {writes && document.text !== null && (
@@ -370,7 +374,11 @@ function EditStep({
 
   return (
     <PanelStep
-      title={t("web.library.personalContext.editTitle")}
+      title={t(
+        start.text === null
+          ? "web.library.personalContext.addTitle"
+          : "web.library.personalContext.editTitle",
+      )}
       titleHidden
       moved={false}
       headingRef={heading}
