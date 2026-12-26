@@ -178,6 +178,20 @@ interface ReadingRequest {
   place?: string;
 }
 
+export interface TaskGoalOption {
+  id: string;
+  key: string;
+  title: string;
+}
+
+export interface TaskFiling {
+  current: TaskGoalOption | null;
+  options: readonly TaskGoalOption[];
+  pending: boolean;
+  error?: string;
+  onSelect: (goal: string) => void;
+}
+
 export interface TaskPageViewProps extends SceneNavigation {
   taskId: string;
   taskKey: string;
@@ -302,6 +316,7 @@ export interface TaskPageViewProps extends SceneNavigation {
   cancelError?: string;
   /** Set once the server says the task can't be canceled. */
   cancelRefused?: boolean;
+  filing?: TaskFiling;
   sponsorQuestions?: readonly SponsorQuestion[];
   answerRecord?: AnswerRecord | null;
   undoable?: boolean;
@@ -1487,6 +1502,7 @@ export function useTask(
       props.onCancel(reason.trim());
     },
     cancelReason: props.cancelReason ?? "",
+    filing: props.filing,
     fileComments: commentsReleased ? props.fileComments : undefined,
     comments: commentsReleased ? base.comments : 0,
     resultComments,

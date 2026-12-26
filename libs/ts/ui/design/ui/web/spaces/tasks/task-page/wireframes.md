@@ -119,6 +119,13 @@ Story: Task page, canceled.
 
 An eligible sponsor, owner or admin gives a reason and confirms after reading the consequences.
 
+## Goal
+
+On the Goal row of a Working, Waiting or Done task, the task's person, Owner or Admin chooses Unfiled or an Active goal. Choosing applies at once, and a refusal appears below the row.
+
+- Task page, working, goal picker
+- Task page, working, goal picker on a phone
+
 Story: Cancel a task.
 
 ## Phone, a result waiting for review

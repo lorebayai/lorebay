@@ -34,6 +34,7 @@ import {
   answerTaskRequestAction,
   cancelTaskAction,
   decideTaskApprovalAction,
+  fileTaskAction,
 } from "../actions/task";
 import type { InitialHold } from "./task-projection";
 import { networkResult } from "./network-result";
@@ -782,6 +783,67 @@ export function useTaskCancel(
     },
     onCancel: (reason: string) => {
       void onCancel(reason);
+    },
+  };
+}
+
+export function useTaskFiling(
+  source: TaskSource,
+  allowed: boolean,
+  fallbackError: string,
+  onAnswer: (updated?: TaskDetail) => void,
+) {
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string>();
+  const busy = useRef(false);
+  const attempt = useRef<{ goal: string; key: string } | undefined>(undefined);
+
+  async function onSelect(goal: string) {
+    if (!allowed || busy.current) return;
+    busy.current = true;
+    setPending(true);
+    setError(undefined);
+    if (attempt.current?.goal !== goal)
+      attempt.current = { goal, key: newIdempotencyKey() };
+    const { key } = attempt.current;
+    const { namespace, space, task } = source;
+    try {
+      const result = await networkResult(() =>
+        fileTaskAction({
+          namespace,
+          space,
+          task,
+          goal,
+          idempotencyKey: key,
+        }),
+      );
+      if (result.ok) {
+        attempt.current = undefined;
+        setError(undefined);
+        onAnswer(result.value);
+        return;
+      }
+      if (result.code === "unavailable") {
+        setError(result.detail ?? fallbackError);
+        return;
+      }
+      attempt.current = undefined;
+      setError(result.detail ?? fallbackError);
+      onAnswer();
+    } catch (caught) {
+      setError(fallbackError);
+      throw caught;
+    } finally {
+      busy.current = false;
+      setPending(false);
+    }
+  }
+
+  return {
+    pending,
+    error,
+    onSelect: (goal: string) => {
+      void onSelect(goal);
     },
   };
 }

@@ -47,6 +47,10 @@ export function liveTask(
       planner_agent_vendor: header.summary.planner_agent_vendor,
     }),
     parent: header.summary?.parent ?? detail.parent,
+    goal:
+      header.summary && "goal" in header.summary
+        ? header.summary.goal
+        : detail.goal,
     started_at: header.started_at ?? detail.started_at,
     ended_at: header.ended_at === undefined ? detail.ended_at : header.ended_at,
     result: header.draft ?? detail.result,
@@ -692,7 +696,7 @@ export function projectLiveScene({
     harness: agent.harness,
     sponsor: task.person,
     viewer: task.person_id === reader ? task.person : "",
-    goal: "Unfiled",
+    goal: task.goal ? `${task.goal.key} · ${task.goal.title}` : "Unfiled",
     goalHref: "",
     elapsed:
       task.started_at && task.state !== "planned"

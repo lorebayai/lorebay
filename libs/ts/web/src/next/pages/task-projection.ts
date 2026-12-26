@@ -80,6 +80,21 @@ export function canCancelTask(
   );
 }
 
+export function canFileTask(
+  task: TaskDetail,
+  reader: string | undefined,
+  space: TaskSpaceAccess,
+) {
+  return (
+    (task.state === "working" ||
+      task.state === "waiting" ||
+      task.state === "done") &&
+    (space.role === "owner" ||
+      space.role === "admin" ||
+      (isTaskSponsor(task, reader) && canActInSpace(space)))
+  );
+}
+
 /** A returned plan keeps the agent that let it go, which may act for someone else. */
 export function taskAgent(task: TaskSummary) {
   return task.state === "planned" && task.planner_agent_name !== null
@@ -207,6 +222,15 @@ function taskFacts(
   const { name: agent, harness } = taskAgent(task);
   const extraWaits = extraWaitingRequests(task, primaryRequestId);
   return [
+    ...(task.goal
+      ? [
+          {
+            id: "goal",
+            label: "Goal",
+            value: `${task.goal.key} · ${task.goal.title}`,
+          },
+        ]
+      : []),
     ...(agent
       ? [{ id: "agent", label: "Agent", value: agent, who: agent, harness }]
       : []),
