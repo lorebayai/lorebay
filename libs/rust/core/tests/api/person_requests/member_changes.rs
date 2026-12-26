@@ -642,32 +642,6 @@ async fn assert_renamed_recipient(
         assert!(json.to_string().contains("@old-carol"), "{json}");
         assert!(!json.to_string().contains("(@carol)"), "{json}");
     }
-    let renamed = PersonDetails::new("zara".into(), "Zara".into())?;
-    state
-        .run_write(async |w| change_person(w, TENANT_ID, &carol.person_id, renamed).await)
-        .await?;
-    let found = list_person_requests(
-        state,
-        bob,
-        SPACE,
-        PageOptions::new(None, None, PageSizes::default())?,
-        PersonRequestFilters::new(Some(PersonRequestStatus::Pending), Some("zara".into()))?,
-    )
-    .await?;
-    assert!(found.items.iter().any(|item| item.id == id));
-    let gone = list_person_requests(
-        state,
-        bob,
-        SPACE,
-        PageOptions::new(None, None, PageSizes::default())?,
-        PersonRequestFilters::new(Some(PersonRequestStatus::Pending), Some("old-carol".into()))?,
-    )
-    .await?;
-    assert!(!gone.items.iter().any(|item| item.id == id));
-    let restore = PersonDetails::new("old-carol".into(), "old-carol".into())?;
-    state
-        .run_write(async |w| change_person(w, TENANT_ID, &carol.person_id, restore).await)
-        .await?;
     Ok(())
 }
 

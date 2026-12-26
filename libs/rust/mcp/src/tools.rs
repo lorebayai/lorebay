@@ -65,7 +65,7 @@ pub(super) async fn call(
         ToolName::ListMembers => Box::pin(members(state, caller, &arguments)).await,
         ToolName::ListPeople => Box::pin(people(state, caller, &arguments)).await,
         ToolName::AskApproval | ToolName::AskQuestion | ToolName::OfferTask => {
-            return Box::pin(knowledge::ask(state, caller, name, arguments)).await;
+            return Box::pin(knowledge::ask(state, caller, name, &arguments)).await;
         }
         ToolName::StartTask => Box::pin(start(state, caller, &arguments)).await,
         ToolName::CreateTask => Box::pin(create(state, caller, &arguments)).await,

@@ -269,37 +269,6 @@ pub async fn find_outcome(
         .transpose()
 }
 
-/// Returns the recorded `object_ids` when `(caller, key)` belongs to a completed write on
-/// `(tenant, method, route)` whose first bound ID equals `space_id`; otherwise `Ok(None)`.
-pub async fn recorded_space_ids(
-    connection: &impl ConnectionTrait,
-    holder: RunKey,
-    (tenant_id, method, route): (Uuid, &str, &str),
-    space_id: Uuid,
-    received_at: SystemTime,
-) -> Result<Option<Vec<Uuid>>, IdempotencyError> {
-    let Some(first) = Entity::find()
-        .filter(run_key(holder.caller, holder.key))
-        .one(connection)
-        .await?
-    else {
-        return Ok(None);
-    };
-    if first.tenant_id != Some(tenant_id)
-        || first.mode != Mode::Single.to_value()
-        || first.method != method
-        || first.route != route
-    {
-        return Ok(None);
-    }
-    let ids: Vec<Uuid> = serde_json::from_value(first.object_ids.clone()).unwrap_or_default();
-    if ids.first().copied() != Some(space_id) {
-        return Ok(None);
-    }
-    check_lifetime(&first, utc_time(received_at)?.fixed_offset())?;
-    Ok(Some(ids))
-}
-
 /// Finds a receipt for an unresolved address and checks the request with the stored tenant ID.
 /// Leaves the key unclaimed and the receipt unchanged.
 pub async fn find_unresolved_outcome(

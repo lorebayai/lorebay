@@ -388,63 +388,43 @@ async fn replay_member_add_reads_current_username() {
         StatusCode::CREATED,
     )
     .await;
-    let person_id = rename_person_username(&server, &owner, "carol", "carol-renamed").await;
-    for reference in [person_id.as_str(), "carol-renamed"] {
-        let response = idempotency::send(
-            &server,
-            &owner,
-            (Method::POST, &members, &addition_key),
-            json!({"person":reference,"role":"contributor"}),
-        )
-        .await;
-        assert_eq!(response.status(), StatusCode::CREATED);
-        assert_eq!(
-            response.json::<Value>().await.unwrap()["username"],
-            "carol-renamed"
-        );
-    }
-    assert_problem(
-        idempotency::send(
-            &server,
-            &owner,
-            (Method::POST, &members, &addition_key),
-            json!({"person":"carol","role":"contributor"}),
-        )
-        .await,
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "idempotency.key_reused",
-    )
-    .await;
-    server.stop().await;
-}
-
-async fn rename_person_username(server: &Server, owner: &Value, from: &str, to: &str) -> String {
-    let people = list_page(server, owner, &namespace_path("/people"), &[]).await;
+    let people = list_page(&server, &owner, &namespace_path("/people"), &[]).await;
     let person_id = people["items"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|row| row["username"] == from)
+        .find(|row| row["username"] == "carol")
         .unwrap()["id"]
         .as_str()
-        .unwrap()
-        .to_owned();
+        .unwrap();
     // Users-file usernames are fixed; seed the projection a hosted account rename would produce.
     let database = server.directory.open_database().await;
     database
         .execute(
             &Query::update()
                 .table(Alias::new("space_person"))
-                .value(Alias::new("username"), to)
+                .value(Alias::new("username"), "carol-renamed")
                 .and_where(
-                    Expr::col(Alias::new("id")).eq(uuid::Uuid::parse_str(&person_id).unwrap()),
+                    Expr::col(Alias::new("id")).eq(uuid::Uuid::parse_str(person_id).unwrap()),
                 )
                 .to_owned(),
         )
         .await
         .unwrap();
     database.close().await.unwrap();
-    person_id
+    let response = idempotency::send(
+        &server,
+        &owner,
+        (Method::POST, &members, &addition_key),
+        json!({"person":"carol","role":"contributor"}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    assert_eq!(
+        response.json::<Value>().await.unwrap()["username"],
+        "carol-renamed"
+    );
+    server.stop().await;
 }
 
 #[tokio::test]
@@ -775,7 +755,12 @@ async fn add_space_member_accepts_roles_allowed_for_lead() {
 #[tokio::test]
 async fn add_space_member_fails_when_username_is_not_in_users_file() {
     let (server, owner) = setup_private().await;
-    assert_unknown_member_add(&server, &owner).await;
+    assert_problem(
+        mutation(&server, &owner, Method::POST, "unknown", "contributor").await,
+        StatusCode::CONFLICT,
+        "member.not_in_tenant",
+    )
+    .await;
     add(&server, &owner, "bob", "viewer").await;
     let response = mutation(&server, &owner, Method::POST, "bob", "contributor").await;
     let bob_id = person_id(&server, &owner, "bob").await;
@@ -822,29 +807,6 @@ async fn add_space_member_fails_when_username_is_not_in_users_file() {
     }
     assert_target_role(&server, &owner, "bob", "viewer").await;
     server.stop().await;
-}
-
-async fn assert_unknown_member_add(server: &Server, owner: &Value) {
-    use uuid::Uuid;
-    assert_problem(
-        mutation(server, owner, Method::POST, "unknown", "contributor").await,
-        StatusCode::CONFLICT,
-        "member.not_in_tenant",
-    )
-    .await;
-    let fresh_key = Uuid::now_v7().to_string();
-    assert_problem(
-        idempotency::send(
-            server,
-            owner,
-            (Method::POST, &members_path(), fresh_key.as_str()),
-            json!({"person":"unknown","role":"contributor"}),
-        )
-        .await,
-        StatusCode::CONFLICT,
-        "member.not_in_tenant",
-    )
-    .await;
 }
 
 #[tokio::test]
@@ -897,14 +859,6 @@ async fn change_agent_member_role_targets_sponsor_agent_and_enforces_caps() {
         json!({"outcome":"done","type":"agent","person_id":bob_id,"username":"bob","name":"bob","role":"viewer",
             "space_role_cap":null,"through_reach":false,"agent_name":"Moss","agent_id":moss_id})
     );
-    let by_id = idempotency::send(
-        &server,
-        &carol,
-        (Method::PATCH, &path, &key),
-        json!({"role":"viewer","sponsor":bob_id}),
-    )
-    .await;
-    assert_eq!(by_id.status(), StatusCode::OK);
     assert_problem(
         idempotency::send(
             &server,

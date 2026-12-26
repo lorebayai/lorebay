@@ -1,17 +1,12 @@
-use chrono::Utc;
 use reqwest::{Method, StatusCode};
-use sea_orm::ConnectionTrait;
-use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use serde_json::{Value, json};
-use uuid::Uuid;
 
 use crate::helpers::{
-    Server, assert_problem, create_space, list_page, login, namespace_space_path, request,
+    assert_problem, create_space, list_page, login, namespace_space_path, request,
 };
 use crate::idempotency::{replay, send};
 
-use super::helpers::{add, set_goal, setup_private, setup_with_space};
-use super::person_id;
+use super::helpers::{add, setup_private, setup_with_space};
 
 #[tokio::test]
 async fn private_space_leave_with_reused_key_returns_not_found() {
@@ -81,8 +76,6 @@ async fn leave_route_previews_confirms_replays_and_hides_missing_space() {
     .await;
     assert_eq!(done, json!({"outcome":"done"}));
 
-    assert_departed_probes(&server, &bob, &path).await;
-
     let missing = request(
         &server,
         &bob,
@@ -114,73 +107,5 @@ async fn leave_route_previews_confirms_replays_and_hides_missing_space() {
     assert_problem(foreign, StatusCode::NOT_FOUND, "not_found.generic").await;
 
     let _ = list_page(&server, &owner, &namespace_space_path("team"), &[]).await;
-    server.stop().await;
-}
-
-async fn assert_departed_probes(server: &Server, bob: &Value, path: &str) {
-    for target in ["alice", "unknown"] {
-        let key = Uuid::now_v7().to_string();
-        let probe = send(
-            server,
-            bob,
-            (Method::POST, path, key.as_str()),
-            json!({"confirm":true,"requests":target}),
-        )
-        .await;
-        assert_problem(probe, StatusCode::NOT_FOUND, "not_found.generic").await;
-    }
-}
-
-#[tokio::test]
-async fn departed_leave_replays_goal_key_and_removed_recipient_id() {
-    let (server, owner, space) = setup_with_space().await;
-    let space_id = space["id"].as_str().unwrap();
-    add(&server, &owner, "bob", "contributor").await;
-    add(&server, &owner, "carol", "contributor").await;
-    let bob = login(&server, "bob").await;
-    let goal = set_goal(&server, &bob, "Release plan").await;
-    let goal_id = goal["id"].as_str().unwrap();
-    let goal_key = goal["key"].as_str().unwrap();
-    let carol_id = person_id(&server, &owner, "carol").await;
-    let carol_id = carol_id.as_str().unwrap();
-    let path = format!("{}/leave", namespace_space_path(space_id));
-    let key = Uuid::now_v7().to_string();
-    let first = send(
-        &server,
-        &bob,
-        (Method::POST, &path, key.as_str()),
-        json!({"confirm":true,"goals":{goal_key:"carol"},"requests":"carol"}),
-    )
-    .await;
-    assert_eq!(first.status(), StatusCode::OK);
-    let dedup = send(
-        &server,
-        &bob,
-        (Method::POST, &path, key.as_str()),
-        json!({"confirm":true,"goals":{goal_key:"carol",goal_id:"carol"},"requests":carol_id}),
-    )
-    .await;
-    assert_eq!(dedup.status(), StatusCode::OK);
-    let database = server.directory.open_database().await;
-    let carol_uuid = Uuid::parse_str(carol_id).unwrap();
-    database
-        .execute(
-            &Query::update()
-                .table(Alias::new("space_person"))
-                .value(Alias::new("removed_at"), Utc::now().fixed_offset())
-                .and_where(Expr::col(Alias::new("id")).eq(carol_uuid))
-                .to_owned(),
-        )
-        .await
-        .unwrap();
-    database.close().await.unwrap();
-    let after_removal = send(
-        &server,
-        &bob,
-        (Method::POST, &path, key.as_str()),
-        json!({"confirm":true,"goals":{goal_id:carol_id},"requests":carol_id}),
-    )
-    .await;
-    assert_eq!(after_removal.status(), StatusCode::OK);
     server.stop().await;
 }

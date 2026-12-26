@@ -37,47 +37,6 @@ pub(crate) fn keyed_write(
         .build())
 }
 
-/// Rebuilds a keyed `ask_approval` claim with resolved control IDs and rewritten arguments.
-pub(crate) fn rekey_control_ask(
-    keyed: &KeyedWrite,
-    caller: &Caller,
-    values: &JsonObject,
-    (resolved_space, extra_ids, arguments): (Option<&str>, Vec<Uuid>, JsonObject),
-) -> Result<KeyedWrite, ToolError> {
-    let args_value = Value::Object(arguments);
-    let space_value = resolved_space.map(|space| Value::String(space.to_owned()));
-    let mut request: BTreeMap<&str, &Value> = values
-        .iter()
-        .filter(|(name, value)| {
-            !matches!(name.as_str(), "agent_id" | "session_id" | "arguments") && !value.is_null()
-        })
-        .map(|(name, value)| (name.as_str(), value))
-        .collect();
-    if let Some(space) = space_value.as_ref()
-        && !request.contains_key("space_id")
-    {
-        request.insert("space_id", space);
-    }
-    let person_value = (!request.contains_key("to") && caller.is_agent())
-        .then(|| Value::String(caller.person_id().to_owned()));
-    if let Some(person) = person_value.as_ref() {
-        request.insert("to", person);
-    }
-    request.insert("arguments", &args_value);
-    let call = RouteCall {
-        object_ids: extra_ids,
-        ..keyed.call.clone()
-    };
-    let digest = RequestDigest::of(&call, &request).map_err(anyhow::Error::from)?;
-    Ok(KeyedWrite::builder()
-        .caller(keyed.caller)
-        .key(keyed.key)
-        .call(call)
-        .digest(digest)
-        .received_at(keyed.received_at)
-        .build())
-}
-
 /// Rebuilds a keyed `verify_task` claim with `item` replaced by its resolved immutable ID.
 pub(crate) fn rekey_verified_item(
     keyed: &KeyedWrite,

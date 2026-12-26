@@ -37,7 +37,6 @@ use super::stored::stored_time;
 use super::stored::{require_stored_id, stored_id};
 use super::task_access::{TaskAccessError, TaskStateHint, resolve_task};
 use super::task_leases::put_down;
-use super::tenants::lock_tenant_for_person_change;
 use super::{
     CHECKPOINT_MAX_CHARACTERS, PERSON_REQUEST_REASON_MAX_CHARACTERS, PersonRequest,
     PersonRequestError, PersonRequestStatus, StepUpWait, TITLE_MAX_CHARACTERS, agent_only,
@@ -444,24 +443,6 @@ pub async fn resolve_control_member_ask(
     space: &str,
     input: AskControlOperation,
 ) -> Result<(Uuid, Uuid, Option<Uuid>), PersonRequestError> {
-    if !matches!(input.operation.as_str(), "change_member" | "remove_member") {
-        return Err(anyhow::anyhow!("Not a member-change approval: {}", input.operation).into());
-    }
-    let (space_id, ids, _) = resolve_control_ask_ids(state, caller, space, input).await?;
-    let Some(person_id) = ids.first().copied() else {
-        return Err(anyhow::anyhow!("Member approval ask resolved no person ID").into());
-    };
-    Ok((space_id, person_id, ids.get(1).copied()))
-}
-
-/// Resolves a keyed member or leave approval's space, subject IDs, and rewritten arguments after
-/// checking the agent's write access, the refreshed approver's role, and the Host policy.
-pub async fn resolve_control_ask_ids(
-    state: &LibraryState,
-    caller: &Caller,
-    space: &str,
-    input: AskControlOperation,
-) -> Result<(Uuid, Vec<Uuid>, serde_json::Map<String, Value>), PersonRequestError> {
     caller.agent()?;
     let control = control_operations::asked(&input.operation)?;
     state
@@ -494,7 +475,7 @@ pub async fn resolve_control_ask_ids(
                     .space(named.as_ref())
                     .build();
                 state.allow_caller_policy(tx, &call).await??;
-                let (ids, arguments) = resolve_member_ids(
+                let (person_id, agent_id) = resolve_member_ids(
                     handle,
                     &approver,
                     authorized.space.id,
@@ -502,7 +483,7 @@ pub async fn resolve_control_ask_ids(
                     input.arguments,
                 )
                 .await?;
-                Ok((authorized.space.id, ids, arguments))
+                Ok((authorized.space.id, person_id, agent_id))
             },
         )
         .await
@@ -532,11 +513,6 @@ pub async fn ask_control_operation(
             Some(unresolved),
         )
         .await??;
-    if input.operation == "leave_space" {
-        lock_tenant_for_person_change(write.transaction(), &caller.tenant_id)
-            .await
-            .map_err(SpaceAccessError::from)?;
-    }
     let authorized = lock_request_space(write, caller, space, WRITE_ROLES).await?;
     let (row, cleaner) = control_approval(write, caller, (control, &authorized), input).await?;
     persist_ask(write, caller, row, WriteOperation::AskApproval, cleaner).await

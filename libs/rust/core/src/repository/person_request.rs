@@ -999,53 +999,6 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .await
     }
 
-    /// Selects minimal pending `leave_space` candidates for recipient matching without locking.
-    pub async fn pending_leave_candidates(
-        &self,
-        tenant: &str,
-    ) -> Result<Vec<(Uuid, Option<Uuid>, Option<Value>)>, DbErr> {
-        let Some(tenant) = stored_id(tenant) else {
-            return Ok(Vec::new());
-        };
-        Entity::find()
-            .select_only()
-            .columns([Column::Id, Column::WaitsOn, Column::Arguments])
-            .filter(Column::TenantId.eq(tenant))
-            .filter(Column::Status.eq("pending"))
-            .filter(Column::Operation.eq("leave_space"))
-            .order_by_asc(Column::Id)
-            .into_tuple()
-            .all(self.connection)
-            .await
-    }
-
-    /// Updates `values` and `text_folded` for multiple pending leave rows in bounded batches.
-    pub async fn update_leave_values_batch(
-        &self,
-        updates: &[(Uuid, Value, String)],
-    ) -> Result<(), DbErr> {
-        for chunk in updates.chunks(super::RESULT_BATCH) {
-            let mut values_case = CaseStatement::new();
-            let mut text_case = CaseStatement::new();
-            let mut ids = Vec::with_capacity(chunk.len());
-            for (id, values, text) in chunk {
-                let cond = Expr::col(Column::Id).eq(*id);
-                values_case = values_case.case(cond.clone(), Expr::val(values.clone()));
-                text_case = text_case.case(cond, Expr::val(text.clone()));
-                ids.push(*id);
-            }
-            let values_expr: SimpleExpr = values_case.finally(Expr::col(Column::Values)).into();
-            let text_expr: SimpleExpr = text_case.finally(Expr::col(Column::TextFolded)).into();
-            Entity::update_many()
-                .col_expr(Column::Values, values_expr)
-                .col_expr(Column::TextFolded, text_expr)
-                .filter(Column::Id.is_in(ids))
-                .exec(self.connection)
-                .await?;
-        }
-        Ok(())
-    }
-
     pub async fn reminder_candidates(
         &self,
         after: Option<Uuid>,
@@ -1247,7 +1200,7 @@ fn active_request_hold() -> SelectStatement {
         .to_owned()
 }
 
-pub(crate) fn folded_request_text(model: &ActiveModel) -> String {
+fn folded_request_text(model: &ActiveModel) -> String {
     let mut fields = Vec::new();
     let options = model.options.try_as_ref().and_then(Option::as_ref);
     let values = model.values.try_as_ref().and_then(Option::as_ref);

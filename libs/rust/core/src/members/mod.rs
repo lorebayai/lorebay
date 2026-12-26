@@ -14,12 +14,10 @@ pub use join::{join_space_at_in, join_space_in, resolve_person_join_space};
 pub(crate) use join::{
     may_join_open, person_join_target, save_joining_person, sponsor_may_join_open,
 };
-pub use leave::{
-    LeaveRecipients, ResolvedRecipients, leave_space, leave_space_in,
-    resolve_departed_leave_targets, resolve_leave_call, resolve_leave_space,
-};
+pub use leave::{LeaveRecipients, leave_space, leave_space_in, resolve_leave_space};
 pub(crate) use leave::{
-    apply_leave_member, leave_preview, lock_and_validate_leave, resolve_leave_recipients,
+    ResolvedRecipients, apply_leave_member, leave_preview, lock_and_validate_leave,
+    resolve_leave_recipients,
 };
 pub use reach::{ReachJoin, join_space_as_owner_in};
 pub use rules::{
@@ -31,8 +29,8 @@ pub use rules::{
     change_agent_member_role, change_agent_member_role_in, change_space_member_role_in,
     check_space_member_add_role, list_space_members, preview_add_member, read_role,
     read_space_agent_member, read_space_member, remove_space_member, remove_space_member_for_host,
-    remove_space_member_in, resolve_add_member_space, resolve_add_member_target,
-    resolve_space_agent_member, resolve_tenant_person_id,
+    remove_space_member_in, resolve_add_member_space, resolve_space_agent_member,
+    resolve_tenant_person_id,
 };
 pub(crate) use rules::{
     active_sponsor_role, add_member, authorize_add_member_repeat, change_agent_role,

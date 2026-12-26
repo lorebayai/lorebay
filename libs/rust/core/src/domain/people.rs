@@ -24,7 +24,6 @@ use crate::{
     PersonAddVia, TenantKind, Write, WriteOperation, WriteSubject, fold_letters, messages,
 };
 
-use super::control_members::refresh_pending_leave_text;
 use super::pagination::{PageOptions, PageSizeError, cursor_binding, decode_keyset, encode_keyset};
 use super::personal_context_erasure::{
     PersonalContextScope, erase_personal_context, has_owner_private_rows,
@@ -962,15 +961,10 @@ async fn add_existing_person(
         write.finish_without_record();
         return Ok(existing.into());
     }
-    let username_changed = existing.username != input.username;
     let repository = PersonRepository::builder()
         .connection(write.transaction())
         .build();
     let model = restore_person(&repository, existing, input.username).await?;
-    if username_changed {
-        refresh_pending_leave_text(write.transaction(), &model.tenant_id.to_string(), model.id)
-            .await?;
-    }
     record_person_add(write, &model, setup_link);
     Ok(model.into())
 }
@@ -1035,12 +1029,10 @@ async fn change_person_in_tenant(
         model.username = Set(change.details.username);
         model.name_folded = Set(fold_letters(&change.details.name));
         model.name = Set(change.details.name);
-        let model = repository
+        repository
             .update(model)
             .await
-            .map_err(person_update_error)?;
-        refresh_pending_leave_text(write.transaction(), tenant, model.id).await?;
-        model
+            .map_err(person_update_error)?
     };
     record_person_change(write, &model, change.role);
     Ok(model.into())

@@ -8,8 +8,8 @@ use lorebay_core::{
     question_words, read_knowledge_entry, read_knowledge_entry_by_id,
     read_person_request_after_withdrawal, read_person_request_by_id,
     read_person_request_by_proposal_id, read_task_by_id, resent_approval_words,
-    resolve_control_ask_ids, revise_person_request_by_id, rule_words,
-    submit_person_request_with_space, withdraw_person_request,
+    revise_person_request_by_id, rule_words, submit_person_request_with_space,
+    withdraw_person_request,
 };
 use lorebay_http::{WriteOutcome, WriteResult};
 use lorebay_messages::Message;
@@ -24,7 +24,7 @@ pub(super) async fn ask(
     state: &LibraryState,
     caller: &Caller,
     name: ToolName,
-    mut arguments: Arguments,
+    arguments: &Arguments,
 ) -> Result<CallToolResult, ToolError> {
     let space_id = arguments.space_id()?;
     let operation = if matches!(name, ToolName::AskQuestion | ToolName::OfferTask) {
@@ -32,19 +32,7 @@ pub(super) async fn ask(
     } else {
         WriteOperation::AskApproval
     };
-    let mut input = Ask::parse(name, &arguments)?;
-    if arguments.is_keyed()
-        && let Ask::Control(ref mut control) = input
-        && matches!(
-            control.operation.as_str(),
-            "add_member" | "change_member" | "remove_member" | "leave_space"
-        )
-    {
-        let (_, extra_ids, resolved) =
-            resolve_control_ask_ids(state, caller, &space_id, control.clone()).await?;
-        control.arguments = resolved.clone();
-        arguments.pin_control_ask(caller, extra_ids, resolved)?;
-    }
+    let input = Ask::parse(name, arguments)?;
     let waits = matches!(input, Ask::Control(_));
     let call = arguments.write_call(caller, operation, CallTarget::Space(&space_id));
     let written = write_once(state, call, async |write| {
