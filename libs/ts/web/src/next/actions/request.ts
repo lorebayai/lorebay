@@ -134,7 +134,10 @@ export async function notMeRequestAction(
       }
       throw error;
     }
-  }, "Lorebay couldn’t get the result of this change. Try again.");
+  }, {
+    detail: "Lorebay couldn’t get the result of this change. Try again.",
+    messageKey: "web.requests.actions.unavailable",
+  });
   return normalizeWriteResult(result);
 }
 
@@ -147,12 +150,14 @@ async function requireRequestWriteAccess(space: string | undefined) {
     !isReleased("space_pages", released) &&
     !isReleased("focused_view", released)
   ) {
-    throw new WebApiError(
+    const error = new WebApiError(
       403,
       "access.denied",
       "problem",
       "This request is unavailable.",
     );
+    error.messageKey = "web.requests.actions.unavailableRequest";
+    throw error;
   }
 }
 
@@ -203,7 +208,10 @@ export async function answerRequestAction(
           { idempotencyKey },
         );
     return answer;
-  }, "Lorebay couldn’t get the result of this change. Try again.");
+  }, {
+    detail: "Lorebay couldn’t get the result of this change. Try again.",
+    messageKey: "web.requests.actions.unavailable",
+  });
   return normalizeWriteResult(result);
 }
 
@@ -248,6 +256,9 @@ export async function decideApprovalAction(
           { namespace, request, version, reason },
           { idempotencyKey },
         );
-  }, "Lorebay couldn’t get the result of this change. Try again.");
+  }, {
+    detail: "Lorebay couldn’t get the result of this change. Try again.",
+    messageKey: "web.requests.actions.unavailable",
+  });
   return normalizeWriteResult(result);
 }

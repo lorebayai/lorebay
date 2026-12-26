@@ -281,9 +281,17 @@
     "tryAgain": "Try again",
     "unsent": "{hasLabel, select, yes {{label}: } other {}}“<bdi>{text}</bdi>”",
     "back": "Back",
+    "backToSpace": "Back to {name}",
     "close": "Close",
     "request": "Request",
-    "requestWithId": "Request {id}"
+    "requestWithId": "Request {id}",
+    "unsentAnswer": "Unsent answer",
+    "unsentReason": "Unsent reason",
+    "declineOutcome": "{verb, select, Dismissed {Dismissed} other {Declined}} · {reason}"
+  },
+  "actions": {
+    "unavailable": "{brand} couldn’t get the result of this change. Try again.",
+    "unavailableRequest": "This request is unavailable."
   },
   "target": {
     "plain": "{hasKey, select, yes {{hasTitle, select, yes {{key} {title}} other {{key}}}} other {{title}}}"
