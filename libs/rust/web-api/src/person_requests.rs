@@ -136,6 +136,11 @@ pub(crate) struct ProposalPath {
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct ListQuery {
     status: Option<String>,
+    /// Finds a space's requests of every kind by their own words: a question, its options
+    /// and its why; what an approval is for and its values; a result's headline; a goal's
+    /// checks and evidence; or a proposal's path, name, summary or target name. Case and
+    /// accents don't count. Does not search the title of the task or goal, or an agent's
+    /// request to join.
     keyword: Option<String>,
 }
 
@@ -701,6 +706,10 @@ pub(crate) struct WaitingResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     resolved: Option<Vec<ResolvedWaitingResponse>>,
+    /// All matching requests resolved since local midnight, including those beyond the preview.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    resolved_today_count: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     counts: Option<BTreeMap<String, u64>>,
@@ -1219,6 +1228,7 @@ impl TryFrom<WaitingRequestsPage> for WaitingResponse {
                 .map(|items| items.into_iter().map(TryInto::try_into).collect())
                 .transpose()?,
             also_decide_count: page.also_decide_count,
+            resolved_today_count: page.resolved_today_count,
             resolved: page
                 .resolved
                 .map(|items| {

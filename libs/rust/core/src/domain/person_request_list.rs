@@ -2278,7 +2278,7 @@ async fn projection_context(
         SpaceRepository::builder()
             .connection(handle.transaction())
             .build()
-            .identities(&row.tenant_id.to_string(), &space_ids)
+            .identities(&row.tenant_id.to_string(), &space_ids, handle.catalogs())
             .await?
     } else {
         HashMap::new()

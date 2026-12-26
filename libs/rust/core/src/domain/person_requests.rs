@@ -105,7 +105,7 @@ pub async fn submit_person_request_with_space(
         .ok_or(PersonRequestError::NotFound)?;
     Ok((
         request,
-        space_identity(write.transaction(), &space.to_string()).await?,
+        space_identity(write.handle(), &space.to_string()).await?,
     ))
 }
 
@@ -1083,6 +1083,7 @@ pub(super) fn new_parent(
     now: i64,
 ) -> Result<person_request::Model, PersonRequestError> {
     Ok(person_request::Model {
+        text_folded: String::new(),
         id: primary_key(),
         tenant_id: require_stored_id(tenant)?,
         space_id: Some(require_stored_id(space)?),
@@ -1315,7 +1316,7 @@ pub(in crate::domain) async fn request_in_space(
         item,
     )
     .await?;
-    Ok((request, space.identity(handle.transaction()).await?))
+    Ok((request, space.identity(handle).await?))
 }
 
 // A call by request ID names no space, so a space the caller can't see answers as an unknown request.

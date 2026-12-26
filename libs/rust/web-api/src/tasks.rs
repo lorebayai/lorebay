@@ -32,7 +32,8 @@ use lorebay_core::{
     list_namespace_tasks, list_task_groups, plan_task, read_checkpoint, read_review_outcome,
     read_task, read_task_by_id, read_task_history, read_task_outline, read_task_outline_text,
     read_task_verdict, read_verified_item, record_task_opening_if_needed, resolve_result_passages,
-    return_task as core_return_task, review_task, take_over_task, verify_task,
+    resolve_verified_item_id, return_task as core_return_task, review_task, take_over_task,
+    verify_task,
 };
 use lorebay_core::{
     CallTarget, ToolNaming, WriteCall, WriteOperation, Written, find_repeat, write_once,
@@ -108,7 +109,7 @@ pub(crate) struct CreateTaskRequest {
     /// Keys or IDs, in this space, of the tasks a planned task is blocked by, up to 100 unless the server sets another number. Only with `parent`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     blocked_by: Vec<String>,
-    /// Paths of the Knowledge entries a planned task links, up to 100 unless the server sets another number. Only with `parent`.
+    /// Paths or IDs of the Knowledge entries a planned task links, up to 100 unless the server sets another number. Only with `parent`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     knowledge: Vec<String>,
 }
@@ -137,6 +138,7 @@ pub(crate) struct TaskLinkResponse {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct TaskKnowledgeResponse {
+    id: String,
     path: String,
     #[schema(required = true)]
     short_link: Option<String>,
@@ -827,6 +829,7 @@ pub(crate) struct VerifiedOutcomeResponse {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct VerifiedItemResponse {
+    id: String,
     key: String,
     what: String,
     outcome: ApiVerifiedAgentOutcome,
@@ -1153,6 +1156,11 @@ pub(crate) struct ClaimTaskRequest {
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct TaskResponse {
     waiting_requests: Vec<TaskWaitingRequestResponse>,
+    /// True for the sponsor when the task's agent signs in only for private chats.
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    hears_next_chat: Option<bool>,
     #[schema(required = true)]
     offer: Option<TaskOfferResponse>,
     space: TaskSpaceResponse,
@@ -1640,6 +1648,7 @@ impl TryFrom<VerifiedItem> for VerifiedItemResponse {
 
     fn try_from(item: VerifiedItem) -> Result<Self, Self::Error> {
         Ok(Self::builder()
+            .id(item.id)
             .key(item.key)
             .what(item.what)
             .outcome(item.outcome)
@@ -2356,6 +2365,7 @@ fn knowledge_responses(links: Vec<TaskKnowledgeLink>) -> Vec<TaskKnowledgeRespon
     links
         .into_iter()
         .map(|link| TaskKnowledgeResponse {
+            id: link.id,
             path: link.path,
             short_link: link.short_link,
             removed: link.removed,
@@ -2896,8 +2906,7 @@ pub(crate) async fn read<S: WebApiState>(
         include,
     )
     .await?;
-    record_task_opening_if_needed(state.library(), &caller, &task, opening).await?;
-    Ok(Json(task.try_into()?))
+    read_response(&state, &caller, task, opening).await
 }
 
 #[utoipa::path(
@@ -2934,8 +2943,27 @@ pub(crate) async fn read_by_id<S: WebApiState>(
 ) -> Result<Json<TaskResponse>, ApiProblem> {
     let (include, opening) = read_arguments(&state, &caller, (page, query))?;
     let task = read_task_by_id(state.library(), &caller, path.task.expose(), include).await?;
-    record_task_opening_if_needed(state.library(), &caller, &task, opening).await?;
-    Ok(Json(task.try_into()?))
+    read_response(&state, &caller, task, opening).await
+}
+
+async fn read_response(
+    state: &impl WebApiState,
+    caller: &Caller,
+    read: TaskRead,
+    opening: Option<Uuid>,
+) -> Result<Json<TaskResponse>, ApiProblem> {
+    let mut hears_next_chat = None;
+    if caller.person().is_ok()
+        && caller.person_id() == read.task.person_id
+        && let Some(agent_id) = read.task.agent_id.as_deref()
+        && state.agent_hears_next_chat(caller, agent_id).await?
+    {
+        hears_next_chat = Some(true);
+    }
+    record_task_opening_if_needed(state.library(), caller, &read, opening).await?;
+    let mut response = TaskResponse::try_from(read)?;
+    response.hears_next_chat = hears_next_chat;
+    Ok(Json(response))
 }
 
 #[utoipa::path(
@@ -4085,7 +4113,7 @@ impl TryFrom<ReviewTaskRequest> for ReviewTaskInput {
         ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
         ("task" = String, Path, description = "The task's key or ID"),
-        ("item" = String, Path, description = "The Verified item's key, such as V-1"),
+        ("item" = String, Path, description = "The Verified item's key (such as V-1) or ID"),
     ),
     request_body = VerifyTaskRequest,
     responses(
@@ -4119,25 +4147,35 @@ pub(crate) async fn verify<S: WebApiState>(
         space: path.space,
         task: path.task,
     };
-    let (space, task_id, ids) = resolve_task_write(&state, &caller, &task_path, key).await?;
+    let (space, task_id, mut ids) = resolve_task_write(&state, &caller, &task_path, key).await?;
+    let target = TaskTarget {
+        path_space: Some(&space),
+        task_id: &task_id,
+    };
+    let pinned_item = if key.is_some() {
+        let item_id =
+            resolve_verified_item_id(state.library(), &caller, target, &path.item, input.version)
+                .await?;
+        ids.push(item_id);
+        Some(item_id.to_string())
+    } else {
+        None
+    };
     let call = (
         "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/verified/{item}/verify",
         ids,
     );
-    let keyed = keyed_write(&caller, key, call, Some(&(&path.item, &request)))?;
+    let keyed = keyed_write(&caller, key, call, Some(&request))?;
     let call = WriteCall {
         caller: &caller,
         keyed: keyed.as_ref(),
         operation: WriteOperation::VerifyTask,
         target: CallTarget::Object(TargetKind::Task, &task_id),
     };
-    let target = TaskTarget {
-        path_space: Some(&space),
-        task_id: &task_id,
-    };
+    let item_arg = pinned_item.as_deref().unwrap_or(&path.item);
     let written = write_once(state.library(), call, async |write| {
-        let verified = verify_task(write, &caller, target, &path.item, input).await?;
+        let verified = verify_task(write, &caller, target, item_arg, input).await?;
         let outcome = RecordedOutcome {
             status: 200_u16,
             result_ids: vec![verified.item_id],

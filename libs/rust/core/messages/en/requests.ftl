@@ -66,6 +66,7 @@ core-validation-failed-kind-unserved = This request's kind isn't served by this 
 core-validation-failed-no-not-me = There is no active Not me of yours to undo.
 core-validation-failed-no-pick = There is no active pick of yours to undo.
 core-validation-failed-nonblank-reference = Send a nonblank name or ID without NUL characters.
+core-validation-failed-not-me-knowledge = That decision is a Knowledge approval; use not_me_knowledge to take it back.
 core-validation-failed-not-reversing-proposal = { $request } isn't a reversing proposal; only a reversing proposal is dismissed.
 core-validation-failed-one-answer = Provide exactly one option or written text; a held pick requires an option.
 core-validation-failed-one-recommended = Recommend at most one option.
@@ -133,6 +134,7 @@ request-decision-noun = { $operation ->
     [accept_task] acceptance
     [answer_request] answer
     [approve_request] approval
+    [approve_knowledge] approval
     [confirm_goal] confirmation
     [not_yet_goal] Not yet
     [return_task] request for changes

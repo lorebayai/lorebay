@@ -147,7 +147,6 @@ pub enum SpaceInputError {
     InvalidAdders,
     InvalidAgentRole,
     InvalidHoldReason,
-    InvalidHoldSentence,
     InvalidJoiningRole,
     InvalidSlug,
     InvalidVisibility,
@@ -171,7 +170,6 @@ impl SpaceInputError {
             Self::InvalidSlug | Self::ReservedSlug | Self::SlugRequired { .. } => "slug",
             Self::InvalidAgentRole => "agent_role",
             Self::InvalidHoldReason => "reason",
-            Self::InvalidHoldSentence => "sentence",
             Self::InvalidJoiningRole => "joining_role",
             Self::InvalidAdders | Self::PersonalAdders => "adders",
             Self::InvalidVisibility | Self::PersonalVisibility => "visibility",
@@ -186,7 +184,6 @@ impl SpaceInputError {
             Self::InvalidAdders
             | Self::InvalidAgentRole
             | Self::InvalidHoldReason
-            | Self::InvalidHoldSentence
             | Self::InvalidJoiningRole
             | Self::InvalidSlug
             | Self::InvalidVisibility
@@ -208,9 +205,6 @@ impl SpaceInputError {
             Self::InvalidAgentRole => message!(messages, "core-validation-failed-space-agent-role"),
             Self::InvalidHoldReason => {
                 message!(messages, "core-validation-failed-space-hold-reason")
-            }
-            Self::InvalidHoldSentence => {
-                message!(messages, "core-validation-failed-space-hold-sentence")
             }
             Self::InvalidJoiningRole => {
                 message!(messages, "core-validation-failed-space-joining-role")
@@ -574,7 +568,7 @@ async fn build_spaces(
     let identities = SpaceRepository::builder()
         .connection(transaction)
         .build()
-        .identities(tenant_id, &space_ids)
+        .identities(tenant_id, &space_ids, &settings.catalogs)
         .await?;
     items
         .into_iter()
@@ -739,8 +733,11 @@ pub struct SpaceIdentity {
 }
 
 impl AuthorizedSpace {
-    pub(super) async fn identity(&self, tx: &DatabaseTransaction) -> anyhow::Result<SpaceIdentity> {
-        space_identity(tx, &self.space.id.to_string()).await
+    pub(super) async fn identity(
+        &self,
+        handle: OperationHandle<'_>,
+    ) -> anyhow::Result<SpaceIdentity> {
+        space_identity(handle, &self.space.id.to_string()).await
     }
 }
 
@@ -1664,13 +1661,13 @@ async fn authorize_task_change_repeat(
 }
 
 pub(crate) async fn space_identity(
-    transaction: &DatabaseTransaction,
+    handle: OperationHandle<'_>,
     space_id: &str,
 ) -> anyhow::Result<SpaceIdentity> {
     SpaceRepository::builder()
-        .connection(transaction)
+        .connection(handle.transaction())
         .build()
-        .identity(space_id)
+        .identity(space_id, handle.catalogs())
         .await?
         .ok_or_else(|| anyhow::anyhow!("Space has no current identity"))
 }

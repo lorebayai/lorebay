@@ -394,7 +394,7 @@ const sharedRoutes = {
   settings_export: {
     path: "/settings/export",
     surface: "profile",
-    built: false,
+    built: true,
     audience: "signed_in",
     frame: "shell",
     hints: [],

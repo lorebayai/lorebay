@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::mem;
 use std::sync::{Mutex, PoisonError};
 use std::task::{Context, Poll};
+use std::time::Duration;
 
 use futures_util::task::AtomicWaker;
 use lorebay_core::{Hint, RESYNC_KIND, Resync, Scope};
@@ -9,7 +10,8 @@ use tokio::sync::Notify;
 use tokio::time::Instant;
 use uuid::Uuid;
 
-use super::{ACCESS_KIND, EndReason, Frame, PageScope, QUEUE_LIMIT, RECHECK_AFTER, RESYNC_EVERY};
+use super::{ACCESS_KIND, EndReason, Frame, PageScope};
+use crate::Settings;
 
 pub(crate) struct Mailbox {
     queue: Mutex<Queue>,
@@ -18,9 +20,13 @@ pub(crate) struct Mailbox {
 }
 
 impl Mailbox {
-    pub(crate) fn new(scopes: BTreeMap<PageScope, Scope>, display_revision: i64) -> Self {
+    pub(crate) fn new(
+        scopes: BTreeMap<PageScope, Scope>,
+        display_revision: i64,
+        settings: Settings,
+    ) -> Self {
         Self {
-            queue: Mutex::new(Queue::new(scopes, display_revision)),
+            queue: Mutex::new(Queue::new(scopes, display_revision, settings)),
             changed: Notify::new(),
             reader: AtomicWaker::new(),
         }
@@ -97,6 +103,7 @@ pub(crate) struct Queue {
     resync_ready: BTreeSet<PageScope>,
     retry: BTreeSet<PageScope>,
     retry_at: Option<Instant>,
+    settings: Settings,
 }
 
 impl Queue {
@@ -252,8 +259,16 @@ impl Queue {
         let checked = self.held.get(&PageScope::LiveView)?.checked?;
         Some(PresencePermission {
             generations: self.presence_verified,
-            valid_until: checked + RECHECK_AFTER,
+            valid_until: checked + self.settings.recheck_access,
         })
+    }
+
+    /// Puts the next reload at a random moment within `reload_at_most_every`, unless a pace already
+    /// lies ahead, so a resync for everyone doesn't reload every page at once.
+    pub(crate) fn spread(&mut self, now: Instant) {
+        if self.next_resync.is_none_or(|at| at <= now) {
+            self.next_resync = Some(now + random_below(self.settings.reload_at_most_every));
+        }
     }
 
     pub(crate) fn resync(&mut self, resync: &Resync) {
@@ -341,7 +356,7 @@ impl Queue {
         }
     }
 
-    fn new(scopes: BTreeMap<PageScope, Scope>, display_revision: i64) -> Self {
+    fn new(scopes: BTreeMap<PageScope, Scope>, display_revision: i64, settings: Settings) -> Self {
         Self {
             access: BTreeSet::new(),
             denied: BTreeSet::new(),
@@ -371,6 +386,7 @@ impl Queue {
             resync: BTreeSet::new(),
             resync_ready: BTreeSet::new(),
             retry_at: None,
+            settings,
         }
     }
 
@@ -418,7 +434,7 @@ impl Queue {
             self.cover_with_resync(revision);
             return;
         }
-        if self.hints.len() == QUEUE_LIMIT {
+        if self.hints.len() == self.settings.queued_changes {
             let queued = self
                 .hints
                 .drain(..)
@@ -456,7 +472,7 @@ impl Queue {
                 .held
                 .get(&hint.page)
                 .and_then(|held| held.checked)
-                .is_some_and(|at| now.duration_since(at) < RECHECK_AFTER);
+                .is_some_and(|at| now.duration_since(at) < self.settings.recheck_access);
             if fresh && (ready.len() < limit || ready.contains_key(&hint.page)) {
                 if let Some(revision) = hint.display_revision {
                     self.display_revision = self.display_revision.max(revision);
@@ -486,7 +502,8 @@ impl Queue {
     }
 
     fn retry_check(&mut self, check: Check, now: Instant) {
-        self.retry_at.get_or_insert(now + RECHECK_AFTER);
+        self.retry_at
+            .get_or_insert(now + self.settings.recheck_access);
         self.retry
             .extend(check.targets.into_iter().map(|(page, _)| page));
         self.resync.extend(check.resync);
@@ -515,7 +532,7 @@ impl Queue {
             self.resync.append(&mut self.resync_ready);
             return None;
         }
-        self.next_resync = Some(now + RESYNC_EVERY);
+        self.next_resync = Some(now + self.settings.reload_at_most_every);
         self.overflowed = false;
         if self.resync_ready.contains(&PageScope::Person) {
             self.display_revision = self.display_revision.max(self.recovery_revision);
@@ -529,7 +546,7 @@ impl Queue {
         self.held
             .get(&page)
             .and_then(|held| held.checked)
-            .is_some_and(|at| now.duration_since(at) >= RECHECK_AFTER)
+            .is_some_and(|at| now.duration_since(at) >= self.settings.recheck_access)
     }
 }
 
@@ -545,6 +562,14 @@ struct Held {
 }
 
 const PRESENCE_KIND: &str = "presence";
+
+/// A random time shorter than `limit`; none where the system gives no random number.
+fn random_below(limit: Duration) -> Duration {
+    let nanos = u64::try_from(limit.as_nanos()).unwrap_or(u64::MAX).max(1);
+    getrandom::u64().map_or(Duration::ZERO, |random| {
+        Duration::from_nanos(random % nanos)
+    })
+}
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 struct PresenceGenerations {

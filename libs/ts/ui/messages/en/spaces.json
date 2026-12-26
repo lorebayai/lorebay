@@ -107,6 +107,8 @@
   "ledger": {
     "space": "Space",
     "goalHealth": "Goal health",
+    "goalsAndKnowledge": "Goals and Knowledge",
+    "knowledge": "Knowledge",
     "peopleAndAgents": "People and agents"
   },
   "toolbar": {

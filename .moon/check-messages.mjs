@@ -19,9 +19,25 @@ const read = (file) => readFileSync(file, "utf8");
 const byName = (names) =>
   new RegExp(`^(next/(pages|actions)|tables|server)/(${names})`);
 const owners = [
+  [/^views\/export\//, "dataExport"],
+  [
+    byName(
+      "exports|use-export|export-client|export-page|settings-export|namespace-export|export-read",
+    ),
+    "dataExport",
+  ],
   [/^(primitives|patterns|blocks|brand|marketing)\//],
+  [/^product\/agents\/harness-logo\//, "shared"],
+  [/^product\/agents\/spend-figure\/cumulative-label\./, "shared"],
   [/^product\/widgets\/goals\/home-content\./, "homeWidgets"],
-  [/^product\/widgets\/(waiting-on-people|deadlines)\//, "spaceOverview"],
+  [
+    /^product\/widgets\/(since-you-looked\/home-content\.|this-week\/|done-lately\/|get-started\/)/,
+    "homeOnlyWidgets",
+  ],
+  [
+    /^product\/widgets\/(waiting-on-people|deadlines|since-you-looked)\//,
+    "spaceOverview",
+  ],
   [/^product\/([a-z]+)\//],
   [/^views\/agents\/joining\/(consent-view|org-pick)/, "account"],
   [/^views\/people\/audit-log\//, "audit"],
@@ -49,6 +65,7 @@ const owners = [
     /^views\/spaces\/goals\/(goal-page|goals-list)\/(?!checks-tab\.)/,
     "goalPages",
   ],
+  [/^views\/spaces\/requests\/step-up\//, "requestStepUp"],
   [/^views\/spaces\/([a-z]+)\//],
   [/^(views\/spaces\/|widgets\.|next\/layouts\/space)/, "spaces"],
   [/^core-roles\./, "people"],
@@ -57,13 +74,14 @@ const owners = [
   [byName("audit"), "audit"],
   [byName("join-tools|connect-ai"), "connectAi"],
   [byName("agent|my-agents|connector|use-agent|use-join"), "agents"],
-  [byName("space-(settings|members|exports)(?!-loading)"), "spaceManage"],
+  [byName("space-(settings|members)(?!-loading)"), "spaceManage"],
   [byName("space|unpin|join-space|namespace|notice-namespace"), "spaces"],
   [/^next\/pages\/(overview|use-setup-card)/, "spaceOverview"],
   [byName("member|people"), "people"],
   [/^next\/pages\/file-panel-error\./, "spaces"],
   [byName("file|notice-files"), "files"],
   [byName("task|use-task"), "tasks"],
+  [byName("request-step-up"), "requestStepUp"],
   [byName("request|focused-request|review-decision|answer-action"), "requests"],
   [/^next\/pages\/knowledge/, "library"],
   [/^next\/(actions|handlers)\/personal-context/, "knowledge"],

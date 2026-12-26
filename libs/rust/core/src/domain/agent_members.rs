@@ -365,7 +365,7 @@ async fn join_prompt_in_namespace(
                     join_prompt_text(state, &namespace.slug, &authorized.slug, &address, &code);
                 let answer = SpaceJoinPrompt {
                     namespace: crate::NamespaceIdentity::new(caller.tenant_kind, namespace),
-                    space: authorized.identity(handle.transaction()).await?,
+                    space: authorized.identity(handle).await?,
                     join_code: code,
                     mcp_address: address,
                     prompt,
@@ -1979,6 +1979,7 @@ fn build_host_request_model(
     link_token: String,
 ) -> Result<space_person_request::Model, AgentMembershipError> {
     Ok(space_person_request::Model {
+        text_folded: String::new(),
         id: Uuid::now_v7(),
         tenant_id: require_stored_id(&caller.tenant_id)?,
         space_id: None,
@@ -2164,6 +2165,7 @@ fn join_request_model(
     link_token: String,
 ) -> space_person_request::Model {
     space_person_request::Model {
+        text_folded: String::new(),
         id,
         tenant_id,
         space_id: Some(membership.space_id),

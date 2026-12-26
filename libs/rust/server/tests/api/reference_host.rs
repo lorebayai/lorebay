@@ -476,7 +476,7 @@ async fn check_private_removal_hold(
     let scope = Some(Uuid::parse_str(space)?);
     server
         .host
-        .set_space_hold(&org.id, scope, Some(("review_required", "Private review.")))
+        .set_space_hold(&org.id, scope, Some("review_required"))
         .await?;
     problem(
         preview().send().await?,

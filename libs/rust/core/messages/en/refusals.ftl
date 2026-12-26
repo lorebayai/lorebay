@@ -8,6 +8,12 @@ core-tenant-personal-namespace = { $name }'s org is only for { $name }, so no on
 core-tenant-personal-namespace-deletion = { $name }'s org is deleted only with { $name }'s account.
 core-tenant-slug-limit = { $name } has changed its address { $max } times. Choose one it had before.
 core-tenant-slug-taken = Tenant slug is already in use; try { $suggestion }
+core-validation-failed-agent-filter-space = Choose a space you belong to.
+core-validation-failed-agent-filter-sponsor = Choose a person in this namespace.
+core-validation-failed-agent-prompt-name-taken = You already have an agent named { $name }.
+core-validation-failed-agent-prompt-no-space = { $agent } is in no space; rename it once it joins one.
+core-validation-failed-agent-prompt-task = Choose a failed task of this agent.
+core-validation-failed-agent-prompt-task-ambiguous = That task key matches more than one space. Send its task ID.
 tenant-id-taken = Tenant ID is already in use
 
 core-person-username-taken = Username is already in use
@@ -27,7 +33,6 @@ core-validation-failed-space-agent-role = An agent joins as contributor or viewe
 core-validation-failed-space-archive-confirm = Review the archive before continuing.
 core-validation-failed-space-delete-confirm = Review what will be deleted before continuing.
 core-validation-failed-space-hold-reason = Use 1 to 100 ASCII letters, digits, periods, underscores or hyphens.
-core-validation-failed-space-hold-sentence = Must not contain control characters.
 core-validation-failed-space-joining-role = A person joins as admin, contributor or viewer.
 core-validation-failed-space-name-mismatch = Type the space's name exactly.
 core-validation-failed-space-no-changes = Provide a name, slug, about, visibility, joining_role, adders, agent_ok or agent_role.
@@ -136,3 +141,12 @@ core-validation-failed-space-role-cap-confirm = Confirm this Space-role cap chan
 core-access-role-not-allowed-comment-removal = Only an Owner of { $space } can remove a comment's text.
 core-access-role-not-allowed-layout = Only Owners and Admins of { $space } can change this.
 core-access-role-not-allowed-pin = Only Owners and Admins of { $space } can pin.
+
+space-held =
+    .title = Space held
+
+core-access-role-not-allowed-space-creators = Only the people a Server admin names may create spaces on this server.
+core-space-limit-reached = { $max ->
+    [one] This org has reached this server's limit of { $max } space; a Server admin can raise it.
+   *[other] This org has reached this server's limit of { $max } spaces; a Server admin can raise it.
+    }

@@ -7,7 +7,7 @@ use std::time::{Duration, SystemTime};
 use anyhow::{Context, Result};
 use chrono::{DateTime, TimeDelta, Utc};
 use futures_util::future::{BoxFuture, ready};
-use lorebay_audit::{AUDIT_RETENTION, AuditEntry, AuditGate, AuditQuery, list_audit_entries};
+use lorebay_audit::{AuditEntry, AuditGate, AuditQuery, AuditRetention, list_audit_entries};
 use lorebay_core::{
     ChangeConsumer, Event, EventLog, EventRetentionJob, EventWake, FactsReader, LogConsumerJob,
     Position, moment_facts, read_events,
@@ -18,7 +18,7 @@ use lorebay_jobs::{
     RunnerSettings, RunningJobs,
 };
 use lorebay_testkit::database::{PostgresDatabase, SqliteFile, postgres, sqlite};
-use lorebay_types::{Clock, Secret};
+use lorebay_types::{Clock, Parts, Secret};
 use sea_orm::DatabaseExecutor;
 use sea_orm_migration::{MigrationTrait, MigratorTrait, async_trait};
 use tokio::sync::Notify;
@@ -33,6 +33,8 @@ pub struct FixedGate(pub HashSet<Uuid>);
 pub struct TestDatabase {
     pub database: Database,
     pub options: DatabaseOptions,
+    /// `history.audit_log` as retention runs with it.
+    pub audit_kept: Duration,
     leases: Arc<dyn JobLeases>,
     _guard: DatabaseGuard,
 }
@@ -77,8 +79,12 @@ impl TestDatabase {
     }
 
     pub fn runner_settings(&self) -> RunnerSettings {
+        let mut parts = Parts::default();
+        let mut settings = lorebay_core::Settings::default();
+        settings.audit_kept = self.audit_kept;
+        parts.insert(settings);
         RunnerSettings::builder()
-            .parts(Arc::default())
+            .parts(Arc::new(parts))
             .database(self.database.clone())
             .leases(self.leases.clone())
             .roles(vec![ProcessRole::Work])
@@ -193,6 +199,7 @@ pub async fn test_database() -> Result<TestDatabase> {
     Ok(TestDatabase {
         database,
         options,
+        audit_kept: AuditRetention::default().0,
         leases,
         _guard: guard,
     })
@@ -262,7 +269,7 @@ async fn facts_past_event_and_entry(
 ) -> Result<HashMap<Uuid, BTreeMap<Uuid, String>>> {
     let connection = fixture.database.connection();
     let ids = from_ref(&moment.id);
-    let expires = moment.occurred_at + TimeDelta::from_std(AUDIT_RETENTION)?;
+    let expires = moment.occurred_at + TimeDelta::from_std(fixture.audit_kept)?;
     sweep_events_until(fixture, expires - TimeDelta::days(1), async || {
         read_events(connection, Position::START, 10)
             .await

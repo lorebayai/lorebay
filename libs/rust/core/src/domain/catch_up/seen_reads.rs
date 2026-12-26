@@ -3,9 +3,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::slice::from_ref;
 
 use crate::domain::previews::browser_only_refusal;
-use chrono::{DateTime, TimeDelta, Utc};
+use chrono::{DateTime, Utc};
 use lorebay_messages::message;
 use lorebay_storage::{ErasureCause, Scope, ScopeKind, covering_tombstones};
+use lorebay_types::{Reference, is_id_shaped};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{Cond, Expr, ExprTrait, Order};
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Select};
@@ -27,7 +28,7 @@ use crate::domain::{
     space_access::read_operation_allowed, stored::require_stored_id, tasks::task_in_space,
 };
 use crate::entity::{change_card as card, indexed_change as change, last_look, space};
-use crate::repository::{SpaceSlugRepository, TaskRepository};
+use crate::repository::{SpaceRepository, SpaceSlugRepository, TaskRepository};
 use crate::{
     ActorChannel, CallTarget, Caller, LibraryState, OperationHandle, TargetKind, TaskAccessError,
     TaskError, encode_task_id, messages,
@@ -36,7 +37,6 @@ use change::Column as C;
 
 pub const SEEN_STATE_SURFACE: lorebay_types::Surface = lorebay_types::Surface("seen_state");
 pub(super) const OPERATION: &str = "get_since_you_looked";
-pub(super) const HORIZON: TimeDelta = TimeDelta::days(14);
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SeenMutes {
@@ -268,7 +268,7 @@ pub async fn get_since_you_looked(
             let mut spaces = match &read {
                 SeenRead::ChangedSpaces { .. } => Vec::new(),
                 SeenRead::Counts { spaces, .. } if !spaces.is_empty() => {
-                    let ids = resolve_space_slugs(&access, spaces).await?;
+                    let ids = resolve_spaces(&access, spaces).await?;
                     access.spaces(&filters, OPERATION, Some(&ids)).await?
                 }
                 _ => access.spaces(&filters, OPERATION, None).await?,
@@ -294,15 +294,30 @@ pub async fn get_since_you_looked(
     Ok(result)
 }
 
-async fn resolve_space_slugs(
+async fn resolve_spaces(
     access: &FeedAccess<'_>,
-    slugs: &[String],
+    references: &[String],
 ) -> Result<HashSet<Uuid>, FeedError> {
-    let slugs = slugs.iter().cloned().collect::<BTreeSet<_>>();
-    let slugs = slugs.into_iter().collect::<Vec<_>>();
-    let repo = SpaceSlugRepository::builder().connection(access.tx).build();
+    let unique = references.iter().cloned().collect::<BTreeSet<_>>();
+    let (mut id_tokens, mut slug_tokens) = (Vec::new(), Vec::new());
+    for value in unique {
+        match Reference::parse(&value) {
+            Reference::Id(id) => id_tokens.push(id.to_string()),
+            Reference::Name(name) if is_id_shaped(name) => return Err(FeedError::NotFound),
+            Reference::Name(_) => slug_tokens.push(value),
+        }
+    }
     let mut ids = HashSet::new();
-    for chunk in slugs.chunks(BATCH as usize) {
+    let spaces = SpaceRepository::builder().connection(access.tx).build();
+    for chunk in id_tokens.chunks(BATCH as usize) {
+        let rows = spaces.live_by_ids(chunk.to_vec()).await?;
+        if rows.len() != chunk.len() || rows.iter().any(|row| row.tenant_id != access.tenant) {
+            return Err(FeedError::NotFound);
+        }
+        ids.extend(rows.into_iter().map(|row| row.id));
+    }
+    let repo = SpaceSlugRepository::builder().connection(access.tx).build();
+    for chunk in slug_tokens.chunks(BATCH as usize) {
         let rows = repo.by_slugs(&access.caller.tenant_id, chunk).await?;
         if rows.len() != chunk.len() {
             return Err(FeedError::NotFound);
@@ -357,6 +372,11 @@ pub(super) enum Scan {
 }
 
 impl Reader<'_> {
+    /// The oldest change "what changed since" still reaches, `history.catch_up` ago.
+    pub(super) fn caught_up_from(&self) -> DateTimeWithTimeZone {
+        (self.now - self.access.state.settings().core.catch_up).fixed_offset()
+    }
+
     async fn read(
         &self,
         handle: OperationHandle<'_>,
@@ -396,7 +416,7 @@ impl Reader<'_> {
     ) -> Option<Select<change::Entity>> {
         let mut query = readable_changes(self.access.tenant, cards, self.filters, from_ref(space))
             .filter(C::SpaceId.eq(space.identity.id))
-            .filter(C::EventTime.gte((self.now - HORIZON).fixed_offset()))
+            .filter(C::EventTime.gte(self.caught_up_from()))
             .filter(self.window_candidates(space, cards, mode, &extra))
             .filter(extra)
             .select_only()
@@ -884,7 +904,7 @@ impl Reader<'_> {
         let last_looked_at = if space.joined_at.is_some() {
             last_look::Entity::find_by_id((self.access.tenant, self.person, task_id))
                 .filter(last_look::Column::SpaceId.eq(space_id))
-                .filter(last_look::Column::LookedAt.gte((self.now - HORIZON).fixed_offset()))
+                .filter(last_look::Column::LookedAt.gte(self.caught_up_from()))
                 .one(self.access.tx)
                 .await?
                 .map(|row| wire_time(row.looked_at.with_timezone(&Utc)))

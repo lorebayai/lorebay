@@ -49,7 +49,8 @@ use super::task_links::{
 use super::task_marks::{add_agent_marks, checkpoint_slot, read_slots, summary_slots};
 use super::task_result_sections::ResultSection;
 use super::task_results::{
-    checkpoint_results, delete_results_for_task, hydrate_task_results, result_page, snapshot_draft,
+    checkpoint_results, delete_results_for_task, filter_task_files, hydrate_task_results,
+    result_page, snapshot_draft,
 };
 use super::task_review::{TaskReviewContext, TaskReviewState, apply_task_review, used_by_name};
 use super::task_state::change_state;
@@ -2275,7 +2276,7 @@ async fn read_full_task(
         .latest_offer(latest_offer.as_ref())
         .build();
     let names = full_task_names(caller, handle, &task, refs).await?;
-    let space = space_identity(tx, &task.space_id.to_string()).await?;
+    let space = space_identity(handle, &task.space_id.to_string()).await?;
     let files = completed_agent_files(tx, state.settings(), caller, &task).await?;
     let silent_flag =
         waiting_silent_flag(tx, &caller.tenant_id, &task, (now, timers.stalled_after)).await?;
@@ -3056,6 +3057,19 @@ async fn task_with(
     .await?;
     read.preview = preview;
     read.results = results;
+    filter_task_files(
+        (state, caller),
+        handle,
+        &read.space.id,
+        &mut read.files,
+        read.task.result.iter_mut().chain(
+            read.results
+                .iter_mut()
+                .flat_map(|page| &mut page.items)
+                .map(|version| &mut version.result),
+        ),
+    )
+    .await?;
     let slots = read_slots(&mut read);
     add_agent_marks(state, transaction, &caller.tenant_id, slots).await?;
     Ok(read)
@@ -3175,7 +3189,7 @@ pub(super) async fn namespace_task_items(
     let spaces: HashMap<_, _> = SpaceRepository::builder()
         .connection(handle.transaction())
         .build()
-        .identities(&caller.tenant_id, &ids)
+        .identities(&caller.tenant_id, &ids, handle.catalogs())
         .await?;
     let parents = parents_for((state, Some(caller)), handle, &records).await?;
     let goals = goals_for(handle, &records).await?;

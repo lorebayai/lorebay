@@ -4,7 +4,7 @@ use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, ready};
-use lorebay_messages::{Catalogs, Message};
+use lorebay_messages::{Catalogs, Message, Value as MessageValue, message};
 use lorebay_problem::ProblemMembers;
 use sea_orm::sea_query::{Expr, ExprTrait, Query};
 use sea_orm::{
@@ -16,6 +16,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::domain::{live_archived_space, valid_host_reason_code};
+use crate::messages;
 use crate::{
     Caller, OrgRole, RoleChange, SpaceAccessError, SpaceRole, TenantError, WriteOperation,
     active_space_count_in, require_live_tenant,
@@ -405,7 +406,7 @@ pub fn default_entitlements(audit: AuditLog) -> Arc<dyn Entitlements> {
 
 /// The values to store beside a Host's reason `code` to word it again, or `None` where the
 /// reason can't be stored.
-pub(crate) fn host_reason_values(
+pub fn host_reason_values(
     catalogs: &Catalogs,
     code: &str,
     line: &Message,
@@ -630,8 +631,7 @@ async fn space_refusal<C: ConnectionTrait>(
         return Ok(Some(Refusal {
             kind: RefusalKind::Rule,
             code: "access.role_not_allowed",
-            sentence: "Only the people a Server admin names may create spaces on this server."
-                .into(),
+            sentence: message!(messages, "core-access-role-not-allowed-space-creators"),
             members: Default::default(),
         }));
     }
@@ -649,16 +649,13 @@ async fn space_refusal<C: ConnectionTrait>(
     Ok(Some(Refusal {
         kind: RefusalKind::Limit,
         code: "space.limit_reached",
-        sentence: space_limit_sentence(max).into(),
+        sentence: message!(
+            messages,
+            "core-space-limit-reached",
+            max = MessageValue::Count(max)
+        ),
         members: Default::default(),
     }))
-}
-
-fn space_limit_sentence(max: i64) -> String {
-    let spaces = if max == 1 { "space" } else { "spaces" };
-    format!(
-        "This org has reached this server's limit of {max} {spaces}; a Server admin can raise it."
-    )
 }
 
 // server_setting belongs to lorebay-server's schema; naming it here keeps Core off lorebay-server.

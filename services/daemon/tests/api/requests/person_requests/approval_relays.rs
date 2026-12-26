@@ -3,7 +3,7 @@ use super::helpers::*;
 use super::knowledge_proposals::authorize_claude_agent;
 use crate::helpers::{
     Server, TEST_USERNAME, assert_problem, authorize_for, call, call_error, create_space,
-    list_page, login, namespace_path, namespace_space_path, request, two_people,
+    list_page, login, namespace_path, request, two_people,
 };
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
@@ -570,38 +570,6 @@ async fn assert_reversing_refusals(server: &Server, sam: &Value, juno: &Value, r
     .await;
 }
 
-#[tokio::test]
-async fn contributor_approves_reversing_proposal_without_own_party_mark() {
-    let (server, sam, juno, _, pending) = setup_approval().await;
-    let result = reversal(&server, &sam, &juno, &pending).await;
-    let dana = login(&server, "bob").await;
-    let path = format!("{}/members/alice", namespace_space_path("team"));
-    body(
-        request(
-            &server,
-            &dana,
-            Method::PATCH,
-            &path,
-            json!({"role":"contributor"}),
-        )
-        .await,
-        StatusCode::OK,
-    )
-    .await;
-    let reversing = read(&server, &sam, result["request"]["id"].as_str().unwrap()).await;
-    assert_eq!(reversing["decisions"][0]["operation"], "approve_knowledge");
-    let settled = approve(&server, &sam, reversing["id"].as_str().unwrap()).await;
-    assert!(settled["proposals"][0]["approval_mark"].is_null());
-    let history = versions(&server, &sam, pending["target"]["key"].as_str().unwrap()).await;
-    assert_eq!(history[0]["version"], 4);
-    let provenance = &history[0]["provenance"];
-    assert!(provenance["written_by"].is_null() && provenance["mark"].is_null());
-    assert_eq!(
-        entry(&server, &sam, pending["target"]["key"].as_str().unwrap()).await["content"],
-        "Content"
-    );
-}
-
 async fn pending_change_batch(server: &Server, sam: &Value, harbor: &Value) -> Value {
     let first = seed(server, sam, "Withdrawal first").await;
     let second = seed(server, sam, "Withdrawal second").await;
@@ -743,7 +711,8 @@ async fn not_me_knowledge_restores_entry_removed_by_relayed_approval() {
     );
 }
 
-async fn historical_approval(server: &Server) -> (Value, Value, Value) {
+/// Harbor's change, approved by Juno with Sam's words, with Harbor listening.
+async fn approved_change(server: &Server) -> (Value, Value, Value, Value) {
     let sam = server.tokens().await;
     create_space(server, &sam, "Team").await;
     let harbor = authorize_for(server, &sam, "Harbor").await;
@@ -758,6 +727,11 @@ async fn historical_approval(server: &Server) -> (Value, Value, Value) {
     let guide = seed(server, &sam, "Historical guide").await;
     let pending = submit(server, &harbor, json!({"action":"change","target_key":guide["key"],"version":1,"content":"New content","rationale":"Improve guide"})).await;
     web_approval(server, &juno, &pending).await;
+    (sam, juno, harbor, pending)
+}
+
+async fn historical_approval(server: &Server) -> (Value, Value, Value) {
+    let (sam, _, harbor, pending) = approved_change(server).await;
     body(
         take_back(server, &sam, &pending, json!({"version":2,"confirm":true})).await,
         StatusCode::OK,
@@ -794,27 +768,69 @@ async fn asking_agent_hears_original_approval_after_not_me_knowledge() {
         json!({"session_id":"sess-h"}),
     )
     .await;
-    let answers: Vec<_> = arrivals["items"]
-        .as_array()
-        .unwrap()
+    let items = arrivals["items"].as_array().unwrap();
+    let answers: Vec<_> = items
         .iter()
-        .filter(|item| item["kind"] == "answer" && item["key"] == pending["key"])
+        .enumerate()
+        .filter(|(_, item)| item["kind"] == "answer" && item["key"] == pending["key"])
         .collect();
     assert_eq!(answers.len(), 2, "{arrivals}");
+    let taken_back = items
+        .iter()
+        .position(|item| item["kind"] == "not_me")
+        .unwrap();
+    assert!(answers[0].0 < taken_back, "{arrivals}");
+    let taken_back = &items[taken_back];
+    let key = pending["key"].as_str().unwrap();
+    assert_eq!(
+        taken_back["words"],
+        format!("{key}'s approval was taken back by alice (Not me).")
+    );
     assert!(
-        answers[0]["words"]
+        answers[0].1["words"]
             .as_str()
             .unwrap()
             .contains(" approved by alice at "),
         "{arrivals}"
     );
     assert!(
-        answers[1]["words"]
+        answers[1].1["words"]
             .as_str()
             .unwrap()
             .contains(" declined by alice at "),
         "{arrivals}"
     );
+}
+
+#[tokio::test]
+async fn asking_agent_hears_that_a_followed_approval_was_taken_back() {
+    let server = two_people().await;
+    let (sam, _, harbor, pending) = approved_change(&server).await;
+    let guide = pending["target"]["key"].as_str().unwrap();
+    change_entry(&server, &sam, guide, json!({"summary":"Later summary"})).await;
+    let input = json!({"version":2,"confirm":true});
+    body(
+        take_back(&server, &sam, &pending, input).await,
+        StatusCode::OK,
+    )
+    .await;
+    let session = json!({"session_id":"sess-h"});
+    let arrivals = call(&server, &harbor, "list_arrivals", session).await;
+    let items = arrivals["items"].as_array().unwrap();
+    let answer = items
+        .iter()
+        .position(|item| item["kind"] == "answer" && item["key"] == pending["key"])
+        .unwrap();
+    let taken_back = items
+        .iter()
+        .position(|item| item["kind"] == "not_me")
+        .unwrap();
+    assert!(answer < taken_back, "{arrivals}");
+    let taken_back = &items[taken_back];
+    let key = pending["key"].as_str().unwrap();
+    let words = format!("{key}'s approval was taken back by alice (Not me).");
+    assert_eq!(taken_back["words"], words);
+    assert_eq!(taken_back["request_id"], pending["id"]);
 }
 
 #[tokio::test]

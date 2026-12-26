@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::collections::BTreeSet;
+use std::time::Duration;
 
 use rmcp::model::{JsonObject, Tool};
 use serde::de::DeserializeOwned;
@@ -20,12 +21,12 @@ use lorebay_core::{
     TaskResultDraft, TaskResultInput, TaskReturnTag, TaskState, TaskStateError, TaskTitle,
     VerifiedAgentOutcome, VerifiedItemInput, VerifyTaskInput, WriteOperation, decode_task_id,
 };
-use lorebay_http::{ApiTime, DEFAULT_PAGE_LIMIT, IdempotencyKey, KeyedWrite};
+use lorebay_http::{ApiTime, DEFAULT_PAGE_LIMIT, KeyedWrite};
 use lorebay_problem::InvalidField;
 
 use crate::catalog::ToolName;
 use crate::error::ToolError;
-use crate::idempotency::{WriteCall, keyed_write, take_key};
+use crate::idempotency::{WriteCall, keyed_write, rekey_verified_item, take_key};
 use crate::registry::{RegisteredTool, ToolHandler};
 use crate::times;
 
@@ -91,10 +92,10 @@ impl Arguments {
         caller: &Caller,
         tool: &Tool,
         values: Option<JsonObject>,
-        resolved_space: Option<String>,
+        (resolved_space, kept): (Option<String>, Duration),
     ) -> Result<Self, ToolError> {
         let mut values = values.unwrap_or_default();
-        let key = take_key(tool, &mut values)?;
+        let key = take_key(tool, &mut values, kept)?;
         let keyed = key
             .map(|key| keyed_write(caller, tool, key, &values, resolved_space.as_deref()))
             .transpose()?;
@@ -110,6 +111,22 @@ impl Arguments {
             Some(space) => Ok(space.clone()),
             None => self.id("space_id"),
         }
+    }
+
+    pub fn is_keyed(&self) -> bool {
+        self.keyed.is_some()
+    }
+
+    pub fn pin_verified_item(&mut self, item_id: Uuid) -> Result<(), ToolError> {
+        if let Some(keyed) = &self.keyed {
+            self.keyed = Some(rekey_verified_item(
+                keyed,
+                &self.values,
+                self.resolved_space.as_deref(),
+                item_id,
+            )?);
+        }
+        Ok(())
     }
 
     pub fn write_call<'a>(
@@ -1122,7 +1139,7 @@ fn argument_error(name: &str, value: &Value, schema: &Value) -> Option<String> {
     if name == "idempotency_key"
         && !value
             .as_str()
-            .is_some_and(|key| IdempotencyKey::parse_any(key).is_some())
+            .is_some_and(|key| Uuid::parse_str(key).is_ok())
     {
         return Some(format!("`{name}` must be a UUID."));
     }

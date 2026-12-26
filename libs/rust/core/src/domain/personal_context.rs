@@ -3,7 +3,7 @@ use std::fmt::Write as _;
 
 use chrono::Utc;
 use lorebay_http::ApiTime;
-use lorebay_messages::{Catalogs, Message, Value, message};
+use lorebay_messages::{Catalogs, Locale, Message, Value, message};
 use lorebay_storage::{
     ErasureRegistry, PurgeClass, Scope, ScopeKind, StorageError, covering_tombstones,
 };
@@ -95,8 +95,8 @@ pub enum PersonalContextError {
     ConfirmRequired(PersonalContextDeletePreview),
     #[error(transparent)]
     Database(#[from] DbErr),
-    #[error("{detail}")]
-    Held { detail: String, reason: String },
+    #[error("{}", detail.english())]
+    Held { detail: Message, reason: String },
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
     #[error(transparent)]
@@ -192,7 +192,7 @@ pub struct PersonalContextSharePreview {
 #[builder(field_defaults(setter(into)))]
 pub struct GetPersonalContextResult {
     pub approved_by: Option<PersonalContextApprover>,
-    pub disclosure: &'static str,
+    pub disclosure: String,
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub proposals: Option<Vec<PersonalContextProposal>>,
@@ -269,7 +269,7 @@ pub struct ProposePersonalContextInput {
 #[builder(field_defaults(setter(into)))]
 pub struct ProposePersonalContextResult {
     pub current_text: Option<String>,
-    pub disclosure: &'static str,
+    pub disclosure: String,
     pub outcome: &'static str,
     pub proposal: PersonalContextProposal,
     pub removed: Vec<RemovedTextItem>,
@@ -324,7 +324,7 @@ impl PersonalContextError {
                 )
             }
             Self::Database(_) | Self::Internal(_) => Message::default(),
-            Self::Held { .. } => self.to_string().into(),
+            Self::Held { detail, .. } => detail.clone(),
             Self::Knowledge(error) => error.message(),
             Self::NotFound => message!(messages, "core-not-found-generic"),
             Self::PathTaken { path } => message!(
@@ -427,6 +427,13 @@ impl From<PersonalContextError> for SpaceError {
             other => Self::Internal(anyhow::Error::new(other)),
         }
     }
+}
+
+/// The save disclosure in the person's language, with the English catalog as fallback.
+pub fn personal_context_disclosure(locale: Locale) -> String {
+    message!(messages, "personal-context-save-disclosure")
+        .render(&locale)
+        .unwrap_or_default()
 }
 
 /// Rejects the exact ten person/owner/author/destination selector keys defined by the Personal context contract.
@@ -988,7 +995,7 @@ async fn read_personal_context_in(
     };
     Ok(GetPersonalContextResult {
         approved_by,
-        disclosure: PERSONAL_CONTEXT_DISCLOSURE,
+        disclosure: personal_context_disclosure(Locale::ENGLISH),
         proposals,
         revision: current_revision.to_string(),
         space_name: authorized.space.name,
@@ -1297,7 +1304,7 @@ async fn apply_propose_personal_context(
     write.finish_without_record();
     Ok(ProposePersonalContextResult {
         current_text,
-        disclosure: PERSONAL_CONTEXT_DISCLOSURE,
+        disclosure: personal_context_disclosure(Locale::ENGLISH),
         outcome: "done",
         proposal,
         removed: sanitized.removed,

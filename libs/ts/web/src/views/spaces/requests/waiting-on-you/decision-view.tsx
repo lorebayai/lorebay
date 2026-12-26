@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Button, type ButtonProps } from "@lorebay/ui/button";
 import { CheckPip, CheckPipsTrack } from "@lorebay/ui/check-pips";
 import { DialogFooter } from "@lorebay/ui/dialog";
@@ -527,6 +528,7 @@ export function DecisionActions({
   editorKeys?: Readonly<Record<string, string>>;
   children?: SplitDecisionLayout;
 }) {
+  const t = useTranslations();
   const base = useContext(FrameWebBase);
   const [writing, setWriting] = useState(initialForm ?? -1);
   const buttons = useRef<HTMLElement>(null);
@@ -629,8 +631,12 @@ export function DecisionActions({
       : 0;
     const meta = (
       <>
-        {review && (
-          <p className={css.evidence}>Tested · {review.verified_count}</p>
+        {review?.verified_count.trim() && (
+          <p className={css.evidence}>
+            {t("web.requests.decisionView.reviewTested", {
+              count: review.verified_count,
+            })}
+          </p>
         )}
         {hidden > 0 && (
           <p className={css.evidence}>

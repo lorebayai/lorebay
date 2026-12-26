@@ -47,7 +47,7 @@ notifications.unsubscribe_token_invalid` when unaccepted), and `openapi()`
 describes all six operations. `state(parts)` reads Config, `EmailSettings`,
 `LiveBus`, `RecipientDirectory` and `Bases`. `find_update` finds canonical codes
 across namespaces; check access before exposing updates. Render in
-`RenderContext` with `with_moment_facts`, zone, gates, email, web base and slugs.
+`RenderContext` with `with_moment_facts`, zone, gates, email and web base.
 
 Use `mark_read` and `mark_unread` with account, update IDs and bus. Read and set
 Digest and Waiting on You with `notification_preferences` and
@@ -58,9 +58,9 @@ defaults for active accounts. Codes use lowercase `up_` + 4–8 Crockford base32
 characters (`parse_update_code` normalizes whitespace, optional prefix, case and
 `o`/`i`/`l`).
 
-`NotificationRetentionJob` expires 90-day updates, clears read state, holds
-codes 90+ days, prunes old intents, removes auth's previous addresses after active
-intake, and registers `retention_rules` and `purge_functions` with storage.
+`NotificationRetentionJob` expires updates, holds codes and prunes old intents
+by `NotificationHistory`, clears read state, removes auth's previous addresses
+after active intake, and registers `retention_rules` and `purge_functions`.
 
 Run the checks from the repository root; Postgres integration needs Docker. The
 last two commands regenerate and check `entity-tables.txt`'s entities after

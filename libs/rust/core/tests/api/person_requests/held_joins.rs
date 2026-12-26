@@ -17,7 +17,7 @@ use lorebay_core::{
 };
 use lorebay_jobs::{InProcessLeases, JobLeases, JobRunner, ProcessRole, RunnerSettings};
 use lorebay_messages::message;
-use lorebay_storage::{ErasureRegistry, Root};
+use lorebay_storage::{DeletionLate, ErasureRegistry, Root};
 use lorebay_types::SystemClock;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, LockBehavior, LockType, Query};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, TransactionTrait};
@@ -1395,6 +1395,7 @@ async fn held_join_org_removed(fixture: &Fixture) -> anyhow::Result<()> {
         registry.clone(),
         Root::new("lorebay")?,
         Arc::new(SystemClock),
+        DeletionLate::default(),
     );
     let settings = RunnerSettings::builder()
         .database(fixture.runtime.clone())
@@ -1993,7 +1994,7 @@ async fn person_and_server_race(fixture: &Fixture, server_first: bool) -> anyhow
 }
 
 #[tokio::test]
-async fn approve_host_request_admits_agent_to_original_space_when_its_slug_was_reused() {
+async fn approve_host_request_admits_agent_to_original_space_after_rename() {
     with_postgres(async |fixture| reused_slug(fixture).await.unwrap()).await;
     with_sqlite(async |fixture, _| reused_slug(fixture).await.unwrap()).await;
 }
@@ -2008,7 +2009,10 @@ async fn reused_slug(fixture: &Fixture) -> anyhow::Result<()> {
     rig.state
         .run_write(async |write| change_space(write, owner, "ops", renamed).await)
         .await?;
-    create_space_as_owner(&rig.state, owner, NewSpace::new("Ops".into(), None)?).await?;
+    assert!(matches!(
+        create_space_as_owner(&rig.state, owner, NewSpace::new("Ops".into(), None)?).await,
+        Err(lorebay_core::SpaceError::SlugTaken { ref slug, .. }) if slug == "ops"
+    ));
 
     let request = Uuid::parse_str(&request)?;
     server_approves(&rig.state, &owner.tenant_id, request).await?;
@@ -2018,6 +2022,8 @@ async fn reused_slug(fixture: &Fixture) -> anyhow::Result<()> {
     assert_eq!(admissions.len(), 1);
     assert_eq!(admissions[0].space_id, original.id);
     assert_eq!(admissions[0].state, "active");
+    let retained = read_space(&rig.state, owner, "ops").await?;
+    assert_eq!(retained.id, original.id);
     Ok(())
 }
 

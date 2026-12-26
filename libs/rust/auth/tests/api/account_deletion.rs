@@ -30,15 +30,15 @@ use lorebay_core::{
     person_by_id, read_space, resolve_tenant, set_goal, set_personal_context, tenants_by_id,
 };
 use lorebay_http::{
-    IdempotencyCaller, IdempotencyKey, KeyedWrite, ListenerKind, RequestDigest, RouteCall,
-    TargetNamespace,
+    DEFAULT_WRITE_REPLAY, IdempotencyCaller, IdempotencyKey, KeyedWrite, ListenerKind,
+    RequestDigest, RouteCall, TargetNamespace,
 };
 use lorebay_jobs::{JobRunner, RunningJobs};
 use lorebay_messages::{Message, message};
 use lorebay_problem::ProblemMembers;
 use lorebay_storage::{
-    ErasureCause, KeyProvider, PurgeClass, Root, Scope, ScopeKeys, ScopeKind, covering_tombstones,
-    reapply_journal,
+    DeletionLate, ErasureCause, KeyProvider, PurgeClass, Root, Scope, ScopeKeys, ScopeKind,
+    covering_tombstones, reapply_journal,
 };
 use lorebay_types::{Parts, sha256_hex};
 use sea_orm::sea_query::{Alias, Cond, Expr, ExprTrait, LockType, Query};
@@ -1090,6 +1090,7 @@ async fn assert_account_marks_purged(
         registry,
         lorebay_storage::Root::new("lorebay")?,
         harness.clock.clone(),
+        DeletionLate::default(),
     );
     let runner =
         lorebay_jobs::JobRunner::start(db.runner_settings(harness.parts.clone()), jobs).await?;
@@ -1327,7 +1328,10 @@ async fn export_whole_org(state: &AuthState, login: &str) -> Result<(Caller, Uui
         .build();
     let keyed = KeyedWrite::builder()
         .caller(IdempotencyCaller::Account(account))
-        .key(IdempotencyKey::parse(&Uuid::now_v7().to_string()).context("key")?)
+        .key(
+            IdempotencyKey::parse(&Uuid::now_v7().to_string(), DEFAULT_WRITE_REPLAY)
+                .context("key")?,
+        )
         .digest(RequestDigest::route_only(&call)?)
         .call(call)
         .received_at(SystemTime::now())

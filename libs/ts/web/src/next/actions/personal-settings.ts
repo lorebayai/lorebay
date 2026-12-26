@@ -440,11 +440,17 @@ export async function changePasswordAction(raw: {
         (result.code === "validation.failed" ||
           result.code === "password.unchanged"));
     if (!keepForRetry) clearResume();
+    const errorIsRule =
+      !storeMode.hosted &&
+      result.code === "validation.failed" &&
+      result.fieldErrors?.some(({ field }) => field === "password") === true &&
+      Array.from(password.normalize("NFKC")).length < 12;
     return {
       ok: false,
       code: result.code,
       detail: result.fieldErrors?.[0]?.detail ?? result.detail,
       messageKey: result.messageKey ?? refusalKey,
+      ...(errorIsRule && { errorIsRule: true }),
     };
   }
   if ("done" in result.value) {

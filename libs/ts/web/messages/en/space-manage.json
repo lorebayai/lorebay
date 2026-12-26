@@ -28,40 +28,6 @@
     "requestsPassingOn": "{count, plural, one {# open request passing on} other {# open requests passing on}}",
     "requestsFallback": "Requests they can’t decide pass to someone who can."
   },
-  "spaceExport": {
-    "label": "Export",
-    "idle": "One ZIP file of this space’s Knowledge, goals, tasks and files.",
-    "action": "Export…",
-    "download": "Download",
-    "dialogTitle": "Export {name}?",
-    "dialogDescription": "One ZIP file of this space’s Knowledge, goals, tasks and files.",
-    "dialogNote": "You may be asked to sign in again to start the export. Follow its progress here, and sign in again to download it when it’s ready.",
-    "dialogReplaceNote": "The new export takes the place of the one that’s ready on this page.",
-    "dialogConfirm": "Start the export",
-    "dialogCancel": "Cancel",
-    "running": "Preparing the export…",
-    "runningProgress": "Preparing the export… {done} of {total}",
-    "runningHint": "You can leave this page and come back when it’s ready.",
-    "progressLabel": "Export progress",
-    "refreshError": "Couldn’t refresh progress. Trying again…",
-    "ready": "Ready",
-    "readyWithSize": "Ready · {size}",
-    "readyUntil": "Ready · Until {expires}",
-    "readyWithSizeUntil": "Ready · {size} · Until {expires}",
-    "readyHint": "You may be asked to sign in again to download it.",
-    "expired": "The last export has expired.",
-    "expiredHint": "Start a new one for a fresh copy.",
-    "failed": "The last export didn’t finish.",
-    "failedHint": "Start a new one to try again.",
-    "voided": "Content was removed since the last export was made.",
-    "voidedHint": "Start a new one for a fresh copy.",
-    "conflictFallback": "Another export of this space is already running.",
-    "conflictHint": "Try again once it finishes.",
-    "differentAccount": "You signed in as a different account. Start the export again from this account.",
-    "freshSignInFailed": "A fresh sign-in is still required to start this export. Try again.",
-    "unavailable": "{brand} couldn’t get the result of this export. Try again.",
-    "settingsUnavailable": "This space’s settings are unavailable."
-  },
   "settings": {
     "nameChanged": "Another change renamed this space. Showing the saved name."
   },
@@ -83,7 +49,7 @@
     "searchLabel": "Name or username"
   },
   "membersData": {
-    "readOnlyCapReason": "{first} is read-only in {organization}, so {role} is the only role available.",
+    "readOnlyCapReason": "\u2068{name}\u2069 is read-only in \u2068{organization}\u2069, so {role} is the only role available.",
     "setByCapReason": "set by {setBy}",
     "capNote": "{role} is the highest role available, set by {setBy}.",
     "goalLosesAgent": "{count, plural, one {# goal loses its agent} other {# goals lose their agent}}",
@@ -122,8 +88,6 @@
     "choosePerson": "Choose a person",
     "alreadyInSpace": "<bdi>{name}</bdi> is already in this space.",
     "notInOrg": "<bdi>{name}</bdi> is not in <bdi>{org}</bdi>.",
-    "readOnlyInOrg": "<bdi>{name}</bdi> is read-only in <bdi>{org}</bdi>, so {role} is the only role available.",
-    "viewerCapNote": "{role} is the only role available, set by <bdi>{setBy}</bdi>.",
     "highestCapNote": "{role} is the highest role available, set by <bdi>{setBy}</bdi>."
   },
   "removeSomeone": {
@@ -316,7 +280,7 @@
     "spaceName": "Space name",
     "address": "Address",
     "editAddress": "Edit Address",
-    "addressHint": "Old links work until another space takes the name.",
+    "addressHint": "Old links keep working while the space exists.",
     "about": "About",
     "editAbout": "Edit About",
     "addLine": "Add a line…",

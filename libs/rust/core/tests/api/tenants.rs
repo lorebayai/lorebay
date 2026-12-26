@@ -36,6 +36,7 @@ use lorebay_core::{
     tenants_by_id, tenants_by_slug, tenants_without_creator, write_once,
 };
 use lorebay_http::RecordedOutcome;
+use lorebay_messages::{Value as MessageValue, message};
 use lorebay_storage::{ErasureCause, PurgeClass, Scope, ScopeKind, covering_tombstones};
 use lorebay_types::RESERVED_WORDS;
 use sea_orm::sea_query::{Alias, ColumnDef, Expr, ExprTrait, Func, Query, Table};
@@ -50,6 +51,7 @@ use uuid::Uuid;
 
 use super::agent_file_stores::erase_storage_scope;
 use super::agent_file_stores::support::FixedClock;
+use super::helpers::messages as hold_messages;
 use super::helpers::{
     FIRST_TENANT_ID, Fixture, Gates, OTHER_TENANT_ID, PERSON_ID, Pause, Records, SECOND_TENANT_ID,
     SPACE, TENANT_ID, TIMEOUT, change_space_member_role, new_space, next_pid, now_millis,
@@ -3858,7 +3860,11 @@ async fn check_person_join_state(
     ] {
         let hold = lorebay_core::SpaceHoldInput::builder()
             .reason("review_required")
-            .sentence(sentence)
+            .sentence(message!(
+                hold_messages,
+                "review-required",
+                sentence = MessageValue::Text(sentence.into())
+            ))
             .build();
         change_space_hold(state, &owner.tenant_id, scope, Some(hold)).await?;
         for caller in [member, &outsider] {
@@ -4103,7 +4109,7 @@ async fn check_add_member_asks(fixture: &Fixture) -> anyhow::Result<()> {
     preview_add_member(&state_with(false), &stale, &space.slug, &id, None).await?;
     let custom = state_with(true);
     let before = persisted_event_count(&fixture.database).await?;
-    let added = add_space_member(&custom, &owner, &space.slug, UUID_USERNAME, None).await?;
+    let added = add_space_member(&custom, &owner, &space.slug, &id, None).await?;
     assert!(added.added, "a stale default role restarts the admission");
     assert_eq!(added.member.role, SpaceRole::Admin);
     assert_eq!(
@@ -4131,7 +4137,7 @@ async fn check_member_reactivation(
     assert_eq!(persisted_event_count(&fixture.database).await?, prior);
     let confirmation = RemovalConfirmation::Confirmed;
     let base = &fixture.state;
-    remove_space_member(base, owner, space, UUID_USERNAME, confirmation).await?;
+    remove_space_member(base, owner, space, person, confirmation).await?;
     let prior = persisted_event_count(&fixture.database).await?;
     recorder.refuse.store(true, Ordering::SeqCst);
     let outcome = add_space_member(state, owner, space, person, SpaceRole::Viewer).await;

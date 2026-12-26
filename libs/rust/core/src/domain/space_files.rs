@@ -2,7 +2,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::slice::from_ref;
 
 use chrono::{DateTime, FixedOffset};
-use lorebay_storage::{Scope, ScopeKind, covering_tombstones};
+use lorebay_storage::{Scope, ScopeKind, Tombstone, covering_tombstones};
 use lorebay_types::{CursorBinding, SortKey, sha256_hex};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr};
 use serde::Serialize;
@@ -14,7 +14,7 @@ use super::AgentMark;
 use super::agent_file_stores::{file_scopes, read_file_detail, read_file_text, version_scopes};
 use super::agent_files::{file_agent, link_person_names, path_file};
 use super::agent_names::{agent_name, agent_names_for_caller};
-use super::file_gone::{erased_values, gone_code, gone_line};
+use super::file_gone::{erased_values, gone_code, gone_line, tombstone_rank};
 use super::file_scan::classify_file_kind;
 use super::id::{decode_task_id, encode_task_id};
 use super::key::{ItemRef, KeyKind, format_key};
@@ -321,7 +321,11 @@ pub(super) async fn file_detail(
     file: space_agent_file::Model,
     version: Option<&space_agent_file_version::Model>,
 ) -> Result<AgentFileDetail, AgentFileError> {
-    let identity = space_identity(tx, &file.space_id.to_string()).await?;
+    let identity = space_identity(
+        OperationHandle::Read(tx, &state.settings().catalogs),
+        &file.space_id.to_string(),
+    )
+    .await?;
     let task = TaskRepository::builder()
         .connection(tx)
         .build()
@@ -579,7 +583,7 @@ async fn list_task_file_page(
         .await?
         .filter(|task| task.space_id == authorized.space.id)
         .ok_or(AgentFileError::NotFound)?;
-    let identity = authorized.identity(handle.transaction()).await?;
+    let identity = authorized.identity(handle).await?;
     let space = authorized.space.id.to_string();
     let mut files = AgentFileRepository::builder()
         .connection(handle.transaction())
@@ -653,7 +657,7 @@ async fn list_file_page(
     read: FileRead<'_>,
 ) -> Result<Page<TaskFileGroup>, AgentFileError> {
     let authorized = check_space(OperationAccess::Read(handle), caller, space, READ_ROLES).await?;
-    let identity = authorized.identity(handle.transaction()).await?;
+    let identity = authorized.identity(handle).await?;
     let space = authorized.space.id.to_string();
     let repository = AgentFileRepository::builder()
         .connection(handle.transaction())
@@ -767,19 +771,24 @@ impl FileVisibility {
         scopes: impl IntoIterator<Item = Scope>,
     ) -> Result<HashMap<Scope, (&'static str, DateTime<FixedOffset>)>, DbErr> {
         let scopes = scopes.into_iter().collect::<Vec<_>>();
-        let mut covered = HashMap::new();
+        let mut best: HashMap<Scope, Tombstone> = HashMap::new();
         for group in scopes.chunks(RESULT_BATCH) {
             for tombstone in covering_tombstones(tx, group)
                 .await
                 .map_err(tombstone_read_error)?
             {
-                covered.insert(
-                    tombstone.scope,
-                    (gone_code(tombstone.cause), tombstone.created_at),
-                );
+                let replace = best.get(&tombstone.scope).is_none_or(|current| {
+                    tombstone_rank(tombstone.cause) < tombstone_rank(current.cause)
+                });
+                if replace {
+                    best.insert(tombstone.scope, tombstone);
+                }
             }
         }
-        Ok(covered)
+        Ok(best
+            .into_iter()
+            .map(|(scope, tombstone)| (scope, (gone_code(tombstone.cause), tombstone.created_at)))
+            .collect())
     }
 
     pub(super) fn version(&self, file: Uuid) -> Option<&space_agent_file_version::Model> {

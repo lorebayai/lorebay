@@ -2,6 +2,7 @@
 
 import { Avatar, AvatarFallback, AvatarImage } from "@lorebay/ui/avatar";
 import { Button } from "@lorebay/ui/button";
+import { useTranslations } from "#translator";
 import { useId, useState } from "react";
 import {
   AccountAlert,
@@ -52,6 +53,7 @@ export function FreshSignInView({
   onSubmit,
   onProvider,
 }: FreshSignInViewProps) {
+  const t = useTranslations();
   const id = useId();
   const [password, setPassword] = useState(initialPassword);
   const [code, setCode] = useState("");
@@ -74,15 +76,15 @@ export function FreshSignInView({
           type="submit"
           form={id}
           loading={busy === "submit"}
-          loadingLabel="Signing in…"
+          loadingLabel={t("web.account.freshSignIn.loading")}
           disabled={blocked}
         >
-          {confirmation?.label ?? "Sign in"}
+          {confirmation?.label ?? t("web.account.freshSignIn.submit")}
         </Button>
       }
       secondaryAction={
         <Button size="lg" disabled={busy !== undefined} onClick={onCancel}>
-          Cancel
+          {t("web.account.freshSignIn.cancel")}
         </Button>
       }
     >
@@ -92,8 +94,12 @@ export function FreshSignInView({
           <AvatarFallback>{person.initial}</AvatarFallback>
         </Avatar>
         <span className={styles.identity}>
-          <strong>{person.name}</strong>
-          <span>{person.email}</span>
+          <strong>
+            <bdi>{person.name}</bdi>
+          </strong>
+          <span>
+            <bdi>{person.email}</bdi>
+          </span>
         </span>
       </div>
       <AccountProviders
@@ -120,7 +126,7 @@ export function FreshSignInView({
         }}
       >
         <AccountPasswordField
-          label="Password"
+          label={t("web.account.freshSignIn.passwordLabel")}
           autoComplete="current-password"
           value={password}
           onChange={setPassword}
@@ -129,7 +135,7 @@ export function FreshSignInView({
         />
         {confirmation?.codeRequired && (
           <AccountTextField
-            label="Two-step code"
+            label={t("web.account.freshSignIn.codeLabel")}
             name="code"
             value={code}
             autoComplete="one-time-code"

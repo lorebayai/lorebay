@@ -5,6 +5,7 @@ import audit from "./audit.json";
 import catchUp from "./catch-up.json";
 import comments from "./comments.json";
 import connectAi from "./connect-ai.json";
+import dataExport from "./data-export.json";
 import files from "./files.json";
 import goalOutlines from "./goal-outlines.json";
 import goalPages from "./goal-pages.json";
@@ -14,6 +15,7 @@ import knowledge from "./knowledge.json";
 import library from "./library.json";
 import outlines from "./outlines.json";
 import people from "./people.json";
+import requestStepUp from "./request-step-up.json";
 import requests from "./requests.json";
 import shell from "./shell.json";
 import spaceManage from "./space-manage.json";
@@ -29,6 +31,7 @@ export default {
   catchUp,
   comments,
   connectAi,
+  dataExport,
   files,
   goalOutlines,
   goalPages,
@@ -38,6 +41,7 @@ export default {
   library,
   outlines,
   people,
+  requestStepUp,
   requests,
   shell,
   spaceManage,

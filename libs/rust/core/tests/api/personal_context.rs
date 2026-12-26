@@ -22,8 +22,8 @@ use lorebay_core::{
     validate_personal_context_selectors, write_once,
 };
 use lorebay_http::{
-    DatabaseRateLimitStore, IdempotencyCaller, IdempotencyKey, KeyedWrite, RecordedOutcome,
-    RequestDigest, RouteCall,
+    DEFAULT_WRITE_REPLAY, DatabaseRateLimitStore, IdempotencyCaller, IdempotencyKey, KeyedWrite,
+    RecordedOutcome, RequestDigest, RouteCall,
 };
 use lorebay_problem::ExitCodes;
 use lorebay_storage::BlobStore;
@@ -463,7 +463,7 @@ async fn assert_proposal_and_error_contracts(h: &Harness) {
         "This private proposal doesn't exist or you don't have access."
     );
     let held_problem = PersonalContextError::Held {
-        detail: "Space is held.".to_owned(),
+        detail: "Space is held.".into(),
         reason: "quota".to_owned(),
     }
     .problem()
@@ -1299,7 +1299,7 @@ async fn replay_journals_missed_erasure(fixture: &Fixture) {
         .build();
     let keyed = KeyedWrite::builder()
         .caller(IdempotencyCaller::Agent(h.agent_id))
-        .key(IdempotencyKey::parse_any(&Uuid::now_v7().to_string()).unwrap())
+        .key(IdempotencyKey::parse_any(&Uuid::now_v7().to_string(), DEFAULT_WRITE_REPLAY).unwrap())
         .call(route.clone())
         .digest(RequestDigest::route_only(&route).unwrap())
         .received_at(SystemTime::now())

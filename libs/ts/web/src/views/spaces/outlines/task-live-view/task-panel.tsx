@@ -72,6 +72,11 @@ export function useTaskLiveLookup(scene: TaskLiveScene) {
         const previous = latestMap.get(record.id);
         if (!previous || previous.record.revision <= record.revision)
           latestMap.set(record.id, item);
+        if (record.testId && record.testId !== record.id) {
+          const previousTest = latestMap.get(record.testId);
+          if (!previousTest || previousTest.record.revision <= record.revision)
+            latestMap.set(record.testId, item);
+        }
       }
     }
     return { records: recordMap, latest: latestMap };

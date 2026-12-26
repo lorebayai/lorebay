@@ -1,6 +1,6 @@
 {
   "name": "lorebay",
-  "version": "0.1.4+202612260537.b7e77ffe",
+  "version": "0.1.4+202612261039.7dc1219f",
   "description": "Tells a coding agent how to record its work in a Lorebay space",
   "author": { "name": "Lorebay" },
   "homepage": "https://github.com/lorebayai/lorebay/tree/main/skill",
@@ -12,7 +12,8 @@
     "./skills/choose",
     "./skills/clear-choice",
     "./skills/status",
-    "./skills/unattended-run"
+    "./skills/unattended-run",
+    "./skills/use"
   ],
   "hooks": "./hooks/hooks.json"
 }

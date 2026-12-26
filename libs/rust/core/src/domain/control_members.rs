@@ -2,6 +2,7 @@ use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 use lorebay_http::present;
 use lorebay_messages::message;
+use lorebay_types::{Reference, is_id_shaped};
 use sea_orm::{DatabaseTransaction, DbErr};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -30,8 +31,8 @@ use crate::repository::{
     GoalRepository, MemberRepository, PersonRepository, PersonalContextRepository,
 };
 use crate::{
-    AgentMemberTarget, AgentMembershipEffect, Caller, MemberRemovalPreview, OperationHandle,
-    RemovalConfirmation, SpaceMemberError, TextSanitizer, Write, WriteOperation,
+    AgentMemberTarget, AgentMembershipEffect, Caller, MemberRemovalPreview, OperationAccess,
+    OperationHandle, RemovalConfirmation, SpaceMemberError, TextSanitizer, Write, WriteOperation,
     active_sponsor_role, add_member, change_agent_role, change_member_role, check_adder,
     check_agent_role_cap, eligible_addition, find_agent_member, keep_an_owner, may_change_role,
     removal_preview, remove_member,
@@ -338,6 +339,69 @@ async fn refer_addition(
     Ok((addition.person, stored))
 }
 
+pub(super) async fn resolve_member_ids(
+    handle: OperationHandle<'_>,
+    approver: &Caller,
+    space: Uuid,
+    operation: &str,
+    arguments: serde_json::Map<String, Value>,
+) -> Result<(Uuid, Option<Uuid>), PersonRequestError> {
+    let space_str = space.to_string();
+    let found = check_space_membership(
+        OperationAccess::Read(handle),
+        approver,
+        &space_str,
+        READ_ROLES,
+        false,
+    )
+    .await?;
+    if !matches!(found.role, SpaceRole::Owner | SpaceRole::Admin) {
+        return Err(role_required(SpaceRole::Admin, found.space.name));
+    }
+    let tx = handle.transaction();
+    let tenant = &approver.tenant_id;
+    let stored = match operation {
+        "change_member" => {
+            let asked: AskedChange = parse(arguments)?;
+            let (person, agent) = match &asked.sponsor {
+                None => (
+                    find_person(tx, tenant, reference("member", &asked.member)?)
+                        .await?
+                        .id,
+                    None,
+                ),
+                Some(sponsor) => {
+                    let target = AgentMemberTarget::builder()
+                        .agent(reference("member", &asked.member)?)
+                        .sponsor(reference("sponsor", sponsor)?)
+                        .build();
+                    let sponsor = find_person(tx, tenant, target.sponsor).await?;
+                    let member = find_agent_member(tx, space, sponsor.id, target).await?;
+                    (sponsor.id, member.agent_id)
+                }
+            };
+            StoredMember {
+                person,
+                agent,
+                role: Some(asked.role),
+            }
+        }
+        "remove_member" => {
+            let asked: AskedRemoval = parse(arguments)?;
+            StoredMember {
+                person: find_person(tx, tenant, reference("member", &asked.member)?)
+                    .await?
+                    .id,
+                agent: None,
+                role: None,
+            }
+        }
+        _ => return Err(anyhow::anyhow!("Not a member-change approval: {operation}").into()),
+    };
+    check_over(tx, &found, &stored).await?;
+    Ok((stored.person, stored.agent))
+}
+
 async fn refer_role_change(
     write: &Write<'_>,
     ask: &ResolveAsk<'_>,
@@ -620,8 +684,16 @@ async fn require_over(
     stored: &StoredMember,
 ) -> Result<(), PersonRequestError> {
     let found = require_manager(write, approver, space).await?;
+    check_over(write.transaction(), &found, stored).await
+}
+
+async fn check_over(
+    tx: &DatabaseTransaction,
+    found: &AuthorizedSpace,
+    stored: &StoredMember,
+) -> Result<(), PersonRequestError> {
     let held = match stored.agent {
-        None => read_member(write.transaction(), found.space.id, stored.person)
+        None => read_member(tx, found.space.id, stored.person)
             .await?
             .map(|member| SpaceRole::try_from(member.own_role.as_str()))
             .transpose()
@@ -630,7 +702,7 @@ async fn require_over(
     };
     let wanted = stored.role.filter(|_| stored.agent.is_none());
     if !may_change_role(found.role, held, wanted) {
-        return Err(role_required(SpaceRole::Owner, found.space.name));
+        return Err(role_required(SpaceRole::Owner, found.space.name.clone()));
     }
     Ok(())
 }
@@ -663,9 +735,10 @@ async fn find_person(
 ) -> Result<space_person::Model, PersonRequestError> {
     let people = PersonRepository::builder().connection(transaction).build();
     // An ID that finds nothing is not tried as a name.
-    let found = match Uuid::parse_str(reference) {
-        Ok(id) => people.by_id(tenant, &id.to_string()).await?,
-        Err(_) => people.active_by_username(tenant, reference).await?,
+    let found = match Reference::parse(reference) {
+        Reference::Id(id) => people.by_id(tenant, &id.to_string()).await?,
+        Reference::Name(name) if is_id_shaped(name) => None,
+        Reference::Name(name) => people.active_by_username(tenant, name).await?,
     };
     Ok(found.ok_or(SpaceMemberError::NotFound)?)
 }

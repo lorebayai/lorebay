@@ -70,15 +70,11 @@ export function useServedCancel(state: string) {
     };
   }, [answering, sent]);
   const answer = answers?.[answered - 1];
-  const previous = answered > 1 ? answers?.[answered - 2] : undefined;
-  const preview =
-    answer?.preview ?? (answer?.refused ? previous?.preview : undefined);
   const error = answer?.error;
   const refused = answer?.refused;
   return (
     answers && {
       pending,
-      preview,
       error,
       refused,
       send: () => {
