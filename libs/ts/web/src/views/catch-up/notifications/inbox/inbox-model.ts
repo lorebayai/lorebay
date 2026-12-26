@@ -98,6 +98,8 @@ interface InboxContentProps {
   emptyCard?: ReactNode;
   /** An offer also gives way while "You can also decide" holds a request. */
   emptyCardIsOffer?: boolean;
+  /** Empty-state cards (works/agents) also give way while an "also decide" request is open. */
+  emptyCardSaysNothingWaiting?: boolean;
   inboxPaneDetails?: Readonly<Record<string, ReactNode>>;
   navigation: RouteNavigation;
   webBase?: string;

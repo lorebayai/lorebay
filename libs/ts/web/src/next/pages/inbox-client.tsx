@@ -2230,6 +2230,11 @@ export function InboxClient({
       inboxBanner={combinedBanner}
       hasBanner={hasOpenBanner}
       emptyCardIsOffer={offer}
+      emptyCardSaysNothingWaiting={
+        connect !== undefined &&
+        connect.state.kind !== "card" &&
+        connect.state.kind !== "next"
+      }
       emptyCard={
         connect &&
         !(offer && resolvedToday) && (
