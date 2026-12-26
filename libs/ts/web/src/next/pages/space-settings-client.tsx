@@ -14,7 +14,6 @@ import { useMedia } from "@lorebay/ui/goal-live-road";
 import { ManualCopy } from "@lorebay/ui/manual-copy";
 import { formats } from "@lorebay/ui/format";
 import { Notice } from "@lorebay/ui/notice";
-import { Download } from "lucide-react";
 import { isRedirectError } from "next/dist/client/components/redirect-error";
 import { useRouter } from "next/navigation";
 import {
@@ -40,20 +39,8 @@ import {
 } from "../../api/space-settings";
 import type { SpaceMemberRole } from "../../api/space-members";
 import { routePath } from "../../routes";
-import {
-  dropResume,
-  freshSignInUrl,
-  pruneResumes,
-  readResume,
-  saveResume,
-  stripResumeParam,
-} from "../../shell/resume";
 import { withPageQuery } from "../../routes/web-address";
-import {
-  connectionMissingKey,
-  newIdempotencyKey,
-  refusalText,
-} from "../../shell/action-result";
+import { newIdempotencyKey, refusalText } from "../../shell/action-result";
 import { filled } from "../../slots";
 import { joinTool } from "./join-tools";
 import { TextLines } from "../../views/agents/join-prompt/connect-steps";
@@ -79,18 +66,13 @@ import { spaceAddressMessages } from "../../views/spaces/space-words";
 import { spaceRoleName } from "../../views/spaces/spaces/members/members-model";
 import {
   SpaceAddress,
-  SpaceExportProgress,
   SpaceSettingsView,
   ToolName,
   type SpaceAdvancedSettings,
   type SpaceSetting,
   type SpaceSettingsConfirmation,
 } from "../../views/spaces/spaces/space-settings/space-settings-view";
-import {
-  readSpaceExportAction,
-  readSpaceExportByScopeAction,
-  startSpaceExportAction,
-} from "../actions/space-exports";
+import { useExport } from "./use-export";
 import {
   archiveSpaceAction,
   changeSpaceAction,
@@ -243,53 +225,6 @@ function settingsAddress(
   ).pathname;
 }
 
-function exportDownloadHref(
-  webBase: string,
-  exportId: string,
-  namespaceId: string,
-  spaceId: string,
-): string {
-  const url = new URL(
-    webBase.replace(/\/+$/u, "") +
-      `/web/exports/${encodeURIComponent(exportId)}`,
-  );
-  url.searchParams.set("namespace", namespaceId);
-  url.searchParams.set("space", spaceId);
-  return `${url.pathname}${url.search}`;
-}
-
-type FreshResumeEntry = {
-  readonly action: "startSpaceExport";
-  readonly args: { readonly namespace: string; readonly space: string };
-  readonly key: string;
-  readonly personId: string;
-  readonly made: number;
-};
-
-function readFreshResume(
-  resumeKey: string,
-  namespaceId: string,
-  spaceId: string,
-  nowMs: number,
-): FreshResumeEntry | null {
-  return readResume(
-    resumeKey,
-    (raw, expectedKey): raw is FreshResumeEntry => {
-      if (typeof raw !== "object" || raw === null) return false;
-      const parsed = raw as Partial<FreshResumeEntry>;
-      return (
-        parsed.action === "startSpaceExport" &&
-        parsed.key === expectedKey &&
-        parsed.args?.namespace === namespaceId &&
-        parsed.args.space === spaceId &&
-        typeof parsed.personId === "string" &&
-        typeof parsed.made === "number"
-      );
-    },
-    nowMs,
-  );
-}
-
 function joinPromptEndpoint(
   webBase: string,
   namespaceId: string,
@@ -403,26 +338,10 @@ export function SpaceSettingsClient({
   const [confirmation, setConfirmation] = useState<
     ConfirmationState | undefined
   >();
-  const [spaceExport, setSpaceExport] = useState<ExportRecord | null>(
-    initialExport,
-  );
-  const [exportConflict, setExportConflict] = useState<string | undefined>();
-  const [exportError, setExportError] = useState<string | undefined>();
-  const [prevInitialExport, setPrevInitialExport] = useState(initialExport);
-  if (initialExport !== prevInitialExport) {
-    setPrevInitialExport(initialExport);
-    setSpaceExport(initialExport);
-    setExportConflict(undefined);
-    setExportError(undefined);
-  }
-  const [exportPollError, setExportPollError] = useState(false);
-  const [exportPollTick, setExportPollTick] = useState(0);
-  const [now, setNow] = useState(readAt);
 
   const inFlightRef = useRef(false);
   const archiveConfirmationRef = useRef({ id: 0, open: false });
   const archiveButton = useRef<HTMLButtonElement>(null);
-  const resumedRef = useRef(false);
   const deleteConfirmationRef = useRef({ id: 0, open: false });
   const deleteButton = useRef<HTMLButtonElement>(null);
   const idempotencyKeysRef = useRef(
@@ -805,210 +724,45 @@ export function SpaceSettingsClient({
   const mayArchive = !archived && isOwner;
   const mayRestore = archived && !space.held && isOwner;
   const mayDelete = archived && isOwner;
-  const runningExportId =
-    isOwner && spaceExport?.state === "running" ? spaceExport.id : undefined;
-
-  useEffect(() => {
-    if (!runningExportId) return;
-    let cancelled = false;
-    const timer = window.setTimeout(
-      () => {
-        void networkResult(() =>
-          readSpaceExportAction({
-            namespace: namespace.id,
-            exportId: runningExportId,
-          }),
-        ).then((result) => {
-          if (cancelled) return;
-          if (result.ok) {
-            setNow(Date.now());
-            setExportPollError(false);
-            setSpaceExport(result.value);
-            if (result.value.state === "running") {
-              setExportPollTick((tick) => tick + 1);
-            }
-          } else if (
-            result.code === "not_found.generic" ||
-            result.code === "export.not_starter"
-          ) {
-            setExportPollError(false);
-            setSpaceExport(null);
-          } else {
-            setExportPollError(true);
-            setExportPollTick((tick) => tick + 1);
-          }
-        });
+  const spaceExport = useExport({
+    scope: {
+      kind: "space",
+      namespaceId: namespace.id,
+      spaceId: space.id,
+      name: space.name,
+    },
+    initial: initialExport,
+    allowed: isOwner,
+    webBase,
+    timeZone,
+    readAt,
+    editing: edit !== undefined,
+    compact: phone,
+    lock: {
+      inFlightRef,
+      pending: pending?.kind === "export",
+      onPendingChange: (active) => {
+        setPending(active ? { kind: "export" } : null);
       },
-      exportPollError ? 5000 : 2000,
-    );
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [runningExportId, namespace.id, exportPollTick, exportPollError]);
-
-  async function startExport(resume?: FreshResumeEntry) {
-    if (!isOwner || inFlightRef.current) return;
-    inFlightRef.current = true;
-    const slot = "export";
-    const signaturePayload = {
-      namespace: namespace.id,
-      space: space.id,
-    };
-    const key = resume ? resume.key : keyForWrite(slot, signaturePayload);
-    if (resume) {
-      idempotencyKeysRef.current.set(slot, {
-        signature: JSON.stringify(signaturePayload),
-        key: resume.key,
-      });
-    }
-    setPending({ kind: "export" });
-    setExportError(undefined);
-    setConfirmation((current) =>
-      current?.kind === "export" ? { ...current, error: undefined } : current,
-    );
-    let navigating = false;
-    try {
-      const result = await networkResult(() =>
-        startSpaceExportAction({
-          namespace: namespace.id,
-          space: space.id,
-          idempotencyKey: key,
-          ...(resume && { expectedPersonId: resume.personId }),
-        }),
-      );
-      if (resume) {
-        if (!result.ok && result.messageKey === connectionMissingKey) {
-          setExportError(
-            refusalText(t, result) ??
-              t("web.spaceManage.spaceExport.unavailable", {
-                brand: t("brand"),
-              }),
-          );
-          return;
-        }
-        dropResume(resume.key);
-        stripResumeParam();
-      } else if (result.ok || result.messageKey !== connectionMissingKey) {
-        dropResume(key);
-        stripResumeParam();
-      }
-      clearKeyAfterResult(slot, result.ok, result.ok ? undefined : result.code);
-      if (!result.ok) {
-        if (
-          !resume &&
-          result.code === "session.fresh_sign_in_required" &&
-          "key" in result &&
-          result.key &&
-          "personId" in result &&
-          result.personId
-        ) {
-          const entry: FreshResumeEntry = {
-            action: "startSpaceExport",
-            args: { namespace: namespace.id, space: space.id },
-            key: result.key,
-            personId: result.personId,
-            made: Date.now(),
-          };
-          const saved = saveResume(entry);
-          if (saved) {
-            navigating = true;
-            window.location.assign(
-              freshSignInUrl(webBase, {
-                resumeKey: result.key,
-                purpose: "export",
-              }),
-            );
-            return;
-          }
-        }
-        if (result.code === "export.running") {
-          const own = await networkResult(() =>
-            readSpaceExportByScopeAction({
-              namespace: namespace.id,
-              space: space.id,
-            }),
-          );
-          setNow(Date.now());
-          if (own.ok) {
-            const unchangedReady =
-              spaceExport?.state === "ready" &&
-              own.value.state === "ready" &&
-              own.value.id === spaceExport.id;
-            setSpaceExport(own.value);
-            setExportPollError(false);
-            if (
-              !unchangedReady &&
-              (own.value.state === "running" || own.value.state === "ready")
-            ) {
-              setExportConflict(undefined);
-              setExportError(undefined);
-              setConfirmation(undefined);
-              return;
-            }
-          } else if (
-            own.code === "not_found.generic" ||
-            own.code === "export.not_starter"
-          ) {
-            setExportPollError(false);
-            setSpaceExport(null);
-          }
-          setExportConflict(
-            refusalText(t, result) ??
-              t("web.spaceManage.spaceExport.conflictFallback"),
-          );
-          setConfirmation(undefined);
-          return;
-        }
-        const detail =
-          refusalText(t, result) ??
-          t("web.spaceManage.spaceExport.unavailable", { brand: t("brand") });
-        if (resume) {
-          setExportError(detail);
-          setConfirmation(undefined);
-        } else {
-          setConfirmation((current) =>
-            current?.kind === "export"
-              ? { ...current, error: detail }
-              : current,
-          );
-        }
-        return;
-      }
-      setNow(Date.now());
-      setExportConflict(undefined);
-      setExportError(undefined);
-      setExportPollError(false);
-      setSpaceExport(result.value);
-      setConfirmation(undefined);
-    } finally {
-      if (!navigating) {
-        inFlightRef.current = false;
-        setPending(null);
-      }
-    }
-  }
-
-  const startExportRef = useRef(startExport);
-  useEffect(() => {
-    startExportRef.current = startExport;
+    },
+    confirmation: {
+      open: confirmation?.kind === "export",
+      error: confirmation?.kind === "export" ? confirmation.error : undefined,
+      onOpen: () => {
+        if (!inFlightRef.current) setConfirmation({ kind: "export" });
+      },
+      onClose: () => {
+        setConfirmation((current) =>
+          current?.kind === "export" ? undefined : current,
+        );
+      },
+      onError: (error) => {
+        setConfirmation((current) =>
+          current?.kind === "export" ? { ...current, error } : current,
+        );
+      },
+    },
   });
-
-  useEffect(() => {
-    if (resumedRef.current) return;
-    resumedRef.current = true;
-    const nowMs = Date.now();
-    pruneResumes(nowMs);
-    const resumeKey = new URLSearchParams(window.location.search).get("resume");
-    if (!resumeKey) return;
-    const entry = readFreshResume(resumeKey, namespace.id, space.id, nowMs);
-    if (!entry || !isOwner) {
-      dropResume(resumeKey);
-      stripResumeParam();
-      return;
-    }
-    void startExportRef.current(entry);
-  }, [isOwner, namespace.id, space.id]);
 
   async function requestArchive(confirmed?: { id: number }) {
     if (!mayArchive || inFlightRef.current) return;
@@ -1537,13 +1291,6 @@ export function SpaceSettingsClient({
     },
   };
 
-  const exportExpired =
-    spaceExport?.state === "ready" &&
-    spaceExport.expires_at !== null &&
-    Date.parse(spaceExport.expires_at) <= now;
-  const exportReady =
-    isOwner && spaceExport?.state === "ready" && !exportExpired;
-
   let viewConfirmation: SpaceSettingsConfirmation | undefined;
   if (confirmation?.kind === "archive" && mayArchive) {
     const { id, counts, error } = confirmation;
@@ -1667,27 +1414,18 @@ export function SpaceSettingsClient({
         ),
       },
     };
-  } else if (confirmation?.kind === "export" && isOwner) {
+  } else if (spaceExport.dialog) {
     viewConfirmation = {
       kind: "action",
-      intent: "export",
-      title: t("web.spaceManage.spaceExport.dialogTitle", { name: space.name }),
-      description: t("web.spaceManage.spaceExport.dialogDescription"),
-      children: exportReady ? (
-        <>
-          <p>{t("web.spaceManage.spaceExport.dialogNote")}</p>
-          <p>{t("web.spaceManage.spaceExport.dialogReplaceNote")}</p>
-        </>
-      ) : (
-        <p>{t("web.spaceManage.spaceExport.dialogNote")}</p>
-      ),
-      label: t("web.spaceManage.spaceExport.dialogConfirm"),
-      cancelLabel: t("web.spaceManage.spaceExport.dialogCancel"),
-      pending: pending?.kind === "export",
-      error: confirmation.error,
-      onConfirm: () => {
-        void startExport();
-      },
+      intent: spaceExport.dialog.intent,
+      title: spaceExport.dialog.title,
+      description: spaceExport.dialog.description,
+      children: spaceExport.dialog.children,
+      label: spaceExport.dialog.label,
+      cancelLabel: spaceExport.dialog.cancelLabel,
+      pending: spaceExport.dialog.pending,
+      error: spaceExport.dialog.error,
+      onConfirm: spaceExport.dialog.onConfirm,
     };
   } else if (confirmation?.kind === "code" && joinPrompt) {
     viewConfirmation = {
@@ -1815,164 +1553,7 @@ export function SpaceSettingsClient({
         }
       : navigation;
 
-  let exportRow: SpaceSetting | undefined;
-  if (isOwner) {
-    const editing = edit !== undefined;
-    const startActionFor = (variant: "secondary" | "ghost") => (
-      <Button
-        variant={variant}
-        size="page-action"
-        onClick={() => {
-          if (!inFlightRef.current) {
-            setConfirmation({ kind: "export" });
-          }
-        }}
-      >
-        {t("web.spaceManage.spaceExport.action")}
-      </Button>
-    );
-    const startAction = startActionFor("secondary");
-    if (exportReady) {
-      const fmt = formats(locale, timeZone);
-      const size =
-        spaceExport.size !== null ? fmt.size(spaceExport.size) : undefined;
-      const expires =
-        spaceExport.expires_at !== null
-          ? `${fmt.date(spaceExport.expires_at, now)}, ${fmt.time(spaceExport.expires_at)}`
-          : undefined;
-      const value =
-        size && expires
-          ? t("web.spaceManage.spaceExport.readyWithSizeUntil", {
-              size,
-              expires,
-            })
-          : size
-            ? t("web.spaceManage.spaceExport.readyWithSize", { size })
-            : expires
-              ? t("web.spaceManage.spaceExport.readyUntil", { expires })
-              : t("web.spaceManage.spaceExport.ready");
-      const readyHint = t("web.spaceManage.spaceExport.readyHint");
-      const readyRefusal = exportError ? (
-        <bdi>{exportError}</bdi>
-      ) : exportConflict ? (
-        <>
-          <bdi>{exportConflict}</bdi>{" "}
-          {t("web.spaceManage.spaceExport.conflictHint")}
-        </>
-      ) : undefined;
-      exportRow = {
-        id: "export",
-        label: t("web.spaceManage.spaceExport.label"),
-        value,
-        hint: readyRefusal ? (
-          <div className={css.exportHints}>
-            <p>{readyHint}</p>
-            <Notice
-              role="alert"
-              tone={exportError ? "danger" : "warning"}
-              variant="tinted"
-            >
-              {readyRefusal}
-            </Notice>
-          </div>
-        ) : (
-          readyHint
-        ),
-        action: (
-          <>
-            {startActionFor(editing ? "ghost" : "secondary")}
-            <Button
-              variant={editing ? "secondary" : "primary"}
-              size="page-action"
-              leadingIcon={Download}
-              render={
-                <a
-                  href={exportDownloadHref(
-                    webBase,
-                    spaceExport.id,
-                    namespace.id,
-                    space.id,
-                  )}
-                />
-              }
-            >
-              {t("web.spaceManage.spaceExport.download")}
-            </Button>
-          </>
-        ),
-      };
-    } else if (exportError) {
-      exportRow = {
-        id: "export",
-        label: t("web.spaceManage.spaceExport.label"),
-        value: <bdi>{exportError}</bdi>,
-        action: startAction,
-      };
-    } else if (exportConflict) {
-      exportRow = {
-        id: "export",
-        label: t("web.spaceManage.spaceExport.label"),
-        value: <bdi>{exportConflict}</bdi>,
-        hint: t("web.spaceManage.spaceExport.conflictHint"),
-        action: startAction,
-      };
-    } else if (spaceExport?.state === "running") {
-      const progress = spaceExport.progress;
-      const counted = progress !== null && progress.total > 0;
-      const progressText = counted
-        ? t("web.spaceManage.spaceExport.runningProgress", {
-            done: progress.done,
-            total: progress.total,
-          })
-        : t("web.spaceManage.spaceExport.running");
-      exportRow = {
-        id: "export",
-        label: t("web.spaceManage.spaceExport.label"),
-        value: (
-          <SpaceExportProgress
-            done={progress?.done}
-            total={progress?.total}
-            label={progressText}
-            meterLabel={t("web.spaceManage.spaceExport.progressLabel")}
-          />
-        ),
-        hint: exportPollError
-          ? t("web.spaceManage.spaceExport.refreshError")
-          : t("web.spaceManage.spaceExport.runningHint"),
-      };
-    } else if (exportExpired) {
-      exportRow = {
-        id: "export",
-        label: t("web.spaceManage.spaceExport.label"),
-        value: t("web.spaceManage.spaceExport.expired"),
-        hint: t("web.spaceManage.spaceExport.expiredHint"),
-        action: startAction,
-      };
-    } else if (spaceExport?.state === "failed") {
-      exportRow = {
-        id: "export",
-        label: t("web.spaceManage.spaceExport.label"),
-        value: t("web.spaceManage.spaceExport.failed"),
-        hint: t("web.spaceManage.spaceExport.failedHint"),
-        action: startAction,
-      };
-    } else if (spaceExport?.state === "voided") {
-      exportRow = {
-        id: "export",
-        label: t("web.spaceManage.spaceExport.label"),
-        value: t("web.spaceManage.spaceExport.voided"),
-        hint: t("web.spaceManage.spaceExport.voidedHint"),
-        action: startAction,
-      };
-    } else {
-      exportRow = {
-        id: "export",
-        label: t("web.spaceManage.spaceExport.label"),
-        value: t("web.spaceManage.spaceExport.idle"),
-        action: startAction,
-      };
-    }
-  }
+  const exportRow: SpaceSetting | undefined = spaceExport.row;
 
   return (
     <>

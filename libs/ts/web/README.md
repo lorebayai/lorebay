@@ -39,7 +39,7 @@ Standalone account and consent pages use `strict-origin` to keep codes out of re
 
 ### Other shared routes
 
-Hosts serve unhandled `src/routes/index.ts` routes with `link-notice` (naming the object or notice signed in; sign-in signed out), and re-export `/web/me-tab` (`me-tab` handler), `/web/sign-out` (`sign-out` handler), `personal-settings-loading`, and `/settings{,/profile,/security,/notifications}` (`@lorebay/web/next/*`). Hosts re-export `space-link` at `/s/<token>` to open a space's current address under the signed-in reader's access.
+Hosts serve unhandled `src/routes/index.ts` routes with `link-notice` (naming the object or notice signed in; sign-in signed out), and re-export `/web/me-tab` (`me-tab` handler), `/web/sign-out` (`sign-out` handler), `personal-settings-loading`, and `/settings{,/profile,/security,/notifications,/export}` (`@lorebay/web/next/*`). A host without its own org export page mounts `@lorebay/web/next/pages/namespace-export` at `/[namespace]/settings/export` and adds `namespaceExportRoute` and `namespaceExportNavItems` from `@lorebay/web/server`. Hosts re-export `space-link` at `/s/<token>` to open a space's current address under the signed-in reader's access.
 
 ## Configuration
 
@@ -89,14 +89,10 @@ What people read comes from ICU MessageFormat catalogs, `messages/<locale>/<area
 | the folder's name | `views/{home,agents,people,account}/`, `views/spaces/<area>/`; in `@lorebay/ui`, `{primitives,patterns,blocks,brand,marketing}/`, `blocks/account/` included, and `product/<area>/` |
 | `account` | `views/agents/joining/{consent-view,org-pick}`, `next/auth/`, and by name `account*`, `auth*`, `cli-code*`, `consent*`, `forgot-password*`, `new-password*`, `second-step*`, `use-second-step*`, `settings*`, `personal*`, `sign-*`, `setup-link*`, `unsubscribe*`, `link-notice*`, `notice-change*` |
 | `agents` | by name `agent*`, `my-agents*`, `connector*`, `join-tools*`, `use-agent*`, `use-join*`, `connect-ai*` |
-| `apiReference` | `shell/api-reference/`, and by name `api-reference*` |
-| `audit` | `views/people/audit-log/`, and by name `audit*` |
-| `catchUp` | `views/catch-up/`, and by name `inbox*`, `feed*` |
-| `files`, `tasks` | by name `file*`, `notice-files*`; and `task*`, `use-task*` |
-| `goalOutlines` | `views/spaces/outlines/goal-live-view/` |
-| `goalPages` | `views/spaces/goals/{goal-page,goals-list}/` (not `goal-page/checks-tab.tsx`) |
+| `apiReference`, `audit`, `catchUp` | `shell/api-reference/` and `api-reference*`; `views/people/audit-log/` and `audit*`; `views/catch-up/` and `inbox*`, `feed*` |
+| `dataExport` | `views/export/`, and by name `exports*`, `use-export*`, `export-client*`, `settings-export*`, `namespace-export*`, `export-read*` |
+| `files`, `tasks`, `people`, `requests` | by name `file*`, `notice-files*`; `task*`, `use-task*`; `core-roles.ts` and `member*`, `people*`; `request*`, `focused-request*`, `review-decision*`, `answer-action*` |
+| `goalOutlines`, `goalPages` | `views/spaces/outlines/goal-live-view/`; `views/spaces/goals/{goal-page,goals-list}/` (not `goal-page/checks-tab.tsx`) |
 | `home`, `homeWidgets`, `knowledge`, `library` | by name `start*`; `homeWidgets`: `product/widgets/goals/home-content.tsx`; `knowledge*` and `next/{actions,handlers}/personal-context*`; `views/spaces/knowledge/{library,editor,health,personal-context}/` and by name `next/pages/knowledge*` |
-| `people` | `core-roles.ts`, and by name `member*`, `people*` |
-| `requests` | by name `request*`, `focused-request*`, `review-decision*`, `answer-action*` |
-| `spaces`, `spaceManage`, `spaceOverview` | `widgets.ts`, `next/layouts/space*`, `next/pages/file-panel-error.tsx`, `views/spaces/files/files-page/files-loading.tsx`, `members/members-model.ts`, `space-settings/space-settings-loading.tsx`, the rest of `views/spaces/`, and by name `space*`, `unpin*`, `join-space*`, `namespace*`, `notice-namespace*`; `spaceManage`: `views/spaces/spaces/{space-settings,members,remove-someone}/` and by name `space-{settings,members,exports}*` (not `-loading`); `spaceOverview`: `views/spaces/spaces/space-overview/` (not `model.ts`), by name `overview*`, `use-setup-card*`, and in `@lorebay/ui`, `product/widgets/{waiting-on-people,deadlines}/` |
+| `spaces`, `spaceManage`, `spaceOverview` | `widgets.ts`, `next/layouts/space*`, `next/pages/file-panel-error.tsx`, `views/spaces/files/files-page/files-loading.tsx`, `members/members-model.ts`, `space-settings/space-settings-loading.tsx`, the rest of `views/spaces/`, and by name `space*`, `unpin*`, `join-space*`, `namespace*`, `notice-namespace*`; `spaceManage`: `views/spaces/spaces/{space-settings,members,remove-someone}/` and by name `space-{settings,members}*` (not `-loading`); `spaceOverview`: `views/spaces/spaces/space-overview/` (not `model.ts`), by name `overview*`, `use-setup-card*`, and in `@lorebay/ui`, `product/widgets/{waiting-on-people,deadlines}/` |
 | `shell` | `views/catch-up/catch-up/feed/feed-loading.tsx`, and everything else |

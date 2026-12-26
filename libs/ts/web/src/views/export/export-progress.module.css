@@ -1,0 +1,70 @@
+.exportProgress {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+}
+
+.exportStatus {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.exportMeter {
+  min-inline-size: 6rem;
+}
+
+.exportProgress[data-compact] {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.exportProgress[data-compact] .exportMeter {
+  inline-size: min(var(--meter-compact-width), 100%);
+}
+
+.exportHints {
+  display: grid;
+  gap: var(--space-xs);
+  margin-block-start: var(--space-2xs);
+}
+
+.rowActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  justify-content: end;
+}
+
+.exportRow.exportRow[data-stacked-actions]:has(.rowActions > :nth-child(2))
+  [data-slot="settings-row-content"] {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas:
+    "label"
+    "value"
+    "action";
+  row-gap: var(--space-xs);
+  padding-block-end: var(--space-sm);
+}
+
+.exportRow.exportRow[data-stacked-actions]:has(.rowActions > :nth-child(2))
+  [data-slot="settings-row-action"] {
+  justify-self: stretch;
+  max-inline-size: 100%;
+  margin-block-start: var(--space-2xs);
+}
+
+.exportRow[data-stacked-actions] .rowActions:has(> :nth-child(2)) {
+  flex-direction: column;
+  align-items: stretch;
+  inline-size: 100%;
+}
+
+.rows.rows {
+  gap: 0;
+  padding-block: 0;
+}

@@ -3,10 +3,10 @@ import { notFound } from "next/navigation";
 import { getLocale } from "next-intl/server";
 import { pageTitleMetadata } from "../page-metadata";
 
-import { getExportByScope, type ExportRecord } from "../../api/exports";
+import { type ExportRecord } from "../../api/exports";
 import { requestAddress } from "../../server/address";
-import { call, WebApiError } from "../../server/caller";
 import { readDiscovery } from "../../server/discovery";
+import { readInitialExport } from "../../server/export-read";
 import { readFrameTimeZone } from "../../server/frame";
 import { gate } from "../../server/gate";
 import { readJoinPrompt } from "../../server/join-prompt";
@@ -32,15 +32,8 @@ async function readInitialSpaceExport(
   spaceId: string,
 ): Promise<ExportRecord | null> {
   try {
-    return await call(getExportByScope, { namespace, space: spaceId });
+    return await readInitialExport(namespace, spaceId);
   } catch (error) {
-    if (
-      error instanceof WebApiError &&
-      error.kind === "problem" &&
-      (error.status === 404 || error.code === "export.not_starter")
-    ) {
-      return null;
-    }
     endSessionOnRefusal(error, address);
     console.error(error);
     return null;
@@ -173,6 +166,6 @@ async function SpaceSettingsPage({
 }
 
 export default withAreas(
-  ["agents", "spaceManage", "spaces"],
+  ["agents", "dataExport", "spaceManage", "spaces"],
   SpaceSettingsPage,
 );
