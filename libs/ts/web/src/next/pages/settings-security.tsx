@@ -1,6 +1,7 @@
 import { presetSignInProvider } from "@lorebay/ui/oauth-buttons";
 import { formats } from "@lorebay/ui/format";
 import { host } from "@host";
+import { cookies } from "next/headers";
 import { getLocale, getTranslations } from "next-intl/server";
 import type { Translate } from "@lorebay/ui/messages";
 import { pageTitleMetadata } from "../page-metadata";
@@ -10,6 +11,7 @@ import { isReleased } from "../../capabilities";
 import { requestAddress } from "../../server/address";
 import { readDiscovery, readReleasedSurfaces } from "../../server/discovery";
 import { readFrameTimeZone } from "../../server/frame";
+import { readPasswordResume } from "../../server/fresh-challenge";
 import { gate } from "../../server/gate";
 import { pageNamespace } from "../../server/namespace";
 import { requireViewer } from "../../server/session";
@@ -158,6 +160,7 @@ function mapSignInMethods(
   ways: WaysToSignIn,
   oidcProviders: readonly { id: string; name: string }[],
   timeZone: string,
+  passwordChangeEnabled: boolean,
 ): readonly SecurityMethod[] {
   const providerNames = new Map(
     oidcProviders.map((provider) => [provider.id, provider.name]),
@@ -166,6 +169,11 @@ function mapSignInMethods(
     {
       method: { kind: "password" },
       set: ways.password !== null,
+      change: passwordChangeEnabled
+        ? ways.password !== null
+          ? "change"
+          : "set"
+        : undefined,
       value: ways.password?.set_at
         ? formatDate(locale, ways.password.set_at, timeZone)
         : undefined,
@@ -249,12 +257,40 @@ async function SettingsSecurityPage() {
   const { viewerId, namespaceId, discovery, devices, signInMethods, timeZone } =
     result.value;
   const { supported, state } = result.value.twoStep;
-  const [locale, t] = await Promise.all([getLocale(), getTranslations()]);
+  const [locale, t, cookieStore] = await Promise.all([
+    getLocale(),
+    getTranslations(),
+    cookies(),
+  ]);
+  const sessionMode = discovery.capabilities.flow_modes.session_token;
+  const passwordChangeEnabled =
+    discovery.capabilities.account.includes("password") &&
+    (sessionMode === "run" || sessionMode === "hosted");
+  const passwordRule =
+    sessionMode === "hosted"
+      ? host.passwordRule?.sentence
+      : t("web.account.security.password.rule");
+  const resumeParam = new URL(address, host.bases.web).searchParams.get(
+    "resume",
+  );
+  const heldResume = resumeParam
+    ? readPasswordResume(
+        Object.fromEntries(
+          cookieStore.getAll().map(({ name, value }) => [name, value]),
+        ),
+        resumeParam,
+      )
+    : undefined;
+  const resumePasswordKey =
+    heldResume !== undefined && heldResume.viewerId === viewerId
+      ? heldResume.key
+      : undefined;
   const methods = mapSignInMethods(
     locale,
     signInMethods,
     discovery.capabilities.sign_in_methods.oidc,
     timeZone,
+    passwordChangeEnabled,
   );
   const browsers = mapBrowserSessions(locale, devices, timeZone, t);
   const showSecurityEmails =
@@ -270,6 +306,10 @@ async function SettingsSecurityPage() {
         initialBrowsers={browsers}
         showSecurityEmails={showSecurityEmails}
         supportsSecondStep={supported}
+        passwordChangeEnabled={passwordChangeEnabled}
+        passwordStoreHosted={sessionMode === "hosted"}
+        passwordRule={passwordRule}
+        resumePasswordKey={resumePasswordKey}
         authenticator={
           state?.onSince
             ? {
