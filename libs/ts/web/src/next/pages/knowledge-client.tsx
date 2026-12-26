@@ -295,6 +295,8 @@ type WorkspaceProps = Omit<KnowledgeClientProps, "resolved" | "address"> & {
   replaced: boolean;
   editor?: EditorSession;
   setEditor: Dispatch<SetStateAction<EditorSession | undefined>>;
+  leaving: "away" | "back" | undefined;
+  setLeaving: Dispatch<SetStateAction<"away" | "back" | undefined>>;
   focusStore: KnowledgeFocusStore | undefined;
 };
 
@@ -321,10 +323,12 @@ function KnowledgeAddress({
   const { knowledgeFocus } = useSpacePanelKept();
   const [held, setHeld] = useState(resolved);
   const [editor, setEditor] = useState<EditorSession>();
+  // "away": the draft closed for another address. "back": it closed for this one, which may still be empty.
+  const [leaving, setLeaving] = useState<"away" | "back">();
   const { replaced, shown, gone, routeKey } = resolveKeptKnowledge(
     held,
     resolved,
-    editor !== undefined,
+    editor !== undefined || leaving === "away",
   );
   if (!replaced && resolved && resolved !== held) setHeld(resolved);
   if (!shown || !routeKey) notFound();
@@ -338,6 +342,8 @@ function KnowledgeAddress({
       replaced={replaced}
       editor={editor}
       setEditor={setEditor}
+      leaving={leaving}
+      setLeaving={setLeaving}
       focusStore={knowledgeFocus}
     />
   );
@@ -365,6 +371,8 @@ function KnowledgeWorkspace({
   replaced,
   editor,
   setEditor,
+  leaving,
+  setLeaving,
   reader,
   review,
   wayToChange,
@@ -492,8 +500,6 @@ function KnowledgeWorkspace({
     takeMatchingPendingReceipt(currentReceiptTarget),
   );
   const [kept, setKept] = useState(false);
-  // "away": the draft closed for another address. "back": it closed for this one, which may still be empty.
-  const [leaving, setLeaving] = useState<"away" | "back">();
   const [localDecisions, setLocalDecisions] = useState<
     Record<string, Decision>
   >({});
@@ -533,7 +539,7 @@ function KnowledgeWorkspace({
     return () => {
       window.removeEventListener("popstate", stay);
     };
-  }, []);
+  }, [setLeaving]);
 
   const holdMove = useContext(HoldMove);
   const editing = editor !== undefined;
@@ -704,9 +710,7 @@ function KnowledgeWorkspace({
   }
 
   function openReview() {
-    leaveEditorFor(() => {
-      navigate(`${knowledgeBase}?view=review`);
-    });
+    leaveWithConfirm(`${knowledgeBase}?view=review`);
   }
 
   const changeHref =
@@ -1012,20 +1016,20 @@ function KnowledgeWorkspace({
   const confirmation:
     ReactElement<ComponentProps<typeof EntryConfirmation>> | undefined =
     dialog &&
-    (editor || dialog === "restore" || dialog === "remove") &&
+    (editor || dialog === "restore" || (dialog === "remove" && removeTarget)) &&
     confirmationBaseDraft &&
     confirmationDraft ? (
       <EntryConfirmation
         {...scene}
         webBase={webBase}
         recordId={
-          dialog === "remove"
-            ? (removeTarget?.entryId ?? currentEntry?.id ?? "entry")
+          dialog === "remove" && removeTarget
+            ? removeTarget.entryId
             : (editor?.recordId ?? currentEntry?.id ?? "entry")
         }
         revision={
-          dialog === "remove"
-            ? (removeTarget?.version ?? 1)
+          dialog === "remove" && removeTarget
+            ? removeTarget.version
             : (editor?.version ??
               (resolved.mode === "entry"
                 ? resolved.version
@@ -1077,11 +1081,7 @@ function KnowledgeWorkspace({
           }
 
           if (dialog === "remove") {
-            if (!removeTarget || !removeStillMatches) {
-              setDialog(undefined);
-              setRemoveTarget(undefined);
-              return undefined;
-            }
+            if (!removeTarget) return undefined;
             const key = idempotencyKeyFor(
               `remove|${removeTarget.entryId}|${String(removeTarget.version)}`,
             );

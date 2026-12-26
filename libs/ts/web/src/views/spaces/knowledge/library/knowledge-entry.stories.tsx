@@ -296,55 +296,42 @@ export const ProposalFilePinPhone: Story = {
   name: "A file in an open proposal on a phone",
 };
 
-function RemoveGuardJourney({ phone }: { phone: boolean }) {
+function removeFixture() {
   const root = spaceKnowledgeRoot("crew");
   const [entry] = entriesIn(root);
   const space =
     world.spaces.find((item) => item.id === "crew") ?? world.spaces[0];
-  if (!entry || !space) return null;
-  return (
-    <RemoveGuardInner
-      phone={phone}
-      rootName={root.name}
-      entry={entry}
-      space={space}
-    />
-  );
+  if (!entry || !space) throw new Error("Missing sample Knowledge entry.");
+  return { root, entry, space };
 }
+const {
+  root: removeRoot,
+  entry: removeEntry,
+  space: removeSpace,
+} = removeFixture();
 
-function RemoveGuardInner({
-  phone,
-  rootName,
-  entry,
-  space,
-}: {
-  phone: boolean;
-  rootName: string;
-  entry: ReturnType<typeof entriesIn>[number];
-  space: (typeof world.spaces)[number];
-}) {
-  const draft = seedDraft(entry, rootName);
+function RemoveGuardStory({ phone }: { phone: boolean }) {
+  const draft = seedDraft(removeEntry, removeRoot.name);
   const [version, setVersion] = useState(1);
   const [target, setTarget] = useState<RemoveTarget>();
   const resolved: KnowledgeDraftTarget = {
     mode: "entry",
-    path: entry.canonicalPath ?? [],
-    entry,
+    path: removeEntry.canonicalPath ?? [],
+    entry: removeEntry,
     version,
   };
   const open = removeTargetMatches(target, resolved, false, true);
-  if (target && !open) setTarget(undefined);
   const confirmation =
     target && open ? (
       <EntryConfirmation
         namespace={world.org.slug}
-        spaceId={space.id}
-        spaceSlug={space.id}
+        spaceId={removeSpace.id}
+        spaceSlug={removeSpace.id}
         webBase="/preview/team"
         navigation={sampleNavigation(arrangeFrame, undefined, true)}
         dialog="remove"
-        spaceName={space.name}
-        name={entry.name}
+        spaceName={removeSpace.name}
+        name={removeEntry.name}
         base={draft}
         draft={draft}
         version={undefined}
@@ -364,7 +351,7 @@ function RemoveGuardInner({
       <div role="toolbar" aria-label="Simulate version change">
         <Button
           onClick={() => {
-            setTarget({ entryId: entry.id, version });
+            setTarget({ entryId: removeEntry.id, version });
           }}
         >
           Open remove
@@ -411,12 +398,12 @@ const playRemoveClosed: Story["play"] = async ({
 
 export const RemoveClosesWhenChanged: Story = {
   name: "Remove dialog closes when entry changes",
-  render: () => <RemoveGuardJourney phone={false} />,
+  render: () => <RemoveGuardStory phone={false} />,
   play: playRemoveClosed,
 };
 export const RemoveClosesWhenChangedPhone: Story = {
   name: "Remove dialog closes when entry changes on a phone",
   globals: { viewport: { value: "phone", isRotated: false } },
-  render: () => <RemoveGuardJourney phone />,
+  render: () => <RemoveGuardStory phone />,
   play: playRemoveClosed,
 };

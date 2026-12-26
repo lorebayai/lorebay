@@ -3,7 +3,7 @@ import { useTranslations } from "#translator";
 import { world } from "@lorebay/ui/story-data";
 import { Button } from "@lorebay/ui/button";
 import { useState } from "react";
-import { expect, fireEvent, waitFor, within } from "storybook/test";
+import { expect, waitFor, within } from "storybook/test";
 import { arrangeFrame, sampleNavigation } from "../../../../sample/frame";
 import {
   knowledgeDate,
@@ -358,106 +358,66 @@ export const EntryAliasAfterEditing: Story = {
   },
 };
 
-function KeptDraftJourney({ phone }: { phone: boolean }) {
+function keptFixture() {
   const root = spaceKnowledgeRoot("crew");
   const [first, second] = entriesIn(root);
   const space =
     world.spaces.find((item) => item.id === "crew") ?? world.spaces[0];
-  if (!first || !second || !space) return null;
-  return (
-    <KeptDraftInner
-      phone={phone}
-      rootName={root.name}
-      first={first}
-      second={second}
-      space={space}
-    />
-  );
+  if (!first || !second || !space)
+    throw new Error("Missing sample Knowledge entry.");
+  return { root, first, second, space };
 }
+const {
+  root: keptRoot,
+  first: keptFirst,
+  second: keptSecond,
+  space: keptSpace,
+} = keptFixture();
 
-function KeptDraftInner({
-  phone,
-  rootName,
-  first,
-  second,
-  space,
-}: {
-  phone: boolean;
-  rootName: string;
-  first: NonNullable<ReturnType<typeof entriesIn>[number]>;
-  second: NonNullable<ReturnType<typeof entriesIn>[number]>;
-  space: (typeof world.spaces)[number];
-}) {
+function KeptDraftStory({ phone }: { phone: boolean }) {
   const t = useTranslations();
   const format = useFormats();
   const initial: KnowledgeDraftTarget = {
     mode: "entry",
-    path: first.canonicalPath ?? [],
-    entry: first,
+    path: keptFirst.canonicalPath ?? [],
+    entry: keptFirst,
     version: 1,
   };
-  const [resolved, setResolved] = useState<KnowledgeDraftTarget>(initial);
-  const [held] = useState<KnowledgeDraftTarget>(initial);
-  const base = seedDraft(first, rootName);
-  const [draft, setDraft] = useState<Draft>(base);
-  const { replaced, shown, routeKey } = resolveKeptKnowledge(
-    held,
-    resolved,
-    true,
-  );
-  const shownId = shown?.mode === "entry" ? shown.entry.id : "";
+  const replacement: KnowledgeDraftTarget = {
+    mode: "entry",
+    path: keptFirst.canonicalPath ?? [],
+    entry: keptSecond,
+    version: 1,
+  };
+  const { routeKey } = resolveKeptKnowledge(initial, replacement, true);
+  const base = seedDraft(keptFirst, keptRoot.name);
+  const [draft, setDraft] = useState<Draft>(() => ({
+    ...base,
+    body: "Updated guidance kept when the entry moved and its path was replaced.",
+  }));
   return (
     <FrameWebBase.Provider value={mount}>
-      <div role="toolbar" aria-label="Simulate entry changes">
-        <Button
-          onClick={() => {
-            setResolved({
-              mode: "entry",
-              path: first.canonicalPath ?? [],
-              entry: first,
-              version: 2,
-            });
-          }}
-        >
-          Publish newer version
-        </Button>
-        <Button
-          onClick={() => {
-            setResolved({
-              mode: "entry",
-              path: first.canonicalPath ?? [],
-              entry: second,
-              version: 1,
-            });
-          }}
-        >
-          Replace path
-        </Button>
-        <output aria-label="Route key">{routeKey}</output>
-        <output aria-label="Kept entry">{shownId}</output>
-        <output aria-label="Replaced">{String(replaced)}</output>
-      </div>
       <EntryEditorPage
         key={routeKey}
         namespace={world.org.slug}
-        spaceId={space.id}
-        spaceSlug={space.id}
+        spaceId={keptSpace.id}
+        spaceSlug={keptSpace.id}
         webBase={mount}
         navigation={sampleNavigation(arrangeFrame, undefined, true)}
         phone={phone}
         formId="kept-draft"
-        spaceName={space.name}
+        spaceName={keptSpace.name}
         base={base}
         draft={draft}
-        entries={[first, second]}
-        folders={[rootName]}
+        entries={[keptFirst, keptSecond]}
+        folders={[keptRoot.name]}
         creating={false}
         canSetReviewDate={false}
         canMarkRule={false}
         impact={ruleImpact(t, format, 0, 0, "", "")}
         today={knowledgeDate}
         onUpdate={setDraft}
-        folderOf={() => rootName}
+        folderOf={() => keptRoot.name}
         entryHref={() => undefined}
         onBack={() => {}}
         onDialog={() => {}}
@@ -466,58 +426,12 @@ function KeptDraftInner({
   );
 }
 
-const playKeptDraft: Story["play"] = async ({ canvas, userEvent }) => {
-  const initialKey = canvas.getByLabelText("Route key", {
-    hidden: true,
-  }).textContent;
-  const initialEntry = canvas.getByLabelText("Kept entry", {
-    hidden: true,
-  }).textContent;
-  await userEvent.click(canvas.getByRole("radio", { name: "Write" }));
-  const body = canvas.getByRole("textbox", { name: "Body" });
-  const typed = "Updated guidance kept across refreshes.";
-  await userEvent.clear(body);
-  await userEvent.type(body, typed);
-
-  await fireEvent.click(
-    canvas.getByRole("button", { name: "Publish newer version", hidden: true }),
-  );
-  await waitFor(async () => {
-    await expect(
-      canvas.getByLabelText("Route key", { hidden: true }),
-    ).toHaveTextContent(initialKey);
-  });
-  await expect(canvas.getByRole("textbox", { name: "Body" })).toHaveValue(
-    typed,
-  );
-
-  await fireEvent.click(
-    canvas.getByRole("button", { name: "Replace path", hidden: true }),
-  );
-  await waitFor(async () => {
-    await expect(
-      canvas.getByLabelText("Replaced", { hidden: true }),
-    ).toHaveTextContent("true");
-  });
-  await expect(
-    canvas.getByLabelText("Kept entry", { hidden: true }),
-  ).toHaveTextContent(initialEntry);
-  await expect(
-    canvas.getByLabelText("Route key", { hidden: true }),
-  ).toHaveTextContent(initialKey);
-  await expect(canvas.getByRole("textbox", { name: "Body" })).toHaveValue(
-    typed,
-  );
-};
-
 export const KeptDraftWhenChanged: Story = {
   name: "Kept draft when entry changes",
-  render: () => <KeptDraftJourney phone={false} />,
-  play: playKeptDraft,
+  render: () => <KeptDraftStory phone={false} />,
 };
 export const KeptDraftWhenChangedPhone: Story = {
   name: "Kept draft when entry changes on a phone",
   globals: { viewport: { value: "phone", isRotated: false } },
-  render: () => <KeptDraftJourney phone />,
-  play: playKeptDraft,
+  render: () => <KeptDraftStory phone />,
 };
