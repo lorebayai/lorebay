@@ -16,7 +16,7 @@ use url::Url;
 
 use crate::helpers::{
     Directory, STARTUP_TIMEOUT, Server, TEST_PASSWORD, TEST_TIMEOUT, TEST_USERNAME, create_space,
-    list, namespace_path, sqlite_database, write_users,
+    list, namespace_path, sqlite_database, without_join_times, write_users,
 };
 
 #[tokio::test]
@@ -92,10 +92,8 @@ async fn restart_preserves_spaces_and_sign_ins() {
     let space = create_space(&server, &person, "Persistent space").await;
     let directory = server.stop_gracefully().await;
     let restarted = Server::restart_serving(directory).await;
-    assert_eq!(
-        list(&restarted, &person, &namespace_path("/spaces")).await,
-        json!([space])
-    );
+    let listed = list(&restarted, &person, &namespace_path("/spaces")).await;
+    assert_eq!(without_join_times(&listed), json!([space]));
     assert_eq!(
         restarted
             .refresh_oauth("lorebay-cli", person["refresh_token"].as_str().unwrap())

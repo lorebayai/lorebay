@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::Result;
 use chrono::{DateTime, Utc};
@@ -130,8 +131,9 @@ pub enum AccountChangeError {
     AccountStopped,
     #[error("{}", self.message().english())]
     EmailUnavailable,
+    /// `kept` is how long the key's outcome was kept: `IdempotencyKey::kept`.
     #[error("This request key expired. Start the change again.")]
-    KeyExpired,
+    KeyExpired { kept: Duration },
     #[error("This request key was already used for another change.")]
     KeyReused,
     #[error("This account was not found.")]
@@ -161,7 +163,7 @@ impl AccountChangeError {
             Self::PasswordUnchanged => message!(messages, "password-unchanged"),
             Self::ProviderSignInRequired => message!(messages, "session-provider-sign-in-required"),
             Self::AccountDeleted
-            | Self::KeyExpired
+            | Self::KeyExpired { .. }
             | Self::KeyReused
             | Self::NotFound
             | Self::PlatformFailure

@@ -59,12 +59,8 @@ const owners = [
   [/^next\/auth\//, "account"],
   [byName("api-reference"), "apiReference"],
   [byName("audit"), "audit"],
-  [
-    byName(
-      "agent|my-agents|connector|join-tools|use-agent|use-join|connect-ai",
-    ),
-    "agents",
-  ],
+  [byName("join-tools|connect-ai"), "connectAi"],
+  [byName("agent|my-agents|connector|use-agent|use-join"), "agents"],
   [byName("space-(settings|members|exports)(?!-loading)"), "spaceManage"],
   [byName("space|unpin|join-space|namespace|notice-namespace"), "spaces"],
   [/^next\/pages\/(overview|use-setup-card)/, "spaceOverview"],

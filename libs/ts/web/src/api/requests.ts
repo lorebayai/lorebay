@@ -98,6 +98,7 @@ const words = z.intersection(
       options: z.array(option.extend({ recommended: z.boolean().optional() })),
       why: z.string().optional(),
       if_no_answer: z.object({ text: z.string(), by: time }).optional(),
+      take_option_id: z.string().optional(),
     }),
     z.object({
       action: z.string(),

@@ -445,10 +445,10 @@ async fn require_new_sign_in(
         need: FreshNeed::Write(keyed),
         action: FreshAction {
             operation: "create_step_up",
-            label: if decision == "confirm" {
-                "confirming a goal achieved"
+            step: if decision == "confirm" {
+                "step.confirm_goal_achieved"
             } else {
-                "approving a Rule change"
+                "step.approve_rule_change"
             },
             target: "",
         },

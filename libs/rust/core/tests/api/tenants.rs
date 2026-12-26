@@ -9,30 +9,31 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, FixedOffset, TimeDelta, Utc};
 
 use anyhow::Context;
 use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, ready};
 use http::{Extensions, HeaderMap};
 use lorebay_core::{
-    ActorChannel, Allowance, AuditLog, CallContext, CallOperation, CallTarget, Caller, CallerError,
-    CallerPolicy, CallerResolver, CreatedTask, LibraryState, MemberAddition, NewSpace, NewTenant,
-    OrgRole, PageOptions, PeopleListOptions, PeopleSort, Person, PersonAddOffer, PersonAddVia,
-    PersonChange, PersonDetails, PersonError, Preview, Refusal, RefusalKind, RemovalConfirmation,
-    RoleChange, Settings, SetupLinkSpaceOffer, SpaceAccessError, SpaceAdders, SpaceChanges,
-    SpaceError, SpaceHoldScope, SpaceInputError, SpaceMemberError, SpaceRole, SpaceRoleCapInput,
-    SpaceVisibility, Tenant, TenantDetails, TenantError, TenantInputError, TenantKind, TenantSlug,
-    Write, WriteAsk, WriteCall, WriteOperation, WriteScope, WriteSubject, active_space_count_in,
-    add_person, add_person_from_setup_link, add_setup_link_spaces_in, add_space_member,
-    archive_space, change_person, change_person_as, change_space, change_space_hold,
-    change_space_role_cap, change_tenant, count_private_spaces, create_space_as_owner, create_task,
-    create_tenant, default_entitlements, delete_tenant, list_directory_people,
-    list_namespace_tasks, list_people, list_spaces, lock_tenant_for_rename, people_in_tenant,
-    person_by_id, plan_task, preview_add_member, read_namespace, read_role, read_space,
-    release_tenant_slug, remove_person, remove_person_as, remove_space_member, resolve_space,
-    restore_space, tenant_slug_availability, tenants_by_id, tenants_by_slug,
-    tenants_without_creator, write_once,
+    ActorChannel, AgentMembershipError, Allowance, AuditLog, CallContext, CallOperation,
+    CallTarget, Caller, CallerError, CallerPolicy, CallerResolver, ConnectStep, CreatedTask,
+    JoinPromptRequest, LibraryState, MemberAddition, NewSpace, NewTenant, OrgRole, PageOptions,
+    PeopleListOptions, PeopleSort, Person, PersonAddOffer, PersonAddVia, PersonChange,
+    PersonDetails, PersonError, Preview, Refusal, RefusalKind, RemovalConfirmation, RoleChange,
+    Settings, SetupLinkSpaceOffer, SpaceAccessError, SpaceAdders, SpaceChanges, SpaceError,
+    SpaceHoldScope, SpaceInputError, SpaceJoinPrompt, SpaceMemberError, SpaceRole,
+    SpaceRoleCapInput, SpaceVisibility, Tenant, TenantDetails, TenantError, TenantInputError,
+    TenantKind, TenantSlug, ToolNaming, Write, WriteAsk, WriteCall, WriteOperation, WriteScope,
+    WriteSubject, active_space_count_in, add_person, add_person_from_setup_link,
+    add_setup_link_spaces_in, add_space_member, archive_space, change_person, change_person_as,
+    change_space, change_space_hold, change_space_role_cap, change_tenant, count_private_spaces,
+    create_space_as_owner, create_task, create_tenant, default_entitlements, delete_tenant,
+    get_space_join_prompt_for_tool, list_directory_people, list_namespace_tasks, list_people,
+    list_spaces, lock_tenant_for_rename, people_in_tenant, person_by_id, plan_task,
+    preview_add_member, read_namespace, read_role, read_space, release_tenant_slug, remove_person,
+    remove_person_as, remove_space_member, resolve_space, restore_space, tenant_slug_availability,
+    tenants_by_id, tenants_by_slug, tenants_without_creator, write_once,
 };
 use lorebay_http::RecordedOutcome;
 use lorebay_storage::{ErasureCause, PurgeClass, Scope, ScopeKind, covering_tombstones};
@@ -1767,6 +1768,7 @@ async fn assert_person_tasks(
         lorebay_core::TaskGroupQuery {
             filters: alice_filter(),
             group: None,
+            without_prompt: false,
         },
     )
     .await?;
@@ -4596,4 +4598,77 @@ async fn spaces_found(
             return Ok(names);
         }
     }
+}
+
+#[tokio::test]
+async fn join_prompt_ignores_older_tool_when_latest_code_is_unsupported() {
+    with_sqlite(async |fixture, _| unsupported_latest_tool(fixture).await.unwrap()).await;
+}
+
+async fn insert_connect_tool(
+    fixture: &Fixture,
+    owner: &Caller,
+    account: Uuid,
+    tool: &str,
+    at: DateTime<FixedOffset>,
+) -> anyhow::Result<()> {
+    let insert = Query::insert()
+        .into_table(Alias::new("space_connect_tool"))
+        .columns([
+            Alias::new("id"),
+            Alias::new("tenant_id"),
+            Alias::new("person_id"),
+            Alias::new("account_id"),
+            Alias::new("tool"),
+            Alias::new("created_at"),
+            Alias::new("updated_at"),
+        ])
+        .values_panic([
+            Uuid::now_v7().into(),
+            Uuid::parse_str(&owner.tenant_id)?.into(),
+            Uuid::parse_str(owner.person_id())?.into(),
+            account.into(),
+            tool.into(),
+            at.into(),
+            at.into(),
+        ])
+        .to_owned();
+    fixture.database.execute(&insert).await?;
+    Ok(())
+}
+
+async fn read_unnamed_join_prompt(
+    fixture: &Fixture,
+    owner: &Caller,
+) -> Result<SpaceJoinPrompt, AgentMembershipError> {
+    get_space_join_prompt_for_tool(
+        &fixture.state,
+        owner,
+        SPACE,
+        JoinPromptRequest::builder()
+            .tool(None)
+            .connect_step(ConnectStep::UnlessLive)
+            .naming(ToolNaming::Look)
+            .build(),
+        &[],
+    )
+    .await
+}
+
+async fn unsupported_latest_tool(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let owner = &fixture.person;
+    let account = Uuid::now_v7();
+    let older = Utc::now().fixed_offset();
+    let newer = (Utc::now() + TimeDelta::seconds(60)).fixed_offset();
+    insert_connect_tool(fixture, owner, account, "codex", older).await?;
+    let read_codex = read_unnamed_join_prompt(fixture, owner).await?;
+    assert_eq!(read_codex.last_named_tool.as_deref(), Some("codex"));
+    insert_connect_tool(fixture, owner, account, "future-tool", newer).await?;
+    let read = read_unnamed_join_prompt(fixture, owner).await;
+    assert!(
+        matches!(read, Err(AgentMembershipError::InvalidTool)),
+        "{read:?}"
+    );
+    Ok(())
 }

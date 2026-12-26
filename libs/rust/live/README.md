@@ -45,9 +45,8 @@ Open streams with the page's scopes and a `ScopeCheck`. For a live view,
 supply the object ID and the viewer's person ID. Set `StreamScopes::read_age`
 to the age of the page's read, and the stream first sends what the hub heard
 since then, or one resync when the read is older than what the hub remembers.
-`Config::check` checks replay settings and builds `Replay`;
-`Hub::start_with_revisions` takes `Replay` and `Hub::start` uses
-`Replay::default()`.
+`Config::check` checks the `live` keys and builds `Settings`, which holds
+`Replay`; `Hub::start` and `Hub::start_with_revisions` take it.
 Use `LiveStream::into_sse` to serve authorized hints and resync events as
 server-sent events. A hint names one scope and includes the zero-based `at`
 for a switcher space. A resync lists unique authorized scope names, with one
@@ -56,7 +55,7 @@ for a switcher space. A resync lists unique authorized scope names, with one
 To turn Core events into scoped hints, construct `LiveHintConsumer` with the
 bus and the event kinds and schema versions it reads. Register its position
 before accepting writes and run it with `LogConsumerJob`.
-When the oldest pending event was written more than a second
+When the oldest pending event was written more than `reload_after`
 ago, the consumer skips to the log head and resyncs all authorized
 stream scopes.
 
@@ -81,3 +80,11 @@ ordinary live-view hints while suppressing presence announcements and delivery.
 | `live.bus` | `in_process` | `in_process` or `postgres`; processes on one database share `postgres` |
 | `live.replay_seconds` | `30` | How long a process remembers what it heard, for a stream that opens late; at least 1 |
 | `live.replay_margin_ms` | `2000` | Added to a page's read age to cover its stream's request; below `live.replay_seconds` |
+| `live.advanced.viewer_shown_for` | `30s` | How long a viewer is shown after the last word of them, `10s` to `5m` |
+| `live.advanced.reload.after` | `10s` | How late hints may run before every open page reloads, `5s` to `5m` and more than `capacity.advanced.database.write_time` and 500ms together; unset, the larger of `10s` and twice that sum |
+| `live.advanced.reload.at_most_every` | `5s` | The least time between two reloads of a page, and the time pages spread one over, `1s` to `60s` |
+| `live.advanced.recheck_access` | `1s` | How often a stream checks again that its person may read it, `100ms` to `3s` |
+| `live.advanced.keep_alive` | `15s` | How long an idle stream waits to send a keep-alive, `5s` to `60s`; keep it under the proxy's idle limit |
+| `live.advanced.spaces_followed` | `100` | Spaces one page follows, `1` to `500` |
+| `live.advanced.queued_changes` | `100` | Changes a page queues before it reloads, `10` to `10000`; the live bus holds ten times this |
+| `live.advanced.viewers_asked` | `20` | People one question about viewers names, `1` to `100` |

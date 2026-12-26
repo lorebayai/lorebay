@@ -41,12 +41,14 @@ export type HomeAgent = {
 };
 
 export type HomeGoal = {
+  id?: string;
   key: string;
   name: string;
   space: string;
   state: string;
   agent?: string;
   owner?: string;
+  ownerId?: string;
   passed: number;
   total: number;
   due?: string;

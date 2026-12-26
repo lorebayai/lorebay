@@ -2173,7 +2173,7 @@ async fn assert_private_reads_only_rows(server: &Server, alice: &Value, alice_vi
 #[tokio::test]
 async fn sign_in_retention_hides_expires_replays_disconnect_and_sweeps_via_restart() {
     let server = Server::configured(|config| {
-        config["timers"]["sign_in_retention"] = json!("1h");
+        config["history"]["advanced"]["ended_sign_ins"] = json!("1h");
         config["identity"]["access_token_lifetime_seconds"] = json!(7_200);
     })
     .await;
@@ -2190,7 +2190,7 @@ async fn sign_in_retention_hides_expires_replays_disconnect_and_sweeps_via_resta
     .await;
     let dir = server.stop().await;
     let mut server = Server::restart_configured(dir, |config| {
-        config["timers"]["sign_in_retention"] = json!("1h");
+        config["history"]["advanced"]["ended_sign_ins"] = json!("1h");
         config["identity"]["access_token_lifetime_seconds"] = json!(7_200);
     })
     .await;
@@ -2199,7 +2199,7 @@ async fn sign_in_retention_hides_expires_replays_disconnect_and_sweeps_via_resta
         .await;
     let dir = server.stop().await;
     let server = Server::restart_configured(dir, |config| {
-        config["timers"]["sign_in_retention"] = json!("3650d");
+        config["history"]["advanced"]["ended_sign_ins"] = json!("3650d");
     })
     .await;
     assert_post_sweep_retention_api(&server, &person, (&alpha_id, &s_exp.0, &s_yng), &replay_key)

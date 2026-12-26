@@ -8,7 +8,7 @@ use chrono::{TimeDelta, Utc};
 use lorebay_core::{EventWake, Hint, LiveMessage, RecordRef, Scope};
 #[cfg(feature = "postgres")]
 use lorebay_database::Backend;
-use lorebay_live::{Frame, Hub, LiveStream, LiveViewScope, PageScope, StreamScopes};
+use lorebay_live::{Frame, Hub, LiveStream, LiveViewScope, PageScope, Settings, StreamScopes};
 #[cfg(feature = "postgres")]
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
@@ -29,8 +29,20 @@ async fn hint_reaches_a_stream_on_another_process() -> Result<()> {
     let db = test_database().await?;
     let publisher = db.bus();
     let stop = CancellationToken::new();
-    let origin = Hub::start(publisher.clone(), EventWake::default(), stop.clone()).await?;
-    let hub = Hub::start(db.bus(), EventWake::default(), stop.clone()).await?;
+    let origin = Hub::start(
+        publisher.clone(),
+        EventWake::default(),
+        stop.clone(),
+        Settings::default(),
+    )
+    .await?;
+    let hub = Hub::start(
+        db.bus(),
+        EventWake::default(),
+        stop.clone(),
+        Settings::default(),
+    )
+    .await?;
     let tenant = Uuid::now_v7();
     let space = Uuid::now_v7();
     let stream = hub.open(
@@ -72,7 +84,13 @@ async fn rolled_back_write_publishes_no_hint() -> Result<()> {
     let db = test_database().await?;
     let bus = db.bus();
     let stop = CancellationToken::new();
-    let hub = Hub::start(bus.clone(), EventWake::default(), stop.clone()).await?;
+    let hub = Hub::start(
+        bus.clone(),
+        EventWake::default(),
+        stop.clone(),
+        Settings::default(),
+    )
+    .await?;
     let tenant = Uuid::now_v7();
     let space = Uuid::now_v7();
     let mut stream = hub.open(
@@ -120,7 +138,7 @@ async fn live_hint_consumer_hints_the_space_an_event_names() -> Result<()> {
     let bus = db.bus();
     let wake = EventWake::default();
     let stop = CancellationToken::new();
-    let hub = Hub::start(bus.clone(), wake.clone(), stop.clone()).await?;
+    let hub = Hub::start(bus.clone(), wake.clone(), stop.clone(), Settings::default()).await?;
     let tenant = Uuid::now_v7();
     let space = Uuid::now_v7();
     let mut stream = hub.open(
@@ -153,7 +171,11 @@ async fn live_hint_consumer_resyncs_account_and_live_view_when_skipping() -> Res
     let bus = db.bus();
     let wake = EventWake::default();
     let stop = CancellationToken::new();
-    let hub = Hub::start(bus.clone(), wake.clone(), stop.clone()).await?;
+    // A short pace, because the spread waits on the real clock here.
+    let settings = Settings::builder()
+        .reload_at_most_every(Duration::from_secs(1))
+        .build();
+    let hub = Hub::start(bus.clone(), wake.clone(), stop.clone(), settings).await?;
     let now = Utc::now();
     let tenant = Uuid::now_v7();
     let task = Uuid::now_v7();
@@ -170,7 +192,7 @@ async fn live_hint_consumer_resyncs_account_and_live_view_when_skipping() -> Res
     );
     let mut published = bus.subscribe().await?;
 
-    let aged = now - TimeDelta::seconds(2);
+    let aged = now - TimeDelta::seconds(11);
     let mut deleted = backlog_event("account.deleted", None, aged);
     deleted.account_id = Some(account);
     let mut created = backlog_event("task.created", Some(tenant), aged);
@@ -194,7 +216,7 @@ async fn live_hint_consumer_resyncs_account_and_live_view_when_skipping() -> Res
         Frame::Resync(Some(vec![PageScope::Person]))
     );
     assert_eq!(
-        next_frame(&mut view).await,
+        after_hints(&mut view).await,
         Frame::Resync(Some(vec![
             PageScope::LiveView,
             PageScope::Person,
@@ -203,6 +225,45 @@ async fn live_hint_consumer_resyncs_account_and_live_view_when_skipping() -> Res
     );
     stop.cancel();
     Ok(())
+}
+
+#[tokio::test]
+async fn live_hint_consumer_sends_own_hints_when_events_are_within_reload_after() -> Result<()> {
+    let db = test_database().await?;
+    let bus = db.bus();
+    let wake = EventWake::default();
+    let now = Utc::now();
+    let created = backlog_event(
+        "task.created",
+        Some(Uuid::now_v7()),
+        now - TimeDelta::seconds(3),
+    );
+    let mut published = bus.subscribe().await?;
+    let runner = run_hints(&db, bus, wake.clone(), now).await?;
+
+    append(&db.database, wake, &[created]).await?;
+    let sent = message(&mut published).await?;
+    runner.stop().await;
+
+    let LiveMessage::Hints(hints) = sent else {
+        panic!("{sent:?}")
+    };
+    assert!(!hints.is_empty());
+    assert!(
+        hints.iter().all(|hint| !hint.kinds.contains("resync")),
+        "{hints:?}"
+    );
+    Ok(())
+}
+
+// A queued presence hint can go out while a resync waits out its spread.
+async fn after_hints(stream: &mut LiveStream) -> Frame {
+    loop {
+        let frame = next_frame(stream).await;
+        if !matches!(frame, Frame::Hints(_)) {
+            return frame;
+        }
+    }
 }
 
 #[cfg(feature = "postgres")]

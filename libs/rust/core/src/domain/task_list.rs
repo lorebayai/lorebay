@@ -93,6 +93,9 @@ pub struct TaskGroupPage {
 pub struct TaskGroupQuery {
     pub filters: TaskFilters,
     pub group: Option<TaskGroup>,
+    /// Leaves the answer's `prompt` out, for a reader that never shows it.
+    #[builder(default = false)]
+    pub without_prompt: bool,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -156,7 +159,8 @@ async fn run_list_task_groups(
     let after = group_position(options, &binding)?;
     let group = selected_group(query.group, after.as_ref())?;
     let now = state.now_millis()?;
-    let prompt = task_list_prompt((state, handle), caller, &authorized, (group, now)).await?;
+    let unwanted = group.is_some() || query.without_prompt;
+    let prompt = task_list_prompt((state, handle), caller, &authorized, (unwanted, now)).await?;
     let Some(person_id) = filter_person_id(handle, caller, filters).await? else {
         return Ok(empty_task_groups(identity, group, prompt));
     };
@@ -228,9 +232,9 @@ async fn task_list_prompt(
     (state, handle): (&LibraryState, OperationHandle<'_>),
     caller: &Caller,
     authorized: &AuthorizedSpace,
-    (group, now): (Option<TaskGroup>, i64),
+    (unwanted, now): (bool, i64),
 ) -> Result<Option<TaskListPrompt>, TaskError> {
-    if group.is_some()
+    if unwanted
         || caller.is_agent()
         || authorized.role == SpaceRole::Viewer
         || authorized.space.state == "archived"
@@ -544,6 +548,7 @@ fn group_sort_key(group: TaskGroup, task: &task::Model, flag: i32, time: Option<
         TaskGroup::Planned => {
             let agent = task
                 .planner_agent_id
+                .or(task.agent_id)
                 .map(|id| id.to_string())
                 .unwrap_or_default();
             format!("{group_word}:{agent}:{number}")

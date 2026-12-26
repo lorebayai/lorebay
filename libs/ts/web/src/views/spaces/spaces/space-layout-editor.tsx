@@ -1,7 +1,7 @@
 import { useTranslations } from "#translator";
 import { ChevronRight, RotateCcw } from "lucide-react";
 import { Button } from "@lorebay/ui/button";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   WidgetGallery,
   type WidgetGalleryGroup,
@@ -26,6 +26,7 @@ export type SpaceLayout = {
     saving?: boolean;
     saveDisabled?: boolean;
     cancel: () => void;
+    onDraftKinds?: (kinds: readonly string[]) => void;
     /** `replaced`: a template was picked or reset to since the draft started. */
     save: (
       items: readonly PageWidget[],
@@ -85,6 +86,15 @@ export function useSpaceLayout(
     setTemplate(editor?.template);
     setReplaced(false);
   }
+  const isEditing = Boolean(editor);
+  const draftKindsKey = editor
+    ? [...new Set(draft.map(({ kind }) => kind))].sort().join(",")
+    : "";
+  const onDraftKinds = editor?.onDraftKinds;
+  useEffect(() => {
+    if (isEditing && onDraftKinds)
+      onDraftKinds(draftKindsKey ? draftKindsKey.split(",") : []);
+  }, [isEditing, draftKindsKey, onDraftKinds]);
   if (!editor) return { items: layout.items, onEdit: layout.onEdit };
   const catalog = editor.catalog;
   function applyTemplate(id: string) {

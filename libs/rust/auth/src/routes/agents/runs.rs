@@ -76,7 +76,8 @@ pub(crate) async fn add_run(
         .agent(path.agent.as_str())
         .space(input.space.as_deref())
         .build();
-    let key = key.unwrap_or_else(IdempotencyKey::mint);
+    let kept = state.library.settings().core.write_replay;
+    let key = key.unwrap_or_else(|| IdempotencyKey::mint(kept));
     let added = agent_runs::add_run(&state, &caller, (&tenant.id, run), key)
         .await
         .map_err(|error| match error {

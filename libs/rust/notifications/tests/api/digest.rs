@@ -620,7 +620,7 @@ fn role_notice_consumer(
     email_consumer(
         vec![notice],
         directory,
-        Arc::new(InProcessLiveBus::default()),
+        Arc::new(InProcessLiveBus::new(100)),
         clock,
         vec![EmailClass::Transactional],
     )
@@ -639,7 +639,7 @@ fn scheduling_consumer(
     email_consumer(
         vec![relay],
         directory,
-        Arc::new(InProcessLiveBus::default()),
+        Arc::new(InProcessLiveBus::new(100)),
         clock,
         vec![EmailClass::Transactional],
     )
@@ -774,7 +774,7 @@ async fn prune_digest_intent(
     clock: &Arc<TestClock>,
     account: Uuid,
 ) -> Result<()> {
-    let job = NotificationRetentionJob::new(Arc::new(InProcessLiveBus::default()), clock.clone());
+    let job = NotificationRetentionJob::new(Arc::new(InProcessLiveBus::new(100)), clock.clone());
     let jobs = JobRunner::start(db.runner_settings(), vec![Arc::new(job)]).await?;
     let pruned = until(async || Ok(digests(db, account).await?.is_empty().then_some(()))).await;
     jobs.stop().await;

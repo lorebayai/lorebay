@@ -10,6 +10,7 @@ use anyhow::{Result, anyhow};
 use chrono::{DateTime, TimeDelta, Timelike, Utc};
 use futures_util::future::{BoxFuture, ready};
 use futures_util::stream::BoxStream;
+use lorebay_config::Checks;
 use lorebay_core::{
     AllowAll, Allowance, CallContext, CallOperation, CallTarget, Caller, CallerPolicy,
     DisplayNameChange, Event, EventLog, EventWake, FeedError, FeedFilters, FeedPosition, Hint,
@@ -2848,8 +2849,16 @@ async fn check_mark_retention(fixture: &Fixture) {
 }
 
 async fn assert_display_retention(fixture: &Fixture, now: DateTime<Utc>, at_cutoff: DateTime<Utc>) {
+    // `history.changes` alone leaves `catch_up` at 14 days.
+    let mut kept = lorebay_core::Settings::default();
+    let mut checks = Checks::new(Vec::new());
+    lorebay_core::HistoryConfig::builder()
+        .changes(Some("30d".into()))
+        .build()
+        .check(&mut checks.root().group("history"), &mut kept);
+    checks.finish().unwrap();
     let retention = RetentionJob::new(Vec::new(), Arc::new(FixedClock(now.into())))
-        .with_precise_rules(lorebay_core::retention_rules());
+        .with_precise_rules(lorebay_core::retention_rules(&kept));
     let settings = RunnerSettings::builder()
         .parts(Arc::default())
         .database(fixture.runtime.clone())

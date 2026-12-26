@@ -11,11 +11,11 @@ use chrono::DateTime;
 use http::{HeaderMap, HeaderValue, Method, Request, StatusCode};
 use lorebay_database::{Backend, Database, DatabaseOptions, WriteError};
 use lorebay_http::{
-    ApiTime, Claim, INTERNAL_EXTENSION, IdempotencyCaller, IdempotencyError, IdempotencyKey,
-    KeyedWrite, Page, PageQuery, ProblemResponse, ProblemSettings, RecordedOutcome, RequestDigest,
-    RouteCall, RouteLimits, apply_limits, apply_problems, claim_write, filter_openapi,
-    idempotency_layer, malformed, migrations as http_migrations, openapi_route, server_internal,
-    server_timeout,
+    ApiTime, Claim, HttpLimits, INTERNAL_EXTENSION, IdempotencyCaller, IdempotencyError,
+    IdempotencyKey, KeyedWrite, Page, PageQuery, ProblemResponse, ProblemSettings, RecordedOutcome,
+    RequestDigest, RouteCall, RouteLimits, apply_limits, apply_problems, claim_write,
+    filter_openapi, idempotency_layer, malformed, migrations as http_migrations, openapi_route,
+    server_internal, server_timeout,
 };
 use lorebay_jobs::migrations as jobs_migrations;
 use lorebay_messages::Message;
@@ -194,6 +194,10 @@ pub fn example_router() -> Router {
 }
 
 pub fn notes_router(state: NotesState) -> Router {
+    notes_router_under(state, HttpLimits::default())
+}
+
+pub fn notes_router_under(state: NotesState, limits: HttpLimits) -> Router {
     let notes = ["/v1/notes", "/v1/notes/pinned", "/v1/notes/{id}", PASSWORDS]
         .into_iter()
         .fold(Router::new(), |router, route| {
@@ -205,6 +209,7 @@ pub fn notes_router(state: NotesState) -> Router {
     let settings = ProblemSettings::builder()
         .exit_codes(ExitCodes::Include)
         .host(HOST)
+        .limits(limits)
         .build();
     apply_problems(
         apply_limits(notes, RouteLimits::builder().build()),

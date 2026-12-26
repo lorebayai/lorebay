@@ -30,15 +30,15 @@ use lorebay_core::{
     person_by_id, read_space, resolve_tenant, set_goal, set_personal_context, tenants_by_id,
 };
 use lorebay_http::{
-    IdempotencyCaller, IdempotencyKey, KeyedWrite, ListenerKind, RequestDigest, RouteCall,
-    TargetNamespace,
+    DEFAULT_WRITE_REPLAY, IdempotencyCaller, IdempotencyKey, KeyedWrite, ListenerKind,
+    RequestDigest, RouteCall, TargetNamespace,
 };
 use lorebay_jobs::{JobRunner, RunningJobs};
 use lorebay_messages::{Message, message};
 use lorebay_problem::ProblemMembers;
 use lorebay_storage::{
-    ErasureCause, KeyProvider, PurgeClass, Root, Scope, ScopeKeys, ScopeKind, covering_tombstones,
-    reapply_journal,
+    DeletionLate, ErasureCause, KeyProvider, PurgeClass, Root, Scope, ScopeKeys, ScopeKind,
+    covering_tombstones, reapply_journal,
 };
 use lorebay_types::{Parts, sha256_hex};
 use sea_orm::sea_query::{Alias, Cond, Expr, ExprTrait, LockType, Query};
@@ -960,6 +960,7 @@ async fn seed_account_marks(db: &TestDatabase, setup: &S1Setup) -> Result<()> {
     }
     seed_home_rows(&tx, setup).await?;
     seed_hidden_card(&tx, setup).await?;
+    seed_connect_tool(&tx, setup).await?;
     db.database.commit_write(tx).await?;
     Ok(())
 }
@@ -983,6 +984,35 @@ async fn seed_hidden_card(tx: &DatabaseTransaction, setup: &S1Setup) -> Result<(
     ];
     let row = Query::insert()
         .into_table(Alias::new("space_setup_card_hide"))
+        .columns(columns.map(Alias::new))
+        .values(values.map(Expr::val))?
+        .to_owned();
+    tx.execute(&row).await?;
+    Ok(())
+}
+
+async fn seed_connect_tool(tx: &DatabaseTransaction, setup: &S1Setup) -> Result<()> {
+    let now = Utc::now().fixed_offset();
+    let columns = [
+        "id",
+        "tenant_id",
+        "person_id",
+        "account_id",
+        "tool",
+        "created_at",
+        "updated_at",
+    ];
+    let values: [sea_orm::Value; 7] = [
+        Uuid::now_v7().into(),
+        setup.org_a.into(),
+        setup.person_a.into(),
+        setup.alice.into(),
+        "codex".into(),
+        now.into(),
+        now.into(),
+    ];
+    let row = Query::insert()
+        .into_table(Alias::new("space_connect_tool"))
         .columns(columns.map(Alias::new))
         .values(values.map(Expr::val))?
         .to_owned();
@@ -1060,6 +1090,7 @@ async fn assert_account_marks_purged(
         registry,
         lorebay_storage::Root::new("lorebay")?,
         harness.clock.clone(),
+        DeletionLate::default(),
     );
     let runner =
         lorebay_jobs::JobRunner::start(db.runner_settings(harness.parts.clone()), jobs).await?;
@@ -1082,6 +1113,7 @@ async fn assert_account_marks_purged(
             "home_pin",
             "home_open",
             "space_setup_card_hide",
+            "space_connect_tool",
         ] {
             let query = Query::select()
                 .expr(Expr::val(1))
@@ -1296,7 +1328,10 @@ async fn export_whole_org(state: &AuthState, login: &str) -> Result<(Caller, Uui
         .build();
     let keyed = KeyedWrite::builder()
         .caller(IdempotencyCaller::Account(account))
-        .key(IdempotencyKey::parse(&Uuid::now_v7().to_string()).context("key")?)
+        .key(
+            IdempotencyKey::parse(&Uuid::now_v7().to_string(), DEFAULT_WRITE_REPLAY)
+                .context("key")?,
+        )
         .digest(RequestDigest::route_only(&call)?)
         .call(call)
         .received_at(SystemTime::now())

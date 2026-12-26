@@ -257,6 +257,38 @@ async fn tasks_finished_done_writes_result_update_without_email() -> Result<()> 
 }
 
 #[tokio::test]
+async fn tasks_taken_over_writes_update_for_previous_person() -> Result<()> {
+    with_database(async |db| {
+        let mut event = task_event("task.claimed", "ClaimTask", None)?;
+        event
+            .metadata
+            .insert("taken_from".into(), json!(LARK.to_string()));
+        let (row, text) = raise_and_render(db, &event).await?;
+        assert_eq!(
+            (row.type_key.as_str(), row.kind.as_deref(), row.agent_id),
+            ("tasks.taken_over", Some("task"), Some(HARBOR))
+        );
+        assert_eq!(text.lines, ["Harbor took over T-38 · Annual plans"]);
+        assert_no_email(db, "a take over sends no email").await?;
+
+        let plain_claim = task_event("task.claimed", "ClaimTask", None)?;
+        raise(db, &directory(), &plain_claim).await?;
+        assert_eq!(
+            list_inbox(
+                db.database.connection(),
+                &inbox_query(LARK_ACCOUNT, TENANT, 10)
+            )
+            .await?
+            .len(),
+            1,
+            "an ordinary claim without taken_from adds no update"
+        );
+        assert_no_email(db, "an ordinary claim sends no email").await
+    })
+    .await
+}
+
+#[tokio::test]
 async fn tasks_canceled_writes_update_naming_canceler() -> Result<()> {
     with_database(async |db| {
         let directory = directory();
@@ -1070,6 +1102,7 @@ fn unreadable_required_cases() -> &'static [(
             &["task_key", "state"],
         ),
         ("tasks.canceled", &["space_id", "agent_id"], &["task_key"]),
+        ("tasks.taken_over", &["space_id", "agent_id"], &["task_key"]),
         (
             "knowledge.out_of_date",
             &["space_id", "title_id"],
@@ -1179,7 +1212,7 @@ fn valid_fields(key: &str) -> BTreeMap<String, Value> {
     };
     let mut fields = match key {
         "spaces.added" | "spaces.removed" => ids(&["space_id"]),
-        "tasks.finished" | "tasks.canceled" => ids(&["space_id", "agent_id"]),
+        "tasks.finished" | "tasks.canceled" | "tasks.taken_over" => ids(&["space_id", "agent_id"]),
         "knowledge.out_of_date" => ids(&["space_id", "title_id"]),
         "agents.new_sign_in" => ids(&["agent_id", "tenant_id", "sign_in_id"]),
         "agents.sign_in_unused" | "agents.sign_in_cut_off" => ids(&["sign_in_id", "tenant_id"]),
@@ -1203,8 +1236,10 @@ fn valid_fields(key: &str) -> BTreeMap<String, Value> {
     ] {
         if matches!(
             (key, name),
-            ("tasks.finished" | "tasks.canceled", "task_key")
-                | ("tasks.finished", "state")
+            (
+                "tasks.finished" | "tasks.canceled" | "tasks.taken_over",
+                "task_key"
+            ) | ("tasks.finished", "state")
                 | ("knowledge.out_of_date", "entry_key")
                 | ("agents.new_sign_in", "at" | "verified")
                 | ("agents.sign_in_unused", "disconnects_at" | "agents")
@@ -1309,13 +1344,14 @@ fn catalog() -> Vec<CatalogRow> {
     rows
 }
 
-fn activity_catalog() -> [CatalogRow; 12] {
+fn activity_catalog() -> [CatalogRow; 13] {
     let activity = NotificationClass::Activity { category: None };
     [
         ("member.added", "spaces.added", UpdateKind::Space),
         ("member.removed", "spaces.removed", UpdateKind::Space),
         ("task.finished", "tasks.finished", UpdateKind::Task),
         ("task.canceled", "tasks.canceled", UpdateKind::Task),
+        ("task.claimed", "tasks.taken_over", UpdateKind::Task),
         ("task.accepted", "tasks.verdict", UpdateKind::Result),
         ("task.declined", "tasks.verdict", UpdateKind::Result),
         ("task.returned", "tasks.verdict", UpdateKind::Result),
@@ -1368,7 +1404,7 @@ fn consumer_for(directory: &Directory) -> Result<NotificationConsumer> {
     email_consumer(
         core_types(),
         directory.clone(),
-        Arc::new(InProcessLiveBus::default()),
+        Arc::new(InProcessLiveBus::new(100)),
         Arc::new(TestClock::new(AT.parse()?)),
         vec![
             EmailClass::Activity,

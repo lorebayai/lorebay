@@ -48,11 +48,12 @@ const LOREBAY_INTRODUCTION: &str = "In each new chat, even if nobody mentions Lo
 const ARRIVED_HEADER: &str = "Arrived · tell your person in this reply (read a request key with get_request if this chat doesn't know what it asked)";
 
 // Codex and Claude's auto mode leave the IDs to the agent. Only these answers ask: others equal the Web's.
-const CHAT_CALLS: [&str; 5] = [
+const CHAT_CALLS: [&str; 6] = [
     "ask_approval",
     "ask_question",
     "claim_task",
     "get_session_start",
+    "offer_task",
     "start_task",
 ];
 
@@ -501,10 +502,11 @@ impl McpServer {
         let Some(arguments) = arguments else {
             return Ok(None);
         };
+        let kept = self.state.settings().core.write_replay;
         let Some(key) = arguments
             .get(idempotency::KEY_ARGUMENT)
             .and_then(Value::as_str)
-            .and_then(IdempotencyKey::parse_any)
+            .and_then(|key| IdempotencyKey::parse_any(key, kept))
         else {
             return Ok(None);
         };
@@ -608,8 +610,13 @@ impl McpServer {
                 {
                     *target = Some(catalog::OwnedCallTarget::Space(space.clone()));
                 }
-                let arguments =
-                    Arguments::parse(caller, &tool.definition, request.arguments, resolved_space)?;
+                let kept = self.state.settings().core.write_replay;
+                let arguments = Arguments::parse(
+                    caller,
+                    &tool.definition,
+                    request.arguments,
+                    (resolved_space, kept),
+                )?;
                 tools::call(&self.state, &self.streams, caller, *name, arguments).await
             }
             ToolHandler::Host(host) => {

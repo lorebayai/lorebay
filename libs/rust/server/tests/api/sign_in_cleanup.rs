@@ -443,14 +443,14 @@ async fn agent_sign_in_retention_sweeps_children_clients_and_audit() -> Result<(
     fixture.config.identity.agent_sign_in_rate_limit = Some(50);
     let seed = seed_agent_retention_case(&fixture).await?;
 
-    fixture.config.timers.sign_in_retention = Some("1h".into());
+    fixture.config.history.advanced.ended_sign_ins = Some("1h".into());
     fixture.config.timers.oauth_client_unused = Some("7d".into());
     with_auth(&fixture, async |auth, _| {
         verify_after_sweep(&auth, &seed).await
     })
     .await?;
 
-    fixture.config.timers.sign_in_retention = Some("3650d".into());
+    fixture.config.history.advanced.ended_sign_ins = Some("3650d".into());
     with_auth(&fixture, async |auth, _| {
         verify_widened_retention_readback(&auth, &seed).await
     })

@@ -44,7 +44,8 @@ async fn join_call(state: &AuthState, caller: Caller, value: Value) -> anyhow::R
     let keyed = args
         .idempotency_key
         .map(|key| {
-            let key = IdempotencyKey::parse_any(&key).ok_or_else(|| {
+            let kept = state.library.settings().core.write_replay;
+            let key = IdempotencyKey::parse_any(&key, kept).ok_or_else(|| {
                 validation_failure(vec![invalid_field(
                     "idempotency_key",
                     "invalid",
@@ -257,7 +258,8 @@ fn create_keyed(
     let Some(key) = args.idempotency_key.as_deref() else {
         return Ok(None);
     };
-    let key = IdempotencyKey::parse_any(key)
+    let kept = state.library.settings().core.write_replay;
+    let key = IdempotencyKey::parse_any(key, kept)
         .ok_or_else(|| anyhow::anyhow!("validated idempotency_key invalid"))?;
     let digest = CreateSpaceDigest {
         name: &args.name,

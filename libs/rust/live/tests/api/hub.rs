@@ -9,7 +9,7 @@ use std::time::Duration;
 use anyhow::{Context, Result, anyhow};
 use axum::response::IntoResponse;
 use chrono::{DateTime, TimeDelta, Utc};
-use futures_util::future::{BoxFuture, ready};
+use futures_util::future::{BoxFuture, join_all, ready};
 use futures_util::stream::{self, BoxStream};
 use futures_util::task::{ArcWake, waker};
 use futures_util::{FutureExt, Stream, StreamExt, poll};
@@ -20,7 +20,7 @@ use lorebay_core::{
 use lorebay_database::Database;
 use lorebay_live::{
     DisplayRevisions, EndReason, Frame, Hub, InProcessLiveBus, LiveStream, LiveViewScope,
-    PageScope, QUEUE_LIMIT, Replay, ScopeCheck, StreamPresence, StreamScopes,
+    PageScope, ScopeCheck, Settings, StreamPresence, StreamScopes,
 };
 use sea_orm::DatabaseTransaction;
 use serde_json::json;
@@ -45,7 +45,7 @@ async fn hub_recovers_missed_display_write_without_repeating_a_delivered_hint() 
         EventWake::default(),
         stop.clone(),
         revisions.clone(),
-        Replay::default(),
+        Settings::default(),
     )
     .await?;
     let account = Uuid::now_v7();
@@ -160,7 +160,13 @@ impl DisplayRevisions for TestRevisions {
 async fn open_replays_hint_heard_since_page_was_read() -> Result<()> {
     let bus = Arc::new(SignalBus::new());
     let wake = EventWake::default();
-    let hub = Hub::start(bus.clone(), wake.clone(), CancellationToken::new()).await?;
+    let hub = Hub::start(
+        bus.clone(),
+        wake.clone(),
+        CancellationToken::new(),
+        Settings::default(),
+    )
+    .await?;
     let tenant = Uuid::now_v7();
     let space = Uuid::now_v7();
     advance(Duration::from_secs(10)).await;
@@ -188,7 +194,13 @@ async fn open_replays_hint_heard_since_page_was_read() -> Result<()> {
 async fn open_sends_nothing_when_page_was_read_after_last_hint() -> Result<()> {
     let bus = Arc::new(SignalBus::new());
     let wake = EventWake::default();
-    let hub = Hub::start(bus.clone(), wake.clone(), CancellationToken::new()).await?;
+    let hub = Hub::start(
+        bus.clone(),
+        wake.clone(),
+        CancellationToken::new(),
+        Settings::default(),
+    )
+    .await?;
     let account = Uuid::now_v7();
     advance(Duration::from_secs(10)).await;
     let inbox = hint(
@@ -216,10 +228,51 @@ async fn open_sends_nothing_when_page_was_read_after_last_hint() -> Result<()> {
 }
 
 #[tokio::test(start_paused = true)]
+async fn streams_spread_a_resync_for_everyone() -> Result<()> {
+    let (bus, hub, _stop) = start().await?;
+    let mut pages: Vec<_> = (0..100)
+        .map(|_| {
+            let scopes = StreamScopes::builder().account_id(Uuid::now_v7()).build();
+            hub.open(scopes, Arc::new(AllowAll), expiry())
+        })
+        .collect();
+    let sent = Instant::now();
+
+    bus.send(LiveMessage::Resync(Resync::All))?;
+    let reloads = join_all(pages.iter_mut().map(async |page| {
+        let frame = next_frame(page).await;
+        (frame, sent.elapsed())
+    }))
+    .await;
+
+    let resync = Frame::Resync(Some(vec![PageScope::Person]));
+    let spread = Duration::from_secs(5);
+    assert!(
+        reloads
+            .iter()
+            .all(|(frame, after)| *frame == resync && *after <= spread)
+    );
+    for second in 0..spread.as_secs() {
+        let pages_in_it = reloads
+            .iter()
+            .filter(|(_, after)| after.as_secs() == second)
+            .count();
+        assert!(pages_in_it <= 50, "{pages_in_it} pages in second {second}");
+    }
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
 async fn open_resyncs_when_page_was_read_before_what_hub_remembers() -> Result<()> {
     let bus = Arc::new(SignalBus::new());
     let wake = EventWake::default();
-    let hub = Hub::start(bus.clone(), wake.clone(), CancellationToken::new()).await?;
+    let hub = Hub::start(
+        bus.clone(),
+        wake.clone(),
+        CancellationToken::new(),
+        Settings::default(),
+    )
+    .await?;
     let scopes = StreamScopes::builder()
         .account_id(Uuid::now_v7())
         .read_age(Some(Duration::from_secs(1)))
@@ -408,21 +461,19 @@ async fn hub_isolates_slow_scope_checks_and_flushes_overflow_resyncs() -> Result
 async fn stream_rechecks_access_in_coalesced_resync_before_cached_hint() -> Result<()> {
     let bus = Arc::new(SignalBus::new());
     let wake = EventWake::default();
-    let hub = Hub::start(bus.clone(), wake.clone(), CancellationToken::new()).await?;
+    let stop = CancellationToken::new();
+    let hub = Hub::start(bus.clone(), wake.clone(), stop, Settings::default()).await?;
     let tenant = Uuid::now_v7();
     let space = Uuid::now_v7();
     let (check, mut calls) = check_calls();
-    let mut page = hub.open(
-        StreamScopes::builder()
-            .account_id(Uuid::now_v7())
-            .tenant_id(tenant)
-            .space_id(space)
-            .build(),
-        check,
-        expiry(),
-    );
+    let scopes = StreamScopes::builder()
+        .account_id(Uuid::now_v7())
+        .tenant_id(tenant)
+        .space_id(space)
+        .build();
+    let mut page = hub.open(scopes.clone(), check, expiry());
     check_call(&mut calls).await?.answer(Ok(vec![true; 3]))?;
-    bus.send(LiveMessage::Resync(Resync::All))?;
+    bus.send(own_resync(&scopes))?;
     check_call(&mut calls).await?.answer(Ok(vec![true; 3]))?;
     assert_eq!(
         next_frame(&mut page).await,
@@ -473,24 +524,29 @@ async fn stream_rechecks_access_in_coalesced_resync_before_cached_hint() -> Resu
 async fn stream_delivers_authorized_resync_when_new_request_arrives_during_check() -> Result<()> {
     let bus = Arc::new(SignalBus::new());
     let wake = EventWake::default();
-    let hub = Hub::start(bus.clone(), wake.clone(), CancellationToken::new()).await?;
+    let hub = Hub::start(
+        bus.clone(),
+        wake.clone(),
+        CancellationToken::new(),
+        Settings::default(),
+    )
+    .await?;
     let account = Uuid::now_v7();
     let tenant = Uuid::now_v7();
     let (check, mut calls) = check_calls();
-    let mut page = hub.open(
-        StreamScopes::builder()
-            .account_id(account)
-            .tenant_id(tenant)
-            .build(),
-        check,
-        expiry(),
-    );
+    let scopes = StreamScopes::builder()
+        .account_id(account)
+        .tenant_id(tenant)
+        .build();
+    let mut page = hub.open(scopes.clone(), check, expiry());
     check_call(&mut calls).await?.answer(Ok(vec![true; 2]))?;
     bus.send(LiveMessage::Resync(Resync::Scopes(vec![Scope::Account {
         account_id: account,
     }])))?;
     let first = check_call(&mut calls).await?;
-    bus.send(LiveMessage::Resync(Resync::Tenants(vec![tenant])))?;
+    bus.send(LiveMessage::Resync(Resync::Scopes(vec![Scope::Tenant {
+        tenant_id: tenant,
+    }])))?;
     bus_barrier(bus.as_ref(), &wake).await?;
     first.answer(Ok(vec![true; 2]))?;
 
@@ -501,7 +557,7 @@ async fn stream_delivers_authorized_resync_when_new_request_arrives_during_check
     let first_emitted = Instant::now();
     let next = check_call(&mut calls).await?;
     assert_timer(first_emitted, Duration::from_secs(5));
-    bus.send(LiveMessage::Resync(Resync::All))?;
+    bus.send(own_resync(&scopes))?;
     bus_barrier(bus.as_ref(), &wake).await?;
     next.answer(Ok(vec![true; 2]))?;
     assert_eq!(
@@ -570,7 +626,13 @@ async fn stream_rechecks_view_when_unrelated_check_delays_presence_renewal() -> 
 async fn hub_withholds_queued_renewal_during_access_check() -> Result<()> {
     let bus = Arc::new(SignalBus::new());
     let wake = EventWake::default();
-    let hub = Hub::start(bus.clone(), wake.clone(), CancellationToken::new()).await?;
+    let hub = Hub::start(
+        bus.clone(),
+        wake.clone(),
+        CancellationToken::new(),
+        Settings::default(),
+    )
+    .await?;
     let (started, mut announcements) = mpsc::unbounded_channel();
     bus.announcements.lock().unwrap().replace(started);
     let tenant_id = Uuid::now_v7();
@@ -648,7 +710,13 @@ async fn hub_withholds_renewal_from_inflight_view_check_after_resync() -> Result
 async fn stream_releases_presence_when_pending_view_check_succeeds() -> Result<()> {
     let bus = Arc::new(SignalBus::new());
     let wake = EventWake::default();
-    let hub = Hub::start(bus.clone(), wake.clone(), CancellationToken::new()).await?;
+    let hub = Hub::start(
+        bus.clone(),
+        wake.clone(),
+        CancellationToken::new(),
+        Settings::default(),
+    )
+    .await?;
     let tenant_id = Uuid::now_v7();
     let object_id = Uuid::now_v7();
     let view = Scope::LiveView {
@@ -704,7 +772,7 @@ async fn stream_sends_keepalive_and_terminal_sse_while_check_is_blocked() -> Res
     let bus = Arc::new(SignalBus::new());
     let stop = CancellationToken::new();
     let wake = EventWake::default();
-    let hub = Hub::start(bus.clone(), wake.clone(), stop.clone()).await?;
+    let hub = Hub::start(bus.clone(), wake.clone(), stop.clone(), Settings::default()).await?;
     let (check, mut calls) = check_calls();
     let page = hub.open(
         StreamScopes::builder().account_id(Uuid::now_v7()).build(),
@@ -741,10 +809,10 @@ async fn stream_sends_keepalive_and_terminal_sse_while_check_is_blocked() -> Res
 
 #[tokio::test(start_paused = true)]
 async fn hub_viewers_deduplicates_people_until_last_stream_leaves_or_expires() -> Result<()> {
-    let bus = Arc::new(InProcessLiveBus::default());
+    let bus = Arc::new(InProcessLiveBus::new(100));
     let stop = CancellationToken::new();
     let wake = EventWake::default();
-    let hub = Hub::start(bus.clone(), wake.clone(), stop).await?;
+    let hub = Hub::start(bus.clone(), wake.clone(), stop, Settings::default()).await?;
     let tenant = Uuid::now_v7();
     let view = Uuid::now_v7();
     let person = Uuid::now_v7();
@@ -901,9 +969,15 @@ async fn hub_checks_access_while_host_announce_reenters_viewers() -> Result<()> 
 
 #[tokio::test(start_paused = true)]
 async fn hub_wakes_local_consumers_without_republishing() -> Result<()> {
-    let bus = Arc::new(InProcessLiveBus::default());
+    let bus = Arc::new(InProcessLiveBus::new(100));
     let wake = EventWake::default().with_bus(bus.clone());
-    let _hub = Hub::start(bus.clone(), wake.clone(), CancellationToken::new()).await?;
+    let _hub = Hub::start(
+        bus.clone(),
+        wake.clone(),
+        CancellationToken::new(),
+        Settings::default(),
+    )
+    .await?;
     let mut heard = bus.subscribe().await?;
     bus_barrier(bus.as_ref(), &wake).await?;
     assert_eq!(message(&mut heard).await?, LiveMessage::Wake);
@@ -961,7 +1035,12 @@ async fn hub_cancels_pending_subscription_when_stopped() -> Result<()> {
     let stop = CancellationToken::new();
     let (ready, readiness) = oneshot::channel();
     bus.subscribe_ready.lock().unwrap().replace(readiness);
-    let mut startup = pin!(Hub::start(bus.clone(), EventWake::default(), stop.clone()));
+    let mut startup = pin!(Hub::start(
+        bus.clone(),
+        EventWake::default(),
+        stop.clone(),
+        Settings::default()
+    ));
     assert!(poll!(&mut startup).is_pending());
     stop.cancel();
     let Poll::Ready(result) = poll!(&mut startup) else {
@@ -975,7 +1054,7 @@ async fn hub_cancels_pending_subscription_when_stopped() -> Result<()> {
 
     let (ready, readiness) = oneshot::channel();
     bus.subscribe_ready.lock().unwrap().replace(readiness);
-    let result = Hub::start(bus.clone(), EventWake::default(), stop).await;
+    let result = Hub::start(bus.clone(), EventWake::default(), stop, Settings::default()).await;
     assert!(matches!(result, Err(error) if error.to_string().contains("startup cancelled")));
     assert!(
         bus.subscribe_ready.lock().unwrap().is_some(),
@@ -1141,6 +1220,7 @@ struct PacedPresence {
     calls: mpsc::UnboundedReceiver<CheckCall>,
     page: LiveStream,
     resynced_at: Instant,
+    scopes: StreamScopes,
     view: Scope,
     wake: EventWake,
 }
@@ -1149,7 +1229,13 @@ impl PacedPresence {
     async fn open() -> Result<Self> {
         let bus = Arc::new(SignalBus::new());
         let wake = EventWake::default();
-        let hub = Hub::start(bus.clone(), wake.clone(), CancellationToken::new()).await?;
+        let hub = Hub::start(
+            bus.clone(),
+            wake.clone(),
+            CancellationToken::new(),
+            Settings::default(),
+        )
+        .await?;
         let (started, mut announcements) = mpsc::unbounded_channel();
         bus.announcements
             .lock()
@@ -1162,11 +1248,8 @@ impl PacedPresence {
             object_id,
         };
         let (check, mut calls) = check_calls();
-        let mut page = hub.open(
-            view_scopes(tenant_id, object_id, Uuid::now_v7()),
-            check,
-            expiry(),
-        );
+        let scopes = view_scopes(tenant_id, object_id, Uuid::now_v7());
+        let mut page = hub.open(scopes.clone(), check, expiry());
         check_call(&mut calls).await?.answer(Ok(vec![true; 3]))?;
         let (opening, complete) = expect_announcement(&mut announcements).await?;
         assert_eq!(opening.state, PresenceState::Here);
@@ -1179,7 +1262,7 @@ impl PacedPresence {
         );
 
         advance(Duration::from_millis(8_500)).await;
-        bus.send(LiveMessage::Resync(Resync::All))?;
+        bus.send(own_resync(&scopes))?;
         check_call(&mut calls).await?.answer(Ok(vec![true; 3]))?;
         assert_eq!(
             next_frame(&mut page).await,
@@ -1195,6 +1278,7 @@ impl PacedPresence {
             calls,
             page,
             resynced_at: Instant::now(),
+            scopes,
             view,
             wake,
         })
@@ -1217,7 +1301,7 @@ impl PacedPresence {
     }
 
     async fn request_resync(&self) -> Result<()> {
-        self.bus.send(LiveMessage::Resync(Resync::All))?;
+        self.bus.send(own_resync(&self.scopes))?;
         bus_barrier(self.bus.as_ref(), &self.wake).await?;
         assert!(self.calls.is_empty(), "the second resync remains paced");
         Ok(())
@@ -1366,15 +1450,12 @@ async fn assert_revoked_sse_scope(
     let tenant = Uuid::now_v7();
     let second_space = Uuid::now_v7();
     let (check, mut calls) = check_calls();
-    let page = hub.open(
-        StreamScopes::builder()
-            .account_id(account)
-            .tenant_id(tenant)
-            .switcher([Uuid::now_v7(), second_space])
-            .build(),
-        check,
-        expiry(),
-    );
+    let scopes = StreamScopes::builder()
+        .account_id(account)
+        .tenant_id(tenant)
+        .switcher([Uuid::now_v7(), second_space])
+        .build();
+    let page = hub.open(scopes.clone(), check, expiry());
     check_call(&mut calls).await?.answer(Ok(vec![true; 4]))?;
     let mut body = page.into_sse().into_response().into_body();
     bus.send(LiveMessage::Hints(vec![hint(
@@ -1398,7 +1479,7 @@ async fn assert_revoked_sse_scope(
             json!({"scope":"switcher","at":1,"kinds":["files"]})
         )
     );
-    bus.send(LiveMessage::Resync(Resync::All))?;
+    bus.send(own_resync(&scopes))?;
     check_call(&mut calls).await?.answer(Ok(vec![true; 3]))?;
     assert_eq!(
         sse_event(&mut body).await?,
@@ -1410,7 +1491,11 @@ async fn assert_revoked_sse_scope(
         },
         "queued",
     );
-    bus.send(LiveMessage::Hints(vec![queued; QUEUE_LIMIT + 1]))?;
+    bus.send(LiveMessage::Hints(vec![
+        queued;
+        Settings::default().queued_changes
+            + 1
+    ]))?;
     bus_barrier(bus, wake).await?;
     stop.cancel();
     assert_eq!(
@@ -1558,8 +1643,30 @@ fn space_scope(tenant_id: Uuid, space_id: Uuid) -> Scope {
 async fn start() -> Result<(Arc<SignalBus>, Hub, CancellationToken)> {
     let stop = CancellationToken::new();
     let bus = Arc::new(SignalBus::new());
-    let hub = Hub::start(bus.clone(), EventWake::default(), stop.clone()).await?;
+    let hub = Hub::start(
+        bus.clone(),
+        EventWake::default(),
+        stop.clone(),
+        Settings::default(),
+    )
+    .await?;
     Ok((bus, hub, stop))
+}
+
+/// A resync of a page's own scopes goes out at once; one for everyone waits out its spread.
+fn own_resync(scopes: &StreamScopes) -> LiveMessage {
+    let account_id = scopes.account_id;
+    let mut own = vec![Scope::Account { account_id }];
+    if let Some(tenant_id) = scopes.tenant_id {
+        own.push(Scope::Tenant { tenant_id });
+        let spaces = scopes.space_id.iter().chain(&scopes.switcher);
+        own.extend(spaces.map(|&space_id| space_scope(tenant_id, space_id)));
+        own.extend(scopes.live_view.as_ref().map(|view| Scope::LiveView {
+            tenant_id,
+            object_id: view.object_id,
+        }));
+    }
+    LiveMessage::Resync(Resync::Scopes(own))
 }
 
 fn view_scopes(tenant: Uuid, view: Uuid, person: Uuid) -> StreamScopes {

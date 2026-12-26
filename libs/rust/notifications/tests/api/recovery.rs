@@ -174,7 +174,7 @@ async fn pipeline_job_preserves_directory_failure_and_replays_parked_event() -> 
         );
         recover_without_removal_registration(db).await?;
 
-        let bus = Arc::new(InProcessLiveBus::default());
+        let bus = Arc::new(InProcessLiveBus::new(100));
         let handler = consumer(core_types(), directory, bus.clone(), 3)?;
         let resumed = Arc::new(ObservedHandler {
             handler,
@@ -250,7 +250,7 @@ fn recovered_marker(message: &LiveMessage) -> bool {
 }
 
 async fn park_removal(db: &TestDatabase, event: &Event, directory: &Directory) -> Result<()> {
-    let bus = Arc::new(InProcessLiveBus::default());
+    let bus = Arc::new(InProcessLiveBus::new(100));
     let mut unavailable = directory.clone();
     unavailable.personal_failure = Some(HandlerFailure {
         code: "example_directory_unready",
@@ -279,7 +279,7 @@ async fn park_removal(db: &TestDatabase, event: &Event, directory: &Directory) -
 }
 
 async fn recover_without_removal_registration(db: &TestDatabase) -> Result<()> {
-    let bus = Arc::new(InProcessLiveBus::default());
+    let bus = Arc::new(InProcessLiveBus::new(100));
     let remaining = core_types()
         .into_iter()
         .filter(|notice| notice.key != "tenancy.removed_from_org")
@@ -321,7 +321,7 @@ async fn drain_as_peer(
     count: usize,
 ) -> Result<BTreeSet<Uuid>> {
     interrupted.reached().await?;
-    let peer = InProcessLiveBus::default();
+    let peer = InProcessLiveBus::new(100);
     let mut peer_stream = peer.subscribe().await?;
     peer.drain(&db.database, Duration::ZERO).await?;
     let scopes = hints_for(&mut peer_stream, "inbox", count).await?;
@@ -338,13 +338,24 @@ async fn drain_as_peer(
 }
 
 /// Holds the job in its drain after its first commit that publishes an Inbox hint.
-#[derive(Default)]
 pub(super) struct InterruptedDrain {
     bus: InProcessLiveBus,
     inbox_published: AtomicBool,
     interrupted: AtomicBool,
     reached: Notify,
     release: Notify,
+}
+
+impl Default for InterruptedDrain {
+    fn default() -> Self {
+        Self {
+            bus: InProcessLiveBus::new(100),
+            inbox_published: AtomicBool::default(),
+            interrupted: AtomicBool::default(),
+            reached: Notify::default(),
+            release: Notify::default(),
+        }
+    }
 }
 
 impl InterruptedDrain {

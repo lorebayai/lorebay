@@ -119,7 +119,7 @@ pub(super) async fn check(db: &TestDatabase) -> Result<()> {
     let consumer = Arc::new(email_consumer(
         core_types(),
         directory.clone(),
-        Arc::new(InProcessLiveBus::default()),
+        Arc::new(InProcessLiveBus::new(100)),
         clock.clone(),
         vec![
             EmailClass::Security,
@@ -643,18 +643,10 @@ async fn audit_notices(db: &TestDatabase, events: &[Event]) -> Result<()> {
             .iter()
             .find(|row| row.event_id == event.id)
             .context("Auth audit entry")?;
-        assert_eq!(
-            entry.actor_agent_id,
-            event.actor.as_ref().and_then(|actor| actor.agent_id)
-        );
-        assert_eq!(
-            entry.actor_sign_in_id,
-            event.actor.as_ref().and_then(|actor| actor.sign_in_id)
-        );
-        assert_eq!(
-            entry.actor_person_id,
-            event.actor.as_ref().map(|actor| actor.person_id)
-        );
+        let by = event.actor.as_ref();
+        assert_eq!(entry.actor_agent_id, by.and_then(|by| by.agent_id));
+        assert_eq!(entry.actor_sign_in_id, by.and_then(|by| by.sign_in_id));
+        assert_eq!(entry.actor_person_id, by.map(|by| by.person_id));
         assert_eq!(
             entry.target_id,
             event.refs.record.as_ref().map(|record| record.id)
@@ -1378,7 +1370,7 @@ async fn agent_inbox(db: &TestDatabase, harness: &InboxHarness, events: &[Event]
     let consumer = email_consumer(
         core_types(),
         directory,
-        Arc::new(InProcessLiveBus::default()),
+        Arc::new(InProcessLiveBus::new(100)),
         clock,
         vec![
             EmailClass::Security,
