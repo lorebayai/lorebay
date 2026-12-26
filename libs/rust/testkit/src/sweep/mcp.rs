@@ -195,7 +195,9 @@ pub async fn complete(
 }
 
 pub(super) fn arguments(name: &str, target: &Target) -> Value {
-    if let Some(arguments) = request_arguments(name, target) {
+    if let Some(arguments) =
+        request_arguments(name, target).or_else(|| goal_arguments(name, target))
+    {
         return arguments;
     }
     match name {
@@ -219,22 +221,6 @@ pub(super) fn arguments(name: &str, target: &Target) -> Value {
         "add_checkpoint" => {
             json!({"task_id":target.task["task_id"], "headline":"foreign checkpoint","body":"foreign details"})
         }
-        "get_goal"
-        | "get_goal_bearings"
-        | "get_goal_dead_ends"
-        | "get_goal_done_condition"
-        | "join_goal"
-        | "pursue_goal"
-        | "confirm_goal" => {
-            json!({"goal_id":target.goal["id"]})
-        }
-        "bind_goal" => json!({"goal_id":target.goal["id"], "goal_mode":"Work until done"}),
-        "release_goal" => json!({"goal_id":target.goal["id"], "reason":"foreign release"}),
-        "not_yet_goal" => json!({"goal_id":target.goal["id"], "reason":"foreign not yet"}),
-        "add_finding" => json!({"goal_id":target.goal["id"],
-            "check_id":target.goal["terms"]["checks"][0]["id"], "verdict":"pass"}),
-        "add_round" => json!({"goal_id":target.goal["id"], "headline":"foreign round"}),
-        "revise_plan" => json!({"goal_id":target.goal["id"], "base":0, "reason":"foreign plan"}),
         "get_knowledge" => json!({"entry_id":target.entry["id"]}),
         "get_file" | "get_file_url" => json!({"file_id":target.file["id"]}),
         "upload_file" => json!({"task_id":target.task["task_id"], "name":"foreign.txt",
@@ -256,6 +242,26 @@ pub(super) fn arguments(name: &str, target: &Target) -> Value {
         }
         _ => json!({"task_id":target.task["task_id"]}),
     }
+}
+
+fn goal_arguments(name: &str, target: &Target) -> Option<Value> {
+    Some(match name {
+        "get_goal"
+        | "get_goal_bearings"
+        | "get_goal_dead_ends"
+        | "get_goal_done_condition"
+        | "join_goal"
+        | "pursue_goal"
+        | "confirm_goal" => json!({"goal_id":target.goal["id"]}),
+        "bind_goal" => json!({"goal_id":target.goal["id"], "goal_mode":"Work until done"}),
+        "release_goal" => json!({"goal_id":target.goal["id"], "reason":"foreign release"}),
+        "not_yet_goal" => json!({"goal_id":target.goal["id"], "reason":"foreign not yet"}),
+        "add_finding" => json!({"goal_id":target.goal["id"],
+            "check_id":target.goal["terms"]["checks"][0]["id"], "verdict":"pass"}),
+        "add_round" => json!({"goal_id":target.goal["id"], "headline":"foreign round"}),
+        "revise_plan" => json!({"goal_id":target.goal["id"], "base":0, "reason":"foreign plan"}),
+        _ => return None,
+    })
 }
 
 fn request_arguments(name: &str, target: &Target) -> Option<Value> {
