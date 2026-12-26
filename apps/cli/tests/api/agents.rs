@@ -313,7 +313,7 @@ async fn agent_status_names_failed_task_until_task_show_opens_it() {
 
 #[tokio::test]
 async fn agent_disconnect_waits_for_person_in_agent_shell() {
-    let server = Server::signed_in().await;
+    let server = Server::signed_in_with(json!({"sign_in": {"fresh_for": "15m"}})).await;
     let space = create(&server, "Work").await;
     let scout = server.agent("Scout").await;
     server.agent("Claude Code").await;
@@ -346,7 +346,7 @@ async fn agent_disconnect_waits_for_person_in_agent_shell() {
         let answer = body(&output);
         assert_eq!(answer["outcome"], "waiting");
         assert!(
-            answer["say"].as_str().unwrap().contains(&server.url),
+            answer["detail"].as_str().unwrap().contains(&server.url),
             "{answer}"
         );
     }

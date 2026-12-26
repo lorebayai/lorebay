@@ -14,8 +14,8 @@ use super::helpers::{
     AuthHarness, TestDatabase, cli_sign_in, resolve_agent, token, token_sid, with_database,
 };
 use super::named_agents::{
-    agent_org, connection, seed_joined_agent, seed_org_admin, set_org_person_role, share_connection,
-    team_prompt, verified,
+    agent_org, connection, seed_joined_agent, seed_org_admin, set_org_person_role,
+    share_connection, team_prompt, verified,
 };
 use super::tokens::token_caller;
 

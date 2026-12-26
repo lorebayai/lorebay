@@ -2,10 +2,11 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use crate::exports::browser_request;
 use crate::helpers::{
     DEVICE_A, Server, agents_path, assert_problem, authorize_for, call, call_error,
-    create_password_session_ok, create_space, join_agent_in_space, list_page, login,
-    named_agent_id, namespace_path, namespace_space_path, request, two_people,
+    confirm_agent_join, create_password_session_ok, create_space, join_agent_in_space, list_page,
+    login, named_agent_id, namespace_path, namespace_space_path, request, two_people,
 };
 use crate::idempotency::send;
 
@@ -20,7 +21,7 @@ async fn approve_request_disconnects_agent_when_agent_asked() {
     assert_eq!(raised["request"]["space"], Value::Null);
     assert_eq!(raised["request"]["target"]["id"], id);
     assert_eq!(raised["request"]["target"]["kind"], "agent");
-    assert!(!raised["say"].as_str().unwrap().contains("R-"));
+    assert!(!raised["detail"].as_str().unwrap().contains("R-"));
     assert_eq!(agent(&server, &person, &id).await["state"], "connected");
     let tool = call(
         &server,
@@ -33,8 +34,8 @@ async fn approve_request_disconnects_agent_when_agent_asked() {
     approve(&server, &raised).await;
     assert_eq!(agent(&server, &person, &id).await["state"], "disconnected");
     let repeat = waiting(send(&server, &asker, (Method::POST, &path, &key), json!({})).await).await;
-    assert!(repeat["say"].as_str().unwrap().contains("approved"));
-    assert!(!repeat["say"].as_str().unwrap().contains("R-"));
+    assert!(repeat["detail"].as_str().unwrap().contains("approved"));
+    assert!(!repeat["detail"].as_str().unwrap().contains("R-"));
     server.stop().await;
 }
 
@@ -51,14 +52,7 @@ async fn approve_request_disconnects_sign_in_when_agent_asked() {
     .await;
     let sign_in = sign_ins["items"][0]["id"].as_str().unwrap();
     // A tool carrying two agents can be disconnected without the only-sign-in refusal.
-    join_agent_in_space(
-        &server,
-        &person,
-        &target,
-        &server.space_id(),
-        "Shared worker",
-    )
-    .await;
+    add_carried_agent(&server, &person, &target, "Shared worker").await;
     let raised = call(
         &server,
         &asker,
@@ -132,7 +126,7 @@ async fn approve_request_keeps_key_when_sign_in_is_only_one() {
     )
     .await;
     let sign_in = sign_ins["items"][0]["id"].as_str().unwrap();
-    join_agent_in_space(&server, &person, &target, &server.space_id(), "Worker2").await;
+    add_carried_agent(&server, &person, &target, "Worker2").await;
     let raised = waiting(
         request(
             &server,
@@ -167,7 +161,7 @@ async fn approve_request_keeps_key_when_sign_in_is_only_one() {
         read_request(&server, &person, &raised).await["status"],
         "pending"
     );
-    join_agent_in_space(&server, &person, &target, &server.space_id(), "Worker2").await;
+    add_carried_agent(&server, &person, &target, "Worker2").await;
     assert_eq!(approve().await.status(), StatusCode::OK);
     assert_eq!(
         read_request(&server, &person, &raised).await["status"],
@@ -233,9 +227,15 @@ async fn approve_request_disconnects_agent_once_when_approved_twice() {
     let path = format!("{}/approve", request_path(&raised));
     let session = create_password_session_ok(&server, DEVICE_A).await;
     let (first, second) = tokio::join!(
-        request(&server, &session, Method::POST, &path, json!({})),
-        request(&server, &session, Method::POST, &path, json!({}))
+        browser_request(&server, &session, Method::POST, &path)
+            .json(&json!({}))
+            .send(),
+        browser_request(&server, &session, Method::POST, &path)
+            .json(&json!({}))
+            .send(),
     );
+    let first = first.unwrap();
+    let second = second.unwrap();
     assert_eq!(first.status(), StatusCode::OK);
     assert_eq!(second.status(), StatusCode::OK);
     let first = first.json::<Value>().await.unwrap();
@@ -290,27 +290,33 @@ async fn ask_approval_checks_space_for_its_operation() {
 
 #[tokio::test]
 async fn ask_approval_without_space_needs_agent_in_a_space() {
-    let server = two_people().await;
-    let person = server.tokens().await;
-    let asker = server.authorize_agent("Scout").await;
+    let (server, person, asker, _) = setup().await;
+    let id = named_agent_id(&server, &asker).await;
     let path = namespace_path("/requests/ask-approval");
     let input = json!({"operation":"disconnect_agent", "arguments":{"agent":"Scout"}});
+    let removed = request(
+        &server,
+        &person,
+        Method::DELETE,
+        &format!("{}/agents/{id}", namespace_space_path("team")),
+        json!({"confirm":true}),
+    )
+    .await;
+    assert_eq!(removed.status(), StatusCode::OK);
+    // First call consumes the departure notice; the second observes `agent.no_space`.
     assert_problem(
-        request(&server, &asker.tokens, Method::POST, &path, input.clone()).await,
+        request(&server, &asker, Method::POST, &path, input.clone()).await,
+        StatusCode::FORBIDDEN,
+        "agent.disconnected",
+    )
+    .await;
+    assert_problem(
+        request(&server, &asker, Method::POST, &path, input.clone()).await,
         StatusCode::FORBIDDEN,
         "agent.no_space",
     )
     .await;
-    create_space(&server, &person, "Team").await;
-    join_agent_in_space(
-        &server,
-        &person,
-        &asker.tokens,
-        &server.space_id(),
-        "Scout",
-    )
-    .await;
-    let id = named_agent_id(&server, &asker.tokens).await;
+    join_agent_in_space(&server, &person, &asker, server.space_id(), "Scout").await;
     let member = format!("{}/members/{id}", namespace_space_path("team"));
     let changed = request(
         &server,
@@ -322,8 +328,28 @@ async fn ask_approval_without_space_needs_agent_in_a_space() {
     .await;
     assert_eq!(changed.status(), StatusCode::OK);
     assert_eq!(changed.json::<Value>().await.unwrap()["role"], "viewer");
-    waiting(request(&server, &asker.tokens, Method::POST, &path, input).await).await;
+    waiting(request(&server, &asker, Method::POST, &path, input).await).await;
     server.stop().await;
+}
+
+async fn add_carried_agent(server: &Server, person: &Value, tokens: &Value, name: &str) {
+    let prompt = list_page(
+        server,
+        person,
+        &format!("{}/join-prompt", namespace_space_path("team")),
+        &[("tool", "other")],
+    )
+    .await;
+    let response = request(
+        server,
+        tokens,
+        Method::POST,
+        &format!("{}/join", namespace_space_path("team")),
+        json!({"name": name, "code": prompt["join_code"], "new_agent": true}),
+    )
+    .await;
+    let waiting = waiting(response).await;
+    confirm_agent_join(server, person, &waiting).await;
 }
 
 async fn setup() -> (Server, Value, Value, Value) {

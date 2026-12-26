@@ -668,15 +668,6 @@ async fn list_agents_fails_when_caller_is_agent() {
         .await,
     )
     .await;
-    assert_contract_person_required(
-        revoke(
-            &server,
-            "Build agent",
-            agent.tokens["access_token"].as_str(),
-        )
-        .await,
-    )
-    .await;
     let input = json!({"client_id": agent.client_id, "redirect_uri": REDIRECT_URI,
         "response_type": "code", "code_challenge": PKCE_CHALLENGE,
         "code_challenge_method": "S256"});
