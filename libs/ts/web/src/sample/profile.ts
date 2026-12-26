@@ -9,7 +9,7 @@ import { activeWork, sampleRoster } from "./people";
 export { profileExportHref } from "./personal-settings-links";
 
 export const profileAccount: ProfileAccount = {
-  id: world.me.personal,
+  id: "acct-demo-elena",
   name: world.me.name,
   username: world.me.personal,
   email: world.me.email,
@@ -21,7 +21,7 @@ if (!jordan) throw new Error("The Rowanfield fixture is missing Jordan.");
 
 export const ownerProfile: ProfileAccount = {
   ...profileAccount,
-  id: jordan.id,
+  id: "acct-demo-jordan",
   name: jordan.name,
   username: jordan.id,
   email: jordan.email,
@@ -29,6 +29,7 @@ export const ownerProfile: ProfileAccount = {
 
 export const worstProfile: ProfileAccount = {
   ...profileAccount,
+  id: "acct-demo-long",
   name: world.worstCase.longNonLatinName,
   username: world.worstCase.long.personal,
   email: world.worstCase.long.email,
@@ -78,7 +79,8 @@ export function deletionSample(
 ): DeleteAccount {
   return {
     accountId: account.id,
-    email: account.email,
+    confirmation: account.email || account.username,
+    by: account.email ? "email" : "username",
     freshSignInRequired,
     personal: {
       spaces: 1,
@@ -90,7 +92,7 @@ export function deletionSample(
     },
     organizations: [
       {
-        id: world.org.slug,
+        id: world.org.id,
         name: world.org.name,
         signIns: new Set(
           sampleRoster.flatMap(({ signsIn }) => signsIn.map(({ id }) => id)),

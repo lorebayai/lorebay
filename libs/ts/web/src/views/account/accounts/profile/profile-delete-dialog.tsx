@@ -8,9 +8,9 @@ import { useFormats, type Formats } from "@lorebay/ui/format";
 import { Link } from "@lorebay/ui/link";
 import type { Translate } from "@lorebay/ui/messages";
 import { Notice } from "@lorebay/ui/notice";
-import type { MouseEvent } from "react";
+import { useRef, type MouseEvent } from "react";
 import type { ConfirmationPresence } from "../../../../shell/confirm-dialog-presence";
-import type { DeleteAccount } from "./model";
+import { normalizeConfirmationValue, type DeleteAccount } from "./model";
 
 const isolate = (value: string) => `\u2068${value}\u2069`;
 
@@ -101,6 +101,17 @@ function deletionSections(
               t("web.account.profile.delete.end"),
               "sign-ins",
             ],
+            ...(organization.cliSignIns && organization.cliSignIns > 0
+              ? [
+                  [
+                    t("web.account.profile.delete.orgCliSignIns", {
+                      count: organization.cliSignIns,
+                    }),
+                    t("web.account.profile.delete.end"),
+                    "cli-sign-ins",
+                  ] as const,
+                ]
+              : []),
             [
               t("web.account.profile.delete.orgTokens", {
                 count: organization.tokens,
@@ -168,6 +179,17 @@ function deletionSections(
                 ),
               ];
             }),
+            ...(organization.withdrawnRequests ?? []).map(
+              (group, index) =>
+                [
+                  t("web.account.profile.delete.withdrawnRequests", {
+                    count: group.count,
+                    space: isolate(group.spaceName ?? ""),
+                  }),
+                  t("web.account.profile.delete.end"),
+                  `withdrawn:${organization.id}:${group.spaceId ?? String(index)}`,
+                ] as const,
+            ),
           ],
         },
         {
@@ -180,10 +202,41 @@ function deletionSections(
               t("web.account.profile.delete.yourWork"),
               t("web.account.profile.delete.formerMember"),
             ],
+            ...(organization.passingRequests ?? []).map(
+              (group, index) =>
+                [
+                  t("web.account.profile.delete.passingRequests", {
+                    count: group.count,
+                    space: isolate(group.spaceName ?? ""),
+                  }),
+                  group.recipient
+                    ? t("web.account.profile.delete.passingTo", {
+                        name: isolate(group.recipient.name),
+                      })
+                    : t("web.account.profile.delete.passingNoRecipient"),
+                  `passing:${organization.id}:${group.spaceId ?? String(index)}`,
+                ] as const,
+            ),
           ],
         },
       ],
     ),
+    ...(deletion.lines && deletion.lines.length > 0
+      ? [
+          {
+            id: "host-lines",
+            heading: t("web.account.profile.delete.hostHeading"),
+            contentStyle: "plain" as const,
+            content: (
+              <ul>
+                {deletion.lines.map((line, index) => (
+                  <li key={index}>{line}</li>
+                ))}
+              </ul>
+            ),
+          },
+        ]
+      : []),
   ];
 }
 
@@ -193,6 +246,7 @@ export function ProfileDeleteDialog({
   exportHref,
   onFollow,
   compact,
+  refusal,
   error,
   deleting,
   onClose,
@@ -205,15 +259,19 @@ export function ProfileDeleteDialog({
   exportHref?: string;
   onFollow: (event: MouseEvent<HTMLAnchorElement>, href: string) => void;
   compact: boolean;
+  refusal?: string;
   error?: string;
   deleting?: boolean;
   onClose: () => void;
-  onDelete: (action: DeleteAccount) => void;
+  onDelete: (action: DeleteAccount, typed: string) => void;
   finalFocus: () => HTMLElement | null;
   presence: ConfirmationPresence;
 }) {
   const t = useTranslations();
   const format = useFormats();
+  const typedRef = useRef("");
+  const byUsername = deletion.by === "username";
+  const readOnly = Boolean(refusal);
   return (
     <ConfirmDialog
       {...presence}
@@ -231,15 +289,36 @@ export function ProfileDeleteDialog({
         exportHref,
         onFollow,
       )}
-      confirmation={{
-        confirmationText: deletion.email,
-        confirmationLabel: t("web.account.profile.delete.confirmLabel"),
-        required: true,
-        confirmationDescription: deletion.email,
-        mismatchMessage: t("web.account.profile.delete.mismatch"),
-        blockedLabel: t("web.account.profile.delete.blocked"),
-        inputMode: "email",
-      }}
+      confirmation={
+        readOnly
+          ? undefined
+          : {
+              confirmationText: deletion.confirmation,
+              normalizeValue: (value) =>
+                normalizeConfirmationValue(value, deletion.by),
+              onValueChange: (value) => {
+                typedRef.current = value;
+              },
+              confirmationLabel: t(
+                byUsername
+                  ? "web.account.profile.delete.confirmUsernameLabel"
+                  : "web.account.profile.delete.confirmLabel",
+              ),
+              required: true,
+              confirmationDescription: deletion.confirmation,
+              mismatchMessage: t(
+                byUsername
+                  ? "web.account.profile.delete.mismatchUsername"
+                  : "web.account.profile.delete.mismatch",
+              ),
+              blockedLabel: t(
+                byUsername
+                  ? "web.account.profile.delete.blockedUsername"
+                  : "web.account.profile.delete.blocked",
+              ),
+              inputMode: byUsername ? undefined : "email",
+            }
+      }
       confirmLabel={t(
         deleting
           ? "web.account.profile.delete.deleting"
@@ -247,16 +326,25 @@ export function ProfileDeleteDialog({
             ? "web.account.profile.delete.continueToSignIn"
             : "web.account.profile.delete.confirm",
       )}
-      confirmDisabled={deleting}
-      cancelLabel={t("web.account.profile.delete.cancel")}
+      confirmDisabled={readOnly || deleting}
+      cancelLabel={t(
+        readOnly
+          ? "web.account.profile.delete.close"
+          : "web.account.profile.delete.cancel",
+      )}
       finalFocus={finalFocus}
       onOpenChange={(open, details) => {
         if (!open && details.reason !== "action" && !deleting) onClose();
       }}
       onConfirm={() => {
-        if (!deleting) onDelete(deletion);
+        if (!readOnly && !deleting) onDelete(deletion, typedRef.current);
       }}
     >
+      {refusal && (
+        <Notice role="alert" tone="danger">
+          {refusal}
+        </Notice>
+      )}
       {error && (
         <Notice role="alert" tone="danger">
           {error}

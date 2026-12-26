@@ -1,9 +1,18 @@
 "use server";
 
-import { signOutAction } from "./shell";
-import type { AuthState } from "../auth/auth-action";
+import { cookies } from "next/headers";
 
-// Signing out takes no gate: it clears the cookies whatever the release draws.
-export async function continueAfterDeletionAction(): Promise<AuthState> {
-  return signOutAction();
+import { signOutChanges } from "../../server/sign-out";
+import type { ActionResult } from "../../shell/action-result";
+
+// Signing out takes no gate: it clears the cookies whatever the release draws,
+// then lets the page show the signed-out completion state.
+export async function continueAfterDeletionAction(): Promise<ActionResult> {
+  const store = await cookies();
+  const session = Object.fromEntries(
+    store.getAll().map(({ name, value }) => [name, value]),
+  );
+  const { cookies: changes } = await signOutChanges(session);
+  for (const change of changes) store.set(change);
+  return { ok: true, value: undefined };
 }

@@ -1,11 +1,16 @@
 import { host } from "@host";
 import { pageTitleMetadata } from "../page-metadata";
 
-import { getAppearance } from "../../api/accounts";
+import {
+  accountDeletionPreviewItem,
+  deleteAccount,
+  getAppearance,
+} from "../../api/accounts";
+import { isReleased } from "../../capabilities";
 import { routePath } from "../../routes";
 import { requestAddress } from "../../server/address";
-import { call } from "../../server/caller";
-import { readDiscovery } from "../../server/discovery";
+import { call, newIdempotencyKey, WebApiError } from "../../server/caller";
+import { readDiscovery, readReleasedSurfaces } from "../../server/discovery";
 import { readProfile } from "../../server/frame";
 import { gate } from "../../server/gate";
 import { pageNamespace } from "../../server/namespace";
@@ -15,8 +20,119 @@ import { DrawnNamespace } from "../layouts/current-namespace";
 import { withAreas } from "../messages";
 import LinkNoticePage from "./link-notice";
 import { guardedRead } from "./read-guard";
-import { toEmailChange } from "../../views/account/accounts/profile/model";
+import {
+  toEmailChange,
+  type DeleteAccount,
+} from "../../views/account/accounts/profile/model";
 import { SettingsProfileClient } from "./settings-profile-client";
+
+type DeletionPreviewRead = {
+  deletion?: DeleteAccount;
+  deletionRefusal?: string;
+};
+
+async function readDeletionPreview(profile: {
+  id: string;
+  username: string;
+  email: string | null;
+}): Promise<DeletionPreviewRead> {
+  try {
+    await call(deleteAccount, {}, { idempotencyKey: newIdempotencyKey() });
+    return {};
+  } catch (error) {
+    if (!(error instanceof WebApiError)) return {};
+    if (error.status === 422 && Array.isArray(error.preview)) {
+      return parseDeletionPreview(profile, error.preview);
+    }
+    if (error.status === 402 || error.status === 403 || error.status === 409) {
+      return { deletionRefusal: error.detail ?? error.code };
+    }
+    return {};
+  }
+}
+
+function parseDeletionPreview(
+  profile: { id: string; username: string; email: string | null },
+  raw: unknown[],
+): DeletionPreviewRead {
+  let personal: DeleteAccount["personal"];
+  const organizations: DeleteAccount["organizations"][number][] = [];
+  const lines: string[] = [];
+  let deletionRefusal: string | undefined;
+  for (const item of raw) {
+    const parsed = accountDeletionPreviewItem.safeParse(item);
+    if (!parsed.success) continue;
+    const entry = parsed.data;
+    if (entry.kind === "namespace") {
+      personal = {
+        spaces: entry.spaces,
+        goals: entry.goals,
+        files: entry.files,
+        agents: entry.agents,
+        tokens: entry.tokens,
+      };
+    } else if (entry.kind === "org") {
+      organizations.push({
+        id: entry.namespace_id,
+        name: entry.name,
+        signIns: entry.sign_ins,
+        ...(entry.cli_sign_ins !== undefined
+          ? { cliSignIns: entry.cli_sign_ins }
+          : {}),
+        tokens: entry.tokens,
+        ...(entry.stays_as_former_member !== undefined
+          ? { staysAsFormerMember: entry.stays_as_former_member }
+          : {}),
+        ...(entry.passing_requests
+          ? {
+              passingRequests: entry.passing_requests.map((group) => ({
+                spaceId: group.space_id,
+                spaceName: group.space_name,
+                count: group.count,
+                recipient: group.recipient,
+              })),
+            }
+          : {}),
+        ...(entry.withdrawn_requests
+          ? {
+              withdrawnRequests: entry.withdrawn_requests.map((group) => ({
+                spaceId: group.space_id,
+                spaceName: group.space_name,
+                count: group.count,
+              })),
+            }
+          : {}),
+        agents: entry.agents.map((agent) => ({
+          id: agent.id,
+          name: agent.name,
+          harness: agent.harness,
+          working: agent.working,
+          goals: agent.goals,
+          planned: agent.planned,
+          requests: agent.requests,
+        })),
+      });
+    } else if (entry.kind === "host_line") {
+      lines.push(entry.line);
+    } else {
+      deletionRefusal = entry.detail ?? entry.code;
+    }
+  }
+  const by = profile.email ? "email" : "username";
+  const confirmation = profile.email ?? profile.username;
+  return {
+    deletion: {
+      accountId: profile.id,
+      confirmation,
+      by,
+      freshSignInRequired: false,
+      personal,
+      organizations,
+      ...(lines.length > 0 ? { lines } : {}),
+    },
+    ...(deletionRefusal ? { deletionRefusal } : {}),
+  };
+}
 
 export const generateMetadata = pageTitleMetadata("settings_profile");
 
@@ -29,12 +145,17 @@ export async function renderProfileSettingsPage(
     const access = await gate(route);
     if (access.kind === "notice") return { kind: "notice" as const };
     const viewer = await requireViewer(address);
-    const [profile, discovery, namespace, appearance] = await Promise.all([
-      readProfile(),
-      readDiscovery(),
-      pageNamespace(),
-      call(getAppearance, {}).catch(() => null),
-    ]);
+    const [profile, discovery, namespace, appearance, released] =
+      await Promise.all([
+        readProfile(),
+        readDiscovery(),
+        pageNamespace(),
+        call(getAppearance, {}).catch(() => null),
+        readReleasedSurfaces(),
+      ]);
+    const deletionRead = isReleased("account_deletion", released)
+      ? await readDeletionPreview(profile)
+      : {};
     return {
       kind: "open" as const,
       viewerId: viewer.userId,
@@ -42,6 +163,8 @@ export async function renderProfileSettingsPage(
       profile,
       discovery,
       offeredZone: appearance?.time_zone_offered ?? null,
+      deletion: deletionRead.deletion,
+      deletionRefusal: deletionRead.deletionRefusal,
     };
   });
 
@@ -58,8 +181,15 @@ export async function renderProfileSettingsPage(
     return <LinkNoticePage />;
   }
 
-  const { viewerId, namespaceId, profile, discovery, offeredZone } =
-    result.value;
+  const {
+    viewerId,
+    namespaceId,
+    profile,
+    discovery,
+    offeredZone,
+    deletion,
+    deletionRefusal,
+  } = result.value;
   const usernameChange =
     discovery.capabilities.account.includes("username_change");
   const emailChangeEnabled =
@@ -90,6 +220,8 @@ export async function renderProfileSettingsPage(
         confirmBoth={confirmBoth}
         initialOfferedZone={offeredZone}
         exportHref={routePath("settings_export")}
+        initialDeletion={deletion}
+        initialDeletionRefusal={deletionRefusal}
       />
     </>
   );

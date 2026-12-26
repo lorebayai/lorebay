@@ -295,7 +295,8 @@ export function ProfileStory({
     memberships && reader
       ? {
           accountId: account.id,
-          email: account.email,
+          confirmation: account.email || account.username,
+          by: account.email ? ("email" as const) : ("username" as const),
           freshSignInRequired: freshRequired,
           personal: {
             spaces: 0,
@@ -458,7 +459,12 @@ export function ProfileStory({
   function finishDeletion(action: DeleteAccount) {
     setPanel(null);
     setPendingAction(undefined);
-    if (action.accountId === account.id && action.email === account.email) {
+    if (
+      action.accountId === account.id &&
+      (action.by === "email"
+        ? action.confirmation === account.email
+        : action.confirmation === account.username)
+    ) {
       setRetainedOrganizations(action.organizations.map(({ name }) => name));
       setScenario("deleted");
     }
