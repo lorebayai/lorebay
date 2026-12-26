@@ -205,8 +205,22 @@ fn row_words(
         None => None,
     };
     let words = words.and_then(|words| email_quote(&words, quote_limit).map(Value::Text));
-    let named = asker.clone();
-    let line = match (&item.words, words.clone()) {
+    let line = row_line(item.words.as_ref(), asker.clone(), words.clone());
+    let preview = words.map(|words| match &item.words {
+        // The words are the goal's checks, which the asker didn't write.
+        Some(RequestWords::Achievement(_)) => line.clone(),
+        _ => message!(
+            messages,
+            "server-digest-row-preview",
+            asker = asker,
+            words = words,
+        ),
+    });
+    (line, preview)
+}
+
+fn row_line(kind: Option<&RequestWords>, asker: Value, words: Option<Value>) -> Message {
+    match (kind, words) {
         (Some(RequestWords::Achievement(_)), Some(words)) => message!(
             messages,
             "server-digest-row-confirm-quoted",
@@ -254,18 +268,7 @@ fn row_words(
             words = words,
         ),
         (_, None) => message!(messages, "server-digest-row-ask", asker = asker),
-    };
-    let preview = words.map(|words| match &item.words {
-        // The words are the goal's checks, which the asker didn't write.
-        Some(RequestWords::Achievement(_)) => line.clone(),
-        _ => message!(
-            messages,
-            "server-digest-row-preview",
-            asker = named,
-            words = words,
-        ),
-    });
-    (line, preview)
+    }
 }
 
 /// Why the first change still waiting is proposed.
