@@ -4828,23 +4828,36 @@ def _sigterm_as_cancel():
 
 
 def _save_marketplace_backup(backup_path: Path, saved: dict[str, Any], target_ref: str) -> bytes | None:
+    payload = (json.dumps({"lorebay": saved, "target_ref": target_ref}, indent=2) + "\n").encode("utf-8")
     try:
         backup_path.parent.mkdir(parents=True, exist_ok=True)
-        payload = (json.dumps({"lorebay": saved, "target_ref": target_ref}, indent=2) + "\n").encode("utf-8")
-        _write_atomic_bytes(backup_path, payload, 0o600)
+        fd = os.open(backup_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except OSError:
+        return None
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(payload)
+            handle.flush()
+            os.fsync(handle.fileno())
         return payload
     except OSError:
+        try:
+            backup_path.unlink()
+        except OSError:
+            pass
         return None
 
 
-def _clear_backup_if_matches(backup_path: Path, expected_bytes: bytes | None) -> None:
+def _clear_backup_if_matches(backup_path: Path, expected_bytes: bytes | None) -> bool:
     if expected_bytes is None:
-        return
+        return False
     try:
-        if backup_path.read_bytes() == expected_bytes:
-            backup_path.unlink()
+        if backup_path.read_bytes() != expected_bytes:
+            return False
+        backup_path.unlink()
+        return True
     except OSError:
-        return
+        return False
 
 
 def _read_matching_backup(
@@ -4932,8 +4945,7 @@ def _recover_marketplace_backup(
 ) -> bool:
     if not _restore_claude_marketplace(settings_path, saved, target_ref):
         return False
-    _clear_backup_if_matches(backup_path, expected_bytes)
-    return True
+    return _clear_backup_if_matches(backup_path, expected_bytes)
 
 
 def _merge_claude_marketplace_keys(settings_path: Path, saved: dict[str, Any], target_ref: str) -> bool:
@@ -4981,6 +4993,10 @@ def _update_claude_plugin(
         print(_recovery_failed_line(backup_path) if pending_backup is not None else PLUGIN_NOT_UPDATED_LINE, flush=True)
         return 1
     marketplaces = data.get("extraKnownMarketplaces")
+    if marketplaces is not None and not isinstance(marketplaces, dict):
+        print(_recovery_failed_line(backup_path) if pending_backup is not None else PLUGIN_NOT_UPDATED_LINE, flush=True)
+        return 1
+    entry_absent = marketplaces is None or "lorebay" not in marketplaces
     raw_entry = marketplaces.get("lorebay") if isinstance(marketplaces, dict) else None
     is_advanced_retry = False
     backup_bytes: bytes | None = None
@@ -4989,7 +5005,7 @@ def _update_claude_plugin(
     if pending_backup is not None:
         p_bytes, p_saved = pending_backup
         if old_ref == new_ref:
-            if raw_entry is None:
+            if entry_absent:
                 saved = p_saved
                 backup_bytes = p_bytes
                 is_advanced_retry = True
@@ -4997,7 +5013,9 @@ def _update_claude_plugin(
                 if not _merge_claude_marketplace_keys(settings_path, p_saved, new_ref):
                     print(_recovery_failed_line(backup_path), flush=True)
                     return 1
-                _clear_backup_if_matches(backup_path, p_bytes)
+                if not _clear_backup_if_matches(backup_path, p_bytes):
+                    print(_recovery_failed_line(backup_path), flush=True)
+                    return 1
             else:
                 print(_recovery_failed_line(backup_path), flush=True)
                 return 1
@@ -5010,6 +5028,9 @@ def _update_claude_plugin(
                 print(PLUGIN_NOT_UPDATED_LINE, flush=True)
                 return 1
             marketplaces = data.get("extraKnownMarketplaces")
+            if marketplaces is not None and not isinstance(marketplaces, dict):
+                print(PLUGIN_NOT_UPDATED_LINE, flush=True)
+                return 1
             raw_entry = marketplaces.get("lorebay") if isinstance(marketplaces, dict) else None
 
     if not is_advanced_retry:
@@ -5042,13 +5063,14 @@ def _update_claude_plugin(
             add_ok = _run_plugin_cli([claude_bin, "plugin", "marketplace", "add", f"{PLUGIN_REPO}.git#{new_ref}"])
     except BaseException as exc:
         if is_advanced_retry and saved is not None:
-            restored = _merge_claude_marketplace_keys(settings_path, saved, new_ref)
-            if restored:
-                _clear_backup_if_matches(backup_path, backup_bytes)
+            restored = _merge_claude_marketplace_keys(settings_path, saved, new_ref) and _clear_backup_if_matches(
+                backup_path, backup_bytes
+            )
         else:
-            restored = True if saved is None else _restore_claude_marketplace(settings_path, saved, new_ref)
-            if saved is not None and restored:
-                _clear_backup_if_matches(backup_path, backup_bytes)
+            restored = True if saved is None else (
+                _restore_claude_marketplace(settings_path, saved, new_ref)
+                and _clear_backup_if_matches(backup_path, backup_bytes)
+            )
         if isinstance(exc, (_UpdateCancelled, KeyboardInterrupt)):
             print(PLUGIN_NOT_UPDATED_LINE if restored else _recovery_failed_line(backup_path), flush=True)
             return 1
@@ -5056,13 +5078,14 @@ def _update_claude_plugin(
 
     if not add_ok:
         if is_advanced_retry and saved is not None:
-            restored = _merge_claude_marketplace_keys(settings_path, saved, new_ref)
-            if restored:
-                _clear_backup_if_matches(backup_path, backup_bytes)
+            restored = _merge_claude_marketplace_keys(settings_path, saved, new_ref) and _clear_backup_if_matches(
+                backup_path, backup_bytes
+            )
         else:
-            restored = True if saved is None else _restore_claude_marketplace(settings_path, saved, new_ref)
-            if saved is not None and restored:
-                _clear_backup_if_matches(backup_path, backup_bytes)
+            restored = True if saved is None else (
+                _restore_claude_marketplace(settings_path, saved, new_ref)
+                and _clear_backup_if_matches(backup_path, backup_bytes)
+            )
         print(PLUGIN_NOT_UPDATED_LINE if restored else _recovery_failed_line(backup_path), flush=True)
         return 1
 
@@ -5070,7 +5093,9 @@ def _update_claude_plugin(
         if not _merge_claude_marketplace_keys(settings_path, saved, new_ref):
             print(_recovery_failed_line(backup_path), flush=True)
             return 1
-        _clear_backup_if_matches(backup_path, backup_bytes)
+        if not _clear_backup_if_matches(backup_path, backup_bytes):
+            print(_recovery_failed_line(backup_path), flush=True)
+            return 1
 
     ok = _run_plugin_cli([claude_bin, "plugin", "update", "lorebay@lorebay"])
     print(PLUGIN_UPDATED_LINE if ok else PLUGIN_NOT_UPDATED_LINE, flush=True)
@@ -5343,9 +5368,11 @@ def handle_update_plugin(harness: str, expected_old_ref: str, new_ref: str) -> i
         print(PLUGIN_NOT_UPDATED_LINE, flush=True)
         return 1
     backup_path: Path | None = None
+    initial_backup: tuple[bytes | None, dict[str, Any] | None, bool] = (None, None, False)
     if harness == "claude":
         backup_path = (claude_config_dir() / "settings.json").resolve().parent / PLUGIN_BACKUP_NAME
-        b_bytes, b_saved, b_exists = _read_matching_backup(backup_path, expected_old_ref, new_ref)
+        initial_backup = _read_matching_backup(backup_path, expected_old_ref, new_ref)
+        _b_bytes, b_saved, b_exists = initial_backup
         if b_exists and b_saved is None:
             print(_recovery_failed_line(backup_path), flush=True)
             return 1
@@ -5373,15 +5400,16 @@ def handle_update_plugin(harness: str, expected_old_ref: str, new_ref: str) -> i
             return 1
     pending_backup: tuple[bytes, dict[str, Any]] | None = None
     if harness == "claude" and backup_path is not None:
-        b_bytes, b_saved, b_exists = _read_matching_backup(backup_path, expected_old_ref, new_ref)
-        if b_exists and b_saved is None:
+        init_bytes, init_saved, init_exists = initial_backup
+        after_bytes, _after_saved, after_exists = _read_matching_backup(backup_path, expected_old_ref, new_ref)
+        if after_exists != init_exists or after_bytes != init_bytes:
             print(_recovery_failed_line(backup_path), flush=True)
             return 1
-        if old_ref != expected_old_ref and not (b_saved is not None and old_ref == new_ref):
+        if old_ref != expected_old_ref and not (init_saved is not None and old_ref == new_ref):
             print(PLUGIN_CHANGED_LINE, flush=True)
             return 1
-        if b_bytes is not None and b_saved is not None:
-            pending_backup = (b_bytes, b_saved)
+        if init_bytes is not None and init_saved is not None:
+            pending_backup = (init_bytes, init_saved)
         return _update_claude_plugin(cli_bin, old_ref, new_ref, pending_backup=pending_backup)
     return _update_codex_plugin(cli_bin, old_ref, new_ref)
 
