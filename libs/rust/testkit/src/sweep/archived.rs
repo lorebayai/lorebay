@@ -837,6 +837,7 @@ macro_rules! __archived_write_cases {
             AddHomeOpen => Unscoped("operates outside a single space"),
             ChangeHomeLayout => Unscoped("operates outside a single space"),
             ChangeViewChoice => Unscoped("operates outside a single space"),
+            ChangeConnectTool => Unscoped("operates outside a single space"),
             ChangeHomePins => Unscoped("operates outside a single space"),
             ChangeHomeTemplate => Unscoped("operates outside a single space"),
             CreateHomeLayout => Unscoped("operates outside a single space"),

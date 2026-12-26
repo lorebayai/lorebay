@@ -1767,6 +1767,7 @@ async fn assert_person_tasks(
         lorebay_core::TaskGroupQuery {
             filters: alice_filter(),
             group: None,
+            without_prompt: false,
         },
     )
     .await?;

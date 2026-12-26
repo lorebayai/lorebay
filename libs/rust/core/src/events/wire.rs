@@ -708,6 +708,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::AddHomeOpen => "AddHomeOpen",
         WriteOperation::ChangeHomeLayout => "ChangeHomeLayout",
         WriteOperation::ChangeViewChoice => "ChangeViewChoice",
+        WriteOperation::ChangeConnectTool => "ChangeConnectTool",
         WriteOperation::ChangeHomePins => "ChangeHomePins",
         WriteOperation::ChangeHomeTemplate => "ChangeHomeTemplate",
         WriteOperation::CreateHomeLayout => "CreateHomeLayout",
@@ -848,6 +849,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::AddHomeOpen
         | WriteOperation::ChangeHomeLayout
         | WriteOperation::ChangeViewChoice
+        | WriteOperation::ChangeConnectTool
         | WriteOperation::ChangeHomePins
         | WriteOperation::ChangeHomeTemplate
         | WriteOperation::CreateHomeLayout
@@ -1109,6 +1111,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::AddHomeOpen
         | WriteOperation::ChangeHomeLayout
         | WriteOperation::ChangeViewChoice
+        | WriteOperation::ChangeConnectTool
         | WriteOperation::ChangeHomePins
         | WriteOperation::ChangeHomeTemplate
         | WriteOperation::CreateHomeLayout

@@ -6,8 +6,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::routing::{delete, post};
 use lorebay_core::{
-    AgentDeparture, AgentDepartureKey, CallTarget, Caller, WriteCall, WriteOperation, Written,
-    write_once,
+    ActorChannel, AgentDeparture, AgentDepartureKey, AgentMembershipError, CallTarget, Caller,
+    ToolNaming, WriteCall, WriteOperation, Written, write_once,
 };
 use lorebay_core::{
     ConnectStep, FoundSpace, JoinPromptRequest, ListedSpace, NamespaceIdentity, NewSpace,
@@ -202,6 +202,9 @@ pub(crate) struct SpaceResponse {
     /// Up to four active people, by Space role (owner, admin, contributor, viewer), then name, then person ID. Agents are left out.
     member_preview: Vec<SpaceMemberPreviewResponse>,
     created_at: ApiTime,
+    /// When the caller joined; only the space list fills it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    joined_at: Option<ApiTime>,
 }
 
 // Delivery declares `session_start` for every agent answer, so this schema leaves it out.
@@ -410,6 +413,7 @@ impl TryFrom<Space> for SpaceResponse {
                     .collect::<Vec<_>>(),
             )
             .created_at(api_time(space.created_at)?)
+            .joined_at(space.joined_at.map(api_time).transpose()?)
             .build())
     }
 }
@@ -496,6 +500,8 @@ pub(crate) struct JoinPromptResponse {
     connect_message: Option<String>,
     connect_step: Option<String>,
     connected_tool: Option<String>,
+    /// The tool the person last named here.
+    last_named_tool: Option<String>,
     /// The request a person copies into Claude Code or Codex, while Lorebay suggests the plugin there.
     plugin_request: Option<String>,
 }
@@ -511,6 +517,7 @@ impl From<lorebay_core::SpaceJoinPrompt> for JoinPromptResponse {
             connect_message: prompt.connect_message,
             connect_step: prompt.connect_step,
             connected_tool: prompt.connected_tool,
+            last_named_tool: prompt.last_named_tool,
             plugin_request: None,
         }
     }
@@ -525,6 +532,8 @@ pub(crate) struct JoinPromptQuery {
     #[param(required = false)]
     #[serde(default)]
     connect_step: bool,
+    /// False leaves the person's last named tool as it was.
+    keep_tool: Option<bool>,
 }
 
 #[utoipa::path(get,path="/v1/namespaces/{namespace}/spaces/{space}/join-prompt",operation_id="get_join_prompt",params(JoinPromptQuery,("namespace"=String,Path,description="The namespace's slug or ID"),("space"=String,Path)),responses((status=200,body=JoinPromptResponse),(status=403,description="caller.person_only",body=ProblemDocument),(status=422,description="validation.failed",body=ProblemDocument)))]
@@ -536,14 +545,23 @@ pub(crate) async fn join_prompt<S: WebApiState>(
 ) -> Result<Json<JoinPromptResponse>, ApiProblem> {
     caller.person()?;
     let live_tools = live_tools(&state, &caller).await?;
-    let mut prompt: JoinPromptResponse = lorebay_core::get_space_join_prompt_for_tool(
+    let named = lorebay_core::get_space_join_prompt_for_tool(
         state.library(),
         &caller,
         &path.space,
         query.request(),
         &live_tools,
     )
-    .await?
+    .await;
+    let mut prompt: JoinPromptResponse = match named {
+        // A page with no tool to preset still shows the prompt.
+        Err(AgentMembershipError::InvalidTool)
+            if query.tool.is_none() && caller.channel == Some(ActorChannel::Web) =>
+        {
+            lorebay_core::get_space_join_prompt(state.library(), &caller, &path.space).await?
+        }
+        named => named?,
+    }
     .into();
     let tool = prompt.connected_tool.as_deref();
     prompt.plugin_request = offered_plugin_request(&state, &caller, tool).await?;
@@ -561,6 +579,8 @@ pub(crate) struct AccountJoinPromptResponse {
     connect_message: Option<String>,
     connect_step: Option<String>,
     connected_tool: Option<String>,
+    /// The tool the person last named here.
+    last_named_tool: Option<String>,
     /// The request a person copies into Claude Code or Codex, while Lorebay suggests the plugin there.
     plugin_request: Option<String>,
     /// Whether the person is in any space of the namespace.
@@ -576,6 +596,7 @@ impl From<lorebay_core::AccountJoinPrompt> for AccountJoinPromptResponse {
             connect_message: prompt.connect_message,
             connect_step: prompt.connect_step,
             connected_tool: prompt.connected_tool,
+            last_named_tool: prompt.last_named_tool,
             plugin_request: None,
             in_space: prompt.in_space,
         }
@@ -590,6 +611,11 @@ impl JoinPromptQuery {
                 ConnectStep::Always
             } else {
                 ConnectStep::UnlessLive
+            })
+            .naming(if self.keep_tool == Some(false) {
+                ToolNaming::Look
+            } else {
+                ToolNaming::Keep
             })
             .build()
     }

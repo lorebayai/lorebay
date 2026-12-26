@@ -176,6 +176,7 @@ async fn list_g(
         TaskGroupQuery {
             filters: filter,
             group: None,
+            without_prompt: false,
         },
     )
     .await

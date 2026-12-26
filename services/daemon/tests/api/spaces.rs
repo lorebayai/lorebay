@@ -9,9 +9,10 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use api_helpers::{
-    Server, assert_problem, authorize_for_client, authorize_for_client_with, create_space,
-    create_space_with_slug, decode_claims, list_page, list_response, login, namespace_path,
-    namespace_space_path, request, two_people, walk,
+    DEVICE_A, NAMESPACE, Server, assert_problem, authorize_for_client, authorize_for_client_with,
+    create_password_session_for, create_password_session_ok, create_space, create_space_with_slug,
+    decode_claims, list_page, list_response, login, namespace_path, namespace_space_path, request,
+    two_people, walk, without_join_times,
 };
 
 fn zero_counts(people: u64, agents: u64) -> Value {
@@ -201,6 +202,73 @@ async fn assert_agent_creates_private_space(server: &Server, person: &Value) {
     assert_eq!(refused["errors"][1]["field"], "agent_role");
 }
 
+/// The `team` space's prompt as the web reads it: a browser session works on its listener alone.
+async fn browser_join_prompt(server: &Server, session: &Value, query: &str) -> Value {
+    let path = format!("/v1/namespaces/{NAMESPACE}/spaces/team/join-prompt{query}");
+    let response = server
+        .internal(Method::GET, &path, "127.0.0.1")
+        .bearer_auth(session["access_token"].as_str().unwrap())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    response.json().await.unwrap()
+}
+
+#[tokio::test]
+async fn get_join_prompt_gives_last_named_tool_to_that_person_only() {
+    let server = two_people().await;
+    let alice = server.tokens().await;
+    let bob = login(&server, "bob").await;
+    create_space(&server, &alice, "Team").await;
+    let space = namespace_space_path("team");
+    let join = format!("{space}/join");
+    let joined = request(&server, &bob, Method::POST, &join, json!({})).await;
+    assert_eq!(joined.status(), StatusCode::OK);
+    let path = format!("{space}/join-prompt");
+    list_page(&server, &alice, &path, &[("tool", "codex")]).await;
+
+    let answer = list_page(&server, &alice, &path, &[]).await;
+    assert_eq!(answer["last_named_tool"], "codex", "{answer}");
+    let step = answer["connect_step"].as_str().unwrap();
+    assert!(step.contains("codex mcp add"), "{step}");
+    let tasks = list_page(&server, &alice, &format!("{space}/tasks"), &[]).await;
+    assert_eq!(tasks["prompt"]["connect_step"], answer["connect_step"]);
+    let bob = create_password_session_for(&server, "bob", DEVICE_A).await;
+    let other = browser_join_prompt(&server, &bob, "").await;
+    assert!(other["last_named_tool"].is_null(), "{other}");
+    assert!(other["connect_step"].is_null(), "{other}");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn get_join_prompt_keeps_no_tool_when_keep_tool_is_false() {
+    let server = Server::start().await;
+    create_space(&server, &server.tokens().await, "Team").await;
+    let session = create_password_session_ok(&server, DEVICE_A).await;
+    browser_join_prompt(&server, &session, "?tool=codex&keep_tool=false").await;
+
+    let answer = browser_join_prompt(&server, &session, "").await;
+    assert!(answer["last_named_tool"].is_null(), "{answer}");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn list_spaces_gives_later_join_time_to_space_joined_later() {
+    let server = two_people().await;
+    let alice = server.tokens().await;
+    let bob = login(&server, "bob").await;
+    create_space(&server, &alice, "Crew launch").await;
+    create_space(&server, &bob, "Annual plans").await;
+    let join = format!("{}/join", namespace_space_path("annual-plans"));
+    request(&server, &alice, Method::POST, &join, json!({})).await;
+
+    let listed = list_page(&server, &alice, &namespace_path("/spaces"), &[]).await;
+    let joined = |index: usize| listed["items"][index]["joined_at"].as_str().unwrap();
+    assert!(joined(0) > joined(1), "{listed}");
+    server.stop().await;
+}
+
 #[tokio::test]
 async fn get_join_prompt_fails_when_caller_is_agent() {
     let server = Server::start().await;
@@ -295,7 +363,8 @@ async fn list_spaces_pages_members_by_name_without_private_outsiders() {
     for space in &mut expected {
         space["counts"]["agents"] = json!(1);
     }
-    assert_eq!(walk(&server, &alice, &path, "7", 31).await, expected);
+    let listed = json!(walk(&server, &alice, &path, "7", 31).await);
+    assert_eq!(without_join_times(&listed), json!(expected));
     let expected_agent: Vec<_> = expected
         .into_iter()
         .map(|mut space| {
@@ -304,10 +373,8 @@ async fn list_spaces_pages_members_by_name_without_private_outsiders() {
             space
         })
         .collect();
-    assert_eq!(
-        walk(&server, &agent.tokens, &path, "7", 31).await,
-        expected_agent
-    );
+    let listed = json!(walk(&server, &agent.tokens, &path, "7", 31).await);
+    assert_eq!(without_join_times(&listed), json!(expected_agent));
     let expected_space_2 = expected_agent
         .iter()
         .find(|space| space["slug"] == "space-2")
@@ -400,8 +467,9 @@ async fn assert_q_filtering(
                 space
             })
             .collect();
+        let found = list_page(server, tokens, path, &[("q", "research alpha lab")]).await;
         assert_eq!(
-            list_page(server, tokens, path, &[("q", "research alpha lab")]).await["items"],
+            without_join_times(&found["items"]),
             json!([wanted[1].clone()])
         );
         let mut cursor: Option<String> = None;
@@ -411,7 +479,7 @@ async fn assert_q_filtering(
                 query.push(("cursor", cursor));
             }
             let page = list_page(server, tokens, path, &query).await;
-            assert_eq!(page["items"], json!([row]));
+            assert_eq!(without_join_times(&page["items"]), json!([row]));
             cursor = if index + 1 < wanted.len() {
                 Some(page["next_cursor"].as_str().unwrap().to_owned())
             } else {
@@ -456,14 +524,10 @@ async fn private_space_answers_the_generic_answer_to_outsiders() {
         list_page(&server, &agent.tokens, &namespace_path("/spaces"), &[]).await["items"].clone();
     let mut alice_shared_with_agent = alice_shared.clone();
     alice_shared_with_agent["counts"]["agents"] = json!(1);
+    let spaces = namespace_path("/spaces");
+    let shared = list_page(&server, &alice, &spaces, &[("q", "shared")]).await;
     assert_eq!(
-        list_page(
-            &server,
-            &alice,
-            &namespace_path("/spaces"),
-            &[("q", "shared")],
-        )
-        .await["items"],
+        without_join_times(&shared["items"]),
         json!([alice_shared_with_agent])
     );
     assert_eq!(
@@ -636,10 +700,8 @@ async fn change_space_updates_name_and_about_when_caller_is_owner() {
         );
         assert_eq!(read(&server, &person, "research").await, expected);
     }
-    assert_eq!(
-        list_page(&server, &person, &namespace_path("/spaces"), &[]).await["items"],
-        json!([expected])
-    );
+    let listed = list_page(&server, &person, &namespace_path("/spaces"), &[]).await;
+    assert_eq!(without_join_times(&listed["items"]), json!([expected]));
     let (created, _) = idempotency::replay(
         &server,
         &person,
@@ -813,10 +875,9 @@ async fn assert_directory_pages(
     let spaces = namespace_path("/spaces");
     let filters = [("visibility", "open"), ("q", "directory")];
     let expected = json!([member, &open_summary(&open[0]), &open_summary(&open[1])]);
-    assert_eq!(
-        list_page(server, bob, &spaces, &filters).await,
-        json!({"items":expected, "next_cursor":null})
-    );
+    let listed = list_page(server, bob, &spaces, &filters).await;
+    assert_eq!(without_join_times(&listed["items"]), expected);
+    assert!(listed["next_cursor"].is_null());
     let first = list_page(
         server,
         bob,
@@ -824,7 +885,7 @@ async fn assert_directory_pages(
         &[filters[0], filters[1], ("limit", "1")],
     )
     .await;
-    assert_eq!(first["items"], json!([member]));
+    assert_eq!(without_join_times(&first["items"]), json!([member]));
     let boundary = first["next_cursor"].as_str().unwrap();
     let second = list_page(
         server,
@@ -1288,12 +1349,6 @@ async fn assert_stale_live_tools(server: &Server, person: &Value, path: &str, cl
             .set_timestamp_by_id(("agent_sign_in", "last_used_at"), id, stale)
             .await;
     }
-    let res = request(server, person, Method::GET, path, Value::Null).await;
-    let err = assert_problem(res, StatusCode::UNPROCESSABLE_ENTITY, "validation.failed").await;
-    assert!(
-        err["detail"].as_str().unwrap().contains("claude-code"),
-        "{err}"
-    );
     let named = list_page(server, person, path, &[("tool", "claude-code")]).await;
     assert!(named["connected_tool"].is_null(), "{named}");
     assert!(
