@@ -32,7 +32,7 @@ import { IconButton } from "@lorebay/ui/icon-button";
 import { Link as UiLink } from "@lorebay/ui/link";
 import { ManualCopy } from "@lorebay/ui/manual-copy";
 import { Notice } from "@lorebay/ui/notice";
-import { OutcomeLine } from "@lorebay/ui/outcome-line";
+import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
 import { X } from "lucide-react";
 
 import type { WebMessageKey } from "../../../messages";
@@ -174,40 +174,6 @@ type EditorSession = {
 };
 
 type ReceiptTitle = { key: WebMessageKey; values?: { version: number } };
-
-type ReviewOutcome = {
-  detail?: string;
-  messageKey?: WebMessageKey;
-  scope?: LocaleScope;
-} & (
-  | { kind: "refused"; fallbackKey: WebMessageKey }
-  | { kind: "pending" | "unknown" }
-);
-
-type WriteRefusal = {
-  ok: false;
-  code: string;
-  detail?: string;
-  messageKey?: WebMessageKey;
-};
-
-function reviewOutcomeText(
-  t: Translate,
-  scope: LocaleScope,
-  outcome: ReviewOutcome | undefined,
-): GoalDecisionResult {
-  if (!outcome) return undefined;
-  const message = refusalText(t, {
-    messageKey: outcome.messageKey,
-    detail: outcome.scope === scope ? outcome.detail : undefined,
-  });
-  return outcome.kind === "refused"
-    ? {
-        kind: "refused",
-        message: message ?? t(outcome.fallbackKey, { brand: t("brand") }),
-      }
-    : { kind: outcome.kind, message };
-}
 
 type BannerReceipt = {
   tone: "success" | "warning" | "info";
@@ -516,8 +482,7 @@ function KnowledgeWorkspace({
   const [settledProposals, setSettledProposals] = useState<
     Record<string, ReviewProposal>
   >({});
-  const [focusResult, setFocusResult] = useState<ReviewOutcome>();
-  const focusOutcome = reviewOutcomeText(t, scope, focusResult);
+  const [focusOutcome, setFocusOutcome] = useState<WriteOutcome | undefined>();
   const [takenBack, setTakenBack] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
@@ -944,34 +909,23 @@ function KnowledgeWorkspace({
     }
   }
 
-  function writeFailure(
-    result: WriteRefusal,
-    fallbackKey: WebMessageKey,
+  function finishWriteFailure(
+    result: {
+      ok: false;
+      code: string;
+      detail?: string;
+      messageKey?: Parameters<Translate>[0];
+    },
+    fallback: string,
     refreshOnRefusal = false,
-  ): ReviewOutcome {
-    const refusal = {
-      detail: result.detail,
-      messageKey: result.messageKey,
-      scope,
-    };
+  ): GoalDecisionResult {
+    const message = refusalText(t, result);
     if (result.code !== "unavailable") {
       attemptRef.current = undefined;
       if (refreshOnRefusal) router.refresh();
-      return { kind: "refused", fallbackKey, ...refusal };
+      return { kind: "refused", message: message ?? fallback };
     }
-    return { kind: "unknown", ...refusal };
-  }
-
-  function finishWriteFailure(
-    result: WriteRefusal,
-    fallbackKey: WebMessageKey,
-    refreshOnRefusal = false,
-  ): GoalDecisionResult {
-    return reviewOutcomeText(
-      t,
-      scope,
-      writeFailure(result, fallbackKey, refreshOnRefusal),
-    );
+    return { kind: "unknown", message };
   }
 
   const entryRouteHref = (path?: string) =>
@@ -1075,7 +1029,7 @@ function KnowledgeWorkspace({
             if (!result.ok) {
               return finishWriteFailure(
                 result,
-                "web.library.client.removeFailed",
+                t("web.library.client.removeFailed", { brand: t("brand") }),
                 true,
               );
             }
@@ -1119,7 +1073,7 @@ function KnowledgeWorkspace({
             if (!result.ok) {
               return finishWriteFailure(
                 result,
-                "web.library.client.restoreFailed",
+                t("web.library.client.restoreFailed", { brand: t("brand") }),
                 true,
               );
             }
@@ -1258,7 +1212,10 @@ function KnowledgeWorkspace({
             if (!isSameSession(latestEditorRef.current, submitted)) {
               return undefined;
             }
-            return finishWriteFailure(result, "web.library.client.saveFailed");
+            return finishWriteFailure(
+              result,
+              t("web.library.client.saveFailed", { brand: t("brand") }),
+            );
           }
 
           attemptRef.current = undefined;
@@ -1527,7 +1484,7 @@ function KnowledgeWorkspace({
   async function settleProposal(
     proposal: ReviewProposal,
     results: Decisions,
-  ): Promise<ReviewOutcome | undefined> {
+  ): Promise<GoalDecisionResult> {
     const entries = Object.entries(results).filter(
       (entry): entry is [string, Decision] => entry[1] !== undefined,
     );
@@ -1566,16 +1523,21 @@ function KnowledgeWorkspace({
         } else if (outcome.code === "request.already_withdrawn") {
           router.refresh();
         }
-        return writeFailure(outcome, "web.library.client.decisionFailed", true);
+        return finishWriteFailure(
+          outcome,
+          t("web.library.client.decisionFailed", { brand: t("brand") }),
+          true,
+        );
       }
       attemptRef.current = undefined;
       if (outcome.value.kind === "waiting") {
         router.refresh();
         return {
           kind: "pending",
-          detail: outcome.value.detail,
-          messageKey: outcome.value.messageKey,
-          scope,
+          message: refusalText(t, {
+            detail: outcome.value.detail,
+            messageKey: outcome.value.messageKey,
+          }),
         };
       }
       // The refreshed list carries no bodies; keep the ones loaded before the decision so the settled preview still shows them.
@@ -1596,7 +1558,7 @@ function KnowledgeWorkspace({
   async function takeBack(
     proposal: ReviewProposal,
     changeId: string,
-  ): Promise<ReviewOutcome | undefined> {
+  ): Promise<GoalDecisionResult> {
     const binding = review?.bindings[changeId];
     if (!binding) return undefined;
     const result = await withdrawProposalAction({
@@ -1607,7 +1569,11 @@ function KnowledgeWorkspace({
       idempotencyKey: idempotencyKeyFor(`take-back|${binding.proposalUuid}`),
     });
     if (!result.ok) {
-      return writeFailure(result, "web.library.client.takeBackFailed", true);
+      return finishWriteFailure(
+        result,
+        t("web.library.client.takeBackFailed", { brand: t("brand") }),
+        true,
+      );
     }
     attemptRef.current = undefined;
     setSettledBodies((prev) => rememberBodies(resolved.root, new Map(prev)));
@@ -1653,15 +1619,8 @@ function KnowledgeWorkspace({
         onBack={() => {
           navigate(knowledgeBase);
         }}
-        onSettle={async (proposal, results) =>
-          reviewOutcomeText(t, scope, await settleProposal(proposal, results))
-        }
-        onTakeBack={
-          canWrite
-            ? async (proposal, changeId) =>
-                reviewOutcomeText(t, scope, await takeBack(proposal, changeId))
-            : undefined
-        }
+        onSettle={settleProposal}
+        onTakeBack={canWrite ? takeBack : undefined}
       />
     );
   }
@@ -1698,13 +1657,13 @@ function KnowledgeWorkspace({
         if (decidingRef.current.has(marker)) return;
         decidingRef.current.add(marker);
         void settleProposal(focusedProposal, { [id]: decision })
-          .then(setFocusResult, (error: unknown) => {
+          .then(setFocusOutcome, (error: unknown) => {
             const answer = thrownWrite(error);
-            setFocusResult(
+            setFocusOutcome(
               answer.kind === "refused"
                 ? {
                     kind: "refused",
-                    fallbackKey: answer.messageKey,
+                    message: refusalText(t, answer) ?? answer.message,
                   }
                 : answer,
             );
@@ -1717,12 +1676,10 @@ function KnowledgeWorkspace({
       onTakeBack={
         canWrite
           ? async (proposal, changeId) => {
-              setFocusResult(undefined);
+              setFocusOutcome(undefined);
               const outcome = await takeBack(proposal, changeId);
-              if (outcome?.kind !== "refused") {
-                return reviewOutcomeText(t, scope, outcome);
-              }
-              setFocusResult(outcome);
+              if (outcome?.kind !== "refused") return outcome;
+              setFocusOutcome(outcome);
               return undefined;
             }
           : undefined
