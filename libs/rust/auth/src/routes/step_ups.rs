@@ -147,9 +147,12 @@ fn parse_input(
             (None, None)
         }
         _ => {
-            return Err(
-                field_problem("decision", "invalid", "Send `approve` or `confirm`.").into(),
-            );
+            return Err(field_problem(
+                "decision",
+                "invalid",
+                message!(messages, "auth-validation-failed-step-up-decision"),
+            )
+            .into());
         }
     };
     let password = match body.password.as_ref().map(Secret::expose) {

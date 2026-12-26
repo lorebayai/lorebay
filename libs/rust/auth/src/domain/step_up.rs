@@ -506,8 +506,27 @@ fn validate_fields(input: &StepUpInput) -> Result<(), StepUpError> {
 }
 
 fn step_up_target(input: &StepUpInput) -> Result<StepUpTarget<'_>, StepUpError> {
-    if input.decision == "confirm" {
-        return Ok(StepUpTarget::Goal);
+    match input.decision.as_str() {
+        "confirm" => {
+            for (field, value) in [("proposal", &input.proposal), ("hash", &input.hash)] {
+                if value.is_some() {
+                    return Err(PersonRequestError::Validation {
+                        field,
+                        detail: message!(messages, "auth-validation-failed-step-up-goal-field"),
+                    }
+                    .into());
+                }
+            }
+            return Ok(StepUpTarget::Goal);
+        }
+        lorebay_core::STEP_UP_APPROVE_DECISION => {}
+        _ => {
+            return Err(PersonRequestError::Validation {
+                field: "decision",
+                detail: message!(messages, "auth-validation-failed-step-up-decision"),
+            }
+            .into());
+        }
     }
     let proposal = input
         .proposal

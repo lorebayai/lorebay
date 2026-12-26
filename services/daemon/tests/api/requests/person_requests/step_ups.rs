@@ -956,6 +956,7 @@ async fn goal_step_up_refuses_a_proposal_and_hash() {
     for (field, value) in [
         ("proposal", Uuid::now_v7().to_string()),
         ("hash", "any".into()),
+        ("decision", "not_a_decision".into()),
     ] {
         let mut payload = goal_step_up_body(&req, Some(TEST_PASSWORD));
         payload[field] = json!(value);
