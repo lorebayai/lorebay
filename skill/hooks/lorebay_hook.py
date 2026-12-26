@@ -3080,7 +3080,7 @@ def handle_user_prompt_submit(payload: dict[str, Any]) -> int:
         return _emit_hook_context("UserPromptSubmit", _unauthorized_line(harness, chat, body, signed_out))
     if status in {403, 404}:
         return _emit_hook_context("UserPromptSubmit", _problem_detail(status, body))
-    if status != 200:
+    if status != 200 or not isinstance(body, dict):
         return 0
 
     if told_arrival_ids:
@@ -3095,9 +3095,6 @@ def handle_user_prompt_submit(payload: dict[str, Any]) -> int:
             return _sessions_doc(doc, current)
 
         update_json_file(paths["sessions"], clear_told_arrivals)
-
-    if not isinstance(body, dict):
-        return 0
 
     news = body.pop("news", None)
     others_work = _safe_text(_render_others_work, _clean_response(news), harness)
