@@ -421,6 +421,10 @@ function KnowledgeWorkspace({
   const [editor, setEditor] = useState<EditorSession>();
   const [dialog, setDialog] = useState<EntryDialog | undefined>(undefined);
   const [conflict, setConflict] = useState<KnowledgeConflict["conflict"]>();
+  const [removedEntry, setRemovedEntry] = useState<{
+    who?: string;
+    date?: string;
+  }>();
   const [pendingLocation, setPendingLocation] = useState<Location | undefined>(
     undefined,
   );
@@ -492,6 +496,7 @@ function KnowledgeWorkspace({
     }
     setEditor(undefined);
     setConflict(undefined);
+    setRemovedEntry(undefined);
     return false;
   });
 
@@ -557,6 +562,7 @@ function KnowledgeWorkspace({
       rule: false,
     };
     setConflict(undefined);
+    setRemovedEntry(undefined);
     setDialog(undefined);
     setEditor({
       creating: true,
@@ -588,6 +594,7 @@ function KnowledgeWorkspace({
       rule: Boolean(resolved.entry.rule),
     };
     setConflict(undefined);
+    setRemovedEntry(undefined);
     setDialog(undefined);
     setEditor({
       creating: false,
@@ -616,6 +623,7 @@ function KnowledgeWorkspace({
     void leaveBackStep().then(() => {
       setEditor(undefined);
       setConflict(undefined);
+      setRemovedEntry(undefined);
       go();
     });
   }
@@ -655,6 +663,7 @@ function KnowledgeWorkspace({
       if (editor) {
         setEditor(undefined);
         setConflict(undefined);
+        setRemovedEntry(undefined);
         if (next.order !== undefined) setOrder(next.order);
         return;
       }
@@ -748,11 +757,13 @@ function KnowledgeWorkspace({
     contributor,
     restriction: impact.restriction,
     conflict: Boolean(conflict),
+    removed: Boolean(removedEntry),
     onClose: (dirty: boolean) => {
       if (dirty) setDialog("discard");
       else {
         setEditor(undefined);
         setConflict(undefined);
+        setRemovedEntry(undefined);
       }
     },
   };
@@ -944,6 +955,7 @@ function KnowledgeWorkspace({
             setEditor(undefined);
             setDialog(undefined);
             setConflict(undefined);
+            setRemovedEntry(undefined);
             attemptRef.current = undefined;
             if (nextLocation) navigateToLocation(nextLocation);
             return undefined;
@@ -1202,6 +1214,18 @@ function KnowledgeWorkspace({
             return undefined;
           }
 
+          if (result.value.kind === "removed") {
+            const current = latestEditorRef.current;
+            if (!isSameSession(current, submitted)) return undefined;
+            setDialog(undefined);
+            setConflict(undefined);
+            setRemovedEntry({
+              who: result.value.who,
+              date: result.value.date,
+            });
+            return undefined;
+          }
+
           if (result.value.kind === "conflict") {
             const current = latestEditorRef.current;
             if (!isSameSession(current, submitted)) return undefined;
@@ -1222,6 +1246,7 @@ function KnowledgeWorkspace({
               setEditor(undefined);
               setDialog(undefined);
               setConflict(undefined);
+              setRemovedEntry(undefined);
             }
             applyProposedReceipt(
               result.value,
@@ -1253,6 +1278,7 @@ function KnowledgeWorkspace({
                   : active,
               );
               setConflict(undefined);
+              setRemovedEntry(undefined);
               setReceipt({
                 id: ++receiptSeq,
                 targetPath: receiptPathKey(currentUrlPath),
@@ -1273,6 +1299,7 @@ function KnowledgeWorkspace({
           setEditor(undefined);
           setDialog(undefined);
           setConflict(undefined);
+          setRemovedEntry(undefined);
           navigateToEntryTarget(result.value.path, result.value.removed);
           return undefined;
         }}
@@ -1734,6 +1761,7 @@ function KnowledgeWorkspace({
                 )}
                 folders={folderOptions}
                 creating={editor.creating}
+                contributor={contributor}
                 canSetReviewDate={false}
                 canMarkRule={false}
                 impact={impact}
@@ -1761,6 +1789,30 @@ function KnowledgeWorkspace({
                   );
                   setConflict(undefined);
                 }}
+                removed={removedEntry}
+                onKeepAsNew={() => {
+                  setEditor((current) => {
+                    if (!current) return current;
+                    const base: Draft = {
+                      folder: current.draft.folder,
+                      folderPath: current.draft.folderPath,
+                      name: "",
+                      summary: "",
+                      body: "",
+                      rule: false,
+                    };
+                    return {
+                      creating: true,
+                      recordId: "new",
+                      version: 1,
+                      base,
+                      draft: current.draft,
+                    };
+                  });
+                  setConflict(undefined);
+                  setRemovedEntry(undefined);
+                  attemptRef.current = undefined;
+                }}
                 onUpdate={(draft) => {
                   setEditor((current) =>
                     current ? { ...current, draft } : current,
@@ -1787,6 +1839,7 @@ function KnowledgeWorkspace({
                   ) {
                     setEditor(undefined);
                     setConflict(undefined);
+                    setRemovedEntry(undefined);
                     return;
                   }
                   setDialog(nextDialog);

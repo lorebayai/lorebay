@@ -121,6 +121,11 @@ export type KnowledgeActionAnswer =
   | { kind: "proposed"; requestKey: string | null; removed: readonly string[] }
   | ({ kind: "conflict" } & KnowledgeConflict)
   | {
+      kind: "removed";
+      who?: string;
+      date?: string;
+    }
+  | {
       kind: "moved-partial";
       path: string;
       version: number;
@@ -238,6 +243,36 @@ async function readConflict(
 const isVersionConflict = (error: unknown): error is WebApiError =>
   error instanceof WebApiError && error.code === "knowledge.version_changed";
 
+const isEntryNotFound = (error: unknown): error is WebApiError =>
+  error instanceof WebApiError &&
+  (error.status === 404 ||
+    error.code === "knowledge.not_found" ||
+    error.code === "not_found.generic");
+
+async function readRemovedEntry(
+  namespace: string,
+  space: string,
+  entry: string,
+): Promise<Extract<KnowledgeActionAnswer, { kind: "removed" }> | undefined> {
+  try {
+    const [latest, timeZone, locale] = await Promise.all([
+      call(readKnowledge, { namespace, space, entry }),
+      readFrameTimeZone(),
+      getLocale(),
+    ]);
+    if (latest.state !== "removed") return undefined;
+    return {
+      kind: "removed",
+      who: latest.removed?.by.name,
+      date: latest.removed
+        ? formats(locale, timeZone).date(latest.removed.at, Date.now())
+        : undefined,
+    };
+  } catch {
+    return undefined;
+  }
+}
+
 export async function writeEntryAction(input: z.input<typeof writeSchema>) {
   return runWritableAction(
     writeSchema,
@@ -265,6 +300,14 @@ export async function editEntryAction(input: z.input<typeof editSchema>) {
           await call(editKnowledge, body, { idempotencyKey }),
         );
       } catch (error) {
+        if (isEntryNotFound(error)) {
+          const removed = await readRemovedEntry(
+            body.namespace,
+            body.space,
+            body.entry,
+          );
+          if (removed) return removed;
+        }
         if (!isVersionConflict(error)) throw error;
         return {
           kind: "conflict",
@@ -333,6 +376,10 @@ export async function moveEntryAction(input: z.input<typeof moveSchema>) {
             ),
           );
         } catch (error) {
+          if (isEntryNotFound(error)) {
+            const removed = await readRemovedEntry(namespace, space, entry);
+            if (removed) return removed;
+          }
           if (!isVersionConflict(error)) throw error;
           return {
             kind: "conflict",
@@ -349,6 +396,10 @@ export async function moveEntryAction(input: z.input<typeof moveSchema>) {
           { idempotencyKey },
         );
       } catch (error) {
+        if (isEntryNotFound(error)) {
+          const removed = await readRemovedEntry(namespace, space, entry);
+          if (removed) return removed;
+        }
         if (!isVersionConflict(error)) throw error;
         return {
           kind: "conflict",
@@ -379,6 +430,10 @@ export async function moveEntryAction(input: z.input<typeof moveSchema>) {
           removed: [...moved.removed_text, ...edited.removed_text],
         };
       } catch (error) {
+        if (isEntryNotFound(error)) {
+          const removed = await readRemovedEntry(namespace, space, moved.id);
+          if (removed) return removed;
+        }
         if (isVersionConflict(error)) {
           const conflict = await readConflict(
             namespace,

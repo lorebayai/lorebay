@@ -127,3 +127,17 @@
     grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
   }
 }
+
+/* Keep the editing area dominant while a phone's soft keyboard shrinks the viewport. */
+@media (height <= 540px) {
+  .header {
+    min-block-size: 0;
+    padding-block: calc(var(--space-xs) + env(safe-area-inset-top))
+      var(--space-xs);
+  }
+
+  .footer[data-variant="paired"] {
+    padding-block: var(--space-xs)
+      calc(var(--space-xs) + env(safe-area-inset-bottom));
+  }
+}
