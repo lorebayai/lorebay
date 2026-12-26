@@ -199,18 +199,18 @@ async fn sweep_deliveries(context: &JobContext, now: DateTime<Utc>) -> Result<()
     let mut after = None;
     while !context.is_stopping() {
         let page = context
-            .step(rows.event_retention_page(after, BATCH))
+            .step(rows.event_retention_page(now, after, BATCH))
             .await?;
         let Some(&(last, _)) = page.last() else {
             break;
         };
         after = Some(last);
-        let orphaned: Vec<_> = page
+        let prunable: Vec<_> = page
             .into_iter()
-            .filter_map(|(id, orphaned)| orphaned.then_some(id))
+            .filter_map(|(id, prunable)| prunable.then_some(id))
             .collect();
-        if !orphaned.is_empty() {
-            delete_deliveries(context, now, &orphaned).await?;
+        if !prunable.is_empty() {
+            delete_deliveries(context, now, &prunable).await?;
         }
     }
     Ok(())
