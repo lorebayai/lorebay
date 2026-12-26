@@ -2,7 +2,8 @@
 
 import { useTranslations } from "#translator";
 import { CircleCheck, FileText, Link } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
+import type { Translate } from "../../../../messages";
 import { Icon } from "../../../icon";
 import { CountStrip } from "../../../patterns/count-strip";
 import {
@@ -20,13 +21,13 @@ import { ActorMark, type ActorIdentity } from "../../shared/actor-mark";
 import { StatusLabel } from "../../shared/status-label";
 import styles from "./evidence-for-checks.module.css";
 
-const title = "Evidence for checks";
 const rowLimit = { S: 3, M: 5, L: 8, phone: 3 };
-const orders = [
-  { value: "lacking-evidence-first", label: "Lacking evidence first" },
-  { value: "by-goal", label: "By goal" },
-  { value: "nearest-deadline", label: "Nearest deadline" },
+const orderValues = [
+  "lacking-evidence-first",
+  "by-goal",
+  "nearest-deadline",
 ] as const;
+const isolate = (text: string) => `\u2068${text}\u2069`;
 const rank = {
   reported: 0,
   inaccessible: 0,
@@ -37,7 +38,7 @@ const rank = {
   verified: 5,
 } as const;
 
-export type EvidenceForChecksOrder = (typeof orders)[number]["value"];
+export type EvidenceForChecksOrder = (typeof orderValues)[number];
 
 export type EvidenceCheck = Omit<CheckPipItem, "by"> & {
   id: string;
@@ -119,36 +120,55 @@ function firstName(name: string) {
 }
 
 function evidenceWords(
+  t: Translate,
   evidence?: CheckEvidence,
   access?: CheckEvidenceAccessReport,
-) {
+): ReactNode[] {
   switch (evidence?.state) {
-    case "reported":
+    case "reported": {
+      const ask = access?.ask;
       return [
         access
-          ? `${firstName(access.reporter.name)} can't open this`
-          : "Someone can't open this",
-        ...(access?.ask ? [`ask ${firstName(access.ask.name)}`] : []),
+          ? t.rich("ui.widgets.cantOpen.personCantOpen", {
+              person: () => <bdi>{firstName(access.reporter.name)}</bdi>,
+            })
+          : t("ui.widgets.cantOpen.someoneCantOpen"),
+        ...(ask
+          ? [
+              t.rich("ui.widgets.cantOpen.askPerson", {
+                person: () => <bdi>{firstName(ask.name)}</bdi>,
+              }),
+            ]
+          : []),
       ];
+    }
     case "inaccessible":
-      return ["nobody here can open it"];
+      return [t("ui.widgets.evidenceForChecks.nobodyCanOpen")];
     case "unknown":
-      return ["Access unknown"];
+      return [t("ui.widgets.cantOpen.accessUnknownSentence")];
     case "newer":
       return [
-        `verified ${evidence.verifiedVersion}`,
-        `${evidence.newerVersion} is newer`,
+        t("ui.widgets.evidenceForChecks.verifiedVersion", {
+          version: evidence.verifiedVersion,
+        }),
+        t("ui.widgets.versionIsNewer", { version: evidence.newerVersion }),
       ];
     case "copy":
-      return [`copy as of ${evidence.copiedAsOf}`];
+      return [
+        t("ui.widgets.evidenceForChecks.copyAsOf", {
+          date: evidence.copiedAsOf,
+        }),
+      ];
     case "verified":
       return [
         evidence.showVerified === false
           ? evidence.version
-          : `verified ${evidence.version}`,
+          : t("ui.widgets.evidenceForChecks.verifiedVersion", {
+              version: evidence.version,
+            }),
       ];
     default:
-      return ["no evidence linked"];
+      return [t("ui.widgets.evidenceForChecks.noEvidenceLinked")];
   }
 }
 
@@ -169,7 +189,7 @@ function EvidenceRow({
   size: NonNullable<EvidenceForChecksProps["size"]>;
 }) {
   const t = useTranslations();
-  const words = evidenceWords(evidence, access);
+  const words = evidenceWords(t, evidence, access);
   const hasDetails = size === "M" || size === "L";
   return (
     <li className={styles.rowSlot}>
@@ -197,8 +217,8 @@ function EvidenceRow({
                   {evidence.name}
                 </span>
               )}
-              {words.map((word) => (
-                <span key={word}>{word}</span>
+              {words.map((word, index) => (
+                <span key={index}>{word}</span>
               ))}
             </span>
           </p>
@@ -208,14 +228,26 @@ function EvidenceRow({
               <span
                 className={styles.goalPips}
                 role="group"
-                aria-label={`${goal.name} checks`}
+                aria-label={t("ui.widgets.evidenceForChecks.goalChecksLabel", {
+                  goal: isolate(goal.name),
+                })}
               >
                 {goal.checks.map((item) => (
                   <CheckPip
                     key={item.id}
                     size="sm"
                     state={item.state}
-                    aria-label={`${item.key} ${item.text}: ${checkPipWords(t, { ...item, by: item.actor?.name })}`}
+                    aria-label={t(
+                      "ui.widgets.evidenceForChecks.checkPipLabel",
+                      {
+                        key: item.key,
+                        text: isolate(item.text),
+                        state: checkPipWords(t, {
+                          ...item,
+                          by: item.actor?.name,
+                        }),
+                      },
+                    )}
                   />
                 ))}
               </span>
@@ -246,37 +278,38 @@ function hasCoveredEvidence({ state }: Row) {
 }
 
 function EvidenceSummary({ rows }: { rows: readonly Row[] }) {
+  const t = useTranslations();
   const inaccessible = rows.filter(({ state }) => rank[state] === 0).length;
   const missing = rows.filter(({ state }) => state === "missing").length;
   const unknown = rows.filter(({ state }) => state === "unknown").length;
   return (
     <CountStrip
-      name="Checks by evidence"
+      name={t("ui.widgets.evidenceForChecks.summaryName")}
       by="state"
       cap={Number.POSITIVE_INFINITY}
       items={[
         {
           id: "inaccessible",
-          label: "someone can't open",
+          label: t("ui.widgets.evidenceForChecks.countInaccessible"),
           count: inaccessible,
           tone: "danger",
           loud: true,
         },
         {
           id: "missing",
-          label: "with no evidence",
+          label: t("ui.widgets.evidenceForChecks.countMissing"),
           count: missing,
           tone: "neutral",
         },
         {
           id: "unknown",
-          label: "access unknown",
+          label: t("ui.widgets.cantOpen.accessUnknown"),
           count: unknown,
           tone: "neutral",
         },
         {
           id: "covered",
-          label: "with evidence",
+          label: t("ui.widgets.evidenceForChecks.countCovered"),
           count: rows.filter(hasCoveredEvidence).length,
           tone: "success",
         },
@@ -302,6 +335,21 @@ export function EvidenceForChecks({
   cardClassName,
   ...frameProps
 }: EvidenceForChecksProps) {
+  const t = useTranslations();
+  const orders = [
+    {
+      value: orderValues[0],
+      label: t("ui.widgets.evidenceForChecks.orderLackingFirst"),
+    },
+    {
+      value: orderValues[1],
+      label: t("ui.widgets.evidenceForChecks.orderByGoal"),
+    },
+    {
+      value: orderValues[2],
+      label: t("ui.widgets.evidenceForChecks.orderNearestDeadline"),
+    },
+  ] as const;
   const [localOrder, setLocalOrder] = useState(defaultOrder);
   const boardOrder = orders.find(({ value }) => value === menu?.order?.value);
   const activeOrder = boardOrder?.value ?? order ?? localOrder;
@@ -337,7 +385,9 @@ export function EvidenceForChecks({
 
   const covered = rows.length > 0 && rows.every(hasCoveredEvidence);
   const staleCovered = state?.kind === "stale" && covered;
-  const emptyMessage = covered ? "Every check has evidence" : "No checks yet";
+  const emptyMessage = covered
+    ? t("ui.widgets.evidenceForChecks.allCovered")
+    : t("ui.widgets.evidenceForChecks.empty");
   const message =
     state?.kind === "empty" ? (state.message ?? emptyMessage) : emptyMessage;
   const empty = {
@@ -374,13 +424,13 @@ export function EvidenceForChecks({
       {...frameProps}
       className={cx(styles.frame, className)}
       cardClassName={cx(styles.card, cardClassName)}
-      title={title}
+      title={t("ui.widgets.evidenceForChecks.title")}
       icon={CircleCheck}
       size={size}
       state={frameState}
       seeAll={
         showRows && seeAll
-          ? { ...seeAll, label: "See all in Files" }
+          ? { ...seeAll, label: t("ui.widgets.seeAllInFiles") }
           : undefined
       }
       menu={{
@@ -405,7 +455,7 @@ export function EvidenceForChecks({
           <ul
             className={styles.rows}
             role="list"
-            aria-label="Checks and evidence"
+            aria-label={t("ui.widgets.evidenceForChecks.rowsLabel")}
             data-size={size}
           >
             {rows.slice(0, rowLimit[size]).map((row) => (

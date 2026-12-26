@@ -1,16 +1,45 @@
 use std::collections::BTreeMap;
 
-use anyhow::Result;
-use lorebay_config::{Checks, SectionSources, SectionsError, load_sections};
+use anyhow::{Result, bail};
+use lorebay_config::{Checks, Problem, SectionSources, SectionsError, load_sections};
 use lorebay_messages::Catalogs;
-use lorebay_renderer::{SandboxConfig, SandboxRuntime, SidecarConfig, SidecarError};
+use lorebay_renderer::{SandboxConfig, SandboxRuntime, SidecarConfig};
 use reqwest::{Client, StatusCode};
 use wiremock::MockServer;
 
 use crate::helpers::{TestSidecar, mount_engine_ready};
 
+#[test]
+fn sidecar_config_refuses_every_wrong_key_at_once() -> Result<()> {
+    let sources = SectionSources::builder()
+        .env_prefix("LOREBAY_RENDERER")
+        .environment(
+            [
+                ("LOREBAY_RENDERER__SANDBOX__RUNTIME", "runc"),
+                ("LOREBAY_RENDERER__LIMITS__PAGE_TIME", "40s"),
+                ("LOREBAY_RENDERER__LIMITS__PAGE_TIMES", "15s"),
+            ]
+            .map(|(key, value)| (key.to_owned(), value.to_owned()))
+            .into_iter()
+            .collect::<BTreeMap<_, _>>(),
+        )
+        .build();
+    let loaded = load_sections::<SidecarConfig>(&sources)?;
+    let mut checks = Checks::new(loaded.unknown);
+    loaded.settings.check(&mut checks.root());
+    let Err(SectionsError::Problems(problems)) = checks.finish() else {
+        bail!("wrong keys refuse the start");
+    };
+    assert_eq!(
+        problems.iter().map(Problem::key).collect::<Vec<_>>(),
+        ["sandbox.runtime", "limits.page_time", "limits.page_times"],
+        "one refusal names every wrong key"
+    );
+    Ok(())
+}
+
 #[tokio::test]
-async fn sidecar_refuses_invalid_sandbox_configuration() -> Result<()> {
+async fn sidecar_serves_with_runc_in_compose_stack() -> Result<()> {
     let engine = MockServer::start().await;
     mount_engine_ready(&engine).await;
     let inside = SandboxConfig::builder()
@@ -18,36 +47,6 @@ async fn sidecar_refuses_invalid_sandbox_configuration() -> Result<()> {
         .compose_stack(true)
         .docker_host(engine.uri())
         .build();
-    let mut outside = inside.clone();
-    outside.compose_stack = false;
-    let mut empty = inside.clone();
-    empty.max_concurrent = 0;
-    for (sandbox, expected) in [
-        (outside, SidecarError::RuncOutsideComposeStack),
-        (empty, SidecarError::NoSandboxes),
-    ] {
-        let invalid = SidecarConfig::builder().sandbox(sandbox).build();
-        let error = invalid
-            .check()
-            .expect_err("invalid settings fail validation");
-        let error_at_start = TestSidecar::with_sandbox(invalid.sandbox.clone())
-            .await?
-            .stop()
-            .await
-            .expect_err("invalid settings prevent startup");
-        assert_eq!(
-            error.to_string(),
-            expected.to_string(),
-            "validation names the startup requirement"
-        );
-        assert_eq!(
-            error_at_start
-                .downcast_ref::<SidecarError>()
-                .map(ToString::to_string),
-            Some(expected.to_string()),
-            "serving rejects the same invalid sandbox settings"
-        );
-    }
     let app = TestSidecar::with_sandbox(inside).await?;
     let answer = Client::new()
         .get(app.base.join("/openapi.json")?)
@@ -94,7 +93,8 @@ fn load_sections_rejects_misspelled_renderer_keys() -> Result<()> {
         "a documented top-level variable overrides its default"
     );
     assert_eq!(
-        valid.sandbox.max_concurrent, 2,
+        valid.sandbox.max_concurrent,
+        Some(2),
         "a documented nested variable overrides its default"
     );
     for (variable, expected) in [

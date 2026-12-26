@@ -668,6 +668,10 @@ impl LibraryState {
         })
     }
 
+    pub fn live_bus(&self) -> Option<&Arc<dyn crate::LiveBus>> {
+        self.live_bus.as_ref()
+    }
+
     pub(crate) fn personal_context_erasure(&self) -> Option<&dyn PersonalContextJournal> {
         self.personal_context_erasure.as_deref()
     }
@@ -3246,6 +3250,7 @@ pub enum WriteOperation {
     BindAgentSession,
     CancelTask,
     ChangeAccountStop,
+    ChangeAppearance,
     ChangeGoal,
     ChangeGoalGates,
     ChangeGoalHealth,

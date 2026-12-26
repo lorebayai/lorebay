@@ -8,8 +8,8 @@ use std::slice::from_ref;
 use anyhow::anyhow;
 use chrono::{DateTime, FixedOffset};
 use lorebay_core::{
-    CallTarget, Caller, CallerError, NamespaceIdentity, RecordRef, Refs, TenantError, Write,
-    WriteOperation, resolve_tenant, tenants_by_id,
+    CallTarget, Caller, CallerError, NamespaceIdentity, RecordRef, Refs, Tenant, TenantError,
+    Write, WriteOperation, resolve_tenant, tenants_by_id,
 };
 use lorebay_database::{Database, begin_read};
 use lorebay_http::ApiTime;
@@ -614,7 +614,7 @@ pub(crate) async fn exchange_device_code(
     client_id: &str,
     device_code: &Secret<String>,
     target_tenant: Option<&str>,
-) -> Result<(Tokens, String), DeviceError> {
+) -> Result<(Tokens, Tenant), DeviceError> {
     require_cli(client_id)?;
     let transaction = database.begin_write().await?;
     let repository = DeviceSignInRequestRepository::builder()
@@ -707,7 +707,7 @@ async fn complete_device_request(
     transaction: &DatabaseTransaction,
     row: &Model,
     target_tenant: Option<&str>,
-) -> Result<(Tokens, String), DeviceError> {
+) -> Result<(Tokens, Tenant), DeviceError> {
     let account_id = row.account_id.as_ref().ok_or(DeviceError::InvalidGrant)?;
     let tenant_id = row
         .tenant_id
@@ -728,7 +728,7 @@ async fn complete_device_request(
         .await?
         .remove(&person.tenant_id)
         .ok_or(DeviceError::InvalidGrant)?;
-    Ok((tokens, tenant.slug))
+    Ok((tokens, tenant))
 }
 
 fn require_cli(client_id: &str) -> Result<(), DeviceError> {

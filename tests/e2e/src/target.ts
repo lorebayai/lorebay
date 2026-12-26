@@ -25,7 +25,7 @@ export const coreTimers = [
   "tasks.quiet",
   "requests.remind_after",
   "tasks.lapse",
-  "timers.digest",
+  "emails.advanced.digest_every",
   "agents.advanced.flag_unused_after",
   "agents.disconnect_unused_after",
   "history.advanced.ended_sign_ins",

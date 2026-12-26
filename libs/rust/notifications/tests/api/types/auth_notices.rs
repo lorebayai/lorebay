@@ -613,11 +613,7 @@ impl lorebay_audit::AuditGate for KeepAudit {
 async fn audit_notices(db: &TestDatabase, events: &[Event]) -> Result<()> {
     let mut kinds = lorebay_core::event_kinds();
     kinds.extend(lorebay_auth::event_kinds());
-    let consumer = lorebay_audit::AuditConsumer::new(
-        Arc::new(KeepAudit),
-        kinds,
-        lorebay_audit::AuditRetention::default(),
-    );
+    let consumer = lorebay_audit::AuditConsumer::new(Arc::new(KeepAudit), kinds);
     let read = consumer.read(&db.database, events).await?;
     for event in events {
         for _ in 0..2 {

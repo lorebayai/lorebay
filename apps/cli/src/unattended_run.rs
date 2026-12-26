@@ -98,6 +98,7 @@ fn run_shell(
     Ok(AgentShell::builder()
         .id(id)
         .pointer_namespace(required_text(&start["namespace"], "slug")?)
+        .pointer_id(required_text(&start["namespace"], "id")?)
         // Absent once the run's space is deleted, so a command then names one.
         .space(start["space"]["id"].as_str().map(str::to_owned))
         .bases(discovery.bases.clone())

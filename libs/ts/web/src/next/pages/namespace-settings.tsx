@@ -1,6 +1,6 @@
 import { host } from "@host";
 import { notFound, redirect } from "next/navigation";
-import { getLocale } from "next-intl/server";
+import { getLocale, getTranslations } from "next-intl/server";
 import { pageTitleMetadata } from "../page-metadata";
 
 import { routePath } from "../../routes";
@@ -47,14 +47,16 @@ async function NamespaceSettingsPage() {
     );
     return { kind: "ready", namespace, start } as const;
   });
-  if (result.kind === "failed")
+  if (result.kind === "failed") {
+    const t = await getTranslations();
     return (
       <SettingsReadFailure
         detail={result.detail}
         retryHref={full.href}
-        sectionTitle="Settings"
+        sectionTitle={t("web.spaces.namespace.settingsTitle")}
       />
     );
+  }
   if (result.value.kind === "notice") return <LinkNoticePage />;
 
   const { namespace, start } = result.value;
@@ -66,12 +68,15 @@ async function NamespaceSettingsPage() {
   const href = withPageQuery(host.bases.web, destination, full.searchParams);
   if (namespace.kind === "personal") redirect(href);
 
+  const t = await getTranslations();
   return (
     <>
       <DrawnNamespace id={namespace.id} address={address} />
       <NamespaceSettingsEntry
         start={href}
-        title={`${namespace.name} settings`}
+        title={t("web.spaces.namespace.namedSettingsTitle", {
+          name: `\u2068${namespace.name}\u2069`,
+        })}
       />
     </>
   );

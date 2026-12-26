@@ -8,6 +8,7 @@ use lorebay_http::{DEFAULT_QUICK_REQUEST_TIMEOUT, DEFAULT_WRITE_REPLAY};
 use serde::Deserialize;
 use typed_builder::TypedBuilder;
 
+use crate::MOMENT_HOLD;
 use crate::domain::PERSON_SUBTASKS_MAX;
 
 pub use agents::*;
@@ -113,6 +114,9 @@ pub struct Settings {
     /// From `history.changes`: `HistoryConfig::check` sets it and `catch_up`.
     pub changes_kept: Duration,
     pub catch_up: Duration,
+    /// From `history.audit_log`, which `lorebay-audit` checks: how long held moment facts are
+    /// kept after their moment. The server sets it.
+    pub audit_kept: Duration,
     /// From `history.advanced.write_replay`, which HTTP checks. The server sets it.
     pub write_replay: Duration,
     /// From `live.advanced.viewers_asked`, which `lorebay-live` checks. The server sets it.
@@ -347,6 +351,7 @@ impl Default for Settings {
             upload_store_lifetime: DEFAULT_UPLOAD_STORE_LIFETIME,
             changes_kept: DEFAULT_CHANGES_KEPT,
             catch_up: DEFAULT_CATCH_UP,
+            audit_kept: MOMENT_HOLD,
             write_replay: DEFAULT_WRITE_REPLAY,
             viewers_asked: DEFAULT_VIEWERS_ASKED,
             write_time: DEFAULT_WRITE_TIME,

@@ -252,6 +252,7 @@ const checks: readonly Check[] = [
     state: "unchecked",
     words: "Not checked · You decide",
     decidedBy: "Elena Ortiz",
+    viewerDecides: true,
   },
 ];
 
@@ -1761,6 +1762,7 @@ const first: Scene = {
     ...check,
     state: "unchecked" as const,
     words: check.id === "clear" ? "Not checked · You decide" : "Not checked",
+    viewerDecides: check.id === "clear",
     evidence: undefined,
     claimedBy: undefined,
   })),
@@ -1899,6 +1901,7 @@ function worst(): Scene {
         "Passed · 佐藤 美咲, Nov\u00a018",
       ][index % 4],
     ),
+    viewerDecides: index % 4 === 2,
   }));
   const records = [...disagree.things, ...correcting.things];
   const past: Chapter[] = Array.from({ length: 39 }, (_, index) => ({
@@ -2429,6 +2432,7 @@ function frozenChecks(current: readonly Check[]): readonly Check[] {
     ...check,
     words: check.words.replace(" · You decide", ""),
     decidedBy: undefined,
+    viewerDecides: false,
   }));
 }
 

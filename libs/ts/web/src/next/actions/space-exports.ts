@@ -50,7 +50,7 @@ export type SpaceExportActionResult<T> =
 const unavailableRefusal = {
   detail: "Lorebay couldn’t get the result of this export. Try again.",
   messageKey:
-    "web.spaces.spaceExport.unavailable" as const satisfies WebMessageKey,
+    "web.spaceManage.spaceExport.unavailable" as const satisfies WebMessageKey,
 };
 
 type ActionOutcome<T> =
@@ -100,7 +100,7 @@ async function ensureSettingsReleased(): Promise<
       outcome: {
         kind: "refused",
         code: "access.denied",
-        messageKey: "web.spaces.spaceExport.settingsUnavailable",
+        messageKey: "web.spaceManage.spaceExport.settingsUnavailable",
       },
     };
   }
@@ -120,7 +120,7 @@ export async function startSpaceExportAction(
       return {
         kind: "refused",
         code: "access.denied",
-        messageKey: "web.spaces.spaceExport.differentAccount",
+        messageKey: "web.spaceManage.spaceExport.differentAccount",
       };
     }
     try {
@@ -142,7 +142,7 @@ export async function startSpaceExportAction(
           kind: "refused",
           code: error.code,
           detail: error.detail,
-          messageKey: "web.spaces.spaceExport.freshSignInFailed",
+          messageKey: "web.spaceManage.spaceExport.freshSignInFailed",
           key: idempotencyKey,
           personId: gate.userId,
         };

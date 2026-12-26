@@ -1,3 +1,4 @@
+import { useTranslations } from "#translator";
 import { Check, ChevronRight, Ellipsis, type LucideIcon } from "lucide-react";
 import { useId, useRef, type ReactNode } from "react";
 import { Icon } from "../../../icon";
@@ -109,6 +110,7 @@ export function FeedEntry({
   onOpen,
   ...detail
 }: FeedEntryProps) {
+  const t = useTranslations();
   const heading = useId();
   const opener = useRef<HTMLButtonElement>(null);
   return (
@@ -142,14 +144,20 @@ export function FeedEntry({
         </h3>
         {unseen && (
           <div className={css.meta}>
-            <span className={css.unseen} role="img" aria-label="New change" />
+            <span
+              className={css.unseen}
+              role="img"
+              aria-label={t("ui.spaces.feedEntry.unseen")}
+            />
             {actions && (
               <Menu>
                 <MenuTrigger
                   render={
                     <IconButton
                       icon={Ellipsis}
-                      label={`More for ${title}`}
+                      label={t("ui.spaces.feedEntry.moreFor", {
+                        title: `\u2068${title}\u2069`,
+                      })}
                       size="sm"
                     />
                   }
@@ -164,7 +172,7 @@ export function FeedEntry({
                     }}
                   >
                     <Icon icon={Check} />
-                    Mark this card seen
+                    {t("ui.spaces.feedEntry.markSeen")}
                   </MenuItem>
                 </MenuContent>
               </Menu>

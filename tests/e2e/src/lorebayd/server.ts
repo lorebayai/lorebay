@@ -21,7 +21,7 @@ export const journeyTimers = {
   "tasks.quiet": 180_000,
   "requests.remind_after": 180_000,
   "tasks.lapse": 180_000,
-  "timers.digest": 60_000,
+  "emails.advanced.digest_every": 60_000,
   "agents.advanced.flag_unused_after": 300_000,
   "agents.disconnect_unused_after": 600_000,
   "history.advanced.ended_sign_ins": 600_000,

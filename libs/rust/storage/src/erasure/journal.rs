@@ -34,6 +34,8 @@ use crate::{
 };
 
 const JOURNAL_BATCH: u64 = 100;
+// Fixed for correct restores: an entry keeps the lock it was written under, at least 42 days.
+const MARK_MAX_AGE: Duration = Duration::from_secs(41 * 24 * 60 * 60);
 const MARK_MARGIN: Duration = Duration::from_secs(24 * 60 * 60);
 const ENTRY_VERSION: u8 = 1;
 const NAME_TIME_FORMAT: &str = "%Y%m%dT%H%M%S%.6fZ";
@@ -203,7 +205,7 @@ pub async fn unjournaled_entries_for_tenant<C: ConnectionTrait>(
 }
 
 /// Re-applies missing entries in bounded writes, then moves the mark; returns the applied count.
-/// `JournalMarkExpired` for a mark older than the journal's lock time less one day;
+/// `JournalMarkExpired` for a mark older than 41 days, or than a shorter journal lock less one day;
 /// `InvalidScope` for unregistered parts or pairs;
 /// `Corrupt` for bad entries. Without `erasure_journal` it does nothing and returns 0.
 pub async fn reapply_journal(
@@ -222,7 +224,7 @@ pub async fn reapply_journal(
         .mark;
     let now = database_time(database.connection()).await?;
     // A day inside the lock, so no entry the mark still needs has been free to delete.
-    let limit = lock.saturating_sub(MARK_MARGIN);
+    let limit = lock.saturating_sub(MARK_MARGIN).min(MARK_MAX_AGE);
     let age = SystemTime::from(now).duration_since(SystemTime::from(mark));
     if age.is_ok_and(|age| age > limit) {
         return Err(StorageError::JournalMarkExpired {

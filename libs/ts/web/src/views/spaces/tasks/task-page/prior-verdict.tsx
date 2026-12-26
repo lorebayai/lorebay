@@ -1,7 +1,8 @@
+import { Button } from "@lorebay/ui/button";
 import type { ReactNode } from "react";
 import { Mark } from "./frame";
 import { VerdictName } from "./request-details";
-import type { EarlierVerdict } from "./use-task";
+import type { EarlierVerdict, TaskView } from "./use-task";
 import css from "./tabs.module.css";
 
 function duplicateLabel(record: EarlierVerdict) {
@@ -25,10 +26,12 @@ function containsPhrase(haystack: string, needle: string | undefined) {
 
 export function PriorVerdict({
   record,
+  buttonSize,
   onNotMe,
   children,
 }: {
   record: EarlierVerdict & { mark?: string };
+  buttonSize?: TaskView["buttonSize"];
   onNotMe?: () => void;
   children?: ReactNode;
 }) {
@@ -39,8 +42,9 @@ export function PriorVerdict({
     record.declineReason ||
     record.declineOfKey,
   );
+  const takenBack = Boolean(record.mark || record.voidedBy);
   const subject =
-    structured && !record.mark
+    structured && !takenBack
       ? leadingSubject(record.words, record.who)
       : undefined;
   const dup = duplicateLabel(record);
@@ -56,7 +60,11 @@ export function PriorVerdict({
     dup,
     record.when,
     record.channel,
+    record.relayAttribution,
   ].filter(Boolean);
+  const relayBy = record.relayBy ?? record.who;
+  const showMark = record.mark && !containsPhrase(record.words, record.mark);
+  const allowNotMe = takenBack ? undefined : onNotMe;
 
   return (
     <div className={css.earlier}>
@@ -70,8 +78,6 @@ export function PriorVerdict({
                   name={record.who}
                   label={subject}
                   channel={record.channel}
-                  version={record.version}
-                  onNotMe={onNotMe}
                 />
                 {record.words.slice(subject.length)}
               </>
@@ -89,26 +95,32 @@ export function PriorVerdict({
           <q>{record.words}</q>
         )}
         <small>
-          {record.mark ? (
+          {takenBack ? (
             <>
               {record.who}, Version {record.version} · {record.when} ·{" "}
               {record.channel}
+              {record.relayAttribution && ` · ${record.relayAttribution}`}
             </>
           ) : subject ? (
             metaParts.join(" · ")
           ) : (
             <>
-              <VerdictName
-                name={record.who}
-                channel={record.channel}
-                version={record.version}
-                onNotMe={onNotMe}
-              />
+              <VerdictName name={record.who} channel={record.channel} />
               {metaParts.length > 0 && ` · ${metaParts.join(" · ")}`}
             </>
           )}
         </small>
-        {record.mark && <small>{record.mark}</small>}
+        {record.relayQuote && (
+          <small>
+            <bdi>{relayBy}</bdi>’s reply: <q dir="auto">{record.relayQuote}</q>
+          </small>
+        )}
+        {showMark && <small>{record.mark}</small>}
+        {allowNotMe && (
+          <Button variant="ghost" size={buttonSize} onClick={allowNotMe}>
+            Not me
+          </Button>
+        )}
         {children}
       </span>
     </div>

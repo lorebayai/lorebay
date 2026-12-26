@@ -34,8 +34,8 @@ use crate::preferences::write_preference;
 use crate::repository::digest_setting::DigestSettingRows;
 use crate::unsubscribe::{UnsubscribeAccountStatus, UnsubscribeError, unsubscribe};
 use crate::{
-    Category, Channel, Choice, DEFAULT_DIGEST_HOUR, DigestFrequency, DigestSetting, EmailClass,
-    EmailRule, NotificationClass, NotificationsState, QuietDays, always_sent, messages,
+    Category, Channel, Choice, DigestFrequency, DigestSetting, EmailClass, EmailRule,
+    NotificationClass, NotificationsState, QuietDays, always_sent, messages,
     notification_preferences,
 };
 
@@ -192,7 +192,7 @@ pub(crate) async fn read_settings(
     let prefs = notification_preferences(&tx, account_id).await?;
     let row = DigestSettingRows::new(&tx).find(account_id).await?;
     tx.commit().await?;
-    let digest = effective_snapshot(row.as_ref(), prefs.digest)?;
+    let digest = effective_snapshot(row.as_ref(), prefs.digest, state.emails.digest_hour)?;
     Ok(build_settings_response(
         state,
         prefs.waiting_on_you,
@@ -449,7 +449,8 @@ async fn write_settings_change(
     let now = DateTime::from(state.clock.now());
     let prefs = notification_preferences(tx, account_id).await?;
     let current_row = DigestSettingRows::new(tx).lock(account_id).await?;
-    let before = effective_snapshot(current_row.as_ref(), prefs.digest)?;
+    let default_hour = state.emails.digest_hour;
+    let before = effective_snapshot(current_row.as_ref(), prefs.digest, default_hour)?;
     let mut snapshot = before;
     if let Some(digest) = change.digest {
         snapshot.frequency = digest.frequency.unwrap_or(snapshot.frequency);
@@ -467,7 +468,7 @@ async fn write_settings_change(
             quiet_days: snapshot.quiet_days,
             zone,
         };
-        set_digest_setting_in(tx, &setting, now, state.digest_timer).await?;
+        set_digest_setting_in(tx, &setting, now, &state.emails).await?;
     }
     let waiting_on_you = change.waiting_on_you.unwrap_or(prefs.waiting_on_you);
     let waiting_changed = waiting_on_you != prefs.waiting_on_you;
@@ -481,6 +482,7 @@ async fn write_settings_change(
 fn effective_snapshot(
     row: Option<&DigestSettingModel>,
     digest_choice: Choice,
+    default_hour: u8,
 ) -> Result<DigestSnapshot, DbErr> {
     let row_frequency = match row {
         Some(row) => DigestFrequency::try_from_value(&row.frequency)?,
@@ -495,7 +497,7 @@ fn effective_snapshot(
             .ok()
             .filter(|&h| h <= 23)
             .ok_or_else(|| DbErr::Custom("digest hour is outside 0 to 23".into()))?,
-        None => DEFAULT_DIGEST_HOUR,
+        None => default_hour,
     };
     let quiet_days = match row {
         Some(row) if !row.skip_quiet => QuietDays::Send,

@@ -51,7 +51,8 @@ calling `lorebay_jobs::jobs`.
 Use `AuditConsumer::with_bus` to publish a tenant hint for each new audit
 entry in the same transaction. The consumer drains after commit and republishes
 hints from existing entries during recovery. Each entry holds its moment's facts
-until the entry expires. Recording export events requires library version 6
+until the entry expires, by Core's `Settings::audit_kept`: give it the time
+`AuditRetention` holds. Recording export events requires library version 6
 or later. Drain or stop older audit holders, run workers with the complete
 event-kind map, and verify the durable audit position has `handler_version >= 6`
 before routing export traffic to either listener. All holders sharing a

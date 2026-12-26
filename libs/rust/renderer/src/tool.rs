@@ -13,6 +13,7 @@ use crate::convert::{ConvertError, failed};
 use crate::job::MAX_EXTENSION_CHARS;
 
 pub(crate) const SCRATCH: &str = "/scratch";
+// Fixed: it leaves a conversion's last steps their time within its 45 seconds.
 pub(crate) const TOOL_LIMIT: Duration = Duration::from_secs(40);
 
 /// An external program run by absolute path, with stdin null.
@@ -67,8 +68,8 @@ impl Tool {
         Ok(self)
     }
 
-    /// Kills the program past `limit` and answers `ConvertError::TimedOut`.
-    pub(crate) fn run(mut self, limit: Duration) -> Result<ToolExit, ConvertError> {
+    /// Kills the program past `limit` and answers `ConvertError::TimedOut`; looks at each `poll` whether it ended.
+    pub(crate) fn run(mut self, limit: Duration, poll: Duration) -> Result<ToolExit, ConvertError> {
         let stderr = File::create(&self.stderr_path).map_err(failed)?;
         let mut child = self
             .command
@@ -90,7 +91,7 @@ impl Tool {
                     limit.as_secs()
                 )));
             }
-            sleep(POLL_INTERVAL);
+            sleep(poll);
         };
         Ok(ToolExit::builder()
             .success(status.success())
@@ -153,7 +154,6 @@ pub(crate) fn read_capped(path: &Path, limit: u64) -> Result<Vec<u8>, ConvertErr
     Ok(bytes)
 }
 
-const POLL_INTERVAL: Duration = Duration::from_millis(20);
 const STDERR_TAIL: u64 = 4096;
 
 fn plain_extension(extension: &str) -> bool {

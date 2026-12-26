@@ -286,12 +286,11 @@ async fn name_and_save(
     http: &Http,
     mut sign_in: CliSignIn,
 ) -> Result<(Outcome, Vec<CliSignIn>)> {
-    let (record, person) = read_named(&sign_in.namespace, async |path: String| {
+    let (record, person) = read_named(&sign_in.namespace_id, async |path: String| {
         http.get_unsaved(&sign_in, &path).await
     })
     .await?;
     sign_in.person_id = Some(required_text(&record, "person_id")?.to_owned());
-    sign_in.namespace_id = Some(required_text(&record, "id")?.to_owned());
     let person = required_text(&person, "name")?;
     let namespace = required_text(&record, "name")?;
     let web = Url::parse(&sign_in.bases.web).map_err(|_| invalid_response())?;

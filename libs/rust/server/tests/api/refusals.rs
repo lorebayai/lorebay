@@ -1186,6 +1186,36 @@ async fn load_refuses_wrong_history_numbers() {
 }
 
 #[tokio::test]
+async fn load_refuses_long_retry_wait_beside_old_digest_timer() {
+    let fixture = Fixture::new().await;
+    let file = fixture.directory.path().join("config.json");
+    let database_url = fixture.config.database_url.as_ref().unwrap().expose();
+    fs::write(
+        &file,
+        json!({
+            "database_url": database_url,
+            "identity": {"hash_key": TEST_HASH_KEY},
+            "emails": {"keep_trying_for": "1h", "advanced": {"retry": {"longest": "2h"}}},
+            "timers": {"digest": "24h"},
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let sources = SectionSources::builder()
+        .env_prefix("LOREBAY")
+        .json_file(Some(file))
+        .build();
+    let message = ServerConfig::load(&sources).unwrap_err().to_string();
+    for line in [
+        "emails.advanced.retry.longest is \"2h\". Allowed: less than 1h, because emails.keep_trying_for is 1h.",
+        "timers.digest isn't a setting.",
+    ] {
+        assert!(message.contains(line), "{message}");
+    }
+    fixture.close().await;
+}
+
+#[tokio::test]
 async fn empty_file_builds_with_database_url_and_hash_key() {
     let fixture = Fixture::new().await;
     let file = fixture.directory.path().join("empty.json");

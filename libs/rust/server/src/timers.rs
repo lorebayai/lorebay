@@ -1,13 +1,7 @@
-use lorebay_config::DurationText;
 use serde::Deserialize;
 use typed_builder::TypedBuilder;
 
-/// The server config's `timers` section, as written; the crate that reads a timer checks it, `1s` to `3650d`.
+/// Empty `timers` section kept so deprecated `timers.<name>` keys report their full name.
 #[derive(Clone, Debug, Default, Deserialize, TypedBuilder)]
 #[serde(default)]
-#[builder(field_defaults(setter(into)))]
-pub struct Timers {
-    /// Digest interval; `24h` by default.
-    #[builder(default = None)]
-    pub digest: Option<DurationText>,
-}
+pub struct Timers {}

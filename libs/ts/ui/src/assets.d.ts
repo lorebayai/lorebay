@@ -21,3 +21,8 @@ declare module "*.png" {
   const asset: ImportedAsset;
   export default asset;
 }
+
+declare module "*.jpg" {
+  const asset: ImportedAsset;
+  export default asset;
+}

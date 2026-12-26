@@ -3,7 +3,6 @@ use std::slice::from_ref;
 use std::sync::Arc;
 use std::sync::PoisonError;
 use std::sync::atomic::Ordering;
-use std::time::Duration;
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, TimeDelta, Utc};
@@ -18,13 +17,14 @@ use lorebay_core::{
 };
 use lorebay_database::{Database, DatabaseTimeout};
 use lorebay_live::InProcessLiveBus;
+use lorebay_messages::AccountLanguage;
 use lorebay_notifications::{
     Action, AddressRead, AddressedSend, Channel, CurrentNotification, DeliveryIntent,
-    DeliveryState, EmailClass, EmailPace, EmailRule, Fields, Link, MailgunNotifier,
+    DeliveryState, EmailClass, EmailPace, EmailRule, EmailSettings, Fields, Link, MailgunNotifier,
     NOTIFICATIONS_CONSUMER, NotificationClass, NotificationConsumer, NotificationFacts,
     NotificationType, NotifierAdapter, NotifierCapabilities, NotifierConfig, PipelineSettings,
-    RecipientDirectory, RenderContext, RenderedText, TypeHandler, TypeRegistry, confirm_link_type,
-    core_types, list_deliveries, list_inbox,
+    RecipientDirectory, RenderContext, RenderedText, TypeHandler, TypeRegistry, core_types,
+    list_deliveries, list_inbox,
 };
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, LockBehavior, LockType, Query};
 use sea_orm::{ConnectionTrait, DbBackend};
@@ -115,7 +115,8 @@ async fn addressed_moment_captures_record_address_without_inbox() -> Result<()> 
             CONFIRM,
             NotificationClass::Activity { category: None },
             EmailRule::Always {
-                phrase: "confirmation emails".into(),
+                footer: "Lorebay always sends confirmation emails.".into(),
+                listed: None,
                 pace: EmailPace::Batched,
             },
         );
@@ -160,25 +161,6 @@ async fn addressed_moment_captures_record_address_without_inbox() -> Result<()> 
         Ok(())
     })
     .await
-}
-
-#[test]
-fn confirm_link_email_states_how_long_its_link_works() -> Result<()> {
-    let two_hours = Duration::from_secs(2 * 3600);
-    let notice = confirm_link_type(Arc::new(Confirmation), two_hours);
-    let tenant = Uuid::from_u128(900);
-    let fields = Fields(BTreeMap::from([("tenant_id".into(), json!(tenant))]));
-    let mut context = render_context()?;
-    context.names.insert(tenant, "Harbor".into());
-
-    let text = notice
-        .handler
-        .render(&fields, &context)
-        .context("no text")?;
-
-    let said = |line: &String| line.contains("within 2 hours");
-    assert!(text.lines.iter().any(said), "{text:?}");
-    Ok(())
 }
 
 #[tokio::test]
@@ -423,17 +405,26 @@ pub(super) fn email_consumer(
 ) -> Result<NotificationConsumer> {
     Ok(NotificationConsumer::new(
         Arc::new(TypeRegistry::new(types)?),
-        PipelineSettings::builder()
-            .directory(Arc::new(directory) as Arc<dyn RecipientDirectory>)
-            .bus(bus)
-            .clock(clock as Arc<dyn lorebay_types::Clock>)
-            .notifier(NotifierCapabilities {
-                channels: vec![Channel::Email],
-                classes,
-            })
-            .released(released(&[]))
-            .build(),
+        email_pipeline(directory, bus, clock, classes),
     ))
+}
+
+pub(super) fn email_pipeline(
+    directory: Directory,
+    bus: Arc<dyn LiveBus>,
+    clock: Arc<TestClock>,
+    classes: Vec<EmailClass>,
+) -> PipelineSettings {
+    PipelineSettings::builder()
+        .directory(Arc::new(directory) as Arc<dyn RecipientDirectory>)
+        .bus(bus)
+        .clock(clock as Arc<dyn lorebay_types::Clock>)
+        .notifier(NotifierCapabilities {
+            channels: vec![Channel::Email],
+            classes,
+        })
+        .released(released(&[]))
+        .build()
 }
 
 pub(super) fn declaration(
@@ -500,7 +491,8 @@ pub(super) fn addressed_event() -> Result<(Event, Uuid)> {
 
 pub(super) fn always() -> EmailRule {
     EmailRule::Always {
-        phrase: "emails about your exports".into(),
+        footer: "Lorebay always sends emails about your exports. You can't turn them off.".into(),
+        listed: Some("your exports".into()),
         pace: EmailPace::AtOnce,
     }
 }
@@ -526,9 +518,10 @@ impl AddressRead for Confirmation {
             url.set_query(Some(TOKEN));
             Ok(AddressedSend::Owed {
                 names: BTreeMap::new(),
+                language: AccountLanguage::default(),
                 action: Some(
                     Action::builder()
-                        .sentence("Confirm access.")
+                        .sentence(Some("Confirm access.".into()))
                         .link(Some(Link::builder().label("Confirm").url(url).build()))
                         .build(),
                 ),
@@ -550,7 +543,7 @@ impl TypeHandler for HostNotice {
         Some(
             RenderedText::builder()
                 .subject("Your update")
-                .preheader(self.preheader.clone())
+                .preheader(self.preheader.clone().map(Into::into))
                 .lines(Vec::new())
                 .build(),
         )
@@ -567,13 +560,14 @@ async fn mailgun_retry_honors_retry_after() -> Result<()> {
         queue_mail(db, core_types(), &directory, &clock, from_ref(&event)).await?;
         let server = MockServer::start().await;
         mount_retry_responses(&server).await;
-        let notifier = Arc::new(MailgunNotifier::new(&NotifierConfig {
+        let config = NotifierConfig {
             adapter: NotifierAdapter::Mailgun,
             security_from: Some("security@lorebay.example.com".into()),
             security_key: Some("test-key".to_owned().into()),
             mailgun_api_url: Some(server.uri().parse()?),
             ..NotifierConfig::default()
-        })?);
+        };
+        let notifier = Arc::new(MailgunNotifier::new(&config, &EmailSettings::default())?);
         let settings = worker_settings(directory, clock.clone(), notifier, None)?;
         let jobs = run_worker(db, TypeRegistry::new(core_types())?, settings).await?;
         let outcome = async {
@@ -686,10 +680,18 @@ pub(super) async fn queue_mail(
             EmailClass::Transactional,
         ],
     )?;
+    queue_through(db, &producer, events).await
+}
+
+pub(super) async fn queue_through(
+    db: &TestDatabase,
+    producer: &NotificationConsumer,
+    events: &[Event],
+) -> Result<()> {
     let events = append_positioned(&db.database, events).await?;
     let read = producer.read(&db.database, &events).await?;
     for event in &events {
-        commit_part(&db.database, &producer, event, &read, None).await?;
+        commit_part(&db.database, producer, event, &read, None).await?;
     }
     Ok(())
 }

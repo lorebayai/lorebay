@@ -79,16 +79,15 @@ async function Spaces({
       discovery,
     };
   });
-  if (result.kind === "failed")
+  if (result.kind === "failed") {
+    const t = await getTranslations();
     return (
       <SpacePageFailure
         address={address}
-        detail={
-          result.detail ??
-          "Your spaces couldn’t load. It’s on our side, and nothing you did is lost — try again or reload the page."
-        }
+        detail={result.detail ?? t("web.spaces.namespace.loadError")}
       />
     );
+  }
   const { listed, waiting, namespace, navigation, discovery } = result.value;
   const personal = namespace.kind === "personal";
   const spaces = listed.map((space) =>
@@ -297,6 +296,7 @@ async function readNamespacePage(requestQuery: string | undefined) {
       now: Date.now(),
       timeZone,
       namespace: namespace.slug,
+      namespaceId: namespace.id,
       reader: namespace.person_id,
     });
   }
@@ -319,16 +319,15 @@ async function NamespacePage({
   const result = await guardedRead(address, () =>
     readNamespacePage(query.request),
   );
-  if (result.kind === "failed")
+  if (result.kind === "failed") {
+    const t = await getTranslations();
     return (
       <SpacePageFailure
         address={address}
-        detail={
-          result.detail ??
-          "Your spaces couldn’t load. It’s on our side, and nothing you did is lost — try again or reload the page."
-        }
+        detail={result.detail ?? t("web.spaces.namespace.loadError")}
       />
     );
+  }
   if (result.value.kind === "notice") return <LinkNoticePage />;
   if (result.value.kind === "redirect")
     redirectWithPageQuery(host.bases.web, result.value.href, address, [

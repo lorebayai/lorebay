@@ -14,9 +14,10 @@ use lorebay_live::InProcessLiveBus;
 use lorebay_notifications::{
     AccountStop, Action, CurrentNotification, DEFAULT_DIGEST_TIMER, DIGEST_TYPE_KEY, Delivery,
     DeliveryIntent, DeliveryState, DigestAsk, DigestContributions, DigestFrequency, DigestRequest,
-    DigestSections, DigestSetting, DigestSpace, EmailClass, Fields, Link, NotificationClass,
-    NotificationFacts, NotificationType, QuietDays, RenderContext, RenderedEmail, RenderedText,
-    TypeHandler, TypeRegistry, core_types, list_inbox, set_digest_setting,
+    DigestSections, DigestSetting, DigestSpace, EmailClass, EmailSettings, Fields, Link,
+    NotificationClass, NotificationFacts, NotificationType, QuietDays, RenderContext,
+    RenderedEmail, RenderedText, TypeHandler, TypeRegistry, core_types, list_inbox,
+    set_digest_setting,
 };
 use uuid::Uuid;
 
@@ -24,7 +25,7 @@ use super::{add_member, run_digest, seed_schedule, update_zone};
 use crate::delivery::{TEST_ADDRESS, always, delivery_when, queue_mail};
 use crate::helpers::{
     CapturingNotifier, InboxHarness, TestClock, TestDatabase, released, run_worker, seed_directory,
-    until, with_database, worker_settings,
+    until, with_database, without_bdi, worker_settings,
 };
 use crate::inbox::inbox_query;
 use crate::new_work::finished_task;
@@ -142,6 +143,7 @@ async fn digest_excludes_account_updates_from_every_namespace() -> Result<()> {
         assert_eq!(digests[0].subject, "Acme: 4 updates · Dec 4");
         assert_space_links(digests[0]);
         for part in [&digests[0].text, &digests[0].html] {
+            let part = without_bdi(part);
             assert!(part.contains("You were added to Acme"));
             assert!(part.contains("new in Acme · Dec 4"));
             assert!(!part.contains("Your Lorebay password changed"));
@@ -576,7 +578,8 @@ fn assert_row_links(email: &RenderedEmail) {
         row("A goal changed", GOAL_TARGET),
     ];
     links.extend((2..=5).map(|id| waiting(format!("Waiting request {id}"), request_target(id))));
-    let html = email.html.split_whitespace().collect::<Vec<_>>().join(" ");
+    let html = without_bdi(&email.html);
+    let html = html.split_whitespace().collect::<Vec<_>>().join(" ");
     for (title, aside, target, count) in links {
         assert_eq!(
             email
@@ -635,7 +638,7 @@ impl TypeHandler for InboxLink {
 
 fn fixture_action(target: &str) -> Result<Action> {
     Ok(Action {
-        sentence: "Open the target.".into(),
+        sentence: Some("Open the target.".into()),
         link: Some(Link {
             label: "Open".into(),
             url: target.parse()?,
@@ -652,10 +655,11 @@ fn assert_windows(asks: &[DigestAsk], first: DateTime<Utc>, second: DateTime<Utc
         assert_eq!(ask.updates.total, 7);
         assert_eq!(ask.updates.lines.len(), 5);
         assert!(
-            ask.updates
-                .lines
-                .iter()
-                .all(|line| line.text.subject.contains("Included org"))
+            ask.updates.lines.iter().all(|line| line
+                .text
+                .subject
+                .english()
+                .contains("Included org"))
         );
     }
     assert_eq!(asks[2].window, asks[0].window);
@@ -1076,7 +1080,7 @@ async fn seed_daily_digest(db: &TestDatabase, clock: &TestClock) -> Result<()> {
         quiet_days: QuietDays::Send,
         zone: TimeZone::get("Europe/Berlin")?,
     };
-    set_digest_setting(&db.database, &setting, clock, DEFAULT_DIGEST_TIMER).await?;
+    set_digest_setting(&db.database, &setting, clock, &EmailSettings::default()).await?;
     Ok(())
 }
 
@@ -1210,7 +1214,7 @@ async fn mention_digest_input(
             let comment = lorebay_notifications::CommentNoticeFacts {
                 quote: (!erased).then(|| "é".repeat(301)),
                 erased,
-                removal_tombstone: None,
+                removal: None,
                 records: vec![],
                 link: (!erased)
                     .then(|| "https://lorebay.example.com/team/annual/knowledge/notes".parse())

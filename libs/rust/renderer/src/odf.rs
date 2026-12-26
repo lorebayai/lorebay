@@ -13,12 +13,12 @@ use typed_builder::TypedBuilder;
 use crate::convert::{ConvertError, failed};
 use crate::cut::count;
 use crate::hidden::{character_runs, push_merged};
+use crate::job::ConvertLimits;
 use crate::odf_shape::{Geometry, off_page};
 use crate::odf_style::{
     Family, MasterPage, PageLayout, PropertiesOf, Props, Rgb, SCRIPTS, Script, Styles, WHITE,
     family, hidden_kind, script,
 };
-use crate::table::{TABLE_MAX_BYTES, TABLE_MAX_ROWS};
 use crate::{ExtractedRun, FileKind, HiddenKind};
 
 pub(crate) const HEADING: &str = "text:h";
@@ -47,8 +47,9 @@ pub(crate) struct SheetCells {
     pub(crate) name: String,
     pub(crate) rows_total: u64,
     pub(crate) columns_total: u64,
-    /// Each row's cells up to its last with text, for the first 200 rows; rows stop for good, in this sheet and
-    /// every later one, at the row that would take the shown cells past 1,000,000 bytes or 1,000,000 cells.
+    /// Each row's cells up to its last with text, for the first `output.table_rows` rows; rows stop for good, in this
+    /// sheet and every later one, at the row that would take the shown cells past `output.table_size` bytes or as many
+    /// cells.
     pub(crate) rows: Vec<Vec<ShownCell>>,
 }
 
@@ -119,15 +120,16 @@ impl TextSink {
 }
 
 /// Reads a flat ODF file LibreOffice wrote: its body's text by `file_kind`, keeping the first `keep` bytes, with the
-/// runs its styles hide; fails on a document type declaration, an unknown entity, malformed XML, over 1,000,000
-/// styles, elements nested over 10,000 deep, or no body.
+/// runs its styles hide; fails on a document type declaration, an unknown entity, malformed XML, styles past
+/// `limits.styles`, elements nested over 10,000 deep, or no body.
 pub(crate) fn read_flat(
     path: &Path,
     file_kind: FileKind,
     keep: usize,
+    limits: &ConvertLimits,
 ) -> Result<OdfText, ConvertError> {
     let mut reader = Reader::from_reader(BufReader::new(File::open(path).map_err(failed)?));
-    let mut flat = Flat::new(file_kind, keep);
+    let mut flat = Flat::new(file_kind, keep, limits);
     let mut buffer = Vec::new();
     loop {
         match reader.read_event_into(&mut buffer).map_err(failed)? {
@@ -203,10 +205,6 @@ const MASTER_PAGE: &str = "style:master-page";
 const MASTER_PAGE_NAME: &str = "draw:master-page-name";
 // The input is untrusted and read without recursion; LibreOffice nests elements far less deeply.
 const MAX_DEPTH: usize = 10_000;
-// Empty repeated cells cost no text, so shown cells stop at as many as the shown text's bytes.
-const MAX_SHOWN_CELLS: u64 = 1_000_000;
-// Styles stay in memory for the whole read, and a 100,000,000-byte source can declare more than the sandbox holds.
-const MAX_STYLES: usize = 1_000_000;
 const NOTE_BODY: &str = "text:note-body";
 const NOTES: &str = "presentation:notes";
 const PAGE_LAYOUT: &str = "style:page-layout";
@@ -312,10 +310,13 @@ enum Role {
     StyleSection,
 }
 
-/// How much of the shown cells' bounds the rows shown so far use, and whether a row has passed them.
+/// The shown cells' bounds, how much of them the rows shown so far use, and whether a row has passed them.
 #[derive(Clone, Debug, Default, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct Budget {
+    most_rows: usize,
+    // Empty repeated cells cost no text, so shown cells stop at as many as the shown text's bytes.
+    most_bytes: u64,
     bytes: u64,
     cells: u64,
     exhausted: bool,
@@ -347,6 +348,7 @@ struct Flat {
     keep: usize,
     styles: Styles,
     styles_read: usize,
+    max_styles: usize,
     draft: Option<Draft>,
     stack: Vec<Frame>,
     skipping: usize,
@@ -443,8 +445,8 @@ struct StyleDraft {
 impl Budget {
     /// Whether `bytes` more of shown text and `cells` more shown cells stay within the bounds.
     fn fits(&self, bytes: u64, cells: u64) -> bool {
-        self.bytes.saturating_add(bytes) <= TABLE_MAX_BYTES
-            && self.cells.saturating_add(cells) <= MAX_SHOWN_CELLS
+        self.bytes.saturating_add(bytes) <= self.most_bytes
+            && self.cells.saturating_add(cells) <= self.most_bytes
     }
 
     fn spend(&mut self, bytes: u64, cells: u64) {
@@ -454,12 +456,13 @@ impl Budget {
 }
 
 impl Flat {
-    fn new(file_kind: FileKind, keep: usize) -> Self {
+    fn new(file_kind: FileKind, keep: usize, limits: &ConvertLimits) -> Self {
         Self {
             file_kind,
             keep,
             styles: Styles::default(),
             styles_read: 0,
+            max_styles: limits.styles,
             draft: None,
             stack: Vec::new(),
             skipping: 0,
@@ -468,7 +471,11 @@ impl Flat {
             paragraph_starts: Vec::new(),
             sheet: None,
             sheets: Vec::new(),
-            budget: Budget::default(),
+            budget: Budget {
+                most_rows: limits.output.table_rows,
+                most_bytes: limits.output.table_size,
+                ..Budget::default()
+            },
             page_ground: Some(WHITE),
             body_opened: false,
         }
@@ -723,9 +730,10 @@ impl Flat {
 
     fn count_style(&mut self) -> Result<(), ConvertError> {
         self.styles_read = self.styles_read.saturating_add(1);
-        if self.styles_read > MAX_STYLES {
+        if self.styles_read > self.max_styles {
             return Err(failed(format!(
-                "the flat file has over {MAX_STYLES} styles"
+                "the flat file has over {} styles",
+                self.max_styles
             )));
         }
         Ok(())
@@ -973,8 +981,9 @@ impl Flat {
         if name != ROW {
             return Ok(None);
         }
-        let shown = sheet.cells.rows.len() < TABLE_MAX_ROWS
-            && usize::try_from(sheet.next_row).is_ok_and(|index| index < TABLE_MAX_ROWS)
+        let most_rows = self.budget.most_rows;
+        let shown = sheet.cells.rows.len() < most_rows
+            && usize::try_from(sheet.next_row).is_ok_and(|index| index < most_rows)
             && !self.budget.exhausted;
         // A row's text joins the whole text only up to its room, so keeping more would only cost time.
         let room = self.keep.saturating_sub(self.text.piece.sink.kept.len());
@@ -1397,7 +1406,7 @@ impl Row {
             return 0;
         }
         let used = budget.bytes.saturating_add(self.shown_bytes);
-        usize::try_from(TABLE_MAX_BYTES.saturating_sub(used)).unwrap_or(usize::MAX)
+        usize::try_from(budget.most_bytes.saturating_sub(used)).unwrap_or(usize::MAX)
     }
 }
 
@@ -1442,7 +1451,7 @@ impl Sheet {
             .map(|columns| columns.style.clone())
     }
 
-    /// Adds a finished row's shown cells, and its repeats' up to the 200th row, at the row's offset `start`.
+    /// Adds a finished row's shown cells, and its repeats' up to the last shown row, at the row's offset `start`.
     fn show_row(&mut self, row: &Row, start: u64, budget: &mut Budget) {
         let Some(cells) = &row.shown else {
             return;
@@ -1451,9 +1460,9 @@ impl Sheet {
         let step = row.piece.sink.len.saturating_add(1);
         let index = usize::try_from(row.index).unwrap_or(usize::MAX);
         let rows = &mut self.cells.rows;
-        rows.resize_with(rows.len().max(index.min(TABLE_MAX_ROWS)), Vec::new);
+        rows.resize_with(rows.len().max(index.min(budget.most_rows)), Vec::new);
         let mut copy = 0;
-        while copy < row.repeat && rows.len() < TABLE_MAX_ROWS {
+        while copy < row.repeat && rows.len() < budget.most_rows {
             if copy > 0 && !budget.fits(bytes, count) {
                 budget.exhausted = true;
                 return;

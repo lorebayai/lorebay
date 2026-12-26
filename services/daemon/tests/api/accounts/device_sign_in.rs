@@ -367,6 +367,7 @@ async fn approve_device_request_accepts_namespace_id_and_former_slug() {
             .await
             .unwrap();
         assert_eq!(cli["namespace"], "acme");
+        assert_eq!(cli["namespace_id"], id.as_str());
     }
     server.stop().await;
 }
@@ -718,6 +719,7 @@ async fn assert_sign_in_refresh(server: &Server, tokens: &Value) {
         .await;
     assert_eq!(refreshed.status(), StatusCode::OK);
     let refreshed = refreshed.json::<Value>().await.unwrap();
+    assert!(refreshed.get("namespace_id").is_none());
     assert_eq!(
         server.log_out(Some(token(&refreshed))).await.status(),
         StatusCode::OK

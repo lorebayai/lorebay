@@ -10,8 +10,8 @@ use chrono::{DateTime, TimeDelta, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_core::{
     APPLY_FAILED, ActorChannel, ActorKind, Applied, BATCH_SIZE, ChangeConsumer, Event,
-    HandlerFailure, HandlerVersion, Hint, LiveBus, LogHandler, OWNER_AUTHORIZED, RESYNC_KIND,
-    RecordRef, Scope, Start, hold_moment_facts,
+    HandlerFailure, HandlerVersion, Hint, LiveBus, LogHandler, MOMENT_HOLD, OWNER_AUTHORIZED,
+    RESYNC_KIND, RecordRef, Scope, Start, hold_moment_facts,
 };
 use lorebay_database::{Database, WriteError};
 use lorebay_jobs::LeaseKey;
@@ -30,7 +30,6 @@ use uuid::Uuid;
 
 use crate::entity::audit_event::{ActiveModel, Column, Entity};
 use crate::export::AUDIT_LOG_EXPORTED_KIND;
-use crate::retention::AuditRetention;
 
 pub const AUDIT_CONSUMER: &str = "audit";
 /// Raised by hand whenever what the consumer writes changes.
@@ -53,23 +52,16 @@ pub struct AuditConsumer {
     bus: Option<Arc<dyn LiveBus>>,
     gate: Arc<dyn AuditGate>,
     kinds: BTreeMap<String, Vec<i16>>,
-    kept: AuditRetention,
     pending_drain: AtomicBool,
 }
 
 impl AuditConsumer {
-    /// `kinds` maps each event kind the audit log records to the schema versions it reads;
-    /// `kept` is how long the facts of an entry's moment are held for it.
-    pub fn new(
-        gate: Arc<dyn AuditGate>,
-        kinds: BTreeMap<String, Vec<i16>>,
-        kept: AuditRetention,
-    ) -> Self {
+    /// `kinds` maps each event kind the audit log records to the schema versions it reads.
+    pub fn new(gate: Arc<dyn AuditGate>, kinds: BTreeMap<String, Vec<i16>>) -> Self {
         Self {
             bus: None,
             gate,
             kinds,
-            kept,
             pending_drain: AtomicBool::new(false),
         }
     }
@@ -101,7 +93,7 @@ impl AuditConsumer {
             .await?;
         let expires_at = event
             .occurred_at
-            .checked_add_signed(TimeDelta::from_std(self.kept.0)?)
+            .checked_add_signed(TimeDelta::from_std(MOMENT_HOLD)?)
             .context("the audit entry's expiry is outside the timestamp range")?;
         hold_moment_facts(transaction, event.id, expires_at).await?;
         if inserted > 0

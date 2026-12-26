@@ -133,6 +133,19 @@ function isPersonalSettingsPath(base: string, address: string): boolean {
   return path === "/settings" || path.startsWith("/settings/");
 }
 
+function defaultNamespaceSlug(
+  namespaces: readonly Namespace[],
+  currentId?: string,
+): string | null {
+  const current = namespaces.find(({ id }) => id === currentId);
+  const orgs = namespaces.filter(({ kind }) => kind === "org");
+  const fallback =
+    orgs.length === 1
+      ? orgs[0]
+      : namespaces.find(({ kind }) => kind === "personal");
+  return (current ?? fallback)?.slug ?? null;
+}
+
 export async function resolveNamespace(
   {
     address,
@@ -155,15 +168,24 @@ export async function resolveNamespace(
     surfaces: () => Promise<ReadonlySet<string>>;
   },
 ): Promise<NamespaceResolution> {
+  const personalSettings = isPersonalSettingsPath(bases.web, address);
   let pendingList: Promise<readonly Namespace[]> | undefined;
   const listOnce = () => (pendingList ??= list());
+  function isTransientListError(error: unknown, coreDenied?: true): boolean {
+    return (
+      Boolean(coreDenied) &&
+      error instanceof WebApiError &&
+      !sessionRefusalAddress(bases, error, address) &&
+      (error.kind !== "problem" || error.status >= 500 || error.status === 429)
+    );
+  }
   async function unknownNamespace(
     coreDenied?: true,
   ): Promise<NamespaceResolution> {
     const unknown: NamespaceResolution = coreDenied
       ? { kind: "unknown", coreDenied }
       : { kind: "unknown" };
-    if (!currentId) return unknown;
+    if (!currentId || personalSettings) return unknown;
     try {
       const move = await lostAddress(
         await listOnce(),
@@ -173,57 +195,69 @@ export async function resolveNamespace(
       );
       return move ? { kind: "move", address: move } : unknown;
     } catch (error) {
-      if (
-        coreDenied &&
-        error instanceof WebApiError &&
-        !sessionRefusalAddress(bases, error, address) &&
-        (error.kind !== "problem" ||
-          error.status >= 500 ||
-          error.status === 429)
-      )
-        return unknown;
+      if (isTransientListError(error, coreDenied)) return unknown;
       throw error;
     }
   }
-  let slug = requested;
-  if (slug === null) {
+  async function readOrUnknown(
+    target: string,
+    allowFallback: boolean,
+  ): Promise<NamespaceResolution> {
+    try {
+      const record = await read(target);
+      const namespace = { ...record, permissions: new Set(record.permissions) };
+      // The server also answers to a slug the namespace had before.
+      if (allowFallback && requested !== null && requested !== namespace.slug) {
+        const moved = renamedAddress(bases, address, requested, namespace.slug);
+        if (moved) {
+          const asked = { ...namespace, slug: requested };
+          return { kind: "move", address: moved, asked };
+        }
+      }
+      return { kind: "current", namespace };
+    } catch (error) {
+      if (error instanceof WebApiError && error.code === "not_found.generic") {
+        const coreDenied =
+          error.kind === "problem" && error.status === 404 ? true : undefined;
+        if (allowFallback && personalSettings) {
+          let namespaces: readonly Namespace[];
+          try {
+            namespaces = await listOnce();
+          } catch (listError) {
+            if (isTransientListError(listError, coreDenied))
+              return coreDenied
+                ? { kind: "unknown", coreDenied }
+                : { kind: "unknown" };
+            throw listError;
+          }
+          const fallback = defaultNamespaceSlug(namespaces, currentId);
+          if (fallback && fallback !== target)
+            return readOrUnknown(fallback, false);
+          return coreDenied
+            ? { kind: "unknown", coreDenied }
+            : { kind: "unknown" };
+        }
+        return unknownNamespace(coreDenied);
+      }
+      throw error;
+    }
+  }
+  if (requested === null) {
     const namespaces = await listOnce();
     const current = namespaces.find(({ id }) => id === currentId);
-    if (!current && currentId && !isPersonalSettingsPath(bases.web, address)) {
+    if (!current && currentId && !personalSettings) {
       const move = await lostAddress(namespaces, currentId, bases, surfaces);
       if (move) return { kind: "move", address: move };
     }
 
-    const orgs = namespaces.filter(({ kind }) => kind === "org");
-    const fallback =
-      orgs.length === 1
-        ? orgs[0]
-        : namespaces.find(({ kind }) => kind === "personal");
-    slug = (current ?? fallback)?.slug ?? null;
+    const slug = defaultNamespaceSlug(namespaces, currentId);
     if (!slug) return { kind: "unknown" };
-  } else if (!liveSlug.safeParse(slug).success || isReserved(slug)) {
+    return readOrUnknown(slug, false);
+  }
+  if (!liveSlug.safeParse(requested).success || isReserved(requested)) {
     return unknownNamespace();
   }
-
-  try {
-    const record = await read(slug);
-    const namespace = { ...record, permissions: new Set(record.permissions) };
-    // The server also answers to a slug the namespace had before.
-    if (requested !== null && requested !== namespace.slug) {
-      const moved = renamedAddress(bases, address, requested, namespace.slug);
-      if (moved) {
-        const asked = { ...namespace, slug: requested };
-        return { kind: "move", address: moved, asked };
-      }
-    }
-    return { kind: "current", namespace };
-  } catch (error) {
-    if (error instanceof WebApiError && error.code === "not_found.generic")
-      return unknownNamespace(
-        error.kind === "problem" && error.status === 404 ? true : undefined,
-      );
-    throw error;
-  }
+  return readOrUnknown(requested, true);
 }
 
 export const readNamespaceResolution = cache(async () => {

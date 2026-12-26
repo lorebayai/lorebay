@@ -738,8 +738,9 @@ async fn assert_mismatched_device_poll_preserves_interval() {
     )
     .await;
     let tokens = assert_token_fields(poll_device(&server, device_code, Some(&team)).await).await;
-    assert_eq!(tokens.as_object().unwrap().len(), 5);
+    assert_eq!(tokens.as_object().unwrap().len(), 6);
     assert_eq!(tokens["namespace"], "team");
+    assert_eq!(tokens["namespace_id"], team_id.as_str());
     server.stop().await;
 }
 

@@ -102,6 +102,7 @@ pub(crate) const OSS_ROUTES: &[&str] = &[
     "/v1/openapi.json",
     NAMESPACES,
     "/v1/me/profile",
+    "/v1/me/appearance",
     "/v1/me/account",
     "/v1/me/bot-checks",
     "/v1/me/notification-settings",
@@ -224,33 +225,19 @@ fn internal_routes(state: &AppState, host_routes: Vec<HostRoute>) -> Router {
                 Some(WEB_API_SURFACE),
             ),
         ))
+        .merge(page_layout_routes(state))
         .merge(verified_internal_routes(
             state,
             WEB_API_SURFACE,
-            gate(
-                lorebay_web_api::home_routes(),
+            gate_any(
+                lorebay_auth::appearance_routes(),
                 state,
-                HOME_SURFACE,
-                Some(WEB_API_SURFACE),
-            ),
-        ))
-        .merge(verified_internal_routes(
-            state,
-            WEB_API_SURFACE,
-            gate(
-                lorebay_web_api::space_layout_routes(),
-                state,
-                OVERVIEW_SURFACE,
-                Some(WEB_API_SURFACE),
-            ),
-        ))
-        .merge(verified_internal_routes(
-            state,
-            WEB_API_SURFACE,
-            gate(
-                lorebay_web_api::view_choice_routes(),
-                state,
-                LIVE_VIEW_SURFACE,
+                &[
+                    Surface("appearance"),
+                    Surface("single_key_shortcuts"),
+                    Surface("profile"),
+                ],
+                Surface("appearance"),
                 Some(WEB_API_SURFACE),
             ),
         ));
@@ -261,6 +248,39 @@ fn internal_routes(state: &AppState, host_routes: Vec<HostRoute>) -> Router {
         .merge(apply_deadlines(browser).layer(map_response(omit_exit_codes)))
         .merge(apply_deadlines(reference))
         .with_state(state.clone())
+}
+
+fn page_layout_routes(state: &AppState) -> Router<AppState> {
+    verified_internal_routes(
+        state,
+        WEB_API_SURFACE,
+        gate(
+            lorebay_web_api::home_routes(),
+            state,
+            HOME_SURFACE,
+            Some(WEB_API_SURFACE),
+        ),
+    )
+    .merge(verified_internal_routes(
+        state,
+        WEB_API_SURFACE,
+        gate(
+            lorebay_web_api::space_layout_routes(),
+            state,
+            OVERVIEW_SURFACE,
+            Some(WEB_API_SURFACE),
+        ),
+    ))
+    .merge(verified_internal_routes(
+        state,
+        WEB_API_SURFACE,
+        gate(
+            lorebay_web_api::view_choice_routes(),
+            state,
+            LIVE_VIEW_SURFACE,
+            Some(WEB_API_SURFACE),
+        ),
+    ))
 }
 
 fn origin_routes(state: &AppState, host_routes: Vec<HostRoute>) -> Vec<(Url, Router<AppState>)> {
@@ -693,6 +713,7 @@ async fn private_route_headers(request: Request, next: Next) -> Response {
         || home
         || views
         || layout
+        || path == "/v1/me/appearance"
         || path.split('/').any(|segment| segment == "personal-context");
     let mut response = next.run(request).await;
     if private {

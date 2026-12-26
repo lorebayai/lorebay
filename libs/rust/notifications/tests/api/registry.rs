@@ -296,7 +296,9 @@ fn matrix_rules() -> [EmailRule; 5] {
         },
         EmailRule::Never,
         EmailRule::Always {
-            phrase: "emails about your exports".into(),
+            footer: "Lorebay always sends emails about your exports. You can't turn them off."
+                .into(),
+            listed: Some("your exports".into()),
             pace: EmailPace::Reminder,
         },
         EmailRule::ByCategory {
@@ -492,7 +494,11 @@ fn registry_renders_registered_type() -> Result<()> {
         .as_ref()
         .unwrap();
     assert_eq!(
-        (kind.key(), kind.label(), kind.group().key()),
+        (
+            kind.key(),
+            kind.label().english().as_str(),
+            kind.group().key()
+        ),
         ("answer", "Reply", "requests"),
         "Replies file under Requests with their Inbox label"
     );
@@ -569,7 +575,7 @@ fn always_sent_lists_released_supported_phrases_in_declaration_order() -> Result
     let export = always_declaration("example.exports", "your exports");
     let mut security = always_declaration("example.sign_in", "account sign-ins");
     security.class = NotificationClass::Security;
-    let duplicate = always_declaration("example.security_copy", "emails about Security");
+    let duplicate = always_declaration("example.security_copy", "Security");
     let host = TypeRegistry::new(vec![export, security.clone(), duplicate.clone()])?;
     assert_eq!(
         always_sent(&host, &all, |_| true),
@@ -612,10 +618,10 @@ fn assert_core_types_registered(registry: &TypeRegistry) {
 
 fn always_sent_registry() -> Result<TypeRegistry> {
     const REVIEWS: Surface = Surface("example_reviews");
-    let mut review = always_declaration("example.z_review", "emails about review receipts");
+    let mut review = always_declaration("example.z_review", "review receipts");
     review.surface = Some(REVIEWS);
     let handoff = always_declaration("example.a_handoff", "accepted handoffs");
-    let duplicate = always_declaration("example.b_repeat", "emails about accepted handoffs");
+    let duplicate = always_declaration("example.b_repeat", "accepted handoffs");
     let mut security = always_declaration("example.c_security", "second sign-in notices");
     security.class = NotificationClass::Security;
     let mut relay = declaration("example.d_decision", &[("example.decided", &[1])]);
@@ -633,7 +639,9 @@ fn always_sent_registry() -> Result<TypeRegistry> {
         EventPolicy::builder()
             .class(NotificationClass::Transactional)
             .email(EmailRule::Always {
-                phrase: "extra policy receipts".into(),
+                footer: "Lorebay always sends extra policy receipts. You can't turn them off."
+                    .into(),
+                listed: Some("extra policy receipts".into()),
                 pace: EmailPace::AtOnce,
             })
             .build(),
@@ -678,10 +686,11 @@ fn policy_for_rejects_undeclared_override() {
     );
 }
 
-fn always_declaration(key: &str, phrase: &str) -> NotificationType {
+fn always_declaration(key: &str, listed: &str) -> NotificationType {
     let mut notice = declaration(key, &[(key, &[1])]);
     notice.email = EmailRule::Always {
-        phrase: phrase.into(),
+        footer: format!("Lorebay always sends {listed}.").into(),
+        listed: Some(listed.into()),
         pace: EmailPace::AtOnce,
     };
     notice
@@ -689,7 +698,8 @@ fn always_declaration(key: &str, phrase: &str) -> NotificationType {
 
 fn always() -> EmailRule {
     EmailRule::Always {
-        phrase: "review emails".into(),
+        footer: "Lorebay always sends review emails. You can't turn them off.".into(),
+        listed: Some("review emails".into()),
         pace: EmailPace::AtOnce,
     }
 }
@@ -754,7 +764,7 @@ impl TypeHandler for ReviewNotice {
         Some(
             RenderedText::builder()
                 .subject("Review completed")
-                .lines(vec![format!("{name} completed the review")])
+                .lines(vec![format!("{name} completed the review").into()])
                 .build(),
         )
     }

@@ -68,6 +68,7 @@ async fn upload_file_stores_inline_content() {
     assert_escaped_inline_file(&server, &agent, &task).await;
     assert_inline_refusals(&server, &agent, &task).await;
     assert_text_scan_refusals(&server, &agent, &task).await;
+    assert_non_text_secret_refusals(&server, &agent, &task).await;
     let problem = assert_problem(
         registration(
             &server,
@@ -542,11 +543,8 @@ async fn assert_inline_files(server: &Server, agent: &Value, task: &Value) {
     for (name, bytes, encoding, text) in [
         ("report.txt", b"Clean bytes\0".to_vec(), "utf-8", ""),
         ("image.png", vec![7; MIB], "base64", bearer.as_str()),
-        ("deck.pptx", b"password=secret12".to_vec(), "utf-8", ""),
-        ("notes.fodt", b"password=secret12".to_vec(), "utf-8", ""),
         ("launch.env", b"clean".to_vec(), "utf-8", ""),
         ("data.tsv", b"a\tb".to_vec(), "utf-8", ""),
-        ("deck.key", b"password=secret12".to_vec(), "utf-8", ""),
     ] {
         let encoded = if encoding == "utf-8" {
             String::from_utf8(bytes.clone()).unwrap()
@@ -787,9 +785,6 @@ async fn assert_scan_reads(server: &Server, agent: &Value, task: &Value, files: 
         let kind = match file["name"].as_str().unwrap() {
             "launch.env" => "code",
             "data.tsv" => "csv",
-            "deck.key" => "other",
-            "notes.fodt" => "document",
-            "deck.pptx" => "slides",
             "image.png" => "image",
             _ => "plain_text",
         };
@@ -871,6 +866,37 @@ async fn assert_text_scan_refusals(server: &Server, agent: &Value, task: &Value)
     );
     let task = read(server, agent, task["key"].as_str().unwrap()).await;
     assert_eq!(task["files"], before);
+}
+
+async fn assert_non_text_secret_refusals(server: &Server, agent: &Value, task: &Value) {
+    let bytes = b"one\ntwo\nthree\npassword=secret12";
+    for name in ["credentials", "id_rsa.custom", "deck.pptx"] {
+        let body = json!({
+            "name": name,
+            "size": bytes.len(),
+            "description": "Config",
+            "content": BASE64_STANDARD.encode(bytes),
+            "encoding": "base64",
+        });
+        let response = registration(
+            server,
+            agent,
+            SPACE,
+            task["task_id"].as_str().unwrap(),
+            body,
+        )
+        .await;
+        let problem = assert_problem(
+            response,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "file.secret_found",
+        )
+        .await;
+        assert_eq!(
+            problem["detail"],
+            format!("{name} holds a secret on line 4; remove it and store again.")
+        );
+    }
 }
 
 async fn assert_pdf_scan(server: &Server, agent: &Value, task: &Value) {

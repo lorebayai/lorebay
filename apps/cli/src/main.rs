@@ -91,13 +91,7 @@ fn help_command() -> clap::Command {
     let saved = credentials::Store::from_environment()
         .and_then(|store| store.read())
         .ok();
-    let sign_in = saved.and_then(|saved| {
-        saved
-            .sign_ins
-            .into_iter()
-            .rev()
-            .find(|entry| Some(&entry.bases.api) == saved.current_server.as_ref())
-    });
+    let sign_in = saved.and_then(|saved| saved.on_current_server().first().copied().cloned());
     let Some(sign_in) = sign_in else {
         return command;
     };

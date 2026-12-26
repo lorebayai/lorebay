@@ -4,7 +4,7 @@ use std::fmt::{self, Debug, Formatter};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use futures_util::future::{BoxFuture, ready};
-use lorebay_core::{Caller, InboxRecordFact};
+use lorebay_core::{Caller, CommentNoticeRemoval, InboxRecordFact};
 use lorebay_messages::AccountLanguage;
 use sea_orm::DatabaseTransaction;
 use serde::{Deserialize, Serialize};
@@ -324,7 +324,7 @@ impl NotificationFacts {
 pub struct CommentNoticeFacts {
     pub quote: Option<String>,
     pub erased: bool,
-    pub removal_tombstone: Option<String>,
+    pub removal: Option<CommentNoticeRemoval>,
     pub link: Option<Url>,
     pub records: Vec<InboxRecordFact>,
 }

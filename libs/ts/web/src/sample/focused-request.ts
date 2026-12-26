@@ -265,6 +265,12 @@ export const focusedRecoverySample = {
   } satisfies Receipt,
 };
 
+export const focusedRelayedReceipt: Receipt = {
+  words: "You answered “Dec 10”",
+  detail: `in chat, relayed by ${focusedHarbor.actor.name} (Claude) · relayed by ${focusedHarbor.actor.name}, which raised ${focusedStandaloneQuestion.targetRequestId ?? focusedStandaloneQuestion.id} · ${world.me.name} said “Go with Dec 10 before the call.”`,
+  when: "9:18 AM",
+};
+
 const workingTask = taskRecord("T-47");
 const workingQuestion = knowledgeProposalName(englishTranslator, {
   requested_by: focusedQuill.sponsor,

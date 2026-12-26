@@ -200,7 +200,8 @@ pub fn format_duration(duration: Duration) -> String {
         )
 }
 
-fn format_size(bytes: u64) -> String {
+/// Writes a size as configuration does, in the largest unit that keeps it whole.
+pub fn format_size(bytes: u64) -> String {
     SIZE_UNITS
         .iter()
         .find(|(_, size)| bytes != 0 && bytes.is_multiple_of(*size))

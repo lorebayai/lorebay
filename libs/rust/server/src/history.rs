@@ -68,6 +68,7 @@ impl History {
     ) -> BuiltHistory {
         let changes = self.core().check(group, core);
         let audit = AuditRetention::check(self.audit_log.as_ref(), group);
+        core.audit_kept = audit.0;
         let notifications = self.notifications().check(group, &changes);
         let [ended_sign_ins, ended_sessions] = self.auth().check(group, identity);
         let mut advanced = group.group("advanced");

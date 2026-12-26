@@ -166,7 +166,7 @@ impl Server {
             .unwrap()
             .iter()
             .find(|entry| {
-                entry["bases"]["api"] == saved["current_server"] && entry["namespace"] == "team"
+                entry["bases"]["api"] == saved["current"]["server"] && entry["namespace"] == "team"
             })
             .unwrap()
             .clone()
@@ -417,6 +417,10 @@ impl Server {
     }
 
     pub async fn agent_as(&self, name: &str, username: &str) -> Value {
+        self.agent_in(name, username, "team").await
+    }
+
+    pub async fn agent_in(&self, name: &str, username: &str, namespace: &str) -> Value {
         let discovery: Value = self
             .client
             .get(format!("{}/v1/discovery", self.url))
@@ -443,11 +447,11 @@ impl Server {
                 None,
             )
             .await;
-        let team_id = self
-            .namespace_id(person["access_token"].as_str(), "team")
+        let namespace_id = self
+            .namespace_id(person["access_token"].as_str(), namespace)
             .await;
         let resource = format!(
-            "{}/team/{team_id}",
+            "{}/{namespace}/{namespace_id}",
             discovery["bases"]["mcp"]
                 .as_str()
                 .unwrap()
@@ -469,12 +473,19 @@ impl Server {
                 ("code_verifier", VERIFIER),
             ])
             .await;
-        self.join_agent(&person, &tokens, (name, username)).await;
+        self.join_agent(&person, &tokens, (name, username), namespace)
+            .await;
         tokens
     }
 
-    async fn join_agent(&self, person: &Value, agent: &Value, (name, username): (&str, &str)) {
-        let root = "/v1/namespaces/team/spaces";
+    async fn join_agent(
+        &self,
+        person: &Value,
+        agent: &Value,
+        (name, username): (&str, &str),
+        namespace: &str,
+    ) {
+        let root = format!("/v1/namespaces/{namespace}/spaces");
         let bearer = person["access_token"].as_str();
         let spaces = self
             .internal_json(
@@ -490,7 +501,7 @@ impl Server {
             spaces.push(
                 self.internal_json(
                     Method::POST,
-                    root,
+                    &root,
                     json!({"name":format!("Agent setup {username}")}),
                     bearer,
                 )
@@ -705,10 +716,22 @@ impl Server {
     }
 
     pub async fn set_access_lifetime(&mut self, seconds: u64) {
+        self.reconfigure(|config| {
+            config["sign_in"]["advanced"]["access_token"] = json!(format!("{seconds}s"));
+        })
+        .await;
+    }
+
+    pub async fn rename_org(&mut self, slug: &str) {
+        self.reconfigure(|config| config["org"]["slug"] = json!(slug))
+            .await;
+    }
+
+    async fn reconfigure(&mut self, change: impl FnOnce(&mut Value)) {
         self.stop();
         let path = self.directory.path().join("server.json");
         let mut config: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-        config["sign_in"]["advanced"]["access_token"] = json!(format!("{seconds}s"));
+        change(&mut config);
         fs::write(&path, config.to_string()).unwrap();
         self.process = Daemon::start(&self.directory);
         assert!(

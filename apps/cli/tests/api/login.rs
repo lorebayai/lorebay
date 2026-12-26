@@ -179,7 +179,7 @@ async fn login_preserves_cli_sign_in_when_new_sign_in_fails() {
     assert_success(&login.finish().await);
     let saved: Value =
         serde_json::from_slice(&fs::read(server.home().join(CREDENTIALS_FILE)).unwrap()).unwrap();
-    assert_eq!(saved["current_server"], format!("{}/api", second.url));
+    assert_eq!(saved["current"]["server"], format!("{}/api", second.url));
     assert_eq!(saved["sign_ins"].as_array().unwrap().len(), 2);
     second.agent("Second server").await;
     let selected = server.run(&["agent", "list", "--json"]).await;

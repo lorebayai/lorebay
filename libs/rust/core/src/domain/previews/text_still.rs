@@ -22,9 +22,12 @@ pub(super) fn still(source: &[u8], kind: PreviewFileKind) -> Result<Option<Rendi
         Ok(preview) => preview,
         Err(AttemptFailure::OverBound) => return Ok(None),
         Err(AttemptFailure::Failed(error) | AttemptFailure::Unreached(error)) => return Err(error),
-        Err(AttemptFailure::Busy | AttemptFailure::Locked | AttemptFailure::Refused) => {
-            return Err(anyhow!("the file's text was refused"));
-        }
+        Err(
+            AttemptFailure::Busy
+            | AttemptFailure::Locked
+            | AttemptFailure::Refused
+            | AttemptFailure::SourceTooLarge,
+        ) => return Err(anyhow!("the file's text was refused")),
     };
     let mut page = Page::new()?;
     match preview {

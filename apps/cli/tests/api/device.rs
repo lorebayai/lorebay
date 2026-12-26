@@ -104,6 +104,8 @@ async fn login_device_preserves_cli_sign_in_when_new_sign_in_fails() {
         ("expired_token", "expired_token", "expired"),
         ("namespace_missing", "cli.connection", "invalid response"),
         ("namespace_empty", "cli.connection", "invalid response"),
+        ("namespace_id_missing", "cli.connection", "invalid response"),
+        ("namespace_id_empty", "cli.connection", "invalid response"),
     ] {
         assert_failure(&reject_device_login(&server, answer).await, code, message);
         assert!(fs::read(server.home().join(CREDENTIALS_FILE)).unwrap() == before);

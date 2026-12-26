@@ -66,7 +66,9 @@ pub(crate) struct Pointer {
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct AgentShell {
     pub id: Uuid,
+    /// The slug in the tool's address, which a rename can leave behind.
     pub pointer_namespace: String,
+    pub pointer_id: String,
     pub space: Option<String>,
     pub bases: Bases,
     pub surfaces: Vec<String>,
@@ -182,6 +184,7 @@ pub(crate) async fn from_environment() -> Result<Option<AgentShell>> {
         AgentShell::builder()
             .id(agent_id)
             .pointer_namespace(pointer_namespace)
+            .pointer_id(pointer_id)
             .space(space)
             .bases(discovery.bases.clone())
             .surfaces(discovery.surfaces.clone())
@@ -197,10 +200,16 @@ impl AgentShell {
         SignIn::builder()
             .id(self.id)
             .namespace(namespace)
+            .slug(&self.pointer_namespace)
             .surfaces(self.surfaces.clone())
             .bases(self.bases.clone())
             .credential(Credential::Agent(self.clone()))
             .build()
+    }
+
+    /// Whether `name` is the ID or the slug in the tool's address.
+    pub(crate) fn is_named(&self, name: &str) -> bool {
+        name == self.pointer_id || name == self.pointer_namespace
     }
 
     pub(crate) async fn token(&self) -> Secret<String> {
@@ -266,9 +275,9 @@ pub(crate) async fn read_names(store: &Store, agent: &AgentShell) -> Result<Agen
     }
     let session = Session::builder()
         .store(store.clone())
-        .sign_in(agent.sign_in(agent.pointer_namespace.clone()))
+        .sign_in(agent.sign_in(agent.pointer_id.clone()))
         .build();
-    let base = api_path(&[NAMESPACES, &agent.pointer_namespace, "session-start"])?;
+    let base = api_path(&[NAMESPACES, &agent.pointer_id, "session-start"])?;
     let query = form_urlencoded::Serializer::new(String::new())
         .append_pair("check", "true")
         .append_pair("agent_id", &agent.id.to_string())
