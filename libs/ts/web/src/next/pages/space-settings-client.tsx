@@ -65,6 +65,7 @@ import {
 import {
   AddressStep,
   ClaudeConnect,
+  WaitingStatus,
   type JoinTool,
 } from "../../views/agents/join-prompt/join-view";
 import css from "./space-settings-client.module.css";
@@ -102,6 +103,7 @@ import {
 } from "../actions/space-settings";
 import { StartMove } from "../layouts/moved-address";
 import { networkResult } from "./network-result";
+import { useConnectWatch, type ConnectCheck } from "./use-join-control";
 
 export interface SpaceSettingsNamespace {
   readonly id: string;
@@ -138,6 +140,7 @@ export interface SpaceSettingsClientProps {
   readonly personal: boolean;
   readonly timeZone: string;
   readonly readAt: number;
+  readonly connectCheck: ConnectCheck;
   readonly spaceBanner?: ReactNode;
   readonly visibilityConfirmNotice?: ReactNode;
   readonly spaceAdvancedSettings?: ReactNode;
@@ -195,7 +198,8 @@ type ConfirmationState =
       readonly prompt: string;
       /** Asked for by someone who already has a connected tool. */
       readonly shown?: boolean;
-      readonly status?: string;
+      /** Unset until something is copied. */
+      readonly wait?: "waiting" | "checking" | "expired";
       readonly error?: string;
     };
 
@@ -295,6 +299,7 @@ function joinPromptEndpoint(
   namespaceId: string,
   spaceId: string,
   tool: JoinPromptTool,
+  keep: boolean,
 ): string {
   const url = new URL(webBase.replace(/\/+$/u, "") + "/web/join-prompt");
   url.searchParams.set("namespace", namespaceId);
@@ -302,6 +307,7 @@ function joinPromptEndpoint(
   url.searchParams.set("space", spaceId);
   url.searchParams.set("tool", tool);
   url.searchParams.set("connect_step", "true");
+  if (keep) url.searchParams.set("keep", "true");
   return url.toString();
 }
 
@@ -311,6 +317,8 @@ async function fetchJoinPrompt(
   namespaceId: string,
   spaceId: string,
   tool: JoinPromptTool,
+  /** A pick or a copy keeps the tool as the person's last. */
+  keep = false,
 ): Promise<
   | { readonly ok: true; readonly answer: JoinPromptAnswer }
   | { readonly ok: false; readonly reload?: boolean; readonly detail: string }
@@ -320,7 +328,7 @@ async function fetchJoinPrompt(
   });
   try {
     const response = await fetch(
-      joinPromptEndpoint(webBase, namespaceId, spaceId, tool),
+      joinPromptEndpoint(webBase, namespaceId, spaceId, tool, keep),
       { cache: "no-store" },
     );
     if (response.status === 401) {
@@ -359,6 +367,7 @@ export function SpaceSettingsClient({
   personal,
   timeZone,
   readAt,
+  connectCheck,
   spaceBanner,
   visibilityConfirmNotice,
   spaceAdvancedSettings,
@@ -392,6 +401,7 @@ export function SpaceSettingsClient({
   useEffect(() => {
     latestPromptRef.current = currentPrompt;
   }, [currentPrompt]);
+  const connectChoiceSeqRef = useRef(0);
 
   const [edit, setEdit] = useState<string | undefined>();
   const [editError, setEditError] = useState<string | undefined>();
@@ -585,6 +595,7 @@ export function SpaceSettingsClient({
 
   async function submitToolChoice(code: string) {
     if (!joinPrompt || inFlightRef.current || !isJoinPromptTool(code)) return;
+    connectChoiceSeqRef.current += 1;
     const label = toolLabelFor(t, code);
     inFlightRef.current = true;
     setPending({ kind: "edit", id: "tool" });
@@ -599,6 +610,7 @@ export function SpaceSettingsClient({
         namespace.id,
         space.id,
         code,
+        true,
       );
       if (!result.ok) {
         if (result.reload) {
@@ -609,27 +621,10 @@ export function SpaceSettingsClient({
         return;
       }
       const next = result.answer;
-      latestPromptRef.current = next.prompt;
-      setJoinPrompt(
-        (current) =>
-          current && {
-            ...next,
-            connected_tool: next.connected_tool ?? current.connected_tool,
-          },
-      );
-      setManualCopy(undefined);
+      applyConnectAnswer(next);
       setEdit(undefined);
       setEditError(undefined);
-      if (next.connected_tool) {
-        const connectedLabel = toolLabelFor(t, next.connected_tool);
-        setReceipt(
-          t("web.spaceManage.settingsClient.toolConnected", {
-            tool: connectedLabel,
-          }),
-        );
-        setRefusal(undefined);
-        setSaved(undefined);
-      } else if (next.connect_step !== null) {
+      if (!next.connected_tool && next.connect_step !== null) {
         setConfirmation({
           kind: "connect",
           tool: code,
@@ -645,6 +640,56 @@ export function SpaceSettingsClient({
       inFlightRef.current = false;
       setPending(null);
     }
+  }
+
+  function applyConnectAnswer(next: JoinPromptAnswer) {
+    latestPromptRef.current = next.prompt;
+    setJoinPrompt(
+      (current) =>
+        current && {
+          ...next,
+          connected_tool: next.connected_tool ?? current.connected_tool,
+        },
+    );
+    setManualCopy(undefined);
+    if (!next.connected_tool) return;
+    setConfirmation(undefined);
+    setReceipt(
+      t("web.spaceManage.settingsClient.toolConnected", {
+        tool: toolLabelFor(t, next.connected_tool),
+      }),
+    );
+    setRefusal(undefined);
+    setSaved(undefined);
+  }
+
+  function setWait(wait: "waiting" | "checking" | "expired", error?: string) {
+    setConfirmation((current) =>
+      current?.kind === "connect" ? { ...current, wait, error } : current,
+    );
+  }
+
+  function onConnectCopy() {
+    if (confirmation?.kind !== "connect") return;
+    const seq = ++connectChoiceSeqRef.current;
+    // A copy keeps the tool too; a failed save changes nothing on the page.
+    void fetchJoinPrompt(
+      t,
+      webBase,
+      namespace.id,
+      space.id,
+      confirmation.tool,
+      true,
+    ).then((result) => {
+      if (!result.ok || seq !== connectChoiceSeqRef.current) return;
+      setJoinPrompt((current) =>
+        current
+          ? { ...current, last_named_tool: result.answer.last_named_tool }
+          : current,
+      );
+    });
+    if (!confirmation.shown && confirmation.wait !== "checking")
+      setWait("waiting");
   }
 
   async function showMessage(tool: MessageToolId) {
@@ -685,11 +730,7 @@ export function SpaceSettingsClient({
       return;
     inFlightRef.current = true;
     setPending({ kind: "connect" });
-    setConfirmation((current) =>
-      current?.kind === "connect"
-        ? { ...current, status: undefined, error: undefined }
-        : current,
-    );
+    setWait("checking");
 
     try {
       const result = await fetchJoinPrompt(
@@ -704,46 +745,42 @@ export function SpaceSettingsClient({
           window.location.reload();
           return;
         }
-        setConfirmation((current) =>
-          current?.kind === "connect"
-            ? { ...current, error: result.detail }
-            : current,
-        );
+        setWait("expired", result.detail);
         return;
       }
-      const next = result.answer;
-      latestPromptRef.current = next.prompt;
-      setJoinPrompt(
-        (current) =>
-          current && {
-            ...next,
-            connected_tool: next.connected_tool ?? current.connected_tool,
-          },
-      );
-      setManualCopy(undefined);
-      if (next.connected_tool) {
-        const connectedLabel = toolLabelFor(t, next.connected_tool);
-        setConfirmation(undefined);
-        setReceipt(
-          t("web.spaceManage.settingsClient.toolConnected", {
-            tool: connectedLabel,
-          }),
-        );
-        setRefusal(undefined);
-        setSaved(undefined);
-      } else {
-        const status = t("web.spaceManage.settingsClient.toolNotConnected", {
-          tool: confirmation.label,
-        });
-        setConfirmation((current) =>
-          current?.kind === "connect" ? { ...current, status } : current,
-        );
-      }
+      applyConnectAnswer(result.answer);
+      setWait("expired");
     } finally {
       inFlightRef.current = false;
       setPending(null);
     }
   }
+
+  const waitingFor =
+    confirmation?.kind === "connect" && confirmation.wait === "waiting"
+      ? confirmation.tool
+      : undefined;
+  useConnectWatch(
+    waitingFor,
+    connectCheck,
+    async () => {
+      if (!waitingFor) return undefined;
+      const result = await fetchJoinPrompt(
+        t,
+        webBase,
+        namespace.id,
+        space.id,
+        waitingFor,
+      );
+      if (!result.ok || !result.answer.connected_tool) return undefined;
+      return () => {
+        applyConnectAnswer(result.answer);
+      };
+    },
+    () => {
+      setWait("expired");
+    },
+  );
 
   async function confirmRotateJoinCode() {
     if (!joinPrompt || inFlightRef.current || confirmation?.kind !== "code")
@@ -1385,7 +1422,8 @@ export function SpaceSettingsClient({
         field: {
           kind: "select",
           label: t("web.spaceManage.settingsClient.toolLabel"),
-          initial: joinPrompt?.connected_tool ?? "",
+          initial:
+            joinPrompt?.last_named_tool ?? joinPrompt?.connected_tool ?? "",
           choices: toolChoices.map(({ code }) => ({
             value: code,
             label: toolLabelFor(t, code),
@@ -1709,7 +1747,21 @@ export function SpaceSettingsClient({
       },
     };
   } else if (confirmation?.kind === "connect" && joinPrompt) {
-    const { shown = false, view, prompt } = confirmation;
+    const { shown = false, view, prompt, wait } = confirmation;
+    const connection =
+      wait === "checking" ? "waiting" : (wait ?? ("ready" as const));
+    const check = () => {
+      void confirmConnect();
+    };
+    const waiting = (
+      <WaitingStatus
+        label={view.label}
+        connection={connection}
+        phone={phone}
+        offline={false}
+        onCheck={check}
+      />
+    );
     viewConfirmation = {
       kind: "action",
       title: t("web.spaceManage.settingsClient.connectTitle", {
@@ -1724,42 +1776,44 @@ export function SpaceSettingsClient({
             message={view.message}
             byHand={view.byHand}
             shown={shown}
+            status={waiting}
             phone={phone}
             offline={false}
+            onCopied={onConnectCopy}
           />
         ) : view.kind === "chat" ? (
           <ClaudeConnect
             tool={view}
             prompt={prompt}
             server=""
-            connection="ready"
+            connection={connection}
             phone={phone}
             offline={false}
             navigation={navigation}
-            onConnectStart={() => undefined}
+            onConnectStart={onConnectCopy}
             onAdmin={() => undefined}
-            onCheck={() => undefined}
+            onCheck={check}
           />
         ) : (
-          <AddressStep
-            tool={view}
-            phone={phone}
-            offline={false}
-            navigation={navigation}
-            onConnectStart={() => undefined}
-          />
+          <>
+            <AddressStep
+              tool={view}
+              phone={phone}
+              offline={false}
+              navigation={navigation}
+              onConnectStart={onConnectCopy}
+            />
+            {waiting}
+          </>
         ),
-      label: shown
-        ? t("web.spaceManage.settingsClient.done")
-        : t("web.spaceManage.settingsClient.checkConnection"),
+      // The dialog waits by itself, so only a shown message has a button.
+      label: shown ? t("web.spaceManage.settingsClient.done") : undefined,
       cancelLabel: null,
       quiet: true,
-      status: confirmation.status,
       pending: pending?.kind === "connect",
       error: confirmation.error,
       onConfirm: () => {
-        if (shown) setConfirmation(undefined);
-        else void confirmConnect();
+        setConfirmation(undefined);
       },
     };
   } else if (confirmation?.kind === "visibility") {

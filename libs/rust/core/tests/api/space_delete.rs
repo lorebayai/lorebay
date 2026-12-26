@@ -545,6 +545,7 @@ async fn seed_home(f: &Fixture, space: &str, live: &str) {
             ],
         ),
         view_choice_row(tenant, person, now),
+        connect_tool_row((tenant, person), Uuid::now_v7(), now),
     ];
     let filtered = [json!([space.to_string(), live]), json!([space.to_string()])];
     let filtered = (1..).zip(filtered).map(|(place, spaces)| {
@@ -571,6 +572,25 @@ fn view_choice_row(
                 "choice",
                 json!({"view": "outline", "twin_order": "oldest", "zoom": "chapters"}).into(),
             ),
+            ("updated_at", now.into()),
+        ],
+    )
+}
+
+fn connect_tool_row(
+    (tenant, person): (Uuid, Uuid),
+    account: Uuid,
+    now: DateTime<FixedOffset>,
+) -> (&'static str, Vec<(&'static str, Value)>) {
+    (
+        "space_connect_tool",
+        vec![
+            ("id", Uuid::now_v7().into()),
+            ("tenant_id", tenant.into()),
+            ("person_id", person.into()),
+            ("account_id", account.into()),
+            ("tool", "codex".into()),
+            ("created_at", now.into()),
             ("updated_at", now.into()),
         ],
     )
@@ -876,8 +896,10 @@ async fn purge_space_and_tenant(
     tx.commit().await.unwrap();
     wait_for_purges(f, false).await;
     runner.stop().await;
-    for table in ["home_state", "home_widget", "home_pin", "space_view_choice"]
+    let person_tables = ["space_connect_tool", "space_view_choice"];
+    for table in ["home_state", "home_widget", "home_pin"]
         .into_iter()
+        .chain(person_tables)
         .chain(SPACE_DISPLAY_TABLES)
     {
         assert_eq!(count_table_rows(&f.database, table).await, 0, "{table}");

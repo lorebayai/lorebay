@@ -32,6 +32,8 @@ pub enum Relation {
     HomeState,
     #[sea_orm(has_many = "super::space::Entity")]
     Space,
+    #[sea_orm(has_many = "super::space_connect_tool::Entity")]
+    SpaceConnectTool,
     #[sea_orm(has_many = "super::space_hold::Entity")]
     SpaceHold,
     #[sea_orm(has_many = "super::space_person::Entity")]
@@ -87,6 +89,12 @@ impl Related<super::home_state::Entity> for Entity {
 impl Related<super::space::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::Space.def()
+    }
+}
+
+impl Related<super::space_connect_tool::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceConnectTool.def()
     }
 }
 

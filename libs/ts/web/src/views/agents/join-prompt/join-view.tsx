@@ -66,7 +66,7 @@ import {
 import { CopyValue } from "./copy-value";
 import styles from "./join-view.module.css";
 
-export type JoinTarget = { id: string; name: string; prompt: string };
+export type JoinTarget = { id: string; name: string; prompt?: string };
 /** Which tool Lorebay suggests its plugin for. */
 export type PluginTool = "claude-code" | "codex";
 /** The request a person pastes into Claude Code or Codex, offered until Lorebay hears from the plugin. */
@@ -157,6 +157,11 @@ export interface JoinCardProps {
   primary?: boolean;
   phone: boolean;
   plugin?: PluginOffer;
+  loading?: boolean;
+  loadingLabel?: string;
+  error?: string;
+  retryLabel?: string;
+  onRetry?: () => void;
 }
 
 export interface JoinFlowProps extends JoinCardProps {
@@ -171,9 +176,12 @@ export interface JoinFlowProps extends JoinCardProps {
   onConnectStart: () => void;
   onAdmin: () => void;
   onCheck: () => void;
+  onOpenConnect?: () => void;
   onViewChange: (view: "prompt" | "connect") => void;
   server: string;
   ownServer?: boolean;
+  error?: string;
+  onRetry?: () => void;
   onServerChange: (server: string) => void;
   onClose: () => void;
   lifecycle?: OverlayLifecycle;
@@ -353,7 +361,7 @@ function JoinPrompt({
   offline,
   plugin,
 }: {
-  text: string;
+  text?: string;
   primary?: boolean;
   phone: boolean;
   offline: boolean;
@@ -362,6 +370,7 @@ function JoinPrompt({
   const label = useId();
   const field = useRef<HTMLQuoteElement>(null);
   const [feedback, setFeedback] = useState<CopyButtonState>("idle");
+  if (!text) return null;
   return (
     <div className={styles.promptStack}>
       <div className={styles.field}>
@@ -376,7 +385,7 @@ function JoinPrompt({
         label="Copy a prompt for your agent"
         size={phone ? "touch" : "lg"}
         variant={primary ? "primary" : "secondary"}
-        disabled={offline}
+        disabled={offline || !text}
         onResult={setFeedback}
         announce={false}
       />
@@ -482,15 +491,27 @@ export function JoinCard(props: JoinCardProps) {
             children: connected ? (
               <ConnectedLine label={connectedTool} code={connectedToolCode} />
             ) : (
-              <Button
-                size={phone ? "touch" : "lg"}
-                variant={primary ? "primary" : "secondary"}
-                disabled={offline}
-                ref={connectButton}
-                onClick={onConnect}
-              >
-                Connect a tool
-              </Button>
+              <div className={styles.stack}>
+                {props.error ? (
+                  <JoinReadError
+                    error={props.error}
+                    phone={phone}
+                    offline={offline}
+                    onRetry={props.onRetry}
+                  />
+                ) : (
+                  props.loading && <GettingMessage />
+                )}
+                <Button
+                  size={phone ? "touch" : "lg"}
+                  variant={primary ? "primary" : "secondary"}
+                  disabled={offline}
+                  ref={connectButton}
+                  onClick={onConnect}
+                >
+                  Connect a tool
+                </Button>
+              </div>
             ),
           },
           {
@@ -499,14 +520,25 @@ export function JoinCard(props: JoinCardProps) {
             title: "Paste the join prompt",
             children: connected ? (
               <>
-                <JoinPrompt
-                  key={target.prompt}
-                  text={target.prompt}
-                  phone={phone}
-                  primary={primary}
-                  offline={offline}
-                  plugin={props.plugin}
-                />
+                {props.error ? (
+                  <JoinReadError
+                    error={props.error}
+                    phone={phone}
+                    offline={offline}
+                    onRetry={props.onRetry}
+                  />
+                ) : props.loading || !target.prompt ? (
+                  <GettingMessage />
+                ) : (
+                  <JoinPrompt
+                    key={target.prompt}
+                    text={target.prompt}
+                    phone={phone}
+                    primary={primary}
+                    offline={offline}
+                    plugin={props.plugin}
+                  />
+                )}
                 <ConnectAnother
                   onClick={onConnect}
                   phone={phone}
@@ -668,10 +700,8 @@ export function ToolList({
   offline: boolean;
   onToolChange: (id: string) => void;
 }) {
-  const t = useTranslations();
   const choice = (item: Pick<Tool, "id" | "label">) => {
-    const label =
-      item.id === "other" ? t("web.agents.joinControl.otherTool") : item.label;
+    const label = item.label;
     return (
       <Button
         key={item.id}
@@ -702,15 +732,24 @@ export function ToolList({
     );
   };
   const more = tools.filter((item) => !primaryTools.has(item.id));
+  const isSecondary = tool !== undefined && !primaryTools.has(tool.id);
+  const [moreOpen, setMoreOpen] = useState(isSecondary);
+  const [openedForTool, setOpenedForTool] = useState<string | undefined>(
+    isSecondary ? tool.id : undefined,
+  );
+  if (isSecondary && tool.id !== openedForTool) {
+    setOpenedForTool(tool.id);
+    setMoreOpen(true);
+  } else if (!isSecondary && openedForTool !== undefined) {
+    setOpenedForTool(undefined);
+  }
   return (
     <div className={styles.stack} data-phone={rows || undefined}>
       <div className={styles.toolOptions}>
         {tools.filter((item) => primaryTools.has(item.id)).map(choice)}
       </div>
       {more.length > 0 && (
-        <Disclosure
-          defaultOpen={tool !== undefined && !primaryTools.has(tool.id)}
-        >
+        <Disclosure open={moreOpen} onOpenChange={setMoreOpen}>
           <DisclosureTrigger variant="inline">More</DisclosureTrigger>
           <DisclosurePanel>
             <div className={styles.toolOptions}>{more.map(choice)}</div>
@@ -840,7 +879,7 @@ function ClaudeSteps({
             label="Copy the prompt"
             variant="primary"
             size={size}
-            disabled={offline}
+            disabled={offline || !prompt}
             onResult={(result) => {
               if (result === "copied") onConnectStart();
             }}
@@ -931,7 +970,7 @@ export function AddressStep({
   );
 }
 
-function WaitingStatus({
+export function WaitingStatus({
   label,
   connection,
   phone,
@@ -944,23 +983,26 @@ function WaitingStatus({
   offline: boolean;
   onCheck: () => void;
 }) {
+  const t = useTranslations();
   if (connection === "waiting")
     return (
       <p className={styles.waiting} role="status">
         <Spinner size="md" />
-        Waiting for {label}…
+        {t("web.agents.connectStatus.waitingFor", { label })}
       </p>
     );
   if (connection !== "expired") return null;
   return (
     <div className={styles.stack}>
-      <p role="status">{label} hasn’t connected yet.</p>
+      <p role="status">
+        {t("web.agents.connectStatus.notConnectedYet", { label })}
+      </p>
       <Button
         size={phone ? "touch" : "lg"}
         disabled={offline}
         onClick={onCheck}
       >
-        Check connection
+        {t("web.agents.connectStatus.checkConnection")}
       </Button>
     </div>
   );
@@ -1185,6 +1227,7 @@ function ChatPanel({ tool, ...props }: JoinFlowProps & { tool: ChatTool }) {
         code={tool.id}
       />
     );
+  if (!props.target.prompt) return <GettingMessage />;
   return (
     <div className={styles.stack}>
       <SpacePicker {...props} />
@@ -1208,12 +1251,10 @@ function AddressPanel({
   tool,
   ...props
 }: JoinFlowProps & { tool: Extract<Tool, { kind: "other" }> }) {
-  const t = useTranslations();
   const { view, target, connection, phone, offline } = props;
   const connected = connection === "connected" || connection === "linked";
   const connectView = view === "connect";
-  const label =
-    tool.id === "other" ? t("web.agents.joinControl.otherTool") : tool.label;
+  const label = tool.label;
   return (
     <Steps
       className={styles.joinSteps}
@@ -1294,6 +1335,44 @@ function ToolPanel({ tool, ...props }: JoinFlowProps & { tool: Tool }) {
   return <AddressPanel {...props} tool={tool} />;
 }
 
+function GettingMessage() {
+  const t = useTranslations();
+  return (
+    <p className={styles.waiting} role="status">
+      <Spinner size="md" />
+      {t("web.agents.connectStatus.gettingMessage")}
+    </p>
+  );
+}
+
+function JoinReadError({
+  error,
+  phone,
+  offline,
+  onRetry,
+}: {
+  error: string;
+  phone: boolean;
+  offline: boolean;
+  onRetry?: () => void;
+}) {
+  const t = useTranslations();
+  return (
+    <div className={styles.stack}>
+      <p role="status">{error}</p>
+      {onRetry && (
+        <Button
+          size={phone ? "touch" : "lg"}
+          disabled={offline}
+          onClick={onRetry}
+        >
+          {t("web.agents.connectStatus.tryAgain")}
+        </Button>
+      )}
+    </div>
+  );
+}
+
 export function JoinFlow(props: JoinFlowProps) {
   const {
     view,
@@ -1326,25 +1405,69 @@ export function JoinFlow(props: JoinFlowProps) {
       <div className={styles.stack} data-phone={phone || undefined}>
         {connectedPrompt ? (
           <>
-            <ConnectedBlock
-              {...props}
-              label={props.connectedTool}
-              code={props.connectedToolCode}
-              messageTool={linked?.kind === "message" ? linked.id : undefined}
-            />
+            {props.error ? (
+              <>
+                <ConnectedLine
+                  label={props.connectedTool}
+                  code={props.connectedToolCode}
+                />
+                <SpacePicker {...props} />
+                <JoinReadError
+                  error={props.error}
+                  phone={phone}
+                  offline={offline}
+                  onRetry={props.onRetry}
+                />
+              </>
+            ) : props.loading || !props.target.prompt ? (
+              <>
+                <ConnectedLine
+                  label={props.connectedTool}
+                  code={props.connectedToolCode}
+                />
+                <SpacePicker {...props} />
+                <GettingMessage />
+              </>
+            ) : (
+              <ConnectedBlock
+                {...props}
+                label={props.connectedTool}
+                code={props.connectedToolCode}
+                messageTool={linked?.kind === "message" ? linked.id : undefined}
+              />
+            )}
             <ConnectAnother
               phone={phone}
               offline={offline}
               onClick={() => {
-                onToolChange();
-                onViewChange("connect");
+                if (props.onOpenConnect) {
+                  props.onOpenConnect();
+                } else {
+                  onToolChange();
+                  onViewChange("connect");
+                }
               }}
             />
           </>
         ) : (
           <>
+            {(!tool ||
+              props.error ||
+              props.loading ||
+              !props.target.prompt) && <SpacePicker {...props} />}
             <ToolList {...props} />
-            {tool && <ToolPanel key={tool.id} {...props} tool={tool} />}
+            {props.error ? (
+              <JoinReadError
+                error={props.error}
+                phone={phone}
+                offline={offline}
+                onRetry={props.onRetry}
+              />
+            ) : props.loading || (tool && !props.target.prompt) ? (
+              <GettingMessage />
+            ) : (
+              tool && <ToolPanel key={tool.id} {...props} tool={tool} />
+            )}
           </>
         )}
         {connectView && (

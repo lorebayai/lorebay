@@ -113,6 +113,7 @@ async fn run_write_in_transaction_leaves_no_writes_when_second_operation_fails()
             TaskGroupQuery {
                 filters: filters(None),
                 group: None,
+                without_prompt: false,
             },
         )
         .await
@@ -390,6 +391,7 @@ async fn run_write_in_transaction_refuses_existing_space_after_create() {
                 TaskGroupQuery {
                     filters: filters(None),
                     group: None,
+                    without_prompt: false
                 },
             )
             .await
@@ -527,6 +529,7 @@ async fn assert_committed_tasks(fixture: &Fixture, planned: &CreatedTask, starte
             TaskGroupQuery {
                 filters: filters(None),
                 group: None,
+                without_prompt: false
             },
         )
         .await

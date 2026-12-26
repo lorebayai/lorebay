@@ -3302,6 +3302,7 @@ pub enum WriteOperation {
     CancelTask,
     ChangeAccountStop,
     ChangeAppearance,
+    ChangeConnectTool,
     ChangeGoal,
     ChangeGoalGates,
     ChangeGoalHealth,
