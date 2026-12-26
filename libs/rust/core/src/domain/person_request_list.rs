@@ -1625,6 +1625,9 @@ impl RequestProjection<'_> {
         relay: &relay::Model,
         bare: &str,
     ) -> Option<String> {
+        if row.kind == "goal_proposal" && row.requester_agent_id == Some(relay.agent_id) {
+            return Some(format!("relayed by {bare}, which proposed it"));
+        }
         if row.kind == "achievement"
             && let Some(goal_id) = row.goal_id
             && self

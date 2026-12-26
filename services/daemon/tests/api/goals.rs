@@ -1304,6 +1304,20 @@ async fn goal_proposal_answers_the_same_through_web_api_and_mcp() {
     )
     .await;
     assert_eq!(declined["state"], "declined", "{declined}");
+    let proposal = list_page(
+        &server,
+        &person,
+        &format!(
+            "/v1/namespaces/team/spaces/team/requests/{}",
+            read["proposed"]["request"]["key"].as_str().unwrap()
+        ),
+        &[],
+    )
+    .await;
+    assert!(
+        proposal.to_string().contains("which proposed it"),
+        "{proposal}"
+    );
     let read = list_page(&server, &agent, &format!("{GOALS}/G-1"), &[]).await;
     assert_eq!(read["state"], "declined");
     server.stop().await;
