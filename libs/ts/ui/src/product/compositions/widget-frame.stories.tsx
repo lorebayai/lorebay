@@ -274,6 +274,7 @@ function OpsBoard() {
         <AtWorkNow
           {...frameProps}
           {...atWork}
+          scopeIds={["research"]}
           seeAll={{ href: "/spaces/research/tasks" }}
         />
       ),

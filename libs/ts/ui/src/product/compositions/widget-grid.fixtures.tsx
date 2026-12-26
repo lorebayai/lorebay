@@ -281,6 +281,7 @@ const boardGoals = world.goals
     owner: goal.owner,
     passed: goal.passed,
     total: goal.total,
+    checks: "checks" in goal ? goal.checks : undefined,
     reason: "reason" in goal ? goal.reason : undefined,
   }));
 
@@ -487,7 +488,7 @@ export function useBoardWidgets(
             {...storyAtWorkNowInput}
             {...frameProps}
             scopeIds={home ? item.scope : opsScope}
-            seeAll={{ href: `${prefix}/tasks` }}
+            seeAll={{ href: home ? "/agents" : `${opsRoot}/tasks` }}
           />
         ),
       ),
