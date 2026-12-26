@@ -174,25 +174,29 @@ export const EditingNamePhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
+async function checkExportDialog(
+  canvas: HTMLElement,
+  check: (dialog: ReturnType<typeof within>) => HTMLElement,
+) {
+  const page = within(canvas.ownerDocument.body);
+  await userEvent.click(await page.findByRole("button", { name: "Export…" }));
+  const dialog = await page.findByRole("dialog", {
+    name: "Export \u2068Crew launch\u2069?",
+  });
+  await waitFor(async () => {
+    await expect(dialog).toBeVisible();
+    await expect(check(within(dialog))).toBeVisible();
+  });
+  await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+}
+
 export const ExportIdle: Story = {
   name: "Export · none running",
   args: { state: "export-idle" },
-  async play({ canvasElement }) {
-    const page = within(canvasElement.ownerDocument.body);
-    await userEvent.click(await page.findByRole("button", { name: "Export…" }));
-    const dialog = await page.findByRole("dialog", {
-      name: "Export \u2068Crew launch\u2069?",
-    });
-    await waitFor(async () => {
-      await expect(dialog).toBeVisible();
-      await expect(
-        within(dialog).getByRole("button", { name: "Start the export" }),
-      ).toBeVisible();
-    });
-    await userEvent.click(
-      within(dialog).getByRole("button", { name: "Cancel" }),
-    );
-  },
+  play: ({ canvasElement }) =>
+    checkExportDialog(canvasElement, (dialog) =>
+      dialog.getByRole("button", { name: "Start the export" }),
+    ),
 };
 
 export const ExportIdlePhone: Story = {
@@ -215,24 +219,12 @@ export const ExportRunningPhone: Story = {
 export const ExportReady: Story = {
   name: "Export · ready",
   args: { state: "export-ready" },
-  async play({ canvasElement }) {
-    const page = within(canvasElement.ownerDocument.body);
-    await userEvent.click(await page.findByRole("button", { name: "Export…" }));
-    const dialog = await page.findByRole("dialog", {
-      name: "Export \u2068Crew launch\u2069?",
-    });
-    await waitFor(async () => {
-      await expect(dialog).toBeVisible();
-      await expect(
-        within(dialog).getByText(
-          "The new export takes the place of the one that’s ready on this page.",
-        ),
-      ).toBeVisible();
-    });
-    await userEvent.click(
-      within(dialog).getByRole("button", { name: "Cancel" }),
-    );
-  },
+  play: ({ canvasElement }) =>
+    checkExportDialog(canvasElement, (dialog) =>
+      dialog.getByText(
+        "The new export takes the place of the one that’s ready on this page.",
+      ),
+    ),
 };
 
 export const ExportReadyPhone: Story = {

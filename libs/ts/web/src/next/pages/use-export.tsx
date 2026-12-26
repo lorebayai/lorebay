@@ -43,6 +43,11 @@ type FreshResumeEntry = {
   readonly made: number;
 };
 
+type PendingAttempt = {
+  readonly key: string;
+  readonly resume?: FreshResumeEntry;
+};
+
 const maxTimeoutMs = 2_147_483_647;
 
 function resumeActionFor(
@@ -128,16 +133,17 @@ export function useExport({
   const [conflict, setConflict] = useState<string | undefined>();
   const [error, setError] = useState<string | undefined>();
   const [prevInitial, setPrevInitial] = useState(initial);
-  const [clearResumeToken, setClearResumeToken] = useState(0);
+  const [clearAttemptToken, setClearAttemptToken] = useState(0);
   if (initial !== prevInitial) {
-    const advancedToNew =
+    // A new record (running, ready, failed or voided) proves any earlier unanswered start settled.
+    const settled =
       initial?.state === "running" ||
-      (initial?.state === "ready" && initial.id !== prevInitial?.id);
+      (initial !== null && initial.id !== prevInitial?.id);
     setPrevInitial(initial);
     setRecord(initial);
     setConflict(undefined);
     setError(undefined);
-    if (advancedToNew) setClearResumeToken((count) => count + 1);
+    if (settled) setClearAttemptToken((count) => count + 1);
   }
   const [pollError, setPollError] = useState(false);
   const [pollTick, setPollTick] = useState(0);
@@ -150,10 +156,7 @@ export function useExport({
     string | undefined
   >();
   const resumedRef = useRef(false);
-  const activeResumeRef = useRef<FreshResumeEntry | undefined>(undefined);
-  const idempotencyKeyRef = useRef<
-    { signature: string; key: string } | undefined
-  >(undefined);
+  const pendingAttemptRef = useRef<PendingAttempt | undefined>(undefined);
 
   const inFlightRef = lock ? lock.inFlightRef : localInFlightRef;
   const pending = lock ? lock.pending : localPending;
@@ -187,17 +190,16 @@ export function useExport({
   const readyExpiresAt =
     allowed && ready && record?.state === "ready" ? record.expires_at : null;
 
-  function clearStoredResume(key?: string) {
-    const active = key ?? activeResumeRef.current?.key;
+  function clearPendingAttempt(key?: string) {
+    const active = key ?? pendingAttemptRef.current?.key;
     if (active) dropResume(active);
-    activeResumeRef.current = undefined;
-    idempotencyKeyRef.current = undefined;
+    pendingAttemptRef.current = undefined;
     stripResumeParam();
   }
 
   useEffect(() => {
-    if (clearResumeToken > 0) clearStoredResume();
-  }, [clearResumeToken]);
+    if (clearAttemptToken > 0) clearPendingAttempt();
+  }, [clearAttemptToken]);
 
   useEffect(() => {
     if (!runningExportId) return;
@@ -269,47 +271,19 @@ export function useExport({
     };
   }, [readyExpiresAt, now]);
 
-  function signatureForScope() {
-    return JSON.stringify(
-      scopeSpace !== undefined
-        ? { kind: scopeKind, namespace: scopeNamespace, space: scopeSpace }
-        : { kind: scopeKind, namespace: scopeNamespace },
-    );
-  }
-
-  function keyForStart(resume: FreshResumeEntry | undefined, fresh: boolean) {
-    const signature = signatureForScope();
-    if (fresh) {
-      const key = newIdempotencyKey();
-      idempotencyKeyRef.current = { signature, key };
-      return key;
-    }
-    if (resume) {
-      idempotencyKeyRef.current = { signature, key: resume.key };
-      return resume.key;
-    }
-    if (idempotencyKeyRef.current?.signature === signature) {
-      return idempotencyKeyRef.current.key;
-    }
-    const key = newIdempotencyKey();
-    idempotencyKeyRef.current = { signature, key };
-    return key;
-  }
-
   async function startExport(resumeArg?: FreshResumeEntry) {
     if (!allowed || inFlightRef.current) return;
-    const isReplacement = !resumeArg && ready;
-    let resume = isReplacement
-      ? undefined
-      : (resumeArg ?? activeResumeRef.current);
-    if (isReplacement) {
-      clearStoredResume();
-    } else if (resume && Date.now() - resume.made >= resumeMaxAgeMs) {
-      clearStoredResume(resume.key);
-      resume = undefined;
+    let attempt = resumeArg
+      ? { key: resumeArg.key, resume: resumeArg }
+      : pendingAttemptRef.current;
+    if (attempt?.resume && Date.now() - attempt.resume.made >= resumeMaxAgeMs) {
+      clearPendingAttempt(attempt.key);
+      attempt = undefined;
     }
+    const key = attempt?.key ?? newIdempotencyKey();
+    const resume = attempt?.resume;
+    pendingAttemptRef.current = { key, resume };
     inFlightRef.current = true;
-    const key = keyForStart(resume, isReplacement);
     setPending(true);
     setError(undefined);
     setConfirmError(undefined);
@@ -328,27 +302,19 @@ export function useExport({
         !result.ok &&
         (("unanswered" in result && result.unanswered === true) ||
           result.messageKey === connectionMissingKey);
-      if (resume) {
-        if (unanswered) {
-          activeResumeRef.current = resume;
-          const detail =
-            refusalText(t, result) ??
-            t("web.dataExport.export.unavailable", { brand: t("brand") });
-          if (resumeArg) {
-            setError(detail);
-            dismissConfirm();
-          } else {
-            setConfirmError(detail);
-          }
-          return;
+      if (unanswered) {
+        const detail =
+          refusalText(t, result) ??
+          t("web.dataExport.export.unavailable", { brand: t("brand") });
+        if (resumeArg) {
+          setError(detail);
+          dismissConfirm();
+        } else {
+          setConfirmError(detail);
         }
-        clearStoredResume(resume.key);
-      } else if (!unanswered) {
-        clearStoredResume(key);
+        return;
       }
-      if (result.ok || !unanswered) {
-        idempotencyKeyRef.current = undefined;
-      }
+      clearPendingAttempt(key);
       if (!result.ok) {
         if (
           !resume &&
@@ -460,7 +426,7 @@ export function useExport({
       stripResumeParam();
       return;
     }
-    activeResumeRef.current = entry;
+    pendingAttemptRef.current = { key: entry.key, resume: entry };
     void startExportRef.current(entry);
   }, [allowed, scopeKind, scopeNamespace, scopeSpace]);
 

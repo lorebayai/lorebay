@@ -8,10 +8,10 @@ import { expect, userEvent, waitFor, within } from "storybook/test";
 
 import {
   sampleExportNow,
-  sampleExportOwnerId,
   sampleExportRecord,
   sampleOrgExportStarter,
 } from "../../sample/export-story";
+import { personalSpaceNamespace } from "../../sample/personal-space";
 import { everySurface } from "../../sample/frame";
 import {
   SettingsStorySection,
@@ -39,7 +39,7 @@ function ExportStory({
   const scope: ExportScope =
     kind === "org"
       ? { kind: "org", namespaceId: world.org.id, name: world.org.name }
-      : { kind: "personal", namespaceId: sampleExportOwnerId };
+      : { kind: "personal", namespaceId: personalSpaceNamespace.id };
   const conflict =
     exportState === "already-running"
       ? kind === "org"

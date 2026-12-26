@@ -630,11 +630,16 @@ function SpaceSettingsScenario({
   const editing = edit !== undefined;
   const exportScope = {
     kind: "space" as const,
-    namespaceId: world.org.id,
-    spaceId: space.slug,
+    namespaceId: namespace.id,
+    spaceId: personal ? personalScope.space.id : "crew",
     name: space.name,
   };
-  const exportRecord = sampleExportRecord(exportState, exportScope, space.slug);
+  const exportRecord = sampleExportRecord(
+    exportState,
+    exportScope,
+    space.slug,
+    namespaceSlug,
+  );
   const exportRow: SpaceSetting = buildExportRow({
     t: englishTranslator,
     fmt: formats("en", "UTC"),

@@ -22,9 +22,11 @@ export function sampleExportRecord(
     | "already-running",
   scope: ExportScope,
   spaceSlug?: string,
+  namespaceSlug?: string,
 ): ExportRecord | null {
   const namespace =
-    scope.kind === "personal" ? world.me.personal : world.org.slug;
+    namespaceSlug ??
+    (scope.kind === "personal" ? world.me.personal : world.org.slug);
   const space = scope.kind === "space" ? (spaceSlug ?? scope.spaceId) : null;
   const name = scope.kind === "personal" ? world.me.name : scope.name;
   if (state === "running") {

@@ -148,21 +148,29 @@ function hintWithAlert(
   baseHint: ReactNode,
   error?: string,
   conflict?: string,
+  refreshError?: string,
 ): ReactNode {
-  if (!error && !conflict) return baseHint;
+  if (!error && !conflict && !refreshError) return baseHint;
   const notice = error ? (
     <bdi>{error}</bdi>
-  ) : (
+  ) : conflict ? (
     <>
       <bdi>{conflict}</bdi> {t("web.dataExport.export.conflictHint")}
     </>
-  );
+  ) : undefined;
   return (
     <div className={css.exportHints}>
       <p>{baseHint}</p>
-      <Notice role="alert" tone={error ? "danger" : "warning"} variant="tinted">
-        {notice}
-      </Notice>
+      {refreshError && <p>{refreshError}</p>}
+      {notice && (
+        <Notice
+          role="alert"
+          tone={error ? "danger" : "warning"}
+          variant="tinted"
+        >
+          {notice}
+        </Notice>
+      )}
     </div>
   );
 }
@@ -257,9 +265,8 @@ export function exportRow({
           total: progress.total,
         })
       : t("web.dataExport.export.running");
-    const runningHint = pollError
-      ? t("web.dataExport.export.refreshError")
-      : scope.kind === "space"
+    const runningHint =
+      scope.kind === "space"
         ? t("web.dataExport.export.runningHint")
         : t.rich("web.dataExport.export.runningStartedByYouHint", {
             date: fmt.date(record.started_at, now),
@@ -277,7 +284,13 @@ export function exportRow({
           meterLabel={t("web.dataExport.export.progressLabel")}
         />
       ),
-      hint: hintWithAlert(t, runningHint, error, conflict),
+      hint: hintWithAlert(
+        t,
+        runningHint,
+        error,
+        conflict,
+        pollError ? t("web.dataExport.export.refreshError") : undefined,
+      ),
     };
   }
 
