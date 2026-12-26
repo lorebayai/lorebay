@@ -50,6 +50,7 @@ import { filled } from "../../../slots";
 import layout from "../agent-view/agent-view.module.css";
 import { AgentPane, type AgentPaneFocusReturn } from "./agent-pane";
 import { AgentFocusedRequest, inlineAgentRequest } from "./agent-request";
+import { useBlockedTaskLabel } from "./agent-status-task";
 import type { AgentActions, AgentRecord, AgentStatus as Status } from "./model";
 import styles from "./agent-detail.module.css";
 
@@ -57,6 +58,7 @@ export const statusTones: Partial<Record<Status, AgentStatusTone>> = {
   "Waiting on you": "waiting",
   "Waiting on another person": "waiting",
   Working: "working",
+  Failed: "failed",
 };
 
 function personalContextLabel(t: Translate, value: boolean | undefined) {
@@ -370,6 +372,7 @@ function AgentRecordCards({
   const t = useTranslations();
   const base = useContext(FrameWebBase);
   const { identity, waiting } = record;
+  const blocked = useBlockedTaskLabel(identity.blockingTask, navigation);
   const request = identity.request;
   const inline = request && inlineAgentRequest(request);
   const prompt = record.followUpPrompt;
@@ -506,7 +509,7 @@ function AgentRecordCards({
               />
               <span className={layout.line}>
                 <AgentStatus
-                  label={record.workWord}
+                  label={blocked ?? record.workWord}
                   tone={statusTones[identity.status]}
                 />{" "}
                 <bdi>{record.workAge}</bdi>
@@ -1272,6 +1275,7 @@ export function AgentDetail({
   const t = useTranslations();
   const [promptsOpen, setPromptsOpen] = useState(false);
   const { name, status, signsIn } = record;
+  const blocked = useBlockedTaskLabel(record.blockingTask, navigation);
   const singleSignInLabel =
     signsIn.length === 1
       ? personalContextLabel(t, signsIn[0]?.personalContext)
@@ -1296,7 +1300,7 @@ export function AgentDetail({
           <>
             <span>{record.vendor}</span>
             <AgentStatus
-              label={record.statusLabel ?? status}
+              label={blocked ?? record.statusLabel ?? status}
               tone={statusTones[status]}
             />
             {trackRecord && (
