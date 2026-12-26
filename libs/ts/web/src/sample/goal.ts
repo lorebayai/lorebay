@@ -644,11 +644,12 @@ export function sampleDetails(
     outcome: sample.outcome,
     showHeading: !inferred,
     terms: [
-      { label: "Owner", value: sample.owner },
-      { label: "Key", value: sample.key },
+      { id: "owner" as const, label: "Owner", value: sample.owner },
+      { id: "key" as const, label: "Key", value: sample.key },
       ...(inferred || sample.closed
         ? [
             {
+              id: "done_when" as const,
               label: "Done when",
               value: sample.checks.map(({ title }) => title).join("; "),
               inferred,
@@ -658,6 +659,7 @@ export function sampleDetails(
       ...(!sample.closed && !standing
         ? [
             {
+              id: "due" as const,
               label: "Due",
               value: formats("en", "UTC").monthDay(due.date),
               inferred,
@@ -666,6 +668,7 @@ export function sampleDetails(
           ]
         : []),
       {
+        id: "check_in" as const,
         label: "Check-in",
         value: standing ? "Every week · standing goal" : "Weekly",
       },
@@ -681,6 +684,7 @@ export function sampleDetails(
       ...(offer
         ? [
             {
+              id: "ownership_offer" as const,
               label: "Ownership offer",
               value: `Waiting for ${offer} to accept.`,
             },

@@ -66,6 +66,7 @@ import {
   goalWithRecordAction,
   type GoalRecordAction,
   goalWithCheck,
+  goalStateKey,
   goalWithTerms,
   type SavedGoalTerms,
 } from "./goal-findings";
@@ -192,11 +193,11 @@ function GoalsListScenario({
     goals: savedGoals,
     terms,
     nextAchievement,
-  } = session.findings.collection(spaceHref) ?? initialGoalState;
+  } = session.findings.collection(space.id) ?? initialGoalState;
   function setGoalState(
     change: (current: typeof initialGoalState) => typeof initialGoalState,
   ) {
-    session.findings.changeCollection(spaceHref, initialGoalState, change);
+    session.findings.changeCollection(space.id, initialGoalState, change);
   }
   function setGoals(update: (previous: GoalListGoal[]) => GoalListGoal[]) {
     setGoalState((previous) => ({
@@ -204,15 +205,19 @@ function GoalsListScenario({
       goals: update(previous.goals),
     }));
   }
-  function saveTerms(href: string, draft: SavedGoalTerms) {
+  function saveTerms(goalId: string, draft: SavedGoalTerms) {
     if (!canWrite || availability !== "ready") return;
-    const record = savedGoals.find((goal) => goal.href === href);
+    const record = savedGoals.find((goal) => goal.id === goalId);
     if (!record) return;
     session.findings.change(
       record,
       (current, previous) =>
-        !current.finished && projectGoal(current).owner === reader
-          ? goalWithTerms(current, draft, previous ?? terms.get(href))
+        !current.finished && projectGoal(current).ownerId === access.id
+          ? goalWithTerms(
+              current,
+              draft,
+              previous ?? terms.get(goalStateKey(record)),
+            )
           : current,
       draft,
     );
@@ -232,9 +237,9 @@ function GoalsListScenario({
     return projectGoal(session.findings.read(goal) ?? goal);
   }
   const goals = savedGoals.map(effectiveGoal);
-  function actOnGoal(href: string, action: GoalRecordAction) {
+  function actOnGoal(goalId: string, action: GoalRecordAction) {
     if (!canWrite || availability !== "ready") return;
-    const record = savedGoals.find((goal) => goal.href === href);
+    const record = savedGoals.find((goal) => goal.id === goalId);
     if (!record) return;
     const current = effectiveGoal(record);
     recordGoalMembershipEffects(
@@ -255,7 +260,7 @@ function GoalsListScenario({
   const [address, setAddress] = useState<GoalListAddress>(() => ({
     query: state === "no-match" ? "Renewals" : "",
     filters: {
-      ...(state === "filtered" ? { owner: [reader] } : {}),
+      ...(state === "filtered" ? { owner: [access.id] } : {}),
       ...(state === "finished" ? { view: ["Finished"] } : {}),
     },
     sort: nearestDeadline ? "Nearest deadline" : "Worst first",
@@ -379,7 +384,9 @@ function GoalsListScenario({
             goalKey: key,
             kind: "offer",
             asker: reader,
+            askerId: access.id,
             decider: offer,
+            deciderId: world.people.find(({ name }) => name === offer)?.id,
             question: `${reader.split(" ")[0] ?? reader} asks ${offer} to own ${name}`,
             minutes: 0,
             age: "now",
@@ -428,7 +435,11 @@ function GoalsListScenario({
         goalKey: after.key,
         kind: "confirm",
         asker: after.agent?.name ?? after.owner,
+        askerId: after.agent
+          ? world.agents.find(({ name }) => name === after.agent?.name)?.id
+          : after.ownerId,
         decider: after.owner,
+        deciderId: after.ownerId,
         mayDecide: after.owner === reader,
         question: `Can you confirm ${after.title} is achieved?`,
         minutes: 0,
@@ -515,6 +526,7 @@ function GoalsListScenario({
             : {
                 ...settled,
                 reason: `Not yet · ${reason ?? "Elena deferred confirmation"}`,
+                deferredReason: reason ?? "Elena deferred confirmation",
               };
         if (request.kind === "proposal")
           return {
@@ -523,7 +535,7 @@ function GoalsListScenario({
             reason: "New · no agent yet",
             checks: approvedProposalChecks(
               record.checks,
-              savedTerms ?? terms.get(record.href),
+              savedTerms ?? terms.get(goalStateKey(record)),
               crewProposals.find(({ key }) => key === record.key),
             ),
           };
@@ -531,6 +543,7 @@ function GoalsListScenario({
           return {
             ...settled,
             owner: accepted ? reader : record.owner,
+            ownerId: accepted ? access.id : record.ownerId,
             reason: "Speakers confirmed · Nov 12",
           };
         if (request.kind === "change")
@@ -761,7 +774,7 @@ function GoalsListScenario({
         openUpdates={state === "goal-update"}
         initialPaymentDecline={state === "decline-payment"}
         requesters={Object.fromEntries(
-          world.agents.map((agent) => [agent.name, agent]),
+          world.agents.map((agent) => [agent.id, agent]),
         )}
         onAddress={setAddress}
         onDialog={setDialog}

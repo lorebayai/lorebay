@@ -54,9 +54,12 @@ function goalRecord(key: "G-1" | "G-4" | "G-5"): FixtureGoal {
     due: record.due,
     spend: record.budget?.used,
     budget: record.budget?.cap,
-    checks:
-      crew || pricing
-        ? scene.checks
+    checks: crew
+      ? scene.checks
+      : pricing
+        ? scene.checks.map((check) =>
+            check.target ? { ...check, hideTargetTerms: true as const } : check,
+          )
         : record.checks.map((item) => ({
             id: item.key,
             title: item.text,
@@ -97,7 +100,9 @@ function goalRecord(key: "G-1" | "G-4" | "G-5"): FixtureGoal {
           spaceId: "crew",
           goalKey: key,
           asker: payment.asker,
+          askerId: agent(payment.asker)?.id,
           decider: reader,
+          deciderId: world.me.person,
           question: payment.question,
           minutes: payment.minutes,
           age: payment.age,
@@ -264,7 +269,9 @@ const proposalGoals: readonly FixtureGoal[] = crewProposals.map((proposal) => ({
     goalKey: proposal.key,
     kind: "proposal",
     asker: proposal.asker,
+    askerId: agent(proposal.asker)?.id,
     decider: proposal.owner,
+    deciderId: person(proposal.owner)?.id,
     question: proposal.question,
     minutes: proposal.minutes,
     age: proposal.age,
@@ -289,7 +296,9 @@ function waitingExamples(webinar: FixtureGoal): FixtureGoal[] {
           goalKey: "G-12",
           kind: "change",
           asker: "Lark",
+          askerId: agent("Lark")?.id,
           decider: reader,
+          deciderId: world.me.person,
           question: "Approve the new partner-training deadline?",
           terms: "Due Dec 18 → Dec 21",
           minutes: 180,
@@ -313,7 +322,9 @@ function waitingExamples(webinar: FixtureGoal): FixtureGoal[] {
           goalKey: "G-17",
           kind: "confirm",
           asker: "Lark",
+          askerId: agent("Lark")?.id,
           decider: reader,
+          deciderId: world.me.person,
           question: "Can you confirm Review the partner handout is achieved?",
           minutes: 90,
           age: "1 h",
@@ -336,7 +347,9 @@ function waitingExamples(webinar: FixtureGoal): FixtureGoal[] {
           goalKey: "G-18",
           kind: "blocked",
           asker: "Quill",
+          askerId: agent("Quill")?.id,
           decider: "Priya Nair",
+          deciderId: person("Priya Nair")?.id,
           question:
             "I need the staging login before I can run the launch dry run.",
           minutes: 1440,
@@ -354,7 +367,9 @@ function waitingExamples(webinar: FixtureGoal): FixtureGoal[] {
         goalKey: webinar.key,
         kind: "offer",
         asker: "Miles Carter",
+        askerId: person("Miles Carter")?.id,
         decider: reader,
+        deciderId: world.me.person,
         question: "Miles asks you to own Crew launch webinar",
         minutes: 240,
         age: "4 h",

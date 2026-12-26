@@ -90,6 +90,7 @@ import {
   approvedProposalChecks,
   editedGoalChecks,
   GoalTermsOwner,
+  goalStateKey,
   type SavedGoalTerms,
 } from "./goal-findings";
 import { useGoalQueueStory } from "./goal-queue-story";
@@ -232,7 +233,7 @@ function recordedTerms(
   proposal?: RecordedProposal,
   record?: GoalListGoal,
 ) {
-  const ownership = { label: "Owner", value: owner };
+  const ownership = { id: "owner" as const, label: "Owner", value: owner };
   if (!proposal) {
     if (!record) return [ownership];
     const { budget, checks, due, cadence, outcome, constraints } = record;
@@ -268,9 +269,17 @@ function recordedTerms(
           ]
         : []),
       ...(due
-        ? [{ label: "Due", value: formats("en", "UTC").monthDay(due) }]
+        ? [
+            {
+              id: "due" as const,
+              label: "Due",
+              value: formats("en", "UTC").monthDay(due),
+            },
+          ]
         : []),
-      ...(cadence ? [{ label: "Check-in", value: cadence }] : []),
+      ...(cadence
+        ? [{ id: "check_in" as const, label: "Check-in", value: cadence }]
+        : []),
       ...(outcome ? [{ label: "Outcome", value: outcome }] : []),
       ...(constraints ? [{ label: "Constraints", value: constraints }] : []),
     ];
@@ -383,9 +392,7 @@ function GoalRecordStory({
     due: string;
   }>();
   const [reason, setReason] = useState("");
-  const deferredReason = record?.reason.startsWith("Not yet · ")
-    ? record.reason.slice("Not yet · ".length)
-    : undefined;
+  const deferredReason = record?.deferredReason;
   const [waitingForm, setWaitingForm] = useState<"proposal" | "release">();
   const [offer, setOffer] = useState<string>();
   const [addedGates, setAddedGates] = useState<readonly GoalGate[]>([]);
@@ -498,7 +505,7 @@ function GoalRecordStory({
       cadence: record.cadence ?? "Weekly",
       period: record.period,
       gate: record.gate,
-      editorTerms: termsOwner?.terms.get(record.href),
+      editorTerms: termsOwner?.terms.get(goalStateKey(record)),
     });
   }
   const canEditTerms = record
@@ -812,7 +819,7 @@ function GoalRecordStory({
             if (record && (!termsOwner || !visible.canConfirm)) return;
             setWaitingForm(undefined);
             if (releasePursuit && record)
-              termsOwner?.act(record.href, { kind: "release", reason });
+              termsOwner?.act(record.id, { kind: "release", reason });
             else {
               setReason(reason);
               setCurrentState(releasePursuit ? "new" : "dropped");
@@ -1086,12 +1093,12 @@ function GoalRecordStory({
   );
   if (record) {
     const keepSampleTerms = record.key === "G-1" && !visible.editorTerms;
-    details.terms = details.terms.filter(({ id, label }) => {
-      if (label === "Due") return !visible.period && Boolean(record.due);
-      if (label === "Ownership offer") return Boolean(ownership);
-      if (label === "Check-in") return keepSampleTerms && !record.cadence;
+    details.terms = details.terms.filter(({ id }) => {
+      if (id === "due") return !visible.period && Boolean(record.due);
+      if (id === "ownership_offer") return Boolean(ownership);
+      if (id === "check_in") return keepSampleTerms && !record.cadence;
       if (id === "ask_before") return false;
-      return keepSampleTerms || label === "Owner" || label === "Key";
+      return keepSampleTerms || id === "owner" || id === "key";
     });
     details.terms = [
       ...details.terms,
@@ -1106,7 +1113,9 @@ function GoalRecordStory({
             },
           ]
         : []),
-      ...(record.cadence ? [{ label: "Check-in", value: record.cadence }] : []),
+      ...(record.cadence
+        ? [{ id: "check_in" as const, label: "Check-in", value: record.cadence }]
+        : []),
       ...(visible.constraints
         ? [{ label: "Constraints", value: visible.constraints }]
         : []),
@@ -1174,7 +1183,7 @@ function GoalRecordStory({
         ],
         onAdd: (gate) => {
           const words = gateWords(englishTranslator, gate);
-          if (record) termsOwner?.act(record.href, { kind: "add-gate", gate });
+          if (record) termsOwner?.act(record.id, { kind: "add-gate", gate });
           else
             setAddedGates((current) =>
               (visible.gate !== undefined &&
@@ -1243,7 +1252,7 @@ function GoalRecordStory({
           {
             label: "Reopen",
             run: () => {
-              if (record) termsOwner?.act(record.href, { kind: "reopen" });
+              if (record) termsOwner?.act(record.id, { kind: "reopen" });
               else setCurrentState("active");
             },
           },
@@ -1322,7 +1331,7 @@ function GoalRecordStory({
       onSave={(next) => {
         if (record) {
           if (!canEditTerms) return;
-          termsOwner?.save(record.href, next);
+          termsOwner?.save(record.id, next);
         } else
           setDraft((previous) => ({
             ...next,
@@ -1365,7 +1374,7 @@ function GoalRecordStory({
         )
           return;
         if (record) {
-          termsOwner?.act(record.href, {
+          termsOwner?.act(record.id, {
             kind: "achieve",
             checks: reviewedChecks,
             checked,
@@ -1415,7 +1424,7 @@ function GoalRecordStory({
         if (record && (!termsOwner || !visible.canConfirm)) return;
         if (record)
           termsOwner?.act(
-            record.href,
+            record.id,
             action === "drop"
               ? { kind: "drop", reason: words }
               : {
@@ -1435,7 +1444,7 @@ function GoalRecordStory({
         setDialog(undefined);
       }}
       onOffer={(id) => {
-        if (record) termsOwner?.offer(record.href, id);
+        if (record) termsOwner?.offer(record.id, id);
         else
           setOffer(world.people.find((person) => person.id === id)?.name ?? id);
         setDialog(undefined);
@@ -1794,7 +1803,7 @@ function GoalRecordStory({
             details={{
               ...details,
               terms: details.terms.map((term) =>
-                term.label === "Owner"
+                term.id === "owner"
                   ? {
                       ...term,
                       value: (

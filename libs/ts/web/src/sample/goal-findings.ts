@@ -14,7 +14,6 @@ import {
 import { datedReadingWords, meetsTarget } from "@lorebay/ui/target-readings";
 import type { GoalDraft } from "../views/spaces/goals/new-goal/new-goal-view";
 import {
-  defaultGoalFinding,
   gateWords,
   type GoalSetupDraft,
 } from "../views/spaces/goals/new-goal/goal-setup-view";
@@ -210,6 +209,7 @@ export function goalWithRecordAction(
       : {
           ...goal,
           reason: `Not yet · ${reason}`,
+          deferredReason: reason,
           request: goal.request?.kind === "confirm" ? undefined : goal.request,
         };
   return goal.agent
@@ -231,11 +231,14 @@ export function goalRecordChanges(current: GoalListGoal, next: GoalListGoal) {
   ) as Partial<GoalListGoal>;
 }
 
+export function goalStateKey(goal: Pick<GoalListGoal, "spaceId" | "id">) {
+  return `${goal.spaceId}\0${goal.id}`;
+}
+
 export function goalProofWords(check: GoalCheck) {
   if (check.proof) return check.proof.label;
-  return check.state === "unchecked" &&
-    check.finding !== "Not checked yet." &&
-    check.finding !== defaultGoalFinding
+  if (check.defaultFinding) return "";
+  return check.state === "unchecked" && check.finding !== "Not checked yet."
     ? check.finding
     : "";
 }
@@ -610,8 +613,9 @@ export function useLinkedGoalFindings() {
     update: (current: GoalListGoal, terms?: SavedGoalTerms) => GoalListGoal,
     terms?: SavedGoalTerms,
   ) {
+    const key = goalStateKey(goal);
     writeSaved((previous) => {
-      const existing = previous[goal.href];
+      const existing = previous[key];
       const current = read(goal, existing);
       const next = update(current, existing?.terms);
       if (next === current) return previous;
@@ -625,7 +629,7 @@ export function useLinkedGoalFindings() {
       );
       return {
         ...previous,
-        [goal.href]: {
+        [key]: {
           ...existing,
           fields: { ...existing?.fields, ...fields },
           findings:
@@ -639,49 +643,46 @@ export function useLinkedGoalFindings() {
     });
   }
   const terms = new Map(
-    Object.entries(saved).flatMap(([href, changes]) =>
-      changes?.terms ? [[href, changes.terms] as const] : [],
+    Object.entries(saved).flatMap(([key, changes]) =>
+      changes?.terms ? [[key, changes.terms] as const] : [],
     ),
   );
   return {
     change: write,
     terms,
-    failedChecks(spaceHref: string) {
-      return Object.entries(saved).flatMap(([href, changes]) =>
-        href.startsWith(spaceHref + "/goals/")
-          ? (changes?.failedChecks ?? [])
-          : [],
+    failedChecks(spaceId: string) {
+      const prefix = `${spaceId}\0`;
+      return Object.entries(saved).flatMap(([key, changes]) =>
+        key.startsWith(prefix) ? (changes?.failedChecks ?? []) : [],
       );
     },
-    readCurrent(
-      goal: GoalListGoal | undefined,
-      spaceHref: string,
-      key: string,
-    ) {
+    readCurrent(goal: GoalListGoal | undefined, spaceId: string, key: string) {
       const current =
-        currentCollections.current[spaceHref]?.goals.find(
+        currentCollections.current[spaceId]?.goals.find(
           (item) => item.key === key,
         ) ?? goal;
-      return current && read(current, currentSaved.current[current.href]);
+      return (
+        current && read(current, currentSaved.current[goalStateKey(current)])
+      );
     },
-    collection(spaceHref: string) {
-      return collections[spaceHref];
+    collection(spaceId: string) {
+      return collections[spaceId];
     },
     changeCollection(
-      spaceHref: string,
+      spaceId: string,
       initial: GoalCollection,
       change: (current: GoalCollection) => GoalCollection,
     ) {
       writeCollections((current) => ({
         ...current,
-        [spaceHref]: {
-          ...change(current[spaceHref] ?? initial),
-          initialGoals: current[spaceHref]?.initialGoals ?? initial.goals,
+        [spaceId]: {
+          ...change(current[spaceId] ?? initial),
+          initialGoals: current[spaceId]?.initialGoals ?? initial.goals,
         },
       }));
     },
     read(goal: GoalListGoal | undefined) {
-      return goal && read(goal, saved[goal.href]);
+      return goal && read(goal, saved[goalStateKey(goal)]);
     },
     taskWithGoalTitle(
       task: Task,
@@ -692,20 +693,20 @@ export function useLinkedGoalFindings() {
       const href = `${scope}/goals/${task.goal}`;
       const goal = resolveGoal(href);
       if (goal?.href !== href) return task;
-      const { title } = read(goal, saved[href]);
+      const { title } = read(goal, saved[goalStateKey(goal)]);
       return title === task.goalLabel ? task : { ...task, goalLabel: title };
     },
-    save(href: string, check: GoalCheck) {
-      const key = href.split("/").at(-1);
+    save(goal: GoalListGoal, check: GoalCheck) {
+      const stateKey = goalStateKey(goal);
       writeSaved((previous) => {
-        const existing = previous[href];
+        const existing = previous[stateKey];
         const prior =
           existing?.findings?.[check.id] ??
           existing?.fields?.checks?.find(({ id }) => id === check.id);
-        const failures = key ? failedCheckObservation(key, check, prior) : [];
+        const failures = failedCheckObservation(goal.key, check, prior);
         return {
           ...previous,
-          [href]: {
+          [stateKey]: {
             ...existing,
             findings: { ...existing?.findings, [check.id]: check },
             failedChecks: failures.length
@@ -726,8 +727,8 @@ export function useLinkedGoalFindings() {
       return {
         terms,
         offerMembers,
-        save(href: string, draft: SavedGoalTerms) {
-          if (href !== goal.href || !writable) return;
+        save(goalId: string, draft: SavedGoalTerms) {
+          if (goalId !== goal.id || !writable) return;
           write(
             goal,
             (current, previous) =>
@@ -737,16 +738,16 @@ export function useLinkedGoalFindings() {
             draft,
           );
         },
-        act(href: string, action: GoalRecordAction) {
-          if (href === goal.href && writable) {
+        act(goalId: string, action: GoalRecordAction) {
+          if (goalId === goal.id && writable) {
             settle(goal, goalWithRecordAction(goal, action, reader));
             write(goal, (current) =>
               goalWithRecordAction(current, action, reader),
             );
           }
         },
-        offer(href: string, id: string) {
-          if (href === goal.href && writable) offer(id);
+        offer(goalId: string, id: string) {
+          if (goalId === goal.id && writable) offer(id);
         },
       };
     },

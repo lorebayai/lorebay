@@ -1102,7 +1102,7 @@ function currentConfirmationGoal(
   );
   const current = members.findings.readCurrent(
     source,
-    routePath("space", { namespace: world.org.slug, space: target.spaceId }),
+    target.spaceId,
     target.objectKey,
   );
   if (current?.href === target.href)

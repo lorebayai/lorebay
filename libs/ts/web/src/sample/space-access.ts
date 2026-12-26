@@ -371,9 +371,9 @@ export function goalAfterMemberChange(
 ): GoalListGoal {
   if (!state) return goal;
   const ownership = state.pendingGoals[goal.key];
-  const owner =
+  const ownerRow =
     ownership &&
-    state.rows.find(({ id, left }) => id === ownership.lead && !left)?.name;
+    state.rows.find(({ id, left }) => id === ownership.lead && !left);
   const released = state.releasedPursuits[goal.key];
   const lostAgent =
     !goal.finished && released && released.agent === goal.agent?.name;
@@ -385,11 +385,12 @@ export function goalAfterMemberChange(
     ? state.withdrawnGoalRequests[requestKey]
     : undefined;
   const work = goalWorkAfterTaskDepartures(goal, state);
-  if (!owner && !lostAgent && !transfer && !withdrawn && !work) return goal;
+  if (!ownerRow && !lostAgent && !transfer && !withdrawn && !work) return goal;
   return {
     ...goal,
     ...work,
-    owner: owner ?? goal.owner,
+    owner: ownerRow?.name ?? goal.owner,
+    ownerId: ownerRow?.id ?? goal.ownerId,
     reason:
       goalRequestCaption(goal, withdrawn, transfer?.name, reader) ??
       (lostAgent ? released.reason : goal.reason),
@@ -399,6 +400,7 @@ export function goalAfterMemberChange(
         request: {
           ...goal.request,
           decider: transfer.name,
+          deciderId: transfer.id,
           mayDecide: transfer.name === reader,
           terms: [
             goal.request.terms,
