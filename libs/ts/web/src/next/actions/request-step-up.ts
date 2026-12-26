@@ -485,8 +485,16 @@ export async function confirmGoalAction(
   } = checked.data;
   return runStepUpAction(
     async (viewerId) => {
-      await requireStepUpSurfaces();
-      const link = await resolveOrNotFound(token);
+      let link;
+      try {
+        await requireStepUpSurfaces();
+        link = await resolveOrNotFound(token);
+      } catch (error) {
+        if (error instanceof WebApiError && error.kind === "unreachable") {
+          return { kind: "unknown_outcome" };
+        }
+        throw error;
+      }
       if (!link) return { kind: "not_found" };
       try {
         await call(
