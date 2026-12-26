@@ -683,9 +683,6 @@ export function FilesClient({
     0,
   );
   const fewFiles =
-    !query.all &&
-    !query.task &&
-    !query.name &&
     first.next_cursor === null &&
     allItemsCount > 0 &&
     allItemsCount <= fewFilesThreshold;

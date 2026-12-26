@@ -233,14 +233,27 @@ function resolveFolderSegments(
   return { ok: true, segments };
 }
 
+const maxRecoveryPathAttempts = 10;
+
 function pathConflicts(path: string, taken: ReadonlySet<string>): boolean {
   const key = path.toLowerCase();
   if (taken.has(key)) return true;
   const prefix = `${key}/`;
   for (const existing of taken) {
-    if (existing.startsWith(prefix) || key.startsWith(`${existing}/`)) {
-      return true;
-    }
+    if (existing.startsWith(prefix)) return true;
+  }
+  return false;
+}
+
+function hasAncestorConflict(
+  path: string,
+  taken: ReadonlySet<string>,
+): boolean {
+  const parts = path.toLowerCase().split("/").slice(0, -1);
+  let prefix = "";
+  for (const part of parts) {
+    prefix = prefix ? `${prefix}/${part}` : part;
+    if (taken.has(prefix)) return true;
   }
   return false;
 }
@@ -526,7 +539,7 @@ function KnowledgeWorkspace({
   });
 
   const attemptRef = useRef<
-    { marker: string; keys: Map<string, string> } | undefined
+    { marker: string; keys: Map<string, string>; keptPath?: string } | undefined
   >(undefined);
   const latestEditorRef = useRef(editor);
   useEffect(() => {
@@ -1100,38 +1113,60 @@ function KnowledgeWorkspace({
           const changed = draftChanges(submitted.draft, submitted.base);
           const folderChanged = !submitted.creating && changed.folder;
 
+          const isKeptCreate = Boolean(
+            submitted.creating && submitted.replacedRemoved,
+          );
+          let builtPath = "";
           let writePath = "";
+          const takenPaths = new Set(
+            isKeptCreate
+              ? allEntries.map((item) =>
+                  [...(item.canonicalPath ?? []), item.slug ?? item.id]
+                    .join("/")
+                    .toLowerCase(),
+                )
+              : [],
+          );
+          if (submitted.replacedRemoved?.path) {
+            takenPaths.add(submitted.replacedRemoved.path.toLowerCase());
+          }
           if (submitted.creating) {
             const built = buildEntryPath(t, submitted.draft);
             if (!built.ok) {
               return { kind: "refused", message: built.error };
             }
-            if (submitted.replacedRemoved) {
-              const taken = new Set(
-                allEntries.map((item) =>
-                  [...(item.canonicalPath ?? []), item.slug ?? item.id]
-                    .join("/")
-                    .toLowerCase(),
-                ),
-              );
-              if (submitted.replacedRemoved.path) {
-                taken.add(submitted.replacedRemoved.path.toLowerCase());
-              }
-              writePath = nextFreeEntryPath(built.path, taken);
-            } else {
-              writePath = built.path;
-            }
+            builtPath = built.path;
           }
 
           const marker = [
-            submitted.creating ? `create:${writePath}` : submitted.recordId,
+            submitted.creating
+              ? isKeptCreate
+                ? `create-kept:${submitted.replacedRemoved?.id ?? ""}`
+                : `create:${builtPath}`
+              : submitted.recordId,
             submitted.version,
             (submitted.draft.folderPath ?? [submitted.draft.folder]).join("/"),
             submitted.draft.name,
             submitted.draft.summary,
             submitted.draft.body,
           ].join("|");
-          const idempotencyKey = idempotencyKeyFor(marker);
+          if (attemptRef.current?.marker !== marker) {
+            attemptRef.current = { marker, keys: new Map() };
+          }
+          const attempt = attemptRef.current;
+          if (submitted.creating) {
+            if (isKeptCreate) {
+              writePath =
+                attempt.keptPath ?? nextFreeEntryPath(builtPath, takenPaths);
+              attempt.keptPath = writePath;
+            } else {
+              writePath = builtPath;
+            }
+          }
+          const idempotencyKey = idempotencyKeyFor(
+            marker,
+            isKeptCreate ? `path:${writePath}` : "key",
+          );
 
           let moveTo = "";
           if (folderChanged) {
@@ -1166,7 +1201,7 @@ function KnowledgeWorkspace({
             ...(changed.body ? { content: submitted.draft.body } : {}),
           };
 
-          const result = submitted.creating
+          let result = submitted.creating
             ? await writeEntryAction({
                 reader,
                 namespace: scene.namespaceId,
@@ -1201,6 +1236,41 @@ function KnowledgeWorkspace({
                   ...fieldEdits,
                   idempotencyKey,
                 });
+
+          if (
+            isKeptCreate &&
+            !result.ok &&
+            result.code === "knowledge.path_taken" &&
+            !hasAncestorConflict(writePath, takenPaths)
+          ) {
+            const refusedPaths = new Set(takenPaths);
+            for (
+              let tries = 1;
+              tries < maxRecoveryPathAttempts &&
+              !result.ok &&
+              result.code === "knowledge.path_taken";
+              tries += 1
+            ) {
+              if (!isSameSession(latestEditorRef.current, submitted)) {
+                return undefined;
+              }
+              refusedPaths.add(writePath.toLowerCase());
+              const nextPath = nextFreeEntryPath(builtPath, refusedPaths);
+              if (nextPath.toLowerCase() === writePath.toLowerCase()) break;
+              writePath = nextPath;
+              attempt.keptPath = writePath;
+              result = await writeEntryAction({
+                reader,
+                namespace: scene.namespaceId,
+                space: scene.spaceId,
+                path: writePath,
+                name: submitted.draft.name.trim(),
+                summary: submitted.draft.summary.trim(),
+                content: submitted.draft.body,
+                idempotencyKey: idempotencyKeyFor(marker, `path:${writePath}`),
+              });
+            }
+          }
 
           setReceipt((shown) => (shown?.refusal ? undefined : shown));
 

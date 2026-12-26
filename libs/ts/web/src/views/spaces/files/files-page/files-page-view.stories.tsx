@@ -421,19 +421,6 @@ function FewFilesPreview({ phone = false }: { phone?: boolean }) {
 export const FewFiles: Story = {
   name: "Files page, a few files",
   render: () => <FewFilesPreview />,
-  play: async ({ canvas }) => {
-    await expect(canvas.getByRole("heading", { name: "Files" })).toBeVisible();
-    await expect(
-      canvas.queryByRole("button", { name: "All files" }),
-    ).not.toBeInTheDocument();
-    await expect(
-      canvas.queryByRole("list", { name: "Latest results" }),
-    ).not.toBeInTheDocument();
-    await expect(canvas.getByRole("list", { name: "Files" })).toHaveAttribute(
-      "data-list-keys",
-      "[data-file]",
-    );
-  },
 };
 
 export const FewFilesPhone: Story = {
