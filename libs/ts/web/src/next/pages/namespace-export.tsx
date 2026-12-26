@@ -45,4 +45,4 @@ async function NamespaceExportPage() {
   return renderExportPage(address, title, await readNamespaceExport(address));
 }
 
-export default withAreas(["account", "dataExport"], NamespaceExportPage);
+export default withAreas(["web.dataExport"], NamespaceExportPage);

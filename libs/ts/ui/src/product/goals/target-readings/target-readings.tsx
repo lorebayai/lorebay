@@ -53,7 +53,7 @@ export function measure(
   value: number,
   unit: string,
 ) {
-  return t("ui.goals.targetReadings.measure", {
+  return t("ui.goalChecks.targetReadings.measure", {
     value: formats.number(value, { maximumSignificantDigits: 15 }),
     unit,
   });
@@ -67,7 +67,7 @@ export function targetWords(
   target: number,
   unit: string,
 ) {
-  return t("ui.goals.targetReadings.target", {
+  return t("ui.goalChecks.targetReadings.target", {
     direction,
     value: measure(t, formats, target, unit),
   });
@@ -94,8 +94,8 @@ export function readingWords(
 ) {
   const amount = measure(t, formats, value, unit);
   return independent
-    ? t("ui.goals.targetReadings.checked", { amount, source })
-    : t("ui.goals.targetReadings.reports", { amount, source });
+    ? t("ui.goalChecks.targetReadings.checked", { amount, source })
+    : t("ui.goalChecks.targetReadings.reports", { amount, source });
 }
 
 export function datedReadingWords(
@@ -106,12 +106,12 @@ export function datedReadingWords(
   const amount = measure(t, formats, reading.value, reading.unit);
   const date = readingDate(formats, reading.at);
   return reading.independent
-    ? t("ui.goals.targetReadings.checkedDated", {
+    ? t("ui.goalChecks.targetReadings.checkedDated", {
         amount,
         source: reading.source,
         date,
       })
-    : t("ui.goals.targetReadings.reportsDated", {
+    : t("ui.goalChecks.targetReadings.reportsDated", {
         amount,
         source: reading.source,
         date,
@@ -120,7 +120,7 @@ export function datedReadingWords(
 
 /** The line that ends a figure with readings left out, such as "and 12 earlier readings". */
 export function leftOutWords(t: Translate, count: number) {
-  return t("ui.goals.targetReadings.leftOut", { count });
+  return t("ui.goalChecks.targetReadings.leftOut", { count });
 }
 
 /** The reading that sets a check's state, such as "118 ms · at most 120 ms · Dana checked this · Nov 15". */
@@ -137,13 +137,13 @@ export function readingStateWords(
   const amount = measure(t, formats, reading.value, reading.unit);
   const goal = targetWords(t, formats, direction, target, unit);
   return reading.independent
-    ? t("ui.goals.targetReadings.stateChecked", {
+    ? t("ui.goalChecks.targetReadings.stateChecked", {
         amount,
         target: goal,
         source: reading.source,
         date: readingDate(formats, reading.at),
       })
-    : t("ui.goals.targetReadings.stateReports", {
+    : t("ui.goalChecks.targetReadings.stateReports", {
         amount,
         target: goal,
         source: reading.source,
@@ -234,7 +234,7 @@ export function TargetReadings({
   return (
     <div className={cx(styles.root, className)}>
       <LineChart
-        name={name ?? t("ui.goals.targetReadings.name")}
+        name={name ?? t("ui.goalChecks.targetReadings.name")}
         points={points}
         scale="time"
         references={[
@@ -246,7 +246,7 @@ export function TargetReadings({
           {
             id: "baseline",
             value: baseline,
-            label: t("ui.goals.targetReadings.baseline", {
+            label: t("ui.goalChecks.targetReadings.baseline", {
               value: measure(t, formats, baseline, unit),
             }),
             tone: "faint",
@@ -270,7 +270,7 @@ export function TargetReadings({
           {earlier.map((group) => (
             <section key={group.version} className={styles.version}>
               <p className={styles.versionName}>
-                {t("ui.goals.targetReadings.version", {
+                {t("ui.goalChecks.targetReadings.version", {
                   version: String(group.version),
                 })}
               </p>

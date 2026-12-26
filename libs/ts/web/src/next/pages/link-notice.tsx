@@ -747,6 +747,7 @@ export default async function LinkNoticePage() {
         ) : (
           <Messages
             areas={[
+              "ui.diffView",
               "web.requestStepUp",
               "web.stepUp",
               "web.knowledge",

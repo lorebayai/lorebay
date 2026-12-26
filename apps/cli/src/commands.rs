@@ -16,6 +16,7 @@ mod comments;
 mod content;
 mod context;
 mod exports;
+mod feed;
 mod goals;
 mod knowledge;
 mod knowledge_proposals;
@@ -51,9 +52,8 @@ pub(crate) async fn run(
     json: bool,
     matches: &clap::ArgMatches,
 ) -> Result<Outcome> {
-    let agent = agent_shell::from_environment().await?;
     let mut store = Store::from_environment()?;
-    (store.namespace, store.agent) = (namespace, agent);
+    (store.namespace, store.agent) = (namespace, agent_shell::from_environment().await?);
     let mode = if json {
         OutputMode::Json
     } else {
@@ -67,6 +67,7 @@ pub(crate) async fn run(
         Command::Export { space, to, .. } => {
             exports::run(&store, space.as_deref(), &to, mode).await
         }
+        Command::Feed { command } => feed::run(command, &store).await,
         Command::Goal { command } => goals::run(command, &store, mode, matches).await,
         Command::Knowledge { command } => knowledge::run(command, &store, mode).await,
         Command::Login {

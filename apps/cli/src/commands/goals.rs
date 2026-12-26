@@ -1,6 +1,6 @@
 use std::io::{self, IsTerminal, Write};
 
-use chrono::{DateTime, NaiveDate};
+use chrono::DateTime;
 use clap::ArgMatches;
 use reqwest::Method;
 use serde_json::{Value, json};
@@ -22,6 +22,7 @@ use crate::output::{self, Outcome, Render};
 use crate::writes::{WriteKey, bound_elsewhere};
 
 use super::context::confirm_or_preview;
+use super::pages::parse_date;
 use super::records::{self, RecordKind};
 use super::space_members;
 use super::{Listing, api_path, content, display_time, display_value, page_outcome, read_page};
@@ -1138,9 +1139,7 @@ fn gates(matches: &ArgMatches) -> Result<Vec<Value>> {
 }
 
 fn parse_due(text: &str) -> Result<()> {
-    NaiveDate::parse_from_str(text, "%Y-%m-%d")
-        .ok()
-        .filter(|date| date.format("%Y-%m-%d").to_string() == text)
+    parse_date(text)
         .map(|_| ())
         .ok_or_else(|| usage("Give the due date as YYYY-MM-DD."))
 }

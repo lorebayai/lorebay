@@ -179,6 +179,33 @@ pub(crate) enum AuditCommand {
 }
 
 #[derive(Clone, Debug, Subcommand)]
+pub(crate) enum FeedCommand {
+    /// Read the newest changes in your spaces.
+    List(Box<FeedList>),
+}
+
+#[derive(Args, Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct FeedList {
+    #[arg(long, help = SPACE_HELP)]
+    pub space: Option<String>,
+    #[arg(long, help = "Goal key or ID in --space")]
+    pub goal: Option<String>,
+    #[arg(long, help = "Only changes by this agent ID")]
+    pub agent: Option<String>,
+    #[arg(long, help = "Only changes by this person ID")]
+    pub person: Option<String>,
+    #[arg(long, help = "Change kind; repeat to include several kinds")]
+    pub kind: Vec<String>,
+    #[arg(long, help = "Changes since a local YYYY-MM-DD date or RFC 3339 time")]
+    pub since: Option<String>,
+    #[arg(long, help = "Changes before this time, from the next-page command")]
+    pub before: Option<String>,
+    #[arg(long, help = "Card ID at --before, from the next-page command")]
+    pub before_card: Option<String>,
+}
+
+#[derive(Clone, Debug, Subcommand)]
 pub(crate) enum GoalCommand {
     /// Change a goal's terms and checks.
     Change(Box<GoalChange>),
@@ -485,6 +512,11 @@ pub(crate) enum Command {
         space: Option<String>,
         #[arg(long, help = "Path for the ZIP file")]
         to: PathBuf,
+    },
+    /// Read the Feed in your namespace or one space.
+    Feed {
+        #[command(subcommand)]
+        command: FeedCommand,
     },
     /// List, read and set goals.
     Goal {

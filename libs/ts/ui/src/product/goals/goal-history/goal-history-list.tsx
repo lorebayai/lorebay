@@ -112,7 +112,7 @@ function Chapter({
 
       <div className={css.events} id={id + "-events"} hidden={!selected}>
         <div className={css.eventHeader}>
-          <h3>{t("ui.goals.goalHistory.keyEvents")}</h3>
+          <h3>{t("ui.goalCards.goalHistory.keyEvents")}</h3>
           <Button
             size="page-action"
             variant="ghost"
@@ -120,7 +120,7 @@ function Chapter({
               onCopy(chapter.href);
             }}
           >
-            {t("ui.goals.goalHistory.copyLink")}
+            {t("ui.goalCards.goalHistory.copyLink")}
           </Button>
         </div>
         {copyFallback && <div className={css.copyFallback}>{copyFallback}</div>}
@@ -177,7 +177,7 @@ export function GoalHistoryList(props: GoalHistoryListProps) {
   return (
     <section aria-labelledby={historyId} className={css.history}>
       <div className={css.historyHeader}>
-        <h2 id={historyId}>{t("ui.goals.goalHistory.heading")}</h2>
+        <h2 id={historyId}>{t("ui.goalCards.goalHistory.heading")}</h2>
         <span>{props.count}</span>
       </div>
       <Card className={css.chapters}>
