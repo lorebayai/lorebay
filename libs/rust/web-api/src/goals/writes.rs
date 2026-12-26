@@ -20,7 +20,7 @@ use super::{BudgetRequest, GateRequest, GoalPath, TargetRequest, write_goal_once
 use crate::WebApiState;
 use crate::extract::{ApiJson, ApiPath, NamespaceCaller};
 use crate::idempotency::keyed_write;
-use crate::person_requests::WaitingApprovalResponse;
+use crate::person_requests::{WaitingApprovalResponse, is_step_up_channel};
 use crate::problems::ApiProblem;
 
 const GOAL_ROUTE: &str = "/namespaces/{namespace}/spaces/{space}/goals/{goal}";
@@ -207,9 +207,9 @@ impl From<GateChangesRequest> for GoalGateChanges {
 #[serde(untagged)]
 enum GoalAction {
     Approve(GoalApproval),
-    Decline(GoalDecline),
     Change(GoalChanges),
     Confirm(GoalConfirm),
+    Decline(GoalDecline),
     Drop(GoalDrop),
     Gates(GoalGateChanges),
     Join,
@@ -757,7 +757,7 @@ pub(crate) async fn approve<S: WebApiState>(
     (key, headers): (Option<IdempotencyKey>, HeaderMap),
     ApiJson(mut input): ApiJson<GoalApproval>,
 ) -> Result<Response, ApiProblem> {
-    input.from_step_up_page = crate::person_requests::is_step_up_channel(&headers);
+    input.from_step_up_page = is_step_up_channel(&headers);
     write_goal(&state, caller, path, key, GoalAction::Approve(input)).await
 }
 
@@ -786,7 +786,7 @@ pub(crate) async fn decline<S: WebApiState>(
     (key, headers): (Option<IdempotencyKey>, HeaderMap),
     ApiJson(mut input): ApiJson<GoalDecline>,
 ) -> Result<Response, ApiProblem> {
-    input.from_step_up_page = crate::person_requests::is_step_up_channel(&headers);
+    input.from_step_up_page = is_step_up_channel(&headers);
     write_goal(&state, caller, path, key, GoalAction::Decline(input)).await
 }
 
@@ -813,17 +813,15 @@ async fn record_relay_opener<S: WebApiState>(
                 tool_name,
                 ..
             } = &error
-            {
-                if let Err(error) = lorebay_core::record_step_up_opener(
+                && let Err(error) = lorebay_core::record_step_up_opener(
                     state.library(),
                     caller,
                     *request_id,
                     Some(tool_name),
                 )
                 .await
-                {
-                    return error.into();
-                }
+            {
+                return error.into();
             }
             error.into()
         }
