@@ -76,7 +76,7 @@ function story(host: CommentHost, state: CommentScenario): Story {
           else {
             await userEvent.click(
               scope.getByRole("button", {
-                name: "More for Crew FAQ and emails",
+                name: "More for \u2068Crew FAQ and emails\u2069",
               }),
             );
             await userEvent.click(await scope.findByRole("menuitem", comments));

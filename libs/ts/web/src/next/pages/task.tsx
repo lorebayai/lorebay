@@ -152,6 +152,7 @@ async function readTaskPage(
   }
   const knowledgeProposal =
     focusedRaw != null && isKnowledgeProposal(focusedRaw);
+  const [t, locale] = await Promise.all([getTranslations(), getLocale()]);
   const knowledge =
     focusedRaw && knowledgeProposal && focusedRaw.status === "pending"
       ? await readKnowledgeBatch(
@@ -173,7 +174,9 @@ async function readTaskPage(
               return {
                 detail:
                   error.detail ??
-                  "Lorebay couldn’t load the decision’s review. Try again.",
+                  t("web.tasks.taskPage.loadDecisionReviewFailed", {
+                    brand: t("brand"),
+                  }),
               };
             throw error;
           })
@@ -187,7 +190,6 @@ async function readTaskPage(
     notFound();
   }
   const now = Date.now();
-  const [t, locale] = await Promise.all([getTranslations(), getLocale()]);
   const focusedRequest =
     focusedRaw && (isSupportedFocusedRequest(focusedRaw) || knowledgeProposal)
       ? projectFocusedRequest(t, focusedRaw, {
@@ -330,7 +332,7 @@ export default withAreas(
     "knowledge",
     "requests",
     "spaces",
-    "web.tasks",
+    "tasks",
   ],
   TaskPage,
 );

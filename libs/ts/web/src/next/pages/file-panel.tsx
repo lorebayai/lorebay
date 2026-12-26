@@ -6,6 +6,6 @@ function FilePanel({ params }: { params: Promise<FileRouteParams> }) {
 }
 
 export default withAreas(
-  ["comments", "files", "goals", "knowledge", "spaces", "web.tasks"],
+  ["comments", "files", "goals", "knowledge", "spaces", "tasks"],
   FilePanel,
 );
