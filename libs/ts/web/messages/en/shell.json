@@ -141,11 +141,6 @@
   "namespaceName": {
     "personal": "<person>{name}</person>'s org"
   },
-  "connectStatus": {
-    "waitingFor": "Waiting for {label}…",
-    "notConnectedYet": "{label} hasn’t connected yet.",
-    "checkConnection": "Check connection"
-  },
   "apiReference": {
     "title": "API reference",
     "back": "Back",

@@ -368,7 +368,7 @@ function JoinPrompt({
         label="Copy a prompt for your agent"
         size={phone ? "touch" : "lg"}
         variant={primary ? "primary" : "secondary"}
-        disabled={offline}
+        disabled={offline || !text}
         onResult={setFeedback}
         announce={false}
       />
@@ -944,21 +944,21 @@ export function WaitingStatus({
     return (
       <p className={styles.waiting} role="status">
         <Spinner size="md" />
-        {t("web.shell.connectStatus.waitingFor", { label })}
+        {t("web.agents.connectStatus.waitingFor", { label })}
       </p>
     );
   if (connection !== "expired") return null;
   return (
     <div className={styles.stack}>
       <p role="status">
-        {t("web.shell.connectStatus.notConnectedYet", { label })}
+        {t("web.agents.connectStatus.notConnectedYet", { label })}
       </p>
       <Button
         size={phone ? "touch" : "lg"}
         disabled={offline}
         onClick={onCheck}
       >
-        {t("web.shell.connectStatus.checkConnection")}
+        {t("web.agents.connectStatus.checkConnection")}
       </Button>
     </div>
   );

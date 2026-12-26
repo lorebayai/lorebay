@@ -754,7 +754,10 @@ function editorKey(id: string, { field }: NonNullable<SpaceSetting["edit"]>) {
             viewStateKey(value, Boolean(disabled)),
           ),
         );
-  return viewStateKey(id, field.kind, constraints);
+  // Keep an in-progress tool selection across delayed copy saves; remount other fields on server updates.
+  return id === "tool"
+    ? viewStateKey(id, field.kind, constraints)
+    : viewStateKey(id, field.kind, field.initial, constraints);
 }
 
 function Section({
