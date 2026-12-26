@@ -245,7 +245,7 @@ struct TaskLeads {
 pub async fn load_agent_list_facts<T, E>(
     state: &LibraryState,
     caller: &Caller,
-    prepare: impl AsyncFnOnce(&DatabaseTransaction) -> Result<(T, AgentListFactsRequest), E>,
+    prepare: impl AsyncFnOnce(&DatabaseTransaction, bool) -> Result<(T, AgentListFactsRequest), E>,
 ) -> Result<(T, AgentListFacts), E>
 where
     E: From<AgentListError> + From<CallerError> + From<anyhow::Error>,
@@ -259,14 +259,23 @@ where
                 .await
                 .map_err(AgentListError::from)?;
             let tx = handle.transaction();
+            let sees_open = state
+                .sees_open_spaces(tx, caller)
+                .await
+                .map_err(AgentListError::from)?;
             let now = stored_time(now_ms)
                 .map_err(AgentListError::from)?
                 .with_timezone(&Utc);
-            let (prepared, request) = prepare(tx).await?;
+            let (prepared, request) = prepare(tx, sees_open).await?;
             let db_now = live_database_now(tx).await.map_err(AgentListError::from)?;
-            let facts =
-                load_facts_in_tx((handle, state), caller, request, (now, db_now, claim_lease))
-                    .await?;
+            let facts = load_facts_in_tx(
+                (handle, state),
+                caller,
+                request,
+                (now, db_now, claim_lease),
+                sees_open,
+            )
+            .await?;
             Ok((prepared, facts))
         })
         .await
@@ -277,11 +286,12 @@ pub async fn findable_space_names(
     transaction: &DatabaseTransaction,
     (tenant, person): (&str, Uuid),
     ids: &[Uuid],
+    sees_open: bool,
 ) -> Result<HashMap<Uuid, (String, String)>, DbErr> {
     if ids.is_empty() {
         return Ok(HashMap::new());
     }
-    let mut catalog = load_space_catalog(transaction, tenant, person, None).await?;
+    let mut catalog = load_space_catalog(transaction, tenant, person, sees_open, None).await?;
     catalog
         .meta
         .retain(|id, _| ids.contains(id) && catalog.findable_ids.contains(id));
@@ -293,6 +303,7 @@ pub(super) async fn load_facts_in_tx(
     caller: &Caller,
     request: AgentListFactsRequest,
     snapshot: (DateTime<Utc>, DateTime<Utc>, Duration),
+    sees_open: bool,
 ) -> Result<AgentListFacts, AgentListError> {
     let tx = handle.transaction();
     let db_now = snapshot.1;
@@ -301,6 +312,7 @@ pub(super) async fn load_facts_in_tx(
         tx,
         &caller.tenant_id,
         reader_person_id,
+        sees_open,
         Some(state.settings().clone()),
     )
     .await?;
@@ -369,6 +381,7 @@ async fn load_space_catalog(
     tx: &DatabaseTransaction,
     tenant: &str,
     reader_id: Uuid,
+    sees_open: bool,
     settings: Option<LibrarySettings>,
 ) -> Result<SpaceCatalog, DbErr> {
     let spaces = SpaceRepository::builder()
@@ -409,7 +422,8 @@ async fn load_space_catalog(
         .by_spaces_and_account(&ids, &reader_id.to_string())
         .await?;
     let reader_ids: HashSet<Uuid> = reader_members.into_iter().map(|row| row.space_id).collect();
-    let findable_ids = load_findable_ids(tx, tenant, (reader_id, &reader_ids), open_ids).await?;
+    let findable_ids =
+        load_findable_ids(tx, tenant, (reader_id, &reader_ids), open_ids, sees_open).await?;
     Ok(SpaceCatalog {
         ids,
         active_ids,
@@ -426,6 +440,7 @@ async fn load_findable_ids(
     tenant: &str,
     (reader_id, reader_ids): (Uuid, &HashSet<Uuid>),
     open_ids: HashSet<Uuid>,
+    sees_open: bool,
 ) -> Result<HashSet<Uuid>, DbErr> {
     let reader = PersonRepository::builder()
         .connection(tx)
@@ -435,7 +450,7 @@ async fn load_findable_ids(
     // Reach finds every Open space, and never a Private one the reader isn't in.
     let mut findable = if reader.is_some_and(|person| person.reach) {
         open_ids
-    } else {
+    } else if sees_open {
         SpaceRepository::builder()
             .connection(tx)
             .build()
@@ -443,6 +458,8 @@ async fn load_findable_ids(
             .await?
             .into_iter()
             .collect()
+    } else {
+        HashSet::new()
     };
     findable.extend(reader_ids);
     Ok(findable)

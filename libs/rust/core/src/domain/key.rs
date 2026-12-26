@@ -12,6 +12,7 @@ pub(crate) enum ItemRef<'a> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum KeyKind {
     Check,
+    Decision,
     File,
     Goal,
     Knowledge,
@@ -38,6 +39,7 @@ impl KeyKind {
     pub(crate) const fn prefix(self) -> &'static str {
         match self {
             Self::Check => "C",
+            Self::Decision => "D",
             Self::File => "F",
             Self::Goal => "G",
             Self::Knowledge => "K",

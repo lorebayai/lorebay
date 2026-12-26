@@ -280,7 +280,7 @@ async fn assert_agent_access(f: &Fixture, agents: [&Caller; 2], live: &Space, ta
         include_resolved_requests: true,
         ..Default::default()
     };
-    let (_, facts) = load_agent_list_facts(&f.state, &f.person, async |_| {
+    let (_, facts) = load_agent_list_facts(&f.state, &f.person, async |_, _| {
         Ok::<_, anyhow::Error>(((), request))
     })
     .await
