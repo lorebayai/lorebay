@@ -15,8 +15,8 @@ use lorebay_core::{
     ask_approval, ask_question, cancel_task, change_task, decline_request, delete_task,
     finish_task, list_agent_waiting_requests, list_arrivals, list_feed, list_person_requests,
     list_waiting_requests, plan_task, read_agent_waiting, read_events, read_person_request,
-    read_request_notifications_in, read_task_outline, record_pickup_if_needed,
-    record_request_pickup, remove_agent, withdraw_person_request,
+    read_task_outline, record_pickup_if_needed, record_request_pickup, remove_agent,
+    withdraw_person_request,
 };
 use lorebay_database::begin_read;
 use lorebay_http::PageSizes;
@@ -34,8 +34,8 @@ use uuid::Uuid;
 use super::super::catch_up::{index_change_at, request_event};
 use super::super::declined_duplicates::RefuseReadTarget;
 use super::super::helpers::{
-    Fixture, Gates, SPACE, append, browser, change_space_member_role, new_task, target, title,
-    wait_for_events, with_postgres, with_sqlite,
+    Fixture, Gates, SPACE, append, browser, change_space_member_role, new_task, notification_reads,
+    page, target, title, wait_for_events, with_postgres, with_sqlite,
 };
 use super::writes::{member, person, proposal};
 use crate::agent_file_stores::support::FixedClock;
@@ -91,6 +91,17 @@ async fn check_notification_task_name(fixture: &Fixture) -> anyhow::Result<()> {
     assert_eq!((gone.target_key, gone.target_title), (None, None));
     assert_eq!(gone.missing_target, Some(TargetKind::Task));
     assert_eq!(gone.words, words);
+    let waiting = list_waiting_requests(
+        &fixture.state,
+        owner,
+        page(),
+        WaitingRequestFilters::default(),
+        None,
+    )
+    .await?;
+    assert!(waiting.items.iter().any(|item| {
+        item.id == asked.request.details.id && item.source_task_deleted && item.target.is_none()
+    }));
     Ok(())
 }
 
@@ -99,10 +110,7 @@ async fn notification_facts(
     reader: (&dyn CallerPolicy, &Caller),
     request_id: Uuid,
 ) -> anyhow::Result<Box<RequestNotificationFacts>> {
-    let tx = begin_read(&fixture.database).await?;
-    let mut reads =
-        read_request_notifications_in(&tx, reader, "https://example.com", &[request_id]).await?;
-    tx.commit().await?;
+    let mut reads = notification_reads(fixture, reader, &[request_id]).await?;
     match reads.remove(&request_id) {
         Some(RequestNotificationRead::Open(facts)) => Ok(facts),
         _ => anyhow::bail!("expected an open request"),
@@ -177,11 +185,9 @@ async fn assert_identical_question_reads(
         .await
         .unwrap();
     assert_eq!(matched, HashSet::from([(second, person_id)]));
-    let read = lorebay_core::request_notifications_in(
-        &fixture.database,
-        "https://lorebay.example",
-        tenant_id,
-        person_id,
+    let read = notification_reads(
+        fixture,
+        (&AllowAll, &fixture.person),
         &[first, second, different, answered],
     )
     .await
@@ -1412,14 +1418,7 @@ async fn assert_expired_notification(
     id: &str,
 ) -> anyhow::Result<()> {
     let request_id = Uuid::parse_str(id)?;
-    let notifications = lorebay_core::request_notifications_in(
-        &fixture.database,
-        "https://lorebay.example",
-        Uuid::parse_str(&holder.tenant_id)?,
-        Uuid::parse_str(holder.person_id())?,
-        &[request_id],
-    )
-    .await?;
+    let notifications = notification_reads(fixture, (&AllowAll, holder), &[request_id]).await?;
     assert_eq!(
         notifications.get(&request_id),
         Some(&lorebay_core::RequestNotificationRead::Closed)
@@ -1818,7 +1817,7 @@ async fn org_departure_handoffs(
     state: &lorebay_core::LibraryState,
     holder: &Caller,
 ) -> anyhow::Result<u64> {
-    let transaction = lorebay_database::begin_read(&fixture.database).await?;
+    let transaction = begin_read(&fixture.database).await?;
     let preview = lorebay_core::preview_person_departure(
         state,
         &transaction,

@@ -352,7 +352,7 @@ pub struct RequestFacts {
     /// The current title if the recipient may read it.
     pub target_title: Option<String>,
     /// A target removed since the request was written.
-    #[builder(default)]
+    #[builder(default = None)]
     pub missing_target: Option<TargetKind>,
     /// The asker's own words; for an Achievement request, the wordings of the goal's checks.
     pub words: String,

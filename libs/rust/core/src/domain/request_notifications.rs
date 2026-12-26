@@ -1,5 +1,6 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+use anyhow::Result;
 use chrono::{DateTime, Utc};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{
@@ -12,7 +13,7 @@ use uuid::Uuid;
 
 use super::goals::AchievementValues;
 use super::key::{KeyKind, format_key};
-use super::live::{ReadRecord, readable_live_tasks_by_policy, readable_records_by_policy};
+use super::live::{readable_live_goals, readable_live_tasks_by_policy};
 use super::notification_reads::namespace_slugs_in;
 use super::person_request_list::{AchievementWords, join_approval_action};
 use super::request_ask::{inbox_destination, inbox_with_request};
@@ -23,7 +24,8 @@ use crate::entity::{
     space_slug as spslug, space_task as stask,
 };
 use crate::repository::{
-    GoalRepository, PersonRequestRepository, WaitingRequestRepository, WaitingSelection,
+    GoalRepository, PersonRequestRepository, TaskRepository, WaitingRequestRepository,
+    WaitingSelection,
 };
 use crate::{Caller, CallerPolicy, HostTarget, TargetKind};
 
@@ -60,7 +62,7 @@ pub struct RequestNotificationFacts {
     /// A title the reader may see, or the request's Host target label.
     pub target_title: Option<String>,
     /// A target removed since the request was written.
-    #[builder(default)]
+    #[builder(default = None)]
     pub missing_target: Option<TargetKind>,
     pub blocking_since: Option<DateTime<Utc>>,
     pub waiting_since: DateTime<Utc>,
@@ -93,7 +95,6 @@ struct OpenContext<'a> {
 }
 
 type TargetNames = HashMap<Uuid, (i64, Option<String>)>;
-type TargetReader<'a> = (&'a DatabaseTransaction, &'a dyn CallerPolicy, &'a Caller);
 
 /// Returns the `(request_id, person_id)` pairs whose question is identical to one of their
 /// earlier open questions waiting on that person.
@@ -155,55 +156,29 @@ fn as_pending(row: &mut spr::Model, pending: &HashMap<Uuid, Option<Uuid>>) -> bo
     true
 }
 
-/// Reads current request facts without task or goal titles.
-pub async fn request_notifications_in(
-    c: &impl ConnectionTrait,
-    web_base: &str,
-    tenant_id: Uuid,
-    person_id: Uuid,
-    request_ids: &[Uuid],
-) -> Result<HashMap<Uuid, RequestNotificationRead>, DbErr> {
-    request_notifications_on(c, web_base, (tenant_id, person_id), request_ids, None).await
-}
-
 /// Reads current request facts and titles the recipient may read.
-pub async fn read_request_notifications_in(
+pub async fn request_notifications_in(
     tx: &DatabaseTransaction,
-    (policy, caller): (&dyn CallerPolicy, &Caller),
+    reader: (&dyn CallerPolicy, &Caller),
     web_base: &str,
     request_ids: &[Uuid],
-) -> anyhow::Result<HashMap<Uuid, RequestNotificationRead>> {
-    let recipient = (caller.tenant_id.parse()?, caller.person_id().parse()?);
-    Ok(request_notifications_on(
-        tx,
-        web_base,
-        recipient,
-        request_ids,
-        Some((tx, policy, caller)),
-    )
-    .await?)
-}
-
-async fn request_notifications_on(
-    c: &impl ConnectionTrait,
-    web_base: &str,
-    (tenant_id, person_id): (Uuid, Uuid),
-    request_ids: &[Uuid],
-    reader: Option<TargetReader<'_>>,
-) -> Result<HashMap<Uuid, RequestNotificationRead>, DbErr> {
+) -> Result<HashMap<Uuid, RequestNotificationRead>> {
     let ids = unique_ids(request_ids);
     if ids.is_empty() {
         return Ok(HashMap::new());
     }
-    let now = super::live_database_now(c).await?;
-    let repo = PersonRequestRepository::builder().connection(c).build();
+    let (_, caller) = reader;
+    let tenant_id = caller.tenant_id.parse::<Uuid>()?;
+    let person_id = caller.person_id().parse::<Uuid>()?;
+    let now = super::live_database_now(tx).await?;
+    let repo = PersonRequestRepository::builder().connection(tx).build();
     let mut out = HashMap::new();
     let mut open = Vec::new();
     for chunk in ids.chunks(READ_BATCH) {
         let rows = spr::Entity::find()
             .filter(spr::Column::TenantId.eq(tenant_id))
             .filter(spr::Column::Id.is_in(chunk.iter().copied()))
-            .all(c)
+            .all(tx)
             .await?;
         let pending: HashMap<_, _> = repo.pending_ids_at(chunk, now).await?.into_iter().collect();
         for mut row in rows {
@@ -218,7 +193,7 @@ async fn request_notifications_on(
         return Ok(out);
     }
     let context =
-        load_open_context(c, web_base, (tenant_id, person_id), &open, (now, reader)).await?;
+        load_open_context(tx, web_base, (tenant_id, person_id), &open, (now, reader)).await?;
     for row in open {
         if let Some(facts) = build_open_facts(&row, &context) {
             out.insert(row.id, RequestNotificationRead::Open(Box::new(facts)));
@@ -254,24 +229,22 @@ pub async fn waiting_agent_sponsors_in(
 }
 
 async fn load_open_context<'a>(
-    c: &impl ConnectionTrait,
+    tx: &DatabaseTransaction,
     web_base: &'a str,
     (tenant_id, person_id): (Uuid, Uuid),
     open: &[spr::Model],
-    (now, reader): (DateTime<Utc>, Option<TargetReader<'_>>),
-) -> Result<OpenContext<'a>, DbErr> {
-    let namespace_slug = namespace_slugs_in(c, &[tenant_id])
+    (now, reader): (DateTime<Utc>, (&dyn CallerPolicy, &Caller)),
+) -> Result<OpenContext<'a>> {
+    let namespace_slug = namespace_slugs_in(tx, &[tenant_id])
         .await?
         .remove(&tenant_id);
-    let tasks = load_task_targets(c, tenant_id, open).await?;
-    let goals = load_goal_targets(c, open).await?;
-    let (tasks, goals) = target_names(tasks, goals, reader)
-        .await
-        .map_err(|error| DbErr::Custom(error.to_string()))?;
-    let assignments = load_assignments(c, tenant_id, person_id, open).await?;
-    let space_slugs = load_space_slugs(c, tenant_id, open).await?;
-    let (space_names, agent_names) = load_join_names(c, (tenant_id, person_id), open).await?;
-    let identical_counts = load_identical_counts(c, tenant_id, person_id, open, now).await?;
+    let tasks = load_task_targets(tx, tenant_id, open).await?;
+    let goals = load_goal_targets(tx, open).await?;
+    let (tasks, goals) = target_names(tx, reader, tasks, goals).await?;
+    let assignments = load_assignments(tx, tenant_id, person_id, open).await?;
+    let space_slugs = load_space_slugs(tx, tenant_id, open).await?;
+    let (space_names, agent_names) = load_join_names(tx, (tenant_id, person_id), open).await?;
+    let identical_counts = load_identical_counts(tx, tenant_id, person_id, open, now).await?;
     Ok(OpenContext {
         web_base,
         tenant_id: tenant_id.to_string(),
@@ -298,62 +271,43 @@ async fn load_task_targets(
         .filter(|row| matches!(row.kind.as_str(), "question" | "approval" | "result"))
         .filter_map(|row| row.from_task_id)
         .collect();
-    let mut tasks = Vec::new();
-    for chunk in unique_ids(&task_ids).chunks(READ_BATCH) {
-        let rows = stask::Entity::find()
-            .filter(stask::Column::TenantId.eq(tenant_id))
-            .filter(stask::Column::Id.is_in(chunk.iter().copied()))
-            .all(c)
-            .await?;
-        tasks.extend(rows);
-    }
+    let mut tasks = TaskRepository::builder()
+        .connection(c)
+        .build()
+        .by_ids(&task_ids)
+        .await?;
+    tasks.retain(|task| task.tenant_id == tenant_id);
     Ok(tasks)
 }
 
 async fn target_names(
+    tx: &DatabaseTransaction,
+    (policy, caller): (&dyn CallerPolicy, &Caller),
     tasks: Vec<stask::Model>,
     goals: Vec<space_goal::Model>,
-    reader: Option<TargetReader<'_>>,
-) -> anyhow::Result<(TargetNames, TargetNames)> {
-    let (readable_tasks, readable_goals) = match reader {
-        Some((tx, policy, caller)) if !tasks.is_empty() || !goals.is_empty() => {
-            let spaces: Vec<_> = tasks
-                .iter()
-                .map(|task| task.space_id)
-                .chain(goals.iter().map(|goal| goal.space_id))
-                .collect::<BTreeSet<_>>()
-                .into_iter()
-                .collect();
-            let roles = readable_space_roles(tx, caller, &spaces).await?;
-            let candidates: Vec<_> = tasks
-                .iter()
-                .filter(|task| roles.contains_key(&task.space_id))
-                .cloned()
-                .collect();
-            let readable_tasks =
-                readable_live_tasks_by_policy(policy, tx, Some(caller), &candidates).await?;
-            let goals = goals
-                .iter()
-                .filter(|goal| roles.contains_key(&goal.space_id))
-                .map(|goal| ReadRecord {
-                    tenant_id: goal.tenant_id,
-                    space_id: goal.space_id,
-                    id: goal.id,
-                    target_id: goal.id.to_string(),
-                })
-                .collect();
-            let readable_goals = readable_records_by_policy(
-                policy,
-                tx,
-                Some(caller),
-                ("get_goal", TargetKind::Goal),
-                goals,
-            )
-            .await?;
-            (readable_tasks, readable_goals)
-        }
-        _ => (HashSet::new(), HashSet::new()),
-    };
+) -> Result<(TargetNames, TargetNames)> {
+    if tasks.is_empty() && goals.is_empty() {
+        return Ok((HashMap::new(), HashMap::new()));
+    }
+    let spaces: Vec<_> = tasks
+        .iter()
+        .map(|task| task.space_id)
+        .chain(goals.iter().map(|goal| goal.space_id))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let roles = readable_space_roles(tx, caller, &spaces).await?;
+    let candidates: Vec<_> = tasks
+        .iter()
+        .filter(|task| roles.contains_key(&task.space_id))
+        .cloned()
+        .collect();
+    let readable_tasks =
+        readable_live_tasks_by_policy(policy, tx, Some(caller), &candidates).await?;
+    let candidates = goals
+        .iter()
+        .filter(|goal| roles.contains_key(&goal.space_id));
+    let readable_goals = readable_live_goals(policy, tx, Some(caller), candidates).await?;
     let tasks = tasks.into_iter().map(|task| {
         let readable = readable_tasks.contains(&task.id);
         (task.id, (task.number, readable.then_some(task.title)))
