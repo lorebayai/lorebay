@@ -725,7 +725,7 @@ async fn member_add_space(
         return Err(SpaceAccessError::Archived { space: space.name }.into());
     }
     if let Some(hold) = space_hold_at(tx, &space).await? {
-        return Err(hold.refusal().into());
+        return Err(hold.refusal(handle.catalogs()).into());
     }
     let grant = role.map_or_else(|| stored_joining_role(&space.joining_role), Ok)?;
     check_space_member_add_role(caller_role, stored_adders(&space.adders)?, grant)?;
@@ -1926,7 +1926,7 @@ async fn mutation_target(
         && target.account_id.to_string() == caller.person_id()
         && let Some(hold) = space_hold_at(transaction, &space).await?
     {
-        return Err(hold.refusal().into());
+        return Err(hold.refusal(&write.state().settings().catalogs).into());
     }
     keep_an_owner(transaction, &caller.tenant_id, &target, role).await?;
     Ok((target, account, space_name))
@@ -2144,7 +2144,7 @@ async fn read_agent_member_target(
                     return Err(SpaceAccessError::Archived { space: space.name }.into());
                 }
                 if let Some(hold) = space_hold_at(tx, &space).await? {
-                    return Err(hold.refusal().into());
+                    return Err(hold.refusal(handle.catalogs()).into());
                 }
                 validate_agent_member_target(target)?;
                 let people = PersonRepository::builder().connection(tx).build();

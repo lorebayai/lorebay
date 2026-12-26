@@ -696,13 +696,12 @@ export function useTaskCancel(
   const [open, setOpen] = useState(false);
   const [answer, setAnswer] = useState<{
     pending: boolean;
-    preview?: string;
     error?: string;
     refused?: boolean;
   }>();
-  const attempt = useRef<
-    { reason: string; confirm: boolean; key: string } | undefined
-  >(undefined);
+  const attempt = useRef<{ reason: string; key: string } | undefined>(
+    undefined,
+  );
   const pending = useRef(false);
   // An answer needs the dialog, even after the reader may no longer cancel.
   const held = open && answer !== undefined;
@@ -711,15 +710,10 @@ export function useTaskCancel(
   async function onCancel(typed: string) {
     if (pending.current) return;
     pending.current = true;
-    const preview = answer?.preview;
-    const confirm = preview !== undefined;
-    setAnswer({ pending: true, preview });
+    setAnswer({ pending: true });
     const reason = oneLine(typed);
-    if (
-      attempt.current?.reason !== reason ||
-      attempt.current.confirm !== confirm
-    )
-      attempt.current = { reason, confirm, key: newIdempotencyKey() };
+    if (attempt.current?.reason !== reason)
+      attempt.current = { reason, key: newIdempotencyKey() };
     const { key } = attempt.current;
     const { namespace, space, task } = source;
     try {
@@ -729,37 +723,31 @@ export function useTaskCancel(
           space,
           task,
           reason,
-          ...(confirm && { confirm }),
           idempotencyKey: key,
         }),
       );
       if (result.ok) {
         attempt.current = undefined;
-        if (result.value.kind === "preview") {
-          setAnswer({ pending: false, preview: result.value.words });
-          return;
-        }
         setOpen(false);
-        onAnswer(result.value.task);
+        onAnswer(result.value);
         return;
       }
       const error = result.detail ?? "Lorebay couldn’t cancel this task.";
       // Without an answer the task may be canceled, so a retry repeats the same call.
       if (result.code === "unavailable") {
-        setAnswer({ pending: false, preview, error });
+        setAnswer({ pending: false, error });
         return;
       }
       attempt.current = undefined;
       const refused = stateRefusals.has(result.code);
       setAnswer({
         pending: false,
-        ...(refused && preview !== undefined && { preview }),
         error,
         refused,
       });
       onAnswer();
     } catch (error) {
-      setAnswer({ pending: false, preview, error: cancelUnavailable });
+      setAnswer({ pending: false, error: cancelUnavailable });
       throw error;
     } finally {
       pending.current = false;
@@ -770,7 +758,6 @@ export function useTaskCancel(
     open,
     held,
     pending: answer?.pending ?? false,
-    preview: answer?.preview,
     error: answer?.error,
     refused: answer?.refused,
     setOpen: (next: boolean) => {
@@ -778,7 +765,7 @@ export function useTaskCancel(
       // A closing dialog still shows its last answer, so only opening clears it.
       if (next) setAnswer(undefined);
       // Without an answer the task may be canceled.
-      else if (attempt.current?.confirm) onAnswer();
+      else if (attempt.current) onAnswer();
     },
     onCancel: (reason: string) => {
       void onCancel(reason);

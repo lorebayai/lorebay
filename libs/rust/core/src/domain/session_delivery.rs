@@ -653,7 +653,7 @@ async fn build_fast_path_start(
     let part5 = build_space_part5_in_transaction(
         tx,
         state.settings(),
-        authorized.identity(tx).await?,
+        authorized.identity(handle).await?,
         personal_context,
     )
     .await?;
@@ -884,7 +884,7 @@ async fn build_delivery_result(
     let mut part5 = build_space_part5_in_transaction(
         tx,
         state.settings(),
-        authorized.identity(tx).await?,
+        authorized.identity(read_handle).await?,
         personal_context,
     )
     .await?;

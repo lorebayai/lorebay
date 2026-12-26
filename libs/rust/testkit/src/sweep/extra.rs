@@ -126,6 +126,7 @@ pub async fn metadata(
 ) -> Result<()> {
     for path in [
         "/v1/discovery",
+        "/v1/skill",
         "/v1/openapi.json",
         "/openapi.json",
         "/healthz",

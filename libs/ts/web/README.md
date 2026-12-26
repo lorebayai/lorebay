@@ -86,6 +86,7 @@ What people read comes from ICU MessageFormat catalogs, `messages/<locale>/<area
 
 | Area | Its folders and files under `src/` |
 | --- | --- |
+| `requestStepUp` | `views/spaces/requests/step-up/` and by name `request-step-up*` |
 | the folder's name | `views/{home,agents,people,account}/`, `views/spaces/<area>/`; in `@lorebay/ui`, `{primitives,patterns,blocks,brand,marketing}/`, `blocks/account/` included, and `product/<area>/` |
 | `account` | `views/agents/joining/{consent-view,org-pick}`, `next/auth/`, and by name `account*`, `auth*`, `cli-code*`, `consent*`, `forgot-password*`, `new-password*`, `second-step*`, `use-second-step*`, `settings*`, `personal*`, `sign-*`, `setup-link*`, `unsubscribe*`, `link-notice*`, `notice-change*` |
 | `agents`, `connectAi` | by name `agent*`, `my-agents*`, `connector*`, `use-agent*`, `use-join*`; `connectAi`: `join-tools*`, `connect-ai*` |

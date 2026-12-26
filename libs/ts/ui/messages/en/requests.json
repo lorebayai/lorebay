@@ -56,6 +56,8 @@
   },
   "answerOptions": {
     "ownAnswer": "Write my own answer",
+    "writeAnswer": "Write an answer",
+    "writeAnswerPlaceholder": "Write your answer",
     "answered": "Answered",
     "ownAnswerPlaceholder": "Tell \u2068{asker}\u2069 what to do instead",
     "ownAnswerPlaceholderFallback": "Tell them what to do instead",

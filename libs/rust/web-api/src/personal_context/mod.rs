@@ -1,11 +1,11 @@
 use std::collections::BTreeMap;
 
 use axum::extract::State;
-use axum::http::{HeaderValue, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware::map_response;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use axum::{Json, Router};
+use axum::{Extension, Json, Router};
 use lorebay_core::{
     ApprovePersonalContextProposalResult, DecidePersonalContextProposalInput,
     DeclinePersonalContextProposalResult, DeletePersonalContextInput, DeletePersonalContextResult,
@@ -13,13 +13,14 @@ use lorebay_core::{
     ProposePersonalContextResult, SetPersonalContextInput, SetPersonalContextResult, WriteCall,
     WriteOperation, Written, approve_personal_context_proposal,
     authorize_personal_context_propose_repeat, decline_personal_context_proposal,
-    delete_personal_context, get_personal_context_with_selectors,
+    delete_personal_context, get_personal_context_with_selectors, personal_context_disclosure,
     personal_context_summary_warnings_in, propose_knowledge_from_personal_context,
     propose_personal_context, read_space, read_submitted_person_requests, set_personal_context,
     validate_propose_knowledge_selectors, write_once,
 };
 use lorebay_http::{
-    IdempotencyItem, IdempotencyKey, RecordedOutcome, WriteOutcome, idempotency_layer, malformed,
+    IdempotencyItem, IdempotencyKey, RecordedOutcome, RequestLanguage, WriteOutcome,
+    idempotency_layer, malformed,
 };
 use lorebay_messages::message;
 use lorebay_problem::ProblemDocument;
@@ -94,6 +95,16 @@ async fn private_no_store(mut response: Response) -> Response {
     );
     response.headers_mut().remove(header::ETAG);
     response
+}
+
+fn disclosure_words(language: Option<Extension<RequestLanguage>>) -> (HeaderMap, String) {
+    let language = language.map_or_else(
+        || RequestLanguage::builder().asked(None).build(),
+        |Extension(language)| language,
+    );
+    let mut headers = HeaderMap::new();
+    language.apply(&mut headers);
+    (headers, personal_context_disclosure(language.locale()))
 }
 
 fn selectors(query: &BTreeMap<String, String>, other: &BTreeMap<String, Value>) -> Vec<String> {
@@ -174,12 +185,15 @@ pub(crate) async fn read<S: WebApiState>(
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<SpacePath>,
     ApiQuery(query): ApiQuery<BTreeMap<String, String>>,
-) -> Result<Json<PersonalContextResponse>, ApiProblem> {
+    language: Option<Extension<RequestLanguage>>,
+) -> Result<(HeaderMap, Json<PersonalContextResponse>), ApiProblem> {
     let selectors: Vec<String> = query.keys().cloned().collect();
-    let result =
+    let mut result =
         get_personal_context_with_selectors(state.library(), &caller, &path.space, &selectors)
             .await?;
-    Ok(Json(PersonalContextResponse::from(result)))
+    let (headers, disclosure) = disclosure_words(language);
+    result.disclosure = disclosure;
+    Ok((headers, Json(PersonalContextResponse::from(result))))
 }
 
 #[utoipa::path(
@@ -415,6 +429,7 @@ pub(crate) async fn propose<S: WebApiState>(
     ApiQuery(query): ApiQuery<BTreeMap<String, String>>,
     key: Option<IdempotencyKey>,
     item: Option<IdempotencyItem>,
+    language: Option<Extension<RequestLanguage>>,
     ApiJson(request): ApiJson<ProposeRequest, PERSONAL_CONTEXT_BODY_MAX_BYTES>,
 ) -> Result<Response, ApiProblem> {
     refuse_item(item)?;
@@ -452,11 +467,16 @@ pub(crate) async fn propose<S: WebApiState>(
     })
     .await?
     {
-        Written::First(result) => Ok((
-            StatusCode::CREATED,
-            Json(ProposePersonalContextResponse::from(result)),
-        )
-            .into_response()),
+        Written::First(mut result) => {
+            let (headers, disclosure) = disclosure_words(language);
+            result.disclosure = disclosure;
+            Ok((
+                StatusCode::CREATED,
+                headers,
+                Json(ProposePersonalContextResponse::from(result)),
+            )
+                .into_response())
+        }
         Written::Repeated(outcome) => Ok(receipt(outcome)),
     }
 }

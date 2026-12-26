@@ -771,7 +771,11 @@ function JoinSkillLink({
 }) {
   const base = useContext(FrameWebBase);
   const shared = allowedRouteHref(base, navigation, href);
-  const destination = shared ?? externalWebHref(base, href);
+  const destination =
+    shared ??
+    (href === URL.parse("/v1/skill", base)?.href
+      ? href
+      : externalWebHref(base, href));
   return (
     destination && (
       <Link
@@ -957,7 +961,7 @@ export function AddressStep({
         onCopied={onConnectStart}
       />
       <p>When your browser opens, sign in and press Connect.</p>
-      {tool.skillHref && (
+      {tool.skillHref && isReleased("web", navigation.released) && (
         <p>
           If your tool can use skills, also add{" "}
           <JoinSkillLink href={tool.skillHref} navigation={navigation}>

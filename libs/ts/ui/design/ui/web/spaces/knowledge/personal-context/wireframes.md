@@ -23,7 +23,7 @@ Stories in Storybook, under Landing page
 
 ## No saved text
 
-One muted sentence, and Edit to write the first text.
+One muted sentence, and Add Personal context to write the first text.
 
 Stories in Storybook
 

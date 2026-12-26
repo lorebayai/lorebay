@@ -93,6 +93,11 @@ pub async fn read(server: &Server, tokens: &Value, key: &str) -> Value {
     task
 }
 
+pub fn without_next_chat_hint(mut task: Value) -> Value {
+    task.as_object_mut().unwrap().remove("hears_next_chat");
+    task
+}
+
 pub async fn outline(server: &Server, tokens: &Value, key: &str) -> Value {
     list_page(
         server,
@@ -323,6 +328,7 @@ pub async fn assert_task_paths(server: &Server, callers: &[&Value], expected: &V
     ]
     .into_iter()
     .collect();
+    let expected = without_next_chat_hint(expected.clone());
     for caller in callers {
         for &space in &spaces {
             for task in [
@@ -330,7 +336,10 @@ pub async fn assert_task_paths(server: &Server, callers: &[&Value], expected: &V
                 expected["task_id"].as_str().unwrap(),
             ] {
                 let path = format!("{}/tasks/{task}", namespace_space_path(space));
-                assert_eq!(&list_page(server, caller, &path, &[]).await, expected);
+                assert_eq!(
+                    without_next_chat_hint(list_page(server, caller, &path, &[]).await),
+                    expected
+                );
             }
         }
     }

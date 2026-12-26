@@ -461,7 +461,7 @@ impl<'a> Search<'a> {
         let spaces = SpaceRepository::builder()
             .connection(self.handle.transaction())
             .build()
-            .identities(&self.caller.tenant_id, &space_ids)
+            .identities(&self.caller.tenant_id, &space_ids, self.handle.catalogs())
             .await?;
         Ok(candidates
             .iter()

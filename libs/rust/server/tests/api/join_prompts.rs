@@ -31,6 +31,29 @@ async fn get_account_join_prompt_asks_for_first_space_with_namespace_id() {
         assert_eq!(answer["connected_tool"], Value::Null);
     }
 
+    let discovery = json_call(internal, ("GET", "/v1/discovery"), &alice, Value::Null, 200).await;
+    let other = json_call(
+        internal,
+        ("GET", &format!("{ACCOUNT_PROMPT}?tool=other")),
+        &alice,
+        Value::Null,
+        200,
+    )
+    .await;
+    let step = other["connect_step"].as_str().unwrap();
+    let expected = format!(
+        "{}/v1/skill",
+        discovery["bases"]["api"]
+            .as_str()
+            .unwrap()
+            .trim_end_matches('/')
+    );
+    assert!(step.contains(&expected), "{step}");
+    assert!(
+        !step.contains("github.com/lorebayai/lorebay/tree/"),
+        "{step}"
+    );
+
     serving.abort();
     let _ = serving.await;
     fixture.close().await;

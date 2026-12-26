@@ -1156,6 +1156,11 @@ pub(crate) struct ClaimTaskRequest {
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct TaskResponse {
     waiting_requests: Vec<TaskWaitingRequestResponse>,
+    /// True for the sponsor when the task's agent signs in only for private chats.
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    hears_next_chat: Option<bool>,
     #[schema(required = true)]
     offer: Option<TaskOfferResponse>,
     space: TaskSpaceResponse,
@@ -2901,8 +2906,7 @@ pub(crate) async fn read<S: WebApiState>(
         include,
     )
     .await?;
-    record_task_opening_if_needed(state.library(), &caller, &task, opening).await?;
-    Ok(Json(task.try_into()?))
+    read_response(&state, &caller, task, opening).await
 }
 
 #[utoipa::path(
@@ -2939,8 +2943,27 @@ pub(crate) async fn read_by_id<S: WebApiState>(
 ) -> Result<Json<TaskResponse>, ApiProblem> {
     let (include, opening) = read_arguments(&state, &caller, (page, query))?;
     let task = read_task_by_id(state.library(), &caller, path.task.expose(), include).await?;
-    record_task_opening_if_needed(state.library(), &caller, &task, opening).await?;
-    Ok(Json(task.try_into()?))
+    read_response(&state, &caller, task, opening).await
+}
+
+async fn read_response(
+    state: &impl WebApiState,
+    caller: &Caller,
+    read: TaskRead,
+    opening: Option<Uuid>,
+) -> Result<Json<TaskResponse>, ApiProblem> {
+    let mut hears_next_chat = None;
+    if caller.person().is_ok()
+        && caller.person_id() == read.task.person_id
+        && let Some(agent_id) = read.task.agent_id.as_deref()
+        && state.agent_hears_next_chat(caller, agent_id).await?
+    {
+        hears_next_chat = Some(true);
+    }
+    record_task_opening_if_needed(state.library(), caller, &read, opening).await?;
+    let mut response = TaskResponse::try_from(read)?;
+    response.hears_next_chat = hears_next_chat;
+    Ok(Json(response))
 }
 
 #[utoipa::path(

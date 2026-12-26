@@ -166,7 +166,7 @@ export function RequestStepUpClient({
               ? {
                   refusal: {
                     code: "changed",
-                    detail: t("web.requests.stepUp.revisedNotice"),
+                    detail: t("web.requestStepUp.dialog.revisedNotice"),
                   },
                 }
               : {}),
@@ -193,7 +193,7 @@ export function RequestStepUpClient({
       mode,
       refusal: {
         code: "not_recorded",
-        detail: t("web.requests.stepUp.approveUnavailable", {
+        detail: t("web.requestStepUp.dialog.approveUnavailable", {
           brand: t("brand"),
         }),
       },
@@ -235,7 +235,7 @@ export function RequestStepUpClient({
               pending: true,
               refusal: {
                 code: "refresh_failed",
-                detail: t("web.requests.stepUp.refreshUnavailable"),
+                detail: t("web.requestStepUp.dialog.refreshUnavailable"),
               },
             }));
             return;
@@ -338,8 +338,10 @@ export function RequestStepUpClient({
       }
       const fallback =
         resumed && unknownOutcome
-          ? t("web.requests.stepUp.approveUnknown", { brand: t("brand") })
-          : t("web.requests.stepUp.approveUnavailable", { brand: t("brand") });
+          ? t("web.requestStepUp.dialog.approveUnknown", { brand: t("brand") })
+          : t("web.requestStepUp.dialog.approveUnavailable", {
+              brand: t("brand"),
+            });
       updateCard(changeId, (state) => ({
         ...state,
         pending: false,
@@ -413,7 +415,7 @@ export function RequestStepUpClient({
             code: outcome.code,
             detail:
               outcome.detail ??
-              t("web.requests.stepUp.approveUnavailable", {
+              t("web.requestStepUp.dialog.approveUnavailable", {
                 brand: t("brand"),
               }),
             retryAtLabel: outcome.retryAtLabel,
@@ -435,7 +437,8 @@ export function RequestStepUpClient({
           refusal: {
             code: "refresh_failed",
             detail:
-              outcome.detail ?? t("web.requests.stepUp.refreshUnavailable"),
+              outcome.detail ??
+              t("web.requestStepUp.dialog.refreshUnavailable"),
           },
         }));
         return;
@@ -492,7 +495,9 @@ export function RequestStepUpClient({
           code: result.code,
           detail:
             refusalText(t, result) ??
-            t("web.requests.stepUp.declineUnavailable", { brand: t("brand") }),
+            t("web.requestStepUp.dialog.declineUnavailable", {
+              brand: t("brand"),
+            }),
         },
       }));
       return;
@@ -510,7 +515,9 @@ export function RequestStepUpClient({
               detail: outcome.detail,
               messageKey: outcome.messageKey,
             }) ??
-            t("web.requests.stepUp.declineUnavailable", { brand: t("brand") }),
+            t("web.requestStepUp.dialog.declineUnavailable", {
+              brand: t("brand"),
+            }),
         }));
         return;
       case "changed":
@@ -526,7 +533,8 @@ export function RequestStepUpClient({
           refusal: {
             code: "refresh_failed",
             detail:
-              outcome.detail ?? t("web.requests.stepUp.refreshUnavailable"),
+              outcome.detail ??
+              t("web.requestStepUp.dialog.refreshUnavailable"),
           },
         }));
         return;
@@ -775,9 +783,9 @@ export function RequestStepUpLost({
       outside="decision"
       note={
         note === "other_account"
-          ? t("web.requests.stepUp.signInOtherAccount")
+          ? t("web.requestStepUp.dialog.signInOtherAccount")
           : note === "other_account_sent"
-            ? t("web.requests.stepUp.signInOtherAccountSent")
+            ? t("web.requestStepUp.dialog.signInOtherAccountSent")
             : undefined
       }
     />
