@@ -11,7 +11,9 @@ use uuid::Uuid;
 
 use super::change::goal_key;
 use super::confirmation::{self, ConfirmEvidence, StandingCheck, Touched};
-use super::finish::{Ending, PreviewCase, end_goal, ending_preview_lines};
+use super::finish::{
+    Ending, PreviewCase, end_goal, ending_preview_lines, lock_open_with_descendants,
+};
 use super::health;
 use super::input::invalid;
 use super::pursuit::{PursuitTarget, latest_row, pursuer_name, update_goal};
@@ -140,11 +142,7 @@ pub async fn confirm_goal(
     }
     // Tasks lock before the request, as every writer of the goal takes them.
     let open = if input.confirm {
-        TaskRepository::builder()
-            .connection(write.transaction())
-            .build()
-            .lock_open_under_goal(row.id)
-            .await?
+        lock_open_with_descendants(write.transaction(), row.id).await?
     } else {
         Vec::new()
     };

@@ -1197,31 +1197,7 @@ async fn open_ask(
     let space_id = authorized.space.id.to_string();
     let recipient = resolve_recipient(write.transaction(), caller, &space_id, to).await?;
     let (goal, task) = if let Some(task) = task {
-        let task = resolve_task(
-            write.transaction(),
-            caller,
-            Some(&authorized.space),
-            task.expose(),
-        )
-        .await?
-        .filter(|task| task.space_id == authorized.space.id)
-        .ok_or(TaskAccessError::NotFound)?;
-        // Goal before task matches drop_goal's lock order.
-        let goal = if let Some(goal_id) = task.goal_id {
-            GoalRepository::builder()
-                .connection(write.transaction())
-                .build()
-                .share_by_id(goal_id)
-                .await?
-        } else {
-            None
-        };
-        let locked = TaskRepository::builder()
-            .connection(write.transaction())
-            .build()
-            .lock_by_id_with(&task.id.to_string(), LockType::NoKeyUpdate)
-            .await?;
-        (goal, locked)
+        lock_ask_task_and_goal(write.transaction(), caller, &authorized.space, task).await?
     } else {
         (None, None)
     };
@@ -1232,6 +1208,42 @@ async fn open_ask(
     )
     .await?;
     Ok((authorized, recipient, goal, task))
+}
+
+async fn lock_ask_task_and_goal(
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    space: &space::Model,
+    task: &Secret<String>,
+) -> Result<(Option<space_goal::Model>, Option<space_task::Model>), PersonRequestError> {
+    let mut observed = resolve_task(tx, caller, Some(space), task.expose())
+        .await?
+        .filter(|task| task.space_id == space.id)
+        .ok_or(TaskAccessError::NotFound)?;
+    for _ in 0..4 {
+        // Goal before task matches drop_goal's lock order.
+        let goal = if let Some(goal_id) = observed.goal_id {
+            GoalRepository::builder()
+                .connection(tx)
+                .build()
+                .share_by_id(goal_id)
+                .await?
+        } else {
+            None
+        };
+        let locked = TaskRepository::builder()
+            .connection(tx)
+            .build()
+            .lock_by_id_with(&observed.id.to_string(), LockType::NoKeyUpdate)
+            .await?;
+        match locked {
+            Some(row) if row.goal_id != observed.goal_id => observed = row,
+            locked => return Ok((goal, locked)),
+        }
+    }
+    Err(PersonRequestError::Internal(anyhow::anyhow!(
+        "Task goal changed concurrently while locking"
+    )))
 }
 
 async fn opening(

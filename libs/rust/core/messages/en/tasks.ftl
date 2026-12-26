@@ -71,7 +71,7 @@ core-validation-failed-review-done-only = Ask for review only when finishing a t
 core-validation-failed-review-false-reviewer = Do not set review to false when naming a reviewer.
 core-validation-failed-reviewer = Name an active Owner, Admin, or Contributor in this space.
 core-validation-failed-single-line = Must be a single line.
-core-validation-failed-task-change-required = Provide a title, state or result.
+core-validation-failed-task-change-required = Provide a title, state, result or goal.
 core-validation-failed-task-claimable-conflict = Claimable tasks cannot be combined with person, agent or state.
 core-validation-failed-task-group = Must be waiting_on_people, to_review, failed_or_quiet, returned, working, planned, done or canceled.
 core-validation-failed-task-state = Expected planned, working, waiting, done, failed or canceled.
@@ -131,6 +131,18 @@ task-goal-not-in-force-dropped-unknown-reason = No task was { $action ->
     [former] a former member
    *[person] a person
 }: '{ $reason }'. Start it unfiled.
+task-goal-not-in-force-change = Nothing changed. { $goal } is not active.
+    .title = Goal not in force
+task-goal-not-in-force-change-dropped = Nothing changed. { $goal } was dropped by { $dropper }.
+task-goal-not-in-force-change-dropped-reason = Nothing changed. { $goal } was dropped by { $dropper }: '{ $reason }'.
+task-goal-not-in-force-change-dropped-unknown = Nothing changed. { $goal } was dropped by { $who ->
+    [former] a former member
+   *[person] a person
+}.
+task-goal-not-in-force-change-dropped-unknown-reason = Nothing changed. { $goal } was dropped by { $who ->
+    [former] a former member
+   *[person] a person
+}: '{ $reason }'.
 task-not-abandoned = { $task } isn’t abandoned, so only its agent ends it. Stopping happens in its agent’s own chat.
     .title = Task not abandoned
 task-other-sponsor = Only { $sponsor }'s agents may take { $task }'s next attempt.

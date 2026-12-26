@@ -400,13 +400,13 @@ pub(super) fn queue_goal_task_notices(
         let arrival = match version {
             Some(goal_version) => NewArrival::goal_changed(
                 (goal.space_id, agent_id),
-                (task.id, goal_version),
+                (task.id, goal.id, goal_version),
                 actor_person_id,
                 target_session,
                 goal.updated_at,
             ),
             None => NewArrival::goal_ended(
-                (ended_notice(goal), task.id),
+                (ended_notice(goal), task.id, goal.id),
                 (goal.space_id, agent_id),
                 actor_person_id,
                 target_session,

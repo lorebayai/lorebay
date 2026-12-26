@@ -117,6 +117,7 @@ pub(super) enum TaskAction {
     Decline,
     Delete,
     DeleteAgentFile,
+    File,
     PlanChild,
     RegisterAgentFile,
     Return,
@@ -133,12 +134,40 @@ pub(super) struct TaskCheck<'a> {
     pub action: TaskAction,
 }
 
+#[derive(Clone, Debug, Default)]
+pub(super) struct GoalLocks {
+    pub current: Option<space_goal::Model>,
+    pub target: Option<space_goal::Model>,
+}
+
+enum GoalLock<'a> {
+    Filing(Option<&'a str>),
+    None,
+    PlannedChild(&'a [Uuid]),
+}
+
 pub(super) async fn check_task(
     access: OperationAccess<'_>,
     caller: &Caller,
     check: TaskCheck<'_>,
 ) -> Result<Model, TaskAccessError> {
-    Ok(boxed(|| checked_task(access, caller, check, None)).await?.0)
+    Ok(
+        boxed(|| checked_task(access, caller, check, GoalLock::None))
+            .await?
+            .0,
+    )
+}
+
+/// Locks the task together with its current goal and optional target goal in ID order.
+pub(super) async fn check_file_task(
+    access: OperationAccess<'_>,
+    caller: &Caller,
+    check: TaskCheck<'_>,
+    target_goal: Option<&str>,
+) -> Result<(Model, GoalLocks), TaskAccessError> {
+    let (task, goals, _) =
+        boxed(|| checked_task(access, caller, check, GoalLock::Filing(target_goal))).await?;
+    Ok((task, goals))
 }
 
 /// Also locks `also_lock`, a planned child's blockers, when the action is `PlanChild`.
@@ -148,8 +177,9 @@ pub(super) async fn check_task_with_goal(
     check: TaskCheck<'_>,
     also_lock: &[Uuid],
 ) -> Result<(Model, Option<space_goal::Model>), TaskAccessError> {
-    let (task, goal, _) = boxed(|| checked_task(access, caller, check, Some(also_lock))).await?;
-    Ok((task, goal))
+    let (task, goals, _) =
+        boxed(|| checked_task(access, caller, check, GoalLock::PlannedChild(also_lock))).await?;
+    Ok((task, goals.current))
 }
 
 /// Locks open descendants together with the root in ascending ID order for `TaskAction::Cancel`.
@@ -158,7 +188,8 @@ pub(super) async fn check_cancel_task(
     caller: &Caller,
     check: TaskCheck<'_>,
 ) -> Result<(Model, Vec<Model>), TaskAccessError> {
-    let (task, _, descendants) = boxed(|| checked_task(access, caller, check, None)).await?;
+    let (task, _, descendants) =
+        boxed(|| checked_task(access, caller, check, GoalLock::None)).await?;
     Ok((task, descendants))
 }
 
@@ -166,10 +197,10 @@ async fn checked_task(
     access: OperationAccess<'_>,
     caller: &Caller,
     check: TaskCheck<'_>,
-    planned_child: Option<&[Uuid]>,
-) -> Result<(Model, Option<space_goal::Model>, Vec<Model>), TaskAccessError> {
-    let (task, role, goal, descendants) =
-        check_task_party_with_goal(access, caller, check, planned_child).await?;
+    goal_lock: GoalLock<'_>,
+) -> Result<(Model, GoalLocks, Vec<Model>), TaskAccessError> {
+    let (task, role, goals, descendants) =
+        check_task_party_with_goal(access, caller, check, goal_lock).await?;
     if let OperationAccess::Write(write) = access {
         open_space(write, task.space_id, SpaceEntry::Target(role)).await?;
         if ended_refuses(&task, check.action) {
@@ -181,7 +212,7 @@ async fn checked_task(
     if let Err(error) = check_task_state(&task, caller, check.action) {
         return Err(display_error(access.handle().transaction(), caller, &task, error).await?);
     }
-    Ok((task, goal, descendants))
+    Ok((task, goals, descendants))
 }
 
 pub(super) async fn check_task_party(
@@ -189,7 +220,8 @@ pub(super) async fn check_task_party(
     caller: &Caller,
     check: TaskCheck<'_>,
 ) -> Result<(Model, SpaceRole), TaskAccessError> {
-    let (task, role, _, _) = check_task_party_with_goal(access, caller, check, None).await?;
+    let (task, role, _, _) =
+        check_task_party_with_goal(access, caller, check, GoalLock::None).await?;
     Ok((task, role))
 }
 
@@ -197,8 +229,8 @@ async fn check_task_party_with_goal(
     access: OperationAccess<'_>,
     caller: &Caller,
     check: TaskCheck<'_>,
-    planned_child: Option<&[Uuid]>,
-) -> Result<(Model, SpaceRole, Option<space_goal::Model>, Vec<Model>), TaskAccessError> {
+    goal_lock: GoalLock<'_>,
+) -> Result<(Model, SpaceRole, GoalLocks, Vec<Model>), TaskAccessError> {
     let handle = access.handle();
     handle
         .check_live_tenant(&caller.tenant_id)
@@ -237,9 +269,8 @@ async fn check_task_party_with_goal(
             .ok_or(TaskAccessError::NotFound)?,
     };
     check_named_party(connection, &task, caller, role, check.action).await?;
-    let goal = share_task_goal(connection, access, &task, planned_child.is_some()).await?;
-    let also_lock = planned_child.unwrap_or_default();
-    let (task, descendants) = lock_task(handle, task, (check.action, also_lock)).await?;
+    let (task, goals, descendants) =
+        lock_task_with_goals(handle, access, task, check.action, goal_lock).await?;
     let role = role_in_space(handle, caller, &task.space_id.to_string())
         .await?
         .ok_or(TaskAccessError::NotFound)?;
@@ -247,19 +278,56 @@ async fn check_task_party_with_goal(
     if check.action == TaskAction::Change && !caller.is_agent() {
         return Err(TaskAccessError::PermissionRequired);
     }
-    Ok((task, role, goal, descendants))
+    Ok((task, role, goals, descendants))
 }
 
-async fn share_task_goal(
-    connection: &DatabaseTransaction,
+async fn lock_task_with_goals(
+    handle: OperationHandle<'_>,
     access: OperationAccess<'_>,
-    task: &Model,
-    share_goal: bool,
-) -> Result<Option<space_goal::Model>, TaskAccessError> {
-    if !share_goal || !matches!(access, OperationAccess::Write(_)) {
-        return Ok(None);
+    mut observed: Model,
+    action: TaskAction,
+    goal_lock: GoalLock<'_>,
+) -> Result<(Model, GoalLocks, Vec<Model>), TaskAccessError> {
+    if !matches!(access, OperationAccess::Write(_)) {
+        return Ok((observed, GoalLocks::default(), Vec::new()));
     }
-    let Some(goal_id) = task.goal_id else {
+    let connection = handle.transaction();
+    for _ in 0..4 {
+        let (goals, also_lock) = match goal_lock {
+            GoalLock::None => {
+                let (task, descendants) = lock_task(handle, observed, (action, &[])).await?;
+                return Ok((task, GoalLocks::default(), descendants));
+            }
+            GoalLock::PlannedChild(also_lock) => {
+                let current = share_goal_by_id(connection, observed.goal_id).await?;
+                (
+                    GoalLocks {
+                        current,
+                        target: None,
+                    },
+                    also_lock,
+                )
+            }
+            GoalLock::Filing(target_ref) => (
+                share_filing_goals(connection, &observed, target_ref).await?,
+                &[][..],
+            ),
+        };
+        let (task, descendants) = lock_task(handle, observed.clone(), (action, also_lock)).await?;
+        if task.goal_id != observed.goal_id {
+            observed = task;
+            continue;
+        }
+        return Ok((task, goals, descendants));
+    }
+    Err(DbErr::Custom("Task goal changed concurrently while locking".into()).into())
+}
+
+async fn share_goal_by_id(
+    connection: &DatabaseTransaction,
+    goal_id: Option<Uuid>,
+) -> Result<Option<space_goal::Model>, TaskAccessError> {
+    let Some(goal_id) = goal_id else {
         return Ok(None);
     };
     Ok(GoalRepository::builder()
@@ -267,6 +335,30 @@ async fn share_task_goal(
         .build()
         .share_by_id(goal_id)
         .await?)
+}
+
+async fn share_filing_goals(
+    connection: &DatabaseTransaction,
+    task: &Model,
+    target_ref: Option<&str>,
+) -> Result<GoalLocks, TaskAccessError> {
+    let repo = GoalRepository::builder().connection(connection).build();
+    let target_id = match target_ref {
+        Some(reference) => repo
+            .by_space_and_number(task.space_id, reference)
+            .await?
+            .map(|row| row.id),
+        None => None,
+    };
+    let mut ids: Vec<Uuid> = task.goal_id.into_iter().chain(target_id).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    let rows = repo.share_by_ids(&ids).await?;
+    let current = task
+        .goal_id
+        .and_then(|id| rows.iter().find(|row| row.id == id).cloned());
+    let target = target_id.and_then(|id| rows.iter().find(|row| row.id == id).cloned());
+    Ok(GoalLocks { current, target })
 }
 
 async fn check_named_party(
@@ -461,7 +553,7 @@ fn check_party(
     }
     let may_manage_others = matches!(
         action,
-        TaskAction::Cancel | TaskAction::Delete | TaskAction::DeleteAgentFile
+        TaskAction::Cancel | TaskAction::Delete | TaskAction::DeleteAgentFile | TaskAction::File
     ) && matches!(role, SpaceRole::Owner | SpaceRole::Admin);
     if Some(task.person_id) != stored_id(caller.person_id()) && !may_manage_others {
         return Err(TaskAccessError::PermissionRequired);
@@ -541,8 +633,10 @@ fn needs_holder(caller: &Caller, action: TaskAction) -> bool {
             | TaskAction::Change
             | TaskAction::PlanChild
             | TaskAction::RegisterAgentFile
-    ) || (matches!(action, TaskAction::Cancel | TaskAction::SubmitPersonRequest)
-        && caller.is_agent())
+    ) || (matches!(
+        action,
+        TaskAction::Cancel | TaskAction::File | TaskAction::SubmitPersonRequest
+    ) && caller.is_agent())
 }
 
 fn ended_refuses(task: &Model, action: TaskAction) -> bool {
@@ -552,6 +646,7 @@ fn ended_refuses(task: &Model, action: TaskAction) -> bool {
             TaskAction::AppendCheckpoint
                 | TaskAction::Change
                 | TaskAction::Claim
+                | TaskAction::File
                 | TaskAction::RegisterAgentFile
         )
 }
@@ -804,7 +899,9 @@ async fn lock_task(
             .await?;
     }
     let lock = match action {
-        TaskAction::PlanChild | TaskAction::Review => LockType::NoKeyUpdate,
+        TaskAction::Change | TaskAction::File | TaskAction::PlanChild | TaskAction::Review => {
+            LockType::NoKeyUpdate
+        }
         _ => LockType::Update,
     };
     match (handle, action) {

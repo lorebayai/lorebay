@@ -1067,6 +1067,9 @@ async fn lock_worker_task(
     let Some(row) = row.filter(|row| row.space_id == observed.space_id) else {
         return Ok(None);
     };
+    if with_parents && (row.goal_id != observed.goal_id || row.parent_id != observed.parent_id) {
+        return Ok(None);
+    }
     if !super::space_state::open_job_space(write, row.space_id).await? {
         return Ok(None);
     }

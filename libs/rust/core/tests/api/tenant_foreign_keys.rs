@@ -899,6 +899,7 @@ async fn finish_seeded_task(fixture: &Fixture, agent: &Caller, task: &CreatedTas
                     title: None,
                     state: Some(TaskState::Working),
                     result: Some(draft),
+                    goal: None,
                 },
             )
             .await
