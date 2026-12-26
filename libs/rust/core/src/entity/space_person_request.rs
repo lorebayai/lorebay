@@ -57,6 +57,8 @@ pub struct Model {
     pub options: Option<Json>,
     #[sea_orm(column_type = "JsonBinary", nullable)]
     pub values: Option<Json>,
+    #[sea_orm(column_type = "JsonBinary", nullable)]
+    pub details: Option<Json>,
     pub decision_id: Option<Uuid>,
     pub resolution_option_id: Option<Uuid>,
     pub take_option_id: Option<Uuid>,

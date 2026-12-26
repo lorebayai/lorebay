@@ -63,6 +63,7 @@ export function TrailRow({
     "data-marked": marked || undefined,
     "data-folder": folder || undefined,
     "data-phone": phone || undefined,
+    "data-selected": expanded || undefined,
     "aria-current": chosen || undefined,
     "aria-expanded": expanded,
   };
@@ -293,6 +294,7 @@ export function Column({
       aria-label={root ? t("ui.knowledge.column.knowledgeFolders") : name}
       onKeyDown={move}
       data-column=""
+      data-list-keys="[data-trail-row]"
       data-phone={phone || undefined}
       data-tight={tight || undefined}
       tabIndex={-1}

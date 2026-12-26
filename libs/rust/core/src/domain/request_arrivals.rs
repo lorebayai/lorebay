@@ -26,8 +26,8 @@ use crate::repository::{
     WaitingAccess, WaitingRequestRepository, unique_uuids,
 };
 use crate::{
-    CallContext, CallOperation, CallTarget, Caller, LibrarySettings, LibraryState, RequestAudience,
-    ServerWordsInput, Write,
+    ActorChannel, CallContext, CallOperation, CallTarget, Caller, LibrarySettings, LibraryState,
+    RequestAudience, ServerWordsInput, Write,
 };
 
 use super::agent_names::{agent_names, agent_names_for_caller};
@@ -50,6 +50,10 @@ use super::request_decide::live_database_now;
 use super::request_not_me::{apply_due_void, apply_offer_void_meta};
 use super::space_news::{NewsMark, NewsMoment, answer_space_news};
 use super::{PersonRequestError, PersonRequestListItem, PersonRequestPerson, SpaceNews};
+
+/// The most arrival IDs a session start hands out and a `told` value accepts.
+// Not a setting: a server behind the same address accepting fewer would refuse another's proof.
+pub const TOLD_ARRIVALS_LIMIT: usize = 100;
 
 /// The arrival kind that names a finding in `source_id`.
 const CHECK_FLIPPED: &str = "check_flipped";
@@ -527,8 +531,31 @@ pub(super) async fn session_cursor_is_open(
         .await
 }
 
-/// Records the request floor of the Part 4 snapshot without advancing the seen position, and
-/// flags the `named` return and decline arrivals so no later session start lists their tasks.
+/// The arrival IDs of a `told` value, refused unless it is 1 to `TOLD_ARRIVALS_LIMIT` of them.
+pub fn parse_told_arrivals(raw: &str) -> Result<Vec<Uuid>, PersonRequestError> {
+    raw.split(',')
+        .map(parse_arrival_id)
+        .collect::<Option<Vec<_>>>()
+        .filter(|ids| ids.len() <= TOLD_ARRIVALS_LIMIT)
+        .ok_or_else(|| PersonRequestError::Validation {
+            field: "told",
+            detail: agent_only(format!(
+                "Send at most {TOLD_ARRIVALS_LIMIT} arrival IDs a session start returned, \
+                 separated by commas."
+            )),
+        })
+}
+
+/// Marks those of `ids` that are the agent's own returns and declines as told. A failure is only
+/// logged, as a later session start then names their tasks again.
+pub async fn mark_arrivals_told(state: &LibraryState, caller: &Caller, ids: &[Uuid]) {
+    if let Err(error) = save_told_arrivals(state, caller, ids).await {
+        tracing::warn!(%error, "Could not mark arrivals as told");
+    }
+}
+
+/// Records the request floor of the Part 4 snapshot without advancing the seen position. An MCP
+/// start also keeps the `named` return and decline arrivals until an answer shows it arrived.
 pub async fn record_session_start_floor(
     state: &LibraryState,
     caller: &Caller,
@@ -558,9 +585,10 @@ pub(super) async fn record_session_start_floor_in(
         .connection(write.transaction())
         .build();
     let ack = required_ack(&repo, key).await?;
-    repo.advance_request_floor(ack, floor_seq, stored_time(write.now_millis()?)?)
-        .await?;
-    repo.mark_sent_back_named(key.tenant_id, key.agent_id, named)
+    // Only an MCP call shows that the agent read its start; the plugin says so itself.
+    let named = (caller.channel == Some(ActorChannel::Mcp)).then(|| unique_uuids(named));
+    let now = stored_time(write.now_millis()?)?;
+    repo.advance_request_floor(ack, (floor_seq, named.as_deref()), now)
         .await?;
     Ok(())
 }
@@ -658,12 +686,51 @@ async fn read_session_arrivals(
             Ok::<_, PersonRequestError>((rendered.items, ack, began))
         })
         .await?;
+    if matches!(moment, Some(NewsMoment::Answer)) {
+        confirm_session_start(state, caller, &ack).await;
+    }
     let news = match moment {
         // Boxed, or callers' futures grow past the default test stack.
         Some(moment) => Box::pin(answer_space_news(state, caller, &ack, (moment, began))).await,
         None => None,
     };
     Ok(ArrivalsList { items, news })
+}
+
+/// An answer that isn't a start shows that the agent read what its last MCP start named.
+async fn confirm_session_start(state: &LibraryState, caller: &Caller, ack: &AckModel) {
+    let Some(named) = ack.start_named.clone() else {
+        return;
+    };
+    match serde_json::from_value::<Vec<Uuid>>(named) {
+        Ok(named) => mark_arrivals_told(state, caller, &named).await,
+        Err(error) => tracing::warn!(%error, "Could not read the arrivals a start named"),
+    }
+}
+
+async fn save_told_arrivals(
+    state: &LibraryState,
+    caller: &Caller,
+    ids: &[Uuid],
+) -> Result<(), PersonRequestError> {
+    let key = session_key_of(caller, require_stored_id(caller.agent()?)?)?;
+    let ids = unique_uuids(ids);
+    state
+        .run_write(async |write| {
+            write.begin_server_operation()?;
+            let now = stored_time(write.now_millis()?)?;
+            let repo = AgentArrivalRepository::builder()
+                .connection(write.transaction())
+                .build();
+            // The session's row is locked before its arrivals, as everywhere.
+            let ack = required_ack(&repo, key).await?;
+            repo.mark_sent_back_named(key.tenant_id, key.agent_id, &ids)
+                .await?;
+            repo.clear_start_named(ack, &ids, now).await?;
+            write.finish_without_record();
+            Ok::<_, PersonRequestError>(())
+        })
+        .await
 }
 
 /// Saves what a Session was told of others' work, in a short write of its own.
@@ -1835,11 +1902,14 @@ fn render_agent_row(
     }
 }
 
-fn parse_seen_uuid(raw: &str) -> Result<Uuid, PersonRequestError> {
-    let parsed = Uuid::parse_str(raw)
+fn parse_arrival_id(raw: &str) -> Option<Uuid> {
+    Uuid::parse_str(raw)
         .ok()
-        .filter(|id| raw.len() == 36 && id.hyphenated().to_string().eq_ignore_ascii_case(raw));
-    parsed.ok_or_else(|| PersonRequestError::Validation {
+        .filter(|id| raw.len() == 36 && id.hyphenated().to_string().eq_ignore_ascii_case(raw))
+}
+
+fn parse_seen_uuid(raw: &str) -> Result<Uuid, PersonRequestError> {
+    parse_arrival_id(raw).ok_or_else(|| PersonRequestError::Validation {
         field: "seen",
         detail: agent_only("Send an arrival ID this call returned."),
     })

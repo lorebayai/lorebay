@@ -14,6 +14,7 @@ core-request-already-withdrawn = Request is already withdrawn.
 core-request-withdrawn-without-actor = Nothing was recorded. { $request } was withdrawn at { $time }.
 core-request-approved-without-decider = Nothing new was recorded. { $request } was already approved at { $time }: '{ $words }'.
 core-request-not-held-join = Only a request Core opened for a held join takes a server's approval.
+core-request-private-change = A change only the people it concerns can see
 
 core-access-role-not-allowed-own-proposal = You proposed this, so an owner or admin approves it
 core-access-role-not-allowed-own-proposal-agent = Your agent proposed this, so an owner or admin approves it
@@ -228,3 +229,5 @@ request-unnamed-person = { $who ->
 request-version-changed =
     .title = Request version changed
 request-version-changed-answer = Nothing was recorded. { $request } is at v{ $latest }; the answer was for v{ $given }.
+
+work-end-target-gone = What this would change is no longer there.
