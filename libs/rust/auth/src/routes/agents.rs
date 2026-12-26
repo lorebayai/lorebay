@@ -14,7 +14,7 @@ use lorebay_core::{
 };
 use lorebay_core::{
     AgentMembershipError, ArrivalsList, KnowledgeError, KnowledgeMap, KnowledgeMapItem,
-    PageOptions, SessionRule, SpaceError, SpaceNews, decode_task_id,
+    PageOptions, SessionRule, SpaceError, SpaceNews, decode_task_id, plugin_version,
     resolve_caller_namespace as read_namespace,
 };
 use lorebay_http::WriteOutcome;
@@ -368,6 +368,14 @@ pub(crate) enum SessionStartResponse {
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+pub struct ServerPluginResponse {
+    version: String,
+    #[serde(rename = "ref")]
+    reference: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub struct NamedStartResponse {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     notice: Option<String>,
@@ -410,6 +418,9 @@ pub struct NamedStartResponse {
     #[builder(default = None)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     news: Option<SpaceNews>,
+    #[builder(default = None)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    plugin: Option<ServerPluginResponse>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
@@ -1408,6 +1419,7 @@ pub(crate) struct SessionQuery {
     session_id: Option<String>,
     space: Option<String>,
     news: Option<bool>,
+    plugin: Option<bool>,
 }
 
 #[utoipa::path(
@@ -1420,7 +1432,8 @@ pub(crate) struct SessionQuery {
         ("check"=Option<bool>,Query),
         ("session_id"=Option<String>,Query),
         ("space"=Option<String>,Query),
-        ("news"=Option<bool>,Query,description="`true` to hear others' work in the space")
+        ("news"=Option<bool>,Query,description="`true` to hear others' work in the space"),
+        ("plugin"=Option<bool>,Query,description="`true` to receive the server's plugin version and ref")
     ),
     responses(
         (status=200,body=SessionStartResponse),
@@ -1464,7 +1477,18 @@ pub(crate) async fn session_start(
         let agent = query.agent_id.as_deref();
         read_session_start(&state, &caller.library_caller(), agent, &query).await
     };
-    let response = value.map_err(named_problem).and_then(session_response)?;
+    let mut response = value.map_err(named_problem).and_then(session_response)?;
+    if !query.check.unwrap_or(false)
+        && query.plugin == Some(true)
+        && let SessionStartResponse::Named(named) = &mut response
+    {
+        named.plugin = Some(
+            ServerPluginResponse::builder()
+                .version(plugin_version())
+                .reference(&state.library.settings().source_ref)
+                .build(),
+        );
+    }
     Ok((
         StatusCode::OK,
         [(header::CACHE_CONTROL, "private, no-store")],

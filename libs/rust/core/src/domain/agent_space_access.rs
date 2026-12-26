@@ -1,8 +1,10 @@
 use std::slice::from_ref;
 
+use lorebay_messages::Message;
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr};
 use uuid::Uuid;
 
+use super::agent_members::pending_waiting_line;
 use super::person_request_withdraw::JOIN_WITHDRAWN_CAUSE;
 use super::request_arrivals_format::withdrawal_reason;
 use crate::caller_policy::target_space_row;
@@ -388,6 +390,11 @@ async fn require_named_agent_space(
     {
         return Ok(Ok(()));
     }
+    if let Some(detail) =
+        inactive_agent_space_words(state, transaction, caller, &memberships).await?
+    {
+        return Ok(Err(CallerError::AgentNoSpace(detail)));
+    }
     let input = space_words_input(state, transaction, caller, &memberships).await?;
     Ok(Err(CallerError::AgentNoSpace(
         state
@@ -396,6 +403,47 @@ async fn require_named_agent_space(
             .render(ServerWordPlace::AgentNoSpace, &input)
             .into(),
     )))
+}
+
+async fn inactive_agent_space_words(
+    state: &LibraryState,
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    memberships: &[member::Model],
+) -> anyhow::Result<Option<Message>> {
+    let spaces = SpaceRepository::builder().connection(transaction).build();
+    if let Some(pending) = memberships.iter().find(|row| row.state == "pending")
+        && let Some(space) = spaces.live_by_id(&pending.space_id.to_string()).await?
+    {
+        let detail = pending_waiting_line(
+            (transaction, &state.settings().catalogs),
+            &caller.tenant_id,
+            (
+                pending.agent_name.as_deref().unwrap_or_default(),
+                &space.name,
+            ),
+            pending.id,
+        )
+        .await?;
+        return Ok(Some(detail));
+    }
+    let latest = memberships
+        .iter()
+        .filter(|row| row.state == "removed")
+        .max_by_key(|row| row.removed_at);
+    if let Some(removed) =
+        latest.filter(|row| row.removed_cause.as_deref() == Some("space_archived"))
+        && let Some(space) = spaces.live_by_id(&removed.space_id.to_string()).await?
+        && space.state == "archived"
+        && read_role(transaction, caller.person_id(), &space.id.to_string())
+            .await?
+            .is_some()
+    {
+        return Ok(Some(
+            SpaceAccessError::Archived { space: space.name }.message(),
+        ));
+    }
+    Ok(None)
 }
 
 /// Supplies the session-start and no-space places with the sponsor's current creation permissions.

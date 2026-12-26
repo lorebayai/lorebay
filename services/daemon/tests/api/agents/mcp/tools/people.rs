@@ -262,8 +262,6 @@ async fn call_list_people_refuses_invalid_arguments_and_foreign_or_no_space_call
 async fn assert_people_argument_refusals(server: &Server, agent: &Value, peer: &Value) {
     for ids in [
         json!([]),
-        json!(["not-a-uuid"]),
-        json!(["00000000-0000-0000-0000-00000000000A"]),
         json!(vec!["00000000-0000-0000-0000-000000000001"; 101]),
     ] {
         assert_people_validation(

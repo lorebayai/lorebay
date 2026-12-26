@@ -14,6 +14,11 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 const phone = { viewport: { value: "phone", isRotated: false } };
+const visibleText = (text: string) =>
+  text
+    .replace(/[\u2066-\u2069]/gu, "")
+    .replace(/\s+/gu, " ")
+    .trim();
 
 export const Members: Story = {
   args: {
@@ -25,7 +30,7 @@ export const Members: Story = {
     const row = canvas.getByRole("link", { name: /Miles Carter.*Member/u });
     await expect(row).toHaveAttribute(
       "href",
-      routePath("member", { namespace: world.org.slug, username: "miles" }),
+      `${routePath("member", { namespace: world.org.slug, username: "miles" })}?person=miles`,
     );
     await userEvent.click(row);
     await expect(
@@ -76,7 +81,7 @@ export const RolePickerOnAPhone: Story = {
   play: async ({ canvas, canvasElement, userEvent }) => {
     await userEvent.click(
       await canvas.findByRole("button", {
-        name: "Role for Priya Nair: Member",
+        name: "Role for \u2068Priya Nair\u2069: Member",
       }),
     );
     const page = within(canvasElement.ownerDocument.body);
@@ -101,7 +106,9 @@ async function openReaderPreview({
   userEvent,
 }: Parameters<NonNullable<Story["play"]>>[0]) {
   await userEvent.click(
-    await canvas.findByRole("button", { name: "Role for Priya Nair: Member" }),
+    await canvas.findByRole("button", {
+      name: "Role for \u2068Priya Nair\u2069: Member",
+    }),
   );
   const page = within(canvasElement.ownerDocument.body);
   await userEvent.click(
@@ -112,12 +119,12 @@ async function openReaderPreview({
   if (args.phone) {
     await userEvent.click(
       await page.findByRole("button", {
-        name: /^Make Priya a reader$/u,
+        name: /^Make \u2068Priya\u2069 a reader$/u,
       }),
     );
   }
   const dialog = await page.findByRole("alertdialog", {
-    name: "Make Priya a reader?",
+    name: "Make \u2068Priya\u2069 a reader?",
   });
   await waitFor(async () => {
     await expect(dialog).toBeVisible();
@@ -144,7 +151,9 @@ export const RemoveAMemberOnAPhone: Story = {
   play: async (context) => {
     const dialog = await openRemoval(context);
     await expect(
-      dialog.getByText("Priya Nair loses access to Rowanfield."),
+      dialog.getByText("Priya Nair loses access to Rowanfield.", {
+        normalizer: visibleText,
+      }),
     ).toBeVisible();
     await expect(dialog.getByText("What stops")).toBeVisible();
     await expect(dialog.getByText("Who takes over")).toBeVisible();
@@ -185,7 +194,9 @@ export const RemoveMember: Story = {
   play: async (context) => {
     const dialog = await openRemoval(context);
     await expect(
-      dialog.getByText("Priya Nair loses access to Rowanfield."),
+      dialog.getByText("Priya Nair loses access to Rowanfield.", {
+        normalizer: visibleText,
+      }),
     ).toBeVisible();
     for (const effect of [
       "Quill",
@@ -196,7 +207,9 @@ export const RemoveMember: Story = {
       "1 goal · Launch FAQ",
       "1 request · Crew copy review",
     ]) {
-      await expect(dialog.getByText(effect, { exact: true })).toBeVisible();
+      await expect(
+        dialog.getByText(effect, { normalizer: visibleText }),
+      ).toBeVisible();
     }
     await expect(
       dialog.getAllByText("Jordan Ellis", { exact: true }),
@@ -219,6 +232,7 @@ export const RemoveMemberNoWork: Story = {
     await expect(
       dialog.getByText(
         "Dana Brooks loses access to Rowanfield, and their work stays as a former member’s.",
+        { normalizer: visibleText },
       ),
     ).toBeVisible();
     await expect(dialog.queryByText("What stops")).toBeNull();
@@ -431,7 +445,7 @@ export const RoleResumedChangedPreview: Story = {
   play: async ({ canvas, canvasElement, userEvent }) => {
     const page = within(canvasElement.ownerDocument.body);
     const dialog = await page.findByRole("alertdialog", {
-      name: "Make Priya a reader?",
+      name: "Make \u2068Priya\u2069 a reader?",
     });
     await waitFor(async () => {
       await expect(dialog).toBeVisible();
@@ -444,10 +458,12 @@ export const RoleResumedChangedPreview: Story = {
     ).toBeVisible();
     await expect(inside.getByText(/^1 goal in 1 private space/u)).toBeVisible();
     await expect(
-      canvas.getByRole("button", { name: "Role for Priya Nair: Member" }),
+      canvas.getByRole("button", {
+        name: "Role for \u2068Priya Nair\u2069: Member",
+      }),
     ).toBeVisible();
     await userEvent.click(
-      inside.getByRole("button", { name: "Make Priya a reader" }),
+      inside.getByRole("button", { name: "Make \u2068Priya\u2069 a reader" }),
     );
     await expect(await canvas.findByText("Saved")).toBeVisible();
   },
@@ -493,7 +509,7 @@ export const HostRoleInPicker: Story = {
   play: async ({ canvas, canvasElement, userEvent }) => {
     await userEvent.click(
       await canvas.findByRole("button", {
-        name: "Role for Priya Nair: Member",
+        name: "Role for \u2068Priya Nair\u2069: Member",
       }),
     );
     const page = within(canvasElement.ownerDocument.body);
@@ -544,7 +560,7 @@ export const CoreRoleChangesWhenHostListsCoreRoleIds: Story = {
     const pick = async (from: string, to: RegExp) => {
       await userEvent.click(
         await canvas.findByRole("button", {
-          name: `Role for Priya Nair: ${from}`,
+          name: `Role for \u2068Priya Nair\u2069: ${from}`,
         }),
       );
       await userEvent.click(
@@ -557,13 +573,13 @@ export const CoreRoleChangesWhenHostListsCoreRoleIds: Story = {
     await pick("Admin", /^Member\b/u);
     await expect(
       await canvas.findByRole("button", {
-        name: "Role for Priya Nair: Member",
+        name: "Role for \u2068Priya Nair\u2069: Member",
       }),
     ).toBeVisible();
     await expect(page.queryByRole("alertdialog")).toBeNull();
     await pick("Member", /^Reader\b/u);
     const dialog = await page.findByRole("alertdialog", {
-      name: "Make Priya a reader?",
+      name: "Make \u2068Priya\u2069 a reader?",
     });
     await waitFor(async () => {
       await expect(dialog).toBeVisible();

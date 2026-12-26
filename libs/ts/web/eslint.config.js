@@ -35,9 +35,7 @@ const unconverted = [
   //
   "src/views/agents/{roster-page.tsx,joining/connector-view.tsx}",
   //
-  "src/views/people/**",
-  //
-  "src/next/pages/{agent,audit,members,my-agents}*",
+  "src/next/pages/{agent,my-agents}*",
   //
   "src/shell/**",
   //
