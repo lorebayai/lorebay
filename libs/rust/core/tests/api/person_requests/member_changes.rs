@@ -1,17 +1,15 @@
 use std::sync::Arc;
 
 use lorebay_core::{
-    ApproveRequestOutcome, AskControlOperation, AskQuestion, Caller, Event, InboxPlace,
-    InboxRequestFilters, LeaveRecipients, NewSpace, PageOptions, PersonDetails,
-    PersonRequestFilters, PersonRequestListItem, PersonRequestStatus, PersonRequestTarget,
-    RemovalConfirmation, SpaceChanges, SpaceHoldScope, SpaceMemberError, SpaceMemberFilters,
-    SpaceRole, WaitingRequestFilters, WriteOperation, add_space_member, ask_question,
-    change_agent_member_role, change_person, change_space, create_space_as_owner, get_goal,
-    list_arrivals, list_inbox_requests, list_person_requests, list_space_members,
+    ApproveRequestOutcome, AskQuestion, Caller, Event, InboxPlace, InboxRequestFilters, NewSpace,
+    PageOptions, PersonDetails, PersonRequestFilters, PersonRequestListItem, PersonRequestStatus,
+    PersonRequestTarget, RemovalConfirmation, SpaceChanges, SpaceHoldScope, SpaceMemberError,
+    SpaceMemberFilters, SpaceRole, WaitingRequestFilters, WriteOperation, add_space_member,
+    ask_question, change_agent_member_role, change_person, change_space, create_space_as_owner,
+    get_goal, list_arrivals, list_inbox_requests, list_person_requests, list_space_members,
     list_waiting_requests, read_person_request, read_person_request_by_id, read_space,
     read_space_agent_member, read_space_member, remove_agent, remove_space_member,
-    request_notifications_in, resolve_control_member_ask, resolve_leave_call,
-    resolve_tenant_person_id, set_goal, withdraw_person_request,
+    request_notifications_in, resolve_tenant_person_id, set_goal, withdraw_person_request,
 };
 use lorebay_http::PageSizes;
 use serde_json::{Value, json};
@@ -881,52 +879,6 @@ async fn names_agents(fixture: &Fixture) -> anyhow::Result<()> {
 }
 
 #[tokio::test]
-async fn resolve_leave_and_member_asks_follow_ids_after_username_reuse() {
-    with_postgres(async |f| assert_resolve_ids_after_reuse(f).await.unwrap()).await;
-    with_sqlite(async |f, _| assert_resolve_ids_after_reuse(f).await.unwrap()).await;
-}
-
-async fn assert_resolve_ids_after_reuse(fixture: &Fixture) -> anyhow::Result<()> {
-    fixture.space().await;
-    let (bob, bob_agent) = lead_with_agent(fixture, "bob").await?;
-    let carol = person(fixture, "carol").await?;
-    let dave = person(fixture, "dave").await?;
-    member(fixture, "carol", SpaceRole::Contributor).await?;
-    member(fixture, "dave", SpaceRole::Contributor).await?;
-    let renamed = PersonDetails::new("carol-old".into(), "Carol".into())?;
-    fixture
-        .state
-        .run_write(async |w| change_person(w, TENANT_ID, &carol.person_id, renamed).await)
-        .await?;
-    let taken = PersonDetails::new("carol".into(), "Dave".into())?;
-    fixture
-        .state
-        .run_write(async |w| change_person(w, TENANT_ID, &dave.person_id, taken).await)
-        .await?;
-    let dave_id = Uuid::parse_str(&dave.person_id)?;
-    let (_, ids) = resolve_leave_call(
-        &fixture.state,
-        &bob,
-        SPACE,
-        &LeaveRecipients {
-            goals: Default::default(),
-            requests: Some("carol".to_owned()),
-        },
-    )
-    .await?;
-    assert_eq!(ids.requests, Some(dave_id));
-    let ask = AskControlOperation {
-        operation: "leave_space".to_owned(),
-        arguments: json!({"requests": "carol"}).as_object().unwrap().clone(),
-    };
-    let (_, ask_ids, args) =
-        resolve_control_member_ask(&fixture.state, &bob_agent, SPACE, ask).await?;
-    assert_eq!(ask_ids, vec![dave_id]);
-    assert_eq!(args["requests"], json!(dave.person_id));
-    Ok(())
-}
-
-#[tokio::test]
 async fn inbox_names_asking_agent_from_request_space() {
     with_postgres(async |f| assert_inbox_agent_space_name(f).await.unwrap()).await;
     with_sqlite(async |f, _| assert_inbox_agent_space_name(f).await.unwrap()).await;
@@ -944,9 +896,15 @@ async fn assert_inbox_agent_space_name(fixture: &Fixture) -> anyhow::Result<()> 
         id
     });
     fixture.join_agent(&agent_two, "second").await;
+    let mut peer_in_two = fixture.agent_named(&alice, "PeerInTwo").await;
+    peer_in_two.agent = peer_in_two.agent.map(|mut id| {
+        id.name = "PeerInTwo".to_owned();
+        id
+    });
+    fixture.join_agent(&peer_in_two, "second").await;
     let agent_id = agent_one.agent.as_ref().unwrap().id.clone();
     remove_agent(&fixture.state, &alice, "second", &agent_id, true).await?;
-    let asked = fixture
+    let asked_one = fixture
         .state
         .run_write(async |w| {
             ask_question(
@@ -955,7 +913,23 @@ async fn assert_inbox_agent_space_name(fixture: &Fixture) -> anyhow::Result<()> 
                 SPACE,
                 AskQuestion::builder()
                     .to(&alice.person_id)
-                    .question("Which option?".to_owned())
+                    .question("First space?".to_owned())
+                    .options(Vec::new())
+                    .build(),
+            )
+            .await
+        })
+        .await?;
+    let asked_two = fixture
+        .state
+        .run_write(async |w| {
+            ask_question(
+                w,
+                &peer_in_two,
+                "second",
+                AskQuestion::builder()
+                    .to(&alice.person_id)
+                    .question("Second space?".to_owned())
                     .options(Vec::new())
                     .build(),
             )
@@ -970,14 +944,23 @@ async fn assert_inbox_agent_space_name(fixture: &Fixture) -> anyhow::Result<()> 
         InboxPlace::default(),
     )
     .await?;
-    let item = inbox
+    let one = inbox
         .items
         .iter()
-        .find(|item| item.request.id == asked.request.details.id)
-        .expect("request in inbox");
+        .find(|item| item.request.id == asked_one.request.details.id)
+        .expect("first space request in inbox");
+    let two = inbox
+        .items
+        .iter()
+        .find(|item| item.request.id == asked_two.request.details.id)
+        .expect("second space request in inbox");
     assert_eq!(
-        item.request.requester_agent_name.as_deref(),
+        one.request.requester_agent_name.as_deref(),
         Some("SpaceOneName")
+    );
+    assert_eq!(
+        two.request.requester_agent_name.as_deref(),
+        Some("PeerInTwo")
     );
     Ok(())
 }

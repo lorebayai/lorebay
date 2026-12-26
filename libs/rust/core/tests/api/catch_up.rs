@@ -3345,7 +3345,7 @@ impl lorebay_core::CallerResolver for SharedChannelResolver {
     }
 }
 
-fn shared_channel_state(fixture: &Fixture) -> LibraryState {
+pub(super) fn shared_channel_state(fixture: &Fixture) -> LibraryState {
     fixture.state_with(Gates {
         caller: Some(Arc::new(SharedChannelResolver)),
         ..Gates::default()

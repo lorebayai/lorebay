@@ -34,7 +34,7 @@ use crate::entity::{member, space_goal, space_person, space_person_request};
 use crate::messages;
 use crate::repository::{
     GoalRepository, MemberRepository, PersonRepository, PersonRequestRepository,
-    PersonalContextRepository, SpaceRepository,
+    PersonalContextRepository, SpaceRepository, folded_request_text,
 };
 use crate::{
     AgentMemberTarget, AgentMembershipEffect, CallTarget, Caller, LeaveRecipients,
@@ -180,7 +180,7 @@ pub(super) async fn refresh_pending_leave_text(
     let repo = PersonRequestRepository::builder()
         .connection(transaction)
         .build();
-    let rows = repo.pending_leave_in_tenant(tenant).await?;
+    let rows = repo.pending_leave_in_tenant(tenant, person_id).await?;
     let matching: Vec<_> = rows
         .into_iter()
         .filter(|row| leave_mentions_person(row, person_id))
@@ -204,6 +204,7 @@ pub(super) async fn refresh_pending_leave_text(
         .await?
         .into_iter()
         .collect();
+    let mut updates = Vec::with_capacity(matching.len());
     for row in matching {
         let Some(name) = row.space_id.and_then(|id| spaces.get(&id)) else {
             continue;
@@ -213,13 +214,15 @@ pub(super) async fn refresh_pending_leave_text(
         else {
             continue;
         };
+        let id = row.id;
         let values =
             serde_json::to_value(words.values).map_err(|error| DbErr::Custom(error.to_string()))?;
         let mut active = row.into_active_model();
-        active.values = Set(Some(values));
-        repo.update(active).await?;
+        active.values = Set(Some(values.clone()));
+        let text = folded_request_text(&active);
+        updates.push((id, values, text));
     }
-    Ok(())
+    repo.update_leave_values_batch(&updates).await
 }
 
 fn leave_mentions_person(row: &space_person_request::Model, person_id: Uuid) -> bool {
@@ -1024,21 +1027,16 @@ async fn resolve_leave_ask_ids(
         .await?
         .ok_or(SpaceMemberError::NotFound)?;
     let resolved = resolve_leave_recipients(tx, approver, &member, &recipients).await?;
-    let mut ids = Vec::new();
+    let ids = resolved.id_list();
     if arguments.contains_key("goals") {
-        let goals: serde_json::Map<String, Value> = resolved
-            .goals
-            .iter()
-            .map(|(goal, person)| {
-                ids.push(*goal);
-                ids.push(*person);
-                (goal.to_string(), person.to_string().into())
-            })
+        let goals = resolved
+            .goal_strings()
+            .into_iter()
+            .map(|(goal, person)| (goal, Value::String(person)))
             .collect();
         arguments.insert("goals".to_owned(), Value::Object(goals));
     }
     if let Some(person) = resolved.requests {
-        ids.push(person);
         arguments.insert("requests".to_owned(), person.to_string().into());
     }
     Ok((ids, arguments))

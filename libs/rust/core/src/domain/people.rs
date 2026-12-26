@@ -962,10 +962,15 @@ async fn add_existing_person(
         write.finish_without_record();
         return Ok(existing.into());
     }
+    let username_changed = existing.username != input.username;
     let repository = PersonRepository::builder()
         .connection(write.transaction())
         .build();
     let model = restore_person(&repository, existing, input.username).await?;
+    if username_changed {
+        refresh_pending_leave_text(write.transaction(), &model.tenant_id.to_string(), model.id)
+            .await?;
+    }
     record_person_add(write, &model, setup_link);
     Ok(model.into())
 }

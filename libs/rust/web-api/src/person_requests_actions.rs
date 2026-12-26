@@ -15,7 +15,7 @@ use lorebay_core::{
     approve_request, approve_request_in_namespace, ask_control_operation, ask_question,
     control_wait, decline_request, decline_request_in_namespace, offer_task, read_person_request,
     read_person_request_by_id, read_person_request_in_namespace, resent_approval_words,
-    resolve_control_member_ask, write_once,
+    resolve_control_ask_ids, write_once,
 };
 use lorebay_http::{IdempotencyKey, RecordedOutcome, WriteResult};
 use lorebay_messages::{Message, message};
@@ -988,7 +988,7 @@ async fn resolve_control_ask<S: WebApiState>(
         return Ok(None);
     }
     let (space_id, extra_ids, arguments) =
-        resolve_control_member_ask(state.library(), caller, space, input.clone()).await?;
+        resolve_control_ask_ids(state.library(), caller, space, input.clone()).await?;
     input.arguments = arguments.clone();
     if let Some(fields) = body.as_object_mut() {
         fields.insert("arguments".to_owned(), Value::Object(arguments));

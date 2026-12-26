@@ -1,6 +1,8 @@
 use lorebay_http::{
-    Claim, IdempotencyError, KeyedWrite, RecordedOutcome, claim_write, find_outcome,
+    Claim, IdempotencyCaller, IdempotencyError, IdempotencyKey, KeyedWrite, RecordedOutcome,
+    RunKey, claim_write, find_outcome, recorded_space_ids,
 };
+use std::time::SystemTime;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
@@ -51,6 +53,43 @@ where
                 }
             }
             Ok(None)
+        })
+        .await
+}
+
+/// Returns the recorded `object_ids` for `(caller, key)` when it matches `(tenant, method, route)`
+/// and `space_id`; otherwise `Ok(None)` without consulting any space data.
+pub async fn find_recorded_leave_ids<E>(
+    state: &LibraryState,
+    caller: &Caller,
+    key: IdempotencyKey,
+    (method, route): (&str, &str),
+    space_id: Uuid,
+) -> Result<Option<Vec<Uuid>>, E>
+where
+    E: From<IdempotencyError> + From<anyhow::Error>,
+{
+    let tenant_id = Uuid::parse_str(&caller.tenant_id).map_err(anyhow::Error::from)?;
+    let account = caller
+        .account_id
+        .as_deref()
+        .ok_or_else(|| anyhow::anyhow!("Missing caller account identity"))?;
+    let account_id = Uuid::parse_str(account).map_err(anyhow::Error::from)?;
+    let holder = RunKey {
+        caller: IdempotencyCaller::Account(account_id),
+        key,
+    };
+    state
+        .run_server_read(async |handle| {
+            recorded_space_ids(
+                handle.transaction(),
+                holder,
+                (tenant_id, method, route),
+                space_id,
+                SystemTime::now(),
+            )
+            .await
+            .map_err(E::from)
         })
         .await
 }

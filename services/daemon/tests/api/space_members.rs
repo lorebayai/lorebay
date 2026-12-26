@@ -412,18 +412,32 @@ async fn replay_member_add_reads_current_username() {
         .await
         .unwrap();
     database.close().await.unwrap();
-    let response = idempotency::send(
-        &server,
-        &owner,
-        (Method::POST, &members, &addition_key),
-        json!({"person":"carol","role":"contributor"}),
+    for reference in [person_id, "carol-renamed"] {
+        let response = idempotency::send(
+            &server,
+            &owner,
+            (Method::POST, &members, &addition_key),
+            json!({"person":reference,"role":"contributor"}),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::CREATED);
+        assert_eq!(
+            response.json::<Value>().await.unwrap()["username"],
+            "carol-renamed"
+        );
+    }
+    assert_problem(
+        idempotency::send(
+            &server,
+            &owner,
+            (Method::POST, &members, &addition_key),
+            json!({"person":"carol","role":"contributor"}),
+        )
+        .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "idempotency.key_reused",
     )
     .await;
-    assert_eq!(response.status(), StatusCode::CREATED);
-    assert_eq!(
-        response.json::<Value>().await.unwrap()["username"],
-        "carol-renamed"
-    );
     server.stop().await;
 }
 
@@ -859,6 +873,14 @@ async fn change_agent_member_role_targets_sponsor_agent_and_enforces_caps() {
         json!({"outcome":"done","type":"agent","person_id":bob_id,"username":"bob","name":"bob","role":"viewer",
             "space_role_cap":null,"through_reach":false,"agent_name":"Moss","agent_id":moss_id})
     );
+    let by_id = idempotency::send(
+        &server,
+        &carol,
+        (Method::PATCH, &path, &key),
+        json!({"role":"viewer","sponsor":bob_id}),
+    )
+    .await;
+    assert_eq!(by_id.status(), StatusCode::OK);
     assert_problem(
         idempotency::send(
             &server,

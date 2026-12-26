@@ -8,22 +8,21 @@ use lorebay_core::{
     NewSpace, NewTask, PageOptions, PersonDetails, PersonGrantChanges, PersonRequest,
     PersonRequestAction, PersonRequestContent, PersonRequestError, PersonRequestFilters,
     PersonRequestRejection, PersonRequestRevision, PersonRequestSource, PersonRequestStatus,
-    PersonRequestTarget, Position, ProposalRevisionsTarget, RequestAudience, RevisedPersonRequest,
-    SpaceAccessError, SpaceChanges, SpaceMemberError, SpaceRole, SpaceRoleCapInput,
-    SubmittedPersonRequest, TaskCancelCode, TaskCancelReason, TaskChanges, TaskEnding,
-    TaskFinishInput, TaskOutlineContent, TaskOutlineInput, TaskResultDraft, TaskResultInput,
-    TaskSettings, TaskTitle, TenantKind, VersionedKnowledgeTarget, WriteOperation, add_checkpoint,
-    add_person, add_space_member, approve_person_request, ask_question, cancel_task,
-    change_knowledge_entry, change_lapsed_claims, change_person, change_person_grants,
-    change_space, change_space_role_cap, change_task, claim_task, create_knowledge_entry,
-    create_space_as_owner, create_space_as_owner_in, create_task, decode_task_id,
-    delete_knowledge_entry, delete_task, deliver_ordinary_arrivals, finish_task, list_arrivals,
-    list_knowledge_versions, list_person_requests, list_request_revisions, move_knowledge_entry,
-    person_by_id, plan_task, read_events, read_knowledge_entry, read_person_request, read_role,
-    read_space, read_task, read_task_outline, record_session_start_floor, reject_person_request,
-    remove_person, remove_person_as, remove_space_member, revise_person_request,
-    roll_back_knowledge_entry, rule_knowledge, submit_person_request, submit_person_requests,
-    withdraw_person_request,
+    PersonRequestTarget, Position, ProposalRevisionsTarget, RevisedPersonRequest, SpaceAccessError,
+    SpaceChanges, SpaceMemberError, SpaceRole, SpaceRoleCapInput, SubmittedPersonRequest,
+    TaskCancelCode, TaskCancelReason, TaskChanges, TaskEnding, TaskFinishInput, TaskOutlineContent,
+    TaskOutlineInput, TaskResultDraft, TaskResultInput, TaskSettings, TaskTitle, TenantKind,
+    VersionedKnowledgeTarget, WriteOperation, add_checkpoint, add_person, add_space_member,
+    approve_person_request, ask_question, cancel_task, change_knowledge_entry,
+    change_lapsed_claims, change_person, change_person_grants, change_space, change_space_role_cap,
+    change_task, claim_task, create_knowledge_entry, create_space_as_owner,
+    create_space_as_owner_in, create_task, decode_task_id, delete_knowledge_entry, delete_task,
+    deliver_ordinary_arrivals, finish_task, list_arrivals, list_knowledge_versions,
+    list_person_requests, list_request_revisions, move_knowledge_entry, person_by_id, plan_task,
+    read_events, read_knowledge_entry, read_person_request, read_role, read_space, read_task,
+    read_task_outline, record_session_start_floor, reject_person_request, remove_person,
+    remove_person_as, remove_space_member, revise_person_request, roll_back_knowledge_entry,
+    rule_knowledge, submit_person_request, submit_person_requests, withdraw_person_request,
 };
 use lorebay_http::PageSizes;
 use sea_orm::sea_query::{Alias, Asterisk, Expr, ExprTrait, Query};
@@ -35,7 +34,9 @@ use std::time::{Duration, SystemTime};
 use tokio::time::timeout;
 use uuid::Uuid;
 
-use super::super::catch_up::{index_change_at, read_seen, seen_at, space_counts};
+use super::super::catch_up::{
+    index_change_at, read_seen, seen_at, shared_channel_state, space_counts,
+};
 use super::super::events::{WAIT, eventually};
 use super::super::helpers::{
     Fixture, Gates, Pause, Records, RefuseRead, SPACE, admit_agent, browser,
@@ -1809,27 +1810,7 @@ async fn assert_inaccessible_arrivals(
         .state
         .run_write(async |w| change_space(w, &dave, SPACE, renamed).await)
         .await?;
-    struct Shared;
-    impl lorebay_core::CallerResolver for Shared {
-        fn resolve<'a>(
-            &'a self,
-            _headers: &'a http::HeaderMap,
-            _extensions: &'a http::Extensions,
-        ) -> futures_util::future::BoxFuture<'a, anyhow::Result<Option<Caller>>> {
-            Box::pin(async { Ok(None) })
-        }
-        fn request_audience_in_transaction<'a>(
-            &'a self,
-            _tx: &'a sea_orm::DatabaseTransaction,
-            _caller: &'a Caller,
-        ) -> futures_util::future::BoxFuture<'a, anyhow::Result<RequestAudience>> {
-            Box::pin(async { Ok(RequestAudience::SharedChannel) })
-        }
-    }
-    let shared = fixture.state_with(Gates {
-        caller: Some(Arc::new(Shared)),
-        ..Gates::default()
-    });
+    let shared = shared_channel_state(fixture);
     let arrivals = list_arrivals(&fixture.state, &fixture.agent, None).await?;
     let shared_arrivals = list_arrivals(&shared, &fixture.agent, None).await?;
     let told: Vec<_> = arrivals
@@ -1841,13 +1822,8 @@ async fn assert_inaccessible_arrivals(
     assert_eq!(told, [("withdrawal", Some(id))]);
     for item in [&arrivals.items[0], &shared_arrivals.items[0]] {
         assert!(item.address.is_none());
-        assert!(
-            !item
-                .words
-                .as_deref()
-                .unwrap_or_default()
-                .contains("private-renamed")
-        );
+        let words = item.words.as_deref().unwrap_or_default();
+        assert!(!words.contains("private-renamed"), "{words}");
     }
     assert_eq!(
         serde_json::to_value(&arrivals.items[0])?["short_link"],

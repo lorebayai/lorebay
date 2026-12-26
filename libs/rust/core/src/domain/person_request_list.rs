@@ -732,17 +732,8 @@ pub(super) async fn project_requests_at(
     let rows = computed_requests(rows, &holds, &picks);
     let rows = rows.as_slice();
     let reader = mode.reader(caller);
-    let (mut children, assignments, approvals, versions, duplicates) =
+    let (mut children, assignments, approvals, versions, duplicates, linkable_entries) =
         projection_history((handle, state), reader, rows, &ids).await?;
-    let linkable_entries = review_entry_links(
-        (handle.transaction(), state),
-        reader,
-        children
-            .iter()
-            .filter_map(|(_, entry)| entry.as_ref())
-            .chain(duplicates.iter()),
-    )
-    .await?;
     reopen_voided_proposals(&mut children, &holds, &picks)?;
     let (verdicts, results, decline_tasks) = result_verdicts((handle, state), caller, rows).await?;
     let (relays, not_me) =
@@ -832,7 +823,8 @@ type RelayedRequests = (
     HashMap<super::DecisionTarget, super::NotMeRead>,
 );
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 struct RequestAgentNames {
     by_space: HashMap<(Uuid, Uuid), String>,
     any_space: HashMap<Uuid, String>,
@@ -1473,20 +1465,32 @@ impl RequestProjection<'_> {
             return self.control_target(row);
         }
         if row.kind == "agent_join" {
-            return row.requester_agent_id.map(|id| PersonRequestEntry {
-                kind: "agent".into(),
-                id: id.to_string(),
-                key: None,
-                short_link: None,
-                path: String::new(),
-                title: self
-                    .agents
-                    .get(row.space_id, id)
-                    .cloned()
-                    .unwrap_or_default(),
-                version: Some(1),
-            });
+            return self.agent_join_target(row);
         }
+        self.task_or_proposal_target(row, proposals)
+    }
+
+    fn agent_join_target(&self, row: &space_person_request::Model) -> Option<PersonRequestEntry> {
+        row.requester_agent_id.map(|id| PersonRequestEntry {
+            kind: "agent".into(),
+            id: id.to_string(),
+            key: None,
+            short_link: None,
+            path: String::new(),
+            title: self
+                .agents
+                .get(row.space_id, id)
+                .cloned()
+                .unwrap_or_default(),
+            version: Some(1),
+        })
+    }
+
+    fn task_or_proposal_target(
+        &self,
+        row: &space_person_request::Model,
+        proposals: &[KnowledgeProposal],
+    ) -> Option<PersonRequestEntry> {
         if matches!(row.kind.as_str(), "question" | "approval" | "result") {
             row.from_task_id
                 .and_then(|id| self.tasks.get(&id))
@@ -2862,6 +2866,7 @@ type RequestHistory = (
     Vec<space_agent_approval::Model>,
     Vec<version::Model>,
     Vec<entry::Model>,
+    HashSet<Uuid>,
 );
 async fn projection_history(
     (handle, state): (OperationHandle<'_>, &LibraryState),
@@ -2911,7 +2916,23 @@ async fn projection_history(
         .into_iter()
         .collect::<Vec<_>>();
     let duplicates = duplicate_entries(state, handle.transaction(), reader, &ids).await?;
-    Ok((children, assignments, approvals, versions, duplicates))
+    let linkable_entries = review_entry_links(
+        (handle.transaction(), state),
+        reader,
+        children
+            .iter()
+            .filter_map(|(_, entry)| entry.as_ref())
+            .chain(duplicates.iter()),
+    )
+    .await?;
+    Ok((
+        children,
+        assignments,
+        approvals,
+        versions,
+        duplicates,
+        linkable_entries,
+    ))
 }
 
 pub(super) async fn duplicate_entries(

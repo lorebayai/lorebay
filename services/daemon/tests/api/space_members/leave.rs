@@ -76,6 +76,18 @@ async fn leave_route_previews_confirms_replays_and_hides_missing_space() {
     .await;
     assert_eq!(done, json!({"outcome":"done"}));
 
+    for target in ["alice", "unknown"] {
+        let key = uuid::Uuid::now_v7().to_string();
+        let probe = send(
+            &server,
+            &bob,
+            (Method::POST, &path, key.as_str()),
+            json!({"confirm":true,"requests":target}),
+        )
+        .await;
+        assert_problem(probe, StatusCode::NOT_FOUND, "not_found.generic").await;
+    }
+
     let missing = request(
         &server,
         &bob,
