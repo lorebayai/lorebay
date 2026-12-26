@@ -19,8 +19,8 @@ use lorebay_jobs::{
 use lorebay_live::InProcessLiveBus;
 use lorebay_notifications::{
     EmailClass, EmailPace, EmailRule, InboxQuery, InboxUpdate, NotificationClass,
-    NotificationConsumer, NotificationHistory, NotificationRetentionJob, core_types, find_update,
-    list_deliveries, list_inbox, mark_read, parse_update_code, retention_rules,
+    NotificationConsumer, NotificationHistory, NotificationRetentionJob, TypeRegistry, core_types,
+    find_update, list_deliveries, list_inbox, mark_read, parse_update_code, retention_rules,
 };
 use lorebay_types::{Clock, SystemClock};
 use sea_orm::sea_query::{Expr, ExprTrait, Query};
@@ -30,7 +30,7 @@ use tokio::sync::{Notify, mpsc};
 use tokio::time::timeout;
 use uuid::Uuid;
 
-use super::delivery::{declaration, email_consumer};
+use super::delivery::{declaration, email_pipeline};
 use super::erasure::{counters, insert_updates, space_updates};
 use super::helpers::{
     AT, TestClock, TestDatabase, WAIT, append, append_positioned, seed_tenant_people, until,
@@ -45,7 +45,7 @@ async fn retention_keeps_event_intent_until_core_source_disappears() -> Result<(
         let bus = Arc::new(InProcessLiveBus::new(100));
         let account = Uuid::from_u128(2);
         let (marker, source) = aged_source(db, now).await?;
-        let producer = retention_producer(now, bus.clone())?;
+        let producer = retention_producer(now, bus.clone(), NotificationHistory::default())?;
         db.register(producer.clone()).await?;
         replay(&db.database, &producer, &source).await?;
         let owed = list_deliveries(db.database.connection(), account).await?;
@@ -71,6 +71,66 @@ async fn retention_keeps_event_intent_until_core_source_disappears() -> Result<(
                 .await?
                 .is_empty(),
             "Actual source disappearance releases the delivery intent"
+        );
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn retention_keeps_event_intent_for_longer_email_records_when_source_is_gone() -> Result<()> {
+    with_database(async |db| {
+        let now = AT.parse::<DateTime<Utc>>()?;
+        let bus = Arc::new(InProcessLiveBus::new(100));
+        let account = Uuid::from_u128(2);
+        let (_, source) = aged_source(db, now).await?;
+        let producer = retention_producer(now, bus.clone(), keeping_email_records(180))?;
+        db.register(producer.clone()).await?;
+        replay(&db.database, &producer, &source).await?;
+        advance_floor(db, producer, &bus).await?;
+        trim_through(db, now, source.id).await?;
+
+        sweep(db, bus.clone(), now, None).await?;
+        assert_eq!(
+            list_deliveries(db.database.connection(), account)
+                .await?
+                .len(),
+            1,
+            "The record stays for email_records after its source is gone"
+        );
+        // The source is 100 days old at `now`.
+        sweep(db, bus, now + TimeDelta::days(81), None).await?;
+        assert!(
+            list_deliveries(db.database.connection(), account)
+                .await?
+                .is_empty()
+        );
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn retention_keeps_event_intent_past_shorter_email_records_when_source_is_live() -> Result<()>
+{
+    with_database(async |db| {
+        let now = AT.parse::<DateTime<Utc>>()?;
+        let bus = Arc::new(InProcessLiveBus::new(100));
+        let account = Uuid::from_u128(2);
+        let (marker, source) = aged_source(db, now).await?;
+        let producer = retention_producer(now, bus.clone(), keeping_email_records(30))?;
+        db.register(producer.clone()).await?;
+        replay(&db.database, &producer, &source).await?;
+        trim_through(db, now, marker).await?;
+        assert!(source_exists(db, source.id).await?);
+
+        sweep(db, bus, now, None).await?;
+        assert_eq!(
+            list_deliveries(db.database.connection(), account)
+                .await?
+                .len(),
+            1,
+            "A live source can be replayed, so its record still stops a second email"
         );
         Ok(())
     })
@@ -118,9 +178,16 @@ async fn aged_source(db: &TestDatabase, now: DateTime<Utc>) -> Result<(Uuid, Eve
     Ok((id, events[1].clone()))
 }
 
+fn keeping_email_records(days: u64) -> NotificationHistory {
+    NotificationHistory::builder()
+        .email_records(Duration::from_secs(days * 86_400))
+        .build()
+}
+
 fn retention_producer(
     now: DateTime<Utc>,
     bus: Arc<InProcessLiveBus>,
+    history: NotificationHistory,
 ) -> Result<Arc<NotificationConsumer>> {
     let mut types = core_types();
     types.push(declaration(
@@ -132,13 +199,17 @@ fn retention_producer(
             pace: EmailPace::AtOnce,
         },
     ));
-    Ok(Arc::new(email_consumer(
-        types,
+    let mut settings = email_pipeline(
         Directory::default(),
         bus,
         Arc::new(TestClock::new(now)),
         vec![EmailClass::Transactional],
-    )?))
+    );
+    settings.history = history;
+    Ok(Arc::new(NotificationConsumer::new(
+        Arc::new(TypeRegistry::new(types)?),
+        settings,
+    )))
 }
 
 async fn source_exists(db: &TestDatabase, id: Uuid) -> Result<bool> {

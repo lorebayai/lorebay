@@ -9,8 +9,7 @@ use serde_json::{Value, json};
 use crate::helpers::join_agent_in_space;
 use crate::helpers::{
     Server, assert_problem, authorize_for, call, call_error, create_space, demote_space_owners,
-    list_page, login, millis, namespace_path, namespace_space_path, request, task_key, with_millis,
-    without_marks,
+    list_page, login, namespace_path, namespace_space_path, request, task_key, without_marks,
 };
 use crate::space_members;
 
@@ -235,7 +234,7 @@ async fn read_task_results_checks_membership_and_history_queries() {
     .await;
     let web =
         list_page(&server, &bob, &path, &[("include_results", "true")]).await["results"].clone();
-    let mut expected = with_millis(web["items"].clone());
+    let mut expected = without_marks(web["items"].clone());
     for item in expected.as_array_mut().unwrap() {
         item["agent_name"] = json!("alice's Research agent");
     }
@@ -256,7 +255,7 @@ async fn read_task_results_checks_membership_and_history_queries() {
 
 fn assert_result_history(history: &Value, finished: &Value) {
     assert_eq!(
-        with_millis(history["results"]["items"].clone()),
+        without_marks(history["results"]["items"].clone()),
         json!([
             {
                 "version": 1,
@@ -264,7 +263,7 @@ fn assert_result_history(history: &Value, finished: &Value) {
                 "person": "alice",
                 "agent_name": "Research agent",
                 "agent_id": finished["agent_id"],
-                "created_at": millis(&finished["ended_at"]),
+                "created_at": finished["ended_at"],
                 "review": "unreviewed",
                 "review_words": "Delivered to alice",
                 "review_revision": 0,
