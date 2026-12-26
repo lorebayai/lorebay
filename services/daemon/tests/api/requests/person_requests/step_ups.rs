@@ -121,9 +121,10 @@ async fn shared_channel_rule_approval_conceals_entry_with_step_up_on_or_off() {
         });
         let error = call_error(&team.server, &shared, "approve_knowledge", args).await;
         assert_eq!(error["code"], "request.relay_not_allowed");
-        assert_eq!(
-            error["detail"],
-            "Decide in Lorebay; this sign-in cannot relay."
+        super::arrivals::assert_shared_decision_link(
+            &team.server,
+            &error,
+            pending["id"].as_str().unwrap(),
         );
         let error = assert_problem(
             request(
@@ -138,9 +139,10 @@ async fn shared_channel_rule_approval_conceals_entry_with_step_up_on_or_off() {
             "request.relay_not_allowed",
         )
         .await;
-        assert_eq!(
-            error["detail"],
-            "Decide in Lorebay; this sign-in cannot relay."
+        super::arrivals::assert_shared_decision_link(
+            &team.server,
+            &error,
+            pending["id"].as_str().unwrap(),
         );
         let current = read(&team.server, &team.sam, pending["id"].as_str().unwrap()).await;
         assert_eq!(current["status"], "pending");

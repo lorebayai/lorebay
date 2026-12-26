@@ -1339,7 +1339,7 @@ async fn add_space_member_as(
     .await;
 }
 
-pub(super) async fn connect_shared_agent(server: &Server, owner: &Value) -> Value {
+pub(crate) async fn connect_shared_agent(server: &Server, owner: &Value) -> Value {
     let client = server
         .register_client_with(json!({
             "client_name": "Shared bot",
@@ -1684,10 +1684,7 @@ async fn shared_channel_decision_refusals_name_no_request_or_person() {
         if tool != "approve_request" {
             let error = call_error(&server, &shared, tool, args).await;
             assert_eq!(error["code"], "request.relay_not_allowed");
-            assert_eq!(
-                error["detail"],
-                "Decide in Lorebay; this sign-in cannot relay."
-            );
+            assert_shared_decision_link(&server, &error, question["id"].as_str().unwrap());
         }
         let path = format!(
             "{}/{}/{}",
@@ -1701,8 +1698,7 @@ async fn shared_channel_decision_refusals_name_no_request_or_person() {
             "request.relay_not_allowed",
         )
         .await;
-        let detail = error["detail"].as_str().unwrap();
-        assert_eq!(detail, "Decide in Lorebay; this sign-in cannot relay.");
+        assert_shared_decision_link(&server, &error, question["id"].as_str().unwrap());
     }
     let read = list_page(
         &server,
@@ -1837,5 +1833,54 @@ async fn shared_channel_task_answer_removes_waiting_notices() {
     )
     .await;
     assert_request_notice(&request, "A request has ended");
+    server.stop().await;
+}
+
+pub(crate) fn assert_shared_decision_link(server: &Server, error: &Value, request: &str) {
+    let address = format!(
+        "{}/team/team/requests/{request}",
+        server.public_url.trim_end_matches('/')
+    );
+    assert_eq!(
+        error["detail"],
+        format!("Decide in Lorebay; this sign-in cannot relay. Open in Lorebay: {address}")
+    );
+}
+
+#[tokio::test]
+async fn shared_channel_not_me_refusal_links_request() {
+    let (server, owner, agent) = fixture().await;
+    let question = private_question(&server, &agent).await;
+    let responder = authorize_for(&server, &owner, "Responder").await;
+    call(
+        &server,
+        &responder,
+        "answer_request",
+        json!({"request_id":question["id"],"text":"North","quote":"North"}),
+    )
+    .await;
+    let id = question["id"].as_str().unwrap();
+    let path = format!("{}/{id}", requests_path());
+    let current = list_page(&server, &owner, &path, &[]).await;
+    let input = json!({"decision":current["resolution"]["not_me"]["decision"],"quote":"Not mine"});
+    let shared = connect_shared_agent(&server, &owner).await;
+    let error = assert_problem(
+        request(
+            &server,
+            &shared,
+            Method::POST,
+            &format!("{path}/not-me"),
+            input,
+        )
+        .await,
+        StatusCode::FORBIDDEN,
+        "request.relay_not_allowed",
+    )
+    .await;
+    assert_shared_decision_link(&server, &error, id);
+    assert_eq!(
+        list_page(&server, &owner, &path, &[]).await["status"],
+        "resolved"
+    );
     server.stop().await;
 }

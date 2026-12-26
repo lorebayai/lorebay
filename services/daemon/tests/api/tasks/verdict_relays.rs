@@ -9,6 +9,7 @@ use crate::helpers::{
 };
 use crate::idempotency;
 use crate::requests::inbox::wait_for_inbox_update;
+use crate::requests::person_requests::arrivals::assert_shared_decision_link;
 use crate::requests::person_requests::helpers::{body, read as read_request, requests_path};
 use crate::requests::person_requests::knowledge_proposals::authorize_claude_agent;
 
@@ -302,22 +303,37 @@ async fn assert_shared_and_contributor_and_stale_refusals(
     let shared = authorize_for_client_with(server, &shared_client, alice, REDIRECT_URI, Some(true))
         .await
         .tokens;
-    let shared_err = assert_problem(
-        request(
-            server,
-            &shared,
-            Method::POST,
-            &format!("{}/{open_key}/accept", tasks_path()),
-            json!({"version":1,"quote":ACCEPT_WORDS}),
+    let task = read_task(server, alice, open_key).await;
+    for (tool, action) in [
+        ("accept_task", "accept"),
+        ("return_task", "return"),
+        ("decline_task", "decline"),
+    ] {
+        let mut input = json!({"version":1,"quote":ACCEPT_WORDS});
+        if action != "accept" {
+            input["reason"] = json!(if action == "decline" {
+                "not_needed"
+            } else {
+                "Needs changes"
+            });
+        }
+        let error = assert_problem(
+            request(
+                server,
+                &shared,
+                Method::POST,
+                &format!("{}/{open_key}/{action}", tasks_path()),
+                input.clone(),
+            )
+            .await,
+            StatusCode::FORBIDDEN,
+            "request.relay_not_allowed",
         )
-        .await,
-        StatusCode::FORBIDDEN,
-        "request.relay_not_allowed",
-    )
-    .await;
-    let detail = shared_err["detail"].as_str().unwrap();
-    for hidden in ["R-", "alice", "Harbor", "Moss"] {
-        assert!(!detail.contains(hidden), "{detail}");
+        .await;
+        assert_shared_decision_link(server, &error, req_id);
+        input["task_id"] = task["task_id"].clone();
+        let error = call_error(server, &shared, tool, input).await;
+        assert_shared_decision_link(server, &error, req_id);
     }
     assert_eq!(read_request(server, alice, req_id).await["state"], "open");
     assert_eq!(
@@ -1012,11 +1028,14 @@ async fn assert_not_me_refusal_cases(
             "request.relay_not_allowed",
         ),
     ] {
-        assert_problem(
+        let error = assert_problem(
             request(server, caller, Method::POST, &url, body).await,
             status,
             code,
         )
         .await;
+        if code == "request.relay_not_allowed" {
+            assert_shared_decision_link(server, &error, my_req);
+        }
     }
 }

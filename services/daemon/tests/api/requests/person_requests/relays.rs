@@ -581,10 +581,7 @@ async fn assert_generic_shared_channel_refusal(server: &Server, sam: &Value, pen
     )
     .await;
     assert_eq!(error["code"], "request.relay_not_allowed");
-    assert_eq!(
-        error["detail"],
-        "Decide in Lorebay; this sign-in cannot relay."
-    );
+    super::arrivals::assert_shared_decision_link(server, &error, pending["id"].as_str().unwrap());
     let path = format!(
         "{}/decline",
         proposal_path(server, pending["proposals"][0]["id"].as_str().unwrap()).await
@@ -603,6 +600,7 @@ async fn assert_generic_shared_channel_refusal(server: &Server, sam: &Value, pen
     )
     .await;
     assert_eq!(problem["exit_code"], 1);
+    super::arrivals::assert_shared_decision_link(server, &problem, pending["id"].as_str().unwrap());
     assert_pending(server, sam, pending).await;
 }
 
@@ -799,8 +797,11 @@ async fn not_me_request_answers_documented_refusals() {
         "request.relay_not_allowed",
     )
     .await;
-    let detail = problem["detail"].as_str().unwrap();
-    assert_eq!(detail, "Decide in Lorebay; this sign-in cannot relay.");
+    super::arrivals::assert_shared_decision_link(
+        &server,
+        &problem,
+        pending["id"].as_str().unwrap(),
+    );
     assert_problem(
         take_back(&server, &juno, &declined, None).await,
         StatusCode::UNPROCESSABLE_ENTITY,

@@ -7,7 +7,7 @@ use super::person_request_apply::{StepUpWait, waiting_person_name};
 use super::person_requests::is_asking_agent;
 use super::request_ask::{
     approval_page, clean_text, inbox_with_request, invalid, space_goal_destination,
-    space_request_destination, space_task_destination, unapprovable,
+    space_record_destination, space_request_destination, space_task_destination, unapprovable,
 };
 use super::request_decide::named_request;
 use super::short_links::request_short_link;
@@ -228,7 +228,7 @@ pub(super) async fn relay_gate_at(
         return Ok(Some(sign_in));
     }
     if !sign_in.unattended {
-        return Err(shared_relay_refusal());
+        return Err(shared_relay_refusal((state, tx), caller, target.request()).await?);
     }
     let words = refusal_words_at((state, tx), caller, target, act).await?;
     Err(PersonRequestError::RelayNotAllowed(agent_only(format!(
@@ -241,8 +241,30 @@ pub(super) async fn relay_gate_at(
     ))))
 }
 
-pub(super) fn shared_relay_refusal() -> PersonRequestError {
-    PersonRequestError::RelayNotAllowed(agent_only("Decide in Lorebay; this sign-in cannot relay."))
+pub(super) async fn shared_relay_refusal(
+    (state, tx): (&LibraryState, &DatabaseTransaction),
+    caller: &Caller,
+    request: Option<&space_person_request::Model>,
+) -> Result<PersonRequestError, PersonRequestError> {
+    let mut detail = "Decide in Lorebay; this sign-in cannot relay.".to_owned();
+    if let Some(request) = request {
+        let id = request.id.to_string();
+        let base = &state.settings().web_base;
+        let address = match request.space_id {
+            Some(space) => {
+                space_record_destination(tx, base, &caller.tenant_id, space, ("requests", &id))
+                    .await?
+            }
+            None => {
+                let inbox = agent_join_destination(tx, base, &caller.tenant_id, &id)
+                    .await
+                    .map_err(anyhow::Error::from)?;
+                inbox_with_request(&inbox, &id)
+            }
+        };
+        detail.push_str(&format!(" Open in Lorebay: {address}"));
+    }
+    Ok(PersonRequestError::RelayNotAllowed(agent_only(detail)))
 }
 
 pub(super) async fn relay_words(

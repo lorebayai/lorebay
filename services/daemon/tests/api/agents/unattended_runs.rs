@@ -20,7 +20,7 @@ use crate::idempotency::send;
 use crate::requests::inbox::get_inbox;
 use crate::requests::person_requests::helpers::{creation, submit};
 use crate::space_members::person_id;
-use crate::tasks::helpers::space_member;
+use crate::tasks::helpers::{create as create_task, space_member};
 
 const RUN_CODE_GRANT: &str = "urn:lorebay:params:oauth:grant-type:run-code";
 
@@ -714,7 +714,7 @@ async fn unattended_task_reads_keep_own_waiting_request() {
     let sponsor = sponsor().await;
     let server = &sponsor.server;
     let tokens = exchanged(server, &sponsor.client, &add_run(&sponsor).await).await;
-    let task = crate::tasks::helpers::create(server, &tokens, "team", "Route planning").await;
+    let task = create_task(server, &tokens, "team", "Route planning").await;
     let question = run_question(server, &tokens, Some(&task)).await;
     let args = json!({"task_id":task["task_id"]});
     let read = call(server, &tokens, "get_task", args).await;

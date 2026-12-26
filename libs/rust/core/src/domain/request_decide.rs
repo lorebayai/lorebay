@@ -1894,7 +1894,9 @@ async fn refuse_before_settle(
         .await?
         == RequestAudience::SharedChannel
     {
-        return Err(shared_relay_refusal());
+        return Err(
+            shared_relay_refusal((write.state(), write.transaction()), caller, Some(row)).await?,
+        );
     }
     // Settling a Knowledge batch writes its entry, which the lock order puts before the request.
     if matches!(row.kind.as_str(), "achievement" | "knowledge" | "result") {
