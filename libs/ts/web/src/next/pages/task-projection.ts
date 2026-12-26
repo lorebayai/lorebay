@@ -585,7 +585,7 @@ function resultText(t: Translate, result: TaskResult | null) {
   }
   if (result.confidence) {
     sections.push(
-      `## ${t("web.tasks.taskPage.sectionConfidence")}\n\n${t("web.tasks.taskPage.decisionWithReason", { choice: t("web.tasks.taskPage.confidenceLabel", { level: result.confidence.level }), reason: result.confidence.reason })}`,
+      `## ${t("web.tasks.taskPage.sectionConfidence")}\n\n${t("web.tasks.taskPage.decisionWithReason", { choice: t("web.tasks.taskPage.confidenceShortLabel", { level: result.confidence.level }), reason: result.confidence.reason })}`,
     );
   }
   if (sections.length > 0) return sections.join("\n\n");

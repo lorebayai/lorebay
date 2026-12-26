@@ -3000,7 +3000,9 @@ export const ApprovalReadOnly: Story = {
   render: () => <DecisionHarness mode="deploy-approval" readOnly />,
   async play({ canvasElement }) {
     const page = within(canvasElement.ownerDocument.body);
-    await expect(await page.findByText("Waiting on Miles")).toBeVisible();
+    await expect(
+      await page.findByText("Waiting on \u2068Miles\u2069"),
+    ).toBeVisible();
     await expect(await page.findByText("orders-worker")).toBeVisible();
     await expect(
       page.queryByRole("button", { name: "Approve" }),

@@ -128,7 +128,10 @@ function elapsed(from: string, to: number, locale: string) {
   const hours = Math.floor(minutes / 60);
   if (hours >= 24) return fmt.age(minutes);
   if (hours > 0) {
-    return `${fmt.age(hours * 60)} ${fmt.age(minutes % 60)}`;
+    const remainder = minutes % 60;
+    return remainder > 0
+      ? `${fmt.age(hours * 60)} ${fmt.age(remainder)}`
+      : fmt.age(hours * 60);
   }
   return fmt.age(minutes);
 }

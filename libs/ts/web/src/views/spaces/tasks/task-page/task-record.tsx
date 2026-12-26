@@ -1,6 +1,7 @@
 "use client";
 
 import { useTranslations } from "#translator";
+import { useFormats } from "@lorebay/ui/format";
 import {
   Combobox,
   ComboboxContent,
@@ -145,6 +146,7 @@ function GoalPicker({ filing, phone }: { filing: TaskFiling; phone: boolean }) {
 
 export function TaskRecordFacts({ view }: { view: TaskView }) {
   const t = useTranslations();
+  const format = useFormats();
   const { scene, taskRecord, filing } = view;
   const goal = scene.facts.find((fact) => fact.id === "goal");
   const unfiled = t("web.tasks.list.unfiled");
@@ -191,7 +193,7 @@ export function TaskRecordFacts({ view }: { view: TaskView }) {
       {taskRecord?.attempt !== undefined && taskRecord.attempt > 1 && (
         <RecordRow
           label={t("web.tasks.taskPage.attemptLabel")}
-          value={taskRecord.attempt}
+          value={format.number(taskRecord.attempt)}
         />
       )}
       {taskRecord?.created && (

@@ -1515,11 +1515,7 @@ export function useTask(
       return props.onTest?.(id, result, words.trim(), version);
     },
     headline:
-      verdict ||
-      base.status === "returned" ||
-      base.status === "accepted" ||
-      base.word === "Returned" ||
-      base.word === "Accepted"
+      verdict || base.status === "returned" || base.status === "accepted"
         ? (base.headline ?? null)
         : null,
     reviewer: props.reviewer ?? null,

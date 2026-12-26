@@ -206,6 +206,7 @@
     "retryButton": "Copy a prompt to retry",
     "pasteInAgentChat": "Paste it in your agent chat.",
     "confidenceLabel": "{level, select, high {High confidence} medium {Medium confidence} other {Low confidence}}",
+    "confidenceShortLabel": "{level, select, high {high} medium {medium} other {low}}",
     "requestKind": "{kind, select, question {Question} approval {Approval} knowledge {Knowledge} result {Result} other {{kind}}}",
     "liveReviewVersion": "Review version {version, number}",
     "liveRequestMark": "{kind, select, review {Review asked} approval {Approval asked} other {Question asked}}",
