@@ -364,6 +364,7 @@ export async function changePasswordAction(raw: {
   }
   const { viewerId, idempotencyKey, returnPath, password } = parsed.data;
   let refusalKey: WebMessageKey | undefined;
+  const storeMode = { hosted: false };
   const result = await answerAction(
     async (): Promise<
       | { done: z.output<typeof changePassword.answer> }
@@ -385,6 +386,7 @@ export async function changePasswordAction(raw: {
         readReleasedSurfaces(),
       ]);
       const sessionMode = discovery.capabilities.flow_modes.session_token;
+      storeMode.hosted = sessionMode === "hosted";
       const supported =
         discovery.capabilities.account.includes("password") &&
         (sessionMode === "run" || sessionMode === "hosted");
@@ -425,14 +427,17 @@ export async function changePasswordAction(raw: {
   );
 
   const store = await cookies();
+  const clearResume = () => {
+    const cleared = clearPasswordResume(idempotencyKey);
+    if (cleared) store.set(cleared);
+  };
   if (!result.ok) {
-    if (
-      result.code !== "validation.failed" &&
-      result.code !== "password.unchanged" &&
-      result.code !== "unavailable"
-    ) {
-      store.set(clearPasswordResume());
-    }
+    const keepForRetry =
+      result.code === "unavailable" ||
+      (!storeMode.hosted &&
+        (result.code === "validation.failed" ||
+          result.code === "password.unchanged"));
+    if (!keepForRetry) clearResume();
     return {
       ok: false,
       code: result.code,
@@ -441,12 +446,13 @@ export async function changePasswordAction(raw: {
     };
   }
   if ("done" in result.value) {
-    store.set(clearPasswordResume());
+    clearResume();
     return { ok: true, value: result.value.done };
   }
   const challenge = freshChallengeCookie(result.value.refused);
   if (challenge) store.set(challenge);
-  store.set(passwordResumeCookie(viewerId, idempotencyKey));
+  const resume = passwordResumeCookie(viewerId, idempotencyKey);
+  if (resume) store.set(resume);
   return {
     ok: false,
     code: "session.fresh_sign_in_required",

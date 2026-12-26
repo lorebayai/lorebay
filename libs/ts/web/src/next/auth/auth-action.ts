@@ -180,16 +180,19 @@ export async function signedInAddress(
     Object.fromEntries([...held].filter(([, value]) => value !== "")),
   );
   if (session.kind !== "signed_in") return target;
-  const passwordResume = readPasswordResume(heldCookies);
+  const resumeKey = target.searchParams.get("resume");
+  const passwordResume = resumeKey
+    ? readPasswordResume(heldCookies, resumeKey)
+    : undefined;
   if (
     passwordResume &&
     passwordResume.viewerId !== session.userId &&
     target.pathname ===
-      webAddress(host.bases, routePath("settings_security")).pathname &&
-    target.searchParams.has("resume")
+      webAddress(host.bases, routePath("settings_security")).pathname
   ) {
     target.searchParams.delete("resume");
   }
+  const cleanedNext = `${target.pathname}${target.search}${target.hash}`;
   try {
     const profile = await call(getProfile, {}, { token: session.accessToken });
     if (profile.username_confirmed) return afterAuthAddress(target);
@@ -198,7 +201,7 @@ export async function signedInAddress(
     if (error instanceof WebApiError) return afterAuthAddress(target);
     throw error;
   }
-  return usernameAddress(next);
+  return usernameAddress(cleanedNext);
 }
 
 export function signInAddress(next?: string): URL {

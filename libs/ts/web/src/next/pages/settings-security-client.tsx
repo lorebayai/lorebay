@@ -37,6 +37,7 @@ export function SettingsSecurityClient({
   showSecurityEmails,
   supportsSecondStep,
   passwordChangeEnabled,
+  passwordStoreHosted,
   passwordRule,
   resumePasswordKey,
   authenticator,
@@ -49,6 +50,7 @@ export function SettingsSecurityClient({
   showSecurityEmails: boolean;
   supportsSecondStep: boolean;
   passwordChangeEnabled: boolean;
+  passwordStoreHosted?: boolean;
   passwordRule?: string;
   resumePasswordKey?: string;
   authenticator?: SecurityViewProps["authenticator"];
@@ -90,16 +92,16 @@ export function SettingsSecurityClient({
 
   useEffect(() => {
     if (resumedRef.current) return;
-    resumedRef.current = true;
     const resumeKey = new URL(window.location.href).searchParams.get("resume");
     if (resumeKey !== null) stripResumeParam();
     if (!passwordChangeEnabled || !resumePasswordKey) return;
     if (!uuidV7Pattern.test(resumePasswordKey)) return;
-    passwordKeyRef.current = resumePasswordKey;
-    resumedKeyRef.current = resumePasswordKey;
     let active = true;
     queueMicrotask(() => {
-      if (!active) return;
+      if (!active || resumedRef.current) return;
+      resumedRef.current = true;
+      passwordKeyRef.current = resumePasswordKey;
+      resumedKeyRef.current = resumePasswordKey;
       setDialog({
         kind: "password",
         isNew: passwordIsNew,
@@ -227,8 +229,9 @@ export function SettingsSecurityClient({
           passwordKeyRef.current = null;
           uncertainPasswordRef.current = { password, key: idempotencyKey };
         } else if (
-          result.code === "validation.failed" ||
-          result.code === "password.unchanged"
+          !passwordStoreHosted &&
+          (result.code === "validation.failed" ||
+            result.code === "password.unchanged")
         ) {
           uncertainPasswordRef.current = null;
           passwordKeyRef.current = idempotencyKey;

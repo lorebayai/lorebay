@@ -273,16 +273,16 @@ async function SettingsSecurityPage() {
   const resumeParam = new URL(address, host.bases.web).searchParams.get(
     "resume",
   );
-  const heldResume = readPasswordResume(
-    Object.fromEntries(
-      cookieStore.getAll().map(({ name, value }) => [name, value]),
-    ),
-  );
+  const heldResume = resumeParam
+    ? readPasswordResume(
+        Object.fromEntries(
+          cookieStore.getAll().map(({ name, value }) => [name, value]),
+        ),
+        resumeParam,
+      )
+    : undefined;
   const resumePasswordKey =
-    resumeParam !== null &&
-    heldResume !== undefined &&
-    heldResume.key === resumeParam &&
-    heldResume.viewerId === viewerId
+    heldResume !== undefined && heldResume.viewerId === viewerId
       ? heldResume.key
       : undefined;
   const methods = mapSignInMethods(
@@ -307,6 +307,7 @@ async function SettingsSecurityPage() {
         showSecurityEmails={showSecurityEmails}
         supportsSecondStep={supported}
         passwordChangeEnabled={passwordChangeEnabled}
+        passwordStoreHosted={sessionMode === "hosted"}
         passwordRule={passwordRule}
         resumePasswordKey={resumePasswordKey}
         authenticator={
