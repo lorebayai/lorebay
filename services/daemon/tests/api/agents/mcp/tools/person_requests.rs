@@ -3,9 +3,10 @@ use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 
 use crate::helpers::{
-    ACCEPT_TYPES, NEWEST_VERSION, Server, VERSION_HEADER, authorize_for, call, call_error,
-    create_space, join_agent_in_space, knowledge_key, list_page, login, namespace_path,
-    namespace_space_path, request, request_body, request_key, task_key, without_marks,
+    ACCEPT_TYPES, NEWEST_VERSION, Server, TEST_PASSWORD, TEST_USERNAME, VERSION_HEADER,
+    authorize_for, call, call_error, create_space, join_agent_in_space, knowledge_key, list_page,
+    login, namespace_path, namespace_space_path, request, request_body, request_key, task_key,
+    without_marks,
 };
 use crate::knowledge::helpers::{
     CONTENT_LIMIT, body as knowledge_body, create as create_knowledge, knowledge_path, padded_body,
@@ -14,9 +15,17 @@ use crate::knowledge::helpers::{
 use crate::requests::person_requests::helpers::{self as person_requests, requests_path};
 use crate::tasks::helpers::{self as tasks, SPACE};
 
+async fn two_people_without_step_up() -> Server {
+    Server::configured_with_users(
+        &[(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)],
+        |config| config["release"]["step_up"] = json!(false),
+    )
+    .await
+}
+
 #[tokio::test]
 async fn call_create_person_request_returns_task_title_and_pending_person_request() {
-    let (server, person, agent) = tasks::setup().await;
+    let (server, person, agent) = tasks::setup_on(two_people_without_step_up().await).await;
     let task = tasks::create(&server, &agent, SPACE, "Improve guide").await;
     let existing = person_requests::seed(&server, &person, "Existing").await;
     call(

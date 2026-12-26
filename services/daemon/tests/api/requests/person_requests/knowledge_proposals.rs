@@ -13,7 +13,7 @@ use crate::tasks::helpers::create as create_task;
 
 use super::helpers::{
     batch, body, by_key, creation, entry, knowledge_path, proposal_path, read, revise, seed, setup,
-    submit, submit_path, with_task,
+    setup_without_step_up, submit, submit_path, with_task,
 };
 
 fn proposals_path() -> String {
@@ -170,11 +170,9 @@ fn assert_change_review(review: &Value) {
     assert_eq!(review["rule_change"], true);
     assert_eq!(review["placement"], "Updates Guides (2), before Beta");
     assert_eq!(
-        review["effects"][0],
-        "every agent reads this at session start · Rules limit 0% → 1%"
+        review["effects"],
+        json!(["every agent reads this at session start · Rules limit 0% → 1%"])
     );
-    let unapprovable = review["effects"][1].as_str().unwrap();
-    assert!(unapprovable.starts_with("Rule changes can't be approved here yet"));
     assert_eq!(
         review["change"]["difference"],
         json!(["Becomes a Rule", "[-Content-]{+Updated alpha.+}"])
@@ -196,7 +194,7 @@ fn assert_delete_review(review: &Value) {
 
 #[tokio::test]
 async fn propose_and_revise_repeats_say_nobody_can_approve_rule_change() {
-    let (server, owner) = setup().await;
+    let (server, owner) = setup_without_step_up().await;
     let guide = seed(&server, &owner, "guides/alpha").await;
     let change = json!({"action":"change","version":1,"target_key":guide["key"],"rule":true});
     let path = submit_path();

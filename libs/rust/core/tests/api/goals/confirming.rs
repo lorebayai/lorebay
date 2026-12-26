@@ -406,14 +406,15 @@ async fn claimed_pass_waits_until_owner_checks_it() {
             label(&goal(f, &t).await),
             "sam's Quill says 1 check passes · review it to confirm"
         );
-        let ConfirmGoalOutcome::Waiting(wait) =
-            confirm(&t, &f.person, GoalConfirm::default()).await.unwrap()
+        let ConfirmGoalOutcome::Waiting(wait) = confirm(&t, &f.person, GoalConfirm::default())
+            .await
+            .unwrap()
         else {
             panic!("confirmed a claim");
         };
         assert_eq!(
             wait.detail,
-            "Only sam's Quill says C-1 passes. This server has no step-up page, so check C-1 yourself, then confirm G-1."
+            "Only sam's Quill says C-1 passes, so check C-1 yourself, then confirm G-1."
         );
         record(&t, &f.person, "C-1", pass()).await;
         let checked = preview(&t, &f.person).await;
@@ -455,7 +456,7 @@ async fn achievement_request_source_names_agent_person_for_another_reader() {
         };
         assert_eq!(
             wait.detail,
-            "Only Quill says C-1 passes. This server has no step-up page, so check C-1 yourself, then confirm G-1."
+            "Only Quill says C-1 passes, so check C-1 yourself, then confirm G-1."
         );
     })
     .await;

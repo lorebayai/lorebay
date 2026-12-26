@@ -19,8 +19,8 @@ use super::knowledge_proposals::authorize_claude_agent;
 const APPROVED_CHANNEL: &str = "on the step-up page";
 
 enum RuleMode {
-    DefaultOff,
     NoShortLinks,
+    Off,
     StepUp,
 }
 
@@ -36,15 +36,9 @@ impl RuleTeam {
         let server = Server::configured_with_users(
             &[(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)],
             |config| match mode {
-                RuleMode::StepUp => {
-                    config["release"]["step_up"] = json!(true);
-                    config["release"]["short_links"] = json!(true);
-                }
-                RuleMode::DefaultOff => {}
-                RuleMode::NoShortLinks => {
-                    config["release"]["step_up"] = json!(true);
-                    config["release"]["short_links"] = json!(false);
-                }
+                RuleMode::StepUp => {}
+                RuleMode::Off => config["release"]["step_up"] = json!(false),
+                RuleMode::NoShortLinks => config["release"]["short_links"] = json!(false),
             },
         )
         .await;
@@ -646,11 +640,11 @@ async fn lead_declines_rule_change_without_step_up() {
 
 #[tokio::test]
 async fn step_up_off_returns_501_and_short_links_off_proposes_legacy() {
-    let default_team = RuleTeam::start(RuleMode::DefaultOff).await;
-    let req_off = propose_rule_via_mcp(&default_team, "Default off").await;
-    let web_off = create_password_session_ok(&default_team.server, DEVICE_A).await;
+    let off_team = RuleTeam::start(RuleMode::Off).await;
+    let req_off = propose_rule_via_mcp(&off_team, "Step-up off").await;
+    let web_off = create_password_session_ok(&off_team.server, DEVICE_A).await;
     let resp = post_step_up(
-        &default_team.server,
+        &off_team.server,
         &web_off,
         "127.0.0.1",
         None,
@@ -665,7 +659,7 @@ async fn step_up_off_returns_501_and_short_links_off_proposes_legacy() {
     .await;
     let mut session_payload = password_session(TEST_USERNAME, TEST_PASSWORD);
     session_payload["request_link"] = json!(link_token(&req_off["short_link"]));
-    let session_resp = default_team
+    let session_resp = off_team
         .server
         .create_session("127.0.0.1", Some(DEVICE_A), None, session_payload)
         .await;
@@ -675,7 +669,7 @@ async fn step_up_off_returns_501_and_short_links_off_proposes_legacy() {
         "server.feature_unsupported",
     )
     .await;
-    default_team.server.stop().await;
+    off_team.server.stop().await;
 
     let no_links = RuleTeam::start(RuleMode::NoShortLinks).await;
     let legacy = propose_rule_via_mcp(&no_links, "Legacy words").await;

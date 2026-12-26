@@ -1505,7 +1505,7 @@ async fn decision_relay(
     operation: WriteOperation,
     quote: Option<String>,
 ) -> Result<Option<RelayContext>, PersonRequestError> {
-    // Relay refusals say where the person approves, and nobody can approve a Rule change yet.
+    // Relay refusals say where the person approves, and this server serves no step-up page.
     if caller.is_agent()
         && operation == WriteOperation::ApprovePersonRequest
         && locked.parent.status == "pending"

@@ -225,7 +225,7 @@ async fn assert_revise_and_append_reroute(
     )
     .await;
     assert_eq!(appended["waits_on"]["name"], "alice");
-    assert!(!appended["say"].as_str().unwrap().contains("bob"));
+    assert!(appended.get("say").is_none(), "{appended}");
     assert_eq!(
         read(server, alice, append_key).await["waits_on"]["name"],
         "alice"

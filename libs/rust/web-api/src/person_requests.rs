@@ -494,7 +494,8 @@ pub(crate) struct PersonRequestResponse {
     #[schema(required = true)]
     decided_at: Option<ApiTime>,
 }
-/// One request as it is read, with where the reader's waiting Approval is clicked.
+/// One request as it is read, saying where the reader's waiting Approval is clicked or why a Rule
+/// change in it can't be approved.
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct ReadRequestResponse {
@@ -1326,7 +1327,9 @@ async fn read_answer(
     request: PersonRequest,
     view: RequestDetailView,
 ) -> Result<Json<ReadRequestResponse>, ApiProblem> {
-    let say = approval_words(state, caller, &request).await?;
+    let say = approval_words(state, caller, &request)
+        .await?
+        .or_else(|| rule_words(state.settings(), &request).map(str::to_owned));
     let step_up = read_request_step_up(state, caller, &request).await?;
     let request = PersonRequestResponse::from_read(request, view)?;
     Ok(Json(ReadRequestResponse {
@@ -1676,20 +1679,12 @@ async fn finish_approve<S: WebApiState>(
     caller: &lorebay_core::Caller,
     written: Result<Written<PersonRequestWrite>, ProposalApproveExit>,
 ) -> Result<Response, ApiProblem> {
-    let response: DeclinedRequestResponse = match written {
-        Ok(Written::First(request)) => request.try_into()?,
+    let settings = state.library().settings();
+    let response = match written {
+        Ok(Written::First(written)) => DeclinedRequestResponse::from_write(settings, written)?,
         Ok(Written::Repeated(outcome)) => {
-            let (request, _) = read_person_request_by_proposal_id(
-                state.library(),
-                caller,
-                &outcome.result_ids[0].to_string(),
-            )
-            .await?;
-            PersonRequestWrite {
-                request,
-                removed: Vec::new(),
-            }
-            .try_into()?
+            let written = repeated_write(state.library(), caller, &outcome).await?;
+            DeclinedRequestResponse::from_write(settings, written)?
         }
         Err(ProposalApproveExit::Waiting(wait)) => {
             if caller.channel == Some(ActorChannel::Cli)
@@ -1715,6 +1710,20 @@ async fn finish_approve<S: WebApiState>(
         Err(ProposalApproveExit::Problem(problem)) => return Err(problem),
     };
     Ok((StatusCode::OK, Json(response)).into_response())
+}
+
+/// What a repeated decision answers with: the request as it is now.
+async fn repeated_write(
+    state: &LibraryState,
+    caller: &lorebay_core::Caller,
+    outcome: &RecordedOutcome,
+) -> Result<PersonRequestWrite, ApiProblem> {
+    let id = outcome.result_ids[0].to_string();
+    let (request, _) = read_person_request_by_proposal_id(state, caller, &id).await?;
+    Ok(PersonRequestWrite {
+        request,
+        removed: Vec::new(),
+    })
 }
 
 pub(crate) enum ApproveExit {
@@ -1848,7 +1857,7 @@ pub(crate) async fn decline<S: WebApiState>(
         operation: WriteOperation::RejectPersonRequest,
         target: CallTarget::Space(&space),
     };
-    let response = match write_once(state.library(), call, async |write| {
+    let written = match write_once(state.library(), call, async |write| {
         let request =
             reject_person_request(write, &caller, &space, &path.proposal, rejection).await?;
         let id = Uuid::parse_str(&path.proposal).map_err(|_| ApiProblem::not_found())?;
@@ -1862,22 +1871,13 @@ pub(crate) async fn decline<S: WebApiState>(
     })
     .await?
     {
-        Written::First(request) => request.try_into()?,
-        Written::Repeated(outcome) => {
-            let (request, _) = read_person_request_by_proposal_id(
-                state.library(),
-                &caller,
-                &outcome.result_ids[0].to_string(),
-            )
-            .await?;
-            DeclinedRequestResponse {
-                outcome: WriteOutcome::Done,
-                request: request.try_into()?,
-                removed: Vec::new(),
-            }
-        }
+        Written::First(written) => written,
+        Written::Repeated(outcome) => repeated_write(state.library(), &caller, &outcome).await?,
     };
-    Ok(Json(response))
+    Ok(Json(DeclinedRequestResponse::from_write(
+        state.library().settings(),
+        written,
+    )?))
 }
 
 #[utoipa::path(
@@ -1939,7 +1939,7 @@ pub(crate) async fn dismiss<S: WebApiState>(
         operation: WriteOperation::DismissKnowledge,
         target: CallTarget::Space(&space),
     };
-    let response = match write_once(state.library(), call, async |write| {
+    let written = match write_once(state.library(), call, async |write| {
         let request =
             lorebay_core::dismiss_person_request(write, &caller, &space, &path.proposal).await?;
         let id = Uuid::parse_str(&path.proposal).map_err(|_| ApiProblem::not_found())?;
@@ -1953,22 +1953,13 @@ pub(crate) async fn dismiss<S: WebApiState>(
     })
     .await?
     {
-        Written::First(request) => request.try_into()?,
-        Written::Repeated(outcome) => {
-            let (request, _) = read_person_request_by_proposal_id(
-                state.library(),
-                &caller,
-                &outcome.result_ids[0].to_string(),
-            )
-            .await?;
-            DeclinedRequestResponse {
-                outcome: WriteOutcome::Done,
-                request: request.try_into()?,
-                removed: Vec::new(),
-            }
-        }
+        Written::First(written) => written,
+        Written::Repeated(outcome) => repeated_write(state.library(), &caller, &outcome).await?,
     };
-    Ok(Json(response))
+    Ok(Json(DeclinedRequestResponse::from_write(
+        state.library().settings(),
+        written,
+    )?))
 }
 
 #[utoipa::path(
@@ -2364,13 +2355,18 @@ pub(crate) struct DeclinedRequestResponse {
     request: PersonRequestResponse,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     removed: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    say: Option<String>,
 }
 
-impl TryFrom<PersonRequestWrite> for DeclinedRequestResponse {
-    type Error = ApiProblem;
-    fn try_from(written: PersonRequestWrite) -> Result<Self, Self::Error> {
+impl DeclinedRequestResponse {
+    fn from_write(
+        settings: &LibrarySettings,
+        written: PersonRequestWrite,
+    ) -> Result<Self, ApiProblem> {
         Ok(Self {
             outcome: WriteOutcome::Done,
+            say: rule_words(settings, &written.request).map(str::to_owned),
             request: written.request.try_into()?,
             removed: written.removed,
         })
