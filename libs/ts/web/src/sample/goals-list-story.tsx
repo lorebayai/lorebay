@@ -61,6 +61,7 @@ import {
   applyCheckFinding,
   approvedProposalChecks,
   createsAchievementRequest,
+  goalForReader,
   GoalTermsOwner,
   goalRecordChanges,
   goalWithRecordAction,
@@ -239,7 +240,10 @@ function GoalsListScenario({
       crew || shell
         ? goalAfterMemberChange(goal, session.state, reader, access.id)
         : goal;
-    return crew ? goalWithCrewPayment(current, access, crewRequests) : current;
+    return goalForReader(
+      crew ? goalWithCrewPayment(current, access, crewRequests) : current,
+      access.id,
+    );
   }
   const currentTerms = new Map([...terms, ...session.findings.terms]);
   const recordedGoals = savedGoals.map(
@@ -453,7 +457,13 @@ function GoalsListScenario({
       return {
         ...raw,
         ...goalRecordChanges(before, after),
-        ...withAchievementRequest(after, ticket, access.id, before.request),
+        ...withAchievementRequest(
+          after,
+          ticket,
+          access.id,
+          before.request,
+          updated.id,
+        ),
       };
     });
   }

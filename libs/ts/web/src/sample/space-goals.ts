@@ -503,11 +503,16 @@ function listFixtures(worst: boolean, state: string, spaceId: string) {
           request: storyGoalConfirmation,
           checks: goal.checks.map((check) => {
             const checked = preview.checks.find(({ key }) => key === check.id);
+            const firstEvidence = checked?.evidence[0];
             return checked
               ? {
                   ...check,
                   state: "passed",
                   summary: checked.state_line,
+                  finding: firstEvidence?.label ?? check.finding,
+                  proof: firstEvidence?.url
+                    ? { label: firstEvidence.label, href: firstEvidence.url }
+                    : check.proof,
                   by: { kind: "text", text: checked.source },
                 }
               : check;

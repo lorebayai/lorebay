@@ -417,8 +417,33 @@ export function goalWithTerms(
     budget: draft.budget ?? undefined,
     checks,
   };
-  if (current.request?.kind === "confirm" && !hasReviewBasis(current))
-    current.request = undefined;
+  const materialEdit =
+    current.title !== goal.title ||
+    checks.length !== goal.checks.length ||
+    checks.some((check, index) => {
+      const prior = goal.checks[index];
+      return (
+        !prior ||
+        check.id !== prior.id ||
+        check.title !== prior.title ||
+        check.state !== prior.state ||
+        check.wordingVersion !== prior.wordingVersion ||
+        check.proof?.href !== prior.proof?.href
+      );
+    });
+  if (current.request?.kind === "confirm") {
+    if (!hasReviewBasis(current)) current.request = undefined;
+    else if (materialEdit) {
+      const rebuilt = withAchievementRequest(
+        current,
+        (current.request.confirmation?.revision ?? 0) + 1,
+        current.ownerId,
+        current.request,
+      );
+      current.request = rebuilt.request;
+      current.reason = rebuilt.reason;
+    }
+  }
   const base = goal.healthWithoutFailedChecks;
   if (base && !checks.some(({ state }) => state === "failed"))
     return { ...current, ...base };
@@ -576,8 +601,33 @@ export function goalWithCheck(
       ? { deferredReason: undefined }
       : {}),
   };
-  if (current.request?.kind === "confirm" && !hasReviewBasis(current))
-    current.request = undefined;
+  const materialEdit =
+    current.title !== goal.title ||
+    checks.length !== goal.checks.length ||
+    checks.some((check, index) => {
+      const prior = goal.checks[index];
+      return (
+        !prior ||
+        check.id !== prior.id ||
+        check.title !== prior.title ||
+        check.state !== prior.state ||
+        check.wordingVersion !== prior.wordingVersion ||
+        check.proof?.href !== prior.proof?.href
+      );
+    });
+  if (current.request?.kind === "confirm") {
+    if (!hasReviewBasis(current)) current.request = undefined;
+    else if (materialEdit) {
+      const rebuilt = withAchievementRequest(
+        current,
+        (current.request.confirmation?.revision ?? 0) + 1,
+        current.ownerId,
+        current.request,
+      );
+      current.request = rebuilt.request;
+      current.reason = rebuilt.reason;
+    }
+  }
   if (
     previous.state === updated.state ||
     goal.finished ||
@@ -633,82 +683,89 @@ export function withAchievementRequest(
   ticket: number,
   readerId: string,
   previousRequest?: GoalListRequest,
+  updatedCheckId?: string,
 ) {
   const claimed = after.checks.filter(
     ({ state }) => state === "claimed",
   ).length;
   const passed = after.checks.filter(({ state }) => state === "passed").length;
   const total = after.checks.length;
-  const revision = Math.max(
-    ticket,
-    (previousRequest?.kind === "confirm"
-      ? (previousRequest.confirmation?.revision ?? 0)
-      : 0) + 1,
-  );
+  const previousPreview =
+    previousRequest?.kind === "confirm"
+      ? previousRequest.confirmation?.preview
+      : undefined;
+  const revision = Math.max(ticket, (previousPreview?.revision ?? 0) + 1);
+  const checkSource = (check: GoalCheck) =>
+    check.by?.kind === "action"
+      ? check.by.actor
+      : check.by?.kind === "agent"
+        ? check.by.name
+        : check.by?.kind === "text" || check.by?.kind === "channel"
+          ? check.by.text
+          : (check.badge?.name ?? after.agent?.name ?? after.owner);
   const preview = {
     revision,
-    checks: after.checks.map((check) =>
-      check.state === "claimed" && check.proof
-        ? {
-            key: check.id,
-            wording: {
-              parts: [
-                {
-                  quoted: check.title,
-                  by: { id: after.ownerId, name: after.owner },
-                },
-              ],
+    checks: after.checks.map((check) => {
+      const previousRow = previousPreview?.checks.find(
+        ({ key }) => key === check.id,
+      );
+      if (
+        previousRow &&
+        updatedCheckId &&
+        check.id !== updatedCheckId &&
+        (previousRow.state === "claimed_pass"
+          ? check.state === "claimed" && Boolean(check.proof)
+          : check.state === "passed")
+      )
+        return previousRow;
+      const wording = {
+        parts: [
+          {
+            quoted: check.title,
+            by: { id: after.ownerId, name: after.owner },
+          },
+        ],
+      };
+      if (check.state === "claimed" && check.proof)
+        return {
+          key: check.id,
+          wording,
+          state: "claimed_pass" as const,
+          state_line: check.summary || "Claimed",
+          source: checkSource(check),
+          evidence: [
+            {
+              label: check.proof.label,
+              url: check.proof.href,
+              attached: null,
             },
-            state: "claimed_pass" as const,
-            state_line: check.summary || "Claimed",
-            source:
-              check.badge?.name ??
-              (check.by?.kind === "agent"
-                ? check.by.name
-                : check.by?.kind === "action"
-                  ? check.by.actor
-                  : (after.agent?.name ?? after.owner)),
-            evidence: [
+          ],
+        };
+      const isFreshCheck =
+        check.id === updatedCheckId &&
+        check.by?.kind === "action" &&
+        check.by.action === "Checked";
+      return {
+        key: check.id,
+        wording,
+        state: "passed" as const,
+        state_line: check.summary || "Passed",
+        source: checkSource(check),
+        evidence: check.finding
+          ? [
               {
-                label: check.proof.label,
-                url: check.proof.href,
+                label: check.finding,
+                url: isFreshCheck ? null : (check.proof?.href ?? null),
                 attached: null,
               },
-            ],
-          }
-        : {
-            key: check.id,
-            wording: {
-              parts: [
-                {
-                  quoted: check.title,
-                  by: { id: after.ownerId, name: after.owner },
-                },
-              ],
-            },
-            state: "passed" as const,
-            state_line: check.summary || "Passed",
-            source:
-              check.badge?.name ??
-              (check.by?.kind === "action"
-                ? check.by.actor
-                : check.by?.kind === "agent"
-                  ? check.by.name
-                  : after.owner),
-            evidence: check.finding
-              ? [
-                  {
-                    label: check.finding,
-                    url: check.proof?.href ?? null,
-                    attached: null,
-                  },
-                ]
-              : [],
-          },
-    ),
-    effects: [],
-    spend:
-      after.budget != null
+            ]
+          : [],
+      };
+    }),
+    effects: previousPreview?.effects ?? [],
+    spend: previousPreview?.spend.length
+      ? previousPreview.spend
+      : after.budget != null
         ? [
             `Final spend: $${String(after.spend ?? 0)} of $${String(after.budget)}`,
           ]
@@ -745,10 +802,48 @@ export function withAchievementRequest(
   };
 }
 
+export function confirmationStatusWords(
+  goal: Pick<GoalListGoal, "checks" | "owner" | "request">,
+  readerId?: string,
+) {
+  if (goal.request?.kind !== "confirm") return undefined;
+  const claimed = goal.checks.filter(({ state }) => state === "claimed").length;
+  const passed = goal.checks.filter(({ state }) => state === "passed").length;
+  const total = goal.checks.length;
+  const actionLine =
+    readerId && goal.request.deciderId === readerId
+      ? "confirm it’s achieved"
+      : `waiting for ${goal.request.decider} to confirm`;
+  return claimed > 0
+    ? `${String(passed)} of ${String(total)} checks pass · ${String(claimed)} to review · ${actionLine}`
+    : `All ${String(total)} checks pass · ${actionLine}`;
+}
+
+export function goalForReader(
+  goal: GoalListGoal,
+  readerId?: string,
+): GoalListGoal {
+  if (goal.request?.kind !== "confirm" || !readerId) return goal;
+  const mayDecide = Boolean(
+    goal.mayCheck &&
+    goal.request.deciderId &&
+    goal.request.deciderId === readerId,
+  );
+  const reason = confirmationStatusWords(goal, readerId) ?? goal.reason;
+  if (goal.request.mayDecide === mayDecide && goal.reason === reason)
+    return goal;
+  return {
+    ...goal,
+    reason,
+    request: { ...goal.request, mayDecide },
+  };
+}
+
 export function useLinkedGoalFindings(orgId = defaultOrgId) {
   type Changes = {
     findings?: Readonly<Record<string, GoalCheck>>;
     fields?: Partial<GoalListGoal>;
+    snapshot?: GoalListGoal;
     terms?: SavedGoalTerms;
     failedChecks?: readonly FailedGoalCheck[];
   };
@@ -832,6 +927,7 @@ export function useLinkedGoalFindings(orgId = defaultOrgId) {
                 }
               : {}),
           },
+          snapshot: next,
           findings:
             bakedDeferral || next.checks !== current.checks
               ? undefined
@@ -863,6 +959,12 @@ export function useLinkedGoalFindings(orgId = defaultOrgId) {
       const prefix = `${collectionKey(spaceId, orgId)}\0`;
       return Object.entries(saved).flatMap(([key, changes]) =>
         key.startsWith(prefix) ? (changes?.failedChecks ?? []) : [],
+      );
+    },
+    savedGoals(spaceId: string) {
+      const prefix = `${collectionKey(spaceId, orgId)}\0`;
+      return Object.entries(saved).flatMap(([key, changes]) =>
+        key.startsWith(prefix) && changes?.snapshot ? [changes.snapshot] : [],
       );
     },
     readCurrent(goal: GoalListGoal | undefined, spaceId: string, key: string) {
@@ -932,15 +1034,25 @@ export function useLinkedGoalFindings(orgId = defaultOrgId) {
         const creates =
           ticket !== undefined &&
           createsAchievementRequest(before, after, check);
+        const keepsRequestField =
+          creates ||
+          after.request !== before.request ||
+          (after.request !== undefined && after.request.kind !== "approval");
         const fieldUpdates: Partial<GoalListGoal> = {
           checks: after.checks,
           health: after.health,
           healthWithoutFailedChecks: after.healthWithoutFailedChecks,
           reason: after.reason,
           deferredReason: after.deferredReason,
-          request: after.request,
+          ...(keepsRequestField ? { request: after.request } : {}),
           ...(creates
-            ? withAchievementRequest(after, ticket, readerId, before.request)
+            ? withAchievementRequest(
+                after,
+                ticket,
+                readerId,
+                before.request,
+                check.id,
+              )
             : {}),
         };
         return {
@@ -948,6 +1060,7 @@ export function useLinkedGoalFindings(orgId = defaultOrgId) {
           [stateKey]: {
             ...existing,
             fields: { ...existing?.fields, ...fieldUpdates },
+            snapshot: { ...after, ...fieldUpdates },
             findings: undefined,
             failedChecks: failures.length
               ? [...(existing?.failedChecks ?? []), ...failures]

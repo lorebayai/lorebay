@@ -683,7 +683,7 @@ const coverageFiles = [
   {
     id: "pricing-rules",
     title: "Pricing rules by plan",
-    goalId: "G-4",
+    goalId: "gid-crew-pricing-target",
     checkId: "C-1",
   },
   {

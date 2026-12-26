@@ -89,6 +89,7 @@ import { sharedFrame } from "./frame";
 import {
   applyCheckFinding,
   approvedProposalChecks,
+  confirmationStatusWords,
   editedGoalChecks,
   GoalTermsOwner,
   goalStateKey,
@@ -652,7 +653,10 @@ function GoalRecordStory({
       : record
         ? {
             word: record.finished ?? record.health ?? "New",
-            reason: record.reason,
+            reason:
+              (!record.finished &&
+                confirmationStatusWords(record, recordAccess?.id)) ||
+              record.reason,
             tone:
               record.health === "Off track"
                 ? ("off" as const)
@@ -1369,6 +1373,15 @@ function GoalRecordStory({
       sample={visible}
       proposal={recordedProposal}
       request={request}
+      confirmationRequest={
+        record?.request?.kind === "confirm" && record.request.confirmation
+          ? {
+              id: record.request.id,
+              revision: record.request.confirmation.revision,
+              preview: record.request.confirmation.preview,
+            }
+          : undefined
+      }
       chatHint={chatHint}
       navigation={decisionNavigation}
       onClose={() => {

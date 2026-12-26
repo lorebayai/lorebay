@@ -66,6 +66,7 @@ export interface GoalListGoal {
   health?: GoalHealth;
   healthWithoutFailedChecks?: { health?: GoalHealth; reason: string };
   deferredReason?: string;
+  settledConfirmationId?: string;
   finished?: "Achieved" | "Dropped";
   finishedOn?: string;
   /** ISO day the goal's work began. */

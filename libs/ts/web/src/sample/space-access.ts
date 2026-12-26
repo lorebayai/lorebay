@@ -359,10 +359,15 @@ function goalRequestCaption(
   if (request.kind === "confirm") {
     const total = goal.checks.length;
     const passed = goal.checks.filter(({ state }) => state === "passed").length;
+    const claimed = goal.checks.filter(
+      ({ state }) => state === "claimed",
+    ).length;
     const checks =
       passed === total
         ? `All ${String(total)} checks pass`
-        : `${String(passed)} of ${String(total)} checks pass`;
+        : claimed > 0
+          ? `${String(passed)} of ${String(total)} checks pass · ${String(claimed)} to review`
+          : `${String(passed)} of ${String(total)} checks pass`;
     return `${checks} · ${recipient === reader ? "confirm it’s achieved" : `waiting for ${recipient} to confirm`}`;
   }
   return `${label} · waiting on ${recipient}`;
