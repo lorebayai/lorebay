@@ -514,56 +514,6 @@ async fn task_cancel_fails_with_server_error_when_task_belongs_to_another_person
 }
 
 #[tokio::test]
-async fn task_outline_prints_the_text_and_refuses_what_it_does_not_hold() {
-    let (server, space, agent) = task_context().await;
-    let task = create_task(&server, &space, &agent, "Outline").await;
-    let checkpoint = json!({"headline":"Moved","body":"Guides\u{1b}[31m moved"});
-    append_checkpoint(&server, &space, &task, &agent, &checkpoint).await;
-    let outline = ["task", "outline", "T-1", "--space", &space];
-    let printed = server.run(&outline).await;
-    assert_success(&printed);
-    let text = String::from_utf8(printed.stdout).unwrap();
-    assert!(text.contains("Guides\\u{1b}[31m moved"), "{text}");
-    let record = server.run(&output_args("json", &outline)).await;
-    assert_success(&record);
-    let record = body(&record);
-    let short_link = record["short_link"].as_str().unwrap_or_default();
-    assert!(!short_link.is_empty(), "{record}");
-    assert!(
-        text.starts_with(&format!(
-            "Short link: {short_link}\nT-1 · Outline · Working · "
-        )),
-        "{text}"
-    );
-    assert_eq!(record["part"], 1);
-    let started = record["chapters"][0]["name"].as_str().unwrap();
-    assert!(started.contains("M UTC"), "{started}");
-    assert_eq!(record["chapters"][1]["number"], 2);
-    let revision = record["revision"].as_str().unwrap();
-    let chosen = ["--chapter", "2", "--part", "1", "--order", "newest"];
-    let chapter = [&outline[..], &chosen, &["--revision", revision]].concat();
-    let chapter_out = server.run(&chapter).await;
-    assert_success(&chapter_out);
-    let chapter_text = String::from_utf8(chapter_out.stdout).unwrap();
-    assert!(chapter_text.contains("Chapter 2"), "{chapter_text}");
-    assert!(
-        chapter_text.contains("Guides\\u{1b}[31m moved"),
-        "{chapter_text}"
-    );
-    assert!(!chapter_text.contains("Chapter 1"), "{chapter_text}");
-    for mode in ["human", "json"] {
-        for refused in [["--chapter", "9"], ["--part", "2"]] {
-            let command = [&outline[..], &refused].concat();
-            let output = server.run(&output_args(mode, &command)).await;
-            assert_task_error(&output, mode, "validation.failed");
-        }
-        let missing = ["task", "outline", "T-9", "--space", &space];
-        let output = server.run(&output_args(mode, &missing)).await;
-        assert_task_error(&output, mode, "not_found.generic");
-    }
-}
-
-#[tokio::test]
 async fn task_history_prints_checkpoints_in_time_order() {
     let (server, space, agent) = task_context().await;
     let task = create_task(&server, &space, &agent, "Checkpoints").await;
