@@ -164,7 +164,7 @@ async fn run_list_task_groups(
     let Some(person_id) = filter_person_id(handle, caller, filters).await? else {
         return Ok(empty_task_groups(identity, group, prompt));
     };
-    let goal = filter_goal(handle, space_id, filters).await?;
+    let goal = filter_goal((state, handle), caller, space_id, filters).await?;
     let db_now = live_database_now(handle.transaction()).await?;
     let snapshot = TaskSnapshot::for_spaces(
         handle.transaction(),

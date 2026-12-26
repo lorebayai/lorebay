@@ -539,7 +539,9 @@ fn task_field(item: &Value, field: &str) -> String {
             |person| format!("canceled by {person}"),
         )
     } else if field == "goal" {
-        if item["goal"].is_null() {
+        if item["goal_hidden"].as_bool() == Some(true) {
+            "Restricted goal".into()
+        } else if item["goal"].is_null() {
             "Unfiled".into()
         } else {
             display_value(&item["goal"]["key"])
@@ -807,7 +809,9 @@ fn push_standard_field(body: &Value, fields: &mut Vec<Field>, label: &'static st
         return;
     }
     if field == "goal" {
-        let value = if body["goal"].is_null() {
+        let value = if body["goal_hidden"].as_bool() == Some(true) {
+            "Restricted goal".into()
+        } else if body["goal"].is_null() {
             "Unfiled".into()
         } else {
             format!(

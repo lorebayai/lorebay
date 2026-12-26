@@ -148,6 +148,7 @@ export function TaskClient({
   const [goalOverride, setGoalOverride] = useState<{
     base: TaskDetail;
     goal: TaskGoalOption | null;
+    goalHidden: boolean;
   }>();
   const [selectedRequestId, setSelectedRequestId] = useState<string>();
   const [verdictOverride, setVerdictOverride] = useState<VerdictTaskResult>();
@@ -179,7 +180,7 @@ export function TaskClient({
       return {
         ...withVerdict,
         goal: goalOverride.goal,
-        goal_hidden: false,
+        goal_hidden: goalOverride.goalHidden,
       };
     }
     return withVerdict;
@@ -343,7 +344,11 @@ export function TaskClient({
   });
   const filing = useTaskFiling(source, canFile, (updated) => {
     if (updated) {
-      setGoalOverride({ base: first, goal: updated.goal ?? null });
+      setGoalOverride({
+        base: first,
+        goal: updated.goal ?? null,
+        goalHidden: updated.goal_hidden ?? false,
+      });
     }
     refresh();
   });

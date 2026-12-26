@@ -340,8 +340,8 @@ async fn finish_start_or_plan(
     started: bool,
     task: TaskWrite,
 ) -> Result<Value, ToolError> {
-    let offer_space =
-        (started && task.read.task.goal.is_none()).then(|| task.read.space.id.clone());
+    let offer_space = (started && task.read.task.goal.is_none() && !task.read.task.goal_hidden)
+        .then(|| task.read.space.id.clone());
     let mut answer = task_write_response(task)?;
     if let Some(space_id) = offer_space {
         let (goals, more) = goals_to_file_under(state, caller, &space_id).await;

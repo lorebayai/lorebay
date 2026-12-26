@@ -1315,11 +1315,11 @@ async fn apply_goal_change(
     };
     let mut checks = Vec::new();
     if let Some(current) = current_id {
-        checks.push((current, current.to_string()));
+        checks.push((current, None));
     }
     if let Some(target) = target_id.filter(|id| Some(*id) != current_id) {
         let reference = goal_change.reference().unwrap_or_default().to_owned();
-        checks.push((target, reference));
+        checks.push((target, Some(reference)));
     }
     require_visible_goals(write, caller, (task.tenant_id, task.space_id), &checks).await?;
     if action == TaskAction::File && !caller.is_agent() {
@@ -1347,7 +1347,8 @@ async fn apply_goal_change(
 }
 
 async fn visible_goal_ids(
-    write: &Write<'_>,
+    state: &LibraryState,
+    tx: &DatabaseTransaction,
     caller: &Caller,
     (tenant_id, space_id): (Uuid, Uuid),
     ids: &[Uuid],
@@ -1365,8 +1366,8 @@ async fn visible_goal_ids(
         })
         .collect();
     readable_records(
-        write.state(),
-        write.transaction(),
+        state,
+        tx,
         Some(caller),
         ("get_goal", TargetKind::Goal),
         records,
@@ -1381,7 +1382,8 @@ async fn require_parent_goal_visible(
     goal: &space_goal::Model,
 ) -> Result<(), TaskError> {
     let visible = visible_goal_ids(
-        write,
+        write.state(),
+        write.transaction(),
         caller,
         (parent.tenant_id, parent.space_id),
         from_ref(&goal.id),
@@ -1401,16 +1403,25 @@ async fn require_visible_goals(
     write: &Write<'_>,
     caller: &Caller,
     scope: (Uuid, Uuid),
-    checks: &[(Uuid, String)],
+    checks: &[(Uuid, Option<String>)],
 ) -> Result<(), TaskError> {
     if checks.is_empty() {
         return Ok(());
     }
     let ids: Vec<Uuid> = checks.iter().map(|(id, _)| *id).collect();
-    let allowed = visible_goal_ids(write, caller, scope, &ids).await?;
+    let allowed = visible_goal_ids(write.state(), write.transaction(), caller, scope, &ids).await?;
     for (id, reference) in checks {
         if !allowed.contains(id) {
-            return Err(missing_goal_error(write.transaction(), scope.1, reference).await?);
+            return match reference {
+                Some(reference) => {
+                    Err(missing_goal_error(write.transaction(), scope.1, reference).await?)
+                }
+                None => Err(TaskError::Validation {
+                    field: "goal",
+                    code: "invalid",
+                    detail: message!(messages, "core-validation-failed-goal-unavailable"),
+                }),
+            };
         }
     }
     Ok(())
@@ -2030,7 +2041,7 @@ async fn resolve_start_goal(
         write,
         caller,
         (space.tenant_id, space.id),
-        &[(goal.id, reference.to_owned())],
+        &[(goal.id, Some(reference.to_owned()))],
     )
     .await?;
     check_active_goal(
@@ -3219,7 +3230,8 @@ pub(super) async fn listing_space(
 }
 
 pub(super) async fn filter_goal(
-    handle: OperationHandle<'_>,
+    (state, handle): (&LibraryState, OperationHandle<'_>),
+    caller: &Caller,
     space_id: Uuid,
     filters: &TaskFilters,
 ) -> Result<Option<GoalFilter>, TaskError> {
@@ -3229,14 +3241,27 @@ pub(super) async fn filter_goal(
     if goal == "unfiled" {
         return Ok(Some(GoalFilter::Unfiled));
     }
-    let found = GoalRepository::builder()
+    let Some(row) = GoalRepository::builder()
         .connection(handle.transaction())
         .build()
         .by_space_and_number(space_id, goal)
-        .await?;
-    Ok(Some(
-        found.map_or(GoalFilter::None, |row| GoalFilter::Goal(row.id)),
-    ))
+        .await?
+    else {
+        return Ok(Some(GoalFilter::None));
+    };
+    let visible = visible_goal_ids(
+        state,
+        handle.transaction(),
+        caller,
+        (row.tenant_id, row.space_id),
+        from_ref(&row.id),
+    )
+    .await?;
+    Ok(Some(if visible.contains(&row.id) {
+        GoalFilter::Goal(row.id)
+    } else {
+        GoalFilter::None
+    }))
 }
 
 const ALL_RESULT_SECTIONS: [ResultSection; 7] = [

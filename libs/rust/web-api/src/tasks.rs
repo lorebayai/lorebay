@@ -899,6 +899,10 @@ pub(crate) struct CreatedTaskResponse {
     parent: Option<ParentTaskResponse>,
     #[schema(required = true)]
     goal: Option<TaskGoalResponse>,
+    /// True when a replayed start now serves a goal the reader cannot read; `goal` is then null.
+    #[builder(default = false)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    goal_hidden: bool,
     title: String,
     key: String,
     #[schema(value_type = String)]
@@ -2163,6 +2167,7 @@ impl TryFrom<CreatedTask> for CreatedTaskResponse {
             .outcome(WriteOutcome::Done)
             .parent(task.parent.map(Into::into))
             .goal(task.goal.map(Into::into))
+            .goal_hidden(false)
             .key(task.key)
             .task_id(task.task_id)
             .short_link(task.short_link)
@@ -2837,7 +2842,7 @@ pub(crate) async fn create<S: WebApiState>(
         target: CallTarget::Space(&space),
     };
     let new_task = requested_task(&request, title, goal);
-    let task = match write_once(state.library(), call, async |write| {
+    let created = match write_once(state.library(), call, async |write| {
         let task = if let Some(parent) = parent.as_deref() {
             plan_task(write, &caller, &space, parent, new_task).await?
         } else {
@@ -2852,12 +2857,12 @@ pub(crate) async fn create<S: WebApiState>(
     })
     .await?
     {
-        Written::First(task) => task,
+        Written::First(task) => (task, false),
         Written::Repeated(outcome) => {
             repeat_created_task(state.library(), &caller, &outcome).await?
         }
     };
-    let response = attach_start_goals(state.library(), &caller, parent.is_none(), task).await?;
+    let response = attach_start_goals(state.library(), &caller, parent.is_none(), created).await?;
     Ok((StatusCode::CREATED, Json(response)))
 }
 
@@ -2865,10 +2870,12 @@ async fn attach_start_goals(
     library: &lorebay_core::LibraryState,
     caller: &Caller,
     started: bool,
-    task: CreatedTask,
+    (task, goal_hidden): (CreatedTask, bool),
 ) -> Result<CreatedTaskResponse, ApiProblem> {
-    let offer_space = (started && task.goal.is_none()).then(|| task.space_id.to_string());
+    let offer_space =
+        (started && task.goal.is_none() && !goal_hidden).then(|| task.space_id.to_string());
     let mut response: CreatedTaskResponse = task.try_into()?;
+    response.goal_hidden = goal_hidden;
     if let Some(space_id) = offer_space {
         let (goals, more) = goals_to_file_under(library, caller, &space_id).await;
         response.goals_to_file_under = goals.into_iter().map(Into::into).collect();
@@ -2891,20 +2898,24 @@ async fn repeat_created_task(
     library: &lorebay_core::LibraryState,
     caller: &Caller,
     outcome: &RecordedOutcome,
-) -> Result<CreatedTask, ApiProblem> {
+) -> Result<(CreatedTask, bool), ApiProblem> {
     let id = encode_task_id(outcome.result_ids[0]);
     let read = read_task_by_id(library, caller, &id, None).await?;
-    Ok(CreatedTask {
-        claim: read.task.claim,
-        parent: read.task.parent,
-        goal: read.task.goal,
-        space_id: Uuid::parse_str(&read.space.id).map_err(anyhow::Error::from)?,
-        task_title: read.task.title,
-        key: read.task.key,
-        task_id: read.task.task_id,
-        short_link: read.task.short_link,
-        removed: Vec::new(),
-    })
+    let goal_hidden = read.task.goal_hidden;
+    Ok((
+        CreatedTask {
+            claim: read.task.claim,
+            parent: read.task.parent,
+            goal: read.task.goal,
+            space_id: Uuid::parse_str(&read.space.id).map_err(anyhow::Error::from)?,
+            task_title: read.task.title,
+            key: read.task.key,
+            task_id: read.task.task_id,
+            short_link: read.task.short_link,
+            removed: Vec::new(),
+        },
+        goal_hidden,
+    ))
 }
 
 #[utoipa::path(

@@ -484,6 +484,7 @@ export function TaskLiveClient({
   const people = snapshot?.people;
   const live = useMemo(() => {
     return projectLiveScene({
+      t,
       detail,
       index,
       open: {
@@ -520,6 +521,7 @@ export function TaskLiveClient({
       fileHref: links.file,
     });
   }, [
+    t,
     webBase,
     scene,
     detail,

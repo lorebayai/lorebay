@@ -36,6 +36,7 @@ core-validation-failed-decline-reason = Choose duplicate, not_needed or wrong_ap
 core-validation-failed-evidence-or-note = Provide an evidence link or a note.
 core-validation-failed-finish-state = Use finish_task for done or failed, and cancel_task for canceled.
 core-validation-failed-goal-missing = { $space } has no { $reference }.
+core-validation-failed-goal-unavailable = The task's goal is not available.
 core-validation-failed-if-happens-watch-for = Send if_happens only on watch_for notes.
 core-validation-failed-knowledge-entry = Name a Knowledge entry in this space.
 core-validation-failed-live-ids = Supply 1 to { $max } task IDs.

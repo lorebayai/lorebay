@@ -11,13 +11,14 @@ use lorebay_core::{
     CallTarget, Caller, CallerPolicy, CreatedTask, GoalChanges, GoalConfirm, GoalDrop, GoalError,
     GoalGateChanges, GoalVerdict, GoalWrite, LibraryState, NewFinding, NewGoalGate, NewSpace,
     NewTask, PageOptions, PersonDetails, PersonRequestStatus, PursuitTarget, REQUEST_WITHDRAWN,
-    Refusal, RefusalKind, SpaceRole, TASK_CANCELED, TargetKind, Task, TaskEnding, TaskError,
-    TaskFailureInput, TaskFinishInput, TaskFlagKind, TaskGroup, TaskGroupQuery, TaskGroups,
-    TaskReason, TaskResultDraft, TaskResultInput, TaskSettings, TaskState, add_finding,
-    answer_request, ask_question, change_goal, change_goal_gates, change_lapsed_claims,
-    change_person, claim_task, confirm_goal, create_space, create_task, deliver_ordinary_arrivals,
-    drop_goal, finish_task, get_goal, list_arrivals, list_namespace_tasks, list_task_groups,
-    plan_task, pursue_goal, read_person_request, read_task, remove_agent,
+    Refusal, RefusalKind, SpaceRole, TASK_CANCELED, TargetKind, Task, TaskChanges, TaskEnding,
+    TaskError, TaskFailureInput, TaskFinishInput, TaskFlagKind, TaskGoalChange, TaskGroup,
+    TaskGroupQuery, TaskGroups, TaskReason, TaskResultDraft, TaskResultInput, TaskSettings,
+    TaskState, add_finding, answer_request, ask_question, change_goal, change_goal_gates,
+    change_lapsed_claims, change_person, change_task, claim_task, confirm_goal, create_space,
+    create_task, deliver_ordinary_arrivals, drop_goal, finish_task, get_goal, list_arrivals,
+    list_namespace_tasks, list_task_groups, plan_task, pursue_goal, read_person_request, read_task,
+    remove_agent,
 };
 use serde_json::{Value, json};
 
@@ -1284,16 +1285,21 @@ impl CallerPolicy for HideGoalReads {
     }
 }
 
+async fn seed_hidden_goal_task(f: &Fixture) -> (LibraryState, lorebay_core::Goal, CreatedTask) {
+    f.space().await;
+    let goal = set(f, &f.person, SPACE, input()).await.unwrap();
+    let task = start(&f.state, &f.agent, SPACE, "Filed work", Some(&goal.key)).await;
+    let hidden = f.state_with(Gates {
+        caller_policy: Some(Arc::new(HideGoalReads)),
+        ..Gates::default()
+    });
+    (hidden, goal, task)
+}
+
 #[tokio::test]
-async fn hidden_goal_is_refused_on_plan_and_start_and_marked_hidden_on_task_reads() {
+async fn hidden_goal_is_marked_hidden_on_task_reads() {
     databases(async |f| {
-        f.space().await;
-        let goal = set(f, &f.person, SPACE, input()).await.unwrap();
-        let active_task = start(&f.state, &f.agent, SPACE, "Filed work", Some(&goal.key)).await;
-        let hidden = f.state_with(Gates {
-            caller_policy: Some(Arc::new(HideGoalReads)),
-            ..Gates::default()
-        });
+        let (hidden, _goal, active_task) = seed_hidden_goal_task(f).await;
         let read = read_task(&hidden, &f.person, SPACE, &active_task.key, None)
             .await
             .unwrap();
@@ -1303,10 +1309,7 @@ async fn hidden_goal_is_refused_on_plan_and_start_and_marked_hidden_on_task_read
             &hidden,
             &f.person,
             SPACE,
-            PageOptions {
-                page_size: 20,
-                cursor: None,
-            },
+            page(),
             TaskGroupQuery {
                 filters: filters(None),
                 group: None,
@@ -1322,7 +1325,66 @@ async fn hidden_goal_is_refused_on_plan_and_start_and_marked_hidden_on_task_read
             .unwrap();
         assert!(row.goal.is_none());
         assert!(row.goal_hidden);
+    })
+    .await;
+}
 
+#[tokio::test]
+async fn hidden_goal_filter_matches_no_tasks() {
+    databases(async |f| {
+        let (hidden, goal, _active_task) = seed_hidden_goal_task(f).await;
+        let mut by_goal = filters(None);
+        by_goal.goal = Some(goal.key.clone());
+        let listed = list_task_groups(
+            &hidden,
+            &f.person,
+            SPACE,
+            page(),
+            TaskGroupQuery {
+                filters: by_goal,
+                group: None,
+                without_prompt: false,
+            },
+        )
+        .await
+        .unwrap();
+        assert!(listed.items.is_empty());
+        assert!(listed.groups.unwrap().iter().all(|group| group.count == 0));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn change_task_on_hidden_goal_omits_goal_id() {
+    databases(async |f| {
+        let (hidden, goal, active_task) = seed_hidden_goal_task(f).await;
+        let err = hidden
+            .run_write(async |w| {
+                change_task(
+                    w,
+                    &f.agent,
+                    target(&active_task),
+                    TaskChanges::builder().goal(TaskGoalChange::Unfiled).build(),
+                )
+                .await
+            })
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, TaskError::Validation { field: "goal", .. }),
+            "{err:?}"
+        );
+        let detail = err.to_string();
+        assert!(!detail.contains(&goal.id.to_string()), "{detail}");
+        assert!(!detail.contains(&goal.key), "{detail}");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn hidden_goal_is_refused_on_plan() {
+    databases(async |f| {
+        let (hidden, goal, active_task) = seed_hidden_goal_task(f).await;
         let err = try_plan(
             &hidden,
             (&f.agent, SPACE),
@@ -1365,7 +1427,22 @@ async fn hidden_goal_is_refused_on_plan_and_start_and_marked_hidden_on_task_read
         assert!(!plan_detail.contains("Secret reason"), "{plan_detail}");
         assert!(!plan_detail.contains(&goal.key), "{plan_detail}");
         assert!(!plan_detail.contains(&goal.id.to_string()), "{plan_detail}");
+    })
+    .await;
+}
 
+#[tokio::test]
+async fn hidden_goal_is_refused_on_start() {
+    databases(async |f| {
+        let (hidden, goal, _active_task) = seed_hidden_goal_task(f).await;
+        drop_g(
+            &f.state,
+            &f.person,
+            (SPACE, &goal.key),
+            ("Secret reason", true),
+        )
+        .await
+        .unwrap();
         let start_err = hidden
             .run_write(async |w| {
                 create_task(
