@@ -8,12 +8,11 @@ use futures_util::future::BoxFuture;
 use lorebay_auth::{AuthState, NewOrg, OrgPersonJoin, OrgRole, add_org_person, create_org};
 use lorebay_core::{
     ActorChannel, AllowAll, Allowance, CallContext, CallOperation, Caller, CallerPolicy, Refusal,
-    RefusalKind, TenantDetails, TenantKind, TenantSlug, WriteOperation, WriteScope,
+    RefusalKind, TenantDetails, TenantKind, TenantSlug, WriteOperation, WriteScope, change_tenant,
 };
 use lorebay_http::IdempotencyKey;
 use lorebay_types::Secret;
-use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
-use sea_orm::{ConnectionTrait, DatabaseTransaction};
+use sea_orm::DatabaseTransaction;
 use serde_json::{Value, json};
 use url::Url;
 use uuid::Uuid;
@@ -530,9 +529,15 @@ async fn create_setup_link_refuses_id_with_a_different_current_username_holder()
         let server = Server::new(driver).await?;
         let state = positive_window(driver);
         let cli = personal_cli(&state, "alice").await?;
-        let namespace = driver.personal_tenant("bob").await?.id.parse::<Uuid>()?;
+        let bob = driver.personal_tenant("bob").await?;
         let selector = server.alice.to_string();
-        seed_legacy_username(&state, namespace, &selector).await?;
+        let details = TenantDetails::new(bob.name, TenantSlug::stored(selector.clone())?)?;
+        state
+            .library
+            .run_write(async |write| {
+                change_tenant(write, None, &bob.id, details, TenantKind::Personal).await
+            })
+            .await?;
 
         let (status, refused) =
             ask(&state, &selector, token(&cli)?, IdempotencyKey::mint()).await?;
@@ -543,24 +548,6 @@ async fn create_setup_link_refuses_id_with_a_different_current_username_holder()
         Ok(())
     })
     .await
-}
-
-/// Modern username writes refuse UUID-shaped slugs, but stored rows can still have them.
-async fn seed_legacy_username(state: &AuthState, tenant: Uuid, slug: &str) -> Result<()> {
-    let transaction = state.database.begin_write().await?;
-    for (table, column) in [("space_tenant", "id"), ("space_tenant_slug", "tenant_id")] {
-        transaction
-            .execute(
-                &Query::update()
-                    .table(Alias::new(table))
-                    .value(Alias::new("slug"), slug.to_owned())
-                    .and_where(Expr::col(Alias::new(column)).eq(tenant))
-                    .to_owned(),
-            )
-            .await?;
-    }
-    transaction.commit().await?;
-    Ok(())
 }
 
 struct DenyOrgReset(Uuid);
