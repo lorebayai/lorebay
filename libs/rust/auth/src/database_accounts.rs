@@ -9,7 +9,7 @@ use chrono::{DateTime, TimeDelta, Utc};
 use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, ready};
 use lorebay_core::{LibraryState, TenantSlug};
-use lorebay_database::{Database, begin_read};
+use lorebay_database::{Database, DatabaseTimeout, begin_read};
 use lorebay_http::{IdempotencyKey, RateLimitReservation, RateLimitStore};
 use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_types::{Clock, HashKey, Secret, unix_millis};
@@ -245,16 +245,20 @@ impl DatabaseAccounts {
             return Ok(());
         };
         let key = address_key(&bound.hash_key, &email);
-        let tx = bound.database.begin_write().await?;
         let deadline = Instant::now() + bound.database.write_time();
+        let tx = timeout_at(deadline, bound.database.begin_write())
+            .await
+            .map_err(|_| DatabaseTimeout)??;
         let mut reservations = Vec::new();
-        let result = timeout_at(
+        let result = match timeout_at(
             deadline,
             bound.prepare_recovery(&tx, &key, &mut reservations),
         )
         .await
-        .map_err(|_| anyhow::Error::from(lorebay_database::DatabaseTimeout))
-        .and_then(|result| result);
+        {
+            Ok(result) if Instant::now() < deadline => result,
+            _ => Err(DatabaseTimeout.into()),
+        };
         let outcome = match result {
             Ok(email) => library.finish_write(tx, &[], None).await.map(|()| email),
             Err(error) => {

@@ -14,7 +14,7 @@ use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use serde_json::{Value, json};
 use tokio::task::JoinHandle;
-use tokio::time::Instant;
+use tokio::time::{Instant, timeout};
 use url::Url;
 use uuid::Uuid;
 
@@ -296,6 +296,38 @@ async fn recovery_link_survives_only_an_unchanged_confirmed_address() {
         .await
         .unwrap();
     missing(server.confirm(&code)).await;
+    server.close().await;
+}
+
+#[tokio::test]
+async fn recovery_timeout_keeps_the_waiting_link_and_email_allowance() {
+    let server = RecoveryServer::start(|config| {
+        config.capacity.database_connections = Some(1);
+        config.sign_in.advanced.links.emails_per_address_per_day = Some(2);
+    })
+    .await;
+    server.sign_up().await;
+    done(server.recovery(EMAIL)).await;
+    let code = server.code(1).await;
+    let tx = server.auth.database.begin_write().await.unwrap();
+    let auth = server.auth.clone();
+    let mut recovery =
+        tokio::spawn(async move { auth.account_store().start_recovery(None, EMAIL).await });
+    let result = timeout(WRITE_WINDOW * 2, &mut recovery).await;
+    tx.rollback().await.unwrap();
+    let result = match result {
+        Ok(result) => result,
+        Err(_) => recovery.await,
+    };
+    assert!(
+        result.unwrap().is_err(),
+        "recovery committed after its deadline"
+    );
+    answer(server.confirm(&code), StatusCode::CREATED).await;
+    done(server.recovery(EMAIL)).await;
+    let code = server.code(2).await;
+    answer(server.confirm(&code), StatusCode::CREATED).await;
+    assert_eq!(server.mail.messages().len(), 2);
     server.close().await;
 }
 
