@@ -40,6 +40,7 @@ use super::super::helpers::{
 use super::super::task_claims::StepClock;
 use super::questions::{approval, backdate, change_result, request_events, settlement_job_with};
 use super::writes::{member, person};
+use crate::request_reads::RequestReadExt;
 
 #[derive(Default)]
 pub(super) struct Counts {
@@ -952,7 +953,11 @@ async fn waiting_task_order(
     let read = read_task_by_id(state, caller, task.task_id.expose(), None).await?;
     assert_eq!(read.task.state, TaskState::Waiting);
     assert!(read.task.claim.is_none());
-    assert!(read.waiting_requests.iter().any(|request| request.id == id));
+    assert!(
+        read.waiting_requests
+            .iter()
+            .any(|request| request.expect_full().id == id)
+    );
     let waiting = list_task_groups(
         state,
         caller,

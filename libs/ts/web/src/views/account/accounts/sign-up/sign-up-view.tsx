@@ -76,6 +76,7 @@ export type SignUpViewProps = {
   providerForm?: string;
   challengeField?: ReactNode;
   signUpNotice?: ReactNode;
+  newAccountNotice?: ReactNode;
 };
 
 function subscribeTimeZone() {
@@ -119,6 +120,7 @@ export function SignUpView({
   providerForm,
   challengeField,
   signUpNotice,
+  newAccountNotice,
 }: SignUpViewProps) {
   const t = useTranslations();
   const mainFormId = useId();
@@ -186,6 +188,11 @@ export function SignUpView({
       description={lead}
       notice={closed ? undefined : (refusalNotice ?? notice)}
       before={signUpNotice}
+      newAccountNotice={
+        !closed && (showForm || providers.length > 0 || methods.passkey)
+          ? newAccountNotice
+          : undefined
+      }
       noticeBeforeProviders={refusal?.kind === "allowlist"}
       errors={errors}
       focusKey={focusKey}
@@ -226,7 +233,8 @@ export function SignUpView({
           : undefined
       }
       providers={
-        !closed && (
+        !closed &&
+        providers.length > 0 && (
           <AccountProviders
             choices={providers}
             form={providerForm}

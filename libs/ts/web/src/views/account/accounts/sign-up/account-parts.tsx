@@ -30,6 +30,7 @@ import type {
   ReactNode,
 } from "react";
 import { followRouteLink } from "../../../../shell/route-navigation";
+import { filled } from "../../../../slots";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import styles from "./account-parts.module.css";
 import { validation } from "./account-validation";
@@ -635,12 +636,19 @@ export function AccountForm({
   );
 }
 
+export function NewAccountNotice({ children }: { children?: ReactNode }) {
+  return filled(children) ? (
+    <div className={styles.newAccountNotice}>{children}</div>
+  ) : null;
+}
+
 export function AccountAuthPanel({
   title,
   description,
   notice,
   noticeBeforeProviders = false,
   before,
+  newAccountNotice,
   offline,
   busy,
   loadingLabel,
@@ -665,6 +673,7 @@ export function AccountAuthPanel({
   notice?: AccountNotice;
   noticeBeforeProviders?: boolean;
   before?: ReactNode;
+  newAccountNotice?: ReactNode;
   offline?: boolean;
   busy?: AccountBusy;
   loadingLabel: string;
@@ -690,7 +699,7 @@ export function AccountAuthPanel({
   const submitId = useId();
   const checking = isChecking(challenge) && busy === undefined;
   const needsCheck = challenge !== undefined && showsCheckNotice(challenge);
-  const alertFirst = noticeBeforeProviders || needsCheck;
+  const alertFirst = noticeBeforeProviders || needsCheck || !providers;
   const disabled = busy !== undefined || offline || submitDisabled;
   const alert = (
     <AccountAlert
@@ -712,6 +721,7 @@ export function AccountAuthPanel({
     >
       {before}
       {alertFirst && alert}
+      <NewAccountNotice>{newAccountNotice}</NewAccountNotice>
       {providers}
       {!alertFirst && alert}
       {onSubmit && (
