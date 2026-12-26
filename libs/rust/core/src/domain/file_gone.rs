@@ -3,7 +3,6 @@ use lorebay_http::ApiTime;
 use lorebay_messages::{Message, TimeStyle, Value, message, stored_unknown};
 use lorebay_storage::{ErasureCause, Scope, Tombstone};
 use serde_json::{Map, Value as JsonValue};
-use uuid::Uuid;
 
 use crate::messages;
 
@@ -27,17 +26,16 @@ pub(super) fn pick_tombstone<'a>(
         tombstones
             .iter()
             .filter(|tombstone| tombstone.scope == *scope)
-            .min_by_key(|tombstone| tombstone_rank(tombstone))
+            .min_by_key(|tombstone| tombstone_rank(tombstone.cause))
     })
 }
 
-pub(super) fn tombstone_rank(tombstone: &Tombstone) -> (u8, DateTime<FixedOffset>, Uuid) {
-    let cause = match tombstone.cause {
+pub(super) fn tombstone_rank(cause: ErasureCause) -> u8 {
+    match cause {
         ErasureCause::Deletion => 0,
         ErasureCause::Erasure => 1,
         ErasureCause::Removal => 2,
-    };
-    (cause, tombstone.created_at, tombstone.id)
+    }
 }
 
 pub(super) fn erased_values(erased_at: Option<DateTime<FixedOffset>>) -> Map<String, JsonValue> {

@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use sea_orm::sea_query::{LockType, SimpleExpr};
+use sea_orm::sea_query::{Expr, LockType, SimpleExpr};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
     IntoActiveModel, QueryFilter, QueryOrder, QuerySelect, QueryTrait, Set,
@@ -33,30 +33,22 @@ impl<C: ConnectionTrait> RequestRelayRepository<'_, C> {
 
     pub async fn latest_for_person(
         &self,
-        request: Uuid,
+        (tenant, request): (Uuid, Uuid),
         person: Uuid,
+        fallback: Option<&str>,
     ) -> Result<Option<Model>, DbErr> {
-        if let Some(relay) = self
-            .latest_matching(request, person, Column::Operation.ne("approve_knowledge"))
-            .await?
-        {
-            return Ok(Some(relay));
-        }
-        self.latest_matching(request, person, Column::Operation.eq("approve_knowledge"))
-            .await
-    }
-
-    async fn latest_matching(
-        &self,
-        request: Uuid,
-        person: Uuid,
-        operation: SimpleExpr,
-    ) -> Result<Option<Model>, DbErr> {
-        Entity::find()
+        let mut query = Entity::find()
+            .filter(Column::TenantId.eq(tenant))
             .filter(Column::RequestId.eq(request))
             .filter(Column::PersonId.eq(person))
-            .filter(operation)
-            .filter(Column::VoidedAt.is_null())
+            .filter(Column::VoidedAt.is_null());
+        if let Some(operation) = fallback {
+            let rank: SimpleExpr = Expr::case(Column::Operation.eq(operation), 1)
+                .finally(0)
+                .into();
+            query = query.order_by_asc(rank);
+        }
+        query
             .order_by_desc(Column::CreatedAt)
             .order_by_desc(Column::Id)
             .one(self.connection)

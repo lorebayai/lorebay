@@ -773,9 +773,9 @@ impl FileVisibility {
                 .await
                 .map_err(tombstone_read_error)?
             {
-                let replace = best
-                    .get(&tombstone.scope)
-                    .is_none_or(|current| tombstone_rank(&tombstone) < tombstone_rank(current));
+                let replace = best.get(&tombstone.scope).is_none_or(|current| {
+                    tombstone_rank(tombstone.cause) < tombstone_rank(current.cause)
+                });
                 if replace {
                     best.insert(tombstone.scope, tombstone);
                 }

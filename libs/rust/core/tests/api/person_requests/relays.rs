@@ -1313,6 +1313,14 @@ async fn latest_relay_taken_back(fixture: &Fixture) {
         reopened.details.proposals[1].status,
         PersonRequestStatus::Approved
     );
+    let err = not_me_latest(&state, &fixture.person, id)
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), "validation.failed");
+    assert!(err.to_string().contains("not_me_knowledge"), "{err}");
+    let (bot_state, bot) = bot_caller(fixture).await;
+    let err = not_me_latest(&bot_state, &bot, id).await.unwrap_err();
+    assert_eq!(err.code(), "request.relay_not_allowed");
 }
 
 #[tokio::test]
@@ -1330,29 +1338,40 @@ async fn other_person_refused_latest(fixture: &Fixture) {
     let id = answered_question_id(fixture, &state, &agent).await;
     let err = not_me_latest(&state, &other, &id).await.unwrap_err();
     assert_eq!(err.code(), "person_request.not_found");
-}
-
-#[tokio::test]
-async fn not_me_request_refuses_knowledge_approval() {
-    with_sqlite(async |f, _| knowledge_approval_refused(f).await).await;
-    with_postgres(knowledge_approval_refused).await;
-}
-
-async fn knowledge_approval_refused(fixture: &Fixture) {
-    let (state, agent) = setup(fixture).await;
-    let req = super::submit(&state, &fixture.person, "Approved entry")
-        .await
-        .unwrap()
-        .person_request;
-    relay_approval(&state, &agent, &req, 0).await;
-    let err = not_me_latest(&state, &fixture.person, &req.details.id)
-        .await
-        .unwrap_err();
-    assert_eq!(err.code(), "validation.failed");
-    assert!(err.to_string().contains("not_me_knowledge"), "{err}");
     let outsider = writes::person(fixture, "outsider").await.unwrap();
-    let err = not_me_latest(&state, &outsider, &req.details.id)
+    let missing = not_me_latest(&state, &outsider, &Uuid::now_v7().to_string())
         .await
         .unwrap_err();
-    assert_eq!(err.code(), "space.not_found");
+    let hidden = not_me_latest(&state, &outsider, &id).await.unwrap_err();
+    assert_eq!(hidden.code(), missing.code());
+    assert_eq!(hidden.message(), missing.message());
+}
+
+async fn bot_caller(fixture: &Fixture) -> (LibraryState, Caller) {
+    let resolver = Arc::new(TestCallerResolver::default());
+    let id = Uuid::now_v7().to_string();
+    resolver.set_relay_sign_in(
+        &id,
+        RelaySignIn {
+            posts: true,
+            unattended: false,
+            tool_name: "Bot".into(),
+            tool_version: None,
+            vendor: RelayVendor {
+                code: None,
+                name: "Bot".into(),
+                strength: "self_described".into(),
+            },
+        },
+    );
+    let state = fixture.state_with(Gates {
+        caller: Some(resolver),
+        ..Gates::default()
+    });
+    let bot = Caller {
+        agent_sign_in_id: Some(id),
+        channel: Some(ActorChannel::Mcp),
+        ..fixture.agent.clone()
+    };
+    (state, bot)
 }
