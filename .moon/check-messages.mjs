@@ -252,50 +252,64 @@ function checkRouteMessages() {
     "@lorebay/ui/": "libs/ts/ui/src",
     "@lorebay/web/": "libs/ts/web/src",
   };
-  // Areas whose readers live in shared views behind props the live route omits.
-  const unserved = {
+  // Exact `file:symbol` readers that shared views reference behind props a live route omits.
+  const unreachableReaders = {
     "libs/ts/web/src/next/pages/agent-loading.tsx": [
-      "ui.agents",
-      "ui.charts",
-      "ui.requests",
-      "ui.widgets",
-      "web.requests",
+      "libs/ts/web/src/views/agents/agent-view/agent-view.tsx:AgentView",
     ],
     "libs/ts/web/src/next/pages/agent-panel-loading.tsx": [
-      "ui.agents",
-      "ui.charts",
-      "ui.requests",
-      "ui.widgets",
-      "web.requests",
+      "libs/ts/web/src/views/agents/agent-view/agent-view.tsx:AgentView",
     ],
     "libs/ts/web/src/next/pages/home.tsx": [
-      "ui.agentWidgets",
-      "ui.fileWidgets",
+      "libs/ts/ui/src/product/widgets/agent-spend/home-content.tsx:HomeAgentSpend",
+      "libs/ts/ui/src/product/widgets/asked-by-you/home-content.tsx:HomeAskedByYou",
+      "libs/ts/ui/src/product/widgets/goals/home-content.tsx:HomeGoals",
+      "libs/ts/ui/src/product/widgets/storage/home-content.tsx:HomeStorage",
+      "libs/ts/ui/src/product/widgets/get-started/home-content.tsx:HomeGetStarted",
+      "libs/ts/web/src/views/agents/join-prompt/join-view.tsx:WaitingStatus",
     ],
     "libs/ts/web/src/next/pages/files.tsx": [
-      "ui.charts",
-      "ui.diffView",
-      "ui.fileWidgets",
-      "ui.goalChecks",
-      "web.goals",
+      "libs/ts/ui/src/product/widgets/evidence-for-checks/evidence-for-checks.tsx:EvidenceForChecks",
+      "libs/ts/ui/src/product/widgets/latest-results/latest-results.tsx:Arrivals",
+      "libs/ts/ui/src/patterns/bar-series/bar-series.tsx:BarSeries",
+      "libs/ts/ui/src/product/widgets/storage/home-content.tsx:HomeStorage",
+      "libs/ts/ui/src/product/widgets/storage/storage.tsx:Storage",
+      "libs/ts/web/src/views/spaces/files/file-view/file-view.tsx:FileView",
+      "libs/ts/web/src/views/spaces/tasks/task-page/task-result-review.tsx:TaskResultReview",
     ],
     "libs/ts/web/src/next/pages/file.tsx": [
-      "ui.charts",
-      "ui.diffView",
-      "ui.goalChecks",
+      "libs/ts/web/src/views/spaces/goals/goal-page/checks-tab.tsx:ChecksTab",
+      "libs/ts/ui/src/patterns/diff-view/diff-view.tsx:DiffView",
+      "libs/ts/ui/src/patterns/diff-view/diff-body.tsx:DiffMark",
+      "libs/ts/ui/src/patterns/diff-view/diff-body.tsx:InlineDiff",
+      "libs/ts/ui/src/patterns/diff-view/diff-body.tsx:ComparedDiff",
     ],
     "libs/ts/web/src/next/pages/file-panel.tsx": [
-      "ui.charts",
-      "ui.diffView",
-      "ui.goalChecks",
+      "libs/ts/web/src/views/spaces/goals/goal-page/checks-tab.tsx:ChecksTab",
+      "libs/ts/ui/src/patterns/diff-view/diff-view.tsx:DiffView",
+      "libs/ts/ui/src/patterns/diff-view/diff-body.tsx:DiffMark",
+      "libs/ts/ui/src/patterns/diff-view/diff-body.tsx:InlineDiff",
+      "libs/ts/ui/src/patterns/diff-view/diff-body.tsx:ComparedDiff",
     ],
-    "libs/ts/web/src/next/pages/tasks.tsx": ["ui.goalCharts"],
+    "libs/ts/web/src/next/pages/tasks.tsx": [
+      "libs/ts/web/src/views/spaces/tasks/tasks-board/goal-map-view.tsx:GoalMapView",
+    ],
+    "libs/ts/web/src/next/pages/task.tsx": [
+      "libs/ts/web/src/views/spaces/requests/step-up/step-up-view.tsx:StepUpView",
+    ],
+    "libs/ts/web/src/next/pages/task-panel.tsx": [
+      "libs/ts/web/src/views/spaces/requests/step-up/step-up-view.tsx:StepUpView",
+    ],
     "libs/ts/web/src/next/pages/my-agents.tsx": [
-      "ui.agentWidgets",
-      "ui.charts",
+      "libs/ts/ui/src/product/widgets/agent-spend/agent-spend.tsx:AgentSpend",
+      "libs/ts/web/src/views/agents/my-agents/agent-detail.tsx:AgentWrites",
     ],
-    "libs/ts/web/src/next/pages/agent.tsx": ["ui.charts"],
-    "libs/ts/web/src/next/pages/agent-panel.tsx": ["ui.charts"],
+    "libs/ts/web/src/next/pages/agent.tsx": [
+      "libs/ts/web/src/views/agents/my-agents/agent-detail.tsx:AgentWrites",
+    ],
+    "libs/ts/web/src/next/pages/agent-panel.tsx": [
+      "libs/ts/web/src/views/agents/my-agents/agent-detail.tsx:AgentWrites",
+    ],
   };
   const keyPattern = /^(?:ui|web)\.\w+(?:\.\w+)+$/;
   const exportMaps = [
@@ -533,7 +547,7 @@ function checkRouteMessages() {
       }
     return null;
   };
-  const traceKeys = (seeds) => {
+  const traceKeys = (seeds, skipReaders = new Set()) => {
     const seen = new Set();
     const found = new Map();
     const work = [...seeds];
@@ -561,6 +575,7 @@ function checkRouteMessages() {
         pushAll(target.mod.file);
         continue;
       }
+      if (skipReaders.has(`${target.mod.file}:${target.local}`)) continue;
       const visit = `${target.mod.file}\0${target.local}`;
       if (seen.has(visit)) continue;
       seen.add(visit);
@@ -603,10 +618,15 @@ function checkRouteMessages() {
       const visit = `${file}\0${name}\0${bucket === main ? "m" : "b"}`;
       if (seen.has(visit)) return;
       seen.add(visit);
-      const localFns = new Map();
-      for (const st of mod.sf.statements)
+      const localDecls = new Map();
+      for (const st of mod.sf.statements) {
         if (ts.isFunctionDeclaration(st) && st.name)
-          localFns.set(st.name.text, st);
+          localDecls.set(st.name.text, st);
+        else if (ts.isVariableStatement(st))
+          for (const decl of st.declarationList.declarations)
+            if (ts.isIdentifier(decl.name) && decl.initializer)
+              localDecls.set(decl.name.text, decl.initializer);
+      }
       const walkJsx = (node, target, inside) => {
         if (ts.isJsxElement(node)) {
           const tag = node.openingElement.tagName.getText(mod.sf);
@@ -626,30 +646,49 @@ function checkRouteMessages() {
           }
           const imp = mod.imports.get(tag);
           if (imp && imp.remote !== "*") walk(imp.file, imp.remote, target);
-          else if (localFns.has(tag) && tag !== inside)
-            walkJsx(localFns.get(tag), target, tag);
+          else if (localDecls.has(tag) && tag !== inside) walkDecl(tag, target);
         } else if (ts.isJsxSelfClosingElement(node)) {
           const tag = node.tagName.getText(mod.sf);
           const imp = mod.imports.get(tag);
           if (imp && imp.remote !== "*") walk(imp.file, imp.remote, target);
-          else if (localFns.has(tag) && tag !== inside)
-            walkJsx(localFns.get(tag), target, tag);
+          else if (localDecls.has(tag) && tag !== inside) walkDecl(tag, target);
         }
         ts.forEachChild(node, (ch) => walkJsx(ch, target, inside));
       };
+      const walkedDecls = new Set();
+      const walkDecl = (declName, target) => {
+        const key = `${declName}\0${target === main ? "m" : "b"}`;
+        if (walkedDecls.has(key)) return;
+        walkedDecls.add(key);
+        const decl = localDecls.get(declName);
+        if (!decl) return;
+        walkJsx(decl, target, declName);
+        const walkCalls = (node) => {
+          if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
+            const callee = node.expression.text;
+            if (localDecls.has(callee)) walkDecl(callee, target);
+            else if (mod.imports.has(callee)) {
+              const imp = mod.imports.get(callee);
+              if (imp.remote !== "*") walk(imp.file, imp.remote, target);
+            }
+          }
+          ts.forEachChild(node, walkCalls);
+        };
+        walkCalls(decl);
+      };
       const entries = new Set();
-      if (mod.exports.has(name) && localFns.has(mod.exports.get(name)))
+      if (mod.exports.has(name) && localDecls.has(mod.exports.get(name)))
         entries.add(mod.exports.get(name));
       for (const st of mod.sf.statements) {
         if (ts.isExportAssignment(st) && !st.isExportEquals) {
           if (
             ts.isIdentifier(st.expression) &&
-            localFns.has(st.expression.text)
+            localDecls.has(st.expression.text)
           )
             entries.add(st.expression.text);
           else if (ts.isCallExpression(st.expression))
             for (const arg of st.expression.arguments)
-              if (ts.isIdentifier(arg) && localFns.has(arg.text))
+              if (ts.isIdentifier(arg) && localDecls.has(arg.text))
                 entries.add(arg.text);
         } else if (
           ts.isFunctionDeclaration(st) &&
@@ -661,23 +700,7 @@ function checkRouteMessages() {
         }
       }
       if (entries.size) {
-        for (const fnName of entries) {
-          const fn = localFns.get(fnName);
-          walkJsx(fn, bucket, fnName);
-          const walkCalls = (node) => {
-            if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
-              const callee = node.expression.text;
-              if (localFns.has(callee) && callee !== fnName)
-                walkJsx(localFns.get(callee), bucket, callee);
-              else if (mod.imports.has(callee)) {
-                const imp = mod.imports.get(callee);
-                if (imp.remote !== "*") walk(imp.file, imp.remote, bucket);
-              }
-            }
-            ts.forEachChild(node, walkCalls);
-          };
-          walkCalls(fn);
-        }
+        for (const declName of entries) walkDecl(declName, bucket);
       } else {
         for (const st of mod.sf.statements)
           if (!ts.isFunctionDeclaration(st)) walkJsx(st, bucket, null);
@@ -722,8 +745,8 @@ function checkRouteMessages() {
     const declared = [
       ...above.flatMap((layout) => areasOf(entryOf(layout))),
       ...areasOf(entry),
-      ...(unserved[entry] ?? []),
     ];
+    const skipReaders = new Set(unreachableReaders[entry] ?? []);
     const { main, branches } = serverSeeds(
       entry,
       !entry.endsWith("/link-notice.tsx"),
@@ -732,12 +755,12 @@ function checkRouteMessages() {
       const le = entryOf(layout);
       if (le) main.push(...serverSeeds(le, true).main);
     }
-    for (const [key, reader] of traceKeys(main))
+    for (const [key, reader] of traceKeys(main, skipReaders))
       if (!covered(declared, key))
         problems.push(`${page}: ${reader} reads ${key} (not sent)`);
     for (const [index, branch] of branches.entries()) {
       const branchAreas = [...declared, ...branch.areas];
-      for (const [key, reader] of traceKeys(branch.seeds))
+      for (const [key, reader] of traceKeys(branch.seeds, skipReaders))
         if (!covered(branchAreas, key))
           problems.push(`${page}#${index}: ${reader} reads ${key} (not sent)`);
     }

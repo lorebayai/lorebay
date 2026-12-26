@@ -277,7 +277,6 @@ export default withAreas(
     "ui.files",
     "goals",
     "knowledge",
-    "web.requestStepUp",
     "requests",
     "spaces",
     "web.tasks",
