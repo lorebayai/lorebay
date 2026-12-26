@@ -308,6 +308,10 @@
           </p>
         </header>
         <p class="rows" id="changes" data-card-part="rows" hidden></p>
+        <p class="rows" id="held" data-card-part="held" hidden></p>
+        <p class="rows" id="open-link-row" data-card-part="open-link" hidden>
+          <a id="open-link" target="_blank" rel="noopener noreferrer"></a>
+        </p>
         <div class="receipt" id="receipt" data-card-part="receipt" hidden>
           <span class="receipt-mark" aria-hidden="true">✓</span>
           <p>
@@ -358,6 +362,12 @@
 
       const root = document.documentElement;
       const productName = document.body.dataset.productName;
+      const proposalLabel = document.body.dataset.proposalLabel ?? "Proposal";
+      const offerLabel = document.body.dataset.offerLabel ?? "Offer";
+      const offerWaitingLabel = document.body.dataset.offerWaiting ?? "";
+      const offerOpenLabel = document.body.dataset.offerOpen ?? "";
+      const offerAnsweredLabel = document.body.dataset.offerAnswered ?? "";
+      const offerWithdrawnLabel = document.body.dataset.offerWithdrawn ?? "";
       const unreachableMessage = productName
         ? `Can’t reach ${productName}.`
         : "Can’t reach the server.";
@@ -433,6 +443,20 @@
       }
 
       /** @param {unknown} value */
+      function safeLink(value) {
+        const raw = text(value);
+        if (!raw) return;
+        try {
+          const parsed = new URL(raw);
+          return parsed.protocol === "https:" || parsed.protocol === "http:"
+            ? parsed.href
+            : undefined;
+        } catch {
+          return undefined;
+        }
+      }
+
+      /** @param {unknown} value */
       function requestSnapshot(value) {
         const result = object(value);
         if (result?.isError) return;
@@ -450,7 +474,9 @@
           !spaceName ||
           !key ||
           !requester ||
-          (status !== "pending" && status !== "resolved")
+          (status !== "pending" &&
+            status !== "resolved" &&
+            status !== "withdrawn")
         )
           return;
         const pending = status === "pending";
@@ -459,9 +485,11 @@
           spaceName,
           key,
           requester,
+          status,
           pending,
         });
         if (offer) return offer;
+        if (status === "withdrawn") return;
         const proposals = Array.isArray(data.proposals)
           ? data.proposals
               .map(proposalSnapshot)
@@ -479,7 +507,7 @@
         return {
           lookup: { request_id: requestId },
           key,
-          kindLabel: "Proposal",
+          kindLabel: proposalLabel,
           spaceName,
           requester,
           pending,
@@ -489,6 +517,8 @@
             ? `${String(subjects.length)} Knowledge changes`
             : first.summary,
           changes: several ? `${String(subjects.length)} changes` : first.row,
+          held: "",
+          openLink: /** @type {string | undefined} */ (undefined),
           createdAt: timestamp(data.created_at),
           outcome: outcome(proposals, decided, text(data.decided_by)),
           decidedAt:
@@ -508,6 +538,7 @@
        *   spaceName: string;
        *   key: string;
        *   requester: string;
+       *   status: "pending" | "resolved" | "withdrawn";
        *   pending: boolean;
        * }} base
        */
@@ -526,29 +557,23 @@
               .filter((item) => item !== undefined)
           : [];
         if (!takeOptionId || !question || options.length < 2) return;
-        const decisions = Array.isArray(data.decisions)
-          ? data.decisions.filter((item) => typeof item === "string")
-          : [];
-        const canAnswer = decisions.includes("answer_request");
+        const canAnswer =
+          Array.isArray(data.decisions) &&
+          data.decisions.some(
+            (item) => object(item)?.operation === "answer_request",
+          );
         const task = object(data.task);
-        const taskKey = text(task?.key) ?? "Task";
+        const taskKey = text(task?.key) ?? "";
         const resolution = object(data.resolution);
-        const pickedId = text(resolution?.option_id);
-        const pickedLabel = pickedId
-          ? options.find(({ id }) => id === pickedId)?.label
-          : undefined;
-        const decider = text(data.decided_by);
-        const resolvedLabel = pickedLabel
-          ? decider
-            ? `${decider} chose ${pickedLabel}`
-            : `Chose ${pickedLabel}`
-          : decider
-            ? `${decider} answered`
-            : "Answered";
+        const heldSpace = object(data.held_space_detail);
+        const heldText =
+          text(heldSpace?.reason) ?? text(heldSpace?.label) ?? "";
+        const withdrawn = base.status === "withdrawn";
+        const optionLine = options.map(({ label }) => label).join(" · ");
         return {
           lookup: { request_id: base.requestId },
           key: base.key,
-          kindLabel: "Offer",
+          kindLabel: offerLabel,
           spaceName: base.spaceName,
           requester: base.requester,
           pending: base.pending,
@@ -556,12 +581,21 @@
           more: "",
           summary: question,
           changes: canAnswer
-            ? options.map(({ label }) => label).join(" · ")
-            : "Waiting on recipient",
+            ? optionLine
+            : offerWaitingLabel
+              ? `${optionLine} · ${offerWaitingLabel}`
+              : optionLine,
+          held: heldText,
+          openLink:
+            base.pending && !canAnswer ? safeLink(data.short_link) : undefined,
           createdAt: timestamp(data.created_at),
-          outcome: resolvedLabel,
-          decidedAt: timestamp(data.decided_at),
-          reason: undefined,
+          outcome: withdrawn
+            ? offerWithdrawnLabel
+            : (text(resolution?.outcome) ?? offerAnsweredLabel),
+          decidedAt: timestamp(
+            resolution?.resolved_at ?? data.decided_at ?? undefined,
+          ),
+          reason: withdrawn ? text(data.reason) : undefined,
         };
       }
 
@@ -694,6 +728,20 @@
         const changes = element("changes");
         changes.hidden = !pending;
         changes.textContent = data.changes;
+        const held = element("held");
+        held.hidden = !data.held;
+        held.textContent = data.held;
+        const openRow = element("open-link-row");
+        const openLink = /** @type {HTMLAnchorElement} */ (
+          element("open-link")
+        );
+        openRow.hidden = !data.openLink || !offerOpenLabel;
+        if (data.openLink && offerOpenLabel) {
+          openLink.href = data.openLink;
+          openLink.textContent = offerOpenLabel;
+        } else {
+          openLink.removeAttribute("href");
+        }
         const receipt = element("receipt");
         receipt.hidden = pending;
         if (!pending) renderReceipt(data);

@@ -1,6 +1,7 @@
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use tempfile::TempDir;
+use typed_builder::TypedBuilder;
 
 use crate::helpers::{
     Server, TEST_PASSWORD, authorize_for, call, create_space, join_agent_in_space, login,
@@ -9,22 +10,21 @@ use crate::helpers::{
 
 use super::helpers::{SPACE, create, tasks_path};
 
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 struct OfferFixture {
-    server: Server,
     dana_agent: Value,
     sam_agent: Value,
     sam_id: String,
     task_id: String,
 }
 
-async fn setup_offer_fixture() -> OfferFixture {
-    let users = [("alice", TEST_PASSWORD), ("sam", TEST_PASSWORD)];
-    let server = Server::restart_with_users(TempDir::new().unwrap(), &users).await;
+async fn setup_offer_fixture(server: &Server) -> OfferFixture {
     let dana = server.tokens().await;
-    create_space(&server, &dana, "Team").await;
+    create_space(server, &dana, "Team").await;
     let members = format!("{}/members", namespace_space_path(SPACE));
     let added = request(
-        &server,
+        server,
         &dana,
         Method::POST,
         &members,
@@ -32,33 +32,34 @@ async fn setup_offer_fixture() -> OfferFixture {
     )
     .await;
     assert_eq!(added.status(), StatusCode::CREATED);
-    let sam = login(&server, "sam").await;
-    let dana_agent = authorize_for(&server, &dana, "Dana agent").await;
-    let sam_agent = authorize_for(&server, &sam, "Sam agent").await;
-    join_agent_in_space(&server, &dana, &dana_agent, SPACE, "Dana agent").await;
-    join_agent_in_space(&server, &dana, &sam_agent, SPACE, "Sam agent").await;
-    let spaces = call(&server, &sam_agent, "list_spaces", json!({})).await;
+    let sam = login(server, "sam").await;
+    let dana_agent = authorize_for(server, &dana, "Dana agent").await;
+    let sam_agent = authorize_for(server, &sam, "Sam agent").await;
+    join_agent_in_space(server, &dana, &dana_agent, SPACE, "Dana agent").await;
+    join_agent_in_space(server, &dana, &sam_agent, SPACE, "Sam agent").await;
+    let spaces = call(server, &sam_agent, "list_spaces", json!({})).await;
     let sam_id = spaces["items"][0]["caller_person_id"]
         .as_str()
         .unwrap()
         .to_owned();
-    let task = create(&server, &dana_agent, SPACE, "Press release").await;
+    let task = create(server, &dana_agent, SPACE, "Press release").await;
     let task_id = task["task_id"].as_str().unwrap().to_owned();
-    OfferFixture {
-        server,
-        dana_agent,
-        sam_agent,
-        sam_id,
-        task_id,
-    }
+    OfferFixture::builder()
+        .dana_agent(dana_agent)
+        .sam_agent(sam_agent)
+        .sam_id(sam_id)
+        .task_id(task_id)
+        .build()
 }
 
 #[tokio::test]
 async fn offer_over_http_accept_and_claim_over_mcp() {
-    let fx = setup_offer_fixture().await;
+    let users = [("alice", TEST_PASSWORD), ("sam", TEST_PASSWORD)];
+    let server = Server::restart_with_users(TempDir::new().unwrap(), &users).await;
+    let fx = setup_offer_fixture(&server).await;
     let offer_path = format!("{}/{}/offer", tasks_path(), fx.task_id);
     let offered = request(
-        &fx.server,
+        &server,
         &fx.dana_agent,
         Method::POST,
         &offer_path,
@@ -74,7 +75,7 @@ async fn offer_over_http_accept_and_claim_over_mcp() {
         .to_owned();
 
     let before = call(
-        &fx.server,
+        &server,
         &fx.sam_agent,
         "get_task",
         json!({"task_id": fx.task_id}),
@@ -86,14 +87,14 @@ async fn offer_over_http_accept_and_claim_over_mcp() {
     assert_eq!(before["offer"]["taken"], false);
 
     call(
-        &fx.server,
+        &server,
         &fx.sam_agent,
         "answer_request",
         json!({"request_id": request_id, "option": take_id, "quote": "Take it"}),
     )
     .await;
     let taken = call(
-        &fx.server,
+        &server,
         &fx.sam_agent,
         "get_task",
         json!({"task_id": fx.task_id}),
@@ -103,7 +104,7 @@ async fn offer_over_http_accept_and_claim_over_mcp() {
     assert_eq!(taken["offer"]["taken"], true);
 
     let claimed = call(
-        &fx.server,
+        &server,
         &fx.sam_agent,
         "claim_task",
         json!({"task_id": fx.task_id}),
@@ -111,5 +112,5 @@ async fn offer_over_http_accept_and_claim_over_mcp() {
     .await;
     assert_eq!(claimed["state"], "working");
     assert_eq!(claimed["offer"], Value::Null);
-    fx.server.stop().await;
+    server.stop().await;
 }

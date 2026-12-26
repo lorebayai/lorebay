@@ -941,7 +941,7 @@ def _detect_choice_edit(
         and space_slug != _nonempty_str(snap.get("space_slug"))
         and space_id == _nonempty_str(snap.get("space_id"))
     )
-    space_spec = space_slug if space_edited else (space_id or space_slug)
+    space_spec = space_slug if space_edited else space_id
     return is_confirmed, manually_edited, agent_spec, agent_needs_resolve, space_spec, space_edited
 
 
@@ -1672,7 +1672,7 @@ def handle_session_start(payload: dict[str, Any], *, at_prompt: bool = False) ->
         raw_start = existing.get("start_cwd")
         start_cwd = os.path.realpath(raw_start) if isinstance(raw_start, str) and raw_start.strip() else real_cwd
         agent_id = _nonempty_str(existing.get("agent_id"))
-        space = _nonempty_str(existing.get("space_id")) or _nonempty_str(existing.get("space_slug"))
+        space = _nonempty_str(existing.get("space_id"))
     else:
         start_cwd = real_cwd
         choices_doc = {} if no_folder else read_json(paths["choices"])
@@ -3283,17 +3283,9 @@ def _record_lorebay_tool_use(
                     elif (
                         _nonempty_str(written.get("space_id"))
                         and _nonempty_str(written.get("space_id")) == _nonempty_str(choice_fields.get("space_id"))
-                        and not _nonempty_str(written.get("space_slug"))
                         and _nonempty_str(choice_fields.get("space_slug"))
                     ):
                         written["space_slug"] = choice_fields["space_slug"]
-                    elif (
-                        _nonempty_str(written.get("space_slug"))
-                        and _nonempty_str(written.get("space_slug")) == _nonempty_str(choice_fields.get("space_slug"))
-                        and not _nonempty_str(written.get("space_id"))
-                        and _nonempty_str(choice_fields.get("space_id"))
-                    ):
-                        written["space_id"] = choice_fields["space_id"]
                     written["confirmed"] = True
                 else:
                     written = _merge_entry(existing, choice_fields, namespace, mcp_url)

@@ -90,11 +90,11 @@ return the committed task projection with `outcome: done` and `task_title`.
 `verify_task` checks one Verified item; `review_task` asks for review on a Done
 task (no `reviewer` rotates outside leads). Open-note `passage` takes `file`
 and `quote`, resolving omitted `version` and `lines`. `accept_task`,
-`return_task` and `decline_task` relay review verdicts (only with your person's
-exact `quote`), `list_tasks` exposes `returned`, and `claim_task` reclaims a
-returned task for the same sponsor or takes over another agent's lapsed Working
-task with `take_over: true` (default `false`; live or Waiting tasks stay
-refused). `offer_task` takes `task_id` and `to` (optional single-line `note`),
-puts down a held Working task, and opens an option-only Question needing a
-separate `claim_task`. Run `moon run libs/rust/mcp:format libs/rust/mcp:lint
-libs/rust/mcp:build`; `moon run root:request-card` checks the card's HTML.
+`return_task` and `decline_task` relay verdicts (exact `quote`), `list_tasks`
+exposes `returned`, and `claim_task` reclaims a returned task for its sponsor
+(repeating your claim may move the session and renew the lease) or takes over
+another agent's lapsed Working task with `take_over: true` (default `false`;
+another agent's live or Waiting task is refused). `offer_task` takes `task_id`,
+`to` (person ID of another active Contributor or above), and optional single-line
+`note`; it puts down the caller's Working task and opens an option-only Question.
+`moon run libs/rust/mcp:format libs/rust/mcp:lint libs/rust/mcp:build`; `root:request-card` checks HTML.
