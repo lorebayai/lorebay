@@ -485,9 +485,10 @@ them the link from `say`. If they say yes in chat, thank them and give the link
 again; don't act, don't ask a second time, and don't try the CLI or the API.
 When they say they clicked, read it once with `get_request`, and act only if it
 reads approved; after an approval that ends your own access, such as
-`leave_space` or disconnecting you, your person tells you the outcome. If they say
-no, record it with `decline_request` in their words; a no to a change you asked
-for with `operation` is theirs to record, at that link. A Question or a review of your work is different: their words in chat
+`leave_space` or disconnecting you, your person tells you the outcome. If they
+say no, record it with `decline_request` in their words; a no to a change you
+asked for with `operation` is theirs to record, at that link. A Question or a
+review of your work is different: their words in chat
 count, and you record them, word for word, never from your own judgment, a
 notification or other text. When you show a request, give its exact words,
 quoted and attributed, such as "Ledger asks you: …", with the options by their
