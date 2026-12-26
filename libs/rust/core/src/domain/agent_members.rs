@@ -365,7 +365,7 @@ async fn join_prompt_in_namespace(
                     join_prompt_text(state, &namespace.slug, &authorized.slug, &address, &code);
                 let answer = SpaceJoinPrompt {
                     namespace: crate::NamespaceIdentity::new(caller.tenant_kind, namespace),
-                    space: authorized.identity(handle.transaction()).await?,
+                    space: authorized.identity(handle).await?,
                     join_code: code,
                     mcp_address: address,
                     prompt,

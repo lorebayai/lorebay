@@ -3,7 +3,7 @@ use std::slice::from_ref;
 
 use anyhow::Context;
 use lorebay_messages::message;
-use lorebay_types::Secret;
+use lorebay_types::{Reference, Secret, is_id_shaped};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, Set};
 use serde::{Deserialize, Serialize};
@@ -27,6 +27,7 @@ use crate::entity::{
     space_task as task, space_task_result as result, space_task_verified_item as item,
     space_task_verified_outcome as outcome,
 };
+use crate::operation::OperationAccess;
 use crate::operation::object_refs;
 use crate::repository::{
     TaskResultRepository, TaskVerifiedItemRepository, TaskVerifiedOutcomeRepository,
@@ -92,6 +93,7 @@ pub struct VerifiedOutcome {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct VerifiedItem {
+    pub id: String,
     pub key: String,
     pub what: String,
     pub outcome: VerifiedAgentOutcome,
@@ -198,6 +200,98 @@ pub async fn verify_task(
     Ok(result)
 }
 
+/// Resolves a Verified item reference (key or ID) on a task to its immutable ID before a keyed write.
+pub async fn resolve_verified_item_id(
+    state: &LibraryState,
+    caller: &Caller,
+    target: TaskTarget<'_>,
+    item_ref: &str,
+    version: Option<i64>,
+) -> Result<Uuid, TaskError> {
+    state
+        .run_read(
+            caller,
+            WriteOperation::VerifyTask,
+            target.into(),
+            async |handle| {
+                let task = check_task(
+                    OperationAccess::Read(handle),
+                    caller,
+                    target.check(TaskAction::Verify),
+                )
+                .await?;
+                resolve_item_in_tx(handle.transaction(), &task, item_ref, version).await
+            },
+        )
+        .await
+}
+
+async fn resolve_item_in_tx(
+    tx: &DatabaseTransaction,
+    task: &task::Model,
+    item_ref: &str,
+    version: Option<i64>,
+) -> Result<Uuid, TaskError> {
+    if let Reference::Id(id) = Reference::parse(item_ref) {
+        let row = TaskVerifiedItemRepository::builder()
+            .connection(tx)
+            .build()
+            .by_id(id)
+            .await?
+            .ok_or(TaskError::VerifiedItemNotFound)?;
+        TaskResultRepository::builder()
+            .connection(tx)
+            .build()
+            .by_id(row.task_result_id)
+            .await?
+            .filter(|result| result.task_id == task.id)
+            .ok_or(TaskError::VerifiedItemNotFound)?;
+        return Ok(row.id);
+    }
+    let number = match Reference::parse(item_ref) {
+        Reference::Name(name) if !is_id_shaped(name) => {
+            parse_key(KeyKind::VerifiedItem, name).ok_or(TaskError::VerifiedItemNotFound)?
+        }
+        _ => return Err(TaskError::VerifiedItemNotFound),
+    };
+    if task.result_version == 0 {
+        return Err(TaskError::VerifiedItemNotFound);
+    }
+    item_id_by_number(tx, task, number, version).await
+}
+
+async fn item_id_by_number(
+    tx: &DatabaseTransaction,
+    task: &task::Model,
+    number: i64,
+    version: Option<i64>,
+) -> Result<Uuid, TaskError> {
+    let results = TaskResultRepository::builder().connection(tx).build();
+    let items = TaskVerifiedItemRepository::builder().connection(tx).build();
+    if let Some(given) = version
+        && given != task.result_version
+        && let Some(row) = results.by_task_version(task.id, given).await?
+        && let Some(found) = items
+            .for_results(from_ref(&row.id))
+            .await?
+            .into_iter()
+            .find(|item| item.number == number)
+    {
+        return Ok(found.id);
+    }
+    let latest = results
+        .by_task_version(task.id, task.result_version)
+        .await?
+        .ok_or(TaskError::VerifiedItemNotFound)?;
+    items
+        .for_results(from_ref(&latest.id))
+        .await?
+        .into_iter()
+        .find(|item| item.number == number)
+        .map(|item| item.id)
+        .ok_or(TaskError::VerifiedItemNotFound)
+}
+
 /// Reads back a single Verified item and its result's checked count for idempotent replay.
 pub async fn read_verified_item(
     state: &LibraryState,
@@ -237,10 +331,9 @@ pub async fn read_verified_item(
                 let (items, count) = loaded
                     .get(&result_row.id)
                     .ok_or_else(|| anyhow::anyhow!("Missing verified items for result"))?;
-                let item_key = format_key(KeyKind::VerifiedItem, item_row.number);
                 let mut item = items
                     .iter()
-                    .find(|entry| entry.key == item_key)
+                    .find(|entry| entry.id == item_id.to_string())
                     .cloned()
                     .ok_or(TaskError::VerifiedItemNotFound)?;
                 let slots = verified_slots([&mut item]).collect();
@@ -487,7 +580,7 @@ async fn record_verified_outcome(
         &result_row,
         all_items,
         all_outcomes,
-        (&agents, &people, item_key),
+        (&agents, &people, &item_row.id.to_string()),
     )?;
     record_verified_event(
         write,
@@ -539,7 +632,7 @@ fn find_built_item(
     result_row: &result::Model,
     all_items: Vec<item::Model>,
     all_outcomes: Vec<outcome::Model>,
-    (agents, people, item_key): (&HashMap<Uuid, String>, &HashMap<String, String>, &str),
+    (agents, people, item_id): (&HashMap<Uuid, String>, &HashMap<String, String>, &str),
 ) -> Result<(VerifiedItem, String), TaskError> {
     let built = build_verified_map(
         from_ref(result_row),
@@ -553,7 +646,7 @@ fn find_built_item(
         .context("Missing verified result map entry")?;
     let item = items
         .iter()
-        .find(|entry| entry.key == item_key)
+        .find(|entry| entry.id == item_id)
         .cloned()
         .context("Missing updated verified item")?;
     Ok((
@@ -566,7 +659,7 @@ async fn load_target_item(
     transaction: &DatabaseTransaction,
     task: &task::Model,
     key: &str,
-    item_key: &str,
+    item_ref: &str,
     version: Option<i64>,
 ) -> Result<
     (
@@ -589,8 +682,6 @@ async fn load_target_item(
             given,
         });
     }
-    let number =
-        parse_key(KeyKind::VerifiedItem, item_key).ok_or(TaskError::VerifiedItemNotFound)?;
     let result_row = TaskResultRepository::builder()
         .connection(transaction)
         .build()
@@ -602,11 +693,17 @@ async fn load_target_item(
         .build()
         .for_results(from_ref(&result_row.id))
         .await?;
-    let item_row = all_items
-        .iter()
-        .find(|row| row.number == number)
-        .cloned()
-        .ok_or(TaskError::VerifiedItemNotFound)?;
+    let item_row = match Reference::parse(item_ref) {
+        Reference::Id(id) => all_items.iter().find(|row| row.id == id),
+        Reference::Name(name) if is_id_shaped(name) => None,
+        Reference::Name(name) => {
+            let number =
+                parse_key(KeyKind::VerifiedItem, name).ok_or(TaskError::VerifiedItemNotFound)?;
+            all_items.iter().find(|row| row.number == number)
+        }
+    }
+    .cloned()
+    .ok_or(TaskError::VerifiedItemNotFound)?;
     let item_ids: Vec<Uuid> = all_items.iter().map(|row| row.id).collect();
     let outcomes = TaskVerifiedOutcomeRepository::builder()
         .connection(transaction)
@@ -783,6 +880,7 @@ fn build_verified_map(
             let (state, state_line) = derive_state(agent_outcome, &result_agent_name, &outcomes);
             built.push(
                 VerifiedItem::builder()
+                    .id(row.id.to_string())
                     .key(format_key(KeyKind::VerifiedItem, row.number))
                     .what(row.what)
                     .outcome(agent_outcome)

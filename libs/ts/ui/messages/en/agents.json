@@ -1,7 +1,4 @@
 {
-  "spend": {
-    "totalToDate": "Total to date"
-  },
   "agentDepartureDialog": {
     "lorebayCantStopAnAgents": "{brand} can’t stop an agent’s own runtime.",
     "copyAStopPrompt": "Copy a stop prompt",
@@ -77,19 +74,6 @@
     "openFailed": "Couldn't open",
     "copied": "Copied",
     "opening": "Opening"
-  },
-  "harnessLogo": {
-    "noToolGiven": "No tool given",
-    "toolUnknown": "Tool unknown",
-    "verifiedDetail": "Verified: {brand} confirmed this from the tool's own sign-in.",
-    "declaredDetail": "Self-declared: the agent told {brand} which tool it runs on.",
-    "unknownDetail": "{brand} can't tell which tool this agent runs on.",
-    "verifiedTool": "Verified tool",
-    "declaredTool": "Self-declared tool",
-    "unknownTool": "Unknown tool",
-    "customClient": "Custom client",
-    "verified": "verified",
-    "declared": "says it's"
   },
   "setupIllustration": {
     "lorebay": "{brand}",

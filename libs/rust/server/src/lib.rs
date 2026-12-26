@@ -57,6 +57,7 @@ mod router;
 mod server_admins;
 mod server_setting;
 mod signature;
+mod skill;
 mod timers;
 mod web_api_state;
 mod web_proxy;

@@ -34,6 +34,7 @@ use crate::release_gate::{
     gate_notification_settings, gate_other_session,
 };
 use crate::signature::{apply_signature, apply_signed_limits};
+use crate::skill::SKILL_PATH;
 use crate::web_proxy::{WebProxy, public_web};
 use crate::{AppState, HostRoute, Listener, MethodSurface, delivery, fallback, health};
 use crate::{discovery, openapi, previews};
@@ -99,6 +100,7 @@ pub(crate) const NAMESPACES: &str = "/v1/namespaces";
 pub(crate) const OSS_ROUTES: &[&str] = &[
     "/openapi.json",
     DISCOVERY_PATH,
+    SKILL_PATH,
     "/v1/openapi.json",
     NAMESPACES,
     "/v1/me/profile",

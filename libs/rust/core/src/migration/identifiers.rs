@@ -496,13 +496,13 @@ pub(super) enum SpaceHold {
     Reason,
     RestartLeaseMs,
     Revision,
-    Sentence,
     SetAt,
     SpaceId,
     StartedAt,
     Table,
     TenantId,
     UpdatedAt,
+    Values,
 }
 
 #[derive(DeriveIden)]

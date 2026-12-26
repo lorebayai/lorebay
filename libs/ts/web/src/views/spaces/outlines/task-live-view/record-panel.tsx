@@ -1,11 +1,10 @@
 import { useTranslations } from "#translator";
-import { useFormats } from "@lorebay/ui/format";
 import { Button } from "@lorebay/ui/button";
 import { RecordList, RecordRow } from "@lorebay/ui/goal-live-road";
 import { fileAtVersion, fileDetail } from "./files-panel";
 import { isolateText, laneFor, laneLabel, type TaskLiveRecord } from "./model";
 import type { TaskPanelContext } from "./panel-context";
-import { PanelFrame } from "./panel-frame";
+import { PageLink, PanelFrame, RecordRevision } from "./panel-frame";
 import { PersonLine } from "../goal-live-view/request-panel";
 import { TaskFileCover } from "./task-now";
 import css from "./task-panel.module.css";
@@ -18,12 +17,20 @@ export function SelectedRecordPanel({
   record: TaskLiveRecord;
 }) {
   const t = useTranslations();
-  const format = useFormats();
   const { scene } = view;
   const request = scene.requests.find(({ id }) => id === record.id);
-  const test = scene.tested.find(({ id }) => id === record.id);
+  const test = scene.tested.find(
+    ({ id }) => id === (record.testId ?? record.id),
+  );
   const related = record.linkTo ? view.latest.get(record.linkTo) : undefined;
-  const files = [...new Set([record.fileId, test?.evidence])].flatMap((id) => {
+  const resolvedFiles = [
+    ...new Set([
+      record.fileId,
+      test?.outcomeEvidence,
+      test?.evidence,
+      test && record.detail,
+    ]),
+  ].flatMap((id) => {
     const file = id && view.files.get(id);
     return file
       ? [
@@ -34,8 +41,37 @@ export function SelectedRecordPanel({
         ]
       : [];
   });
+  const files = [
+    ...new Map(resolvedFiles.map((file) => [file.id, file])).values(),
+  ];
+  const fileKeys = new Set(
+    files.flatMap((file) =>
+      file.filename ? [file.id, file.filename] : [file.id],
+    ),
+  );
+  const decidingEvidence =
+    test?.outcomeEvidence &&
+    !fileKeys.has(test.outcomeEvidence) &&
+    (test.state !== "claimed" ||
+      Boolean(test.words) ||
+      test.outcomeEvidence !== test.evidence)
+      ? test.outcomeEvidence
+      : undefined;
+  const originalEvidence = test
+    ? [...new Set([record.detail, test.evidence])].filter(
+        (value): value is string =>
+          value !== undefined &&
+          value !== "" &&
+          !fileKeys.has(value) &&
+          value !== decidingEvidence,
+      )
+    : [];
+  const separateOriginal = Boolean(
+    decidingEvidence ||
+    (test?.words && test.state !== "claimed" && test.state !== "unchecked"),
+  );
   const lane = laneFor(record.kind);
-  const line = [lane && laneLabel(t, lane), record.mark]
+  const line = [lane && laneLabel(t, lane), test?.stateLine ?? record.mark]
     .filter(Boolean)
     .join(" · ");
   return (
@@ -74,11 +110,49 @@ export function SelectedRecordPanel({
       }
     >
       {line && <p>{line}</p>}
-      {record.detail && <p>{test?.words ?? record.detail}</p>}
+      {test && (test.words || decidingEvidence) ? (
+        <div className={css.group}>
+          {test.who && (
+            <PersonLine
+              name={test.who}
+              actor={view.actor(test.who, test.harness)}
+            >
+              {test.when && test.whenKind !== "claimed_pass"
+                ? ` · ${test.when}`
+                : null}
+            </PersonLine>
+          )}
+          {test.words && <p dir="auto">{test.words}</p>}
+          {decidingEvidence && (
+            <section className={css.group}>
+              <h3>{t("web.outlines.result.evidence")}</h3>
+              <p dir="auto">{decidingEvidence}</p>
+            </section>
+          )}
+        </div>
+      ) : (
+        !test && record.detail && <p dir="auto">{record.detail}</p>
+      )}
+      {originalEvidence.length > 0 && (
+        <section className={css.group}>
+          <h3>
+            {t(
+              separateOriginal
+                ? "web.outlines.record.originalEvidence"
+                : "web.outlines.result.evidence",
+            )}
+          </h3>
+          {originalEvidence.map((item) => (
+            <p key={item} dir="auto">
+              {item}
+            </p>
+          ))}
+        </section>
+      )}
       {record.deadEnd && (
         <section className={css.group}>
           <h3>{t("web.outlines.record.deadEnd")}</h3>
-          <p>{record.deadEnd}</p>
+          <p dir="auto">{record.deadEnd}</p>
         </section>
       )}
       {files.length > 0 && (
@@ -127,11 +201,13 @@ export function SelectedRecordPanel({
           />
         </RecordList>
       )}
+      {record.keyHref && (
+        <PageLink href={record.keyHref} navigate={view.onNavigate}>
+          {t("web.outlines.menu.openRequest")}
+        </PageLink>
+      )}
       <p className={css.muted}>
-        {t("web.outlines.task.revision", {
-          id: record.id,
-          revision: format.number(record.revision),
-        })}
+        <RecordRevision view={view} record={record} />
       </p>
     </PanelFrame>
   );

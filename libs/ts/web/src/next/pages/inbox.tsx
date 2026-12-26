@@ -226,7 +226,7 @@ async function InboxPage({ searchParams }: { searchParams: Promise<Search> }) {
 
 export default withAreas(
   [
-    "agents",
+    "web.agents",
     "catchUp",
     "web.connectAi",
     "ui.files",

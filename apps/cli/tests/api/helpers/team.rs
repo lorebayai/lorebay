@@ -32,8 +32,20 @@ pub fn assert_space_member(output: &Output, mode: &str, role: &str) {
     assert_success(output);
     assert!(output.stderr.is_empty());
     if mode == "json" {
+        let mut actual = body(output);
+        let person_id = actual
+            .as_object_mut()
+            .and_then(|map| map.remove("person_id"))
+            .unwrap();
+        assert!(
+            person_id
+                .as_str()
+                .and_then(|id| uuid::Uuid::parse_str(id).ok())
+                .is_some(),
+            "{person_id}"
+        );
         assert_eq!(
-            body(output),
+            actual,
             json!({"outcome":"done", "type": "human", "username": SECOND_USERNAME, "name":SECOND_USERNAME, "role": role, "space_role_cap":null, "through_reach":false})
         );
     } else {

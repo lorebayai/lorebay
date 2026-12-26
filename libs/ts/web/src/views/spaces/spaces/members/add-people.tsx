@@ -51,8 +51,6 @@ export function spaceRoleDescription(t: Translate, role: SpaceRole) {
 /** A host's step for someone outside the organization. */
 export type AddPeopleFill = ReactNode | ((form: AddPeopleForm) => ReactNode);
 
-const firstName = (name: string) => name.split(" ")[0] ?? name;
-
 function FormSelect({
   label,
   context,
@@ -353,28 +351,23 @@ export function AddPeople({
                 }))}
               />
             )}
-            {cap && available.length < availableRoles.length && (
-              <Notice>
-                {cap.role === "Viewer" && cap.setBy === org
-                  ? t.rich("web.spaceManage.addPeople.readOnlyInOrg", {
-                      name: firstName(selected.name),
-                      org,
-                      role: spaceRoleName(t, "viewer"),
-                      bdi: (chunks) => <bdi>{chunks}</bdi>,
-                    })
-                  : cap.role === "Viewer"
-                    ? t.rich("web.spaceManage.addPeople.viewerCapNote", {
+            {cap &&
+              (cap.role === "Viewer" ||
+                available.length < availableRoles.length) && (
+                <Notice>
+                  {cap.role === "Viewer"
+                    ? t("web.spaceManage.membersData.readOnlyCapReason", {
+                        name: selected.name,
+                        organization: org,
                         role: spaceRoleName(t, "viewer"),
-                        setBy: cap.setBy,
-                        bdi: (chunks) => <bdi>{chunks}</bdi>,
                       })
                     : t.rich("web.spaceManage.addPeople.highestCapNote", {
                         role: spaceRoleName(t, cap.role.toLowerCase()),
                         setBy: cap.setBy,
                         bdi: (chunks) => <bdi>{chunks}</bdi>,
                       })}
-              </Notice>
-            )}
+                </Notice>
+              )}
           </>
         )}
       </form>

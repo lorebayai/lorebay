@@ -964,7 +964,6 @@ export const servedScenes: Record<string, Scene> = {
   "served-more-failed": rolloutDoneScene,
   "served-many": workingScene,
   "served-cancel-pending": abandonedScene,
-  "served-cancel-confirm": abandonedScene,
   "served-cancel-refused": abandonedScene,
   "served-viewer": viewerReviewScene,
   "served-viewer-panel": viewerReviewScene,
@@ -1370,21 +1369,12 @@ export const servedOutlines: Partial<
   },
 };
 
-type ServedCancel = { preview?: string; error?: string; refused?: boolean };
+type ServedCancel = { error?: string; refused?: boolean };
 
-const cancelPreview: ServedCancel = {
-  preview:
-    "Cancel T-62? This closes its record but cannot stop its agent. The person it acts for is told why.",
-};
-
-/** What the server answers to each press in turn. A press past the last one stays pending. */
 export const servedCancels: Partial<Record<string, readonly ServedCancel[]>> = {
   "served-cancel-pending": [],
-  "served-cancel-confirm": [cancelPreview],
   "served-cancel-refused": [
-    cancelPreview,
     {
-      preview: cancelPreview.preview,
       error:
         "T-62 isn’t abandoned, so only its agent ends it. Stopping happens in its agent’s own chat.",
       refused: true,
@@ -1462,7 +1452,6 @@ export const servedContent: Partial<
   "served-more-failed": { delivered: { markdown: rolloutMarkdown } },
   "served-many": rolloutSoFar,
   "served-cancel-pending": rolloutSoFar,
-  "served-cancel-confirm": rolloutSoFar,
   "served-cancel-refused": rolloutSoFar,
   "served-viewer": { delivered: { markdown: reviewGuideMarkdown } },
   "served-viewer-panel": { delivered: { markdown: reviewGuideMarkdown } },

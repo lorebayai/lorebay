@@ -1,9 +1,11 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { ChevronRight, Plug, Target } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { Icon } from "../../../icon";
 import { Button } from "../../../primitives/button";
+import { setupWords } from "../../spaces/setup-card";
 import { Rows } from "../widget-content";
 import css from "./get-started.module.css";
 
@@ -24,6 +26,7 @@ export function HomeGetStarted({
   onHide,
   setupCardLine,
 }: Props) {
+  const words = setupWords(useTranslations());
   const [expanded, setExpanded] = useState(false);
   if (hidden) return null;
 
@@ -34,7 +37,7 @@ export function HomeGetStarted({
         rows={[
           {
             id: "bring",
-            title: "Bring your own agent",
+            title: words.bringYourOwn,
             icon: <Icon icon={Plug} />,
             mark: <Icon icon={ChevronRight} />,
             expanded,
@@ -44,13 +47,20 @@ export function HomeGetStarted({
           },
           ...(expanded && !preview
             ? [
-                { id: "connect", title: "Connect your tool", open: onConnect },
-                { id: "join", title: "Paste the join prompt" },
+                {
+                  id: "connect",
+                  title: words.connectTool,
+                  open: onConnect,
+                },
+                {
+                  id: "join",
+                  title: words.pastePrompt,
+                },
               ]
             : []),
           {
             id: "goal",
-            title: "Set a goal",
+            title: words.setGoal,
             icon: <Icon icon={Target} />,
             mark: <Icon icon={ChevronRight} />,
             open: onSetGoal,
@@ -69,7 +79,7 @@ export function HomeGetStarted({
           size="sm"
           onClick={onHide}
         >
-          Hide
+          {words.hide}
         </Button>
       )}
     </>

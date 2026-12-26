@@ -54,6 +54,7 @@ export interface ReviewStale {
 export interface ReviewSheetBodyProps {
   version: number;
   agent: string;
+  hearsNextChat?: boolean;
   chosen?: ResultVerdict | null;
   mayAccept: boolean;
   mayRequestChanges?: boolean;
@@ -85,6 +86,7 @@ function verdictValue(value: unknown): ResultVerdict | null {
 export function ReviewSheetBody({
   version,
   agent,
+  hearsNextChat,
   chosen = null,
   mayAccept,
   mayRequestChanges = true,
@@ -308,7 +310,12 @@ export function ReviewSheetBody({
                 icon={Pencil}
                 disabled={pending}
                 label="Request changes"
-                description={`${agent} tries again with your words.`}
+                description={t(
+                  hearsNextChat
+                    ? "web.tasks.reviewSheet.hearsNextChat"
+                    : "web.tasks.reviewSheet.hearsNextCall",
+                  { agent },
+                )}
                 detail={
                   picked === "changes" ? (
                     <ReasonField
@@ -317,7 +324,6 @@ export function ReviewSheetBody({
                       size={phone ? "phone" : "default"}
                       options={changeTags(t)}
                       placeholder="Say it in your own words"
-                      hint={`${agent} gets your words at its next call.`}
                       maxLength={2_000}
                       disabled={pending}
                       value={changeValue}
@@ -488,6 +494,7 @@ export function ReviewSheet({ view }: { view: TaskView }) {
       key={`${String(version)}:${String(view.reviewRevision ?? "")}:${view.verdictDialog ?? ""}:${String(view.reviewKey)}`}
       version={version}
       agent={view.scene.agent}
+      hearsNextChat={view.hearsNextChat}
       chosen={view.verdictDialog}
       mayAccept={view.canAccept}
       mayRequestChanges={view.canRequestChanges}

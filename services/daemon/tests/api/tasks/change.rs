@@ -56,8 +56,14 @@ async fn change_task_sets_end_time_and_persists_done() {
         &[("alice", TEST_PASSWORD), ("bob", TEST_PASSWORD)],
     )
     .await;
-    assert_eq!(read(&server, &person, &task_key(1)).await, done);
-    assert_eq!(read(&server, &person, &task_key(2)).await, failed);
+    assert_eq!(
+        super::helpers::without_next_chat_hint(read(&server, &person, &task_key(1)).await),
+        done
+    );
+    assert_eq!(
+        super::helpers::without_next_chat_hint(read(&server, &person, &task_key(2)).await),
+        failed
+    );
     server.stop().await;
 }
 
@@ -197,7 +203,10 @@ async fn add_checkpoint_refuses_when_task_is_done() {
         "Operation is not allowed while the task is done; create a new task"
     );
     assert_eq!(outline(&server, &person, &task_key(1)).await, checkpoints);
-    assert_eq!(read(&server, &person, &task_key(1)).await, ended);
+    assert_eq!(
+        super::helpers::without_next_chat_hint(read(&server, &person, &task_key(1)).await),
+        ended
+    );
     server.stop().await;
 }
 

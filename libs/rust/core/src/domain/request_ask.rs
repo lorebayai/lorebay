@@ -15,7 +15,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::agent_waiting_list::audience_refusal;
-use super::control_members::member_name;
+use super::control_members::{member_name, resolve_member_ids};
 use super::control_operations::{self, ControlOperation, OwnSubject, ResolveAsk};
 use super::key::{KeyKind, format_key};
 use super::people::people_names;
@@ -24,9 +24,13 @@ use super::person_requests::{is_asking_agent, person_request_result};
 use super::request_decide::{
     end_offers, is_task_holding_caller, live_database_now, named_request, request_event,
 };
-use super::request_routing::{lock_caller, lock_caller_for_people_change, lock_request_space};
+use super::request_routing::{
+    caller_error, lock_caller, lock_caller_for_people_change, lock_request_space,
+};
 use super::short_links::{LinkKind, request_short_link, reserve_link_token};
-use super::space_access::{AuthorizedSpace, SpaceAccessError, WRITE_ROLES, check_active_person};
+use super::space_access::{
+    AuthorizedSpace, SpaceAccessError, WRITE_ROLES, check_active_person, check_space,
+};
 use super::space_state::{SpaceEntry, open_space};
 use super::spaces::space_address;
 use super::stored::stored_time;
@@ -39,14 +43,15 @@ use super::{
 };
 use crate::entity::{space, space_goal, space_person_request, space_task};
 use crate::messages;
+use crate::operation::OperationAccess;
 use crate::repository::{
     GoalRepository, MemberRepository, PersonRepository, PersonRequestRepository, SpaceRepository,
-    TaskRepository,
+    SpaceSlugRepository, TaskRepository,
 };
 use crate::{
-    ActorChannel, CallTarget, Caller, HostRequestKind, HostTarget, LibraryState, RequestAudience,
-    RequestForm, RequestWordClass, ServerWordPlace, ServerWordsInput, TargetKind, TextSanitizer,
-    Write, WriteOperation, WriteSubject, lock_tenant_for_write,
+    ActorChannel, CallContext, CallTarget, Caller, HostRequestKind, HostTarget, LibraryState,
+    RequestAudience, RequestForm, RequestWordClass, ServerWordPlace, ServerWordsInput, TargetKind,
+    TextSanitizer, Write, WriteOperation, WriteSubject, lock_tenant_for_write, space_of_target,
 };
 
 #[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder, ToSchema)]
@@ -430,6 +435,60 @@ pub async fn ask_approval(
     persist_ask(write, caller, row, WriteOperation::AskApproval, cleaner).await
 }
 
+/// Resolves a keyed member-change approval's space, person, and optional agent IDs after checking
+/// the agent's write access, the refreshed approver's role, and the Host policy.
+pub async fn resolve_control_member_ask(
+    state: &LibraryState,
+    caller: &Caller,
+    space: &str,
+    input: AskControlOperation,
+) -> Result<(Uuid, Uuid, Option<Uuid>), PersonRequestError> {
+    caller.agent()?;
+    let control = control_operations::asked(&input.operation)?;
+    state
+        .run_read(
+            caller,
+            WriteOperation::AskApproval,
+            CallTarget::Space(space),
+            async |handle| {
+                let authorized =
+                    check_space(OperationAccess::Read(handle), caller, space, WRITE_ROLES).await?;
+                let tx = handle.transaction();
+                let person = Caller {
+                    agent: None,
+                    agent_sign_in_id: None,
+                    channel: Some(ActorChannel::Web),
+                    ..caller.clone()
+                };
+                let approver = state
+                    .read_caller(tx, &person)
+                    .await
+                    .map_err(caller_error)?
+                    .ok_or(PersonRequestError::NotFound)?;
+                let space_id_str = authorized.space.id.to_string();
+                let target = CallTarget::Space(&space_id_str);
+                let named = space_of_target(tx, &approver, target).await?;
+                let call = CallContext::builder()
+                    .caller(&approver)
+                    .operation(control.operation())
+                    .target(target)
+                    .space(named.as_ref())
+                    .build();
+                state.allow_caller_policy(tx, &call).await??;
+                let (person_id, agent_id) = resolve_member_ids(
+                    handle,
+                    &approver,
+                    authorized.space.id,
+                    &input.operation,
+                    input.arguments,
+                )
+                .await?;
+                Ok((authorized.space.id, person_id, agent_id))
+            },
+        )
+        .await
+}
+
 /// Raises the Approval that makes the change once the agent's person approves it; changes nothing.
 ///
 /// Refuses an operation that person may not make themselves.
@@ -583,12 +642,12 @@ async fn space_record_destination(
         .map_err(anyhow::Error::from)?
         .remove(tenant_id)
         .ok_or(PersonRequestError::NotFound)?;
-    let space = SpaceRepository::builder()
+    let space = SpaceSlugRepository::builder()
         .connection(transaction)
         .build()
-        .identities(tenant_id, &[space_id])
+        .current(&space_id.to_string())
         .await?
-        .remove(&space_id)
+        .filter(|space| space.tenant_id.to_string() == tenant_id)
         .ok_or(PersonRequestError::NotFound)?;
     Ok(format!(
         "{}/{segment}/{record_key}",
@@ -1027,7 +1086,7 @@ async fn control_words(
     let space = SpaceRepository::builder()
         .connection(transaction)
         .build()
-        .identities(&caller.tenant_id, &[space_id])
+        .identities(&caller.tenant_id, &[space_id], &state.settings().catalogs)
         .await?
         .remove(&space_id)
         .ok_or(PersonRequestError::NotFound)?;

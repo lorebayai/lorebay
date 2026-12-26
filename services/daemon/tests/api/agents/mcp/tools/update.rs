@@ -280,7 +280,9 @@ async fn assert_readback(server: &Server, person: &Value, updated: &Value) {
     object.remove("say");
     assert_eq!(object.remove("outcome"), Some(json!("done")));
     assert_eq!(
-        without_marks(tasks::read(server, person, updated["key"].as_str().unwrap()).await),
+        without_marks(tasks::without_next_chat_hint(
+            tasks::read(server, person, updated["key"].as_str().unwrap()).await
+        )),
         expected
     );
 }

@@ -30,12 +30,24 @@ import {
 } from "./space-directory-parts";
 import css from "./space-ledger.module.css";
 
-function LedgerHeadings({ showGoals }: { showGoals: boolean }) {
+function LedgerHeadings({
+  hasHealth,
+  hasKnowledge,
+}: {
+  hasHealth: boolean;
+  hasKnowledge: boolean;
+}) {
   const t = useTranslations();
   return (
     <div className={css.headings} aria-hidden="true">
       <span>{t("ui.spaces.ledger.space")}</span>
-      <span>{showGoals && t("ui.spaces.ledger.goalHealth")}</span>
+      <span>
+        {hasHealth
+          ? hasKnowledge
+            ? t("ui.spaces.ledger.goalsAndKnowledge")
+            : t("ui.spaces.ledger.goalHealth")
+          : t("ui.spaces.ledger.knowledge")}
+      </span>
       <span>{t("ui.spaces.ledger.peopleAndAgents")}</span>
     </div>
   );
@@ -84,7 +96,7 @@ function LoadingLedger({
       <section className={css.section} aria-label={title}>
         <h2 className={css.title}>{title}</h2>
         <Card size="tight">
-          <LedgerHeadings showGoals={showGoals} />
+          <LedgerHeadings hasHealth={showGoals} hasKnowledge={!showGoals} />
           <div aria-hidden="true">
             {["first", "second", "third"].map((row) => (
               <div className={css.row} key={row}>
@@ -147,6 +159,8 @@ export function SpaceLedger({
       />
     );
 
+  const showsHealth = (space: DirectorySpace) =>
+    showGoals && (space.goalCount ?? space.goals.length) > 0;
   return (
     <div className={css.layout}>
       {showOverview && showGoals && <PortfolioFigure spaces={portfolio} />}
@@ -155,7 +169,10 @@ export function SpaceLedger({
         <section className={css.section} aria-label={title}>
           <h2 className={css.title}>{title}</h2>
           <Card size="tight">
-            <LedgerHeadings showGoals={showGoals} />
+            <LedgerHeadings
+              hasHealth={spaces.some(showsHealth)}
+              hasKnowledge={spaces.some((space) => !showsHealth(space))}
+            />
             <ul className={css.rows} role="list">
               {spaces.map((space) => (
                 <li className={css.row} key={space.id}>
@@ -164,8 +181,7 @@ export function SpaceLedger({
                     <SpaceSignal space={space} />
                   </div>
                   <div className={css.health}>
-                    {showGoals &&
-                    (space.goalCount ?? space.goals.length) > 0 ? (
+                    {showsHealth(space) ? (
                       <HealthFigure
                         goals={space.goals}
                         total={space.goalCount}

@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use chrono::Utc;
 use lorebay_http::ApiTime;
+use lorebay_messages::Catalogs;
 use lorebay_storage::{ScopeKind, non_removal_tombstones};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{
@@ -236,28 +237,37 @@ impl<C: ConnectionTrait> SpaceRepository<'_, C> {
             .await
     }
 
-    pub async fn identity(&self, id: &str) -> Result<Option<SpaceIdentity>, DbErr> {
+    pub async fn identity(
+        &self,
+        id: &str,
+        catalogs: &Catalogs,
+    ) -> Result<Option<SpaceIdentity>, DbErr> {
         let Some(id) = stored_id(id) else {
             return Ok(None);
         };
-        Ok(self.read_identities(None, &[id]).await?.remove(&id))
+        Ok(self
+            .read_identities(None, &[id], catalogs)
+            .await?
+            .remove(&id))
     }
 
     pub async fn identities(
         &self,
         tenant: &str,
         ids: &[Uuid],
+        catalogs: &Catalogs,
     ) -> Result<HashMap<Uuid, SpaceIdentity>, DbErr> {
         let Some(tenant) = stored_id(tenant) else {
             return Ok(HashMap::new());
         };
-        self.read_identities(Some(tenant), ids).await
+        self.read_identities(Some(tenant), ids, catalogs).await
     }
 
     async fn read_identities(
         &self,
         tenant: Option<Uuid>,
         ids: &[Uuid],
+        catalogs: &Catalogs,
     ) -> Result<HashMap<Uuid, SpaceIdentity>, DbErr> {
         if ids.is_empty() {
             return Ok(HashMap::new());
@@ -300,7 +310,9 @@ impl<C: ConnectionTrait> SpaceRepository<'_, C> {
                         state,
                         archived_at: archived_at.map(|at| ApiTime(at.with_timezone(&Utc))),
                         archived_by,
-                        hold: holds.remove(&id),
+                        hold: holds
+                            .remove(&id)
+                            .map(|row| crate::SpaceHold::from_row(row, catalogs)),
                     },
                 )
             })

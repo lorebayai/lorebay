@@ -773,10 +773,11 @@ here.
   first and fill it.
   End that row with the asker's tile and “Quill recommends,” wrapping the
   attribution below the answer when needed. With no recommendation, all
-  choices are quiet. Put Write my own answer last, with a pencil. Show
+  choices are quiet. Put Write my own answer last, with a pencil. When the
+  asker supplies no choices, show Write an answer with the same icon. Show
   keyboard focus keycaps at the start of stacked rows. Keys 1–9 focus the
   corresponding option in the containing request. Enter sends the focused
-  option or opens the editor for Write my own answer. Open written answers
+  choice or opens the editor for either writing action. Open written answers
   in place and gate truncated questions until expanded. Hold a choice for
   ten seconds with Undo.
   If a chat answer arrives first, show the recorded answer and say whether

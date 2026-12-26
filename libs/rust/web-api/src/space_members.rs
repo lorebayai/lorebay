@@ -6,14 +6,14 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use lorebay_core::{
-    AgentMemberTarget, Caller, KnowledgeProposalVendor, LeaveRecipients, LibraryState,
-    RemovalConfirmation, SpaceMember, SpaceMemberAgent, SpaceMemberAgentState, SpaceMemberCounts,
-    SpaceMemberFilters, SpaceMemberFormer, SpaceMemberGroup, SpaceMemberKind, SpaceRole,
-    SpaceVisibility, TaskKeyword, add_space_member_at_in, add_space_member_in,
+    AgentMemberTarget, AskControlOperation, Caller, KnowledgeProposalVendor, LeaveRecipients,
+    LibraryState, RemovalConfirmation, SpaceMember, SpaceMemberAgent, SpaceMemberAgentState,
+    SpaceMemberCounts, SpaceMemberFilters, SpaceMemberFormer, SpaceMemberGroup, SpaceMemberKind,
+    SpaceRole, SpaceVisibility, TaskKeyword, add_space_member_at_in, add_space_member_in,
     change_agent_member_role_in, change_space_member_role_in, leave_space_in, list_space_members,
     read_space_agent_member, read_space_member, remove_space_member_in, resolve_add_member_space,
-    resolve_leave_space, resolve_space_agent_member, resolve_tenant_person_id, retry_stale_plan,
-    write_add_member_once,
+    resolve_control_member_ask, resolve_leave_space, resolve_space_agent_member,
+    resolve_tenant_person_id, retry_stale_plan, write_add_member_once,
 };
 use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
 use lorebay_http::OutcomeResponse;
@@ -34,7 +34,7 @@ use crate::idempotency::{keyed_write, resolve_write_space};
 use crate::messages;
 use crate::pagination::page_options;
 use crate::person_requests::WaitingApprovalResponse;
-use crate::person_requests_actions::ask_for_change;
+use crate::person_requests_actions::{ask_for_change, ask_for_member_change};
 use crate::problems::ApiProblem;
 use crate::problems::text_problem;
 use crate::spaces::{SpacePath, SpaceRoleCapResponse, SpaceRoleCountsResponse};
@@ -100,6 +100,7 @@ pub(crate) struct ListMembersQuery {
 pub(crate) struct SpaceMemberResponse {
     #[serde(rename = "type")]
     kind: &'static str,
+    person_id: String,
     username: String,
     /// The person's display name, or the sponsor's for an agent.
     name: String,
@@ -196,6 +197,7 @@ impl From<SpaceMember> for SpaceMemberResponse {
             } else {
                 "human"
             })
+            .person_id(space_member.person_id)
             .username(space_member.username)
             .name(space_member.name)
             .role(space_member.role.as_str())
@@ -453,7 +455,7 @@ async fn add_attempt(
     params(
         ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
-        ("member" = String, Path, description = "The person's username, or the agent's name or ID when a sponsor is supplied"),
+        ("member" = String, Path, description = "The person's username or ID, or the agent's name or ID when a sponsor is supplied"),
     ),
     request_body = RoleRequest,
     responses(
@@ -483,9 +485,14 @@ pub(crate) async fn change<S: WebApiState>(
     ApiJson(request): ApiJson<RoleRequest>,
 ) -> Result<Response, ApiProblem> {
     if caller.is_agent() {
-        let route = (path.space.as_str(), key, MEMBER_ROUTE);
-        let arguments = member_arguments(&path.member, &request)?;
-        return ask_for_change(&state, &caller, route, ("change_member", arguments)).await;
+        return member_as_agent(
+            &state,
+            &caller,
+            (&path, key),
+            ("PATCH", "change_member"),
+            &request,
+        )
+        .await;
     }
     if let Some(sponsor) = request.sponsor.as_deref() {
         let target = AgentMemberTarget {
@@ -539,6 +546,54 @@ pub(crate) async fn change<S: WebApiState>(
 
 fn member_response(member: SpaceMember) -> Response {
     Json(WriteResult::done(SpaceMemberResponse::from(member))).into_response()
+}
+
+async fn member_as_agent<S: WebApiState>(
+    state: &S,
+    caller: &Caller,
+    (path, key): (&MemberPath, Option<IdempotencyKey>),
+    (method, operation): (&'static str, &'static str),
+    body: &impl Serialize,
+) -> Result<Response, ApiProblem> {
+    let mut arguments = member_arguments(&path.member, body)?;
+    if key.is_none() {
+        let route = (path.space.as_str(), key, MEMBER_ROUTE);
+        return ask_for_change(state, caller, route, (operation, arguments)).await;
+    }
+    let ask_args = arguments
+        .as_object()
+        .cloned()
+        .ok_or_else(|| anyhow::anyhow!("Member request is not an object"))?;
+    let input = AskControlOperation {
+        operation: operation.to_owned(),
+        arguments: ask_args,
+    };
+    let (space_id, person_id, agent_id) =
+        resolve_control_member_ask(state.library(), caller, &path.space, input).await?;
+    let space = space_id.to_string();
+    let extra_ids = set_member_ask_ids(&mut arguments, person_id, agent_id)?;
+    let route = (method, space.as_str(), key, MEMBER_ROUTE);
+    ask_for_member_change(state, caller, route, extra_ids, (operation, arguments)).await
+}
+
+/// Replaces name references in a member approval ask with their resolved IDs.
+fn set_member_ask_ids(
+    arguments: &mut Value,
+    person_id: Uuid,
+    agent_id: Option<Uuid>,
+) -> Result<Vec<Uuid>, ApiProblem> {
+    let fields = arguments
+        .as_object_mut()
+        .ok_or_else(|| anyhow::anyhow!("Member request is not an object"))?;
+    let mut ids = vec![person_id];
+    if let Some(agent_id) = agent_id {
+        fields.insert("sponsor".to_owned(), person_id.to_string().into());
+        fields.insert("member".to_owned(), agent_id.to_string().into());
+        ids.push(agent_id);
+    } else {
+        fields.insert("member".to_owned(), person_id.to_string().into());
+    }
+    Ok(ids)
 }
 
 /// An agent's call names the member in the path, so the ask carries it with the body.
@@ -636,7 +691,7 @@ pub(crate) struct RemoveMemberRequest {
     params(
         ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
-        ("member" = String, Path, description = "The member's username"),
+        ("member" = String, Path, description = "The member's username or ID"),
     ),
     request_body = RemoveMemberRequest,
     responses(
@@ -666,9 +721,14 @@ pub(crate) async fn remove<S: WebApiState>(
     ApiJson(request): ApiJson<RemoveMemberRequest>,
 ) -> Result<Response, ApiProblem> {
     if caller.is_agent() {
-        let route = (path.space.as_str(), key, MEMBER_ROUTE);
-        let arguments = member_arguments(&path.member, &request)?;
-        return ask_for_change(&state, &caller, route, ("remove_member", arguments)).await;
+        return member_as_agent(
+            &state,
+            &caller,
+            (&path, key),
+            ("DELETE", "remove_member"),
+            &request,
+        )
+        .await;
     }
     let (space, person, ids) = resolve_member_write(&state, &caller, &path, key).await?;
     let person_target = (

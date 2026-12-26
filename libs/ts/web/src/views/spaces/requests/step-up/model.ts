@@ -539,8 +539,8 @@ export function decisionVersion(subject: Subject) {
 
 export function stepUpChannel(t: Translate, openedFrom?: string) {
   return openedFrom
-    ? t("web.requests.stepUp.channelFrom", { from: openedFrom })
-    : t("web.requests.stepUp.channel");
+    ? t("web.requestStepUp.dialog.channelFrom", { from: openedFrom })
+    : t("web.requestStepUp.dialog.channel");
 }
 
 export function claimedChecks(preview: GoalConfirmation) {

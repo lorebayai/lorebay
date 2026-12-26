@@ -9,6 +9,7 @@ use url::{Host, Url};
 use crate::BasesConfig;
 use crate::discovery::DISCOVERY_PATH;
 use crate::refusals::overlapping;
+use crate::skill::SKILL_PATH;
 
 pub(crate) fn resolve(config: &BasesConfig) -> Result<Bases, SectionsError> {
     let mut checks = Checks::new(Vec::new());
@@ -166,6 +167,12 @@ fn check_native_paths(
             group.refuse(
                 key,
                 format!("a path not overlapping origin discovery route {DISCOVERY_PATH}"),
+            );
+        }
+        if *key == "mcp" && path == SKILL_PATH {
+            group.refuse(
+                key,
+                format!("a path not overlapping origin skill route {SKILL_PATH}"),
             );
         }
         // `check_overlaps` already refuses previews on the web origin.

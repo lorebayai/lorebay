@@ -63,7 +63,10 @@ async fn create_task_returns_task_id_and_key() {
     assert_eq!(task["result"], Value::Null);
     assert_eq!(task["files"], json!([]));
     assert!(task.get("outline").is_none());
-    assert_eq!(read(&server, &agent, &task_key(1)).await, task);
+    assert_eq!(
+        read(&server, &agent, &task_key(1)).await,
+        without_next_chat_hint(task.clone())
+    );
     assert_eq!(outline(&server, &person, &task_key(1)).await, json!([]));
     assert_task_paths(&server, &[&person, &agent], &task).await;
     let renamed = request(
@@ -391,7 +394,10 @@ async fn create_task_fails_when_person_is_viewer() {
     }
     let mut bob_expected = original.clone();
     bob_expected["agent_name"] = json!("Bob agent");
-    assert_eq!(read(&server, &bob, &task_key(1)).await, bob_expected);
+    assert_eq!(
+        without_next_chat_hint(read(&server, &bob, &task_key(1)).await),
+        bob_expected
+    );
     assert_eq!(outline(&server, &bob, &task_key(1)).await, json!([]));
     server.stop().await;
 }

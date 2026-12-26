@@ -15,6 +15,7 @@ use lorebay_web_api::WebApiState;
 
 use crate::ServerConfig;
 use crate::openapi::Documents;
+use crate::skill::SkillDocument;
 use crate::web_api_state::WebApiParts;
 use crate::web_proxy::WebProxy;
 
@@ -31,6 +32,7 @@ pub struct AppState {
     notifications: NotificationsState,
     released: Released,
     discovery: Bytes,
+    skill: SkillDocument,
     catalogs: Arc<Catalogs>,
     accept_language_entries: usize,
     limits: HttpLimits,
@@ -44,6 +46,7 @@ impl AppState {
                 .get::<Arc<Documents>>()
                 .context("missing OpenAPI documents")?,
             discovery: parts.get::<Bytes>().context("missing discovery")?,
+            skill: parts.get::<SkillDocument>().context("missing skill")?,
             bases: parts.get::<Bases>().context("missing Bases")?,
             web_api: WebApiParts::new(parts)?,
             web_proxy: WebProxy::new(
@@ -108,5 +111,11 @@ impl FromRef<AppState> for Released {
 impl FromRef<AppState> for Bytes {
     fn from_ref(state: &AppState) -> Self {
         state.discovery.clone()
+    }
+}
+
+impl FromRef<AppState> for SkillDocument {
+    fn from_ref(state: &AppState) -> Self {
+        state.skill.clone()
     }
 }

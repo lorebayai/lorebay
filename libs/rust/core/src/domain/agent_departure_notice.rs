@@ -29,7 +29,7 @@ impl ConsumedDeparture {
             Refusal::builder()
                 .kind(RefusalKind::Rule)
                 .code(self.code)
-                .sentence(self.sentence)
+                .sentence(super::agent_only(self.sentence))
                 .build(),
         )
     }

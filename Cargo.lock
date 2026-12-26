@@ -4004,6 +4004,7 @@ dependencies = [
  "aws-sdk-s3",
  "axum",
  "futures-util",
+ "lorebay-messages",
  "reqwest",
  "sea-orm",
  "serde_json",

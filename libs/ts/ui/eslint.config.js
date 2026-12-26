@@ -11,7 +11,7 @@ const unconverted = [
   //
   //
   //
-  "src/product/widgets/{connected-tools,done-lately,feed,get-started,knowledge-health,knowledge-to-review,live-now,since-you-looked,this-week,to-review}/**",
+  "src/product/widgets/{connected-tools,feed,knowledge-health,knowledge-to-review,live-now,to-review}/**",
   //
   "src/product/comments/**",
   //

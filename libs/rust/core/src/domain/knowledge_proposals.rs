@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use chrono::{DateTime, Utc};
 use lorebay_http::ApiTime;
 use lorebay_messages::message;
-use lorebay_types::{CursorBinding, SortKey, sha256_hex};
+use lorebay_types::{CursorBinding, Reference, SortKey, sha256_hex};
 use sea_orm::DatabaseTransaction;
 use sea_orm::prelude::DateTimeWithTimeZone;
 use serde::{Serialize, Serializer};
@@ -39,7 +39,7 @@ use crate::operation::OperationAccess;
 use crate::repository::active_space_holds;
 use crate::repository::{
     KnowledgeProposalRepository, KnowledgeRepository, KnowledgeVersionRepository, OpenProposalMeta,
-    PublishedFolderEntryRow,
+    PersonRequestRepository, PublishedFolderEntryRow,
 };
 use crate::{
     AgentVendorMark, CallTarget, Caller, LibrarySettings, LibraryState, Page, PageOptions,
@@ -338,20 +338,36 @@ pub async fn list_knowledge_proposals(
                 let access =
                     check_space(OperationAccess::Read(handle), caller, space, READ_ROLES).await?;
                 caller.person()?;
-                let binding = scope_binding(&access.space.id, &filters, caller)?;
+                let batch_id = match filters.batch.as_deref() {
+                    Some(raw) => PersonRequestRepository::builder()
+                        .connection(handle.transaction())
+                        .build()
+                        .read(
+                            &access.space.id.to_string(),
+                            ItemRef::parse(KeyKind::Request, raw),
+                        )
+                        .await?
+                        .map(|row| row.id),
+                    None => None,
+                };
+                let binding = scope_binding(&access.space.id, &filters, batch_id, caller)?;
                 let after =
                     decode_proposal_cursor(&binding, options.cursor.as_deref(), filters.by)?;
                 let reader_id = require_stored_id(&caller.person_id)?;
                 let now = live_database_now(handle.transaction()).await?;
-                let batch_ref = filters
-                    .batch
+                let batch_ref = batch_id.map(|id| id.to_string());
+                let batch_item = batch_ref
                     .as_deref()
                     .map(|raw| ItemRef::parse(KeyKind::Request, raw));
-                let rows = KnowledgeProposalRepository::builder()
-                    .connection(handle.transaction())
-                    .build()
-                    .open_meta_in_space((access.space.id, batch_ref), now)
-                    .await?;
+                let rows = if filters.batch.is_some() && batch_id.is_none() {
+                    Vec::new()
+                } else {
+                    KnowledgeProposalRepository::builder()
+                        .connection(handle.transaction())
+                        .build()
+                        .open_meta_in_space((access.space.id, batch_item), now)
+                        .await?
+                };
                 let matched = filter_by_folder(rows, filters.folder.as_deref());
                 let summary = classify_rows(matched, reader_id, access.role, now);
                 let (page_groups, next_cursor) =
@@ -417,7 +433,7 @@ fn validate_batch_filter(raw: String) -> Result<String, PersonRequestError> {
     }
     match ItemRef::parse(KeyKind::Request, &raw) {
         ItemRef::Key(_) => Ok(raw),
-        ItemRef::Id(id) if Uuid::parse_str(id).is_ok() => Ok(raw),
+        ItemRef::Id(id) if matches!(Reference::parse(id), Reference::Id(_)) => Ok(raw),
         ItemRef::Id(_) => Err(PersonRequestError::Validation {
             field: "batch",
             detail: message!(messages, "core-validation-failed-batch-filter"),
@@ -441,12 +457,13 @@ fn parent_folder(path: &str) -> Option<&str> {
 fn scope_binding(
     space_id: &Uuid,
     filters: &KnowledgeProposalFilters,
+    batch_id: Option<Uuid>,
     caller: &Caller,
 ) -> Result<CursorBinding, PersonRequestError> {
     let scope = serde_json::to_string(&(
         space_id.to_string(),
         filters.by.as_str(),
-        &filters.batch,
+        (filters.batch.is_some(), batch_id),
         &filters.folder,
     ))
     .map_err(anyhow::Error::from)?;

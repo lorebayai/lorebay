@@ -14,13 +14,13 @@ use crate::helpers::{
     DEVICE_A, REDIRECT_URI, Server, TEST_PASSWORD, TEST_USERNAME, assert_problem, authorize_for,
     authorize_for_client, call, call_error, create_password_session_for,
     create_password_session_ok, create_space, join_agent_in_namespace, list_page, login,
-    namespace_path, namespace_space_path, request,
+    namespace_path, namespace_space_path, request, web_page,
 };
 use crate::idempotency::send;
 use crate::requests::inbox::get_inbox;
 use crate::requests::person_requests::helpers::{creation, submit};
 use crate::space_members::person_id;
-use crate::tasks::helpers::space_member;
+use crate::tasks::helpers::{create, space_member};
 
 const RUN_CODE_GRANT: &str = "urn:lorebay:params:oauth:grant-type:run-code";
 
@@ -139,6 +139,20 @@ async fn new_sign_in_notices(sponsor: &Sponsor, expected: usize) -> usize {
     })
     .await
     .unwrap()
+}
+
+#[tokio::test]
+async fn hears_next_chat_is_omitted_with_an_unattended_run() {
+    let sponsor = sponsor().await;
+    let server = &sponsor.server;
+    let run = add_run(&sponsor).await;
+    let tokens = exchanged(server, &sponsor.client, &run).await;
+    let task = create(server, &tokens, "team", "Prepare a report").await;
+    let key = task["key"].as_str().unwrap();
+    let path = format!("{}/tasks/{key}", namespace_space_path("team"));
+    let read = web_page(server, &sponsor.browser, &path, &[]).await;
+    assert!(read.get("hears_next_chat").is_none(), "{read}");
+    sponsor.server.stop().await;
 }
 
 #[tokio::test]
