@@ -140,12 +140,12 @@ export function OverviewRoad({
             data-period={Boolean(periodLines) || undefined}
             className={css.overviewCaption}
           >
-            {live && <small>{t("ui.goals.overviewRoad.now")}</small>}
+            {live && <small>{t("ui.goalLive.overviewRoad.now")}</small>}
             {(stop.kind === "step" || stop.kind === "more") &&
               !overview
                 .slice(0, index)
                 .some(({ stop }) => stop.kind === "step") && (
-                <small>{t("ui.goals.overviewRoad.next")}</small>
+                <small>{t("ui.goalLive.overviewRoad.next")}</small>
               )}
             <strong>{stop.title}</strong>
             {stop.tally && <small>{stop.tally}</small>}

@@ -239,14 +239,16 @@ async function TaskLivePage({
 
 export default withAreas(
   [
-    "agents",
+    "ui.diffView",
     "ui.files",
-    "goals",
+    "ui.goalLive",
+    "ui.goals",
+    "web.goals",
     "knowledge",
-    "outlines",
+    "web.outlines",
     "requests",
     "spaces",
-    "tasks",
+    "web.tasks",
   ],
   TaskLivePage,
 );

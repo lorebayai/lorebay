@@ -274,7 +274,7 @@ export default withAreas(
     "goals",
     "requests",
     "spaces",
-    "widgets",
+    "ui.widgets",
   ],
   MyAgentsPage,
 );

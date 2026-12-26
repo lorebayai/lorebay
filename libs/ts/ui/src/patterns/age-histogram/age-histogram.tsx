@@ -36,26 +36,26 @@ export function ageHistogramLabels(t: Translate): AgeHistogramLabels {
   return {
     buckets: {
       today: {
-        tick: t("ui.patterns.ageHistogram.todayTick"),
-        label: t("ui.patterns.ageHistogram.todayRange"),
+        tick: t("ui.charts.ageHistogram.todayTick"),
+        label: t("ui.charts.ageHistogram.todayRange"),
       },
       oneToThreeDays: {
-        tick: t("ui.patterns.ageHistogram.oneToThreeDaysTick"),
-        label: t("ui.patterns.ageHistogram.oneToThreeDaysRange"),
+        tick: t("ui.charts.ageHistogram.oneToThreeDaysTick"),
+        label: t("ui.charts.ageHistogram.oneToThreeDaysRange"),
       },
       fourToSevenDays: {
-        tick: t("ui.patterns.ageHistogram.fourToSevenDaysTick"),
-        label: t("ui.patterns.ageHistogram.fourToSevenDaysRange"),
+        tick: t("ui.charts.ageHistogram.fourToSevenDaysTick"),
+        label: t("ui.charts.ageHistogram.fourToSevenDaysRange"),
       },
       older: {
-        tick: t("ui.patterns.ageHistogram.olderTick"),
-        label: t("ui.patterns.ageHistogram.olderRange"),
+        tick: t("ui.charts.ageHistogram.olderTick"),
+        label: t("ui.charts.ageHistogram.olderRange"),
       },
     },
-    oldest: (age) => t("ui.patterns.ageHistogram.oldest", { age }),
-    caption: t("ui.patterns.ageHistogram.caption"),
-    periodColumn: t("ui.patterns.ageHistogram.periodColumn"),
-    valueColumn: t("ui.patterns.ageHistogram.valueColumn"),
+    oldest: (age) => t("ui.charts.ageHistogram.oldest", { age }),
+    caption: t("ui.charts.ageHistogram.caption"),
+    periodColumn: t("ui.charts.ageHistogram.periodColumn"),
+    valueColumn: t("ui.charts.ageHistogram.valueColumn"),
   };
 }
 
@@ -119,7 +119,7 @@ export function ageHistogramParts(
   const text = { ...ageHistogramLabels(t), ...labels };
   const words = oldest ? [text.oldest(oldest)] : [];
   for (const { tick, value } of nonEmptyBucketPoints(counts, text.buckets)) {
-    words.push(t("ui.patterns.ageHistogram.bucketCount", { tick, value }));
+    words.push(t("ui.charts.ageHistogram.bucketCount", { tick, value }));
   }
   return words;
 }

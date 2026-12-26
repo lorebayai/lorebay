@@ -12,7 +12,7 @@ use crate::output::{self, Outcome, Render};
 use super::{api_path, display_value, unsupported};
 
 #[derive(Debug)]
-struct Lines(Vec<String>);
+pub(super) struct Lines(pub(super) Vec<String>);
 
 // Lines are escaped one by one, so a server string can't add a line.
 impl Render for Lines {

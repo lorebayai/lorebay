@@ -295,6 +295,8 @@ async fn assert_records_need_sign_in(server: &Server) {
 const HELP_COMMANDS: &[&[&str]] = &[
     &[],
     &["--help"],
+    &["feed", "--help"],
+    &["feed", "list", "--help"],
     &["audit", "--help"],
     &["audit", "list", "--help"],
     &["agent", "--help"],

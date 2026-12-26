@@ -141,12 +141,12 @@ function LinkRow({
       : { reporter: undefined, contact: undefined };
   const report =
     link.access === "unknown"
-      ? t("ui.widgets.cantOpen.accessUnknownSentence")
+      ? t("ui.fileWidgets.cantOpen.accessUnknownSentence")
       : reporter
-        ? t.rich("ui.widgets.cantOpen.personCantOpen", {
+        ? t.rich("ui.fileWidgets.cantOpen.personCantOpen", {
             person: () => <PersonName person={reporter} detailed={detailed} />,
           })
-        : t("ui.widgets.cantOpen.someoneCantOpen");
+        : t("ui.fileWidgets.cantOpen.someoneCantOpen");
 
   return (
     <li className={styles.row}>
@@ -163,7 +163,7 @@ function LinkRow({
           <time dateTime={link.date}>{label}</time>
           {contact && (
             <span>
-              {t.rich("ui.widgets.cantOpen.askPerson", {
+              {t.rich("ui.fileWidgets.cantOpen.askPerson", {
                 person: () => (
                   <PersonName person={contact} detailed={detailed} />
                 ),
@@ -174,7 +174,7 @@ function LinkRow({
       </div>
       {detailed && link.backingCheck && (
         <Tag className={styles.checkTag}>
-          {t("ui.widgets.cantOpen.backsCheck", {
+          {t("ui.fileWidgets.cantOpen.backsCheck", {
             key: link.backingCheck.key,
           })}
         </Tag>
@@ -197,7 +197,7 @@ function LinkList({
     <ul
       className={styles.rows}
       role="list"
-      aria-label={source ?? t("ui.widgets.cantOpen.linksWithAccessIssues")}
+      aria-label={source ?? t("ui.fileWidgets.cantOpen.linksWithAccessIssues")}
     >
       {links.map((link) => (
         <LinkRow
@@ -225,25 +225,25 @@ function AccessSummary({
   ).length;
   return (
     <CountStrip
-      name={t("ui.widgets.cantOpen.summaryName")}
+      name={t("ui.fileWidgets.cantOpen.summaryName")}
       variant={phone ? "words" : "thin"}
       by="state"
       items={[
         {
           id: "reported",
-          label: t("ui.widgets.cantOpen.reported"),
+          label: t("ui.fileWidgets.cantOpen.reported"),
           count: reported,
           tone: "danger",
         },
         {
           id: "unknown",
-          label: t("ui.widgets.cantOpen.accessUnknown"),
+          label: t("ui.fileWidgets.cantOpen.accessUnknown"),
           count: links.length - reported,
           tone: "neutral",
         },
         {
           id: "backing",
-          label: t("ui.widgets.cantOpen.backingCheck", { count: backing }),
+          label: t("ui.fileWidgets.cantOpen.backingCheck", { count: backing }),
           count: backing,
           loud: true,
           segment: false,
@@ -256,7 +256,7 @@ function AccessSummary({
 function SourceFigure({ links }: { links: readonly CantOpenLink[] }) {
   const t = useTranslations();
   const format = useFormats();
-  const sourceFigureName = t("ui.widgets.cantOpen.sourceFigureName");
+  const sourceFigureName = t("ui.fileWidgets.cantOpen.sourceFigureName");
   const rows: BarListRow[] = groupBySource(links)
     .map(([source, entries]) => {
       const reported = entries.filter(
@@ -269,12 +269,12 @@ function SourceFigure({ links }: { links: readonly CantOpenLink[] }) {
         segments: [
           {
             id: "reported",
-            label: t("ui.widgets.cantOpen.reported"),
+            label: t("ui.fileWidgets.cantOpen.reported"),
             value: reported,
           },
           {
             id: "unknown",
-            label: t("ui.widgets.cantOpen.accessUnknown"),
+            label: t("ui.fileWidgets.cantOpen.accessUnknown"),
             value: entries.length - reported,
           },
         ],
@@ -287,18 +287,18 @@ function SourceFigure({ links }: { links: readonly CantOpenLink[] }) {
   return (
     <Figure
       name={sourceFigureName}
-      takeaway={t.rich("ui.widgets.cantOpen.sourceTakeaway", {
+      takeaway={t.rich("ui.fileWidgets.cantOpen.sourceTakeaway", {
         source: largest.label,
         count: format.number(largest.value ?? 0),
         v: (chunks) => <bdi>{chunks}</bdi>,
       })}
       table={barListTable(t, rows, {
         caption: sourceFigureName,
-        rowColumn: t("ui.widgets.cantOpen.sourceColumn"),
-        valueColumn: t("ui.widgets.cantOpen.linksColumn"),
+        rowColumn: t("ui.fileWidgets.cantOpen.sourceColumn"),
+        valueColumn: t("ui.fileWidgets.cantOpen.linksColumn"),
       })}
     >
-      <BarList name={t("ui.widgets.cantOpen.orderBySource")} rows={rows} />
+      <BarList name={t("ui.fileWidgets.cantOpen.orderBySource")} rows={rows} />
     </Figure>
   );
 }
@@ -320,13 +320,16 @@ export function CantOpen({
 }: CantOpenProps) {
   const t = useTranslations();
   const format = useFormats();
-  const heading = t("ui.widgets.cantOpen.title");
+  const heading = t("ui.fileWidgets.cantOpen.title");
   const orders = [
     {
       value: orderValues[0],
-      label: t("ui.widgets.cantOpen.orderBackingCheckFirst"),
+      label: t("ui.fileWidgets.cantOpen.orderBackingCheckFirst"),
     },
-    { value: orderValues[1], label: t("ui.widgets.cantOpen.orderBySource") },
+    {
+      value: orderValues[1],
+      label: t("ui.fileWidgets.cantOpen.orderBySource"),
+    },
   ] as const;
   const [localOrder, setLocalOrder] = useState(defaultOrder);
   const boardOrder = orders.find(({ value }) => value === menu?.order?.value);
@@ -347,7 +350,7 @@ export function CantOpen({
         compareRecency(a, b),
     );
 
-  const defaultEmpty = t("ui.widgets.cantOpen.empty");
+  const defaultEmpty = t("ui.fileWidgets.cantOpen.empty");
   const emptyMessage =
     state?.kind === "empty" ? (state.message ?? defaultEmpty) : defaultEmpty;
   const emptyContent = (
@@ -383,7 +386,7 @@ export function CantOpen({
         showRows && seeAll
           ? {
               ...seeAll,
-              label: t("ui.widgets.cantOpen.seeAll", {
+              label: t("ui.fileWidgets.cantOpen.seeAll", {
                 count: format.number(scopedLinks.length),
               }),
             }

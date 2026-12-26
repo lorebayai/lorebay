@@ -4,21 +4,21 @@
       {
         "type": "command",
         "command": "./hooks/run.sh session-start antigravity",
-        "timeout": 3
+        "timeout": 10
       }
     ],
     "PreInvocation": [
       {
         "type": "command",
         "command": "./hooks/run.sh user-prompt-submit antigravity",
-        "timeout": 3
+        "timeout": 10
       }
     ],
     "Stop": [
       {
         "type": "command",
         "command": "./hooks/run.sh stop antigravity",
-        "timeout": 3
+        "timeout": 10
       }
     ],
     "PreToolUse": [
@@ -28,7 +28,7 @@
           {
             "type": "command",
             "command": "./hooks/run.sh pre-tool-use antigravity",
-            "timeout": 3
+            "timeout": 10
           }
         ]
       }
@@ -40,7 +40,7 @@
           {
             "type": "command",
             "command": "./hooks/run.sh post-tool-use antigravity",
-            "timeout": 3
+            "timeout": 10
           }
         ]
       }
