@@ -1,4 +1,5 @@
 import { host } from "@host";
+import { getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";
 import { pageTitleMetadata } from "../page-metadata";
 
@@ -21,6 +22,7 @@ import { withAreas } from "../messages";
 import { AuditLogClient, AuditLogFailure } from "./audit-log-client";
 import { auditEvent } from "./audit-projection";
 import { auditInput, auditQuery, type AuditQuery } from "./audit-query";
+import { auditKinds, setupLinkGivenKind } from "./audit-words";
 import LinkNoticePage from "./link-notice";
 import type { Search } from "./query-values";
 import { guardedRead } from "./read-guard";
@@ -116,15 +118,17 @@ async function AuditLogPage({
     const query: AuditQuery = auditQuery(search);
     const filter = auditInput(query, today);
 
-    const [page, { navigation }, people] = await Promise.all([
+    const [page, { navigation }, people, t] = await Promise.all([
       readAuditPage(namespace.slug, filter, query.page),
       readNamespaceNavigation(),
       readAllPeople(namespace.slug).catch((error: unknown) => {
         endSessionOnRefusal(error, address);
         return [] as Person[];
       }),
+      getTranslations(),
     ]);
 
+    const setupLinkGiven = t("web.audit.action.setupLinkGiven");
     const peopleMap = new Map(people.map((person) => [person.id, person]));
     const events = page.items.map((item) =>
       auditEvent(item, {
@@ -132,6 +136,7 @@ async function AuditLogPage({
         navigation,
         webBase: host.bases.web,
         people: peopleMap,
+        setupLinkGiven,
       }),
     );
 
@@ -144,6 +149,10 @@ async function AuditLogPage({
       hidden: page.hidden,
       hasNext: page.hasNext,
       who: whoChoices(people),
+      what: [
+        ...auditKinds,
+        { value: setupLinkGivenKind, label: setupLinkGiven },
+      ],
     } as const;
   });
 
@@ -177,6 +186,7 @@ async function AuditLogPage({
         query={data.query}
         hasNext={data.hasNext}
         who={data.who}
+        what={data.what}
         today={today}
       />
     </>

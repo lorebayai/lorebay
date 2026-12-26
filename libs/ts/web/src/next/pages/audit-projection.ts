@@ -110,6 +110,7 @@ function projectTarget(
       ? `${key} ${name}`
       : (name ??
         key ??
+        (target.kind === "account" ? target.id : undefined) ??
         (target.kind === "agent" ? "Removed agent" : space?.name || undefined));
   if (!label) return undefined;
 
@@ -131,6 +132,7 @@ export function auditEvent(
     navigation: RouteNavigation;
     webBase: string;
     people: ReadonlyMap<string, Person>;
+    setupLinkGiven: string;
   },
 ): AuditEvent {
   return {
@@ -138,7 +140,7 @@ export function auditEvent(
     occurred_at: item.occurred_at,
     kind: item.kind,
     actor: projectActor(item.actor),
-    action: auditAction(item.kind),
+    action: auditAction(item.kind, context.setupLinkGiven),
     target: projectTarget(item, context),
   };
 }

@@ -5,7 +5,6 @@ const auditWordPairs = [
   ["person.changed", "Changed a role"],
   ["person.removed", "Removed a person"],
   ["person.grants_changed", "Changed a person’s access"],
-  ["person.setup_link_given", "Gave a setup link"],
   ["member.added", "Added a member to a space"],
   ["member.joined", "Joined a space"],
   ["member.changed", "Changed a space role"],
@@ -67,6 +66,8 @@ const auditWordPairs = [
   ["person.space_role_cap_changed", "Changed a person’s Space-role cap"],
 ] as const;
 
+export const setupLinkGivenKind = "person.setup_link_given";
+
 const auditWords = new Map<string, string>(auditWordPairs);
 
 /** Known audit event kinds shown in the "What" filter in table order. */
@@ -75,7 +76,8 @@ export const auditKinds: readonly AuditFilterChoice[] = auditWordPairs.map(
 );
 
 /** Unknown kinds replace dots and underscores with spaces and capitalize the first letter. */
-export function auditAction(kind: string): string {
+export function auditAction(kind: string, setupLinkGiven: string): string {
+  if (kind === setupLinkGivenKind) return setupLinkGiven;
   const known = auditWords.get(kind);
   if (known !== undefined) return known;
   const words = kind.replaceAll(".", " ").replaceAll("_", " ");

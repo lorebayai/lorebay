@@ -61,6 +61,7 @@ export function AuditLogClient({
   query,
   hasNext,
   who,
+  what = auditKinds,
   today,
   availability,
   onRetry,
@@ -76,6 +77,7 @@ export function AuditLogClient({
   query: AuditQuery;
   hasNext: boolean;
   who: readonly AuditFilterChoice[];
+  what?: readonly AuditFilterChoice[];
   today: string;
   availability?: MembersAvailability;
   onRetry?: () => void;
@@ -197,7 +199,7 @@ export function AuditLogClient({
         filters={filters}
         onFiltersChange={handleFiltersChange}
         who={who}
-        what={auditKinds}
+        what={what}
         today={today}
         page={{ number: shown.page, hasNext }}
         onPageChange={(nextPage) => {
