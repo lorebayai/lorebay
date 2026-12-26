@@ -491,6 +491,9 @@ pub struct GoalPlanTaskRef {
     pub task_id: String,
     /// The space-local T key.
     pub key: String,
+    /// The task's short link.
+    #[schema(required = true)]
+    pub short_link: Option<String>,
     /// The task's title.
     pub title: String,
 }
@@ -517,6 +520,9 @@ pub struct GoalPlanItem {
     pub task_id: String,
     /// The space-local T key.
     pub key: String,
+    /// The task's short link.
+    #[schema(required = true)]
+    pub short_link: Option<String>,
     /// The task's title.
     pub title: String,
     /// The task's brief, or the brief stored on the plan item.
@@ -1132,6 +1138,9 @@ pub struct GoalWorkResult {
     pub task_id: String,
     /// The task's T key.
     pub key: String,
+    /// The task's short link.
+    #[schema(required = true)]
+    pub short_link: Option<String>,
     /// The person's title, at most 200 characters.
     pub title: String,
     /// The result's review state.

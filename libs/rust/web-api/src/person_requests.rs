@@ -9,11 +9,11 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::DateTime;
 use lorebay_core::{
-    ActorChannel, AgentIdentity, AgentWaitingRequestsPage, ApprovePersonRequestOutcome, CallTarget,
-    Caller, LibrarySettings, LibraryState, RequestDecision, RequestHold, RequestReceipts,
-    RequestResolution, RequestStepUp, RequestWords, SpaceError, StepUpWait, WriteCall,
-    WriteOperation, Written, approval_words, list_agent_waiting_requests, read_request_step_up,
-    record_step_up_opener, write_once,
+    ActorChannel, AgentAdmission, AgentIdentity, AgentWaitingRequestsPage,
+    ApprovePersonRequestOutcome, CallTarget, Caller, LibrarySettings, LibraryState,
+    RequestDecision, RequestHold, RequestReceipts, RequestResolution, RequestStepUp, RequestWords,
+    SpaceError, StepUpWait, WriteCall, WriteOperation, Written, approval_words,
+    list_agent_waiting_requests, read_request_step_up, record_step_up_opener, write_once,
 };
 use lorebay_core::{
     DeclineReason, DuplicateEntryRef, InboxOrder, InboxPlace, InboxRequestFilters,
@@ -300,6 +300,8 @@ pub(crate) struct PersonRequestEntryResponse {
     id: String,
     #[schema(required = true)]
     key: Option<String>,
+    #[schema(required = true)]
+    short_link: Option<String>,
     #[serde(skip_serializing_if = "String::is_empty")]
     path: String,
     title: String,
@@ -593,6 +595,8 @@ pub(crate) struct RevisedResponse {
 pub(crate) struct RequestTaskResponse {
     task_id: String,
     key: String,
+    #[schema(required = true)]
+    short_link: Option<String>,
     state: String,
 }
 
@@ -769,6 +773,7 @@ impl From<PersonRequestEntry> for PersonRequestEntryResponse {
             kind: entry.kind,
             id: entry.id,
             key: entry.key,
+            short_link: entry.short_link,
             path: entry.path,
             title: entry.title,
             version: entry.version,
@@ -939,19 +944,23 @@ impl TryFrom<ListQuery> for PersonRequestFilters {
     }
 }
 
+fn agent_join_response(join: AgentAdmission) -> AgentJoinResponse {
+    AgentJoinResponse {
+        agent_id: join.agent_id,
+        space_id: join.space_id,
+        state: join.state,
+        request: join.request,
+        waiting_on: join.waiting_on,
+    }
+}
+
 impl TryFrom<PersonRequestListItem> for PersonRequestListItemResponse {
     type Error = ApiProblem;
     fn try_from(item: PersonRequestListItem) -> Result<Self, Self::Error> {
         Ok(Self {
             cause: item.cause,
             reason: item.reason,
-            agent_join: item.agent_join.map(|join| AgentJoinResponse {
-                agent_id: join.agent_id,
-                space_id: join.space_id,
-                state: join.state,
-                request: join.request,
-                waiting_on: join.waiting_on,
-            }),
+            agent_join: item.agent_join.map(agent_join_response),
             decisions: item.decisions,
             words: item.words,
             already_holds: item.already_holds,
@@ -976,6 +985,7 @@ impl TryFrom<PersonRequestListItem> for PersonRequestListItemResponse {
             task: item.task.map(|task| RequestTaskResponse {
                 task_id: task.task_id,
                 key: task.key,
+                short_link: task.short_link,
                 state: task.state,
             }),
             id: item.id,
@@ -2432,6 +2442,7 @@ mod tests {
             kind: "vendor".into(),
             id: "vendor-42".into(),
             key: None,
+            short_link: None,
             path: String::new(),
             title: "Vendor 42".into(),
             version: Some(1),
@@ -2443,6 +2454,7 @@ mod tests {
                 "kind": "vendor",
                 "id": "vendor-42",
                 "key": null,
+                "short_link": null,
                 "title": "Vendor 42",
                 "version": 1,
             })

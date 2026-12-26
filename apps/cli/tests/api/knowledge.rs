@@ -397,7 +397,7 @@ async fn knowledge_list_prints_entries_and_prefixes() {
     let identity = active_knowledge_space(server, &space).await;
     assert_eq!(
         *prefix,
-        json!({"path":"Deploy/","name":"Deploy","space":identity})
+        json!({"path":"Deploy/","name":"Deploy","short_link":null,"space":identity})
     );
     let entry = items.iter().find(|item| item["path"] == "a.md").unwrap();
     assert_eq!(entry["key"], knowledge_key(1));
@@ -911,7 +911,7 @@ async fn knowledge_restore_restores_prior_content() {
     let identity = active_knowledge_space(&server, &space).await;
     assert_eq!(
         found,
-        json!([{"id":original["id"],"path":"guide.md", "name": name, "key": knowledge_key(1), "summary": "Second summary", "space":identity}])
+        json!([{"id":original["id"],"path":"guide.md", "name": name, "key": knowledge_key(1), "short_link": latest["short_link"], "summary": "Second summary", "space":identity}])
     );
     assert_history_pages(
         &server,

@@ -643,7 +643,7 @@ async fn call_create_task_returns_task_id_and_key() {
     assert_eq!(planned["planner_agent_name"], "Research agent");
     assert_eq!(
         planned["parent"],
-        json!({"task_id":created["task_id"], "key":created["key"]})
+        json!({"task_id":created["task_id"], "key":created["key"], "short_link":created["short_link"]})
     );
     let task = tasks::read(&server, &person, &task_key(1)).await;
     assert_eq!(task["task_id"], created["task_id"]);

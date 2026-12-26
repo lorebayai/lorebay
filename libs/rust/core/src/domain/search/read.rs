@@ -29,7 +29,7 @@ use crate::search_text::fold;
 use crate::{
     CallContext, CallOperation, CallTarget, Caller, LibraryState, LinkKind, OperationHandle,
     PersonRequestError, RequestWords, SHORT_LINKS_SURFACE, SpaceAccessError, TargetKind,
-    TenantError, TenantKind, encode_task_id, short_link_address,
+    TenantError, TenantKind, encode_task_id, short_link, short_link_address,
 };
 
 const GROUP_HITS: usize = 5;
@@ -537,7 +537,7 @@ impl<'a> Search<'a> {
                 name: file_display_name(row),
                 stored: current_name(row),
                 version: row.latest_version,
-                short_link: None,
+                short_link: short_link(self.state.settings(), LinkKind::File, &row.link_token),
             })
             .collect())
     }
@@ -584,7 +584,12 @@ impl<'a> Search<'a> {
             .scoped(published, columns, candidates)
             .select_only()
             .columns([Column::Id, Column::TenantId, Column::SpaceId])
-            .columns([Column::Number, Column::Path, Column::DisplayName])
+            .columns([
+                Column::Number,
+                Column::LinkToken,
+                Column::Path,
+                Column::DisplayName,
+            ])
             .into_model::<KnowledgeName>()
             .all(self.handle.transaction())
             .await?;
@@ -601,7 +606,7 @@ impl<'a> Search<'a> {
                 name: display_name_or_derived(&row.path, row.display_name.as_deref()),
                 stored: current_name(row),
                 version: None,
-                short_link: None,
+                short_link: short_link(self.state.settings(), LinkKind::Knowledge, &row.link_token),
             })
             .collect())
     }
@@ -626,7 +631,7 @@ impl<'a> Search<'a> {
                 name: row.title.clone(),
                 stored: current_name(row),
                 version: None,
-                short_link: None,
+                short_link: short_link(self.state.settings(), LinkKind::Task, &row.link_token),
             })
             .collect())
     }

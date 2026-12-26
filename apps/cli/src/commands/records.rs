@@ -147,7 +147,10 @@ pub(super) async fn named(
                     revision: None,
                 });
             }
-            let address = canonical_address(&store, &link, &api)?;
+            let mut address = canonical_address(&store, &link, &api)?;
+            if kind == RecordKind::Entry {
+                address.query.extend(short.query.iter().cloned());
+            }
             (store, address)
         }
     };

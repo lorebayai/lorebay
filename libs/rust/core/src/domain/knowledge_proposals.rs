@@ -1216,7 +1216,17 @@ fn assemble_review(
             id: entry.id.to_string(),
             key: format_key(KeyKind::Knowledge, entry.number),
             path: entry.path.clone(),
-            short_link: None,
+            short_link: entry
+                .deleted_at
+                .is_none()
+                .then(|| {
+                    super::short_links::short_link(
+                        settings,
+                        super::short_links::LinkKind::Knowledge,
+                        &entry.link_token,
+                    )
+                })
+                .flatten(),
         },
         proposed_by: parts.proposed_by,
         rationale: child.rationale.clone(),
