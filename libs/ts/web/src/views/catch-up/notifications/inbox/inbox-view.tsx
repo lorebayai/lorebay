@@ -424,6 +424,16 @@ function InboxContent(projection: InboxViewProps) {
   const holdMove = useContext(HoldMove);
   const holdDraft = Object.values(written).some((text) => text !== "");
   useEffect(() => (holdDraft ? holdMove() : undefined), [holdDraft, holdMove]);
+  useEffect(() => {
+    if (!holdDraft) return;
+    const ask = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+    };
+    window.addEventListener("beforeunload", ask);
+    return () => {
+      window.removeEventListener("beforeunload", ask);
+    };
+  }, [holdDraft]);
   // A recorded answer ends its draft, so a reversed one opens empty.
   const spent = Object.keys(written).filter(
     (id) => written[id] && outcomes[id] && !heldPicks[id],
@@ -615,6 +625,9 @@ function InboxContent(projection: InboxViewProps) {
     keptRequest ??
     focused?.request ??
     rows[0];
+  const pickedAlso = Boolean(
+    queueRecord && also.some(({ id }) => id === queueRecord.id),
+  );
   const closed = view.receipt?.closed ? view.receipt.row : undefined;
   const closeRecord = useEffectEvent(() => {
     setOpen(false);
@@ -1450,7 +1463,7 @@ function InboxContent(projection: InboxViewProps) {
                             view.onFiltersChange({});
                           }}
                         />
-                      ) : view.count ? null : view.emptyCard &&
+                      ) : view.count || pickedAlso ? null : view.emptyCard &&
                         !(view.emptyCardIsOffer && also.length) ? (
                         view.emptyCard
                       ) : (view.hasBanner ??
