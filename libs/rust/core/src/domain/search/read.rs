@@ -607,6 +607,7 @@ impl<'a> Search<'a> {
                 Column::LinkToken,
                 Column::Path,
                 Column::DisplayName,
+                Column::DerivedDisplayName,
             ])
             .into_model::<KnowledgeName>()
             .all(self.handle.transaction())
@@ -621,7 +622,11 @@ impl<'a> Search<'a> {
                 public_id: row.id.to_string(),
                 key: None,
                 path: Some(row.path.clone()),
-                name: display_name_or_derived(&row.path, row.display_name.as_deref()),
+                name: display_name_or_derived(
+                    &row.path,
+                    row.display_name.as_deref(),
+                    row.derived_display_name.as_deref(),
+                ),
                 stored: current_name(row),
                 version: None,
                 short_link: short_link(self.state.settings(), LinkKind::Knowledge, &row.link_token),

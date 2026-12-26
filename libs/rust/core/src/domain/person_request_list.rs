@@ -26,14 +26,16 @@ use super::knowledge_proposals::review_entry_links;
 use super::live::readable_live_tasks;
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::people::people_names;
-use super::request_decide::{decision_outcome, live_database_now, option_label};
+use super::request_decide::{decision_outcome, live_database_now, option_label, own_words};
 use super::request_not_me::{apply_due_void, apply_offer_void_meta, reopened_proposal};
 use super::request_reads::conceals_request_details;
 use super::short_links::{LinkKind, request_short_link, short_link};
 use super::space_access::{READ_ROLES, SpaceRole, check_space, readable_space_roles};
 use super::space_hold::EffectivePick;
 use super::spaces::SpaceIdentity;
-use super::task_verdicts::{VerdictRelayContext, readable_duplicates, verdict_from_row};
+use super::task_verdicts::{
+    TaskVerdict, VerdictRelayContext, readable_duplicates, verdict_from_row,
+};
 use super::tasks::ParentTask;
 use super::{
     ApprovalValue, DeclineReason, DuplicateEntryRef, GoalText, IfNoAnswer, KnowledgeProposalVendor,
@@ -228,6 +230,21 @@ pub struct RequestResolution {
     pub channel_values: Map<String, Value>,
     pub decision: String,
     pub outcome: String,
+    /// The outcome only names the decision.
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub outcome_bare: Option<bool>,
+    /// The outcome already says who took the decision back.
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub outcome_names_take_back: Option<bool>,
+    /// The visible detail that follows a result decline in the receipt.
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub result_decline_detail: Option<String>,
     pub version: i64,
     pub bound: DecisionBound,
     #[schema(required = true)]
@@ -419,6 +436,7 @@ pub struct KnowledgeProposal {
     pub outdated: Option<bool>,
     pub new_path: Option<String>,
     pub new_name: Option<String>,
+    pub proposed_title: String,
     pub clear_name: bool,
     pub new_summary: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -673,6 +691,15 @@ pub(super) enum RequestProjectionMode<'a> {
     Summary,
 }
 
+impl<'a> RequestProjectionMode<'a> {
+    fn reader(self, caller: Option<&'a Caller>) -> Option<&'a Caller> {
+        match self {
+            Self::AgentSummary(agent) => Some(agent),
+            _ => caller,
+        }
+    }
+}
+
 pub(super) async fn project_requests(
     (handle, state): (OperationHandle<'_>, &LibraryState),
     tenant: &str,
@@ -704,10 +731,7 @@ pub(super) async fn project_requests_at(
     let (holds, picks) = project_picks(handle.transaction(), &ids, now).await?;
     let rows = computed_requests(rows, &holds, &picks);
     let rows = rows.as_slice();
-    let reader = match mode {
-        RequestProjectionMode::AgentSummary(agent) => Some(agent),
-        _ => caller,
-    };
+    let reader = mode.reader(caller);
     let (mut children, assignments, approvals, versions, duplicates) =
         projection_history((handle, state), reader, rows, &ids).await?;
     let linkable_entries = review_entry_links(
@@ -1523,7 +1547,7 @@ impl RequestProjection<'_> {
         let Some(decision) = row
             .resolution_decision
             .as_deref()
-            .or(knowledge.as_ref().map(|(decision, _)| *decision))
+            .or(knowledge.as_ref().map(|(decision, _, _)| *decision))
             .filter(|_| row.status == "resolved")
         else {
             return Ok(None);
@@ -1532,7 +1556,22 @@ impl RequestProjection<'_> {
             .decided_at
             .ok_or_else(|| anyhow::anyhow!("Resolved request has no time"))?;
         let resolution_relay = self.relay(row)?;
-        let outcome = self.resolution_outcome(row, knowledge.as_ref(), &resolution_relay)?;
+        let reader = self.mode.reader(self.caller);
+        let web = reader.is_some_and(|r| !r.is_agent() && r.channel == Some(ActorChannel::Web));
+        let (outcome, bare, names_take_back, detail) =
+            match self.resolution_verdict(row, resolution_relay.as_ref())? {
+                Some(verdict) => {
+                    let detail = web.then(|| verdict.decline_detail()).flatten();
+                    (verdict.words, false, verdict.voided_by.is_some(), detail)
+                }
+                None => {
+                    let (outcome, bare) = knowledge.map_or_else(
+                        || (decision_outcome(row), web && own_words(row).is_none()),
+                        |(_, outcome, bare)| (outcome, bare),
+                    );
+                    (outcome, bare, false, None)
+                }
+            };
         let channel = row
             .decided_by
             .map(|_| self.decided_channel(row))
@@ -1554,30 +1593,32 @@ impl RequestProjection<'_> {
                 .unwrap_or_default(),
             decision: decision.to_owned(),
             outcome,
+            outcome_bare: web.then_some(bare),
+            outcome_names_take_back: web.then_some(names_take_back),
+            result_decline_detail: detail,
             version: row.target_version,
             bound: self.resolution_bound(row),
             relay: resolution_relay,
-            not_me: row
-                .decision_id
-                .and_then(|id| {
-                    self.not_me.get(&super::DecisionTarget::Request {
-                        request_id: row.id,
-                        decision_id: id,
-                    })
-                })
-                .and_then(|state| match state {
-                    super::NotMeRead::State(state) => Some(state.clone()),
-                    _ => None,
-                }),
+            not_me: self.resolution_not_me(row),
         }))
     }
 
-    fn resolution_outcome(
+    fn resolution_not_me(&self, row: &space_person_request::Model) -> Option<super::NotMe> {
+        let state = self.not_me.get(&super::DecisionTarget::Request {
+            request_id: row.id,
+            decision_id: row.decision_id?,
+        })?;
+        match state {
+            super::NotMeRead::State(state) => Some(state.clone()),
+            _ => None,
+        }
+    }
+
+    fn resolution_verdict(
         &self,
         row: &space_person_request::Model,
-        knowledge: Option<&(&'static str, String)>,
-        resolution_relay: &Option<RequestRelay>,
-    ) -> Result<String, PersonRequestError> {
+        resolution_relay: Option<&RequestRelay>,
+    ) -> Result<Option<TaskVerdict>, PersonRequestError> {
         let verdict = row
             .decision_id
             .filter(|_| row.kind == "result")
@@ -1586,7 +1627,7 @@ impl RequestProjection<'_> {
             let relay = self
                 .relays
                 .get(&verdict.id)
-                .zip(resolution_relay.clone())
+                .zip(resolution_relay.cloned())
                 .map(|(row, built)| {
                     Ok::<_, PersonRequestError>(VerdictRelayContext {
                         bare_name: self.bare_agents.require(Some(row.space_id), row.agent_id)?,
@@ -1595,19 +1636,15 @@ impl RequestProjection<'_> {
                     })
                 })
                 .transpose()?;
-            return Ok(verdict_from_row(
+            return Ok(Some(verdict_from_row(
                 verdict,
                 row.target_version,
                 self.names,
                 self.decline_tasks,
                 relay,
-            )?
-            .words);
+            )?));
         }
-        Ok(match knowledge {
-            Some((_, outcome)) => outcome.clone(),
-            None => decision_outcome(row),
-        })
+        Ok(None)
     }
 
     fn resolution_bound(&self, row: &space_person_request::Model) -> DecisionBound {
@@ -1953,18 +1990,18 @@ impl RequestProjection<'_> {
         entry: &entry::Model,
         reverses: Option<Uuid>,
     ) -> Result<KnowledgeProposal, PersonRequestError> {
-        let hash = super::knowledge_hash::proposal_hash(
-            child,
-            entry,
-            self.versions
-                .iter()
-                .filter(|v| {
-                    v.knowledge_id == child.knowledge_id
-                        && Some(v.version) <= child.base_version
-                        && v.kind == "content"
-                })
-                .max_by_key(|v| v.version),
-        )?;
+        let base_version = self
+            .versions
+            .iter()
+            .filter(|v| {
+                v.knowledge_id == child.knowledge_id
+                    && Some(v.version) <= child.base_version
+                    && v.kind == "content"
+            })
+            .max_by_key(|v| v.version);
+        let hash = super::knowledge_hash::proposal_hash(child, entry, base_version)?;
+        let proposed_title =
+            super::knowledge_hash::resolved_proposal_title(child, entry, base_version);
         let reason = child
             .decline_reason
             .as_deref()
@@ -1975,7 +2012,7 @@ impl RequestProjection<'_> {
             .iter()
             .find(|entry| Some(entry.id) == child.decline_duplicate_of);
 
-        let mut result = self.child_record(child, entry, &hash, reverses)?;
+        let mut result = self.child_record(child, entry, (&hash, &proposed_title), reverses)?;
         result.reject_reason = format_decline_reason(
             reason,
             duplicate.map(|entry| entry.path.as_str()),
@@ -1995,14 +2032,14 @@ impl RequestProjection<'_> {
         &self,
         child: &proposal::Model,
         entry: &entry::Model,
-        hash: &str,
+        (hash, proposed_title): (&str, &str),
         reverses: Option<Uuid>,
     ) -> Result<KnowledgeProposal, PersonRequestError> {
         let rule_change = super::knowledge_rules::is_rule_change(entry, child);
-        let decided_by = child
-            .decided_by
-            .map(|id| person_name(self.names, id))
-            .transpose()?;
+        let person = |id: Option<Uuid>| id.map(|id| person_name(self.names, id)).transpose();
+        let agent =
+            |id: Option<Uuid>| id.and_then(|id| self.agents.get(Some(child.space_id), id).cloned());
+        let decided_by = person(child.decided_by)?;
         let approval_mark = proposal_approval_mark(child, decided_by.as_deref(), reverses);
         Ok(KnowledgeProposal {
             id: child.id.to_string(),
@@ -2013,22 +2050,16 @@ impl RequestProjection<'_> {
             hash: hash.to_owned(),
             requested_by: person_name(self.names, child.requested_by)?,
             requester_agent_id: child.requester_agent_id.map(|id| id.to_string()),
-            requester_agent_name: child
-                .requester_agent_id
-                .and_then(|id| self.agents.get(Some(child.space_id), id).cloned()),
+            requester_agent_name: agent(child.requester_agent_id),
             reviser_agent_id: child.reviser_agent_id.map(|id| id.to_string()),
-            reviser_agent_name: child
-                .reviser_agent_id
-                .and_then(|id| self.agents.get(Some(child.space_id), id).cloned()),
-            revised_by: child
-                .revised_by
-                .map(|id| person_name(self.names, id))
-                .transpose()?,
+            reviser_agent_name: agent(child.reviser_agent_id),
+            revised_by: person(child.revised_by)?,
             revised_at: child.revised_at.map(wire_time),
             outdated: (child.status == "pending")
                 .then_some(reverses.is_none() && proposal_outdated(child, entry)),
             new_path: child.new_path.clone(),
             new_name: child.new_display_name.clone(),
+            proposed_title: proposed_title.to_owned(),
             clear_name: child.clear_display_name,
             new_summary: child.new_summary.clone(),
             new_content: (self.mode == RequestProjectionMode::Full)
@@ -2039,9 +2070,7 @@ impl RequestProjection<'_> {
             base_version: child.base_version,
             rationale: child.rationale.clone(),
             base_path: child.base_path.clone(),
-            base_name: child.base_path.as_ref().map(|path| {
-                super::knowledge::display_name_or_derived(path, child.base_display_name.as_deref())
-            }),
+            base_name: proposal_base_name(child, entry),
             base_name_explicit: child.base_display_name.is_some(),
             decided_by,
             decided_at: child.decided_at.map(wire_time),
@@ -2275,7 +2304,7 @@ fn knowledge_resolution(
     row: &space_person_request::Model,
     children: &[(proposal::Model, Option<entry::Model>)],
     proposals: &[KnowledgeProposal],
-) -> Option<(&'static str, String)> {
+) -> Option<(&'static str, String, bool)> {
     let decision = row
         .decision_id
         .filter(|_| row.kind == "knowledge" && row.status == "resolved")?;
@@ -2292,10 +2321,10 @@ fn knowledge_resolution(
                     | PersonRequestStatus::Dismissed
             )
     })?;
-    Some(knowledge_decision_outcome(
-        closing.status.as_str(),
-        closing.reject_reason.as_deref(),
-    ))
+    let (decision, outcome) =
+        knowledge_decision_outcome(closing.status.as_str(), closing.reject_reason.as_deref());
+    let bare = closing.status != PersonRequestStatus::Rejected || closing.reject_reason.is_none();
+    Some((decision, outcome, bare))
 }
 
 pub(super) fn knowledge_decision_outcome(
@@ -3014,4 +3043,13 @@ pub(super) fn format_decline_reason(
         (Some(label), Some(text)) => Some(format!("{label}: {text}")),
         (label, text) => label.or_else(|| text.map(str::to_owned)),
     }
+}
+
+fn proposal_base_name(child: &proposal::Model, entry: &entry::Model) -> Option<String> {
+    child.base_path.as_ref().map(|path| {
+        let derived = (child.status == "pending" && path == &entry.path)
+            .then_some(entry.derived_display_name.as_deref())
+            .flatten();
+        super::knowledge::display_name_or_derived(path, child.base_display_name.as_deref(), derived)
+    })
 }

@@ -488,6 +488,7 @@ impl Records {
                 fact.title = Some(display_name_or_derived(
                     &entry.path,
                     entry.display_name.as_deref(),
+                    entry.derived_display_name.as_deref(),
                 ));
                 fact.state = Some(inbox_knowledge_state(entry.latest_version));
                 fact.short_link = entry
@@ -573,6 +574,7 @@ impl Records {
         fact.title = Some(display_name_or_derived(
             &entry.path,
             entry.display_name.as_deref(),
+            entry.derived_display_name.as_deref(),
         ));
         fact.state = Some(inbox_knowledge_state(entry.latest_version));
         let request = InboxRecordFact::builder()

@@ -1653,6 +1653,7 @@ const decisionStories = {
     outcome: goalOutcome(englishTranslator, "confirm_goal", {
       name: "Dana Brooks",
       channel: "web",
+      channel_code: "web",
     }),
   },
   "goal-not-yet": {
@@ -1660,6 +1661,7 @@ const decisionStories = {
     outcome: goalOutcome(englishTranslator, "not_yet_goal", {
       you: true,
       channel: "web",
+      channel_code: "web",
       reason: "Northlight still needs a release.",
     }),
   },

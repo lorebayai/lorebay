@@ -326,7 +326,11 @@ fn listed_rule(
             super::short_links::LinkKind::Knowledge,
             &row.link_token,
         ),
-        name: display_name_or_derived(&row.path, row.display_name.as_deref()),
+        name: display_name_or_derived(
+            &row.path,
+            row.display_name.as_deref(),
+            row.derived_display_name.as_deref(),
+        ),
         path: row.path,
         share: characters.div_ceil(RULES_PERCENT_CHARACTERS),
     })

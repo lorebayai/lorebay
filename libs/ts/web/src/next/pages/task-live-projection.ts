@@ -76,8 +76,6 @@ export function decided(
   t?: Translate,
 ) {
   const decision = resolution?.decision;
-  const englishMark =
-    (resolution && verbForRequest({ kind }, resolution.decision)) ?? "Resolved";
   const decisionKey =
     kind === "question" && decision === "decline_request"
       ? "decline_request_question"
@@ -89,9 +87,7 @@ export function decided(
   return {
     mark,
     by: resolution?.by?.name ?? decided_by,
-    // An approval's outcome only repeats its verb, so the action names it.
-    answer:
-      resolution?.outcome === englishMark ? undefined : resolution?.outcome,
+    answer: resolution?.outcome_bare ? undefined : resolution?.outcome,
   };
 }
 
