@@ -40,6 +40,7 @@ export const memberSpace = z.object({
   role: spaceRole,
   visibility: spaceVisibility.nullable(),
   about: z.string().nullable(),
+  joined_at: z.string().nullish(),
   counts: memberCounts,
   member_preview: memberPreview,
 });

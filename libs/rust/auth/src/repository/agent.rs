@@ -37,7 +37,8 @@ impl<C: ConnectionTrait> AgentRepository<'_, C> {
         person: Uuid,
         now: i64,
     ) -> Result<Vec<Model>, DbErr> {
-        self.connected_with(tenant, person, now, Tools::All).await
+        let agents = self.connected_with(tenant, person, now, Tools::All)?;
+        agents.all(self.connection).await
     }
 
     /// Lists the sponsor's non-refused, non-disconnected agents with a live tool sign-in.
@@ -47,12 +48,7 @@ impl<C: ConnectionTrait> AgentRepository<'_, C> {
         person: Uuid,
         now: i64,
     ) -> Result<Vec<Model>, DbErr> {
-        let mut connections = live_connections(tenant);
-        connections
-            .and_where(sign_in::Column::Kind.eq(SignInKind::Tool.to_value()))
-            .and_where(sign_in::Column::RefreshExpiresAt.gt(stored_time(now)?));
-        connected_agents(tenant, connections)
-            .filter(Column::SponsorPersonId.eq(person))
+        self.connected_with(tenant, person, now, Tools::All)?
             .filter(Column::RefusalCode.is_null())
             .order_by_asc(Column::NameKey)
             .order_by_asc(Column::Id)
@@ -66,8 +62,8 @@ impl<C: ConnectionTrait> AgentRepository<'_, C> {
         person: Uuid,
         now: i64,
     ) -> Result<Vec<Model>, DbErr> {
-        self.connected_with(tenant, person, now, Tools::Relaying)
-            .await
+        let agents = self.connected_with(tenant, person, now, Tools::Relaying)?;
+        agents.all(self.connection).await
     }
 
     pub async fn count_live_in_tenant(&self, tenant: Uuid, now: i64) -> Result<u64, DbErr> {
@@ -79,13 +75,13 @@ impl<C: ConnectionTrait> AgentRepository<'_, C> {
             .await
     }
 
-    async fn connected_with(
+    fn connected_with(
         &self,
         tenant: Uuid,
         person: Uuid,
         now: i64,
         tools: Tools,
-    ) -> Result<Vec<Model>, DbErr> {
+    ) -> Result<Select<Entity>, DbErr> {
         let mut connections = live_connections(tenant);
         connections
             .and_where(sign_in::Column::Kind.eq(SignInKind::Tool.to_value()))
@@ -93,10 +89,7 @@ impl<C: ConnectionTrait> AgentRepository<'_, C> {
         if matches!(tools, Tools::Relaying) {
             connections.and_where(sign_in::Column::Posts.eq(false));
         }
-        connected_agents(tenant, connections)
-            .filter(Column::SponsorPersonId.eq(person))
-            .all(self.connection)
-            .await
+        Ok(connected_agents(tenant, connections).filter(Column::SponsorPersonId.eq(person)))
     }
     pub async fn insert(&self, model: ActiveModel) -> Result<Model, DbErr> {
         model.insert(self.connection).await

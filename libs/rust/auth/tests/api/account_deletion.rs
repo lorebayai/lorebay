@@ -960,6 +960,7 @@ async fn seed_account_marks(db: &TestDatabase, setup: &S1Setup) -> Result<()> {
     }
     seed_home_rows(&tx, setup).await?;
     seed_hidden_card(&tx, setup).await?;
+    seed_connect_tool(&tx, setup).await?;
     db.database.commit_write(tx).await?;
     Ok(())
 }
@@ -983,6 +984,35 @@ async fn seed_hidden_card(tx: &DatabaseTransaction, setup: &S1Setup) -> Result<(
     ];
     let row = Query::insert()
         .into_table(Alias::new("space_setup_card_hide"))
+        .columns(columns.map(Alias::new))
+        .values(values.map(Expr::val))?
+        .to_owned();
+    tx.execute(&row).await?;
+    Ok(())
+}
+
+async fn seed_connect_tool(tx: &DatabaseTransaction, setup: &S1Setup) -> Result<()> {
+    let now = Utc::now().fixed_offset();
+    let columns = [
+        "id",
+        "tenant_id",
+        "person_id",
+        "account_id",
+        "tool",
+        "created_at",
+        "updated_at",
+    ];
+    let values: [sea_orm::Value; 7] = [
+        Uuid::now_v7().into(),
+        setup.org_a.into(),
+        setup.person_a.into(),
+        setup.alice.into(),
+        "codex".into(),
+        now.into(),
+        now.into(),
+    ];
+    let row = Query::insert()
+        .into_table(Alias::new("space_connect_tool"))
         .columns(columns.map(Alias::new))
         .values(values.map(Expr::val))?
         .to_owned();
@@ -1082,6 +1112,7 @@ async fn assert_account_marks_purged(
             "home_pin",
             "home_open",
             "space_setup_card_hide",
+            "space_connect_tool",
         ] {
             let query = Query::select()
                 .expr(Expr::val(1))
