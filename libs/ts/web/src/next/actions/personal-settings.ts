@@ -744,14 +744,11 @@ export async function changeNotificationSettingsAction(
   }, "");
 
   if (result.ok) return result;
+  if (result.code === "unavailable") return { ok: false, code: result.code };
   return {
     ok: false,
     code: result.code,
-    ...(result.code === "unavailable"
-      ? { messageKey: "web.catchUp.notificationSettings.saveFailed" }
-      : {
-          messageKey: result.messageKey,
-          detail: result.fieldErrors?.[0]?.detail ?? result.detail,
-        }),
+    messageKey: result.messageKey,
+    detail: result.fieldErrors?.[0]?.detail ?? result.detail,
   };
 }

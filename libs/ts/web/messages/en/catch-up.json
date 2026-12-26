@@ -118,7 +118,6 @@
     "defaultAlwaysSent": "Security notices, answers to your requests and changes to your access, your exports and copies of decisions recorded in your name.",
     "heading": "Email preferences",
     "description": "These choices apply everywhere.",
-    "saveFailed": "We couldn’t save your email preferences. Try again.",
     "previewEmail": "Preview email",
     "noEmail": "This {brand} server doesn't support email.",
     "requestEmailsLabel": "Request emails",

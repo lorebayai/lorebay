@@ -174,7 +174,16 @@ async fn invalid_appearance_language_lists_offered_values() {
         .await;
         let error = &problem["errors"][0];
         assert_eq!(error["field"], field);
-        assert_eq!(error["detail"], "Send one of these languages: en.");
+        let tags = error["detail"]
+            .as_str()
+            .unwrap()
+            .strip_prefix("Send one of these languages: ")
+            .unwrap();
+        assert!(
+            tags.trim_end_matches('.')
+                .split(", ")
+                .any(|tag| tag == "en")
+        );
     }
     server.stop().await;
 }

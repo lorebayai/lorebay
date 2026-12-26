@@ -254,7 +254,9 @@ export function SettingsNotificationsClient({
             saveError={
               saveError &&
               (refusalText(t, saveError) ??
-                t("web.catchUp.notificationSettings.saveFailed"))
+                t("web.account.unsubscribe.changeFailed", {
+                  brand: t("brand"),
+                }))
             }
             onPreferencesChange={handlePreferencesChange}
             onUnmute={() => {}}

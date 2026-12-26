@@ -54,12 +54,12 @@ test("web/host-pages/language: Use the signed-out choice after the browser sessi
 }) => {
   const org = await target.makeOrg(1);
   const { page } = await signIn(org, personAt(org, 0));
-  const signInUrl = discovery.bases.web + "/sign-in";
+  await page.goto(discovery.bases.web + "/help?unknown=1");
   await page.evaluate(() => {
     document.cookie = "__Host-lorebay-language=qaa; Path=/; Secure";
   });
   hostRun.backend.set({ refusal: "session.ended" });
 
-  await page.goto(signInUrl);
+  await page.goto(discovery.bases.web + "/sign-in");
   await expect(page.locator("html")).toHaveAttribute("lang", "qaa");
 });
