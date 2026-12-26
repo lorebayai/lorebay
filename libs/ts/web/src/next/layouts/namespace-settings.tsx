@@ -8,7 +8,4 @@ function SettingsLayout({ children }: { children: ReactNode }) {
   );
 }
 
-export default withAreas(
-  ["agents", "audit", "people", "spaces"],
-  SettingsLayout,
-);
+export default withAreas(["audit", "people", "web.spaces"], SettingsLayout);

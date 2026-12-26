@@ -45,22 +45,22 @@ export interface MapGraphLabels {
 
 export function mapGraphLabels(t: Translate): MapGraphLabels {
   return {
-    loose: t("ui.patterns.mapGraph.loose"),
-    noChecks: t("ui.patterns.mapGraph.noChecks"),
-    more: (count) => t("ui.patterns.mapGraph.more", { count }),
-    fewer: t("ui.patterns.mapGraph.fewer"),
-    caption: t("ui.patterns.mapGraph.caption"),
+    loose: t("ui.goalCharts.mapGraph.loose"),
+    noChecks: t("ui.goalCharts.mapGraph.noChecks"),
+    more: (count) => t("ui.goalCharts.mapGraph.more", { count }),
+    fewer: t("ui.goalCharts.mapGraph.fewer"),
+    caption: t("ui.goalCharts.mapGraph.caption"),
     columns: {
-      check: t("ui.patterns.mapGraph.checkColumn"),
-      state: t("ui.patterns.mapGraph.stateColumn"),
-      tasks: t("ui.patterns.mapGraph.tasksColumn"),
+      check: t("ui.goalCharts.mapGraph.checkColumn"),
+      state: t("ui.goalCharts.mapGraph.stateColumn"),
+      tasks: t("ui.goalCharts.mapGraph.tasksColumn"),
     },
-    noTasks: t("ui.patterns.mapGraph.noTasks"),
-    treeCaption: t("ui.patterns.mapGraph.treeCaption"),
+    noTasks: t("ui.goalCharts.mapGraph.noTasks"),
+    treeCaption: t("ui.goalCharts.mapGraph.treeCaption"),
     treeColumns: {
-      name: t("ui.patterns.mapGraph.nameColumn"),
-      detail: t("ui.patterns.mapGraph.detailColumn"),
-      links: t("ui.patterns.mapGraph.linksColumn"),
+      name: t("ui.goalCharts.mapGraph.nameColumn"),
+      detail: t("ui.goalCharts.mapGraph.detailColumn"),
+      links: t("ui.goalCharts.mapGraph.linksColumn"),
     },
   };
 }
@@ -245,7 +245,7 @@ function CheckLevels({
   const formatTask = ({ keyLabel, title, state }: MapGraphTask) => {
     const task = [keyLabel, title].filter(Boolean).join(" ");
     return state
-      ? t("ui.patterns.mapGraph.taskWithState", { task, state })
+      ? t("ui.goalCharts.mapGraph.taskWithState", { task, state })
       : task;
   };
   const table =
@@ -269,7 +269,7 @@ function CheckLevels({
                     : check.detail?.join(" · "),
                 tasks: entries.length
                   ? entries.reduce((first, second) =>
-                      t("ui.patterns.mapGraph.taskJoin", { first, second }),
+                      t("ui.goalCharts.mapGraph.taskJoin", { first, second }),
                     )
                   : text.noTasks,
               },

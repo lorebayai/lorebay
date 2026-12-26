@@ -138,17 +138,17 @@ export function lineChartTable(
   t: Translate,
   data: LineChartData,
   {
-    dateColumn = t("ui.patterns.lineChart.dayColumn"),
-    valueColumn = t("ui.patterns.lineChart.valueColumn"),
-    paceColumn = t("ui.patterns.lineChart.paceColumn"),
+    dateColumn = t("ui.charts.lineChart.dayColumn"),
+    valueColumn = t("ui.charts.lineChart.valueColumn"),
+    paceColumn = t("ui.charts.lineChart.paceColumn"),
   }: LineChartTableOptions = {},
 ): FigureTableData {
   const { measuredLabel, pointValue, formatLabel, paceAt } = lineChartValues(
     data,
     {
-      nowLabel: t("ui.patterns.lineChart.today"),
-      lowerNowLabel: t("ui.patterns.lineChart.todayLower"),
-      formatValue: (value) => t("ui.patterns.lineChart.number", { value }),
+      nowLabel: t("ui.charts.lineChart.today"),
+      lowerNowLabel: t("ui.charts.lineChart.todayLower"),
+      formatValue: (value) => t("ui.charts.lineChart.number", { value }),
     },
   );
   const { name, points, projection = [], pace } = data;
@@ -172,7 +172,7 @@ export function lineChartTable(
       ...projection.map((point) => ({
         id: point.id,
         cells: {
-          date: t("ui.patterns.lineChart.projected", { period: point.label }),
+          date: t("ui.charts.lineChart.projected", { period: point.label }),
           value: pointValue(point),
         },
       })),

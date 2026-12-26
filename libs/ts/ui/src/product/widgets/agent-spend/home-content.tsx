@@ -11,7 +11,7 @@ import {
   sizeLimit,
   type WidgetContentProps,
 } from "@lorebay/ui/widget-content";
-import { cumulativeSpendLabel } from "../../agents/spend-figure/spend-figure";
+import { cumulativeSpendLabel } from "../../agents/spend-figure/cumulative-label";
 import css from "../widget-content/widget-content.module.css";
 import {
   GoalBudgets,
@@ -72,8 +72,8 @@ export function HomeAgentSpend({
   if (!records.length)
     return (
       <Empty
-        name={t("ui.widgets.agentSpend.title")}
-        message={t("ui.widgets.agentSpend.homeEmpty")}
+        name={t("ui.agentWidgets.agentSpend.title")}
+        message={t("ui.agentWidgets.agentSpend.homeEmpty")}
       />
     );
   const reported = records.flatMap(({ record }) => record ?? []);
@@ -99,26 +99,26 @@ export function HomeAgentSpend({
   ).length;
   const subscriptionText =
     subscriptions > 0
-      ? t("ui.widgets.agentSpend.onSubscription", { count: subscriptions })
+      ? t("ui.agentWidgets.agentSpend.onSubscription", { count: subscriptions })
       : "";
   const missingText =
     missing > 0
-      ? t("ui.widgets.agentSpend.notReporting", { count: missing })
+      ? t("ui.agentWidgets.agentSpend.notReporting", { count: missing })
       : "";
   const count =
     subscriptionText && missingText
-      ? t("ui.widgets.agentSpend.summaryBoth", {
+      ? t("ui.agentWidgets.agentSpend.summaryBoth", {
           subscriptions: subscriptionText,
           stopped: missingText,
         })
       : subscriptionText || missingText;
   return (
     <>
-      <Figure name={t("ui.widgets.agentSpend.homeFigureName")}>
+      <Figure name={t("ui.agentWidgets.agentSpend.homeFigureName")}>
         <div className={css.countLine}>
           <Count
             value={format.money(history.todayTotal)}
-            label={t("ui.widgets.agentSpend.reportedToday")}
+            label={t("ui.agentWidgets.agentSpend.reportedToday")}
           />
           {count && <p className={css.countComparison}>{count}</p>}
         </div>
@@ -143,8 +143,8 @@ export function HomeAgentSpend({
                 report?.kind === "reported"
                   ? t(
                       report.basis === "estimated"
-                        ? "ui.widgets.agentSpend.estimated"
-                        : "ui.widgets.agentSpend.metered",
+                        ? "ui.agentWidgets.agentSpend.estimated"
+                        : "ui.agentWidgets.agentSpend.metered",
                     )
                   : "";
               return {
@@ -153,17 +153,17 @@ export function HomeAgentSpend({
                 note:
                   report?.kind === "reported"
                     ? report.amountPeriod === "cumulative"
-                      ? t("ui.widgets.agentSpend.reportedCumulativeNote", {
+                      ? t("ui.agentWidgets.agentSpend.reportedCumulativeNote", {
                           period: cumulativeSpendLabel(t),
                           basis,
                           age: report.age,
                         })
-                      : t("ui.widgets.agentSpend.reportedNote", {
+                      : t("ui.agentWidgets.agentSpend.reportedNote", {
                           basis,
                           age: report.age,
                         })
                     : report?.kind === "stopped"
-                      ? t("ui.widgets.agentSpend.stoppedNote", {
+                      ? t("ui.agentWidgets.agentSpend.stoppedNote", {
                           age: report.age,
                         })
                       : undefined,
@@ -171,14 +171,14 @@ export function HomeAgentSpend({
                   report?.kind === "reported"
                     ? format.money(report.amount)
                     : report?.kind === "subscription"
-                      ? t("ui.widgets.agentSpend.subscription")
-                      : t("ui.widgets.agentSpend.noReport"),
+                      ? t("ui.agentWidgets.agentSpend.subscription")
+                      : t("ui.agentWidgets.agentSpend.noReport"),
                 open: offline
                   ? undefined
                   : () => {
                       onOpen(
                         name,
-                        t("ui.widgets.agentSpend.spendReportedByAgent"),
+                        t("ui.agentWidgets.agentSpend.spendReportedByAgent"),
                         `/agents/${id}#spend`,
                       );
                     },
@@ -191,12 +191,12 @@ export function HomeAgentSpend({
       ) : null}
       {!preview && !readOnly && (
         <p className={css.caption}>
-          {t("ui.widgets.agentSpend.reportedByAgents")}
+          {t("ui.agentWidgets.agentSpend.reportedByAgents")}
           {!offline && records[0] && (
             <>
               {" · "}
               <a href={`/agents/${records[0].id}#spend`}>
-                {t.rich("ui.widgets.agentSpend.howToStopHome", {
+                {t.rich("ui.agentWidgets.agentSpend.howToStopHome", {
                   single: records.length === 1 ? "yes" : "no",
                   name: records[0].name,
                   v: (chunks) => <bdi>{chunks}</bdi>,
