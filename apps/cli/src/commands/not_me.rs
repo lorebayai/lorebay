@@ -166,8 +166,18 @@ fn approval(
         .build())
 }
 
-/// The space by its ID, so a resend keeps its path after another space claims the slug.
+/// The organization and space by ID, so a resend keeps its path after a rename.
 fn by_id(mut space: Space, record: &Value) -> Result<Space> {
+    let sign_in = space
+        .session
+        .store
+        .read()?
+        .sign_ins
+        .into_iter()
+        .find(|entry| entry.id == space.session.sign_in.id);
+    if let Some(entry) = sign_in {
+        space.session.sign_in.namespace = entry.namespace_id;
+    }
     space.id = Some(required_text(&record["space"], "id")?.to_owned());
     Ok(space)
 }
