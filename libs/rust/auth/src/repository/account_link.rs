@@ -1,12 +1,16 @@
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, IntoActiveModel,
+    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbErr, EntityTrait, IntoActiveModel,
     QueryFilter,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use crate::domain::account_link::RECOVERY;
+use crate::domain::stored::stored_time;
 use crate::entity::account_link::{Column, Entity, Model};
+
+use super::{delete_matching_ids, expired_owner_page};
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -21,6 +25,37 @@ impl<C: ConnectionTrait> AccountLinkRepository<'_, C> {
             .filter(Column::CodeHash.eq(hash))
             .one(self.connection)
             .await
+    }
+
+    pub async fn expired_page(
+        &self,
+        now: i64,
+        after: Option<Uuid>,
+        limit: u64,
+    ) -> Result<Vec<(Uuid, Uuid)>, DbErr> {
+        expired_owner_page::<Entity, Uuid>(
+            self.connection,
+            (Column::AccountId, Column::AccountId),
+            Condition::all()
+                .add(Column::Purpose.eq(RECOVERY))
+                .add(Column::ExpiresAt.lte(stored_time(now)?)),
+            after,
+            limit,
+        )
+        .await
+    }
+
+    pub async fn delete_expired(&self, account: Uuid, now: i64) -> Result<Vec<Uuid>, DbErr> {
+        delete_matching_ids::<Entity>(
+            self.connection,
+            Column::AccountId,
+            &[account],
+            Condition::all()
+                .add(Column::Purpose.eq(RECOVERY))
+                .add(Column::ExpiresAt.lte(stored_time(now)?)),
+            |row| row.account_id,
+        )
+        .await
     }
 
     pub async fn replace(&self, model: Model) -> Result<(), DbErr> {
