@@ -334,4 +334,17 @@ impl Related<super::space_tenant::Entity> for Entity {
     }
 }
 
+impl Related<super::space_goal_round::Entity> for Entity {
+    fn to() -> RelationDef {
+        super::space_goal_round_decision::Relation::SpaceGoalRound.def()
+    }
+    fn via() -> Option<RelationDef> {
+        Some(
+            super::space_goal_round_decision::Relation::Space
+                .def()
+                .rev(),
+        )
+    }
+}
+
 impl ActiveModelBehavior for ActiveModel {}
