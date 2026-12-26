@@ -2809,6 +2809,7 @@ pub(crate) async fn preview_sponsored_agent_departures(
 #[derive(Default)]
 pub(crate) struct SponsoredDeparturePreview {
     pub(crate) agents: Vec<crate::AgentRemovalPreview>,
+    pub(crate) agent_work: BTreeMap<Uuid, crate::AgentWorkPreview>,
     pub(crate) private_work: crate::PrivateAgentWorkPreview,
     pub(crate) private_spaces: BTreeSet<Uuid>,
     pub(crate) withdrawn: BTreeSet<Uuid>,
@@ -2851,12 +2852,31 @@ pub(crate) async fn preview_org_sponsored_agent_departures(
             preview.private_spaces.insert(task.space_id);
             preview.private_work.tasks_canceled += u64::from(!returned);
             preview.private_work.planned_tasks_returned += u64::from(returned);
-        } else if let Some(preview) = tasks.get(&task.id).and_then(|id| previews.get_mut(id)) {
-            preview.tasks_canceled += u64::from(!returned);
-            preview.planned_tasks_returned += u64::from(returned);
+        } else if let Some(agent_id) = tasks.get(&task.id) {
+            if let Some(agent_preview) = previews.get_mut(agent_id) {
+                agent_preview.tasks_canceled += u64::from(!returned);
+                agent_preview.planned_tasks_returned += u64::from(returned);
+            }
+            let work = preview.agent_work.entry(*agent_id).or_default();
+            let label = format!("T-{} {}", task.number, task.title);
+            if returned {
+                work.planned.push(crate::AgentWorkItem {
+                    id: task.id.to_string(),
+                    label,
+                });
+            } else {
+                work.working.push(label);
+            }
         }
     }
     count_sponsored_releases(&rows, (&mut preview, &mut previews), &visible);
+    for work in preview.agent_work.values_mut() {
+        work.working.sort();
+        work.planned
+            .sort_by(|left, right| (&left.label, &left.id).cmp(&(&right.label, &right.id)));
+        work.goals
+            .sort_by(|left, right| (&left.label, &left.id).cmp(&(&right.label, &right.id)));
+    }
     let approvals = withdrawal_approvals(transaction, &rows).await?;
     preview.withdrawn = sponsored_withdrawals(
         state,
@@ -2885,12 +2905,30 @@ fn count_sponsored_releases(
     ),
     visible: &BTreeSet<Uuid>,
 ) {
+    let goals: BTreeMap<_, _> = rows
+        .pursued_goals
+        .iter()
+        .map(|goal| (goal.id, goal))
+        .collect();
     for pursuit in &rows.pursuits {
         if !visible.contains(&pursuit.space_id) {
             preview.private_spaces.insert(pursuit.space_id);
             preview.private_work.goals_released += 1;
-        } else if let Some(agent) = agents.get_mut(&pursuit.agent_id) {
-            agent.goals_released += 1;
+        } else {
+            if let Some(agent) = agents.get_mut(&pursuit.agent_id) {
+                agent.goals_released += 1;
+            }
+            if let Some(goal) = goals.get(&pursuit.goal_id) {
+                preview
+                    .agent_work
+                    .entry(pursuit.agent_id)
+                    .or_default()
+                    .goals
+                    .push(crate::AgentWorkItem {
+                        id: goal.id.to_string(),
+                        label: format!("G-{} {}", goal.number, goal.title),
+                    });
+            }
         }
     }
 }

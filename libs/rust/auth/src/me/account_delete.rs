@@ -1,0 +1,523 @@
+use std::collections::BTreeMap;
+
+use axum::Json;
+use axum::body::{Body, Bytes};
+use axum::extract::{DefaultBodyLimit, FromRequest, Request, State};
+use axum::http::header::CACHE_CONTROL;
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Response};
+use lorebay_core::{
+    AccountCall, ActorChannel, AgentWorkPreview, Caller, CallerError, PersonDeparturePreview,
+    SpaceAccessError, TenantKind, WriteAsk, WriteOperation, WriteSubject,
+    preview_person_departure_detailed, tenant_content_counts_in, tenants_by_id,
+};
+use lorebay_http::{
+    HttpLimits, IdempotencyCaller, IdempotencyKey, KeyedWrite, ProblemResponse, RouteCall,
+    WriteResult, check_idempotency_headers, malformed, payload_too_large,
+};
+use lorebay_messages::{Value as MessageValue, message};
+use lorebay_problem::{PreviewItem, PreviewWords, Problem, ProblemDocument};
+use lorebay_types::unix_millis;
+use sea_orm::DatabaseTransaction;
+use serde::Serialize;
+use serde_json::{Value, json};
+use typed_builder::TypedBuilder;
+use utoipa::ToSchema;
+use uuid::Uuid;
+
+use crate::caller::SignedInAccount;
+use crate::domain::access::{AccessError, linked_caller_person};
+use crate::domain::account_deletion::{
+    AccountDeletionCheckError, DeleteAccountChecked, delete_account_checked,
+    refuse_inactive_account,
+};
+use crate::domain::named_agents::build_keyed_write;
+use crate::domain::people_admin::merge_sponsored_agents;
+use crate::oauth::no_store_headers;
+use crate::problem::{
+    ACCOUNT_CONFIRM_MISMATCH, AuthProblem, field_not_accepted_message, field_problem,
+    idempotency_problem, internal_problem, read_json, string_field_message,
+};
+use crate::repository::account::AccountRepository;
+use crate::repository::account_person::AccountPersonRepository;
+use crate::repository::agent::AgentRepository;
+use crate::repository::agent_sign_in::{AgentSignInRepository, SignInKind};
+use crate::repository::person_sign_in::PersonSignInRepository;
+use crate::routes::people::PERSON_USERS_FILE;
+use crate::{AuthState, messages};
+
+const DELETE_ACCOUNT_ROUTE: &str = "/v1/me/account";
+
+/// Body for `DELETE /v1/me/account`. Omit `confirm` (or send an empty body) to preview.
+#[derive(Clone, Debug, Default, ToSchema)]
+#[expect(dead_code, reason = "utoipa request body schema")]
+pub(crate) struct DeleteAccountRequest {
+    /// Account email address, or Personal username when the store keeps no address.
+    #[schema(nullable = false)]
+    confirm: Option<String>,
+}
+
+/// Answer for a confirmed `DELETE /v1/me/account`.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct AccountDeletionStarted {
+    deletion_started_at: String,
+}
+
+#[utoipa::path(
+    delete, path = "/v1/me/account", operation_id = "delete_account",
+    params(
+        ("Idempotency-Key" = Option<String>, Header, nullable = false, description = "UUIDv7 required when confirming deletion"),
+    ),
+    request_body(content = Option<DeleteAccountRequest>, description = "Omit body or `confirm` to preview without changing anything"),
+    responses(
+        (status = 200, body = WriteResult<AccountDeletionStarted>, headers(("Cache-Control" = String, description = "private, no-store"))),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; session.ended; caller.account_deleted; caller.account_stopped", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 402, description = "Host Entitlements refusal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.browser_only; session.fresh_sign_in_required; session.second_step_required; server.configured_admin; Host caller policy refusal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "person.users_file; goal.owner_required", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed with preview; account.confirm_mismatch; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json", headers(("Cache-Control" = String, description = "private, no-store"))),
+        (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying"))),
+    ),
+    extensions(("x-internal" = json!(true))),
+)]
+pub(crate) async fn delete(
+    State(state): State<AuthState>,
+    caller: Result<SignedInAccount, AuthProblem>,
+    headers: HeaderMap,
+    request: Request,
+) -> Result<Response, AuthProblem> {
+    let caller = caller?;
+    let confirm = read_confirm(request, &state).await?;
+    let kept = state.library.settings().core.write_replay;
+    let Some(confirm) = confirm else {
+        check_idempotency_headers(&headers, kept)?;
+        return preview_response(&state, caller.account_id).await;
+    };
+    let (Some(key), _) = check_idempotency_headers(&headers, kept)? else {
+        return Err(field_problem(
+            "Idempotency-Key",
+            "required",
+            message!(messages, "auth-validation-failed-idempotency-key-header"),
+        )
+        .into());
+    };
+    let write = delete_keyed_write(&state, caller.account_id, &confirm, key)?;
+    let input = DeleteAccountChecked {
+        account_id: caller.account_id,
+        session_id: caller.session_id,
+        confirm,
+        write,
+    };
+    let started_at = delete_account_checked(&state, input)
+        .await
+        .map_err(deletion_problem)?;
+    let body = AccountDeletionStarted::builder()
+        .deletion_started_at(started_at.to_rfc3339())
+        .build();
+    Ok((no_store_headers(), Json(WriteResult::done(body))).into_response())
+}
+
+async fn read_confirm(
+    mut request: Request,
+    state: &AuthState,
+) -> Result<Option<String>, AuthProblem> {
+    let headers = request.headers().clone();
+    let limits = HttpLimits::of(request.extensions());
+    DefaultBodyLimit::max(limits.body_limit).apply(&mut request);
+    let bytes = Bytes::from_request(request, state).await.map_err(|error| {
+        if error.status() == StatusCode::PAYLOAD_TOO_LARGE {
+            AuthProblem::from(ProblemResponse::from(payload_too_large(limits.body_limit)))
+        } else {
+            AuthProblem::from(malformed())
+        }
+    })?;
+    if bytes.is_empty() {
+        return Ok(None);
+    }
+    let mut request = Request::new(Body::from(bytes));
+    *request.headers_mut() = headers;
+    request.extensions_mut().insert(limits);
+    let body: Value = read_json(request, state).await?;
+    let Value::Object(mut fields) = body else {
+        return Err(field_problem(
+            "confirm",
+            "invalid",
+            message!(messages, "auth-validation-failed-json-object"),
+        )
+        .into());
+    };
+    let confirm = match fields.remove("confirm") {
+        None => None,
+        Some(Value::String(value)) => Some(value),
+        Some(_) => return Err(field_problem("confirm", "invalid", string_field_message()).into()),
+    };
+    if let Some(extra) = fields.keys().next() {
+        return Err(field_problem(extra, "invalid", field_not_accepted_message(extra)).into());
+    }
+    Ok(confirm)
+}
+
+fn delete_keyed_write(
+    state: &AuthState,
+    account_id: Uuid,
+    confirm: &str,
+    key: IdempotencyKey,
+) -> Result<KeyedWrite, AuthProblem> {
+    let payload = json!({ "confirm": confirm });
+    build_keyed_write(
+        IdempotencyCaller::Account(account_id),
+        &payload,
+        key,
+        RouteCall::builder()
+            .method("DELETE")
+            .route(DELETE_ACCOUNT_ROUTE)
+            .object_ids([account_id])
+            .build(),
+        state.clock.now(),
+    )
+    .map_err(|error| internal_problem(error.as_ref(), "account deletion claim").into())
+}
+
+async fn preview_response(state: &AuthState, account_id: Uuid) -> Result<Response, AuthProblem> {
+    let preview = state
+        .library
+        .run_server_read::<Result<Vec<PreviewItem>, AuthProblem>, _>(async |handle| {
+            let tx = handle.transaction();
+            Ok(build_preview(state, tx, account_id).await)
+        })
+        .await
+        .map_err(|error: anyhow::Error| {
+            internal_problem(error.as_ref(), "account deletion preview")
+        })??;
+    let mut problem = field_problem(
+        "confirm",
+        "required",
+        message!(messages, "auth-validation-failed-delete-account-confirm"),
+    );
+    problem.preview = Some(preview);
+    Ok((
+        [(CACHE_CONTROL, HeaderValue::from_static("private, no-store"))],
+        ProblemResponse::from(problem),
+    )
+        .into_response())
+}
+
+async fn build_preview(
+    state: &AuthState,
+    tx: &DatabaseTransaction,
+    account_id: Uuid,
+) -> Result<Vec<PreviewItem>, AuthProblem> {
+    let call = AccountCall {
+        account_id,
+        operation: WriteOperation::DeleteAccount.into(),
+        channel: ActorChannel::Web,
+    };
+    state
+        .library
+        .allow_account_call(tx, &call)
+        .await
+        .map_err(|error| internal_problem(error.as_ref(), "account deletion policy"))?
+        .map_err(AuthProblem::from)?;
+    let Some(account) = AccountRepository::builder()
+        .connection(tx)
+        .build()
+        .by_id(account_id)
+        .await
+        .map_err(|error| internal_problem(&error, "account lookup"))?
+    else {
+        return Err(account_access_problem(AccessError::AccountDeleted));
+    };
+    refuse_inactive_account(tx, account_id)
+        .await
+        .map_err(account_access_problem)?;
+    let ask = WriteAsk {
+        operation: WriteOperation::DeleteAccount,
+        caller: None,
+        space_id: None,
+        subject: Some(WriteSubject::Account(account_id)),
+    };
+    let server = state
+        .library
+        .preview_entitlements(tx, &ask)
+        .await
+        .map_err(|error| internal_problem(error.as_ref(), "account deletion entitlements"))?;
+    let mut items = vec![personal_preview(state, tx, account.namespace_tenant_id).await?];
+    let orgs = org_previews(state, tx, account_id, account.namespace_tenant_id).await?;
+    items.extend(orgs);
+    for line in server.lines {
+        items.push(PreviewItem::Worded {
+            record: BTreeMap::from([("kind".to_owned(), json!("host_line"))]),
+            words: BTreeMap::from([("line", PreviewWords::Line(line))]),
+        });
+    }
+    if let Some(refusal) = server.refusal {
+        items.push(refusal.account_deletion_preview_item());
+    }
+    Ok(items)
+}
+
+async fn personal_preview(
+    state: &AuthState,
+    tx: &DatabaseTransaction,
+    personal: Uuid,
+) -> Result<PreviewItem, AuthProblem> {
+    let counts = tenant_content_counts_in(tx, &personal.to_string())
+        .await
+        .map_err(|error| internal_problem(&error, "personal deletion counts"))?;
+    let now = unix_millis(state.clock.now())
+        .map_err(|error| internal_problem(&error, "personal agent clock"))?;
+    let agents = AgentRepository::builder()
+        .connection(tx)
+        .build()
+        .count_live_in_tenant(personal, now)
+        .await
+        .map_err(|error| internal_problem(&error, "personal agent count"))?;
+    Ok(record(
+        "namespace",
+        [
+            ("spaces", json!(counts.spaces)),
+            ("goals", json!(counts.goals)),
+            ("files", json!(counts.files)),
+            ("agents", json!(agents)),
+            ("tokens", json!(0)),
+        ],
+    ))
+}
+
+async fn org_previews(
+    state: &AuthState,
+    tx: &DatabaseTransaction,
+    account_id: Uuid,
+    personal: Uuid,
+) -> Result<Vec<PreviewItem>, AuthProblem> {
+    let mut links = AccountPersonRepository::builder()
+        .connection(tx)
+        .build()
+        .by_account(account_id)
+        .await
+        .map_err(|error| internal_problem(&error, "account org links"))?;
+    links.retain(|link| link.tenant_id != personal);
+    links.sort_by_key(|link| link.tenant_id);
+    if links.is_empty() {
+        return Ok(Vec::new());
+    }
+    let ids: Vec<_> = links
+        .iter()
+        .map(|link| link.tenant_id.to_string())
+        .collect();
+    let tenants = tenants_by_id(tx, &ids)
+        .await
+        .map_err(|error| internal_problem(&error, "account org names"))?;
+    let mut items = Vec::with_capacity(links.len());
+    for link in links {
+        let tenant_id = link.tenant_id.to_string();
+        let Some(tenant) = tenants.get(&tenant_id) else {
+            continue;
+        };
+        let Some((person, org_role)) =
+            linked_caller_person(tx, account_id, &tenant_id, TenantKind::Org)
+                .await
+                .map_err(account_access_problem)?
+        else {
+            continue;
+        };
+        let org_caller = Caller::builder()
+            .account_id(Some(account_id.to_string()))
+            .person_id(person.id.clone())
+            .agent(None)
+            .agent_sign_in_id(None)
+            .tenant_id(tenant_id.clone())
+            .tenant_kind(TenantKind::Org)
+            .org_role(org_role)
+            .channel(Some(ActorChannel::Web))
+            .build();
+        let item = single_org_preview(
+            state,
+            tx,
+            (&org_caller, link.tenant_id, link.person_id, account_id),
+            &tenant.name,
+        )
+        .await?;
+        items.push(item);
+    }
+    Ok(items)
+}
+
+async fn single_org_preview(
+    state: &AuthState,
+    tx: &DatabaseTransaction,
+    (caller, tenant_uuid, person_uuid, account_id): (&Caller, Uuid, Uuid, Uuid),
+    org_name: &str,
+) -> Result<PreviewItem, AuthProblem> {
+    let mut detail =
+        preview_person_departure_detailed(&state.library, tx, caller, &caller.person_id)
+            .await
+            .map_err(|error| internal_problem(error.as_ref(), "org departure preview"))?;
+    let harnesses =
+        merge_sponsored_agents(tx, tenant_uuid, person_uuid, &mut detail.departure.agents)
+            .await
+            .map_err(|error| internal_problem(&error, "org sponsored agents"))?;
+    let sign_ins = AgentSignInRepository::builder()
+        .connection(tx)
+        .build()
+        .count_non_ended_for_account_tenant_kind(account_id, tenant_uuid, SignInKind::Tool)
+        .await
+        .map_err(|error| internal_problem(&error, "org tool sign-in count"))?;
+    let cli_sign_ins = PersonSignInRepository::builder()
+        .connection(tx)
+        .build()
+        .count_unended_in_tenant(tenant_uuid, account_id)
+        .await
+        .map_err(|error| internal_problem(&error, "org cli sign-in count"))?;
+    let agents = render_org_agents(&detail.departure, &detail.agent_work, &harnesses);
+    let passing = render_passing_requests(&detail.departure);
+    let withdrawn = render_withdrawn_requests(&detail.departure);
+    Ok(record(
+        "org",
+        [
+            ("namespace_id", json!(tenant_uuid.to_string())),
+            ("name", json!(org_name)),
+            ("sign_ins", json!(sign_ins)),
+            ("cli_sign_ins", json!(cli_sign_ins)),
+            ("tokens", json!(0)),
+            ("stays_as_former_member", json!(true)),
+            ("passing_requests", json!(passing)),
+            ("withdrawn_requests", json!(withdrawn)),
+            ("agents", json!(agents)),
+        ],
+    ))
+}
+
+fn render_org_agents(
+    departure: &PersonDeparturePreview,
+    agent_work: &BTreeMap<String, AgentWorkPreview>,
+    harnesses: &BTreeMap<String, String>,
+) -> Vec<Value> {
+    departure
+        .agents
+        .iter()
+        .map(|agent| {
+            let work = agent_work.get(&agent.agent_id);
+            let harness = harnesses
+                .get(&agent.agent_id)
+                .map(String::as_str)
+                .unwrap_or("");
+            let working = work.map_or(&[][..], |item| item.working.as_slice());
+            let goals: Vec<_> = work
+                .map_or(&[][..], |item| item.goals.as_slice())
+                .iter()
+                .map(|goal| json!({ "id": goal.id, "label": goal.label }))
+                .collect();
+            let planned: Vec<_> = work
+                .map_or(&[][..], |item| item.planned.as_slice())
+                .iter()
+                .map(|task| json!({ "id": task.id, "label": task.label }))
+                .collect();
+            json!({
+                "id": agent.agent_id,
+                "name": agent.agent_name,
+                "harness": harness,
+                "working": working,
+                "goals": goals,
+                "planned": planned,
+                "requests": agent.requests_withdrawn,
+            })
+        })
+        .collect()
+}
+
+fn render_passing_requests(departure: &PersonDeparturePreview) -> Vec<Value> {
+    departure
+        .passing_requests
+        .iter()
+        .map(|group| {
+            json!({
+                "space_id": group.space_id,
+                "space_name": group.space_name,
+                "count": group.count,
+                "recipient": group.recipient.as_ref().map(|person| {
+                    json!({ "id": person.id, "username": person.username, "name": person.name })
+                }),
+            })
+        })
+        .collect()
+}
+
+fn render_withdrawn_requests(departure: &PersonDeparturePreview) -> Vec<Value> {
+    departure
+        .withdrawn_requests
+        .iter()
+        .map(|group| {
+            json!({
+                "space_id": group.space_id,
+                "space_name": group.space_name,
+                "count": group.count,
+            })
+        })
+        .collect()
+}
+
+fn record<const N: usize>(kind: &str, fields: [(&str, Value); N]) -> PreviewItem {
+    let mut map = BTreeMap::new();
+    map.insert("kind".to_owned(), json!(kind));
+    for (name, value) in fields {
+        map.insert(name.to_owned(), value);
+    }
+    PreviewItem::Record(map)
+}
+
+fn deletion_problem(error: AccountDeletionCheckError) -> AuthProblem {
+    match error {
+        AccountDeletionCheckError::AccountAccess(error) => account_access_problem(error),
+        AccountDeletionCheckError::Caller(error) => error.into(),
+        AccountDeletionCheckError::GoalDeparture(SpaceAccessError::GoalOwnerRequired) => {
+            SpaceAccessError::GoalOwnerRequired.problem().map_or_else(
+                || internal_problem(&SpaceAccessError::GoalOwnerRequired, "goal departure").into(),
+                AuthProblem::from,
+            )
+        }
+        AccountDeletionCheckError::GoalDeparture(error) => {
+            internal_problem(&error, "account deletion goal departure").into()
+        }
+        AccountDeletionCheckError::UsersFile => Problem::builder()
+            .code(PERSON_USERS_FILE)
+            .detail(message!(messages, "person-users-file-self"))
+            .build()
+            .into(),
+        AccountDeletionCheckError::ConfirmMismatch { expected } => Problem::builder()
+            .code(ACCOUNT_CONFIRM_MISMATCH)
+            .detail(message!(
+                messages,
+                "account-confirm-mismatch",
+                target = MessageValue::Text(expected)
+            ))
+            .build()
+            .into(),
+        AccountDeletionCheckError::SessionEnded => CallerError::SessionEnded.into(),
+        AccountDeletionCheckError::Idempotency(error) => idempotency_problem(error),
+        AccountDeletionCheckError::JournalAfterCommit(error) => {
+            tracing::error!(
+                ?error,
+                "account deletion committed before journal append failed"
+            );
+            internal_problem(error.as_ref(), "account deletion journal").into()
+        }
+        AccountDeletionCheckError::Unavailable(error) => {
+            internal_problem(error.as_ref(), "account deletion").into()
+        }
+    }
+}
+
+fn account_access_problem(error: AccessError) -> AuthProblem {
+    match error {
+        AccessError::AccountDeleted => CallerError::AccountDeleted.into(),
+        AccessError::AccountStopped => CallerError::AccountStopped.into(),
+        other => internal_problem(&other, "account access").into(),
+    }
+}

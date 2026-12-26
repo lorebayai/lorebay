@@ -211,6 +211,25 @@ pub(super) async fn planned_owner_promotions(
     Ok((promotions, people_by_id))
 }
 
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct AgentWorkItem {
+    pub id: String,
+    pub label: String,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct AgentWorkPreview {
+    pub working: Vec<String>,
+    pub planned: Vec<AgentWorkItem>,
+    pub goals: Vec<AgentWorkItem>,
+}
+
+#[derive(Debug, Default)]
+pub struct DetailedPersonDeparturePreview {
+    pub departure: PersonDeparturePreview,
+    pub agent_work: BTreeMap<String, AgentWorkPreview>,
+}
+
 #[derive(Debug, Default)]
 pub struct PersonDeparturePreview {
     pub agents: Vec<AgentRemovalPreview>,
@@ -258,6 +277,20 @@ pub async fn preview_person_departure(
     caller: &Caller,
     person: &str,
 ) -> anyhow::Result<PersonDeparturePreview> {
+    Ok(
+        preview_person_departure_detailed(state, transaction, caller, person)
+            .await?
+            .departure,
+    )
+}
+
+/// Projects org departure with per-agent visible task and goal labels for account deletion preview.
+pub async fn preview_person_departure_detailed(
+    state: &LibraryState,
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    person: &str,
+) -> anyhow::Result<DetailedPersonDeparturePreview> {
     let tenant = &caller.tenant_id;
     let now = live_database_now(transaction).await?;
     let mut sponsored = preview_org_sponsored_agent_departures(
@@ -301,12 +334,20 @@ pub async fn preview_person_departure(
     let (passing_requests, private_requests) =
         render_handoffs(transaction, tenant, handoffs, &visible).await?;
     sponsored.private_work.spaces = sponsored.private_spaces.len() as u64;
-    Ok(PersonDeparturePreview {
-        agents: sponsored.agents,
-        private_work: (sponsored.private_work.spaces > 0).then_some(sponsored.private_work),
-        withdrawn_requests,
-        passing_requests,
-        private_requests,
+    let agent_work = sponsored
+        .agent_work
+        .into_iter()
+        .map(|(id, work)| (id.to_string(), work))
+        .collect();
+    Ok(DetailedPersonDeparturePreview {
+        departure: PersonDeparturePreview {
+            agents: sponsored.agents,
+            private_work: (sponsored.private_work.spaces > 0).then_some(sponsored.private_work),
+            withdrawn_requests,
+            passing_requests,
+            private_requests,
+        },
+        agent_work,
     })
 }
 

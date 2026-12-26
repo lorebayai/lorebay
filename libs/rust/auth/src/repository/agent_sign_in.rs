@@ -1,8 +1,9 @@
 use lorebay_database::one_unless_held;
 use sea_orm::sea_query::{Expr, LockType, Query};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, DeriveActiveEnum,
-    EntityTrait, EnumIter, ExprTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Select,
+    ActiveEnum, ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr,
+    DeriveActiveEnum, EntityTrait, EnumIter, ExprTrait, PaginatorTrait, QueryFilter, QueryOrder,
+    QuerySelect, Select,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -72,6 +73,21 @@ impl<C: ConnectionTrait> AgentSignInRepository<'_, C> {
         Entity::find()
             .filter(Column::AccountId.eq(account_id))
             .filter(Column::TenantId.eq(tenant_id))
+            .filter(Column::EndedAt.is_null())
+            .count(self.connection)
+            .await
+    }
+
+    pub async fn count_non_ended_for_account_tenant_kind(
+        &self,
+        account_id: Uuid,
+        tenant_id: Uuid,
+        kind: SignInKind,
+    ) -> Result<u64, DbErr> {
+        Entity::find()
+            .filter(Column::AccountId.eq(account_id))
+            .filter(Column::TenantId.eq(tenant_id))
+            .filter(Column::Kind.eq(kind.to_value()))
             .filter(Column::EndedAt.is_null())
             .count(self.connection)
             .await

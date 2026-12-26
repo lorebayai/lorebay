@@ -42,6 +42,7 @@ person-users-file =
     .title = Users file
 person-users-file-add = { $org }'s people come from its Users file, so add them there.
 person-users-file-remove = { $name }'s people come from its Users file, so remove them there.
+person-users-file-self = Your account comes from this server's users file, so it can't be deleted here.
 setup-link-account-reset = { $name }'s sign-in is reset: the password, every browser and CLI sign-in and every token stopped; agents stay connected.
 setup-link-admin-only = Only a Server admin can give a setup link for { $name }.
     .title = Server admins only

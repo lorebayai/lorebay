@@ -3,10 +3,12 @@ use std::slice::from_ref;
 use anyhow::Result;
 use chrono::{DateTime, FixedOffset};
 use lorebay_core::{
-    ACCOUNT_DELETED, ACCOUNT_DELETION_STARTED, EventLog, OperationWriteRecord, SpaceAccessError,
-    TenantError, WriteOperation, check_person_goal_departure, delete_personal_namespace,
-    end_exports_started_by, lock_tenant_for_deletion, lock_tenant_for_person_change,
+    ACCOUNT_DELETED, ACCOUNT_DELETION_STARTED, AccountCall, ActorChannel, CallerError, EventLog,
+    FreshAction, FreshAsk, FreshNeed, OperationWriteRecord, SpaceAccessError, TenantError,
+    WriteOperation, check_person_goal_departure, delete_personal_namespace, end_exports_started_by,
+    lock_tenant_for_deletion, lock_tenant_for_person_change,
 };
+use lorebay_http::{Claim, IdempotencyError, KeyedWrite, RecordedOutcome, claim_write};
 use lorebay_jobs::JobContext;
 use lorebay_storage::{
     Erasure, ErasureCause, ErasureEntryParts, ErasureRecord, PurgeClass, Scope, ScopeKind, erase,
@@ -19,12 +21,13 @@ use uuid::Uuid;
 
 use super::access::AccessError;
 use super::account::account_scoped_record;
-use super::account_change::{next_candidate_for, write_tenant};
+use super::account_change::{next_candidate_for, read_personal_slug, write_tenant};
 use super::primary_key;
 use super::stored::stored_time;
 use super::tenant_deletion::{CliTenantEnding, end_tenant_credentials, erase_person_sign_ins};
 use super::write::{PreparedWrite, finish_optional_write, finish_write};
-use crate::entity::{account_change, account_deletion};
+use crate::entity::{account, account_change, account_deletion};
+use crate::fresh_sign_in::{FreshCaller, FreshSignIn, Freshness, freshness};
 use crate::previous_email_purge::erasure_parts;
 use crate::repository::account::AccountRepository;
 use crate::repository::account_change::{AccountChangeKind, AccountChangeRepository};
@@ -41,7 +44,8 @@ use crate::repository::refresh_token_history::RefreshTokenHistoryRepository;
 use crate::repository::session::SessionRepository;
 use crate::repository::setup_link::SetupLinkRepository;
 use crate::repository::setup_link_confirm::SetupLinkConfirmRepository;
-use crate::{AuthState, OutsideIdentity};
+use crate::sign_up_policy::address::normalized_address;
+use crate::{AuthState, OutsideIdentity, PeopleSource};
 
 const ACCOUNT_DELETED_REASON: &str = "account_deleted";
 
@@ -58,6 +62,261 @@ pub enum AccountDeletionError {
 impl From<DbErr> for AccountDeletionError {
     fn from(error: DbErr) -> Self {
         Self::Unavailable(error.into())
+    }
+}
+
+pub(crate) struct DeleteAccountChecked {
+    pub(crate) account_id: Uuid,
+    pub(crate) session_id: Uuid,
+    pub(crate) confirm: String,
+    pub(crate) write: KeyedWrite,
+}
+
+#[derive(Debug, Error)]
+pub(crate) enum AccountDeletionCheckError {
+    #[error(transparent)]
+    AccountAccess(#[from] AccessError),
+    #[error(transparent)]
+    Caller(#[from] CallerError),
+    #[error(transparent)]
+    GoalDeparture(#[from] SpaceAccessError),
+    #[error("users file account")]
+    UsersFile,
+    #[error("confirmation mismatch")]
+    ConfirmMismatch { expected: String },
+    #[error("session ended")]
+    SessionEnded,
+    #[error(transparent)]
+    Idempotency(#[from] IdempotencyError),
+    #[error("account deletion committed but journal append failed: {0}")]
+    JournalAfterCommit(anyhow::Error),
+    #[error(transparent)]
+    Unavailable(#[from] anyhow::Error),
+}
+
+impl From<DbErr> for AccountDeletionCheckError {
+    fn from(error: DbErr) -> Self {
+        Self::Unavailable(error.into())
+    }
+}
+
+impl From<AccountDeletionError> for AccountDeletionCheckError {
+    fn from(error: AccountDeletionError) -> Self {
+        match error {
+            AccountDeletionError::Access(error) => Self::GoalDeparture(error),
+            AccountDeletionError::NotFound => Self::AccountAccess(AccessError::AccountDeleted),
+            AccountDeletionError::Unavailable(error) => Self::Unavailable(error),
+        }
+    }
+}
+
+/// Starts a checked web-session account deletion: policy before locks,
+/// then key -> account -> host rule -> users file -> confirm -> sessions -> tenants -> freshness -> changes.
+pub(crate) async fn delete_account_checked(
+    state: &AuthState,
+    input: DeleteAccountChecked,
+) -> Result<DateTime<FixedOffset>, AccountDeletionCheckError> {
+    let call = delete_account_call(input.account_id);
+    // Ask the nonlocking account policy before taking any lock (including idempotency claim).
+    allow_delete_policy(state, &call).await?;
+    let transaction = state.database.begin_write().await?;
+    let result = start_checked_deletion(state, &transaction, &input, &call).await;
+    let (started_at, record) = finish_write(
+        &state.library,
+        transaction,
+        result,
+        "account deletion start",
+    )
+    .await?;
+    state.identity.account_changes.notify_one();
+    let limit = state.settings.storage_timeout;
+    journal_entry(&state.database, state.blobs.as_ref(), limit, &record)
+        .await
+        .map_err(|error| AccountDeletionCheckError::JournalAfterCommit(error.into()))?;
+    Ok(started_at)
+}
+
+fn delete_account_call(account_id: Uuid) -> AccountCall {
+    AccountCall {
+        account_id,
+        operation: WriteOperation::DeleteAccount.into(),
+        channel: ActorChannel::Web,
+    }
+}
+
+async fn allow_delete_policy(
+    state: &AuthState,
+    call: &AccountCall,
+) -> Result<(), AccountDeletionCheckError> {
+    let allowed = state
+        .library
+        .run_server_read(async |handle| {
+            state
+                .library
+                .allow_account_call(handle.transaction(), call)
+                .await
+                .map_err(anyhow::Error::from)
+        })
+        .await?;
+    allowed.map_err(AccountDeletionCheckError::Caller)
+}
+
+async fn start_checked_deletion(
+    state: &AuthState,
+    transaction: &DatabaseTransaction,
+    input: &DeleteAccountChecked,
+    call: &AccountCall,
+) -> Result<PreparedWrite<(DateTime<FixedOffset>, ErasureRecord)>, AccountDeletionCheckError> {
+    let claim = claim_write(transaction, &input.write).await?;
+    let Some(account) = AccountRepository::builder()
+        .connection(transaction)
+        .build()
+        .lock_for_update(input.account_id)
+        .await?
+    else {
+        return Err(AccountDeletionCheckError::AccountAccess(
+            AccessError::AccountDeleted,
+        ));
+    };
+    refuse_inactive_account(transaction, input.account_id).await?;
+    if matches!(claim, Claim::Recorded(_)) {
+        return Err(AccountDeletionCheckError::AccountAccess(
+            AccessError::AccountDeleted,
+        ));
+    }
+    let Claim::Fresh(run) = claim else {
+        unreachable!("recorded claim already refused above");
+    };
+    state
+        .library
+        .allow_account_call(transaction, call)
+        .await
+        .map_err(anyhow::Error::from)?
+        .map_err(AccountDeletionCheckError::Caller)?;
+    state
+        .library
+        .allow_account_write(transaction, input.account_id, WriteOperation::DeleteAccount)
+        .await
+        .map_err(anyhow::Error::from)?
+        .map_err(AccountDeletionCheckError::Caller)?;
+    if state.people_source == PeopleSource::UsersFile {
+        return Err(AccountDeletionCheckError::UsersFile);
+    }
+    verify_confirm(transaction, &account, &input.confirm).await?;
+    lock_live_browser_session(transaction, input.account_id, input.session_id).await?;
+    check_account_goal_departures(
+        state,
+        transaction,
+        input.account_id,
+        account.namespace_tenant_id,
+    )
+    .await?;
+    check_delete_freshness(state, transaction, input).await?;
+    let (started_at, record) =
+        commit_checked_start(state, transaction, input.account_id, run).await?;
+    Ok(PreparedWrite::records(
+        (started_at, record),
+        vec![deletion_started_record(input.account_id)],
+    ))
+}
+
+async fn commit_checked_start(
+    state: &AuthState,
+    transaction: &DatabaseTransaction,
+    account_id: Uuid,
+    run: lorebay_http::FreshRun,
+) -> Result<(DateTime<FixedOffset>, ErasureRecord), AccountDeletionCheckError> {
+    let changes = AccountChangeRepository::builder()
+        .connection(transaction)
+        .build()
+        .lock_by_account(account_id)
+        .await?;
+    if deletion_change(&changes).is_some() {
+        return Err(AccountDeletionCheckError::AccountAccess(
+            AccessError::AccountDeleted,
+        ));
+    }
+    let change_id = primary_key();
+    let started_at = record_deletion_start(transaction, account_id, change_id, &changes).await?;
+    let record = erase(
+        transaction,
+        &state.erasure,
+        &[],
+        ErasureEntryParts::Replay {
+            id: change_id,
+            parts: &erasure_parts(account_id, change_id),
+        },
+    )
+    .await
+    .map_err(|error| AccountDeletionCheckError::Unavailable(error.into()))?;
+    let receipt = RecordedOutcome::builder()
+        .status(200_u16)
+        .result_ids(vec![change_id])
+        .build();
+    run.record(transaction, &receipt).await?;
+    Ok((started_at, record))
+}
+
+async fn verify_confirm(
+    transaction: &DatabaseTransaction,
+    account: &account::Model,
+    raw: &str,
+) -> Result<(), AccountDeletionCheckError> {
+    if let Some(email) = account.email.as_deref() {
+        let expected = normalized_address(email)
+            .ok_or_else(|| anyhow::anyhow!("stored account email failed normalization"))?;
+        let given = normalized_address(raw);
+        if given.as_deref() != Some(expected.as_str()) {
+            return Err(AccountDeletionCheckError::ConfirmMismatch {
+                expected: email.to_owned(),
+            });
+        }
+        return Ok(());
+    }
+    let slug = read_personal_slug(transaction, account.namespace_tenant_id).await?;
+    if raw.trim() != slug {
+        return Err(AccountDeletionCheckError::ConfirmMismatch { expected: slug });
+    }
+    Ok(())
+}
+
+async fn lock_live_browser_session(
+    transaction: &DatabaseTransaction,
+    account_id: Uuid,
+    session_id: Uuid,
+) -> Result<(), AccountDeletionCheckError> {
+    // Lock all open sessions in ID order before Core locks to preserve the zero-window rule.
+    let open = SessionRepository::builder()
+        .connection(transaction)
+        .build()
+        .lock_open_for_account(account_id)
+        .await?;
+    if !open.iter().any(|row| row.id == session_id) {
+        return Err(AccountDeletionCheckError::SessionEnded);
+    }
+    Ok(())
+}
+
+async fn check_delete_freshness(
+    state: &AuthState,
+    transaction: &DatabaseTransaction,
+    input: &DeleteAccountChecked,
+) -> Result<(), AccountDeletionCheckError> {
+    let caller = FreshCaller {
+        account_id: input.account_id,
+        sign_in: FreshSignIn::Browser(input.session_id),
+    };
+    let ask = FreshAsk {
+        need: FreshNeed::Write(&input.write),
+        action: FreshAction {
+            operation: "delete_account",
+            step: "step.delete_account",
+            target: "",
+        },
+    };
+    match freshness(state.fresh_parts(), transaction, &caller, ask, false).await? {
+        Freshness::Fresh => Ok(()),
+        Freshness::Stale(error) => Err(AccountDeletionCheckError::Caller(error)),
     }
 }
 
@@ -354,7 +613,7 @@ async fn record_deletion_start(
     account_id: Uuid,
     change_id: Uuid,
     changes: &[account_change::Model],
-) -> Result<(), AccountDeletionError> {
+) -> Result<DateTime<FixedOffset>, AccountDeletionError> {
     super::account_link::end_in(transaction, account_id, &[super::account_link::RECOVERY]).await?;
     let now = stored_time(now_millis().map_err(anyhow::Error::from)?)?;
     let change_repo = AccountChangeRepository::builder()
@@ -402,7 +661,7 @@ async fn record_deletion_start(
         .build()
         .end_open_for_account(account_id, now, ACCOUNT_DELETED_REASON)
         .await?;
-    Ok(())
+    Ok(now)
 }
 
 async fn copy_and_delete_identities(

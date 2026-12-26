@@ -20,6 +20,8 @@ agent-sign-in-too-many-connects =
        *[other] You've started { $limit } tool connections this hour. Try again at { $retry_at }.
     }
     .title = Too many tool connection starts
+account-confirm-mismatch = Type { $target } to delete your account.
+    .title = Confirmation mismatch
 auth-access-role-not-allowed-agents = Only Owners and Admins of { $org } read every agent.
 auth-agent-join-waiting-space-less = Nothing was connected. A new agent needs an OK first, and only joining a space asks for it.
 auth-agent-sign-in-ended = This connection ended. Connect the tool again.
@@ -140,9 +142,11 @@ step-change-password = Confirm changing your password from the Lorebay CLI on { 
 step-confirm-goal-achieved = Confirm confirming a goal achieved from the Lorebay CLI on { $device }? Code { $code }
 step-create-own-setup-link = Confirm making a setup link for your account from the Lorebay CLI on { $device }? Code { $code }
 step-create-setup-link = Confirm making a setup link for { $target } from the Lorebay CLI on { $device }? Code { $code }
+step-delete-account = Confirm deleting your account from the Lorebay CLI on { $device }? Code { $code }
 step-unnamed-computer = an unnamed computer
 step-up-password-mismatch = That password doesn't match. Nothing was recorded.
     .title = Password mismatch
 
 auth-validation-failed-step-up-goal-field = Omit this field when confirming a goal.
 auth-validation-failed-step-up-decision = Send `approve` or `confirm`.
+auth-validation-failed-delete-account-confirm = Type your confirmation value to delete your account.

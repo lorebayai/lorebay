@@ -717,5 +717,43 @@ async fn identities(
         "expected Idempotency-Key error, got {body}"
     );
     record(ledger, "PATCH", "/v1/me/password");
+    account_delete_boundary(server, &fixture.bob.browser, ledger).await?;
+    Ok(())
+}
+
+async fn account_delete_boundary(
+    server: &RunningServer,
+    browser: &TokenHandle,
+    ledger: &mut Ledger,
+) -> Result<()> {
+    let advertised = discovery(server).await?;
+    let released = advertised["surfaces"]
+        .as_array()
+        .is_some_and(|surfaces| surfaces.contains(&json!("account_deletion")));
+    let response = server
+        .request(Method::DELETE, "/v1/me/account", Some(browser))
+        .json(&json!({}))
+        .send()
+        .await?;
+    if released {
+        let body = problem(
+            response,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        )
+        .await?;
+        ensure!(
+            body["preview"].is_array(),
+            "expected deletion preview array, got {body}"
+        );
+    } else {
+        problem(
+            response,
+            StatusCode::NOT_IMPLEMENTED,
+            "server.feature_unsupported",
+        )
+        .await?;
+    }
+    record(ledger, "DELETE", "/v1/me/account");
     Ok(())
 }

@@ -356,7 +356,13 @@ async fn removal_effects(
     }
     let mut departure =
         preview_person_departure(&state.library, tx, &context.library_caller, &person.id).await?;
-    merge_sponsored_agents(tx, context, &mut departure.agents).await?;
+    merge_sponsored_agents(
+        tx,
+        context.tenant_uuid,
+        context.target_id,
+        &mut departure.agents,
+    )
+    .await?;
     let cli_sign_ins = PersonSignInRepository::builder()
         .connection(tx)
         .build()
@@ -365,23 +371,26 @@ async fn removal_effects(
     Ok((departure, cli_sign_ins))
 }
 
-async fn merge_sponsored_agents(
+pub(crate) async fn merge_sponsored_agents(
     tx: &DatabaseTransaction,
-    context: &WriteContext,
+    tenant_id: Uuid,
+    sponsor_id: Uuid,
     previews: &mut Vec<AgentRemovalPreview>,
-) -> Result<(), DbErr> {
+) -> Result<BTreeMap<String, String>, DbErr> {
     let mut agents: BTreeMap<_, _> = previews
         .drain(..)
         .map(|preview| (preview.agent_id.clone(), preview))
         .collect();
+    let mut harnesses = BTreeMap::new();
     for agent in (AgentRepository { connection: tx })
-        .in_sponsor(context.tenant_uuid, context.target_id)
+        .in_sponsor(tenant_id, sponsor_id)
         .await?
     {
         if agent.disconnected_at.is_some() {
             continue;
         }
         let id = agent.id.to_string();
+        harnesses.insert(id.clone(), agent.vendor_name);
         let entry = agents
             .entry(id.clone())
             .or_insert_with(|| AgentRemovalPreview {
@@ -396,7 +405,7 @@ async fn merge_sponsored_agents(
     }
     previews.extend(agents.into_values());
     previews.sort_by(|a, b| (&a.agent_name, &a.agent_id).cmp(&(&b.agent_name, &b.agent_id)));
-    Ok(())
+    Ok(harnesses)
 }
 
 const PEOPLE_ROUTE: &str = "/v1/namespaces/{namespace}/people/{person}";

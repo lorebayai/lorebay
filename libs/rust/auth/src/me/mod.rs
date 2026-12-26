@@ -35,6 +35,7 @@ where
         .layer(idempotency_layer())
 }
 
+pub(crate) mod account_delete;
 pub(crate) mod appearance;
 pub(crate) mod identities;
 pub(crate) mod namespaces;
@@ -49,6 +50,15 @@ where
     S: Clone + Send + Sync + 'static,
 {
     patch(password::change)
+}
+
+/// Previews or starts deleting the caller's own account, behind `account_deletion`.
+pub fn delete_account_route<S>() -> MethodRouter<S>
+where
+    AuthState: FromRef<S>,
+    S: Clone + Send + Sync + 'static,
+{
+    delete(account_delete::delete)
 }
 
 /// Reads ways to sign in, mounted behind `web_api` and `sign_in_security`.
