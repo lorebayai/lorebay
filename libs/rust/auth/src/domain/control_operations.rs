@@ -5,9 +5,9 @@ use anyhow::Context;
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 use lorebay_core::{
-    ApprovalValue, CallTarget, Caller, CallerError, ControlOperation, ControlRequest,
-    PersonRequestEntry, PersonRequestError, Refusal, RefusalKind, ResolveAsk, ResolvedAsk,
-    ServerWordPlace, ServerWordsInput, TextSanitizer, Verdict, Write, WriteOperation,
+    AgentMembershipError, ApprovalValue, CallTarget, Caller, CallerError, ControlOperation,
+    ControlRequest, PersonRequestEntry, PersonRequestError, Refusal, RefusalKind, ResolveAsk,
+    ResolvedAsk, ServerWordPlace, ServerWordsInput, TextSanitizer, Verdict, Write, WriteOperation,
     agent_departure_approval_values, lock_agent_control_departure, qualified_agent_name,
 };
 use lorebay_types::{Clock, Parts, unix_millis};
@@ -108,7 +108,11 @@ impl ControlOperation for AgentOperation {
         target: Option<&PersonRequestEntry>,
         _arguments: &Value,
     ) -> String {
-        let title = target.map_or("the sign-in", |target| target.title.as_str());
+        let fallback = match self.kind {
+            ControlKind::Agent => "the agent",
+            ControlKind::SignIn => "the sign-in",
+        };
+        let title = target.map_or(fallback, |target| target.title.as_str());
         format!("disconnecting {title}")
     }
 
@@ -200,7 +204,7 @@ impl ControlOperation for AgentOperation {
                 values.extend(
                     agent_departure_approval_values(write, ask.approver, &departure)
                         .await
-                        .map_err(anyhow::Error::from)?,
+                        .map_err(membership_error)?,
                 );
             }
             Ok(ResolvedAsk::builder()
@@ -235,7 +239,7 @@ impl ControlOperation for AgentOperation {
                 AgentTenantLock::PersonChange,
             )
             .await
-            .map_err(anyhow::Error::from)?;
+            .map_err(|error| named_error(error.into()))?;
             AgentSignInRepository::builder()
                 .connection(write.transaction())
                 .build()
@@ -274,7 +278,7 @@ impl ControlOperation for AgentOperation {
                         &target.person_id.to_string(),
                     )
                     .await
-                    .map_err(anyhow::Error::from)?;
+                    .map_err(|error| named_error(error.into()))?;
                     let show_sponsor = reader
                         .is_none_or(|reader| reader.person_id != target.person_id.to_string());
                     let sponsor = show_sponsor
@@ -324,7 +328,7 @@ impl ControlOperation for AgentOperation {
                     match refuse_deleted_account(tx, target.account_id).await {
                         Ok(()) => {}
                         Err(AccessError::AccountDeleted) => return Ok(gone()),
-                        Err(error) => return Err(anyhow::Error::from(error).into()),
+                        Err(error) => return Err(named_error(error.into())),
                     }
                 }
                 ControlKind::SignIn => {
@@ -564,6 +568,23 @@ fn invalid_arguments(error: serde_json::Error) -> PersonRequestError {
     }
 }
 
+fn membership_error(error: AgentMembershipError) -> PersonRequestError {
+    match error {
+        AgentMembershipError::Caller(error) => error.into(),
+        AgentMembershipError::Space(error) => error.into(),
+        AgentMembershipError::Database(error) => error.into(),
+        AgentMembershipError::Internal(error) => error.into(),
+        other => CallerError::Refused(
+            Refusal::builder()
+                .kind(RefusalKind::Rule)
+                .code("not_found.generic")
+                .sentence(other.message())
+                .build(),
+        )
+        .into(),
+    }
+}
+
 fn agent_error(error: AgentError) -> PersonRequestError {
     match error {
         AgentError::NotFound => PersonRequestError::NotFound,
@@ -574,6 +595,7 @@ fn agent_error(error: AgentError) -> PersonRequestError {
         }
         AgentError::Database(error) => error.into(),
         AgentError::Internal(error) => error.into(),
+        AgentError::Tenant(error) => named_error(error.into()),
         other => anyhow::Error::from(other).into(),
     }
 }

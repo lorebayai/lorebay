@@ -144,9 +144,8 @@ impl NamedAgentError {
 impl From<AccessError> for NamedAgentError {
     fn from(error: AccessError) -> Self {
         match error {
-            AccessError::Tenant(TenantError::NotFound) | AccessError::Unauthorized => {
-                Self::NotFound
-            }
+            AccessError::Tenant(error) => error.into(),
+            AccessError::Unauthorized => Self::NotFound,
             AccessError::AccountDeleted => Self::Caller(CallerError::AccountDeleted),
             AccessError::AccountStopped => Self::Caller(CallerError::AccountStopped),
             AccessError::AgentSponsorDeparted(sentence) => {
@@ -159,7 +158,7 @@ impl From<AccessError> for NamedAgentError {
                 })
             }
             AccessError::Database(error) => Self::Database(error),
-            other => Self::Internal(other.into()),
+            AccessError::Internal(error) => Self::Internal(error),
         }
     }
 }
@@ -168,6 +167,8 @@ impl From<lorebay_core::TenantError> for NamedAgentError {
     fn from(error: lorebay_core::TenantError) -> Self {
         match error {
             lorebay_core::TenantError::Caller(error) => Self::Caller(error),
+            lorebay_core::TenantError::Database(error) => Self::Database(error),
+            lorebay_core::TenantError::Internal(error) => Self::Internal(error),
             lorebay_core::TenantError::NotFound => Self::NotFound,
             error => Self::Internal(error.into()),
         }

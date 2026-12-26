@@ -3,9 +3,10 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use lorebay_auth::{AuthState, delete_account, disconnect_agent_for_sponsor, disconnect_sign_in};
 use lorebay_core::{
-    ActorChannel, ApproveRequestOutcome, AskControlOperation, Caller, PersonRequestStatus,
-    RequestApproval, SpaceRole, WriteOperation, add_space_member, approve_request_in_namespace,
-    ask_control_operation, read_person_request_by_id,
+    ActorChannel, ApproveRequestOutcome, AskControlOperation, Caller, CallerError,
+    PersonRequestError, PersonRequestStatus, RequestApproval, SpaceRole, WriteOperation,
+    add_space_member, approve_request_in_namespace, ask_control_operation,
+    read_person_request_by_id,
 };
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -276,6 +277,33 @@ async fn disconnect_agent_needs_manage_agents_at_ask_and_approval() -> Result<()
         );
         let (read, _) = read_person_request_by_id(&auth.library, &person, &request).await?;
         assert_eq!(read.details.status, PersonRequestStatus::Pending);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn approve_request_refuses_when_approver_account_is_being_deleted() -> Result<()> {
+    with_database(async |db| {
+        let (_harness, auth, person, agent, _sponsor, id) = sponsored(db).await?;
+        let request = ask(
+            &auth,
+            &agent,
+            "disconnect_agent",
+            json!({"agent":id,"sponsor":"bob"}),
+        )
+        .await?;
+        let approver_account: Uuid = person
+            .account_id
+            .as_deref()
+            .context("approver account")?
+            .parse()?;
+        delete_account(&auth, approver_account).await?;
+        let error = approve(&auth, &person, &request).await.unwrap_err();
+        assert!(matches!(
+            error.downcast_ref::<PersonRequestError>(),
+            Some(PersonRequestError::Caller(CallerError::AccountDeleted))
+        ));
         Ok(())
     })
     .await
