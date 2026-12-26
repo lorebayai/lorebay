@@ -620,7 +620,7 @@ export function FeedClient({
   const [restarts, restart] = useState(0);
   const loadRequest = useRef<AbortController>(undefined);
   const refreshRequest = useRef<AbortController>(undefined);
-  const reading = view.source !== data || Boolean(view.awaitingBulkRead);
+  const loadVersion = useRef(0);
   const allowed = (card: FeedCard) => access.has(card.space.id);
   const retained = view.shown.filter(({ card }) => allowed(card));
   const shown = view.awaitingBulkRead ? [] : retained;
@@ -692,6 +692,7 @@ export function FeedClient({
 
   const reconcile = useEffectEvent(async ({ signal }: AbortController) => {
     if (view.source === data) return;
+    const startLoadVersion = loadVersion.current;
     const settled = [...acknowledged.current];
     const previous = new Map(retained.map((row) => [row.card.id, row]));
     const held = new Map(pending.map((row) => [row.card.id, row]));
@@ -764,6 +765,10 @@ export function FeedClient({
       moreFailed = true;
     }
     if (signal.aborted) return;
+    if (loadVersion.current !== startLoadVersion) {
+      restart((n) => n + 1);
+      return;
+    }
     const ready: Row[] = [];
     const earlier: FeedCard[] = [];
     const staged: Row[] = [];
@@ -927,7 +932,7 @@ export function FeedClient({
       const canonical = resolved.get(id) ?? id;
       return drawable.has(canonical) ? canonical : undefined;
     });
-    setContinuation(undefined);
+    if (!loadRequest.current) setContinuation(undefined);
     for (const key of settled) acknowledged.current.delete(key);
     if (settled.length)
       setOptimistic(
@@ -952,11 +957,17 @@ export function FeedClient({
 
   useLayoutEffect(
     () => () => {
-      loadRequest.current?.abort();
-      loadRequest.current = undefined;
       refreshRequest.current?.abort();
     },
     [data],
+  );
+
+  useEffect(
+    () => () => {
+      loadRequest.current?.abort();
+      loadRequest.current = undefined;
+    },
+    [],
   );
 
   function settle(key: string, ok: boolean) {
@@ -1068,12 +1079,18 @@ export function FeedClient({
   }
 
   function continuationKind(mode: "earlier" | "more") {
-    if (reading || !applied || optimistic.has("all")) return "loading";
+    if (view.awaitingBulkRead || !applied || optimistic.has("all"))
+      return "loading";
     return continuation?.mode === mode ? continuation.kind : "more";
   }
 
   async function load(mode: "earlier" | "more") {
-    if (loadRequest.current || reading || !applied || optimistic.has("all"))
+    if (
+      loadRequest.current ||
+      view.awaitingBulkRead ||
+      !applied ||
+      optimistic.has("all")
+    )
       return;
     const controller = new AbortController();
     loadRequest.current = controller;
@@ -1126,6 +1143,7 @@ export function FeedClient({
       if (earlier && view.missing.length) {
         const { items, staged, missing } = await historyItems(view.missing);
         if (controller.signal.aborted) return;
+        loadVersion.current += 1;
         draw((before) => ({
           ...before,
           missing,
@@ -1165,6 +1183,7 @@ export function FeedClient({
         };
       }
       if (controller.signal.aborted) return;
+      loadVersion.current += 1;
       draw((before) =>
         earlier
           ? {
@@ -1174,7 +1193,7 @@ export function FeedClient({
                 ...page,
                 items: combine(
                   rows(page),
-                  rows({ items: history, cursor: null }),
+                  rows({ items: before.earlier?.items ?? [], cursor: null }),
                 ).map(({ card }) => card),
               },
             }
