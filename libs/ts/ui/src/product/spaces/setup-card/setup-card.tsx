@@ -13,6 +13,7 @@ import { Button } from "../../../primitives/button";
 import { Card } from "../../../primitives/card";
 import { CopyButton } from "../../../primitives/copy-button";
 import { ClipboardCompletion } from "../../../primitives/copy-button/clipboard-completion";
+import { Spinner } from "../../../primitives/spinner";
 import { Tray, TrayHeader } from "../../../primitives/tray";
 import { VisuallyHidden } from "../../../primitives/visually-hidden";
 import {
@@ -36,6 +37,11 @@ export type SetupCardProps = Pick<
   goalHref?: string;
   connectHref?: string;
   joinPrompt?: string;
+  loading?: boolean;
+  loadingLabel?: string;
+  error?: string;
+  retryLabel?: string;
+  onRetry?: () => void;
   onConnect?: () => void | Promise<void>;
   onJoinPromptCopied?: () => void;
   /** Draws Hide in the header. */
@@ -48,6 +54,11 @@ export function SetupCard({
   step,
   size,
   joinPrompt = "",
+  loading = false,
+  loadingLabel,
+  error,
+  retryLabel,
+  onRetry,
   goalHref = "",
   connectHref = "",
   onConnect,
@@ -212,42 +223,66 @@ export function SetupCard({
                   }
             }
             joinAction={
-              <ClipboardCompletion value={finishCopy}>
-                <CopyButton
-                  key={joinPrompt}
-                  ref={actionRef}
-                  text={joinPrompt}
-                  variant="primary"
-                  size={size ? "sm" : undefined}
-                  label={t("ui.spaces.setup.copyPrompt")}
-                  copiedLabel={
-                    activity === "copied"
-                      ? t("ui.spaces.setup.copied")
-                      : t("ui.spaces.setup.copyPrompt")
-                  }
-                  failedLabel={t("ui.spaces.setup.copyPrompt")}
-                  disabled={activity === "copying" || activity === "copied"}
-                  aria-busy={activity === "copying" || undefined}
-                  focusableWhenDisabled
-                  announce={false}
-                  onClick={(event) => {
-                    if (busy.current || activity === "copied") {
-                      event.preventDefault();
-                      return;
+              error ? (
+                onRetry && retryLabel ? (
+                  <Button
+                    ref={actionRef}
+                    variant="secondary"
+                    size={size ? "sm" : undefined}
+                    onClick={onRetry}
+                  >
+                    {retryLabel}
+                  </Button>
+                ) : undefined
+              ) : loading ? (
+                <span className={styles.pending} role="status">
+                  <Spinner aria-hidden="true" className={styles.spinner} />
+                  {loadingLabel}
+                </span>
+              ) : (
+                <ClipboardCompletion value={finishCopy}>
+                  <CopyButton
+                    key={joinPrompt}
+                    ref={actionRef}
+                    text={joinPrompt}
+                    variant="primary"
+                    size={size ? "sm" : undefined}
+                    label={t("ui.spaces.setup.copyPrompt")}
+                    copiedLabel={
+                      activity === "copied"
+                        ? t("ui.spaces.setup.copied")
+                        : t("ui.spaces.setup.copyPrompt")
                     }
-                    busy.current = copyPrompt;
-                    setMessage("");
-                    setManualPrompt(undefined);
-                    setAnnouncement("");
-                    setActivity("copying");
-                  }}
-                />
-              </ClipboardCompletion>
+                    failedLabel={t("ui.spaces.setup.copyPrompt")}
+                    disabled={
+                      !joinPrompt ||
+                      activity === "copying" ||
+                      activity === "copied"
+                    }
+                    aria-busy={activity === "copying" || undefined}
+                    focusableWhenDisabled
+                    announce={false}
+                    onClick={(event) => {
+                      if (busy.current || activity === "copied") {
+                        event.preventDefault();
+                        return;
+                      }
+                      busy.current = copyPrompt;
+                      setMessage("");
+                      setManualPrompt(undefined);
+                      setAnnouncement("");
+                      setActivity("copying");
+                    }}
+                  />
+                </ClipboardCompletion>
+              )
             }
             actionRef={actionRef}
-            message={message}
+            message={error ?? message}
             manualPrompt={
-              manualPrompt === joinPrompt ? manualPrompt : undefined
+              !error && !loading && joinPrompt && manualPrompt === joinPrompt
+                ? manualPrompt
+                : undefined
             }
           />
         </Card>

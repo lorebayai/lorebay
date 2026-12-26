@@ -959,6 +959,7 @@ async fn waiting_task_order(
         TaskGroupQuery {
             filters: filters(None),
             group: Some(TaskGroup::WaitingOnPeople),
+            without_prompt: false,
         },
     )
     .await?;
