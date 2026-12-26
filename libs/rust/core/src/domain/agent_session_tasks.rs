@@ -56,6 +56,7 @@ pub struct OtherAgentTasks {
 pub struct OtherAgentTask {
     pub task_id: Secret<String>,
     pub key: String,
+    pub short_link: Option<String>,
     pub title: String,
     pub agent_id: Option<String>,
     pub agent_name: Option<String>,
@@ -253,6 +254,7 @@ fn other_agent_task(
     let task = OtherAgentTask {
         task_id: summary.task_id,
         key: summary.key,
+        short_link: summary.short_link,
         title: summary.title,
         agent_id: summary.holder_id,
         agent_name: summary.holder,

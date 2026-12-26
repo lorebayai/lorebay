@@ -157,7 +157,7 @@ async fn step_up_wrong_password_locks_with_sign_in() -> Result<()> {
         )
         .await?;
         let bearer = token(&session)?;
-        let mut body = rule_step_up_body(&auth, bearer).await?;
+        let mut body = rule_step_up_body(&auth, bearer, "org-a").await?;
         body["password"] = json!("wrong");
         for _ in 0..3 {
             let refused = auth_json(
@@ -212,8 +212,12 @@ async fn assert_password_locked(
     Ok(())
 }
 
-async fn rule_step_up_body(auth: &AuthState, bearer: &str) -> Result<Value> {
-    let owner = token_caller(auth, bearer, "org-a").await?;
+pub(super) async fn rule_step_up_body(
+    auth: &AuthState,
+    bearer: &str,
+    namespace: &str,
+) -> Result<Value> {
+    let owner = token_caller(auth, bearer, namespace).await?;
     let space = NewSpace::new("Team".into(), None)?;
     let space = create_space_as_owner(&auth.library, &owner, space).await?;
     let entry = seed_entry(&auth.library, &owner, &space.id, ("guide", "Guide", "Body")).await?;

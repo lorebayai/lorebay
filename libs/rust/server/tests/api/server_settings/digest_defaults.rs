@@ -97,11 +97,16 @@ async fn pre_upgrade_auth(fixture: &Fixture, database: &Database) -> Result<Auth
     p.insert(org.clone());
     p.insert(database.clone());
     p.insert(database.connection().clone());
-    p.insert(seed_library(fixture, database).await?);
+    let library = seed_library(fixture, database).await?;
     let e = ErasureRegistry::new(
-        [storage_purge_functions(), account_purge_functions()].concat(),
+        [
+            storage_purge_functions(),
+            account_purge_functions(library.events().clone()),
+        ]
+        .concat(),
         Vec::new(),
     )?;
+    p.insert(library);
     p.insert(e);
     p.insert(default_blob_store(&s).await?);
     p.insert(Arc::new(SystemClock) as Arc<dyn Clock>);

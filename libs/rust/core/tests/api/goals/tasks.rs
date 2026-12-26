@@ -416,7 +416,7 @@ async fn get_goal_counts_its_work_by_state() {
         assert_eq!(serde_json::to_value(&read.work.questions).unwrap(), json!([{"id": req.request.details.id, "key": req_key, "title": "Which host?", "short_link": link}]));
         let g1_list = list_g(&f.state, (&f.person, SPACE), (Some("G-1"), None), (100, None)).await.unwrap();
         let done_summary = g1_list.items.iter().find(|i| i.key == done.key).unwrap();
-        assert_eq!(serde_json::to_value(&read.work.results).unwrap(), json!([{"task_id": done.task_id.expose(), "key": done.key, "title": "Done task", "review": done_summary.review_words.clone().unwrap_or_default()}]));
+        assert_eq!(serde_json::to_value(&read.work.results).unwrap(), json!([{"task_id": done.task_id.expose(), "key": done.key, "short_link": done.short_link, "title": "Done task", "review": done_summary.review_words.clone().unwrap_or_default()}]));
         assert_undoable_parity(f, &waiting, &req).await;
     }).await;
 }
@@ -540,7 +540,7 @@ async fn drop_goal_cancels_planned_tasks_and_tells_working_agents() {
         let unfiled_parent = start(&f.state, &f.agent, SPACE, "Unfiled parent", None).await;
         let unfiled = try_plan(&f.state, (&f.agent, SPACE), unfiled_parent.task_id.expose(), "Unfiled plan", None).await.unwrap();
         let preview = drop_g(&f.state, &f.person, (SPACE, "G-1"), ("Partner pulled out", false)).await.unwrap_err();
-        assert!(matches!(preview, GoalError::DropPreview { ref preview, .. } if preview == &vec!["Cancels 2 planned tasks".to_owned(), format!("Tells {}'s agent", w4.key)]));
+        assert!(matches!(preview, GoalError::DropPreview { ref preview, .. } if preview.iter().map(|line| line.english()).collect::<Vec<_>>() == vec!["Cancels 2 planned tasks".to_owned(), format!("Tells {}'s agent", w4.key)]));
         assert_eq!(read_t(&f.state, &f.person, SPACE, &p1.key).await.state, TaskState::Planned);
         list_arrivals(&f.state, &f.agent, None).await.unwrap();
         drop_g(&f.state, &f.person, (SPACE, "G-1"), ("Partner pulled out", true)).await.unwrap();

@@ -40,7 +40,9 @@ use super::request_decide::{HoldAction, settle_held_voids};
 use super::request_relays::{RelayAct, RelayContext, RelayTarget, kept_from_relay};
 use super::request_routing::lock_request_space_with_lock;
 use super::short_links::request_short_link;
-use super::space_access::{READ_ROLES, SpaceRole, check_space_membership, tenant_space};
+use super::space_access::{
+    READ_ROLES, SpaceRole, WRITE_ROLES, check_space_membership, tenant_space,
+};
 use super::spaces::SpaceIdentity;
 use super::time::now_millis;
 use super::{
@@ -641,10 +643,7 @@ async fn lock_proposal_space(
     } else {
         SpaceWriteLock::Share
     };
-    let space = lock_request_space_with_lock(write, caller, space, READ_ROLES, space_lock).await?;
-    if space.role == SpaceRole::Viewer {
-        return Err(SpaceAccessError::PermissionRequired.into());
-    }
+    let space = lock_request_space_with_lock(write, caller, space, WRITE_ROLES, space_lock).await?;
     Ok((space, space_lock))
 }
 

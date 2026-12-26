@@ -639,7 +639,9 @@ fn request_error(error: PersonRequestError) -> CommentError {
     match error {
         PersonRequestError::NotFound
         | PersonRequestError::Access(
-            SpaceAccessError::NotFound | SpaceAccessError::PermissionRequired,
+            SpaceAccessError::NotFound
+            | SpaceAccessError::PermissionRequired
+            | SpaceAccessError::ViewerOnly { .. },
         )
         | PersonRequestError::Caller(CallerError::Refused(_)) => CommentError::NotFound,
         PersonRequestError::Access(error) => error.into(),

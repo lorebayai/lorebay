@@ -37,7 +37,7 @@ use lorebay_http::WriteOutcome;
 use lorebay_http::WriteResult;
 use lorebay_http::{ApiTime, Page, PageQuery, ProblemResponse, present, validation_failed};
 use lorebay_http::{IdempotencyKey, RecordedOutcome};
-use lorebay_messages::message;
+use lorebay_messages::{Value as MessageValue, message};
 use lorebay_problem::{InvalidField, ProblemDocument};
 use lorebay_types::Secret;
 use serde::de::value::{MapAccessDeserializer, SeqAccessDeserializer};
@@ -112,6 +112,8 @@ pub(crate) struct TaskLinkResponse {
     #[schema(value_type = String)]
     task_id: Secret<String>,
     key: String,
+    #[schema(required = true)]
+    short_link: Option<String>,
     title: String,
     state: ApiTaskState,
     /// A blocker's holder or else planner; a sub-task's current or last holder, null while Planned.
@@ -129,6 +131,8 @@ pub(crate) struct TaskLinkResponse {
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct TaskKnowledgeResponse {
     path: String,
+    #[schema(required = true)]
+    short_link: Option<String>,
     /// Whether the entry was removed; only a person is given a removed entry.
     removed: bool,
 }
@@ -654,6 +658,8 @@ pub(crate) struct VerdictTaskResponse {
     #[schema(value_type = String)]
     task_id: Secret<String>,
     key: String,
+    #[schema(required = true)]
+    short_link: Option<String>,
     title: String,
     version: i64,
     review: ApiTaskReviewState,
@@ -685,6 +691,8 @@ pub(crate) enum ApiTombstoneDeliverableRole {
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct DeliverableTombstoneResponse {
     key: String,
+    #[schema(required = true)]
+    short_link: Option<String>,
     name: String,
     role: ApiTombstoneDeliverableRole,
     tombstone: String,
@@ -740,6 +748,8 @@ pub(crate) struct NotePassageResponse {
 pub(crate) struct PassageFileResponse {
     id: String,
     key: String,
+    #[schema(required = true)]
+    short_link: Option<String>,
     name: String,
 }
 
@@ -826,6 +836,8 @@ pub(crate) struct VerifyTaskResponse {
     #[schema(value_type = String)]
     task_id: Secret<String>,
     key: String,
+    #[schema(required = true)]
+    short_link: Option<String>,
     title: String,
     version: i64,
     verified_count: String,
@@ -869,6 +881,8 @@ pub(crate) struct CreatedTaskResponse {
     key: String,
     #[schema(value_type = String)]
     task_id: Secret<String>,
+    #[schema(required = true)]
+    short_link: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     removed: Vec<String>,
 }
@@ -901,6 +915,8 @@ pub(crate) struct ParentTaskResponse {
     #[schema(value_type = String)]
     task_id: Secret<String>,
     key: String,
+    #[schema(required = true)]
+    short_link: Option<String>,
 }
 
 impl From<ParentTask> for ParentTaskResponse {
@@ -908,6 +924,7 @@ impl From<ParentTask> for ParentTaskResponse {
         Self {
             task_id: parent.task_id,
             key: parent.key,
+            short_link: parent.short_link,
         }
     }
 }
@@ -942,6 +959,8 @@ pub(crate) struct TaskSummaryResponse {
     key: String,
     #[schema(value_type = String)]
     task_id: Secret<String>,
+    #[schema(required = true)]
+    short_link: Option<String>,
     title: String,
     state: ApiTaskState,
     attempt: i64,
@@ -1230,6 +1249,8 @@ pub(crate) struct CheckpointAddedResponse {
     #[schema(value_type = String)]
     task_id: Secret<String>,
     key: String,
+    #[schema(required = true)]
+    short_link: Option<String>,
     title: String,
     checkpoint: CheckpointResponse,
     lacks: Vec<CheckpointLackResponse>,
@@ -1265,6 +1286,8 @@ pub(crate) struct TaskResultVersionResponse {
 pub(crate) struct AgentFileResponse {
     id: String,
     key: String,
+    #[schema(required = true)]
+    short_link: Option<String>,
     agent_id: String,
     agent_name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1393,6 +1416,7 @@ impl TryFrom<TaskVerdictOutcome> for VerdictTaskResponse {
             .outcome(WriteOutcome::Done)
             .task_id(outcome.task_id)
             .key(outcome.key)
+            .short_link(outcome.short_link)
             .title(outcome.title)
             .version(outcome.version)
             .review(outcome.review)
@@ -1592,6 +1616,7 @@ impl TryFrom<VerifyTaskResult> for VerifyTaskResponse {
             .outcome(WriteOutcome::Done)
             .task_id(result.task_id)
             .key(result.key)
+            .short_link(result.short_link)
             .title(result.title)
             .version(result.version)
             .verified_count(result.verified_count)
@@ -1609,6 +1634,7 @@ impl TryFrom<ReviewTaskResult> for ReviewTaskResponse {
             .outcome(WriteOutcome::Done)
             .task_id(result.task_id)
             .key(result.key)
+            .short_link(result.short_link)
             .title(result.title)
             .version(result.version)
             .review(result.review)
@@ -1717,7 +1743,7 @@ impl TryFrom<NotePassageRequest> for NotePassageInput {
             ApiProblem::invalid(
                 "result.open",
                 "required",
-                "A passage needs file and quote, and both lines.start and lines.end when lines is sent.",
+                message!(messages, "web-api-validation-failed-passage-members"),
             )
         };
         let file = passage.file.ok_or_else(missing)?;
@@ -1758,6 +1784,7 @@ impl From<NotePassage> for NotePassageResponse {
                 PassageFileResponse::builder()
                     .id(passage.file.id)
                     .key(passage.file.key)
+                    .short_link(passage.file.short_link)
                     .name(passage.file.name)
                     .build(),
             )
@@ -1805,6 +1832,7 @@ impl From<ResultDeliverableTombstone> for DeliverableTombstoneResponse {
     fn from(tombstone: ResultDeliverableTombstone) -> Self {
         Self::builder()
             .key(tombstone.key)
+            .short_link(tombstone.short_link)
             .tombstone(tombstone.tombstone)
             .tombstone_code(tombstone.tombstone_code)
             .tombstone_values(tombstone.tombstone_values)
@@ -1943,7 +1971,7 @@ impl TryFrom<FinishTaskRequest> for TaskFinishInput {
             _ => Err(ApiProblem::invalid(
                 "state",
                 "invalid",
-                "Send `done` or `failed`.",
+                message!(messages, "web-api-validation-failed-finish-state-choice"),
             )),
         }
     }
@@ -1965,7 +1993,7 @@ impl<S: Send + Sync> FromRequestParts<S> for ListTasksQuery {
             return Err(ApiProblem::invalid(
                 "own_open",
                 "invalid",
-                "Use `own` instead of `own_open`.",
+                message!(messages, "web-api-validation-failed-task-own-renamed"),
             ));
         }
         let ApiQuery(query) = ApiQuery::<Self>::from_request_parts(parts, state).await?;
@@ -2025,7 +2053,7 @@ impl ReadTaskQuery {
             TaskIncludeRequest::Both => Err(ApiProblem::invalid(
                 "include_results",
                 "invalid",
-                "Send `include_outline` or `include_results`, not both.",
+                message!(messages, "web-api-validation-failed-task-include-both"),
             )),
             TaskIncludeRequest::Outline => Ok(Some(TaskInclude::Outline(page_options(page)))),
             TaskIncludeRequest::Results => Ok(Some(TaskInclude::Results(page_options(page)))),
@@ -2033,9 +2061,9 @@ impl ReadTaskQuery {
                 "cursor",
                 "invalid",
                 if caller.is_agent() {
-                    "Send a cursor with `include_results`."
+                    message!(messages, "web-api-validation-failed-task-cursor-agent")
                 } else {
-                    "Send a cursor with `include_outline` or `include_results`."
+                    message!(messages, "web-api-validation-failed-task-cursor-person")
                 },
             )),
             TaskIncludeRequest::None => Ok(None),
@@ -2053,6 +2081,7 @@ impl TryFrom<CreatedTask> for CreatedTaskResponse {
             .goal(task.goal.map(Into::into))
             .key(task.key)
             .task_id(task.task_id)
+            .short_link(task.short_link)
             .title(task.task_title)
             .removed(task.removed)
             .build())
@@ -2072,6 +2101,7 @@ impl TryFrom<TaskSummary> for TaskSummaryResponse {
             .goal(task.goal.map(Into::into))
             .key(task.key)
             .task_id(task.task_id)
+            .short_link(task.short_link)
             .title(task.title)
             .state(task.state)
             .attempt(task.attempt)
@@ -2258,6 +2288,7 @@ fn link_responses(links: Vec<TaskLink>) -> Vec<TaskLinkResponse> {
             TaskLinkResponse {
                 task_id: link.task_id,
                 key: link.key,
+                short_link: link.short_link,
                 title: link.title,
                 state: link.state.into(),
                 agent_name: link.agent_name,
@@ -2273,6 +2304,7 @@ fn knowledge_responses(links: Vec<TaskKnowledgeLink>) -> Vec<TaskKnowledgeRespon
         .into_iter()
         .map(|link| TaskKnowledgeResponse {
             path: link.path,
+            short_link: link.short_link,
             removed: link.removed,
         })
         .collect()
@@ -2430,6 +2462,7 @@ impl TryFrom<CheckpointAdded> for CheckpointAddedResponse {
             .outcome(WriteOutcome::Done)
             .task_id(checkpoint.task_id)
             .key(checkpoint.key)
+            .short_link(checkpoint.short_link)
             .title(checkpoint.title)
             .checkpoint(CheckpointResponse::try_from(checkpoint.checkpoint)?)
             .lacks(
@@ -2488,6 +2521,7 @@ impl TryFrom<AgentFile> for AgentFileResponse {
         Ok(Self::builder()
             .id(file.id)
             .key(file.key)
+            .short_link(file.short_link)
             .agent_id(file.agent_id)
             .agent_name(file.agent_name)
             .file_name(file.file_name)
@@ -2764,6 +2798,7 @@ async fn repeat_created_task(
         task_title: read.task.title,
         key: read.task.key,
         task_id: read.task.task_id,
+        short_link: read.task.short_link,
         removed: Vec::new(),
     })
 }
@@ -2921,6 +2956,7 @@ pub(crate) async fn change<S: WebApiState>(
     let task = match written {
         Written::First(task) => task,
         Written::Repeated(outcome) => TaskWrite {
+            reviewer_note: None,
             read: read_task_by_id(
                 state.library(),
                 &caller,
@@ -3334,6 +3370,7 @@ pub(crate) async fn finish<S: WebApiState>(
     let task = match written {
         Written::First(task) => task,
         Written::Repeated(outcome) => TaskWrite {
+            reviewer_note: None,
             read: read_task_by_id(
                 state.library(),
                 &caller,
@@ -3416,6 +3453,7 @@ pub(crate) async fn cancel<S: WebApiState>(
     let task = match written {
         Written::First(task) => task,
         Written::Repeated(outcome) => TaskWrite {
+            reviewer_note: None,
             read: read_task_by_id(
                 state.library(),
                 &caller,
@@ -3724,12 +3762,12 @@ fn parse_verdict_version(version: Option<i64>) -> Result<i64, ApiProblem> {
         None => Err(ApiProblem::invalid(
             "version",
             "required",
-            "Provide the result version you reviewed.",
+            message!(messages, "web-api-validation-failed-task-verdict-version"),
         )),
         Some(version) if version < 1 => Err(ApiProblem::invalid(
             "version",
             "invalid",
-            "Provide a positive version.",
+            message!(lorebay_core, "core-validation-failed-positive-version"),
         )),
         Some(version) => Ok(version),
     }
@@ -3741,7 +3779,7 @@ fn parse_review_revision(revision: Option<i64>) -> Result<i64, ApiProblem> {
         Some(revision) if revision < 0 => Err(ApiProblem::invalid(
             "review_revision",
             "invalid",
-            "Provide a non-negative review revision.",
+            message!(lorebay_core, "core-validation-failed-non-negative-revision"),
         )),
         Some(revision) => Ok(revision),
     }
@@ -3768,7 +3806,7 @@ impl TryFrom<ReturnTaskRequest> for ReturnTaskInput {
             ApiProblem::invalid(
                 "reason",
                 "required",
-                "Explain what needs work before returning the task.",
+                message!(messages, "web-api-validation-failed-task-return-reason"),
             )
         })?;
         let reason = TaskReason::try_from(reason).map_err(|error| text_problem("reason", error))?;
@@ -3797,7 +3835,7 @@ impl TryFrom<DeclineTaskRequest> for DeclineTaskInput {
             ApiProblem::invalid(
                 "reason",
                 "required",
-                "Choose duplicate, not_needed, or wrong_approach.",
+                message!(messages, "web-api-validation-failed-task-decline-reason"),
             )
         })?;
         let reason = TaskDeclineReason::try_from(reason.as_str())?;
@@ -3811,14 +3849,17 @@ impl TryFrom<DeclineTaskRequest> for DeclineTaskInput {
                 return Err(ApiProblem::invalid(
                     "of",
                     "required",
-                    "Name another task in this space.",
+                    message!(lorebay_core, "core-validation-failed-other-task"),
                 ));
             }
         } else if request.of.is_some() {
             return Err(ApiProblem::invalid(
                 "of",
                 "invalid",
-                "Send `of` only when reason is `duplicate`.",
+                message!(
+                    messages,
+                    "web-api-validation-failed-task-decline-duplicate-only"
+                ),
             ));
         }
         let review_revision = parse_review_revision(request.review_revision)?;
@@ -4011,7 +4052,7 @@ impl TryFrom<VerifyTaskRequest> for VerifyTaskInput {
             return Err(ApiProblem::invalid(
                 "version",
                 "invalid",
-                "Provide a positive version.",
+                message!(lorebay_core, "core-validation-failed-positive-version"),
             ));
         }
         let note = request
@@ -4061,7 +4102,11 @@ fn parse_done_input(request: FinishTaskRequest) -> Result<TaskFinishInput, ApiPr
         InvalidField::builder()
             .field(field)
             .code("invalid")
-            .detail(format!("Send no `{field}` when `state` is `done`."))
+            .detail(message!(
+                messages,
+                "web-api-validation-failed-done-forbids-field",
+                field = MessageValue::Text(field.to_owned()),
+            ))
             .build()
     })
     .collect();
@@ -4078,9 +4123,13 @@ fn parse_done_input(request: FinishTaskRequest) -> Result<TaskFinishInput, ApiPr
 }
 
 fn parse_failure_input(request: FinishTaskRequest) -> Result<TaskFinishInput, ApiProblem> {
-    let reason = request
-        .reason
-        .ok_or_else(|| ApiProblem::invalid("reason", "required", "Send a reason."))?;
+    let reason = request.reason.ok_or_else(|| {
+        ApiProblem::invalid(
+            "reason",
+            "required",
+            message!(messages, "web-api-validation-failed-reason-required"),
+        )
+    })?;
     let reason = TaskReason::try_from(reason).map_err(|error| text_problem("reason", error))?;
     let tried = parse_optional_note("tried", request.tried)?;
     let needs = parse_optional_note("needs", request.needs)?;
@@ -4168,13 +4217,19 @@ fn parse_cancel_input(
         return parse_person_cancel_input(request);
     }
     let reason = match request.reason.as_ref() {
-        None => return Err(ApiProblem::invalid("reason", "required", "Send a reason.")),
+        None => {
+            return Err(ApiProblem::invalid(
+                "reason",
+                "required",
+                message!(messages, "web-api-validation-failed-reason-required"),
+            ));
+        }
         Some(CancelReasonInput::Agent(reason)) => parse_agent_cancel_reason(reason)?,
         Some(CancelReasonInput::Person(_) | CancelReasonInput::Other(_)) => {
             return Err(ApiProblem::invalid(
                 "reason",
                 "invalid",
-                "Send an agent cancel reason with code and words.",
+                message!(lorebay_core, "core-validation-failed-agent-cancel-reason"),
             ));
         }
     };
@@ -4188,7 +4243,13 @@ fn parse_cancel_input(
 
 fn parse_person_cancel_input(request: &CancelTaskRequest) -> Result<CancelTaskInput, ApiProblem> {
     let reason = match request.reason.as_ref() {
-        None => return Err(ApiProblem::invalid("reason", "required", "Send a reason.")),
+        None => {
+            return Err(ApiProblem::invalid(
+                "reason",
+                "required",
+                message!(messages, "web-api-validation-failed-reason-required"),
+            ));
+        }
         Some(CancelReasonInput::Person(words)) => {
             TaskReason::try_from(words.clone()).map_err(|error| text_problem("reason", error))?
         }
@@ -4196,7 +4257,7 @@ fn parse_person_cancel_input(request: &CancelTaskRequest) -> Result<CancelTaskIn
             return Err(ApiProblem::invalid(
                 "reason",
                 "invalid",
-                "Send cancel words as a string.",
+                message!(messages, "web-api-validation-failed-cancel-words-string"),
             ));
         }
     };
@@ -4204,7 +4265,7 @@ fn parse_person_cancel_input(request: &CancelTaskRequest) -> Result<CancelTaskIn
         return Err(ApiProblem::invalid(
             "side_effects",
             "invalid",
-            "People cannot send side_effects when canceling a task.",
+            message!(lorebay_core, "core-validation-failed-people-side-effects"),
         ));
     }
     Ok(CancelTaskInput::builder()
@@ -4227,13 +4288,13 @@ fn parse_cancel_code(value: Option<&Value>) -> Result<TaskCancelCode, ApiProblem
         None => Err(ApiProblem::invalid(
             "reason.code",
             "required",
-            "Send a cancel code.",
+            message!(messages, "web-api-validation-failed-cancel-code-required"),
         )),
         Some(Value::String(code)) => TaskCancelCode::try_from(code.as_str()).map_err(Into::into),
         Some(_) => Err(ApiProblem::invalid(
             "reason.code",
             "invalid",
-            "Choose duplicate, not_needed, stopped or wont_do.",
+            message!(lorebay_core, "core-validation-failed-cancel-code"),
         )),
     }
 }
@@ -4243,7 +4304,7 @@ fn parse_cancel_words(value: Option<&Value>) -> Result<TaskReason, ApiProblem> {
         None => Err(ApiProblem::invalid(
             "reason.words",
             "required",
-            "Send cancel words.",
+            message!(messages, "web-api-validation-failed-cancel-words-required"),
         )),
         Some(Value::String(words)) => {
             TaskReason::try_from(words.clone()).map_err(|error| text_problem("reason.words", error))
@@ -4251,7 +4312,7 @@ fn parse_cancel_words(value: Option<&Value>) -> Result<TaskReason, ApiProblem> {
         Some(_) => Err(ApiProblem::invalid(
             "reason.words",
             "invalid",
-            "Send cancel words as a string.",
+            message!(messages, "web-api-validation-failed-cancel-words-string"),
         )),
     }
 }
@@ -4266,7 +4327,7 @@ fn parse_cancel_duplicate_of(
             Some(_) => Err(ApiProblem::invalid(
                 "reason.of",
                 "invalid",
-                "Send reason.of only when code is duplicate.",
+                message!(lorebay_core, "core-validation-failed-cancel-duplicate-only"),
             )),
         };
     }
@@ -4275,12 +4336,12 @@ fn parse_cancel_duplicate_of(
         None | Some(Value::String(_)) => Err(ApiProblem::invalid(
             "reason.of",
             "required",
-            "Name another task in this space.",
+            message!(lorebay_core, "core-validation-failed-other-task"),
         )),
         Some(_) => Err(ApiProblem::invalid(
             "reason.of",
             "invalid",
-            "Name another task in this space.",
+            message!(lorebay_core, "core-validation-failed-other-task"),
         )),
     }
 }
@@ -4300,6 +4361,8 @@ pub(crate) struct ReviewTaskResponse {
     #[schema(value_type = String)]
     task_id: Secret<String>,
     key: String,
+    #[schema(required = true)]
+    short_link: Option<String>,
     title: String,
     version: i64,
     review: ApiTaskReviewState,

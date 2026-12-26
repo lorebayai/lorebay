@@ -7,14 +7,23 @@ import type { SavedGoalTerms } from "./goal-findings";
 import {
   type GoalCheck,
   type GoalTab,
+  type StandingOutcome,
   type StandingPeriod,
 } from "../views/spaces/goals/goal-page/goal-model";
+import type { GoalGate } from "../views/spaces/goals/goals-list/goals-list-model";
+import { gateWords } from "../views/spaces/goals/new-goal/goal-setup-view";
 import type { GoalPageViewProps } from "../views/spaces/goals/goal-page/goal-page-view";
 import type { GoalDraft } from "../views/spaces/goals/new-goal/new-goal-view";
 import type { Request } from "../views/spaces/requests/request";
 import { byline, octoberPrintGate, requests } from "./inbox";
 import { launchProposal, proposalWords } from "./goal-proposals";
 import { crewPlanProposal } from "./review-evidence";
+
+export const standingPeriodWords: Record<StandingOutcome, string> = {
+  held: "Held",
+  failed: "Failed",
+  "update-missing": "Update missing",
+};
 
 export const goalNow = Date.parse("2026-11-25T12:00:00Z");
 export const goalHome = routePath("goals", {
@@ -296,8 +305,10 @@ export function goalSample(state: string) {
         title,
         id: `C-${String(index + 4)}`,
         state: "unchecked" as const,
-        finding: "Not checked yet.",
-        summary: "Not checked yet",
+        finding: "",
+        defaultFinding: "not_checked_yet" as const,
+        summary: "",
+        defaultSummary: true as const,
         canCheck,
       })),
     );
@@ -362,7 +373,8 @@ export function goalSample(state: string) {
     cadence: "Weekly",
     editorTerms: undefined as SavedGoalTerms | undefined,
     period: undefined as string | undefined,
-    gate: (key === "G-1" ? octoberPrintGate : undefined) as string | undefined,
+    gate: (key === "G-1" ? octoberPrintGate : undefined) as
+      GoalGate | undefined,
   };
 }
 
@@ -634,11 +646,12 @@ export function sampleDetails(
     outcome: sample.outcome,
     showHeading: !inferred,
     terms: [
-      { label: "Owner", value: sample.owner },
-      { label: "Key", value: sample.key },
+      { id: "owner" as const, label: "Owner", value: sample.owner },
+      { id: "key" as const, label: "Key", value: sample.key },
       ...(inferred || sample.closed
         ? [
             {
+              id: "done_when" as const,
               label: "Done when",
               value: sample.checks.map(({ title }) => title).join("; "),
               inferred,
@@ -648,6 +661,7 @@ export function sampleDetails(
       ...(!sample.closed && !standing
         ? [
             {
+              id: "due" as const,
               label: "Due",
               value: formats("en", "UTC").monthDay(due.date),
               inferred,
@@ -656,13 +670,23 @@ export function sampleDetails(
           ]
         : []),
       {
+        id: "check_in" as const,
         label: "Check-in",
         value: standing ? "Every week · standing goal" : "Weekly",
       },
-      ...(sample.gate ? [{ label: "Ask before", value: sample.gate }] : []),
+      ...(sample.gate
+        ? [
+            {
+              id: "ask_before" as const,
+              label: "Ask before",
+              value: gateWords(englishTranslator, sample.gate),
+            },
+          ]
+        : []),
       ...(offer
         ? [
             {
+              id: "ownership_offer" as const,
               label: "Ownership offer",
               value: `Waiting for ${offer} to accept.`,
             },

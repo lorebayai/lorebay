@@ -142,9 +142,9 @@ async fn expired_personal_agent_token_stays_unauthorized_while_account_deletion_
         let harness = AuthHarness::new(db).await?;
         let (_, parts, _, agent) = personal_agent(&harness).await?;
         let alice = account_of(&harness, "alice").await?;
+        delete_account(&harness.state, alice).await?;
         // Without its journal the job stops after erasing the namespace, the account still there.
         harness.blobs.set_fail_journal(true);
-        delete_account(&harness.state, alice).await?;
         harness.take_records();
         let account_job = harness.start_job(db).await?;
         until(PURGE_WAIT, || async {

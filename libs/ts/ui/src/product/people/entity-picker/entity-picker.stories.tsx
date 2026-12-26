@@ -175,7 +175,7 @@ export const NoResults: Story = {
   play: async ({ canvas, userEvent }) => {
     await userEvent.type(
       canvas.getByRole("combobox", {
-        name: "Search people in Customer research",
+        name: "Search people in \u2068Customer research\u2069",
       }),
       "Jo",
     );

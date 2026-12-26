@@ -491,6 +491,9 @@ pub struct GoalPlanTaskRef {
     pub task_id: String,
     /// The space-local T key.
     pub key: String,
+    /// The task's short link.
+    #[schema(required = true)]
+    pub short_link: Option<String>,
     /// The task's title.
     pub title: String,
 }
@@ -517,6 +520,9 @@ pub struct GoalPlanItem {
     pub task_id: String,
     /// The space-local T key.
     pub key: String,
+    /// The task's short link.
+    #[schema(required = true)]
+    pub short_link: Option<String>,
     /// The task's title.
     pub title: String,
     /// The task's brief, or the brief stored on the plan item.
@@ -1132,6 +1138,9 @@ pub struct GoalWorkResult {
     pub task_id: String,
     /// The task's T key.
     pub key: String,
+    /// The task's short link.
+    #[schema(required = true)]
+    pub short_link: Option<String>,
     /// The person's title, at most 200 characters.
     pub title: String,
     /// The result's review state.
@@ -1413,28 +1422,30 @@ pub enum GoalError {
     ChecksChanged {
         goal: String,
         preview: BTreeMap<String, Value>,
+        effects: Vec<Message>,
     },
     #[error("{}", self.message().english())]
     ConfirmPreview {
         goal: String,
         preview: BTreeMap<String, Value>,
+        effects: Vec<Message>,
     },
     #[error(transparent)]
     Database(#[from] sea_orm::DbErr),
     #[error("{0}")]
     DeciderNotAllowed(DeciderRefusal),
     #[error("{}", self.message().english())]
-    DropPreview { goal: String, preview: Vec<String> },
+    DropPreview { goal: String, preview: Vec<Message> },
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
     #[error("{}", self.message().english())]
     NotFound,
     #[error("{}", .0.english())]
     NotJoined(Message),
-    #[error("{0}")]
-    NotPursuer(String),
-    #[error("{0}")]
-    NotReady(String),
+    #[error("{}", .0.english())]
+    NotPursuer(Message),
+    #[error("{}", .0.english())]
+    NotReady(Message),
     #[error("{}", self.message().english())]
     NotTargetCheck { check: i64 },
     #[error("{}", self.message().english())]
@@ -1443,26 +1454,26 @@ pub enum GoalError {
         current: i64,
         given: i64,
     },
-    #[error("{0}")]
-    Pursued(String),
+    #[error("{}", .0.english())]
+    Pursued(Message),
     #[error("{}", self.message().english())]
     ReadingUnit {
         check: i64,
         given: String,
         expected: String,
     },
-    #[error("{0}")]
-    RelayNotAllowed(String),
-    #[error("{0}")]
-    RequestDecided(String),
-    #[error("{0}")]
-    RequestStale(String),
-    #[error("{0}")]
-    RequestWithdrawn(String),
-    #[error("{0}")]
-    RoleHeld(String),
-    #[error("{0}")]
-    RoleNotAllowed(String),
+    #[error("{}", .0.english())]
+    RelayNotAllowed(Message),
+    #[error("{}", .0.english())]
+    RequestDecided(Message),
+    #[error("{}", .0.english())]
+    RequestStale(Message),
+    #[error("{}", .0.english())]
+    RequestWithdrawn(Message),
+    #[error("{}", .0.english())]
+    RoleHeld(Message),
+    #[error("{}", .0.english())]
+    RoleNotAllowed(Message),
     #[error("{source}")]
     RoundFinding {
         index: usize,
@@ -1514,18 +1525,17 @@ impl GoalError {
             Self::NotFound => message!(messages, "core-not-found-generic-record"),
             Self::CheckChanged(detail)
             | Self::NotJoined(detail)
+            | Self::NotPursuer(detail)
+            | Self::NotReady(detail)
+            | Self::Pursued(detail)
+            | Self::RelayNotAllowed(detail)
+            | Self::RequestDecided(detail)
+            | Self::RequestStale(detail)
+            | Self::RequestWithdrawn(detail)
+            | Self::RoleHeld(detail)
+            | Self::RoleNotAllowed(detail)
             | Self::StateInvalid(detail)
             | Self::Validation { detail, .. } => detail.clone(),
-            // TODO(#1777): convert the remaining goal error variants to Message.
-            Self::NotPursuer(_)
-            | Self::NotReady(_)
-            | Self::Pursued(_)
-            | Self::RelayNotAllowed(_)
-            | Self::RequestDecided(_)
-            | Self::RequestStale(_)
-            | Self::RequestWithdrawn(_)
-            | Self::RoleHeld(_)
-            | Self::RoleNotAllowed(_) => self.to_string().into(),
             Self::NotTargetCheck { check } => not_target_msg(*check),
             Self::PlanChanged {
                 goal,

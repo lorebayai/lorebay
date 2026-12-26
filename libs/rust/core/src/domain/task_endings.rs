@@ -262,8 +262,8 @@ async fn finish_review_and_events(
     (before_state, now, sanitizer): (String, i64, TextSanitizer),
     (version, review_asked, reviewer): (Option<Uuid>, bool, Option<ReviewerRef>),
 ) -> Result<TaskWrite, TaskError> {
-    let (delivery, (mut say, address)) = if version.is_some() && review_asked {
-        let outcome = ask_task_review(
+    let (delivery, (mut say, address), reviewer_note) = if version.is_some() && review_asked {
+        let (outcome, reviewer_note) = ask_task_review(
             write,
             caller,
             (&task, reviewer.as_ref()),
@@ -275,9 +275,9 @@ async fn finish_review_and_events(
             ReviewAskOutcome::Opened { .. } => TaskFinishDelivery::OpenedResult,
             ReviewAskOutcome::NoReviewerYet => TaskFinishDelivery::NoReviewerYet,
         };
-        (delivery, outcome.into_words())
+        (delivery, outcome.into_words(), reviewer_note)
     } else {
-        (TaskFinishDelivery::WithoutReview, (None, None))
+        (TaskFinishDelivery::WithoutReview, (None, None), None)
     };
     task_event_with_delivery(
         write,
@@ -313,6 +313,7 @@ async fn finish_review_and_events(
         ));
     }
     written.say = say;
+    written.reviewer_note = reviewer_note;
     written.address = address;
     Ok(written)
 }

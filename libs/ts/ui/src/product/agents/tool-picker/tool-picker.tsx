@@ -1,5 +1,7 @@
 "use client";
 
+import type { Translate } from "../../../../messages";
+import { useTranslations } from "#translator";
 import { Radio, RadioGroup } from "@ui-sdk/react/radio";
 import {
   Check,
@@ -50,13 +52,28 @@ const tools = {
   "copilot-cli": { name: "Copilot CLI", preview: "terminal" },
   "gemini-cli": { name: "Gemini CLI", preview: "terminal" },
   antigravity: { name: "Antigravity", preview: "terminal" },
-  other: { name: "Other compatible tool", preview: "other" },
+  other: { name: "ui.agents.toolPicker.otherTool", preview: "other" },
 } as const;
 
 const groups = [
-  { label: "Chat app", icon: MessageSquare, ids: chatTools },
-  { label: "Coding tool", icon: SquareTerminal, ids: codingTools },
-  { label: "Other", icon: Plug, ids: otherTools },
+  {
+    id: "chat",
+    label: "ui.agents.toolPicker.chatGroup",
+    icon: MessageSquare,
+    ids: chatTools,
+  },
+  {
+    id: "coding",
+    label: "ui.agents.toolPicker.codingGroup",
+    icon: SquareTerminal,
+    ids: codingTools,
+  },
+  {
+    id: "other",
+    label: "ui.agents.toolPicker.otherGroup",
+    icon: Plug,
+    ids: otherTools,
+  },
 ] as const;
 
 const initialTools: readonly ToolId[] = ["claude-app", "claude-code", "codex"];
@@ -72,12 +89,13 @@ function availableGroups(available: readonly ToolId[]) {
 }
 
 function ToolName({ id, brand }: { id: ToolId; brand?: boolean }) {
+  const t = useTranslations();
   return (
     <span className={styles.toolName}>
       {id === "other" ? (
         <>
           <Icon icon={Plug} />
-          <span>{tools[id].name}</span>
+          <span>{t(tools[id].name)}</span>
         </>
       ) : (
         <HarnessLogo
@@ -142,15 +160,18 @@ function ToolPreview({ id }: { id: ToolId }) {
   );
 }
 
-function nextStep(id: ToolId | null) {
-  if (!id) return "Pick the one you use. You can connect another later.";
+function nextStep(t: Translate, id: ToolId | null) {
+  if (!id) return t("ui.agents.toolPicker.pickOne");
   const { name, preview } = tools[id];
-  if (preview === "chat") return `Next: two pictures of ${name}'s settings.`;
-  if (preview === "other")
-    return "Next: Lorebay's address for agents, and how it signs in.";
+  if (preview === "chat")
+    return t("ui.agents.toolPicker.nextPictures", {
+      tool: `\u2068${name}\u2069`,
+    });
   if (id === "claude-code" || id === "codex" || id === "antigravity")
-    return `Next: one message for ${name}.`;
-  return "Next: Lorebay's address for agents, and how it signs in.";
+    return t("ui.agents.toolPicker.nextMessage", {
+      tool: `\u2068${name}\u2069`,
+    });
+  return t("ui.agents.toolPicker.nextAddress", { brand: t("brand") });
 }
 
 export interface ToolPickerProps {
@@ -180,6 +201,7 @@ export function ToolPicker({
   disabledTools = [],
   connectAction,
 }: ToolPickerProps) {
+  const t = useTranslations();
   const headingId = useId();
   const [selected, setSelected] = useState(defaultValue);
   const requested = value === undefined ? selected : value;
@@ -197,7 +219,7 @@ export function ToolPicker({
         <span className={styles.step} aria-hidden="true">
           1
         </span>
-        <h2 id={headingId}>Connect your tool</h2>
+        <h2 id={headingId}>{t("ui.agents.toolPicker.connectYourTool")}</h2>
         {variant !== "cards" && variant !== "phone" && connectAction && (
           <div className={styles.connectAction}>{connectAction}</div>
         )}
@@ -205,7 +227,7 @@ export function ToolPicker({
       {variant === "phone" ? (
         <div className={styles.selectWrap}>
           <select
-            aria-label="Your tool"
+            aria-label={t("ui.agents.toolPicker.yourTool")}
             className={styles.select}
             value={current ?? ""}
             onChange={(event) => {
@@ -214,17 +236,17 @@ export function ToolPicker({
             disabled={disabled || options.length === 0}
           >
             <option value="" disabled>
-              Choose your tool
+              {t("ui.agents.toolPicker.chooseYourTool")}
             </option>
-            {options.map(({ label, ids }) => (
-              <optgroup label={label} key={label}>
+            {options.map(({ id: group, label, ids }) => (
+              <optgroup label={t(label)} key={group}>
                 {ids.map((id) => (
                   <option
                     value={id}
                     key={id}
                     disabled={disabledTools.includes(id)}
                   >
-                    {tools[id].name}
+                    {id === "other" ? t(tools[id].name) : tools[id].name}
                   </option>
                 ))}
               </optgroup>
@@ -240,18 +262,18 @@ export function ToolPicker({
           disabled={disabled}
           onValueChange={choose}
         >
-          {options.map(({ label, icon, ids }) => (
+          {options.map(({ id: group, label, icon, ids }) => (
             <div
               className={styles.group}
-              key={label}
+              key={group}
               role="group"
-              aria-label={label}
+              aria-label={t(label)}
             >
               <p className={styles.groupLabel} aria-hidden="true">
-                {variant === "compact" && label !== "Other" && (
+                {variant === "compact" && group !== "other" && (
                   <Icon icon={icon} />
                 )}
-                {variant === "cards" || label !== "Other" ? label : null}
+                {variant === "cards" || group !== "other" ? t(label) : null}
               </p>
               <div className={styles.choices}>
                 {ids.map((id) => (
@@ -272,7 +294,7 @@ export function ToolPicker({
       )}
       {variant !== "step" && (
         <p className={styles.hint} aria-live="polite">
-          {nextStep(current)}
+          {nextStep(t, current)}
         </p>
       )}
     </>
@@ -304,6 +326,7 @@ function ToolRadio({
   connected: boolean;
   lastPicked: boolean;
 }) {
+  const t = useTranslations();
   const noteId = useId();
   const note = card && (connected || lastPicked);
   return (
@@ -311,7 +334,7 @@ function ToolRadio({
       className={styles.radio}
       value={id}
       disabled={disabled}
-      aria-label={tools[id].name}
+      aria-label={id === "other" ? t(tools[id].name) : tools[id].name}
       aria-describedby={note ? noteId : undefined}
     >
       {card && <ToolPreview id={id} />}
@@ -322,10 +345,10 @@ function ToolRadio({
           {connected ? (
             <>
               <Icon icon={Check} />
-              connected
+              {t("ui.agents.toolPicker.connected")}
             </>
           ) : (
-            "your last pick"
+            t("ui.agents.toolPicker.lastPick")
           )}
         </span>
       )}
@@ -360,10 +383,14 @@ export function ToolConnectionPopover({
   advanced,
   ...details
 }: ToolConnectionPopoverProps) {
+  const t = useTranslations();
   return (
     <PopoverContent className={cx(styles.connection, className)}>
       <PopoverTitle className={styles.connectionTitle}>
-        Connect a tool to {organization}
+        {t.rich("ui.agents.toolPicker.connectTo", {
+          organization,
+          name: (chunks) => <bdi>{chunks}</bdi>,
+        })}
       </PopoverTitle>
       <Accordion
         className={styles.connectionList}
@@ -375,12 +402,12 @@ export function ToolConnectionPopover({
             : []
         }
       >
-        {availableGroups(available).map(({ label, icon, ids }) => (
-          <div className={styles.connectionGroup} key={label}>
-            {label !== "Other" && (
+        {availableGroups(available).map(({ id: group, label, icon, ids }) => (
+          <div className={styles.connectionGroup} key={group}>
+            {group !== "other" && (
               <p className={styles.connectionLabel}>
                 <Icon icon={icon} />
-                {label}
+                {t(label)}
               </p>
             )}
             {ids.map((id) => (
@@ -416,15 +443,17 @@ export function ToolConnectionPopover({
         ))}
       </Accordion>
       <p className={styles.connectionFooter}>
-        Each step connects to {organization} only. Another organization needs
-        its own.
+        {t.rich("ui.agents.toolPicker.connectionScope", {
+          organization,
+          name: (chunks) => <bdi>{chunks}</bdi>,
+        })}
       </p>
       {advanced && (
         <Accordion>
           <AccordionItem value="server" className={styles.connectionItem}>
             <AccordionHeader>
               <AccordionTrigger className={styles.advancedTrigger}>
-                Advanced: use another server
+                {t("ui.agents.toolPicker.advancedUseAnotherServer")}
               </AccordionTrigger>
             </AccordionHeader>
             <AccordionPanel
@@ -457,20 +486,28 @@ function ConnectionDetails({
   | "signInHref"
   | "pluginCommandsHref"
 > & { id: ToolId }) {
+  const t = useTranslations();
   const skill = skillHref && (
     <Link className={styles.textAction} href={skillHref}>
-      Lorebay's skill ›
+      {t("ui.agents.toolPicker.lorebaysSkill", { brand: t("brand") })}
     </Link>
   );
   if (id === "claude-app") {
     return (
       <>
         <p>
-          In {tools[id].name}'s settings, add a custom connector with this name
-          and address.
+          {t("ui.agents.toolPicker.addConnector", {
+            tool: `\u2068${tools[id].name}\u2069`,
+          })}
         </p>
-        <CopyValue label="Copy name" value={`Lorebay · ${organizationSlug}`} />
-        <CopyValue label="Copy address" value={agentAddress} />
+        <CopyValue
+          label={t("ui.agents.toolPicker.copyName")}
+          value={`Lorebay · ${organizationSlug}`}
+        />
+        <CopyValue
+          label={t("ui.agents.toolPicker.copyAddress")}
+          value={agentAddress}
+        />
         {skill}
       </>
     );
@@ -478,17 +515,26 @@ function ConnectionDetails({
   if (id === "other") {
     return (
       <>
-        <p>Lorebay's address for agents:</p>
-        <CopyValue label="Copy address" value={agentAddress} />
+        <p>
+          {t("ui.agents.toolPicker.lorebaysAddressForAgents", {
+            brand: t("brand"),
+          })}
+        </p>
+        <CopyValue
+          label={t("ui.agents.toolPicker.copyAddress")}
+          value={agentAddress}
+        />
         <div className={styles.detailsLinks}>
           {skill}
           {signInHref && (
             <Link className={styles.textAction} href={signInHref}>
-              How it signs in ›
+              {t("ui.agents.toolPicker.howItSignsIn")}
             </Link>
           )}
         </div>
-        <p className={styles.connectionStatus}>Not connected yet</p>
+        <p className={styles.connectionStatus}>
+          {t("ui.agents.toolPicker.notConnectedYet")}
+        </p>
       </>
     );
   }
@@ -500,13 +546,13 @@ function ConnectionDetails({
         <CommandCopy value={commands[id]} />
         <span>
           {plugin
-            ? "installs Lorebay's plugin"
-            : "adds Lorebay's address for agents"}
+            ? t("ui.agents.toolPicker.installsPlugin", { brand: t("brand") })
+            : t("ui.agents.toolPicker.addsAddress", { brand: t("brand") })}
         </span>
       </div>
       {plugin && pluginCommandsHref && (
         <Link className={styles.textAction} href={pluginCommandsHref}>
-          Plugin commands ›
+          {t("ui.agents.toolPicker.pluginCommands")}
         </Link>
       )}
     </>
@@ -534,6 +580,7 @@ function CopyValue({ value, label }: { value: string; label: string }) {
 }
 
 function CommandCopy({ value }: { value?: string }) {
+  const t = useTranslations();
   const [feedback, setFeedback] = useState<"success" | "error">();
   const [manualAttempt, setManualAttempt] = useState(0);
   useEffect(() => {
@@ -565,22 +612,22 @@ function CommandCopy({ value }: { value?: string }) {
         type="button"
         leadingIcon={Copy}
         disabled={!value}
-        successLabel="Copied"
+        successLabel={t("ui.agents.toolPicker.copied")}
         successful={feedback === "success"}
         onClick={() => {
           void copy();
         }}
       >
-        Copy the command
+        {t("ui.agents.toolPicker.copyTheCommand")}
       </Button>
       <span className={styles.copyFeedback} role="status">
-        {feedback === "success" ? "Copied" : ""}
+        {feedback === "success" ? t("ui.agents.toolPicker.copied") : ""}
       </span>
       {manual && (
         <ManualCopy
           key={manualAttempt}
           value={manual}
-          label="Command to copy by hand"
+          label={t("ui.agents.toolPicker.commandToCopyByHand")}
         />
       )}
     </>

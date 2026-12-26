@@ -56,6 +56,8 @@ pub(super) struct StartRequest {
 struct FileRef {
     id: String,
     key: String,
+    #[schema(required = true)]
+    short_link: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -81,6 +83,8 @@ pub(super) struct FileAnswer {
     outcome: WriteOutcome,
     id: String,
     key: String,
+    #[schema(required = true)]
+    short_link: Option<String>,
     name: String,
     description: String,
     role: ApiAgentFileRole,
@@ -117,6 +121,7 @@ impl TryFrom<AgentFileStore> for StoreAnswer {
             file: FileRef {
                 id: store.file_id,
                 key: store.key,
+                short_link: store.short_link,
             },
             id: store.id,
             version: store.version,
@@ -139,6 +144,7 @@ impl TryFrom<AgentFileCompleted> for FileAnswer {
             outcome: WriteOutcome::Done,
             id: file.id,
             key: file.key,
+            short_link: file.short_link,
             name: file.file_name.ok_or_else(missing)?,
             description: file.summary.ok_or_else(missing)?,
             role: file.role.ok_or_else(missing)?.into(),

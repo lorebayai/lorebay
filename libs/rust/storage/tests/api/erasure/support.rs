@@ -509,7 +509,7 @@ pub async fn write_tx(db: &DatabaseConnection) -> DatabaseTransaction {
     .unwrap()
 }
 
-pub async fn database_now(db: &DatabaseConnection) -> SystemTime {
+pub async fn database_now(db: &impl ConnectionTrait) -> SystemTime {
     let row = db
         .query_one(Query::select().expr_as(Expr::current_timestamp(), Alias::new("now")))
         .await

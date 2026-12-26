@@ -31,7 +31,7 @@ use uuid::Uuid;
 
 use super::super::helpers::{
     AuthHarness, InMemoryAccountMap, KeySource, RecordingAccountStore, TestDatabase, agent_sign_in,
-    auth_router, cli_sign_in, default_bases, load_users_into, token,
+    auth_router, cli_sign_in, create_password_account, default_bases, load_users_into, token,
 };
 use super::identity_fixture::{FakeHostedStore, FakeIssuer, IssuerGuard, TestSigningKey};
 use super::keys::CapturingKeys;
@@ -117,33 +117,10 @@ impl IdentityDriver {
             .build();
         let files = tempfile::tempdir()?;
         let mut driver = Self::base(db, store.clone(), (config, sign_in), files, None).await?;
-        let state = driver.state();
-        let rule = &state.settings.password;
-        store
-            .bind(
-                state.database.clone(),
-                &state.config,
-                rule,
-                state.clock.clone(),
-            )
-            .await?;
-        let library = Arc::new(state.library.clone());
-        store.bind_library(&library)?;
-        let parts =
-            Arc::get_mut(&mut driver.harness.parts).context("harness parts already shared")?;
-        parts.insert(library);
+        driver.harness.bind_database_accounts(&store).await?;
         driver.password = password.to_owned();
         for username in ["alice", "bob"] {
-            store
-                .create(
-                    None,
-                    NewAccount::builder()
-                        .username(username)
-                        .email(None)
-                        .password(Some(Secret::from(password.to_owned())))
-                        .build(),
-                )
-                .await?;
+            create_password_account(store.as_ref(), username, password).await?;
         }
         driver.events.take();
         driver.harness.take_records();

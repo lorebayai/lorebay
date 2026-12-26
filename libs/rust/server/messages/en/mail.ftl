@@ -1,3 +1,25 @@
 # The mail lorebay-server words.
 
 server-confirm-link-reason = Lorebay always sends confirm links. You're receiving this email because someone asked to confirm joining an org with this address; ignore it if that wasn't you.
+
+# A relay copy's entry where the decision has no words.
+server-relay-decision-recorded = Decision recorded
+
+# A summary email's rows for the requests waiting on the reader.
+server-digest-row-title = { $title }
+server-digest-row-keyed-title = { $key } { $title }
+server-digest-row-open = Open { $title }
+# A row's line: who asks what, with their words where they wrote any.
+server-digest-row-join = { $asker } asks to join
+server-digest-row-ask = { $asker } asks
+server-digest-row-ask-quoted = { $asker } asks: "{ $words }"
+server-digest-row-approve = { $asker } asks to approve
+server-digest-row-approve-quoted = { $asker } asks to approve: "{ $words }"
+server-digest-row-confirm = { $asker } asks to confirm
+server-digest-row-confirm-quoted = { $asker } asks to confirm: "{ $words }"
+server-digest-row-propose = { $asker } proposes a change
+server-digest-row-propose-quoted = { $asker } proposes: "{ $words }"
+server-digest-row-deliver = { $asker } delivered result v{ $version }
+server-digest-row-deliver-quoted = { $asker } delivered result v{ $version }: "{ $words }"
+# The summary's preview line where its first row has words.
+server-digest-row-preview = { $asker }: "{ $words }"
