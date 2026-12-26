@@ -1877,6 +1877,7 @@ pub(super) async fn change_result(
                 .next(Some(text.to_owned()))
                 .build(),
         )?),
+        goal: None,
     };
     let changed = fixture
         .state
@@ -2500,6 +2501,7 @@ async fn draft_and_ask_questions(
         title: None,
         state: None,
         result: Some(draft),
+        goal: None,
     };
     fixture
         .state

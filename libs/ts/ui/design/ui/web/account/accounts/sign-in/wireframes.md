@@ -10,6 +10,9 @@ link to a page behind sign-in opens first. Signing in or switching to
 where the account store offers it. An unconfirmed address sees Confirm your
 email first with Send it again.
 
+When provider buttons are offered, `‹newAccountNotice›` holds an optional
+line about creating an account directly above them.
+
 Where the account store checks passwords, the field reads Email and takes an
 email alone. A browser whose sign-in ended opens here with “This browser's
 sign-in ended. Sign in again.” and keeps the destination. A refusal empties
