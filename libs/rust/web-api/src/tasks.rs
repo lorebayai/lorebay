@@ -2416,14 +2416,23 @@ struct TaskConsumerResponse {
     sponsor: Option<PersonRef>,
 }
 
+impl TaskConsumerResponse {
+    fn new(agent: AgentIdentity, mark: Option<Box<AgentMark>>) -> Self {
+        Self {
+            id: agent.id,
+            name: agent.name,
+            sponsor: mark.map(|mark| mark.sponsor),
+        }
+    }
+}
+
 impl TryFrom<TaskRead> for TaskResponse {
     type Error = ApiProblem;
 
     fn try_from(read: TaskRead) -> Result<Self, Self::Error> {
         let task = read.task;
-        let flags = task.flags.clone();
         let mut summary = TaskSummary::from(task.clone());
-        summary.flags = flags;
+        summary.flags.clone_from(&task.flags);
         let page = read.outline.map(api_page).transpose()?;
         let preview = read.preview.map(TryInto::try_into).transpose()?;
         let (state_changed_agent_vendor, state_changed_agent_sponsor) =
@@ -2446,11 +2455,10 @@ impl TryFrom<TaskRead> for TaskResponse {
             )
             .result_version(task.result_version)
             .verdicts(api_items(task.verdicts)?)
-            .used_by(task.used_by.map(|agent| TaskConsumerResponse {
-                id: agent.id,
-                name: agent.name,
-                sponsor: task.used_by_mark.map(|mark| mark.sponsor),
-            }))
+            .used_by(
+                task.used_by
+                    .map(|agent| TaskConsumerResponse::new(agent, task.used_by_mark)),
+            )
             .return_reason(task.return_reason)
             .return_tag(task.return_tag.map(Into::into))
             .failure(task.failure.clone().map(TaskFailureResponse::from))

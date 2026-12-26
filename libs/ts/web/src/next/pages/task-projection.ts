@@ -840,13 +840,14 @@ export function requester(
     asker,
     requester_agent_name: name,
   }: Pick<TaskRequestDetail, "asker" | "requester_agent_name">,
-  agent: { name: string; harness?: string },
+  agent: { name: string; bareName?: string; harness?: string },
   formerMember = "Former member",
-): { name: string; harness?: string } {
+): { name: string; bareName?: string; harness?: string } {
   if (asker?.kind === "person") return { name: asker.name ?? formerMember };
   return name
     ? {
         name: agentName(t, name, asker?.sponsor, reader),
+        bareName: name,
         harness: asker?.vendor?.name,
       }
     : agent;
@@ -866,7 +867,11 @@ function waitingAsk(
   const isReader = Boolean(reader && request.waits_on?.id === reader);
   const { words } = request;
   const agent = taskAgent(task);
-  const { name: who, harness } = requester(
+  const {
+    name: who,
+    bareName,
+    harness,
+  } = requester(
     t,
     reader,
     request,
@@ -874,6 +879,7 @@ function waitingAsk(
       name: agent.name
         ? agentName(t, agent.name, agent.sponsor, reader)
         : task.person,
+      bareName: agent.name ?? undefined,
       harness: agent.harness,
     },
     t("web.tasks.taskPage.formerMember"),
@@ -901,6 +907,7 @@ function waitingAsk(
       canDecide: isReader && version !== undefined,
       blocking: waitingItem.blocking,
       who,
+      bareName,
       harness,
       verb: t("web.tasks.taskPage.askedVerb"),
       age: askedAge,

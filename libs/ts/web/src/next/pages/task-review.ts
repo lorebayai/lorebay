@@ -4,7 +4,6 @@ import type { Translate } from "@lorebay/ui/messages";
 import type {
   TaskDeclineReason,
   TaskDetail,
-  TaskSummary,
   TaskResult,
   TaskResultVersion,
   TaskReturnTag,
@@ -22,6 +21,7 @@ import {
   type TaskClock,
   type TaskSpaceAccess,
 } from "./task-projection";
+import { taskAgent } from "./tasks-data";
 
 export function returnTagLabel(t: Translate, tag: TaskReturnTag): string {
   return t("web.tasks.taskReview.returnTag", { tag });
@@ -64,23 +64,6 @@ export function standingVerdict(
     );
 }
 
-/** The agent that has the task, or else the one that planned it. */
-export function latestAgent(task: TaskSummary) {
-  return task.agent_name === null
-    ? {
-        id: task.planner_agent_id,
-        name: task.planner_agent_name,
-        sponsor: task.planner_agent_sponsor,
-        harness: task.planner_agent_vendor?.name,
-      }
-    : {
-        id: task.agent_id,
-        name: task.agent_name,
-        sponsor: task.agent_sponsor,
-        harness: task.agent_vendor?.name,
-      };
-}
-
 export function returnedSponsorAsk(
   t: Translate,
   task: TaskDetail,
@@ -97,7 +80,7 @@ export function returnedSponsorAsk(
     !isSponsor
   )
     return undefined;
-  const { name: agent, harness } = latestAgent(task);
+  const { name: agent, harness } = taskAgent(task);
   const target = taskHref ? `${task.key}: ${taskHref}` : task.key;
   const tagKey = task.return_tag ?? standing?.tag;
   const tag = tagKey ? returnTagLabel(t, tagKey) : undefined;
@@ -312,7 +295,7 @@ export function projectCompletedReview(
 ): CompletedReviewProjection {
   const version = selected ? selected.version : task.result_version;
   const attempt = selected ? selected.version : task.attempt;
-  const latest = latestAgent(task);
+  const latest = taskAgent(task);
   const name = selected ? selected.agent_name : latest.name;
   const sponsor = selected ? selected.agent_sponsor : latest.sponsor;
   const maker = name ? agentName(t, name, sponsor, reader) : task.person;

@@ -37,7 +37,6 @@ import {
   type TasksListAddress,
 } from "../../views/spaces/tasks/tasks-list/tasks-list-view";
 import {
-  taskAgent,
   taskRow,
   tasksQuery,
   viewGroup,
@@ -139,8 +138,11 @@ function taskFilters(
     string,
     { name: string; sponsor?: { id: string; name: string } }
   >();
-  for (const row of rows) {
-    const { id, name, sponsor } = taskAgent(row);
+  for (const {
+    agent_id: id,
+    agent_name: name,
+    agent_sponsor: sponsor,
+  } of rows) {
     if (id && name) agents.set(id, { name, sponsor });
   }
   return [

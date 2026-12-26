@@ -174,7 +174,8 @@ function knowledgeBatch(
       ? {
           kind: "agent" as const,
           id: row.asker.id,
-          name: row.asker.name,
+          name: request.askerLabel ?? request.asker,
+          bareName: row.asker.name,
           harness: row.asker.vendor?.name,
         }
       : {

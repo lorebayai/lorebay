@@ -221,6 +221,7 @@ export interface Ask {
   /** False for an open question or request that does not block its task. */
   blocking?: boolean;
   who: string;
+  bareName?: string;
   harness?: string;
   /** Shown instead of `who`, whose mark it keeps. */
   name?: string;

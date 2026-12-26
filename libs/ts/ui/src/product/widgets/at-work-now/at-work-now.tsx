@@ -238,21 +238,23 @@ function WorkRow({
                 presentation={onOpen ? "nested" : undefined}
               />
             )}
-            {!compact && agent.sponsor && (
-              <Avatar
-                size="xs"
-                className={styles.sponsor}
-                role="img"
-                aria-label={t("ui.widgets.atWorkNow.sponsoredBy", {
-                  name: isolate(agent.sponsor.name),
-                })}
-                title={agent.sponsor.name}
-              >
-                <AvatarFallback>
-                  {Array.from(agent.sponsor.name)[0]}
-                </AvatarFallback>
-              </Avatar>
-            )}
+            {!compact &&
+              agent.sponsor &&
+              (!agent.bareName || agent.name === agent.bareName) && (
+                <Avatar
+                  size="xs"
+                  className={styles.sponsor}
+                  role="img"
+                  aria-label={t("ui.widgets.atWorkNow.sponsoredBy", {
+                    name: isolate(agent.sponsor.name),
+                  })}
+                  title={agent.sponsor.name}
+                >
+                  <AvatarFallback>
+                    {Array.from(agent.sponsor.name)[0]}
+                  </AvatarFallback>
+                </Avatar>
+              )}
           </span>
           {!compact && namesGoal && (
             <span className={styles.goal}>{goalOf(record, t)}</span>

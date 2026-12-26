@@ -3260,8 +3260,8 @@ async fn check_joined_agent_line(fixture: &Fixture) {
     let agent = harbor.agent_id().unwrap();
     index_feed(fixture, 1, |record| record.id == agent).await;
 
-    let others = feed_texts(fixture, &fixture.person).await;
-    let own = feed_texts(fixture, &sam).await;
+    let others = feed_actor_texts(fixture, &fixture.person).await;
+    let own = feed_actor_texts(fixture, &sam).await;
 
     let named = "sam's Harbor joined".to_owned();
     assert!(others.contains(&named), "{others:?}");
@@ -3284,8 +3284,8 @@ async fn check_folded_agent_line(fixture: &Fixture) {
         .unwrap();
     index_feed(fixture, 2, |record| record.kind == "task").await;
 
-    let others = feed_texts(fixture, &fixture.person).await;
-    let own = feed_texts(fixture, &sam).await;
+    let others = feed_actor_texts(fixture, &fixture.person).await;
+    let own = feed_actor_texts(fixture, &sam).await;
 
     let named = "sam's Harbor · 2 changes".to_owned();
     assert!(others.contains(&named), "{others:?}");
@@ -3315,14 +3315,23 @@ async fn index_feed(fixture: &Fixture, minimum: usize, wanted: impl Fn(&RecordRe
         .unwrap();
 }
 
-async fn feed_texts(fixture: &Fixture, reader: &Caller) -> Vec<String> {
+async fn feed_actor_texts(fixture: &Fixture, reader: &Caller) -> Vec<String> {
     let filters = FeedFilters::default();
     let position = FeedPosition::default();
-    let page = list_feed(&fixture.state, reader, "team", filters, position)
-        .await
-        .unwrap();
+    let page = list_feed(
+        &fixture.state,
+        &browser_caller(reader),
+        "team",
+        filters,
+        position,
+    )
+    .await
+    .unwrap();
     let lines = page.items.into_iter().flat_map(|card| card.lines);
-    lines.map(|line| line.text).collect()
+    lines
+        .filter(|line| line.text_names_actor == Some(true))
+        .map(|line| line.text)
+        .collect()
 }
 
 struct SharedChannelResolver;
@@ -4356,20 +4365,31 @@ impl CallerResolver for FeedVendor {
 async fn feed_goal_finding_names_verifier_agent_and_removed_agent() {
     let scenario = async |f: &Fixture| {
         let (goal, scout, state) = feed_verifier_finding(f).await;
-        let page = read_feed(f, &state, goal_filter(&goal.key)).await;
-        let texts = flat_lines(&page.items[0].lines)
+        let reader = browser_caller(&f.person);
+        let read = async || {
+            list_feed(
+                &state,
+                &reader,
+                "team",
+                goal_filter(&goal.key),
+                FeedPosition::default(),
+            )
+            .await
+            .unwrap()
+        };
+        let page = read().await;
+        let line = flat_lines(&page.items[0].lines)
             .into_iter()
-            .filter(|line| line.counts.contains_key("check_changed"))
-            .map(|line| line.text.as_str())
-            .collect::<Vec<_>>();
-        assert_eq!(texts.len(), 1);
+            .find(|line| line.counts.contains_key("check_changed"))
+            .unwrap();
         assert!(
-            texts[0].contains("bob's Scout (Codex) checked this"),
-            "{texts:?}"
+            line.text.contains("bob's Scout (Codex) checked this"),
+            "{line:?}"
         );
+        assert_eq!(line.text_names_actor, Some(true));
         let event = request_event(f, &goal.id.to_string(), "finding.added").await;
         remove_feed_words(f, &event, ScopeKind::Record, scout.agent_id().unwrap()).await;
-        let page = read_feed(f, &state, goal_filter(&goal.key)).await;
+        let page = read().await;
         let lines = flat_lines(&page.items[0].lines);
         let removed = lines
             .iter()
@@ -4381,6 +4401,7 @@ async fn feed_goal_finding_names_verifier_agent_and_removed_agent() {
             removed.text
         );
         assert!(!removed.text.contains("bob"));
+        assert_eq!(removed.text_names_actor, None);
     };
     with_postgres(scenario).await;
     with_sqlite(async |f, _| scenario(f).await).await;

@@ -74,6 +74,7 @@ const feedLine = z.object({
     })
     .nullable(),
   text: z.string(),
+  text_names_actor: z.boolean().optional(),
   at: z.string(),
   records: z.array(feedRecord),
   counts: z.record(z.string(), count),
@@ -110,9 +111,10 @@ export type FeedCard = z.output<typeof feedCard>;
 export function feedSentenceNamesActor(line: FeedCard["lines"][number]) {
   const { actor } = line;
   return (
-    actor?.kind === "agent" &&
-    line.kind === "people" &&
-    line.records.some(({ kind, id }) => kind === "agent" && id === actor.id)
+    line.text_names_actor ??
+    (actor?.kind === "agent" &&
+      line.kind === "people" &&
+      line.records.some(({ kind, id }) => kind === "agent" && id === actor.id))
   );
 }
 

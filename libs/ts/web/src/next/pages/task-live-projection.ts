@@ -617,12 +617,7 @@ export function namedAgents(
     agents.flatMap(({ name, sponsor }) => {
       if (!name) return [];
       const label = agentName(t, name, sponsor, reader);
-      return [
-        [
-          label,
-          { name: label, initials: Array.from(name)[0], tint: 1 as const },
-        ],
-      ];
+      return [[label, { name: label, bareName: name, tint: 1 as const }]];
     }),
   );
 }

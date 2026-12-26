@@ -619,13 +619,15 @@ export function projectFocusedRequest(
   }
 
   const key = req.key ?? undefined;
+  const asker = bareName ?? requesterName;
   const request: Request = {
     id: key ?? req.id,
     kind,
-    asker: requesterName,
+    asker,
+    askerLabel: requesterName,
     askerHarness: harness,
     askerSponsor:
-      req.requester_agent_id && req.requested_by !== requesterName
+      req.requester_agent_id && req.requested_by !== asker
         ? req.requested_by
         : undefined,
     age,

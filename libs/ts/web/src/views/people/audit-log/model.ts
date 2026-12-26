@@ -74,6 +74,14 @@ export function personName(t: Translate, { name, former }: AuditPerson) {
     : isolate(t, name);
 }
 
+function auditAgentName(t: Translate, agent: AuditAgent, reader?: string) {
+  const { sponsor } = agent;
+  const name = agentName(t, peopleText(t, agent.name), sponsor, reader);
+  return sponsor.former || !sponsor.name
+    ? t("web.audit.identity.formerSponsor", { name: isolate(t, name) })
+    : name;
+}
+
 function actorPerson(actor: AuditActorRecord) {
   switch (actor.kind) {
     case "person":
@@ -100,12 +108,7 @@ export function auditActor(
       };
     case "agent":
       return {
-        name: agentName(
-          t,
-          peopleText(t, actor.agent.name),
-          actor.agent.sponsor,
-          reader,
-        ),
+        name: auditAgentName(t, actor.agent, reader),
         initials: initials(actor.agent.name, 1),
         agent: true,
         harness: actor.agent.harness && peopleText(t, actor.agent.harness),
@@ -121,11 +124,7 @@ export function auditActor(
   }
 }
 
-export function auditActorText(
-  t: Translate,
-  actor: AuditActorRecord,
-  reader?: string,
-) {
+export function auditActorText(t: Translate, actor: AuditActorRecord) {
   switch (actor.kind) {
     case "token":
       return t("web.audit.identity.tokenActor", {
@@ -133,7 +132,7 @@ export function auditActorText(
         token: isolate(t, actor.token.name),
       });
     default:
-      return auditActor(t, actor, reader).name;
+      return auditActor(t, actor).name;
   }
 }
 
@@ -146,7 +145,7 @@ export function auditTarget(
     case "person":
       return personName(t, target.person);
     case "agent":
-      return agentName(t, target.agent.name, target.agent.sponsor, reader);
+      return auditAgentName(t, target.agent, reader);
     case "object":
       return isolate(t, target.label);
   }

@@ -14,6 +14,7 @@ const tileTones = { 1: "tint-1", 2: "tint-2", 3: "tint-3" } as const;
 
 export type RoadActor = {
   name: string;
+  bareName?: string;
   initials?: string;
   avatar?: string;
   harness?: string;
@@ -27,7 +28,8 @@ export function RecordMark({
   actor: RoadActor;
   size?: "xs" | "sm" | "md" | "lg";
 }) {
-  const initials = actor.initials ?? Array.from(actor.name)[0];
+  const initials =
+    actor.initials ?? Array.from(actor.bareName ?? actor.name)[0];
   return actor.harness || actor.tint ? (
     <Tile
       className={styles.tile}
@@ -48,7 +50,7 @@ export function RecordHarness({ actor }: { actor: RoadActor }) {
     <HarnessLogo
       className={styles.harness}
       harness={actor.harness}
-      namedBy={actor.name}
+      namedBy={actor.bareName ?? actor.name}
       presentation="nested"
     />
   ) : null;
@@ -67,7 +69,9 @@ export function CanvasActorTile({
     <Tile
       className={styles.tile}
       style={{ "--actor-edge": `${String(size)}px` } as CSSProperties}
-      letter={Array.from(actor.name)[0] ?? ""}
+      letter={
+        Array.from(actor.initials ?? actor.bareName ?? actor.name)[0] ?? ""
+      }
       label={announce ? actor.name : undefined}
       tone={tileTones[actor.tint ?? 1]}
     />
