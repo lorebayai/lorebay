@@ -51,6 +51,7 @@ export interface FileListRowProps {
   phone?: boolean;
   action?: { label: string; icon: LucideIcon; onSelect: () => void };
   secondaryLink?: { label: string; href: string };
+  selected?: boolean;
   onOpen?: () => void;
 }
 
@@ -66,6 +67,7 @@ export function FileListRow({
   phone,
   action,
   secondaryLink,
+  selected,
   onOpen,
 }: FileListRowProps) {
   const t = useTranslations();
@@ -99,6 +101,7 @@ export function FileListRow({
     <li
       className={css.item}
       data-file={id}
+      data-selected={selected || undefined}
       data-phone={phone || undefined}
       data-openable={Boolean(onOpen) || undefined}
       data-action={Boolean(action && !secondaryLink) || undefined}
@@ -110,6 +113,7 @@ export function FileListRow({
           type="button"
           className={css.open}
           data-open-file={id}
+          aria-current={selected ? "true" : undefined}
           aria-labelledby={hasMeta ? `${words} ${facts}` : words}
           aria-keyshortcuts={action ? "Shift+F10" : undefined}
           onClick={onOpen}
