@@ -24,8 +24,8 @@ use crate::domain::people_admin::{
 };
 use crate::domain::stored::stored_id;
 use crate::problem::{
-    ACCESS_ROLE_NOT_ALLOWED, AuthProblem, api_time, confirm_removal_message, internal,
-    name_or_role_message, not_found, org_role_field_message, person_only, person_problem,
+    ACCESS_ROLE_NOT_ALLOWED, AuthProblem, api_time, confirm_removal_message, field_problem,
+    internal, name_or_role_message, not_found, org_role_field_message, person_only, person_problem,
     personal_namespace_role_message, read_json, refused, tenant_problem,
 };
 use crate::{AuthState, OrgPersonError, OrgRole, messages};
@@ -145,20 +145,27 @@ pub(crate) struct RemovePersonRequest {
     params(
         ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("person" = String, Path, description = "The person's ID"),
-        ("Idempotency-Key" = Option<String>, Header, nullable = false, description = "UUIDv7 for retrying the same removal"),
+        ("Idempotency-Key" = Option<String>, Header, nullable = false, description = "UUIDv7 for retrying the same removal; required when the server asks for a fresh sign-in"),
     ),
     request_body = Option<RemovePersonRequest>,
     responses(
-        (status = 200, body = OutcomeResponse),
+        (
+            status = 200,
+            body = OutcomeResponse,
+            headers(
+                ("Lorebay-Namespace-Id" = String, description = "The resolved namespace ID"),
+                ("Lorebay-Person-Id" = String, description = "The removed person's ID"),
+            ),
+        ),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "access.role_not_allowed; caller.person_only; session.fresh_sign_in_required; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 409, description = "goal.owner_required; person.users_file; tenant.personal_namespace; a refusal's own code, for a conflict", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 422, description = "validation.failed includes a preview when confirmation is missing; idempotency.key_expired; idempotency.key_reused", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed includes a preview when confirmation is missing, or names Idempotency-Key when required; idempotency.key_expired; idempotency.key_reused", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 500, description = "server.internal. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 503, description = "server.timeout; idempotency.in_progress. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
@@ -177,6 +184,8 @@ pub(crate) async fn remove(
         .map_err(tenant_problem)?;
     let caller = caller.person().map_err(|_| person_only())?;
     let person_id = stored_id(&path.person).ok_or_else(not_found)?;
+    let namespace_id = namespace.id.clone();
+    let person_id_str = person_id.to_string();
     let body = read_remove_person_request(request, &state).await?;
     let target = PeopleTarget::builder()
         .namespace(namespace)
@@ -184,10 +193,28 @@ pub(crate) async fn remove(
         .key(key)
         .build();
     match people_admin::remove_person(&state, caller, target, body.confirm).await {
-        Ok(status) => Ok((status, Json(OutcomeResponse::done())).into_response()),
+        Ok(status) => Ok(removal_done_response(status, &namespace_id, &person_id_str)),
         Err(PeopleError::ConfirmPreview(preview)) => Ok(confirmation_response(*preview)),
         Err(error) => Err(people_problem(error)),
     }
+}
+
+fn removal_done_response(status: StatusCode, namespace_id: &str, person_id: &str) -> Response {
+    let Ok(ns_header) = HeaderValue::from_str(namespace_id) else {
+        return ProblemResponse::from(server_internal()).into_response();
+    };
+    let Ok(person_header) = HeaderValue::from_str(person_id) else {
+        return ProblemResponse::from(server_internal()).into_response();
+    };
+    (
+        status,
+        [
+            ("Lorebay-Namespace-Id", ns_header),
+            ("Lorebay-Person-Id", person_header),
+        ],
+        Json(OutcomeResponse::done()),
+    )
+        .into_response()
 }
 
 async fn read_remove_person_request(
@@ -488,6 +515,10 @@ fn people_problem(error: PeopleError) -> ProblemResponse {
         PeopleError::ConfirmPreview(_) => server_internal().into(),
         PeopleError::Caller(CallerError::PersonRequired) => person_only(),
         PeopleError::Caller(CallerError::Refused(refusal)) => refused(refusal),
+        PeopleError::Caller(
+            error @ (CallerError::FreshSignInRequired { .. }
+            | CallerError::CliConfirmationReplaced { .. }),
+        ) => AuthProblem::from(error).into_problem().into(),
         PeopleError::Caller(other) => internal(&other, "people write"),
         PeopleError::Database(error) => internal(&error, "people write"),
         PeopleError::Idempotency(IdempotencyError::Database(error)) => {
@@ -495,6 +526,9 @@ fn people_problem(error: PeopleError) -> ProblemResponse {
         }
         PeopleError::Idempotency(error) => error.into(),
         PeopleError::Internal(error) => internal(error.as_ref(), "people write"),
+        PeopleError::MissingKey => {
+            field_problem("Idempotency-Key", "required", error.message()).into()
+        }
         PeopleError::NotFound => not_found(),
         PeopleError::Person(error) => person_problem(error),
         PeopleError::PersonalNamespace { .. } => Problem::builder()

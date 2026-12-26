@@ -303,6 +303,28 @@ impl FreshCaller {
     }
 }
 
+pub(crate) fn cli_freshness_from_row(
+    parts: FreshParts<'_>,
+    caller: &FreshCaller,
+    row: Option<&person_sign_in::Model>,
+    ask: FreshAsk<'_>,
+) -> anyhow::Result<Freshness> {
+    let Some(row) = row else {
+        return Ok(Freshness::stale(None));
+    };
+    let now = DateTime::<Utc>::from(parts.clock.now());
+    if !cli_sign_in_is_live(row, now.timestamp_millis(), parts.limits.cli_idle) {
+        return Ok(Freshness::stale(None));
+    }
+    action_freshness(
+        parts,
+        caller,
+        ask,
+        row.fresh_challenge.clone(),
+        now.timestamp(),
+    )
+}
+
 pub(crate) async fn freshness(
     parts: FreshParts<'_>,
     transaction: &DatabaseTransaction,
@@ -311,14 +333,8 @@ pub(crate) async fn freshness(
     lock: bool,
 ) -> anyhow::Result<Freshness> {
     if matches!(caller.sign_in, FreshSignIn::Cli(_)) {
-        let Some(row) = caller.cli_sign_in(transaction, lock).await? else {
-            return Ok(Freshness::stale(None));
-        };
-        let now = DateTime::<Utc>::from(parts.clock.now());
-        if !cli_sign_in_is_live(&row, now.timestamp_millis(), parts.limits.cli_idle) {
-            return Ok(Freshness::stale(None));
-        }
-        return action_freshness(parts, caller, ask, row.fresh_challenge, now.timestamp());
+        let row = caller.cli_sign_in(transaction, lock).await?;
+        return cli_freshness_from_row(parts, caller, row.as_ref(), ask);
     }
     let Some(row) = caller.browser_session(transaction, lock).await? else {
         return Ok(Freshness::stale(None));
