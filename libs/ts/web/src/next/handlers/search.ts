@@ -6,21 +6,19 @@ import { liveSlug } from "../../live/scope";
 import { call, WebApiError } from "../../server/caller";
 import { readDiscovery } from "../../server/discovery";
 import { frameAvailability } from "../../server/frame-counts";
-import { readNamespaces } from "../../server/namespace";
 import { requestLocale } from "../../server/request-locale";
 import { browserRead } from "./browser-read";
 import { busyResponse, emptyResponse } from "./response";
 
 const querySchema = z.object({
   namespace: liveSlug,
-  namespace_id: z.uuid().optional(),
   space: z.uuid().optional(),
   q: z.string().trim().min(1).max(200),
 });
 
 async function search(
   request: Request,
-  { namespace, namespace_id, space, q }: z.output<typeof querySchema>,
+  { namespace, space, q }: z.output<typeof querySchema>,
 ) {
   try {
     const record = await call(getNamespace, { namespace });
@@ -40,15 +38,6 @@ async function search(
     if (!(error instanceof WebApiError)) throw error;
     const busy = busyResponse(error);
     if (busy) return busy;
-    // A rename leaves the page's address behind while the viewer still belongs to the org.
-    if (
-      namespace_id &&
-      error.code === "not_found.generic" &&
-      (await readNamespaces()).some(
-        ({ id, slug }) => id === namespace_id && slug !== namespace,
-      )
-    )
-      return emptyResponse(204);
     throw error;
   }
 }

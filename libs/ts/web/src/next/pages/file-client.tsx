@@ -200,8 +200,8 @@ export function FileClient({
   const { scene, webBase, readAt } = props;
   const url = new URL(`${webBase.replace(/\/+$/u, "")}/web/file-detail`);
   url.search = new URLSearchParams({
-    namespace: scene.namespace,
-    space: scene.spaceSlug,
+    namespace: scene.navigation.namespaceId ?? scene.namespace,
+    space: scene.spaceId,
     file: filePath,
     ...(version && { v: version }),
   }).toString();

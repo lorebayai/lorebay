@@ -167,7 +167,6 @@ function finalizeWork(summary: WorkSummary) {
 
 export function useAgentDisconnect({
   namespaceId,
-  namespaceSlug,
   namespaceName,
   viewerId,
   readUnfilteredAll,
@@ -175,7 +174,6 @@ export function useAgentDisconnect({
   onReceipt,
 }: {
   namespaceId: string;
-  namespaceSlug: string;
   namespaceName: string;
   viewerId: string;
   readUnfilteredAll?: () => Promise<ListedAgent[]>;
@@ -209,7 +207,7 @@ export function useAgentDisconnect({
         : "Couldn’t disconnect. Try again.";
       const send = (confirm: boolean, idempotencyKey: string) => {
         const input = {
-          namespace: namespaceSlug,
+          namespace: namespaceId,
           agent: target.id,
           confirm,
           idempotencyKey,
@@ -294,7 +292,7 @@ export function useAgentDisconnect({
         busy.current = false;
       }
     },
-    [close, namespaceId, namespaceName, namespaceSlug, onReceipt, reloadRoster],
+    [close, namespaceId, namespaceName, onReceipt, reloadRoster],
   );
 
   const openAll = useCallback(async () => {
@@ -320,7 +318,7 @@ export function useAgentDisconnect({
       const previews = await runPool(liveTargets, 5, async (target) => {
         const result = await networkResult(() =>
           disconnectAgentAction({
-            namespace: namespaceSlug,
+            namespace: namespaceId,
             agent: target.id,
             confirm: false,
             idempotencyKey: newIdempotencyKey(),
@@ -396,7 +394,7 @@ export function useAgentDisconnect({
             const outcomes = await runPool(batch, 4, async (target) => {
               const confirmed = await networkResult(() =>
                 disconnectAgentAction({
-                  namespace: namespaceSlug,
+                  namespace: namespaceId,
                   agent: target.id,
                   confirm: true,
                   idempotencyKey: target.confirmKey,
@@ -464,7 +462,6 @@ export function useAgentDisconnect({
     close,
     namespaceId,
     namespaceName,
-    namespaceSlug,
     onReceipt,
     readUnfilteredAll,
     reloadRoster,
@@ -483,7 +480,7 @@ export function useAgentDisconnect({
       try {
         const preview = await networkResult(() =>
           disconnectSignInAction({
-            namespace: namespaceSlug,
+            namespace: namespaceId,
             signIn: target.signIn.id,
             confirm: false,
             idempotencyKey: newIdempotencyKey(),
@@ -526,7 +523,7 @@ export function useAgentDisconnect({
           onConfirm: async () => {
             const confirmed = await networkResult(() =>
               disconnectSignInAction({
-                namespace: namespaceSlug,
+                namespace: namespaceId,
                 signIn: target.signIn.id,
                 confirm: true,
                 idempotencyKey: confirmKey,
@@ -565,7 +562,7 @@ export function useAgentDisconnect({
         busy.current = false;
       }
     },
-    [close, namespaceId, namespaceName, namespaceSlug, onReceipt, reloadRoster],
+    [close, namespaceId, namespaceName, onReceipt, reloadRoster],
   );
 
   return { selection, openOne, openAll, openSignIn };
@@ -641,11 +638,11 @@ function registryStops(
 }
 
 export function useRegistryDisconnect({
-  namespaceSlug,
+  namespaceId,
   viewerId,
   reloadRoster,
 }: {
-  namespaceSlug: string;
+  namespaceId: string;
   viewerId: string;
   reloadRoster: () => Promise<void>;
 }) {
@@ -665,7 +662,7 @@ export function useRegistryDisconnect({
         target,
         result: await networkResult(() =>
           disconnectAgentAction({
-            namespace: namespaceSlug,
+            namespace: namespaceId,
             agent: target.id,
             sponsor: target.sponsorId,
             confirm: false,
@@ -699,7 +696,7 @@ export function useRegistryDisconnect({
         ...(stopPrompt ? { stopPrompt } : {}),
       };
     },
-    [namespaceSlug, viewerId],
+    [namespaceId, viewerId],
   );
 
   const confirm = useCallback(
@@ -717,7 +714,7 @@ export function useRegistryDisconnect({
           confirmKeys.current.set(target.id, confirmKey);
           const confirmed = await networkResult(() =>
             disconnectAgentAction({
-              namespace: namespaceSlug,
+              namespace: namespaceId,
               agent: target.id,
               sponsor: target.sponsorId,
               confirm: true,
@@ -758,7 +755,7 @@ export function useRegistryDisconnect({
       }
       return results;
     },
-    [namespaceSlug, reloadRoster, viewerId],
+    [namespaceId, reloadRoster, viewerId],
   );
 
   return { preview, confirm };

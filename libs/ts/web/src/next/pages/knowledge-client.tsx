@@ -387,13 +387,13 @@ function KnowledgeWorkspace({
     () =>
       personalContext
         ? personalContextSource(
-            { webBase, namespace: scene.namespace, space: scene.spaceSlug },
+            { webBase, namespace: scene.namespaceId, space: scene.spaceId },
             () => {
               router.refresh();
             },
           )
         : undefined,
-    [personalContext, router, scene.namespace, scene.spaceSlug, webBase],
+    [personalContext, router, scene.namespaceId, scene.spaceId, webBase],
   );
   const [query, setQuery] = useState("");
   const [order, setOrder] = useState<KnowledgeOrder>("name");
@@ -907,8 +907,8 @@ function KnowledgeWorkspace({
               `remove|${currentEntry.id}|${String(version)}`,
             );
             const result = await removeEntryAction({
-              namespace: scene.namespace,
-              space: scene.spaceSlug,
+              namespace: scene.namespaceId,
+              space: scene.spaceId,
               entry: currentEntry.id,
               version,
               idempotencyKey: key,
@@ -953,8 +953,8 @@ function KnowledgeWorkspace({
               `restore|${currentEntry.id}|${String(from)}|${String(latestVersion)}`,
             );
             const result = await restoreEntryAction({
-              namespace: scene.namespace,
-              space: scene.spaceSlug,
+              namespace: scene.namespaceId,
+              space: scene.spaceId,
               entry: currentEntry.id,
               from,
               version: latestVersion,
@@ -1067,8 +1067,8 @@ function KnowledgeWorkspace({
           const result = submitted.creating
             ? await writeEntryAction({
                 reader,
-                namespace: scene.namespace,
-                space: scene.spaceSlug,
+                namespace: scene.namespaceId,
+                space: scene.spaceId,
                 path: writePath,
                 name: submitted.draft.name.trim(),
                 summary: submitted.draft.summary.trim(),
@@ -1078,8 +1078,8 @@ function KnowledgeWorkspace({
             : folderChanged
               ? await moveEntryAction({
                   reader,
-                  namespace: scene.namespace,
-                  space: scene.spaceSlug,
+                  namespace: scene.namespaceId,
+                  space: scene.spaceId,
                   entry: submitted.recordId,
                   targetKey: submitted.recordKey,
                   targetPath: submitted.base.path,
@@ -1092,8 +1092,8 @@ function KnowledgeWorkspace({
                 })
               : await editEntryAction({
                   reader,
-                  namespace: scene.namespace,
-                  space: scene.spaceSlug,
+                  namespace: scene.namespaceId,
+                  space: scene.spaceId,
                   entry: submitted.recordId,
                   version: submitted.version,
                   ...fieldEdits,
@@ -1388,8 +1388,8 @@ function KnowledgeWorkspace({
         `${decision.kind}|${binding.proposalUuid}|${binding.hash}|${decision.declineValue?.selectedId ?? ""}|${decision.declineValue?.text ?? ""}`,
       );
       const common = {
-        namespace: scene.namespace,
-        space: scene.spaceSlug,
+        namespace: scene.namespaceId,
+        space: scene.spaceId,
         proposal: binding.proposalUuid,
         hash: binding.hash,
         idempotencyKey: key,
@@ -1399,8 +1399,8 @@ function KnowledgeWorkspace({
           ? await approveProposalAction(common)
           : binding.dismissal === "dismiss"
             ? await dismissProposalAction({
-                namespace: scene.namespace,
-                space: scene.spaceSlug,
+                namespace: scene.namespaceId,
+                space: scene.spaceId,
                 proposal: binding.proposalUuid,
                 idempotencyKey: key,
               })
@@ -1497,7 +1497,7 @@ function KnowledgeWorkspace({
           const request = review.waitingOnViewer[proposal.id];
           return (
             request && (
-              <OpenedSignal namespace={scene.namespace} request={request} />
+              <OpenedSignal namespace={scene.namespaceId} request={request} />
             )
           );
         }}
@@ -1584,14 +1584,14 @@ function KnowledgeWorkspace({
     <>
       {currentEntry && (
         <Opening
-          namespace={scene.namespace}
-          space={scene.spaceSlug}
+          namespace={scene.namespaceId}
+          space={scene.spaceId}
           object={{ kind: "knowledge", id: currentEntry.id }}
           request={review?.focusedRequestId}
         />
       )}
       {focusedWaiting && (
-        <OpenedSignal namespace={scene.namespace} request={focusedWaiting} />
+        <OpenedSignal namespace={scene.namespaceId} request={focusedWaiting} />
       )}
       <KnowledgeView
         {...scene}

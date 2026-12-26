@@ -24,7 +24,7 @@ export async function readOverview(
   userId: string,
 ): Promise<OverviewClientProps> {
   const [layout, { frame }, timeZone, discovery, locale] = await Promise.all([
-    call(getSpaceLayout, { namespace: namespace.slug, space: space.id }),
+    call(getSpaceLayout, { namespace: namespace.id, space: space.id }),
     readFrameProjection(),
     readFrameTimeZone(),
     readDiscovery(),
@@ -45,6 +45,7 @@ export async function readOverview(
     setupCardLine: host.slots.setupCardLine?.(context),
     navigation: {
       namespace: namespace.slug,
+      namespaceId: namespace.id,
       released: [...navigation.released],
       permissions: [...namespace.permissions],
       restrictedTo: navigation.restrictedTo,

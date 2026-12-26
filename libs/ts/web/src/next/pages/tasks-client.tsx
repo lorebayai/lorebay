@@ -279,8 +279,8 @@ export function TasksClient({
     setWindow({ ...current, paging: { kind: "loading", group } });
     const url = new URL(webBase.replace(/\/+$/u, "") + "/web/tasks");
     const search = searchParams(query);
-    search.set("namespace", scene.namespace);
-    search.set("space", scene.spaceSlug);
+    search.set("namespace", scene.navigation.namespaceId ?? scene.namespace);
+    search.set("space", scene.spaceId);
     search.set("group", apiGroup);
     search.set("cursor", cursor);
     url.search = search.toString();
