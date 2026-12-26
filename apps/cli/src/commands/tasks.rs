@@ -35,6 +35,10 @@ pub(super) async fn run(command: TaskCommand, store: &Store, mode: OutputMode) -
             let (space, task) = task_named(store, space.as_deref(), &task_id).await?;
             cancel(&space, &task, &reason, yes).await
         }
+        TaskCommand::Change { space, task, goal } => {
+            let (space, task) = task_named(store, space.as_deref(), &task).await?;
+            change(&space, &task, &goal).await
+        }
         TaskCommand::Checkpoint(options) => checkpoint(store, options).await,
         TaskCommand::History { space, task, page } => {
             let (space, task) = task_named(store, space.as_deref(), &task).await?;
@@ -364,6 +368,18 @@ pub(super) async fn read(space: &Space, task: &str) -> Result<Outcome> {
 const HISTORY: &str = "history";
 const OWN: &str = "own";
 const TASKS: &str = "tasks";
+
+async fn change(space: &Space, task_id: &str, goal: &str) -> Result<Outcome> {
+    let body = Http::new()?
+        .authorized(
+            &space.session,
+            Method::PATCH,
+            &space.path(&[TASKS, task_id])?,
+            Some(&json!({ "goal": goal })),
+        )
+        .await?;
+    Ok(task_output(body))
+}
 
 async fn cancel(space: &Space, task_id: &str, reason: &str, yes: bool) -> Result<Outcome> {
     let http = Http::new()?;

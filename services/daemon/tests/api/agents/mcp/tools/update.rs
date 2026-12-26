@@ -43,7 +43,10 @@ async fn call_change_task_fails_when_arguments_are_invalid() {
         json!({"task_id":task["task_id"]}),
     )
     .await;
-    assert_eq!(empty["errors"][0]["detail"], "Provide a title or result.");
+    assert_eq!(
+        empty["errors"][0]["detail"],
+        "Provide a title, result or goal_id."
+    );
     for (changes, (status, code)) in [
         (json!({"unknown":"private-sentinel"}), malformed),
         (json!({"space":SPACE, "title":"Forbidden"}), malformed),

@@ -55,7 +55,8 @@ in the call names one (Personal context tools and `list_goals` have their own
 `space_id` rules, and `ask_approval` with `operation` needs it). A Question
 with `task_id` and `wait: true`, or an Approval with `task_id`, holds the task
 Waiting when raised by its holder. Task reads list `waiting_requests`;
-resolving the last blocking one resumes it. `change_task` cannot set or clear Waiting;
+resolving the last blocking one resumes it. `change_task` cannot set or clear Waiting
+(it can file, move or unfile a task's goal via `goal_id`);
 `finish_task` and `cancel_task` end a task. Knowledge proposals take no `wait`
 and leave task state alone.
 
@@ -80,10 +81,14 @@ task) or one task's files (`requested` first, then `supporting`, then links).
 `get_file` returns a completed version's extracted text (hidden runs omitted
 and counted, cut past 1 MB) for scanned text and PDF files, metadata and
 `download` for other stored files, or metadata for link records.
-`start_task` starts and holds a parentless Working task; `create_task` plans
-a child under a held `parent`. `change_task` renames held Working or Waiting
-tasks and replaces draft results (supporting `result.verified` items while
-refusing Planned tasks with `task.state_invalid`). `finish_task` ends a held
+`start_task` starts and holds a parentless Working task (offering active goals in
+`goals_to_file_under` when unfiled and the space has any, with `more_goals: true`
+when capped); `create_task` plans a child under a held `parent`. `change_task`
+renames held Working or Waiting tasks, files, moves or unfiles them under a goal
+(`goal_id` or `unfiled`), and replaces draft results (supporting `result.verified`
+items while refusing Planned tasks with `task.state_invalid`, inactive target goals
+with `task.goal_not_in_force`, and moving or removing a task under an inactive goal
+with `task.state_invalid`). `finish_task` ends a held
 task as `done` (with optional `review` or `reviewer`) or `failed`, and
 `cancel_task` records cancellation with an agent reason. Creation and updates
 return the committed task projection with `outcome: done` and `task_title`.
