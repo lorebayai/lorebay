@@ -253,13 +253,18 @@ fn fit_bearings(
     checks: Vec<String>,
 ) -> Result<GoalBearings, GoalError> {
     let header = format!("{} · terms v{} ·", goal.key, goal.terms.version);
+    let head = format!(
+        "{header} {}\n{}",
+        plain(&goal.terms.outcome),
+        checks.join("\n")
+    );
     let mut earlier = 0;
     let mut more = 0;
     loop {
         let suffix = context_tail(goal, (&decisions, earlier), (&ends, more), &requests);
         let text = format!(
             "{}{}",
-            fit_checks(goal, &header, &checks, CONTEXT_CAP, None),
+            head,
             if suffix.is_empty() {
                 String::new()
             } else {

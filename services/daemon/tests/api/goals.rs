@@ -1252,3 +1252,70 @@ async fn goal_context_and_binding_answer_through_web_api_and_mcp() {
     assert_eq!(bound["goal_mode"], read["pursuer"]["goal_mode"]);
     server.stop().await;
 }
+
+#[tokio::test]
+async fn bearings_compact_requests_and_history_before_cutting_checks() {
+    let (server, person) = bearings_cut_fixture().await;
+    let bearings = list_page(&server, &person, &format!("{GOALS}/G-1/bearings"), &[]).await;
+    let text = bearings["text"].as_str().unwrap();
+    assert!(text.chars().count() <= 4_000, "{text}");
+    assert!(!text.contains("R-"), "requests must compact first: {text}");
+    assert!(
+        !text.contains("D-1 Older"),
+        "old decisions must go first: {text}"
+    );
+    assert!(
+        !text.contains("Ruled out:"),
+        "dead ends must go before checks: {text}"
+    );
+    assert!(text.contains("D-2 Newest"), "{text}");
+    assert!(text.contains("more checks at"), "{text}");
+    server.stop().await;
+}
+
+async fn bearings_cut_fixture() -> (Server, Value) {
+    let (server, person, agent) = setup().await;
+    let mut body = input();
+    body["checks"] = json!(
+        (1..=12)
+            .map(|i| json!({
+                "wording": format!("Check {i} {}", "x".repeat(298))
+            }))
+            .collect::<Vec<_>>()
+    );
+    let goal: Value = request(&server, &person, Method::POST, GOALS, body)
+        .await
+        .json()
+        .await
+        .unwrap();
+    call(
+        &server,
+        &agent,
+        "pursue_goal",
+        json!({"goal_id":goal["id"]}),
+    )
+    .await;
+    for i in 1..=12 {
+        request(
+            &server,
+            &person,
+            Method::POST,
+            &format!("{GOALS}/G-1/checks/C-{i}/findings"),
+            json!({"verdict":"pass", "evidence":"https://ci.example.com/pass", "wording_version":1}),
+        )
+        .await
+        .error_for_status()
+        .unwrap();
+    }
+    let read = list_page(&server, &person, &format!("{GOALS}/G-1"), &[]).await;
+    assert!(!read["waiting"].as_array().unwrap().is_empty());
+    call(
+        &server,
+        &agent,
+        "add_round",
+        json!({"goal_id":goal["id"], "headline":"Choose",
+        "decisions":[{"choice":"Older"}, {"choice":"Newest", "dead_ends":"Old path"}]}),
+    )
+    .await;
+    (server, person)
+}
