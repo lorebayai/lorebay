@@ -1413,30 +1413,15 @@ pub(super) async fn with_database_source(
     scenario: impl AsyncFnOnce(&TestDatabase, Option<&PostgresDatabase>) -> Result<()>,
 ) -> Result<()> {
     if env::var("LOREBAY_TEST_DATABASE").as_deref() == Ok("postgres") {
-        let guard = postgres().await?;
-        let url = Secret::from(guard.url());
-        let db = open_database(
-            url.clone(),
-            Arc::new(PostgresLeases::new(url)),
+        with_postgres_database(
+            postgres().await?,
             ObserverMode::Enabled,
+            async |db, guard| scenario(db, Some(guard)).await,
         )
-        .await?;
-        let outcome = scenario(&db, Some(&guard)).await;
-        if let Some(observer) = db.observer {
-            observer.close().await?;
-        }
-        drop(db.database);
-        guard.remove().await?;
-        outcome
+        .await
     } else {
         let guard = sqlite()?;
-        let url = Secret::from(format!("sqlite://{}", guard.path().display()));
-        let db = open_database(
-            url,
-            Arc::new(InProcessLeases::default()),
-            ObserverMode::Disabled,
-        )
-        .await?;
+        let db = open_sqlite_database(guard.path(), ObserverMode::Disabled).await?;
         scenario(&db, None).await
     }
 }
@@ -1447,44 +1432,49 @@ pub(super) async fn with_database_snapshot(
     scenario: impl AsyncFnOnce(&TestDatabase) -> Result<()>,
 ) -> Result<()> {
     if let Some(postgres) = postgres {
-        let guard = postgres.snapshot().await?;
-        let url = Secret::from(guard.url());
-        let result = async {
-            let db = open_database(
-                url.clone(),
-                Arc::new(PostgresLeases::new(url)),
-                ObserverMode::Disabled,
-            )
-            .await?;
-            scenario(&db).await
-        }
-        .await;
-        guard.remove().await?;
-        result
+        with_postgres_database(
+            postgres.snapshot().await?,
+            ObserverMode::Disabled,
+            async |db, _| scenario(db).await,
+        )
+        .await
     } else {
         let guard = sqlite()?;
-        let path = guard.path().display().to_string();
-        sqlite_snapshot(source.database.connection(), &path).await?;
-        let url = Secret::from(format!("sqlite://{path}"));
-        let db = open_database(
-            url,
-            Arc::new(InProcessLeases::default()),
-            ObserverMode::Disabled,
-        )
-        .await?;
+        sqlite_snapshot(source.database.connection(), guard.path()).await?;
+        let db = open_sqlite_database(guard.path(), ObserverMode::Disabled).await?;
         scenario(&db).await
     }
+}
+
+async fn with_postgres_database(
+    guard: PostgresDatabase,
+    observer: ObserverMode,
+    scenario: impl AsyncFnOnce(&TestDatabase, &PostgresDatabase) -> Result<()>,
+) -> Result<()> {
+    let url = Secret::from(guard.url());
+    let leases = Arc::new(PostgresLeases::new(url.clone()));
+    let result = async {
+        let db = open_database(url, leases, observer).await?;
+        let outcome = scenario(&db, &guard).await;
+        if let Some(observer) = db.observer {
+            observer.close().await?;
+        }
+        outcome
+    }
+    .await;
+    guard.remove().await?;
+    result
 }
 
 #[expect(
     clippy::disallowed_methods,
     reason = "SeaQuery cannot express SQLite VACUUM INTO"
 )]
-async fn sqlite_snapshot(db: &DatabaseConnection, path: &str) -> Result<()> {
+async fn sqlite_snapshot(db: &DatabaseConnection, path: &Path) -> Result<()> {
     db.execute_raw(Statement::from_sql_and_values(
         DbBackend::Sqlite,
         "VACUUM INTO ?",
-        [path.into()],
+        [path.display().to_string().into()],
     ))
     .await?;
     Ok(())
@@ -1507,9 +1497,7 @@ pub(super) async fn with_observed_sqlite(
     scenario: impl AsyncFnOnce(&TestDatabase) -> Result<()>,
 ) -> Result<()> {
     let guard = sqlite()?;
-    let url = Secret::from(format!("sqlite://{}", guard.path().display()));
-    let leases = Arc::new(InProcessLeases::default());
-    scenario(&open_database(url, leases, ObserverMode::Enabled).await?).await
+    scenario(&open_sqlite_database(guard.path(), ObserverMode::Enabled).await?).await
 }
 
 pub(super) fn past_org_id(index: u64) -> Uuid {
@@ -2531,6 +2519,11 @@ impl CallerResolver for NoIdentity {
     ) -> BoxFuture<'a, Result<Option<Caller>>> {
         Box::pin(async { Ok(None) })
     }
+}
+
+async fn open_sqlite_database(path: &Path, observer: ObserverMode) -> Result<TestDatabase> {
+    let url = Secret::from(format!("sqlite://{}", path.display()));
+    open_database(url, Arc::new(InProcessLeases::default()), observer).await
 }
 
 async fn open_database(
