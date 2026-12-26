@@ -4,8 +4,9 @@ use std::time::Duration;
 use axum::http::Method;
 use chrono::TimeDelta;
 use lorebay_core::{
-    CallerError, CreateStepUpInput, PersonRequestError, SpaceAccessError, StepUp, TenantError,
-    check_step_up_target, create_step_up as create_core_step_up, read_person_request_in_namespace,
+    CallerError, CreateStepUpInput, FreshAction, FreshAsk, FreshNeed, PersonRequestError,
+    SpaceAccessError, StepUp, TenantError, check_step_up_target,
+    create_step_up_with_check as create_core_step_up_with_check, read_person_request_in_namespace,
     read_step_up_by_id, validate_proposal_hash,
 };
 use lorebay_database::begin_read;
@@ -17,6 +18,7 @@ use lorebay_messages::{Message, message};
 use lorebay_problem::ErrorCode;
 use lorebay_types::{LimiterKey, Secret, unix_millis};
 use sea_orm::DbErr;
+use serde_json::json;
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -30,6 +32,7 @@ use super::session::{SessionError, require_same_password, retry_at};
 use super::stored::stored_time;
 use super::write::{PreparedWrite, finish_write};
 use crate::caller::SignedInAccount;
+use crate::fresh_sign_in::{FreshCaller, FreshParts, Freshness, freshness};
 use crate::inbound::InboundError;
 use crate::problem::{
     AuthProblem, account_deleted, account_stopped, field_problem, idempotency_problem,
@@ -85,6 +88,8 @@ pub(crate) enum StepUpError {
         retry_at: ApiTime,
     },
     #[error("{}", self.message().english())]
+    MissingKey,
+    #[error("{}", self.message().english())]
     MissingPassword,
     #[error("Not found")]
     NotFound,
@@ -101,6 +106,7 @@ impl StepUpError {
             Self::Caller(error) => error.message(),
             Self::Idempotency(error) => error.message(),
             Self::Inbound(error) => error.message(),
+            Self::MissingKey => message!(messages, "auth-validation-failed-idempotency-key"),
             Self::MissingPassword => message!(messages, "auth-validation-failed-password-required"),
             Self::PasswordMismatch => message!(messages, "step-up-password-mismatch"),
             Self::Request(error) => error.message(),
@@ -158,6 +164,9 @@ impl From<StepUpError> for AuthProblem {
                 retry_after,
                 retry_at,
             } => Self::locked(retry_after, retry_at),
+            StepUpError::MissingKey => {
+                field_problem("Idempotency-Key", "required", error.message()).into()
+            }
             StepUpError::MissingPassword => {
                 field_problem("password", "required", error.message()).into()
             }
@@ -215,6 +224,13 @@ struct CheckedPassword {
     age: Option<PasswordAge>,
 }
 
+#[derive(Clone, Copy)]
+enum Proof<'a> {
+    FreshSignIn(&'a KeyedWrite),
+    LinkSignIn,
+    Password(CheckedPassword),
+}
+
 enum StepUpResult {
     Created(StepUp),
     Replay(Uuid),
@@ -247,15 +263,16 @@ pub(crate) async fn create_step_up(
         }
         None => None,
     };
-    let checked = password_check
-        .as_ref()
-        .map(|(_, id, age)| CheckedPassword { id: *id, age: *age });
+    let proof = match password_check.as_ref() {
+        Some((_, id, age)) => Proof::Password(CheckedPassword { id: *id, age: *age }),
+        None => passwordless_proof(state, account.account_id, keyed.as_ref()).await?,
+    };
     let transaction = state.database.begin_write().await?;
     let outcome = write_step_up_in(
         state,
         &transaction,
         (account, &lib_caller, request_id),
-        (&input, keyed.as_ref(), checked),
+        (&input, keyed.as_ref(), proof),
     )
     .await;
     let prepared = prepare_step_up_write(outcome);
@@ -286,14 +303,7 @@ async fn prepare_step_up_call(
         Uuid::parse_str(&input.proposal).map_err(|_| PersonRequestError::InvalidProposal)?;
     let keyed = input
         .key
-        .map(|key| {
-            keyed_step_up(
-                state,
-                account_id,
-                (input.tenant_id, request_id, proposal_id),
-                key,
-            )
-        })
+        .map(|key| keyed_step_up(state, account_id, (input, request_id, proposal_id), key))
         .transpose()?;
     if let Some(keyed) = keyed.as_ref()
         && let Some(outcome) = find_outcome(state.database.connection(), keyed).await?
@@ -362,18 +372,14 @@ async fn write_step_up_in(
     state: &AuthState,
     transaction: &sea_orm::DatabaseTransaction,
     (account, lib_caller, request_id): (SignedInAccount, &lorebay_core::Caller, Uuid),
-    (input, keyed, checked): (&StepUpInput, Option<&KeyedWrite>, Option<CheckedPassword>),
+    (input, keyed, proof): (&StepUpInput, Option<&KeyedWrite>, Proof<'_>),
 ) -> Result<PreparedWrite<StepUpResult>, StepUpWriteExit> {
     let run = claim_step_up_write(transaction, keyed).await?;
-    if let Some(checked) = checked {
-        require_same_password(state, transaction, checked.id, checked.age)
-            .await
-            .map_err(StepUpError::from)?;
-    }
+    hold_proof(state, transaction, account.account_id, proof).await?;
     let write_outcome = state
         .library
         .run_write_in_transaction(transaction, async |write| {
-            create_core_step_up(
+            create_core_step_up_with_check(
                 write,
                 lib_caller,
                 CreateStepUpInput::builder()
@@ -382,19 +388,19 @@ async fn write_step_up_in(
                     .proposal(input.proposal.as_str())
                     .hash(input.hash.as_str())
                     .build(),
+                async |tx| match proof {
+                    Proof::FreshSignIn(keyed) => {
+                        require_new_sign_in(state, tx, &account, keyed).await
+                    }
+                    Proof::LinkSignIn | Proof::Password(_) => Ok(()),
+                },
             )
             .await
-            .map_err(StepUpError::from)
         })
         .await?;
-    if checked.is_none() {
-        consume_request_link(
-            state,
-            transaction,
-            account.session_id,
-            &write_outcome.value.link_token,
-        )
-        .await?;
+    if matches!(proof, Proof::LinkSignIn) {
+        let link_token = &write_outcome.value.link_token;
+        consume_request_link(state, transaction, account.session_id, link_token).await?;
     }
     if let Some(run) = run {
         let id = Uuid::parse_str(&write_outcome.value.step_up.id).map_err(anyhow::Error::from)?;
@@ -406,6 +412,55 @@ async fn write_step_up_in(
     }
     let step_up = write_outcome.value.step_up.clone();
     Ok(PreparedWrite::from(write_outcome).with_value(StepUpResult::Created(step_up)))
+}
+
+/// Takes the lock a proof needs before Core's write locks the tenant.
+async fn hold_proof(
+    state: &AuthState,
+    transaction: &sea_orm::DatabaseTransaction,
+    account_id: Uuid,
+    proof: Proof<'_>,
+) -> Result<(), StepUpError> {
+    match proof {
+        Proof::FreshSignIn(_) => {
+            AccountRepository::builder()
+                .connection(transaction)
+                .build()
+                .lock_key_share(account_id)
+                .await?;
+        }
+        Proof::LinkSignIn => {}
+        Proof::Password(checked) => {
+            require_same_password(state, transaction, checked.id, checked.age).await?;
+        }
+    }
+    Ok(())
+}
+
+async fn require_new_sign_in(
+    state: &AuthState,
+    transaction: &sea_orm::DatabaseTransaction,
+    account: &SignedInAccount,
+    keyed: &KeyedWrite,
+) -> Result<(), StepUpError> {
+    // One sign-in serves one decision, whatever `sign_in.fresh_for` allows elsewhere.
+    let parts = FreshParts {
+        window: Duration::ZERO,
+        ..state.fresh_parts()
+    };
+    let ask = FreshAsk {
+        need: FreshNeed::Write(keyed),
+        action: FreshAction {
+            operation: "create_step_up",
+            label: "approving a Rule change",
+            target: "",
+        },
+    };
+    let caller = FreshCaller::from(account);
+    match freshness(parts, transaction, &caller, ask, true).await? {
+        Freshness::Fresh => Ok(()),
+        Freshness::Stale(error) => Err(StepUpError::Caller(error)),
+    }
 }
 
 async fn claim_step_up_write(
@@ -462,6 +517,24 @@ fn validate_fields(input: &StepUpInput) -> Result<(), StepUpError> {
     }
     validate_proposal_hash(&input.hash)?;
     Ok(())
+}
+
+async fn passwordless_proof<'a>(
+    state: &AuthState,
+    account_id: Uuid,
+    keyed: Option<&'a KeyedWrite>,
+) -> Result<Proof<'a>, StepUpError> {
+    // Read outside the write transaction: a hosted account store asks its platform.
+    let ways = state
+        .identity
+        .account_store
+        .ways_to_sign_in(&account_id.to_string())
+        .await
+        .map_err(anyhow::Error::from)?;
+    if ways.password.is_some() {
+        return Ok(Proof::LinkSignIn);
+    }
+    keyed.map(Proof::FreshSignIn).ok_or(StepUpError::MissingKey)
 }
 
 async fn verify_password(
@@ -523,16 +596,23 @@ fn map_step_up_attempt_error(state: &AuthState, error: PasswordAttemptError) -> 
 fn keyed_step_up(
     state: &AuthState,
     account_id: Uuid,
-    (tenant_id, request_id, proposal_id): (Uuid, Uuid, Uuid),
+    (input, request_id, proposal_id): (&StepUpInput, Uuid, Uuid),
     key: IdempotencyKey,
 ) -> Result<KeyedWrite, StepUpError> {
     let call = RouteCall::builder()
         .method(Method::POST.as_str())
         .route(STEP_UP_ROUTE)
-        .tenant_id(Some(tenant_id))
+        .tenant_id(Some(input.tenant_id))
         .object_ids(vec![request_id, proposal_id])
         .build();
-    let digest = RequestDigest::route_only(&call).map_err(anyhow::Error::from)?;
+    // Without a password the body holds no secret, so the key binds the version read.
+    let digest = if input.password.is_none() {
+        let body = json!({"decision": &input.decision, "hash": &input.hash});
+        RequestDigest::of(&call, &body)
+    } else {
+        RequestDigest::route_only(&call)
+    }
+    .map_err(anyhow::Error::from)?;
     Ok(KeyedWrite::builder()
         .caller(IdempotencyCaller::Account(account_id))
         .key(key)

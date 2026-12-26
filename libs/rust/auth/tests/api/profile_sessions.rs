@@ -688,7 +688,7 @@ async fn assert_profile_change(auth: &AuthState, bearer: &str) -> Result<()> {
     Ok(())
 }
 
-struct OidcSignIn;
+pub(super) struct OidcSignIn;
 
 impl SignInMethod for OidcSignIn {
     fn capabilities(&self) -> SignInCapabilities {

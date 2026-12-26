@@ -432,6 +432,11 @@ impl From<PersonRequestError> for ToolError {
             PersonRequestError::InvalidReason => {
                 Self::validation_field("text", "invalid", &error.to_string())
             }
+            PersonRequestError::InvalidOptionLabel { index } => Self::validation_field(
+                &format!("options[{index}].label"),
+                "invalid",
+                &error.to_string(),
+            ),
             PersonRequestError::TooManyCharacters { field, .. } => {
                 Self::validation_field(field, "too_long", &error.to_string())
             }

@@ -1459,11 +1459,8 @@ pub(super) async fn not_me_space(
     caller: &crate::Caller,
     space: &str,
 ) -> Result<super::space_access::AuthorizedSpace, PersonRequestError> {
-    use super::space_access::{READ_ROLES, SpaceRole, check_space_membership};
-    let space = check_space_membership(write.access(), caller, space, READ_ROLES, false).await?;
-    if space.role == SpaceRole::Viewer {
-        return Err(super::SpaceAccessError::PermissionRequired.into());
-    }
+    use super::space_access::{WRITE_ROLES, check_space_membership};
+    let space = check_space_membership(write.access(), caller, space, WRITE_ROLES, false).await?;
     crate::open_space(write, space.space.id, crate::SpaceEntry::Target(space.role)).await?;
     Ok(space)
 }

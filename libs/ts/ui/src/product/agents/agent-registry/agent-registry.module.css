@@ -264,18 +264,15 @@
   background: var(--color-on-surface-muted);
 }
 
-.status[data-state="working" i]::before {
+.status[data-state="working"]::before {
   background: var(--color-primary);
 }
 
-.status:is(
-    [data-state="waiting_on_you"],
-    [data-state^="waiting on you" i]
-  )::before {
+.status[data-state="waiting_on_you"]::before {
   background: var(--color-accent);
 }
 
-.status[data-state="failed" i]::before {
+.status[data-state="failed"]::before {
   background: var(--color-danger);
 }
 

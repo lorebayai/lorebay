@@ -203,3 +203,58 @@ Stories in Storybook
 
 - Refresh Failed
 - Refresh Failed Phone
+
+## Rule step-up: card refresh failed
+
+Where a decision was refused or an expired retry could not reread the request,
+the affected card keeps its controls disabled and shows a warning notice with
+a Reload action. The notice takes focus when it appears so the next Tab reaches
+Reload.
+
+Stories in Storybook
+
+- Card Refresh Failed
+- Card Refresh Failed Phone
+
+## Rule step-up: signed in again, nothing recorded
+
+A person without a password signs in again to approve. Where that clearly
+records nothing, one danger alert above the cards says why and takes focus:
+the sign-in was left, took too long before anything was sent, was someone
+else's, or couldn't be shown to be new. The cards keep their actions, so the
+change can still be declined.
+
+Stories in Storybook
+
+- Sign In Cannot Approve
+- Sign In Cannot Approve Phone
+- Sign In Other Account
+- Sign In Other Account Phone
+- Sign In Unfinished
+- Sign In Unfinished Phone
+- Sign In Too Long
+- Sign In Too Long Phone
+
+## Rule step-up: signed in again, check request
+
+Where the browser already sent the approval and cannot confirm its outcome, or
+the held entry is missing, one warning alert above the cards asks the person
+to check the request instead of claiming nothing was recorded.
+
+Stories in Storybook
+
+- Sign In Check Request
+- Sign In Check Request Phone
+- Sign In Check Request Expired
+- Sign In Check Request Expired Phone
+- Sign In Other Account Sent
+- Sign In Other Account Sent Phone
+- Sign In Missing
+- Sign In Missing Phone
+
+## Rule step-up: signed in as an account without access
+
+Where the person comes back signed in as an account that cannot open the
+request, the shared outside-the-app unknown-address page shows its normal title
+with one sentence in its lead slot and reveals nothing about the request. See
+[Decision link as another account](../../../shell/not-found/wireframes.md#decision-link-as-another-account).

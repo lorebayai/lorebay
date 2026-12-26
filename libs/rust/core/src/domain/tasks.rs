@@ -441,6 +441,8 @@ pub struct TaskWrite {
     pub read: TaskRead,
     pub removed: Vec<String>,
     pub say: Option<String>,
+    /// Explains why the named reviewer was passed over, omitted on keyed replays.
+    pub reviewer_note: Option<String>,
     /// The review request's web address, given with `say`.
     pub address: Option<String>,
 }
@@ -758,7 +760,7 @@ impl TaskError {
             Self::InvalidPageSize(error) => error.message(),
             Self::NoChanges(error) => error.message(),
             Self::NotFound => message!(messages, "task-not-found"),
-            Self::Passage(error) => error.to_string().into(),
+            Self::Passage(error) => error.message(),
             Self::ResultChanged { key, latest, given } => message!(
                 messages,
                 "task-result-changed",
@@ -1193,6 +1195,7 @@ pub(super) async fn task_write_response(
     removed: Vec<String>,
 ) -> Result<TaskWrite, TaskError> {
     Ok(TaskWrite {
+        reviewer_note: None,
         read: full_task(
             (write.state(), caller, ToolMarks::Fill),
             write.handle(),

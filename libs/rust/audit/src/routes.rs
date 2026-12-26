@@ -21,7 +21,7 @@ use lorebay_http::{
     validation_failed,
 };
 use lorebay_messages::{Message, message};
-use lorebay_problem::{InvalidField, Problem, ProblemDocument};
+use lorebay_problem::{InvalidField, Problem, ProblemDocument, ProblemMembers};
 use lorebay_types::{CursorBinding, KeysetPosition, SortKey, encode_keyset_cursor};
 use serde::Deserialize;
 use serde::de::value::{Error as DeError, StrDeserializer};
@@ -597,8 +597,9 @@ fn update_best(best: &mut Option<((u8, usize), u16)>, spec: Option<(u8, usize)>,
 pub(crate) fn space_problem(error: SpaceAccessError) -> AuthProblem {
     if let Some(mut problem) = error.problem() {
         return match error {
-            SpaceAccessError::PermissionRequired => {
+            SpaceAccessError::PermissionRequired | SpaceAccessError::ViewerOnly { .. } => {
                 problem.detail = message!(messages, "audit-access-role-not-allowed");
+                problem.members = ProblemMembers::default();
                 problem.into()
             }
             SpaceAccessError::Tenant(TenantError::NotFound) | SpaceAccessError::NotFound => {
