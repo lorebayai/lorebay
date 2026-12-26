@@ -261,7 +261,6 @@ export type OverviewWidget = {
   empty: boolean;
   open?: () => void;
   loading?: boolean;
-  unread?: boolean;
   retry?: () => void;
   addToHome?: () => void;
 };
@@ -1315,7 +1314,7 @@ export function OverviewWidgetFrame({
       : widget.loading
         ? { kind: "loading" as const }
         : undefined;
-  if (preview && widget.unread)
+  if (preview && (widget.loading || widget.retry))
     return (
       <WidgetFrame {...frame} title={widget.title} icon={widget.icon}>
         <Skeleton shape="sheet" className={css.previewSheet} />

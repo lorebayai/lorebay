@@ -229,7 +229,7 @@ button.changeRow:hover .changedSpace strong {
 .goalList[data-variant="check-progress"] .goalText > strong {
   font: var(--type-label-md);
   font-weight: 650;
-  overflow-wrap: normal;
+  overflow-wrap: anywhere;
 }
 
 .goalList .goalRow {
@@ -262,12 +262,16 @@ button.changeRow:hover .changedSpace strong {
   font: var(--type-body-sm);
 }
 
-.goalList[data-variant="check-progress"] .checkFigure[data-aggregate] {
-  white-space: nowrap;
-}
-
 .goalList[data-variant="check-progress"][data-phone] .goalRow {
   grid-template-columns: minmax(0, 1fr) minmax(0, auto);
+}
+
+.goalList[data-variant="check-progress"][data-phone] .goalText {
+  display: contents;
+}
+
+.goalList[data-variant="check-progress"][data-phone] .goalText > strong {
+  grid-column: 1 / -1;
 }
 
 @container (inline-size >= 28rem) {
@@ -282,13 +286,20 @@ button.changeRow:hover .changedSpace strong {
   .goalList[data-variant="check-progress"] .checkFigure {
     justify-self: end;
   }
+
+  .goalList[data-variant="check-progress"] .checkFigure[data-aggregate] {
+    white-space: nowrap;
+  }
 }
 
-@container (inline-size < 15em) {
-  .goalList[data-variant="check-progress"][data-phone] .goalRow {
+@container (inline-size < 22rem) {
+  .goalList[data-variant="check-progress"] .goalRow,
+  .goalList[data-variant="check-progress"][data-phone] .goalRow,
+  .goalList[data-variant="check-progress"] .goalRow:not(:has(.goalOwner)) {
     grid-template-columns: minmax(0, 1fr);
   }
 
+  .goalList[data-variant="check-progress"] .goalFigures,
   .goalList[data-variant="check-progress"][data-phone] .goalFigures {
     display: flex;
     align-items: center;
