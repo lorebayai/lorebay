@@ -364,6 +364,7 @@ fn task_problem(error: TaskError, operation: &'static str) -> AuthProblem {
         TaskError::Access(TaskAccessError::Space(
             SpaceAccessError::NotFound
             | SpaceAccessError::PermissionRequired
+            | SpaceAccessError::ViewerOnly { .. }
             | SpaceAccessError::Tenant(TenantError::NotFound),
         )) => not_found(),
         TaskError::Access(TaskAccessError::Space(error)) => error

@@ -1,5 +1,7 @@
 "use client";
 
+import type { Translate } from "../../../../messages";
+import { useTranslations } from "#translator";
 import { Radio, RadioGroup, RadioIndicator } from "@ui-sdk/react/radio";
 import { ArrowLeft, ChevronDown, Lock } from "lucide-react";
 import {
@@ -43,14 +45,13 @@ import { Spinner } from "../../../primitives/spinner";
 import { AgentMark } from "../../shared/agent-mark";
 import {
   firstName,
-  formatAgentCount,
-  formatMoreAgents,
-  matchesRoleChange,
+  currentRoleChange,
   roleLabel,
-  roleWithArticle,
   snapshotRoleChange,
   type MemberRoleOption,
   type RoleChangeImpact,
+  type RoleChangePreview,
+  type RoleImpactFor,
   type RolePickerPerson,
 } from "./roles";
 import styles from "./role-picker.module.css";
@@ -62,9 +63,12 @@ type RoleSelectionProps = {
   onRoleChange: (role: string) => void;
 };
 
-function roleCaption(person: RolePickerPerson) {
-  const whose = person.self ? "Your" : `${person.name}'s`;
-  return `${whose} role in ${person.organization}`;
+export function roleCaption(t: Translate, person: RolePickerPerson) {
+  return t("ui.people.rolePicker.caption", {
+    self: person.self ? "yes" : "no",
+    name: `\u2068${person.name}\u2069`,
+    organization: `\u2068${person.organization}\u2069`,
+  });
 }
 
 function RoleDetails({
@@ -102,7 +106,7 @@ function LockedReason({ children, id }: { children: string; id: string }) {
 
 type PersonSelectionProps = Omit<RoleSelectionProps, "current"> & {
   person: RolePickerPerson;
-  impactFor?: (roleId: string) => RoleChangeImpact | undefined;
+  impactFor?: RoleImpactFor;
 };
 
 function useRolePreview(
@@ -115,14 +119,11 @@ function useRolePreview(
   }: PersonSelectionProps,
   available: boolean,
 ) {
-  const [preview, setPreview] = useState<{
-    person: RolePickerPerson;
-    option: MemberRoleOption;
-    impact: RoleChangeImpact;
-    closing?: true;
-  } | null>(null);
-  function canConfirm() {
-    return (
+  const [preview, setPreview] = useState<
+    (RoleChangePreview & { person: RolePickerPerson; closing?: true }) | null
+  >(null);
+  function currentPreview() {
+    if (
       preview &&
       !preview.closing &&
       available &&
@@ -131,19 +132,21 @@ function useRolePreview(
       preview.person.current === person.current &&
       preview.person.name === person.name &&
       preview.person.self === person.self &&
-      preview.person.organization === person.organization &&
-      matchesRoleChange(preview, roles, impactFor)
-    );
+      preview.person.organization === person.organization
+    ) {
+      return currentRoleChange(preview, roles, impactFor);
+    }
   }
 
-  const open = !!canConfirm();
+  const current = currentPreview();
+  const open = !!current;
 
   if (preview && !preview.closing && !open) {
     setPreview({ ...preview, closing: true });
   }
 
   return {
-    preview,
+    preview: preview && { ...preview, ...current },
     open,
     choose: (next: string | null) => {
       if (lockedReason || next === person.current || preview) return;
@@ -164,7 +167,8 @@ function useRolePreview(
       setPreview(null);
     },
     confirm: () => {
-      if (preview && canConfirm()) onRoleChange(preview.option.id);
+      const current = currentPreview();
+      if (current) onRoleChange(current.option.id);
     },
   };
 }
@@ -192,6 +196,7 @@ export function RolePicker({
   onOpenChange,
   ...menuProps
 }: RolePickerProps) {
+  const t = useTranslations();
   const { current } = person;
   const impact = useRolePreview(
     { person, roles, lockedReason, impactFor, onRoleChange },
@@ -203,7 +208,7 @@ export function RolePicker({
   const restoreRoleFocus = useRef<string | null>(null);
   const captionId = useId();
   const lockedId = useId();
-  const caption = roleCaption(person);
+  const caption = roleCaption(t, person);
   const label = roleLabel(roles, current);
 
   return (
@@ -239,7 +244,11 @@ export function RolePicker({
           className={trigger ? undefined : styles.trigger}
           aria-busy={loading || undefined}
           aria-disabled={loading || undefined}
-          aria-label={`Role for ${person.self ? "you" : person.name}: ${label}`}
+          aria-label={t("ui.people.rolePicker.roleFor", {
+            self: person.self ? "yes" : "no",
+            name: `\u2068${person.name}\u2069`,
+            role: label,
+          })}
         >
           {trigger ? undefined : (
             <>
@@ -391,21 +400,40 @@ export function RolePickerRadios({
 }
 
 function impactActions(
+  t: Translate,
   person: RolePickerPerson,
   currentLabel: string,
   option: MemberRoleOption,
 ) {
-  const name = firstName(person.name);
+  const self = person.self ? "yes" : "no";
+  const name = `\u2068${firstName(person.name)}\u2069`;
+  const role = option.label;
+  const roleId = option.id;
   return {
     keep: person.self
-      ? "Keep your role"
-      : `Keep ${name} ${roleWithArticle({ ...option, label: currentLabel })}`,
-    confirm: `Make ${person.self ? "yourself" : name} ${roleWithArticle(option)}`,
-    now: `${person.self ? "You keep" : `${name} keeps`} reading ${person.organization}.`,
+      ? t("ui.people.rolePicker.keepYourRole")
+      : t("ui.people.rolePicker.keepNamedRole", {
+          name,
+          role: currentLabel,
+          roleId: person.current,
+        }),
+    confirm: t("ui.people.rolePicker.makeRole", { self, name, role, roleId }),
+    title: t("ui.people.rolePicker.makeRoleTitle", {
+      self,
+      name,
+      role,
+      roleId,
+    }),
+    now: t("ui.people.rolePicker.keepReading", {
+      self,
+      name,
+      organization: `\u2068${person.organization}\u2069`,
+    }),
   };
 }
 
 function ImpactAgent({ agent }: { agent: RoleChangeImpact["agents"][number] }) {
+  const t = useTranslations();
   return (
     <span className={styles.impactAgent}>
       <AgentMark
@@ -414,7 +442,9 @@ function ImpactAgent({ agent }: { agent: RoleChangeImpact["agents"][number] }) {
         tone={agent.tone}
         nested
       />
-      <span className={styles.onlyReads}>only reads</span>
+      <span className={styles.onlyReads}>
+        {t("ui.people.rolePicker.onlyReads")}
+      </span>
     </span>
   );
 }
@@ -448,23 +478,24 @@ export function RoleImpactDialog({
   presentation = "dialog",
   ...props
 }: RoleImpactDialogProps) {
-  const labels = impactActions(person, currentLabel, option);
+  const t = useTranslations();
+  const labels = impactActions(t, person, currentLabel, option);
   const moreAgents = impact.moreAgents ?? 0;
   return (
     <ConfirmDialog
       {...props}
       presentation={presentation}
-      title={`${labels.confirm}?`}
+      title={labels.title}
       cancelLabel={labels.keep}
       confirmLabel={labels.confirm}
       consequences={
         <dl className={styles.impactDetails}>
           <div>
-            <dt>Now</dt>
+            <dt>{t("ui.people.rolePicker.now")}</dt>
             <dd>{labels.now}</dd>
           </div>
           <div>
-            <dt>Stops</dt>
+            <dt>{t("ui.people.rolePicker.stops")}</dt>
             <dd>
               {impact.agents.length ? (
                 <ul className={styles.impactAgents}>
@@ -474,18 +505,22 @@ export function RoleImpactDialog({
                     </li>
                   ))}
                   {moreAgents > 0 && (
-                    <li>and {formatMoreAgents(moreAgents)}, the same</li>
+                    <li>
+                      {t("ui.people.rolePicker.moreAgents", {
+                        count: moreAgents,
+                      })}
+                    </li>
                   )}
                 </ul>
               ) : moreAgents > 0 ? (
-                `${formatAgentCount(moreAgents)} only ${moreAgents === 1 ? "reads" : "read"}`
+                t("ui.people.rolePicker.onlyRead", { count: moreAgents })
               ) : (
-                "No agents"
+                t("ui.people.rolePicker.noAgents")
               )}
             </dd>
           </div>
           <div>
-            <dt>Passes</dt>
+            <dt>{t("ui.people.rolePicker.passes")}</dt>
             <dd className={styles.passes}>{passesContent ?? impact.passes}</dd>
           </div>
         </dl>
@@ -532,25 +567,26 @@ function RolePickerFullScreenOpen({
   onRoleChange,
   finalFocus,
 }: RolePickerFullScreenProps) {
+  const t = useTranslations();
   const [draft, setDraft] = useState(person.current);
   const selected = roles.find(({ id }) => id === draft);
   const changed = selected !== undefined && draft !== person.current;
   const confirmLabel =
     selected && draft !== person.current
-      ? impactActions(person, roleLabel(roles, person.current), selected)
+      ? impactActions(t, person, roleLabel(roles, person.current), selected)
           .confirm
-      : "Choose a new role";
+      : t("ui.people.rolePicker.chooseNewRole");
   function close() {
     onOpenChange(false);
   }
   return (
     <FullScreenView
       active={open}
-      title={roleCaption(person)}
+      title={roleCaption(t, person)}
       closeAction={
         <IconButton
           icon={ArrowLeft}
-          label="Back"
+          label={t("ui.people.rolePicker.back")}
           size="touch"
           onClick={close}
         />
@@ -572,13 +608,13 @@ function RolePickerFullScreenOpen({
             {confirmLabel}
           </Button>
           <Button variant="secondary" onClick={close}>
-            Cancel
+            {t("ui.people.rolePicker.cancel")}
           </Button>
         </>
       }
     >
       <RolePickerRadios
-        label={roleCaption(person)}
+        label={roleCaption(t, person)}
         current={draft}
         roles={roles}
         lockedReason={lockedReason}
@@ -607,6 +643,7 @@ export function RolePickerSheet({
   children,
   ...sheetProps
 }: RolePickerSheetProps) {
+  const t = useTranslations();
   const impact = useRolePreview(
     { person, roles, lockedReason, impactFor, onRoleChange },
     sheetProps.open !== false,
@@ -634,7 +671,10 @@ export function RolePickerSheet({
             <span className={styles.sheetName}>
               {person.name}
               <span className={styles.sheetContext} aria-hidden="true">
-                Role in {person.organization}
+                {t.rich("ui.people.rolePicker.roleIn", {
+                  organization: person.organization,
+                  name: (chunks) => <bdi>{chunks}</bdi>,
+                })}
               </span>
             </span>
           </span>
@@ -642,7 +682,7 @@ export function RolePickerSheet({
       >
         <RolePickerRadios
           ref={radios}
-          label={roleCaption(person)}
+          label={roleCaption(t, person)}
           current={person.current}
           roles={roles}
           lockedReason={lockedReason}

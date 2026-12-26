@@ -59,6 +59,7 @@ agent-too-many-writes = { $agent } made { $limit } writes this minute; try again
 caller-person-only = A person is required
     .title = People only
 core-access-role-not-allowed = The space role does not allow this operation
+core-access-role-not-allowed-viewer = You can only read { $space }, as a Viewer. Ask an Owner or Admin of { $space } to change that.
 core-access-role-not-allowed-member-leads = Only Owners and Admins of { $space } can make this change.
 core-access-role-not-allowed-member-owners = Only Owners of { $space } can make this change.
 core-agent-not-named = Choose an agent with get_session_start, then pass its agent_id and your session_id on this call.

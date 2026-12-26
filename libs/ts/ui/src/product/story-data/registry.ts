@@ -1,4 +1,6 @@
+import { formats } from "../../format/formats";
 import type { AgentDeparture, RegistryAgent } from "../agents/agent-registry";
+import type { RegistryAgentActivity } from "../agents/agent-registry/agent-registry";
 import { agent, world } from "./world";
 
 const lark = agent("lark");
@@ -23,15 +25,29 @@ type SampleIdentity = Pick<RegistryAgent, "id" | "name" | "harness"> & {
   tint: keyof typeof agentTones;
 };
 
+const english = formats("en");
+
+function englishStatus(state: RegistryAgentActivity["state"]) {
+  if (state.kind === "idle") return `Idle ${english.age(state.minutes)}`;
+  if (state.kind === "waiting") return `Waiting on ${state.person}`;
+  return {
+    working: "Working",
+    approved: "Approved",
+    disconnected: "Disconnected",
+  }[state.kind];
+}
+
 function row(
   { id, name, harness, tint }: SampleIdentity,
-  facts: Pick<RegistryAgent, "sponsor" | "status" | "seen" | "disconnected"> & {
+  facts: Pick<RegistryAgent, "sponsor"> & {
+    activity: RegistryAgentActivity;
     vendor: string;
     visibleSpaces: readonly string[];
     privateSpaces?: number;
   },
 ) {
-  const { privateSpaces, visibleSpaces, ...rest } = facts;
+  const { activity, privateSpaces, visibleSpaces, ...rest } = facts;
+  const { state, seen, disconnected } = activity;
   const visible = visibleSpaces.join("\u00a0· ");
   return {
     id,
@@ -43,6 +59,20 @@ function row(
     spaces: privateSpaces
       ? `${visible}, +${String(privateSpaces)} private`
       : visible,
+    activity,
+    status: englishStatus(state),
+    seen:
+      "minutes" in seen
+        ? english.ago(seen.minutes)
+        : "day" in seen
+          ? english.monthDay(seen.day)
+          : "yesterday",
+    ...(disconnected && {
+      disconnected: {
+        by: disconnected.by ?? "you",
+        ...(disconnected.on && { on: english.monthDay(disconnected.on) }),
+      },
+    }),
     ...rest,
   };
 }
@@ -51,29 +81,28 @@ const harborRow = row(harbor, {
   vendor: "Claude",
   sponsor: harbor.sponsor,
   visibleSpaces: [annualPlans, "Ops"],
-  status: "Working",
-  seen: "now",
+  activity: { state: { kind: "working" }, seen: { minutes: 0 } },
 });
 const quillRow = row(quill, {
   vendor: quill.vendor,
   sponsor: quill.sponsor,
   visibleSpaces: [annualPlans],
-  status: "Working",
-  seen: "2 min ago",
+  activity: { state: { kind: "working" }, seen: { minutes: 2 } },
 });
 const larkRow = row(lark, {
   vendor: lark.vendor,
   sponsor: lark.sponsor,
   visibleSpaces: [annualPlans],
-  status: "Idle 3 h",
-  seen: "25 min ago",
+  activity: { state: { kind: "idle", minutes: 180 }, seen: { minutes: 25 } },
 });
 const mossRow = row(moss, {
   vendor: "Claude",
   sponsor: ana.name,
   visibleSpaces: [annualPlans, partnerLaunch],
-  status: "Waiting on Dana",
-  seen: "1 h ago",
+  activity: {
+    state: { kind: "waiting", person: "Dana" },
+    seen: { minutes: 60 },
+  },
 });
 const ledgerRow = row(
   { id: "ledger", name: "Ledger", harness: "Devin", tint: 3 },
@@ -82,8 +111,10 @@ const ledgerRow = row(
     sponsor: "Dana Kim",
     visibleSpaces: [annualPlans],
     privateSpaces: 1,
-    status: "Idle 1 d",
-    seen: "yesterday",
+    activity: {
+      state: { kind: "idle", minutes: 1_440 },
+      seen: { yesterday: true },
+    },
   },
 );
 const briarRow = row(
@@ -92,9 +123,11 @@ const briarRow = row(
     vendor: "Cursor",
     sponsor: "Priya Shah",
     visibleSpaces: [],
-    status: "Disconnected",
-    seen: "Nov 12",
-    disconnected: { by: "Lorebay", on: "Nov 12" },
+    activity: {
+      state: { kind: "disconnected" },
+      seen: { day: "2026-11-12" },
+      disconnected: { by: "Lorebay", on: "2026-11-12" },
+    },
   },
 );
 

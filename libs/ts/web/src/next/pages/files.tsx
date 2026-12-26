@@ -86,7 +86,7 @@ export default withAreas(
     "comments",
     "files",
     "ui.goals",
-    "knowledge",
+    "ui.knowledge",
     "requests",
     "spaces",
     "tasks",

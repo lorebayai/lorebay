@@ -70,7 +70,9 @@ const people = {
 
 const serverRoles = [...coreRoles, roleCapExample.option];
 const impactFor = (role: string) =>
-  role === roleCapExample.option.id ? roleCapExample.impact : undefined;
+  role === roleCapExample.option.id
+    ? { ...roleCapExample.impact, passesKey: "lark-and-moss-work-to-ana" }
+    : undefined;
 
 function Face({ name }: { name: string }) {
   return (
@@ -387,7 +389,7 @@ export const FullScreenNewRoleChosenOnAPhone: Story = {
       await inside.findByRole("radio", { name: /^Admin\b/u }),
     );
     await expect(
-      inside.getByRole("button", { name: "Make Dana an admin" }),
+      inside.getByRole("button", { name: "Make \u2068Dana\u2069 an admin" }),
     ).toBeEnabled();
   },
 };
