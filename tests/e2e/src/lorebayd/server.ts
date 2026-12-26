@@ -13,6 +13,7 @@ import type { CoreTimer } from "../target";
 const root = fileURLToPath(new URL("../../../../", import.meta.url));
 
 export const serverAdmin = "server-admin";
+export const localeFixture = process.env.WEB__LOCALE__FIXTURE === "true";
 
 /** Core timers in milliseconds for every server the journey target starts. */
 export const journeyTimers = {
@@ -59,14 +60,16 @@ export function webEnvironment(at: Addresses) {
     WEB__BASES__MCP: `${at.web}/mcp`,
     WEB__API__URL: `http://${at.internal}`,
     WEB__PROXY__TRUSTED_HOPS: "0",
-    WEB__LOCALE__FIXTURE: process.env.WEB__LOCALE__FIXTURE ?? "false",
+    WEB__LOCALE__FIXTURE: String(localeFixture),
   };
 }
 
 /** The builds `moon run root:journeys` makes first. */
 export function builds() {
   return {
-    lorebayd: join(root, "target", "debug", "lorebayd"),
+    lorebayd: localeFixture
+      ? join(root, "target", "journeys", "debug", "lorebayd")
+      : join(root, "target", "debug", "lorebayd"),
     lorebay: join(root, "target", "debug", "lorebay"),
     app: join(root, "apps", "app"),
   };
