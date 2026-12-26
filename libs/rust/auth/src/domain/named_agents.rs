@@ -5053,7 +5053,7 @@ async fn replay_control_agent(
 async fn disconnection_reason(
     transaction: &DatabaseTransaction,
     caller: &Caller,
-) -> Result<String, NamedAgentError> {
+) -> Result<lorebay_core::StoredReason, NamedAgentError> {
     let actor = lorebay_core::person_by_id(transaction, &caller.tenant_id, caller.person_id())
         .await
         .map_err(anyhow::Error::from)?

@@ -14,8 +14,8 @@ use lorebay_core::{
     KindOperation, KindReadAsk, LibraryState, PageOptions, PersonRequestError,
     PersonRequestFilters, PersonRequestListItem, PersonRequestStatus, PersonRequestTarget, Refusal,
     RefusalKind, RequestAnswer, RequestApproval, RequestDecline, RequestForm, RequestKinds,
-    RouteAsk, SpaceRole, TaskCancelReason, TaskGroup, TaskGroupQuery, TaskState, TaskTextError,
-    WaitingRequestFilters, Write, WriteOperation, add_space_member, answer_request,
+    RouteAsk, SpaceRole, StoredReason, TaskCancelReason, TaskGroup, TaskGroupQuery, TaskState,
+    TaskTextError, WaitingRequestFilters, Write, WriteOperation, add_space_member, answer_request,
     approve_request, approve_request_in_namespace, archive_space, ask_approval, ask_request,
     cancel_task, decline_request, end_agent_work, list_arrivals, list_person_requests,
     list_task_groups, list_waiting_requests, load_agent_list_facts, lock_tenant_for_person_change,
@@ -1435,8 +1435,8 @@ async fn tells_archived(fixture: &Fixture) -> anyhow::Result<()> {
     archive_space(&state, &fixture.person, SPACE, true).await?;
     let words = arrival_words(&state, &fixture.agent).await?;
     let key = asked.request.details.key.unwrap();
-    let said = format!("{key} was withdrawn: ");
-    assert!(words.len() == 1 && words[0].starts_with(&said), "{words:?}");
+    let said = format!("{key} was withdrawn: Team was archived.");
+    assert_eq!(words, vec![said]);
     Ok(())
 }
 
@@ -1501,7 +1501,7 @@ async fn disconnects(fixture: &Fixture) -> anyhow::Result<()> {
         agent_id: loner.agent()?.into(),
         space_id: None,
         cause: "agent_disconnected".into(),
-        reason: "Loner disconnected".into(),
+        reason: StoredReason::Words("Loner disconnected".into()),
         actor_id: None,
         now: lorebay_types::now_millis()?,
         membership: AgentMembershipEffect::Remove,
@@ -1531,7 +1531,7 @@ async fn end_agent_work_refuses_reason_over_task_reason_limit() {
             agent_id: fixture.agent.agent().unwrap().into(),
             space_id: None,
             cause: "agent_disconnected".into(),
-            reason: "r".repeat(2_001),
+            reason: StoredReason::Words("r".repeat(2_001)),
             actor_id: None,
             now: lorebay_types::now_millis().unwrap(),
             membership: AgentMembershipEffect::Remove,

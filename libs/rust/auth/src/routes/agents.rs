@@ -533,6 +533,10 @@ pub(crate) struct SessionStartTaskResponse {
     #[schema(required = true)]
     state_reason: Option<String>,
     #[schema(required = true)]
+    state_reason_code: Option<String>,
+    #[schema(required = true)]
+    state_reason_values: Option<serde_json::Value>,
+    #[schema(required = true)]
     planner: Option<String>,
     #[schema(required = true)]
     planner_agent_id: Option<String>,

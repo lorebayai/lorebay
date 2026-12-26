@@ -204,7 +204,7 @@ pub(crate) async fn check_agent_in_space(
         call.operation,
         CallOperation::Write(WriteOperation::JoinSpace)
             | CallOperation::Read("resolve_caller_namespace")
-    ) && let Some(error) = Box::pin(ended_host_join(transaction, call.caller)).await?
+    ) && let Some(error) = Box::pin(ended_host_join((transaction, &state.settings().catalogs), call.caller)).await?
         // The agent may repeat the withdrawal that ended its join.
         && !matches!(
             (&error, call.operation),
@@ -224,12 +224,12 @@ pub(crate) async fn check_agent_in_space(
 
 /// The refusal of a withdrawn join, with the reason of the request that ended it.
 pub(super) async fn join_withdrawn_error(
-    transaction: &DatabaseTransaction,
+    (transaction, catalogs): (&DatabaseTransaction, &lorebay_messages::Catalogs),
     member: &member::Model,
     (agent, space): (String, String),
 ) -> Result<SpaceAccessError, DbErr> {
     let reason = match latest_host_ending(transaction, from_ref(member)).await? {
-        Some(approval) => withdrawn_join_reason(transaction, &approval).await?,
+        Some(approval) => withdrawn_join_reason(transaction, catalogs, &approval).await?,
         None => None,
     };
     Ok(SpaceAccessError::AgentJoinWithdrawn {
@@ -250,7 +250,7 @@ fn membership_refusal(error: &SpaceAccessError) -> CallerError {
 
 /// Why an agent in no space was kept out, when a Host's OK ended its latest join.
 pub(super) async fn ended_host_join(
-    transaction: &DatabaseTransaction,
+    (transaction, catalogs): (&DatabaseTransaction, &lorebay_messages::Catalogs),
     caller: &Caller,
 ) -> anyhow::Result<Option<SpaceAccessError>> {
     if PersonRepository::builder()
@@ -284,7 +284,7 @@ pub(super) async fn ended_host_join(
     if approval.state == "declined" {
         return Ok(Some(SpaceAccessError::AgentDeclined { agent, space }));
     }
-    let reason = withdrawn_join_reason(transaction, &approval).await?;
+    let reason = withdrawn_join_reason(transaction, catalogs, &approval).await?;
     Ok(Some(SpaceAccessError::AgentJoinWithdrawn {
         agent,
         space,
@@ -347,6 +347,7 @@ async fn first_joined_space(
 
 async fn withdrawn_join_reason(
     transaction: &DatabaseTransaction,
+    catalogs: &lorebay_messages::Catalogs,
     approval: &space_agent_approval::Model,
 ) -> Result<Option<String>, DbErr> {
     let request = PersonRequestRepository::builder()
@@ -357,8 +358,11 @@ async fn withdrawn_join_reason(
         .pop();
     Ok(request
         // A request withdrawn after this OK had already ended gives its reason to other joins.
-        .filter(|row| row.reason.is_some() && row.decided_at == approval.decided_at)
-        .and_then(|row| withdrawal_reason(&row, None)))
+        .filter(|row| {
+            (row.reason.is_some() || row.reason_code.is_some())
+                && row.decided_at == approval.decided_at
+        })
+        .and_then(|row| withdrawal_reason(&row, catalogs, None)))
 }
 
 async fn require_named_agent_space(
@@ -495,7 +499,11 @@ pub async fn require_agent_space(
             let transaction = handle.transaction();
             let answer = require_named_agent_space(state, transaction, caller, target).await?;
             if matches!(answer, Err(CallerError::AgentNoSpace(_)))
-                && let Some(error) = Box::pin(ended_host_join(transaction, caller)).await?
+                && let Some(error) = Box::pin(ended_host_join(
+                    (transaction, &state.settings().catalogs),
+                    caller,
+                ))
+                .await?
             {
                 return Ok(Err(membership_refusal(&error)));
             }
