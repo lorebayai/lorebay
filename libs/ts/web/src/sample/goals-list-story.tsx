@@ -361,8 +361,9 @@ function GoalsListScenario({
     while (goals.some(({ key }) => key === `G-${String(next)}`)) next++;
     const key = `G-${String(next)}`;
     const { name, offer, ...terms } = draft;
-    const offeredName =
-      offer && create?.members.find(({ id }) => id === offer)?.name;
+    const offeredName = offer
+      ? world.people.find(({ id }) => id === offer)?.name
+      : undefined;
     const goal: GoalListGoal = {
       ...terms,
       checks: terms.checks.map((check) => ({

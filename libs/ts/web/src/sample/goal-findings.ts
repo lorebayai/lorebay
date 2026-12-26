@@ -325,7 +325,7 @@ export function editedGoalChecks(
         finding: proposed ? "" : proof,
         defaultFinding: proposed || !proof || undefined,
         summary: "",
-        defaultSummary: true,
+        defaultSummary: true as const,
         canCheck,
       };
     const target = terms ? terms.target : previous.target;
