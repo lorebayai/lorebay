@@ -5,6 +5,7 @@ import { redirect, RedirectType } from "next/navigation";
 import { getTranslations } from "next-intl/server";
 import { z } from "zod";
 
+import { getNamespace } from "../../api/namespaces";
 import {
   archiveSpace,
   changeSpace,
@@ -251,11 +252,11 @@ export async function deleteSpaceAction(
     if (payload.name !== undefined) {
       await announceDeleted(payload.name);
     }
+    const slug = await call(getNamespace, { namespace: payload.namespace })
+      .then((record) => record.slug)
+      .catch(() => payload.namespace);
     redirect(
-      webAddress(
-        host.bases,
-        routePath("namespace", { namespace: payload.namespace }),
-      ).href,
+      webAddress(host.bases, routePath("namespace", { namespace: slug })).href,
       RedirectType.replace,
     );
   }

@@ -102,7 +102,7 @@ export function AuditLogClient({
 
   async function handleExport(nextFilters: AuditFilters) {
     const params = auditSearch({ ...auditChange(nextFilters), page: 1 });
-    params.set("namespace", namespace.slug);
+    params.set("namespace", namespace.id);
     const endpoint = new URL(
       `${webBase.replace(/\/+$/u, "")}/web/audit-events`,
       window.location.origin,
