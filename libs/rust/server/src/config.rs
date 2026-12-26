@@ -21,6 +21,7 @@ use serde_json::Value;
 use typed_builder::TypedBuilder;
 use url::Url;
 
+use crate::agents::FeedToolLimits;
 use crate::capacity::ServerLimits;
 use crate::history::BuiltHistory;
 use crate::preview_grants::{DEFAULT_TAB_RENEWED_EVERY, TAB_RENEWED_EVERY_RANGE, TabRenewedEvery};
@@ -213,6 +214,7 @@ impl ServerConfig {
         core.viewers_asked = live.viewers_asked;
         self.http.check(&mut group.group("http"));
         let agent_timers = self.check_agents_and_sign_in(group, &history, &mut core, &mut identity);
+        let feed_limits = self.agents.check_feed(&mut group.group("agents"));
         self.telemetry.check(&mut group.group("telemetry"));
         self.check_org(&mut group.group("org"));
         if self.roles.is_empty() {
@@ -232,6 +234,7 @@ impl ServerConfig {
             core,
             database,
             emails,
+            feed_limits,
             history,
             http: limits,
             identity,
@@ -490,6 +493,7 @@ pub(crate) struct Built {
     core: lorebay_core::Settings,
     database: Option<DatabaseOptions>,
     emails: EmailSettings,
+    feed_limits: FeedToolLimits,
     history: BuiltHistory,
     http: HttpLimits,
     identity: lorebay_auth::Settings,
@@ -510,6 +514,7 @@ impl Built {
             parts.insert(database);
         }
         parts.insert(self.emails);
+        parts.insert(self.feed_limits);
         self.history.insert_into(parts);
         parts.insert(self.http);
         parts.insert(self.identity);

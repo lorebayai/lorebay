@@ -33,13 +33,13 @@ const setupCardSchema = hideSetupCard.input.strict().extend(ids);
 const unpinSchema = removeSpacePin.input
   .strict()
   .extend({ ...ids, record: z.uuid().or(taskId) });
-const repinSchema = moveSpacePin.input
-  .strict()
-  .extend({ ...unpinSchema.shape, moveKey: z.uuidv7() })
-  .extend({
-    version: addSpacePin.input.shape.version,
-    kind: z.literal("live-view").optional(),
-  });
+const pinSchema = z.strictObject({
+  ...unpinSchema.shape,
+  place: moveSpacePin.input.shape.place.optional(),
+  moveKey: z.uuidv7().optional(),
+  version: addSpacePin.input.shape.version,
+  kind: z.literal("live-view").optional(),
+});
 
 type LayoutConflict = {
   title: string;
@@ -176,15 +176,19 @@ export async function unpinAction(
   );
 }
 
-/** Undoes an unpin. A pin that comes back out of place answers why. */
-export async function repinAction(
-  input: z.input<typeof repinSchema>,
+/** Pins a record, or undoes an unpin when given a place. A pin that comes back out of place answers why. */
+export async function pinAction(
+  input: z.input<typeof pinSchema>,
 ): Promise<ActionResult<string | undefined>> {
-  const checked = repinSchema.safeParse(input);
+  const checked = pinSchema.safeParse(input);
   if (!checked.success) return { ok: false, code: "rejected" };
   const { idempotencyKey, moveKey, version, kind, place, ...pin } =
     checked.data;
   const t = await getTranslations();
+  const fallbackKey =
+    place !== undefined
+      ? "web.spaces.unpin.undoFailed"
+      : "web.spaces.unpin.updateFailed";
   return actionAnswer(
     async () => {
       await ensureReleased("pins", t);
@@ -198,23 +202,25 @@ export async function repinAction(
         { ...scope, target: addTarget, version },
         { idempotencyKey },
       );
-      try {
-        await call(
-          moveSpacePin,
-          { ...pin, place },
-          { idempotencyKey: moveKey },
-        );
-      } catch (error) {
-        if (!(error instanceof WebApiError)) throw error;
-        // Fewer pins than the place means others went meanwhile, so the end is the nearest one.
-        if (error.code === "pin.place_out_of_range") return undefined;
-        return error.detail;
+      if (place !== undefined && moveKey !== undefined) {
+        try {
+          await call(
+            moveSpacePin,
+            { ...pin, place },
+            { idempotencyKey: moveKey },
+          );
+        } catch (error) {
+          if (!(error instanceof WebApiError)) throw error;
+          // Fewer pins than the place means others went meanwhile, so the end is the nearest one.
+          if (error.code === "pin.place_out_of_range") return undefined;
+          return error.detail;
+        }
       }
       return undefined;
     },
     {
-      detail: t("web.spaces.unpin.undoFailed"),
-      messageKey: "web.spaces.unpin.undoFailed",
+      detail: t(fallbackKey),
+      messageKey: fallbackKey,
     },
   );
 }

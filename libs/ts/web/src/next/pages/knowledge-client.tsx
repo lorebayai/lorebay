@@ -35,6 +35,7 @@ import { X } from "lucide-react";
 
 import { routePath, type RouteId } from "../../routes";
 import type { ResolvedKnowledge } from "../../server/knowledge";
+import type { RecordPinState } from "../../server/record-pin-read";
 import type {
   KnowledgeReviewData,
   readWayToChange,
@@ -121,6 +122,7 @@ import css from "./knowledge.module.css";
 import { personalContextSource } from "./personal-context-source";
 import { filled } from "../../slots";
 import { usePhone } from "./use-phone";
+import { useRecordPin } from "./use-record-pin";
 
 export interface KnowledgeClientProps {
   scene: {
@@ -135,6 +137,7 @@ export interface KnowledgeClientProps {
   role: "owner" | "admin" | "contributor" | "viewer" | null;
   /** The space is archived or held. */
   readOnly?: boolean;
+  pin?: RecordPinState;
   personalContext?: {
     sessionKey: string;
     access: PersonalContextAccess;
@@ -305,6 +308,7 @@ function KnowledgeWorkspace({
   spaceName,
   role,
   readOnly,
+  pin,
   personalContext,
   viewer,
   resolved,
@@ -506,6 +510,26 @@ function KnowledgeWorkspace({
   const contributor = role === "contributor";
   const olderVersion =
     resolved.mode === "entry" ? resolved.olderVersion : undefined;
+  const canShowEntryPin =
+    !gone &&
+    resolved.mode === "entry" &&
+    !resolved.entry.proposed &&
+    !resolved.entry.removed &&
+    !olderVersion?.removal;
+  const recordPin = useRecordPin({
+    namespaceId: scene.namespaceId,
+    spaceId: scene.spaceId,
+    space: {
+      name: spaceName,
+      role,
+      archived: Boolean(readOnly),
+      held: false,
+    },
+    record: canShowEntryPin
+      ? { id: resolved.entry.id, objectName: resolved.entry.name }
+      : undefined,
+    pin,
+  });
   const canEditHere = canWrite && !olderVersion && !gone;
   const impact = ruleImpact(t, format, 0, 0, "", "");
   const isEmpty =
@@ -1645,6 +1669,7 @@ function KnowledgeWorkspace({
         changeLink={changeLink}
         canEdit={canEditHere}
         canFix={false}
+        pin={canShowEntryPin ? recordPin.controls : undefined}
         canSeeProposed={
           resolved.mode === "entry" && Boolean(resolved.entry.proposed)
         }
@@ -1853,6 +1878,7 @@ function KnowledgeWorkspace({
           </Drawer>
         ))}
       {!(phone && editor) && confirmationPresence}
+      {recordPin.toaster}
     </>
   );
 }
