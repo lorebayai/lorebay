@@ -6350,6 +6350,22 @@ class PluginUpdateOfferTests(unittest.TestCase):
             self.assertIn(f"env CODEX_HOME={shlex.quote(os.path.abspath(env_xp['CODEX_HOME']))}", ctx_pin)
             self.assertIn("update-plugin codex v0.1.4 v0.1.5", ctx_pin)
 
+    def test_session_start_offers_update_beside_the_organization_lines(self):
+        plugin = {"version": "0.1.5+202612261200.bbbbbbbb", "ref": "v0.1.4"}
+        responder = lambda _q, _a, _c: (200, {"agent": {"id": "a1", "name": "Harbor"}, "plugin": plugin})
+        with _fake_server_ctx(responder) as server, _hook_tmpdir() as tmp:
+            base = f"http://127.0.0.1:{server.server_address[1]}"
+            urls = {"lorebay-acme": base + ACME_MCP, "lorebay-beta": base + BETA_MCP}
+            env, _ = _setup_claude_env(Path(tmp) / "home", urls["lorebay-acme"])
+            root = self._install_copy("claude", env, "0.1.4+202612261000.aaaaaaaa", "v0.1.4")
+            _connect(env, urls)
+            self._run_installed(root, "use", ["claude", "s0", "acme"], None, env)
+            payload = {"session_id": "s1", "cwd": tmp, "source": "startup"}
+            said = _context(self._run_installed(root, "session-start", [], payload, env).stdout)
+            self.assertIn("This chat works in acme (lorebay-acme). Say so once", said)
+            self.assertIn("To choose the organization of new chats, run: `env ", said)
+            self.assertIn("A newer Lorebay plugin is ready; shall I update it?", said)
+
     def test_session_start_offers_once_when_plugin_stays_behind(self):
         v1 = "0.1.4+202612261000.aaaaaaaa"
         v2 = "0.1.5+202612261200.bbbbbbbb"
