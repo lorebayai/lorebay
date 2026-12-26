@@ -398,7 +398,29 @@ export function taskFilterLabel(t: Translate, key: FilterKey) {
   return t(filterNames[key]);
 }
 
-function filterValue(task: Task, key: FilterKey) {
+const legacyWaitingPrefix = "waiting-task:";
+
+function legacyWaitingSelections(tasks: readonly Task[]) {
+  const byName = new Map<string, string[]>();
+  for (const task of tasks) {
+    if (task.status !== "waiting" || task.waiterId || !task.waiter) continue;
+    const ids = byName.get(task.waiter) ?? [];
+    ids.push(encodeURIComponent(task.id));
+    byName.set(task.waiter, ids);
+  }
+  return new Map(
+    Array.from(byName, ([name, ids]) => [
+      name,
+      legacyWaitingPrefix + ids.sort().join(","),
+    ]),
+  );
+}
+
+function filterValue(
+  task: Task,
+  key: FilterKey,
+  legacyWaiting?: ReadonlyMap<string, string>,
+) {
   switch (key) {
     case "agent":
       return task.agent;
@@ -418,7 +440,10 @@ function filterValue(task: Task, key: FilterKey) {
       if (task.status === "waiting" && task.waiterId)
         return "waiting:" + task.waiterId;
       if (task.status === "waiting" && task.waiter)
-        return "waiting-task:" + task.id;
+        return (
+          legacyWaiting?.get(task.waiter) ??
+          legacyWaitingPrefix + encodeURIComponent(task.id)
+        );
       return task.status === "delivered" ? "done" : task.status;
     case "vendor":
       return task.agentInfo?.harness;
@@ -465,8 +490,10 @@ function filterOptionLabel(t: Translate, key: FilterKey, task: Task) {
 
 function filterExamples(tasks: readonly Task[], key: FilterKey) {
   const examples = new Map<string, Task>();
+  const legacyWaiting =
+    key === "status" ? legacyWaitingSelections(tasks) : undefined;
   for (const task of tasks) {
-    const value = filterValue(task, key);
+    const value = filterValue(task, key, legacyWaiting);
     const previous = value ? examples.get(value) : undefined;
     if (
       value &&
@@ -498,6 +525,9 @@ function normalizedFilters(filters: FilterSelections, tasks: readonly Task[]) {
     ...(filters.group ? { group } : {}),
   };
 
+  const legacyWaiting = filters.status?.length
+    ? legacyWaitingSelections(tasks)
+    : undefined;
   for (const key of ["status", "review"] as const) {
     const values = filters[key];
     if (!values) continue;
@@ -505,7 +535,7 @@ function normalizedFilters(filters: FilterSelections, tasks: readonly Task[]) {
       ...new Set(
         values.flatMap((value) => {
           const codes = tasks.flatMap((task) => {
-            const code = filterValue(task, key);
+            const code = filterValue(task, key, legacyWaiting);
             return code && statusWord(task) === value ? [code] : [];
           });
           return codes.length ? codes : [value];
@@ -537,11 +567,21 @@ function matches(
       const actual = filterValue(task, key);
       return (
         !values?.length ||
-        values.some((value) =>
-          key === "goal" && goalKeys.has(value)
-            ? value === goalFilterKey(task)
-            : value === actual || (key === "goal" && value === task.goalLabel),
-        )
+        values.some((value) => {
+          if (key === "goal" && goalKeys.has(value))
+            return value === goalFilterKey(task);
+          if (key === "status" && value.startsWith(legacyWaitingPrefix))
+            return (
+              task.status === "waiting" &&
+              value
+                .slice(legacyWaitingPrefix.length)
+                .split(",")
+                .includes(encodeURIComponent(task.id))
+            );
+          return (
+            value === actual || (key === "goal" && value === task.goalLabel)
+          );
+        })
       );
     })
   );

@@ -89,7 +89,12 @@ function searchParams({ q, agent, person, state, own, group }: TasksQuery) {
   return params;
 }
 
-function listAddress(query: TasksQuery): TasksListAddress {
+const untouchedSponsor: readonly string[] = [];
+
+function listAddress(
+  query: TasksQuery,
+  unresolvedPerson?: string,
+): TasksListAddress {
   const selected = (value: string | undefined) => (value ? [value] : []);
   return {
     mode: "list",
@@ -98,7 +103,7 @@ function listAddress(query: TasksQuery): TasksListAddress {
     query: query.q ?? "",
     filters: {
       agent: selected(query.agent),
-      sponsor: selected(query.person),
+      sponsor: unresolvedPerson ? untouchedSponsor : selected(query.person),
       status: selected(query.state),
       mine: selected(query.own ? "1" : undefined),
       group: selected(query.group && viewGroup(query.group)),
@@ -108,8 +113,10 @@ function listAddress(query: TasksQuery): TasksListAddress {
 
 function queryFromAddress(next: TasksListAddress, unresolvedPerson?: string) {
   const { agent, sponsor, status, mine, group } = next.filters;
-  // Clear all drops the sponsor field from the draft, even if another filter is then chosen.
-  const person = sponsor?.at(-1) ?? (sponsor ? unresolvedPerson : undefined);
+  // The toolbar shares untouched fields and creates a new array when a selection is edited.
+  const person =
+    sponsor?.at(-1) ??
+    (sponsor === untouchedSponsor ? unresolvedPerson : undefined);
   const state = status?.at(-1);
   return tasksQuery({
     q: next.query,
@@ -245,10 +252,7 @@ export function TasksClient({
       ? optimistic.person
       : undefined;
   const address = {
-    ...listAddress({
-      ...optimistic,
-      person: unresolvedPerson ? undefined : optimistic.person,
-    }),
+    ...listAddress(optimistic, unresolvedPerson),
     query: searchDraft.value,
     record: openTask,
   };

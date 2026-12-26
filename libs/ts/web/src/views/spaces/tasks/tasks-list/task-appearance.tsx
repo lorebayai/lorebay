@@ -102,10 +102,7 @@ export function statusWord(
 }
 
 export function taskQuietWords(task: Task) {
-  if (task.status !== "quiet") return undefined;
-  return (
-    (task.quietFlag === undefined ? task.reason : task.quietFlag) || undefined
-  );
+  return task.status === "quiet" ? task.quietFlag || undefined : undefined;
 }
 
 export function localizedStatus(
