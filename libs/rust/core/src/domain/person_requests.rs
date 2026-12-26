@@ -848,12 +848,14 @@ pub(super) async fn batch_matches_claim(
     else {
         return Ok(false);
     };
-    Ok(matches!(task.state.as_str(), "working" | "waiting" | "done")
-        && task.holder.or(task.agent_id) == parent.requester_agent_id
-        && task.person_id == parent.requested_by
-        && task
-            .claimed_at
-            .is_none_or(|claimed| parent.created_at >= claimed))
+    Ok(
+        matches!(task.state.as_str(), "working" | "waiting" | "done")
+            && task.holder.or(task.agent_id) == parent.requester_agent_id
+            && task.person_id == parent.requested_by
+            && task
+                .claimed_at
+                .is_none_or(|claimed| parent.created_at >= claimed),
+    )
 }
 
 /// Locks the task's batch and settles its due Not me, which leaves it pending to take proposals.
