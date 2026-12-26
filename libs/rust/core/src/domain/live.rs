@@ -459,6 +459,7 @@ fn live_space_error(error: SpaceAccessError) -> TaskError {
     match error {
         SpaceAccessError::NotFound
         | SpaceAccessError::PermissionRequired
+        | SpaceAccessError::ViewerOnly { .. }
         | SpaceAccessError::Tenant(TenantError::NotFound) => TaskError::NotFound,
         error => error.into(),
     }

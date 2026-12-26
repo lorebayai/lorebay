@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   Clock,
   ExternalLink,
@@ -20,13 +21,13 @@ import { ManualCopy } from "../../shared/manual-copy";
 import styles from "./connection-note.module.css";
 
 const stateLabels = {
-  "needs-sign-in": "Needs sign-in",
-  waiting: "Waiting for an OK",
-  "reads-only": "Reads only",
-  unused: "Unused",
-  disconnected: "Disconnected",
-  held: "Held",
-};
+  "needs-sign-in": "ui.agents.connectionNote.needsSignIn",
+  waiting: "ui.agents.connectionNote.waiting",
+  "reads-only": "ui.agents.connectionNote.readsOnly",
+  unused: "ui.agents.connectionNote.unused",
+  disconnected: "ui.agents.connectionNote.disconnected",
+  held: "ui.agents.connectionNote.held",
+} as const;
 
 const stateIcons = {
   "needs-sign-in": LogIn,
@@ -72,6 +73,7 @@ type AgentProps = SharedProps & {
 export type ConnectionNoteProps = InlineProps | AgentProps;
 
 export function ConnectionNote(props: ConnectionNoteProps) {
+  const t = useTranslations();
   const { action, className, detail, state, variant = "inline" } = props;
   const glyph = stateIcons[state];
   const fix = action && (
@@ -99,7 +101,9 @@ export function ConnectionNote(props: ConnectionNoteProps) {
   }
 
   const label =
-    props.state === "unused" ? `Unused ${props.unusedFor}` : stateLabels[state];
+    props.state === "unused"
+      ? t(stateLabels.unused, { duration: props.unusedFor })
+      : t(stateLabels[props.state]);
 
   return (
     <div className={cx(styles.container, className)} data-variant={variant}>
@@ -163,6 +167,7 @@ function RemedyButton({
   primary: boolean;
   size: "sm" | "md";
 }) {
+  const t = useTranslations();
   const [phase, setPhase] = useState<"idle" | "working" | "copied" | "failed">(
     "idle",
   );
@@ -203,7 +208,7 @@ function RemedyButton({
   }
 
   const openFailed = phase === "failed" && action.kind === "open";
-  const failure = "Couldn't open";
+  const failure = t("ui.agents.connectionNote.openFailed");
 
   return (
     <div className={styles.action}>
@@ -215,7 +220,11 @@ function RemedyButton({
         aria-disabled={working || undefined}
         aria-busy={working || undefined}
         successful={phase === "copied"}
-        successLabel={action.kind === "copy" ? "Copied" : undefined}
+        successLabel={
+          action.kind === "copy"
+            ? t("ui.agents.connectionNote.copied")
+            : undefined
+        }
         onClick={() => void run()}
       >
         <span className={styles.buttonLabel}>
@@ -228,18 +237,18 @@ function RemedyButton({
           {opening && (
             <span className={styles.opening}>
               <Spinner className={styles.inlineSpinner} />
-              Opening
+              {t("ui.agents.connectionNote.opening")}
             </span>
           )}
         </span>
       </Button>
       <VisuallyHidden role="status">
         {phase === "copied"
-          ? "Copied"
+          ? t("ui.agents.connectionNote.copied")
           : openFailed
             ? failure
             : opening
-              ? "Opening"
+              ? t("ui.agents.connectionNote.opening")
               : ""}
       </VisuallyHidden>
       {openFailed && (
@@ -252,7 +261,7 @@ function RemedyButton({
           key={manualAttempt}
           className={styles.copyFallback}
           value={action.command}
-          label="Command to copy by hand"
+          label={t("ui.agents.connectionNote.commandToCopyByHand")}
         />
       )}
     </div>

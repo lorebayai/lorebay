@@ -1,5 +1,6 @@
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
+use uuid::Uuid;
 
 use crate::helpers::{
     ACCEPT_TYPES, NEWEST_VERSION, Server, VERSION_HEADER, assert_problem, authorize_for,
@@ -10,6 +11,58 @@ use crate::tasks::helpers::{self as tasks, SPACE, tasks_path};
 
 const MALFORMED: (StatusCode, &str) = (StatusCode::BAD_REQUEST, "validation.malformed");
 const FAILED: (StatusCode, &str) = (StatusCode::UNPROCESSABLE_ENTITY, "validation.failed");
+
+#[tokio::test]
+async fn ask_question_names_wrong_option() {
+    let (server, _, agent) = setup().await;
+    let error = call_error(
+        &server,
+        &agent,
+        "ask_question",
+        json!({"question":"When?", "options":[{"label":"Today"}, {"recommended":true}, false]}),
+    )
+    .await;
+    assert_eq!(
+        error["errors"],
+        json!([{
+            "field":"options[1].label", "code":"required", "detail":"`options[1].label` is required."
+        }])
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn ask_question_names_blank_option() {
+    let (server, _, agent) = setup().await;
+    let error = call_error(
+        &server,
+        &agent,
+        "ask_question",
+        json!({"question":"When?", "options":[{"label":"Today"}, {"label":"<!-- no label -->"}]}),
+    )
+    .await;
+    assert_eq!(error["errors"][0]["field"], "options[1].label");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn list_people_names_invalid_person_id_item() {
+    let (server, _, agent) = setup().await;
+    for (ids, field) in [
+        (json!(["not-a-uuid"]), "person_id[0]"),
+        (
+            json!(["00000000-0000-0000-0000-00000000000A"]),
+            "person_id[0]",
+        ),
+        (json!([Uuid::now_v7(), "not-a-uuid"]), "person_id[1]"),
+    ] {
+        let error = call_error(&server, &agent, "list_people", json!({"person_id":ids})).await;
+        assert_eq!(error["code"], "validation.failed");
+        assert_eq!(error["errors"][0]["field"], field);
+        assert_eq!(error["errors"][0]["code"], "invalid");
+    }
+    server.stop().await;
+}
 
 #[tokio::test]
 async fn create_task_names_invalid_body_fields() {

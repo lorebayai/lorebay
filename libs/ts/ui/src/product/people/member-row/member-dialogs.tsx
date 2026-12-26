@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { X } from "lucide-react";
 import { ConfirmDialog } from "../../../patterns/confirm-dialog";
 import {
@@ -14,13 +15,11 @@ import {
   type MemberRoleOption,
   type RolePickerPerson,
 } from "../role-picker";
-import {
-  firstName,
-  formatAgentCount,
-  formatMoreAgents,
-} from "../role-picker/roles";
+import { firstName } from "../role-picker/roles";
+import { roleCaption } from "../role-picker/role-picker";
+import { useFormats } from "../../../format";
 import { MemberAvatar, MemberName } from "./member-row";
-import { memberNumber, type Member, type MemberRemoval } from "./member-types";
+import { type Member, type MemberRemoval } from "./member-types";
 import styles from "./member-row.module.css";
 
 export function RemovalDialog({
@@ -40,13 +39,17 @@ export function RemovalDialog({
   onClosed: () => void;
   onConfirm: () => void;
 }) {
-  const first = firstName(member.name);
-  const { organization } = person;
+  const t = useTranslations();
+  const first = `\u2068${firstName(member.name)}\u2069`;
+  const organization = `\u2068${person.organization}\u2069`;
   const { impact } = member;
   const leaving = kind === "leave";
   const access = leaving
-    ? "You lose access. Your work stays, as a former member's."
-    : `${first} loses access. ${impact.possessive ?? "Their"} work stays, as a former member's.`;
+    ? t("ui.people.memberDialogs.leaveAccess")
+    : t("ui.people.memberDialogs.removeAccess", {
+        name: first,
+        possessive: impact.possessive ?? t("ui.people.memberDialogs.their"),
+      });
   const moreAgents = impact.moreAgents ?? 0;
   const hasEffects = !!(
     impact.agents.length ||
@@ -61,11 +64,20 @@ export function RemovalDialog({
       tone="danger"
       title={
         leaving
-          ? `Leave ${organization}?`
-          : `Remove ${member.name} from ${organization}?`
+          ? t("ui.people.memberDialogs.leaveTitle", { organization })
+          : t("ui.people.memberDialogs.removeTitle", {
+              name: `\u2068${member.name}\u2069`,
+              organization,
+            })
       }
-      cancelLabel={`Keep ${leaving ? organization : first}`}
-      confirmLabel={leaving ? `Leave ${organization}` : `Remove ${first}`}
+      cancelLabel={t("ui.people.memberDialogs.keep", {
+        name: leaving ? organization : first,
+      })}
+      confirmLabel={
+        leaving
+          ? t("ui.people.memberDialogs.leave", { organization })
+          : t("ui.people.memberDialogs.remove", { name: first })
+      }
       onOpenChange={(next) => {
         if (!next) onClose();
       }}
@@ -78,11 +90,11 @@ export function RemovalDialog({
         hasEffects && (
           <dl className={styles.consequences}>
             <div>
-              <dt>Now</dt>
+              <dt>{t("ui.people.memberDialogs.now")}</dt>
               <dd>{access}</dd>
             </div>
             <div>
-              <dt>Stops</dt>
+              <dt>{t("ui.people.memberDialogs.stops")}</dt>
               <dd>
                 {impact.agents.length ? (
                   <ul className={styles.stops}>
@@ -98,18 +110,24 @@ export function RemovalDialog({
                       </li>
                     ))}
                     {moreAgents > 0 && (
-                      <li>and {formatMoreAgents(moreAgents)}, the same</li>
+                      <li>
+                        {t("ui.people.memberDialogs.moreAgents", {
+                          count: moreAgents,
+                        })}
+                      </li>
                     )}
                   </ul>
                 ) : moreAgents > 0 ? (
-                  formatAgentCount(moreAgents)
+                  t("ui.people.memberDialogs.agentsCount", {
+                    count: moreAgents,
+                  })
                 ) : (
-                  "No agents"
+                  t("ui.people.memberDialogs.noAgents")
                 )}
               </dd>
             </div>
             <div>
-              <dt>Passes</dt>
+              <dt>{t("ui.people.memberDialogs.passes")}</dt>
               <dd>{impact.passes}</dd>
             </div>
           </dl>
@@ -142,6 +160,8 @@ export function MemberDetailsSheet({
   onClosed: () => void;
   finalFocus: () => HTMLElement | null;
 }) {
+  const t = useTranslations();
+  const format = useFormats();
   const editable = canManage && !member.roleLock;
   return (
     <PhoneSheet
@@ -172,10 +192,15 @@ export function MemberDetailsSheet({
           </span>
         }
       >
-        <p className={styles.sheetLabel}>Role in {person.organization}</p>
+        <p className={styles.sheetLabel}>
+          {t.rich("ui.people.memberDialogs.roleIn", {
+            organization: person.organization,
+            name: (chunks) => <bdi>{chunks}</bdi>,
+          })}
+        </p>
         {editable ? (
           <RolePickerRadios
-            label={`${person.self ? "Your" : `${member.name}'s`} role in ${person.organization}`}
+            label={roleCaption(t, person)}
             current={member.role}
             roles={roles}
             onRoleChange={onRoleChange}
@@ -192,16 +217,16 @@ export function MemberDetailsSheet({
         )}
         <dl className={styles.memberFacts}>
           <div>
-            <dt>Joined</dt>
+            <dt>{t("ui.people.memberDialogs.joined")}</dt>
             <dd>{member.joined}</dd>
           </div>
           <div>
-            <dt>Agents</dt>
-            <dd>{memberNumber.format(member.agents)}</dd>
+            <dt>{t("ui.people.memberDialogs.agents")}</dt>
+            <dd>{format.number(member.agents)}</dd>
           </div>
           {member.left && (
             <div>
-              <dt>Left</dt>
+              <dt>{t("ui.people.memberDialogs.left")}</dt>
               <dd>{member.left}</dd>
             </div>
           )}
@@ -209,8 +234,12 @@ export function MemberDetailsSheet({
         {onRemove && (
           <PhoneSheetAction variant="danger" icon={X} onClick={onRemove}>
             {person.self
-              ? `Leave ${person.organization}…`
-              : `Remove from ${person.organization}…`}
+              ? t("ui.people.memberDialogs.leaveOrg", {
+                  organization: `\u2068${person.organization}\u2069`,
+                })
+              : t("ui.people.memberDialogs.removeFromOrg", {
+                  organization: `\u2068${person.organization}\u2069`,
+                })}
           </PhoneSheetAction>
         )}
       </PhoneSheetContent>

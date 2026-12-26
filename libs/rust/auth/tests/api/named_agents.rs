@@ -8868,3 +8868,33 @@ async fn second_sign_in_handoff_omits_unattended_run() -> Result<()> {
     })
     .await
 }
+
+#[tokio::test]
+async fn session_start_returns_server_plugin_only_when_asked() -> Result<()> {
+    with_database(async |db| {
+        let (auth, _person, _team, _other, conn, _browser) = setup_check_sign_in(db).await?;
+        let without = session_start_get(&auth, &conn, "/namespaces/org-a/session-start").await?;
+        assert!(without.get("plugin").is_none(), "{without}");
+
+        let checked = session_start_get(
+            &auth,
+            &conn,
+            "/namespaces/org-a/session-start?check=true&plugin=true",
+        )
+        .await?;
+        assert!(checked.get("plugin").is_none(), "{checked}");
+
+        let with_plugin =
+            session_start_get(&auth, &conn, "/namespaces/org-a/session-start?plugin=true").await?;
+        assert_eq!(
+            with_plugin["plugin"]["version"],
+            lorebay_core::plugin_version()
+        );
+        assert_eq!(
+            with_plugin["plugin"]["ref"],
+            auth.library.settings().source_ref
+        );
+        Ok(())
+    })
+    .await
+}

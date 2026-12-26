@@ -6,6 +6,7 @@ import { redirect, RedirectType } from "next/navigation";
 import { z } from "zod";
 import { getLocale } from "next-intl/server";
 
+import messages from "../../../messages/en/people.json";
 import { changePerson, removePerson } from "../../api/people";
 import { isReleased } from "../../capabilities";
 import { releasedRoles, type RoleChange } from "../../host";
@@ -21,8 +22,38 @@ import { endSessionOnRefusal, requireViewer } from "../../server/session";
 import type { ActionResult } from "../../shell/action-result";
 import { answerAction } from "./answer-action";
 
-const unavailableMessage =
-  "Lorebay couldn’t get the result of this change. Try again.";
+const unavailableMessage = {
+  detail: "Lorebay couldn’t get the result of this change. Try again.",
+  messageKey: "web.people.action.unavailable" as const,
+};
+const localRefusals = {
+  viewerChanged: {
+    ok: false,
+    code: "viewer.changed",
+    detail: messages.action.viewerChanged,
+    messageKey: "web.people.action.viewerChanged",
+  },
+  pageUnavailable: {
+    ok: false,
+    code: "access.denied",
+    detail: messages.action.pageUnavailable,
+    messageKey: "web.people.action.pageUnavailable",
+  },
+  roleUnavailable: {
+    ok: false,
+    code: "validation.failed",
+    detail: messages.action.roleUnavailable,
+    messageKey: "web.people.action.roleUnavailable",
+  },
+} as const satisfies Record<
+  string,
+  Extract<ActionResult<never>, { ok: false }>
+>;
+
+type LocalRefusal = (typeof localRefusals)[keyof typeof localRefusals];
+type RoleAnswer<T> = { done: T } | { local: LocalRefusal };
+type CoreRoleReceipt = { id: string; role: "admin" | "member" };
+
 const freshSignIn = "session.fresh_sign_in_required";
 
 export type RoleActionResult<T> = ActionResult<T> & {
@@ -54,21 +85,16 @@ const removeSchema = z.strictObject({
 
 async function answerResumable<T>(
   { viewerId, idempotencyKey }: { viewerId: string; idempotencyKey: string },
-  run: () => Promise<T>,
+  run: () => Promise<RoleAnswer<T>>,
 ): Promise<RoleActionResult<T>> {
   const result = await answerAction(
-    async (): Promise<{ done: T } | { refused: WebApiError }> => {
+    async (): Promise<RoleAnswer<T> | { refused: WebApiError }> => {
       const viewer = await requireViewer(await requestAddress());
       if (viewer.userId !== viewerId) {
-        throw new WebApiError(
-          409,
-          "viewer.changed",
-          "problem",
-          "Your signed-in account changed. Reload the page to continue.",
-        );
+        return { local: localRefusals.viewerChanged };
       }
       try {
-        return { done: await run() };
+        return await run();
       } catch (error) {
         if (!(error instanceof WebApiError) || error.code !== freshSignIn) {
           throw error;
@@ -87,6 +113,7 @@ async function answerResumable<T>(
     };
   }
   if ("done" in result.value) return { ok: true, value: result.value.done };
+  if ("local" in result.value) return result.value.local;
   const { refused } = result.value;
   const challenge = freshChallengeCookie(refused);
   if (challenge) (await cookies()).set(challenge);
@@ -100,25 +127,23 @@ async function answerResumable<T>(
 
 export async function changeRoleAction(
   input: z.input<typeof roleSchema>,
-): Promise<RoleActionResult<{ id: string; role: "admin" | "member" }>> {
+): Promise<RoleActionResult<CoreRoleReceipt>> {
   const checked = roleSchema.safeParse(input);
   if (!checked.success) return { ok: false, code: "rejected" };
   const { idempotencyKey, viewerId, ...body } = checked.data;
-  return answerResumable({ viewerId, idempotencyKey }, async () => {
-    if (!isReleased("members", await readReleasedSurfaces())) {
-      throw new WebApiError(
-        403,
-        "access.denied",
-        "problem",
-        "This page is unavailable.",
-      );
-    }
-    const answer = await call(changePerson, body, { idempotencyKey });
-    if (answer.person.role !== "admin" && answer.person.role !== "member") {
-      throw new WebApiError(422, "server.invalid_answer", "invalid_answer");
-    }
-    return { id: answer.person.id, role: answer.person.role };
-  });
+  return answerResumable<CoreRoleReceipt>(
+    { viewerId, idempotencyKey },
+    async () => {
+      if (!isReleased("members", await readReleasedSurfaces())) {
+        return { local: localRefusals.pageUnavailable };
+      }
+      const answer = await call(changePerson, body, { idempotencyKey });
+      if (answer.person.role !== "admin" && answer.person.role !== "member") {
+        throw new WebApiError(422, "server.invalid_answer", "invalid_answer");
+      }
+      return { done: { id: answer.person.id, role: answer.person.role } };
+    },
+  );
 }
 
 export async function changeHostRoleAction(
@@ -129,29 +154,27 @@ export async function changeHostRoleAction(
   if (!checked.success || !adapter) return { ok: false, code: "rejected" };
   const { namespace, viewerId, person, role, confirm, idempotencyKey } =
     checked.data;
-  return answerResumable({ viewerId, idempotencyKey }, async () => {
+  return answerResumable<RoleChange>({ viewerId, idempotencyKey }, async () => {
     const released = await readReleasedSurfaces();
     if (!isReleased("members", released)) {
-      throw new WebApiError(
-        403,
-        "access.denied",
-        "problem",
-        "This page is unavailable.",
-      );
+      return { local: localRefusals.pageUnavailable };
     }
     if (
       !releasedRoles(host.roles(await getLocale()), released).some(
         ({ id }) => id === role,
       )
     ) {
-      throw new WebApiError(
-        422,
-        "validation.failed",
-        "problem",
-        "This role isn’t available.",
-      );
+      return { local: localRefusals.roleUnavailable };
     }
-    return adapter.changeRole(namespace, person, role, confirm, idempotencyKey);
+    return {
+      done: await adapter.changeRole(
+        namespace,
+        person,
+        role,
+        confirm,
+        idempotencyKey,
+      ),
+    };
   });
 }
 
@@ -165,12 +188,7 @@ export async function removePersonAction(
   const result = await answerAction(async () => {
     await requireViewer(address);
     if (!isReleased("members", await readReleasedSurfaces())) {
-      throw new WebApiError(
-        403,
-        "access.denied",
-        "problem",
-        "This page is unavailable.",
-      );
+      return localRefusals.pageUnavailable;
     }
     await call(removePerson, { ...body, confirm: true }, { idempotencyKey });
     return null;
@@ -184,6 +202,8 @@ export async function removePersonAction(
       messageKey: result.messageKey,
     };
   }
+
+  if (result.value) return result.value;
 
   let namespaces: Awaited<ReturnType<typeof readNamespaces>> | undefined;
   try {

@@ -115,7 +115,9 @@ const formerMember = {
 };
 const serverRoles = [...coreRoles, roleCapExample.option];
 const impactFor = (role: string) =>
-  role === roleCapExample.option.id ? roleCapExample.impact : undefined;
+  role === roleCapExample.option.id
+    ? { ...roleCapExample.impact, passesKey: "lark-and-moss-work-to-ana" }
+    : undefined;
 
 const { long, short, nonLatin, agent: worstAgent } = world.worstCase;
 const worst: Member[] = [
@@ -371,20 +373,28 @@ export const FormerMember: Story = {
 export const RemoveAMember: Story = {
   play: async ({ canvas, userEvent }) => {
     await userEvent.click(
-      canvas.getByRole("button", { name: `More for ${priya.name}` }),
+      canvas.getByRole("button", {
+        name: `More for \u2068${priya.name}\u2069`,
+      }),
     );
     await userEvent.click(
-      await canvas.findByRole("menuitem", { name: /Remove from Rowanfield/u }),
+      await canvas.findByRole("menuitem", {
+        name: /Remove from \u2068Rowanfield\u2069/u,
+      }),
     );
   },
 };
 export const RemoveWithNoWork: Story = {
   play: async ({ canvas, userEvent }) => {
     await userEvent.click(
-      canvas.getByRole("button", { name: `More for ${formerMember.name}` }),
+      canvas.getByRole("button", {
+        name: `More for \u2068${formerMember.name}\u2069`,
+      }),
     );
     await userEvent.click(
-      await canvas.findByRole("menuitem", { name: /Remove from Rowanfield/u }),
+      await canvas.findByRole("menuitem", {
+        name: /Remove from \u2068Rowanfield\u2069/u,
+      }),
     );
   },
 };
@@ -393,7 +403,7 @@ export const GiveARoleThatCapsSpaceRoles: Story = {
   play: async ({ canvas, userEvent }) => {
     await userEvent.click(
       canvas.getByRole("button", {
-        name: `Role for ${priya.name}: ${roleLabel(coreRoles, priya.role)}`,
+        name: `Role for \u2068${priya.name}\u2069: ${roleLabel(coreRoles, priya.role)}`,
       }),
     );
     await userEvent.click(

@@ -3,16 +3,20 @@ set -euo pipefail
 
 cd "$(dirname -- "${BASH_SOURCE[0]}")/.."
 
-python3 - <<'PY'
+python3 - "$@" <<'PY'
+from datetime import datetime, timedelta, timezone
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import shlex
+import subprocess
 import sys
 import tomllib
 import urllib.parse
 
+stamp = "--stamp" in sys.argv[1:]
 errors = []
 URL_PATTERN = re.compile(r"""https?://[^\s"'`<>)\]]+""")
 MCP_PATH_PATTERN = re.compile(r"""(?<![A-Za-z0-9_.-])/mcp(?=$|[\s"'`)\]/.,:?#])""")
@@ -86,8 +90,83 @@ for path, manifest in ((claude_path, claude), (codex_path, codex)):
 
 # Anthropic's directory requires a version; Claude Code updates an install only when it changes.
 release = tomllib.loads(Path("Cargo.toml").read_text())["workspace"]["package"]["version"]
-if claude.get("version") != release:
-    errors.append(f"{claude_path}: version is not the workspace version {release}")
+
+
+def plugin_content_hash():
+    skill_root = Path("skill")
+    skipped_names = {"README.md", "AGENTS.md", "CLAUDE.md", "moon.yml", ".DS_Store"}
+    digest = hashlib.sha256()
+    raw_paths = None
+    if Path(".git").exists():
+        listed = subprocess.run(
+            ["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", "skill"],
+            capture_output=True,
+            check=False,
+        )
+        if listed.returncode == 0:
+            raw_paths = [Path(p) for p in listed.stdout.decode("utf-8").split("\0") if p]
+    if raw_paths is None:
+        raw_paths = list(skill_root.rglob("*"))
+    paths = []
+    for path in raw_paths:
+        if not path.is_file():
+            continue
+        rel = path.relative_to(skill_root)
+        if (
+            rel.parts[0] == "tests"
+            or "__pycache__" in rel.parts
+            or rel.suffix == ".pyc"
+            or rel.name in skipped_names
+        ):
+            continue
+        paths.append((rel.as_posix(), path))
+    for rel_posix, path in sorted(paths):
+        digest.update(rel_posix.encode("utf-8") + b"\0")
+        if rel_posix == ".claude-plugin/plugin.json":
+            parsed = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(parsed, dict):
+                parsed = {k: v for k, v in parsed.items() if k != "version"}
+            digest.update(json.dumps(parsed, sort_keys=True).encode("utf-8"))
+        else:
+            digest.update(path.read_bytes())
+    return digest.hexdigest()[:8]
+
+
+content_hash = plugin_content_hash()
+version = claude.get("version")
+version_pattern = rf"^{re.escape(release)}\+\d{{12}}\.{re.escape(content_hash)}$"
+if stamp:
+    if not isinstance(version, str) or not re.fullmatch(version_pattern, version):
+        now_dt = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+        prev_match = (
+            re.fullmatch(rf"{re.escape(release)}\+(\d{{12}})\.[0-9a-f]{{8}}", version)
+            if isinstance(version, str)
+            else None
+        )
+        if prev_match:
+            prev_dt = datetime.strptime(prev_match.group(1), "%Y%m%d%H%M").replace(tzinfo=timezone.utc)
+            if now_dt <= prev_dt:
+                now_dt = prev_dt + timedelta(minutes=1)
+        stamp_time = now_dt.strftime("%Y%m%d%H%M")
+        stamped = f"{release}+{stamp_time}.{content_hash}"
+        raw_manifest = Path(claude_path).read_text(encoding="utf-8")
+        updated_manifest, count = re.subn(
+            r'(?m)^([ \t]*"version"[ \t]*:[ \t]*)"[^"]*"',
+            rf'\1"{stamped}"',
+            raw_manifest,
+            count=1,
+        )
+        if count != 1:
+            errors.append(f"{claude_path}: could not locate version line to stamp")
+        else:
+            Path(claude_path).write_text(updated_manifest, encoding="utf-8")
+            claude["version"] = stamped
+            version = stamped
+if not isinstance(version, str) or not re.fullmatch(version_pattern, version):
+    errors.append(
+        f"{claude_path}: version is {version!r}, expected {release}+<yyyymmddhhmm>.{content_hash}; "
+        "run bash .moon/check-skill-plugin.sh --stamp"
+    )
 if "version" in codex:
     errors.append(f"{codex_path}: has version")
 if not Path("skill/.claude-plugin/icon.png").is_file():

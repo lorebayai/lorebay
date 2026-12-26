@@ -1,3 +1,4 @@
+import { useTranslations } from "#translator";
 import { Copy, Ellipsis, X } from "lucide-react";
 import { Icon } from "../../../icon";
 import { IconButton } from "../../../primitives/icon-button";
@@ -23,22 +24,35 @@ export function AgentRowMenu({
   name: string;
   actions: AgentRowActions;
 }) {
+  const t = useTranslations();
   return (
     <Menu>
       <MenuTrigger
+        data-agent-action="more"
         className={styles.more}
-        render={<IconButton icon={Ellipsis} label={`More for ${name}`} />}
+        render={
+          <IconButton
+            icon={Ellipsis}
+            label={t("ui.agents.agentRowMenu.more", {
+              name: `\u2068${name}\u2069`,
+            })}
+          />
+        }
       />
       <MenuContent align="end">
         <MenuItem onSelect={actions.onCopyStop}>
-          <Icon icon={Copy} /> Copy a stop prompt
+          <Icon icon={Copy} /> {t("ui.agents.agentRowMenu.stopPrompt")}
         </MenuItem>
         <MenuItem onSelect={actions.onCopyRename}>
-          <Icon icon={Copy} /> Copy a rename prompt
+          <Icon icon={Copy} /> {t("ui.agents.agentRowMenu.renamePrompt")}
         </MenuItem>
         <MenuSeparator />
         <MenuItem variant="danger" onSelect={actions.onDisconnect}>
-          <Icon icon={X} /> Disconnect {name}…
+          <Icon icon={X} />{" "}
+          {t.rich("ui.agents.agentRowMenu.disconnect", {
+            agent: name,
+            name: (chunks) => <bdi>{chunks}</bdi>,
+          })}
         </MenuItem>
       </MenuContent>
     </Menu>

@@ -31,7 +31,8 @@ use crate::domain::request_relays::{
 };
 use crate::domain::short_links::request_short_link;
 use crate::domain::space_access::{
-    AuthorizedSpace, READ_ROLES, SpaceRole, check_space, check_space_membership, tenant_space,
+    AuthorizedSpace, READ_ROLES, SpaceRole, check_space, check_space_membership,
+    local_viewer_refusal, tenant_space,
 };
 use crate::domain::space_state::{SpaceEntry, open_space};
 use crate::domain::stored::{require_stored_id, stored_id, stored_time};
@@ -250,7 +251,7 @@ pub(crate) async fn authorize_decision_repeat(
         READ_ROLES,
     )
     .await?;
-    require_decider(handle, caller, operation, authorized.role, &row).await?;
+    require_decider(handle, caller, operation, &authorized, &row).await?;
     if caller.is_agent() {
         let act = if operation == WriteOperation::ConfirmGoal {
             RelayAct::ConfirmGoal
@@ -404,7 +405,7 @@ async fn lock_decided_goal(
         .lock_in_space(authorized.space.id, target.goal_id)
         .await?
         .ok_or(GoalError::NotFound)?;
-    require_decider(write.handle(), caller, operation, authorized.role, &row).await?;
+    require_decider(write.handle(), caller, operation, &authorized, &row).await?;
     authorized.space = open_space(
         write,
         authorized.space.id,
@@ -418,12 +419,15 @@ async fn require_decider(
     handle: OperationHandle<'_>,
     caller: &Caller,
     operation: WriteOperation,
-    role: SpaceRole,
+    authorized: &AuthorizedSpace,
     row: &space_goal::Model,
 ) -> Result<(), SpaceAccessError> {
     if Some(row.owner_person_id) == stored_id(caller.person_id()) {
-        if caller.is_agent() && role == SpaceRole::Viewer {
-            return Err(SpaceAccessError::PermissionRequired);
+        if caller.is_agent() && authorized.role == SpaceRole::Viewer {
+            let refusal = local_viewer_refusal(handle.transaction(), caller, &authorized.space)
+                .await?
+                .unwrap_or(SpaceAccessError::PermissionRequired);
+            return Err(refusal);
         }
         return Ok(());
     }

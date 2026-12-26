@@ -1,3 +1,4 @@
+import { useTranslations } from "#translator";
 import { Check, Copy } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Icon } from "../../../icon";
@@ -36,6 +37,7 @@ function DecisionCopy({
 }: {
   decision: Extract<AgentRowDecision, { kind: "copy" }>;
 }) {
+  const t = useTranslations();
   const [copyState, setCopyState] = useState<"ready" | "copied" | "failed">(
     "ready",
   );
@@ -62,7 +64,7 @@ function DecisionCopy({
         <Button
           leadingIcon={Copy}
           className={styles.action}
-          successLabel="Copied"
+          successLabel={t("ui.agents.agentDecision.copied")}
           successful={copyState === "copied"}
           onClick={async () => {
             setCopyState("ready");
@@ -81,16 +83,16 @@ function DecisionCopy({
       </div>
       <span className={styles.announcement} role="status">
         {copyState === "copied"
-          ? "Copied."
+          ? t("ui.agents.agentDecision.copiedAnnouncement")
           : copyState === "failed" && !decision.prompt
-            ? "Could not copy the prompt."
+            ? t("ui.agents.agentDecision.copyFailed")
             : ""}
       </span>
       {copyState === "failed" && decision.prompt && (
         <ManualCopy
           key={manualAttempt}
           value={decision.prompt}
-          label="Prompt to copy by hand"
+          label={t("ui.agents.agentDecision.promptToCopyByHand")}
         />
       )}
     </div>
@@ -108,6 +110,7 @@ function DecisionAsk({
   questionId: string;
   onComplete: (id: string, restoreFocus: boolean) => void;
 }) {
+  const t = useTranslations();
   const [answer, setAnswer] = useState<Answer>();
   const [expired, setExpired] = useState(false);
   const [writing, setWriting] = useState(false);
@@ -143,12 +146,18 @@ function DecisionAsk({
     setWriting(false);
     setAnswer(next);
     setAnnouncement(
-      next.custom ? `You told ${name}: ${next.text}` : `Answered ${next.text}`,
+      t("ui.agents.agentDecision.answered", {
+        custom: next.custom ? "yes" : "no",
+        name: `\u2068${name}\u2069`,
+        answer: `\u2068${next.text}\u2069`,
+      }),
     );
     timer.current = window.setTimeout(() => {
       const undo = undoButton.current;
       setExpired(true);
-      setAnnouncement(`${name} is working now.`);
+      setAnnouncement(
+        t("ui.agents.agentDecision.working", { name: `\u2068${name}\u2069` }),
+      );
       onComplete(
         decision.id,
         undo !== null && undo === undo.ownerDocument.activeElement,
@@ -163,7 +172,7 @@ function DecisionAsk({
       ? "first"
       : "custom";
     setAnswer(undefined);
-    setAnnouncement("Answer undone");
+    setAnnouncement(t("ui.agents.agentDecision.undone"));
   }
 
   const firstEnabled = decision.options.findIndex(({ disabled }) => !disabled);
@@ -185,10 +194,17 @@ function DecisionAsk({
                 <Icon icon={Check} className={styles.smallIcon} />
               </span>
               <span>
-                {answer.custom ? `You told ${name}: ` : "Answered "}
-                <strong>
-                  {answer.custom ? `“${answer.text}”` : answer.text}
-                </strong>
+                {t.rich("ui.agents.agentDecision.answerReceipt", {
+                  custom: answer.custom ? "yes" : "no",
+                  agent: name,
+                  text: answer.text,
+                  name: (chunks) => <bdi>{chunks}</bdi>,
+                  answer: (chunks) => (
+                    <strong>
+                      <bdi>{chunks}</bdi>
+                    </strong>
+                  ),
+                })}
               </span>
               <Button
                 className={styles.undo}
@@ -196,7 +212,7 @@ function DecisionAsk({
                 ref={undoButton}
                 onClick={undo}
               >
-                Undo
+                {t("ui.agents.agentDecision.undo")}
               </Button>
               <span className={styles.timer} aria-hidden="true">
                 <span />
@@ -228,11 +244,15 @@ function DecisionAsk({
                     <Input
                       ref={input}
                       autoComplete="off"
-                      aria-label={`Tell ${name} what to do instead`}
-                      placeholder={`Tell ${name} what to do instead`}
+                      aria-label={t("ui.agents.agentDecision.tell", {
+                        name: `\u2068${name}\u2069`,
+                      })}
+                      placeholder={t("ui.agents.agentDecision.tell", {
+                        name: `\u2068${name}\u2069`,
+                      })}
                     />
                     <Button type="submit" variant="primary">
-                      Send
+                      {t("ui.agents.agentDecision.send")}
                     </Button>
                   </form>
                 ) : (
@@ -260,7 +280,7 @@ function DecisionAsk({
                           setWriting(true);
                         }}
                       >
-                        Write my own answer
+                        {t("ui.agents.agentDecision.writeMyOwnAnswer")}
                       </Button>
                     )}
                   </>

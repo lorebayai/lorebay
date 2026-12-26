@@ -20,16 +20,15 @@ export function membersQuery(
   };
 }
 
-export function membersSearch({
-  q,
-  role,
-  former,
-  page,
-}: MembersQuery): URLSearchParams {
+export function membersSearch(
+  { q, role, former, page }: MembersQuery,
+  personId?: string,
+): URLSearchParams {
   const params = new URLSearchParams();
   if (q !== undefined) params.set("q", q);
   if (role !== undefined) params.set("role", role);
   if (former) params.set("former", "1");
   if (page > 1) params.set("page", String(page));
+  if (personId !== undefined) params.set("person", personId);
   return params;
 }
