@@ -1,5 +1,7 @@
 "use client";
 
+import { useTranslations } from "#translator";
+import { useFormats } from "../../../format";
 import { cx } from "../../../styles/cx";
 import { InlineOverflow } from "../../../styles/inline-overflow";
 import { Icon } from "../../../icon";
@@ -105,11 +107,12 @@ export function Words({
 /** A table that scrolls sideways, fading the edge where more of it follows. */
 function TableFrame({
   children,
-  label = "Table, scrolls sideways",
+  label,
 }: {
   children: ReactNode;
   label?: string;
 }) {
+  const t = useTranslations();
   const frame = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const element = frame.current;
@@ -133,7 +136,7 @@ function TableFrame({
       className={css.tableScroll}
       tabIndex={0}
       role="region"
-      aria-label={label}
+      aria-label={label ?? t("ui.tasks.paper.scrollTable")}
     >
       {children}
     </div>
@@ -155,6 +158,8 @@ export function BlockView({
   side?: "older" | "newer";
   answerLevel?: 3 | 4;
 }) {
+  const t = useTranslations();
+  const format = useFormats();
   const AnswerHeading = answerLevel === 4 ? "h4" : "h3";
   switch (block.kind) {
     case "title":
@@ -185,9 +190,9 @@ export function BlockView({
         <TableFrame
           label={
             side === "older"
-              ? "Older version table, scrolls sideways"
+              ? t("ui.tasks.paper.olderTable")
               : side === "newer"
-                ? "Newer version table, scrolls sideways"
+                ? t("ui.tasks.paper.newerTable")
                 : undefined
           }
         >
@@ -243,7 +248,7 @@ export function BlockView({
       return (
         <section className={css.answer} data-marked={marked || undefined}>
           <AnswerHeading dir="auto">
-            <span className={css.number}>{block.n}</span>
+            <span className={css.number}>{format.number(block.n)}</span>
             <span>{isolateValues(block.ask)}</span>
           </AnswerHeading>
           <p dir="auto">
@@ -314,15 +319,17 @@ export function BlockView({
   }
 }
 
-function foldWords(blocks: readonly Block[]) {
+function useFoldWords(blocks: readonly Block[]) {
+  const t = useTranslations();
   const numbers = blocks.flatMap((block) =>
     block.kind === "answer" ? [block.n] : [],
   );
   const first = numbers[0];
   const last = numbers.at(-1);
-  if (first === undefined || last === undefined) return "Same as before";
-  if (numbers.length === 1) return `Answer ${String(first)}, same as before`;
-  return `Answers ${String(first)} to ${String(last)}, same as before`;
+  if (first === undefined || last === undefined)
+    return t("ui.tasks.paper.same");
+  if (numbers.length === 1) return t("ui.tasks.paper.sameAnswer", { first });
+  return t("ui.tasks.paper.sameAnswers", { first, last });
 }
 
 function Run({
@@ -333,6 +340,7 @@ function Run({
   draw: (block: Block, changed: boolean) => ReactNode;
 }) {
   const [open, setOpen] = useState(false);
+  const words = useFoldWords(blocks);
   return (
     <>
       <Fold
@@ -341,7 +349,7 @@ function Run({
           setOpen(!open);
         }}
       >
-        {foldWords(blocks)}
+        {words}
       </Fold>
       {open && blocks.map((block) => draw(block, false))}
     </>
@@ -411,6 +419,7 @@ export function Paper({
   phonePassage?: boolean;
   focusId?: string;
 }) {
+  const t = useTranslations();
   const first = Math.max(
     0,
     from
@@ -542,7 +551,10 @@ export function Paper({
             {drawBlocks(blocks)}
             {doc.pages.length > 1 && (
               <p className={css.folio}>
-                {index + 1} of {doc.pages.length}
+                {t("ui.tasks.paper.folio", {
+                  page: index + 1,
+                  total: doc.pages.length,
+                })}
               </p>
             )}
             {index === doc.pages.length - 1 && after}

@@ -212,7 +212,7 @@ function story(host: CommentHost, state: CommentScenario): Story {
           await scope.findByRole("button", { name: "Reply" }),
         );
         const field = await scope.findByRole("textbox", {
-          name: "Reply to Maya",
+          name: "Reply to \u2068Maya\u2069",
         });
         await userEvent.click(field);
         await userEvent.paste("That answers my question, thanks.");
@@ -298,7 +298,7 @@ function story(host: CommentHost, state: CommentScenario): Story {
         state.endsWith("-removed")
       ) {
         const actions = scope.getAllByRole("button", {
-          name: /More for Maya Chen’s comment/u,
+          name: /More for \u2068Maya Chen\u2069’s comment/u,
         });
         const first = actions[0];
         if (!first) throw new Error("Owner actions unavailable");
@@ -329,7 +329,7 @@ function story(host: CommentHost, state: CommentScenario): Story {
           await scope.findByRole("button", { name: "Reply" }),
         );
         const field = await scope.findByRole("textbox", {
-          name: "Reply to Maya",
+          name: "Reply to \u2068Maya\u2069",
         });
         await userEvent.click(field);
         await userEvent.paste(draft);
@@ -342,7 +342,7 @@ function story(host: CommentHost, state: CommentScenario): Story {
           await scope.findByRole("button", { name: "Try again" }),
         );
         const resumed = await scope.findByRole<HTMLTextAreaElement>("textbox", {
-          name: "Reply to Maya",
+          name: "Reply to \u2068Maya\u2069",
         });
         if (resumed.value !== draft)
           throw new Error("The reply draft changed after reconnecting");

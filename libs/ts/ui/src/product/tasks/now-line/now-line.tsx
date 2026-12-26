@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   mergeProps,
   renderElement,
@@ -103,6 +104,7 @@ function StepMarks({ current, total, done }: NowLineSteps & { done: boolean }) {
 }
 
 function useTiming(timing: NowLineTiming | undefined) {
+  const t = useTranslations();
   const lastChangedAt =
     timing?.kind === "elapsed" && Number.isFinite(timing.lastChangedAt)
       ? timing.lastChangedAt
@@ -125,14 +127,16 @@ function useTiming(timing: NowLineTiming | undefined) {
   }
 
   const minutes = Math.floor(timing.minutes ?? liveMinutes);
-  const lastChange = minutes > 0 ? `${minutes.toString()} min ago` : "just now";
+  const lastChange = t("ui.tasks.nowLine.lastChangeAge", {
+    minutes: Math.max(0, minutes),
+  });
   const { started } = timing;
 
   return {
     started,
     lastChange,
     clockText: started
-      ? `Started ${started} · last change ${lastChange}`
+      ? t("ui.tasks.nowLine.clock", { started, lastChange })
       : lastChange,
     gridTime: started,
   };
@@ -154,6 +158,7 @@ export function NowLine({
   className,
   ...props
 }: NowLineProps) {
+  const t = useTranslations();
   const { clockText, gridTime, started, lastChange } = useTiming(timing);
   const stateLabel = (
     <StatusLabel
@@ -174,8 +179,11 @@ export function NowLine({
       ? steps
       : undefined;
   const title = tally
-    ? `Step ${(state === "done" ? tally.total : tally.current).toString()} of ${tally.total.toString()}`
-    : "Now";
+    ? t("ui.tasks.nowLine.step", {
+        current: state === "done" ? tally.total : tally.current,
+        total: tally.total,
+      })
+    : t("ui.tasks.nowLine.now");
 
   return renderElement(
     "div",
@@ -189,22 +197,26 @@ export function NowLine({
             {variant === "grid" ? (
               <dl className={styles.grid}>
                 <div>
-                  <dt>State</dt>
+                  <dt>{t("ui.tasks.nowLine.state")}</dt>
                   <dd>{stateLabel}</dd>
                 </div>
                 <div>
-                  <dt>Now</dt>
+                  <dt>{t("ui.tasks.nowLine.now")}</dt>
                   <dd>{what}</dd>
                 </div>
                 {gridTime && (
                   <div>
-                    <dt>{started ? "Started" : "Time"}</dt>
+                    <dt>
+                      {started
+                        ? t("ui.tasks.nowLine.started")
+                        : t("ui.tasks.nowLine.time")}
+                    </dt>
                     <dd className={styles.gridTime}>{gridTime}</dd>
                   </div>
                 )}
                 {lastChange && (
                   <div>
-                    <dt>Last change</dt>
+                    <dt>{t("ui.tasks.nowLine.lastChange")}</dt>
                     <dd className={styles.gridTime}>{lastChange}</dd>
                   </div>
                 )}
@@ -214,7 +226,12 @@ export function NowLine({
                 <div className={styles.line}>
                   {stateLabel}
                   <span className={styles.what}>
-                    <strong>{title}</strong> · {what}
+                    {t.rich("ui.tasks.nowLine.current", {
+                      title,
+                      what,
+                      label: (chunks) => <strong>{chunks}</strong>,
+                      text: (chunks) => <bdi>{chunks}</bdi>,
+                    })}
                   </span>
                 </div>
                 {tally && tally.total <= maxStepMarks && (

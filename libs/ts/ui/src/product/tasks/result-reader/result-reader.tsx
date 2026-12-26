@@ -1,5 +1,7 @@
 "use client";
 
+import { useTranslations } from "#translator";
+import { useFormats } from "../../../format";
 import { ArrowUp } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "../../../primitives/button";
@@ -25,6 +27,7 @@ export interface ReadingNote {
   /** The author's tool, drawn after their name where the label starts with it. */
   harness?: string;
   label?: string;
+  ask?: "asks" | "asksYou";
   shortLabel?: string;
   quote?: string;
   quotePre?: boolean;
@@ -84,6 +87,7 @@ function Note({
   children?: ReactNode;
   date?: string;
 }) {
+  const format = useFormats();
   return (
     <div className={css.note}>
       {renderAuthor?.(author)}
@@ -101,7 +105,7 @@ function Note({
             </strong>
             {number !== undefined && (
               <span className={css.askNumber} aria-hidden="true">
-                {number}
+                {format.number(number)}
               </span>
             )}
           </div>
@@ -113,12 +117,14 @@ function Note({
   );
 }
 
-function byline(label: string, author: string, harness?: string) {
-  if (!harness || !label.startsWith(author)) return label;
+function NoteAuthor({
+  author,
+  harness,
+}: Pick<ReadingNote, "author" | "harness">) {
   return (
-    <>
-      <bdi>
-        {author}
+    <bdi>
+      {author}
+      {harness && (
         <span className={css.tool}>
           {/* A word joiner keeps the logo off a line of its own. */}
           {"\u2060"}
@@ -128,7 +134,16 @@ function byline(label: string, author: string, harness?: string) {
             presentation="nested"
           />
         </span>
-      </bdi>
+      )}
+    </bdi>
+  );
+}
+
+function byline(label: string, author: string, harness?: string) {
+  if (!harness || !label.startsWith(author)) return label;
+  return (
+    <>
+      <NoteAuthor author={author} harness={harness} />
       {label.slice(author.length)}
     </>
   );
@@ -147,6 +162,7 @@ export function PassageNotes({
   number?: number;
   tools?: ReactNode;
 }) {
+  const t = useTranslations();
   const items = notes.filter(
     ({ sinceVersion }) => !sinceVersion || sinceVersion <= version,
   );
@@ -159,6 +175,7 @@ export function PassageNotes({
             harness,
             label,
             shortLabel,
+            ask,
             quote,
             quotePre,
             words,
@@ -174,19 +191,26 @@ export function PassageNotes({
             age={age}
             number={index === 0 ? number : undefined}
             title={
-              label &&
-              (shortLabel ? (
-                <>
-                  <span className={css.fullLabel}>
-                    {byline(label, author, harness)}
-                  </span>
-                  <span className={css.shortLabel}>
-                    {byline(shortLabel, author, harness)}
-                  </span>
-                </>
-              ) : (
-                byline(label, author, harness)
-              ))
+              ask
+                ? t.rich("ui.tasks.reader.ask", {
+                    ask,
+                    author: () => (
+                      <NoteAuthor author={author} harness={harness} />
+                    ),
+                  })
+                : label &&
+                  (shortLabel ? (
+                    <>
+                      <span className={css.fullLabel}>
+                        {byline(label, author, harness)}
+                      </span>
+                      <span className={css.shortLabel}>
+                        {byline(shortLabel, author, harness)}
+                      </span>
+                    </>
+                  ) : (
+                    byline(label, author, harness)
+                  ))
             }
             date={date}
           >
@@ -220,6 +244,7 @@ export function ResultReader({
   onModeChange,
   onWhenAppeared,
 }: ResultReaderProps) {
+  const t = useTranslations();
   const [pickedMode, setPickedMode] = useState<{
     version: number;
     mode: ReadingMode;
@@ -271,7 +296,7 @@ export function ResultReader({
     return index === undefined || index < 0 ? undefined : index + 1;
   }
 
-  function focusPlace(blockId: string) {
+  function focusPlace(blockId: string): ReadingPlace | undefined {
     const place = places[asked(blockId)];
     if (!place || lineInBar) return place;
     return {
@@ -280,7 +305,7 @@ export function ResultReader({
         note.reviewLine
           ? {
               ...note,
-              label: `${note.author} asks you:`,
+              ask: "asksYou",
               words: note.reviewLine,
               date: undefined,
               age: undefined,
@@ -327,8 +352,12 @@ export function ResultReader({
 
   if (!doc) {
     return (
-      <section className={css.empty} aria-label="Result">
-        <h2>{fileId === undefined ? "No files" : "File unavailable"}</h2>
+      <section className={css.empty} aria-label={t("ui.tasks.reader.result")}>
+        <h2>
+          {fileId === undefined
+            ? t("ui.tasks.reader.noFiles")
+            : t("ui.tasks.reader.fileUnavailable")}
+        </h2>
         {footer}
       </section>
     );
@@ -341,31 +370,33 @@ export function ResultReader({
       data-review-reader=""
       data-file-warning={Boolean(fileWarning) || undefined}
       data-phone={phone || undefined}
-      aria-label={doc.name}
+      aria-label={`\u2068${doc.name}\u2069`}
       tabIndex={-1}
     >
       {modeControl && version > 1 && comparable && (
         <div className={css.bar}>
           <SegmentedControl
             className={css.modes}
-            aria-label="Reading mode"
+            aria-label={t("ui.tasks.reader.readingMode")}
             value={mode}
             onValueChange={(value) => {
               if (value === "changes" || value === "whole") changeMode(value);
             }}
           >
             <SegmentedControlItem className={css.modeItem} value="changes">
-              Changes
+              {t("ui.tasks.reader.changes")}
             </SegmentedControlItem>
             <SegmentedControlItem className={css.modeItem} value="whole">
-              Whole file
+              {t("ui.tasks.reader.whole")}
             </SegmentedControlItem>
           </SegmentedControl>
         </div>
       )}
       {fileWarning && <div className={css.fileWarning}>{fileWarning}</div>}
       {unchanged && (
-        <p className={css.same}>Nothing changed from version {version - 1}</p>
+        <p className={css.same}>
+          {t("ui.tasks.reader.unchanged", { version: version - 1 })}
+        </p>
       )}
       {start && (
         <div className={css.documentActions}>
@@ -378,7 +409,7 @@ export function ResultReader({
               setBeginning({ token: request?.token, fileId: doc.id, mode });
             }}
           >
-            Read from the start
+            {t("ui.tasks.reader.readFromStart")}
           </Button>
         </div>
       )}
@@ -416,7 +447,7 @@ export function ResultReader({
                             onWhenAppeared(block.id);
                           }}
                         >
-                          When did this appear?
+                          {t("ui.tasks.reader.appeared")}
                         </Button>
                       )
                     }

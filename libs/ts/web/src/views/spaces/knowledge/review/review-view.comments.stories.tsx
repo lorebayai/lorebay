@@ -55,7 +55,7 @@ async function typeDraft(canvasElement: HTMLElement) {
 async function openOwnerMenu(canvasElement: HTMLElement) {
   const page = inPage(canvasElement);
   const [first] = await page.findAllByRole("button", {
-    name: /More for Maya Chen’s comment/u,
+    name: /More for \u2068Maya Chen\u2069’s comment/u,
   });
   if (!first) throw new Error("Owner actions unavailable");
   await userEvent.click(first);
