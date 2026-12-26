@@ -33,7 +33,8 @@ const OPERATION: WriteOperation = WriteOperation::CreateSetupLink;
 const ACCOUNT_LINK_ROUTE: &str = "/v1/server/accounts/{account}/setup-links";
 
 /// An account whose sign-in a link reset.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct ResetAccount {
     pub id: Uuid,
     pub person_id: Option<Uuid>,
@@ -44,7 +45,8 @@ pub(crate) struct ResetAccount {
     pub link: Option<GivenAddress>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct GivenAddress {
     pub url: Secret<String>,
     pub expires_at: DateTime<Utc>,
@@ -97,7 +99,8 @@ struct LinkRequest<'a> {
 }
 
 /// What the locks show the caller may act on.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 struct Authorized {
     target: account::Model,
     username: String,
@@ -117,13 +120,7 @@ pub(crate) async fn reset_account_by_link(
         VerifiedCaller::Person(_) => return Err(AccountLinkError::CliOnly),
         VerifiedCaller::Agent(agent) => return Err(refuse_agent(state, agent).await),
     };
-    let key = match key {
-        Some(key) => key,
-        None if state.settings.fresh_sign_in_for.is_zero() => {
-            return Err(AccountLinkError::MissingKey);
-        }
-        None => IdempotencyKey::mint(),
-    };
+    let key = key.ok_or(AccountLinkError::MissingKey)?;
     let org = state
         .org_tenant
         .get()
@@ -266,9 +263,9 @@ async fn named_account(
     org: Uuid,
     reference: Reference<'_>,
 ) -> Result<Option<Uuid>, AccountLinkError> {
-    let accounts = AccountRepository::builder().connection(transaction).build();
-    let named = match reference {
+    match reference {
         Reference::Id(id) => {
+            let accounts = AccountRepository::builder().connection(transaction).build();
             let account = accounts.by_id(id).await?.map(|account| account.id);
             let alias = AccountPersonRepository::builder()
                 .connection(transaction)
@@ -279,23 +276,36 @@ async fn named_account(
             if account.is_some() && alias.is_some() && account != alias {
                 return Ok(None);
             }
-            account.or(alias)
+            let Some(target) = account.or(alias) else {
+                return Ok(None);
+            };
+            // A retained UUID-shaped username can make even a successful ID lookup ambiguous.
+            let username = account_with_current_username(transaction, &id.to_string()).await?;
+            Ok((username.is_none() || username == Some(target)).then_some(target))
         }
         Reference::Name(name)
             if !is_id_shaped(name) && TenantSlug::stored(name.to_owned()).is_ok() =>
         {
-            let tenants = tenants_by_slug(transaction, &[name.to_owned()]).await?;
-            let Some(personal) = tenants.get(name).filter(|tenant| tenant.slug == name) else {
-                return Ok(None);
-            };
-            accounts
-                .by_namespace(require_stored_id(&personal.id)?)
-                .await?
-                .map(|account| account.id)
+            account_with_current_username(transaction, name).await
         }
-        Reference::Name(_) => None,
+        Reference::Name(_) => Ok(None),
+    }
+}
+
+async fn account_with_current_username(
+    transaction: &DatabaseTransaction,
+    name: &str,
+) -> Result<Option<Uuid>, AccountLinkError> {
+    let tenants = tenants_by_slug(transaction, &[name.to_owned()]).await?;
+    let Some(personal) = tenants.get(name).filter(|tenant| tenant.slug == name) else {
+        return Ok(None);
     };
-    Ok(named)
+    Ok(AccountRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_namespace(require_stored_id(&personal.id)?)
+        .await?
+        .map(|account| account.id))
 }
 
 fn keyed_write(
@@ -372,12 +382,12 @@ async fn authorize(
     let person_id = org_link(transaction, target.id, request.org)
         .await?
         .map(|link| link.person_id);
-    Ok(Authorized {
-        target,
-        username,
-        person_id,
-        own,
-    })
+    Ok(Authorized::builder()
+        .target(target)
+        .username(username)
+        .person_id(person_id)
+        .own(own)
+        .build())
 }
 
 // After the claim, lock accounts by ascending ID to serialize cross-resets. Then lock the org,
@@ -463,10 +473,10 @@ async fn give_link_and_reset(
         .build();
     let given = give_account_link(state, transaction, link, authorized.target.id).await?;
     reset_sign_in(state, transaction, authorized.target.id).await?;
-    let address = GivenAddress {
-        url: setup_link_address(&state.bases, &given.code).into(),
-        expires_at: given.expires_at,
-    };
+    let address = GivenAddress::builder()
+        .url(setup_link_address(&state.bases, &given.code))
+        .expires_at(given.expires_at)
+        .build();
     Ok((given.id, address))
 }
 
@@ -485,20 +495,20 @@ fn record_link(
             .build();
         write.record_account_setup_link(&actor.tenant_id, refs, link);
     } else {
-        write.record_self_setup_link(authorized.target.id, link)?;
+        write.record_self_setup_link(authorized.target.id)?;
     }
     Ok(())
 }
 
 fn answer(authorized: Authorized, link: Option<GivenAddress>) -> ResetAccount {
-    ResetAccount {
-        id: authorized.target.id,
-        person_id: authorized.person_id,
-        username: authorized.username,
-        name: authorized.target.name,
-        own: authorized.own,
-        link,
-    }
+    ResetAccount::builder()
+        .id(authorized.target.id)
+        .person_id(authorized.person_id)
+        .username(authorized.username)
+        .name(authorized.target.name)
+        .own(authorized.own)
+        .link(link)
+        .build()
 }
 
 async fn check_offering_org(
@@ -510,13 +520,10 @@ async fn check_offering_org(
         Err(SetupLinkError::NotOffered { org })
             if state.people_source != crate::PeopleSource::UsersFile =>
         {
-            let mut providers = state
-                .sign_in_methods
-                .iter()
-                .flat_map(|method| method.capabilities().providers)
-                .map(|provider| provider.name);
-            let first = providers.next();
-            let provider = first.filter(|_| providers.next().is_none());
+            let provider = state
+                .account_store()
+                .provider_display_name()
+                .map(str::to_owned);
             Err(AccountLinkError::NotOffered { org, provider })
         }
         result => Ok(result?),

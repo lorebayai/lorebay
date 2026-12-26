@@ -68,7 +68,7 @@ pub(crate) struct AccountSetupLinkResponse {
     operation_id = "create_setup_link",
     params(
         ("account" = String, Path, description = "The account's username or ID, or a person ID of the server's org"),
-        ("Idempotency-Key" = Option<String>, Header, description = "UUIDv7. Required when the fresh-sign-in window is zero. Supply the key on the first CLI request and reuse it after confirming in the browser."),
+        ("Idempotency-Key" = String, Header, description = "Required UUIDv7. Supply the key on the first CLI request and reuse it after confirming in the browser."),
     ),
     responses(
         (status = 201, body = AccountSetupLinkResponse),
@@ -162,23 +162,7 @@ fn problem(error: AccountLinkError) -> AuthProblem {
             .detail(message!(messages, "setup-link-not-offered-server"))
             .build()
             .into(),
-        AccountLinkError::NotOffered { org, provider } => Problem::builder()
-            .code(SETUP_LINK_NOT_OFFERED)
-            .detail(match provider {
-                Some(provider) => message!(
-                    messages,
-                    "setup-link-not-offered-provider",
-                    org = MessageValue::Text(org),
-                    provider = MessageValue::Text(provider)
-                ),
-                None => message!(
-                    messages,
-                    "setup-link-not-offered-store",
-                    org = MessageValue::Text(org)
-                ),
-            })
-            .build()
-            .into(),
+        AccountLinkError::NotOffered { org, provider } => store_not_offered(org, provider),
         AccountLinkError::NotFound => not_found_problem().into(),
         AccountLinkError::PersonOnly { sponsor } => Problem::builder()
             .code(SETUP_LINK_PERSON_ONLY)
@@ -191,4 +175,22 @@ fn problem(error: AccountLinkError) -> AuthProblem {
             .into(),
         AccountLinkError::Tenant(error) => tenant_problem(error).into(),
     }
+}
+
+fn store_not_offered(org: String, provider: Option<String>) -> AuthProblem {
+    let org = MessageValue::Text(org);
+    let detail = match provider {
+        Some(provider) => message!(
+            messages,
+            "setup-link-not-offered-provider",
+            org = org,
+            provider = MessageValue::Text(provider)
+        ),
+        None => message!(messages, "setup-link-not-offered-store", org = org),
+    };
+    Problem::builder()
+        .code(SETUP_LINK_NOT_OFFERED)
+        .detail(detail)
+        .build()
+        .into()
 }

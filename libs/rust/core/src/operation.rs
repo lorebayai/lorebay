@@ -2691,7 +2691,7 @@ impl<'a> Write<'a> {
     }
 
     /// Records a self-reset by an account without a person in the server org.
-    pub fn record_self_setup_link(&mut self, account: Uuid, link: Uuid) -> InterfaceResult<()> {
+    pub fn record_self_setup_link(&mut self, account: Uuid) -> InterfaceResult<()> {
         let operation = WriteOperation::CreateSetupLink;
         self.begin_server_operation_as(operation)?;
         self.record_scoped(
@@ -2699,12 +2699,6 @@ impl<'a> Write<'a> {
             WriteScope::Account(account.to_string()),
             vec![object_refs("account", account, None)],
         );
-        if let Some(record) = self.records.last_mut() {
-            record.event_kind = Some(crate::ACCOUNT_SETUP_LINK_GIVEN);
-            record
-                .metadata
-                .insert("setup_link".into(), serde_json::json!(link));
-        }
         Ok(())
     }
 
