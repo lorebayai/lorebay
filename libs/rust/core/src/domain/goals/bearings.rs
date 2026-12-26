@@ -269,7 +269,9 @@ fn fit_bearings(
             let text = format!(
                 "{}\n{suffix}",
                 fit_checks(goal, &header, &checks, budget, None)
-            );
+            )
+            .trim_end()
+            .to_owned();
             if text.chars().count() <= CONTEXT_CAP {
                 return Ok(context(goal, text));
             }
