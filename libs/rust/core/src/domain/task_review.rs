@@ -692,8 +692,24 @@ async fn insert_result_request(
     reviewer_id: Uuid,
     now: i64,
 ) -> Result<space_person_request::Model, TaskError> {
+    let row = new_result_request(transaction, caller, task, reviewer_id, now).await?;
+    PersonRequestRepository::builder()
+        .connection(transaction)
+        .build()
+        .insert_many(vec![row.clone().into_active_model()])
+        .await?;
+    Ok(row)
+}
+
+async fn new_result_request(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    task: &space_task::Model,
+    reviewer_id: Uuid,
+    now: i64,
+) -> Result<space_person_request::Model, TaskError> {
     let (number, link_token) = next_identifiers(transaction, &task.space_id.to_string()).await?;
-    let row = space_person_request::Model {
+    Ok(space_person_request::Model {
         text_folded: String::new(),
         id: primary_key(),
         tenant_id: require_stored_id(&caller.tenant_id)?,
@@ -726,6 +742,7 @@ async fn insert_result_request(
         if_no_answer_at: None,
         options: None,
         values: None,
+        details: None,
         decided_channel: None,
         decided_device: None,
         decided_tool: None,
@@ -743,13 +760,7 @@ async fn insert_result_request(
         operation: None,
         arguments: None,
         opened_for_join: false,
-    };
-    PersonRequestRepository::builder()
-        .connection(transaction)
-        .build()
-        .insert_many(vec![row.clone().into_active_model()])
-        .await?;
-    Ok(row)
+    })
 }
 
 fn record_review_asked_event(

@@ -725,6 +725,7 @@ impl ControlOperation for MemberChange {
             Ok(ResolvedAsk::builder()
                 .prompt(prompt)
                 .values(values)
+                .concerns_person(true)
                 .limited(limited)
                 .subject(adds.then(|| OwnSubject::Person(person.id.to_string())))
                 .arguments(arguments)
@@ -812,18 +813,17 @@ impl ControlOperation for MemberChange {
                 (Self::Remove, Some(_)) => return Ok(Verdict::Ready(None)),
                 _ => {}
             }
-            let gone = matches!(self, Self::Change) && held.is_none();
+            if matches!(self, Self::Change) && held.is_none() {
+                return Ok(Verdict::Gone {
+                    cause: SpaceMemberError::NotFound.code(),
+                    words: message!(messages, "work-end-target-gone").english(),
+                });
+            }
             // Named as stored, like the Approval's own words.
             let name = member_name(transaction, row, None).await?;
             let space = current_space(transaction, space).await?.0.name;
             let holds = match self {
                 Self::Add => format!("{name} is already a member of {space}."),
-                Self::Change if gone => {
-                    return Ok(Verdict::Gone {
-                        cause: SpaceMemberError::NotFound.code(),
-                        words: format!("{name} is no longer a member of {space}."),
-                    });
-                }
                 Self::Change => format!("{name} is already {} of {space}.", a_role(stored.role()?)),
                 Self::Remove => format!("{name} is no longer a member of {space}."),
             };
