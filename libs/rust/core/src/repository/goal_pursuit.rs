@@ -109,7 +109,7 @@ impl<C: ConnectionTrait> GoalPursuitRepository<'_, C> {
             .filter(Column::AgentId.eq(agent))
             .filter(Column::EndedAt.is_null())
             .filter(Column::SpaceId.in_subquery(reader_active_spaces(person)))
-            .filter(Column::SpaceId.in_subquery(agent_active_spaces(agent)))
+            .filter(Column::SpaceId.in_subquery(agent_active_spaces(tenant, person, agent)))
             .into_tuple()
             .all(self.connection)
             .await

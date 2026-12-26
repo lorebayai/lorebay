@@ -52,8 +52,8 @@ use super::events::harness::{
     EventsDatabase, WAIT, append, event, eventually, on_both_backends, run_job, start_retention_at,
 };
 use super::helpers::{
-    Fixture, Gates, RefuseRead, SPACE, TestCallerResolver, mk_space, new_task, org_member, target,
-    uid, wait_for_events, with_postgres, with_sqlite,
+    Fixture, Gates, RefuseRead, SPACE, TestCallerResolver, mk_space, new_task, new_task_in_space,
+    org_member, target, uid, wait_for_events, with_postgres, with_sqlite,
 };
 use super::isolation::other_tenant;
 
@@ -3291,6 +3291,554 @@ async fn feed_texts(fixture: &Fixture, reader: &Caller) -> Vec<String> {
         .unwrap();
     let lines = page.items.into_iter().flat_map(|card| card.lines);
     lines.map(|line| line.text).collect()
+}
+
+struct SharedChannelResolver;
+
+impl lorebay_core::CallerResolver for SharedChannelResolver {
+    fn resolve<'a>(
+        &'a self,
+        _headers: &'a http::HeaderMap,
+        _extensions: &'a http::Extensions,
+    ) -> BoxFuture<'a, Result<Option<Caller>>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn request_audience_in_transaction<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        _caller: &'a Caller,
+    ) -> BoxFuture<'a, Result<lorebay_core::RequestAudience>> {
+        Box::pin(async { Ok(lorebay_core::RequestAudience::SharedChannel) })
+    }
+}
+
+fn shared_channel_state(fixture: &Fixture) -> LibraryState {
+    fixture.state_with(Gates {
+        caller: Some(Arc::new(SharedChannelResolver)),
+        ..Gates::default()
+    })
+}
+
+async fn space_named(fixture: &Fixture, name: &str) -> String {
+    let input =
+        lorebay_core::NewSpace::new(name.to_owned(), Some(name.to_ascii_lowercase())).unwrap();
+    let created = fixture
+        .state
+        .run_write(async |write| lorebay_core::create_space(write, &fixture.person, input).await)
+        .await
+        .unwrap();
+    created.0.id
+}
+
+#[tokio::test]
+async fn agent_reads_only_spaces_both_it_and_person_are_in() {
+    with_postgres(check_agent_space_intersection).await;
+    with_sqlite(async |fixture, _| check_agent_space_intersection(fixture).await).await;
+}
+
+async fn check_agent_space_intersection(fixture: &Fixture) {
+    let (sam, harbor) = sams_harbor(fixture).await;
+    let unjoined = space_named(fixture, "unjoined").await;
+    let left = space_named(fixture, "left").await;
+    let owner = &fixture.person;
+    fixture.join_agent(&harbor, &left).await;
+    add_contributor(fixture, &left, "sam").await;
+    add_contributor(fixture, &unjoined, "sam").await;
+    let sam_other = fixture.agent_named(&sam, "Other").await;
+    fixture.join_agent(&sam_other, &left).await;
+    fixture.join_agent(&sam_other, &unjoined).await;
+    let _ = new_task_in_space(&fixture.state, &harbor, SPACE, "Shared task").await;
+    let _ = new_task_in_space(&fixture.state, &sam_other, &left, "Left task").await;
+    let _ = new_task_in_space(&fixture.state, &sam_other, &unjoined, "Unjoined task").await;
+    remove_space_member(
+        &fixture.state,
+        owner,
+        &left,
+        "sam",
+        RemovalConfirmation::Confirmed,
+    )
+    .await
+    .unwrap();
+    index_feed(fixture, 3, |record| record.kind == "task").await;
+    let page = list_feed(
+        &fixture.state,
+        &harbor,
+        "team",
+        FeedFilters::default(),
+        FeedPosition::default(),
+    )
+    .await
+    .unwrap();
+    let spaces: BTreeSet<_> = page.items.into_iter().map(|card| card.space.slug).collect();
+    assert_eq!(spaces, BTreeSet::from([SPACE.to_owned()]));
+    let sam_page = list_feed(
+        &fixture.state,
+        &sam,
+        "team",
+        FeedFilters::default(),
+        FeedPosition::default(),
+    )
+    .await
+    .unwrap();
+    assert!(
+        sam_page
+            .items
+            .iter()
+            .any(|card| card.space.slug == "unjoined"),
+        "expected unjoined space task to be indexed"
+    );
+}
+
+async fn add_contributor(fixture: &Fixture, space: &str, username: &str) {
+    lorebay_core::add_space_member(
+        &fixture.state,
+        &fixture.person,
+        space,
+        username,
+        lorebay_core::SpaceRole::Contributor,
+    )
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn agent_space_filter_refuses_unjoined_open_space() {
+    with_postgres(check_agent_unjoined_open_space).await;
+    with_sqlite(async |fixture, _| check_agent_unjoined_open_space(fixture).await).await;
+}
+
+async fn check_agent_unjoined_open_space(fixture: &Fixture) {
+    let (_, harbor) = sams_harbor(fixture).await;
+    let open = space_named(fixture, "open").await;
+    let filters = FeedFilters {
+        space: Some(open),
+        ..FeedFilters::default()
+    };
+    let error = list_feed(
+        &fixture.state,
+        &harbor,
+        "team",
+        filters,
+        FeedPosition::default(),
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(error, FeedError::NotFound), "{error:?}");
+}
+
+#[tokio::test]
+async fn feed_within_filters_changes_inside_a_card() {
+    with_postgres(check_feed_within).await;
+    with_sqlite(async |fixture, _| check_feed_within(fixture).await).await;
+}
+
+async fn check_feed_within(fixture: &Fixture) {
+    let (_, harbor) = sams_harbor(fixture).await;
+    let task = new_task(&fixture.state, &harbor, "Report").await;
+    fixture
+        .state
+        .run_write(async |write| finish_task(write, &harbor, target(&task), super::ended()).await)
+        .await
+        .unwrap();
+    let events = wait_for_events(&fixture.database, 2, |event| {
+        event.refs.record.as_ref().is_some_and(|r| r.kind == "task")
+    })
+    .await
+    .unwrap();
+    let mut task_events: Vec<_> = events
+        .into_iter()
+        .filter(|event| event.refs.record.as_ref().is_some_and(|r| r.kind == "task"))
+        .collect();
+    let base = DateTime::parse_from_rfc3339("2026-12-21T10:00:00Z")
+        .unwrap()
+        .with_timezone(&Utc);
+    task_events[0] = feed_event(&task_events[0], base);
+    task_events[1] = feed_event(&task_events[1], base + TimeDelta::minutes(10));
+    let consumer = change_index_consumer(Arc::new(Hints::default()), []);
+    let handler = consumer.after_commit().unwrap();
+    apply_batch(&fixture.runtime, handler, &task_events)
+        .await
+        .unwrap();
+
+    let filters = FeedFilters {
+        within: Some((base + TimeDelta::minutes(5), base + TimeDelta::minutes(15))),
+        ..FeedFilters::default()
+    };
+    let page = list_feed(
+        &fixture.state,
+        &fixture.person,
+        "team",
+        filters,
+        FeedPosition::default(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(page.items.len(), 1);
+    assert_eq!(page.items[0].count, 1);
+    let kept = &page.items[0].lines[0];
+    let kept_at = DateTime::parse_from_rfc3339(&kept.at)
+        .unwrap()
+        .with_timezone(&Utc);
+    assert_eq!(kept_at, base + TimeDelta::minutes(10));
+}
+
+#[tokio::test]
+async fn shared_channel_omits_requests_and_reasons_and_keeps_failure_words() {
+    with_postgres(check_shared_channel_feed).await;
+    with_sqlite(async |fixture, _| check_shared_channel_feed(fixture).await).await;
+}
+
+async fn check_shared_channel_feed(fixture: &Fixture) {
+    fixture.space().await;
+    fixture.join_agent(&fixture.agent, SPACE).await;
+    let count = seed_shared_channel_events(fixture).await;
+    // Wait for every task and request event (not just a prefix) before indexing.
+    index_feed(fixture, count, |record| {
+        matches!(record.kind.as_str(), "task" | "request")
+    })
+    .await;
+    assert_shared_channel_redaction(fixture).await;
+}
+
+async fn seed_shared_channel_events(fixture: &Fixture) -> usize {
+    let returned = new_task(&fixture.state, &fixture.agent, "Returned work").await;
+    let declined = new_task(&fixture.state, &fixture.agent, "Declined work").await;
+    let canceled = new_task(&fixture.state, &fixture.agent, "Canceled work").await;
+    let failed = new_task(&fixture.state, &fixture.agent, "Failed work").await;
+    seed_verdict_tasks(fixture, &returned, &declined).await;
+    seed_canceled_and_failed(fixture, &canceled, &failed).await;
+    seed_private_question(fixture).await;
+    // 4 created + 2 finished + 1 returned + 1 declined + 1 canceled + 1 failed + 1 question.
+    11
+}
+
+async fn seed_verdict_tasks(
+    fixture: &Fixture,
+    returned: &lorebay_core::CreatedTask,
+    declined: &lorebay_core::CreatedTask,
+) {
+    use lorebay_core::{
+        DeclineTaskInput, ReturnTaskInput, TaskDeclineReason, TaskReason, decline_task, return_task,
+    };
+    let (state, agent, owner) = (&fixture.state, &fixture.agent, &fixture.person);
+    for task in [returned, declined] {
+        state
+            .run_write(async |write| finish_task(write, agent, target(task), super::ended()).await)
+            .await
+            .unwrap();
+    }
+    let reason = TaskReason::try_from("PRIVATE-RETURN-REASON".to_owned()).unwrap();
+    let ret = ReturnTaskInput::builder().version(1).reason(reason).build();
+    state
+        .run_write(async |write| return_task(write, owner, target(returned), ret).await)
+        .await
+        .unwrap();
+    let dec = DeclineTaskInput::builder()
+        .version(1)
+        .reason(TaskDeclineReason::NotNeeded)
+        .build();
+    state
+        .run_write(async |write| decline_task(write, owner, target(declined), dec).await)
+        .await
+        .unwrap();
+}
+
+async fn seed_canceled_and_failed(
+    fixture: &Fixture,
+    canceled: &lorebay_core::CreatedTask,
+    failed: &lorebay_core::CreatedTask,
+) {
+    use lorebay_core::{
+        CancelTaskInput, TaskCancelCode, TaskCancelReason, TaskEnding, TaskFailureInput,
+        TaskFinishInput, TaskNote, TaskReason, cancel_task,
+    };
+    let (state, agent) = (&fixture.state, &fixture.agent);
+    let words = TaskReason::try_from("PRIVATE-CANCEL-REASON".to_owned()).unwrap();
+    let cancel = CancelTaskInput::builder()
+        .reason(TaskCancelReason::Agent {
+            code: TaskCancelCode::Stopped,
+            words,
+            of: None,
+        })
+        .build();
+    state
+        .run_write(async |write| cancel_task(write, agent, target(canceled), cancel).await)
+        .await
+        .unwrap();
+    let tried = TaskNote::try_from("KEEP-FAILURE-WORDS".to_owned()).unwrap();
+    let fail = TaskFinishInput::builder()
+        .ending(TaskEnding::Failed(
+            TaskFailureInput::builder()
+                .reason(TaskReason::try_from("Failed step".to_owned()).unwrap())
+                .tried(Some(tried))
+                .build(),
+        ))
+        .build();
+    state
+        .run_write(async |write| finish_task(write, agent, target(failed), fail).await)
+        .await
+        .unwrap();
+}
+
+async fn seed_private_question(fixture: &Fixture) {
+    use lorebay_core::{AskQuestion, ask_question};
+    let question = AskQuestion::builder()
+        .to(fixture.person.person_id.clone())
+        .question("PRIVATE-QUESTION".to_owned())
+        .wait(false)
+        .build();
+    fixture
+        .state
+        .run_write(async |write| ask_question(write, &fixture.agent, SPACE, question).await)
+        .await
+        .unwrap();
+}
+
+async fn assert_shared_channel_redaction(fixture: &Fixture) {
+    let shared = shared_channel_state(fixture);
+    let one = FeedPosition {
+        limit: Some(1),
+        ..FeedPosition::default()
+    };
+    let direct = list_feed(
+        &fixture.state,
+        &fixture.agent,
+        "team",
+        FeedFilters::default(),
+        one,
+    )
+    .await
+    .unwrap();
+    assert!(!direct.shared_channel);
+    let full = read_feed_json(&fixture.state, &fixture.agent).await;
+    assert!(
+        full.contains("PRIVATE-QUESTION"),
+        "question missing: {full}"
+    );
+    let shared_page = list_feed(
+        &shared,
+        &fixture.agent,
+        "team",
+        FeedFilters::default(),
+        FeedPosition::default(),
+    )
+    .await
+    .unwrap();
+    assert!(shared_page.shared_channel);
+    let dumped = serde_json::to_string(&shared_page).unwrap();
+    for secret in [
+        "PRIVATE-QUESTION",
+        "PRIVATE-RETURN-REASON",
+        "PRIVATE-CANCEL-REASON",
+        "not needed",
+    ] {
+        assert!(!dumped.contains(secret), "{dumped}");
+    }
+    for kept in [
+        "KEEP-FAILURE-WORDS",
+        "Returned v1",
+        "Declined v1",
+        "Canceled",
+    ] {
+        assert!(dumped.contains(kept), "{dumped}");
+    }
+    let replay = FeedPosition {
+        limit: Some(1),
+        cursor: direct.next_cursor,
+        ..FeedPosition::default()
+    };
+    assert_shared_rejects_direct_cursor(&shared, &fixture.agent, replay).await;
+}
+
+async fn assert_shared_rejects_direct_cursor(
+    shared: &LibraryState,
+    agent: &Caller,
+    replay: FeedPosition,
+) {
+    let err = list_feed(shared, agent, "team", FeedFilters::default(), replay)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, FeedError::Invalid("cursor", _)), "{err:?}");
+}
+
+#[tokio::test]
+async fn shared_channel_omits_goal_confirmation_label_and_keeps_check() {
+    let scenario = async |f: &Fixture| {
+        f.space().await;
+        let agent = f.agent_named(&f.person, "Harbor").await;
+        let goal = feed_goal(f, super::goals::input()).await;
+        feed_finding(f, &goal.key, "C-1", GoalVerdict::Pass).await;
+        index_goal_events(f, "finding.added", 1).await;
+        let direct = list_feed(
+            &f.state,
+            &agent,
+            "team",
+            goal_filter(&goal.key),
+            FeedPosition::default(),
+        )
+        .await
+        .unwrap();
+        let direct_state = direct.items[0].record.state.as_deref().unwrap_or("");
+        assert!(
+            direct_state.contains("confirm"),
+            "direct reader should keep confirmation label: {direct_state:?}"
+        );
+        let shared = shared_channel_state(f);
+        let page = list_feed(
+            &shared,
+            &agent,
+            "team",
+            goal_filter(&goal.key),
+            FeedPosition::default(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(page.items[0].record.state, None);
+        let lines = flat_lines(&page.items[0].lines);
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.counts.contains_key("check_changed"))
+        );
+    };
+    with_postgres(scenario).await;
+    with_sqlite(async |f, _| scenario(f).await).await;
+}
+
+async fn read_feed_json(state: &LibraryState, caller: &Caller) -> String {
+    let page = list_feed(
+        state,
+        caller,
+        "team",
+        FeedFilters::default(),
+        FeedPosition::default(),
+    )
+    .await
+    .unwrap();
+    serde_json::to_string(&page).unwrap()
+}
+
+#[tokio::test]
+async fn agent_reads_removed_knowledge_title_unless_shared_channel() {
+    with_postgres(check_removed_knowledge_title).await;
+    with_sqlite(async |fixture, _| check_removed_knowledge_title(fixture).await).await;
+}
+
+async fn check_removed_knowledge_title(fixture: &Fixture) {
+    fixture.space().await;
+    fixture.join_agent(&fixture.agent, SPACE).await;
+    create_and_remove_guide(fixture).await;
+    index_feed(fixture, 2, |record| record.kind == "knowledge").await;
+    assert_removed_knowledge_line(&fixture.state, &fixture.agent, "Removed Launch guide").await;
+    let shared = shared_channel_state(fixture);
+    assert_removed_knowledge_line(&shared, &fixture.agent, "Removed a Knowledge entry").await;
+}
+
+async fn create_and_remove_guide(fixture: &Fixture) {
+    let outcome = fixture
+        .state
+        .run_write(async |write| {
+            let entry = NewKnowledgeEntry::new(
+                "Launch guide".into(),
+                None,
+                "Summary".into(),
+                "Details".into(),
+            )?;
+            create_knowledge_entry(write, &fixture.person, SPACE, entry).await
+        })
+        .await
+        .unwrap();
+    let lorebay_core::KnowledgeWriteOutcome::Direct(entry) = outcome else {
+        panic!("expected direct knowledge write");
+    };
+    let target =
+        VersionedKnowledgeTarget::new(KnowledgeTarget::from_reference(entry.entry.id).unwrap(), 1)
+            .unwrap();
+    fixture
+        .state
+        .run_write(async |write| {
+            lorebay_core::delete_knowledge_entry(write, &fixture.person, SPACE, target).await
+        })
+        .await
+        .unwrap();
+}
+
+async fn assert_removed_knowledge_line(state: &LibraryState, caller: &Caller, expected: &str) {
+    let page = list_feed(
+        state,
+        caller,
+        "team",
+        FeedFilters::default(),
+        FeedPosition::default(),
+    )
+    .await
+    .unwrap();
+    let line = page
+        .items
+        .iter()
+        .flat_map(|card| flat_lines(&card.lines))
+        .find(|line| line.text.contains("Removed"))
+        .unwrap();
+    assert_eq!(line.text, expected);
+    assert!(line.records[0].path.is_none());
+    assert!(line.records[0].short_link.is_none());
+}
+
+#[tokio::test]
+async fn archived_space_does_not_set_other_spaces() {
+    with_postgres(check_other_spaces).await;
+    with_sqlite(async |fixture, _| check_other_spaces(fixture).await).await;
+}
+
+async fn check_other_spaces(fixture: &Fixture) {
+    fixture.space().await;
+    fixture.join_agent(&fixture.agent, SPACE).await;
+    assert!(
+        !lorebay_core::has_other_spaces(&fixture.state, &fixture.agent)
+            .await
+            .unwrap()
+    );
+    let extra = space_named(fixture, "archived-extra").await;
+    assert!(
+        lorebay_core::has_other_spaces(&fixture.state, &fixture.agent)
+            .await
+            .unwrap()
+    );
+    lorebay_core::archive_space(&fixture.state, &fixture.person, &extra, true)
+        .await
+        .unwrap();
+    assert!(
+        !lorebay_core::has_other_spaces(&fixture.state, &fixture.agent)
+            .await
+            .unwrap()
+    );
+}
+
+#[tokio::test]
+async fn unseen_cards_refuses_within_filter() {
+    with_sqlite(async |fixture, _| {
+        let state = fixture.state_with(Gates {
+            seen_state: true,
+            ..Gates::default()
+        });
+        let caller = browser_caller(&fixture.person);
+        let now = Utc::now();
+        let read = SeenRead::UnseenCards {
+            filters: FeedFilters {
+                within: Some((now - TimeDelta::hours(1), now)),
+                ..FeedFilters::default()
+            },
+            mutes: SeenMutes::Apply,
+            limit: None,
+            cursor: None,
+        };
+        let error = get_since_you_looked(&state, &caller, "team", read)
+            .await
+            .unwrap_err();
+        assert!(matches!(error, FeedError::Invalid(_, _)), "{error:?}");
+    })
+    .await;
 }
 
 #[tokio::test]

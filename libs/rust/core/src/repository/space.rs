@@ -452,7 +452,7 @@ pub(super) fn space_page_query<E: EntityTrait>(
         .limit(limit))
 }
 
-pub(super) fn addressable_space(id: impl IntoColumnRef) -> Expr {
+pub(crate) fn addressable_space(id: impl IntoColumnRef) -> Expr {
     Expr::not_exists(non_removal_tombstones(ScopeKind::Space, Expr::col(id)))
 }
 

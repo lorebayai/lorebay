@@ -66,6 +66,7 @@ pub(crate) async fn attach_delivery(
 pub(crate) fn is_skipped_delivery_path(path: &str) -> bool {
     path.ends_with("/session-start")
         || path.ends_with("/spaces/{space}/join")
+        || path.ends_with("/feed")
         || path.ends_with("/sign-ins/current/renewal-token")
         || path.ends_with("/sign-ins/current/claim-renewals")
         || path.ends_with("/me/cli-steps")

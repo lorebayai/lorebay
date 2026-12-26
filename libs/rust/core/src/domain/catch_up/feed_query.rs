@@ -29,7 +29,7 @@ use crate::entity::{
     space_knowledge_version as version, space_person as person, space_person_request as request,
     space_task as task, space_task_result as result,
 };
-use crate::repository::{current_identity_query, reader_active_spaces};
+use crate::repository::{agent_active_spaces, current_identity_query, reader_active_spaces};
 use crate::{
     Allowance, CallContext, CallOperation, CallTarget, Caller, LibraryState, NamespaceIdentity,
     OperationHandle, TargetKind, decode_task_id, encode_task_id,
@@ -45,6 +45,7 @@ pub(super) struct FeedSpace {
     pub token: String,
     pub members: bool,
     pub history: bool,
+    pub requests: bool,
     pub joined_at: Option<DateTimeWithTimeZone>,
     pub goal: Option<Uuid>,
 }
@@ -83,6 +84,7 @@ pub(super) async fn feed_access<'a>(
             state,
             caller,
             tenant,
+            shared_channel: false,
         },
         NamespaceIdentity::new(caller.tenant_kind, namespace),
     ))
@@ -163,10 +165,18 @@ impl FeedAccess<'_> {
         }
     }
 
-    pub fn membership_filter(&self) -> Result<SelectStatement, DbErr> {
+    pub fn membership_filter(&self) -> Result<SelectStatement, FeedError> {
         let reader = require_stored_id(self.caller.person_id())?;
         let mut memberships = reader_active_spaces(reader);
         memberships.and_where(member::Column::TenantId.eq(self.tenant));
+        if self.caller.is_agent() {
+            let agent = require_stored_id(self.caller.agent()?)?;
+            memberships.and_where(member::Column::SpaceId.in_subquery(agent_active_spaces(
+                self.tenant,
+                reader,
+                agent,
+            )));
+        }
         Ok(memberships)
     }
 
@@ -259,6 +269,7 @@ impl FeedAccess<'_> {
             token,
             members: members == Some(true),
             history: history == Some(true),
+            requests: !self.shared_channel,
             joined_at,
             goal: None,
         }))
@@ -291,6 +302,7 @@ pub(super) struct FeedAccess<'a> {
     pub state: &'a LibraryState,
     pub caller: &'a Caller,
     pub tenant: Uuid,
+    pub shared_channel: bool,
 }
 
 impl Selection {
@@ -457,6 +469,11 @@ fn card_changes(
     if !filters.kinds.is_empty() {
         query = query.filter(C::Kind.is_in(filters.kinds.iter().cloned()));
     }
+    if let Some((start, end)) = filters.within {
+        query = query
+            .filter(C::EventTime.gte(start.fixed_offset()))
+            .filter(C::EventTime.lt(end.fixed_offset()));
+    }
     query
 }
 
@@ -484,6 +501,11 @@ async fn rank_space(
     }
     if let Some(since) = filters.since {
         cards = cards.filter(D::LastAt.gte(since.fixed_offset()));
+    }
+    if let Some((start, end)) = filters.within {
+        cards = cards
+            .filter(D::LastAt.gte(start.fixed_offset()))
+            .filter(D::FirstAt.lt(end.fixed_offset()));
     }
     let mut best = BinaryHeap::new();
     let mut total = 0;
@@ -656,14 +678,15 @@ pub(super) fn readable_changes(
     } else {
         query.filter(selected.into_iter().fold(Cond::any(), Cond::add))
     };
-    query.filter(
-        Cond::any()
-            .add(task_change())
-            .add(goal_change())
-            .add(request_change())
-            .add(knowledge_change(spaces))
-            .add(membership_change(spaces)),
-    )
+    let mut allowed = Cond::any()
+        .add(task_change())
+        .add(goal_change())
+        .add(knowledge_change(spaces))
+        .add(membership_change(spaces));
+    if spaces.iter().all(|space| space.requests) {
+        allowed = allowed.add(request_change());
+    }
+    query.filter(allowed)
 }
 
 impl Reader<'_> {

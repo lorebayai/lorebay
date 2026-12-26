@@ -339,3 +339,351 @@ async fn internal_mark(server: &Server, tokens: &Value, path: &str, body: Value)
         .await
         .unwrap()
 }
+
+async fn wait_for_mcp_feed(
+    server: &Server,
+    agent: &Value,
+    args: Value,
+    ready: impl Fn(&Value) -> bool,
+) -> Value {
+    timeout(Duration::from_secs(60), async {
+        loop {
+            let answer = crate::helpers::call(server, agent, "list_feed", args.clone()).await;
+            if ready(&answer) {
+                return answer;
+            }
+            sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("timed out waiting for list_feed projection")
+}
+
+async fn join_harbor_two_spaces(server: &Server, owner: &Value) -> (Value, Value, Value) {
+    let alpha = create_space(server, owner, "Alpha").await;
+    let beta = create_space(server, owner, "Beta").await;
+    let client = server.register_client("Harbor").await;
+    let agent = crate::helpers::authorize_for_client(server, &client, owner)
+        .await
+        .tokens;
+    crate::helpers::join_agent_in_space(server, owner, &agent, "alpha", "Harbor").await;
+    crate::helpers::join_agent_in_space(server, owner, &agent, "beta", "Harbor").await;
+    (alpha, beta, agent)
+}
+
+#[tokio::test]
+async fn list_feed_mcp_groups_spaces_names_person_dates_and_other_spaces() {
+    let server = Server::start().await;
+    let owner = server.tokens().await;
+    let (alpha, beta, agent) = join_harbor_two_spaces(&server, &owner).await;
+    let _gamma = create_space(&server, &owner, "Gamma").await;
+    assert_empty_and_scoped_feed(&server, &agent, &alpha).await;
+    let _ = create(&server, &agent, "alpha", "Task A").await;
+    let _ = create(&server, &agent, "beta", "Task B").await;
+    let answer = wait_for_mcp_feed(&server, &agent, json!({"period": "today"}), |value| {
+        let dump = value.to_string();
+        value["spaces"].as_array().is_some_and(|s| s.len() == 2)
+            && dump.contains("Task A")
+            && dump.contains("Task B")
+    })
+    .await;
+    assert_grouped_answer(&answer, &alpha, &beta);
+    server.stop().await;
+}
+
+async fn assert_empty_and_scoped_feed(server: &Server, agent: &Value, alpha: &Value) {
+    let empty =
+        crate::helpers::call(server, agent, "list_feed", json!({"period": "yesterday"})).await;
+    assert_eq!(empty["time_zone"], "UTC");
+    assert!(empty["from"].is_string() && empty["to"].is_string());
+    assert_eq!(empty["other_spaces"], true, "{empty}");
+    let notes = empty["notes"].to_string();
+    assert!(notes.contains("Nothing happened in this period"), "{notes}");
+    assert!(notes.contains("has other spaces here"), "{notes}");
+    let scoped = crate::helpers::call(
+        server,
+        agent,
+        "list_feed",
+        json!({"period": "yesterday", "space_id": alpha["id"]}),
+    )
+    .await;
+    assert_eq!(scoped["filtered_space_id"], alpha["id"]);
+    assert_eq!(scoped["spaces"], json!([]));
+}
+
+fn assert_grouped_answer(answer: &Value, alpha: &Value, beta: &Value) {
+    assert!(answer["organization_id"].is_string());
+    assert!(answer["person_id"].is_string());
+    assert_eq!(answer["other_spaces"], true);
+    let change = &answer["spaces"][0]["items"][0]["changes"][0];
+    assert_eq!(change["who"], "Harbor");
+    assert!(change["who_id"].is_string());
+    assert!(change["for"].is_string());
+    assert!(change["for_id"].is_string());
+    let ids: Vec<_> = answer["spaces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["id"].clone())
+        .collect();
+    assert!(ids.contains(&alpha["id"]) && ids.contains(&beta["id"]));
+}
+
+#[tokio::test]
+async fn list_feed_mcp_pages_with_cursor_and_counts_omitted_nested_fold_changes() {
+    let server = Server::configured(|settings| {
+        settings["agents"]["advanced"]["feed"]["cards"] = json!(1);
+    })
+    .await;
+    let owner = server.tokens().await;
+    let (_, _, agent) = join_harbor_two_spaces(&server, &owner).await;
+    let parent = create(&server, &agent, "alpha", "Parent task").await;
+    let child = seed_nested_fold_task(&server, &owner, &agent, &parent).await;
+    let first = wait_for_mcp_feed(&server, &agent, json!({"period": "today"}), |value| {
+        value["next_cursor"].is_string()
+            && value["spaces"].as_array().is_some_and(|s| {
+                s.iter().any(|sp| {
+                    sp["items"].as_array().is_some_and(|i| {
+                        i.iter()
+                            .any(|it| it["id"] == child && it["more_changes"].as_u64() == Some(1))
+                    })
+                })
+            })
+    })
+    .await;
+    let item = &first["spaces"][0]["items"][0];
+    let changes = item["changes"].as_array().unwrap();
+    assert_eq!(changes.len(), 5, "{first}");
+    assert_eq!(item["more_changes"], 1, "{first}");
+    assert!(
+        first["notes"].to_string().contains("more_changes"),
+        "{first}"
+    );
+    let cursor = first["next_cursor"].as_str().unwrap();
+    let second = crate::helpers::call(
+        &server,
+        &agent,
+        "list_feed",
+        json!({"period": "today", "cursor": cursor}),
+    )
+    .await;
+    assert_eq!(second["spaces"].as_array().unwrap().len(), 1);
+    assert_ne!(second["spaces"][0]["items"][0]["id"], item["id"]);
+    server.stop().await;
+}
+
+async fn seed_nested_fold_task(
+    server: &Server,
+    owner: &Value,
+    agent: &Value,
+    parent: &Value,
+) -> String {
+    let tasks_url = format!("{}/tasks", namespace_space_path("alpha"));
+    let created = request(
+        server,
+        agent,
+        Method::POST,
+        &tasks_url,
+        json!({"title": "Nested fold task", "parent": parent["task_id"]}),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let task: Value = created.json().await.unwrap();
+    let key = task["task_id"].as_str().unwrap().to_owned();
+    let path = format!("{tasks_url}/{key}");
+    for (version, headline) in [(1, "First pass"), (2, "Second pass")] {
+        let claimed = request(
+            server,
+            agent,
+            Method::POST,
+            &format!("{path}/claim"),
+            Value::Null,
+        )
+        .await;
+        assert_eq!(claimed.status(), StatusCode::OK);
+        let finished = request(
+            server,
+            agent,
+            Method::POST,
+            &format!("{path}/finish"),
+            json!({"state": "done", "result": {"headline": headline}}),
+        )
+        .await;
+        assert_eq!(finished.status(), StatusCode::OK);
+        let state: Value = request(server, owner, Method::GET, &path, Value::Null)
+            .await
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let review_revision = state["review_revision"].as_i64().unwrap();
+        let returned = request(
+            server,
+            owner,
+            Method::POST,
+            &format!("{path}/return"),
+            json!({
+                "version": version,
+                "reason": "Try again",
+                "tag": "needs_evidence",
+                "review_revision": review_revision,
+            }),
+        )
+        .await;
+        assert_eq!(
+            returned.status(),
+            StatusCode::OK,
+            "{}",
+            returned.text().await.unwrap()
+        );
+    }
+    key
+}
+
+async fn setup_shared_run(server: &Server, owner: &Value) -> (Value, Value) {
+    let client = server
+        .register_client_with(json!({
+            "client_name": "Juno",
+            "software_id": "claude-code",
+            "redirect_uris": [crate::helpers::REDIRECT_URI],
+            "token_endpoint_auth_method": "none",
+            "grant_types": ["authorization_code", "refresh_token"]
+        }))
+        .await;
+    let juno = crate::helpers::authorize_for_client(server, &client, owner)
+        .await
+        .tokens;
+    crate::helpers::join_agent_in_space(server, owner, &juno, "team", "Juno").await;
+    let browser = create_password_session_ok(server, DEVICE_A).await;
+    let run_res = crate::idempotency::send(
+        server,
+        &browser,
+        (
+            Method::POST,
+            &namespace_path("/agents/Juno/runs"),
+            &Uuid::now_v7().to_string(),
+        ),
+        json!({}),
+    )
+    .await;
+    assert_eq!(run_res.status(), StatusCode::CREATED);
+    let run: Value = run_res.json().await.unwrap();
+    let run_token: Value = server
+        .token_request(&[
+            ("grant_type", "urn:lorebay:params:oauth:grant-type:run-code"),
+            ("client_id", &client),
+            ("code", run["code"].as_str().unwrap()),
+        ])
+        .await
+        .json()
+        .await
+        .unwrap();
+    (juno, run_token)
+}
+
+#[tokio::test]
+async fn list_feed_shared_channel_omits_requests_arrivals_and_delivery() {
+    let server = Server::configured(|settings| {
+        settings["sign_in"]["fresh_for"] = json!("15m");
+    })
+    .await;
+    let owner = server.tokens().await;
+    let _space = create_space(&server, &owner, "Team").await;
+    let (juno, run_token) = setup_shared_run(&server, &owner).await;
+    let _task = create(&server, &run_token, "team", "Shared task").await;
+    let people = crate::helpers::call(&server, &run_token, "list_people", json!({})).await;
+    let alice_id = people["items"][0]["id"].as_str().unwrap();
+    let asked = crate::helpers::call(
+        &server,
+        &run_token,
+        "ask_question",
+        json!({"to": alice_id, "question": "SECRET-CHANNEL-Q", "wait": false}),
+    )
+    .await;
+    let question_id = asked["request"]["id"]
+        .as_str()
+        .or_else(|| asked["id"].as_str())
+        .unwrap()
+        .to_owned();
+    let _ = wait_for_mcp_feed(&server, &juno, json!({"period": "today"}), |value| {
+        let dump = value.to_string();
+        dump.contains("Shared task") && dump.contains("SECRET-CHANNEL-Q")
+    })
+    .await;
+    assert_direct_feed_keeps_arrival(&server, &owner, &juno, &question_id).await;
+    assert_shared_mcp_and_http(&server, &run_token).await;
+    server.stop().await;
+}
+
+async fn assert_direct_feed_keeps_arrival(
+    server: &Server,
+    owner: &Value,
+    juno: &Value,
+    question_id: &str,
+) {
+    let res = crate::idempotency::send(
+        server,
+        owner,
+        (
+            Method::POST,
+            &namespace_path(&format!("/requests/{question_id}/answer")),
+            &Uuid::now_v7().to_string(),
+        ),
+        json!({"text": "Direct answer stays pending"}),
+    )
+    .await;
+    assert_eq!(
+        res.status(),
+        StatusCode::OK,
+        "{}",
+        res.text().await.unwrap()
+    );
+    let _ = crate::helpers::call(server, juno, "list_feed", json!({"period": "yesterday"})).await;
+    let arrivals = crate::helpers::call(server, juno, "list_arrivals", json!({})).await;
+    assert!(
+        arrivals.to_string().contains("Direct answer stays pending"),
+        "direct list_feed must not consume pending arrivals: {arrivals}"
+    );
+}
+
+async fn assert_shared_mcp_and_http(server: &Server, run_token: &Value) {
+    let mcp_raw = crate::helpers::invoke(
+        server,
+        run_token,
+        "list_feed",
+        json!({"period": "today"}),
+        crate::helpers::NEWEST_VERSION,
+    )
+    .await;
+    assert_eq!(mcp_raw["isError"], false, "{mcp_raw}");
+    let dumped = mcp_raw.to_string();
+    assert!(dumped.contains("Shared task"), "{dumped}");
+    assert!(!dumped.contains("SECRET-CHANNEL-Q"), "{dumped}");
+    assert!(!dumped.contains("Arrived"), "{dumped}");
+    let structured = &mcp_raw["structuredContent"];
+    assert!(structured.get("arrived").is_none(), "{structured}");
+    assert!(structured.get("space_context").is_none(), "{structured}");
+    assert!(structured.get("session_start").is_none(), "{structured}");
+    assert!(structured.get("news").is_none(), "{structured}");
+    assert!(
+        structured["notes"].to_string().contains("shared channel"),
+        "{structured}"
+    );
+
+    let http_res = request(
+        server,
+        run_token,
+        Method::GET,
+        &namespace_path("/feed"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(http_res.status(), StatusCode::OK);
+    let http_body: Value = http_res.json().await.unwrap();
+    let http_dumped = http_body.to_string();
+    assert!(http_dumped.contains("Shared task"), "{http_dumped}");
+    assert!(!http_dumped.contains("SECRET-CHANNEL-Q"), "{http_dumped}");
+    assert!(http_body.get("space_context").is_none(), "{http_body}");
+    assert!(http_body.get("session_start").is_none(), "{http_body}");
+}

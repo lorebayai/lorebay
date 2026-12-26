@@ -254,7 +254,10 @@ impl McpServer {
             .as_ref()
             .and_then(|value| value.get("replayed"))
             == Some(&Value::Bool(true));
+        // Feed reads never consume arrivals or run session delivery, for direct or shared callers.
+        let skip_extras = tool.definition.name.as_ref() == "list_feed";
         if !is_private_replay
+            && !skip_extras
             && caller.agent.is_some()
             && result.is_error != Some(true)
             && let Some(target) = target
@@ -264,6 +267,7 @@ impl McpServer {
                 .await;
         }
         if !is_private_replay
+            && !skip_extras
             && caller.agent.is_some()
             && result.is_error != Some(true)
             && !skip_arrivals

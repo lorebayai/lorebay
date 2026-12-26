@@ -65,3 +65,4 @@ mod web_api_state;
 mod web_proxy;
 
 mod agent_tools;
+mod feed_tool;

@@ -64,6 +64,7 @@ use tracing_subscriber::layer::{Layer, SubscriberExt};
 use tracing_subscriber::{EnvFilter, fmt, registry};
 use utoipa::openapi::OpenApi;
 
+use crate::FeedToolLimits;
 use crate::agent_tools;
 use crate::bases::resolve as resolve_bases;
 use crate::confirm_link::ServerConfirmLinkReader;
@@ -1010,7 +1011,11 @@ impl ServerBuilder {
 
     fn insert_agent_tools(&mut self) -> Result<()> {
         let mut tools = self.parts.get::<Vec<McpTool>>().unwrap_or_default();
-        tools.extend(agent_tools::tools(lorebay_auth::state(&self.parts)?));
+        let feed_limits = self.parts.get::<FeedToolLimits>().unwrap_or_default();
+        tools.extend(agent_tools::tools(
+            lorebay_auth::state(&self.parts)?,
+            feed_limits,
+        ));
         self.parts.insert(tools);
         Ok(())
     }

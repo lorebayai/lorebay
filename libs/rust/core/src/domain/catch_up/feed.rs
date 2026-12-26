@@ -1,10 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::slice::from_ref;
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use lorebay_messages::{Message, message};
 use lorebay_types::{CursorBinding, SortKey, sha256_hex};
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+use sea_orm::sea_query::Expr;
+use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect};
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
@@ -13,10 +13,12 @@ use uuid::Uuid;
 use super::feed_query::{FeedSpace, Selection, feed_access};
 use super::feed_render::{Hydrated, hydrate, space_scope, tenant_scope};
 use crate::domain::pagination::{cursor_binding, decode_keyset, encode_keyset};
-use crate::entity::{member, space_person};
+use crate::domain::stored::require_stored_id;
+use crate::entity::{member, space, space_person};
+use crate::repository::{addressable_space, agent_active_spaces, reader_active_spaces};
 use crate::{
-    Caller, CallerError, KnowledgeProposalVendor, LibraryState, NamespaceIdentity,
-    SpaceAccessError, TenantError, messages, people_names,
+    Caller, CallerError, KnowledgeProposalVendor, LibraryState, NamespaceIdentity, RequestAudience,
+    SpaceAccessError, TenantError, messages,
 };
 
 pub const FEED_SURFACE: lorebay_types::Surface = lorebay_types::Surface("feed");
@@ -38,6 +40,9 @@ pub struct FeedFilters {
     pub kinds: BTreeSet<String>,
     #[builder(default = None)]
     pub since: Option<DateTime<Utc>>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub within: Option<(DateTime<Utc>, DateTime<Utc>)>,
     #[builder(default = None)]
     pub cards: Option<BTreeSet<Uuid>>,
     #[builder(default = false)]
@@ -72,8 +77,6 @@ pub enum FeedError {
     Invalid(&'static str, Message),
     #[error("{}", self.message().english())]
     NotFound,
-    #[error("lorebay feed runs only as a person. Ask {0} to run it from their own CLI sign-in.")]
-    PersonOnly(String),
     #[error("{}", self.message().english())]
     SeenStateUnsupported,
     #[error(transparent)]
@@ -91,8 +94,6 @@ impl FeedError {
             Self::Caller(error) => error.message(),
             Self::Database(_) | Self::Internal(_) => Message::default(),
             Self::NotFound => message!(messages, "core-not-found-generic-feed"),
-            #[expect(clippy::disallowed_methods, reason = "agent-only CLI refusal")]
-            Self::PersonOnly(_) => Message::verbatim(self.to_string()),
             Self::SeenStateUnsupported => {
                 message!(messages, "core-server-feature-unsupported-seen-state")
             }
@@ -111,6 +112,8 @@ pub struct FeedPage {
     pub total: usize,
     pub next_cursor: Option<String>,
     pub next_before: Option<FeedBefore>,
+    #[serde(skip)]
+    pub shared_channel: bool,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -268,13 +271,7 @@ impl FeedFilters {
 }
 
 impl FeedPosition {
-    pub(super) fn page(
-        &self,
-        caller: &Caller,
-        name: &str,
-        filters: &impl Serialize,
-        default: usize,
-    ) -> Result<FeedPageRequest, FeedError> {
+    pub(super) fn validate_limit(&self, default: usize) -> Result<usize, FeedError> {
         let limit = self.limit.unwrap_or(default);
         if !(1..=100).contains(&limit) {
             return Err(FeedError::Invalid(
@@ -282,6 +279,17 @@ impl FeedPosition {
                 message!(messages, "core-validation-failed-feed-limit"),
             ));
         }
+        Ok(limit)
+    }
+
+    pub(super) fn page(
+        &self,
+        caller: &Caller,
+        name: &str,
+        filters: &impl Serialize,
+        default: usize,
+    ) -> Result<FeedPageRequest, FeedError> {
+        let limit = self.validate_limit(default)?;
         let scope =
             serde_json::to_string(&(&caller.tenant_id, filters)).map_err(anyhow::Error::from)?;
         let binding = cursor_binding(format!("{name}:{}", sha256_hex(&scope)), 1, caller);
@@ -361,14 +369,11 @@ pub async fn list_feed(
     filters: FeedFilters,
     position: FeedPosition,
 ) -> Result<FeedPage, FeedError> {
-    if caller.is_agent() {
-        return Err(FeedError::PersonOnly(sponsor_name(state, caller).await?));
-    }
     filters.validate()?;
-    let page = position.page(caller, "feed", &filters, 25)?;
+    let limit = position.validate_limit(25)?;
     state
         .run_server_read(async |handle| {
-            let (access, namespace) = feed_access(
+            let (mut access, namespace) = feed_access(
                 handle,
                 state,
                 caller,
@@ -376,42 +381,108 @@ pub async fn list_feed(
                 (filters.space.as_deref(), LIST_FEED),
             )
             .await?;
+            access.shared_channel = is_shared_channel(state, handle.transaction(), caller).await?;
             let spaces = access.spaces(&filters, LIST_FEED, None).await?;
-            let space = filters
-                .space
-                .as_ref()
-                .and_then(|_| spaces.first())
-                .map(|space| space.identity.clone());
+            let resolved_space = filters.space.as_ref().and_then(|_| spaces.first());
+            let space = resolved_space.map(|space| space.identity.clone());
+            // Bind cursors to resolved IDs and effective audience, never mutable slugs or keys.
+            let (list, bound) = cursor_scope(&filters, resolved_space, access.shared_channel);
+            let page = position.page(caller, list, &bound, limit)?;
             let mut selection = Selection::read(&access, &spaces, &filters, &page).await?;
             let Hydrated { items, words } =
                 hydrate(&access, &mut selection, &spaces, &filters, page.limit).await?;
             let namespace = words.namespace(namespace, [tenant_scope(access.tenant)]);
             let space = space.map(|space| {
-                let scopes = [tenant_scope(access.tenant), space_scope(space.id)];
-                words.identity(space, scopes)
+                let id = space.id;
+                words.identity(space, [tenant_scope(access.tenant), space_scope(id)])
             });
             let total = page.total.unwrap_or(selection.total);
             let next = selection.next();
-            finish_page((namespace, space), items, total, next, &page)
+            finish_page(
+                (namespace, space),
+                items,
+                (total, access.shared_channel),
+                next,
+                &page,
+            )
         })
         .await
 }
 
-async fn sponsor_name(state: &LibraryState, caller: &Caller) -> Result<String, FeedError> {
+async fn is_shared_channel(
+    state: &LibraryState,
+    tx: &sea_orm::DatabaseTransaction,
+    caller: &Caller,
+) -> Result<bool, FeedError> {
+    if !caller.is_agent() {
+        return Ok(false);
+    }
+    let audience = state
+        .request_audience(tx, caller)
+        .await
+        .map_err(audience_error)?;
+    Ok(audience == RequestAudience::SharedChannel)
+}
+
+fn cursor_scope(
+    filters: &FeedFilters,
+    space: Option<&FeedSpace>,
+    shared_channel: bool,
+) -> (&'static str, FeedFilters) {
+    let mut bound = filters.clone();
+    if let Some(resolved) = space {
+        bound.space = Some(resolved.identity.id.to_string());
+        if let Some(goal) = resolved.goal {
+            bound.goal = Some(goal.to_string());
+        }
+    }
+    let list = if shared_channel {
+        "feed:shared"
+    } else {
+        "feed"
+    };
+    (list, bound)
+}
+
+/// Reports whether the caller's person has active non-archived spaces the agent hasn't joined.
+pub async fn has_other_spaces(state: &LibraryState, caller: &Caller) -> Result<bool, FeedError> {
+    if !caller.is_agent() {
+        return Ok(false);
+    }
     state
         .run_server_read(async |handle| {
-            let mut names = people_names(
-                handle.transaction(),
-                &caller.tenant_id,
-                from_ref(&caller.person_id),
-            )
-            .await?;
-            let sponsor = names
-                .remove(caller.person_id())
-                .unwrap_or_else(|| "your sponsor".into());
-            Ok(sponsor)
+            let tenant = require_stored_id(&caller.tenant_id)?;
+            let person = require_stored_id(caller.person_id())?;
+            let agent = require_stored_id(caller.agent()?)?;
+            let mut person_spaces = reader_active_spaces(person);
+            person_spaces
+                .and_where(member::Column::TenantId.eq(tenant))
+                .and_where(
+                    member::Column::SpaceId
+                        .not_in_subquery(agent_active_spaces(tenant, person, agent)),
+                );
+            let exists = space::Entity::find()
+                .select_only()
+                .expr(Expr::val(1))
+                .filter(space::Column::TenantId.eq(tenant))
+                .filter(space::Column::State.eq("active"))
+                .filter(addressable_space((space::Entity, space::Column::Id)))
+                .filter(space::Column::Id.in_subquery(person_spaces))
+                .limit(1)
+                .into_tuple::<i32>()
+                .one(handle.transaction())
+                .await?
+                .is_some();
+            Ok(exists)
         })
         .await
+}
+
+fn audience_error(error: anyhow::Error) -> FeedError {
+    match error.downcast::<CallerError>() {
+        Ok(error) => error.into(),
+        Err(error) => error.into(),
+    }
 }
 
 pub(super) async fn check_people_filters(
@@ -447,10 +518,53 @@ pub(super) async fn check_people_filters(
     Ok(())
 }
 
+#[cfg(test)]
+mod cursor_tests {
+    use super::*;
+
+    #[test]
+    fn cursor_scope_normalizes_space_and_goal_ids() {
+        let space_id = Uuid::now_v7();
+        let goal_id = Uuid::now_v7();
+        let space = FeedSpace {
+            identity: FeedIdentity {
+                id: space_id,
+                slug: "alpha".into(),
+                name: "Alpha".into(),
+            },
+            token: "tok".into(),
+            members: true,
+            history: true,
+            requests: true,
+            joined_at: None,
+            goal: Some(goal_id),
+        };
+        let by_key = FeedFilters {
+            space: Some("alpha".into()),
+            goal: Some("G-1".into()),
+            ..Default::default()
+        };
+        let by_id = FeedFilters {
+            space: Some(space_id.to_string()),
+            goal: Some(goal_id.to_string()),
+            ..Default::default()
+        };
+        let (list_key, bound_key) = cursor_scope(&by_key, Some(&space), false);
+        let (list_id, bound_id) = cursor_scope(&by_id, Some(&space), false);
+        assert_eq!(list_key, list_id);
+        assert_eq!(bound_key.space, bound_id.space);
+        assert_eq!(bound_key.goal, bound_id.goal);
+        assert_eq!(
+            bound_key.goal.as_deref(),
+            Some(goal_id.to_string()).as_deref()
+        );
+    }
+}
+
 fn finish_page(
     (namespace, space): (NamespaceIdentity, Option<FeedIdentity>),
     items: Vec<(FeedKey, FeedCard)>,
-    total: usize,
+    (total, shared_channel): (usize, bool),
     next: Option<FeedKey>,
     page: &FeedPageRequest,
 ) -> Result<FeedPage, FeedError> {
@@ -485,5 +599,6 @@ fn finish_page(
         total,
         next_cursor,
         next_before,
+        shared_channel,
     })
 }

@@ -45,6 +45,7 @@ pub const TOOLS: &[&str] = &[
     "join_space",
     "link_file",
     "list_arrivals",
+    "list_feed",
     "list_files",
     "list_goals",
     "list_knowledge",
@@ -203,6 +204,7 @@ pub(super) fn arguments(name: &str, target: &Target) -> Value {
         | "link_file" => task_arguments(name, target),
         "get_personal_context"
         | "get_space"
+        | "list_feed"
         | "list_members"
         | "list_goals"
         | "list_tasks"

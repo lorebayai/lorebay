@@ -178,7 +178,10 @@ impl SeenRead {
     fn filters(&self) -> Result<FeedFilters, FeedError> {
         let filters = match self {
             Self::UnseenCards { filters, .. }
-                if filters.cards.is_none() && filters.since.is_none() && !filters.include_muted =>
+                if filters.cards.is_none()
+                    && filters.since.is_none()
+                    && filters.within.is_none()
+                    && !filters.include_muted =>
             {
                 filters.clone()
             }
