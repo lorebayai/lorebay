@@ -2372,6 +2372,15 @@ async fn resolve_immediate(
     host_effect(write, row, &decider, (operation, &input)).await?;
     if let Prepared::Change(control, approver) = change {
         control_operations::make_change(write, (control, approver), row).await?;
+        // Reload labels updated by `approve_leave` so the response and event keep what was approved.
+        if row.operation.as_deref() == Some("leave_space") {
+            let repo = PersonRequestRepository::builder()
+                .connection(write.transaction())
+                .build();
+            if let Some(updated) = repo.by_id(&row.id.to_string()).await? {
+                *row = updated;
+            }
+        }
     }
     request_event(write, caller, row, operation, Some("pending")).await?;
     let by = (caller.tenant_id.as_str(), stored_id(caller.person_id()));

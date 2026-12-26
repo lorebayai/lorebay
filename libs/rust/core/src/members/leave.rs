@@ -177,12 +177,7 @@ async fn finish_leave(
         .await?;
         return Err(SpaceMemberError::ConfirmLeavePreview(Box::new(preview)));
     }
-    let remover = Remover::Themself {
-        operation: WriteOperation::LeaveSpace,
-        goals: resolved.goals,
-        requests: resolved.requests,
-    };
-    apply_member_removal(write, &caller.tenant_id, target, remover).await
+    apply_leave_member(write, caller, target, resolved).await
 }
 
 pub(crate) async fn leave_preview(

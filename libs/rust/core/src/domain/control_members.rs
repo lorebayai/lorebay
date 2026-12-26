@@ -4,7 +4,7 @@ use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, ready};
 use lorebay_http::present;
 use lorebay_messages::{Message, Value as MessageValue, message};
-use sea_orm::{DatabaseTransaction, DbErr};
+use sea_orm::{ActiveModelTrait, DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use typed_builder::TypedBuilder;
@@ -12,7 +12,8 @@ use uuid::Uuid;
 
 use super::agent_departure::lock_sponsor_work;
 use super::agent_names::{
-    agent_name, agent_names_for_reader, qualified_agent_name, stored_agent_names,
+    agent_name, agent_names_by_space, agent_names_for_reader, qualified_agent_name,
+    stored_agent_names,
 };
 use super::agent_only;
 use super::control_operations::{
@@ -84,35 +85,26 @@ struct StoredLeave {
 }
 
 /// Batched non-locking records needed to render pending `leave_space` Approvals with live names.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(super) struct LeaveProjectionData {
+    #[builder(default = HashMap::new())]
     people: HashMap<Uuid, space_person::Model>,
+    #[builder(default = HashMap::new())]
     goals: HashMap<Uuid, space_goal::Model>,
+    #[builder(default = HashMap::new())]
+    agents: HashMap<(Uuid, Uuid), String>,
 }
 
-/// Loads live person and goal rows (without locks) for any pending `leave_space` rows in `rows`.
+/// Loads live person, goal and agent rows (without locks) for any pending `leave_space` rows.
 pub(super) async fn load_leave_projection(
     transaction: &DatabaseTransaction,
     tenant: &str,
+    reader: Option<&Caller>,
     rows: &[space_person_request::Model],
 ) -> Result<LeaveProjectionData, PersonRequestError> {
-    let mut person_ids = BTreeSet::new();
-    let mut goal_ids = BTreeSet::new();
-    for row in rows.iter().filter(is_pending_leave) {
-        let Some(stored) = row
-            .arguments
-            .clone()
-            .and_then(|raw| serde_json::from_value::<StoredLeave>(raw).ok())
-        else {
-            continue;
-        };
-        person_ids.extend(row.waits_on);
-        person_ids.extend(stored.recipients.requests);
-        person_ids.extend(stored.snapshot.goals.values().copied());
-        person_ids.extend(stored.snapshot.requests.keys().copied());
-        goal_ids.extend(stored.snapshot.goals.keys().copied());
-    }
-    if person_ids.is_empty() && goal_ids.is_empty() {
+    let (person_ids, goal_ids, agent_spaces) = collect_leave_ids(rows);
+    if person_ids.is_empty() && goal_ids.is_empty() && agent_spaces.is_empty() {
         return Ok(LeaveProjectionData::default());
     }
     let id_strings: Vec<String> = person_ids.into_iter().map(|id| id.to_string()).collect();
@@ -137,7 +129,39 @@ pub(super) async fn load_leave_projection(
         .into_iter()
         .map(|row| (row.id, row))
         .collect();
-    Ok(LeaveProjectionData { people, goals })
+    let spaces: Vec<Uuid> = agent_spaces.into_iter().collect();
+    let agents = agent_names_by_space(transaction, tenant, &spaces, reader).await?;
+    Ok(LeaveProjectionData {
+        people,
+        goals,
+        agents,
+    })
+}
+
+fn collect_leave_ids(
+    rows: &[space_person_request::Model],
+) -> (BTreeSet<Uuid>, BTreeSet<Uuid>, BTreeSet<Uuid>) {
+    let mut person_ids = BTreeSet::new();
+    let mut goal_ids = BTreeSet::new();
+    let mut agent_spaces = BTreeSet::new();
+    for row in rows.iter().filter(is_pending_leave) {
+        let Some(stored) = row
+            .arguments
+            .clone()
+            .and_then(|raw| serde_json::from_value::<StoredLeave>(raw).ok())
+        else {
+            continue;
+        };
+        person_ids.extend(row.waits_on);
+        person_ids.extend(stored.recipients.requests);
+        person_ids.extend(stored.snapshot.goals.values().copied());
+        person_ids.extend(stored.snapshot.requests.keys().copied());
+        goal_ids.extend(stored.snapshot.goals.keys().copied());
+        if !stored.snapshot.agents.is_empty() {
+            agent_spaces.extend(row.space_id);
+        }
+    }
+    (person_ids, goal_ids, agent_spaces)
 }
 
 fn is_pending_leave(row: &&space_person_request::Model) -> bool {
@@ -149,7 +173,6 @@ pub(super) fn pending_leave_words(
     row: &space_person_request::Model,
     space_name: &str,
     data: &LeaveProjectionData,
-    agent_names: &HashMap<Uuid, String>,
 ) -> Result<Option<ApprovalWords>, PersonRequestError> {
     let Some(raw) = row.arguments.clone() else {
         return Ok(None);
@@ -162,7 +185,7 @@ pub(super) fn pending_leave_words(
     let Some(person) = data.people.get(&person_id) else {
         return Ok(None);
     };
-    let values = render_leave_values((space_id, space_name, person), &stored, (data, agent_names))?;
+    let values = render_leave_values((space_id, space_name, person), &stored, data)?;
     Ok(Some(ApprovalWords {
         action: leave_prompt(space_name),
         values,
@@ -298,7 +321,7 @@ async fn approve_leave(
     let space = row_space(row)?.to_string();
     let (target, account, space_name) =
         lock_and_validate_leave(write, approver, &space, &stored.recipients).await?;
-    let names = (account.name, space_name.clone());
+    let names = (account.name.clone(), space_name.clone());
     let preview = leave_preview(write, approver, &target, names, &stored.recipients).await?;
     let actual = capture_leave_snapshot(&preview)?;
     if stored.snapshot != actual {
@@ -312,6 +335,19 @@ async fn approve_leave(
             preview: leave_preview_messages(&preview),
         });
     }
+    let named_requests = match stored.recipients.requests {
+        Some(id) if !actual.requests.contains_key(&id) => {
+            Some(read_person(write.transaction(), &approver.tenant_id, id).await?)
+        }
+        _ => None,
+    };
+    let approved_values = leave_approval_values(&account, preview, named_requests.as_ref());
+    let mut active = row.clone().into_active_model();
+    active.prompt = Set(Some(leave_prompt(&space_name)));
+    active.values = Set(Some(
+        serde_json::to_value(approved_values).map_err(anyhow::Error::from)?,
+    ));
+    active.update(write.transaction()).await?;
     apply_leave_member(write, approver, target, stored.recipients).await?;
     Ok(())
 }
@@ -319,7 +355,7 @@ async fn approve_leave(
 fn render_leave_values(
     (space_id, space_name, person): (Uuid, &str, &space_person::Model),
     stored: &StoredLeave,
-    (data, agent_names): (&LeaveProjectionData, &HashMap<Uuid, String>),
+    data: &LeaveProjectionData,
 ) -> Result<Vec<ApprovalValue>, PersonRequestError> {
     let mut values = leave_base_values(person, space_name);
     for (goal_id, recipient_id) in &stored.snapshot.goals {
@@ -338,7 +374,11 @@ fn render_leave_values(
         }
     }
     for (agent_id, counts) in &stored.snapshot.agents {
-        let name = agent_name(agent_names, *agent_id)?;
+        let name = data
+            .agents
+            .get(&(space_id, *agent_id))
+            .cloned()
+            .ok_or_else(|| DbErr::Type("Missing agent membership display name".into()))?;
         values.push(leave_agent_value(&name, counts));
     }
     for (recipient_id, count) in &stored.snapshot.requests {
@@ -484,6 +524,17 @@ fn leave_preview_messages(preview: &MemberRemovalPreview) -> Vec<Message> {
             title = MessageValue::Text(goal.title.clone()),
             name = MessageValue::Text(to.name.clone()),
             username = MessageValue::Text(to.username.clone())
+        ));
+    }
+    for agent in &preview.agents {
+        lines.push(message!(
+            messages,
+            "request-leave-agent-preview",
+            name = MessageValue::Text(agent.agent_name.clone()),
+            goals = message_count(agent.goals_released),
+            tasks = message_count(agent.tasks_canceled),
+            planned = message_count(agent.planned_tasks_returned),
+            requests = message_count(agent.requests_withdrawn)
         ));
     }
     for group in &preview.requests {

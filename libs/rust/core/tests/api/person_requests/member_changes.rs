@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
 use lorebay_core::{
-    ApproveRequestOutcome, AskQuestion, Event, PageOptions, PersonDetails, PersonRequestFilters,
-    PersonRequestStatus, RemovalConfirmation, SpaceChanges, SpaceHoldScope, SpaceMemberError,
-    SpaceMemberFilters, SpaceRole, WriteOperation, add_space_member, ask_question,
-    change_agent_member_role, change_person, change_space, get_goal, list_arrivals,
+    ApproveRequestOutcome, AskQuestion, Caller, Event, PageOptions, PersonDetails,
+    PersonRequestFilters, PersonRequestStatus, RemovalConfirmation, SpaceChanges, SpaceHoldScope,
+    SpaceMemberError, SpaceMemberFilters, SpaceRole, WriteOperation, add_space_member,
+    ask_question, change_agent_member_role, change_person, change_space, get_goal, list_arrivals,
     list_person_requests, list_space_members, read_person_request, read_person_request_by_id,
     read_space, read_space_agent_member, read_space_member, remove_agent, remove_space_member,
     resolve_tenant_person_id, set_goal,
@@ -489,17 +489,26 @@ async fn leaves(fixture: &Fixture) -> anyhow::Result<()> {
 
     assert_renamed_recipient(fixture, (&carol, &bob, &bob_agent), &id).await?;
     list_arrivals(state, &bob_agent, None).await?;
-    assert_resolved(&approve(state, &browser(&bob), &id).await?);
+    let approved = approve(state, &browser(&bob), &id).await?;
+    assert_resolved(&approved);
+    let ApproveRequestOutcome::Done(decided) = approved else {
+        panic!("{approved:?}");
+    };
+    let decided_words = serde_json::to_value(&decided.request.details.words)?;
+    assert!(
+        decided_words.to_string().contains("@old-carol"),
+        "{decided_words}"
+    );
+    assert!(
+        !decided_words.to_string().contains("(@carol)"),
+        "{decided_words}"
+    );
     assert_leave_effects(fixture, (&bob_agent, &carol), (&goal.key, &req_id, &id)).await
 }
 
 async fn assert_renamed_recipient(
     fixture: &Fixture,
-    (carol, bob, bob_agent): (
-        &lorebay_core::Caller,
-        &lorebay_core::Caller,
-        &lorebay_core::Caller,
-    ),
+    (carol, bob, bob_agent): (&Caller, &Caller, &Caller),
     id: &str,
 ) -> anyhow::Result<()> {
     let state = &fixture.state;
@@ -530,7 +539,7 @@ async fn assert_renamed_recipient(
 
 async fn assert_leave_effects(
     fixture: &Fixture,
-    (bob_agent, carol): (&lorebay_core::Caller, &lorebay_core::Caller),
+    (bob_agent, carol): (&Caller, &Caller),
     (goal_key, req_id, id): (&str, &str, &str),
 ) -> anyhow::Result<()> {
     let state = &fixture.state;
@@ -671,21 +680,27 @@ async fn leave_guards(fixture: &Fixture) -> anyhow::Result<()> {
         .unwrap_err();
     assert_eq!(changed.code(), "request.preview_changed");
     assert!(role_of(fixture, "bob").await?.is_some());
+    assert_agent_task_changes_preview(fixture, (&bob, &bob_agent)).await
+}
 
+async fn assert_agent_task_changes_preview(
+    fixture: &Fixture,
+    (bob, bob_agent): (&Caller, &Caller),
+) -> anyhow::Result<()> {
     // Starting new work on the agent changes its destructive effects and requires a fresh ask.
-    let task_asked = ask_on(
-        &fixture.state,
-        &bob_agent,
-        SPACE,
-        ("leave_space", json!({})),
-    )
-    .await?;
+    let task_asked = ask_on(&fixture.state, bob_agent, SPACE, ("leave_space", json!({}))).await?;
     let task_req = task_asked.request.details.id;
-    new_task(&fixture.state, &bob_agent, "Working job").await;
-    let task_changed = approve(&fixture.state, &browser(&bob), &task_req)
+    new_task(&fixture.state, bob_agent, "Working job").await;
+    let task_changed = approve(&fixture.state, &browser(bob), &task_req)
         .await
         .unwrap_err();
     assert_eq!(task_changed.code(), "request.preview_changed");
+    let preview = task_changed.problem().unwrap().preview.unwrap();
+    let joined = format!("{preview:?}");
+    assert!(
+        joined.contains("bob agent") && joined.contains("1 tasks canceled"),
+        "{joined}"
+    );
     assert!(role_of(fixture, "bob").await?.is_some());
     Ok(())
 }

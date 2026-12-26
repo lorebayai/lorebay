@@ -166,6 +166,7 @@ request-leave-label-goal = Goal { $key }
 request-leave-goal-passes = { $title } passes to { $name } (@{ $username }).
 request-leave-label-agent = Agent { $name } leaves
 request-leave-agent-effects = { $goals } goals released, { $tasks } tasks canceled, { $planned } planned tasks returned, { $requests } requests withdrawn.
+request-leave-agent-preview = Agent { $name } leaves: { $goals } goals released, { $tasks } tasks canceled, { $planned } planned tasks returned, { $requests } requests withdrawn.
 request-leave-label-requests = Open requests
 request-leave-requests-pass = { $count } pass to { $name } (@{ $username }).
 request-leave-requests-named = Pass to { $name } (@{ $username }).

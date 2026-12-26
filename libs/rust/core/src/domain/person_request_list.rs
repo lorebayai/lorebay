@@ -664,7 +664,8 @@ pub(super) async fn project_requests_at(
     let agents = request_agents(handle, tenant, reader, rows).await?;
     let bare_agents = bare_request_agents(handle, tenant, reader, (&relays, rows, &agents)).await?;
     let vendor_marks = asker_vendor_marks(handle, state, tenant, rows, now).await?;
-    let leave_projection = load_leave_projection(handle.transaction(), tenant, rows).await?;
+    let leave_projection =
+        load_leave_projection(handle.transaction(), tenant, reader, rows).await?;
     let projection = RequestProjection {
         relays: &relays,
         not_me: &not_me,
@@ -2014,8 +2015,7 @@ impl RequestProjection<'_> {
                     .and_then(|id| self.spaces.get(&id))
                     .map(|space| space.name.as_str());
                 if let Some(name) = space_name
-                    && let Some(words) =
-                        pending_leave_words(row, name, self.leave_projection, self.agents)?
+                    && let Some(words) = pending_leave_words(row, name, self.leave_projection)?
                 {
                     return Ok(Some(RequestWords::Approval(words)));
                 }
