@@ -14,6 +14,11 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 const phone = { viewport: { value: "phone", isRotated: false } };
+const visibleText = (text: string) =>
+  text
+    .replace(/[\u2066-\u2069]/gu, "")
+    .replace(/\s+/gu, " ")
+    .trim();
 
 export const Members: Story = {
   args: {
@@ -182,8 +187,6 @@ const openRemoval = async ({
   });
   return within(dialog);
 };
-
-const visibleText = (text: string) => text.replace(/[\u2066-\u2069]/gu, "");
 
 export const RemoveMember: Story = {
   name: "Remove a member",
