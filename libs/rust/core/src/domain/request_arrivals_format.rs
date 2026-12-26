@@ -152,7 +152,9 @@ pub(super) fn format_withdrawal(
     } else {
         let label = request_name(request);
         let label = label.as_deref().unwrap_or("The request");
-        let reason = withdrawal_reason(request, &lookups.settings.catalogs)?.english();
+        let reason = withdrawal_reason(request, &lookups.settings.catalogs)
+            .map(|reason| reason.english())
+            .or_else(|| request.cause.as_ref().map(|cause| cause.replace('_', " ")))?;
         let stop = if reason.ends_with(['.', '!', '?']) {
             ""
         } else {

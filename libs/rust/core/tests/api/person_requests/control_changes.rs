@@ -1,4 +1,3 @@
-use crate::helpers::messages as host_messages;
 use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
@@ -19,11 +18,14 @@ use lorebay_core::{
     remove_space_member,
 };
 use lorebay_http::PageSizes;
+use lorebay_messages::{Message, Value as MessageValue};
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use sea_orm::{ConnectionTrait, DatabaseExecutor, DatabaseTransaction, TransactionTrait};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use uuid::Uuid;
+
+use crate::helpers::messages as host_messages;
 
 use super::super::helpers::{
     Fixture, Gates, Pause, SPACE, TENANT_ID, browser, change_space_member_role, next_pid,
@@ -84,7 +86,7 @@ impl Entitlements for OneMore {
                 Refusal::builder()
                     .kind(RefusalKind::Limit)
                     .code(code)
-                    .sentence(lorebay_messages::Message::verbatim(sentence))
+                    .sentence(Message::verbatim(sentence))
                     .build(),
             ))
         }
@@ -238,7 +240,7 @@ async fn server_refuses_change(fixture: &Fixture) -> anyhow::Result<()> {
                 words: lorebay_messages::message!(
                     host_messages,
                     "plan-covers",
-                    words = lorebay_messages::Value::Text(("Acme covers it.").into())
+                    words = MessageValue::Text("Acme covers it.".into())
                 ),
             };
             approve_host_request(write, tenant, asked, reason).await

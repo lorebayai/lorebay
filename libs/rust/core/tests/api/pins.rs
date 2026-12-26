@@ -19,6 +19,7 @@ use lorebay_http::{
     DEFAULT_WRITE_REPLAY, IdempotencyCaller, IdempotencyError, IdempotencyKey, KeyedWrite,
     RecordedOutcome, RequestDigest, RouteCall,
 };
+use lorebay_messages::Message;
 use lorebay_storage::{
     Erasure, ErasureCause, ErasureParts, PurgeClass, PurgeRequest, PurgeStep, Scope, ScopeKind,
     erase,
@@ -1277,7 +1278,6 @@ impl CallerPolicy for RefuseWrite {
         clippy::disallowed_methods,
         reason = "Test policies supply deliberately verbatim refusal text"
     )]
-
     fn allow<'a>(
         &'a self,
         tx: &'a DatabaseTransaction,
@@ -1291,9 +1291,7 @@ impl CallerPolicy for RefuseWrite {
                     Refusal::builder()
                         .kind(RefusalKind::Rule)
                         .code("test.frozen")
-                        .sentence(lorebay_messages::Message::verbatim(
-                            "This space is frozen by host policy.",
-                        ))
+                        .sentence(Message::verbatim("This space is frozen by host policy."))
                         .build(),
                 ))
             });

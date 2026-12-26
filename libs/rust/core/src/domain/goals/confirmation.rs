@@ -3,7 +3,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::slice::from_ref;
 
-use crate::{StoredReason, messages};
 use lorebay_messages::{Value as MessageValue, message};
 use sea_orm::{ActiveModelTrait, ConnectionTrait, DbErr, IntoActiveModel};
 use serde::{Deserialize, Serialize};
@@ -36,6 +35,7 @@ use crate::{
     ACHIEVEMENT_REQUESTS_SURFACE, AchievementCheck, Caller, EventKind, REQUEST_CREATED,
     REQUEST_RESOLVED, REQUEST_REVISED, REQUEST_STALE, Write,
 };
+use crate::{StoredReason, messages};
 
 /// What an Achievement request keeps in its `values`.
 #[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder)]

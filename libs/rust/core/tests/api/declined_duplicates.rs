@@ -1,4 +1,3 @@
-use crate::request_reads::RequestReadExt;
 use std::future::ready;
 use std::sync::Arc;
 
@@ -13,9 +12,12 @@ use lorebay_core::{
     read_inbox_records_in, read_person_request, read_space, read_task, read_task_outline,
     read_task_results, read_task_verdict, resolve_task_viewer,
 };
+use lorebay_messages::Message;
 use lorebay_storage::{Erasure, ErasureCause, ErasureParts, PurgeClass, Scope, ScopeKind, erase};
 use sea_orm::DatabaseTransaction;
 use uuid::Uuid;
+
+use crate::request_reads::RequestReadExt;
 
 use super::helpers::{Fixture, Gates, SPACE, page, uid, with_postgres, with_sqlite};
 use super::pins::tombstone;
@@ -42,7 +44,6 @@ impl CallerPolicy for RefuseReadTarget {
         clippy::disallowed_methods,
         reason = "Test policies supply deliberately verbatim refusal text"
     )]
-
     fn allow<'a>(
         &'a self,
         _transaction: &'a DatabaseTransaction,
@@ -59,9 +60,7 @@ impl CallerPolicy for RefuseReadTarget {
                 Refusal::builder()
                     .kind(RefusalKind::Rule)
                     .code("test.read_refused")
-                    .sentence(lorebay_messages::Message::verbatim(
-                        "This read is refused by the Host.",
-                    ))
+                    .sentence(Message::verbatim("This read is refused by the Host."))
                     .build(),
             )
         } else {

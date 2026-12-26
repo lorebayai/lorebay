@@ -39,7 +39,7 @@ use lorebay_core::{
 use lorebay_core::{SpaceMember, change_space_member_role_in};
 use lorebay_database::{Database as RuntimeDatabase, DatabaseOptions};
 use lorebay_http::RateLimitStore;
-use lorebay_messages::Catalogs;
+use lorebay_messages::{Catalogs, Message};
 use lorebay_renderer::PreviewKind;
 use lorebay_storage::Settings as StorageSettings;
 use lorebay_storage::{
@@ -75,6 +75,7 @@ pub mod messages {
         "review-required = { $sentence }\n\
          test-held-join = Agent waits for host verification.\n\
          ref-stale = { $words }\n\
+         ref-expired = it waited more than { $days } days.\n\
          plan-covers = { $words }\n\
          plan-ended = { $words }\n\
          host-role = Roles changed.\n\
@@ -577,7 +578,6 @@ impl CallerPolicy for RefuseRead {
         clippy::disallowed_methods,
         reason = "Test policies supply deliberately verbatim refusal text"
     )]
-
     fn allow<'a>(
         &'a self,
         transaction: &'a DatabaseTransaction,
@@ -597,9 +597,7 @@ impl CallerPolicy for RefuseRead {
                 Refusal::builder()
                     .kind(RefusalKind::Rule)
                     .code("test.read_refused")
-                    .sentence(lorebay_messages::Message::verbatim(
-                        "This read is refused by the Host.",
-                    ))
+                    .sentence(Message::verbatim("This read is refused by the Host."))
                     .build(),
             ))
         }
@@ -665,7 +663,6 @@ pub fn browser(person: &Caller) -> Caller {
     clippy::disallowed_methods,
     reason = "Test policies supply deliberately verbatim refusal text"
 )]
-
 pub fn assert_read_refusal(error: CallerError) {
     let actual = match error {
         CallerError::Refused(refusal) => Some(refusal),
@@ -677,9 +674,7 @@ pub fn assert_read_refusal(error: CallerError) {
             Refusal::builder()
                 .kind(RefusalKind::Rule)
                 .code("test.read_refused")
-                .sentence(lorebay_messages::Message::verbatim(
-                    "This read is refused by the Host."
-                ))
+                .sentence(Message::verbatim("This read is refused by the Host."))
                 .build()
         )
     );

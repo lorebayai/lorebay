@@ -1,4 +1,3 @@
-use crate::helpers::messages as host_messages;
 use axum::extract::FromRequestParts;
 use axum::http::Request;
 use axum::response::Response;
@@ -2698,7 +2697,7 @@ async fn session_start_and_claim_renewal_are_refused_when_held_join_was_withdraw
             .run_retrying_write(async |write| {
                 let reason = lorebay_core::HostReason {
                     code: "plan_ended",
-                    words: lorebay_messages::message!(host_messages, "plan-ended"),
+                    words: lorebay_messages::message!(messages, "plan-ended"),
                 };
                 lorebay_core::withdraw_host_request(write, &owner.tenant_id, request, reason).await
             })

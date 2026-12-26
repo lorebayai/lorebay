@@ -1,4 +1,3 @@
-use crate::helpers::messages as host_messages;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -25,7 +24,7 @@ use lorebay_core::{
     withdraw_host_request, withdraw_person_request,
 };
 use lorebay_http::PageSizes;
-use lorebay_messages::message;
+use lorebay_messages::{Message, Value as MessageValue, message};
 use sea_orm::sea_query::{Alias, Query};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend, TransactionTrait};
 use serde_json::{Value, json};
@@ -138,6 +137,10 @@ impl HostRequestKind for HostKind {
             })
             .collect()
     }
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Test policies supply deliberately verbatim refusal text"
+    )]
     fn check<'a>(
         &'a self,
         _tx: &'a DatabaseTransaction,
@@ -157,7 +160,7 @@ impl HostRequestKind for HostKind {
             .then(|| Refusal {
                 kind: RefusalKind::Rule,
                 code: "ref.vendor_blocked",
-                sentence: "This vendor is blocked by the host.".into(),
+                sentence: Message::verbatim("This vendor is blocked by the host."),
                 members: Default::default(),
             }))
         })
@@ -1290,7 +1293,6 @@ impl CallerPolicy for RefuseKind {
         clippy::disallowed_methods,
         reason = "Test policies supply deliberately verbatim refusal text"
     )]
-
     fn allow<'a>(
         &'a self,
         _transaction: &'a DatabaseTransaction,
@@ -1299,9 +1301,7 @@ impl CallerPolicy for RefuseKind {
         let refusal = Refusal::builder()
             .kind(RefusalKind::Rule)
             .code("test.kind_refused")
-            .sentence(lorebay_messages::Message::verbatim(
-                "You may no longer allow vendors.",
-            ))
+            .sentence(Message::verbatim("You may no longer allow vendors."))
             .build();
         let allowance = match call.host_kind {
             Some(_) => Allowance::Refused(refusal),
@@ -1376,9 +1376,9 @@ async fn tells_withdrawal(fixture: &Fixture) -> anyhow::Result<()> {
         let reason = HostReason {
             code: "ref.stale",
             words: lorebay_messages::message!(
-                host_messages,
+                messages,
                 "ref-stale",
-                words = lorebay_messages::Value::Text(("it waited more than 7 days.").into())
+                words = MessageValue::Text("it waited more than 7 days.".into())
             ),
         };
         state
@@ -1482,9 +1482,9 @@ async fn refused_space(fixture: &Fixture) -> anyhow::Result<()> {
     let reason = HostReason {
         code: "ref.stale",
         words: lorebay_messages::message!(
-            host_messages,
+            messages,
             "ref-stale",
-            words = lorebay_messages::Value::Text(("it waited too long.").into())
+            words = MessageValue::Text("it waited too long.".into())
         ),
     };
     let tenant = &fixture.person.tenant_id;
@@ -1636,12 +1636,8 @@ async fn coded_withdrawal(fixture: &Fixture) -> anyhow::Result<()> {
     let request = ask_outside(&state, &fixture.agent, &fixture.person).await?;
     let request_id = Uuid::parse_str(&request)?;
     let reason = HostReason {
-        code: "ref.stale",
-        words: message!(
-            messages,
-            "ref-stale",
-            words = lorebay_messages::Value::Text("it waited too long.".into())
-        ),
+        code: "ref.expired",
+        words: message!(messages, "ref-expired", days = MessageValue::Count(7)),
     };
     state
         .run_write(async |write| {
@@ -1649,12 +1645,12 @@ async fn coded_withdrawal(fixture: &Fixture) -> anyhow::Result<()> {
         })
         .await?;
     let (read, _) = read_person_request_by_id(&state, &fixture.person, &request).await?;
-    assert_eq!(read.details.reason_code.as_deref(), Some("ref.stale"));
+    assert_eq!(read.details.reason_code.as_deref(), Some("ref.expired"));
+    assert_eq!(read.details.reason_values, Some(json!({"days": 7})));
     assert_eq!(
-        read.details.reason_values,
-        Some(json!({"words": "it waited too long."}))
+        read.details.reason.as_deref(),
+        Some("it waited more than 7 days.")
     );
-    assert_eq!(read.details.reason.as_deref(), Some("it waited too long."));
     Ok(())
 }
 
@@ -1671,11 +1667,7 @@ async fn unknown_withdrawal(fixture: &Fixture) -> anyhow::Result<()> {
     let request_id = Uuid::parse_str(&request)?;
     let reason = HostReason {
         code: "unregistered.reason",
-        words: message!(
-            messages,
-            "ref-stale",
-            words = lorebay_messages::Value::Text("it waited too long.".into())
-        ),
+        words: message!(messages, "ref-expired", days = MessageValue::Count(7)),
     };
     let refused = state
         .run_write(async |write| {

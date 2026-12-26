@@ -8,3 +8,4 @@ request-stale-check-has-no-pass = [qaa] { $goal }'s { $check } has no pass
 core-request-already-stale-reason = [qaa] Nothing was recorded. { $request } went stale: { $reason }.
 request-already-withdrawn-reason-period = [qaa] Nothing was recorded. { $request } was withdrawn: { $reason }.
 work-end-task-ended = [qaa] { $task } ended
+request-already-withdrawn-reason = [qaa] Nothing was recorded. { $request } was withdrawn: { $reason }

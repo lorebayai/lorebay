@@ -992,6 +992,13 @@ async fn take_back_task_request_holds(
     Ok(settled)
 }
 
+pub(super) fn deleted_offer_reason() -> StoredReason {
+    StoredReason::coded(
+        "request_withdrawn.task_deleted",
+        message!(messages, "request-withdrawn-task-deleted"),
+    )
+}
+
 /// Withdraws open offers on `task` after settling due answers and taking back held ones.
 pub(super) async fn end_offers(
     write: &mut Write<'_>,
@@ -1148,10 +1155,7 @@ pub(super) async fn replay_end_offers(
         withdraw_ids.push(row.id);
     }
     if !withdraw_ids.is_empty() {
-        let reason = StoredReason::coded(
-            "request_withdrawn.task_deleted",
-            message!(messages, "request-withdrawn-task-deleted"),
-        );
+        let reason = deleted_offer_reason();
         req_repo
             .withdraw(
                 &withdraw_ids,
@@ -1229,10 +1233,7 @@ async fn apply_recorded_offer_outcomes(
                 .collect::<HashMap<_, _>>(),
         )
         .holds(hold_repo.active_for_requests(&req_ids).await?)
-        .fallback_reason(StoredReason::coded(
-            "request_withdrawn.task_deleted",
-            message!(messages, "request-withdrawn-task-deleted"),
-        ))
+        .fallback_reason(deleted_offer_reason())
         .build();
     for outcome in recorded {
         apply_one_recorded_outcome(&req_repo, &hold_repo, &mut tables, at, outcome).await?;

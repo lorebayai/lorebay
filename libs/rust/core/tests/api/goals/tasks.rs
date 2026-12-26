@@ -1,4 +1,3 @@
-use crate::request_reads::RequestReadExt;
 use std::collections::BTreeSet;
 use std::io;
 use std::sync::Arc;
@@ -21,7 +20,10 @@ use lorebay_core::{
     list_namespace_tasks, list_task_groups, plan_task, pursue_goal, read_person_request, read_task,
     remove_agent,
 };
+use lorebay_messages::Message;
 use serde_json::{Value, json};
+
+use crate::request_reads::RequestReadExt;
 
 use super::pursuit::at;
 use super::{databases, input, member, set};
@@ -1267,6 +1269,10 @@ impl CallerPolicy for HideGoalReads {
         AllowAll.permissions(tx, caller)
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Test policies supply deliberately verbatim refusal text"
+    )]
     fn allow<'a>(
         &'a self,
         _: &'a DatabaseTransaction,
@@ -1280,7 +1286,7 @@ impl CallerPolicy for HideGoalReads {
                 return Ok(Allowance::Refused(Refusal {
                     kind: RefusalKind::Rule,
                     code: "access.role_not_allowed",
-                    sentence: "Hidden goal".into(),
+                    sentence: Message::verbatim("Hidden goal"),
                     members: Default::default(),
                 }));
             }

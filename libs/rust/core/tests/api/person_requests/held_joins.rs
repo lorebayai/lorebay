@@ -1,4 +1,3 @@
-use crate::helpers::messages as host_messages;
 use anyhow::Context as _;
 use futures_util::future::BoxFuture;
 use lorebay_core::{
@@ -18,7 +17,7 @@ use lorebay_core::{
 };
 use lorebay_http::PageSizes;
 use lorebay_jobs::{InProcessLeases, JobLeases, JobRunner, ProcessRole, RunnerSettings};
-use lorebay_messages::message;
+use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_storage::{DeletionLate, ErasureRegistry, Root, Settings as StorageSettings};
 use lorebay_types::SystemClock;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, LockBehavior, LockType, Query};
@@ -96,6 +95,10 @@ impl HostRequestKind for TestHeldJoinKind {
         Box::pin(async move { Ok(routed.unwrap_or(ask.sponsor)) })
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Test policies supply deliberately verbatim refusal text"
+    )]
     fn check<'a>(
         &'a self,
         _tx: &'a DatabaseTransaction,
@@ -106,7 +109,7 @@ impl HostRequestKind for TestHeldJoinKind {
             Ok(refuses.then(|| Refusal {
                 kind: RefusalKind::Rule,
                 code: "test.host_blocked",
-                sentence: "Blocked by host check.".into(),
+                sentence: Message::verbatim("Blocked by host check."),
                 members: Default::default(),
             }))
         })
@@ -1495,9 +1498,9 @@ async fn server_approves(
             let reason = HostReason {
                 code: SERVER_CODE,
                 words: lorebay_messages::message!(
-                    host_messages,
+                    messages,
                     "plan-covers",
-                    words = lorebay_messages::Value::Text((SERVER_WORDS).into())
+                    words = MessageValue::Text(SERVER_WORDS.into())
                 ),
             };
             approve_host_request(write, tenant, request, reason).await
@@ -1516,9 +1519,9 @@ async fn server_withdraws(
             let reason = HostReason {
                 code: "plan_ended",
                 words: lorebay_messages::message!(
-                    host_messages,
+                    messages,
                     "plan-ended",
-                    words = lorebay_messages::Value::Text((words).into())
+                    words = MessageValue::Text(words.into())
                 ),
             };
             withdraw_host_request(write, tenant, request, reason).await

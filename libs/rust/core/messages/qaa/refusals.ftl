@@ -12,3 +12,4 @@ core-space-limit-reached = { $max ->
     }
 
 agent-declined-withdrawn-reason-period = [qaa] { $agent }'s request to join { $space } was withdrawn: { $reason }.
+agent-declined-withdrawn-reason = [qaa] { $agent }'s request to join { $space } was withdrawn: { $reason }
