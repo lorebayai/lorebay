@@ -564,6 +564,11 @@ pub(crate) enum Command {
         )]
         space: Option<String>,
     },
+    /// Manage the server's accounts.
+    Server {
+        #[command(subcommand)]
+        command: ServerCommand,
+    },
     /// Manage your spaces.
     Space {
         #[command(subcommand)]
@@ -1247,6 +1252,16 @@ impl SpaceAdders {
             Self::Contributors => "contributors",
         }
     }
+}
+
+#[derive(Clone, Debug, Subcommand)]
+pub(crate) enum ServerCommand {
+    /// Make a setup link that resets a person's sign-in.
+    #[command(name = "setup-link")]
+    SetupLink {
+        #[arg(help = "The person's name, username or ID")]
+        person: String,
+    },
 }
 
 #[derive(Clone, Debug, Subcommand)]
