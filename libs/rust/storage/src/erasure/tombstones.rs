@@ -48,15 +48,7 @@ pub async fn erase<C: ConnectionTrait>(
     validate(erasures, registry, parts)?;
     let now = erasure_time(tx).await?;
     let entry_id = Uuid::now_v7();
-    erasure_entries::Entity::insert(erasure_entries::ActiveModel {
-        id: Set(entry_id),
-        parts: Set(serde_json::to_value(parts).map_err(anyhow::Error::from)?),
-        journaled_at: Set(None),
-        created_at: Set(now),
-    })
-    .exec(tx)
-    .await
-    .map_err(database_error)?;
+    insert_entry(tx, entry_id, now, parts).await?;
     check_entry_size(tx, entry_id, now, erasures).await?;
     let mut ordered: Vec<_> = erasures.iter().collect();
     ordered.sort_by_key(|erasure| (lock_order(erasure.scope.kind), erasure.scope.id));
@@ -102,6 +94,52 @@ pub async fn erase<C: ConnectionTrait>(
             })
             .collect::<Result<_, _>>()?,
     })
+}
+
+/// Records a replay-only write under a stable operation ID; retries return the original record.
+/// The caller must serialize writes for the ID and reuse it for the same parts only.
+pub async fn record_erasure_parts(
+    tx: &DatabaseTransaction,
+    registry: &ErasureRegistry,
+    entry_id: Uuid,
+    parts: &ErasureParts,
+) -> Result<ErasureRecord, StorageError> {
+    if parts.is_empty() {
+        return Err(StorageError::InvalidScope("erasure requires parts".into()));
+    }
+    validate_parts(registry, parts)?;
+    if erasure_entries::Entity::find_by_id(entry_id)
+        .one(tx)
+        .await
+        .map_err(database_error)?
+        .is_none()
+    {
+        let now = erasure_time(tx).await?;
+        insert_entry(tx, entry_id, now, parts).await?;
+        check_entry_size(tx, entry_id, now, &[]).await?;
+    }
+    Ok(ErasureRecord {
+        entry_id,
+        tombstone_ids: Vec::new(),
+    })
+}
+
+async fn insert_entry(
+    tx: &impl ConnectionTrait,
+    id: Uuid,
+    now: DateTimeWithTimeZone,
+    parts: &ErasureParts,
+) -> Result<(), StorageError> {
+    erasure_entries::Entity::insert(erasure_entries::ActiveModel {
+        id: Set(id),
+        parts: Set(serde_json::to_value(parts).map_err(anyhow::Error::from)?),
+        journaled_at: Set(None),
+        created_at: Set(now),
+    })
+    .exec(tx)
+    .await
+    .map_err(database_error)?;
+    Ok(())
 }
 
 /// Holds the named scopes against new tombstones until this write commits.
@@ -410,6 +448,10 @@ fn validate(
             "personal_context erasure requires Core's part".to_owned(),
         ));
     }
+    validate_parts(registry, parts)
+}
+
+fn validate_parts(registry: &ErasureRegistry, parts: &ErasureParts) -> Result<(), StorageError> {
     for name in parts.keys() {
         if !registry
             .functions
