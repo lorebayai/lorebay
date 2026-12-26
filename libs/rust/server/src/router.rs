@@ -111,7 +111,6 @@ pub(crate) const OSS_ROUTES: &[&str] = &[
     "/v1/me/identities",
     "/v1/me/password",
     "/v1/me/recovery-links",
-    "/v1/me/account/confirmation-links",
     "/v1/me/sessions",
     "/v1/me/sign-in-attempts",
     "/v1/me/cli-steps",
