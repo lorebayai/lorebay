@@ -7,7 +7,8 @@ use lorebay_core::{
     finish_task, list_arrivals_with_news, list_directory_people, list_space_members,
     list_spaces_filtered, list_task_groups, plan_task, read_checkpoint, read_review_outcome,
     read_space, read_task_by_id, read_task_history, read_task_outline_text, read_task_verdict,
-    read_verified_item, resolve_result_passages, return_task, review_task, verify_task,
+    read_verified_item, resolve_result_passages, return_task, review_task, take_over_task,
+    verify_task,
 };
 use lorebay_http::WriteResult;
 use rmcp::model::{CallToolResult, ContentBlock};
@@ -57,7 +58,7 @@ pub(super) async fn call(
         ToolName::GetSpace => Box::pin(space(state, caller, &arguments)).await,
         ToolName::ListMembers => Box::pin(members(state, caller, &arguments)).await,
         ToolName::ListPeople => Box::pin(people(state, caller, &arguments)).await,
-        ToolName::AskApproval | ToolName::AskQuestion => {
+        ToolName::AskApproval | ToolName::AskQuestion | ToolName::OfferTask => {
             return Box::pin(knowledge::ask(state, caller, name, &arguments)).await;
         }
         ToolName::StartTask => Box::pin(start(state, caller, &arguments)).await,
@@ -641,6 +642,7 @@ fn target(task_id: &str) -> TaskTarget<'_> {
 fn task_response(read: TaskRead) -> Result<Value, ToolError> {
     let mut result = value(read.task)?;
     result["waiting_requests"] = value(read.waiting_requests)?;
+    result["offer"] = value(read.offer)?;
     result["files"] = value(read.files)?;
     result["space"] = value(read.space)?;
     if let Some(outline) = read.outline {
@@ -687,20 +689,24 @@ async fn hold(
     caller: &Caller,
     arguments: &Arguments,
 ) -> Result<Value, ToolError> {
+    let take_over = arguments.optional_bool("take_over")?.unwrap_or(false);
     let read = write_task(
         state,
         caller,
         arguments,
         WriteOperation::ClaimTask,
         async |write: &mut Write<'_>, target: TaskTarget<'_>| {
-            claim_task(write, caller, target)
-                .await
-                .map(|read| TaskWrite {
-                    read,
-                    removed: Vec::new(),
-                    say: None,
-                    address: None,
-                })
+            let result = if take_over {
+                take_over_task(write, caller, target).await
+            } else {
+                claim_task(write, caller, target).await
+            };
+            result.map(|read| TaskWrite {
+                read,
+                removed: Vec::new(),
+                say: None,
+                address: None,
+            })
         },
     )
     .await?;

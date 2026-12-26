@@ -66,6 +66,7 @@ pub(crate) enum ToolName {
     NotMeKnowledge,
     NotMeRequest,
     NotYetGoal,
+    OfferTask,
     ProposeKnowledge,
     ProposePersonalContext,
     PursueGoal,
@@ -103,6 +104,7 @@ impl ToolName {
             Self::DeclineKnowledge => "decline_knowledge",
             Self::NotMeRequest => "not_me_request",
             Self::NotYetGoal => "not_yet_goal",
+            Self::OfferTask => "offer_task",
             Self::FinishTask => "finish_task",
             Self::GetAgentFileUrl => "get_file_url",
             Self::GetFile => "get_file",
@@ -192,6 +194,7 @@ pub(crate) fn tool_target(
         | ToolName::DeclineKnowledge
         | ToolName::AskApproval
         | ToolName::AskQuestion
+        | ToolName::OfferTask
         | ToolName::CreateTask
         | ToolName::GetPersonalContext
         | ToolName::GetSpace
@@ -293,7 +296,9 @@ fn space_operation(name: ToolName) -> Option<CallOperation> {
         ToolName::ListTasks => CallOperation::Read("list_tasks"),
         ToolName::StartTask => CallOperation::Write(WriteOperation::StartTask),
         ToolName::ListFiles => CallOperation::Read("list_files"),
-        ToolName::AskQuestion => CallOperation::Write(WriteOperation::AskQuestion),
+        ToolName::AskQuestion | ToolName::OfferTask => {
+            CallOperation::Write(WriteOperation::AskQuestion)
+        }
         ToolName::AskApproval => CallOperation::Write(WriteOperation::AskApproval),
         ToolName::CreateTask => CallOperation::Write(WriteOperation::CreateTask),
         ToolName::ApproveKnowledge => CallOperation::Write(WriteOperation::ApprovePersonRequest),
@@ -320,9 +325,10 @@ fn space_object(
             goal.filter(|id| !(allow_unfiled && id == "unfiled"))
                 .map(|id| (TargetKind::Goal, id))
         }
-        ToolName::ListFiles | ToolName::AskQuestion | ToolName::AskApproval => {
-            object("task_id", TargetKind::Task)
-        }
+        ToolName::ListFiles
+        | ToolName::AskQuestion
+        | ToolName::AskApproval
+        | ToolName::OfferTask => object("task_id", TargetKind::Task),
         ToolName::CreateTask => object("parent", TargetKind::Task),
         ToolName::ApproveKnowledge | ToolName::DeclineKnowledge => {
             object("proposal_id", TargetKind::KnowledgeProposal)
@@ -347,6 +353,7 @@ pub(crate) fn core_tools(settings: &LibrarySettings) -> Vec<(ToolName, Tool)> {
         list_people(),
         knowledge::ask_approval(),
         knowledge::ask_question(),
+        knowledge::offer_task(),
         start_task(),
         create_task(settings.core.tasks.links_per_task),
         change_task(),
@@ -492,8 +499,8 @@ fn add_checkpoint() -> (ToolName, Tool) {
 fn claim_task() -> (ToolName, Tool) {
     tool(
         ToolName::ClaimTask,
-        "Claim a planned task or take the next attempt on a returned done task for the same sponsor. Repeating your own claim changes nothing. Claiming a returned task whose agent had another sponsor is refused with task.other_sponsor. Another agent's held task is refused with task.held naming the task, holder and claim time when known, even for the same person. A Failed task is refused with task.failed and a Canceled one with task.canceled, saying when and why it ended. Returns state, holder, planner, attempt, and return_reason when returned; a planned task also returns its brief, the Knowledge paths it links, and in blocked_by the tasks it waits for with their states. subtasks lists the tasks already planned under it, with state and agent_name, null while Planned; more_subtasks counts those left out. Before planning or starting a job, read them and offer the sub-task already planned for it. Claiming a blocked task succeeds.",
-        json!({"task_id":{"type":"string"}}),
+        "Claim a planned task or take the next attempt on a returned done task for the same sponsor. Repeating your own claim changes nothing. Claiming a returned task whose agent had another sponsor is refused with task.other_sponsor. Another agent's held task is refused with task.held naming the task, holder and claim time when known, even for the same person — unless it is Working, its claim has lapsed, and you pass take_over: true because your person asked for this very task (the person it was taken from is told). A live or Waiting task is always refused. A Failed task is refused with task.failed and a Canceled one with task.canceled, saying when and why it ended. Returns state, holder, planner, attempt, and return_reason when returned; a planned task also returns its brief, the Knowledge paths it links, and in blocked_by the tasks it waits for with their states. subtasks lists the tasks already planned under it, with state and agent_name, null while Planned; more_subtasks counts those left out. Before planning or starting a job, read them and offer the sub-task already planned for it. Claiming a blocked task succeeds.",
+        json!({"task_id":{"type":"string"}, "take_over":{"type":"boolean","default":false}}),
         &["task_id"],
         false,
     )

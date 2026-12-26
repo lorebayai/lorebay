@@ -92,6 +92,7 @@ export type Request = {
   taskFinished?: boolean;
   meanwhile?: string;
   options?: readonly Option[];
+  optionOnly?: boolean;
   requiresStepUp?: boolean;
   stepUpHref?: string;
   stepUpScope?: { spaceId?: string };

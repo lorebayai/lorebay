@@ -17,11 +17,12 @@ pub(crate) const TASKS_FINISHED: &str = "tasks.finished";
 
 const OWN_PARTY: &str = "own_party";
 const STATE: &str = "state";
+const TAKEN_FROM: &str = "taken_from";
 const TASK_KEY: &str = "task_key";
 const VERDICT: &str = "verdict";
 const VERSION: &str = "version";
 
-pub(super) fn types() -> [NotificationType; 3] {
+pub(super) fn types() -> [NotificationType; 4] {
     [
         NotificationType::builder()
             .key(TASKS_FINISHED)
@@ -39,6 +40,14 @@ pub(super) fn types() -> [NotificationType; 3] {
             .email(EmailRule::Never)
             .moments(BTreeMap::from([("task.canceled".into(), vec![1])]))
             .handler(Arc::new(TaskNotice::Canceled))
+            .build(),
+        NotificationType::builder()
+            .key("tasks.taken_over")
+            .class(NotificationClass::Activity { category: None })
+            .update_kind(Some(UpdateKind::Task))
+            .email(EmailRule::Never)
+            .moments(BTreeMap::from([("task.claimed".into(), vec![1])]))
+            .handler(Arc::new(TaskNotice::TakenOver))
             .build(),
         NotificationType::builder()
             .key("tasks.verdict")
@@ -64,6 +73,7 @@ pub(crate) fn delivered_result(type_key: &str, fields: &Value) -> bool {
 enum TaskNotice {
     Canceled,
     Finished,
+    TakenOver,
     Verdict,
 }
 
@@ -74,6 +84,10 @@ impl TypeHandler for TaskNotice {
                 Some(state @ (moments::DONE | moments::FAILED)) => Some(state),
                 _ => return None,
             },
+            Self::TakenOver => {
+                event.metadata.get(TAKEN_FROM)?.as_str()?;
+                None
+            }
             Self::Canceled | Self::Verdict => None,
         };
         let mut fields = BTreeMap::from([
@@ -105,7 +119,7 @@ impl TypeHandler for TaskNotice {
             Self::Finished if fields.text(STATE) == Some(moments::DONE) => {
                 Some(super::activity_policy(UpdateKind::Result))
             }
-            Self::Finished | Self::Canceled | Self::Verdict => None,
+            Self::Finished | Self::Canceled | Self::TakenOver | Self::Verdict => None,
         }
     }
 
@@ -147,6 +161,13 @@ impl TypeHandler for TaskNotice {
                     space = space,
                 )
             }
+            Self::TakenOver => message!(
+                messages,
+                "notifications-task-taken-over",
+                agent = agent,
+                task = named,
+                space = space,
+            ),
             Self::Verdict => verdict_words(fields, context, [agent, named, space])?,
         };
         let key = MessageValue::Text(task.into());

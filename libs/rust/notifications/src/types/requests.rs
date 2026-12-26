@@ -462,10 +462,18 @@ impl<'a> View<'a> {
             lines.push(self.quoted_words());
         }
         if self.kind == QUESTION && !request.options.is_empty() {
-            lines.push(format!(
-                "Options: {}, or an answer in your own words.",
-                request.options.join(" · ")
-            ));
+            let line = if request.offer {
+                format!(
+                    "You can respond with one of these options: {}.",
+                    request.options.join(" · ")
+                )
+            } else {
+                format!(
+                    "Options: {}, or an answer in your own words.",
+                    request.options.join(" · ")
+                )
+            };
+            lines.push(line);
         }
         if let Some(since) = request.blocking_since {
             let since = zoned_time(since, &context.zone)

@@ -148,6 +148,7 @@ WORK_TOOLS = frozenset({
     "propose_knowledge",
     "ask_question",
     "ask_approval",
+    "offer_task",
 })
 TASK_LEASE_TOOLS = WORK_TOOLS | frozenset({"upload_file", "link_file"})
 ENDED_TASK_STATES = frozenset({"done", "failed", "canceled"})
@@ -2879,6 +2880,12 @@ def _task_lease_change(
         if state is None or state in HELD_TASK_STATES:
             return ("track", tid)
         return None
+    if bare_name == "offer_task":
+        task = result.get("task")
+        tid = (
+            _nonempty_str(task.get("task_id")) if isinstance(task, dict) else None
+        ) or _nonempty_str(tool_input.get("task_id"))
+        return ("remove", tid) if tid else None
     if bare_name == "claim_task":
         tid = _nonempty_str(result.get("task_id")) or _nonempty_str(tool_input.get("task_id"))
         if tid and result.get("state") in HELD_TASK_STATES:

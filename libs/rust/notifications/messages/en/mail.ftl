@@ -170,6 +170,7 @@ notifications-org-removed-canceled-untitled = { $count ->
 
 # Task notices. $task is its key, or its title in a digest.
 notifications-task-delivered = { $agent } delivered a result on { $task } · { $space }
+notifications-task-taken-over = { $agent } took over { $task } · { $space }
 notifications-task-failed = { $agent }'s { $task } failed · { $space }
 notifications-task-canceled = { $actor } canceled { $agent }'s { $task } · { $space }
 notifications-result-accepted = { $decider } accepted { $agent }'s result v{ $version } on { $task } · { $space }

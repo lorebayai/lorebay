@@ -106,7 +106,11 @@ function RequestDecision({
         variant="stacked"
         layout={answerLayout}
         shortcuts={shortcuts}
-        options={[...request.options, ownAnswer]}
+        options={
+          request.optionOnly
+            ? [...request.options]
+            : [...request.options, ownAnswer]
+        }
         disabled={sending}
         asker={{ name: request.who ?? request.asker, tint: askerTint }}
         draft={draft}

@@ -9,16 +9,17 @@ use lorebay_core as core_messages;
 use lorebay_core::{
     ApprovalValue, ApproveRequestOutcome, AskApproval, AskControlOperation, AskQuestion,
     AskQuestionOption, AskedRequest, CallTarget, Caller, DecidedRequest, IfNoAnswer,
-    NotMeRequestInput, PersonRequest, PersonRequestError, PersonRequestStatus, PersonRequestTarget,
-    RequestAnswer, RequestApproval, RequestDecline, TargetKind, Write, WriteCall, WriteOperation,
-    Written, answer_request, answer_request_in_namespace, approve_request,
-    approve_request_in_namespace, ask_control_operation, ask_question, control_wait,
-    decline_request, decline_request_in_namespace, read_person_request, read_person_request_by_id,
-    read_person_request_in_namespace, resent_approval_words, write_once,
+    NotMeRequestInput, OfferTask, PersonRequest, PersonRequestError, PersonRequestStatus,
+    PersonRequestTarget, RequestAnswer, RequestApproval, RequestDecline, TargetKind, Write,
+    WriteCall, WriteOperation, Written, answer_request, answer_request_in_namespace,
+    approve_request, approve_request_in_namespace, ask_control_operation, ask_question,
+    control_wait, decline_request, decline_request_in_namespace, offer_task, read_person_request,
+    read_person_request_by_id, read_person_request_in_namespace, resent_approval_words, write_once,
 };
 use lorebay_http::{IdempotencyKey, RecordedOutcome, WriteResult};
 use lorebay_messages::message;
 use lorebay_problem::ProblemDocument;
+use lorebay_types::Secret;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use typed_builder::TypedBuilder;
@@ -31,6 +32,7 @@ use crate::{
     idempotency::{keyed_write, resolve_write_space},
     person_requests::{ApproveExit, PersonRequestResponse, WaitingApprovalResponse},
     problems::ApiProblem,
+    tasks::{TaskPath, resolve_task_write},
 };
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
@@ -140,6 +142,92 @@ struct DeclineBody {
     version: Option<i64>,
     /// The person's own words, from their agent relaying their decision.
     quote: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+pub(crate) struct OfferBody {
+    to: String,
+    note: Option<String>,
+}
+
+#[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/offer", operation_id = "offer_task",
+    params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path, description = "The space's slug or ID"), ("task" = String, Path, description = "The task's key or ID")), request_body = OfferBody, responses(
+        (status = 201, body = WriteResult<ActionResponse>),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "access.role_not_allowed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic; task.not_found", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "task.not_holder; task.claim_lapsed; task.state_invalid; space.held", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 429, description = "agent.too_many_writes", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying"))),
+        (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying")))
+    ))]
+pub(crate) async fn offer<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<TaskPath>,
+    key: Option<IdempotencyKey>,
+    ApiJson(body): ApiJson<OfferBody>,
+) -> Result<Response, ApiProblem> {
+    let (space, task_id, ids) = resolve_task_write(&state, &caller, &path, key).await?;
+    let call = (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/offer",
+        ids,
+    );
+    let keyed = keyed_write(&caller, key, call, Some(&body))?;
+    let call = WriteCall {
+        caller: &caller,
+        keyed: keyed.as_ref(),
+        operation: WriteOperation::AskQuestion,
+        target: CallTarget::Space(&space),
+    };
+    let input = OfferTask {
+        task_id: Secret::from(task_id),
+        to: body.to,
+        note: body.note,
+    };
+    let written = write_once(state.library(), call, async |write| {
+        let asked = offer_task(write, &caller, &space, input.clone()).await?;
+        let id = Uuid::parse_str(&asked.request.details.id)
+            .map_err(|_| anyhow::anyhow!("Invalid request identity"))?;
+        let outcome = RecordedOutcome {
+            status: StatusCode::CREATED.as_u16(),
+            result_ids: vec![id],
+            erasure_entry_id: None,
+        };
+        Ok::<_, ApiProblem>((asked, outcome))
+    })
+    .await?;
+    let asked = match written {
+        Written::First(asked) => asked,
+        Written::Repeated(outcome) => {
+            let (request, _) = read_person_request_by_id(
+                state.library(),
+                &caller,
+                &outcome.result_ids[0].to_string(),
+            )
+            .await?;
+            AskedRequest {
+                request,
+                say: None,
+                address: None,
+                inbox: None,
+                removed: Vec::new(),
+            }
+        }
+    };
+    let response = ActionResponse {
+        request: asked.request.try_into()?,
+        say: asked.say,
+        address: asked.address,
+        removed: asked.removed,
+    };
+    Ok((StatusCode::CREATED, Json(WriteResult::done(response))).into_response())
 }
 
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/requests/ask", operation_id = "ask_question",
@@ -480,6 +568,10 @@ pub(crate) async fn decline_namespace<S: WebApiState>(
 
 pub(crate) fn routes<S: WebApiState>() -> Router<S> {
     Router::new()
+        .route(
+            "/namespaces/{namespace}/spaces/{space}/tasks/{task}/offer",
+            post(offer::<S>),
+        )
         .route(
             "/namespaces/{namespace}/spaces/{space}/requests/ask",
             post(ask::<S>),
