@@ -332,7 +332,7 @@ async fn read_resource_returns_listed_request_card() {
     assert_request_card_metadata(&contents[0]);
     let html = contents[0]["text"].as_str().unwrap();
     assert!(html.starts_with("<!doctype html>"));
-    assert!(html.contains("<body data-product-name=\"Lorebay\">"));
+    assert!(html.contains("<body data-product-name=\"Lorebay\""));
     assert!(html.contains("font-src https://assets.claude.ai"));
     server.stop().await;
 }

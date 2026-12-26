@@ -9,7 +9,7 @@ use uuid::Uuid;
 use super::agent_names::{agent_name, stored_agent_names};
 use super::key::{KeyKind, format_key};
 use super::people::people_names;
-use super::request_decide::{end_offers, has_open_offers};
+use super::request_decide::{end_offer_rows, pending_offers};
 use super::space_state::{SpaceEntry, open_space};
 use super::task_access::{TaskAction, check_task, check_task_party, claim_state_error};
 use super::task_leases::{
@@ -124,10 +124,10 @@ async fn claim_planned_task(
         .build()
         .close_batch(task.id)
         .await?;
-    if has_open_offers(write.transaction(), task.id)
+    let offers = pending_offers(write.transaction(), task.id)
         .await
-        .map_err(anyhow::Error::from)?
-    {
+        .map_err(anyhow::Error::from)?;
+    if !offers.is_empty() {
         let names =
             stored_agent_names(write.transaction(), &caller.tenant_id, &[task.space_id]).await?;
         let agent_label = agent_name(&names, agent)?;
@@ -138,7 +138,7 @@ async fn claim_planned_task(
             agent = Value::Text(agent_label)
         )
         .english();
-        end_offers(write, caller, task, ("task_claimed", &reason))
+        end_offer_rows(write, caller, task, offers, ("task_claimed", &reason))
             .await
             .map_err(anyhow::Error::from)?;
     }

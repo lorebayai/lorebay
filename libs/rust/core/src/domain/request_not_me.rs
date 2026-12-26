@@ -1376,7 +1376,7 @@ pub(super) async fn reopen_parent(
     if original.status == "resolved"
         && let Some(task) = original.from_task_id
         && requests.open_task(task).await?.is_none()
-        && batch_matches_claim(write.transaction(), &original, task).await?
+        && batch_matches_claim(write.transaction(), None, &original, task).await?
     {
         reopened.open_task_id = Some(task);
     }

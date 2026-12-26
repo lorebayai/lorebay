@@ -565,9 +565,7 @@
         const task = object(data.task);
         const taskKey = text(task?.key) ?? "";
         const resolution = object(data.resolution);
-        const heldSpace = object(data.held_space_detail);
-        const heldText =
-          text(heldSpace?.reason) ?? text(heldSpace?.label) ?? "";
+        const heldText = text(data.held_space_detail) ?? "";
         const withdrawn = base.status === "withdrawn";
         const optionLine = options.map(({ label }) => label).join(" · ");
         return {
@@ -726,16 +724,17 @@
             : "";
         element("request-key").textContent = ` · ${data.key}`;
         const changes = element("changes");
-        changes.hidden = !pending;
+        changes.hidden = !pending || Boolean(data.held);
         changes.textContent = data.changes;
         const held = element("held");
-        held.hidden = !data.held;
+        held.hidden = !pending || !data.held;
         held.textContent = data.held;
         const openRow = element("open-link-row");
         const openLink = /** @type {HTMLAnchorElement} */ (
           element("open-link")
         );
-        openRow.hidden = !data.openLink || !offerOpenLabel;
+        openRow.hidden =
+          Boolean(data.held) || !data.openLink || !offerOpenLabel;
         if (data.openLink && offerOpenLabel) {
           openLink.href = data.openLink;
           openLink.textContent = offerOpenLabel;

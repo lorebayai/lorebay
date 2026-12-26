@@ -1300,7 +1300,7 @@ pub(super) async fn replay_task_deletion(
     }) {
         replay_end_offers(
             tx,
-            deletion.id,
+            (deletion.tenant_id, deletion.id),
             stored_time(deletion.at_millis)?.to_utc(),
             &deletion.offers,
         )

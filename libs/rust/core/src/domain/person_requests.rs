@@ -29,7 +29,7 @@ use super::spaces::{SpaceIdentity, space_identity};
 use super::task_access::{TaskAction, check_task, resolve_task};
 use super::time::now_millis;
 use super::{KnowledgeError, PersonRequestContent, PersonRequestError, PersonRequestSource};
-use crate::domain::stored::{require_stored_id, stored_time, wire_time};
+use crate::domain::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use crate::entity::{
     space, space_knowledge as entry, space_knowledge_proposal as proposal,
     space_person_request as person_request, space_task,
@@ -804,7 +804,7 @@ async fn submission_parents(
         None
     };
     let existing = match existing {
-        Some(parent) => open_batch(write, space, parent.id, task_id).await?,
+        Some(parent) => open_batch(write, caller, space, (parent.id, task_id)).await?,
         None => None,
     };
     let mut parents = Vec::new();
@@ -834,12 +834,20 @@ async fn submission_parents(
     Ok(parents)
 }
 
-/// Whether a Knowledge batch belongs to the task's current claim and may reuse its open slot.
+/// Whether a Knowledge batch belongs to the task's current claim (or unchanged unclaimed period)
+/// and may reuse its open slot.
 pub(super) async fn batch_matches_claim(
     connection: &DatabaseTransaction,
+    caller: Option<&Caller>,
     parent: &person_request::Model,
     task_id: Uuid,
 ) -> Result<bool, sea_orm::DbErr> {
+    if let Some(caller) = caller
+        && (caller.agent_id() != parent.requester_agent_id
+            || stored_id(caller.person_id()) != Some(parent.requested_by))
+    {
+        return Ok(false);
+    }
     let Some(task) = TaskRepository::builder()
         .connection(connection)
         .build()
@@ -848,23 +856,34 @@ pub(super) async fn batch_matches_claim(
     else {
         return Ok(false);
     };
-    Ok(
-        matches!(task.state.as_str(), "working" | "waiting" | "done")
-            && task.holder.or(task.agent_id) == parent.requester_agent_id
-            && task.person_id == parent.requested_by
-            && task
-                .claimed_at
-                .is_none_or(|claimed| parent.created_at >= claimed),
-    )
+    let same_claim = match task.state.as_str() {
+        // Reuse a planner's open batch only during the same unclaimed period (never on reopen).
+        "planned" => {
+            caller.is_some()
+                && task.holder.is_none()
+                && parent.requester_agent_id.is_some()
+                && task.person_id == parent.requested_by
+                && parent.created_at >= task.state_changed_at
+        }
+        "working" | "waiting" | "done" => {
+            task.holder.or(task.agent_id) == parent.requester_agent_id
+                && task.person_id == parent.requested_by
+                && task
+                    .claimed_at
+                    .is_none_or(|claimed| parent.created_at >= claimed)
+        }
+        _ => false,
+    };
+    Ok(same_claim)
 }
 
 /// Locks the task's batch and settles its due Not me, which leaves it pending to take proposals.
-/// Clears the open slot if the batch belongs to an earlier claim, keeping its proposals pending.
+/// Clears the open slot if the batch belongs to another requester or claim, keeping its proposals pending.
 async fn open_batch(
     write: &mut Write<'_>,
+    caller: &Caller,
     space: &str,
-    id: Uuid,
-    task_id: Option<Uuid>,
+    (id, task_id): (Uuid, Option<Uuid>),
 ) -> Result<Option<person_request::Model>, PersonRequestError> {
     let mut parent = PersonRequestRepository::builder()
         .connection(write.transaction())
@@ -876,7 +895,7 @@ async fn open_batch(
         return Ok(None);
     };
     if let Some(task_id) = task_id
-        && !batch_matches_claim(write.transaction(), &parent, task_id).await?
+        && !batch_matches_claim(write.transaction(), Some(caller), &parent, task_id).await?
     {
         PersonRequestRepository::builder()
             .connection(write.transaction())

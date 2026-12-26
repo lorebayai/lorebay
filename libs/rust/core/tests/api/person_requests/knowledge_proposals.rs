@@ -119,7 +119,7 @@ async fn provenance_of(fixture: &Fixture, path: &str) -> anyhow::Result<serde_js
 }
 
 #[tokio::test]
-async fn get_knowledge_names_second_agent_when_it_added_to_open_request() {
+async fn get_knowledge_names_second_agent_after_reclaim_opens_new_request() {
     with_postgres(async |fixture| assert_second_agent_named(fixture).await.unwrap()).await;
     with_sqlite(async |fixture, _| assert_second_agent_named(fixture).await.unwrap()).await;
 }
@@ -135,7 +135,7 @@ async fn assert_second_agent_named(fixture: &Fixture) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The fixture's agent and `second` in turn, each while it holds the task, add to one request.
+/// The fixture's agent and `second` in turn, each while it holds the task, open separate requests.
 async fn two_agents_propose(
     fixture: &Fixture,
     second: &Caller,
