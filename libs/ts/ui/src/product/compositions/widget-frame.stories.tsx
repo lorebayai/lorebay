@@ -16,7 +16,7 @@ import {
 } from "../../primitives/toast";
 import { VisuallyHidden } from "../../primitives/visually-hidden";
 import { PhoneStoryShell } from "../story-data/phone-story-shell";
-import { space } from "../story-data/world";
+import { space, world } from "../story-data/world";
 import { AgentSpend } from "../widgets/agent-spend";
 import { storyAgentSpendInput } from "../widgets/agent-spend/agent-spend.fixtures";
 import { AskedByYou } from "../widgets/asked-by-you";
@@ -275,7 +275,7 @@ function OpsBoard() {
           {...frameProps}
           {...atWork}
           scopeIds={["research"]}
-          seeAll={{ href: "/spaces/research/tasks" }}
+          seeAll={{ href: `/${world.org.slug}/research/tasks` }}
         />
       ),
     },

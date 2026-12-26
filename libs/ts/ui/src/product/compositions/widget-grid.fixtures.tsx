@@ -264,7 +264,7 @@ export const boardSpaces = world.spaces.map(({ id, name }) => ({
 const ops = world.spaces.find(({ id }) => id === "research");
 if (!ops) throw new Error("The widget gallery requires a sample space.");
 export const opsSpace = ops;
-const opsRoot = `/spaces/${opsSpace.id}`;
+const opsRoot = `/${world.org.slug}/${opsSpace.id}`;
 const opsScope = [opsSpace.id];
 const homeSpaces = world.spaces.map(({ id, name }) => ({
   id,
