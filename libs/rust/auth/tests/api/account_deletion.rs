@@ -57,10 +57,9 @@ use super::helpers::{
     assert_commits, auth_request, auth_request_with_headers, change_space_member_role, cli_sign_in,
     count_where, create_browser_session, create_password_account, default_bases,
     delete_account_record, delete_tenant_record, future_org_id, hold_row, join_agent_setup,
-    past_org_id, person_id_in, probe_nowait, register_and_authorize, remove_person_record,
-    resolve_agent, response_json, token, token_sid, until, verify_token,
-    wait_for_database_lock_waiters, wait_for_events, with_database, with_database_snapshot,
-    with_database_source,
+    password_sign_in, past_org_id, person_id_in, probe_nowait, register_and_authorize,
+    remove_person_record, resolve_agent, response_json, token, token_sid, until, verify_token,
+    wait_for_database_lock_waiters, wait_for_events, with_database, with_database_fixture,
 };
 use super::org_people::make_org;
 use super::tokens::refresh_oauth_response;
@@ -1435,7 +1434,7 @@ async fn delete_account_stays_deleted_after_restore_when_unfinished() -> Result<
 }
 
 async fn restore_account_deletion(phase: RestorePhase) -> Result<()> {
-    with_database_source(async |db, postgres| {
+    with_database_fixture(None, async |db, postgres| {
         let original = database_account_harness(db, None).await?;
         let alice =
             create_password_account(original.store.as_ref(), "alice", "test-password").await?;
@@ -1448,7 +1447,7 @@ async fn restore_account_deletion(phase: RestorePhase) -> Result<()> {
             .seed_identity(alice, TEST_ISSUER, TEST_SUBJECT, None)
             .await?;
         let previous = retain_previous_email(&original, alice).await?;
-        with_database_snapshot(db, postgres, async |copy| {
+        with_database_fixture(Some((db, postgres)), async |copy, _| {
             delete_account(&original.state, alice).await?;
             if phase == RestorePhase::Finished {
                 finish_restore_deletion(&original, db, alice).await?;
@@ -1550,24 +1549,9 @@ async fn finish_restore_deletion(
 }
 
 async fn assert_failed_password_sign_in(state: &AuthState) -> Result<()> {
-    let problem = password_sign_in_problem(state).await?;
+    let problem = password_sign_in(state, "alice", StatusCode::UNAUTHORIZED).await?;
     assert_eq!(problem["code"], "sign_in.failed");
     Ok(())
-}
-
-async fn password_sign_in_problem(state: &AuthState) -> Result<Value> {
-    response_json(
-        auth_request(
-            state,
-            Method::POST,
-            "/me/sessions",
-            json!({"method":"password", "login":"alice", "password":"test-password"}),
-            None,
-        )
-        .await?,
-        StatusCode::UNAUTHORIZED,
-    )
-    .await
 }
 
 async fn assert_cleaned_credentials(
@@ -2270,7 +2254,7 @@ async fn assert_deleted_stale_cli_refused(creds: &OrgCreds) -> Result<()> {
 }
 
 async fn assert_s5_session_creation_refused(state: &AuthState) -> Result<()> {
-    let session_err = password_sign_in_problem(state).await?;
+    let session_err = password_sign_in(state, "alice", StatusCode::UNAUTHORIZED).await?;
     assert_eq!(session_err["code"], "caller.account_deleted");
     assert_eq!(session_err["detail"], "This account was deleted.");
     assert_eq!(session_err["exit_code"], 3);

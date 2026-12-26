@@ -737,7 +737,10 @@ impl AuthHarness {
         let key_file = key_source.file.unwrap_or_else(|| dir.path().join("keys"));
         let records = Records::default();
         let hold = Arc::new(CommitHold::default());
-        let blobs = test_journal(dir.path()).await?;
+        let storage_path = dir.path().join("blobs");
+        let storage = StorageConfig::builder().path(storage_path).build();
+        let blob_store = default_blob_store(&storage).await?;
+        let blobs = Arc::new(JournalingBlobStore::new(blob_store));
         let key = Secret::from("0".repeat(64));
         let config = Config::builder().hash_key(key).build();
         let org_tenant = OrgTenant::default();
@@ -1406,56 +1409,38 @@ fn account_changes_job() -> Result<Arc<dyn Job>> {
 pub(super) async fn with_database(
     scenario: impl AsyncFnOnce(&TestDatabase) -> Result<()>,
 ) -> Result<()> {
-    with_database_source(async |db, _| scenario(db).await).await
+    with_database_fixture(None, async |db, _| scenario(db).await).await
 }
 
-pub(super) async fn with_database_source(
+pub(super) async fn with_database_fixture(
+    snapshot_of: Option<(&TestDatabase, Option<&PostgresDatabase>)>,
     scenario: impl AsyncFnOnce(&TestDatabase, Option<&PostgresDatabase>) -> Result<()>,
 ) -> Result<()> {
-    if env::var("LOREBAY_TEST_DATABASE").as_deref() == Ok("postgres") {
-        with_postgres_database(
-            postgres().await?,
-            ObserverMode::Enabled,
-            async |db, guard| scenario(db, Some(guard)).await,
-        )
-        .await
+    let postgres = match snapshot_of {
+        Some((_, Some(source))) => Some(source.snapshot().await?),
+        None if env::var("LOREBAY_TEST_DATABASE").as_deref() == Ok("postgres") => {
+            Some(postgres().await?)
+        }
+        _ => None,
+    };
+    let Some(guard) = postgres else {
+        let file = sqlite()?;
+        if let Some((source, _)) = snapshot_of {
+            sqlite_snapshot(source.database.connection(), file.path()).await?;
+        }
+        let db = open_sqlite_database(file.path(), ObserverMode::Disabled).await?;
+        return scenario(&db, None).await;
+    };
+    let observer = if snapshot_of.is_some() {
+        ObserverMode::Disabled
     } else {
-        let guard = sqlite()?;
-        let db = open_sqlite_database(guard.path(), ObserverMode::Disabled).await?;
-        scenario(&db, None).await
-    }
-}
-
-pub(super) async fn with_database_snapshot(
-    source: &TestDatabase,
-    postgres: Option<&PostgresDatabase>,
-    scenario: impl AsyncFnOnce(&TestDatabase) -> Result<()>,
-) -> Result<()> {
-    if let Some(postgres) = postgres {
-        with_postgres_database(
-            postgres.snapshot().await?,
-            ObserverMode::Disabled,
-            async |db, _| scenario(db).await,
-        )
-        .await
-    } else {
-        let guard = sqlite()?;
-        sqlite_snapshot(source.database.connection(), guard.path()).await?;
-        let db = open_sqlite_database(guard.path(), ObserverMode::Disabled).await?;
-        scenario(&db).await
-    }
-}
-
-async fn with_postgres_database(
-    guard: PostgresDatabase,
-    observer: ObserverMode,
-    scenario: impl AsyncFnOnce(&TestDatabase, &PostgresDatabase) -> Result<()>,
-) -> Result<()> {
+        ObserverMode::Enabled
+    };
     let url = Secret::from(guard.url());
     let leases = Arc::new(PostgresLeases::new(url.clone()));
     let result = async {
         let db = open_database(url, leases, observer).await?;
-        let outcome = scenario(&db, &guard).await;
+        let outcome = scenario(&db, Some(&guard)).await;
         if let Some(observer) = db.observer {
             observer.close().await?;
         }
@@ -1853,6 +1838,14 @@ pub(super) fn auth_router(state: &AuthState) -> Router {
 }
 
 pub(super) async fn create_browser_session(state: &AuthState, username: &str) -> Result<Value> {
+    password_sign_in(state, username, StatusCode::CREATED).await
+}
+
+pub(super) async fn password_sign_in(
+    state: &AuthState,
+    username: &str,
+    expected_status: StatusCode,
+) -> Result<Value> {
     let response = auth_request(
         state,
         Method::POST,
@@ -1861,7 +1854,7 @@ pub(super) async fn create_browser_session(state: &AuthState, username: &str) ->
         None,
     )
     .await?;
-    response_json(response, StatusCode::CREATED).await
+    response_json(response, expected_status).await
 }
 
 pub(super) async fn person_id_in(
@@ -2716,13 +2709,6 @@ fn auth_personal_context_erasure(parts: &Parts) -> Result<Arc<dyn PersonalContex
             .get::<ErasureRegistry>()
             .context("missing ErasureRegistry")?,
     }))
-}
-
-async fn test_journal(path: &Path) -> Result<Arc<JournalingBlobStore>> {
-    let storage = StorageConfig::builder().path(path.join("blobs")).build();
-    Ok(Arc::new(JournalingBlobStore::new(
-        default_blob_store(&storage).await?,
-    )))
 }
 
 fn account_erasure_registry() -> Result<ErasureRegistry> {
