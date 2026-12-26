@@ -4,12 +4,11 @@ use lorebay_core::{
     PersonRequestRevision, PersonRequestSource, PersonRequestTarget, RequestAnswer, RequestDecline,
     SpaceIdentity, SubmittedPersonRequest, TargetKind, Write, WriteOperation,
     answer_request_in_namespace, approval_words, ask_approval, ask_control_operation, ask_question,
-    control_wait, decline_request_in_namespace, list_knowledge, list_person_requests,
-    question_words, read_knowledge_entry, read_knowledge_entry_by_id,
-    read_person_request_after_withdrawal, read_person_request_by_id,
-    read_person_request_by_proposal_id, read_task_by_id, resent_approval_words,
-    revise_person_request_by_id, rule_words, submit_person_request_with_space,
-    withdraw_person_request,
+    control_wait, decline_request_in_namespace, list_knowledge, list_request_reads, question_words,
+    read_knowledge_entry, read_knowledge_entry_by_id, read_person_request_after_withdrawal,
+    read_person_request_by_id, read_person_request_by_proposal_id, read_task_by_id,
+    resent_approval_words, revise_person_request_by_id, rule_words,
+    submit_person_request_with_space, withdraw_person_request,
 };
 use lorebay_http::{WriteOutcome, WriteResult};
 use lorebay_messages::Message;
@@ -163,7 +162,7 @@ pub(super) async fn person_requests(
     arguments: &Arguments,
 ) -> Result<Value, ToolError> {
     page_response(
-        list_person_requests(
+        list_request_reads(
             state,
             caller,
             &arguments.space_id()?,
@@ -182,6 +181,10 @@ pub(super) async fn person_request(
     let (mut request, space) =
         read_person_request_by_id(state, caller, &arguments.string("request_id")?).await?;
     lorebay_core::record_pickup_if_needed(state, caller, &mut request).await?;
+    request = match lorebay_core::present_person_request(state, caller, request).await? {
+        lorebay_core::RequestRead::Full(request) => request,
+        waiting => return Ok(CallToolResult::structured(value(waiting)?)),
+    };
     let worded = approval_words(state, caller, &request)
         .await?
         .or_else(|| rule_words(state.settings(), &request).map(str::to_owned));

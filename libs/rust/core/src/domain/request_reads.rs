@@ -1,0 +1,100 @@
+use serde::Serialize;
+use utoipa::ToSchema;
+
+use super::agent_waiting::{generic_waiting_sentence, waiting_words_input};
+use super::agent_waiting_list::audience_refusal;
+use crate::{
+    Caller, LibraryState, Page, PageOptions, PersonRequest, PersonRequestError,
+    PersonRequestFilters, PersonRequestListItem, RequestAudience, ServerWordsInput,
+    list_person_requests,
+};
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+#[serde(untagged)]
+pub enum RequestRead<T> {
+    Full(T),
+    Waiting { say: String, address: String },
+}
+
+impl<T> RequestRead<T> {
+    pub fn try_map<U, E>(
+        self,
+        convert: impl FnOnce(T) -> Result<U, E>,
+    ) -> Result<RequestRead<U>, E> {
+        Ok(match self {
+            Self::Full(value) => RequestRead::Full(convert(value)?),
+            Self::Waiting { say, address } => RequestRead::Waiting { say, address },
+        })
+    }
+}
+
+/// Presents a request with only its waiting notice for a shared-channel sign-in.
+pub async fn present_person_request(
+    state: &LibraryState,
+    caller: &Caller,
+    request: PersonRequest,
+) -> Result<RequestRead<PersonRequest>, PersonRequestError> {
+    Ok(match shared_request_words(state, caller).await? {
+        Some(words) => waiting_read(&request.details, &words),
+        None => RequestRead::Full(request),
+    })
+}
+
+/// Lists request answers with only waiting notices for a shared-channel sign-in.
+pub async fn list_request_reads(
+    state: &LibraryState,
+    caller: &Caller,
+    space: &str,
+    options: PageOptions,
+    filters: PersonRequestFilters,
+) -> Result<Page<RequestRead<PersonRequestListItem>>, PersonRequestError> {
+    let page = list_person_requests(state, caller, space, options, filters).await?;
+    let words = shared_request_words(state, caller).await?;
+    Ok(Page {
+        items: page
+            .items
+            .into_iter()
+            .map(|item| match &words {
+                Some(words) => waiting_read(&item, words),
+                None => RequestRead::Full(item),
+            })
+            .collect(),
+        next_cursor: page.next_cursor,
+    })
+}
+
+async fn shared_request_words(
+    state: &LibraryState,
+    caller: &Caller,
+) -> Result<Option<ServerWordsInput>, PersonRequestError> {
+    if !caller.is_agent() {
+        return Ok(None);
+    }
+    state
+        .run_server_read(async |handle| {
+            let tx = handle.transaction();
+            if state
+                .request_audience(tx, caller)
+                .await
+                .map_err(audience_refusal)?
+                != RequestAudience::SharedChannel
+            {
+                return Ok(None);
+            }
+            Ok(Some(
+                waiting_words_input(state.settings(), tx, caller, "").await?,
+            ))
+        })
+        .await
+}
+
+fn waiting_read<T>(request: &PersonRequestListItem, words: &ServerWordsInput) -> RequestRead<T> {
+    let (address, say) = generic_waiting_sentence(
+        &words.host,
+        (&words.namespace, &words.namespace_id),
+        request.space.as_ref().map(|space| space.slug.as_str()),
+        &request.id,
+        request.key.as_deref(),
+    );
+    RequestRead::Waiting { say, address }
+}

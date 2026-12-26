@@ -186,17 +186,8 @@ pub async fn invoke_at(
         (content, json_index),
         (&mut text_record, &mut structured_record),
     );
-    if result["isError"] == false
-        && matches!(name, "propose_knowledge" | "get_request" | "revise_request")
-    {
-        assert!(structured_record["space"].is_object());
-    }
-    if result["isError"] == false && name == "list_requests" {
-        for item in structured_record["items"].as_array().unwrap() {
-            for field in ["id", "slug", "name"] {
-                assert!(item["space"][field].is_string(), "{item}");
-            }
-        }
+    if result["isError"] == false {
+        assert_request_spaces(name, &structured_record);
     }
     assert_eq!(text_record, structured_record);
     if version == NEWEST_VERSION {
@@ -205,6 +196,24 @@ pub async fn invoke_at(
         assert!(result.get("resultType").is_none());
     }
     result.clone()
+}
+
+fn assert_request_spaces(name: &str, structured_record: &Value) {
+    if matches!(name, "propose_knowledge" | "get_request" | "revise_request")
+        && !(name == "get_request" && structured_record["address"].is_string())
+    {
+        assert!(structured_record["space"].is_object());
+    }
+    if name == "list_requests" {
+        for item in structured_record["items"].as_array().unwrap() {
+            if item["address"].is_string() {
+                continue;
+            }
+            for field in ["id", "slug", "name"] {
+                assert!(item["space"][field].is_string(), "{item}");
+            }
+        }
+    }
 }
 
 fn assert_attached_delivery(

@@ -1,3 +1,5 @@
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -12,6 +14,154 @@ use crate::helpers::{
 };
 use crate::requests::person_requests::actions::person_id;
 use crate::tasks::helpers::{abandon, create as create_task, space_member, tasks_path};
+
+#[tokio::test]
+async fn shared_channel_lists_only_waiting_notices() {
+    let (server, owner, agent) = fixture().await;
+    private_question(&server, &agent).await;
+    submit(&server, &owner, creation("Private guide")).await;
+    let shared = connect_shared_agent(&server, &owner).await;
+    let mut args = json!({"space_id":server.space_id(),"limit":1});
+    let path = format!("{}/requests", namespace_space_path(server.space_id()));
+    for _ in 0..2 {
+        let mcp = call(&server, &shared, "list_requests", args.clone()).await;
+        let mut query = vec![("limit", "1")];
+        if let Some(cursor) = args["cursor"].as_str() {
+            query.push(("cursor", cursor));
+        }
+        let web = list_page(&server, &shared, &path, &query).await;
+        assert_eq!(mcp["items"], web["items"]);
+        assert_waiting_notice(&web["items"][0]);
+        args["cursor"] = web["next_cursor"].clone();
+        if let Some(cursor) = args["cursor"].as_str() {
+            let decoded = URL_SAFE_NO_PAD.decode(cursor).unwrap();
+            let position = str::from_utf8(&decoded).unwrap();
+            assert_eq!(position.lines().count(), 4);
+            assert_eq!(position.lines().last(), Some("i0"));
+        }
+    }
+    assert!(args["cursor"].is_null());
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn shared_channel_reads_only_waiting_notice() {
+    let (server, owner, agent) = fixture().await;
+    let question = private_question(&server, &agent).await;
+    let shared = connect_shared_agent(&server, &owner).await;
+    let mut mcp = call(
+        &server,
+        &shared,
+        "get_request",
+        json!({"request_id":question["id"]}),
+    )
+    .await;
+    mcp.as_object_mut().unwrap().remove("arrived");
+    assert_waiting_notice(&mcp);
+    for path in [
+        format!("{}/{}", requests_path(), question["key"].as_str().unwrap()),
+        namespace_path(&format!("/requests/{}", question["id"].as_str().unwrap())),
+    ] {
+        let web = list_page(&server, &shared, &path, &[]).await;
+        assert_eq!(mcp, web);
+    }
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn ordinary_request_reads_stay_identical_after_shared_reads() {
+    let (server, owner, agent) = fixture().await;
+    let question = private_question(&server, &agent).await;
+    let path = format!("{}/{}", requests_path(), question["id"].as_str().unwrap());
+    let before = request_bytes(&server, &agent, &path).await;
+    let listed = request_bytes(&server, &agent, &requests_path()).await;
+    let shared = connect_shared_agent(&server, &owner).await;
+    call(
+        &server,
+        &shared,
+        "get_request",
+        json!({"request_id":question["id"]}),
+    )
+    .await;
+    assert_eq!(before, request_bytes(&server, &agent, &path).await);
+    assert_eq!(
+        listed,
+        request_bytes(&server, &agent, &requests_path()).await
+    );
+    let read: Value = serde_json::from_str(&before).unwrap();
+    assert_eq!(read["words"]["question"], "Which lane?");
+    assert_eq!(read["key"], question["key"]);
+    assert_eq!(read["waits_on"]["name"], "alice");
+    let mcp = call(
+        &server,
+        &agent,
+        "get_request",
+        json!({"request_id":question["id"]}),
+    )
+    .await;
+    assert_eq!(
+        mcp["say"],
+        "This Question asks alice; only alice's own words answer it."
+    );
+    server.stop().await;
+}
+
+async fn request_bytes(server: &Server, agent: &Value, path: &str) -> String {
+    request(server, agent, Method::GET, path, json!({}))
+        .await
+        .text()
+        .await
+        .unwrap()
+}
+
+fn assert_waiting_notice(value: &Value) {
+    let mut value = value.clone();
+    value.as_object_mut().unwrap().remove("arrived");
+    assert_eq!(value.as_object().unwrap().len(), 2, "{value}");
+    let address = value["address"].as_str().unwrap();
+    assert!(address.contains("/requests/"), "{value}");
+    assert_eq!(
+        value["say"],
+        format!("A request is waiting · open in Lorebay: {address}")
+    );
+}
+
+#[tokio::test]
+async fn shared_channel_refuses_request_keyword_filter() {
+    let (server, owner, agent) = fixture().await;
+    private_question(&server, &agent).await;
+    let shared = connect_shared_agent(&server, &owner).await;
+    let error = call_error(
+        &server,
+        &shared,
+        "list_requests",
+        json!({"space_id":server.space_id(),"keyword":"Which"}),
+    )
+    .await;
+    assert_eq!(error["code"], "validation.failed");
+    let path = format!("{}?keyword=Which", requests_path());
+    let response = request(&server, &shared, Method::GET, &path, json!({})).await;
+    assert_problem(
+        response,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    server.stop().await;
+}
+
+async fn private_question(server: &Server, agent: &Value) -> Value {
+    let to = person_id(server, agent, "alice").await;
+    call(
+        server,
+        agent,
+        "ask_question",
+        json!({"space_id":server.space_id(),"to":to,
+        "question":"Which lane?","options":[{"label":"North"},{"label":"South"}],
+        "why":"Delivery route","meanwhile":"Wait at depot","wait":false}),
+    )
+    .await
+}
 
 #[tokio::test]
 async fn list_arrivals_replays_approval_until_seen() {
