@@ -127,6 +127,7 @@ const taskSummaryFields = {
   holder_id: z.string().nullable().optional(),
   agent_name: z.string().nullable(),
   agent_vendor: vendor.optional(),
+  agent_sponsor: z.object({ id: z.string(), name: z.string() }).optional(),
   holder: z.string().nullable().optional(),
   planner: z.string().nullable(),
   planner_agent_id: z.string().nullable().optional(),

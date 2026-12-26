@@ -130,7 +130,11 @@ type AcceptedResult = Activity & {
 };
 
 /** `byId` and `byHarness` are the acting agent's; `by` is only its name. */
-export type HomeFeedRow = Activity & { byId?: string; byHarness?: string };
+export type HomeFeedRow = Activity & {
+  byId?: string;
+  bySponsor?: string;
+  byHarness?: string;
+};
 
 function HomeAgentMark({
   agent,
@@ -382,7 +386,7 @@ function Feed({
         record.space &&
         inScope(scope, record.space) &&
         (!filters?.kind || record.group === filters.kind) &&
-        (!filters?.agent || record.by === filters.agent) &&
+        (!filters?.agent || (record.byId ?? record.by) === filters.agent) &&
         (!filters?.goal || record.request?.target.title === filters.goal),
     )
     .sort(
