@@ -86,20 +86,17 @@ async fn list_arrivals_refuses_other_agent_person_and_malformed_seen() {
     list_arrivals_mcp(&server, &agent, "sess-a", None).await;
     let q = ask_question(&server, &agent, "sess-a", None, "alice").await;
     answer_question(&server, &owner, &q).await;
-    assert_problem(
-        request(
-            &server,
-            &agent,
-            Method::GET,
-            &arrivals_path(&id, Some("sess-a"), Some("bad")),
-            Value::Null,
-        )
-        .await,
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "validation.failed",
-    )
-    .await;
+    let shown = list_arrivals_mcp(&server, &agent, "sess-a", None).await;
+    let seen = shown["items"][0]["id"].as_str().unwrap();
+    let too_many = vec![seen; 101].join(",");
+    let refused = ["bad", "", too_many.as_str()].map(|told| format!("{seen}&told={told}"));
+    for seen in refused.iter().map(String::as_str).chain(["bad"]) {
+        let asked = (id.as_str(), Some("sess-a"), Some(seen));
+        let refusal = (StatusCode::UNPROCESSABLE_ENTITY, "validation.failed");
+        assert_arrivals_refusal(&server, &agent, asked, refusal).await;
+    }
     let replay = list_arrivals_mcp(&server, &agent, "sess-a", None).await;
+    assert_eq!(replay, shown);
     assert_eq!(
         list_arrivals_web(
             &server,
@@ -234,6 +231,7 @@ async fn get_session_start_names_returned_and_declined_tasks_once() {
     assert!(text.contains("Returned work · Team · Returned"), "{text}");
     assert!(text.contains("Declined work · Team · Declined"), "{text}");
     assert_eq!(next["tasks"].as_array().unwrap().len(), 2, "{next}");
+    read_task(&server, &agent, "sess-b", &returned).await;
     let later = session_start(&server, &agent, "sess-c").await;
     assert_eq!(later["tasks"], json!([]));
     server.stop().await;
@@ -244,11 +242,10 @@ async fn get_session_start_names_cut_returned_tasks_at_next_start() {
     let (server, owner, agent) = fixture().await;
     for number in 0..10 {
         let title = format!("{number} {}", "long ".repeat(39));
-        let task = create_task(&server, &agent, "team", title.trim_end()).await;
-        finish_result(&server, &agent, &task).await;
-        return_result(&server, &owner, &task).await;
+        returned_task(&server, &owner, &agent, title.trim_end()).await;
     }
     let first = session_start(&server, &agent, "sess-b").await;
+    read_task(&server, &agent, "sess-b", &first["tasks"][0]).await;
     let next = session_start(&server, &agent, "sess-c").await;
     let named = |start: &Value| start["tasks"].as_array().unwrap().len();
     assert!(named(&first) < 10, "{first}");
@@ -263,6 +260,85 @@ async fn get_session_start_names_cut_returned_tasks_at_next_start() {
             .map(added)
             .sum::<usize>();
     assert!(shown < 2000, "{first}");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn get_session_start_names_returned_task_again_until_told() {
+    let (server, owner, agent) = fixture().await;
+    let task = returned_task(&server, &owner, &agent, "Returned work").await;
+    for session in ["sess-b", "sess-c"] {
+        let start = session_start(&server, &agent, session).await;
+        assert_eq!(start["tasks"][0]["task_id"], task["task_id"], "{start}");
+        assert!(start["sent_back_arrivals"].is_null(), "{start}");
+    }
+    read_task(&server, &agent, "sess-b", &task).await;
+    let later = session_start(&server, &agent, "sess-d").await;
+    assert_eq!(later["tasks"], json!([]));
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn get_session_start_names_no_task_when_overlapping_starts_are_told() {
+    let (server, owner, agent) = fixture().await;
+    let first = returned_task(&server, &owner, &agent, "First work").await;
+    session_start(&server, &agent, "sess-b").await;
+    returned_task(&server, &owner, &agent, "Second work").await;
+    let both = session_start(&server, &agent, "sess-c").await;
+    assert_eq!(both["tasks"].as_array().unwrap().len(), 2, "{both}");
+    read_task(&server, &agent, "sess-b", &first).await;
+    read_task(&server, &agent, "sess-c", &first).await;
+    let later = session_start(&server, &agent, "sess-d").await;
+    assert_eq!(later["tasks"], json!([]));
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn web_session_start_names_returned_task_until_plugin_says_told() {
+    let (server, owner, agent) = fixture().await;
+    let id = named_agent_id(&server, &agent).await;
+    let task = returned_task(&server, &owner, &agent, "Returned work").await;
+    let first = web_session_start(&server, &agent, &id, "web-a").await;
+    read_task(&server, &agent, "web-a", &task).await;
+    let next = web_session_start(&server, &agent, &id, "web-b").await;
+    assert_eq!(next["tasks"][0]["task_id"], task["task_id"], "{next}");
+    assert_eq!(next["sent_back_arrivals"], first["sent_back_arrivals"]);
+    let told = next["sent_back_arrivals"][0].as_str().unwrap();
+    let path = arrivals_path(&id, Some("web-b"), None) + &format!("&told={told}");
+    let answer = request(&server, &agent, Method::GET, &path, Value::Null).await;
+    assert_eq!(answer.status(), StatusCode::OK);
+    let later = web_session_start(&server, &agent, &id, "web-c").await;
+    assert_eq!(later["tasks"], json!([]), "{later}");
+    assert!(later["sent_back_arrivals"].is_null(), "{later}");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn list_arrivals_ignores_told_id_of_another_agent() {
+    let (server, owner, agent) = fixture().await;
+    let other = authorize_for(&server, &owner, "Other agent").await;
+    let id = named_agent_id(&server, &agent).await;
+    let other_id = named_agent_id(&server, &other).await;
+    let task = returned_task(&server, &owner, &agent, "Returned work").await;
+    let first = web_session_start(&server, &agent, &id, "web-a").await;
+    let told = first["sent_back_arrivals"][0].as_str().unwrap();
+    let path = arrivals_path(&other_id, Some("web-a"), None) + &format!("&told={told}");
+    let answer = request(&server, &other, Method::GET, &path, Value::Null).await;
+    assert_eq!(answer.status(), StatusCode::OK);
+    let next = web_session_start(&server, &agent, &id, "web-b").await;
+    assert_eq!(next["tasks"][0]["task_id"], task["task_id"], "{next}");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn get_session_start_shows_claimed_return_as_working() {
+    let (server, owner, agent) = fixture().await;
+    let task = returned_task(&server, &owner, &agent, "Returned work").await;
+    let claim = json!({"task_id":task["task_id"],"session_id":"sess-a"});
+    call(&server, &agent, "claim_task", claim).await;
+    let next = session_start(&server, &agent, "sess-b").await;
+    let text = next["text"].as_str().unwrap();
+    assert!(text.contains("Returned work · Team · Working"), "{text}");
     server.stop().await;
 }
 
@@ -1057,6 +1133,26 @@ async fn decline_result(server: &Server, owner: &Value, task: &Value, duplicate:
         StatusCode::OK,
     )
     .await;
+}
+
+async fn returned_task(server: &Server, owner: &Value, agent: &Value, title: &str) -> Value {
+    let task = create_task(server, agent, "team", title).await;
+    finish_result(server, agent, &task).await;
+    return_result(server, owner, &task).await;
+    task
+}
+
+/// An MCP call that isn't a start, so its answer shows that the Session's start arrived.
+async fn read_task(server: &Server, agent: &Value, session: &str, task: &Value) {
+    let args = json!({"task_id":task["task_id"],"session_id":session});
+    call(server, agent, "get_task", args).await;
+}
+
+async fn web_session_start(server: &Server, agent: &Value, id: &str, session: &str) -> Value {
+    let path = namespace_path(&format!("/agents/{id}/session-start?session_id={session}"));
+    let response = request(server, agent, Method::GET, &path, Value::Null).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    response.json().await.unwrap()
 }
 
 async fn session_start(server: &Server, agent: &Value, session: &str) -> Value {

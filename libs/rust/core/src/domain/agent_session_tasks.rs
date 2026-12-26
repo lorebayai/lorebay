@@ -37,7 +37,7 @@ pub struct AgentSessionTasks {
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub other_agent_tasks: Option<OtherAgentTasks>,
-    /// The return and decline arrivals of the listed tasks, for a session start to record as named.
+    /// The return and decline arrivals of the listed tasks, for a session start to keep or hand out.
     #[serde(skip)]
     #[builder(default = Vec::new())]
     pub sent_back_arrivals: Vec<Uuid>,
@@ -74,8 +74,8 @@ struct UnfittedOtherTasks {
     more: u64,
 }
 
-/// Reads the agent's held working and waiting tasks, and those returned or declined that no
-/// session start has named, across allowed spaces under 2,000 characters.
+/// Reads the agent's held working and waiting tasks, and those returned or declined that it isn't
+/// known to have been told of, across allowed spaces under 2,000 characters.
 pub async fn read_agent_session_start_tasks(
     state: &LibraryState,
     caller: &Caller,
@@ -332,7 +332,7 @@ struct SentBack {
     arrivals: Vec<Uuid>,
 }
 
-/// The agent's unnamed returns and declines whose task still shows its own result that way.
+/// The agent's untold returns and declines whose task still shows its own result that way.
 async fn read_sent_back(
     handle: OperationHandle<'_>,
     caller: &Caller,

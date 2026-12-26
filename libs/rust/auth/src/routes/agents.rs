@@ -35,6 +35,7 @@ use uuid::Uuid;
 use crate::AuthState;
 use crate::caller::bearer;
 use crate::domain::access::AgentCaller;
+use crate::domain::agent_session_start::mark_agent_arrivals_told;
 use crate::domain::agents::{
     self, AgentConnection, AgentDetail, AgentError, AgentListOptions, AgentListPage,
     AgentPromptKind, AgentPromptResponse, AgentSort, AgentStatus,
@@ -415,6 +416,10 @@ pub struct NamedStartResponse {
     personal_context: Option<PersonalContextDeliveryResponse>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     map: Option<KnowledgeMapResponse>,
+    /// The arrivals behind the returned and declined results named, for `list_arrivals`'s `told`.
+    #[builder(default = Vec::new())]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    sent_back_arrivals: Vec<String>,
     #[builder(default = None)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     news: Option<SpaceNews>,
@@ -1520,6 +1525,9 @@ pub(crate) struct ArrivalsQuery {
     seen: Option<String>,
     /// `true` to hear others' work in the session's space.
     news: Option<bool>,
+    /// Comma-separated arrival IDs, at most 100, from `sent_back_arrivals` of a session start that
+    /// reached the session.
+    told: Option<String>,
 }
 
 #[utoipa::path(
@@ -1549,12 +1557,23 @@ pub(crate) async fn agent_arrivals(
     let caller = caller.library_caller();
     let (agent, session) = (path.agent.as_str(), query.session_id.as_deref());
     let seen = query.seen.as_deref();
+    // Refused before the read writes anything, so a bad `told` moves nothing.
+    let told = query
+        .told
+        .as_deref()
+        .map(lorebay_core::parse_told_arrivals)
+        .transpose()
+        .map_err(|error| named_problem(error.into()))?;
     let arrivals = if query.news.unwrap_or(false) {
         crate::list_agent_arrivals_with_news(&state, &caller, agent, session, seen).await
     } else {
         crate::list_agent_arrivals(&state, &caller, agent, session, seen).await
-    };
-    Ok(Json(arrivals.map_err(named_problem)?))
+    }
+    .map_err(named_problem)?;
+    if let Some(told) = told {
+        mark_agent_arrivals_told(&state, &caller, (agent, session), &told).await;
+    }
+    Ok(Json(arrivals))
 }
 
 #[utoipa::path(

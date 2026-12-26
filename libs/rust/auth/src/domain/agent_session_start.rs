@@ -1,14 +1,15 @@
 use std::slice::from_ref;
 
 use lorebay_core::{
-    AgentAdmission, AgentIdentity, ArrivalsList, CallTarget, Caller, CallerError,
+    ActorChannel, AgentAdmission, AgentIdentity, ArrivalsList, CallTarget, Caller, CallerError,
     DeliveryAgentSource, DeliveryMode, DeliveryRequest, Page, PageOptions, Person, SessionDelivery,
-    SessionNamespace, SessionStart, Space, and_list, deliver_session, person_by_id,
-    read_agent_session_start_spaces, read_agent_session_start_tasks, read_agent_waiting,
-    resolve_space, session_namespace,
+    SessionNamespace, SessionStart, Space, TOLD_ARRIVALS_LIMIT, and_list, deliver_session,
+    person_by_id, read_agent_session_start_spaces, read_agent_session_start_tasks,
+    read_agent_waiting, resolve_space, session_namespace,
 };
 use sea_orm::TransactionTrait;
 use serde_json::{Value, json};
+use uuid::Uuid;
 
 use super::access::{AgentCaller, ended_sign_in_error};
 use super::account_deletion::{refuse_deleted_account, refuse_inactive_account};
@@ -346,12 +347,43 @@ pub async fn list_agent_arrivals_with_news(
     agent_arrivals(state, caller, (agent, session), (seen, true)).await
 }
 
+/// Marks those of `told` that are the agent's own returns and declines as told. A failure is only
+/// logged, so that the arrivals already read still go out.
+pub(crate) async fn mark_agent_arrivals_told(
+    state: &AuthState,
+    caller: &Caller,
+    (agent, session): (&str, Option<&str>),
+    told: &[Uuid],
+) {
+    match arrivals_caller(state, caller, (agent, session)).await {
+        Ok(selected) => lorebay_core::mark_arrivals_told(&state.library, &selected, told).await,
+        Err(error) => tracing::warn!(%error, "Could not mark arrivals as told"),
+    }
+}
+
 async fn agent_arrivals(
     state: &AuthState,
     caller: &Caller,
     (agent, session): (&str, Option<&str>),
     (seen, news): (Option<&str>, bool),
 ) -> Result<ArrivalsList, NamedAgentError> {
+    let selected_caller = arrivals_caller(state, caller, (agent, session)).await?;
+    lorebay_core::record_agent_call(&state.library, &selected_caller).await?;
+    let library = &state.library;
+    let arrivals = if news {
+        lorebay_core::list_arrivals_with_news(library, &selected_caller, seen).await?
+    } else {
+        lorebay_core::list_arrivals(library, &selected_caller, seen).await?
+    };
+    Ok(arrivals)
+}
+
+/// The caller as the named agent's Session, whose arrivals it reads.
+async fn arrivals_caller(
+    state: &AuthState,
+    caller: &Caller,
+    (agent, session): (&str, Option<&str>),
+) -> Result<Caller, NamedAgentError> {
     super::named_agents::validate_session_key(session)?;
     let (_, mut connection) = connection_caller(state, caller).await?;
     let selected = selected_agent(
@@ -366,14 +398,7 @@ async fn agent_arrivals(
     connection.agent = Some(selected);
     let mut selected_caller = VerifiedCaller::Agent(connection).library_caller();
     selected_caller.agent_session_key = session.map(str::to_owned);
-    lorebay_core::record_agent_call(&state.library, &selected_caller).await?;
-    let library = &state.library;
-    let arrivals = if news {
-        lorebay_core::list_arrivals_with_news(library, &selected_caller, seen).await?
-    } else {
-        lorebay_core::list_arrivals(library, &selected_caller, seen).await?
-    };
-    Ok(arrivals)
+    Ok(selected_caller)
 }
 
 async fn named_start(
@@ -499,10 +524,21 @@ async fn deliver_direct_start(
     )
     .await?;
     match delivery {
-        Some(SessionDelivery::Start(start)) => Ok(Some(
-            serde_json::to_value(*start).map_err(anyhow::Error::from)?,
-        )),
+        Some(SessionDelivery::Start(start)) => {
+            let named = start.sent_back_arrivals.clone();
+            let mut answer = serde_json::to_value(*start).map_err(anyhow::Error::from)?;
+            hand_out_sent_back(&mut answer, caller, &named);
+            Ok(Some(answer))
+        }
         Some(SessionDelivery::Context(_)) | None => Ok(None),
+    }
+}
+
+/// Gives a start outside MCP the arrivals it named, for its reader to send back as `told`.
+fn hand_out_sent_back(answer: &mut Value, caller: &Caller, named: &[Uuid]) {
+    if caller.channel != Some(ActorChannel::Mcp) && !named.is_empty() {
+        let handed = &named[..named.len().min(TOLD_ARRIVALS_LIMIT)];
+        answer["sent_back_arrivals"] = json!(handed);
     }
 }
 
@@ -549,6 +585,7 @@ async fn active_start_without_part5(
     } else if !part2.text.is_empty() {
         response["text"] = json!(part2.text);
     }
+    hand_out_sent_back(&mut response, caller, &part2.sent_back_arrivals);
     Ok(response)
 }
 
