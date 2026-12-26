@@ -1219,12 +1219,9 @@ fn format_waiting_request(request: &Value) -> String {
 
 async fn finish(store: &Store, options: TaskFinishOptions) -> Result<Outcome> {
     let (space, task) = task_named(store, options.space.as_deref(), &options.task).await?;
-    let mut request = match options.body_file {
-        Some(path) => {
-            serde_json::from_str::<serde_json::Map<String, Value>>(&content::read_source(&path)?)
-                .map_err(|_| Failure::local(CLI_USAGE, "Give the finish body as a JSON object."))?
-        }
-        None => serde_json::Map::new(),
+    let (mut request, digest) = match options.body_file {
+        Some(path) => content::read_json_object(&path, "Give the finish body as a JSON object.")?,
+        None => (serde_json::Map::new(), None),
     };
     request.insert("state".into(), json!(options.state));
     if let Some(reason) = options.reason {
@@ -1245,7 +1242,7 @@ async fn finish(store: &Store, options: TaskFinishOptions) -> Result<Outcome> {
         &space.session,
         (Method::POST, &path),
         Value::Object(request),
-        None,
+        digest.as_deref(),
     )
     .await?;
     let state = display_value(&body["state"]);

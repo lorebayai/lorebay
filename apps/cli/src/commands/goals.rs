@@ -796,13 +796,9 @@ async fn check(store: &Store, options: GoalCheck) -> Result<Outcome> {
 }
 
 async fn round(store: &Store, options: GoalRound) -> Result<Outcome> {
-    let mut request = match options.body_file {
-        Some(path) => {
-            let text = content::read_source(&path)?;
-            serde_json::from_str::<serde_json::Map<String, Value>>(&text)
-                .map_err(|_| usage("Give the round body as a JSON object."))?
-        }
-        None => serde_json::Map::new(),
+    let (mut request, digest) = match options.body_file {
+        Some(path) => content::read_json_object(&path, "Give the round body as a JSON object.")?,
+        None => (serde_json::Map::new(), None),
     };
     request.insert("headline".to_owned(), json!(options.headline));
     if let Some(spend) = super::spend::report(options.spend) {
@@ -814,7 +810,7 @@ async fn round(store: &Store, options: GoalRound) -> Result<Outcome> {
         &space.session,
         (Method::POST, &path),
         Value::Object(request),
-        None,
+        digest.as_deref(),
     )
     .await?;
     let mut lines = vec![format!("Round {}", display_value(&body["number"]))];
