@@ -1,6 +1,6 @@
 "use client";
 
-import { useLocale } from "#translator";
+import { useLocale, useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import {
   Disclosure,
@@ -19,8 +19,8 @@ import {
 import {
   elapsedDays,
   money,
-  standingPeriodWords,
   utcDay,
+  type StandingOutcome,
   type StandingPeriod,
 } from "./goal-model";
 import { healthMarks } from "./updates-tab";
@@ -31,6 +31,14 @@ const periodTones = {
   failed: "danger",
   "update-missing": "warning",
 } as const;
+
+const periodOutcomeKeys = {
+  held: "web.goalPages.details.periodHeld",
+  failed: "web.goalPages.details.periodFailed",
+  "update-missing": "web.goalPages.details.periodUpdateMissing",
+} as const satisfies Record<StandingOutcome, string>;
+
+const bdi = (chunks: ReactNode) => <bdi>{chunks}</bdi>;
 
 interface GoalSpendProps {
   used?: number;
@@ -61,8 +69,10 @@ function GoalSpend({
   onStop,
   agent,
 }: GoalSpendProps) {
+  const t = useTranslations();
   const locale = useLocale();
   const format = (amount: number) => money(locale, amount, currency);
+  const utc = formats(locale, "UTC");
   const elapsed = Math.max(1, elapsedDays(started, asOf));
   const daysToLimit =
     budgetUnitReportCount >= 2 && used !== undefined && used > 0
@@ -76,29 +86,46 @@ function GoalSpend({
   const term = due ? elapsedDays(started, due) : undefined;
   return (
     <section className={css.spend}>
-      <h2 className={css.sectionHeading}>Agent spend</h2>
+      <h2 className={css.sectionHeading}>
+        {t("web.goalPages.details.agentSpend")}
+      </h2>
       <p>
         {used === undefined
-          ? `${format(budget)} budget · nothing reported`
-          : `${format(used)} of ${format(budget)} · ${formats(locale, "UTC").monthDay(asOf)}`}
+          ? t("web.goalPages.details.budgetNothingReported", {
+              budget: format(budget),
+            })
+          : t("web.goalPages.details.spendOfBudget", {
+              used: format(used),
+              budget: format(budget),
+              date: utc.monthDay(asOf),
+            })}
       </p>
       {!!samples.length && (
         <LineChart
-          name="Cumulative agent spend"
+          name={t("web.goalPages.details.cumulativeSpend")}
           points={samples}
           step
           wash={false}
           formatValue={format}
           max={Math.max(budget, used ?? 0, 1)}
-          pace={due ? { value: budget, label: "Budget pace" } : undefined}
+          pace={
+            due
+              ? { value: budget, label: t("web.goalPages.details.budgetPace") }
+              : undefined
+          }
           span={
             term && term > 0
               ? (Math.max(1, samples.length - 1) * term) / elapsed
               : undefined
           }
-          endDate={due && formats(locale, "UTC").monthDay(due)}
+          endDate={due && utc.monthDay(due)}
           references={[
-            { id: "budget", label: "Budget", value: budget, tone: "faint" },
+            {
+              id: "budget",
+              label: t("web.goalPages.details.budget"),
+              value: budget,
+              tone: "faint",
+            },
           ]}
         />
       )}
@@ -107,23 +134,24 @@ function GoalSpend({
       ) : (
         projected && (
           <p>
-            At this pace the budget runs out{" "}
-            {formats(locale, "UTC").monthDay(projected)}
-            {daysBefore !== undefined &&
-              daysBefore > 0 &&
-              `, ${String(daysBefore)} d before the deadline`}{" "}
-            · straight-line projection.
+            {t("web.goalPages.details.budgetRunsOut", {
+              date: utc.monthDay(projected),
+              early: daysBefore !== undefined && daysBefore > 0 ? "yes" : "no",
+              days: daysBefore ?? 0,
+            })}
           </p>
         )
       )}
       {reports.map((report) => (
         <SpendFigure key={report.agent.name} {...report} />
       ))}
-      {used !== undefined && <p>Reported by agents</p>}
+      {used !== undefined && (
+        <p>{t("web.goalPages.details.reportedByAgents")}</p>
+      )}
       {onStop && (
         <div>
           <Button variant="ghost" size="touch" onClick={onStop}>
-            How to stop {agent}
+            {t.rich("web.goalPages.details.howToStop", { agent, v: bdi })}
           </Button>
         </div>
       )}
@@ -141,6 +169,14 @@ export interface DetailsTabProps {
     onAdd: (gate: GoalGateDraft) => void;
   };
   terms: readonly {
+    id?:
+      | "ask_before"
+      | "owner"
+      | "key"
+      | "done_when"
+      | "due"
+      | "check_in"
+      | "ownership_offer";
     label: string;
     value: ReactNode;
     inferred?: boolean;
@@ -156,6 +192,7 @@ function AddGoalGate({
   approvers,
   onAdd,
 }: NonNullable<DetailsTabProps["addGate"]>) {
+  const t = useTranslations();
   const [open, setOpen] = useState(false);
   const [gate, setGate] = useState<GoalGateDraft>({
     action: "",
@@ -169,10 +206,10 @@ function AddGoalGate({
   return (
     <Disclosure open={open} onOpenChange={setOpen}>
       <DisclosureTrigger ref={trigger} variant="inline" aria-describedby={hint}>
-        Add an action agents must ask about
+        {t("web.goalPages.details.addGateTrigger")}
       </DisclosureTrigger>
       <small id={hint}>
-        Agents ask before these; Lorebay can&apos;t prevent the action.
+        {t("web.goalPages.details.addGateHint", { brand: t("brand") })}
       </small>
       <DisclosurePanel>
         <form
@@ -198,7 +235,7 @@ function AddGoalGate({
             type="submit"
             disabled={!gate.action.trim()}
           >
-            Add action
+            {t("web.goalPages.details.addAction")}
           </Button>
         </form>
       </DisclosurePanel>
@@ -217,36 +254,50 @@ export function DetailsTab({
   periods,
   onStop,
 }: DetailsTabProps) {
+  const t = useTranslations();
   const locale = useLocale();
   const rows: DetailsTabProps["terms"] =
-    addGate?.approvers.length &&
-    !terms.some(({ label }) => label === "Ask before")
-      ? [...terms, { label: "Ask before", value: null }]
+    addGate?.approvers.length && !terms.some(({ id }) => id === "ask_before")
+      ? [
+          ...terms,
+          {
+            id: "ask_before",
+            label: t("web.goalPages.details.askBefore"),
+            value: null,
+          },
+        ]
       : terms;
   return (
-    <section className={css.tabBody} aria-label="Details">
+    <section
+      className={css.tabBody}
+      aria-label={t("web.goalPages.details.detailsLabel")}
+    >
       <section>
         {(recorded || showHeading) && (
           <h2 className={css.sectionHeading}>
-            {recorded ? "What the agent recorded" : "Goal details"}
+            {recorded
+              ? t("web.goalPages.details.recordedHeading")
+              : t("web.goalPages.details.detailsHeading")}
           </h2>
         )}
         <dl className={css.terms}>
           {!recorded && (
             <div>
-              <dt>Outcome</dt>
+              <dt>{t("web.goalPages.details.outcome")}</dt>
               <dd>
                 <q>{outcome}</q>
               </dd>
             </div>
           )}
-          {rows.map(({ label, value, inferred, narrow }) => (
-            <div key={label} data-narrow={narrow || undefined}>
+          {rows.map(({ id, label, value, inferred, narrow }) => (
+            <div key={id ?? label} data-narrow={narrow || undefined}>
               <dt>{label}</dt>
               <dd>
                 {value}
-                {inferred && <small> · Inferred</small>}
-                {label === "Ask before" && !!addGate?.approvers.length && (
+                {inferred && (
+                  <small>{t("web.goalPages.details.inferred")}</small>
+                )}
+                {id === "ask_before" && !!addGate?.approvers.length && (
                   <AddGoalGate {...addGate} />
                 )}
               </dd>
@@ -256,8 +307,10 @@ export function DetailsTab({
       </section>
       {spend && <GoalSpend {...spend} onStop={onStop} />}
       {!!periods?.length && (
-        <section aria-label="Recent periods">
-          <h2 className={css.sectionHeading}>Recent periods</h2>
+        <section aria-label={t("web.goalPages.details.recentPeriods")}>
+          <h2 className={css.sectionHeading}>
+            {t("web.goalPages.details.recentPeriods")}
+          </h2>
           <ol className={css.history}>
             {periods
               .slice()
@@ -273,7 +326,7 @@ export function DetailsTab({
                     data-tone={periodTones[outcome]}
                   >
                     <Icon icon={healthMarks[periodTones[outcome]]} />
-                    {standingPeriodWords[outcome]}
+                    {t(periodOutcomeKeys[outcome])}
                   </span>
                 </li>
               ))}
@@ -281,8 +334,13 @@ export function DetailsTab({
         </section>
       )}
       {!!history?.length && (
-        <section aria-label="Versions and history">
-          <h2 className={css.sectionHeading}>Versions and history</h2>
+        <section
+          aria-label={t("web.goalPages.details.versionsAndHistory")}
+          data-goal-history=""
+        >
+          <h2 className={css.sectionHeading}>
+            {t("web.goalPages.details.versionsAndHistory")}
+          </h2>
           <ol className={css.history}>
             {history.map(({ title, detail }) => (
               <li key={title} className={css.historyRow}>

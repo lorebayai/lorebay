@@ -183,7 +183,9 @@ async fn assert_update_task_title(
             let title = records.tasks.get(&id).map(|task| task.title.as_str());
             assert_eq!(title, list_title);
             let target = InboxRecordRef::builder().id(id).kind("task").build();
-            let detail = read_authorized_inbox_record(tx, &scope, &target, &records).await?;
+            let detail =
+                read_authorized_inbox_record(tx, state.settings(), &scope, &target, &records)
+                    .await?;
             assert_eq!(detail.and_then(|fact| fact.title).as_deref(), detail_title);
             Ok::<_, anyhow::Error>(())
         })

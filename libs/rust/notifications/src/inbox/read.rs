@@ -1074,6 +1074,7 @@ impl<'a> InboxReader<'a> {
             };
             if let Some(fact) = read_authorized_inbox_record(
                 self.state.database.connection(),
+                self.state.library.settings(),
                 self.scope,
                 &target,
                 named,

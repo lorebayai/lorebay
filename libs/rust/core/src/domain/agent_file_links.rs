@@ -13,6 +13,7 @@ use super::agent_file_stores::unknown_file;
 use super::agent_files::{agent_file_refs, link_person_names, record_file_work};
 use super::agent_names::{agent_name, agent_names_for_caller};
 use super::key::{KeyKind, format_key};
+use super::short_links::{LinkKind, reserve_link_token};
 use super::space_access::{READ_ROLES, SpaceAccessError, check_space};
 use super::stored::{require_stored_id, stored_time};
 use super::task_access::{TaskAction, check_task};
@@ -21,7 +22,7 @@ use super::{
     AGENT_FILE_NAME_MAX_BYTES, AgentFile, AgentFileError, AgentFileSummary, AgentFileTextError,
     LINK_ADDRESS_MAX_BYTES, LINK_AUDIENCE_MAX_PEOPLE, LinkRole, TaskTarget,
 };
-use crate::entity::{space, space_agent_file as agent_file};
+use crate::entity::{space, space_agent_file as agent_file, space_task};
 use crate::operation::OperationAccess;
 use crate::repository::{AgentFileRepository, SpaceRepository};
 use crate::{
@@ -232,32 +233,9 @@ pub async fn link_agent_file(
     )
     .await?;
     super::task_leases::renew(write, caller, &mut task).await?;
-    let repo = AgentFileRepository::builder()
-        .connection(write.transaction())
-        .build();
-    let existing = repo
-        .by_task_and_link_address(task.id, input.address.as_str())
-        .await?;
-    let number =
-        next_or_existing_number(write.transaction(), existing.as_ref(), task.space_id).await?;
-    let cleaned = clean_link_input(input, &format_key(KeyKind::File, number))?;
     let now = write.now_millis()?;
-    let now_stored = stored_time(now)?;
-    let (row, created) = persist_link(
-        &repo,
-        existing,
-        LinkPersist {
-            tenant_id: task.tenant_id,
-            space_id: task.space_id,
-            task_id: task.id,
-            agent_id,
-            sponsor_id,
-            number,
-            now: now_stored,
-            fields: cleaned.fields,
-        },
-    )
-    .await?;
+    let (row, created, removed) =
+        save_link(write, &task, (agent_id, sponsor_id), input, now).await?;
     super::agent_file_stores::resolve_file_version(write.transaction(), &row, None).await?;
     let task_title = record_file_work(write, task, now).await?;
     write.record_metadata(
@@ -268,15 +246,57 @@ pub async fn link_agent_file(
     );
     build_link_outcome(
         write.transaction(),
+        write.state().settings(),
         caller,
         row,
         LinkOutcomeContext {
             task_title,
-            removed: cleaned.removed,
+            removed,
             created,
         },
     )
     .await
+}
+
+async fn save_link(
+    write: &mut Write<'_>,
+    task: &space_task::Model,
+    (agent_id, sponsor_id): (Uuid, Uuid),
+    input: NewAgentFileLink,
+    now: i64,
+) -> Result<(agent_file::Model, bool, Vec<String>), AgentFileError> {
+    let repo = AgentFileRepository::builder()
+        .connection(write.transaction())
+        .build();
+    let existing = repo
+        .by_task_and_link_address(task.id, input.address.as_str())
+        .await?;
+    // Reserve before next_or_existing_number locks space to keep short_link -> space lock order.
+    let link_token = if existing.is_none() {
+        Some(reserve_link_token(write.transaction(), LinkKind::File).await?)
+    } else {
+        None
+    };
+    let number =
+        next_or_existing_number(write.transaction(), existing.as_ref(), task.space_id).await?;
+    let cleaned = clean_link_input(input, &format_key(KeyKind::File, number))?;
+    let (row, created) = persist_link(
+        &repo,
+        existing,
+        LinkPersist {
+            tenant_id: task.tenant_id,
+            space_id: task.space_id,
+            task_id: task.id,
+            agent_id,
+            sponsor_id,
+            number,
+            link_token,
+            now: stored_time(now)?,
+            fields: cleaned.fields,
+        },
+    )
+    .await?;
+    Ok((row, created, cleaned.removed))
 }
 
 /// Reads a committed link record for idempotent write replay.
@@ -316,6 +336,7 @@ pub async fn read_linked_agent_file(
                 let id = row.id;
                 let mut outcome = build_link_outcome(
                     handle.transaction(),
+                    state.settings(),
                     caller,
                     row,
                     LinkOutcomeContext {
@@ -377,6 +398,7 @@ struct LinkPersist {
     agent_id: Uuid,
     sponsor_id: Uuid,
     number: i64,
+    link_token: Option<String>,
     now: DateTimeWithTimeZone,
     fields: CleanedLinkFields,
 }
@@ -494,6 +516,9 @@ async fn persist_link(
         active.link_audience_people = Set(fields.audience_people);
         return Ok((repo.update(active).await?, false));
     }
+    let link_token = persist
+        .link_token
+        .ok_or_else(|| DbErr::Custom("Missing link token for new file link".into()))?;
     let active = agent_file::ActiveModel {
         id: Set(Uuid::now_v7()),
         tenant_id: Set(persist.tenant_id),
@@ -502,6 +527,7 @@ async fn persist_link(
         agent_id: Set(Some(persist.agent_id)),
         recorded_for_person_id: Set(Some(persist.sponsor_id)),
         number: Set(persist.number),
+        link_token: Set(link_token),
         file_name: Set(None),
         summary: Set(fields.summary),
         role: Set(fields.role),
@@ -544,6 +570,7 @@ async fn next_or_existing_number(
 
 async fn build_link_outcome(
     transaction: &DatabaseTransaction,
+    settings: &crate::LibrarySettings,
     caller: &Caller,
     row: agent_file::Model,
     context: LinkOutcomeContext,
@@ -553,7 +580,7 @@ async fn build_link_outcome(
     let people = link_person_names(transaction, &caller.tenant_id, from_ref(&row)).await?;
     let omitted = omitted_fields(&row);
     let version_prompt = row.link_version.is_none().then_some(VERSION_PROMPT);
-    let file = AgentFile::from_row(row, None, agent, &people)?;
+    let file = AgentFile::from_row(row, None, agent, &people, settings)?;
     Ok(AgentFileLinkOutcome {
         file,
         task_title: context.task_title,

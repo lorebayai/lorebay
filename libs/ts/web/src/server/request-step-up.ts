@@ -276,7 +276,7 @@ export async function readRuleStepUp(
         hasOp(item.decisions, "approve_knowledge") &&
         stepUpApprove(item.id, item.hash);
       const proposal =
-        review.before && review.entry.path && !review.entry.short_link
+        review.before && review.entry.path
           ? {
               ...review,
               entry: {

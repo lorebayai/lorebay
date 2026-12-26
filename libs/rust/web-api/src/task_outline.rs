@@ -63,6 +63,8 @@ pub(crate) struct TaskOutlineTextResponse {
     kind: OutlineKind,
     task_id: String,
     key: String,
+    #[schema(required = true)]
+    short_link: Option<String>,
     /// Send it with `part` to read that part. It isn't a `since` value.
     revision: String,
     part: usize,
@@ -86,6 +88,7 @@ impl From<TaskOutlineText> for TaskOutlineTextResponse {
             kind: OutlineKind::Task,
             task_id: outline.task_id,
             key: outline.key,
+            short_link: outline.short_link,
             revision: outline.revision,
             part: outline.part,
             parts: outline.parts,

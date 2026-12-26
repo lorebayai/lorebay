@@ -100,6 +100,8 @@ pub struct ProposalWordTarget {
     pub kind: String,
     pub id: String,
     pub key: String,
+    #[schema(required = true)]
+    pub short_link: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -304,6 +306,8 @@ pub struct RequestReceipts {
 pub struct RequestHeldUp {
     pub id: String,
     pub key: String,
+    #[schema(required = true)]
+    pub short_link: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder, ToSchema)]
@@ -348,6 +352,7 @@ pub struct PersonRequestEntry {
     pub kind: String,
     pub id: String,
     pub key: Option<String>,
+    pub short_link: Option<String>,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub path: String,
     pub title: String,
@@ -500,6 +505,7 @@ pub struct PersonRequestListItem {
 pub struct RequestTaskRef {
     pub task_id: String,
     pub key: String,
+    pub short_link: Option<String>,
     pub state: String,
 }
 
@@ -1075,6 +1081,7 @@ impl RequestProjection<'_> {
             .map(|task| RequestHeldUp {
                 id: task.task_id,
                 key: task.key,
+                short_link: task.short_link,
             })
             .into_iter()
             .collect()
@@ -1094,6 +1101,11 @@ impl RequestProjection<'_> {
             .map(|task| RequestTaskRef {
                 task_id: encode_task_id(task.random_id),
                 key: format_key(KeyKind::Task, task.number),
+                short_link: super::short_links::short_link(
+                    self.settings,
+                    super::short_links::LinkKind::Task,
+                    &task.link_token,
+                ),
                 state: task.state.clone(),
             })
     }
@@ -1237,6 +1249,7 @@ impl RequestProjection<'_> {
                 kind: "goal".into(),
                 id: goal.id.to_string(),
                 key: Some(format_key(KeyKind::Goal, goal.number)),
+                short_link: None,
                 path: String::new(),
                 title: goal.title.clone(),
                 version: Some(row.target_version),
@@ -1251,6 +1264,7 @@ impl RequestProjection<'_> {
                     kind: target.kind,
                     id: target.id,
                     key: None,
+                    short_link: None,
                     path: String::new(),
                     title: target.title,
                     version: Some(1),
@@ -1264,6 +1278,7 @@ impl RequestProjection<'_> {
                 kind: "agent".into(),
                 id: id.to_string(),
                 key: None,
+                short_link: None,
                 path: String::new(),
                 title: self.agents.get(&id).cloned().unwrap_or_default(),
                 version: Some(1),
@@ -1276,6 +1291,11 @@ impl RequestProjection<'_> {
                     kind: "task".into(),
                     id: encode_task_id(task.random_id),
                     key: Some(format_key(KeyKind::Task, task.number)),
+                    short_link: super::short_links::short_link(
+                        self.settings,
+                        super::short_links::LinkKind::Task,
+                        &task.link_token,
+                    ),
                     title: task.title.clone(),
                     version: Some(row.target_version),
                     path: String::new(),
@@ -1304,6 +1324,7 @@ impl RequestProjection<'_> {
             kind: kind.into(),
             id: id.to_string(),
             key: None,
+            short_link: None,
             path: String::new(),
             title: title.unwrap_or_default(),
             version: Some(1),
@@ -1788,6 +1809,17 @@ impl RequestProjection<'_> {
         result.decline_duplicate_of = duplicate.map(|entry| DuplicateEntryRef {
             id: entry.id.to_string(),
             key: format_key(KeyKind::Knowledge, entry.number),
+            short_link: entry
+                .deleted_at
+                .is_none()
+                .then(|| {
+                    super::short_links::short_link(
+                        self.settings,
+                        super::short_links::LinkKind::Knowledge,
+                        &entry.link_token,
+                    )
+                })
+                .flatten(),
             path: entry.path.clone(),
         });
         Ok(result)
@@ -1810,7 +1842,7 @@ impl RequestProjection<'_> {
             id: child.id.to_string(),
             action: proposal_action(&child.action)?,
             status: PersonRequestStatus::try_from(child.status.as_str())?,
-            target: proposal_target(entry),
+            target: proposal_target(entry, self.settings),
             revision: child.revision,
             hash: hash.to_owned(),
             requested_by: person_name(self.names, child.requested_by)?,
@@ -2010,6 +2042,17 @@ impl RequestProjection<'_> {
                         kind: "entry".to_owned(),
                         id: entry.id.to_string(),
                         key: format_key(KeyKind::Knowledge, entry.number),
+                        short_link: entry
+                            .deleted_at
+                            .is_none()
+                            .then(|| {
+                                super::short_links::short_link(
+                                    self.settings,
+                                    super::short_links::LinkKind::Knowledge,
+                                    &entry.link_token,
+                                )
+                            })
+                            .flatten(),
                     },
                     difference: super::knowledge_diff::proposal_difference(
                         child,
@@ -2694,11 +2737,22 @@ fn proposal_approval_mark(
     }
 }
 
-fn proposal_target(entry: &entry::Model) -> PersonRequestEntry {
+fn proposal_target(entry: &entry::Model, settings: &crate::LibrarySettings) -> PersonRequestEntry {
     PersonRequestEntry {
         kind: "entry".to_owned(),
         id: entry.id.to_string(),
         key: Some(format_key(KeyKind::Knowledge, entry.number)),
+        short_link: entry
+            .deleted_at
+            .is_none()
+            .then(|| {
+                super::short_links::short_link(
+                    settings,
+                    super::short_links::LinkKind::Knowledge,
+                    &entry.link_token,
+                )
+            })
+            .flatten(),
         path: entry.path.clone(),
         title: super::knowledge::resolved_display_name(entry),
         version: entry.latest_version.or(Some(1)),

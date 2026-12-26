@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   motionDuration,
   motionReduced,
@@ -37,6 +38,7 @@ export function TaskFold({
   count?: number;
   children?: ReactNode;
 }) {
+  const t = useTranslations();
   return (
     <Disclosure className={css.fold} {...state}>
       <DisclosureTrigger variant="row">
@@ -44,10 +46,18 @@ export function TaskFold({
           <span className={css.label}>
             {leading}
             <span>
-              {typeof label === "function" ? label(open) : label}
-              {count !== undefined && (
-                <span className={css.count}> · {count}</span>
-              )}
+              {count === undefined
+                ? typeof label === "function"
+                  ? label(open)
+                  : label
+                : t.rich("web.tasks.fold.count", {
+                    count,
+                    label: () =>
+                      typeof label === "function" ? label(open) : label,
+                    number: (chunks) => (
+                      <span className={css.count}>{chunks}</span>
+                    ),
+                  })}
             </span>
           </span>
         )}
@@ -83,6 +93,7 @@ export function ReviewTaskFold({
   onOpenChange?: (open: boolean) => void;
   children: ReactNode;
 }) {
+  const t = useTranslations();
   const id = useId();
   const [open, setOpen] = useState(defaultOpen ?? false);
   const clip = useRef<HTMLDivElement>(null);
@@ -257,10 +268,10 @@ export function ReviewTaskFold({
           }}
         >
           {open
-            ? "Show fewer"
+            ? t("web.tasks.fold.fewer")
             : oldestFirst
-              ? `+ ${String(more)} more, oldest first`
-              : `+ ${String(more)} more`}
+              ? t("web.tasks.fold.oldest", { count: more })
+              : t("web.tasks.fold.more", { count: more })}
         </DisclosureTrigger>
       )}
     </Disclosure>
