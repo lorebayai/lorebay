@@ -276,6 +276,12 @@ function feedRow(
     title: card.record.title,
     by: actor?.kind === "agent" ? actor.name : undefined,
     byId: actor?.kind === "agent" ? actor.id : undefined,
+    bySponsor:
+      actor?.kind === "agent" &&
+      actor.sponsor?.name &&
+      actor.sponsor.id !== context.personId
+        ? actor.sponsor.name
+        : undefined,
     byHarness: actor?.kind === "agent" ? actor.vendor?.name : undefined,
     actor: actor?.kind === "person" ? actor.name : undefined,
     note: line?.text ?? "",

@@ -153,11 +153,7 @@ function taskFilters(
   >();
   for (const { agent_id, agent_name, agent_sponsor } of rows) {
     if (agent_id && agent_name) {
-      const known = agents.get(agent_id);
-      agents.set(agent_id, {
-        name: agent_name,
-        sponsor: agent_sponsor ?? known?.sponsor,
-      });
+      agents.set(agent_id, { name: agent_name, sponsor: agent_sponsor });
     }
   }
   return [
