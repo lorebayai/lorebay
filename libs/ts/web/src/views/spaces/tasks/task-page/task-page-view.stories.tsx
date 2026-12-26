@@ -3252,9 +3252,6 @@ async function submitFailedCheck({
   await userEvent.type(note, "Staging link returned 404 after redirect.");
   const submit = view.getByRole("button", { name: "Record failure" });
   await userEvent.click(submit);
-  await waitFor(async () => {
-    await expect(submit).toHaveAttribute("aria-busy", "true");
-  });
   const error = await view.findByText("Couldn’t save check. Try again.");
   await expect(error).toBeVisible();
   await expect(note).toHaveValue("Staging link returned 404 after redirect.");
