@@ -3,6 +3,7 @@
 import { PinnedList } from "@lorebay/ui/pin-button";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslations } from "#translator";
+import type { Translate } from "@lorebay/ui/messages";
 
 import {
   newIdempotencyKey as newKey,
@@ -59,7 +60,7 @@ export function UnpinList({
   space: { id: string; name: string };
   pins: OverviewAnswers["pins"];
   phone: boolean;
-  say: (message: ReactNode) => void;
+  say: (message: ReactNode | ((translate: Translate) => ReactNode)) => void;
   reread: () => void;
 }) {
   const t = useTranslations();
@@ -88,9 +89,12 @@ export function UnpinList({
     setChanged((current) => ({ ...current, [row.pin.id]: row }));
   }
 
-  function errorText(error: PinError | undefined): string | undefined {
+  function errorText(
+    error: PinError | undefined,
+    translate: Translate = t,
+  ): string | undefined {
     if (error === undefined || typeof error === "string") return error;
-    return refusalText(t, error) ?? t(error.fallback);
+    return refusalText(translate, error) ?? translate(error.fallback);
   }
 
   /** The write's value once it is done; a refusal stands in the row. */
@@ -104,10 +108,10 @@ export function UnpinList({
     const refuse = (error: PinError, final = false) => {
       change({ ...row, until: final ? undefined : row.until, error });
       if (closed.current)
-        say(
-          t(said, {
+        say((translate) =>
+          translate(said, {
             name: `\u2068${row.pin.title}\u2069`,
-            reason: errorText(error) ?? t(fallback),
+            reason: errorText(error, translate) ?? translate(fallback),
           }),
         );
     };

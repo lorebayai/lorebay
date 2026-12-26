@@ -122,9 +122,15 @@ function ConnectedLine({
   const t = useTranslations();
   const text =
     words ??
-    (code === "other" || !code || !label
-      ? t("web.agents.joinControl.connected")
-      : t("web.agents.joinControl.connectedTool", { tool: label }));
+    (code === "claude-code"
+      ? t("web.agents.joinControl.connectedClaudeCode")
+      : code === "codex"
+        ? t("web.agents.joinControl.connectedCodex")
+        : code === "antigravity"
+          ? t("web.agents.joinControl.connectedAntigravity")
+          : code === "other" || !code || !label
+            ? t("web.agents.joinControl.connected")
+            : t("web.agents.joinControl.connectedTool", { tool: label }));
   return (
     <p
       className={styles.connected}
@@ -1038,7 +1044,8 @@ function MessagePanel({
             <>
               <ConnectedLine
                 status
-                words={messageWords[tool.id].connected}
+                code={tool.id}
+                label={tool.label}
                 ref={connectedLine}
               />
               {plugin && (

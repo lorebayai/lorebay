@@ -20,12 +20,13 @@ import type { SignedInStoryReader } from "./space-story-route";
 import type { AgentStoryRecord } from "./agent-view-story";
 import { crewAgentMembers, rosterSample, stressAgents } from "./people";
 import {
+  defaultPersonalOwnerId,
   fieldNotesSpace,
   firstPersonalSpaceName,
   personalMemberState,
+  personalNamespaceId,
   personalSpaceData,
   personalSpaceHolder,
-  personalSpaceNamespace,
   personalSpaceOwner,
   type PersonalStart,
 } from "./personal-space";
@@ -464,9 +465,9 @@ function useOwnedSpaceStorySession(
   );
   const viewerName = personalIdentity?.viewer.name ?? world.me.name;
   const personalNamespace = {
-    id: personalIdentity
-      ? `ns-personal-${personalIdentity.access.id}`
-      : personalSpaceNamespace.id,
+    id: personalNamespaceId(
+      personalIdentity?.access.id ?? defaultPersonalOwnerId,
+    ),
     slug: namespace,
     name: `${viewerName}'s org`,
     person: viewerName,

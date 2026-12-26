@@ -1509,6 +1509,7 @@ export function AppFrame({
                   ref={phoneSearchTrigger}
                   icon={Search}
                   label={t("web.shell.frame.search")}
+                  data-area="search"
                   aria-haspopup="dialog"
                   aria-keyshortcuts={searchKeyHint || undefined}
                   onClick={(event) => {

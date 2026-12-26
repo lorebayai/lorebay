@@ -1,4 +1,5 @@
 import { currentPersonalSpace } from "./personal-space-route";
+import { defaultPersonalOwnerId, personalNamespaceId } from "./personal-space";
 import { decisionActions, decisionVerb } from "./inbox";
 import { matchRoute, routePath, type RouteId } from "../routes";
 import { FrameWebBase } from "../shell/app-frame";
@@ -2995,6 +2996,9 @@ function SpaceStoryRouteBody({
   );
   const namespace = url.searchParams.get("namespace");
   const personalId = signedIn?.personal ?? world.me.personal;
+  const ownerNamespaceId = personalNamespaceId(
+    signedIn?.access.id ?? defaultPersonalOwnerId,
+  );
   const hasPersonalAccount = Boolean(signedIn || viewer.name === world.me.name);
   const personalHref = routePath("namespace", { namespace: personalId });
   const hasPersonalLanding =
@@ -3002,7 +3006,7 @@ function SpaceStoryRouteBody({
   const personalRecord = session.personalSettings;
   const hasPersonalSpace =
     org === personalId &&
-    session.personalNamespace.slug === personalId &&
+    session.personalNamespace.id === ownerNamespaceId &&
     session.personalHolder.id === inheritedAccess.id &&
     hasPersonalAccount &&
     personalRecord !== undefined &&
@@ -3010,7 +3014,7 @@ function SpaceStoryRouteBody({
   const personal =
     hasPersonalLanding || hasPersonalSpace || namespace === personalId;
   const ownSpace =
-    personal && session.personalNamespace.slug === personalId
+    personal && session.personalNamespace.id === ownerNamespaceId
       ? currentPersonalSpace(session)
       : undefined;
   const personalSpaces = ownSpace?.listed ? [ownSpace.space] : [];
@@ -3037,10 +3041,7 @@ function SpaceStoryRouteBody({
     ? ownSpace
       ? session.personalNamespace
       : {
-          id:
-            session.personalNamespace.slug === personalId
-              ? session.personalNamespace.id
-              : `ns-personal-${signedIn ? signedIn.access.id : personalId}`,
+          id: ownerNamespaceId,
           name: personalId,
           initial: viewer.initial,
           href: personalHref,
@@ -3579,7 +3580,8 @@ function SpaceStoryRouteBody({
                     id: `${request.id}:${String(held.until)}`,
                     text: "Answered " + held.outcome.answer,
                     onUndo: ({ namespaceId }) => {
-                      if (namespaceId !== world.org.slug) return false;
+                      if (namespaceId !== sharedFrame.namespace.id)
+                        return false;
                       return updateRequest(request).kind === "undone";
                     },
                   },
@@ -3589,7 +3591,7 @@ function SpaceStoryRouteBody({
         }),
       ),
       onAnswer: (request, answer, _hold, optionId, scope) => {
-        if (scope.namespaceId !== world.org.slug) return false;
+        if (scope.namespaceId !== sharedFrame.namespace.id) return false;
         const result = updateRequest(
           request,
           { verb: "Answered", answer },

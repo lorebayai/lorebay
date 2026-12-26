@@ -1,6 +1,15 @@
 "use client";
 
-import { createToaster, ToastRegion } from "@lorebay/ui/toast";
+import {
+  createToaster,
+  Toast,
+  ToastAction,
+  ToastClose,
+  ToastProgress,
+  ToastRegion,
+  ToastTitle,
+} from "@lorebay/ui/toast";
+import type { Translate } from "@lorebay/ui/messages";
 import {
   useCallback,
   useEffect,
@@ -24,6 +33,11 @@ import type { OverviewClientProps } from "./overview-client";
 import { useJoinControl } from "./use-join-control";
 import { useReadOnReturn } from "./use-read-on-return";
 import css from "./use-setup-card.module.css";
+
+function LiveToastMessage({ render }: { render: (t: Translate) => ReactNode }) {
+  const t = useTranslations();
+  return render(t);
+}
 
 /** The Overview's Get started card, with the connect steps and messages that outlive it. */
 export function useSetupCard(
@@ -69,11 +83,18 @@ export function useSetupCard(
   }, [layout]);
 
   const say = useCallback(
-    (message: ReactNode, undo?: () => void) => {
+    (
+      message: ReactNode | ((translate: Translate) => ReactNode),
+      undo?: () => void,
+    ) => {
       if (left.current) return;
       toaster.dismiss();
       toaster(
-        message,
+        typeof message === "function" ? (
+          <LiveToastMessage render={message} />
+        ) : (
+          message
+        ),
         undo && {
           action: {
             label: t("web.spaceOverview.setupCard.undo"),
@@ -93,11 +114,12 @@ export function useSetupCard(
     if (inFlight.current) return;
     inFlight.current = true;
     const undo = () => void write(forEveryone, false);
-    const unanswered = !hidden
-      ? t("web.spaceOverview.setupCard.showFailed")
-      : forEveryone
-        ? dismissFailed(t)
-        : t("web.spaceOverview.setupCard.hideFailed");
+    const unanswered = (translate: Translate) =>
+      !hidden
+        ? translate("web.spaceOverview.setupCard.showFailed")
+        : forEveryone
+          ? dismissFailed(translate)
+          : translate("web.spaceOverview.setupCard.hideFailed");
     setWriting(true);
     let result;
     try {
@@ -119,7 +141,10 @@ export function useSetupCard(
     }
     if (left.current) return;
     if (!result.ok) {
-      say(refusalText(t, result) ?? unanswered, hidden ? undefined : undo);
+      say(
+        (translate) => refusalText(translate, result) ?? unanswered(translate),
+        hidden ? undefined : undo,
+      );
       return;
     }
     // A read may have landed during the write, so the answer stands over the newest one.
@@ -130,10 +155,11 @@ export function useSetupCard(
     if (forEveryone) {
       if (result.value.dismissed)
         say(
-          t.rich("web.spaceOverview.setupCard.dismissed", {
-            space: space.name,
-            v: (chunks) => <bdi>{chunks}</bdi>,
-          }),
+          (translate) =>
+            translate.rich("web.spaceOverview.setupCard.dismissed", {
+              space: space.name,
+              v: (chunks) => <bdi>{chunks}</bdi>,
+            }),
           undo,
         );
       return;
@@ -144,7 +170,7 @@ export function useSetupCard(
       !result.value.dismissed &&
       !latest.current.setup_card?.agent?.here
     )
-      say(t("web.spaceOverview.setupCard.hidden"), undo);
+      say((translate) => translate("web.spaceOverview.setupCard.hidden"), undo);
   }
 
   const [stepsOpen, setStepsOpen] = useState(false);
@@ -184,8 +210,8 @@ export function useSetupCard(
   const drawnBefore = useRef(false);
   useEffect(() => {
     if (drawnBefore.current && joined !== undefined)
-      say(
-        t.rich("web.spaceOverview.setupCard.joined", {
+      say((translate) =>
+        translate.rich("web.spaceOverview.setupCard.joined", {
           agent: joined,
           space: space.name,
           aName: (chunks) => <bdi>{chunks}</bdi>,
@@ -253,7 +279,18 @@ export function useSetupCard(
           />
         )}
       </OverlayPresence>
-      <ToastRegion toaster={toaster} maxVisible={1} className={css.region} />
+      <ToastRegion toaster={toaster} maxVisible={1} className={css.region}>
+        {(item) => (
+          <Toast>
+            <ToastTitle />
+            {item.action && (
+              <ToastAction>{t("web.spaceOverview.setupCard.undo")}</ToastAction>
+            )}
+            {item.dismissible !== false && <ToastClose />}
+            <ToastProgress />
+          </Toast>
+        )}
+      </ToastRegion>
     </>
   );
 

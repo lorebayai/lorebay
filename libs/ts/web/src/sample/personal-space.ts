@@ -7,8 +7,16 @@ import { requiredFixture } from "./required-fixture";
 import { initialMemberState, type MemberState } from "./space-access";
 import type { SpaceData } from "./space-settings-story";
 
+export function personalNamespaceId(ownerId: string): string {
+  return `ns-personal-${ownerId}`;
+}
+
+export const defaultPersonalOwnerId =
+  world.people.find(({ email }) => email === world.me.email)?.id ??
+  world.me.personal;
+
 export const personalSpaceNamespace = {
-  id: "ns-personal-me",
+  id: personalNamespaceId(defaultPersonalOwnerId),
   name: `${world.me.name}'s org`,
   person: world.me.name,
   initial: world.me.initial,

@@ -695,9 +695,7 @@ function HomeScenario({
         mountedFrame.onNavigate,
         linked ? linked.writable : !data.viewer,
       )}
-      namespaceId={
-        matchRoute(me.frame.namespace.href)?.params.namespace ?? world.org.slug
-      }
+      namespaceId={me.frame.namespace.id}
       frame={mountedFrame}
       phone={phone}
       mode={mode}
@@ -887,7 +885,7 @@ function HomeScenario({
                     id: `${id}:${String(held.until)}`,
                     text: `Answered ${held.label}`,
                     onUndo: ({ namespaceId }) => {
-                      if (namespaceId !== world.org.slug) return false;
+                      if (namespaceId !== me.frame.namespace.id) return false;
                       setDecisions((prior) => ({
                         ...prior,
                         held: without(prior.held, id),

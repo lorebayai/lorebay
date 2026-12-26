@@ -423,15 +423,29 @@ const home = {
   children: <PageHeader title="Home" />,
 } satisfies FrameStoryProps;
 
+function visibleArea(root: HTMLElement, area: string): HTMLElement {
+  const candidates = Array.from(
+    root.querySelectorAll<HTMLElement>(`[data-area="${area}"]`),
+  );
+  const visible = candidates.find((el) => {
+    const style = root.ownerDocument.defaultView?.getComputedStyle(el);
+    return (
+      style?.display !== "none" &&
+      style?.visibility !== "hidden" &&
+      el.getBoundingClientRect().width > 0
+    );
+  });
+  if (!visible) throw new Error(`Visible [data-area="${area}"] not found`);
+  return visible;
+}
+
 export const MeOnAPhone: Story = {
   name: "Me on a phone",
   args: { ...home, phone: true, helpEmail: sampleHelpEmail },
   globals: phone,
   play: async ({ canvasElement, userEvent }) => {
     const page = within(canvasElement.ownerDocument.body);
-    const me = canvasElement.querySelector<HTMLElement>('[data-area="me"]');
-    if (!me) throw new Error("Me tab not found");
-    await userEvent.click(me);
+    await userEvent.click(visibleArea(canvasElement, "me"));
     await expect(await page.findByRole("dialog")).toBeVisible();
   },
 };
@@ -623,9 +637,7 @@ function retainedStory(name: string, base: string): Story {
     render: () => <RetainedNavigation base={base} />,
     play: async ({ canvas, canvasElement, userEvent }) => {
       const document = canvasElement.ownerDocument;
-      const home =
-        canvasElement.querySelector<HTMLElement>('[data-area="home"]');
-      if (!home) throw new Error("Home link not found");
+      const home = visibleArea(canvasElement, "home");
       await expect(home).toHaveAttribute("href", basedRouteHref(base, "home"));
       await userEvent.click(home);
       await expect(
@@ -633,11 +645,7 @@ function retainedStory(name: string, base: string): Story {
       ).toHaveTextContent(/^\/home$/u);
 
       const page = within(document.body);
-      const search = canvasElement.querySelector<HTMLElement>(
-        '[data-area="search"]',
-      );
-      if (!search) throw new Error("Search button not found");
-      await userEvent.click(search);
+      await userEvent.click(visibleArea(canvasElement, "search"));
       const query = await page.findByRole("combobox");
       await userEvent.type(query, "T-89");
       await userEvent.click(await page.findByRole("option", { name: /T-89/u }));
@@ -826,9 +834,10 @@ export const OrganizationNamespaceRail: Story = {
     await expect(
       canvas.getByText(world.org.name, { exact: true }),
     ).toBeVisible();
-    const home = canvasElement.querySelector<HTMLElement>('[data-area="home"]');
-    if (!home) throw new Error("Home link not found");
-    await expect(home).toHaveAttribute("href", routePath("home"));
+    await expect(visibleArea(canvasElement, "home")).toHaveAttribute(
+      "href",
+      routePath("home"),
+    );
   },
 };
 
