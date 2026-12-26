@@ -161,9 +161,9 @@ means with `claim_task`, even when another person or agent planned it. For a
 `claim_task` (returning `attempt` and `return_reason`). If none matches, or
 several look alike, ask the person; don't guess. Before continuing any task,
 read it with `get_task_outline` (every part before acting, and any omitted
-chapter you need). Read your own task with `get_task_outline` too before you
-say where things stand or what is left, or repeat a date, price or decision
-others can change.
+chapter you need). Read your own task with `get_task_outline` and your requests
+with `list_requests` too, not the chat, before you say where things stand or what
+is left, or repeat a date, price or decision others can change.
 
 - **A task you hold:** continue while it is `working` or `waiting`; resume
   from `waiting` when the person answers.
