@@ -10,6 +10,7 @@ use serde_json::json;
 use uuid::Uuid;
 
 use super::key::{ItemRef, KeyKind};
+use super::person_request_apply::keep_channel;
 use super::person_request_events::request_event_metadata;
 use super::person_requests::{is_asking_agent, person_request_result, unknown_request};
 use super::request_arrivals::queue_withdrawal;
@@ -973,6 +974,7 @@ async fn close_request(
         .filter(|_| !whole);
     let mut model = parent.into_active_model();
     model.decision_id = Set(decision.and_then(|child| child.decision_id));
+    keep_channel(&mut model, decision);
     model.status = Set(if decision.is_some() {
         "resolved"
     } else {

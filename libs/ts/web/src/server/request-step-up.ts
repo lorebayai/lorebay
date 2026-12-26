@@ -15,6 +15,10 @@ import { readKnowledgeBatch } from "../next/pages/knowledge-batch";
 import { inboxAddress } from "../next/pages/notice-namespace";
 import { isReleased } from "../capabilities";
 import { routePath } from "../routes";
+import {
+  allowedRouteHref,
+  type RouteNavigation,
+} from "../shell/route-navigation";
 import { initials } from "../views/people/members/model";
 import type {
   RuleStepUpAsker,
@@ -35,33 +39,6 @@ export type { RuleStepUpModel } from "../views/spaces/requests/step-up/rule-step
 
 const hasOp = (ops: readonly { operation: string }[], name: string) =>
   ops.some((decision) => decision.operation === name);
-
-function latestDecidedProposalId(
-  proposals: readonly RequestKnowledgeProposal[],
-): string | undefined {
-  let latestPersonMs = -Infinity;
-  let latestOtherMs = -Infinity;
-  let winner: string | undefined;
-  let tied = false;
-  for (const proposal of proposals) {
-    if (!proposal.decided_at) continue;
-    const ms = Date.parse(proposal.decided_at);
-    if (!Number.isFinite(ms)) continue;
-    // A later stale/withdrawn close leaves request.resolution.channel unset, which reads as CLI.
-    if (proposal.status === "stale" || proposal.status === "withdrawn") {
-      if (ms > latestOtherMs) latestOtherMs = ms;
-      continue;
-    }
-    if (ms > latestPersonMs) {
-      latestPersonMs = ms;
-      winner = proposal.id;
-      tied = false;
-    } else if (ms === latestPersonMs) {
-      tied = true;
-    }
-  }
-  return tied || latestOtherMs > latestPersonMs ? undefined : winner;
-}
 
 function askerOf(request: PersonRequestDetail): RuleStepUpAsker {
   const asker = request.asker;
@@ -152,6 +129,33 @@ function requestAsTitle(proposal: RequestKnowledgeProposal): string {
   return newName || proposedPath || proposal.target.title;
 }
 
+function proposalEntryHref(
+  entry: { short_link?: string | null; path: string | null },
+  navigation: RouteNavigation,
+  space: { id: string; slug: string },
+  namespace: string,
+) {
+  if (!entry.short_link) return null;
+  const base = host.bases.web;
+  const access = { spaceId: space.id };
+  const short = allowedRouteHref(
+    base,
+    navigation,
+    entry.short_link,
+    "knowledge_link",
+    access,
+  );
+  if (short || !entry.path) return short ?? null;
+  const direct = routePath("knowledge", {
+    namespace,
+    space: space.slug,
+    path: entry.path,
+  });
+  return (
+    allowedRouteHref(base, navigation, direct, "knowledge", access) ?? null
+  );
+}
+
 export async function readRuleStepUp(
   token: string,
   options: { allowClosed?: boolean; shown?: readonly string[] } = {},
@@ -214,6 +218,13 @@ export async function readRuleStepUp(
       lead: space.role === "owner" || space.role === "admin",
     },
   ];
+  const navigation = {
+    released,
+    namespace: resolved.namespaceSlug,
+    permissions: record.permissions,
+    restrictedTo,
+    spaces,
+  };
   const batch = hasPendingRules
     ? await readKnowledgeBatch(
         resolved.namespaceId,
@@ -244,7 +255,6 @@ export async function readRuleStepUp(
     request.status === "resolved" ||
     request.status === "approved" ||
     request.status === "rejected";
-  const latestDecidedId = latestDecidedProposalId(request.proposals);
   const fmt = formats(locale, timeZone);
   const ageMinutes = Math.max(
     0,
@@ -275,20 +285,6 @@ export async function readRuleStepUp(
         review.complete &&
         hasOp(item.decisions, "approve_knowledge") &&
         stepUpApprove(item.id, item.hash);
-      const proposal =
-        review.before && review.entry.path
-          ? {
-              ...review,
-              entry: {
-                ...review.entry,
-                short_link: routePath("knowledge", {
-                  namespace: resolved.namespaceSlug,
-                  space: space.slug,
-                  path: review.entry.path,
-                }),
-              },
-            }
-          : review;
       return {
         kind: "open",
         id: item.id,
@@ -300,15 +296,26 @@ export async function readRuleStepUp(
         isReversal,
         canApprove,
         canDecline,
-        proposal,
+        proposal: {
+          ...review,
+          entry: {
+            ...review.entry,
+            short_link: proposalEntryHref(
+              review.entry,
+              navigation,
+              space,
+              resolved.namespaceSlug,
+            ),
+          },
+        },
       };
     }
 
     const channel =
       requestResolved &&
-      request.resolution &&
-      latestDecidedId === item.id &&
-      (!request.resolution.by || request.resolution.by.name === item.decided_by)
+      item.status !== "stale" &&
+      item.status !== "withdrawn" &&
+      request.resolution?.bound.proposal === item.id
         ? request.resolution.channel
         : undefined;
     return {

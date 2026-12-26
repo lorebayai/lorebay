@@ -54,6 +54,14 @@ pub struct Model {
     #[sea_orm(column_type = "Text", nullable)]
     pub reject_reason: Option<String>,
     pub created_at: DateTimeWithTimeZone,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub decision_hash: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub decided_channel: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub decided_device: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub decided_tool: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

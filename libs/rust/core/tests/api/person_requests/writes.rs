@@ -35,9 +35,9 @@ use uuid::Uuid;
 use super::super::catch_up::{index_change_at, read_seen, seen_at, space_counts};
 use super::super::events::{WAIT, eventually};
 use super::super::helpers::{
-    Fixture, Gates, Pause, Records, RefuseRead, SPACE, admit_agent, change_space_member_role,
-    complete, page, put, register, target, wait_for_database_lock_waiters, wait_for_events,
-    with_postgres, with_sqlite,
+    Fixture, Gates, Pause, Records, RefuseRead, SPACE, admit_agent, browser,
+    change_space_member_role, complete, page, put, register, target,
+    wait_for_database_lock_waiters, wait_for_events, with_postgres, with_sqlite,
 };
 use super::super::task_claims::StepClock;
 use crate::space_hold::hold_for_review;
@@ -2552,11 +2552,25 @@ async fn withdrawal_paths(fixture: &Fixture, decider: &Caller) -> anyhow::Result
             "validation.failed"
         );
         if decide_first {
-            decide(fixture, decider, &ids[1]).await?;
+            decide(fixture, &browser(decider), &ids[1]).await?;
         } else {
             withdraw(&fixture.agent, Some(&ids[1])).await?;
         }
         let closed = withdraw(&fixture.agent, Some(&ids[2])).await?;
+        if decide_first {
+            let resolution = closed.details.resolution.as_ref().unwrap();
+            assert_eq!(resolution.channel_code.as_deref(), Some("web"));
+            let child = closed
+                .details
+                .proposals
+                .iter()
+                .find(|child| child.id == ids[1])
+                .unwrap();
+            assert_eq!(
+                serde_json::to_value(&resolution.bound)?,
+                json!({"proposal": ids[1], "hash": child.hash}),
+            );
+        }
         assert_eq!(
             closed.details.status,
             if decide_first {

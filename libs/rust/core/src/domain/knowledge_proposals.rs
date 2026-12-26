@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
 use lorebay_http::ApiTime;
@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use super::agent_names::agent_names_for_caller;
 use super::key::{ItemRef, KeyKind, format_key};
-use super::knowledge::display_name_or_derived;
+use super::knowledge::{display_name_or_derived, readable_entries};
 use super::knowledge_diff::{
     KnowledgeProposalBefore, find_content_version, proposal_before,
     proposal_difference_within_budget,
@@ -27,7 +27,7 @@ use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::people::people_names;
 use super::person_request_list::{proposal_decision, proposal_outdated};
 use super::request_decide::live_database_now;
-use super::short_links::request_short_link;
+use super::short_links::{LinkKind, request_short_link, short_link};
 use super::space_access::{READ_ROLES, SpaceRole, check_space};
 use super::stored::{require_stored_id, wire_time};
 use crate::entity::{
@@ -415,6 +415,7 @@ struct PendingGroup {
 struct HydrateLookups {
     proposals: HashMap<Uuid, proposal::Model>,
     entries: HashMap<Uuid, entry::Model>,
+    linkable_entries: HashSet<Uuid>,
     versions: Vec<version::Model>,
     folders: HashMap<String, Vec<PublishedFolderEntryRow>>,
     people: HashMap<String, String>,
@@ -906,6 +907,7 @@ async fn load_lookups(
         .into_iter()
         .map(|model| (model.id, model))
         .collect();
+    let linkable_entries = review_entry_links((transaction, state), caller, &entries).await?;
     let pairs = collect_version_pairs(&proposals, &entries);
     let versions = KnowledgeVersionRepository::builder()
         .connection(transaction)
@@ -928,6 +930,7 @@ async fn load_lookups(
         held,
         proposals,
         entries,
+        linkable_entries,
         versions,
         folders: group_folder_rows(folder_rows),
         people,
@@ -935,6 +938,32 @@ async fn load_lookups(
         marks,
         current_rule_chars,
     })
+}
+
+async fn review_entry_links(
+    (transaction, state): (&DatabaseTransaction, &LibraryState),
+    caller: &Caller,
+    entries: &HashMap<Uuid, entry::Model>,
+) -> anyhow::Result<HashSet<Uuid>> {
+    if !state
+        .settings()
+        .released
+        .contains(crate::SHORT_LINKS_SURFACE)
+    {
+        return Ok(HashSet::new());
+    }
+    let live_entries = entries
+        .values()
+        .filter(|entry| entry.deleted_at.is_none())
+        .cloned()
+        .collect();
+    Ok(
+        readable_entries(state, transaction, Some(caller), live_entries)
+            .await?
+            .into_iter()
+            .map(|entry| entry.id)
+            .collect(),
+    )
 }
 
 fn collect_version_pairs(
@@ -1179,7 +1208,7 @@ fn build_review(
         proposed_by: build_proposer(child, lookups, reverses)?,
         decisions: build_decisions(child, &hash, rights, lookups.held, reverses),
     };
-    assemble_review(row, child, entry, (parts, settings))
+    assemble_review(row, child, entry, parts, (settings, lookups))
 }
 
 // Approving a reversal that no longer fits is refused, and it never reads as out of date.
@@ -1223,7 +1252,8 @@ fn assemble_review(
     row: &ClassifiedRow,
     child: &proposal::Model,
     entry: &entry::Model,
-    (parts, settings): (ReviewParts, &LibrarySettings),
+    parts: ReviewParts,
+    (settings, lookups): (&LibrarySettings, &HydrateLookups),
 ) -> Result<KnowledgeProposalReview, PersonRequestError> {
     Ok(KnowledgeProposalReview {
         id: child.id.to_string(),
@@ -1233,16 +1263,10 @@ fn assemble_review(
             id: entry.id.to_string(),
             key: format_key(KeyKind::Knowledge, entry.number),
             path: entry.path.clone(),
-            short_link: entry
-                .deleted_at
-                .is_none()
-                .then(|| {
-                    super::short_links::short_link(
-                        settings,
-                        super::short_links::LinkKind::Knowledge,
-                        &entry.link_token,
-                    )
-                })
+            short_link: lookups
+                .linkable_entries
+                .contains(&entry.id)
+                .then(|| short_link(settings, LinkKind::Knowledge, &entry.link_token))
                 .flatten(),
         },
         proposed_by: parts.proposed_by,

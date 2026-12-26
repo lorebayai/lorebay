@@ -2,11 +2,12 @@ use lorebay_core::{
     Caller, CreatedTask, DisplayNameChange, Event, KnowledgeChanges, KnowledgeEntryState,
     KnowledgeInputError, KnowledgeProposalFilters, KnowledgeTarget, KnowledgeWriteOutcome,
     LibraryState, NewKnowledgeEntry, PageOptions, PersonRequestContent, PersonRequestFilters,
-    PersonRequestRevision, PersonRequestSource, SpaceRole, SubmittedPersonRequest, TaskSettings,
-    TaskTitle, TenantKind, VersionedKnowledgeTarget, change_knowledge_entry, change_lapsed_claims,
-    claim_task, create_knowledge_entry, delete_knowledge_entry, delete_tenant,
-    list_knowledge_proposals, list_person_requests, plan_task, read_knowledge_entry,
-    revise_person_request, submit_person_request, submit_person_requests,
+    PersonRequestRevision, PersonRequestSource, PersonRequestStatus, SpaceRole,
+    SubmittedPersonRequest, TaskSettings, TaskTitle, TenantKind, VersionedKnowledgeTarget,
+    change_knowledge_entry, change_lapsed_claims, claim_task, create_knowledge_entry,
+    delete_knowledge_entry, delete_tenant, list_knowledge_proposals, list_person_requests,
+    plan_task, read_knowledge_entry, read_person_request, revise_person_request,
+    submit_person_request, submit_person_requests,
 };
 use sea_orm::sea_query::{Alias, Expr, Query};
 use sea_orm::{ConnectionTrait, DbBackend, ExprTrait, Statement};
@@ -16,9 +17,10 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 use uuid::Uuid;
 
+use super::super::declined_duplicates::RefuseReadTarget;
 use super::super::helpers::{
-    Fixture, Gates, SPACE, TENANT_ID, browser, new_task, target, wait_for_events, with_postgres,
-    with_sqlite,
+    Fixture, Gates, SPACE, TENANT_ID, browser, new_task, page, target, wait_for_events,
+    with_postgres, with_sqlite,
 };
 use super::super::task_claims::StepClock;
 use super::relays::decline;
@@ -76,6 +78,46 @@ async fn assert_change_waiting(fixture: &Fixture) -> anyhow::Result<()> {
     let target = KnowledgeTarget::new(None, Some(key))?;
     let entry = read_knowledge_entry(&fixture.state, &fixture.person, SPACE, target).await?;
     assert_eq!(entry.state, KnowledgeEntryState::ChangeWaiting);
+    Ok(())
+}
+
+#[tokio::test]
+async fn list_knowledge_proposals_omits_link_when_entry_read_is_refused() {
+    with_postgres(async |fixture| assert_entry_link_access(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| assert_entry_link_access(fixture).await.unwrap()).await;
+}
+
+async fn assert_entry_link_access(fixture: &Fixture) -> anyhow::Result<()> {
+    let (_, key) = waiting_change(fixture).await?;
+    let entry = read_knowledge_entry(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        KnowledgeTarget::new(None, Some(key))?,
+    )
+    .await?;
+    let denied = fixture.state_with(Gates {
+        caller_policy: Some(Arc::new(RefuseReadTarget {
+            operation: "get_knowledge",
+            target: entry.id.clone(),
+            agent_only: false,
+        })),
+        ..Gates::default()
+    });
+    let link = async |state: &LibraryState| -> anyhow::Result<Option<String>> {
+        let page = list_knowledge_proposals(
+            state,
+            &fixture.person,
+            SPACE,
+            page(),
+            KnowledgeProposalFilters::default(),
+        )
+        .await?;
+        Ok(page.page.items[0].proposals[0].entry.short_link.clone())
+    };
+    assert!(entry.short_link.is_some());
+    assert_eq!(link(&fixture.state).await?, entry.short_link);
+    assert_eq!(link(&denied).await?, None);
     Ok(())
 }
 
@@ -285,6 +327,79 @@ async fn assert_proposer_told_once(fixture: &Fixture) -> anyhow::Result<()> {
         })
         .collect();
     assert_eq!(told, [(vec![Uuid::parse_str(&bob.person_id)?], Some(key))]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn delete_knowledge_entry_keeps_web_channel_when_last_change_goes_stale() {
+    with_postgres(async |fixture| assert_stale_close_channel(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| assert_stale_close_channel(fixture).await.unwrap()).await;
+}
+
+async fn assert_stale_close_channel(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let task = fixture.task("Improve both guides").await;
+    let mut entries = Vec::new();
+    for name in ["First guide", "Second guide"] {
+        let created = fixture
+            .state
+            .run_write(async |write| {
+                create_knowledge_entry(write, &fixture.person, SPACE, new_entry(name)?).await
+            })
+            .await?;
+        entries.push(direct_entry(created)?.entry);
+    }
+    let changes = entries
+        .iter()
+        .map(|entry| summary_change(&entry.key, "Revised summary"))
+        .collect::<Result<Vec<_>, _>>()?;
+    let submitted = fixture
+        .state
+        .run_write(async |write| {
+            submit_person_requests(
+                write,
+                &fixture.agent,
+                PersonRequestSource::Task(target(&task)),
+                changes,
+            )
+            .await
+        })
+        .await?;
+    let batch = &submitted[0];
+    let request = &batch.person_request.details.id;
+    let first = batch
+        .person_request
+        .details
+        .proposals
+        .iter()
+        .find(|child| child.target.id == entries[0].id)
+        .unwrap();
+    decide(fixture, &browser(&fixture.person), &first.id).await?;
+    let entry = &entries[1];
+    let removal = VersionedKnowledgeTarget::new(
+        KnowledgeTarget::new(None, Some(entry.id.clone()))?,
+        entry.version.unwrap(),
+    )?;
+    fixture
+        .state
+        .run_write(async |write| {
+            delete_knowledge_entry(write, &fixture.person, SPACE, removal).await
+        })
+        .await?;
+    let closed = read_person_request(&fixture.state, &fixture.person, SPACE, request)
+        .await?
+        .details;
+    assert_eq!(closed.status, PersonRequestStatus::Resolved);
+    let stale = closed
+        .proposals
+        .iter()
+        .find(|child| child.target.id == entry.id)
+        .unwrap();
+    assert_eq!(stale.status, PersonRequestStatus::Stale);
+    assert_eq!(
+        closed.resolution.unwrap().channel_code.as_deref(),
+        Some("web")
+    );
     Ok(())
 }
 

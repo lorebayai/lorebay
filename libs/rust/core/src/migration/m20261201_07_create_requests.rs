@@ -434,6 +434,7 @@ fn knowledge_proposal() -> TableCreateStatement {
         .col(text_null(SpaceKnowledgeProposal::RejectReason))
         .col(timestamp_with_time_zone(SpaceKnowledgeProposal::CreatedAt))
         .to_owned();
+    knowledge_proposal_decision_columns(&mut table);
     knowledge_proposal_decline_checks(&mut table);
     knowledge_proposal_checks(&mut table);
     knowledge_proposal_foreign_keys(&mut table);
@@ -1629,6 +1630,28 @@ fn arrival_ack() -> TableCreateStatement {
                 .on_delete(ForeignKeyAction::NoAction),
         )
         .to_owned()
+}
+
+fn knowledge_proposal_decision_columns(table: &mut TableCreateStatement) {
+    use SpaceKnowledgeProposal as Proposal;
+
+    table
+        .col(text_null(Proposal::DecisionHash))
+        .col(text_null(Proposal::DecidedChannel))
+        .check((
+            "space_knowledge_proposal_decided_channel_check",
+            Expr::col(Proposal::DecidedChannel).is_in(["web", "cli", "relay", "step_up"]),
+        ))
+        .col(text_null(Proposal::DecidedDevice))
+        .check((
+            "space_knowledge_proposal_decided_device_check",
+            length(Proposal::DecidedDevice).between(1, INDEXED_LINE_CEILING),
+        ))
+        .col(text_null(Proposal::DecidedTool))
+        .check((
+            "space_knowledge_proposal_decided_tool_check",
+            length(Proposal::DecidedTool).between(1, INDEXED_LINE_CEILING),
+        ));
 }
 
 fn knowledge_proposal_decline_checks(table: &mut TableCreateStatement) {
