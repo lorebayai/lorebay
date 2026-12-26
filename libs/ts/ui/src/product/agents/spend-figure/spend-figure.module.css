@@ -87,7 +87,7 @@
   font: var(--type-body-xs);
 }
 
-.subscription {
+.dailySpendUnavailable {
   color: var(--color-on-surface-muted);
   font: var(--type-body-sm);
   text-align: end;
@@ -229,7 +229,7 @@
   --bar-plot-height: var(--spend-figure-chart-height);
 }
 
-.subscriptionStat {
+.dailySpendUnavailableStat {
   color: var(--color-on-surface-muted);
   font: var(--type-lead);
 }

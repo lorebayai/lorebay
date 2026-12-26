@@ -18,8 +18,8 @@ use uuid::Uuid;
 
 use super::delivery::{TEST_ADDRESS, declaration, delivery_when, email_consumer};
 use super::helpers::{
-    CapturingNotifier, TestClock, TestDatabase, append_positioned, run_worker, seed_tenant_people,
-    until, with_database, worker_settings,
+    CapturingNotifier, TestClock, TestDatabase, append_positioned, named, run_worker,
+    seed_tenant_people, until, with_database, worker_settings,
 };
 use super::pipeline::{Directory, commit_part, fan_out};
 use super::retention::{sweep, sweep_ages};
@@ -621,7 +621,7 @@ fn relay_facts(agent: &str, decision: &str) -> Result<CurrentNotification> {
     };
     Ok(CurrentNotification::Ready(NotificationFacts {
         comment: None,
-        names: [(agent_id, agent.into()), (space_id, "Annual plans".into())]
+        names: [(agent_id, named(agent)), (space_id, named("Annual plans"))]
             .into_iter()
             .collect(),
         relay_decision: Some(Box::new(decision)),

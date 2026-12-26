@@ -37,7 +37,12 @@ export default meta;
 type Story = StoryObj;
 
 const phone = { viewport: { value: "phone", isRotated: false } };
-const { rows, departure } = registryScenario;
+const { departure } = registryScenario;
+const rows = registryScenario.rows.map(({ activity, ...agent }) => ({
+  ...agent,
+  ...activity,
+  disconnected: activity.disconnected,
+}));
 const selectedIds = departure.agents.map(({ id }) => id);
 const settingsTitle = `${world.org.name} settings`;
 
@@ -59,9 +64,9 @@ const manyAgents = {
 
 type RegistryStoryRow = (typeof rows)[number];
 
-function stateLabel({ status, disconnected }: RegistryStoryRow) {
+function stateLabel({ status, state, disconnected }: RegistryStoryRow) {
   if (disconnected) return "Disconnected";
-  if (status.startsWith("Idle")) return "Idle";
+  if (state.kind === "idle") return "Idle";
   return status;
 }
 
@@ -123,7 +128,7 @@ function RegistryExample({ state }: { state?: "selected" | "disconnected" }) {
 
   const agents = rows.map((agent) =>
     disconnected && selectedIds.includes(agent.id)
-      ? { ...agent, disconnected: { by: "you" } }
+      ? { ...agent, disconnected: {} }
       : agent,
   );
   const visible = agents.filter(
@@ -372,8 +377,8 @@ function PolicyHistoryExample() {
         agent={{
           ...agent,
           name: world.worstCase.longNonLatinName,
-          status: "Approved",
-          seen: "just now",
+          state: { kind: "approved" },
+          seen: { minutes: 0 },
         }}
         view="history"
         open={open}
@@ -397,9 +402,9 @@ export const PaneIdentity: Story = {
         agent={{ letter: "Q", harness: "codex" }}
         variant="pane"
       />
-      <RegistryAgentStatus status="Working" />
-      <RegistryAgentStatus status="Waiting for OK" />
-      <RegistryAgentStatus status="Disconnected" />
+      <RegistryAgentStatus state="working" status="Working" />
+      <RegistryAgentStatus state="waiting" status="Waiting for OK" />
+      <RegistryAgentStatus state="disconnected" status="Disconnected" />
     </main>
   ),
 };

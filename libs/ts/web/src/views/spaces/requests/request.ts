@@ -14,6 +14,7 @@ export type Target = {
   title: string;
   href?: string;
   objectKey?: string;
+  goalId?: string;
   /** Set for a Question or an Approval asked with no task or goal; `title` is then its asker's line. */
   spaceOnly?: true;
 };

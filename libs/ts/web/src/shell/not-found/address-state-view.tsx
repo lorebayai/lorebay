@@ -20,6 +20,8 @@ export type AddressStateViewProps =
       onBack?: () => void;
       backHref?: string;
       onNavigate?: (href: string) => void;
+      /** What happened, under the title of a page outside the app frame. */
+      note?: string;
     }
   | ({
       state: "error" | "offline";
@@ -145,6 +147,9 @@ export function AddressStateView(props: AddressStateViewProps) {
             <Logo size={props.outside === "decision" ? "lg" : undefined} />
           }
           trust={<Seal pose="not-found" size="moment" />}
+          description={
+            props.note && <FocusedPageLead>{props.note}</FocusedPageLead>
+          }
           primaryAction={back("lg")}
           actionLayout="stack"
         />

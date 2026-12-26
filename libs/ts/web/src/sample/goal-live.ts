@@ -8,7 +8,7 @@ import {
 import type { GoalListGoal } from "../views/spaces/goals/goals-list/goals-list-model";
 import { historyEventId, historySample } from "./spaces-shared";
 import { count, type RoadActor } from "@lorebay/ui/goal-live-road";
-import { standingPeriodWords } from "../views/spaces/goals/goal-page/goal-model";
+import { standingPeriodWords } from "./goal";
 import type {
   GoalLiveViewProps,
   StandingLive,
@@ -53,16 +53,23 @@ function scopeChapter(chapter: Chapter, spaceId: string): ScopedChapter {
   };
 }
 
-function scopeScene(scene: SampleScene): PublishedScene {
+function scopeScene(scene: SampleScene, goalId?: string): PublishedScene {
   const match = matchRoute(new URL(scene.goalHref, sampleBases.web).pathname);
   const spaceId = fixture(match?.params.space);
-  const id = fixture(scene.key);
+  const id = goalId ?? fixture(scene.key);
   const readerId = person(scene.reader)?.id ?? scene.reader;
+  const rebind = (ask: Ask): Ask => ({ ...ask, goalId: id });
   return {
     ...scene,
     id,
     readerId,
     spaceId,
+    asks: scene.asks.map(rebind),
+    otherAsks: scene.otherAsks?.map(rebind),
+    confirmation: scene.confirmation && {
+      ...scene.confirmation,
+      request: scene.confirmation.request && rebind(scene.confirmation.request),
+    },
     chapters: scene.chapters.map((chapter) => scopeChapter(chapter, spaceId)),
   };
 }
@@ -3364,7 +3371,8 @@ export function goalConfirmationRecord(goal: GoalListGoal) {
     goal.finished ||
     request?.kind !== "confirm" ||
     request.spaceId !== goal.spaceId ||
-    request.goalKey !== goal.key
+    request.goalKey !== goal.key ||
+    (request.goalId !== undefined && request.goalId !== goal.id)
   )
     return;
   const evidence = request.confirmation;
@@ -3516,7 +3524,7 @@ export function addressedGoalLive(
     }));
   if (research || customerStories) {
     const scene: SampleScene = {
-      id: goal.key,
+      id: goal.id,
       key: goal.key,
       goal: goal.title,
       goalHref: goal.href,
@@ -3556,16 +3564,27 @@ export function addressedGoalLive(
       asks: [],
       steps: [],
     };
-    return withGoalConfirmation(scopeScene(scene), goal);
+    return withGoalConfirmation(scopeScene(scene, goal.id), goal);
   }
+  const rebind = (ask: Ask): Ask => ({ ...ask, goalId: goal.id });
+  const bindScene = (scene: PublishedScene): PublishedScene => ({
+    ...scene,
+    id: goal.id,
+    asks: scene.asks.map(rebind),
+    otherAsks: scene.otherAsks?.map(rebind),
+    confirmation: scene.confirmation && {
+      ...scene.confirmation,
+      request: scene.confirmation.request && rebind(scene.confirmation.request),
+    },
+  });
   const current =
     goal.finished === "Achieved"
       ? {
-          ...goalLiveSample("finished"),
+          ...bindScene(goalLiveSample("finished")),
           why: goal.reason,
           ended: goal.finishedOn,
         }
-      : withGoalConfirmation(goalLiveSample("default"), goal);
+      : withGoalConfirmation(bindScene(goalLiveSample("default")), goal);
   const retained = ready.things.find((item) => item.id === anchor);
   return {
     ...current,

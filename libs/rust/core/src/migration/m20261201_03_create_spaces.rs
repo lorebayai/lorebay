@@ -84,7 +84,7 @@ fn short_link() -> TableCreateStatement {
         .col(text(ShortLink::Kind))
         .check((
             "short_link_kind_check",
-            Expr::col(ShortLink::Kind).is_in(["c", "g", "r", "s"]),
+            Expr::col(ShortLink::Kind).is_in(["c", "f", "g", "k", "r", "s", "t"]),
         ))
         .to_owned()
 }

@@ -1,3 +1,4 @@
+use crate::exports::browser_request;
 use crate::helpers as api_helpers;
 use crate::helpers::done_result;
 use crate::idempotency;
@@ -9,10 +10,11 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use api_helpers::{
-    DEVICE_A, NAMESPACE, Server, assert_problem, authorize_for_client, authorize_for_client_with,
-    create_password_session_for, create_password_session_ok, create_space, create_space_with_slug,
-    decode_claims, list_page, list_response, login, namespace_path, namespace_space_path, request,
-    two_people, walk, without_join_times,
+    DEVICE_A, NAMESPACE, Server, assert_problem, authorize_for, authorize_for_client,
+    authorize_for_client_with, call, create_password_session_for, create_password_session_ok,
+    create_space, create_space_with_slug, decode_claims, list_page, list_response, login,
+    namespace_path, namespace_space_path, request, two_people, two_people_with_personal_spaces,
+    walk, without_join_times,
 };
 
 fn zero_counts(people: u64, agents: u64) -> Value {
@@ -1384,4 +1386,177 @@ async fn create_space_without_slug_refuses_non_latin_name_for_person() {
     assert_eq!(problem["errors"][0]["field"], "slug");
     assert_eq!(problem["errors"][0]["code"], "required");
     server.stop().await;
+}
+
+#[tokio::test]
+async fn person_short_links_open_across_namespaces_and_hide_foreign_objects() {
+    let server = two_people_with_personal_spaces().await;
+    let alice = server.tokens().await;
+    let (task, file, entry) = seed_cross_ns_items(&server, &alice).await;
+    let alice_session = create_password_session_for(&server, "alice", DEVICE_A).await;
+    let bob = create_password_session_for(&server, "bob", DEVICE_A).await;
+    let unknown = assert_problem(
+        browser_request(
+            &server,
+            &bob,
+            Method::GET,
+            "/v1/namespaces/bob/links/zzzzzzzz",
+        )
+        .send()
+        .await
+        .unwrap(),
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await;
+    for (kind, item, id_key) in [
+        ("task", &task, "task_id"),
+        ("file", &file, "id"),
+        ("knowledge", &entry, "id"),
+    ] {
+        let token = item["short_link"]
+            .as_str()
+            .unwrap()
+            .rsplit_once('/')
+            .unwrap()
+            .1;
+        assert_cross_ns_link(
+            &server,
+            (&alice_session, &bob),
+            (kind, token, id_key, item),
+            &unknown,
+        )
+        .await;
+    }
+    server.stop().await;
+}
+
+async fn seed_cross_ns_items(server: &Server, alice: &Value) -> (Value, Value, Value) {
+    create_space(server, alice, "Team").await;
+    let agent = authorize_for(server, alice, "Link agent").await;
+    let task = call(
+        server,
+        &agent,
+        "start_task",
+        json!({"title": "Cross namespace task"}),
+    )
+    .await;
+    let file = call(
+        server,
+        &agent,
+        "upload_file",
+        json!({"task_id": task["task_id"], "name": "out.txt", "description": "Out", "content": "ok", "encoding": "utf-8"}),
+    )
+    .await;
+    let entry = request(
+        server,
+        alice,
+        Method::POST,
+        &namespace_space_path("team/knowledge"),
+        json!({"path": "Notes", "summary": "S", "content": "B"}),
+    )
+    .await
+    .json::<Value>()
+    .await
+    .unwrap();
+    (task, file, entry)
+}
+
+async fn assert_cross_ns_link(
+    server: &Server,
+    (alice_session, bob): (&Value, &Value),
+    (kind, token, id_key, item): (&str, &str, &str, &Value),
+    unknown: &Value,
+) {
+    let query = match kind {
+        "file" => "?v=1",
+        "knowledge" => "?r=1",
+        _ => "",
+    };
+    let alice_res = browser_request(
+        server,
+        alice_session,
+        Method::GET,
+        &format!("/v1/namespaces/alice/links/{token}{query}"),
+    )
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(alice_res.status(), StatusCode::OK, "{kind}");
+    let opened: Value = alice_res.json().await.unwrap();
+    assert_eq!(opened["kind"], kind);
+    assert_eq!(opened[id_key], item[id_key]);
+    assert_compare_short_link(
+        server,
+        alice_session,
+        (kind, token, query),
+        (id_key, &item[id_key]),
+        unknown,
+    )
+    .await;
+    let bob_err = assert_problem(
+        browser_request(
+            server,
+            bob,
+            Method::GET,
+            &format!("/v1/namespaces/bob/links/{token}"),
+        )
+        .send()
+        .await
+        .unwrap(),
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await;
+    assert_eq!(bob_err, *unknown, "{kind}");
+}
+
+async fn assert_compare_short_link(
+    server: &Server,
+    session: &Value,
+    (kind, token, query): (&str, &str, &str),
+    (id_key, expected_id): (&str, &Value),
+    unknown: &Value,
+) {
+    let compare_res = browser_request(
+        server,
+        session,
+        Method::GET,
+        &format!("/v1/namespaces/alice/links/{token}?compare=1..2"),
+    )
+    .send()
+    .await
+    .unwrap();
+    if kind == "task" {
+        assert_eq!(
+            assert_problem(compare_res, StatusCode::NOT_FOUND, "not_found.generic").await,
+            *unknown,
+            "{kind} compare"
+        );
+        return;
+    }
+    assert_eq!(compare_res.status(), StatusCode::OK, "{kind} compare");
+    let compared: Value = compare_res.json().await.unwrap();
+    assert_eq!(compared["kind"], kind);
+    assert_eq!(compared[id_key], *expected_id);
+    for bad in [
+        "?compare=bad",
+        "?compare=0..2",
+        &format!("{query}&compare=1..2"),
+    ] {
+        let bad_res = browser_request(
+            server,
+            session,
+            Method::GET,
+            &format!("/v1/namespaces/alice/links/{token}{bad}"),
+        )
+        .send()
+        .await
+        .unwrap();
+        assert_eq!(
+            assert_problem(bad_res, StatusCode::NOT_FOUND, "not_found.generic").await,
+            *unknown,
+            "{kind} {bad}"
+        );
+    }
 }

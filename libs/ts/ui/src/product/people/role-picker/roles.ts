@@ -23,24 +23,21 @@ export type RoleChangeImpact = {
   passes: string;
 };
 
-const agentCountFormat = new Intl.NumberFormat("en-US");
+export type RolePreviewImpact = RoleChangeImpact & {
+  /** Stable identity of the work and recipients described in `passes`. */
+  passesKey: string;
+};
 
-export function formatAgentCount(count: number) {
-  return `${agentCountFormat.format(count)} ${count === 1 ? "agent" : "agents"}`;
-}
+export type RoleImpactFor = (roleId: string) => RolePreviewImpact | undefined;
 
-export function formatMoreAgents(count: number) {
-  return `${agentCountFormat.format(count)} more ${count === 1 ? "agent" : "agents"}`;
-}
-
-type RoleChangePreview = {
+export type RoleChangePreview = {
   option: MemberRoleOption;
-  impact: RoleChangeImpact;
+  impact: RolePreviewImpact;
 };
 
 export function snapshotRoleChange(
   option: MemberRoleOption,
-  impact: RoleChangeImpact,
+  impact: RolePreviewImpact,
 ): RoleChangePreview {
   // Callers can update their option or impact objects while a preview is open.
   return {
@@ -49,24 +46,19 @@ export function snapshotRoleChange(
   };
 }
 
-export function matchesRoleChange(
+export function currentRoleChange(
   preview: RoleChangePreview,
   roles: readonly MemberRoleOption[],
-  impactFor: ((roleId: string) => RoleChangeImpact | undefined) | undefined,
-): boolean {
-  const role = roles.find(({ id }) => id === preview.option.id);
-  if (
-    !role ||
-    role.label !== preview.option.label ||
-    role.description !== preview.option.description
-  )
-    return false;
+  impactFor: RoleImpactFor | undefined,
+): RoleChangePreview | undefined {
+  const option = roles.find(({ id }) => id === preview.option.id);
+  if (!option) return undefined;
 
-  const impact = impactFor?.(role.id);
+  const impact = impactFor?.(option.id);
   const previous = preview.impact;
-  return (
-    !!impact &&
-    impact.passes === previous.passes &&
+  return typeof impact?.passesKey === "string" &&
+    impact.passesKey.trim() &&
+    impact.passesKey === previous.passesKey &&
     (impact.moreAgents ?? 0) === (previous.moreAgents ?? 0) &&
     impact.agents.length === previous.agents.length &&
     previous.agents.every((agent, index) => {
@@ -77,7 +69,8 @@ export function matchesRoleChange(
         current.tone === agent.tone
       );
     })
-  );
+    ? { option, impact }
+    : undefined;
 }
 
 export type RolePickerPerson = {
@@ -97,7 +90,10 @@ export function roleLabel(
 }
 
 export function firstName(name: string) {
-  return name.trim().split(/\s+/u)[0] || name;
+  const trimmed = name.trim();
+  return /^[\p{Script=Latin}\p{M}\s.’'-]+$/u.test(trimmed)
+    ? (trimmed.split(/\s+/u)[0] ?? trimmed)
+    : trimmed;
 }
 
 export function roleWithArticle(role: MemberRoleOption) {

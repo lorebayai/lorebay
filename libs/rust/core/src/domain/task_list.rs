@@ -359,7 +359,7 @@ pub(super) async fn summaries(
             let mut task = named_task(
                 record,
                 &names,
-                (now, pause, timers),
+                (now, pause, timers, state.settings()),
                 true,
                 (&parents, &goals),
             )?;

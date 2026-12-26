@@ -142,6 +142,8 @@ pub(crate) struct KnowledgeListItemResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     key: Option<String>,
+    #[schema(required = true)]
+    short_link: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     summary: Option<String>,
@@ -200,6 +202,8 @@ pub(crate) struct KnowledgeEntryResponse {
     rule_notice: Option<String>,
     id: String,
     key: String,
+    #[schema(required = true)]
+    short_link: Option<String>,
     path: String,
     name: String,
     #[schema(required = true)]
@@ -250,6 +254,7 @@ impl From<KnowledgeListItem> for KnowledgeListItemResponse {
             .path(item.path)
             .name(item.name)
             .key(item.key)
+            .short_link(item.short_link)
             .summary(item.summary)
             .build()
     }
@@ -340,6 +345,7 @@ impl TryFrom<KnowledgeEntry> for KnowledgeEntryResponse {
             .rule_notice(entry.rule_notice)
             .id(entry.id)
             .key(entry.key)
+            .short_link(entry.short_link)
             .path(entry.path)
             .name(entry.name)
             .version(entry.version)
