@@ -99,10 +99,10 @@ export async function consentAction(
   const namespace =
     selected.data.namespace ||
     reviewed ||
-    (options.namespaces.length === 1 || decision === "cancel"
-      ? options.namespaces[0]
-      : undefined);
-  if (!namespace || !options.namespaces.includes(namespace))
+    (options.namespaces.length === 1 ? options.namespaces[0] : undefined);
+  const targetNamespace =
+    namespace || (decision === "cancel" ? options.namespaces[0] : undefined);
+  if (!targetNamespace || !options.namespaces.includes(targetNamespace))
     return {
       ok: false,
       code: "validation.failed",
@@ -115,7 +115,7 @@ export async function consentAction(
       : undefined;
   const input = createSignIn.input.safeParse({
     decision,
-    namespace,
+    namespace: targetNamespace,
     request: options.request,
     agent: options.agent,
     name: options.name,

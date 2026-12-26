@@ -283,6 +283,9 @@ export const ChooseTheOrgPhone: Story = {
   tags: ["rtl"],
 };
 
+const chooseWithoutScriptHref =
+  "?id=agents-joining--choose-without-script&viewMode=story";
+
 function withoutScript(
   picked?: (typeof consentNamespaces)[number],
 ): Story["render"] {
@@ -302,11 +305,7 @@ function withoutScript(
               review: true,
             }
       }
-      changeNamespaceHref={
-        picked
-          ? "?id=agents-joining--choose-without-script&viewMode=story"
-          : undefined
-      }
+      changeNamespaceHref={picked ? chooseWithoutScriptHref : undefined}
       myAgents
       posting={{
         kind: "choose",
@@ -329,6 +328,7 @@ function withoutScript(
 export const ChooseWithoutScript: Story = {
   ...story("default"),
   name: "Choose the namespace without script",
+  tags: ["rtl"],
   render: withoutScript(),
 };
 export const ChooseWithoutScriptPhone: Story = {
@@ -339,10 +339,13 @@ export const ChooseWithoutScriptPhone: Story = {
 export const ReviewWithoutScript: Story = {
   ...story("default"),
   name: "Review permissions without script",
+  tags: ["rtl"],
   render: withoutScript(consentNamespaces[0]),
   play: async ({ canvas }) => {
     await expect(
-      canvas.getByRole("link", { name: "Change organization" }),
+      canvas
+        .getAllByRole("link")
+        .find((link) => link.getAttribute("href") === chooseWithoutScriptHref),
     ).toBeVisible();
     await expect(canvas.queryByRole("combobox")).toBeNull();
   },

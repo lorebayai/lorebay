@@ -464,6 +464,7 @@ function NamespaceReview({
         id={id}
         name="namespace"
         defaultValue={pick.value}
+        onPicked={pick.onChange}
         disabled={disabled}
         required
       >
