@@ -98,7 +98,7 @@ goal-confirm-claimed-two = Only { $agents } report { $keys } { $pass ->
     [one] passes
    *[other] pass
 }
-goal-confirm-wait = { $statement }. This server has no step-up page, so check { $keys } yourself, then confirm { $goal }.
+goal-confirm-wait = { $statement }, so check { $keys } yourself, then confirm { $goal }.
 goal-decider-not-allowed =
     .title = Decider not allowed
 goal-decider-not-allowed-agent = Not saved: only a person can decide a check.
