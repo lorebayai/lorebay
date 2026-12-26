@@ -1,8 +1,10 @@
 "use client";
 
 import { FocusedPageLead } from "@lorebay/ui/focused-page";
+import { useTranslations } from "#translator";
 
 import type { ConfirmationKind } from "../../server/auth";
+import { refusalText } from "../../shell/action-result";
 import { AccountFocused } from "../../views/account/accounts/sign-up/account-parts";
 import {
   ConfirmEmailLinkView,
@@ -14,19 +16,21 @@ import {
   DocumentContinuation,
   refusalNotice,
   refusedPassword,
+  useFieldWords,
 } from "../auth/auth-forms";
 import { deadLink } from "../auth/recovery-refusals";
 import { useAuthSubmission, useStripCode } from "../auth/use-auth-submission";
 
 export function InvalidAuthLink() {
+  const t = useTranslations();
   useStripCode();
   return (
     <AccountFocused
-      title="This link is invalid"
+      title={t("web.account.emailLink.invalidTitle")}
       titleSize="section"
       description={
         <FocusedPageLead>
-          Open the link from your email to continue.
+          {t("web.account.emailLink.invalidDescription")}
         </FocusedPageLead>
       }
     />
@@ -57,11 +61,13 @@ export function AuthConfirmClient({
   /** Present for a hosted sign-up's link alone. */
   newAccount?: NewAccount;
 }) {
+  const t = useTranslations();
   const { result, formAction, pending, onSubmit } = useAuthSubmission(action, {
     stripCode: true,
   });
   const value = result?.ok ? result.value : undefined;
   const refusal = result?.ok === false ? result : undefined;
+  const errors = useFieldWords(refusal?.fields);
   if (refusal?.code === "link.invalid") return <InvalidAuthLink />;
   if (refusal && deadLink.has(refusal.code))
     return (
@@ -82,7 +88,7 @@ export function AuthConfirmClient({
     const unsaved = refusal.code === "sign_up.password_unsaved";
     return (
       <SignUpUnfinishedView
-        sentence={refusal.detail}
+        sentence={refusalText(t, refusal)}
         passwordUnsaved={unsaved}
         forgotPasswordHref={unsaved ? newAccount.forgotPasswordHref : undefined}
         signInHref={newAccount.signInHref}
@@ -100,8 +106,10 @@ export function AuthConfirmClient({
           newAccount && {
             email: newAccount.email,
             rule: newAccount.rule,
+            ruleHidden: Boolean(fields?.password?.isRule),
             name: refusal?.draft?.name,
-            errors: fields,
+            errors,
+            focusKey: result,
             refused: refusedPassword(result),
           }
         }

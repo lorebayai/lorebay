@@ -507,6 +507,7 @@ function PasswordDialog({
           autoComplete="new-password"
           value={password}
           hint={dialog.passwordRule}
+          hintHidden={!edited && dialog.errorIsRule}
           error={edited ? undefined : dialog.error}
           onChange={(next) => {
             setPassword(next);

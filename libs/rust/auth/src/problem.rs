@@ -423,26 +423,23 @@ impl From<AuthorizationError> for AuthProblem {
             AuthorizationError::Unauthorized => Self::unauthorized(),
             AuthorizationError::Caller(error) => error.into(),
             AuthorizationError::AgentNameTooLong => {
-                field_problem("agent_name", "too_long", error.to_string()).into()
+                field_problem("agent_name", "too_long", error.message()).into()
             }
             AuthorizationError::Idempotency(error) => idempotency_problem(error),
-            AuthorizationError::InvalidParameter(field) => field_problem(
-                field,
-                "invalid",
-                message!(messages, "auth-validation-failed-authorization-parameter"),
-            )
-            .into(),
+            AuthorizationError::InvalidParameter(field) => {
+                field_problem(field, "invalid", error.message()).into()
+            }
             AuthorizationError::NotFound => not_found_problem().into(),
             AuthorizationError::WrongAccount(_) => Problem::builder()
                 .code(SIGN_IN_WRONG_ACCOUNT)
-                .detail(error.to_string())
+                .detail(error.message())
                 .build()
                 .into(),
             AuthorizationError::PostsFixed => {
-                field_problem("posts", "fixed", error.to_string()).into()
+                field_problem("posts", "fixed", error.message()).into()
             }
             AuthorizationError::PostsRequired => {
-                field_problem("posts", "required", error.to_string()).into()
+                field_problem("posts", "required", error.message()).into()
             }
             AuthorizationError::InvalidTarget => {
                 field_problem("resource", "invalid_target", invalid_target_message()).into()
@@ -696,6 +693,15 @@ pub(crate) fn confirm_removal_message() -> Message {
     message!(messages, "auth-validation-failed-confirm-removal")
 }
 
+/// A sentence only an agent reads, which stays English.
+pub(crate) fn agent_only(sentence: impl Into<String>) -> Message {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "agent-only refusal stays English"
+    )]
+    Message::verbatim(sentence.into())
+}
+
 pub(crate) fn email_unavailable_message() -> Message {
     message!(messages, "profile-email-unavailable")
 }
@@ -722,6 +728,14 @@ pub(crate) fn name_length_message() -> Message {
 
 pub(crate) fn name_or_role_message() -> Message {
     message!(messages, "auth-validation-failed-name-or-role")
+}
+
+pub(crate) fn one_value_message(field: &str) -> Message {
+    message!(
+        messages,
+        "auth-validation-failed-one-value",
+        field = MessageValue::Text(field.to_owned())
+    )
 }
 
 pub(crate) fn org_role_field_message() -> Message {

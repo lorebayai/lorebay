@@ -174,9 +174,32 @@ export const EditingNamePhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
+async function checkExportDialog(
+  canvas: HTMLElement,
+  target: { button: string } | { text: string },
+) {
+  const page = within(canvas.ownerDocument.body);
+  await userEvent.click(await page.findByRole("button", { name: "Export…" }));
+  const dialog = await page.findByRole("dialog", {
+    name: "Export \u2068Crew launch\u2069?",
+  });
+  await waitFor(async () => {
+    await expect(dialog).toBeVisible();
+    const view = within(dialog);
+    await expect(
+      "button" in target
+        ? view.getByRole("button", { name: target.button })
+        : view.getByText(target.text),
+    ).toBeVisible();
+  });
+  await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+}
+
 export const ExportIdle: Story = {
   name: "Export · none running",
   args: { state: "export-idle" },
+  play: ({ canvasElement }) =>
+    checkExportDialog(canvasElement, { button: "Start the export" }),
 };
 
 export const ExportIdlePhone: Story = {
@@ -199,6 +222,10 @@ export const ExportRunningPhone: Story = {
 export const ExportReady: Story = {
   name: "Export · ready",
   args: { state: "export-ready" },
+  play: ({ canvasElement }) =>
+    checkExportDialog(canvasElement, {
+      text: "The new export takes the place of the one that’s ready on this page.",
+    }),
 };
 
 export const ExportReadyPhone: Story = {

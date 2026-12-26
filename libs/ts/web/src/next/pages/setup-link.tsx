@@ -1,5 +1,5 @@
 import { host } from "@host";
-import { getLocale } from "next-intl/server";
+import { getLocale, getTranslations } from "next-intl/server";
 import { getProfile, getSetupLink, type SetupLink } from "../../api/accounts";
 import { isReleased, releasedSurfaces } from "../../capabilities";
 import { call, WebApiError } from "../../server/caller";
@@ -13,7 +13,7 @@ import { readAccountDiscovery, readDiscovery } from "../../server/discovery";
 import { gate } from "../../server/gate";
 import { endSessionOnRefusal } from "../../server/session";
 import { setupLinkRefusal } from "../../views/account/accounts/setup-link/setup-link-state";
-import { passwordRule } from "../../views/account/accounts/sign-up/account-validation";
+import { validation } from "../../views/account/accounts/sign-up/account-validation";
 import {
   nativeSetupLinkOffer,
   offerDraft,
@@ -76,13 +76,15 @@ const Page = withAuthPageRetry(async function SetupLinkPage() {
 
 async function passwordPage(code: string, signInHref?: string) {
   const { capabilities } = await readAccountDiscovery();
+  const passwordRule =
+    capabilities.flow_modes.recovery === "hosted"
+      ? undefined
+      : (await getTranslations())(validation.passwordRule);
   return (
     <NewPasswordClient
       action={setupPasswordAction.bind(null, code)}
       signInHref={signInHref}
-      passwordRule={
-        capabilities.flow_modes.recovery === "hosted" ? undefined : passwordRule
-      }
+      passwordRule={passwordRule}
     />
   );
 }

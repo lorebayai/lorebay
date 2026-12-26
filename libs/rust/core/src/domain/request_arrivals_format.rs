@@ -23,6 +23,7 @@ use super::person_request_list::person as named_person;
 use super::request_arrivals::ArrivalItem;
 use super::request_ask::{inbox_destination, inbox_with_request};
 use super::request_decide::decision_outcome;
+use super::request_not_me::decision_noun;
 use super::short_links::{LinkKind, request_short_link, short_link};
 use super::spaces::space_address;
 use super::{PersonRequestError, PersonRequestListItem, PersonRequestPerson};
@@ -167,6 +168,45 @@ pub(super) fn format_withdrawal(
         ArrivalItem::builder()
             .id(row.id.to_string())
             .kind("withdrawal")
+            .request_id(Some(request.id.to_string()))
+            .task_id(task.map(|task| encode_task_id(task.random_id)))
+            .key((!shared).then_some(key).flatten())
+            .address(Some(address))
+            .short_link(private_short_link(lookups, request))
+            .words(Some(words))
+            .at(ApiTime(row.created_at.with_timezone(&Utc)))
+            .build(),
+    )
+}
+
+pub(super) fn format_taken_back(
+    row: &agent_arrival::Model,
+    lookups: &ArrivalLookups<'_>,
+) -> Option<ArrivalItem> {
+    let request = lookups.requests.get(&row.request_id?)?;
+    let relay = lookups.relays.get(&row.source_id?)?;
+    let task = row
+        .task_id
+        .or(request.from_task_id)
+        .and_then(|id| lookups.tasks.get(&id));
+    let key = request
+        .number
+        .map(|number| format_key(KeyKind::Request, number));
+    let address = request_web_address(lookups, request, key.as_deref());
+    let shared = lookups.audience == RequestAudience::SharedChannel;
+    let words = if shared {
+        format!("A decision was taken back · open in Lorebay: {address}")
+    } else {
+        let label = request_name(request);
+        let label = label.as_deref().unwrap_or("The request");
+        let noun = decision_noun(&request.kind, Some(&relay.operation)).english();
+        let actor = person_name(lookups.names, row.actor_person_id);
+        format!("{label}'s {noun} was taken back by {actor} (Not me).")
+    };
+    Some(
+        ArrivalItem::builder()
+            .id(row.id.to_string())
+            .kind("not_me")
             .request_id(Some(request.id.to_string()))
             .task_id(task.map(|task| encode_task_id(task.random_id)))
             .key((!shared).then_some(key).flatten())

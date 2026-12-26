@@ -136,6 +136,8 @@ export const listedAgent = z.object({
   joined_at: timestamp,
   awaiting_first_space: z.boolean(),
   refusal: z.string().nullable(),
+  refusal_code: z.string().optional(),
+  refusal_values: z.record(z.string(), z.unknown()).optional(),
   sign_ins: z.array(agentSignIn),
 });
 export type ListedAgent = z.output<typeof listedAgent>;

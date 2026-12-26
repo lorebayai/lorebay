@@ -1,7 +1,8 @@
 "use client";
 
-import { slugFromName } from "@lorebay/ui/format";
+import { browserTimeZone, slugFromName } from "@lorebay/ui/format";
 import { Button } from "@lorebay/ui/button";
+import { useTranslations } from "#translator";
 import {
   useSyncExternalStore,
   useId,
@@ -32,7 +33,7 @@ import {
   type ProviderRefusal,
 } from "./account-parts";
 import parts from "./account-parts.module.css";
-import { usernameRule } from "./account-validation";
+import { validation } from "./account-validation";
 import type { AccountEntry } from "./entry-context";
 
 export type SignUpDraft = {
@@ -50,12 +51,15 @@ export type SignUpViewProps = {
   signUp: "open" | "invite_only" | "allowlist" | "closed";
   setupLink?: { addressFor?: string; namesAddress?: boolean; org?: string };
   passwordRule?: string;
+  /** Hides the password hint when the password error already states the same rule. */
+  passwordHintHidden?: boolean;
   /** Asks for the address alone, where the account is named when the address is confirmed. */
   emailOnly?: boolean;
   /** A new object for each answer that refused the password. */
   refused?: object;
   initialDraft?: Partial<SignUpDraft>;
   errors?: Partial<SignUpDraft>;
+  focusKey?: unknown;
   refusal?: ProviderRefusal;
   offline?: boolean;
   busy?: AccountBusy;
@@ -78,10 +82,6 @@ function subscribeTimeZone() {
   return () => {};
 }
 
-function deviceZone() {
-  return Intl.DateTimeFormat().resolvedOptions().timeZone;
-}
-
 function usernameFromName(name: string) {
   const suggested = slugFromName(name);
   if (!suggested) return name.trim() ? "person" : "";
@@ -97,10 +97,12 @@ export function SignUpView({
   signUp,
   setupLink,
   passwordRule,
+  passwordHintHidden,
   emailOnly = false,
   refused,
   initialDraft,
   errors,
+  focusKey,
   refusal,
   offline,
   busy,
@@ -118,6 +120,7 @@ export function SignUpView({
   challengeField,
   signUpNotice,
 }: SignUpViewProps) {
+  const t = useTranslations();
   const mainFormId = useId();
   const [name, setName] = useState(initialDraft?.name ?? "");
   const [email, setEmail] = useState(
@@ -135,7 +138,7 @@ export function SignUpView({
   const [editedTimeZone, setTimeZone] = useState<string>();
   const deviceTimeZone = useSyncExternalStore(
     subscribeTimeZone,
-    deviceZone,
+    browserTimeZone,
     () => "",
   );
   const timeZone = editedTimeZone ?? initialDraft?.timeZone ?? deviceTimeZone;
@@ -143,11 +146,11 @@ export function SignUpView({
     errors?.timeZone !== undefined || editedTimeZone !== undefined;
   const timeZoneField = (
     <AccountTextField
-      label="Time zone"
+      label={t("web.account.signUp.timeZoneLabel")}
       name="timeZone"
       autoComplete="off"
       value={timeZone}
-      hint="Use a time zone like Europe/Berlin or UTC."
+      hint={t("web.account.signUp.timeZoneHint")}
       error={errors?.timeZone}
       readOnly={busy !== undefined}
       onChange={setTimeZone}
@@ -165,37 +168,45 @@ export function SignUpView({
   const accountFields = passwordForm && !emailOnly;
   const showForm = !closed && (passwordForm || methods.emailLink);
   let lead: ReactNode;
-  if (closed)
-    lead = "Sign-up on this server is open only to people its admins let in.";
+  if (closed) lead = t("web.account.signUp.closedLead");
   else if (setupLink?.addressFor)
-    lead = (
-      <>
-        Sign up with <EmailAddress address={setupLink.addressFor} />, the email
-        address this setup link was made for.
-      </>
-    );
+    lead = t.rich("web.account.signUp.setupLinkAddress", {
+      address: () => <EmailAddress address={setupLink.addressFor ?? ""} />,
+    });
   else if (setupLink?.namesAddress)
-    lead = "Sign up with the email address this setup link was made for.";
-  else if (setupLink?.org) lead = `Sign up to join ${setupLink.org}.`;
+    lead = t("web.account.signUp.setupLinkUnnamed");
+  else if (setupLink?.org)
+    lead = t.rich("web.account.signUp.setupLinkOrg", {
+      org: () => <bdi>{setupLink.org}</bdi>,
+    });
 
   return (
     <AccountAuthPanel
-      title="Create your Lorebay account"
+      title={t("web.account.signUp.title", { brand: t("brand") })}
       description={lead}
       notice={closed ? undefined : (refusalNotice ?? notice)}
       before={signUpNotice}
       noticeBeforeProviders={refusal?.kind === "allowlist"}
       errors={errors}
+      focusKey={focusKey}
       offline={closed ? undefined : offline}
       busy={busy}
       challenge={closed ? undefined : challenge}
       checksEmailLink
-      submitLabel={linkOnly ? "Email me a sign-in link" : "Create account"}
+      submitLabel={
+        linkOnly
+          ? t("web.account.signUp.emailLink")
+          : t("web.account.signUp.submit")
+      }
       submitIntent={linkOnly ? "email-link" : "submit"}
       submitDisabled={linkOnly && !onEmailLink && !controls}
       controls={controls}
       formId={mainFormId}
-      loadingLabel={linkOnly ? "Sending the link…" : "Creating your account…"}
+      loadingLabel={
+        linkOnly
+          ? t("web.account.signUp.sendingLink")
+          : t("web.account.signUp.loading")
+      }
       onSubmit={
         showForm
           ? () => {
@@ -252,7 +263,7 @@ export function SignUpView({
                 }
                 focusableWhenDisabled={checking}
                 loading={busy === "email-link"}
-                loadingLabel="Sending the link…"
+                loadingLabel={t("web.account.signUp.sendingLink")}
                 onClick={
                   controls
                     ? undefined
@@ -262,7 +273,7 @@ export function SignUpView({
                       }
                 }
               >
-                Email me a sign-in link
+                {t("web.account.signUp.emailLink")}
               </Button>
             )}
             {methods.passkey && (
@@ -273,16 +284,16 @@ export function SignUpView({
                 loading={busy === "passkey"}
                 onClick={() => onPasskey?.(currentEntry)}
               >
-                Sign in with a passkey
+                {t("web.account.signUp.passkey")}
               </Button>
             )}
           </>
         )
       }
       footer={
-        (signInHref || onSignIn) && (
-          <>
-            Have an account?{" "}
+        (signInHref || onSignIn) &&
+        t.rich("web.account.signUp.haveAccount", {
+          link: (children) => (
             <AccountLink
               href={signInHref}
               onClick={
@@ -293,15 +304,15 @@ export function SignUpView({
               }
               disabled={busy !== undefined}
             >
-              Sign in
+              {children}
             </AccountLink>
-          </>
-        )
+          ),
+        })
       }
     >
       {accountFields && (
         <AccountTextField
-          label="Name"
+          label={t("web.account.signUp.nameLabel")}
           name="name"
           autoComplete="name"
           value={name}
@@ -315,7 +326,7 @@ export function SignUpView({
         />
       )}
       <AccountTextField
-        label="Email"
+        label={t("web.account.signUp.emailLabel")}
         name="email"
         type="email"
         autoComplete="email"
@@ -326,23 +337,24 @@ export function SignUpView({
       />
       {accountFields && (
         <AccountPasswordField
-          label="Password"
+          label={t("web.account.signUp.passwordLabel")}
           autoComplete="new-password"
           value={password}
           onChange={setPassword}
           error={errors?.password}
           hint={passwordRule}
+          hintHidden={passwordHintHidden}
           readOnly={busy !== undefined}
         />
       )}
       {accountFields && usernameChoice && (
         <div className={parts.usernameGroup}>
           <AccountTextField
-            label="Username"
+            label={t("web.account.signUp.usernameLabel")}
             name="username"
             autoComplete="username"
             value={username}
-            hint={usernameRule}
+            hint={t(validation.usernameRule)}
             error={errors?.username}
             readOnly={busy !== undefined}
             onChange={(value) => {

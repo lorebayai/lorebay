@@ -23,6 +23,7 @@ use lorebay_http::{
     malformed, payload_too_large, server_internal,
 };
 use lorebay_http::{IdempotencyCaller, KeyedWrite, RecordedOutcome, RequestDigest, find_outcome};
+use lorebay_messages::{Message, message};
 use lorebay_problem::{ErrorCode, Problem, ProblemDocument};
 use lorebay_types::Secret;
 use sea_orm::TransactionTrait;
@@ -43,10 +44,12 @@ use crate::domain::agents::{
 use crate::domain::caller::VerifiedCaller;
 use crate::domain::named_agents::{self, AgentControl, JoinSpaceInput, NamedAgentError, NamedJoin};
 use crate::domain::renewal_token::{self, ClaimRenewalInput, RenewalError};
+use crate::messages;
 use crate::problem::{
     ACCESS_ROLE_NOT_ALLOWED, AuthProblem, SPACE_SLUG_TAKEN, TASK_CANCELED, TASK_CLAIM_LAPSED,
-    TASK_FAILED, TASK_HELD, TASK_NOT_HOLDER, TASK_STATE_INVALID, api_time, field_problem,
-    idempotency_problem, internal_problem, not_found, not_found_problem, read_json, tenant_problem,
+    TASK_FAILED, TASK_HELD, TASK_NOT_HOLDER, TASK_STATE_INVALID, agent_only, api_time,
+    field_problem, idempotency_problem, internal_problem, not_found, not_found_problem,
+    one_value_message, read_json, tenant_problem,
 };
 
 use person_join::{PersonJoinRequest, PersonJoinResponse, join_person};
@@ -825,9 +828,8 @@ impl<S: Send + Sync> FromRequestParts<S> for ListAgentsQuery {
                         "true" => true,
                         "false" => false,
                         _ => {
-                            return Err(
-                                field_problem("all", "invalid", "Send `true` or `false`.").into()
-                            );
+                            let detail = message!(messages, "auth-validation-failed-bool");
+                            return Err(field_problem("all", "invalid", detail).into());
                         }
                     };
                 }
@@ -863,7 +865,7 @@ fn set_single_query_value(
 }
 
 fn single_value_problem(field: &str) -> ProblemResponse {
-    field_problem(field, "invalid", format!("Send one `{field}` value.")).into()
+    field_problem(field, "invalid", one_value_message(field)).into()
 }
 
 #[utoipa::path(
@@ -1335,10 +1337,10 @@ pub(super) fn named_problem(error: NamedAgentError) -> AuthProblem {
     };
     let (code, status, exit_code) = match &error {
         NamedAgentError::AgentsDisagree => {
-            return field_problem("agent_name", "disagree", error.to_string()).into();
+            return field_problem("agent_name", "disagree", error.message()).into();
         }
         NamedAgentError::InvalidName(_) => {
-            return field_problem("name", "invalid", error.to_string()).into();
+            return field_problem("name", "invalid", error.message()).into();
         }
         NamedAgentError::InvalidSession => {
             return lorebay_core::CallerError::InvalidSession.into();
@@ -1352,7 +1354,7 @@ pub(super) fn named_problem(error: NamedAgentError) -> AuthProblem {
             return lorebay_core::CallerError::PersonRequired.into();
         }
         NamedAgentError::Validation { field, detail } => {
-            return field_problem(*field, "invalid", detail).into();
+            return field_problem(*field, "invalid", detail.clone()).into();
         }
         NamedAgentError::VendorMismatch => ("agent.name_other_vendor", 409, 1),
         NamedAgentError::Ended => ("agent_sign_in.ended", 401, 3),
@@ -1365,7 +1367,7 @@ pub(super) fn named_problem(error: NamedAgentError) -> AuthProblem {
             title: "Agent operation refused",
             exit_code,
         })
-        .detail(error.to_string())
+        .detail(error.message())
         .build()
         .into()
 }
@@ -1404,23 +1406,31 @@ fn space_failure_problem(error: SpaceError) -> AuthProblem {
         SpaceError::Caller(error) => error.into(),
         SpaceError::Tenant(error) => error.into(),
         SpaceError::Input(error) => {
-            field_problem(error.field(), error.field_code(), error.to_string()).into()
+            field_problem(error.field(), error.field_code(), error.message()).into()
         }
-        SpaceError::InvalidCursor => {
-            field_problem("cursor", "invalid", "Send a cursor this list returned.").into()
-        }
-        SpaceError::InvalidPageSize(_) => {
-            field_problem("limit", "out_of_range", "Send a limit from 1 to 100.").into()
-        }
+        SpaceError::InvalidCursor => cursor_problem(),
+        SpaceError::InvalidPageSize(_) => field_problem(
+            "limit",
+            "out_of_range",
+            message!(lorebay_http, "validation-failed-limit"),
+        )
+        .into(),
         SpaceError::FeatureUnsupported => {
             lorebay_http::feature_unsupported("personal_spaces").into()
         }
-        SpaceError::SlugTaken { ref suggestion, .. } => Problem::builder()
-            .code(SPACE_SLUG_TAKEN)
-            .detail(error.to_string())
-            .suggestion(Some(suggestion.clone().into()))
-            .build()
-            .into(),
+        SpaceError::SlugTaken { ref suggestion, .. } => {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "the suggestion is a name, not a sentence"
+            )]
+            let suggestion = Message::verbatim(suggestion.clone());
+            Problem::builder()
+                .code(SPACE_SLUG_TAKEN)
+                .detail(error.message())
+                .suggestion(Some(suggestion))
+                .build()
+                .into()
+        }
         error => internal_problem(&error, "space operation failed").into(),
     }
 }
@@ -1858,7 +1868,7 @@ pub(crate) async fn mint_renewal_token(
     }
     let body = read_optional_json_object(request, &state).await?;
     if let Some(field) = body.keys().next() {
-        return Err(field_problem(field, "invalid", "Unknown field.").into());
+        return Err(field_problem(field, "invalid", agent_only("Unknown field.")).into());
     }
     let minted = renewal_token::mint_renewal_token(&state, &library_caller)
         .await
@@ -1952,9 +1962,7 @@ fn agent_problem(error: AgentError) -> AuthProblem {
         AgentError::Caller(error) => error.into(),
         AgentError::LibraryCaller(error) => error.into(),
         AgentError::Tenant(error) => error.into(),
-        AgentError::InvalidCursor => {
-            field_problem("cursor", "invalid", "Send a cursor this list returned.").into()
-        }
+        AgentError::InvalidCursor => cursor_problem(),
         AgentError::InvalidFilter { field, detail } => {
             field_problem(field, "invalid", detail).into()
         }
@@ -1972,6 +1980,11 @@ impl From<NamedAgentError> for Problem {
     fn from(error: NamedAgentError) -> Self {
         named_problem(error).into_problem()
     }
+}
+
+fn cursor_problem() -> AuthProblem {
+    let detail = message!(lorebay_http, "validation-failed-cursor");
+    field_problem("cursor", "invalid", detail).into()
 }
 
 fn agent_write_key(
@@ -2367,7 +2380,7 @@ async fn read_optional_json_object(
 fn parse_claim_renewal_body(body: &Map<String, Value>) -> Result<ClaimRenewalInput, AuthProblem> {
     for field in body.keys() {
         if !matches!(field.as_str(), "task_id" | "session_id" | "agent_id") {
-            return Err(field_problem(field, "invalid", "Unknown field.").into());
+            return Err(field_problem(field, "invalid", agent_only("Unknown field.")).into());
         }
     }
     required_body_string(body, "task_id", "Give a task ID.")?;
@@ -2376,7 +2389,7 @@ fn parse_claim_renewal_body(body: &Map<String, Value>) -> Result<ClaimRenewalInp
     let request: ClaimRenewalRequest = serde_json::from_value(Value::Object(body.clone()))
         .map_err(|error| internal_problem(&error, "claim renewal input"))?;
     if decode_task_id(&request.task_id).is_none() {
-        return Err(field_problem("task_id", "invalid", "Send a task ID.").into());
+        return Err(field_problem("task_id", "invalid", agent_only("Send a task ID.")).into());
     }
     Ok(ClaimRenewalInput::builder()
         .task_id(request.task_id)
@@ -2391,12 +2404,14 @@ fn required_body_string(
     missing_detail: &str,
 ) -> Result<String, AuthProblem> {
     match body.get(field) {
-        None | Some(Value::Null) => Err(field_problem(field, "required", missing_detail).into()),
+        None | Some(Value::Null) => {
+            Err(field_problem(field, "required", agent_only(missing_detail)).into())
+        }
         Some(Value::String(value)) if value.trim().is_empty() => {
-            Err(field_problem(field, "required", "Must not be empty.").into())
+            Err(field_problem(field, "required", agent_only("Must not be empty.")).into())
         }
         Some(Value::String(value)) => Ok(value.clone()),
-        Some(_) => Err(field_problem(field, "invalid", "Send a string.").into()),
+        Some(_) => Err(field_problem(field, "invalid", agent_only("Send a string.")).into()),
     }
 }
 
@@ -2407,10 +2422,10 @@ fn optional_body_string(
     match body.get(field) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(value)) if value.trim().is_empty() => {
-            Err(field_problem(field, "required", "Must not be empty.").into())
+            Err(field_problem(field, "required", agent_only("Must not be empty.")).into())
         }
         Some(Value::String(value)) => Ok(Some(value.clone())),
-        Some(_) => Err(field_problem(field, "invalid", "Send a string.").into()),
+        Some(_) => Err(field_problem(field, "invalid", agent_only("Send a string.")).into()),
     }
 }
 
