@@ -52,6 +52,24 @@ impl<C: ConnectionTrait> SpaceSlugRepository<'_, C> {
             .await
     }
 
+    /// Current slugs of `spaces` where `(tenant, sponsor, agent)` still holds an active membership.
+    pub async fn current_of_agent_active(
+        &self,
+        spaces: &[Uuid],
+        (tenant, sponsor, agent): (Uuid, Uuid, Uuid),
+    ) -> Result<Vec<Model>, DbErr> {
+        if spaces.is_empty() {
+            return Ok(Vec::new());
+        }
+        Entity::find()
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::SpaceId.is_in(spaces.iter().copied()))
+            .filter(Column::RetainedAt.is_null())
+            .filter(Column::SpaceId.in_subquery(super::agent_active_spaces(tenant, sponsor, agent)))
+            .all(self.connection)
+            .await
+    }
+
     pub async fn claim(
         &self,
         tenant: &str,
