@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { Card } from "@lorebay/ui/card";
 import {
@@ -66,6 +67,7 @@ function DialogPane({
   open = true,
   onOpenChangeComplete,
 }: PaneProps) {
+  const t = useTranslations();
   const full = variant === "record" || variant === "request";
   const presentation = full || !phone ? "dialog" : "sheet";
   return (
@@ -96,14 +98,18 @@ function DialogPane({
                 onClick={onClose}
                 data-pane-back=""
               >
-                Back to My agents
+                {t("web.agents.myAgents.backToMyAgents")}
               </Button>
             </div>
           </>
         ) : (
           <header className={styles.head}>
             <DialogTitle className={styles.title}>{title}</DialogTitle>
-            <IconButton label="Close" icon={X} onClick={onClose} />
+            <IconButton
+              label={t("web.agents.myAgents.close")}
+              icon={X}
+              onClick={onClose}
+            />
           </header>
         )}
         <DialogBody className={styles.phoneBody}>
@@ -135,6 +141,7 @@ function DesktopPane({
   variant,
   focusReturn,
 }: PaneProps) {
+  const t = useTranslations();
   const heading = useRef<HTMLHeadingElement>(null);
   useLayoutEffect(() => {
     const origin = document.activeElement;
@@ -173,7 +180,11 @@ function DesktopPane({
             {title}
           </h2>
         )}
-        <IconButton label="Close" icon={X} onClick={onClose} />
+        <IconButton
+          label={t("web.agents.myAgents.close")}
+          icon={X}
+          onClick={onClose}
+        />
       </header>
       <div
         className={styles.desktopBody}

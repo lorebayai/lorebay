@@ -94,6 +94,7 @@ const owners = [
   [byName("api-reference"), "apiReference"],
   [byName("audit"), "audit"],
   [byName("join-tools|connect-ai"), "connectAi"],
+  [/^next\/pages\/agent-panel-error\./, "shell"],
   [byName("agent|my-agents|connector|use-agent|use-join"), "agents"],
   [byName("space-(settings|members)(?!-loading)"), "spaceManage"],
   [byName("space|unpin|join-space|namespace|notice-namespace"), "spaces"],
