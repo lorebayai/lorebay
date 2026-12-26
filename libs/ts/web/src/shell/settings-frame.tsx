@@ -382,6 +382,7 @@ export function SettingsFrame({
       <AppFrame
         {...frame}
         phoneWorkspaceFooter={phoneWorkspaceFooter}
+        hidePhoneWorkspaceFooter={index !== null}
         area="settings"
         title={unavailable ? undefined : t("web.shell.pageNames.settings")}
         breadcrumb={
