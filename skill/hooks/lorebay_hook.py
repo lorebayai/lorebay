@@ -10,6 +10,7 @@ import base64
 import copy
 import ctypes
 from datetime import datetime
+import errno
 import fcntl
 import hashlib
 import http.client
@@ -4761,9 +4762,9 @@ def _write_atomic_bytes(path: Path, data: bytes, mode: int | None) -> None:
 def _read_strict_json_object(path: Path) -> tuple[dict[str, Any] | None, int | None, bool]:
     try:
         mode = stat.S_IMODE(path.stat().st_mode)
-    except FileNotFoundError:
-        return {}, None, False
-    except OSError:
+    except OSError as exc:
+        if exc.errno == errno.ENOENT:
+            return {}, None, False
         return None, None, True
     try:
         parsed = json.loads(path.read_text(encoding="utf-8"))
