@@ -8,6 +8,7 @@ use axum::extract::FromRef;
 use clap::Parser;
 use lorebay_auth::{AccountInbound, AuthState, default_sign_up_policy};
 use lorebay_config::SectionSources;
+use lorebay_messages::HostCatalogs;
 use lorebay_server::{Server, ServerCommand, ServerConfig};
 use lorebay_telemetry::{ServiceInfo, init};
 use typed_builder::TypedBuilder;
@@ -21,6 +22,10 @@ mod policy;
 mod routes;
 mod words;
 
+const CATALOGS: HostCatalogs = HostCatalogs {
+    locales: &["en"],
+    catalogs: &[&kinds::messages::MESSAGES],
+};
 const CONFIG_ENV_PREFIX: &str = "LOREBAY_REF";
 
 #[derive(Clone, Debug, Parser, TypedBuilder)]
@@ -89,6 +94,7 @@ async fn run_host() -> Result<()> {
         .command(command)
         .mcp_server_name("reference_host")
         .server_words(words::words())
+        .catalogs(CATALOGS)
         .request_kinds(vec![Arc::new(kinds::VendorCheck)])
         .widget_kinds(kinds::widgets())
         .account_store(store.clone())

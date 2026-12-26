@@ -392,7 +392,7 @@ export const getDeviceRequest = {
   path: "/v1/me/device-requests/{user_code}",
   input: z.object({ user_code: z.string() }),
   answer: z.union([
-    deviceRequest.extend({ step: z.object({ label: z.string() }) }),
+    deviceRequest.extend({ step: z.object({ question: z.string() }) }),
     deviceRequest.extend({ namespaces: z.array(scoped) }),
   ]),
   surface: "cli_sign_in",

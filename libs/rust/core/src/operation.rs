@@ -3427,13 +3427,14 @@ pub enum FreshNeed<'a> {
     Write(&'a KeyedWrite),
 }
 
-/// The operation's catalog name and the label shown during reauthentication.
+/// The operation's catalog name and the step a person confirms during reauthentication.
 #[derive(Clone, Copy, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct FreshAction<'a> {
     pub operation: &'a str,
-    /// A short gerund phrase. Use `{target}` where the target's name belongs.
-    pub label: &'a str,
+    /// A code such as `step.add_run`. A registered catalog words it as the whole question, naming
+    /// `$device`, `$code` and, where the step has one, `$target`.
+    pub step: &'static str,
     pub target: &'a str,
 }
 

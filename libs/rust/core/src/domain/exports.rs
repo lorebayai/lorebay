@@ -275,7 +275,7 @@ pub async fn create_export_in(
                 need: FreshNeed::Write(keyed),
                 action: FreshAction {
                     operation: "create_export",
-                    label: "starting an export of {target}",
+                    step: "step.create_export",
                     target: &access.name,
                 },
             },
@@ -679,7 +679,7 @@ async fn require_fresh_content(
                 need: FreshNeed::Read(&call, ""),
                 action: FreshAction {
                     operation: GET_EXPORT_CONTENT,
-                    label: "saving the export of {target}",
+                    step: "step.save_export",
                     target,
                 },
             },
