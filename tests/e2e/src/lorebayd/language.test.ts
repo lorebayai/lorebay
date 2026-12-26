@@ -11,6 +11,7 @@ async function chooseLanguage(page: Page, choice: "" | "qaa") {
     name: "Language",
     exact: true,
   });
+  await expect(language).toBeVisible();
   await language.selectOption(choice);
   await page.getByRole("button", { name: "Save", exact: true }).click();
 }
@@ -67,7 +68,8 @@ test("web/settings/language: Redraw another tab and keep its Profile draft", asy
   await profile.goto(at(web, "settings/profile").href);
   await live;
   await profile.locator('[data-profile-edit="name"]').click();
-  const name = profile.getByRole("textbox", { name: "Name", exact: true });
+  const name = profile.getByLabel("Name", { exact: true });
+  await expect(name).toBeVisible();
   const draft = "A name I am still editing";
   await name.fill(draft);
 
