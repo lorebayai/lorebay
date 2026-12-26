@@ -3,7 +3,9 @@ use std::time::Duration;
 
 use lorebay_http::{ApiTime, NOT_FOUND_GENERIC, SESSION_FRESH_SIGN_IN_REQUIRED, server_timeout};
 use lorebay_messages::{Message, Value as MessageValue, message};
-use lorebay_problem::{ErrorCode, InvalidField, PreviewItem, Problem, Redacted};
+use lorebay_problem::{
+    ErrorCode, InvalidField, PreviewItem, PreviewWords, Problem, ProblemMembers, Redacted,
+};
 use serde_json::{Value, json};
 
 use crate::{
@@ -148,7 +150,7 @@ impl Refusal {
                 Value::Object(self.members.as_map().clone()),
             );
         }
-        let words = BTreeMap::from([("sentence", self.sentence.clone())]);
+        let words = BTreeMap::from([("sentence", PreviewWords::Line(self.sentence.clone()))]);
         PreviewItem::Worded { record, words }
     }
 }
@@ -376,6 +378,7 @@ impl SpaceAccessError {
                 ("not_found.generic", 404, "Not found", 4)
             }
             Self::PermissionRequired
+            | Self::ViewerOnly { .. }
             | Self::LayoutRoleRequired { .. }
             | Self::PinRoleRequired { .. }
             | Self::GoalRoleRequired { .. }
@@ -389,7 +392,11 @@ impl SpaceAccessError {
             }
             _ => return None,
         };
-        Some(refusal(code, status, title, exit_code, self.message()))
+        let mut problem = refusal(code, status, title, exit_code, self.message());
+        if matches!(self, Self::PermissionRequired) {
+            mark_general_role_refusal(&mut problem);
+        }
+        Some(problem)
     }
 }
 
@@ -423,7 +430,7 @@ impl AgentMembershipError {
     /// A shared agent-join refusal; storage errors remain with the Host's mapper.
     pub fn problem(&self) -> Option<Problem> {
         match self {
-            Self::Withdrawn(detail) => Some(withdrawn_request(detail)),
+            Self::Withdrawn(detail) => Some(withdrawn_request(detail.clone())),
             Self::Caller(error) => Some(error.problem()),
             Self::Space(error) => error.problem(),
             Self::NotFound => Some(refusal(
@@ -431,23 +438,24 @@ impl AgentMembershipError {
                 404,
                 "Not found",
                 4,
-                self.to_string(),
+                self.message(),
             )),
             Self::PermissionRequired => {
                 SpaceAccessError::PermissionRequired
                     .problem()
                     .map(|mut problem| {
-                        problem.detail = self.to_string().into();
+                        problem.detail = self.message();
+                        problem.members = ProblemMembers::default();
                         problem
                     })
             }
-            Self::NotJoined => Some(join_validation("code", "invalid", self.to_string())),
-            Self::NotWaiting(detail) => Some(refusal(
+            Self::NotJoined => Some(join_validation("code", "invalid", self.message())),
+            Self::NotWaiting { .. } => Some(refusal(
                 "agent.not_waiting",
                 409,
                 "Agent not waiting",
                 1,
-                detail.clone(),
+                self.message(),
             )),
             Self::SeveralWaiting(detail) => {
                 Some(join_validation("space", "required", detail.clone()))
@@ -460,21 +468,21 @@ impl AgentMembershipError {
                 403,
                 "Sponsor not a member",
                 1,
-                self.to_string(),
+                self.message(),
             )),
             Self::InvalidCode => Some(refusal(
                 "space.join_code_invalid",
                 409,
                 "Invalid join code",
                 1,
-                self.to_string(),
+                self.message(),
             )),
             Self::InvalidTool => Some(refusal(
                 "validation.failed",
                 422,
                 "Choose a tool",
                 2,
-                self.to_string(),
+                self.message(),
             )),
             _ => None,
         }
@@ -492,7 +500,7 @@ impl PersonalContextError {
                 let mut problem = join_validation("confirm", "required", self.message());
                 problem.preview = Some(vec![PreviewItem::Worded {
                     record: BTreeMap::from([("space".to_owned(), json!(preview.space))]),
-                    words: BTreeMap::from([("effect", preview.effect.clone())]),
+                    words: BTreeMap::from([("effect", PreviewWords::Line(preview.effect.clone()))]),
                 }]);
                 return Some(problem);
             }
@@ -566,7 +574,7 @@ fn share_confirm_preview_problem(
             ("body".to_owned(), json!(preview.body)),
             ("removed".to_owned(), json!(preview.removed)),
         ]),
-        words: BTreeMap::from([("audience", preview.audience.clone())]),
+        words: BTreeMap::from([("audience", PreviewWords::Line(preview.audience.clone()))]),
     }]);
     problem
 }
@@ -650,8 +658,8 @@ fn held_problem(reason: &str, detail: impl Into<Message>) -> Problem {
     problem
 }
 
-fn preview_line(line: &String) -> PreviewItem {
-    PreviewItem::Line(line.into())
+fn preview_line(line: &Message) -> PreviewItem {
+    PreviewItem::Line(line.clone())
 }
 
 fn refusal(
@@ -688,6 +696,13 @@ fn withdrawn_request(detail: impl Into<Message>) -> Problem {
     )
 }
 
+fn goal_preview_item(preview: &BTreeMap<String, Value>, effects: &[Message]) -> PreviewItem {
+    PreviewItem::Worded {
+        record: preview.clone(),
+        words: BTreeMap::from([("effects", PreviewWords::Lines(effects.to_vec()))]),
+    }
+}
+
 impl crate::GoalError {
     /// Maps goal refusals while leaving internal failures to the Host.
     pub fn problem(&self) -> Option<Problem> {
@@ -706,7 +721,8 @@ impl crate::GoalError {
                         .detail(self.message())
                         .build(),
                 ]);
-                problem.preview = Some(preview.iter().map(preview_line).collect());
+                let lines = preview.iter().cloned().map(PreviewItem::Line);
+                problem.preview = Some(lines.collect());
                 problem
             }
             Self::Validation { field, detail } => lorebay_http::validation_failed(vec![
@@ -716,15 +732,19 @@ impl crate::GoalError {
                     .detail(detail.clone())
                     .build(),
             ]),
-            Self::ConfirmPreview { preview, .. } => {
+            Self::ConfirmPreview {
+                preview, effects, ..
+            } => {
                 let mut problem = join_validation("confirm", "required", self.message());
-                problem.preview = Some(vec![PreviewItem::Record(preview.clone())]);
+                problem.preview = Some(vec![goal_preview_item(preview, effects)]);
                 problem
             }
-            Self::ChecksChanged { preview, .. } => {
+            Self::ChecksChanged {
+                preview, effects, ..
+            } => {
                 let (code, status, title) = self.conflict()?;
                 let mut problem = refusal(code, status, title, 1, self.message());
-                problem.preview = Some(vec![PreviewItem::Record(preview.clone())]);
+                problem.preview = Some(vec![goal_preview_item(preview, effects)]);
                 problem
             }
             Self::RoundFinding { index, source } => {
@@ -798,6 +818,16 @@ impl crate::PersonRequestError {
             Self::ProposalChanged { proposal } => proposal_changed_problem(proposal),
             _ => None,
         }
+    }
+}
+
+/// Marks `problem` as the general `access.role_not_allowed` refusal.
+pub fn mark_general_role_refusal(problem: &mut Problem) {
+    const GENERAL_ROLE_REFUSAL_CODE: &str = "access.role_not_allowed.general";
+    let mut members = problem.members.as_map().clone();
+    members.insert("message_code".into(), json!(GENERAL_ROLE_REFUSAL_CODE));
+    if let Ok(members) = ProblemMembers::try_from(members) {
+        problem.members = members;
     }
 }
 

@@ -18,7 +18,7 @@ use lorebay_types::{
 };
 use typed_builder::TypedBuilder;
 
-use crate::{Config, RequestLanguage, messages};
+use crate::{Config, HttpLimits, RequestLanguage, messages};
 
 /// The caller did not present a valid credential.
 pub const AUTH_UNAUTHORIZED: ErrorCode = ErrorCode {
@@ -176,6 +176,9 @@ pub struct ProblemSettings {
     /// The `Accept-Language` entries read from a request.
     #[builder(default = Config::default().accept_language_entries())]
     pub accept_language_entries: usize,
+    /// The numbers each request is answered under.
+    #[builder(default = HttpLimits::default())]
+    pub limits: HttpLimits,
 }
 
 impl ProblemSettings {
@@ -423,6 +426,9 @@ async fn answer_problems(
         .copied()
         .unwrap_or_else(|| settings.language(request.headers()));
     request.extensions_mut().insert(language);
+    request
+        .extensions_mut()
+        .get_or_insert_with(|| settings.limits);
     render_problem(next.run(request).await, &settings, language)
 }
 

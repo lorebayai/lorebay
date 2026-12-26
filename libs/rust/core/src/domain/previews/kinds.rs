@@ -34,6 +34,7 @@ pub(super) enum Reason {
     NoPreview,
     OverLimit,
     PasswordProtected,
+    SourceTooLarge,
 }
 
 impl PreviewFileKind {
@@ -80,9 +81,9 @@ impl PreviewFileKind {
 }
 
 impl Reason {
-    /// A failed job's stored reason.
+    /// A failed job's stored reason; a job stores `no_preview` only for a source past the renderer's limit.
     pub fn parse(value: &str) -> Option<Self> {
-        [Self::Failed, Self::PasswordProtected]
+        [Self::Failed, Self::PasswordProtected, Self::SourceTooLarge]
             .into_iter()
             .find(|reason| reason.code() == value)
     }
@@ -90,7 +91,7 @@ impl Reason {
     pub fn code(&self) -> &'static str {
         match self {
             Self::Failed => "failed",
-            Self::NoPreview => "no_preview",
+            Self::NoPreview | Self::SourceTooLarge => "no_preview",
             Self::OverLimit => "over_limit",
             Self::PasswordProtected => "password_protected",
         }
@@ -100,6 +101,7 @@ impl Reason {
         match self {
             Self::Failed | Self::PasswordProtected => "preview failed".into(),
             Self::NoPreview => "no preview for this kind".into(),
+            Self::SourceTooLarge => "too large to preview".into(),
             Self::OverLimit => {
                 let tenths = decimal_mb_tenths(size);
                 let mb = if tenths.is_multiple_of(10) {

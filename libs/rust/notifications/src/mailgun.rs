@@ -16,11 +16,11 @@ use url::Url;
 
 use crate::email::valid_email_url_base;
 use crate::{
-    Channel, Delivery, EmailClass, Notifier, NotifierCapabilities, NotifierConfig, RenderedEmail,
+    Channel, Delivery, EmailClass, EmailSettings, Notifier, NotifierCapabilities, NotifierConfig,
+    RenderedEmail,
 };
 
 pub const MAILGUN_API_URL: &str = "https://api.mailgun.net";
-pub const MAILGUN_TIMEOUT: Duration = Duration::from_secs(10);
 /// The provider answers 420 over its hourly sending limit.
 const SENDING_LIMIT: u16 = 420;
 
@@ -35,11 +35,12 @@ pub struct MailgunNotifier {
     client: Client,
     api_url: Option<Url>,
     senders: BTreeMap<EmailClass, Sender>,
+    max_reply_bytes: usize,
 }
 
 impl MailgunNotifier {
     /// Logs invalid config keys and omits the affected class from email delivery.
-    pub fn new(config: &NotifierConfig) -> Result<Self, NotifierError> {
+    pub fn new(config: &NotifierConfig, emails: &EmailSettings) -> Result<Self, NotifierError> {
         let mut senders: BTreeMap<_, _> = [
             (
                 EmailClass::Activity,
@@ -84,7 +85,7 @@ impl MailgunNotifier {
         });
         // A redirect could forward the rendered email to a different endpoint.
         let mut client = Client::builder()
-            .timeout(MAILGUN_TIMEOUT)
+            .timeout(emails.provider_timeout)
             .redirect(Policy::none());
         if api_url.as_ref().is_some_and(|url| url.scheme() == "http") {
             // An inherited proxy could carry plaintext mail and keys off loopback.
@@ -94,6 +95,7 @@ impl MailgunNotifier {
             client: client.build()?,
             api_url,
             senders,
+            max_reply_bytes: emails.provider_reply,
         })
     }
 }
@@ -151,7 +153,7 @@ impl Notifier for MailgunNotifier {
                 .send()
                 .await
             {
-                Ok(response) => response_outcome(response, email.class).await,
+                Ok(response) => response_outcome(response, email.class, self.max_reply_bytes).await,
                 Err(_) => Delivery::Retry {
                     wait: None,
                     status: None,
@@ -163,6 +165,7 @@ impl Notifier for MailgunNotifier {
 }
 
 const API_USERNAME: &str = "api";
+// The provider's string limit, and the most the stored column's CHECK holds.
 const PROVIDER_MESSAGE_MAX_CHARS: usize = 256;
 const TRACKING_DISABLED: &str = "no";
 
@@ -236,11 +239,11 @@ fn message_form(email: &RenderedEmail) -> Result<Form, reqwest::Error> {
     })
 }
 
-async fn response_outcome(response: Response, class: EmailClass) -> Delivery {
+async fn response_outcome(response: Response, class: EmailClass, max_bytes: usize) -> Delivery {
     let status = response.status();
     if status == StatusCode::OK {
         // An accepted send must settle even if its ID cannot be stored.
-        let message = read_receipt(response)
+        let message = read_receipt(response, max_bytes)
             .await
             .map(|receipt| receipt.id)
             .filter(|id| {
@@ -286,18 +289,17 @@ async fn response_outcome(response: Response, class: EmailClass) -> Delivery {
     }
 }
 
-async fn read_receipt(mut response: Response) -> Option<Receipt> {
-    const MAX_RECEIPT_BYTES: usize = 8 * 1024;
+async fn read_receipt(mut response: Response, max_bytes: usize) -> Option<Receipt> {
     if response
         .content_length()
-        .is_some_and(|length| length > MAX_RECEIPT_BYTES as u64)
+        .is_some_and(|length| length > max_bytes as u64)
     {
         return None;
     }
 
-    let mut body = Vec::with_capacity(MAX_RECEIPT_BYTES);
+    let mut body = Vec::new();
     while let Some(chunk) = response.chunk().await.ok()? {
-        if chunk.len() > MAX_RECEIPT_BYTES - body.len() {
+        if chunk.len() > max_bytes - body.len() {
             return None;
         }
         body.extend_from_slice(&chunk);

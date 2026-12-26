@@ -1,13 +1,14 @@
-import { getLocale, getTranslations } from "next-intl/server";
-import { formats } from "@lorebay/ui/format";
 import "server-only";
+
+import { getLocale, getTranslations } from "next-intl/server";
+import type { Translate } from "@lorebay/ui/messages";
+import { formats } from "@lorebay/ui/format";
 
 import {
   getKnowledgeRequest,
   listKnowledgeRequests,
   listKnowledgeRules,
   readKnowledge,
-  type KnowledgeDeclineReason,
   type KnowledgeEntry,
   type KnowledgeProposalItem,
   type SpaceRequest,
@@ -64,12 +65,7 @@ export interface KnowledgeReviewData {
 // Core's Rules limit in characters; its usage answer is a whole percent of it.
 const rulesLimitCharacters = 10_000;
 
-const declineLabels: Record<KnowledgeDeclineReason, string> = {
-  duplicate: "Duplicate",
-  not_needed: "Not needed",
-  not_true: "Not true",
-  wrong_place: "Wrong place",
-};
+const isolate = (value: string) => `\u2068${value}\u2069`;
 
 const hasOp = (ops: readonly { operation: string }[], ...names: string[]) =>
   ops.some((d) => names.includes(d.operation));
@@ -198,16 +194,24 @@ function proposedRuleFlag(
   return item.rule_change || existingIsRule ? true : undefined;
 }
 
-function declineReasonText(item: KnowledgeProposalItem): string | undefined {
+function declineReasonText(
+  t: Translate,
+  item: KnowledgeProposalItem,
+): string | undefined {
   const formatted = item.reject_reason?.trim();
   if (formatted) return formatted;
   if (!item.decline_reason) return undefined;
   return item.decline_reason === "duplicate" && item.decline_duplicate_of
-    ? `Duplicate of ${item.decline_duplicate_of.path || item.decline_duplicate_of.key}`
-    : declineLabels[item.decline_reason];
+    ? t("web.knowledge.server.duplicateOf", {
+        target: isolate(
+          item.decline_duplicate_of.path || item.decline_duplicate_of.key,
+        ),
+      })
+    : t("web.knowledge.server.declineReason", { reason: item.decline_reason });
 }
 
 function mapDecision(
+  t: Translate,
   locale: string,
   item: KnowledgeProposalItem,
   req: SpaceRequestDetail,
@@ -229,7 +233,7 @@ function mapDecision(
   return {
     kind,
     revision: String(item.revision),
-    ...(kind === "declined" ? { reason: declineReasonText(item) } : {}),
+    ...(kind === "declined" ? { reason: declineReasonText(t, item) } : {}),
     ...(actor && at
       ? {
           recordedBy: {
@@ -252,32 +256,41 @@ function sentenceCase(text: string): string {
   return /[.!?]$/.test(capped) ? capped : `${capped}.`;
 }
 
-function withdrawalCause(req: SpaceRequestDetail): string | undefined {
+function withdrawalCause(
+  t: Translate,
+  req: SpaceRequestDetail,
+): string | undefined {
   const reason = req.reason?.trim();
   if (reason) return sentenceCase(reason);
   if (!req.cause) return undefined;
   if (req.cause === "task_ended") {
     const taskKey = req.task?.key ?? req.from_task_key;
-    return sentenceCase(taskKey ? `${taskKey} ended` : "Task ended");
+    return t("web.knowledge.server.taskEnded", {
+      hasKey: taskKey ? "yes" : "no",
+      key: taskKey ?? "",
+    });
   }
-  return sentenceCase(req.cause.replaceAll("_", " "));
+  return t("web.knowledge.server.unknownCause");
 }
 
 function mapWithdrawal(
+  t: Translate,
   locale: string,
   req: SpaceRequestDetail,
   timeZone: string,
   nowMs: number,
   item?: KnowledgeProposalItem,
 ): ProposalWithdrawal {
-  const cause = withdrawalCause(req);
+  const cause = withdrawalCause(t, req);
   const agent =
     item?.requester_agent_name ?? req.requester_agent_name ?? undefined;
   const requester = item?.requested_by ?? req.requested_by;
   const rawActor = item?.decided_by ?? req.decided_by ?? undefined;
   const at = item?.decided_at ?? req.decided_at ?? undefined;
   // Manual withdrawals store the sponsor's person_id in decided_by even when the agent called withdraw_request; match Core's actor naming.
-  const by = cause ? (rawActor ?? "Lorebay") : (agent ?? rawActor ?? requester);
+  const by = cause
+    ? (rawActor ?? t("brand"))
+    : (agent ?? rawActor ?? requester);
   const format = formats(locale, timeZone);
   const clock = at ? format.time(at) : undefined;
   const date =
@@ -295,20 +308,21 @@ function mapWithdrawal(
   };
 }
 
-function proposalTitle(req: SpaceRequest): string {
+function proposalTitle(t: Translate, req: SpaceRequest): string {
   if (req.proposals.length > 1)
-    return `${String(req.proposals.length)} proposed changes`;
+    return t("web.knowledge.proposedChanges", { count: req.proposals.length });
   const first = req.proposals[0];
   return (
     req.target?.title ??
     first?.new_name ??
     first?.base_name ??
     req.key ??
-    "Review changes"
+    t("web.knowledge.server.reviewChanges")
   );
 }
 
 function waitingBar(
+  t: Translate,
   locale: string,
   rows: readonly SpaceRequest[],
   viewerPersonId: string | undefined,
@@ -347,7 +361,7 @@ function waitingBar(
           entry:
             req.proposals.length > 1
               ? namesOf(last).newName
-              : proposalTitle(req),
+              : proposalTitle(t, req),
         }
       : {}),
     ...(oneAsker
@@ -483,7 +497,7 @@ export async function readKnowledgeReviewData({
   const [t, locale] = await Promise.all([getTranslations(), getLocale()]);
   const proposalRows = await readPendingChanges(namespace, space);
   const nowMs = Date.now();
-  const waiting = waitingBar(locale, proposalRows, viewerPersonId, nowMs);
+  const waiting = waitingBar(t, locale, proposalRows, viewerPersonId, nowMs);
   const theirs = proposalRows.filter(
     (row) => !whoseChange(row, viewerPersonId),
   );
@@ -615,7 +629,7 @@ export async function readKnowledgeReviewData({
       (req.proposals.length > 0 &&
         req.proposals.every((p) => p.status === "withdrawn"));
     const withdrawal = withdrawn
-      ? mapWithdrawal(locale, req, timeZone, nowMs)
+      ? mapWithdrawal(t, locale, req, timeZone, nowMs)
       : undefined;
     const mine = whoseChange(req, viewerPersonId);
     const condition: ReviewProposal["condition"] = withdrawn
@@ -660,7 +674,7 @@ export async function readKnowledgeReviewData({
       const folderName = targetSegments.length
         ? placementFolder
         : t("web.knowledge.topLevel");
-      const decision = mapDecision(locale, item, req, timeZone, nowMs);
+      const decision = mapDecision(t, locale, item, req, timeZone, nowMs);
       if (decision) decisions[item.id] = decision;
       bindings[item.id] = {
         proposalUuid: item.id,
@@ -728,7 +742,12 @@ export async function readKnowledgeReviewData({
           : {}),
         folderPath: targetSegments,
         placement: moves
-          ? `Moves to ${folderName}${leafChanged ? ` / ${newLeaf}` : ""}.`
+          ? leafChanged
+            ? t("web.knowledge.server.movesToLeaf", {
+                folder: isolate(folderName),
+                leaf: isolate(newLeaf),
+              })
+            : t("web.knowledge.movesTo", { folder: isolate(folderName) })
           : folderName,
         effects: [],
         ...(item.action === "create" ? { destinationFolder: folderName } : {}),
@@ -752,7 +771,7 @@ export async function readKnowledgeReviewData({
               }
             : {}),
         ...(!withdrawn && item.status === "withdrawn"
-          ? { withdrawn: mapWithdrawal(locale, req, timeZone, nowMs, item) }
+          ? { withdrawn: mapWithdrawal(t, locale, req, timeZone, nowMs, item) }
           : {}),
         revision: String(item.revision),
         ...(rights(item).mayTakeBack ? { mayTakeBack: true } : {}),
@@ -777,7 +796,7 @@ export async function readKnowledgeReviewData({
 
     return {
       id: requestKey,
-      title: proposalTitle(req),
+      title: proposalTitle(t, req),
       folder:
         parentSegments(
           first?.base_path ?? first?.new_path ?? first?.target.path,

@@ -1,5 +1,6 @@
 use chrono::TimeDelta;
 use lorebay_http::ApiTime;
+use lorebay_messages::message;
 use sea_orm::sea_query::{Expr, OnConflict, Order, Query};
 use sea_orm::{ColumnTrait, DatabaseTransaction, DbErr, EntityTrait, QueryFilter, Set};
 use serde::Serialize;
@@ -17,6 +18,7 @@ use super::space_access::{READ_ROLES, check_space};
 use super::stored::{require_stored_id, stored_id};
 use super::{PersonRequestError, PersonRequestStatus, RequestDecision};
 use crate::entity::{space_request_opener, space_step_up};
+use crate::messages;
 use crate::operation::object_refs;
 use crate::repository::PersonRequestRepository;
 use crate::{
@@ -181,11 +183,29 @@ pub async fn create_step_up(
     caller: &Caller,
     input: CreateStepUpInput<'_>,
 ) -> Result<CreatedStepUp, PersonRequestError> {
+    create_step_up_with_check(write, caller, input, async |_| {
+        Ok::<_, PersonRequestError>(())
+    })
+    .await
+}
+
+/// Records a step-up after authorization checks pass and `check` succeeds, before inserting.
+pub async fn create_step_up_with_check<E, F>(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    input: CreateStepUpInput<'_>,
+    check: F,
+) -> Result<CreatedStepUp, E>
+where
+    E: From<PersonRequestError>,
+    F: AsyncFnOnce(&DatabaseTransaction) -> Result<(), E>,
+{
     if input.decision != STEP_UP_APPROVE_DECISION {
         return Err(PersonRequestError::Validation {
             field: "decision",
-            detail: "Send `approve`.".into(),
-        });
+            detail: message!(messages, "core-validation-failed-step-up-decision"),
+        }
+        .into());
     }
     let proposal_id = stored_id(input.proposal).ok_or(PersonRequestError::InvalidProposal)?;
     validate_proposal_hash(input.hash)?;
@@ -196,20 +216,26 @@ pub async fn create_step_up(
             WriteOperation::CreateStepUp,
             CallTarget::Object(TargetKind::Request, &request_id_str),
         )
-        .await??;
+        .await
+        .map_err(PersonRequestError::from)?
+        .map_err(PersonRequestError::from)?;
     let session_id = browser_session_id(caller)?;
     let (request, space) =
         read_request_in_tenant((write.handle(), write.state()), caller, &request_id_str).await?;
     check_step_up_target(write.state().settings(), &request, proposal_id, input.hash)?;
     if let Some(space) = space {
-        let authorized = check_space(write.access(), caller, &space.id, READ_ROLES).await?;
+        let authorized = check_space(write.access(), caller, &space.id, READ_ROLES)
+            .await
+            .map_err(PersonRequestError::from)?;
         crate::open_space(
             write,
             authorized.space.id,
             SpaceEntry::Target(authorized.role),
         )
-        .await?;
+        .await
+        .map_err(PersonRequestError::from)?;
     }
+    check(write.transaction()).await?;
     insert_step_up(
         write,
         caller,
@@ -217,6 +243,7 @@ pub async fn create_step_up(
         (session_id, proposal_id, input.hash),
     )
     .await
+    .map_err(Into::into)
 }
 
 async fn insert_step_up(

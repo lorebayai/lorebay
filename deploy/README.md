@@ -16,7 +16,7 @@ is refused.
 `hash-password` reads a password from standard input, removes one final line
 ending and prints an Argon2id PHC hash; it starts no server and accepts no
 password argument. The users file is a YAML list or JSON array; each hash is
-the command's complete output. Usernames must be unique and use 3 to 63
+the command's complete output. Usernames must be unique and use 1 to 63
 lowercase ASCII letters, digits or hyphens, starting and ending with a letter
 or digit. Reserved namespace names such as `inbox` are refused, and so is a new
 username with the shape of an ID (a UUID); one that already has an account keeps

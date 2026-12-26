@@ -15,6 +15,7 @@ import {
   localAuthDestination,
   mergeCookieChanges,
   returnAddress,
+  returnPath,
   setsSession,
   signedInAddress,
 } from "../auth/auth-action";
@@ -29,12 +30,13 @@ export async function GET(request: Request): Promise<Response> {
     );
     const error = params.get("error");
     const errorDescription = params.get("error_description");
+    const freshChallenge = takeFreshChallenge(snapshot);
     const { result, change } = await startDevice(() =>
       host.auth.exchangeOidcCode({
         code: params.get("code") ?? "",
         state: params.get("state") ?? "",
         cookies: snapshot,
-        freshChallenge: takeFreshChallenge(snapshot),
+        freshChallenge,
         ...(error !== null ? { error } : {}),
         ...(errorDescription !== null ? { errorDescription } : {}),
       }),
@@ -42,9 +44,16 @@ export async function GET(request: Request): Promise<Response> {
 
     if (result.kind === "refused") {
       const signIn = webAddress(host.bases, routePath("sign_in"));
-      if (result.code === "session.fresh_sign_in_required")
+      if (
+        result.code === "session.fresh_sign_in_required" ||
+        result.reauthenticate
+      ) {
         signIn.searchParams.set("fresh", "1");
+      }
       signIn.searchParams.set("notice", result.code);
+      if (result.next !== undefined) {
+        signIn.searchParams.set("next", returnPath(result.next));
+      }
       const response = NextResponse.redirect(signIn, { status: 303 });
       for (const [name, value] of Object.entries(result.changes?.headers ?? {}))
         response.headers.set(name, value);

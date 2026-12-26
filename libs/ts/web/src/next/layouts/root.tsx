@@ -7,12 +7,10 @@ import { getLocale } from "next-intl/server";
 import { connection } from "next/server";
 import type { ReactNode } from "react";
 
-import { getAppearance } from "../../api/accounts";
 import { isReleased } from "../../capabilities";
 import { readInboxDocumentRestriction } from "../../server/address";
-import { call } from "../../server/caller";
 import { readReleasedSurfaces } from "../../server/discovery";
-import { readFrameTimeZone } from "../../server/frame";
+import { readAppearance, readFrameTimeZone } from "../../server/frame";
 import { getViewer } from "../../server/session";
 import { AppNavigation } from "../../shell/navigation";
 import { BaseMessages } from "../messages";
@@ -53,7 +51,7 @@ export default async function RootLayout({
             const released = await readReleasedSurfaces();
             return Promise.all([
               isReleased("appearance", released)
-                ? call(getAppearance, {}).catch(() => null)
+                ? readAppearance().catch(() => null)
                 : null,
               readFrameTimeZone().catch(() => undefined),
             ]);

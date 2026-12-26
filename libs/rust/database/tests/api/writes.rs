@@ -1,7 +1,9 @@
 use std::error::Error as StdError;
 use std::time::Duration;
 
-use lorebay_database::{Database, DatabaseOptions, WRITE_BOUND, WriteError, is_database_timeout};
+use lorebay_database::{
+    DEFAULT_WRITE_TIME, Database, DatabaseOptions, WriteError, is_database_timeout,
+};
 use sea_orm::sea_query::error::Error as QueryBuildError;
 use sea_orm::sea_query::{
     Alias, CommonTableExpression, Expr, ExprTrait, Func, InsertStatement, Query, UnionType,
@@ -26,7 +28,7 @@ async fn commit_write_rolls_back_small_write_after_idle_deadline() {
         .exec(&transaction)
         .await
         .unwrap();
-    sleep(WRITE_BOUND + Duration::from_millis(100)).await;
+    sleep(DEFAULT_WRITE_TIME + Duration::from_millis(100)).await;
     let error = test.database.commit_write(transaction).await.unwrap_err();
     assert!(is_database_timeout(&error), "{error:?}");
     assert!(
@@ -150,7 +152,7 @@ async fn write_ends_work_running_past_bound() {
         .exec(transaction)
         .await
     });
-    timeout(WRITE_BOUND, retry)
+    timeout(DEFAULT_WRITE_TIME, retry)
         .await
         .expect("the next write can acquire the released lock within the bound")
         .expect("a timed-out write leaves the pool ready for another write");
@@ -238,7 +240,7 @@ async fn write_ends_sqlite_work_after_statement_future_is_dropped() {
         .exec(transaction)
         .await
     });
-    timeout(WRITE_BOUND, retry)
+    timeout(DEFAULT_WRITE_TIME, retry)
         .await
         .expect("the next write can acquire the released lock within the bound")
         .expect("the interrupted write leaves the pool ready for another write");

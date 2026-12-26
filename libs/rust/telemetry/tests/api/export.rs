@@ -18,7 +18,7 @@ async fn start_exports_span_and_metric_to_collector() {
     }
     let config = Config::builder()
         .otlp_endpoint(Some(collector.uri().parse::<Url>().unwrap()))
-        .export_interval_ms(100)
+        .export_every(Some("1s".into()))
         .log_filter("info")
         .log_format(LogFormat::Text)
         .build();

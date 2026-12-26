@@ -4,8 +4,8 @@ use anyhow::anyhow;
 use bytes::BytesMut;
 use futures_util::{FutureExt, StreamExt, TryStreamExt, stream};
 use lorebay_renderer::{
-    Facts, PackPrefix, PreviewRenderer, RENDER_UNAVAILABLE_CODE, RenderError, RenderRequest,
-    RenditionKind, read_pack_index,
+    Facts, PackPrefix, PreviewRenderer, REASON_SOURCE_TOO_LARGE, RENDER_UNAVAILABLE_CODE,
+    RenderError, RenderRequest, RenditionKind, read_pack_index,
 };
 use lorebay_storage::StorageError;
 use lorebay_types::Secret;
@@ -101,6 +101,9 @@ fn refusal(error: RenderError) -> AttemptFailure {
         }
         RenderError::Unrenderable { reason } if reason == Reason::PasswordProtected.code() => {
             AttemptFailure::Locked
+        }
+        RenderError::Unrenderable { reason } if reason == REASON_SOURCE_TOO_LARGE => {
+            AttemptFailure::SourceTooLarge
         }
         RenderError::Unrenderable { .. } => failed("the renderer could not render the file"),
         error => AttemptFailure::Failed(error.into()),

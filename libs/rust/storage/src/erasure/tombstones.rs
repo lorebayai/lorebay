@@ -1,7 +1,6 @@
 use std::collections::BTreeMap;
 use std::time::{Duration, SystemTime};
 
-use chrono::TimeDelta;
 use lorebay_database::Database;
 use sea_orm::prelude::{DateTimeUtc, DateTimeWithTimeZone};
 use sea_orm::sea_query::{
@@ -27,8 +26,9 @@ use crate::{
 };
 
 const TOMBSTONE_ORDER_LOCK: i64 = 0x4c4f_5245_544f_4d42;
-const PURGE_DELAY: Duration = Duration::from_secs(3);
-const TOMBSTONE_SCAN_LAG: TimeDelta = TimeDelta::seconds(2);
+// Correctness between servers: their clocks may differ by this much, so a lag or a wait that
+// covers another server's write adds it.
+pub(super) const CLOCK_MARGIN: Duration = Duration::from_secs(1);
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -75,6 +75,7 @@ pub async fn erase<C: ConnectionTrait>(
                 id: Uuid::now_v7(),
                 created_at: now,
             },
+            registry.purge_delay(),
         )
         .await?;
         ids.insert(
@@ -325,6 +326,7 @@ pub(super) async fn record_tombstone<C: ConnectionTrait>(
     erasure: &Erasure,
     entry_id: Uuid,
     stamp: TombstoneStamp,
+    purge_delay: Duration,
 ) -> Result<Uuid, StorageError> {
     use tombstones::{Column as T, Entity as Tombstones};
     Tombstones::insert(tombstones::ActiveModel {
@@ -361,7 +363,7 @@ pub(super) async fn record_tombstone<C: ConnectionTrait>(
     row.cause = Set(tombstone.cause);
     row.class = Set(tombstone.class);
     row.due_at =
-        Set(DateTimeUtc::from(SystemTime::from(tombstone.created_at) + PURGE_DELAY).into());
+        Set(DateTimeUtc::from(SystemTime::from(tombstone.created_at) + purge_delay).into());
     purge_rows::Entity::insert(row)
         .on_conflict(
             OnConflict::column(purge_rows::Column::TombstoneId)
@@ -534,12 +536,14 @@ impl TryFrom<tombstones::Model> for StoredTombstone {
 pub async fn advance_tombstone_cutoff(
     database: &Database,
 ) -> Result<Option<DateTimeWithTimeZone>, StorageError> {
+    let lag = database.write_time() + CLOCK_MARGIN;
     database
         .write_with_transaction_timeout(async |tx| {
             let Some(now) = sample_tombstone_clock(tx).await? else {
                 return Ok(None);
             };
-            let cutoff = now - TOMBSTONE_SCAN_LAG;
+            let cutoff: DateTimeWithTimeZone =
+                DateTimeUtc::from(SystemTime::from(now) - lag).into();
             mark::Entity::update_many()
                 .filter(mark::Column::Id.eq(true))
                 .filter(

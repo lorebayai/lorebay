@@ -1,10 +1,12 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import type { WriteOutcome } from "@lorebay/ui/outcome-line";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import {
-  connectionMissing,
+  connectionMissingKey,
   isDroppedConnection,
+  refusalText,
 } from "../../../../shell/action-result";
 import type {
   PersonalContextDocument,
@@ -33,6 +35,7 @@ function isOver({ signal }: AbortController) {
 
 /** Holds one opening's private text. Unmounting or ending it ignores every late answer. */
 export function usePersonalContextSession(source: PersonalContextSource) {
+  const t = useTranslations();
   const opening = useRef<AbortController>(undefined);
   const busy = useRef(false);
   const [document, setDocument] = useState<PersonalContextDocument>();
@@ -48,7 +51,12 @@ export function usePersonalContextSession(source: PersonalContextSource) {
   function show(result: Awaited<ReturnType<typeof fetchDocument>>) {
     setDocument(result?.ok ? result.value : undefined);
     setReadFailure(
-      result?.ok ? undefined : { kind: "failed", message: result?.detail },
+      result?.ok
+        ? undefined
+        : {
+            kind: "failed",
+            message: result ? refusalText(t, result) : undefined,
+          },
     );
   }
 
@@ -110,7 +118,7 @@ export function usePersonalContextSession(source: PersonalContextSource) {
       else if (result)
         setOutcome({
           kind: "refused",
-          message: result.detail,
+          message: refusalText(t, result),
           readAgain: result.code === "knowledge.context_changed" || undefined,
           fields: result.fields,
         });
@@ -119,13 +127,14 @@ export function usePersonalContextSession(source: PersonalContextSource) {
         setShareUncertain(true);
         setOutcome({
           kind: "unknown",
-          message:
-            "No answer came back. It may have gone through — reload before trying again.",
+          message: t("web.library.personalContext.shareUncertain"),
         });
       } else
         setOutcome({
           kind: "failed",
-          message: dropped ? connectionMissing : "No answer came back.",
+          message: dropped
+            ? t(connectionMissingKey)
+            : t("web.library.personalContext.noAnswer"),
           retry: () => void run(action, call, done),
         });
     } finally {

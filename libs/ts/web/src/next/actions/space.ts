@@ -1,5 +1,6 @@
 "use server";
 
+import { getTranslations } from "next-intl/server";
 import { z } from "zod";
 
 import type { Surface } from "../../api/discovery";
@@ -26,19 +27,24 @@ const joinSchema = joinSpace.input.extend({
   idempotencyKey: z.uuidv7(),
 });
 
-const unavailable =
-  "Lorebay couldn’t get the result of this change. Try again.";
+const unavailable = {
+  detail: "Lorebay couldn’t get the result of this change. Try again.",
+  messageKey:
+    "web.spaces.spaceAction.unavailable" as const satisfies WebMessageKey,
+};
 
 async function requireReleased(...surfaces: Surface[]) {
   await requireViewer(await requestAddress());
   const released = await readReleasedSurfaces();
-  if (!surfaces.some((surface) => isReleased(surface, released)))
+  if (!surfaces.some((surface) => isReleased(surface, released))) {
+    const t = await getTranslations();
     throw new WebApiError(
       403,
       "access.denied",
       "problem",
-      "This page is unavailable.",
+      t("web.spaces.spaceAction.pageUnavailable"),
     );
+  }
 }
 
 type CreateSpaceAnswer =

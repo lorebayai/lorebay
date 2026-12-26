@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Error, Result};
 use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
-use lorebay_database::{Backend, RetentionChild, RetentionRule, WRITE_BOUND, WriteError};
+use lorebay_database::{Backend, RetentionChild, RetentionRule, WriteError};
 use lorebay_types::{Clock, retention_cutoff_millis};
 use sea_orm::sea_query::{
     Alias, Asterisk, Condition, Expr, ExprTrait, Func, JoinType, LockBehavior, LockType, Order,
@@ -100,7 +100,7 @@ pub fn batch_error(error: WriteError<DbErr>) -> Error {
 }
 
 const SQLITE_ROWID_ALIASES: [&str; 3] = ["rowid", "_rowid_", "oid"];
-/// A shrunken SQLite batch doubles once its work takes less than `WRITE_BOUND` divided by this.
+/// A shrunken SQLite batch doubles once its work takes less than the write time divided by this.
 const BATCH_GROWTH_DIVISOR: u32 = 4;
 
 async fn sweep(
@@ -348,7 +348,7 @@ async fn delete_batches(
     let mut limit = RETENTION_BATCH;
     while !context.is_stopping() {
         let mut retry = None;
-        let mut work = WRITE_BOUND;
+        let mut work = database.write_time();
         let batch = database.write(async |transaction| {
             let started = Instant::now();
             let claim = prepare_claim(transaction, backend, rule, target, cutoff).await?;
@@ -367,7 +367,7 @@ async fn delete_batches(
         });
         match (context.step(batch).await, retry) {
             (Ok(deleted), _) if deleted < limit => break,
-            (Ok(_), _) if work < WRITE_BOUND / BATCH_GROWTH_DIVISOR => {
+            (Ok(_), _) if work < database.write_time() / BATCH_GROWTH_DIVISOR => {
                 limit = Ord::min(limit.saturating_mul(2), RETENTION_BATCH);
             }
             (Ok(_), _) => {}

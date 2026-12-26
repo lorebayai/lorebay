@@ -7,6 +7,7 @@ use chrono::{DateTime, FixedOffset};
 use lorebay_core::{Actor, ActorChannel, ActorKind, Event, HOME_SURFACE, LogHandler};
 use lorebay_database::Database;
 use lorebay_live::InProcessLiveBus;
+use lorebay_messages::Message;
 use lorebay_notifications::{
     Action, CurrentNotification, DEFAULT_DIGEST_TIMER, DIGEST_TYPE_KEY, DeliveryState, EmailClass,
     EmailPace, EmailRule, Fields, Link, NotificationClass, NotificationFacts, NotificationReader,
@@ -22,8 +23,9 @@ use uuid::Uuid;
 use crate::delivery::{TEST_ADDRESS, delivery_when, email_consumer, queue_mail};
 use crate::digest::{add_member, run_digest, seed_schedule};
 use crate::helpers::{
-    AT, CapturingNotifier, TestClock, TestDatabase, append_with_facts, moment, render_context,
-    run_worker, seed_directory, seed_tenant_people, with_database, worker_settings,
+    AT, CapturingNotifier, TestClock, TestDatabase, append_with_facts, in_english, moment,
+    render_context, run_worker, seed_directory, seed_tenant_people, with_database, without_bdi,
+    worded, worker_settings,
 };
 use crate::inbox::inbox_query;
 use crate::pipeline::{Directory, commit_part, fan_out};
@@ -39,7 +41,10 @@ const ORG_DELETED: &str = "tenancy.org_deleted";
 fn core_catalog_registers_tenancy_moments() -> Result<()> {
     let registry = TypeRegistry::new(core_types())?;
     let access_email = EmailRule::Always {
-        phrase: "emails about changes to your access".into(),
+        footer:
+            "Lorebay always sends emails about changes to your access. You can't turn them off."
+                .into(),
+        listed: Some("changes to your access".into()),
         pace: EmailPace::AtOnce,
     };
     for (kind, key, class, row, email) in [
@@ -72,7 +77,7 @@ fn core_catalog_registers_tenancy_moments() -> Result<()> {
         assert_eq!(notice.key, key);
         assert_eq!(notice.class, class);
         assert_eq!(notice.update_kind, Some(UpdateKind::Org));
-        assert_eq!(notice.email, email);
+        assert_eq!(worded(&notice.email), email);
         assert_eq!(
             notice.row, row,
             "Access losses need a home that survives the reader's access to the org"
@@ -142,7 +147,6 @@ fn added_notice_is_raised_only_when_someone_else_adds_person() -> Result<()> {
     let fields = notice.handler.fields(&event).context("Sam added someone")?;
     let mut context = render_context()?;
     context.names = BTreeMap::from([(tenant, "Acme".into()), (sam, "Sam".into())]);
-    context.slugs = BTreeMap::from([(tenant, "acme".into())]);
     let text = registry
         .render(&notice.key, &fields, &context)
         .context("the addition renders")?;
@@ -151,7 +155,7 @@ fn added_notice_is_raised_only_when_someone_else_adds_person() -> Result<()> {
         text.action
             .and_then(|action| action.link)
             .map(|link| link.url.to_string()),
-        Some("https://lorebay.example.com/acme".into())
+        Some(format!("https://lorebay.example.com/{tenant}"))
     );
 
     event.recipients = vec![sam];
@@ -182,13 +186,17 @@ fn tenancy_removal_renders_when_names_disappear() -> Result<()> {
     let mut context = render_context()?;
     context.names.insert(actor, "Sam".into());
     assert_eq!(
-        registry.render(&notice.key, &fields, &context),
+        registry
+            .render(&notice.key, &fields, &context)
+            .map(in_english),
         Some(text("You were removed from an org you were in by Sam"))
     );
     context.names.clear();
     context.names.insert(tenant, "Cartography".into());
     assert_eq!(
-        registry.render(&notice.key, &fields, &context),
+        registry
+            .render(&notice.key, &fields, &context)
+            .map(in_english),
         Some(text("You were removed from Cartography by someone"))
     );
     Ok(())
@@ -211,7 +219,9 @@ fn org_deletion_renders_when_unattributed() -> Result<()> {
         ]))
     );
     assert_eq!(
-        registry.render(&notice.key, &fields, &render_context()?),
+        registry
+            .render(&notice.key, &fields, &render_context()?)
+            .map(in_english),
         Some(text("an org you were in was deleted by someone"))
     );
     Ok(())
@@ -253,7 +263,7 @@ async fn org_deletion_renders_from_kept_facts() -> Result<()> {
             "the deletion's email names the org and its deleter from the moment's kept names"
         );
         assert!(
-            notice.text.contains(DELETION) && notice.html.contains(DELETION),
+            notice.text.contains(DELETION) && without_bdi(&notice.html).contains(DELETION),
             "the deletion's email body carries the same line as its subject"
         );
         let events = append_with_facts(&db.database, &removal, &names).await?;
@@ -301,7 +311,10 @@ fn org_deletion_button_names_home_where_home_is_released() -> Result<()> {
     let rendered = registry.render(&notice.key, &fields, &context);
 
     let button = rendered.and_then(|text| text.action?.link);
-    assert_eq!(button.map(|link| link.label), Some("Open Home".into()));
+    assert_eq!(
+        button.map(|link| link.label.english()),
+        Some("Open Home".into())
+    );
     Ok(())
 }
 
@@ -314,6 +327,7 @@ fn assert_removal_digest(emails: &[RenderedEmail]) -> Result<()> {
         (&digest.text, "https://lorebay.example.com/team/\n"),
         (&digest.html, "href=\"https://lorebay.example.com/team/\""),
     ] {
+        let part = without_bdi(part);
         assert!(
             part.contains("You left Cartography"),
             "a digest page renders the unread departure from the moment's kept names"
@@ -394,7 +408,7 @@ async fn inbox_lines(
     let rendered = TypeRegistry::new(core_types())?
         .render(&row.type_key, &row.fields, &context)
         .context("missing deletion renderer")?;
-    Ok(rendered.lines)
+    Ok(rendered.lines.iter().map(Message::english).collect())
 }
 
 async fn delivered(
@@ -448,7 +462,7 @@ fn text(words: &str) -> RenderedText {
         subject: words.into(),
         preheader: None,
         lines: vec![words.into()],
-        action: Some(Action::builder().sentence("").link(home).build()),
+        action: Some(Action::builder().link(home).build()),
     }
 }
 

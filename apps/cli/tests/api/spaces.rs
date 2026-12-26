@@ -71,8 +71,9 @@ async fn member_add_lets_second_person_list_space() {
             expected["caller_person"] = json!(SECOND_USERNAME);
             assert_eq!(list_items(&list), vec![expected]);
         } else {
-            let heading = "Slug\tName\tAbout\tRole\tVisibility\tPeople\tAgents";
-            let expected = format!("{heading}\n{space}\tTeam\t\tviewer\tOpen\t2\t0\n");
+            let heading = "Slug\tName\tAbout\tRole\tVisibility\tPeople\tAgents\tID";
+            let id = body(&shown)["id"].as_str().unwrap().to_owned();
+            let expected = format!("{heading}\n{space}\tTeam\t\tviewer\tOpen\t2\t0\t{id}\n");
             assert_eq!(String::from_utf8(list.stdout).unwrap(), expected);
         }
     }
@@ -88,8 +89,6 @@ async fn space_rename_updates_name_and_about() {
             "space",
             "change",
             &qualified,
-            "--namespace",
-            "ignored",
             "--name",
             "Renamed",
             "--about",
@@ -124,7 +123,8 @@ async fn space_rename_updates_name_and_about() {
     assert_eq!(
         String::from_utf8(human.stdout).unwrap(),
         format!(
-            "Slug: {space}\nName: Renamed\nAbout: New about\nRole: owner\nAgent approval required: false\nAgent role: contributor\nVisibility: Private\nJoining role: admin\nAdders: contributors\n"
+            "Slug: {space}\nName: Renamed\nAbout: New about\nRole: owner\nAgent approval required: false\nAgent role: contributor\nVisibility: Private\nJoining role: admin\nAdders: contributors\nID: {}\n",
+            expected["id"].as_str().unwrap()
         )
     );
     assert_space_opened(&server, &space, &expected).await;
@@ -965,7 +965,11 @@ async fn agent_ok_hands_off_without_wait_and_refuses_multi_space_or_non_lead() {
             .await,
     );
     let (agent_id, _, req_id) = server.pending_agent_join(&space, "Pending ok").await;
-    let inbox = format!("{}/inbox?namespace=team", server.url);
+    let team_id = body(&server.run(&["namespace", "show", "team", "--json"]).await)["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let inbox = format!("{}/inbox?namespace={team_id}", server.url);
     assert_agent_ok_no_wait(&server, &space, "Pending ok", &req_id, &inbox).await;
     let non_lead = server
         .run_as(
@@ -1050,7 +1054,11 @@ async fn agent_ok_opens_inbox_and_polls_until_web_decision() {
             .await,
     );
     let (opener, marker) = server.browser_opener();
-    let inbox = format!("{}/inbox?namespace=team", server.url);
+    let team_id = body(&server.run(&["namespace", "show", "team", "--json"]).await)["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let inbox = format!("{}/inbox?namespace={team_id}", server.url);
     for (name, decision, expected_verb) in [
         ("Web approve", "ok", "approved"),
         ("Web decline", "decline", "declined"),

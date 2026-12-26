@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
 use lorebay_http::ApiTime;
-use lorebay_messages::english_clock;
+use lorebay_messages::{Message, TimeStyle, Value, message};
 use sea_orm::{ActiveModelTrait, ConnectionTrait, IntoActiveModel};
 use serde::Serialize;
 use utoipa::ToSchema;
@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use super::key::{KeyKind, format_key};
 use super::request_decide::{
-    HoldAction, HoldKind, insert_hold, lock_decision_target, request_label,
+    HoldAction, HoldKind, insert_hold, lock_decision_target, named_request,
     settle_or_take_back_hold,
 };
 use super::request_relays::{RelayAct, RelayTarget, relay_context, relay_gate, relay_words};
@@ -22,6 +22,7 @@ use crate::entity::{
     member, space_knowledge as entry, space_knowledge_proposal as proposal, space_person,
     space_person_request as request, space_request_hold, space_request_relay as relay, space_task,
 };
+use crate::messages;
 use crate::operation::object_refs;
 use crate::repository::{
     KnowledgeProposalRepository, MemberRepository, PersonRepository, PersonRequestRepository,
@@ -570,8 +571,12 @@ pub async fn not_me_request(
         .decision
         .as_deref()
         .map(|value| {
-            Uuid::parse_str(value)
-                .map_err(|_| super::request_ask::invalid("decision", "Provide a decision UUID."))
+            Uuid::parse_str(value).map_err(|_| {
+                super::request_ask::invalid(
+                    "decision",
+                    message!(messages, "core-validation-failed-decision-id"),
+                )
+            })
         })
         .transpose()?;
     let observed = not_me_parent(write, caller, target).await?;
@@ -617,13 +622,13 @@ fn not_me_step(
     if hold && undo {
         return Err(super::request_ask::invalid(
             "undo",
-            "Send hold or undo, not both.",
+            message!(messages, "core-validation-failed-hold-and-undo"),
         ));
     }
     if input.quote.is_some() {
         return Err(super::request_ask::invalid(
             "quote",
-            "A held Not me takes no quote.",
+            message!(messages, "core-validation-failed-held-quote"),
         ));
     }
     Ok(if hold {
@@ -703,9 +708,10 @@ async fn hold_not_me(
     if active.is_some() {
         return Err(super::request_ask::invalid(
             "hold",
-            &format!(
-                "{} already has a held decision; wait for it or undo it.",
-                request_label(row)
+            message!(
+                messages,
+                "core-validation-failed-held-decision",
+                request = named_request(row, "the")
             ),
         ));
     }
@@ -762,7 +768,10 @@ async fn judge_undo(
         .find(|hold| own(hold, "settled"));
     Err(match settled {
         Some(hold) => taken_back_receipt(write, caller, row, (relay, &hold)).await?,
-        None => super::request_ask::invalid("undo", "There is no active Not me of yours to undo."),
+        None => super::request_ask::invalid(
+            "undo",
+            message!(messages, "core-validation-failed-no-not-me"),
+        ),
     })
 }
 
@@ -779,12 +788,17 @@ async fn taken_back_receipt(
         .await?
         .pop()
         .ok_or(PersonRequestError::NotFound)?;
-    Ok(PersonRequestError::AlreadyDecided(format!(
-        "Nothing new was recorded. {} took back {}'s {} (Not me) on the web at {}.",
-        person.name,
-        request_label(row),
-        decision_noun(&row.kind, Some(&relay.operation)),
-        english_clock(hold.deadline_at.to_utc())
+    Ok(PersonRequestError::AlreadyDecided(message!(
+        messages,
+        "request-already-decided-taken-back",
+        person = Value::Text(person.name),
+        request = named_request(row, "the"),
+        noun = Value::Message(decision_noun(&row.kind, Some(&relay.operation))),
+        time = Value::Time {
+            at: hold.deadline_at.to_utc(),
+            zone: None,
+            style: TimeStyle::Time,
+        }
     )))
 }
 
@@ -871,7 +885,11 @@ pub(super) async fn prepare_preview_not_me(
         };
         return Err(super::request_ask::invalid(
             field,
-            &format!("A {kind} cannot be held or undone; confirm its preview to take it back."),
+            message!(
+                messages,
+                "core-validation-failed-preview-only",
+                kind = Value::Text(kind.to_owned())
+            ),
         ));
     }
     let sign_in = relay_gate(
@@ -893,9 +911,13 @@ pub(super) async fn finish_preview_not_me(
     caller: &crate::Caller,
     (request, relay, sign_in): (&request::Model, &relay::Model, Option<RelaySignIn>),
     input: NotMeRequestInput,
-    mut preview: Vec<String>,
+    mut preview: Vec<Message>,
 ) -> Result<Vec<String>, PersonRequestError> {
-    let id_line = format!("Decision {}", relay.id);
+    let id_line = message!(
+        messages,
+        "request-take-back-decision-id",
+        id = Value::Text(relay.id.to_string())
+    );
     let with_id = if input.decision.is_none() {
         preview.push(id_line);
         None
@@ -908,10 +930,15 @@ pub(super) async fn finish_preview_not_me(
     if input.confirm != Some(true) || input.preview.is_none() {
         return Err(PersonRequestError::ConfirmRequired { noun, preview });
     }
-    let sent = input.preview.as_deref();
-    let matches =
-        sent == Some(preview.as_slice()) || with_id.as_deref().is_some_and(|alt| sent == Some(alt));
-    if !matches {
+    // A reader sends back the lines in the language they read them in.
+    let offered = write.handle().catalogs().offered();
+    let matches = |lines: &[Message]| {
+        offered.iter().any(|locale| {
+            let rendered: Option<Vec<_>> = lines.iter().map(|line| line.render(locale)).collect();
+            rendered == input.preview
+        })
+    };
+    if !matches(&preview) && !with_id.as_deref().is_some_and(matches) {
         return Err(PersonRequestError::PreviewChanged { noun, preview });
     }
     let words = relay_words(
@@ -1092,17 +1119,16 @@ pub(super) async fn locked_relay(
 }
 
 /// What a decision is called where Not me names it.
-pub(super) fn decision_noun(kind: &str, operation: Option<&str>) -> &'static str {
-    match operation {
-        Some("accept_task") => "acceptance",
-        Some("answer_request") => "answer",
-        Some("approve_request") => "approval",
-        Some("confirm_goal") => "confirmation",
-        Some("not_yet_goal") => "Not yet",
-        Some("return_task") => "request for changes",
-        Some("decline_request") if kind == "question" => "dismissal",
-        _ => "decline",
-    }
+pub(super) fn decision_noun(kind: &str, operation: Option<&str>) -> Message {
+    let operation = match operation {
+        Some("decline_request") if kind == "question" => "dismiss_question",
+        other => other.unwrap_or_default(),
+    };
+    message!(
+        messages,
+        "request-decision-noun",
+        operation = Value::Text(operation.to_owned())
+    )
 }
 
 async fn latest_hold_relay(
@@ -1199,8 +1225,10 @@ async fn own_decision_refusal(
         let noun = decision_noun(&observed.kind, observed.resolution_decision.as_deref());
         super::request_ask::invalid(
             "decision",
-            &format!(
-                "That {noun} was yours; Not me takes back only a decision recorded in your name."
+            message!(
+                messages,
+                "core-validation-failed-own-decision",
+                noun = Value::Message(noun)
             ),
         )
     }))
@@ -1431,11 +1459,8 @@ pub(super) async fn not_me_space(
     caller: &crate::Caller,
     space: &str,
 ) -> Result<super::space_access::AuthorizedSpace, PersonRequestError> {
-    use super::space_access::{READ_ROLES, SpaceRole, check_space_membership};
-    let space = check_space_membership(write.access(), caller, space, READ_ROLES, false).await?;
-    if space.role == SpaceRole::Viewer {
-        return Err(super::SpaceAccessError::PermissionRequired.into());
-    }
+    use super::space_access::{WRITE_ROLES, check_space_membership};
+    let space = check_space_membership(write.access(), caller, space, WRITE_ROLES, false).await?;
     crate::open_space(write, space.space.id, crate::SpaceEntry::Target(space.role)).await?;
     Ok(space)
 }

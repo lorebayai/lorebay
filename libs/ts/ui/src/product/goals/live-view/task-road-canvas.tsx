@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { ArrowRight, ChevronRight } from "lucide-react";
 import {
   useCallback,
@@ -230,6 +231,7 @@ export function TaskRoadCanvas({
   onFiles,
   onMarkSeen,
 }: TaskRoadCanvasProps) {
+  const t = useTranslations();
   const frame = useRef<HTMLDivElement>(null);
   const worldNode = useRef<HTMLDivElement>(null);
   const detailFrame = useRef<HTMLDivElement>(null);
@@ -351,10 +353,10 @@ export function TaskRoadCanvas({
       chapters,
       steps: [],
       checks: [],
-      startLabel: "Start",
+      startLabel: t("ui.goals.taskRoad.start"),
       lastSeenChapterId: chapters.at(-1 - arrivals)?.id,
     }),
-    [chapters, arrivals],
+    [chapters, arrivals, t],
   );
 
   const { stage, world, camera, atNow } = useCanvasCamera({
@@ -710,7 +712,10 @@ export function TaskRoadCanvas({
   const visibleChildren = currentChildren.slice(0, height < 430 ? 0 : 3);
   const moreChildren = currentChildren.length - visibleChildren.length;
   const childStrips = layoutNewest && currentChildren.length > 0 && (
-    <section className={local.childList} aria-label="Child tasks">
+    <section
+      className={local.childList}
+      aria-label={t("ui.goals.taskRoad.childTasksLabel")}
+    >
       {visibleChildren.map((child) => (
         <ChildTaskStrip
           key={child.id}
@@ -730,8 +735,10 @@ export function TaskRoadCanvas({
           }}
         >
           {visibleChildren.length
-            ? `${String(moreChildren)} more`
-            : `${String(moreChildren)} child tasks`}{" "}
+            ? t("ui.goals.taskRoad.moreCount", { count: moreChildren })
+            : t("ui.goals.taskRoad.childTasksCount", {
+                count: moreChildren,
+              })}{" "}
           <Icon icon={ChevronRight} />
         </Link>
       )}
@@ -748,7 +755,7 @@ export function TaskRoadCanvas({
   const detailBottom = Math.max(90, size.height - (story.roadY - 38));
   const earliest = story.group && {
     id: "earlier",
-    name: `${String(olderCount)} earlier chapters`,
+    name: t("ui.goals.taskRoad.earlierChaptersCount", { count: olderCount }),
     dates: "",
     things: [],
     tasksDone: 0,
@@ -769,7 +776,7 @@ export function TaskRoadCanvas({
         <div className={local.request}>{requestBar}</div>
         <div className={local.viewport} ref={frame}>
           <LiveRoadCamera
-            kind="Task"
+            kind="task"
             className={local.camera}
             stageRef={stage}
             worldRef={bindWorld}
@@ -804,7 +811,7 @@ export function TaskRoadCanvas({
                 className={local.start}
                 style={{ left: story.start.x, top: story.start.y }}
               >
-                Start
+                {t("ui.goals.taskRoad.start")}
               </span>
             )}
             {earliest && story.group && (
@@ -820,7 +827,9 @@ export function TaskRoadCanvas({
                   task={{
                     kind: "earlier",
                     count: olderChildCount
-                      ? `${String(olderChildCount)} child tasks`
+                      ? t("ui.goals.taskRoad.childTasksCount", {
+                          count: olderChildCount,
+                        })
                       : undefined,
                   }}
                 />
@@ -917,7 +926,7 @@ export function TaskRoadCanvas({
                           onChildren(chapter.id);
                         }}
                       >
-                        {count} {count === 1 ? "child task" : "child tasks"}
+                        {t("ui.goals.taskRoad.childTasksCount", { count })}
                       </Button>
                     </div>
                   )
@@ -990,7 +999,7 @@ export function TaskRoadCanvas({
               trailingIcon={ChevronRight}
               onClick={onFiles}
             >
-              Latest files
+              {t("ui.goals.taskRoad.latestFiles")}
             </Button>
           )}
         </div>
@@ -1012,7 +1021,7 @@ export function TaskRoadCanvas({
             arrivals: arrivals > 0 && (
               <div
                 className={local.arrivals}
-                aria-label="New checkpoints"
+                aria-label={t("ui.goals.taskRoad.newCheckpoints")}
                 role="group"
               >
                 {!tour ? (
@@ -1029,8 +1038,12 @@ export function TaskRoadCanvas({
                       if (level !== 1) camera.current?.toLevel(1);
                     }}
                   >
-                    Step through{" "}
-                    <span className={local.arrivalCount}>{arrivals} new</span>
+                    {t.rich("ui.goals.taskRoad.stepThrough", {
+                      count: arrivals,
+                      badge: (chunks) => (
+                        <span className={local.arrivalCount}>{chunks}</span>
+                      ),
+                    })}
                   </Button>
                 ) : (
                   <>
@@ -1044,10 +1057,13 @@ export function TaskRoadCanvas({
                         if (ready) setTour({ ...tour, index: tour.index - 1 });
                       }}
                     >
-                      Previous
+                      {t("ui.goals.taskRoad.previous")}
                     </Button>
                     <span data-arrival-step="" role="status" aria-live="polite">
-                      {tour.index + 1} of {tour.ids.length}
+                      {t("ui.goals.taskRoad.stepPosition", {
+                        position: tour.index + 1,
+                        total: tour.ids.length,
+                      })}
                       <VisuallyHidden> · {stepping?.name}</VisuallyHidden>
                     </span>
                     <Button
@@ -1060,7 +1076,11 @@ export function TaskRoadCanvas({
                       focusableWhenDisabled
                       onClick={advance}
                     >
-                      {tour.index + 1 < tour.ids.length ? "Next" : "Done"}
+                      {t(
+                        tour.index + 1 < tour.ids.length
+                          ? "ui.goals.taskRoad.next"
+                          : "ui.goals.taskRoad.done",
+                      )}
                     </Button>
                   </>
                 )}

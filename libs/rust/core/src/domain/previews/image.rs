@@ -16,7 +16,9 @@ use image::{
     AnimationDecoder, Delay, DynamicImage, Frames, ImageDecoder, ImageError, ImageFormat,
     ImageReader, Limits, RgbaImage, guess_format,
 };
-use lorebay_renderer::{Encoded, Facts, Pack, RenditionKind, add_still, encode, write_pack};
+use lorebay_renderer::{
+    Encoded, Facts, JPEG_QUALITY, Pack, RenditionKind, add_still, encode, write_pack,
+};
 use png::{BitDepth, ColorType, Encoder, EncodingError};
 
 use super::image_process::MEMORY_LIMIT;
@@ -28,7 +30,7 @@ pub(super) const DISPLAY_LONG_SIDE: u32 = 4_096;
 pub(super) fn still(source: &[u8]) -> Result<Option<Rendition>> {
     let picture = first_picture(source)?;
     let facts = size_facts(picture.width(), picture.height());
-    still_of(picture, &facts, encode)
+    still_of(picture, &facts, encode_picture)
 }
 
 /// `None` when no size of the display fits its bound.
@@ -64,10 +66,15 @@ pub(super) fn still_of(
 }
 
 pub(super) fn display_of(picture: &DynamicImage, facts: &Facts) -> Result<Option<Rendition>> {
-    let encoded = encode(picture)?;
+    let encoded = encode_picture(picture)?;
     let mut pack = Pack::default();
     pack.part(DISPLAY_PART, encoded.media_type, encoded.bytes);
     fitted(pack, (RenditionKind::Display, 1), facts)
+}
+
+/// `encode` at the quality of the server's own previews.
+pub(super) fn encode_picture(image: &DynamicImage) -> Result<Encoded, ImageError> {
+    encode(image, JPEG_QUALITY)
 }
 
 /// The long sides a display is tried at: `base`, then half and a quarter of it.

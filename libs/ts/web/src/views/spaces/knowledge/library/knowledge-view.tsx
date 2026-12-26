@@ -934,7 +934,7 @@ function KnowledgeLibrary(
                 <TrailRow
                   item={trailEntry(item, columnOptions)}
                   phone={phone}
-                  note={`${place ? isolate(place) : t("web.library.view.everything")}${snippet ? ` · ${isolate(snippet)}` : ""}`}
+                  note={`${place || t("web.library.view.everything")}${snippet ? ` · ${isolate(snippet)}` : ""}`}
                   onOpen={(keyboard) => {
                     focus.current = keyboard ? { id: item.id } : undefined;
                     onEntry(item.id);

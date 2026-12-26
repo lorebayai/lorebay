@@ -1,4 +1,4 @@
-use lorebay_messages::{Message, message};
+use lorebay_messages::{Message, Value, message};
 use sea_orm::DbErr;
 use serde::Serialize;
 use thiserror::Error;
@@ -180,7 +180,7 @@ impl TryFrom<&str> for DeclineReason {
             "wrong_place" => Ok(Self::WrongPlace),
             _ => Err(PersonRequestError::Validation {
                 field: "reason",
-                detail: "Choose duplicate, not_true, wrong_place or not_needed.".into(),
+                detail: message!(messages, "core-validation-failed-request-decline-reason"),
             }),
         }
     }
@@ -240,91 +240,84 @@ pub fn validate_proposal_hash(hash: &str) -> Result<(), PersonRequestError> {
 pub enum PersonRequestError {
     #[error(transparent)]
     Access(#[from] SpaceAccessError),
-    #[error("{0}")]
-    AlreadyDecided(String),
-    #[error("{0}")]
-    AlreadyStale(String),
+    #[error("{}", self.message().english())]
+    AlreadyDecided(Message),
+    #[error("{}", self.message().english())]
+    AlreadyStale(Message),
     #[error("{}", self.message().english())]
     AmbiguousKey,
     #[error("{}", self.message().english())]
     BrowserOnly,
     #[error(transparent)]
     Caller(#[from] CallerError),
-    #[error("Read what taking back the {noun} does, then confirm.")]
+    #[error("{}", self.message().english())]
     ConfirmRequired {
-        noun: &'static str,
-        preview: Vec<String>,
+        noun: Message,
+        preview: Vec<Message>,
     },
     #[error(transparent)]
     Database(#[from] DbErr),
-    #[error("Request is already decided")]
+    #[error("{}", self.message().english())]
     Decided,
-    #[error("Provide at least one proposal.")]
+    #[error("{}", self.message().english())]
     EmptyBatch,
     #[error(transparent)]
     Input(#[from] KnowledgeInputError),
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
-    #[error("Invalid cursor")]
+    #[error("{}", self.message().english())]
     InvalidCursor,
-    #[error("Name a live published entry in this space.")]
+    #[error("{}", self.message().english())]
     InvalidDuplicateOf,
-    #[error(
-        "Expected a valid status, a keyword of 1 to 200 characters without NUL bytes, and space and agent filters without NUL bytes."
-    )]
+    #[error("{}", self.message().english())]
     InvalidFilter,
     #[error("{}", self.message().english())]
     InvalidHash,
+    #[error("{}", self.message().english())]
+    InvalidOptionLabel { index: usize },
     #[error(transparent)]
     InvalidPageSize(#[from] PageSizeError),
     #[error("{}", self.message().english())]
     InvalidProposal,
-    #[error("Provide text of 1 to 2000 characters without NUL bytes.")]
+    #[error("{}", self.message().english())]
     InvalidReason,
     #[error(transparent)]
     Knowledge(KnowledgeError),
     /// A member change's own refusal, at the ask or at the approval.
     #[error(transparent)]
     Member(SpaceMemberError),
-    #[error("Knowledge name is already in use")]
+    #[error("{}", self.message().english())]
     NameTaken,
     /// The person's own approval over a channel that isn't their browser; nothing was recorded.
-    #[error("{}", .0.detail)]
+    #[error("{}", self.message().english())]
     NeedsClick(StepUpWait),
     /// No page of this server could approve what was asked, so nothing was asked.
-    #[error("{0}")]
-    NoApprovalPage(String),
-    #[error("{0}")]
-    NotDecider(String),
-    #[error("Request not found")]
+    #[error("{}", self.message().english())]
+    NoApprovalPage(Message),
+    #[error("{}", self.message().english())]
+    NotDecider(Message),
+    #[error("{}", self.message().english())]
     NotFound,
-    #[error("Needs redoing · the entry changed since{}.", written_for.map(|v| format!(" (written for version {v})")).unwrap_or_default())]
+    #[error("{}", self.message().english())]
     Outdated { written_for: Option<i64> },
-    #[error(
-        "{}",
-        if *agent_proposed {
-            "Your agent proposed this, so an owner or admin approves it"
-        } else {
-            "You proposed this, so an owner or admin approves it"
-        }
-    )]
+    #[error("{}", self.message().english())]
     OwnParty { agent_proposed: bool },
-    #[error("What taking back the {noun} does changed; read the new preview, then confirm.")]
+    #[error("{}", self.message().english())]
     PreviewChanged {
-        noun: &'static str,
-        preview: Vec<String>,
+        noun: Message,
+        preview: Vec<Message>,
     },
-    #[error("Proposal changed since you opened it.")]
+    #[error("{}", self.message().english())]
     ProposalChanged { proposal: Box<KnowledgeProposal> },
-    #[error("Entry was removed.")]
+    #[error("{}", self.message().english())]
     ProposalStale,
-    #[error("{0}")]
-    RelayNotAllowed(String),
-    #[error("{detail}")]
+    #[error("{}", self.message().english())]
+    RelayNotAllowed(Message),
+    #[error("{}", self.message().english())]
     RuleStepUpRelay {
         request_id: Uuid,
         tool_name: String,
-        detail: String,
+        detail: Message,
     },
     /// A control operation's own refusal, at the ask or at the approval.
     #[error(transparent)]
@@ -333,18 +326,21 @@ pub enum PersonRequestError {
     StalePlan,
     #[error(transparent)]
     Task(#[from] TaskAccessError),
-    #[error("{field} has {} characters; the limit is {}.", super::format_count(*actual), super::format_count(*limit))]
+    #[error("{}", self.message().english())]
     TooManyCharacters {
         field: &'static str,
         actual: usize,
         limit: usize,
     },
-    #[error("{detail}")]
-    Validation { field: &'static str, detail: String },
-    #[error("{0}")]
-    VersionChanged(String),
-    #[error("{0}")]
-    Withdrawn(String),
+    #[error("{}", self.message().english())]
+    Validation {
+        field: &'static str,
+        detail: Message,
+    },
+    #[error("{}", self.message().english())]
+    VersionChanged(Message),
+    #[error("{}", self.message().english())]
+    Withdrawn(Message),
 }
 
 impl PersonRequestError {
@@ -358,7 +354,9 @@ impl PersonRequestError {
             Self::NoApprovalPage(_) => "server.feature_unsupported",
             Self::NotDecider(_) => "request.not_decider",
             Self::RelayNotAllowed(_) | Self::RuleStepUpRelay { .. } => "request.relay_not_allowed",
-            Self::TooManyCharacters { .. } | Self::Validation { .. } => "validation.failed",
+            Self::InvalidOptionLabel { .. }
+            | Self::TooManyCharacters { .. }
+            | Self::Validation { .. } => "validation.failed",
             Self::VersionChanged(_) => "request.version_changed",
             Self::InvalidProposal => "validation.failed",
             Self::Withdrawn(_) => "request.already_withdrawn",
@@ -389,49 +387,99 @@ impl PersonRequestError {
     }
 
     /// The refusal's words; none for a failure that answers as a server error.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm a variant, so none is missed"
+    )]
     pub fn message(&self) -> Message {
         match self {
             Self::Access(error) => error.message(),
+            Self::AlreadyDecided(detail)
+            | Self::AlreadyStale(detail)
+            | Self::NoApprovalPage(detail)
+            | Self::NotDecider(detail)
+            | Self::RelayNotAllowed(detail)
+            | Self::RuleStepUpRelay { detail, .. }
+            | Self::Validation { detail, .. }
+            | Self::VersionChanged(detail)
+            | Self::Withdrawn(detail) => detail.clone(),
             Self::AmbiguousKey => {
                 message!(messages, "request-invalid-query-ambiguous-request")
             }
             Self::BrowserOnly => message!(messages, "core-caller-browser-only-request-pick"),
             Self::Caller(error) => error.message(),
+            Self::ConfirmRequired { noun, .. } => message!(
+                messages,
+                "core-validation-failed-take-back-confirm",
+                noun = Value::Message(noun.clone())
+            ),
             Self::Database(_) | Self::Internal(_) => Message::default(),
+            Self::Decided => message!(messages, "request-already-decided"),
+            Self::EmptyBatch => message!(messages, "request-invalid-body-empty-batch"),
+            Self::Input(error) => error.message(),
+            Self::InvalidCursor => message!(messages, "request-invalid-query-invalid-cursor"),
+            Self::InvalidDuplicateOf => message!(messages, "core-validation-failed-duplicate-of"),
+            Self::InvalidFilter => message!(messages, "request-invalid-query-request-filter"),
             Self::InvalidHash => message!(messages, "core-validation-failed-proposal-hash"),
+            Self::InvalidOptionLabel { index } => message!(
+                messages,
+                "core-validation-failed-blank-field",
+                field = Value::Text(format!("options[{index}].label"))
+            ),
             Self::InvalidPageSize(error) => error.message(),
             Self::InvalidProposal => message!(messages, "core-validation-failed-invalid-proposal"),
+            Self::InvalidReason => message!(
+                messages,
+                "core-validation-failed-decline-text",
+                max = Value::Count(
+                    i64::try_from(PERSON_REQUEST_REASON_MAX_CHARACTERS).unwrap_or(i64::MAX)
+                )
+            ),
+            Self::Knowledge(error) => error.message(),
             Self::Member(error) => error.message(),
+            Self::NameTaken => message!(messages, "knowledge-name-taken"),
+            Self::NeedsClick(wait) => wait.detail.clone(),
+            Self::NotFound => message!(messages, "person-request-not-found"),
+            Self::Outdated { written_for: None } => {
+                message!(messages, "knowledge-proposal-out-of-date")
+            }
+            Self::Outdated {
+                written_for: Some(version),
+            } => message!(
+                messages,
+                "knowledge-proposal-out-of-date-version",
+                version = Value::Count(*version)
+            ),
+            Self::OwnParty {
+                agent_proposed: false,
+            } => message!(messages, "core-access-role-not-allowed-own-proposal"),
+            Self::OwnParty {
+                agent_proposed: true,
+            } => message!(messages, "core-access-role-not-allowed-own-proposal-agent"),
+            Self::PreviewChanged { noun, .. } => message!(
+                messages,
+                "request-preview-changed",
+                noun = Value::Message(noun.clone())
+            ),
+            Self::ProposalChanged { .. } => message!(messages, "knowledge-proposal-changed"),
+            Self::ProposalStale => message!(messages, "knowledge-proposal-stale"),
             Self::Space(error) => error.message(),
+            Self::StalePlan => message!(messages, "core-server-timeout-stale-plan"),
             Self::Task(error) => error.message(),
-            Self::AlreadyDecided(_)
-            | Self::AlreadyStale(_)
-            | Self::ConfirmRequired { .. }
-            | Self::Decided
-            | Self::EmptyBatch
-            | Self::Input(_)
-            | Self::InvalidCursor
-            | Self::InvalidDuplicateOf
-            | Self::InvalidFilter
-            | Self::InvalidReason
-            | Self::Knowledge(_)
-            | Self::NameTaken
-            | Self::NeedsClick(_)
-            | Self::NoApprovalPage(_)
-            | Self::NotDecider(_)
-            | Self::NotFound
-            | Self::Outdated { .. }
-            | Self::OwnParty { .. }
-            | Self::PreviewChanged { .. }
-            | Self::ProposalChanged { .. }
-            | Self::ProposalStale
-            | Self::RelayNotAllowed(_)
-            | Self::RuleStepUpRelay { .. }
-            | Self::StalePlan
-            | Self::TooManyCharacters { .. }
-            | Self::Validation { .. }
-            | Self::VersionChanged(_)
-            | Self::Withdrawn(_) => self.to_string().into(),
+            Self::TooManyCharacters {
+                field,
+                actual,
+                limit,
+            } => {
+                let number = |count: usize| Value::Number(i64::try_from(count).unwrap_or(i64::MAX));
+                message!(
+                    messages,
+                    "core-validation-failed-field-too-long",
+                    field = Value::Text((*field).to_owned()),
+                    actual = number(*actual),
+                    limit = number(*limit)
+                )
+            }
         }
     }
 }

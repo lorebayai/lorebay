@@ -10,8 +10,16 @@ html {
   -webkit-tap-highlight-color: transparent;
 }
 
+html[data-text="larger"] {
+  font-size: 125%;
+}
+
 :root {
   --sheet-backdrop: var(--color-scrim);
+}
+
+:root[data-underline-links] {
+  --link-decoration: underline;
 }
 
 /* Lightning CSS compiles :dir() into :lang() lists, so direction-dependent styles read this inherited sign. */

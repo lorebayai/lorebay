@@ -99,8 +99,10 @@ export function receiptOf(
     detail: [
       channel,
       item.after,
+      receipt.attribution,
       receipt.reply &&
-        t("web.catchUp.inbox.youSaid", {
+        t("web.catchUp.inbox.said", {
+          name: `\u2068${receipt.replyBy ?? item.actor ?? ""}\u2069`,
           reply: `\u2068${receipt.reply}\u2069`,
         }),
     ]
@@ -573,8 +575,10 @@ export function InboxRecord({
                         ? t("web.catchUp.inbox.onTheWebTitle")
                         : facts.channel,
                       entry.after,
+                      facts.attribution,
                       facts.reply &&
-                        t("web.catchUp.inbox.youSaid", {
+                        t("web.catchUp.inbox.said", {
+                          name: `\u2068${facts.replyBy ?? entry.actor ?? ""}\u2069`,
                           reply: `\u2068${facts.reply}\u2069`,
                         }),
                       readTime(entry.minutes).label,

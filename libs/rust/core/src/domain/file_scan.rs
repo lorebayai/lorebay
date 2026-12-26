@@ -16,9 +16,9 @@ pub(crate) const AGENT_TEXT_LIMIT: usize = 1_000_000;
 pub(crate) const RUNS_LEN_BYTES: usize = 8;
 
 #[derive(Clone, Debug)]
-pub enum ScanPath {
-    Inline,
-    Unscanned,
+pub(crate) struct PlainTextBuffer {
+    bytes: Option<Vec<u8>>,
+    validated: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -108,23 +108,48 @@ impl Verdict {
     }
 }
 
-pub fn scan_path(file_name: &str) -> ScanPath {
-    match classify_file_kind(file_name) {
-        "markdown" | "plain_text" | "csv" | "json" | "code" | "pdf" => ScanPath::Inline,
-        _ => ScanPath::Unscanned,
+impl PlainTextBuffer {
+    pub(crate) fn new() -> Self {
+        Self {
+            bytes: Some(Vec::new()),
+            validated: 0,
+        }
     }
+
+    pub(crate) fn push(&mut self, chunk: &[u8]) {
+        let Some(bytes) = self.bytes.as_mut() else {
+            return;
+        };
+        if !chunk.iter().copied().all(is_text_byte) {
+            self.bytes = None;
+            return;
+        }
+        bytes.extend_from_slice(chunk);
+        match str::from_utf8(&bytes[self.validated..]) {
+            Ok(_) => self.validated = bytes.len(),
+            Err(error) if error.error_len().is_none() => {
+                self.validated += error.valid_up_to();
+            }
+            Err(_) => self.bytes = None,
+        }
+    }
+
+    pub(crate) fn finish(self) -> Option<Vec<u8>> {
+        let bytes = self.bytes?;
+        (!bytes.is_empty() && self.validated == bytes.len()).then_some(bytes)
+    }
+}
+
+pub(crate) fn is_named_inline(file_name: &str) -> bool {
+    let kind = classify_file_kind(file_name);
+    kind == "pdf" || is_own_text(kind)
 }
 
 /// Extracts and checks raw text; callers run this CPU-bound work on a blocking thread.
 pub(crate) fn scan_and_extract(file_name: &str, bytes: &[u8]) -> ScanOutcome {
-    if classify_file_kind(file_name) == "pdf" {
+    let kind = classify_file_kind(file_name);
+    if kind == "pdf" {
         return scan_pdf(bytes);
-    }
-    if matches!(scan_path(file_name), ScanPath::Unscanned) {
-        return ScanOutcome {
-            verdict: Verdict::Clean,
-            extracted: None,
-        };
     }
     let Ok(text) = str::from_utf8(bytes) else {
         return ScanOutcome {
@@ -140,7 +165,7 @@ pub(crate) fn scan_and_extract(file_name: &str, bytes: &[u8]) -> ScanOutcome {
     }
     ScanOutcome {
         verdict: Verdict::Clean,
-        extracted: Some(ExtractedText {
+        extracted: is_own_text(kind).then(|| ExtractedText {
             text: text.to_owned(),
             hidden_runs: character_hidden_runs(text),
         }),
@@ -366,6 +391,11 @@ const MAX_PDF_TEXT_BYTES: usize = 16 * 1024 * 1024;
 const MAX_PDF_PAGES: usize = 1024;
 const MIN_OVER_LIMIT_TENTHS: u64 = 11;
 const TEXT_CUT_STEP_BYTES: u64 = 100_000;
+
+/// Allows backspace, tab, LF, form feed, CR and ESC alongside printable and non-ASCII UTF-8 bytes.
+fn is_text_byte(byte: u8) -> bool {
+    !matches!(byte, 0x00..=0x07 | 0x0B | 0x0E..=0x1A | 0x1C..=0x1F | 0x7F)
+}
 
 fn collect_chunk_visible(visible: &mut Vec<u8>, base: u64, bytes: &[u8], merged: &[Range<u64>]) {
     let end = base + bytes.len() as u64;

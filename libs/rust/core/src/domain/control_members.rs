@@ -1,6 +1,7 @@
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 use lorebay_http::present;
+use lorebay_messages::message;
 use sea_orm::{DatabaseTransaction, DbErr};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -11,6 +12,7 @@ use super::agent_departure::lock_sponsor_work;
 use super::agent_names::{
     agent_name, agent_names_for_reader, qualified_agent_name, stored_agent_names,
 };
+use super::agent_only;
 use super::control_operations::{
     ControlOperation, OwnSubject, ResolveAsk, ResolvedAsk, Verdict, current_space,
     lock_request_and_space, parse, row_space,
@@ -23,6 +25,7 @@ use super::space_access::{
 };
 use super::stored::require_stored_id;
 use crate::entity::{member, space_person, space_person_request};
+use crate::messages;
 use crate::repository::{
     GoalRepository, MemberRepository, PersonRepository, PersonalContextRepository,
 };
@@ -585,7 +588,9 @@ async fn require_adder(
 ) -> Result<(), PersonRequestError> {
     let handle = OperationHandle::Read(write.transaction(), &write.state().settings().catalogs);
     match check_adder(handle, approver, space, role).await {
-        Err(SpaceMemberError::Access(SpaceAccessError::PermissionRequired)) => {
+        Err(SpaceMemberError::Access(
+            SpaceAccessError::PermissionRequired | SpaceAccessError::ViewerOnly { .. },
+        )) => {
             let (found, _) = current_space(write.transaction(), require_stored_id(space)?).await?;
             let owner = role.filter(|role| *role == SpaceRole::Owner);
             Err(role_required(owner.unwrap_or(SpaceRole::Admin), found.name))
@@ -638,14 +643,14 @@ fn role_required(role: SpaceRole, space: String) -> PersonRequestError {
 fn named_role(arguments: &Value) -> Result<Option<SpaceRole>, PersonRequestError> {
     let role = arguments.get("role").map(SpaceRole::deserialize);
     role.transpose()
-        .map_err(|error| invalid("arguments", &error.to_string()))
+        .map_err(|error| invalid("arguments", agent_only(error.to_string())))
 }
 
 fn reference<'a>(field: &'static str, value: &'a str) -> Result<&'a str, PersonRequestError> {
     if value.trim().is_empty() || value.contains('\0') {
         return Err(invalid(
             field,
-            "Send a nonblank name or ID without NUL characters.",
+            message!(messages, "core-validation-failed-nonblank-reference"),
         ));
     }
     Ok(value)

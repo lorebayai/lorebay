@@ -20,7 +20,7 @@ const QUOTE_HELP: &str =
     "Exact words of the person you work for (required for agents; not accepted from people)";
 const RECORD_HELP: &str =
     "A file, Knowledge entry, request or task: its key, address or short link";
-const SPACE_HELP: &str = "Space slug or <namespace>/<space>";
+const SPACE_HELP: &str = "Space slug or <namespace>/<space>, with a namespace slug or ID";
 
 #[derive(Clone, Debug, Subcommand)]
 pub(crate) enum AgentCommand {
@@ -63,7 +63,7 @@ pub(crate) enum AgentCommand {
     Ok {
         #[arg(help = "Agent ID, or its name among agents waiting for an OK")]
         agent: String,
-        #[arg(long, help = "Space slug or <namespace>/<space>")]
+        #[arg(long, help = SPACE_HELP)]
         space: Option<String>,
         #[arg(long, help = "Print the destination and exit without waiting")]
         no_wait: bool,
@@ -121,7 +121,7 @@ pub(crate) enum AgentFileCommand {
     },
     /// List one page of a space's files by task, or one task's files.
     List {
-        #[arg(long, help = "Space slug or <namespace>/<space>")]
+        #[arg(long, help = SPACE_HELP)]
         space: Option<String>,
         #[arg(long, help = "Show only the files of one task, by key or ID")]
         task: Option<String>,
@@ -137,7 +137,7 @@ pub(crate) enum AgentFileCommand {
     },
     /// Show how much of a space's file storage current and older versions use.
     Storage {
-        #[arg(long, help = "Space slug or <namespace>/<space>")]
+        #[arg(long, help = SPACE_HELP)]
         space: Option<String>,
     },
 }
@@ -208,7 +208,7 @@ pub(crate) enum GoalCommand {
     Join(GoalReference),
     /// List one page of goals in a space or namespace.
     List {
-        #[arg(long, help = "Space slug or namespace/space")]
+        #[arg(long, help = SPACE_HELP)]
         space: Option<String>,
         #[command(flatten)]
         filters: GoalFilters,
@@ -412,7 +412,7 @@ pub(crate) struct GoalFilters {
 #[derive(Clone, Debug, Args, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct GoalSet {
-    #[arg(long, help = "Space slug or namespace/space")]
+    #[arg(long, help = SPACE_HELP)]
     pub space: Option<String>,
     #[arg(long, help = "Outcome to achieve")]
     pub outcome: String,
@@ -586,7 +586,7 @@ pub(crate) enum ContextCommand {
     Approve {
         #[arg(value_name = "UUID", help = "Proposal UUID to approve")]
         proposal: Uuid,
-        #[arg(long, help = "Space slug or <namespace>/<space>")]
+        #[arg(long, help = SPACE_HELP)]
         space: Option<String>,
         #[arg(long, value_name = "UUID", help = "Current Personal context revision")]
         revision: Uuid,
@@ -595,14 +595,14 @@ pub(crate) enum ContextCommand {
     Decline {
         #[arg(value_name = "UUID", help = "Proposal UUID to decline")]
         proposal: Uuid,
-        #[arg(long, help = "Space slug or <namespace>/<space>")]
+        #[arg(long, help = SPACE_HELP)]
         space: Option<String>,
         #[arg(long, value_name = "UUID", help = "Current Personal context revision")]
         revision: Uuid,
     },
     /// Delete your Personal context in a space after preview and confirmation.
     Delete {
-        #[arg(long, help = "Space slug or <namespace>/<space>")]
+        #[arg(long, help = SPACE_HELP)]
         space: Option<String>,
         #[arg(long, value_name = "UUID", help = "Current Personal context revision")]
         revision: Uuid,
@@ -611,7 +611,7 @@ pub(crate) enum ContextCommand {
     },
     /// Suggest a replacement Personal context for the person you serve.
     Propose {
-        #[arg(long, help = "Space slug or <namespace>/<space>")]
+        #[arg(long, help = SPACE_HELP)]
         space: Option<String>,
         #[arg(long, value_name = "UUID", help = "Current Personal context revision")]
         revision: Uuid,
@@ -626,7 +626,7 @@ pub(crate) enum ContextCommand {
         path: String,
         #[arg(long, help = "One-line summary of the entry")]
         summary: String,
-        #[arg(long, help = "Space slug or <namespace>/<space>")]
+        #[arg(long, help = SPACE_HELP)]
         space: Option<String>,
         #[arg(long, value_name = "UUID", help = "Current Personal context revision")]
         revision: Uuid,
@@ -635,7 +635,7 @@ pub(crate) enum ContextCommand {
     },
     /// Save Personal context text in a space.
     Set {
-        #[arg(long, help = "Space slug or <namespace>/<space>")]
+        #[arg(long, help = SPACE_HELP)]
         space: Option<String>,
         #[arg(long, value_name = "UUID", help = "Current Personal context revision")]
         revision: Uuid,
@@ -650,7 +650,7 @@ pub(crate) enum ContextCommand {
     },
     /// Read Personal context and any pending suggestion in a space.
     Show {
-        #[arg(long, help = "Space slug or <namespace>/<space>")]
+        #[arg(long, help = SPACE_HELP)]
         space: Option<String>,
     },
 }
@@ -1438,8 +1438,9 @@ pub(crate) enum NamespaceCommand {
     List(Page),
     /// Show a namespace's address, your role and what it allows.
     Show {
-        #[arg(value_name = "NAMESPACE", help = "Namespace slug")]
-        slug: String,
+        // Not `namespace`, which is the global flag's argument ID.
+        #[arg(value_name = "NAMESPACE", help = "Namespace slug or ID")]
+        name: String,
     },
 }
 
@@ -1634,14 +1635,14 @@ pub(crate) enum TaskCommand {
         #[command(flatten)]
         filters: TaskFilters,
     },
-    /// Read one page of checkpoints with their writing agents in time order.
+    /// Read a task's outline as text: its records by chapter, and what waits on people.
     Outline {
         #[arg(long, help = "Space containing the task")]
         space: Option<String>,
         #[arg(help = "Task key, ID, text reference, address or short link")]
         task: String,
         #[command(flatten)]
-        page: Page,
+        options: OutlineOptions,
     },
     /// Return a finished task's result version for another attempt.
     Return {
@@ -1811,7 +1812,11 @@ pub(crate) struct CheckpointOptions {
 pub(crate) struct Cli {
     #[arg(long, global = true, help = "Print JSON records and list items")]
     pub json: bool,
-    #[arg(long, global = true, help = "Namespace of the saved sign-in")]
+    #[arg(
+        long,
+        global = true,
+        help = "Slug or ID of the saved sign-in to use once"
+    )]
     pub namespace: Option<String>,
     #[command(subcommand)]
     pub command: Option<Command>,
@@ -1861,6 +1866,38 @@ pub(crate) struct KnowledgeEdits {
 pub(crate) struct Page {
     #[arg(long, help = "Continue after the cursor from a previous part")]
     pub after: Option<String>,
+}
+
+#[derive(Args, Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct OutlineOptions {
+    #[arg(long, help = "Read one chapter, by its number")]
+    pub chapter: Option<u64>,
+    #[arg(long, help = "Which part of an outline that comes in parts")]
+    pub part: Option<u64>,
+    #[arg(long, help = "Revision the text gave; part 2 and later need it")]
+    pub revision: Option<String>,
+    #[arg(
+        long,
+        value_enum,
+        help = "Order of chapters and records (default oldest)"
+    )]
+    pub order: Option<OutlineOrder>,
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+pub(crate) enum OutlineOrder {
+    Newest,
+    Oldest,
+}
+
+impl OutlineOrder {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Newest => "newest",
+            Self::Oldest => "oldest",
+        }
+    }
 }
 
 #[derive(Args, Clone, Debug, TypedBuilder)]

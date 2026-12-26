@@ -17,7 +17,7 @@ use lorebay_core::{
     Caller, CallerPolicy, FactsReader, IdenticalQuestionAsk, NotificationObjectKind,
     NotificationReadCandidate, NotificationReadDecision, RequestNotificationFacts,
     RequestNotificationRead, TenantKind, active_tenant_links_in, identical_questions_in,
-    moment_facts, namespace_name, namespace_slugs_in, notification_names_in, qualified_agent_name,
+    moment_facts, namespace_name, notification_names_in, qualified_agent_name,
     read_comment_notifications_in, read_notifications_in, request_notifications_in,
     savable_exports_in, space_paths_in, waiting_agent_sponsors_in,
 };
@@ -112,7 +112,7 @@ impl ServerNotificationDirectory {
                     let facts = CommentNoticeFacts {
                         quote: read.quote,
                         erased: read.erased,
-                        removal_tombstone: read.removal_tombstone,
+                        removal: read.removal,
                         link: read.link,
                         records: read.records,
                     };
@@ -372,13 +372,6 @@ impl RecipientDirectory for ServerNotificationDirectory {
             word_namespaces(self.db(), [&mut names]).await?;
             Ok(names)
         })
-    }
-
-    fn namespace_slugs<'a>(
-        &'a self,
-        t: &'a [Uuid],
-    ) -> BoxFuture<'a, Result<BTreeMap<Uuid, String>>> {
-        Box::pin(async move { Ok(namespace_slugs_in(self.db(), t).await?) })
     }
 
     fn space_paths<'a>(&'a self, ids: &'a [Uuid]) -> BoxFuture<'a, Result<BTreeMap<Uuid, String>>> {
@@ -965,9 +958,9 @@ fn map_decisions(
                 }
                 let relay = relay_decision.map(|r| {
                     let text = RenderedText {
-                        subject: r.subject,
+                        subject: r.subject.into(),
                         preheader: None,
-                        lines: r.lines,
+                        lines: r.lines.into_iter().map(Into::into).collect(),
                         action: None,
                     };
                     Box::new(RelayDecision {

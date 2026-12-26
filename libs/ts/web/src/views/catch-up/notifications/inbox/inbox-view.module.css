@@ -52,10 +52,6 @@
   padding-block-start: var(--space-xs);
 }
 
-.effects {
-  --consequence-list-count-columns: minmax(0, 1fr);
-}
-
 .failedWrites[data-variant="boxed"] {
   align-items: baseline;
 }

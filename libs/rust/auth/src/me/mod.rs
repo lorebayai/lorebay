@@ -21,6 +21,21 @@ where
         .layer(idempotency_layer())
 }
 
+/// Appearance settings reads and changes, mounted behind `web_api` and any of `appearance`, `single_key_shortcuts` or `profile`.
+pub fn appearance_routes<S>() -> Router<S>
+where
+    AuthState: FromRef<S>,
+    S: Clone + Send + Sync + 'static,
+{
+    Router::new()
+        .route(
+            "/me/appearance",
+            get(appearance::read).patch(appearance::change),
+        )
+        .layer(idempotency_layer())
+}
+
+pub(crate) mod appearance;
 pub(crate) mod identities;
 pub(crate) mod namespaces;
 pub(crate) mod password;

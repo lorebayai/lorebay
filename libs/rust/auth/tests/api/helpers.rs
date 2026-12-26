@@ -884,6 +884,15 @@ impl AuthHarness {
         self.with_overrides(state, step_up)
     }
 
+    pub fn with_personal_step_up(&self, state: &AuthState) -> Result<AuthState> {
+        let step_up = LibraryOverrides {
+            personal_spaces: true,
+            step_up: true,
+            ..Default::default()
+        };
+        self.with_overrides(state, step_up)
+    }
+
     pub fn with_released(&self, state: &AuthState, released: Released) -> Result<AuthState> {
         self.with_overrides(
             state,
@@ -1708,7 +1717,7 @@ pub(super) async fn auth_request_inner(
 pub(super) fn auth_router(state: &AuthState) -> Router {
     apply_problems(
         routes()
-            .merge(oauth_routes())
+            .merge(oauth_routes(state))
             .merge(session_routes())
             .merge(lorebay_auth::setup_link_routes(state))
             .route(
@@ -1733,6 +1742,7 @@ pub(super) fn auth_router(state: &AuthState) -> Router {
             .merge(cli_sign_in_routes())
             .merge(lorebay_auth::cli_step_routes())
             .merge(profile_routes())
+            .merge(lorebay_auth::appearance_routes())
             .merge(
                 consent_request_routes()
                     .route("/namespaces/{namespace}/sign-ins", consent_decision_route()),
@@ -2561,7 +2571,10 @@ fn build_library_state_with(
         .build();
     let mut surfaces = HashSet::from([
         SHORT_LINKS_SURFACE,
+        Surface("appearance"),
+        Surface("profile"),
         Surface("recovery"),
+        Surface("single_key_shortcuts"),
         Surface("social_sign_in"),
     ]);
     if personal_spaces {

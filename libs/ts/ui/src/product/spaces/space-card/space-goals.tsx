@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { useState, type KeyboardEvent } from "react";
 import { Tooltip, TooltipContent } from "../../../primitives/tooltip";
 import { VisuallyHidden } from "../../../primitives/visually-hidden";
@@ -13,22 +14,19 @@ export interface SpaceGoal {
   state: GoalState;
 }
 
-const words = {
-  off: "off track",
-  risk: "at risk",
-  on: "on track",
-} satisfies Record<GoalState, string>;
+const wordKeys = {
+  off: "ui.spaces.spaceGoals.off",
+  risk: "ui.spaces.spaceGoals.risk",
+  on: "ui.spaces.spaceGoals.on",
+} as const satisfies Record<GoalState, string>;
+
+const countKeys = {
+  off: "ui.spaces.spaceGoals.offCount",
+  risk: "ui.spaces.spaceGoals.riskCount",
+  on: "ui.spaces.spaceGoals.onCount",
+} as const satisfies Record<GoalState, string>;
 
 const order = ["off", "risk", "on"] as const;
-const countFormat = new Intl.NumberFormat("en-US");
-
-export function countLabel(
-  count: number,
-  singular: string,
-  plural = `${singular}s`,
-) {
-  return `${countFormat.format(count)} ${count === 1 ? singular : plural}`;
-}
 
 export function SpaceGoals({
   goals,
@@ -37,6 +35,7 @@ export function SpaceGoals({
   goals: readonly SpaceGoal[];
   fallback?: string;
 }) {
+  const t = useTranslations();
   const [hovered, setHovered] = useState<HTMLElement | null>(null);
   const [index, setIndex] = useState<number | null>(null);
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
@@ -47,15 +46,20 @@ export function SpaceGoals({
     return fallback ? <span className={styles.meta}>{fallback}</span> : null;
 
   const summary = [
-    countLabel(goals.length, "goal"),
+    t("ui.spaces.spaceGoals.goalCount", { count: goals.length }),
     ...order.flatMap((state) => {
       const count = goals.filter((goal) => goal.state === state).length;
-      return count ? [`${countFormat.format(count)} ${words[state]}`] : [];
+      return count ? [t(countKeys[state], { count })] : [];
     }),
   ].join(" · ");
   const target = index === null ? hovered : anchor;
   const active = sorted[index ?? Number(hovered?.dataset.index)];
-  const activeLabel = active ? `${active.name}, ${words[active.state]}` : "";
+  const activeLabel = active
+    ? t("ui.spaces.spaceGoals.goalItem", {
+        name: `\u2068${active.name}\u2069`,
+        state: t(wordKeys[active.state]),
+      })
+    : "";
 
   function select(strip: HTMLElement, next: number) {
     const segment = strip.children.item(next);
@@ -96,7 +100,17 @@ export function SpaceGoals({
         className={styles.strip}
         role="img"
         tabIndex={0}
-        aria-label={`${summary}: ${sorted.map((goal) => `${goal.name}, ${words[goal.state]}`).join("; ")}`}
+        aria-label={t("ui.spaces.spaceGoals.stripLabel", {
+          summary,
+          goals: sorted
+            .map((goal) =>
+              t("ui.spaces.spaceGoals.goalItem", {
+                name: `\u2068${goal.name}\u2069`,
+                state: t(wordKeys[goal.state]),
+              }),
+            )
+            .join("; "),
+        })}
         onFocus={(event) => {
           select(event.currentTarget, 0);
         }}
@@ -138,7 +152,7 @@ export function SpaceGoals({
           {active && (
             <>
               <strong>{active.name}</strong>
-              <span>{words[active.state]}</span>
+              <span>{t(wordKeys[active.state])}</span>
             </>
           )}
         </TooltipContent>

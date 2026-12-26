@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { Input } from "@lorebay/ui/input";
 import {
@@ -49,6 +50,7 @@ export function ReviewEdit({
   onSubmit: (edits: ReviewEdits) => void;
   onCancel: () => void;
 }) {
+  const t = useTranslations();
   const labelId = useId();
   const form = useRef<HTMLFormElement>(null);
   const move = change.kind === "move";
@@ -88,7 +90,11 @@ export function ReviewEdit({
       }}
     >
       <label htmlFor={labelId}>
-        {move ? "Destination" : rename ? "Name" : "Proposed wording"}
+        {move
+          ? t("web.knowledge.reviewEdit.destination")
+          : rename
+            ? t("web.knowledge.reviewEdit.name")
+            : t("web.knowledge.reviewEdit.proposedWording")}
       </label>
       {move ? (
         <Select
@@ -100,7 +106,7 @@ export function ReviewEdit({
           <SelectTrigger id={labelId}>
             <SelectValue>{destination?.label}</SelectValue>
           </SelectTrigger>
-          <SelectContent sheetTitle="Destination">
+          <SelectContent sheetTitle={t("web.knowledge.reviewEdit.destination")}>
             <SelectList>
               {folders.map((folder) => {
                 const value = `/${folder.path.join("/")}`;
@@ -140,7 +146,9 @@ export function ReviewEdit({
           variant="primary"
           disabled={!ready}
         >
-          {rule ? "Edit and continue to approval" : "Edit and approve"}
+          {rule
+            ? t("web.knowledge.reviewEdit.submitRule")
+            : t("web.knowledge.reviewEdit.submit")}
         </Button>
         <Button
           type="button"
@@ -148,7 +156,7 @@ export function ReviewEdit({
           variant="ghost"
           onClick={onCancel}
         >
-          Cancel
+          {t("web.knowledge.reviewEdit.cancel")}
         </Button>
       </div>
     </form>

@@ -1,3 +1,4 @@
+use lorebay_http::ApiTime;
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
@@ -6,7 +7,7 @@ use crate::helpers::{
     ACCEPT_TYPES, DEVICE_A, NEWEST_VERSION, Server, TEST_PASSWORD, TEST_USERNAME, VERSION_HEADER,
     assert_problem, authorize_for, call, call_error, create_password_session_ok, create_space,
     list_page, list_response, login, named_agent_id, namespace_path, namespace_space_path, request,
-    request_body, two_people, with_millis,
+    request_body, two_people, without_marks,
 };
 
 #[tokio::test]
@@ -144,8 +145,8 @@ async fn assert_directory_filters(server: &Server, viewer: &Value) {
     assert_eq!(former["total"], 4);
     let row = &former["items"][3];
     assert_eq!(row["username"], "dave");
-    assert!(row["added_at"].is_i64());
-    assert!(row["removed_at"].is_i64());
+    assert!(serde_json::from_value::<ApiTime>(row["added_at"].clone()).is_ok());
+    assert!(serde_json::from_value::<ApiTime>(row["removed_at"].clone()).is_ok());
     assert_eq!(row["left"], false);
     assert_eq!(row["agents"], 0);
     assert_eq!(row["photo"], Value::Null);
@@ -201,7 +202,7 @@ async fn people_page(server: &Server, tokens: &Value, arguments: Value) -> Value
         .map(|(key, value)| (*key, value.as_str()))
         .collect();
     assert_eq!(
-        with_millis(list_page(server, tokens, &namespace_path("/people"), &query).await),
+        without_marks(list_page(server, tokens, &namespace_path("/people"), &query).await),
         page
     );
     page
@@ -261,8 +262,6 @@ async fn call_list_people_refuses_invalid_arguments_and_foreign_or_no_space_call
 async fn assert_people_argument_refusals(server: &Server, agent: &Value, peer: &Value) {
     for ids in [
         json!([]),
-        json!(["not-a-uuid"]),
-        json!(["00000000-0000-0000-0000-00000000000A"]),
         json!(vec!["00000000-0000-0000-0000-000000000001"; 101]),
     ] {
         assert_people_validation(

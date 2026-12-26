@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use axum::{Router, extract::FromRef};
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_auth::{
     AccountInbound, AuthState, NewAccount, NewSetupLink, OrgRole, SetupLinkGiven,
@@ -229,6 +229,20 @@ fn code(url: &Url) -> String {
         .into_owned()
 }
 
+/// The first email states when its link, asked for between `asked_at` and now, stops working.
+async fn assert_states_expiry(stub: &MailStub, asked_at: DateTime<Utc>) -> Result<()> {
+    let mails = stub.wait_for_messages(1, MAIL_BUDGET).await?;
+    let text = mails[0].text.as_deref().context("missing email text")?;
+    let until = [asked_at, Utc::now()].map(|at| {
+        let expiry = at + TimeDelta::hours(24);
+        expiry
+            .format("until %-I:%M %p UTC on %B %-d, %Y")
+            .to_string()
+    });
+    assert!(until.iter().any(|until| text.contains(until)), "{text}");
+    Ok(())
+}
+
 #[tokio::test]
 async fn create_confirm_link_lets_another_address_accept_once() -> Result<()> {
     let stub = MailStub::start().await?;
@@ -253,6 +267,7 @@ async fn create_confirm_link_lets_another_address_accept_once() -> Result<()> {
     )
     .await;
     let key = Uuid::now_v7().to_string();
+    let asked_at = Utc::now();
     for _ in 0..2 {
         done(
             server
@@ -263,6 +278,7 @@ async fn create_confirm_link_lets_another_address_accept_once() -> Result<()> {
         .await;
     }
     let confirm = code(&mail_url(&stub, 1, INVITED).await?);
+    assert_states_expiry(&stub, asked_at).await?;
     assert_eq!(
         server.events.0.load(Ordering::Relaxed),
         1,
@@ -311,6 +327,56 @@ async fn create_confirm_link_sends_nothing_when_address_reaches_daily_limit() ->
     assert_eq!(scheduled, 2, "an account's address stops the same way");
     server.stop().await;
     Ok(())
+}
+
+#[tokio::test]
+async fn create_confirm_link_mails_in_requester_language() -> Result<()> {
+    let stub = MailStub::start().await?;
+    let server = ConfirmServer::start(email_fixture(&stub).await?, Vec::new()).await;
+    let token = sign_up_in(&server, "qaa").await?;
+    let link = server.issue(INVITED).await;
+
+    done(server.confirm(link.id).bearer_auth(&token)).await;
+
+    let mails = stub.wait_for_messages(1, MAIL_BUDGET).await?;
+    let mail = &mails[0];
+    let subject = mail.subject.as_deref().context("missing subject")?;
+    assert!(subject.starts_with("[qaa] Confirm joining "), "{subject}");
+    let text = mail.text.as_deref().context("missing email text")?;
+    for words in [
+        "[qaa] Someone signed in to Lorebay",
+        "[qaa] Join ",
+        "[qaa] Lorebay always sends confirm links.",
+    ] {
+        assert!(text.contains(words), "{words} in {text}");
+    }
+    let html = mail.html.as_deref().context("missing email HTML")?;
+    assert!(html.contains("lang=\"qaa\""));
+    server.stop().await;
+    Ok(())
+}
+
+/// Signs a new person up from a browser that asks for `language`.
+async fn sign_up_in(server: &ConfirmServer, language: &str) -> Result<String> {
+    let link = server.issue("newcomer@example.com").await;
+    let code = link.code.context("a new link carries its code")?;
+    let response = answer(
+        server
+            .request(Method::POST, "/v1/me/account")
+            .header("Accept-Language", language)
+            .header("Lorebay-Device", SESSION_DEVICE)
+            .header("Lorebay-Client-Address", "192.0.2.2")
+            .json(&json!({
+                "email":"newcomer@example.com", "name":"Newcomer", "username":"newcomer",
+                "password":"test-password", "time_zone":"UTC", "code":code.expose()
+            })),
+        StatusCode::CREATED,
+    )
+    .await;
+    Ok(response["access_token"]
+        .as_str()
+        .context("missing access token")?
+        .to_owned())
 }
 
 async fn second_browser(server: &ConfirmServer) -> String {

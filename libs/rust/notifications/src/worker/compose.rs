@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use chrono::{DateTime, Utc};
 use jiff::tz::TimeZone;
 use lorebay_database::Database;
+use lorebay_messages::{AccountLanguage, Locale, Message};
 use sea_orm::ActiveEnum;
 use url::Url;
 use uuid::Uuid;
@@ -71,6 +72,10 @@ impl DeliveryWorker {
             reads.category(row.recipient_id, category).await?;
         }
         let (to, zone, facts) = recipient(row, reads).await?;
+        let language = match row.recipient_kind.as_str() {
+            ACCOUNT_RECIPIENT => Some(reads.language(row.recipient_id).await?),
+            _ => None,
+        };
         let base = self
             .settings
             .web_base
@@ -78,14 +83,9 @@ impl DeliveryWorker {
             .filter(|base| valid_email_url_base(base))
             .ok_or_else(|| unconfigured("web_base"))?;
         let identical = facts.identical_open_requests;
-        let slugs = if row.recipient_kind == ACCOUNT_RECIPIENT && row.tenant_id.is_some() {
-            reads.slugs().await?
-        } else {
-            BTreeMap::new()
-        };
         let context = RenderContext {
             agent_person: facts.agent_person(row.person_id),
-            ..self.render_context(zone, base, facts, slugs)
+            ..self.render_context(zone, base, facts)
         };
         let mut content = match &policy {
             Policy::Declared(notice, _) => self.notice(row, notice, &context).await?,
@@ -96,10 +96,12 @@ impl DeliveryWorker {
             Policy::Relay => self.compose_relay(database, row, restarted).await?,
         };
         if row.purpose == REQUEST_PURPOSE && identical > 1 {
-            content.text.lines.push(format!(
-                "{identical} identical requests are waiting on you."
-            ));
+            content
+                .text
+                .lines
+                .push(format!("{identical} identical requests are waiting on you.").into());
         }
+        content.language = language.unwrap_or(content.language);
         content.retain_local_links(base);
         self.envelope(row, &policy, &content, to)
     }
@@ -120,18 +122,19 @@ impl DeliveryWorker {
             .flatten()
             .filter(|from| !from.is_empty())
             .ok_or_else(|| unconfigured("notifier"))?;
-        let (mut context, unsubscribe) = self.category_links(row, policy.category())?;
+        let locale = self.settings.catalogs.pick(&content.language);
+        let (mut context, unsubscribe) = self.category_links(row, policy.category(), &locale)?;
         context.home.clone_from(&self.settings.web_base);
         context.relay_entries = &content.entries;
         context.digest = content.digest.as_ref();
         context.request.clone_from(&content.request_why);
-        let (text, html) =
-            render_email(&content.text, policy.footer(), &context).map_err(|_| unrenderable())?;
+        let (text, html) = render_email(&content.text, policy.footer(), &context, &locale)
+            .map_err(|_| unrenderable())?;
         Ok(RenderedEmail {
             class,
             from: from.to_owned(),
             to,
-            subject: content.subject.clone(),
+            subject: content.subject.render(&locale).ok_or_else(unrenderable)?,
             text,
             html,
             unsubscribe,
@@ -143,6 +146,7 @@ impl DeliveryWorker {
         &self,
         row: &Model,
         category: Option<Category>,
+        locale: &Locale,
     ) -> Result<(EmailContext<'a>, Option<Url>), Resolution> {
         let Some(category) = category else {
             return Ok((EmailContext::default(), None));
@@ -160,7 +164,7 @@ impl DeliveryWorker {
         let token =
             unsubscribe_token(keys, row.recipient_id, category).map_err(|_| unrenderable())?;
         let context = EmailContext {
-            unsubscribe_page: Some(unsubscribe_page(base, &token)),
+            unsubscribe_page: Some(unsubscribe_page(base, &token, locale)),
             settings: action_url(base, "/settings/notifications"),
             ..EmailContext::default()
         };
@@ -172,7 +176,6 @@ impl DeliveryWorker {
         zone: TimeZone,
         base: &Url,
         facts: NotificationFacts,
-        slugs: BTreeMap<Uuid, String>,
     ) -> RenderContext {
         RenderContext {
             zone,
@@ -180,12 +183,12 @@ impl DeliveryWorker {
             released: self.settings.released.clone(),
             offers_email: true,
             names: facts.names,
-            slugs,
             space_paths: BTreeMap::new(),
             request: facts.request,
             comment: facts.comment,
             task_names: TaskNames::Keys,
             agent_person: None,
+            quote: self.settings.emails.quote,
         }
     }
 
@@ -227,18 +230,18 @@ impl DeliveryWorker {
         let fields =
             serde_json::from_value::<Fields>(row.fields.clone()).map_err(|_| unrenderable())?;
         let addressed_context;
-        let (action, context) = if row.recipient_kind == RECORD_RECIPIENT {
-            let (action, names) = addressed_action(row, notice, context).await?;
+        let (action, language, context) = if row.recipient_kind == RECORD_RECIPIENT {
+            let addressed = addressed_action(row, notice, context).await?;
             addressed_context = RenderContext {
-                names,
+                names: addressed.names,
                 ..context.clone()
             };
-            (action, &addressed_context)
+            (addressed.action, addressed.language, &addressed_context)
         } else {
             if notice.address.is_some() {
                 return Err(unrenderable());
             }
-            (None, context)
+            (None, AccountLanguage::default(), context)
         };
         let subject = self
             .registry
@@ -254,6 +257,7 @@ impl DeliveryWorker {
         }
         let mut content = Content::from(text);
         content.subject = subject;
+        content.language = language;
         content.request_why = request_why(row, &fields, context);
         Ok(content)
     }
@@ -322,7 +326,14 @@ impl DeliveryWorker {
         let now = self.now();
         if now >= row.expires_at {
             Some(Resolution::failed(Reason::Expired))
-        } else if now >= row.next_attempt_at {
+        } else if !row
+            .next_attempt_at
+            .to_utc()
+            .signed_duration_since(now)
+            .to_std()
+            .is_ok_and(|left| left > self.settings.emails.provider_timeout)
+        {
+            // A send that can outlive its claim could go out again under the next one.
             Some(Resolution::Discarded)
         } else {
             None
@@ -333,8 +344,17 @@ impl DeliveryWorker {
 const WAITING_ACTION: &str = "Open Waiting on you to answer them.";
 const WAITING_PATH: &str = "/inbox";
 
+/// What an addressed send answers for one record recipient.
+struct Addressed {
+    action: Option<Action>,
+    names: BTreeMap<Uuid, String>,
+    language: AccountLanguage,
+}
+
 struct Content {
-    subject: String,
+    subject: Message,
+    /// The reader's; for a recipient with no account, the one the addressed send carries.
+    language: AccountLanguage,
     request_why: Option<RequestWhy>,
     text: RenderedText,
     entries: Vec<RenderedText>,
@@ -367,6 +387,7 @@ impl From<RenderedText> for Content {
     fn from(text: RenderedText) -> Self {
         Self {
             subject: text.subject.clone(),
+            language: AccountLanguage::default(),
             request_why: None,
             text,
             entries: Vec::new(),
@@ -439,7 +460,7 @@ impl<'a> RelayContent<'a> {
         self.agents.insert(agent);
         self.spaces.insert(space);
         let mut entry = decision.text.clone();
-        entry.lines.push(format!("{agent} · {space}"));
+        entry.lines.push(format!("{agent} · {space}").into());
         self.entries.push(entry);
         Ok(())
     }
@@ -463,7 +484,7 @@ impl<'a> RelayContent<'a> {
             format!("{count} decisions")
         };
         let text = RenderedText {
-            subject: format!("{agents} recorded {decisions} in your name · {spaces}"),
+            subject: format!("{agents} recorded {decisions} in your name · {spaces}").into(),
             preheader: None,
             lines: Vec::new(),
             action: None,
@@ -535,7 +556,7 @@ async fn addressed_action(
     row: &Model,
     notice: &NotificationType,
     context: &RenderContext,
-) -> Result<(Option<Action>, BTreeMap<Uuid, String>), Resolution> {
+) -> Result<Addressed, Resolution> {
     let address_read = notice.address.as_ref().ok_or_else(unrenderable)?;
     let record = row
         .object_refs
@@ -551,7 +572,15 @@ async fn addressed_action(
         .map_err(|_| Resolution::unavailable())?
     {
         AddressedSend::Ended => Err(Resolution::Skipped(Reason::Ended)),
-        AddressedSend::Owed { action, names } => Ok((action, names)),
+        AddressedSend::Owed {
+            action,
+            names,
+            language,
+        } => Ok(Addressed {
+            action,
+            names,
+            language,
+        }),
     }
 }
 
@@ -562,9 +591,9 @@ fn batch_text(row: &Model, context: &RenderContext) -> Result<RenderedText, Reso
     let agent = named(&context.names, agent)?;
     let namespace = named(&context.names, tenant)?;
     Ok(RenderedText {
-        subject: format!("More from {agent} are waiting"),
+        subject: format!("More from {agent} are waiting").into(),
         preheader: None,
-        lines: vec![format!("They're in {namespace}.")],
+        lines: vec![format!("They're in {namespace}.").into()],
         action: Some(Action::button_or(
             context.namespace_link(tenant, WAITING_PATH, "Open Waiting on you"),
             WAITING_ACTION,

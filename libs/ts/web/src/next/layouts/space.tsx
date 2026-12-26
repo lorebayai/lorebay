@@ -70,7 +70,7 @@ async function SpaceLayout({
         <>
           <DrawnNamespace id={read.tenant.id} address={address} />
           <JoinSpaceClient
-            namespace={read.tenant.slug}
+            namespace={read.tenant.id}
             space={directorySpace(read.record, 0, "")}
             linked={read.linked}
           />

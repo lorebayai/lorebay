@@ -235,6 +235,7 @@ export function rosterFixtures(state: string, space = "crew"): RosterPerson[] {
           tasks: goals.map((g) => ({
             id: g.key,
             title: "Owns " + g.name,
+            name: g.name,
             href: goalAddress(space, g.key),
           })),
           agents: sponsored.map((agent) => ({
@@ -281,6 +282,7 @@ export function rosterFixtures(state: string, space = "crew"): RosterPerson[] {
         tasks: goals.map(({ key, name }) => ({
           id: key,
           title: "Owns " + name,
+          name,
           href: goalAddress("crew", key),
         })),
         agents: peopleAgents.map((agent) => {

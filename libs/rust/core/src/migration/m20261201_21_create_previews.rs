@@ -160,7 +160,7 @@ fn constraints(table: &mut TableCreateStatement) {
         ))
         .check((
             "render_job_reason_check",
-            Expr::col(Reason).is_in(["password_protected", "failed"]),
+            Expr::col(Reason).is_in(["password_protected", "failed", "no_preview"]),
         ))
         .check((
             "render_job_state_reason_check",

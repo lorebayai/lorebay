@@ -16,8 +16,8 @@ use lorebay_core::{
     SEARCH_BY_NAME_SURFACE, SEEN_STATE_SURFACE, STEP_UP_SURFACE,
 };
 use lorebay_http::{
-    Config, ListenerKind, NOT_FOUND_GENERIC, ProblemResponse, apply_limits, apply_listener,
-    apply_problems, omit_exit_codes, openapi_route, without_exit_codes,
+    Config, ListenerKind, NOT_FOUND_GENERIC, ProblemResponse, apply_deadlines, apply_limits,
+    apply_listener, apply_problems, omit_exit_codes, openapi_route, without_exit_codes,
 };
 use lorebay_jobs::ProcessRole;
 use lorebay_messages::message;
@@ -102,6 +102,7 @@ pub(crate) const OSS_ROUTES: &[&str] = &[
     "/v1/openapi.json",
     NAMESPACES,
     "/v1/me/profile",
+    "/v1/me/appearance",
     "/v1/me/account",
     "/v1/me/bot-checks",
     "/v1/me/notification-settings",
@@ -213,8 +214,7 @@ fn public_routes(state: &AppState, host_routes: Vec<HostRoute>, http: &Config) -
 
 fn internal_routes(state: &AppState, host_routes: Vec<HostRoute>) -> Router {
     let (api, web) = branches(state, host_routes, Listener::Internal);
-    api.merge(web)
-        .merge(internal_auth_routes(state))
+    let browser = internal_auth_routes(state)
         .merge(verified_internal_routes(
             state,
             WEB_API_SURFACE,
@@ -225,38 +225,62 @@ fn internal_routes(state: &AppState, host_routes: Vec<HostRoute>) -> Router {
                 Some(WEB_API_SURFACE),
             ),
         ))
+        .merge(page_layout_routes(state))
         .merge(verified_internal_routes(
             state,
             WEB_API_SURFACE,
-            gate(
-                lorebay_web_api::home_routes(),
+            gate_any(
+                lorebay_auth::appearance_routes(),
                 state,
-                HOME_SURFACE,
+                &[
+                    Surface("appearance"),
+                    Surface("single_key_shortcuts"),
+                    Surface("profile"),
+                ],
+                Surface("appearance"),
                 Some(WEB_API_SURFACE),
             ),
-        ))
-        .merge(verified_internal_routes(
-            state,
-            WEB_API_SURFACE,
-            gate(
-                lorebay_web_api::space_layout_routes(),
-                state,
-                OVERVIEW_SURFACE,
-                Some(WEB_API_SURFACE),
-            ),
-        ))
-        .merge(verified_internal_routes(
-            state,
-            WEB_API_SURFACE,
-            gate(
-                lorebay_web_api::view_choice_routes(),
-                state,
-                LIVE_VIEW_SURFACE,
-                Some(WEB_API_SURFACE),
-            ),
-        ))
-        .merge(Router::new().route("/openapi.json", openapi_route(state.documents.full.clone())))
+        ));
+    let reference =
+        Router::new().route("/openapi.json", openapi_route(state.documents.full.clone()));
+    api.merge(web)
+        // Only the web calls these, so no problem of theirs carries `exit_code`, a deadline's included.
+        .merge(apply_deadlines(browser).layer(map_response(omit_exit_codes)))
+        .merge(apply_deadlines(reference))
         .with_state(state.clone())
+}
+
+fn page_layout_routes(state: &AppState) -> Router<AppState> {
+    verified_internal_routes(
+        state,
+        WEB_API_SURFACE,
+        gate(
+            lorebay_web_api::home_routes(),
+            state,
+            HOME_SURFACE,
+            Some(WEB_API_SURFACE),
+        ),
+    )
+    .merge(verified_internal_routes(
+        state,
+        WEB_API_SURFACE,
+        gate(
+            lorebay_web_api::space_layout_routes(),
+            state,
+            OVERVIEW_SURFACE,
+            Some(WEB_API_SURFACE),
+        ),
+    ))
+    .merge(verified_internal_routes(
+        state,
+        WEB_API_SURFACE,
+        gate(
+            lorebay_web_api::view_choice_routes(),
+            state,
+            LIVE_VIEW_SURFACE,
+            Some(WEB_API_SURFACE),
+        ),
+    ))
 }
 
 fn origin_routes(state: &AppState, host_routes: Vec<HostRoute>) -> Vec<(Url, Router<AppState>)> {
@@ -317,7 +341,7 @@ fn origin_mirrors(base: &Url, routes: Router<AppState>, state: &AppState) -> Rou
     if base.origin() == bases.api.origin() && bases.api.path() == "/" {
         routes
     } else {
-        routes.nest("/v1", discovery::routes())
+        routes.nest("/v1", apply_deadlines(discovery::routes()))
     }
 }
 
@@ -413,8 +437,7 @@ const LAYOUT_PATHS: [&str; 4] = [
 const VIEW_PATHS: [&str; 1] = ["/namespaces/{namespace}/views/{view}"];
 
 fn v1_core_routes(state: &AppState, listener: Listener) -> Router<AppState> {
-    let mut v1 = web_api_routes(state, listener)
-        .merge(discovery::routes())
+    let documents = discovery::routes()
         .merge(gate(
             Router::new().route(
                 "/openapi.json",
@@ -428,6 +451,7 @@ fn v1_core_routes(state: &AppState, listener: Listener) -> Router<AppState> {
             lorebay_notifications::settings_routes(),
             state,
         ));
+    let mut v1 = web_api_routes(state, listener).merge(apply_deadlines(documents));
     if listener == Listener::Public {
         v1 = v1
             .route(
@@ -458,7 +482,7 @@ fn v1_core_routes(state: &AppState, listener: Listener) -> Router<AppState> {
 }
 
 fn web_api_routes(state: &AppState, listener: Listener) -> Router<AppState> {
-    let mut routes = lorebay_auth::routes()
+    let mut bounded = lorebay_auth::routes()
         .merge(document_routes(state, listener))
         .merge(gate_feed(lorebay_web_api::feed_routes(), state))
         .merge(cli_step_routes(state))
@@ -481,7 +505,6 @@ fn web_api_routes(state: &AppState, listener: Listener) -> Router<AppState> {
             STEP_UP_SURFACE,
             Some(WEB_API_SURFACE),
         ))
-        .merge(file_routes())
         .merge(space_page_api_routes(state))
         .merge(gate(
             lorebay_auth::profile_routes(),
@@ -501,11 +524,15 @@ fn web_api_routes(state: &AppState, listener: Listener) -> Router<AppState> {
             Surface("inbox"),
             Some(WEB_API_SURFACE),
         ));
+    // These set limits of their own, which the server's must not also bound.
+    let mut own_limits = file_routes();
     if listener == Listener::Internal {
-        routes = routes.merge(internal_web_api_routes(state));
+        bounded = bounded.merge(internal_web_api_routes(state));
+        own_limits = own_limits.merge(live_api_routes(state));
     }
-    routes = routes.merge(browser_session_routes(state, listener));
-    let routes = routes.layer(from_fn_with_state(state.clone(), delivery::attach_delivery));
+    bounded = bounded.merge(browser_session_routes(state, listener));
+    let delivery = from_fn_with_state(state.clone(), delivery::attach_delivery);
+    let routes = apply_deadlines(bounded.layer(delivery.clone())).merge(own_limits.layer(delivery));
     gate(routes, state, WEB_API_SURFACE, Some(WEB_API_SURFACE))
 }
 
@@ -543,23 +570,26 @@ fn internal_web_api_routes(state: &AppState) -> Router<AppState> {
             Some(WEB_API_SURFACE),
         ))
         .merge(gate(
-            lorebay_live::routes(),
-            state,
-            Surface("live"),
-            Some(WEB_API_SURFACE),
-        ))
-        .merge(gate(
-            lorebay_live::viewer_routes(),
-            state,
-            Surface("presence"),
-            Some(WEB_API_SURFACE),
-        ))
-        .merge(gate(
             lorebay_notifications::inbox_routes(),
             state,
             Surface("inbox"),
             Some(WEB_API_SURFACE),
         ))
+}
+
+fn live_api_routes(state: &AppState) -> Router<AppState> {
+    gate(
+        lorebay_live::routes(),
+        state,
+        Surface("live"),
+        Some(WEB_API_SURFACE),
+    )
+    .merge(gate(
+        lorebay_live::viewer_routes(),
+        state,
+        Surface("presence"),
+        Some(WEB_API_SURFACE),
+    ))
 }
 
 fn search_routes(state: &AppState) -> Router<AppState> {
@@ -625,16 +655,23 @@ fn endpoint(
 }
 
 fn oauth(state: &AppState) -> Router<AppState> {
-    gate(lorebay_auth::oauth_routes(), state, Surface("oauth"), None)
+    gate(
+        lorebay_auth::oauth_routes(state),
+        state,
+        Surface("oauth"),
+        None,
+    )
 }
 fn transport(state: &AppState) -> Router<AppState> {
-    gate(
-        lorebay_mcp::transport_routes(),
-        state,
-        MCP_SURFACE,
-        Some(MCP_SURFACE),
+    apply_deadlines(
+        gate(
+            lorebay_mcp::transport_routes(),
+            state,
+            MCP_SURFACE,
+            Some(MCP_SURFACE),
+        )
+        .merge(lorebay_mcp::slug_routes()),
     )
-    .merge(lorebay_mcp::slug_routes())
 }
 
 fn private_headers(router: Router) -> Router {
@@ -676,6 +713,7 @@ async fn private_route_headers(request: Request, next: Next) -> Response {
         || home
         || views
         || layout
+        || path == "/v1/me/appearance"
         || path.split('/').any(|segment| segment == "personal-context");
     let mut response = next.run(request).await;
     if private {
@@ -708,13 +746,9 @@ fn finish(router: Router, ready: Arc<AtomicBool>) -> Router {
     router.merge(health::routes(ready).method_not_allowed_fallback(fallback::method_not_allowed))
 }
 
-// Only the web calls these routes, so their problems carry no `exit_code`.
 fn internal_auth_routes(state: &AppState) -> Router<AppState> {
     bot_check_routes(state)
-        .route(
-            "/v1/me/account",
-            lorebay_auth::create_account_route().layer(map_response(omit_exit_codes)),
-        )
+        .route("/v1/me/account", lorebay_auth::create_account_route())
         .route(
             "/v1/me/sessions",
             gate_method(
@@ -722,13 +756,9 @@ fn internal_auth_routes(state: &AppState) -> Router<AppState> {
                 state,
                 Surface("sign_in"),
                 None,
-            )
-            .layer(map_response(omit_exit_codes)),
+            ),
         )
-        .route(
-            "/v1/me/password",
-            lorebay_auth::password_route().layer(map_response(omit_exit_codes)),
-        )
+        .route("/v1/me/password", lorebay_auth::password_route())
         .merge(Router::new().nest(
             "/v1",
             without_exit_codes(gate(
@@ -760,8 +790,7 @@ fn internal_auth_routes(state: &AppState) -> Router<AppState> {
                 state,
                 Surface("oauth"),
                 Some(WEB_API_SURFACE),
-            )
-            .layer(map_response(omit_exit_codes)),
+            ),
         )
 }
 

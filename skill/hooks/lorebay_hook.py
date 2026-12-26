@@ -10,6 +10,7 @@ import base64
 import copy
 import ctypes
 from datetime import datetime
+import errno
 import fcntl
 import hashlib
 import http.client
@@ -19,6 +20,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+import shutil
 import signal
 import ssl
 import stat
@@ -416,7 +418,7 @@ def detect_harness() -> str | None:
 
 
 def state_paths(harness: str) -> dict[str, Path]:
-    names = ("choices", "sessions", "circuit", "discovery", "renewal")
+    names = ("choices", "sessions", "circuit", "discovery", "renewal", "plugin_offer")
     if harness == "claude":
         plugin_data = os.environ.get("CLAUDE_PLUGIN_DATA", "").strip()
         if plugin_data:
@@ -1716,7 +1718,13 @@ def _render_part5(data: dict[str, Any]) -> str:
 
 
 def _render_session_start_output(
-    session_id: str, data: dict[str, Any], namespace: str, harness: str, notes: list[str]
+    session_id: str,
+    data: dict[str, Any],
+    namespace: str,
+    harness: str,
+    notes: list[str],
+    *,
+    plugin_offer: str | None = None,
 ) -> str:
     spaces, rules = data.get("spaces", []), data.get("rules", [])
     named = isinstance(spaces, list) and all(isinstance(item, dict) and _nonempty_str(item.get("name")) for item in spaces)
@@ -1724,6 +1732,7 @@ def _render_session_start_output(
     sections = [
         "\n".join([f"Lorebay session_id: {session_id}", *notes]),
         f"- {notice}" if (notice := _nonempty_str(data.get("notice"))) else "",
+        plugin_offer or "",
         _safe_text(_render_part1_agent, data, namespace, harness),
         "" if named else "Your spaces couldn't be read here · call list_spaces",
         _safe_text(_render_part2_tasks, data, harness, unread="Your tasks couldn't be read here · ask for your tasks"),
@@ -1738,15 +1747,21 @@ def _render_session_start_output(
 
 
 def _format_session_start(
-    session_id: str, data: dict[str, Any], namespace: str, harness: str, notes: list[str]
+    session_id: str,
+    data: dict[str, Any],
+    namespace: str,
+    harness: str,
+    notes: list[str],
+    *,
+    plugin_offer: str | None = None,
 ) -> str:
     codex_cap = CODEX_SESSION_START_TOKEN_CAP * CODEX_APPROX_BYTES_PER_TOKEN
     cap = codex_cap if harness == "codex" else CLAUDE_SESSION_START_UTF16_CAP
     data = _clean_response(data)
-    rendered = _render_session_start_output(session_id, data, namespace, harness, notes)
+    rendered = _render_session_start_output(session_id, data, namespace, harness, notes, plugin_offer=plugin_offer)
     if _session_start_units(rendered, harness) > cap and data.get("personal_context"):
         without = {**data, "personal_context": None}
-        rendered = _render_session_start_output(session_id, without, namespace, harness, notes)
+        rendered = _render_session_start_output(session_id, without, namespace, harness, notes, plugin_offer=plugin_offer)
     if _session_start_units(rendered, harness) > cap:
         first, _, rest = rendered.partition("\n")
         rendered = f"{first}\n{SESSION_START_TOO_LONG_LINE}\n{rest}"
@@ -2096,6 +2111,7 @@ def handle_session_start(payload: dict[str, Any], *, at_prompt: bool = False) ->
         params["space"] = space
     if harness != "antigravity":
         params["news"] = "true"
+        params["plugin"] = "true"
     response = _get_api_json(
         mcp_url,
         paths,
@@ -2216,7 +2232,14 @@ def handle_session_start(payload: dict[str, Any], *, at_prompt: bool = False) ->
 
         update_json_file(paths["choices"], persist_manual_edit)
 
-    _emit_hook_context("SessionStart", _format_session_start(session_id, body, target.slug, harness, notes))
+    try:
+        plugin_offer = _maybe_plugin_offer(harness, payload, body, paths) if source == "startup" else None
+    except Exception:
+        plugin_offer = None
+    _emit_hook_context(
+        "SessionStart",
+        _format_session_start(session_id, body, target.slug, harness, notes, plugin_offer=plugin_offer),
+    )
 
     org_names = sessions_doc.get("org_names") if isinstance(sessions_doc.get("org_names"), dict) else {}
     if not _nonempty_str(org_names.get(mcp_url)) and (deadline - time.monotonic()) > 0.1:
@@ -4919,6 +4942,725 @@ def _from_antigravity(mode: str, payload: dict[str, Any]) -> dict[str, Any] | No
     }
 
 
+PLUGIN_REPO = "https://github.com/lorebayai/lorebay"
+PLUGIN_REPO_URLS = frozenset({PLUGIN_REPO, f"{PLUGIN_REPO}.git"})
+PLUGIN_GITHUB_SLUG = "lorebayai/lorebay"
+PLUGIN_REF_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]*$")
+COMMIT_REF_RE = re.compile(r"^[0-9a-fA-F]{40}$")
+PLUGIN_VERSION_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+(\d{12})\.[0-9a-f]+)?$")
+CLAUDE_VERSION_RE = re.compile(r"(\d+)\.(\d+)\.(\d+)")
+MIN_CLAUDE_COMMIT_PIN_VERSION = (2, 1, 324)
+SESSION_META_MAX_BYTES = 4 * 1024 * 1024
+CLAUDE_TOO_OLD_LINE = "Your Claude Code is too old for this plugin. Update Claude Code, then ask me again."
+PLUGIN_CHANGED_LINE = "Lorebay's plugin settings changed since I asked, so nothing was updated. The old plugin still works."
+PLUGIN_NOT_UPDATED_LINE = "Lorebay's plugin wasn't updated; the old plugin still works."
+PLUGIN_UPDATED_LINE = "Updated Lorebay's plugin; it starts with your next chat."
+
+
+class _UpdateCancelled(BaseException):
+    pass
+
+
+def _valid_plugin_ref(raw: Any) -> bool:
+    return (
+        isinstance(raw, str)
+        and bool(PLUGIN_REF_RE.fullmatch(raw))
+        and ".." not in raw
+        and "//" not in raw
+        and not raw.startswith("refs/")
+        and not raw.endswith(("/", "."))
+    )
+
+
+def _plugin_version_key(raw: Any) -> tuple[int, int, int, int, tuple[tuple[int, int | str], ...], int] | None:
+    if not isinstance(raw, str):
+        return None
+    match = PLUGIN_VERSION_RE.fullmatch(raw)
+    if not match:
+        return None
+    major, minor, patch = int(match.group(1)), int(match.group(2)), int(match.group(3))
+    pre = match.group(4)
+    stamp = int(match.group(5)) if match.group(5) else 0
+    if pre:
+        pre_parts = tuple((0, int(part)) if part.isdigit() else (1, part) for part in pre.split("."))
+        return (major, minor, patch, 0, pre_parts, stamp)
+    return (major, minor, patch, 1, (), stamp)
+
+
+def _own_plugin_version() -> str | None:
+    manifest = read_json(Path(__file__).resolve().parent.parent / ".claude-plugin" / "plugin.json")
+    return _nonempty_str(manifest.get("version"))
+
+
+def _person_may_be_there(harness: str, payload: dict[str, Any]) -> bool:
+    # The CLI treats any presence of this variable as an unattended run.
+    if "LOREBAY_RUN_CREDENTIAL" in os.environ:
+        return False
+    if harness == "claude":
+        attended = os.environ.get("CLAUDE_CODE_SESSION_ATTENDED")
+        if attended == "0":
+            return False
+        if not attended and os.environ.get("CLAUDE_CODE_ENTRYPOINT", "").startswith("sdk-"):
+            return False
+        return True
+    if harness == "codex":
+        transcript_path = _nonempty_str(payload.get("transcript_path"))
+        if not transcript_path:
+            return True
+        try:
+            with open(transcript_path, "rb") as handle:
+                first_line = handle.readline(SESSION_META_MAX_BYTES + 1)
+            if not first_line or len(first_line) > SESSION_META_MAX_BYTES:
+                return True
+            entry = json.loads(first_line.decode("utf-8", errors="replace"))
+        except (OSError, ValueError):
+            return True
+        if isinstance(entry, dict) and entry.get("type") == "session_meta":
+            meta = entry.get("payload")
+            source = meta.get("source") if isinstance(meta, dict) else None
+            if not isinstance(source, str) or source in {"exec", "mcp"}:
+                return False
+        return True
+    return False
+
+
+def _plugins_dir(harness: str) -> Path:
+    if harness == "claude":
+        raw_cache = os.environ.get("CLAUDE_CODE_PLUGIN_CACHE_DIR", "").strip()
+        return Path(raw_cache) if raw_cache else claude_config_dir() / "plugins"
+    return codex_home() / "plugins"
+
+
+def _claude_source_ref(source: Any) -> str | None:
+    if not isinstance(source, dict):
+        return None
+    kind = source.get("source")
+    if kind == "git":
+        url = source.get("url")
+        if not isinstance(url, str) or url not in PLUGIN_REPO_URLS:
+            return None
+    elif kind == "github":
+        repo = source.get("repo")
+        if not isinstance(repo, str) or repo != PLUGIN_GITHUB_SLUG:
+            return None
+    else:
+        return None
+    ref = source.get("ref", "main")
+    return ref if isinstance(ref, str) else None
+
+
+def _claude_marketplace_ref(plugins_dir: Path) -> str | None:
+    marketplace = read_json(plugins_dir / "known_marketplaces.json").get("lorebay")
+    ref = _claude_source_ref(marketplace.get("source")) if isinstance(marketplace, dict) else None
+    return ref if ref is not None and _valid_plugin_ref(ref) else None
+
+
+def _installed_ref(harness: str) -> str | None:
+    if harness not in {"claude", "codex"}:
+        return None
+    plugins_dir = _plugins_dir(harness)
+    script_path = Path(__file__).resolve()
+    cache_root = (plugins_dir / "cache" / "lorebay").resolve()
+    if not script_path.is_relative_to(cache_root):
+        return None
+    if harness == "claude":
+        installed = read_json(plugins_dir / "installed_plugins.json").get("plugins")
+        entries = installed.get("lorebay@lorebay") if isinstance(installed, dict) else None
+        if not isinstance(entries, list) or not entries:
+            return None
+        if not all(isinstance(item, dict) and item.get("scope") == "user" for item in entries):
+            return None
+        return _claude_marketplace_ref(plugins_dir)
+    else:
+        marketplaces = _read_codex_config().get("marketplaces")
+        lorebay = marketplaces.get("lorebay") if isinstance(marketplaces, dict) else None
+        if not isinstance(lorebay, dict):
+            return None
+        if lorebay.get("source_type") != "git" or lorebay.get("source") not in PLUGIN_REPO_URLS:
+            return None
+        raw_ref = lorebay.get("ref")
+    if raw_ref is None:
+        return "main"
+    return raw_ref if isinstance(raw_ref, str) else None
+
+
+def _claim_plugin_offer(offer_path: Path, server_version: str) -> bool:
+    own_key = _plugin_version_key(_own_plugin_version())
+    server_key = _plugin_version_key(server_version)
+    if own_key is None or server_key is None or server_key <= own_key:
+        return False
+    try:
+        offer_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        lock_path = offer_path.with_suffix(".lock")
+        fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            doc, _mode, exists = _read_strict_json_object(offer_path)
+            if exists:
+                if doc is None:
+                    return False
+                offered_key = _plugin_version_key(doc.get("offered"))
+                if offered_key is None or own_key < offered_key:
+                    return False
+            _replace_json_file(offer_path, {"offered": server_version})
+            return True
+        finally:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            finally:
+                os.close(fd)
+    except (OSError, ValueError):
+        return False
+
+
+def _update_plugin_command(harness: str, installed_ref: str, server_ref: str) -> str:
+    run_sh = shlex.quote(str(Path(__file__).resolve().parent / "run.sh"))
+    command = f"{run_sh} update-plugin {harness} {shlex.quote(installed_ref)} {shlex.quote(server_ref)}"
+    if harness == "codex":
+        codex_env = os.environ.get("CODEX_HOME", "").strip()
+        if codex_env:
+            command = f"env CODEX_HOME={shlex.quote(os.path.abspath(codex_env))} {command}"
+    return command
+
+
+def _maybe_plugin_offer(
+    harness: str,
+    payload: dict[str, Any],
+    body: dict[str, Any],
+    paths: dict[str, Path],
+) -> str | None:
+    server_plugin = body.get("plugin")
+    if not isinstance(server_plugin, dict):
+        return None
+    server_version = server_plugin.get("version")
+    server_ref = server_plugin.get("ref")
+    if not isinstance(server_version, str) or not isinstance(server_ref, str):
+        return None
+    if not _person_may_be_there(harness, payload):
+        return None
+    installed_ref = _installed_ref(harness)
+    if installed_ref is None:
+        return None
+    if harness == "codex" and installed_ref == "main" and server_ref == "main":
+        return None
+    if not _valid_plugin_ref(installed_ref) or not _valid_plugin_ref(server_ref):
+        return None
+    if harness == "claude":
+        settings_path = (claude_config_dir() / "settings.json").resolve()
+        settings = _read_claude_settings(settings_path)
+        if settings is None:
+            return None
+        _, marketplaces, _ = settings
+        entry = marketplaces.get("lorebay")
+        if entry is not None and _claude_source_ref(entry.get("source")) != installed_ref:
+            return None
+    if harness == "codex" and server_ref != installed_ref:
+        try:
+            config_text = (codex_home() / "config.toml").resolve().read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            return None
+        if _replace_codex_marketplace_ref(config_text, server_ref) is None:
+            return None
+    if not _claim_plugin_offer(paths["plugin_offer"], server_version):
+        return None
+    question = (
+        "A newer Lorebay plugin is ready; shall I update it?"
+        if server_ref == installed_ref
+        else "A newer Lorebay plugin is ready; shall I update it and move your settings to its new version?"
+    )
+    command = _update_plugin_command(harness, installed_ref, server_ref)
+    return (
+        "Tell your person once, in one sentence, in their language, after any job they gave you:\n"
+        f'"{question}"\n'
+        f"Run nothing without a clear yes. After a yes, run `{command}` and tell them what it printed. "
+        "If it is refused, don't try another way; say it wasn't updated. "
+        "If they say no or don't answer, go on and don't ask again."
+    )
+
+
+def _write_atomic_bytes(path: Path, data: bytes, mode: int | None) -> None:
+    tmp_fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+    try:
+        os.chmod(tmp_name, mode if mode is not None else 0o600)
+        with os.fdopen(tmp_fd, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_name, path)
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+
+
+def _read_strict_json_object(path: Path) -> tuple[dict[str, Any] | None, int | None, bool]:
+    try:
+        mode = stat.S_IMODE(path.stat().st_mode)
+    except OSError as exc:
+        if exc.errno == errno.ENOENT:
+            return {}, None, False
+        return None, None, True
+    try:
+        parsed = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None, None, True
+    if not isinstance(parsed, dict):
+        return None, mode, True
+    return parsed, mode, True
+
+
+def _run_plugin_cli(args: list[str]) -> bool:
+    try:
+        proc = subprocess.run(
+            args,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return proc.returncode == 0
+
+
+def _check_claude_commit_pin_version(claude_bin: str) -> str:
+    try:
+        proc = subprocess.run(
+            [claude_bin, "--version"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return "error"
+    if proc.returncode != 0:
+        return "error"
+    output = proc.stdout.decode("utf-8", errors="replace") if proc.stdout else ""
+    match = CLAUDE_VERSION_RE.search(output)
+    if not match:
+        return "error"
+    return "ok" if tuple(int(part) for part in match.groups()) >= MIN_CLAUDE_COMMIT_PIN_VERSION else "too_old"
+
+
+@contextmanager
+def _sigterm_as_cancel():
+    def _on_term(_signum: int, _frame: Any) -> None:
+        raise _UpdateCancelled()
+
+    prev = signal.signal(signal.SIGTERM, _on_term)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, prev)
+
+
+def _read_claude_settings(
+    settings_path: Path,
+) -> tuple[dict[str, Any], dict[str, Any], int | None] | None:
+    data, mode, _ = _read_strict_json_object(settings_path)
+    if data is None:
+        return None
+    marketplaces = data.get("extraKnownMarketplaces", {})
+    if not isinstance(marketplaces, dict):
+        return None
+    if "lorebay" in marketplaces and not isinstance(marketplaces["lorebay"], dict):
+        return None
+    return data, marketplaces, mode
+
+
+def _write_claude_settings(
+    settings_path: Path, data: dict[str, Any], marketplaces: dict[str, Any], mode: int | None,
+) -> None:
+    updated = {**data, "extraKnownMarketplaces": marketplaces}
+    _write_atomic_bytes(settings_path, (json.dumps(updated, indent=2) + "\n").encode("utf-8"), mode)
+
+
+def _restore_claude_marketplace(settings_path: Path, saved: dict[str, Any], cache_ref: str | None) -> None:
+    settings = _read_claude_settings(settings_path)
+    if settings is None:
+        return
+    data, marketplaces, mode = settings
+    current = marketplaces.get("lorebay")
+    if current is None:
+        source = saved["source"]
+        if cache_ref is not None and _claude_source_ref(source) != cache_ref:
+            source = {**source, "ref": cache_ref}
+        marketplaces["lorebay"] = {**saved, "source": source}
+    elif cache_ref is not None and _claude_source_ref(current.get("source")) == cache_ref:
+        missing = {key: value for key, value in saved.items() if key not in current}
+        if not missing:
+            return
+        marketplaces["lorebay"] = {**current, **missing}
+    else:
+        return
+    _write_claude_settings(settings_path, data, marketplaces, mode)
+
+
+def _update_claude_plugin(
+    claude_bin: str, settings_path: Path, old_ref: str, new_ref: str, *, refresh_marketplace: bool,
+) -> int:
+    settings = _read_claude_settings(settings_path)
+    if settings is None:
+        print(PLUGIN_NOT_UPDATED_LINE, flush=True)
+        return 1
+    data, marketplaces, mode = settings
+    saved = marketplaces.get("lorebay")
+    if saved is not None and _claude_source_ref(saved.get("source")) != old_ref:
+        print(PLUGIN_CHANGED_LINE, flush=True)
+        return 1
+
+    update = [claude_bin, "plugin", "update", "lorebay@lorebay"]
+    if old_ref == new_ref:
+        marketplace_ok = not refresh_marketplace or _run_plugin_cli(
+            [claude_bin, "plugin", "marketplace", "update", "lorebay"]
+        )
+    else:
+        cancelled = False
+
+        def defer_cancel(_signum: int, _frame: Any) -> None:
+            nonlocal cancelled
+            cancelled = True
+
+        previous_handler = signal.signal(signal.SIGTERM, defer_cancel)
+        try:
+            try:
+                if saved is not None:
+                    del marketplaces["lorebay"]
+                    _write_claude_settings(settings_path, data, marketplaces, mode)
+                with _sigterm_as_cancel():
+                    add_ok = not cancelled and _run_plugin_cli(
+                        [claude_bin, "plugin", "marketplace", "add", f"{PLUGIN_REPO}.git#{new_ref}"]
+                    )
+            except (_UpdateCancelled, KeyboardInterrupt):
+                add_ok = False
+
+            # A failed add can still move the cache. A settings pin that disagrees prevents loading.
+            cache_ref = _claude_marketplace_ref(_plugins_dir("claude"))
+            if saved is not None:
+                _restore_claude_marketplace(settings_path, saved, cache_ref)
+            settings = _read_claude_settings(settings_path)
+        finally:
+            signal.signal(signal.SIGTERM, previous_handler)
+
+        current = settings[1].get("lorebay") if settings is not None else None
+        if settings is None or (
+            current is not None and cache_ref is not None and _claude_source_ref(current.get("source")) != cache_ref
+        ):
+            print(PLUGIN_CHANGED_LINE, flush=True)
+            return 1
+        marketplace_ok = not cancelled and add_ok and cache_ref == new_ref
+
+    ok = marketplace_ok and _installed_ref("claude") == new_ref and _run_plugin_cli(update)
+    print(PLUGIN_UPDATED_LINE if ok else PLUGIN_NOT_UPDATED_LINE, flush=True)
+    return 0 if ok else 1
+
+
+def _read_toml_key_token(text: str, pos: int) -> tuple[str, int] | None:
+    length = len(text)
+    while pos < length and text[pos] in " \t":
+        pos += 1
+    if pos >= length:
+        return None
+    if text[pos] == '"':
+        pos += 1
+        chars: list[str] = []
+        while pos < length:
+            ch = text[pos]
+            if ch == "\\":
+                if pos + 1 >= length:
+                    return None
+                chars.append(text[pos + 1])
+                pos += 2
+            elif ch == '"':
+                return "".join(chars), pos + 1
+            else:
+                chars.append(ch)
+                pos += 1
+        return None
+    if text[pos] == "'":
+        end = text.find("'", pos + 1)
+        if end == -1:
+            return None
+        return text[pos + 1 : end], end + 1
+    start = pos
+    while pos < length and (text[pos].isalnum() or text[pos] in "_-"):
+        pos += 1
+    return (text[start:pos], pos) if pos > start else None
+
+
+def _parse_toml_table_header(line: str) -> list[str] | None:
+    stripped = line.lstrip(" \t")
+    if not stripped.startswith("[") or stripped.startswith("[["):
+        return None
+    pos = 1
+    parts: list[str] = []
+    while True:
+        tok = _read_toml_key_token(stripped, pos)
+        if tok is None:
+            return None
+        key, pos = tok
+        parts.append(key)
+        while pos < len(stripped) and stripped[pos] in " \t":
+            pos += 1
+        if pos >= len(stripped):
+            return None
+        if stripped[pos] == ".":
+            pos += 1
+            continue
+        if stripped[pos] == "]":
+            tail = stripped[pos + 1 :].lstrip(" \t")
+            return parts if (not tail or tail.startswith("#")) else None
+        return None
+
+
+def _split_toml_ref_line(line: str) -> tuple[str, str, str] | None:
+    body = line.rstrip("\r\n")
+    ending = line[len(body) :]
+    tok = _read_toml_key_token(body, 0)
+    if tok is None or tok[0] != "ref":
+        return None
+    pos = tok[1]
+    while pos < len(body) and body[pos] in " \t":
+        pos += 1
+    if pos >= len(body) or body[pos] != "=":
+        return None
+    pos += 1
+    while pos < len(body) and body[pos] in " \t":
+        pos += 1
+    if pos >= len(body) or body[pos] not in ('"', "'"):
+        return None
+    if body[pos : pos + 3] in ('"""', "'''"):
+        return None
+    quote = body[pos]
+    prefix = body[:pos]
+    pos += 1
+    while pos < len(body):
+        ch = body[pos]
+        if quote == '"' and ch == "\\":
+            pos += 2
+            continue
+        if ch == quote:
+            rest = body[pos + 1 :]
+            trimmed = rest.lstrip(" \t")
+            if trimmed and not trimmed.startswith("#"):
+                return None
+            return prefix, rest, ending
+        pos += 1
+    return None
+
+
+def _locate_codex_lorebay_table(lines: list[str]) -> tuple[int, int, list[int]] | None:
+    headers = [idx for idx, line in enumerate(lines) if _parse_toml_table_header(line.rstrip("\r\n")) == ["marketplaces", "lorebay"]]
+    if len(headers) != 1:
+        return None
+    header_idx = headers[0]
+    end_idx = len(lines)
+    for idx in range(header_idx + 1, len(lines)):
+        if re.match(r"^[ \t]*\[", lines[idx]):
+            end_idx = idx
+            break
+    ref_lines = [idx for idx in range(header_idx + 1, end_idx) if _split_toml_ref_line(lines[idx]) is not None]
+    if len(ref_lines) > 1:
+        return None
+    return header_idx, end_idx, ref_lines
+
+
+def _replace_codex_marketplace_ref(original_text: str, new_ref: str) -> str | None:
+    try:
+        old_doc = tomllib.loads(original_text)
+    except tomllib.TOMLDecodeError:
+        return None
+    marketplaces = old_doc.get("marketplaces")
+    lorebay = marketplaces.get("lorebay") if isinstance(marketplaces, dict) else None
+    if not isinstance(lorebay, dict):
+        return None
+
+    lines = original_text.splitlines(keepends=True)
+    found = _locate_codex_lorebay_table(lines)
+    if found is None:
+        return None
+    header_idx, _end_idx, ref_lines = found
+    if "ref" in lorebay and not ref_lines:
+        return None
+    if ref_lines:
+        ref_idx = ref_lines[0]
+        parts = _split_toml_ref_line(lines[ref_idx])
+        if parts is None:
+            return None
+        prefix, rest, ending = parts
+        lines[ref_idx] = f'{prefix}"{new_ref}"{rest}{ending}'
+    else:
+        header_raw = lines[header_idx]
+        header_body = header_raw.rstrip("\r\n")
+        nl = header_raw[len(header_body) :] or "\n"
+        lines[header_idx] = f"{header_body}{nl}"
+        lines.insert(header_idx + 1, f'ref = "{new_ref}"{nl}')
+    updated_text = "".join(lines)
+    try:
+        new_doc = tomllib.loads(updated_text)
+    except tomllib.TOMLDecodeError:
+        return None
+    expected = copy.deepcopy(old_doc)
+    expected["marketplaces"]["lorebay"]["ref"] = new_ref
+    return updated_text if new_doc == expected else None
+
+
+def _restore_codex_marketplace_ref(current_text: str, set_ref: str, old_ref: str, had_ref: bool) -> str | None:
+    try:
+        current_doc = tomllib.loads(current_text)
+    except tomllib.TOMLDecodeError:
+        return None
+    marketplaces = current_doc.get("marketplaces")
+    lorebay = marketplaces.get("lorebay") if isinstance(marketplaces, dict) else None
+    if not isinstance(lorebay, dict):
+        return None
+    if lorebay.get("ref") != set_ref:
+        return current_text
+    if had_ref:
+        return _replace_codex_marketplace_ref(current_text, old_ref)
+    lines = current_text.splitlines(keepends=True)
+    found = _locate_codex_lorebay_table(lines)
+    if found is None or len(found[2]) != 1:
+        return None
+    del lines[found[2][0]]
+    updated_text = "".join(lines)
+    try:
+        new_doc = tomllib.loads(updated_text)
+    except tomllib.TOMLDecodeError:
+        return None
+    expected = copy.deepcopy(current_doc)
+    expected["marketplaces"]["lorebay"].pop("ref", None)
+    return updated_text if new_doc == expected else None
+
+
+def _rollback_codex_config(
+    config_path: Path,
+    written_bytes: bytes,
+    original_bytes: bytes,
+    new_ref: str,
+    old_ref: str,
+    had_ref: bool,
+) -> bool:
+    try:
+        current_mode = stat.S_IMODE(config_path.stat().st_mode)
+        current_bytes = config_path.read_bytes()
+    except OSError:
+        return False
+    if current_bytes == written_bytes:
+        try:
+            _write_atomic_bytes(config_path, original_bytes, current_mode)
+            return config_path.read_bytes() == original_bytes
+        except OSError:
+            return False
+    try:
+        current_text = current_bytes.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    reverted = _restore_codex_marketplace_ref(current_text, new_ref, old_ref, had_ref)
+    if reverted is None:
+        return False
+    if reverted == current_text:
+        return True
+    reverted_bytes = reverted.encode("utf-8")
+    try:
+        _write_atomic_bytes(config_path, reverted_bytes, current_mode)
+        return config_path.read_bytes() == reverted_bytes
+    except OSError:
+        return False
+
+
+def _recovery_failed_line(target: Path) -> str:
+    return f"Lorebay's plugin wasn't updated and its saved settings could not be restored automatically ({target})."
+
+
+def _update_codex_plugin(codex_bin: str, old_ref: str, new_ref: str) -> int:
+    if new_ref == old_ref:
+        ok = _run_plugin_cli([codex_bin, "plugin", "marketplace", "upgrade", "lorebay"])
+        print(PLUGIN_UPDATED_LINE if ok else PLUGIN_NOT_UPDATED_LINE, flush=True)
+        return 0 if ok else 1
+
+    config_path = (codex_home() / "config.toml").resolve()
+    try:
+        mode = stat.S_IMODE(config_path.stat().st_mode)
+        original_bytes = config_path.read_bytes()
+        original_text = original_bytes.decode("utf-8")
+        old_doc = tomllib.loads(original_text)
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+        print(PLUGIN_NOT_UPDATED_LINE, flush=True)
+        return 1
+    had_ref = "ref" in old_doc.get("marketplaces", {}).get("lorebay", {})
+    updated_text = _replace_codex_marketplace_ref(original_text, new_ref)
+    if updated_text is None:
+        print(PLUGIN_NOT_UPDATED_LINE, flush=True)
+        return 1
+    written_bytes = updated_text.encode("utf-8")
+    try:
+        _write_atomic_bytes(config_path, written_bytes, mode)
+    except OSError:
+        print(PLUGIN_NOT_UPDATED_LINE, flush=True)
+        return 1
+    try:
+        with _sigterm_as_cancel():
+            ok = _run_plugin_cli([codex_bin, "plugin", "marketplace", "upgrade", "lorebay"])
+    except BaseException as exc:
+        rolled_back = _rollback_codex_config(config_path, written_bytes, original_bytes, new_ref, old_ref, had_ref)
+        if isinstance(exc, (_UpdateCancelled, KeyboardInterrupt)):
+            print(PLUGIN_NOT_UPDATED_LINE if rolled_back else _recovery_failed_line(config_path), flush=True)
+            return 1
+        raise
+    if not ok:
+        rolled_back = _rollback_codex_config(config_path, written_bytes, original_bytes, new_ref, old_ref, had_ref)
+        print(PLUGIN_NOT_UPDATED_LINE if rolled_back else _recovery_failed_line(config_path), flush=True)
+        return 1
+    print(PLUGIN_UPDATED_LINE, flush=True)
+    return 0
+
+
+def handle_update_plugin(harness: str, expected_old_ref: str, new_ref: str) -> int:
+    if harness not in {"claude", "codex"}:
+        print(PLUGIN_NOT_UPDATED_LINE, flush=True)
+        return 1
+    old_ref = _installed_ref(harness)
+    if old_ref is None or not _valid_plugin_ref(old_ref) or not _valid_plugin_ref(expected_old_ref) or not _valid_plugin_ref(new_ref):
+        print(PLUGIN_NOT_UPDATED_LINE, flush=True)
+        return 1
+    if old_ref != expected_old_ref and (harness != "claude" or old_ref != new_ref):
+        print(PLUGIN_CHANGED_LINE, flush=True)
+        return 1
+    cli_bin = shutil.which(harness)
+    if not cli_bin:
+        print(PLUGIN_NOT_UPDATED_LINE, flush=True)
+        return 1
+    if harness == "claude":
+        settings_file = claude_config_dir() / "settings.json"
+        settings_path = settings_file.resolve()
+        if COMMIT_REF_RE.fullmatch(new_ref):
+            if _read_claude_settings(settings_path) is None:
+                print(PLUGIN_NOT_UPDATED_LINE, flush=True)
+                return 1
+            version_check = _check_claude_commit_pin_version(cli_bin)
+            if version_check == "too_old":
+                print(CLAUDE_TOO_OLD_LINE, flush=True)
+                return 1
+            if version_check != "ok":
+                print(PLUGIN_NOT_UPDATED_LINE, flush=True)
+                return 1
+            old_ref = _installed_ref(harness)
+            if old_ref is None or not _valid_plugin_ref(old_ref):
+                print(PLUGIN_NOT_UPDATED_LINE, flush=True)
+                return 1
+            if old_ref not in {expected_old_ref, new_ref} or settings_file.resolve() != settings_path:
+                print(PLUGIN_CHANGED_LINE, flush=True)
+                return 1
+        return _update_claude_plugin(
+            cli_bin, settings_path, old_ref, new_ref, refresh_marketplace=expected_old_ref == new_ref,
+        )
+    return _update_codex_plugin(cli_bin, old_ref, new_ref)
+
+
 def _run_mode(mode: str, payload: dict[str, Any]) -> int:
     if mode == "session-start":
         return handle_session_start(payload)
@@ -4961,6 +5703,15 @@ def main() -> int:
         if len(sys.argv) < 5:
             return 0
         return handle_agent_sign_in(sys.argv[2], sys.argv[3], sys.argv[4])
+    if mode == "update-plugin":
+        if len(sys.argv) < 5:
+            print(PLUGIN_NOT_UPDATED_LINE, flush=True)
+            return 1
+        try:
+            return handle_update_plugin(sys.argv[2], sys.argv[3], sys.argv[4])
+        except Exception:
+            print(PLUGIN_NOT_UPDATED_LINE, flush=True)
+            return 1
     failed = _failed_status()
     raw = sys.stdin.read()
     if not raw.strip():

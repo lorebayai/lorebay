@@ -53,7 +53,8 @@ async fn ask_approval_links_into_inbox_when_space_pages_are_off() {
     let input = json!({"space_id":server.space_id(),"to":to,"action":"Deploy"});
     let asked = call(&server, &agent, "ask_approval", input).await;
     let id = asked["id"].as_str().unwrap();
-    let link = format!("/inbox?namespace=team&request={id}");
+    let team_id = server.namespace_id(None, "team").await;
+    let link = format!("/inbox?namespace={team_id}&request={id}");
     assert!(
         asked["address"].as_str().unwrap().contains(&link),
         "{asked}"

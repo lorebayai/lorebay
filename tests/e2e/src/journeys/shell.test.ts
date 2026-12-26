@@ -98,6 +98,7 @@ test("web/shell/navigation: Reach my account, Help and shortcuts and Sign out fr
         "Sign-in & security",
       ],
       ["/settings/notifications", "notifications", undefined, "Notifications"],
+      ["/settings/appearance", "appearance", undefined, "Appearance"],
       [
         `/${org.slug}/settings/audit-log`,
         "audit_log",
@@ -138,10 +139,24 @@ test("web/shell/navigation: Reach my account, Help and shortcuts and Sign out fr
             signedIn,
             discovery.capabilities.notifier_channels.includes("email"),
           );
+        if (path === "/settings/appearance")
+          await expectAppearanceSettings(
+            signedIn,
+            async () => {
+              const second = await signIn(org, owner);
+              const liveOpen = test.needs("surface.live")
+                ? second.page.waitForResponse("**/web/live?*")
+                : undefined;
+              await openInbox(second.page, web, org.slug, org.name);
+              await liveOpen;
+              return second.page;
+            },
+            test.needs("surface.live"),
+          );
       } else await expectLinkNotice(signedIn);
     }
     // These pages aren't built, so their addresses go to Settings where it is served.
-    for (const section of ["appearance", "tokens", "webhooks", "export"]) {
+    for (const section of ["tokens", "webhooks", "export"]) {
       const address = `${discovery.bases.web}/settings/${section}`;
       const settings = `${discovery.bases.web}/settings`;
       await signedIn.goto(address);
@@ -481,17 +496,39 @@ test("web/shell/navigation: Reach my account, Help and shortcuts and Sign out fr
     await expect(shortcuts).toBeVisible();
   });
 
-  await test.step("with them off, the Help item drops ? and ? opens nothing", async () => {
+  await test.step("with them off, the Help item drops ?, reload and a second session keep them off, and turning them back on restores ?", async () => {
     const shortcuts = shell.shortcuts();
     await shell.setSingleKeys(shortcuts, false);
     await signedIn.keyboard.press("Escape");
     await expect(shortcuts).toBeHidden();
+    await signedIn.reload();
     const menu = await shell.openAccountMenu();
     await shell.expectHelpShortcut(menu, false);
     await signedIn.keyboard.press("Escape");
     await expect(menu).toBeHidden();
     await signedIn.keyboard.press("?");
     await expect(shortcuts).toBeHidden();
+
+    const second = await signIn(org, owner);
+    try {
+      await second.page.goto(at(web, org.slug).href);
+      const secondShell = new Shell(second.page, web);
+      const secondMenu = await secondShell.openAccountMenu();
+      await secondShell.expectHelpShortcut(secondMenu, false);
+      await second.page.keyboard.press("Escape");
+      await expect(secondMenu).toBeHidden();
+      await second.page.keyboard.press("?");
+      await expect(secondShell.shortcuts()).toBeHidden();
+    } finally {
+      await second.page.context().close();
+    }
+
+    const reopened = await shell.openShortcuts();
+    await shell.setSingleKeys(reopened, true);
+    await signedIn.keyboard.press("Escape");
+    await expect(reopened).toBeHidden();
+    await signedIn.keyboard.press("?");
+    await expect(shortcuts).toBeVisible();
   });
 });
 
@@ -522,4 +559,49 @@ async function expectNotificationsSettings(page: Page, hasEmail: boolean) {
   await expect(requestToggle).toBeChecked({ checked: !wasChecked });
   await toggleAndWait();
   await expect(requestToggle).toBeChecked({ checked: wasChecked });
+}
+
+async function expectAppearanceSettings(
+  page: Page,
+  openSecondPage: () => Promise<Page>,
+  hasLive: boolean,
+) {
+  await expect(
+    page.getByRole("heading", { name: "Theme", exact: true, level: 2 }),
+  ).toBeVisible();
+  for (const label of ["Motion", "Text size", "Always underline links"]) {
+    await expect(page.getByText(label, { exact: true }).first()).toBeVisible();
+  }
+  const themeGroup = page.getByRole("radiogroup", {
+    name: "Theme",
+    exact: true,
+  });
+  const dark = themeGroup.getByRole("radio", { name: "Dark", exact: true });
+  const system = themeGroup.getByRole("radio", {
+    name: "Match my device",
+    exact: true,
+  });
+  const second = await openSecondPage();
+  try {
+    await dark.click();
+    await expect(page.getByText("Appearance saved.")).toBeVisible();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+    if (hasLive)
+      await expect(second.locator("html")).toHaveAttribute(
+        "data-theme",
+        "dark",
+      );
+
+    await page.reload();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+    await expect(dark).toBeChecked();
+
+    await system.click();
+    await expect(page.getByText("Appearance saved.")).toBeVisible();
+    await expect(page.locator("html")).not.toHaveAttribute("data-theme");
+    if (hasLive)
+      await expect(second.locator("html")).not.toHaveAttribute("data-theme");
+  } finally {
+    await second.context().close();
+  }
 }

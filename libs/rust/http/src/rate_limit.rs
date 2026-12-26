@@ -173,18 +173,20 @@ impl RateLimitStore for MemoryRateLimitStore {
     }
 }
 
-/// Preserves IPv4 (including mapped IPv6) and groups native IPv6 addresses by /64.
-pub fn address_key(address: IpAddr) -> String {
+/// Preserves IPv4 (including mapped IPv6) and groups native IPv6 addresses by their first
+/// `ipv6_group` bits.
+pub fn address_key(address: IpAddr, ipv6_group: u8) -> String {
+    let mask = u128::MAX
+        .checked_shl(128_u32.saturating_sub(u32::from(ipv6_group)))
+        .unwrap_or(0);
     match address {
         IpAddr::V4(address) => address.to_string(),
         IpAddr::V6(address) => address.to_ipv4_mapped().map_or_else(
-            || Ipv6Addr::from(u128::from(address) & IPV6_PREFIX_MASK).to_string(),
+            || Ipv6Addr::from(u128::from(address) & mask).to_string(),
             |address| address.to_string(),
         ),
     }
 }
-
-const IPV6_PREFIX_MASK: u128 = u128::MAX << 64;
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]

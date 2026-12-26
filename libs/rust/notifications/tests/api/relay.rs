@@ -9,7 +9,7 @@ use lorebay_jobs::{JobRunner, RunningJobs};
 use lorebay_live::InProcessLiveBus;
 use lorebay_notifications::{
     AccountStop, Action, Channel, CurrentNotification, DeliveryIntent, DeliveryState, EmailClass,
-    EmailRule, Link, NotificationClass, NotificationConsumer, NotificationFacts,
+    EmailRule, EmailSettings, Link, NotificationClass, NotificationConsumer, NotificationFacts,
     NotifierCapabilities, RELAY_COPY_TYPE_KEY, RelayCopy, RelayCopyJob, RelayDecision,
     RenderedEmail, RenderedText, TypeRegistry, list_deliveries,
 };
@@ -397,6 +397,7 @@ impl RelayScenario {
         let job = RelayCopyJob::new(
             Arc::new(self.directory.clone()),
             self.clock.clone(),
+            EmailSettings::default(),
             notifier,
         );
         Ok(JobRunner::start(db.runner_settings(), vec![Arc::new(job)]).await?)
@@ -606,7 +607,7 @@ fn relay_facts(agent: &str, decision: &str) -> Result<CurrentNotification> {
         .lines(vec!["Recorded for this recipient.".into()])
         .action(Some(
             Action::builder()
-                .sentence("Open the decision.")
+                .sentence(Some("Open the decision.".into()))
                 .link(Some(
                     Link::builder().label("Open in Lorebay").url(url).build(),
                 ))

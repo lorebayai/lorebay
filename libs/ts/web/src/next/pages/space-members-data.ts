@@ -1,4 +1,5 @@
 import { formats } from "@lorebay/ui/format";
+import type { Translate } from "@lorebay/ui/messages";
 import type { Person } from "../../api/people";
 import type { SpaceAdders } from "../../api/space-settings";
 import type {
@@ -9,6 +10,7 @@ import type {
 } from "../../api/space-members";
 import {
   roles,
+  spaceRoleName,
   withinCap,
   type AddPersonCandidate,
   type RoleChoice,
@@ -225,6 +227,7 @@ function choicesUnderCap(
 }
 
 function capReason(
+  t: Translate,
   item: SpaceMemberGroup,
   organization: string,
 ): string | undefined {
@@ -232,11 +235,18 @@ function capReason(
   if (cap?.role !== authorizedRole(item)) return undefined;
   const first = item.person.name.split(" ")[0] ?? item.person.name;
   return cap.role === "viewer"
-    ? `${first} is read-only in ${organization}, so Viewer is the only role available.`
-    : `set by ${cap.set_by}`;
+    ? t("web.spaceManage.membersData.readOnlyCapReason", {
+        first: `\u2068${first}\u2069`,
+        organization: `\u2068${organization}\u2069`,
+        role: spaceRoleName(t, "viewer"),
+      })
+    : t("web.spaceManage.membersData.setByCapReason", {
+        setBy: `\u2068${cap.set_by}\u2069`,
+      });
 }
 
 function pickerRoles(
+  t: Translate,
   item: SpaceMemberGroup,
   choices: readonly RoleChoice[] | undefined,
 ) {
@@ -246,7 +256,10 @@ function pickerRoles(
     roleChoices,
     ...(cap && roleChoices
       ? {
-          capNote: `${viewRole(cap.role)} is the highest role available, set by ${cap.set_by}.`,
+          capNote: t("web.spaceManage.membersData.capNote", {
+            role: spaceRoleName(t, cap.role),
+            setBy: `\u2068${cap.set_by}\u2069`,
+          }),
         }
       : {}),
   };
@@ -323,9 +336,10 @@ export function rosterRows(
     clock: number;
     /** By waiting agent: where the reader gives it their OK. */
     okHrefs?: ReadonlyMap<string, string>;
+    t: Translate;
   },
 ): RosterPerson[] {
-  const { reader, role, organization, locale, timeZone, clock } = options;
+  const { reader, role, organization, locale, timeZone, clock, t } = options;
   const mayChangeAgents = role === "owner" || role === "admin";
 
   // The `former: true` query also returns active people who have removed agents without `item.former`.
@@ -362,7 +376,7 @@ export function rosterRows(
     const samePerson = reader !== undefined && item.person.id === reader;
     const formerAgents = formerAgentsBySponsor.get(item.person.id);
     const sponsorRole = authorizedRole(item);
-    const reason = capReason(item, organization);
+    const reason = capReason(t, item, organization);
     return {
       id: item.person.id,
       username: item.person.username,
@@ -386,6 +400,7 @@ export function rosterRows(
       })),
       ...(formerAgents?.length ? { formerAgents } : {}),
       ...pickerRoles(
+        t,
         item,
         roleChoicesFor(role, item.role, { samePerson, former: false }),
       ),
@@ -410,44 +425,49 @@ export function candidates(people: readonly Person[]): AddPersonCandidate[] {
     }));
 }
 
-function pluralCount(value: number, singular: string, plural: string): string {
-  return `${String(value)} ${value === 1 ? singular : plural}`;
-}
-
-function agentEffects(item: {
-  goals_released: number;
-  tasks_canceled: number;
-  planned_tasks_returned: number;
-  requests_withdrawn: number;
-}): { label: string }[] {
+function agentEffects(
+  t: Translate,
+  item: {
+    goals_released: number;
+    tasks_canceled: number;
+    planned_tasks_returned: number;
+    requests_withdrawn: number;
+  },
+): { label: string }[] {
   const effects: { label: string }[] = [];
   if (item.goals_released > 0) {
     effects.push({
-      label:
-        item.goals_released === 1
-          ? "1 goal loses its agent"
-          : `${String(item.goals_released)} goals lose their agent`,
+      label: t("web.spaceManage.membersData.goalLosesAgent", {
+        count: item.goals_released,
+      }),
     });
   }
   if (item.tasks_canceled > 0) {
     effects.push({
-      label: `${pluralCount(item.tasks_canceled, "task", "tasks")} will be canceled`,
+      label: t("web.spaceManage.membersData.tasksCanceled", {
+        count: item.tasks_canceled,
+      }),
     });
   }
   if (item.planned_tasks_returned > 0) {
     effects.push({
-      label: `${pluralCount(item.planned_tasks_returned, "planned task", "planned tasks")} will be free for others to take`,
+      label: t("web.spaceManage.membersData.plannedTasksReturned", {
+        count: item.planned_tasks_returned,
+      }),
     });
   }
   if (item.requests_withdrawn > 0) {
     effects.push({
-      label: `${pluralCount(item.requests_withdrawn, "request", "requests")} will be withdrawn`,
+      label: t("web.spaceManage.membersData.requestsWithdrawn", {
+        count: item.requests_withdrawn,
+      }),
     });
   }
   return effects;
 }
 
 export function buildRemovalData(
+  t: Translate,
   preview: SpaceMemberPreview,
   person: RosterPerson,
 ): RemovalData {
@@ -460,7 +480,7 @@ export function buildRemovalData(
       status: "Active",
       reason: "",
     };
-    return { agent, effects: agentEffects(item) };
+    return { agent, effects: agentEffects(t, item) };
   });
 
   const goals = preview.goals.map((goal) => ({
@@ -472,18 +492,13 @@ export function buildRemovalData(
 
   const requestGroups = preview.requests
     .filter((group) => group.count > 0)
-    .map((group) => {
-      const countWord = pluralCount(
-        group.count,
-        "open request",
-        "open requests",
-      );
-      return {
-        id: `requests:${group.recipient.id}`,
-        label: `${countWord} will pass to ${group.recipient.name}`,
-        defaultName: group.recipient.name,
-      };
-    });
+    .map((group) => ({
+      id: `requests:${group.recipient.id}`,
+      label: t("web.spaceManage.membersData.requestsWillPassTo", {
+        count: group.count,
+        recipient: `\u2068${group.recipient.name}\u2069`,
+      }),
+    }));
 
   const singleRequest =
     requestGroups.length === 1 ? requestGroups[0] : undefined;
@@ -497,6 +512,7 @@ export function buildRemovalData(
 }
 
 export function buildLeaveData(
+  t: Translate,
   preview: SpaceMemberPreview,
   person: RosterPerson,
   rows: readonly RosterPerson[],
@@ -521,7 +537,7 @@ export function buildLeaveData(
       status: "Active",
       reason: "",
     };
-    return { agent, effects: agentEffects(item) };
+    return { agent, effects: agentEffects(t, item) };
   });
 
   const goals = preview.goals.map((goal) => ({
@@ -569,40 +585,54 @@ export function buildLeaveData(
   };
 }
 
-// Core words every plain role refusal this way; any other detail names its own reason.
-const genericRoleRefusal = "The space role does not allow this operation";
+const generalRoleRefusalCode = "access.role_not_allowed.general";
 
 export function memberActionRefusal(
-  code: string,
-  detail: string | undefined,
+  t: Translate,
+  answer: { code: string; detail?: string; messageCode?: string },
   fallback: string,
-  context: {
-    action: "remove" | "changeRole" | "add" | "leave";
-    targetName?: string;
-    spaceName: string;
-    agent?: boolean;
-  },
+  context:
+    | { action: "leave"; spaceName: string }
+    | { action: "remove" | "add"; targetName: string; spaceName: string }
+    | {
+        action: "changeRole";
+        targetName: string;
+        spaceName: string;
+        agent?: boolean;
+      },
 ): string {
-  if (code === "access.role_not_allowed") {
-    if (detail && detail !== genericRoleRefusal) return detail;
-    const target = context.targetName ?? "this person";
-    if (context.action === "remove") {
-      return `Your role doesn’t allow removing ${target} from ${context.spaceName}. Ask a space Owner to do it.`;
+  if (answer.code === "access.role_not_allowed") {
+    if (answer.detail && answer.messageCode !== generalRoleRefusalCode) {
+      return answer.detail;
     }
     if (context.action === "leave") {
-      return detail ?? fallback;
+      return answer.detail ?? fallback;
+    }
+    const space = `\u2068${context.spaceName}\u2069`;
+    const target = `\u2068${context.targetName}\u2069`;
+    if (context.action === "remove") {
+      return t("web.spaceManage.membersData.refuseRemove", { target, space });
     }
     if (context.action === "changeRole") {
-      const asked = context.agent ? "Owner or Admin" : "Owner";
-      return `Your role doesn’t allow changing ${target}’s role in ${context.spaceName}. Ask a space ${asked} to do it.`;
+      return context.agent
+        ? t("web.spaceManage.membersData.refuseChangeRoleAgent", {
+            target,
+            space,
+          })
+        : t("web.spaceManage.membersData.refuseChangeRolePerson", {
+            target,
+            space,
+          });
     }
-    return `Your role doesn’t allow adding ${context.targetName ?? "people"} to ${context.spaceName}. Ask a space Owner or Admin to do it.`;
+    return t("web.spaceManage.membersData.refuseAdd", { target, space });
   }
-  if (code === "space.last_owner") {
-    return `Make someone else Owner in ${context.spaceName} first.`;
+  if (answer.code === "space.last_owner") {
+    return t("web.spaceManage.membersData.lastOwner", {
+      space: `\u2068${context.spaceName}\u2069`,
+    });
   }
-  if (code === "unavailable") {
-    return "Lorebay couldn’t get the result of this change. Try again.";
+  if (answer.code === "unavailable") {
+    return t("web.spaceManage.membersData.unavailable", { brand: t("brand") });
   }
-  return detail ?? fallback;
+  return answer.detail ?? fallback;
 }

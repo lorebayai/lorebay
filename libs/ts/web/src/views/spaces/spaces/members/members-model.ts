@@ -18,15 +18,10 @@ export function spaceRoleName(t: Translate, role: string) {
   const name = Object.hasOwn(roleNames, role) ? roleNames[role] : undefined;
   return name ? t(name) : role;
 }
-export const roleDescriptions: Readonly<Record<SpaceRole, string>> = {
-  Owner: "Runs the space, and can archive or delete it",
-  Admin: "Also adds people and changes settings",
-  Contributor: "Reads, writes and uses their agents",
-  Viewer: "Reads only",
-};
 interface MemberTask {
   id: string;
   title: string;
+  name?: string;
   href?: string;
 }
 export interface RoleChoice {

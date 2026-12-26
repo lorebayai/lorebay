@@ -2,8 +2,7 @@
 
 The shared half of every Lorebay web host: page views, the shell, the route
 list, the Web API client, the server half that holds the browser session, and
-the modules a host's route files re-export. A host wires one `Host` object exported by `@lorebay/web`.
-OSS hosts pass `ossSession` and `ossAuth` from `@lorebay/web/server`.
+the modules a host's route files re-export. A host wires one `Host` object exported by `@lorebay/web`. OSS hosts pass `ossSession` and `ossAuth` from `@lorebay/web/server`.
 
 Host pages call `gate(id)` with their own route ID before reading data. An admitted answer without a viewer renders outside the shell. Settings hosts re-export the `settings` and `namespace-settings` layouts and wrap signed-in sections and `LinkNoticeView` notices in `SettingsSection` from `@lorebay/web/shell`. Views receive `compact`. Account adapters also supply `guardChange`. After a successful shell read, render `DrawnNamespace` from `@lorebay/web/server` with the resolved namespace ID and request address. Page metadata joins shared matching, navigation, named search and refresh hints. Handlers stay outside the page table. `HostContext.surfaces` retains every released name, and endpoints accept host surface names. A role's optional `surface` controls its choices. A held role keeps its label when unavailable. `Slots.pageBanner` renders above signed-in content with a null space and the frame namespace (null in personal Settings and standalone start). Signed-in page redirects keep repeated query pairs within the web base, except destination-owned names and consumed controls. A page that ends the namespace it shows calls `useFrameLeave()` from `@lorebay/web/shell` before the change to hold the frame's move while it finishes, and calls the returned function when the change is refused or fails; outside a frame it does nothing. Before moving to another namespace after ending it, a host's action can call `announceDeleted` from `@lorebay/web/server` so the landing page shows the deletion notice once.
 
@@ -44,9 +43,7 @@ Hosts serve unhandled `src/routes/index.ts` routes with `link-notice` (naming th
 
 ## Configuration
 
-Hosts serving the account pages must set `logging.serverFunctions` to `false`
-in their Next.js configuration because development Server Function logs can
-include private form state such as the signup receipt. Hosts also set `experimental.validateRSCRequestHeaders` to `false`: the proxy drops `Next-Url` when a page asks for its own address, and Next would otherwise answer each such request with a chain of redirects. This turns off Next's guard for shared caches, so keep every page `private, no-store`. A base path needs nothing more.
+Hosts serving the account pages must set `logging.serverFunctions` to `false` in their Next.js configuration because development Server Function logs can include private form state such as the signup receipt. Hosts also set `experimental.validateRSCRequestHeaders` to `false`: the proxy drops `Next-Url` when a page asks for its own address, and Next would otherwise answer each such request with a chain of redirects. This turns off Next's guard for shared caches, so keep every page `private, no-store`. A base path needs nothing more.
 
 Hosts alias `next-intl/config` to `@lorebay/web/next/request-config` under `turbopack.resolveAlias`. A Host lists the languages it words in `locales` and its own messages in `messages`, and words `roles`, `secondStepCodeRules` and a page's `searchName` in the locale each is given. A Host also re-exports `@lorebay/web/next/instrumentation-client` from `src/instrumentation-client.ts`, which holds the router's page reads until the server answers and tells a live stream when the page's read began. Without it, a connection that drops during a page read ends on the browser's error page, and a stream opened later in a page's life rereads the page once.
 
@@ -95,8 +92,8 @@ What people read comes from ICU MessageFormat catalogs, `messages/<locale>/<area
 | `audit` | `views/people/audit-log/`, and by name `audit*` |
 | `catchUp` | `views/catch-up/`, and by name `inbox*`, `feed*` |
 | `files`, `tasks` | by name `file*`, `notice-files*`; and `task*`, `use-task*` |
-| `home`, `knowledge`, `library` | by name `start*`; `knowledge*`; `views/spaces/knowledge/{library,editor,health,personal-context}/` and by name `next/pages/knowledge*` |
+| `home`, `knowledge`, `library` | by name `start*`; `knowledge*` and `next/{actions,handlers}/personal-context*`; `views/spaces/knowledge/{library,editor,health,personal-context}/` and by name `next/pages/knowledge*` |
 | `people` | `core-roles.ts`, and by name `member*`, `people*` |
 | `requests` | by name `request*`, `focused-request*`, `review-decision*`, `answer-action*` |
-| `spaces` | `widgets.ts`, `next/layouts/space*`, `next/pages/file-panel-error.tsx`, `views/spaces/files/files-page/files-loading.tsx`, the rest of `views/spaces/`, and by name `space*`, `unpin*`, `join-space*`, `namespace*`, `notice-namespace*` |
+| `spaces`, `spaceManage`, `spaceOverview` | `widgets.ts`, `next/layouts/space*`, `next/pages/file-panel-error.tsx`, `views/spaces/files/files-page/files-loading.tsx`, `members/members-model.ts`, `space-settings/space-settings-loading.tsx`, the rest of `views/spaces/`, and by name `space*`, `unpin*`, `join-space*`, `namespace*`, `notice-namespace*`; `spaceManage`: `views/spaces/spaces/{space-settings,members,remove-someone}/` and by name `space-{settings,members,exports}*` (not `-loading`); `spaceOverview`: `views/spaces/spaces/space-overview/` (not `model.ts`) |
 | `shell` | `views/catch-up/catch-up/feed/feed-loading.tsx`, and everything else |

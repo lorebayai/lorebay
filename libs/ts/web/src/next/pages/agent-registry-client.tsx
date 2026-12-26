@@ -90,13 +90,13 @@ export function AgentRegistryClient({
     initialFacts,
     initialDisconnectedCount,
     initialNowMs,
-    namespace: namespace.slug,
+    namespace: namespace.id,
     query,
     webBase,
     all: true,
   });
   const disconnect = useRegistryDisconnect({
-    namespaceSlug: namespace.slug,
+    namespaceId: namespace.id,
     viewerId,
     reloadRoster: roster.reloadFirstPage,
   });

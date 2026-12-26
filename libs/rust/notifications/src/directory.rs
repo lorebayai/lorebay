@@ -4,7 +4,7 @@ use std::fmt::{self, Debug, Formatter};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use futures_util::future::{BoxFuture, ready};
-use lorebay_core::{Caller, InboxRecordFact};
+use lorebay_core::{Caller, CommentNoticeRemoval, InboxRecordFact};
 use lorebay_messages::AccountLanguage;
 use sea_orm::DatabaseTransaction;
 use serde::{Deserialize, Serialize};
@@ -120,12 +120,6 @@ pub trait RecipientDirectory: Send + Sync {
 
     /// Display names by ID of people, agents, spaces, orgs and tokens.
     fn names<'a>(&'a self, ids: &'a [Uuid]) -> BoxFuture<'a, Result<BTreeMap<Uuid, String>>>;
-
-    /// Each namespace's current slug, for its web address.
-    fn namespace_slugs<'a>(
-        &'a self,
-        tenant_ids: &'a [Uuid],
-    ) -> BoxFuture<'a, Result<BTreeMap<Uuid, String>>>;
 
     /// Each space's `namespace/space` web path, for links to the space and its records.
     /// Asks only for spaces the authorized read just named to the reader.
@@ -324,7 +318,7 @@ impl NotificationFacts {
 pub struct CommentNoticeFacts {
     pub quote: Option<String>,
     pub erased: bool,
-    pub removal_tombstone: Option<String>,
+    pub removal: Option<CommentNoticeRemoval>,
     pub link: Option<Url>,
     pub records: Vec<InboxRecordFact>,
 }

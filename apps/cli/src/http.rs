@@ -74,6 +74,7 @@ pub(crate) struct Tokens {
     pub expires_in: u64,
     pub token_type: String,
     pub namespace: Option<String>,
+    pub namespace_id: Option<String>,
 }
 
 impl Http {
@@ -469,11 +470,13 @@ impl Http {
                 })
         }
         .await;
-        if result.as_ref().is_err_and(Failure::is_ended) {
-            let _lock = store.lock().await?;
-            store.remove_sign_in(sign_in)?;
+        match result {
+            Err(error) if error.is_ended() => {
+                let _lock = store.lock().await?;
+                Err(store.remove_ended(sign_in, error)?)
+            }
+            result => result,
         }
-        result
     }
 
     async fn call_with_refresh(
@@ -526,18 +529,17 @@ impl Http {
             Err(error) if error.body()[CODE] == ACCESS_DENIED => {
                 return Err(error.require_login());
             }
-            Err(error) if error.is_ended() || error.body()[CODE] == INVALID_GRANT => {
-                store.remove_sign_in(&sign_in)?;
-                if error.is_ended() {
-                    return Err(error.require_login());
-                }
+            // Every refresh of a saved sign-in runs inside `request_person`, which removes it.
+            Err(error) if error.is_ended() => return Err(error.require_login()),
+            Err(error) if error.body()[CODE] == INVALID_GRANT => {
                 let web = Url::parse(&sign_in.bases.web).map_err(|_| invalid_response())?;
                 let host = web.host_str().ok_or_else(invalid_response)?;
                 let address = login_address(&web);
-                return Err(Failure::local(
+                let refusal = Failure::local(
                     CLI_LOGIN_REQUIRED,
                     format!("Not signed in to {host}. Run lorebay login --server {address}."),
-                ));
+                );
+                return Err(store.remove_ended(&sign_in, refusal)?);
             }
             Err(error) => return Err(error),
         };
@@ -666,7 +668,8 @@ impl Http {
     }
 }
 
-pub(crate) async fn logout(store: &Store) -> Result<()> {
+/// Returns the slug of the namespace that became current, where signing out changed that.
+pub(crate) async fn logout(store: &Store) -> Result<Option<String>> {
     let loaded = store.load();
     if loaded
         .as_ref()
@@ -676,7 +679,7 @@ pub(crate) async fn logout(store: &Store) -> Result<()> {
         store.remove()?;
     }
     let Some(sign_in) = loaded? else {
-        return Ok(());
+        return Ok(None);
     };
     let wrapped = SignIn::from(sign_in.clone());
     let result = async {
@@ -693,15 +696,28 @@ pub(crate) async fn logout(store: &Store) -> Result<()> {
     }
     .await;
     let _lock = store.lock().await?;
-    store.remove_sign_in(&sign_in)?;
-    match result {
-        Ok(_) => Ok(()),
-        Err(error) if already_ended(&error) => Ok(()),
-        Err(error) => {
-            Err(error
-                .context("Local credentials removed; the sign-in was not ended on the server."))
-        }
+    let ended_before = result.as_ref().is_err_and(already_ended);
+    // One the server had ended switches nothing where it was the current one.
+    if ended_before && store.is_current(&sign_in)? {
+        store.remove_sign_in(&sign_in)?;
+        return Ok(None);
     }
+    let moved = store.sign_out(&sign_in)?;
+    match result {
+        Err(error) if !ended_before => {
+            let kept = "Local credentials removed; the sign-in was not ended on the server.";
+            let error = error.context(kept);
+            Err(match moved {
+                Some(slug) => error.context(&now_current(&slug)),
+                None => error,
+            })
+        }
+        _ => Ok(moved),
+    }
+}
+
+pub(crate) fn now_current(slug: &str) -> String {
+    format!("Commands on this device now act in {slug}.")
 }
 
 fn already_ended(error: &Failure) -> bool {
@@ -737,13 +753,14 @@ pub(crate) fn sign_in_from_tokens(
     token_endpoint: String,
     tokens: Tokens,
 ) -> Result<CliSignIn> {
-    let namespace = tokens
-        .namespace
-        .filter(|namespace| !namespace.is_empty())
-        .ok_or_else(invalid_response)?;
+    let required = |text: Option<String>| {
+        text.filter(|text| !text.is_empty())
+            .ok_or_else(invalid_response)
+    };
     Ok(CliSignIn::builder()
         .id(Uuid::now_v7())
-        .namespace(namespace)
+        .namespace(required(tokens.namespace)?)
+        .namespace_id(required(tokens.namespace_id)?)
         .surfaces(surfaces)
         .bases(bases)
         .token_endpoint(token_endpoint)

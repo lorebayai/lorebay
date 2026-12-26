@@ -1,3 +1,4 @@
+import { useLocale, useTranslations } from "#translator";
 import { useFormats } from "../../../format";
 import { HarnessLogo } from "@lorebay/ui/harness-logo";
 import { Tile } from "@lorebay/ui/tile";
@@ -18,6 +19,7 @@ import {
   type LatestResultsHistoricalArrival,
 } from "./latest-results";
 import { DotValues } from "../../../primitives/ltr-value";
+import { resolveStatusLabel } from "../../shared/status-label/status-label";
 type CoverKind = "page" | "letter" | "slide" | "grid";
 
 export type ResultCard = {
@@ -39,13 +41,7 @@ export type ResultCard = {
   version?: string;
 };
 
-const resultStates = {
-  "to-review": "To review",
-  accepted: "Accepted",
-  returned: "Returned",
-  declined: "Declined",
-  delivered: "Delivered",
-} satisfies Record<ResultCard["state"], string>;
+const isolate = (text: string) => `\u2068${text}\u2069`;
 
 function PaperLines() {
   return (
@@ -145,7 +141,11 @@ export function HomeLatestResults({
     historicalArrivals?: readonly LatestResultsHistoricalArrival[];
   };
 }) {
+  const t = useTranslations();
+  const locale = useLocale();
   const format = useFormats();
+  const stateLabel = (state: ResultCard["state"]) =>
+    resolveStatusLabel(t, { object: "review", state })?.label ?? "";
   const stateFor = (record: ResultCard) =>
     record.id === data.reviewedResultId && resultReview
       ? resultReview
@@ -174,6 +174,7 @@ export function HomeLatestResults({
             inScope(scope, spaceId),
           ),
           data.today,
+          locale,
         )
       : undefined;
   const arrivals = points?.some(({ value }) => value > 0) ? (
@@ -182,8 +183,8 @@ export function HomeLatestResults({
   if (!records.length && !arrivals)
     return (
       <Empty
-        name="Latest results"
-        message="Files your agents deliver show up here."
+        name={t("ui.widgets.latestResults.title")}
+        message={t("ui.widgets.latestResults.homeEmpty")}
       />
     );
 
@@ -214,7 +215,7 @@ export function HomeLatestResults({
                 contributors={contributors}
               />
               <span className={css.resultState} data-review={state}>
-                {resultStates[state]}
+                {stateLabel(state)}
               </span>
               {fullList && (
                 <span className={css.resultDetails}>
@@ -240,15 +241,19 @@ export function HomeLatestResults({
                     onOpen(
                       record.title,
                       [
-                        space,
-                        ...(record.goal ? [record.goal] : []),
+                        isolate(space),
+                        ...(record.goal ? [isolate(record.goal)] : []),
                         `${record.file}${record.version ? ` ${record.version}` : ""}`,
-                        record.agent,
-                        resultStates[state],
-                        `Delivered ${record.age} ago`,
+                        isolate(record.agent),
+                        stateLabel(state),
+                        t("ui.widgets.latestResults.deliveredAgo", {
+                          age: record.age,
+                        }),
                       ].join(" · "),
                       record.href,
-                      `Open ${space} files`,
+                      t("ui.widgets.latestResults.openSpaceFiles", {
+                        space: isolate(space),
+                      }),
                     );
                   }}
                 >

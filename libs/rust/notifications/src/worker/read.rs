@@ -6,6 +6,7 @@ use chrono::{DateTime, Utc};
 use futures_util::future::{BoxFuture, FutureExt, Shared};
 use jiff::tz::TimeZone;
 use lorebay_database::Database;
+use lorebay_messages::AccountLanguage;
 use sea_orm::ActiveEnum;
 use uuid::Uuid;
 
@@ -40,7 +41,7 @@ pub(super) struct BatchReads {
     addresses: AccountRead<AccountEmailState>,
     stops: AccountRead<AccountStop>,
     zones: AccountRead<String>,
-    slugs: Cached<Option<BTreeMap<Uuid, String>>>,
+    languages: AccountRead<AccountLanguage>,
     scoped: Vec<ScopedRead>,
 }
 
@@ -81,26 +82,13 @@ impl BatchReads {
             }
             directory.time_zones(&zone_accounts).await.ok()
         });
-        let slug_tenants: Vec<_> = accounts
-            .iter()
-            .filter_map(|row| row.tenant_id)
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect();
-        let directory = settings.directory.clone();
-        let slugs = cached(async move {
-            if slug_tenants.is_empty() {
-                return Some(BTreeMap::new());
-            }
-            directory.namespace_slugs(&slug_tenants).await.ok()
-        });
         Self {
             preferences,
             statuses: email_accounts(settings, &accounts, EmailLookup::Status),
             addresses: email_accounts(settings, &accounts, EmailLookup::VerifiedAddress),
             stops,
             zones,
-            slugs,
+            languages: account_languages(settings, &accounts),
             scoped: scoped_reads(settings, &accounts),
         }
     }
@@ -190,9 +178,14 @@ impl BatchReads {
         require_time_zone(name.map(String::as_str)).map_err(|_| Resolution::unavailable())
     }
 
-    pub(super) async fn slugs(&self) -> Result<BTreeMap<Uuid, String>, Resolution> {
-        let slugs = self.slugs.clone().await;
-        (*slugs).clone().ok_or_else(Resolution::unavailable)
+    /// An account the read omits has chosen no language and had none detected.
+    pub(super) async fn language(&self, account: Uuid) -> Result<AccountLanguage, Resolution> {
+        let languages = self.languages.clone().await;
+        let languages = languages
+            .as_ref()
+            .as_ref()
+            .ok_or_else(Resolution::unavailable)?;
+        Ok(languages.get(&account).copied().unwrap_or_default())
     }
 
     pub(super) async fn facts(&self, row: &Model) -> Result<NotificationFacts, Resolution> {
@@ -257,6 +250,17 @@ fn distinct_accounts<'a>(rows: impl Iterator<Item = &'a Model>) -> Vec<Uuid> {
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect()
+}
+
+fn account_languages(settings: &DeliverySettings, rows: &[&Model]) -> AccountRead<AccountLanguage> {
+    let accounts = distinct_accounts(rows.iter().copied());
+    let directory = settings.directory.clone();
+    cached(async move {
+        if accounts.is_empty() {
+            return Some(HashMap::new());
+        }
+        directory.languages(&accounts).await.ok()
+    })
 }
 
 fn email_accounts(

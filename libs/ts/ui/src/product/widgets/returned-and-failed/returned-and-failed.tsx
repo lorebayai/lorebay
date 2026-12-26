@@ -1,6 +1,7 @@
 "use client";
 
 import { useTranslations } from "#translator";
+import type { Translate } from "../../../../messages";
 import { useFormats } from "../../../format";
 import { Undo2 } from "lucide-react";
 import { useState } from "react";
@@ -60,33 +61,19 @@ export type ReturnedAndFailedProps = Omit<
     | Omit<Extract<WidgetFrameSeeAll, { onClick: () => void }>, "label">;
 };
 
-const title = "Returned and failed";
-const chartName = "Returned and failed per goal";
-const emptyMessage = "Nothing returned or failed";
-const periods = ["Last 30 days", "30 days before"] as const;
-const orders = [
-  {
-    value: "most-returned-and-failed",
-    label: "Most returned and failed first",
-  },
-  { value: "a-z", label: "A–Z" },
-] as const;
-const count = new Intl.NumberFormat("en-US");
+const orderValues = ["most-returned-and-failed", "a-z"] as const;
 
-const kindLabels = [
-  ["checksFailed", "check failed", "checks failed"],
-  ["resultsReturned", "returned", "returned"],
-  ["resultsDeclined", "declined", "declined"],
-  ["tasksFailed", "task failed", "tasks failed"],
+const kindKeys = [
+  ["checksFailed", "ui.widgets.returnedAndFailed.checksFailed"],
+  ["resultsReturned", "ui.widgets.returnedAndFailed.resultsReturned"],
+  ["resultsDeclined", "ui.widgets.returnedAndFailed.resultsDeclined"],
+  ["tasksFailed", "ui.widgets.returnedAndFailed.tasksFailed"],
 ] as const;
 
-function kindText(kinds: OutcomeCounts) {
-  return kindLabels
+function kindText(t: Translate, kinds: OutcomeCounts) {
+  return kindKeys
     .filter(([key]) => kinds[key] > 0)
-    .map(([key, single, plural]) => {
-      const value = kinds[key];
-      return `${count.format(value)} ${value === 1 ? single : plural}`;
-    })
+    .map(([key, message]) => t(message, { count: kinds[key] }))
     .join(" · ");
 }
 
@@ -105,20 +92,25 @@ function compareRecords(
 }
 
 function goalBar(
+  t: Translate,
   record: ReturnedAndFailedRecord,
   showReasons: boolean,
 ): BarListRow {
   const reasons = showReasons ? [...new Set(record.reasons)] : [];
   const current = record.currentKinds
-    ? kindText(record.currentKinds)
+    ? kindText(t, record.currentKinds)
     : record.kinds;
-  const previous = record.previousKinds && kindText(record.previousKinds);
-  const kinds = [current, previous && `${previous} in the 30 days before`]
+  const previous = record.previousKinds && kindText(t, record.previousKinds);
+  const kinds = [
+    current,
+    previous &&
+      t("ui.widgets.returnedAndFailed.kindsInDaysBefore", { kinds: previous }),
+  ]
     .filter(Boolean)
     .join(" · ");
   return {
     id: record.id,
-    label: record.goal ?? "Unfiled",
+    label: record.goal ?? t("ui.widgets.atWorkNow.unfiled"),
     value: record.current,
     previousValue: record.previous,
     sublabel: kinds ? `· ${kinds}` : undefined,
@@ -150,6 +142,23 @@ export function ReturnedAndFailed({
 }: ReturnedAndFailedProps) {
   const t = useTranslations();
   const format = useFormats();
+  const title = t("ui.widgets.returnedAndFailed.title");
+  const chartName = t("ui.widgets.returnedAndFailed.chartName");
+  const emptyMessage = t("ui.widgets.returnedAndFailed.empty");
+  const periods = [
+    t("ui.widgets.last30Days"),
+    t("ui.widgets.returnedAndFailed.daysBefore"),
+  ] as const;
+  const orders = [
+    {
+      value: orderValues[0],
+      label: t("ui.widgets.returnedAndFailed.orderMostFirst"),
+    },
+    {
+      value: orderValues[1],
+      label: t("ui.widgets.returnedAndFailed.orderAZ"),
+    },
+  ] as const;
   const [localOrder, setLocalOrder] = useState(defaultOrder);
   const frameOrder = orders.find(({ value }) => value === menu?.order?.value);
   const activeOrder = frameOrder?.value ?? order ?? localOrder;
@@ -177,14 +186,17 @@ export function ReturnedAndFailed({
           : state;
 
   let content;
+  const figureName = t("ui.widgets.returnedAndFailed.figureName");
   if (size === "phone") {
     content = (
       <StatFigure
         className={styles.stat}
-        name="Returned and failed, last 30 days"
-        value={count.format(current)}
-        label="returned or failed, last 30 days"
-        comparison={`${count.format(previous)} in the 30 days before`}
+        name={figureName}
+        value={format.number(current)}
+        label={t("ui.widgets.returnedAndFailed.statLabel", { count: current })}
+        comparison={t("ui.widgets.returnedAndFailed.countInDaysBefore", {
+          count: previous,
+        })}
       />
     );
   } else {
@@ -193,7 +205,7 @@ export function ReturnedAndFailed({
         ? [
             {
               id: "all",
-              label: "All goals",
+              label: t("ui.widgets.returnedAndFailed.allGoals"),
               value: current,
               previousValue: previous,
             },
@@ -201,20 +213,24 @@ export function ReturnedAndFailed({
         : scopedRecords
             .sort((a, b) => compareRecords(a, b, activeOrder, format.compare))
             .slice(0, size === "M" ? 5 : 8)
-            .map((record) => goalBar(record, size === "L"));
+            .map((record) => goalBar(t, record, size === "L"));
     content = (
       <Figure
         className={styles.figure}
-        name="Returned and failed, last 30 days"
-        takeaway={`${count.format(current)} returned or failed in 30 days.`}
+        name={figureName}
+        takeaway={t("ui.widgets.returnedAndFailed.totalIn30Days", {
+          count: current,
+        })}
         continuation={
           current === previous
-            ? "The same as the 30 days before."
-            : `${count.format(previous)} in the 30 days before.`
+            ? t("ui.widgets.returnedAndFailed.sameAsBefore")
+            : t("ui.widgets.returnedAndFailed.countInDaysBeforePeriod", {
+                count: previous,
+              })
         }
         table={barListTable(t, rows, {
           caption: chartName,
-          rowColumn: "Goal",
+          rowColumn: t("ui.widgets.kinds.goal"),
           valueColumn: periods[0],
           legend: periods,
         })}
@@ -251,7 +267,12 @@ export function ReturnedAndFailed({
           },
         },
       }}
-      seeAll={seeAll && { ...seeAll, label: "See all in Tasks" }}
+      seeAll={
+        seeAll && {
+          ...seeAll,
+          label: t("ui.widgets.returnedAndFailed.seeAll"),
+        }
+      }
       loadingPlaceholder={scopedRecords.length > 0 ? content : undefined}
     >
       {content}

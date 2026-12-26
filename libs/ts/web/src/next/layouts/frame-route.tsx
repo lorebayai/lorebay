@@ -81,6 +81,7 @@ import {
   FrameWebBase,
   type SpaceSection,
 } from "../../shell/app-frame";
+import { applyRootAppearance } from "../../shell/appearance";
 import {
   AppNavigateScope,
   AppRefreshScope,
@@ -204,14 +205,9 @@ function sessionAddress(base: string, reader: string) {
   return url;
 }
 
-function countsAddress(
-  base: string,
-  namespace: { slug: string; id: string },
-  reader: string,
-) {
+function countsAddress(base: string, namespaceId: string, reader: string) {
   const url = new URL(base + "/web/counts");
-  url.searchParams.set("namespace", namespace.slug);
-  url.searchParams.set("namespace_id", namespace.id);
+  url.searchParams.set("namespace", namespaceId);
   url.searchParams.set("reader", reader);
   return url;
 }
@@ -383,6 +379,20 @@ export default function FrameRoute({
   const currentUpdates =
     updates && updates.initial === frame.counts ? updates : undefined;
   const counts = currentUpdates?.counts ?? frame.counts;
+  const hasRootAppearance = frame.rootAppearance !== undefined;
+  const rootTheme = frame.rootAppearance?.theme;
+  const rootMotion = frame.rootAppearance?.motion;
+  const rootText = frame.rootAppearance?.text;
+  const rootUnderlineLinks = frame.rootAppearance?.underline_links;
+  useLayoutEffect(() => {
+    if (!hasRootAppearance) return;
+    applyRootAppearance(document.documentElement, {
+      theme: rootTheme,
+      motion: rootMotion,
+      text: rootText,
+      underline_links: rootUnderlineLinks,
+    });
+  }, [hasRootAppearance, rootTheme, rootMotion, rootText, rootUnderlineLinks]);
   const [singleKeyShortcuts, showSingleKeyShortcuts] = useOptimistic(
     frame.singleKeyShortcuts,
   );
@@ -395,7 +405,6 @@ export default function FrameRoute({
   const restoringRef = useRef(latestNavigation().kept === true);
   const signingOut = useRef(false);
   const signInHref = base + routePath("sign_in");
-  const namespaceSlug = namespace.slug;
   const leaveSignedOut = useCallback(
     (destination: "sign_in" | "reload") => {
       if (signingOut.current) return;
@@ -445,12 +454,12 @@ export default function FrameRoute({
   }, [router]);
   const refresh = useCallback(() => {
     const change = noteChange();
-    void askServer(
-      countsAddress(base, { id: namespaceId, slug: namespaceSlug }, reader),
-    ).then((response) => {
-      if (response) refreshPage(reread, change);
-    });
-  }, [askServer, base, namespaceId, namespaceSlug, reader, reread]);
+    void askServer(countsAddress(base, namespaceId, reader)).then(
+      (response) => {
+        if (response) refreshPage(reread, change);
+      },
+    );
+  }, [askServer, base, namespaceId, reader, reread]);
   // Losing the network can leave the live stream open for minutes; the browser knows at once.
   useEffect(() => {
     const lost = () => {
@@ -589,7 +598,7 @@ export default function FrameRoute({
       const withinNamespace =
         destination != null &&
         pageRoute(destination.id, pages)?.frame === "shell" &&
-        (slug === null || slug === namespace.slug);
+        (slug === null || slug === namespace.slug || slug === namespaceId);
       // Next.js also intercepts a push from another space's page, and draws the record as missing.
       const opensAlone =
         (destination?.id === "task" || destination?.id === "file") &&
@@ -603,7 +612,7 @@ export default function FrameRoute({
         if (
           signingOut.current ||
           (offline &&
-            !(await askServer(countsAddress(base, namespace, reader))))
+            !(await askServer(countsAddress(base, namespaceId, reader))))
         ) {
           letGo();
           return;
@@ -613,6 +622,19 @@ export default function FrameRoute({
           whenStayed(letGo);
           window.location.assign(target.href);
           return;
+        }
+        // Keep the current slug in the address so a router push stays on it and matches the frame.
+        if (slug === namespaceId) {
+          if (destination.params.namespace === namespaceId) {
+            const rest = target.pathname.slice(basePath.length);
+            const prefix = `/${namespaceId}`;
+            if (rest === prefix || rest.startsWith(`${prefix}/`)) {
+              target.pathname = `${basePath}/${namespace.slug}${rest.slice(prefix.length)}`;
+            }
+          }
+          if (target.searchParams.get("namespace") === namespaceId) {
+            target.searchParams.set("namespace", namespace.slug);
+          }
         }
         const pushOptions =
           destination.id === "agent" || destination.id === "file"
@@ -640,6 +662,7 @@ export default function FrameRoute({
       baseOrigin,
       basePath,
       namespace,
+      namespaceId,
       openSpace,
       router,
       pages,
@@ -713,7 +736,7 @@ export default function FrameRoute({
       if (status === 404) leaveLostNamespace();
       else window.location.reload();
     };
-    void askServer(countsAddress(base, namespace, reader), signal).then(
+    void askServer(countsAddress(base, namespaceId, reader), signal).then(
       (response) => {
         if (response) finish(response.status);
       },
@@ -727,8 +750,8 @@ export default function FrameRoute({
   });
 
   const liveScope = {
-    namespace: live ? namespace.slug : "",
-    space: currentSpace ? openSpace : undefined,
+    namespace: live ? namespaceId : "",
+    space: currentSpace ? spaceId : undefined,
     liveView: liveOutline.snapshot.visible ? livePage?.key : undefined,
     switcher,
   };
@@ -815,7 +838,7 @@ export default function FrameRoute({
         if (!shellHints.has(kind)) return;
       }
 
-      const url = countsAddress(base, namespace, reader);
+      const url = countsAddress(base, namespaceId, reader);
       const active = countsScope.current;
       if (!active || active.id !== countsKey) return;
       const readNumber = ++active.latest;
@@ -920,6 +943,7 @@ export default function FrameRoute({
     restrictedTo: frame.restrictedTo,
     permissions: namespace.permissions,
     namespace: namespace.slug,
+    namespaceId,
     spaces: frame.spaces,
     pageRoutes: pages,
   };
@@ -936,6 +960,7 @@ export default function FrameRoute({
     (!personal || isReleased("personal_spaces", frame.released));
   const createSpace = useCreateSpace({
     namespace: namespace.slug,
+    namespaceId,
     organization: frame.namespace.name,
     webBase: base,
     personal,

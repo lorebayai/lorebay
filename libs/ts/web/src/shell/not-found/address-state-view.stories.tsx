@@ -169,3 +169,37 @@ export const VersionShareCopyRefused: Story = {
   ...shareCopyRefused("version"),
   name: "Version not kept share link copy refused",
 };
+
+export const DecisionOtherAccount: Story = {
+  name: "Decision link as another account",
+  render: () => (
+    <AddressStateView
+      state="unknown"
+      outside="decision"
+      note="You signed in as someone else, so nothing was recorded."
+    />
+  ),
+};
+
+export const DecisionOtherAccountPhone: Story = {
+  ...DecisionOtherAccount,
+  name: "Decision link as another account on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const DecisionOtherAccountSent: Story = {
+  name: "Decision link as another account after send",
+  render: () => (
+    <AddressStateView
+      state="unknown"
+      outside="decision"
+      note="You signed in as someone else. Check this request for your approval."
+    />
+  ),
+};
+
+export const DecisionOtherAccountSentPhone: Story = {
+  ...DecisionOtherAccountSent,
+  name: "Decision link as another account after send on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
+};

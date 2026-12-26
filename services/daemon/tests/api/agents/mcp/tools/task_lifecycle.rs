@@ -1,10 +1,11 @@
+use lorebay_http::ApiTime;
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use crate::helpers::{
-    Server, assert_problem, authorize_for, call, call_error, create_space, grant_org_admin,
-    join_agent_in_space, list_page, login, namespace_path, namespace_space_path, request, task_key,
-    two_people, upload_ok, with_millis,
+    REDIRECT_URI, Server, assert_problem, authorize_for, call, call_error, create_space,
+    exchange_client_with, grant_org_admin, join_agent_in_space, list_page, login, namespace_path,
+    namespace_space_path, request, task_key, two_people, upload_ok, without_marks,
 };
 use crate::requests::person_requests::helpers::{proposal_path, requests_path};
 use crate::tasks::helpers::{self as tasks, SPACE, tasks_path};
@@ -13,6 +14,20 @@ use crate::tasks::helpers::{self as tasks, SPACE, tasks_path};
 async fn task_tools_follow_allowed_transitions_and_keep_final_states() {
     let (server, person, agent) = tasks::setup().await;
     let task = tasks::create(&server, &agent, SPACE, "Finish after answer").await;
+    let read = call(
+        &server,
+        &agent,
+        "get_task",
+        json!({"task_id":task["task_id"]}),
+    )
+    .await;
+    for field in [
+        &read["created_at"],
+        &read["started_at"],
+        &read["claim"]["lapses_at"],
+    ] {
+        assert!(serde_json::from_value::<ApiTime>((*field).clone()).is_ok());
+    }
     assert_session_work(&server, &agent, &task).await;
     let waiting = transition(
         &server,
@@ -300,7 +315,7 @@ async fn assert_final_readback(
     final_state: &str,
 ) {
     assert!(changed["holder"].is_null());
-    assert!(changed["ended_at"].is_i64());
+    assert!(serde_json::from_value::<ApiTime>(changed["ended_at"].clone()).is_ok());
     let mut expected = changed.clone();
     let object = expected.as_object_mut().unwrap();
     object.remove("task_title");
@@ -329,7 +344,7 @@ async fn assert_final_readback(
         }
     }
     assert_eq!(
-        with_millis(tasks::read(server, person, changed["key"].as_str().unwrap()).await),
+        without_marks(tasks::read(server, person, changed["key"].as_str().unwrap()).await),
         web_expected
     );
 }
@@ -596,12 +611,7 @@ async fn claim_task_refuses_viewer_and_person_cancels_planned_task() {
 fn assert_attribution(task: &Value, person: &str, agent: Option<&str>) {
     assert_eq!(task["state_changed_by"], person);
     assert_eq!(task["state_changed_agent_name"], json!(agent));
-    assert!(
-        with_millis(task.clone())["state_changed_at"]
-            .as_i64()
-            .unwrap()
-            > 0
-    );
+    assert!(serde_json::from_value::<ApiTime>(task["state_changed_at"].clone()).is_ok());
 }
 
 async fn assert_waiting_request_appends(
@@ -770,7 +780,7 @@ async fn assert_session_work(server: &Server, agent: &Value, task: &Value) {
         json!({"task_id":task["task_id"]}),
     )
     .await;
-    let web = with_millis(
+    let web = without_marks(
         list_page(
             server,
             agent,
@@ -1562,6 +1572,116 @@ async fn start_task_without_space_id_uses_sole_space() {
     .await;
     assert_eq!(started["space"]["id"], server.space_id());
     assert_eq!(started["task_title"], "In sole space");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn start_task_tells_viewer_agent_who_can_change_role() {
+    let (server, owner, _) = tasks::setup().await;
+    tasks::space_member(&server, &owner, Method::POST, "contributor").await;
+    let bob = login(&server, "bob").await;
+    let agent = authorize_for(&server, &bob, "Viewer agent").await;
+    tasks::space_member(&server, &owner, Method::PATCH, "viewer").await;
+    let error = call_error(
+        &server,
+        &agent,
+        "start_task",
+        json!({"space_id":server.space_id(), "title":"View only"}),
+    )
+    .await;
+    assert_eq!(error["code"], "access.role_not_allowed");
+    let detail = error["detail"].as_str().unwrap();
+    for expected in ["Viewer", "Team", "Owner", "Admin"] {
+        assert!(detail.contains(expected), "{detail}");
+    }
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn finish_task_says_reviewer_was_swapped() {
+    let (server, owner, _) = tasks::setup().await;
+    tasks::space_member(&server, &owner, Method::POST, "contributor").await;
+    let bob = login(&server, "bob").await;
+    let agent = authorize_for(&server, &bob, "Research agent").await;
+    let task = call(
+        &server,
+        &agent,
+        "start_task",
+        json!({"space_id":server.space_id(), "title":"Reviewer swap"}),
+    )
+    .await;
+    let arguments = json!({
+        "task_id":task["task_id"], "state":"done", "reviewer":task["person_id"],
+        "result":{"headline":"Ready"}, "idempotency_key":"019b0200-0000-7000-8000-000000000088"
+    });
+    let result = call(&server, &agent, "finish_task", arguments.clone()).await;
+    let note = result["reviewer_note"].as_str().unwrap();
+    assert!(note.contains("bob") && note.contains("alice"), "{note}");
+    assert_eq!(result["review_request"]["waits_on"]["name"], "alice");
+    let repeated = call(&server, &agent, "finish_task", arguments).await;
+    assert!(repeated.get("reviewer_note").is_none());
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn list_tasks_says_space_is_archived_when_agent_has_no_other() {
+    let (server, owner, agent) = tasks::setup().await;
+    let archive = format!("{}/archive", namespace_space_path(SPACE));
+    let response = request(
+        &server,
+        &owner,
+        Method::POST,
+        &archive,
+        json!({"confirm":true}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let error = call_error(&server, &agent, "list_tasks", json!({})).await;
+    assert_eq!(error["code"], "agent.no_space");
+    assert!(
+        error["detail"].as_str().unwrap().contains("archived"),
+        "{error}"
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn list_spaces_says_join_is_waiting() {
+    let server = Server::start().await;
+    let owner = server.tokens().await;
+    let response = request(
+        &server,
+        &owner,
+        Method::POST,
+        &namespace_path("/spaces"),
+        json!({"name":"Ops", "visibility":"private", "agent_ok":true}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let prompt = list_page(
+        &server,
+        &owner,
+        &format!("{}/join-prompt?tool=other", namespace_space_path("ops")),
+        &[],
+    )
+    .await;
+    let client = server.register_client("Echo").await;
+    let agent = exchange_client_with(&server, &client, &owner, REDIRECT_URI, Some(false)).await;
+    let joined = call(
+        &server,
+        &agent,
+        "join_space",
+        json!({"name":"Echo", "code":prompt["join_code"]}),
+    )
+    .await;
+    assert_eq!(joined["join"], "pending");
+    let error = call_error(&server, &agent, "list_spaces", json!({})).await;
+    assert_eq!(error["code"], "agent.no_space");
+    let detail = error["detail"].as_str().unwrap();
+    assert!(
+        detail.contains("Echo") && detail.contains("waits for") && detail.contains("Ops"),
+        "{detail}"
+    );
     server.stop().await;
 }
 

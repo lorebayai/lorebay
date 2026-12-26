@@ -8,7 +8,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer};
 
 use crate::{
-    DEFAULT_BODY_LIMIT, ProblemResponse, malformed, missing_content_type, payload_too_large,
+    HttpLimits, ProblemResponse, malformed, missing_content_type, payload_too_large,
     unsupported_media_type,
 };
 
@@ -18,17 +18,17 @@ use crate::{
 #[derive(Clone, Debug)]
 pub struct ApiQuery<T>(pub T);
 
-/// Extracts a JSON request body of at most `LIMIT` bytes (defaulting to [`DEFAULT_BODY_LIMIT`]).
+/// Extracts a JSON request body of at most `LIMIT` bytes, or the server's `body.limit` when `LIMIT` is `0` (the default).
 ///
 /// Rejects with [`ProblemResponse`]:
 /// - 415 `validation.unsupported_media_type` when `Content-Type` is missing or not JSON,
-/// - 413 `validation.payload_too_large` when the body exceeds `LIMIT` bytes,
+/// - 413 `validation.payload_too_large` when the body exceeds the active limit,
 /// - 400 `validation.malformed` when the body cannot be read or deserialized as `T`.
 ///
-/// Reads `Content-Type` before applying `LIMIT`, so a missing or non-JSON media type is reported
+/// Reads `Content-Type` before applying the limit, so a missing or non-JSON media type is reported
 /// first with the same problem shapes used by `lorebay-web-api` and `lorebay-auth`.
 #[derive(Clone, Debug)]
-pub struct ApiJson<T, const LIMIT: usize = DEFAULT_BODY_LIMIT>(pub T);
+pub struct ApiJson<T, const LIMIT: usize = 0>(pub T);
 
 impl<S: Send + Sync, T: DeserializeOwned> FromRequestParts<S> for ApiQuery<T> {
     type Rejection = ProblemResponse;
@@ -57,7 +57,11 @@ impl<S: Send + Sync, T: DeserializeOwned, const LIMIT: usize> FromRequest<S> for
                     .to_ascii_lowercase()
             })
             .filter(|value| !value.is_empty());
-        DefaultBodyLimit::max(LIMIT).apply(&mut request);
+        let limit = match LIMIT {
+            0 => HttpLimits::of(request.extensions()).body_limit,
+            own => own,
+        };
+        DefaultBodyLimit::max(limit).apply(&mut request);
         match Json::<T>::from_request(request, state).await {
             Ok(Json(value)) => Ok(Self(value)),
             Err(JsonRejection::MissingJsonContentType(_)) => Err(content_type
@@ -65,7 +69,7 @@ impl<S: Send + Sync, T: DeserializeOwned, const LIMIT: usize> FromRequest<S> for
                 .map_or_else(missing_content_type, unsupported_media_type)
                 .into()),
             Err(rejection) if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE => {
-                Err(payload_too_large(LIMIT).into())
+                Err(payload_too_large(limit).into())
             }
             Err(_) => Err(malformed().into()),
         }

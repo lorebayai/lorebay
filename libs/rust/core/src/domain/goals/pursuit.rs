@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::slice;
 
 use chrono::{DateTime, Utc};
+use lorebay_messages::{TimeStyle, Value as MessageValue, message};
 use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use serde_json::json;
 use typed_builder::TypedBuilder;
@@ -19,14 +20,14 @@ use super::words::api_time;
 use super::{GoalAgent, GoalError, GoalPursuer, GoalReleased, GoalWrite, PursuedGoal};
 use crate::domain::agent_members::AgentMembershipError;
 use crate::domain::agent_names::{
-    agent_name, agent_names_for_reader, qualified_agent_name, qualifies_for_caller,
+    agent_name, agent_names, agent_names_for_reader, qualified_agent_name, qualifies_for_caller,
 };
 use crate::domain::id::primary_key;
 use crate::domain::notification_reads::format_month_day;
 use crate::domain::people::people_names;
 use crate::domain::request_arrivals::NewArrival;
 use crate::domain::space_access::{
-    AuthorizedSpace, READ_ROLES, WRITE_ROLES, check_space_membership,
+    AuthorizedSpace, READ_ROLES, WRITE_ROLES, check_space_membership, local_viewer_refusal,
 };
 use crate::domain::stored::{require_stored_id, stored_id, stored_time};
 use crate::domain::task_input::{TASK_REASON_MAX_CHARACTERS, validate_one_line};
@@ -39,7 +40,7 @@ use crate::repository::{
 use crate::{
     CallTarget, Caller, GOAL_PURSUIT_RELEASED, LibraryState, PersonRef, PersonRequestError,
     SpaceAccessError, SpaceEntry, SpaceRole, TargetKind, TextSanitizer, Write, WriteOperation,
-    open_space,
+    messages, open_space,
 };
 
 /// Names a goal by its ID, or by its key in a space.
@@ -64,6 +65,7 @@ impl<'a> From<PursuitTarget<'a>> for CallTarget<'a> {
 pub(super) struct Pursuit {
     pub(super) row: space_goal_pursuit::Model,
     pub(super) agent: GoalAgent,
+    bare_name: String,
     addressed_name: String,
     sponsor: String,
 }
@@ -108,7 +110,7 @@ impl Pursuit {
         (goal.state == "active" && at >= goal.active_since).then(|| GoalReleased {
             agent: PersonRef {
                 id: self.agent.id,
-                name: self.agent.name.clone(),
+                name: self.bare_name.clone(),
             },
             sponsor: self.sponsor_ref(),
             words: format!(
@@ -169,6 +171,11 @@ async fn with_names(
     let ids = unique_uuids(&rows.iter().map(|row| row.agent_id).collect::<Vec<_>>());
     let reader = qualifies_for_caller(caller).then_some(caller);
     let agents = named_agents((tx, state), tenant, &unique_spaces, &ids, reader).await?;
+    let bare_names = if reader.is_some() {
+        Some(agent_names(tx, &unique_spaces).await?)
+    } else {
+        None
+    };
     let sponsors: Vec<_> = rows.iter().map(|row| row.sponsor_person_id).collect();
     let sponsors: Vec<_> = unique_uuids(&sponsors)
         .iter()
@@ -181,6 +188,10 @@ async fn with_names(
             let agent = agents
                 .get(&row.agent_id)
                 .ok_or_else(|| anyhow::anyhow!("Missing pursuit agent"))?;
+            let bare_name = match &bare_names {
+                Some(names) => agent_name(names, row.agent_id)?,
+                None => agent.name.clone(),
+            };
             let sponsor = sponsors
                 .get(&row.sponsor_person_id.to_string())
                 .cloned()
@@ -194,6 +205,7 @@ async fn with_names(
             };
             let pursuit = Pursuit {
                 agent: agent.clone(),
+                bare_name,
                 addressed_name,
                 sponsor,
                 row,
@@ -286,9 +298,10 @@ pub async fn pursue_goal(
     require_state(write, &row).await?;
     let agent = require_stored_id(caller.agent()?)?;
     if verifies(write, row.id, agent).await? {
-        return Err(GoalError::RoleHeld(format!(
-            "You verify {}, so you can't pursue it too.",
-            goal_key(&row)
+        return Err(GoalError::RoleHeld(message!(
+            messages,
+            "goal-role-held-verify",
+            goal = MessageValue::Text(goal_key(&row)),
         )));
     }
     let latest = latest_row(write, row.id).await?;
@@ -390,8 +403,12 @@ pub async fn release_goal(
     let current = require_release(write, caller, &row).await?;
     let mut reason = reason.to_owned();
     TextSanitizer::new().clean(&mut reason, "reason");
-    validate_one_line(&reason, TASK_REASON_MAX_CHARACTERS)
-        .map_err(|_| invalid("reason", "Give a one-line reason."))?;
+    validate_one_line(&reason, TASK_REASON_MAX_CHARACTERS).map_err(|_| {
+        invalid(
+            "reason",
+            message!(messages, "core-validation-failed-goal-reason-line"),
+        )
+    })?;
     let now = health::now(write)?;
     let groups = BTreeMap::from([(reason.as_str(), vec![&current])]);
     end_pursuits(write, &caller.tenant_id, &groups, now).await?;
@@ -453,7 +470,10 @@ pub(super) async fn enter(
         .ok_or(GoalError::NotFound)?;
     require_agent(caller, operation, &row)?;
     if !WRITE_ROLES.contains(&authorized.role) {
-        return Err(SpaceAccessError::PermissionRequired.into());
+        let refusal = local_viewer_refusal(write.transaction(), caller, &authorized.space)
+            .await?
+            .unwrap_or(SpaceAccessError::PermissionRequired);
+        return Err(refusal.into());
     }
     authorized.space = open_space(
         write,
@@ -473,15 +493,19 @@ fn require_agent(
     if caller.is_agent() {
         return Ok(());
     }
-    let key = goal_key(row);
+    let key = MessageValue::Text(goal_key(row));
     if operation == WriteOperation::PursueGoal {
-        return Err(GoalError::RoleNotAllowed(format!(
-            "Only agents pursue goals. Ask your agent to work on {key}."
+        return Err(GoalError::RoleNotAllowed(message!(
+            messages,
+            "core-access-role-not-allowed-goal-pursue",
+            goal = key,
         )));
     }
     if operation == WriteOperation::JoinGoal {
-        return Err(GoalError::RoleNotAllowed(format!(
-            "Only agents join a goal as verifying. Ask your agent to verify {key}."
+        return Err(GoalError::RoleNotAllowed(message!(
+            messages,
+            "core-access-role-not-allowed-goal-verify",
+            goal = key,
         )));
     }
     Ok(())
@@ -508,12 +532,17 @@ async fn already_pursued(
     let pursuit = latest_pursuit(at, caller, row.id)
         .await?
         .ok_or_else(|| anyhow::anyhow!("Missing goal pursuit"))?;
-    Ok(GoalError::Pursued(format!(
-        "{} has been working on {} since {}. Ask {}.",
-        pursuit.addressed_name,
-        goal_key(row),
-        format_month_day(pursuit.row.started_at),
-        pursuit.sponsor,
+    Ok(GoalError::Pursued(message!(
+        messages,
+        "goal-pursued-since",
+        agent = MessageValue::Text(pursuit.addressed_name),
+        goal = MessageValue::Text(goal_key(row)),
+        date = MessageValue::Time {
+            at: pursuit.row.started_at.to_utc(),
+            zone: None,
+            style: TimeStyle::ShortDate,
+        },
+        sponsor = MessageValue::Text(pursuit.sponsor),
     )))
 }
 
@@ -528,14 +557,22 @@ async fn require_release(
     let pursuit = latest_pursuit(at, caller, row.id)
         .await?
         .filter(|pursuit| pursuit.row.ended_at.is_none())
-        .ok_or_else(|| GoalError::NotPursuer(format!("No agent is working on {key}.")))?;
+        .ok_or_else(|| {
+            GoalError::NotPursuer(message!(
+                messages,
+                "goal-not-pursuer-nobody",
+                goal = MessageValue::Text(key.clone()),
+            ))
+        })?;
     if caller.is_agent() {
         if caller.agent_id() == Some(pursuit.row.agent_id) {
             return Ok(pursuit.row);
         }
-        return Err(GoalError::NotPursuer(format!(
-            "{} is working on {key}; no other agent can release it.",
-            pursuit.agent.name
+        return Err(GoalError::NotPursuer(message!(
+            messages,
+            "goal-not-pursuer-release",
+            agent = MessageValue::Text(pursuit.agent.name),
+            goal = MessageValue::Text(key),
         )));
     }
     let person = require_stored_id(caller.person_id())?;
@@ -551,15 +588,25 @@ async fn require_release(
     .await?
     .remove(&owner)
     .ok_or_else(|| anyhow::anyhow!("Missing goal owner"))?;
-    let people = if row.owner_person_id == pursuit.row.sponsor_person_id {
-        owner
+    let detail = if row.owner_person_id == pursuit.row.sponsor_person_id {
+        message!(
+            messages,
+            "core-access-role-not-allowed-goal-release-owner",
+            owner = MessageValue::Text(owner),
+            agent = MessageValue::Text(pursuit.addressed_name),
+            goal = MessageValue::Text(key),
+        )
     } else {
-        format!("{} or {owner}", pursuit.sponsor)
+        message!(
+            messages,
+            "core-access-role-not-allowed-goal-release-sponsor",
+            sponsor = MessageValue::Text(pursuit.sponsor),
+            owner = MessageValue::Text(owner),
+            agent = MessageValue::Text(pursuit.addressed_name),
+            goal = MessageValue::Text(key),
+        )
     };
-    Err(GoalError::RoleNotAllowed(format!(
-        "Only {people} can take {} off {key}.",
-        pursuit.addressed_name
-    )))
+    Err(GoalError::RoleNotAllowed(detail))
 }
 
 async fn insert_pursuit(

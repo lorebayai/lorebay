@@ -71,6 +71,8 @@ export type Activity = {
     channel: string;
     channelCode?: "web";
     reply?: string;
+    replyBy?: string;
+    attribution?: string;
     takeBack?: InboxDecisionBinding;
     undoTakeBack?: InboxDecisionBinding;
     effect?: string;

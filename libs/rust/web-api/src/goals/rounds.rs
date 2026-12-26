@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 
-use super::{GOAL_BODY_LIMIT, GoalPath, keyed_goal_path, write_goal_once};
+use super::{GoalPath, keyed_goal_path, write_goal_once};
 use crate::WebApiState;
 use crate::extract::{ApiJson, ApiPath, NamespaceCaller};
 use crate::idempotency::keyed_write;
@@ -181,7 +181,7 @@ pub(crate) async fn add<S: WebApiState>(
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<GoalPath>,
     key: Option<IdempotencyKey>,
-    ApiJson(request): ApiJson<RoundRequest, GOAL_BODY_LIMIT>,
+    ApiJson(request): ApiJson<RoundRequest>,
 ) -> Result<(StatusCode, Json<WriteResult<RecordedRound>>), ApiProblem> {
     let (path, ids) = if key.is_some() {
         keyed_goal_path(&state, &caller, &path.space, &path.goal).await?

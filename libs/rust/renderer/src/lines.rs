@@ -24,6 +24,16 @@ pub enum Breaks {
     Terminator,
 }
 
+/// The most lines and bytes of a text that show.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct LineLimits {
+    #[builder(default = LINES_MAX_BYTES)]
+    pub max_bytes: usize,
+    #[builder(default = MAX_LINES)]
+    pub max_lines: usize,
+}
+
 /// A text rendition's content, tagged by its `form`.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(tag = "form", rename_all = "snake_case")]
@@ -75,17 +85,19 @@ pub struct Span {
     pub href: Option<String>,
 }
 
-/// The `lines` of a text of `total_lines` lines and `total_bytes` bytes that starts with `kept`: its first 5,000 lines
-/// within its first 1,000,000 bytes, or, when the first line passes that, the whole characters of its first 1,000,000
-/// bytes with a `bytes` cut; spans split where `runs` begin and end, each run counted once on each line it shows on.
+/// The `lines` of a text of `total_lines` lines and `total_bytes` bytes that starts with `kept`: its first
+/// `limits.max_lines` lines within its first `limits.max_bytes` bytes, or, when the first line passes that, the whole
+/// characters of those bytes with a `bytes` cut; spans split where `runs` begin and end, each run counted once on each
+/// line it shows on.
 /// `None` once the spans pass the text rendition's bound, before more of them are built.
 pub fn lines(
     kept: &str,
     (total_lines, total_bytes): (u64, u64),
     runs: &[HiddenRun],
     breaks: Breaks,
+    limits: LineLimits,
 ) -> Option<LinesText> {
-    let shown = shown_lines(kept, total_lines, total_bytes, breaks);
+    let shown = shown_lines(kept, (total_lines, total_bytes), breaks, limits);
     let merged = merged_runs(runs);
     let mut left = usize::try_from(RenditionKind::Text.bound_limit()).unwrap_or(usize::MAX);
     let mut lines = Vec::with_capacity(shown.lines.len());
@@ -119,13 +131,14 @@ pub fn lines(
     Some(text)
 }
 
-/// The start of `kept` whose lines `lines` shows, without the last one's break, and its cut.
+/// The start of `kept` whose lines `lines` shows under the default limits, without the last one's break, and its cut.
 pub fn shown_text(
     kept: &str,
     (total_lines, total_bytes): (u64, u64),
     breaks: Breaks,
 ) -> (&str, Option<Cut>) {
-    let shown = shown_lines(kept, total_lines, total_bytes, breaks);
+    let limits = LineLimits::default();
+    let shown = shown_lines(kept, (total_lines, total_bytes), breaks, limits);
     let end = shown
         .lines
         .last()
@@ -194,6 +207,12 @@ const LINE_BREAK: char = '\n';
 // Each line costs JSON of its own, so lines are capped as well as bytes.
 pub(crate) const MAX_LINES: usize = 5_000;
 
+impl Default for LineLimits {
+    fn default() -> Self {
+        Self::builder().build()
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct Line {
@@ -227,9 +246,15 @@ struct ShownLine<'a> {
     text: &'a str,
 }
 
-/// The lines of `kept`, the start of a text of `total_bytes` bytes and `total_lines` lines, among its first 5,000 that
-/// end within its first 1,000,000 bytes; a first line past those is cut by bytes, before a character it would split.
-fn shown_lines(kept: &str, total_lines: u64, total_bytes: u64, breaks: Breaks) -> Shown<'_> {
+/// The lines of `kept`, the start of a text of `total_bytes` bytes and `total_lines` lines, among its first
+/// `limits.max_lines` that end within its first `limits.max_bytes` bytes; a first line past those is cut by bytes,
+/// before a character it would split.
+fn shown_lines(
+    kept: &str,
+    (total_lines, total_bytes): (u64, u64),
+    breaks: Breaks,
+    limits: LineLimits,
+) -> Shown<'_> {
     let whole = count(kept.len()) >= total_bytes;
     if whole && kept.is_empty() {
         return Shown::builder().lines(Vec::new()).cut(None).build();
@@ -246,9 +271,9 @@ fn shown_lines(kept: &str, total_lines: u64, total_bytes: u64, breaks: Breaks) -
         }
         // A line that runs to the end of a kept start may go on past it.
         let complete = next.is_some() || whole;
-        if lines.len() == MAX_LINES || end > LINES_MAX_BYTES || !complete {
+        if lines.len() == limits.max_lines || end > limits.max_bytes || !complete {
             if lines.is_empty() {
-                return byte_cut(kept, total_bytes);
+                return byte_cut(kept, total_bytes, limits.max_bytes);
             }
             break;
         }
@@ -273,9 +298,9 @@ fn shown_lines(kept: &str, total_lines: u64, total_bytes: u64, breaks: Breaks) -
     Shown::builder().lines(lines).cut(cut).build()
 }
 
-/// `kept`'s first 1,000,000 bytes, back to a character boundary, as one line cut by bytes of the whole text.
-fn byte_cut(kept: &str, total_bytes: u64) -> Shown<'_> {
-    let end = kept.floor_char_boundary(LINES_MAX_BYTES);
+/// `kept`'s first `max_bytes` bytes, back to a character boundary, as one line cut by bytes of the whole text.
+fn byte_cut(kept: &str, total_bytes: u64, max_bytes: usize) -> Shown<'_> {
+    let end = kept.floor_char_boundary(max_bytes);
     let line = ShownLine {
         start: 0,
         text: kept.get(..end).unwrap_or_default(),
@@ -484,7 +509,9 @@ mod tests {
         for (why, (prefix, fill, times, suffix), total_lines, total_bytes, expected) in LINES_CASES
         {
             let kept = [prefix, &fill.repeat(times), suffix].concat();
-            let shown = shown_lines(&kept, total_lines, total_bytes, Breaks::Separator);
+            let totals = (total_lines, total_bytes);
+            let limits = LineLimits::default();
+            let shown = shown_lines(&kept, totals, Breaks::Separator, limits);
             let last = shown.lines.last().map(|line| (line.start, line.text.len()));
             assert_eq!((shown.lines.len(), last, shown.cut), expected, "{why}");
         }
@@ -504,7 +531,9 @@ mod tests {
     fn lines_ends_each_line_at_its_terminator() {
         // A CR before an LF leaves the line but keeps its offset, so a later run still lands.
         let runs = [run(1, 2), run(4, 5)];
-        let text = lines("a\r\nbc\n", (2, 6), &runs, Breaks::Terminator).expect("lines fit");
+        let limits = LineLimits::default();
+        let text =
+            lines("a\r\nbc\n", (2, 6), &runs, Breaks::Terminator, limits).expect("lines fit");
         let shown: Vec<Vec<(&str, bool)>> = text
             .lines
             .iter()
@@ -520,7 +549,7 @@ mod tests {
         for ending in ["\n", "\r\n"] {
             let kept = format!("{}{ending}b", "x".repeat(LINES_MAX_BYTES));
             let total = (2, count(kept.len()));
-            let text = lines(&kept, total, &[], Breaks::Terminator).expect("lines fit");
+            let text = lines(&kept, total, &[], Breaks::Terminator, limits).expect("lines fit");
             let expected = Some(cut(1, 2, CutUnit::Lines));
             assert_eq!((text.lines.len(), text.cut), (1, expected), "{ending:?}");
         }

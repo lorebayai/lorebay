@@ -12,6 +12,7 @@ import { call } from "../../server/caller";
 import { readReleasedSurfaces } from "../../server/discovery";
 import { readFrameTimeZone } from "../../server/frame";
 import { gate } from "../../server/gate";
+import { pageNamespace } from "../../server/namespace";
 import { isKnowledgeProposal } from "../../tables/request-notice";
 import { basedRouteHref, viewStateKey } from "../../shell/route-navigation";
 import { DrawnNamespace } from "../layouts/current-namespace";
@@ -45,7 +46,8 @@ async function readRequestPage({ namespace, space, key }: Params) {
       space,
       request: key,
     });
-    return { kind: "inbox", href: inboxAddress(namespace, id).href } as const;
+    const record = await pageNamespace();
+    return { kind: "inbox", href: inboxAddress(record.id, id).href } as const;
   }
   const [page, req, timeZone] = await Promise.all([
     readSpacePage({ namespace, space }),
@@ -126,7 +128,7 @@ async function RequestPage({ params }: { params: Promise<Params> }) {
     if (!isReleased("inbox", released)) return <LinkNoticePage />;
     redirectWithPageQuery(
       host.bases.web,
-      inboxAddress(scope.namespace, req.id).href,
+      inboxAddress(page.namespace.id, req.id).href,
       address,
     );
   }
@@ -153,6 +155,7 @@ async function RequestPage({ params }: { params: Promise<Params> }) {
     now,
     timeZone,
     namespace: page.namespace.slug,
+    namespaceId: page.namespace.id,
     reader: page.namespace.person_id,
   });
   const backHref =

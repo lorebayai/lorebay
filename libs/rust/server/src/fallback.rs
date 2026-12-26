@@ -4,7 +4,7 @@ use axum::http::{Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use lorebay_http::{
     NOT_FOUND_GENERIC, ProblemResponse, malformed, method_not_allowed as method_problem,
-    payload_too_large,
+    payload_too_large, with_deadlines,
 };
 use lorebay_messages::message;
 use lorebay_problem::{ErrorCode, Problem};
@@ -20,7 +20,11 @@ const SERVER_NOT_READY: ErrorCode = ErrorCode {
     exit_code: 8,
 };
 
-pub(crate) async fn not_found(mut request: Request) -> Response {
+pub(crate) async fn not_found(request: Request) -> Response {
+    with_deadlines(request, read_unknown).await
+}
+
+async fn read_unknown(mut request: Request) -> Response {
     DefaultBodyLimit::max(FALLBACK_BODY_LIMIT).apply(&mut request);
     match Bytes::from_request(request, &()).await {
         Ok(_) => ProblemResponse::from(
