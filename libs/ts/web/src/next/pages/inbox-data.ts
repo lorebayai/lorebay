@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { DecisionReview, ReviewEvidence } from "../../api/decision-review";
 
 import { getInboxCounts, listInbox } from "../../api/notifications";
-import { getGoal, getKnowledge, getTask } from "../../api/objects";
+import { getGoal, getKnowledge } from "../../api/objects";
 import {
   getInboxNamespaceRequest,
   getLinkedInboxRequest,
@@ -13,7 +13,7 @@ import {
   listWaitingNext,
   type InboxRequest,
 } from "../../api/requests";
-import { readTask, type TaskDetail } from "../../api/tasks";
+import { readInboxTask, type TaskDetail } from "../../api/tasks";
 import { routePath } from "../../routes";
 import { call, WebApiError } from "../../server/caller";
 import { readSpace } from "../../server/space";
@@ -27,13 +27,30 @@ const size = 50;
 const filter = z.string().min(1);
 export const inboxFilters = z.object({
   tab: z.enum(["waiting", "all"]),
-  space: filter.optional(),
+  space: z.uuidv7().optional(),
   kind: filter.optional(),
   agent: z.uuidv7().optional(),
   order: z.enum(["default", "oldest", "space", "kind"]),
   unread: z.boolean().optional(),
 });
 export type InboxFilters = z.output<typeof inboxFilters>;
+
+export async function readInboxSpaceFilter(
+  namespace: string,
+  reference?: string | string[],
+) {
+  if (reference === undefined) return undefined;
+  if (typeof reference !== "string" || !reference) return null;
+  try {
+    const { id } = await readSpace(namespace, reference);
+    const requestedId = z.uuidv7().safeParse(reference).data;
+    return requestedId && id !== requestedId.toLowerCase() ? null : id;
+  } catch (error) {
+    if (error instanceof WebApiError && [403, 404].includes(error.status))
+      return null;
+    throw error;
+  }
+}
 
 export const inboxCursor = z.discriminatedUnion("tab", [
   z.object({ tab: z.literal("waiting"), cursor: filter }),
@@ -301,30 +318,43 @@ export const requestAddress = z.object({
 export type InboxRequestAddress = z.output<typeof requestAddress>;
 
 /** The request `?request=` names by ID, which the loaded rows may not hold. */
-export async function readLinkedRequest(namespace: string, address?: string) {
+export async function readLinkedRequest(
+  namespace: string,
+  address?: string,
+  includeTitle = false,
+) {
   const request = z.uuidv7().safeParse(address).data;
   if (!request) return;
-  return call(getLinkedInboxRequest, { namespace, request }).catch(
-    (error: unknown) => {
-      // A stale link still opens the Inbox.
-      if (
-        error instanceof WebApiError &&
-        (error.code.startsWith("not_found.") || error.code === "access.denied")
-      )
-        return undefined;
-      throw error;
-    },
-  );
+  return call(getLinkedInboxRequest, {
+    namespace,
+    request,
+    inbox: includeTitle ? true : undefined,
+  }).catch((error: unknown) => {
+    // A stale link still opens the Inbox.
+    if (
+      error instanceof WebApiError &&
+      (error.code.startsWith("not_found.") || error.code === "access.denied")
+    )
+      return undefined;
+    throw error;
+  });
 }
 
 export async function readFocusedRequest(
   namespace: string,
   subject: InboxRequestAddress,
+  includeTitle = true,
 ) {
   const { id: request, space } = subject;
+  const inbox = includeTitle ? true : undefined;
   const row = space
-    ? await call(getInboxRequest, { namespace, space: space.id, request })
-    : await call(getInboxNamespaceRequest, { namespace, request });
+    ? await call(getInboxRequest, {
+        namespace,
+        space: space.id,
+        request,
+        inbox,
+      })
+    : await call(getInboxNamespaceRequest, { namespace, request, inbox });
   if (row.id !== request || (row.space?.id ?? null) !== (space?.id ?? null))
     invalidProjection();
   return row;
@@ -347,15 +377,22 @@ export async function readInboxTarget(namespace: string, row: InboxRequest) {
     !row.target &&
     row.task
   )
-    return { kind: "task" as const, key: row.task.key, title: row.task.key };
+    return {
+      kind: "task" as const,
+      key: row.task.key,
+      title: row.task.title ?? row.task.key,
+    };
   if (!row.target) return;
   const { target } = row;
   const scope = { namespace, space: row.space.id };
   if (target.kind === "task" || target.kind === "result") {
-    const record = await call(getTask, { ...scope, task: target.id });
-    if (record.task_id !== target.id || record.space.id !== row.space.id)
-      invalidProjection();
-    return { kind: "task" as const, key: record.key, title: record.title };
+    if (row.task?.task_id === target.id && row.task.title)
+      return {
+        kind: "task" as const,
+        key: row.task.key,
+        title: row.task.title,
+      };
+    return;
   }
   if (target.kind === "goal") {
     const record = await call(getGoal, { ...scope, goal: target.id });
@@ -501,8 +538,9 @@ export async function readInboxReview(
     "headline" in words &&
     (target.kind === "task" || target.kind === "result")
   ) {
-    const task = await call(readTask, {
-      ...scope,
+    if (row.task?.task_id !== target.id || !row.task.title) return;
+    const task = await call(readInboxTask, {
+      namespace: namespace.id,
       task: target.id,
       include_outline: true,
       limit: 20,
