@@ -405,11 +405,12 @@ async fn assert_task_file_visibility(
     task: &CreatedTask,
     visible: bool,
 ) {
+    let (caller, key) = (&f.person, &task.key);
     let read = read_task(
         state,
-        &f.person,
+        caller,
         SPACE,
-        &task.key,
+        key,
         Some(TaskInclude::Results(page())),
     )
     .await
@@ -418,21 +419,15 @@ async fn assert_task_file_visibility(
     let versions = read_task_results(state, &f.person, SPACE, &task.key, page())
         .await
         .unwrap();
-    let history = read_task_history(
-        state,
-        &f.person,
-        target(task),
-        HistoryPageInput::builder().build(),
-    )
-    .await
-    .unwrap();
+    let history_page = HistoryPageInput::builder().build();
+    let history = read_task_history(state, caller, target(task), history_page)
+        .await
+        .unwrap();
     let included = &read.results.as_ref().unwrap().items;
     let snapshots = history.items.iter().filter_map(|cp| cp.result.as_ref());
     assert!(snapshots.clone().next().is_some());
-    for result in read
-        .task
-        .result
-        .iter()
+    let draft = read.task.result.iter();
+    for result in draft
         .chain(included.iter().map(|v| &v.result))
         .chain(versions.items.iter().map(|v| &v.result))
         .chain(snapshots.map(|snapshot| &snapshot.result))

@@ -391,16 +391,9 @@ fn is_runtime_timeout(error: &(dyn Error + 'static)) -> bool {
 fn is_write_timeout(error: &dyn DriverError) -> bool {
     #[cfg(feature = "postgres")]
     if let Some(error) = error.try_downcast_ref::<SqlxPostgresError>() {
-        return matches!(
-            error.code(),
-            POSTGRES_TRANSACTION_TIMEOUT
-                | "57014"
-                | "55P03"
-                | "40P01"
-                | "57P01"
-                | "57P02"
-                | "57P03"
-        ) || error.code().starts_with("08");
+        return error.code() == POSTGRES_TRANSACTION_TIMEOUT
+            || ["57014", "55P03", "40P01", "57P01", "57P02", "57P03"].contains(&error.code())
+            || error.code().starts_with("08");
     }
     #[cfg(feature = "sqlite")]
     if let Some(error) = error.try_downcast_ref::<SqlxSqliteError>() {

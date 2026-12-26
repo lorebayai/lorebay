@@ -1225,15 +1225,10 @@ async fn get_goal_keeps_task_read_failure_source() {
         f.space().await;
         let goal = set(f, &f.person, SPACE, input()).await.unwrap();
         let parent = start(&f.state, &f.agent, SPACE, "Parent", Some(&goal.key)).await;
-        let child = try_plan(
-            &f.state,
-            (&f.agent, SPACE),
-            parent.task_id.expose(),
-            "Child",
-            None,
-        )
-        .await
-        .unwrap();
+        let parent_id = parent.task_id.expose();
+        let child = try_plan(&f.state, (&f.agent, SPACE), parent_id, "Child", None)
+            .await
+            .unwrap();
         super::plans::work_done(&f.state, &f.agent, child.task_id.expose(), "Done").await;
         let state = f.state_with(Gates {
             caller_policy: Some(Arc::new(FailingTaskRead)),
