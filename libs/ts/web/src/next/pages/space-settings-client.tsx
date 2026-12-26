@@ -929,23 +929,29 @@ export function SpaceSettingsClient({
               space: space.id,
             }),
           );
+          setNow(Date.now());
           if (own.ok) {
             const unchangedReady =
               spaceExport?.state === "ready" &&
               own.value.state === "ready" &&
               own.value.id === spaceExport.id;
+            setSpaceExport(own.value);
+            setExportPollError(false);
             if (
               !unchangedReady &&
               (own.value.state === "running" || own.value.state === "ready")
             ) {
-              setNow(Date.now());
               setExportConflict(undefined);
               setExportError(undefined);
-              setExportPollError(false);
-              setSpaceExport(own.value);
               setConfirmation(undefined);
               return;
             }
+          } else if (
+            own.code === "not_found.generic" ||
+            own.code === "export.not_starter"
+          ) {
+            setExportPollError(false);
+            setSpaceExport(null);
           }
           setExportConflict(
             refusalText(t, result) ??
