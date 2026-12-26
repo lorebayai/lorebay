@@ -1,4 +1,3 @@
-use crate::RequestAudience;
 use lorebay_http::ApiTime;
 use lorebay_messages::{Message, TimeStyle, Value, message};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -31,6 +30,7 @@ use super::request_arrivals::queue_withdrawal;
 use super::request_arrivals_format::request_name as quoted_name;
 use super::request_ask::{approval_page, clean_optional, invalid, person_in_cli, unapprovable};
 use super::request_not_me::{record_hold, settle_void};
+use super::request_reads::conceals_request_details;
 use super::request_relays::{
     RelayAct, RelayContext, RelayTarget, kept_for_web, needs_click, refusal_words, relay_context,
     shared_relay_refusal,
@@ -1888,12 +1888,7 @@ async fn refuse_before_settle(
     row: &space_person_request::Model,
     (operation, entry): (WriteOperation, SpaceEntry),
 ) -> Result<(), PersonRequestError> {
-    if write
-        .state()
-        .request_audience(write.transaction(), caller)
-        .await?
-        == RequestAudience::SharedChannel
-    {
+    if conceals_request_details(write.state(), write.transaction(), caller).await? {
         return Err(
             shared_relay_refusal((write.state(), write.transaction()), caller, Some(row)).await?,
         );

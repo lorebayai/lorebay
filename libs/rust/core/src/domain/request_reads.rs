@@ -1,3 +1,4 @@
+use sea_orm::DatabaseTransaction;
 use serde::Serialize;
 use utoipa::ToSchema;
 
@@ -87,11 +88,9 @@ pub(super) async fn shared_request_words(
     state
         .run_server_read(async |handle| {
             let tx = handle.transaction();
-            if state
-                .request_audience(tx, caller)
+            if !conceals_request_details(state, tx, caller)
                 .await
                 .map_err(audience_refusal)?
-                != RequestAudience::SharedChannel
             {
                 return Ok(None);
             }
@@ -127,4 +126,18 @@ pub(super) fn waiting_notice<T>(
     );
     let say = generic_request_notice(&address, status);
     RequestRead::Waiting { say, address }
+}
+
+pub(super) async fn conceals_request_details(
+    state: &LibraryState,
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+) -> anyhow::Result<bool> {
+    Ok(
+        state.request_audience(tx, caller).await? == RequestAudience::SharedChannel
+            && state
+                .relay_sign_in(tx, caller)
+                .await?
+                .is_none_or(|sign_in| !sign_in.unattended),
+    )
 }

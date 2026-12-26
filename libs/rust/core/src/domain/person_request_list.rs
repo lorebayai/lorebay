@@ -30,6 +30,7 @@ use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::people::people_names;
 use super::request_decide::{decision_outcome, live_database_now, option_label};
 use super::request_not_me::{apply_due_void, apply_offer_void_meta, reopened_proposal};
+use super::request_reads::conceals_request_details;
 use super::short_links::request_short_link;
 use super::space_access::{READ_ROLES, SpaceRole, check_space, readable_space_roles};
 use super::spaces::SpaceIdentity;
@@ -607,10 +608,14 @@ async fn request_list_position(
     cursor: Option<&str>,
 ) -> Result<(RequestAudience, Option<PersonRequestAfter>), PersonRequestError> {
     let tx = handle.transaction();
-    let audience = state
-        .request_audience(tx, caller)
+    let audience = if conceals_request_details(state, tx, caller)
         .await
-        .map_err(audience_refusal)?;
+        .map_err(audience_refusal)?
+    {
+        RequestAudience::SharedChannel
+    } else {
+        RequestAudience::Direct
+    };
     if audience == RequestAudience::SharedChannel
         && (filters.keyword.is_some() || filters.status.is_some())
     {

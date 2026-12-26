@@ -16,10 +16,11 @@ use uuid::Uuid;
 
 use super::account_deletion::{refuse_deleted_account, refuse_inactive_account};
 use super::agent_ending::{ORG_DELETED_SENTENCE, sign_in_ended_sentence};
-use super::agents::{holds_current_refresh, is_unattended_run};
+use super::agents::holds_current_refresh;
 use super::caller::VerifiedCaller;
 use super::named_agents::{NamedAgentError, identity, live_agent_in_connection};
 use super::person_sign_in::Identity;
+use super::personal_context::is_personal_tool;
 use super::token::{Claims, TokenKind};
 use crate::domain::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use crate::entity::{account_person, agent, agent_sign_in};
@@ -467,7 +468,8 @@ pub(crate) async fn request_audience_in_transaction(
         return Ok(RequestAudience::Direct);
     }
     let row = verified_agent_sign_in(transaction, caller, clock, timers, words).await?;
-    Ok(if row.posts && !is_unattended_run(&row) {
+    // Nobody reads an unattended run's answers alone, so it is told what a posting tool is.
+    Ok(if !is_personal_tool(&row) {
         RequestAudience::SharedChannel
     } else {
         RequestAudience::Direct

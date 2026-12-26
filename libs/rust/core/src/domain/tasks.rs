@@ -1,9 +1,9 @@
 use super::agent_waiting::waiting_words_input;
 use super::request_decide::{end_offers, live_database_now, replay_end_offers};
-use super::request_reads::waiting_notice;
+use super::request_reads::{conceals_request_details, waiting_notice};
 use super::space_hold::HoldEpisodes;
 use super::task_leases::{task_claim, task_episodes, waiting_silent_flag};
-use crate::{PersonRequestStatus, RequestAudience, RequestRead, ServerWordsInput};
+use crate::{PersonRequestStatus, RequestRead, ServerWordsInput};
 use std::time::{Duration, SystemTime};
 
 use std::collections::{HashMap, HashSet};
@@ -2614,7 +2614,7 @@ pub(super) async fn task_request_words(
     (state, tx): (&LibraryState, &DatabaseTransaction),
     caller: &Caller,
 ) -> Result<Option<ServerWordsInput>, TaskError> {
-    if state.request_audience(tx, caller).await? != RequestAudience::SharedChannel {
+    if !conceals_request_details(state, tx, caller).await? {
         return Ok(None);
     }
     Ok(Some(

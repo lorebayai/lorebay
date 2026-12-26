@@ -12,6 +12,7 @@ use super::{SearchError, SearchGroup, SearchHit, SearchKind, SearchResults, Sear
 use crate::domain::key::{ItemRef, KeyKind, format_key};
 use crate::domain::live::{ReadRecord, readable_records};
 use crate::domain::person_requests::request_in_space;
+use crate::domain::request_reads::conceals_request_details;
 use crate::domain::spaces::person_for;
 use crate::domain::stored::require_stored_id;
 use crate::domain::{
@@ -28,8 +29,8 @@ use crate::repository::{
 use crate::search_text::fold;
 use crate::{
     CallContext, CallOperation, CallTarget, Caller, LibraryState, LinkKind, OperationHandle,
-    PersonRequestError, RequestAudience, RequestWords, SHORT_LINKS_SURFACE, SpaceAccessError,
-    TargetKind, TenantError, TenantKind, encode_task_id, short_link, short_link_address,
+    PersonRequestError, RequestWords, SHORT_LINKS_SURFACE, SpaceAccessError, TargetKind,
+    TenantError, TenantKind, encode_task_id, short_link, short_link_address,
 };
 
 const GROUP_HITS: usize = 5;
@@ -247,11 +248,7 @@ impl<'a> Search<'a> {
             return Ok(());
         };
         if kind == SearchKind::Request
-            && self
-                .state
-                .request_audience(self.handle.transaction(), self.caller)
-                .await?
-                == RequestAudience::SharedChannel
+            && conceals_request_details(self.state, self.handle.transaction(), self.caller).await?
         {
             return Ok(());
         }
