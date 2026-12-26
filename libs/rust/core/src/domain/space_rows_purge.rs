@@ -370,7 +370,7 @@ fn goal_and_space_batch(id: Uuid, step: usize, limit: u64) -> Result<DeleteState
         40 => delete_batch(pursuit::Entity, pursuit::Column::SpaceId.eq(id), limit),
         41 => delete_batch(
             spend_report::Entity,
-            spend_report::Column::SpaceId.eq(id),
+            spend_report::Column::GoalId.in_subquery(goal_ids(id)),
             limit,
         ),
         42 => delete_batch(goal::Entity, goal::Column::SpaceId.eq(id), limit),
