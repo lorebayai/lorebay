@@ -46,12 +46,18 @@ export function TaskFold({
           <span className={css.label}>
             {leading}
             <span>
-              {typeof label === "function" ? label(open) : label}
-              {count !== undefined && (
-                <span className={css.count}>
-                  {t("web.taskList.fold.count", { count })}
-                </span>
-              )}
+              {count === undefined
+                ? typeof label === "function"
+                  ? label(open)
+                  : label
+                : t.rich("web.tasks.fold.count", {
+                    count,
+                    label: () =>
+                      typeof label === "function" ? label(open) : label,
+                    number: (chunks) => (
+                      <span className={css.count}>{chunks}</span>
+                    ),
+                  })}
             </span>
           </span>
         )}
@@ -262,10 +268,10 @@ export function ReviewTaskFold({
           }}
         >
           {open
-            ? t("web.taskList.fold.fewer")
+            ? t("web.tasks.fold.fewer")
             : oldestFirst
-              ? t("web.taskList.fold.oldest", { count: more })
-              : t("web.taskList.fold.more", { count: more })}
+              ? t("web.tasks.fold.oldest", { count: more })
+              : t("web.tasks.fold.more", { count: more })}
         </DisclosureTrigger>
       )}
     </Disclosure>

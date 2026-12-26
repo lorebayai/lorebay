@@ -1324,6 +1324,7 @@ function TasksListScenario({
                   disabled={!canAct}
                   variant="primary"
                   size={phone ? "touch" : "lg"}
+                  testId="selected-task-prompt"
                   fallbackLabel="Selected task prompt to copy by hand"
                   render={(action, fallback) => (
                     <>

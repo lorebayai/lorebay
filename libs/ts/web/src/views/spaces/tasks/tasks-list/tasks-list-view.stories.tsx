@@ -420,10 +420,8 @@ export const WorstCase: Story = {
   name: "Worst case",
   args: { state: "worst-case" },
   play: async ({ canvas, userEvent }) => {
-    await userEvent.click(await canvas.findByRole("button", { name: "Next" }));
-    await expect(
-      await canvas.findByText("Couldn’t load more tasks."),
-    ).toBeVisible();
+    await userEvent.click(await canvas.findByTestId("task-page-next"));
+    await expect(await canvas.findByTestId("task-page-failed")).toBeVisible();
   },
 };
 
@@ -456,18 +454,13 @@ export const LiveNowTasksPanelPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
-function copyListPrompt(
-  fallback: string,
-  expected: RegExp,
-): NonNullable<Story["play"]> {
+function copyListPrompt(expected: RegExp): NonNullable<Story["play"]> {
   return async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body);
-    await userEvent.click(
-      await page.findByRole("button", { name: /Copy a prompt/u }),
-    );
-    await expect(await page.findByLabelText(fallback)).toHaveTextContent(
-      expected,
-    );
+    await userEvent.click(await page.findByTestId("task-prompt"));
+    await expect(
+      await page.findByTestId("task-prompt-fallback"),
+    ).toHaveTextContent(expected);
   };
 }
 
@@ -475,14 +468,14 @@ export const ListPromptCopyRefused: Story = {
   name: "Tasks list prompt copy refused",
   args: { state: "default" },
   beforeEach: refuseClipboard,
-  play: copyListPrompt("Task prompt to copy by hand", /Start a task in crew/u),
+  play: copyListPrompt(/Start a task in crew/u),
 };
 
 export const EmptyListPromptCopyRefused: Story = {
   name: "Empty Tasks list prompt copy refused",
   args: { state: "empty" },
   beforeEach: refuseClipboard,
-  play: copyListPrompt("Task prompt to copy by hand", /Start a task in crew/u),
+  play: copyListPrompt(/Start a task in crew/u),
 };
 
 export const SelectedTaskPromptCopyRefused: Story = {
@@ -491,11 +484,9 @@ export const SelectedTaskPromptCopyRefused: Story = {
   beforeEach: refuseClipboard,
   async play({ canvasElement }) {
     const page = within(canvasElement.ownerDocument.body);
-    await userEvent.click(
-      await page.findByRole("button", { name: "Copy a prompt to retry" }),
-    );
+    await userEvent.click(await page.findByTestId("selected-task-prompt"));
     await expect(
-      await page.findByLabelText("Selected task prompt to copy by hand"),
+      await page.findByTestId("selected-task-prompt-fallback"),
     ).toHaveTextContent(/Start a new task linked to/u);
   },
 };

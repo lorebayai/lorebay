@@ -1,7 +1,5 @@
 "use client";
 
-import { useTranslations } from "#translator";
-import { useFormats } from "../../../format";
 import {
   Collapsible,
   CollapsiblePanel,
@@ -74,30 +72,19 @@ export type ChapterSpineCellProps = Omit<PartProps<"div">, "children"> & {
   endLabel?: string;
 };
 
+const marks = {
+  closed: { state: "passed", label: "Closed" },
+  live: { state: "unchecked", label: "Live" },
+  failed: { state: "failed", label: "Stopped" },
+  ended: { state: "passed", label: "Ended" },
+} as const;
+
 function ChapterMark({ state = "closed" }: Pick<ChapterSpineChapter, "state">) {
-  const t = useTranslations();
-  const labels = {
-    closed: t("ui.tasks.chapter.closed"),
-    live: t("ui.tasks.chapter.live"),
-    failed: t("ui.tasks.chapter.stopped"),
-    ended: t("ui.tasks.chapter.ended"),
-  };
-  return (
-    <CheckPip
-      state={
-        state === "failed"
-          ? "failed"
-          : state === "live"
-            ? "unchecked"
-            : "passed"
-      }
-      aria-label={labels[state]}
-    />
-  );
+  const mark = marks[state];
+  return <CheckPip state={mark.state} aria-label={mark.label} />;
 }
 
 function ChapterEvent({ event }: { event: ChapterSpineEvent }) {
-  const t = useTranslations();
   if (event.kind === "waiting") {
     return (
       <StatusLabel
@@ -111,16 +98,12 @@ function ChapterEvent({ event }: { event: ChapterSpineEvent }) {
 
   return (
     <>
-      <Avatar size="xs" role="img" aria-label={`\u2068${event.actor}\u2069`}>
+      <Avatar size="xs" role="img" aria-label={event.actor}>
         {event.image && <AvatarImage alt="" src={event.image} />}
         <AvatarFallback>{event.initials}</AvatarFallback>
       </Avatar>
       <span>
-        {t.rich("ui.tasks.chapter.event", {
-          action: event.action,
-          when: event.when,
-          time: (chunks) => <span className={styles.mono}>{chunks}</span>,
-        })}
+        {event.action} · <span className={styles.mono}>{event.when}</span>
       </span>
     </>
   );
@@ -135,8 +118,6 @@ export function ChapterSpineCell({
   render,
   ...props
 }: ChapterSpineCellProps) {
-  const t = useTranslations();
-  const format = useFormats();
   const state = chapter.state ?? "closed";
   return renderElement(
     "div",
@@ -153,16 +134,10 @@ export function ChapterSpineCell({
             </span>
             <p className={styles.when}>
               {chapter.number !== undefined && (
-                <span className={styles.mono}>
-                  {format.number(chapter.number)}
-                </span>
+                <span className={styles.mono}>{chapter.number}</span>
               )}
               <span>{chapter.when}</span>
-              {state === "live" && (
-                <strong className={styles.now}>
-                  {t("ui.tasks.chapter.now")}
-                </strong>
-              )}
+              {state === "live" && <strong className={styles.now}>Now</strong>}
               {endLabel && <strong className={styles.now}>{endLabel}</strong>}
             </p>
             <p className={styles.headline}>{chapter.headline}</p>
@@ -187,7 +162,6 @@ function EarlierCell({
   earlier: ChapterSpineHistory;
   reveal: () => void;
 }) {
-  const t = useTranslations();
   const total = earlier.chapters.length;
   const stopped = earlier.chapters.filter(
     ({ state }) => state === "failed",
@@ -204,23 +178,19 @@ function EarlierCell({
           onFocus={reveal}
           onClick={reveal}
         >
-          <span className={styles.showEarlier}>
-            {t("ui.tasks.chapter.showEarlier", { count: total })}
-          </span>
-          <span className={styles.hideEarlier}>
-            {t("ui.tasks.chapter.hideEarlier", { count: total })}
-          </span>
+          <span className={styles.showEarlier}>+ {total} earlier</span>
+          <span className={styles.hideEarlier}>Hide {total} earlier</span>
         </CollapsibleTrigger>
       </div>
       <div className={styles.event}>
         <span className={styles.tally}>
           <CheckPip state="passed" aria-hidden="true" />
-          {t("ui.tasks.chapter.closedCount", { count: total - stopped })}
+          {total - stopped} closed
         </span>
         {stopped > 0 && (
           <span className={styles.tally}>
             <CheckPip state="failed" aria-hidden="true" />
-            {t("ui.tasks.chapter.stoppedCount", { count: stopped })}
+            {stopped} stopped
           </span>
         )}
       </div>
@@ -254,10 +224,8 @@ function scrollHistoryOnArrow(event: KeyboardEvent<HTMLDivElement>) {
 function Across({
   chapters,
   earlier,
-  label,
+  label = "Chapters",
 }: Pick<ChapterSpineProps, "chapters" | "earlier" | "label">) {
-  const t = useTranslations();
-  const format = useFormats();
   const trackRef = useRef<HTMLDivElement>(null);
   const history = earlier?.chapters.length ? earlier : undefined;
   const track = (
@@ -265,7 +233,7 @@ function Across({
       ref={trackRef}
       className={styles.track}
       role="group"
-      aria-label={label ?? t("ui.tasks.chapter.chapters")}
+      aria-label={label}
       tabIndex={0}
       onKeyDown={history ? scrollHistoryOnArrow : undefined}
     >
@@ -295,15 +263,13 @@ function Across({
         <ol
           className={styles.earlier}
           role="list"
-          aria-label={t("ui.tasks.chapter.earlierChapters")}
+          aria-label="Earlier chapters"
           tabIndex={0}
         >
           {history.chapters.map((chapter) => (
             <li key={chapter.number}>
               <ChapterMark state={chapter.state} />
-              <span className={styles.mono}>
-                {format.number(chapter.number)}
-              </span>
+              <span className={styles.mono}>{chapter.number}</span>
               <span className={styles.earlierHeadline}>{chapter.headline}</span>
               <span className={styles.mono}>{chapter.when}</span>
             </li>
@@ -318,21 +284,13 @@ function ChapterClock({
   started,
   lastChangedAt,
 }: NonNullable<ChapterSpineChapter["timing"]>) {
-  const t = useTranslations();
-  const format = useFormats();
   const validTimestamp = Number.isFinite(lastChangedAt);
   const minutes = useElapsedMinutes(validTimestamp ? lastChangedAt : undefined);
   if (!validTimestamp) return null;
   return (
     <p className={styles.clock}>
-      {t("ui.tasks.chapter.clock", {
-        started,
-        age: minutes
-          ? t("ui.tasks.chapter.minutesAgo", {
-              minutes: format.number(minutes),
-            })
-          : t("ui.tasks.chapter.justNow"),
-      })}
+      Started {started} · last change{" "}
+      {minutes ? `${String(minutes)} min ago` : "just now"}
     </p>
   );
 }
@@ -342,22 +300,19 @@ function ChapterCounts({
   files,
   notes,
 }: NonNullable<ChapterSpineChapter["counts"]>) {
-  const t = useTranslations();
   return (
     <p className={styles.counts}>
       {(
         [
-          ["ui.tasks.chapter.checkCount", checks],
-          ["ui.tasks.chapter.fileCount", files],
-          ["ui.tasks.chapter.noteCount", notes],
+          ["check", checks],
+          ["file", files],
+          ["note", notes],
         ] as const
       ).map(([label, count]) =>
         count === undefined ? null : (
           <span key={label}>
-            {t.rich(label, {
-              count,
-              number: (chunks) => <b className={styles.mono}>{chunks}</b>,
-            })}
+            <b className={styles.mono}>{count}</b> {label}
+            {count === 1 ? "" : "s"}
           </span>
         ),
       )}
@@ -366,8 +321,6 @@ function ChapterCounts({
 }
 
 function Down({ chapters }: Pick<ChapterSpineProps, "chapters">) {
-  const t = useTranslations();
-  const format = useFormats();
   return (
     <ol className={styles.down} role="list">
       {[...chapters]
@@ -383,15 +336,13 @@ function Down({ chapters }: Pick<ChapterSpineProps, "chapters">) {
               </span>
               <p className={styles.downHeadline}>
                 {number !== undefined && (
-                  <span className={styles.mono}>{format.number(number)} </span>
+                  <span className={styles.mono}>{number} </span>
                 )}
                 {headline}
                 {state === "live" && (
                   <>
                     <span className={styles.nowSeparator}> </span>
-                    <strong className={styles.now}>
-                      {t("ui.tasks.chapter.now")}
-                    </strong>
+                    <strong className={styles.now}>Now</strong>
                   </>
                 )}
               </p>
@@ -415,24 +366,16 @@ function Down({ chapters }: Pick<ChapterSpineProps, "chapters">) {
 }
 
 function Sentence({ chapters }: Pick<ChapterSpineProps, "chapters">) {
-  const t = useTranslations();
-  const format = useFormats();
   return (
     <p className={styles.sentence}>
       {chapters.map(({ number, headline, state }, index) => {
         const text = (
           <>
             {number !== undefined && (
-              <span className={styles.mono}>{format.number(number)} </span>
+              <span className={styles.mono}>{number} </span>
             )}
-            {state === "live" ? (
-              t.rich("ui.tasks.chapter.liveHeadline", {
-                headline,
-                title: (chunks) => <bdi>{chunks}</bdi>,
-              })
-            ) : (
-              <bdi>{headline}</bdi>
-            )}
+            {headline}
+            {state === "live" && ", now"}
           </>
         );
         return (

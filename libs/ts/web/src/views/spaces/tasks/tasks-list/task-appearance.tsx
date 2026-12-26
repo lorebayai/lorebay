@@ -109,19 +109,19 @@ export function localizedStatus(
 ) {
   if (task.status === "waiting") {
     if (isWaitingOnReader(task, reader, readerId))
-      return t("web.taskList.appearance.waitingYou");
-    const recipient = task.waiter?.split(" ")[0];
+      return t("web.tasks.appearance.waitingYou");
+    const recipient = task.waiter && taskFirstName(task.waiter);
     return recipient
-      ? t("web.taskList.appearance.waitingFor", {
+      ? t("web.tasks.appearance.waitingFor", {
           name: `\u2068${recipient}\u2069`,
         })
-      : t("web.taskList.appearance.waitingSomeone");
+      : t("web.tasks.appearance.waitingSomeone");
   }
   return taskStatusLabel(t, task.status);
 }
 
 export function taskStatusLabel(t: Translate, status: TaskStatus) {
-  return t("web.taskList.appearance.status", {
+  return t("web.tasks.appearance.status", {
     state: status === "to review" ? "toReview" : status,
   });
 }
@@ -153,10 +153,20 @@ export function TaskAgent(props: ComponentProps<typeof Agent>) {
   );
 }
 
-export function spokenAgent({ agent, agentInfo }: Task) {
+export function taskFirstName(name: string) {
+  return /[\p{Letter}&&\P{Script=Latin}]/v.test(name)
+    ? name
+    : (name.split(" ")[0] ?? name);
+}
+
+export function spokenAgent(t: Translate, { agent, agentInfo }: Task) {
+  const name = `\u2068${agent}\u2069`;
   return agentInfo?.harness && !harnessNamedBy(agent, agentInfo.harness)
-    ? `${agent}, ${resolveHarness(agentInfo.harness).name}`
-    : agent;
+    ? t("web.tasks.appearance.agentHarness", {
+        agent: name,
+        harness: resolveHarness(agentInfo.harness).name,
+      })
+    : name;
 }
 
 export function longAge(age?: string) {
@@ -200,7 +210,7 @@ export function oldestWait(
   const uncertain = Boolean(options?.more && !nonReaderFirst);
   if (options?.t && options.format) {
     const { t, format } = options;
-    return t("web.taskList.appearance.oldestWait", {
+    return t("web.tasks.appearance.oldestWait", {
       uncertain: uncertain ? "yes" : "no",
       age: format.age(oldest.minutes, "words"),
     });

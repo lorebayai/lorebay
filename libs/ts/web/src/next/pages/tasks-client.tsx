@@ -202,7 +202,7 @@ export function TasksClient({
   unopened: readonly TaskSummary[];
   moreUnopened: boolean;
   /** The person the address filters by, as the page read it. */
-  chosenPerson?: FilterOption;
+  chosenPerson?: { value?: string; label: string };
   canConnect: boolean;
   spaceBanner?: ReactNode;
 }) {
@@ -235,9 +235,9 @@ export function TasksClient({
   if (current !== stored) setWindow(current);
   // The page's answer wins; a choice it has yet to answer is named from what was loaded.
   const chosen = optimistic.person
-    ? ((optimistic.person === query.person ? chosenPerson : undefined) ??
-      known.get(optimistic.person) ??
-      chosenPerson)
+    ? optimistic.person === query.person
+      ? chosenPerson
+      : known.get(optimistic.person)
     : undefined;
   const address = {
     // The page names an old address's person by ID, which the filter ticks.
@@ -274,7 +274,13 @@ export function TasksClient({
     const cursor = current.cursors[group];
     const apiGroup = taskGroupNames.find((value) => viewGroup(value) === group);
     const { source } = current;
-    if (!cursor || !apiGroup || pending.current === source) return;
+    if (
+      !cursor ||
+      !apiGroup ||
+      pending.current === source ||
+      (query.person && query.person !== chosenPerson?.value)
+    )
+      return;
     pending.current = source;
     setWindow({ ...current, paging: { kind: "loading", group } });
     const url = new URL(webBase.replace(/\/+$/u, "") + "/web/tasks");
@@ -328,8 +334,10 @@ export function TasksClient({
     id: "sponsor",
     label: taskFilterLabel(t, "sponsor"),
     single: true,
-    options: chosen ? [chosen] : [],
-    find: peopleFind(t, findSpacePeople(webBase, scene, chosen?.value, known)),
+    triggerLabel:
+      !chosen?.value && chosen?.label ? isolate(chosen.label) : undefined,
+    options: chosen?.value ? [{ ...chosen, value: chosen.value }] : [],
+    find: peopleFind(findSpacePeople(webBase, scene, known)),
   };
   const filtered = searchParams(query).size > 0;
   const fresh = new Set(unopened.map(({ task_id }) => task_id));

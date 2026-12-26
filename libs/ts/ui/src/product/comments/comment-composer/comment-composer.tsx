@@ -1,7 +1,5 @@
 "use client";
 
-import { useTranslations } from "#translator";
-import { formats, useFormats } from "../../../format";
 import { Textarea as UiTextarea } from "@ui-sdk/react/textarea";
 import {
   TriggerMenu,
@@ -152,6 +150,12 @@ const subscribeToPlatform = () => () => {};
 const getShortcut = () =>
   /Mac|iPhone|iPad/u.test(navigator.platform) ? "⌘" : "Ctrl";
 
+function formatRecipients(names: readonly string[]) {
+  return names.length < 2
+    ? names.join("")
+    : `${names.slice(0, -1).join(", ")} and ${names.at(-1) ?? ""}`;
+}
+
 export function CommentComposer(props: CommentComposerProps) {
   return <ComposerForm {...props} />;
 }
@@ -161,15 +165,12 @@ export function ReadOnlyCommentComposer({
   variant = "inline",
   className,
 }: Pick<CommentComposerProps, "variant" | "className"> & { reason?: string }) {
-  const t = useTranslations();
   return (
     <div className={cx(styles.viewer, className)} data-variant={variant}>
       <Icon icon={Lock} />
       {reason ?? (
         <span>
-          {t.rich("ui.comments.composer.viewersNotice", {
-            bold: (chunks) => <b>{chunks}</b>,
-          })}
+          <b>Viewers can't comment.</b> You can read along.
         </span>
       )}
     </div>
@@ -186,7 +187,7 @@ export function ComposerForm({
   submitVariant = "primary",
   replyTo,
   onCancelReply,
-  placeholder: suppliedPlaceholder,
+  placeholder = replyTo ? `Reply to ${firstName(replyTo)}` : "Add a comment",
   className,
   textareaRef,
   draft: controlledDraft,
@@ -198,15 +199,6 @@ export function ComposerForm({
   onDone,
   onCancelEdit,
 }: CommentComposerProps & { onCancelEdit?: () => void }) {
-  const t = useTranslations();
-  const format = useFormats();
-  const placeholder =
-    suppliedPlaceholder ??
-    (replyTo
-      ? t("ui.comments.composer.replyPlaceholder", {
-          name: `\u2068${firstName(replyTo)}\u2069`,
-        })
-      : t("ui.comments.composer.addComment"));
   const hintId = useId();
   const focusAfterSend = useRef(false);
   const sending = useRef(false);
@@ -234,14 +226,7 @@ export function ComposerForm({
     limit: number;
     atEnd: boolean;
   }>(undefined);
-  const [tooLong, setTooLong] = useState<number>();
-  const error =
-    tooLong === undefined
-      ? undefined
-      : t("ui.comments.composer.tooLong", {
-          limit: format.number(5_000),
-          length: format.number(tooLong),
-        });
+  const [error, setError] = useState<string>();
   useLayoutEffect(() => {
     draft.current = currentDraft;
   }, [currentDraft]);
@@ -281,12 +266,10 @@ export function ComposerForm({
   }, [pendingSend]);
   const memberById = useMemo(() => memberChoices(members), [members]);
   const editPurpose = purpose === "edit";
-  const pendingLabel = editPurpose
-    ? t("ui.comments.composer.saving")
-    : t("ui.comments.composer.sending");
+  const pendingLabel = editPurpose ? "Saving" : "Sending";
   const failedLabel = editPurpose
-    ? t("ui.comments.composer.failedEdit")
-    : t("ui.comments.composer.failedPost");
+    ? "Couldn't save the comment. Try again."
+    : "Couldn't send. Try again.";
   const visibleMentions = selectedMentions(members, text, mentions, memberById);
   const recipients = Array.from(
     new Set(visibleMentions.map(({ id }) => id)),
@@ -342,7 +325,7 @@ export function ComposerForm({
     draft.current = next;
     if (controlledDraft === undefined) setValue(next);
     onDraftChange?.(next);
-    setTooLong(undefined);
+    setError(undefined);
     if (status === "sent" || status === "failed") setStatus("idle");
   }
 
@@ -371,7 +354,9 @@ export function ComposerForm({
       return;
     const length = Array.from(value).length;
     if (length > 5_000) {
-      setTooLong(length);
+      setError(
+        `A comment holds up to 5,000 characters; yours has ${length.toLocaleString("en-US")}.`,
+      );
       setStatus("failed");
       menu.setOpen(false);
       editor?.element?.focus({ preventScroll: true });
@@ -472,7 +457,7 @@ export function ComposerForm({
           disabled={pending}
           onClick={onCancelEdit}
         >
-          {t("ui.comments.composer.cancel")}
+          Cancel
         </Button>
       )}
       {onDone && (
@@ -482,7 +467,7 @@ export function ComposerForm({
           size={variant === "docked" ? "page-action" : "sm"}
           onClick={onDone}
         >
-          {t("ui.comments.composer.done")}
+          Done
         </Button>
       )}
     </>
@@ -523,14 +508,7 @@ export function ComposerForm({
       {replyTo && (
         <p className={styles.replyTo}>
           <span>
-            {t.rich("ui.comments.composer.replyingTo", {
-              person: replyTo,
-              name: (chunks) => (
-                <b>
-                  <bdi>{chunks}</bdi>
-                </b>
-              ),
-            })}
+            Replying to <b>{replyTo}</b>
           </span>
           {onCancelReply && (
             <Button
@@ -539,10 +517,10 @@ export function ComposerForm({
               size={variant === "docked" ? "touch" : "sm"}
               disabled={pending}
               className={styles.cancelReply}
-              aria-label={t("ui.comments.composer.cancelReply")}
+              aria-label="Cancel reply"
               onClick={onCancelReply}
             >
-              {t("ui.comments.composer.cancel")}
+              Cancel
             </Button>
           )}
         </p>
@@ -694,14 +672,14 @@ export function ComposerForm({
             <div
               className={styles.scrollRegion}
               role="region"
-              aria-label={t("ui.comments.composer.suggestions")}
+              aria-label="Member suggestions"
               tabIndex={0}
             >
               <div className={styles.caption} aria-hidden="true">
-                {t("ui.comments.composer.members")}
+                Members
               </div>
               <TriggerMenuList
-                aria-label={t("ui.comments.composer.peopleToTell")}
+                aria-label="People to tell"
                 className={styles.list}
               >
                 {({ items }) =>
@@ -724,7 +702,7 @@ export function ComposerForm({
                             </AvatarFallback>
                           </Avatar>
                           <span className={styles.qualifiedName}>
-                            <bdi>{member.name}</bdi>
+                            {member.name}
                             {member.handle && (
                               <span className={styles.detail}>
                                 @{member.handle.replace(/^@/u, "")}
@@ -746,11 +724,7 @@ export function ComposerForm({
                 }
               </TriggerMenuList>
               <TriggerMenuEmpty className={styles.empty}>
-                {({ query }) =>
-                  t("ui.comments.composer.noMatch", {
-                    query: `\u2068${query}\u2069`,
-                  })
-                }
+                {({ query }) => `No one named “${query}”`}
               </TriggerMenuEmpty>
             </div>
           </TriggerMenuContent>
@@ -778,42 +752,22 @@ export function ComposerForm({
               <span className={styles.recipients}>
                 <Icon icon={Bell} />
                 <span>
-                  {t("ui.comments.composer.willTell", {
-                    list: (format.locale === "en"
-                      ? formats("en-GB")
-                      : format
-                    ).list(
-                      recipientNames(members, recipients, memberById).map(
-                        (name) => `\u2068${name}\u2069`,
-                      ),
-                      "and",
-                    ),
-                  })}
+                  {formatRecipients(
+                    recipientNames(members, recipients, memberById),
+                  )}{" "}
+                  will be told
                 </span>
               </span>
             ) : text.trim() ? (
               <span>
-                {t.rich("ui.comments.composer.shortcut", {
-                  purpose,
-                  modifier: () => (
-                    <Kbd
-                      label={
-                        shortcut === "⌘"
-                          ? t("ui.comments.composer.command")
-                          : undefined
-                      }
-                    >
-                      {shortcut}
-                    </Kbd>
-                  ),
-                  enter: () => <Kbd>{t("ui.comments.composer.enter")}</Kbd>,
-                })}
+                <Kbd label={shortcut === "⌘" ? "Command" : undefined}>
+                  {shortcut}
+                </Kbd>{" "}
+                <Kbd>Enter</Kbd> {editPurpose ? "saves" : "posts"}
               </span>
             ) : (
               <span>
-                {t.rich("ui.comments.composer.mentionHint", {
-                  key: (chunks) => <Kbd>{chunks}</Kbd>,
-                })}
+                Type <Kbd>@</Kbd> to tell someone
               </span>
             )}
           </p>
@@ -834,9 +788,9 @@ export function ComposerForm({
               {pendingLabel}
             </span>
           ) : editPurpose ? (
-            t("ui.comments.composer.save")
+            "Save"
           ) : (
-            t("ui.comments.composer.post")
+            "Post comment"
           )}
         </Button>
         {docked && !error && secondaryAction}
@@ -847,15 +801,15 @@ export function ComposerForm({
             variant="ghost"
             className={styles.retry}
           >
-            {t("ui.comments.composer.retry")}
+            Try again
           </Button>
         )}
       </div>
       <VisuallyHidden role="status">
         {status === "sent"
           ? editPurpose
-            ? t("ui.comments.composer.edited")
-            : t("ui.comments.composer.sent")
+            ? "Comment edited."
+            : "Comment sent."
           : status === "failed"
             ? (error ?? (hasOutcome ? "" : failedLabel))
             : pending

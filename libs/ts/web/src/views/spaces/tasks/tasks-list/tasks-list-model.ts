@@ -39,7 +39,7 @@ export function groupCode(value: string | undefined) {
 }
 
 export function groupLabel(t: Translate, group: TaskGroup) {
-  return t("web.taskList.groups.name", { group });
+  return t("web.tasks.groups.name", { group });
 }
 export type TaskResultBinding = {
   spaceId: string;

@@ -339,7 +339,7 @@ export function Group({
   children,
 }: {
   title: string;
-  count?: number;
+  count?: number | string;
   headingDetail?: ReactNode;
   detail?: ReactNode;
   children: ReactNode;

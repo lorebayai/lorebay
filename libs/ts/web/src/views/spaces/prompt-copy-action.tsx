@@ -9,6 +9,7 @@ type PromptCopyActionProps = Pick<
   "label" | "hideIcon" | "size" | "variant" | "disabled"
 > & {
   text?: string;
+  testId?: string;
   otherAction?: ReactNode;
   fallbackLabel: string;
   fallbackClassName?: string;
@@ -24,6 +25,7 @@ export function PromptCopyAction({
   otherAction,
   render,
   text,
+  testId,
   ...button
 }: PromptCopyActionProps) {
   const [manual, setManual] = useState<{ text: string; attempt: number }>();
@@ -36,6 +38,7 @@ export function PromptCopyAction({
       <CopyButton
         key={text}
         {...button}
+        data-testid={testId}
         text={text}
         disabled={disabled}
         failureAnnouncement={text ? "" : undefined}
@@ -54,6 +57,7 @@ export function PromptCopyAction({
   const fallback = manual && manual.text === text && (
     <ManualCopy
       key={manual.attempt}
+      data-testid={testId ? testId + "-fallback" : undefined}
       className={fallbackClassName}
       hidden={disabled || hidden}
       label={fallbackLabel}

@@ -124,23 +124,21 @@ function reviewRowFields(
       ? summary.waiting_request?.waits_on
       : summary.review_request?.waits_on;
   const latest = summary.latest_checkpoint;
-  const quiet = quietWords(summary);
+  const quiet =
+    summary.state === "working" &&
+    summary.flags.some(({ kind }) => kind === "quiet");
   return {
     status: quiet ? "quiet" : summary.state,
     waiter: waiter?.name ?? undefined,
     waiterId: waiter?.id ?? undefined,
     reason:
       (summary.state === "planned" ? blockedWords(summary) : undefined) ??
-      quiet ??
+      quietWords(summary) ??
       summary.state_reason ??
       (summary.state === "working" ? latest?.headline : undefined) ??
       "",
     minutes: stateTiming.minutes,
-    age: quiet
-      ? quiet.startsWith("Quiet for ")
-        ? quiet.slice("Quiet for ".length)
-        : quiet
-      : stateTiming.age,
+    age: quiet ? undefined : stateTiming.age,
   };
 }
 

@@ -1,15 +1,16 @@
 import { host } from "@host";
-import { getLocale } from "next-intl/server";
+import { redirect } from "next/navigation";
+import { getLocale, getTranslations } from "next-intl/server";
 import { pageTitleMetadata } from "../page-metadata";
 
 import { listInbox } from "../../api/notifications";
-import { listPeople } from "../../api/people";
 import { listTasks, readTask, type TaskSummary } from "../../api/tasks";
 import { isReleased } from "../../capabilities";
 import { requestAddress } from "../../server/address";
 import { call } from "../../server/caller";
 import { readDiscovery } from "../../server/discovery";
 import { gate } from "../../server/gate";
+import { readMemberById, readMemberByUsername } from "../../server/people-data";
 import { endSessionOnRefusal } from "../../server/session";
 import { viewStateKey } from "../../shell/route-navigation";
 import { slotContext } from "../../slots";
@@ -104,22 +105,23 @@ async function readChosenPerson(
   if (!value) return undefined;
   const [row] = items;
   if (row) return { value: row.person_id, label: row.person };
-  // An old address holds a username, which reads well as it is.
-  if (!idShaped.test(value)) return { value, label: value };
-  const label = canonicalId.test(value)
-    ? await call(listPeople, {
-        namespace,
-        person_id: [value],
-        former: true,
-        limit: 1,
-      })
-        .then((people) => people.items[0]?.name)
-        .catch((error: unknown) => {
-          endSessionOnRefusal(error, address);
-          return undefined;
-        })
-    : undefined;
-  return { value, label: label ?? "Unknown person" };
+  const legacy = !idShaped.test(value);
+  const lookup = legacy
+    ? readMemberByUsername(namespace, value)
+    : canonicalId.test(value)
+      ? readMemberById(namespace, value)
+      : undefined;
+  const found = await lookup?.catch((error: unknown) => {
+    endSessionOnRefusal(error, address);
+    return undefined;
+  });
+  if (found) return { value: found.id, label: found.name };
+  if (legacy) return { label: value };
+  const t = await getTranslations();
+  return {
+    value: canonicalId.test(value) ? value : undefined,
+    label: t("web.tasks.listFilters.unknownPerson"),
+  };
 }
 
 async function readTasks(scope: Params, search: TasksSearch, address: string) {
@@ -177,6 +179,11 @@ async function TasksPage({
   const { chosenPerson, unopened, moreUnopened, discovery } = result.value;
   const locale = await getLocale();
   redirectToCurrentSpace(address, "tasks", await params, space);
+  if (chosenPerson?.value && query.person !== chosenPerson.value) {
+    const target = new URL(address, host.bases.web);
+    target.searchParams.set("person", chosenPerson.value);
+    redirect(target.pathname + target.search);
+  }
   return (
     <>
       <DrawnNamespace id={namespace.id} address={address} />
@@ -219,14 +226,6 @@ async function TasksPage({
 }
 
 export default withAreas(
-  [
-    "agents",
-    "ui.files",
-    "goals",
-    "requests",
-    "spaces",
-    "tasks",
-    "web.taskList",
-  ],
+  ["agents", "ui.files", "goals", "requests", "spaces", "tasks"],
   TasksPage,
 );

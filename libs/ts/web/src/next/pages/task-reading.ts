@@ -264,7 +264,7 @@ export function projectReading({
     const readingNote: ReadingNote = {
       author: agent,
       harness,
-      ask: "asks",
+      label: `${agent} asks`,
       quote: passage.quote,
       quotePre: file.pre,
       words: note.text,
