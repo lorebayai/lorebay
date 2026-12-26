@@ -1064,18 +1064,6 @@ export default function FrameRoute({
     });
   const lastSpace =
     spaceVisit?.namespace === namespaceId ? spaceVisit : undefined;
-  const [phoneWorkspaceFooter, setPhoneWorkspaceFooter] = useState<{
-    path: string;
-    node: ReactNode;
-  }>();
-  const activePhoneFooter =
-    phoneWorkspaceFooter?.path === path ? phoneWorkspaceFooter.node : undefined;
-  const setPhoneFooter = useCallback(
-    (node?: ReactNode) => {
-      setPhoneWorkspaceFooter(node === undefined ? undefined : { path, node });
-    },
-    [path],
-  );
   const runSignOut = () => {
     if (signingOut.current) return;
     signingOut.current = true;
@@ -1139,7 +1127,6 @@ export default function FrameRoute({
     })),
     rail,
     spacePageLayout: section === "members" || section === "knowledge",
-    phoneWorkspaceFooter: activePhoneFooter,
     singleKeyShortcuts,
     singleKeyShortcutsRefused,
     onSingleKeyShortcutsChange: (on) => {
@@ -1268,7 +1255,6 @@ export default function FrameRoute({
             lastSpace,
             navigate: follow,
             leave,
-            setPhoneWorkspaceFooter: setPhoneFooter,
           }}
         >
           <CountOfflineNotice value={countNotice}>

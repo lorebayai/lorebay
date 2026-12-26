@@ -144,13 +144,15 @@ export function useNamespaceMenuButton(): () => HTMLElement | null {
 type PhoneFooterSlot = {
   host: HTMLDivElement | null;
   mount: () => () => void;
+  hidden?: boolean;
 };
 const FramePhoneFooter = createContext<PhoneFooterSlot | null>(null);
 
 export function PhoneWorkspaceFooter({ children }: { children: ReactNode }) {
   const slot = useContext(FramePhoneFooter);
-  useLayoutEffect(() => slot?.mount(), [slot]);
+  useLayoutEffect(() => (slot?.hidden ? undefined : slot?.mount()), [slot]);
   if (!slot) return <>{children}</>;
+  if (slot.hidden) return null;
   return slot.host ? createPortal(children, slot.host) : null;
 }
 
@@ -246,6 +248,7 @@ export interface AppFrameProps {
   scrollDesktopNavigation?: boolean;
   hideDesktopHeader?: boolean;
   phoneWorkspaceFooter?: ReactNode;
+  hidePhoneWorkspaceFooter?: boolean;
   phonePage?: "full";
   onInboxNavigate?: () => void;
   back?: { label: string; href: string };
@@ -468,6 +471,7 @@ export function AppFrame({
   scrollDesktopNavigation,
   hideDesktopHeader,
   phoneWorkspaceFooter,
+  hidePhoneWorkspaceFooter,
   phonePage,
   back,
   searchGroups,
@@ -506,10 +510,22 @@ export function AppFrame({
     () =>
       phoneWorkspaceFooter != null
         ? null
-        : { host: footerHost, mount: mountPortalFooter },
-    [footerHost, mountPortalFooter, phoneWorkspaceFooter],
+        : {
+            host: footerHost,
+            mount: mountPortalFooter,
+            hidden: hidePhoneWorkspaceFooter,
+          },
+    [
+      footerHost,
+      hidePhoneWorkspaceFooter,
+      mountPortalFooter,
+      phoneWorkspaceFooter,
+    ],
   );
-  const hasMountedPhoneFooter = phoneWorkspaceFooter == null && portalCount > 0;
+  const hasMountedPhoneFooter =
+    phoneWorkspaceFooter == null &&
+    !hidePhoneWorkspaceFooter &&
+    portalCount > 0;
   const resolvedPhoneFooter =
     phoneWorkspaceFooter ??
     (hasMountedPhoneFooter ? (

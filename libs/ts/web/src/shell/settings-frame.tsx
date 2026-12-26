@@ -379,6 +379,7 @@ export function SettingsFrame({
       <AppFrame
         {...frame}
         phoneWorkspaceFooter={phoneWorkspaceFooter}
+        hidePhoneWorkspaceFooter={index !== null}
         area="settings"
         title={unavailable ? undefined : "Settings"}
         breadcrumb={
