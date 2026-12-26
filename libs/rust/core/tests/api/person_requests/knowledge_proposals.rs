@@ -119,7 +119,7 @@ async fn provenance_of(fixture: &Fixture, path: &str) -> anyhow::Result<serde_js
 }
 
 #[tokio::test]
-async fn get_knowledge_names_second_agent_when_it_added_to_open_request() {
+async fn get_knowledge_names_second_agent_after_reclaim_opens_new_request() {
     with_postgres(async |fixture| assert_second_agent_named(fixture).await.unwrap()).await;
     with_sqlite(async |fixture, _| assert_second_agent_named(fixture).await.unwrap()).await;
 }
@@ -135,7 +135,7 @@ async fn assert_second_agent_named(fixture: &Fixture) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The fixture's agent and `second` in turn, each while it holds the task, add to one request.
+/// The fixture's agent and `second` in turn, each while it holds the task, open separate requests.
 async fn two_agents_propose(
     fixture: &Fixture,
     second: &Caller,
@@ -168,9 +168,9 @@ async fn two_agents_propose(
     lapse_claims(&state, &clock).await?;
     claim(&state, second, &task).await?;
     let added = submit(second, added).await?;
-    assert_eq!(
-        added.person_request.details.id,
-        first.person_request.details.id
+    assert_ne!(
+        added.person_request.details.id, first.person_request.details.id,
+        "a new claim opens its own batch so the former holder cannot withdraw it"
     );
     Ok((first, added))
 }

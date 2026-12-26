@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::slice::from_ref;
 
+use lorebay_messages::message;
 use lorebay_types::{Reference, is_id_shaped};
 use sea_orm::DatabaseTransaction;
 use typed_builder::TypedBuilder;
@@ -16,6 +17,7 @@ use crate::domain::key::parse_key;
 use crate::domain::space_state::space_hold_at;
 use crate::domain::tenant_space;
 use crate::entity::{member, space_goal, space_person};
+use crate::messages;
 use crate::repository::{GoalRepository, MemberRepository, PersonRepository};
 use crate::{
     AgentMembershipEffect, CallTarget, Caller, LibraryState, RemovalConfirmation, SpaceAccessError,
@@ -274,7 +276,7 @@ async fn resolve_goal_targets(
             return Err(SpaceMemberError::InvalidInput {
                 field: "goals",
                 code: "conflict",
-                detail: "A goal was named twice with different recipients.",
+                detail: message!(messages, "core-validation-failed-member-goal-conflict"),
             });
         }
     }
@@ -288,7 +290,7 @@ fn find_goal<'a>(
     let invalid = || SpaceMemberError::InvalidInput {
         field: "goals",
         code: "invalid",
-        detail: "Name only your goals in this space.",
+        detail: message!(messages, "core-validation-failed-member-goal"),
     };
     match Reference::parse(reference) {
         Reference::Id(id) => goals.iter().find(|goal| goal.id == id),
@@ -305,6 +307,6 @@ fn invalid_recipient(field: &'static str) -> SpaceMemberError {
     SpaceMemberError::InvalidInput {
         field,
         code: "invalid",
-        detail: "Choose an active member of this space who isn't a Viewer.",
+        detail: message!(messages, "core-validation-failed-member-recipient"),
     }
 }

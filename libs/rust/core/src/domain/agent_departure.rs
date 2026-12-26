@@ -1370,10 +1370,10 @@ impl SpaceDeparture {
                     .await?
                     .is_some()
             {
-                // A due pick has answered its request; a due Not me has reopened it.
+                // A due pick has answered its request; a due Not me reopens one (or closes an offer).
                 match (pick.hold.kind.as_str(), row.status.as_str()) {
                     ("pick", "pending") => requests -= 1,
-                    ("not_me", "resolved") => requests += 1,
+                    ("not_me", "resolved") if row.take_option_id.is_none() => requests += 1,
                     _ => {}
                 }
             }
@@ -1922,16 +1922,20 @@ async fn departure_requests(
             spaces,
         )
         .await?;
-    // Requests attached to selected tasks and pending joins are already scoped by ID.
+    // Resolved offers close on Not me instead of reopening, so departure never takes their hold back.
     requests.retain(|row| {
+        if row.take_option_id.is_some() && row.status == "resolved" {
+            return false;
+        }
         row.from_task_id
             .is_some_and(|id| tasks.iter().any(|task| task.id == id))
             || row.kind == "agent_join"
             || row.space_id.is_none()
-            || row
-                .space_id
-                .zip(row.requester_agent_id)
-                .is_some_and(|(space, agent)| in_scope(space, agent))
+            || (row.take_option_id.is_none()
+                && row
+                    .space_id
+                    .zip(row.requester_agent_id)
+                    .is_some_and(|(space, agent)| in_scope(space, agent)))
     });
     Ok(requests)
 }

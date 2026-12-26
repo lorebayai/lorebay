@@ -14,6 +14,7 @@ pub const TOOLS: &[&str] = &[
     "add_round",
     "ask_approval",
     "ask_question",
+    "offer_task",
     "cancel_task",
     "change_task",
     "claim_task",
@@ -248,6 +249,9 @@ fn request_arguments(name: &str, target: &Target) -> Option<Value> {
     Some(match name {
         "ask_question" => {
             json!({"space_id":target.space["id"],"task_id":target.task["task_id"],"to":target.person_id,"question":"Which route?","wait":true})
+        }
+        "offer_task" => {
+            json!({"space_id":target.space["id"],"task_id":target.task["task_id"],"to":target.person_id})
         }
         "ask_approval" => {
             json!({"space_id":target.space["id"],"task_id":target.task["task_id"],"to":target.person_id,"action":"Deploy?"})

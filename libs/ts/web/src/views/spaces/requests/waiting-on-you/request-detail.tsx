@@ -179,7 +179,7 @@ export function RequestDetail({
     (Boolean(held) || isDecisionAllowed("Answered"));
   useEffect(() => (hasDraft ? holdMove() : undefined), [hasDraft, holdMove]);
   const blocked =
-    waiting && !actionOverride && confirmBlocked(request, navigation);
+    waiting && !actionOverride && confirmBlocked(request, navigation, base);
   const changes = request.changes;
   const evidence = useRef<HTMLDivElement>(null);
   const resolved = currentReceipt ? (
@@ -281,26 +281,34 @@ export function RequestDetail({
           {isDecisionAllowed("Answered") && (
             <AnswerOptions
               key={editorKeys?.Answered ?? request.id}
-              options={[...(request.options ?? []), ownAnswer]}
+              options={
+                request.optionOnly
+                  ? [...(request.options ?? [])]
+                  : [...(request.options ?? []), ownAnswer]
+              }
               asker={{ name: actor.name, tint: actor.tint }}
               className={css.answerOptions}
               disabled={actionsSuspended}
               shortcuts={shortcuts}
-              canSendWrittenAnswer={!offline}
+              canSendWrittenAnswer={!request.optionOnly && !offline}
               scopeRef={answerScope}
               variant="stacked"
               layout={phone ? "phone" : undefined}
               labels={{
                 ownAnswerSubmit: offline ? "Reconnect to send" : "Send answer",
               }}
-              draft={draft}
-              onDraftChange={(text) => {
-                setDraft(text);
-                onWrite?.(text);
-              }}
+              draft={request.optionOnly ? undefined : draft}
+              onDraftChange={
+                request.optionOnly
+                  ? undefined
+                  : (text) => {
+                      setDraft(text);
+                      onWrite?.(text);
+                    }
+              }
               keepOpenOnPick
               initialState={
-                draft || initialWriteAnswer
+                !request.optionOnly && (draft || initialWriteAnswer)
                   ? { kind: "editor", option: ownAnswer }
                   : undefined
               }

@@ -150,6 +150,7 @@ WORK_TOOLS = frozenset({
     "propose_knowledge",
     "ask_question",
     "ask_approval",
+    "offer_task",
 })
 TASK_LEASE_TOOLS = WORK_TOOLS | frozenset({"upload_file", "link_file"})
 ENDED_TASK_STATES = frozenset({"done", "failed", "canceled"})
@@ -940,7 +941,7 @@ def _detect_choice_edit(
         and space_slug != _nonempty_str(snap.get("space_slug"))
         and space_id == _nonempty_str(snap.get("space_id"))
     )
-    space_spec = space_slug if space_edited else (space_id or space_slug)
+    space_spec = space_slug if space_edited else space_id
     return is_confirmed, manually_edited, agent_spec, agent_needs_resolve, space_spec, space_edited
 
 
@@ -2910,6 +2911,15 @@ def _task_lease_change(
         if state is None or state in HELD_TASK_STATES:
             return ("track", tid)
         return None
+    if bare_name == "offer_task":
+        task = result.get("task")
+        tid = (
+            _nonempty_str(task.get("task_id")) if isinstance(task, dict) else None
+        ) or _nonempty_str(tool_input.get("task_id"))
+        task_state = task.get("state") if isinstance(task, dict) else None
+        if tid and isinstance(task_state, str) and task_state not in HELD_TASK_STATES:
+            return ("remove", tid)
+        return None
     if bare_name == "claim_task":
         tid = _nonempty_str(result.get("task_id")) or _nonempty_str(tool_input.get("task_id"))
         if tid and result.get("state") in HELD_TASK_STATES:
@@ -3273,17 +3283,9 @@ def _record_lorebay_tool_use(
                     elif (
                         _nonempty_str(written.get("space_id"))
                         and _nonempty_str(written.get("space_id")) == _nonempty_str(choice_fields.get("space_id"))
-                        and not _nonempty_str(written.get("space_slug"))
                         and _nonempty_str(choice_fields.get("space_slug"))
                     ):
                         written["space_slug"] = choice_fields["space_slug"]
-                    elif (
-                        _nonempty_str(written.get("space_slug"))
-                        and _nonempty_str(written.get("space_slug")) == _nonempty_str(choice_fields.get("space_slug"))
-                        and not _nonempty_str(written.get("space_id"))
-                        and _nonempty_str(choice_fields.get("space_id"))
-                    ):
-                        written["space_id"] = choice_fields["space_id"]
                     written["confirmed"] = True
                 else:
                     written = _merge_entry(existing, choice_fields, namespace, mcp_url)
