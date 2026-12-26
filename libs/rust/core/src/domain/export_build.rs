@@ -952,7 +952,7 @@ struct ExportFile {
 enum Entry {
     File {
         file: Box<ExportFile>,
-        task_key: String,
+        task_token: String,
     },
     Text(Box<TextEntry>),
 }
@@ -1163,8 +1163,8 @@ impl ExportWriter<'_> {
                 }
                 Ok(Some(item))
             }
-            Entry::File { file, task_key } => {
-                let item = self.write_file(archive, root, &file, task_key).await?;
+            Entry::File { file, task_token } => {
+                let item = self.write_file(archive, root, &file, task_token).await?;
                 if let Some(item) = &item {
                     targets
                         .entry(item.id)
@@ -1199,7 +1199,7 @@ impl ExportWriter<'_> {
         archive: &mut Archive<'_>,
         root: &str,
         file: &ExportFile,
-        task_key: String,
+        task_token: String,
     ) -> Result<Option<ManifestItem>> {
         let Some(name) = file.parent.file_name.as_deref().map(safe_segment) else {
             return Ok(None);
@@ -1227,7 +1227,7 @@ impl ExportWriter<'_> {
         let version = format!("v{number}");
         let folder = self
             .paths
-            .folders(root, ["files", task_key.as_str(), &version]);
+            .folders(root, ["files", task_token.as_str(), &version]);
         let path = self.paths.unique(&folder, &name);
         archive.file(&path, size, bytes).await?;
         let mut item = manifest_item(
@@ -1314,7 +1314,11 @@ async fn read_requests(
     .all(tx)
     .await?;
     let next = rows.last().map(|row| row.id);
-    let task_keys = task_keys(tx, rows.iter().filter_map(|row| row.from_task_id)).await?;
+    let task_keys = live_tasks(tx, rows.iter().filter_map(|row| row.from_task_id))
+        .await?
+        .into_iter()
+        .map(|(id, task)| (id, format_key(KeyKind::Task, task.number)))
+        .collect();
     let goals = goal_names(tx, &rows).await?;
     let entries = rows
         .into_iter()
@@ -1414,7 +1418,7 @@ async fn read_files(
     let query = live_versions().filter(version::Column::SpaceId.eq(space));
     let rows = page(query, version::Column::Id, after).all(tx).await?;
     let next = rows.last().map(|row| row.id);
-    let tasks = task_keys(tx, rows.iter().map(|row| row.task_id)).await?;
+    let tasks = live_tasks(tx, rows.iter().map(|row| row.task_id)).await?;
     let mut ids: Vec<_> = rows.iter().map(|row| row.file_id).collect();
     ids.sort_unstable();
     ids.dedup();
@@ -1429,11 +1433,11 @@ async fn read_files(
     let entries = rows
         .into_iter()
         .filter_map(|version| {
-            let task_key = tasks.get(&version.task_id)?.clone();
+            let task_token = tasks.get(&version.task_id)?.link_token.clone();
             let parent = parents.get(&version.file_id)?.clone();
             Some(Entry::File {
                 file: Box::new(ExportFile { parent, version }),
-                task_key,
+                task_token,
             })
         })
         .collect();
@@ -1459,10 +1463,10 @@ async fn goal_names(
         .collect())
 }
 
-async fn task_keys(
+async fn live_tasks(
     tx: &DatabaseTransaction,
     ids: impl Iterator<Item = Uuid>,
-) -> Result<HashMap<Uuid, String>> {
+) -> Result<HashMap<Uuid, task::Model>> {
     let mut ids = ids.collect::<Vec<_>>();
     ids.sort_unstable();
     ids.dedup();
@@ -1475,7 +1479,7 @@ async fn task_keys(
         .await?
         .into_iter()
         .filter(|task| !erased.contains(&task.id))
-        .map(|task| (task.id, format_key(KeyKind::Task, task.number)))
+        .map(|task| (task.id, task))
         .collect())
 }
 
@@ -1535,6 +1539,7 @@ fn task_entry(
         db_id,
         deliverable_scopes,
         id,
+        link_token,
         result_ids,
         task,
         checkpoints,
@@ -1550,7 +1555,8 @@ fn task_entry(
     strip_short_links(&mut exported);
     let data = serde_json::to_vec_pretty(&exported)?;
     let parts = vec!["tasks".to_owned(), task.key.clone()];
-    let item = manifest_item(id, task.key, task.title);
+    let mut item = manifest_item(id, task.key, task.title);
+    item.token = Some(link_token);
     let scopes = once((ScopeKind::Record, db_id))
         .chain(
             result_ids
