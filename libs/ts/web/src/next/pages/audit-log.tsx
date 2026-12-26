@@ -117,9 +117,8 @@ async function AuditLogPage({
   const now = new Date();
   const locale = await getLocale();
   const query = auditQuery(search);
-  let profileDay: string | undefined;
 
-  const result = await guardedRead(address, async () => {
+  const scope = await guardedRead(address, async () => {
     const access = await gate("audit_log");
     if (access.kind === "notice") return { kind: "notice" } as const;
 
@@ -127,10 +126,17 @@ async function AuditLogPage({
     if (namespace.kind === "personal") return { kind: "personal" } as const;
 
     const format = formats(locale, await readFrameTimeZone());
-    const today = format.isoDay(now);
-    profileDay = today;
-    const filter = auditInput(query, today, format.timeZone);
+    return { kind: "organization", namespace, format } as const;
+  });
+  if (scope.kind === "failed") return <AuditLogFailure query={query} />;
+  if (scope.value.kind === "notice") return <LinkNoticePage />;
+  if (scope.value.kind === "personal") notFound();
 
+  const { namespace, format } = scope.value;
+  const today = format.isoDay(now);
+  const filter = auditInput(query, today, format.timeZone);
+
+  const result = await guardedRead(address, async () => {
     const [page, { navigation }, people] = await Promise.all([
       readAuditPage(namespace.id, filter, query.page),
       readNamespaceNavigation(),
@@ -152,33 +158,27 @@ async function AuditLogPage({
     );
 
     return {
-      kind: "ready",
-      namespace,
       navigation,
-      query,
-      today,
       events,
       hidden: page.hidden,
       hasNext: page.hasNext,
       who: whoChoices(t, people),
-    } as const;
+    };
   });
 
   if (result.kind === "failed") {
-    return <AuditLogFailure query={query} today={profileDay} />;
+    return <AuditLogFailure query={query} today={today} />;
   }
-  if (result.value.kind === "notice") return <LinkNoticePage />;
-  if (result.value.kind === "personal") notFound();
 
   const data = result.value;
   return (
     <>
-      <DrawnNamespace id={data.namespace.id} address={address} />
+      <DrawnNamespace id={namespace.id} address={address} />
       <AuditLogClient
         namespace={{
-          id: data.namespace.id,
-          slug: data.namespace.slug,
-          name: data.namespace.name,
+          id: namespace.id,
+          slug: namespace.slug,
+          name: namespace.name,
         }}
         released={[...data.navigation.released]}
         permissions={[...(data.navigation.permissions ?? [])]}
@@ -191,10 +191,10 @@ async function AuditLogPage({
         webBase={host.bases.web}
         events={data.events}
         hidden={data.hidden}
-        query={data.query}
+        query={query}
         hasNext={data.hasNext}
         who={data.who}
-        today={data.today}
+        today={today}
       />
     </>
   );
