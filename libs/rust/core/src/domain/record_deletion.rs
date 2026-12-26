@@ -26,6 +26,24 @@ pub(super) enum DeletedRecord {
     Task,
 }
 
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum DeletedOfferOutcome {
+    Settled {
+        request_id: Uuid,
+        holder_person_id: Uuid,
+        option_id: Option<Uuid>,
+        decided_at_millis: i64,
+        decision_id: Uuid,
+    },
+    Withdrawn {
+        request_id: Uuid,
+        actor_person_id: Option<Uuid>,
+        decided_at_millis: i64,
+        reason: Option<String>,
+    },
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(super) struct RecordDeletion {
@@ -34,6 +52,10 @@ pub(super) struct RecordDeletion {
     pub id: Uuid,
     pub at_millis: i64,
     pub target: DeletedRecord,
+    /// Exact offer outcomes settled or withdrawn during live task deletion, kept for replay.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[builder(default = Vec::new())]
+    pub offers: Vec<DeletedOfferOutcome>,
 }
 
 impl RecordDeletion {

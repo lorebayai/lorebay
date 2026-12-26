@@ -804,7 +804,7 @@ async fn submission_parents(
         None
     };
     let existing = match existing {
-        Some(parent) => open_batch(write, space, parent.id).await?,
+        Some(parent) => open_batch(write, space, parent.id, task_id).await?,
         None => None,
     };
     let mut parents = Vec::new();
@@ -848,8 +848,8 @@ pub(super) async fn batch_matches_claim(
     else {
         return Ok(false);
     };
-    Ok(matches!(task.state.as_str(), "working" | "waiting")
-        && task.holder == parent.requester_agent_id
+    Ok(matches!(task.state.as_str(), "working" | "waiting" | "done")
+        && task.holder.or(task.agent_id) == parent.requester_agent_id
         && task.person_id == parent.requested_by
         && task
             .claimed_at
@@ -857,10 +857,12 @@ pub(super) async fn batch_matches_claim(
 }
 
 /// Locks the task's batch and settles its due Not me, which leaves it pending to take proposals.
+/// Clears the open slot if the batch belongs to an earlier claim, keeping its proposals pending.
 async fn open_batch(
     write: &mut Write<'_>,
     space: &str,
     id: Uuid,
+    task_id: Option<Uuid>,
 ) -> Result<Option<person_request::Model>, PersonRequestError> {
     let mut parent = PersonRequestRepository::builder()
         .connection(write.transaction())
@@ -868,7 +870,20 @@ async fn open_batch(
         .locked(space, ItemRef::Id(&id.to_string()))
         .await?;
     settle_held_voids(write, parent.as_mut_slice(), |_, _| HoldAction::Keep).await?;
-    Ok(parent.filter(|parent| parent.status == "pending"))
+    let Some(parent) = parent.filter(|parent| parent.status == "pending") else {
+        return Ok(None);
+    };
+    if let Some(task_id) = task_id
+        && !batch_matches_claim(write.transaction(), &parent, task_id).await?
+    {
+        PersonRequestRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .close_batch(task_id)
+            .await?;
+        return Ok(None);
+    }
+    Ok(Some(parent))
 }
 
 async fn prepare_batch(

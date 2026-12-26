@@ -1240,7 +1240,7 @@ pub async fn delete_task(
         return Err(TaskError::NotFound);
     }
     let deleted_reason = message!(messages, "core-offer-reason-deleted").english();
-    end_offers(write, caller, &task, ("task_deleted", &deleted_reason))
+    let offers = end_offers(write, caller, &task, ("task_deleted", &deleted_reason))
         .await
         .map_err(anyhow::Error::from)?;
     let deletion = RecordDeletion::builder()
@@ -1249,6 +1249,7 @@ pub async fn delete_task(
         .id(task.id)
         .at_millis(write.now_millis()?)
         .target(DeletedRecord::Task)
+        .offers(offers)
         .build();
     let mut changed = TaskVerdictRepository::builder()
         .connection(write.transaction())
@@ -1297,9 +1298,14 @@ pub(super) async fn replay_task_deletion(
     if task.is_some_and(|task| {
         task.tenant_id == deletion.tenant_id && task.space_id == deletion.space_id
     }) {
-        replay_end_offers(tx, deletion.id, stored_time(deletion.at_millis)?.to_utc())
-            .await
-            .map_err(anyhow::Error::from)?;
+        replay_end_offers(
+            tx,
+            deletion.id,
+            stored_time(deletion.at_millis)?.to_utc(),
+            &deletion.offers,
+        )
+        .await
+        .map_err(anyhow::Error::from)?;
         delete_task_source(tx, entitlements, deletion).await?;
     }
     Ok(())
@@ -2227,11 +2233,11 @@ async fn read_full_task(
         .await?;
     let open_result = open_result_for_done(tx, &task).await?;
     let latest_offer = latest_task_offer(tx, &task, db_now).await?;
-    let refs = FullTaskRequestRefs {
-        holding: &holding,
-        open_result: open_result.as_ref(),
-        latest_offer: latest_offer.as_ref(),
-    };
+    let refs = FullTaskRequestRefs::builder()
+        .holding(holding.as_slice())
+        .open_result(open_result.as_ref())
+        .latest_offer(latest_offer.as_ref())
+        .build();
     let names = full_task_names(caller, handle, &task, refs).await?;
     let space = space_identity(tx, &task.space_id.to_string()).await?;
     let files = completed_agent_files(tx, caller, &task).await?;
@@ -2507,6 +2513,8 @@ fn build_task_offer(
     }))
 }
 
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 struct FullTaskRequestRefs<'a> {
     holding: &'a [space_person_request::Model],
     latest_offer: Option<&'a space_person_request::Model>,

@@ -168,9 +168,9 @@ async fn two_agents_propose(
     lapse_claims(&state, &clock).await?;
     claim(&state, second, &task).await?;
     let added = submit(second, added).await?;
-    assert_eq!(
-        added.person_request.details.id,
-        first.person_request.details.id
+    assert_ne!(
+        added.person_request.details.id, first.person_request.details.id,
+        "a new claim opens its own batch so the former holder cannot withdraw it"
     );
     Ok((first, added))
 }

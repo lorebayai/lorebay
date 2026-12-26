@@ -25,6 +25,7 @@ use super::person_request_withdraw::apply_withdrawal;
 use super::person_requests::{
     is_asking_agent, person_request_result, project_request_result, unknown_request,
 };
+use super::record_deletion::DeletedOfferOutcome;
 use super::request_arrivals::queue_withdrawal;
 use super::request_arrivals_format::request_name as quoted_name;
 use super::request_ask::{approval_page, clean_optional, invalid, person_in_cli, unapprovable};
@@ -982,13 +983,28 @@ async fn take_back_task_request_holds(
     Ok(())
 }
 
+/// Returns whether `task_id` currently has any pending offer request.
+pub(super) async fn has_open_offers(
+    tx: &DatabaseTransaction,
+    task_id: Uuid,
+) -> Result<bool, PersonRequestError> {
+    let rows = PersonRequestRepository::builder()
+        .connection(tx)
+        .build()
+        .pending_task(task_id, i64::MAX, false)
+        .await?;
+    Ok(rows
+        .iter()
+        .any(|row| row.take_option_id.is_some() && row.status == "pending"))
+}
+
 /// Withdraws open offers on `task` after settling due answers and taking back held ones.
 pub(super) async fn end_offers(
     write: &mut Write<'_>,
     caller: &Caller,
     task: &space_task::Model,
     (cause, reason): (&str, &str),
-) -> Result<(), PersonRequestError> {
+) -> Result<Vec<DeletedOfferOutcome>, PersonRequestError> {
     let now = stored_time(write.now_millis()?)?.with_timezone(&Utc);
     let mut rows = PersonRequestRepository::builder()
         .connection(write.transaction())
@@ -997,12 +1013,36 @@ pub(super) async fn end_offers(
         .await?;
     rows.retain(|row| row.take_option_id.is_some() && row.status == "pending");
     if rows.is_empty() {
-        return Ok(());
+        return Ok(Vec::new());
     }
     take_back_task_request_holds(write, &mut rows, |_| Some(now)).await?;
+    let mut outcomes = Vec::with_capacity(rows.len());
+    for row in &rows {
+        if row.status == "resolved"
+            && let (Some(holder_person_id), Some(decided_at), Some(decision_id)) =
+                (row.decided_by, row.decided_at, row.decision_id)
+        {
+            outcomes.push(DeletedOfferOutcome::Settled {
+                request_id: row.id,
+                holder_person_id,
+                option_id: row.resolution_option_id,
+                decided_at_millis: decided_at.timestamp_millis(),
+                decision_id,
+            });
+        }
+    }
     rows.retain(|row| row.status == "pending");
     if rows.is_empty() {
-        return Ok(());
+        return Ok(outcomes);
+    }
+    let actor_person_id = stored_id(caller.person_id());
+    for row in &rows {
+        outcomes.push(DeletedOfferOutcome::Withdrawn {
+            request_id: row.id,
+            actor_person_id,
+            decided_at_millis: now.timestamp_millis(),
+            reason: Some(reason.to_owned()),
+        });
     }
     let times = HashMap::from([(task.id, now)]);
     let actor = Some(caller.person_id());
@@ -1013,7 +1053,8 @@ pub(super) async fn end_offers(
         &times,
         (cause, Some(reason)),
     )
-    .await
+    .await?;
+    Ok(outcomes)
 }
 
 /// Withdraws offers without recording a task ending; used by passing-on when the offerer is next.
@@ -1031,13 +1072,12 @@ pub(super) async fn withdraw_offer_rows(
     let repo = PersonRequestRepository::builder()
         .connection(write.transaction())
         .build();
-    let mut by_reason: BTreeMap<String, Vec<Uuid>> = BTreeMap::new();
+    let mut by_reason: BTreeMap<&str, Vec<Uuid>> = BTreeMap::new();
     for (row, reason) in &rows {
-        by_reason.entry(reason.clone()).or_default().push(row.id);
+        by_reason.entry(reason.as_str()).or_default().push(row.id);
     }
-    for (reason, ids) in &by_reason {
-        repo.withdraw(ids, None, at, (cause, Some(reason))).await?;
-    }
+    repo.withdraw_with_reasons(&by_reason, None, at, cause)
+        .await?;
     for (mut withdrawn, reason) in rows {
         queue_withdrawal(write, &withdrawn, now.fixed_offset());
         withdrawn.status = "withdrawn".into();
@@ -1056,13 +1096,17 @@ pub(super) async fn withdraw_offer_rows(
     Ok(())
 }
 
-/// Settles or takes back picks and withdraws pending offers on a replayed task deletion without
-/// emitting duplicate live notices.
+/// Applies recorded live offer outcomes on task deletion replay, falling back to deadline
+/// resolution for older deletion records that predate recorded outcomes.
 pub(super) async fn replay_end_offers(
     tx: &DatabaseTransaction,
     task_id: Uuid,
     at: DateTime<Utc>,
+    recorded: &[DeletedOfferOutcome],
 ) -> Result<(), PersonRequestError> {
+    if !recorded.is_empty() {
+        return apply_recorded_offer_outcomes(tx, at, recorded).await;
+    }
     let rows = PersonRequestRepository::builder()
         .connection(tx)
         .build()
@@ -1115,6 +1159,127 @@ pub(super) async fn replay_end_offers(
                 at.timestamp_millis(),
                 ("task_deleted", Some(&reason)),
             )
+            .await?;
+    }
+    Ok(())
+}
+
+async fn apply_recorded_offer_outcomes(
+    tx: &DatabaseTransaction,
+    at: DateTime<Utc>,
+    recorded: &[DeletedOfferOutcome],
+) -> Result<(), PersonRequestError> {
+    let req_ids: Vec<_> = recorded
+        .iter()
+        .map(|outcome| match outcome {
+            DeletedOfferOutcome::Settled { request_id, .. }
+            | DeletedOfferOutcome::Withdrawn { request_id, .. } => *request_id,
+        })
+        .collect();
+    let req_repo = PersonRequestRepository::builder().connection(tx).build();
+    let hold_repo = RequestHoldRepository::builder().connection(tx).build();
+    let mut rows: HashMap<_, _> = req_repo
+        .locked_ids(&req_ids)
+        .await?
+        .into_iter()
+        .map(|row| (row.id, row))
+        .collect();
+    let mut holds = hold_repo.active_for_requests(&req_ids).await?;
+    for outcome in recorded {
+        match outcome {
+            DeletedOfferOutcome::Settled {
+                request_id,
+                holder_person_id,
+                option_id,
+                decided_at_millis,
+                decision_id,
+            } => {
+                let Some(row) = rows.remove(request_id).filter(|r| r.status == "pending") else {
+                    continue;
+                };
+                let ids = (
+                    *holder_person_id,
+                    *option_id,
+                    *decided_at_millis,
+                    *decision_id,
+                );
+                let hold = holds.remove(request_id).filter(|h| h.kind == "pick");
+                apply_recorded_settled(&req_repo, &hold_repo, row, hold, (at, ids)).await?;
+            }
+            DeletedOfferOutcome::Withdrawn {
+                request_id,
+                actor_person_id,
+                decided_at_millis,
+                reason,
+            } => {
+                let hold = holds.remove(request_id).filter(|h| h.kind == "pick");
+                let info = (
+                    *request_id,
+                    *actor_person_id,
+                    *decided_at_millis,
+                    reason.as_deref(),
+                );
+                apply_recorded_withdrawn(&req_repo, &hold_repo, hold, at, info).await?;
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn apply_recorded_withdrawn(
+    req_repo: &PersonRequestRepository<'_, DatabaseTransaction>,
+    hold_repo: &RequestHoldRepository<'_, DatabaseTransaction>,
+    hold: Option<space_request_hold::Model>,
+    at: DateTime<Utc>,
+    (request_id, actor_person_id, decided_at_millis, reason): (
+        Uuid,
+        Option<Uuid>,
+        i64,
+        Option<&str>,
+    ),
+) -> Result<(), PersonRequestError> {
+    if let Some(mut hold) = hold {
+        hold.state = "taken_back".into();
+        hold.updated_at = at.fixed_offset();
+        hold_repo
+            .update(hold.into_active_model().reset_all())
+            .await?;
+    }
+    req_repo
+        .withdraw(
+            &[request_id],
+            actor_person_id,
+            decided_at_millis,
+            ("task_deleted", reason),
+        )
+        .await?;
+    Ok(())
+}
+
+async fn apply_recorded_settled(
+    req_repo: &PersonRequestRepository<'_, DatabaseTransaction>,
+    hold_repo: &RequestHoldRepository<'_, DatabaseTransaction>,
+    mut row: space_person_request::Model,
+    hold: Option<space_request_hold::Model>,
+    (at, (holder, option_id, decided_at_millis, decision_id)): (
+        DateTime<Utc>,
+        (Uuid, Option<Uuid>, i64, Uuid),
+    ),
+) -> Result<(), PersonRequestError> {
+    row.status = "resolved".into();
+    row.decided_by = Some(holder);
+    row.decided_at = Some(stored_time(decided_at_millis)?);
+    row.decided_channel = Some("web".into());
+    row.decision_id = Some(decision_id);
+    row.resolution_decision = Some("answer_request".into());
+    row.resolution_option_id = option_id;
+    row.open_task_id = None;
+    req_repo.update(row.into_active_model().reset_all()).await?;
+    if let Some(mut hold) = hold {
+        hold.state = "settled".into();
+        hold.updated_at = at.fixed_offset();
+        hold_repo
+            .update(hold.into_active_model().reset_all())
             .await?;
     }
     Ok(())

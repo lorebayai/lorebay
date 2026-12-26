@@ -270,13 +270,16 @@ pub(crate) async fn pass_ineligible_requests(
         if let Some(hold) = holds.remove(&row.id).filter(|hold| hold.kind == "pick") {
             settle_or_take_back_hold(write, &mut row, now, HoldAction::TakeBack, hold).await?;
         }
-        // A task can be shared by several requests and reconciliation sees prior settlements.
-        super::task_leases::reconcile_request(write, &row).await?;
-        if row.status != "pending" {
-            continue;
+        if row.take_option_id.is_some() {
+            if row.status == "pending" && waiter == Some(row.requested_by) {
+                returned_offers.push(row);
+                continue;
+            }
+        } else {
+            // A task can be shared by several requests and reconciliation sees prior settlements.
+            super::task_leases::reconcile_request(write, &row).await?;
         }
-        if row.take_option_id.is_some() && waiter == Some(row.requested_by) {
-            returned_offers.push(row);
+        if row.status != "pending" {
             continue;
         }
         let assignment = assignment_model(row.tenant_id, row.id, from, to, cause)?;
