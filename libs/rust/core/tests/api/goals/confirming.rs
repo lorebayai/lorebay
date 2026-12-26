@@ -1365,7 +1365,7 @@ async fn unattended_run_cannot_confirm_or_defer_goal() {
         assert_refused(
             res,
             "request.relay_not_allowed",
-            "Decide in Lorebay; this sign-in cannot relay.",
+            "G-1 isn't confirmed yet. An unattended run can't relay",
         );
         let rev = relay_preview_rev(&r.state, &r.juno).await;
         let confirm = GoalConfirm {
@@ -1379,7 +1379,7 @@ async fn unattended_run_cannot_confirm_or_defer_goal() {
         assert_refused(
             res,
             "request.relay_not_allowed",
-            "Decide in Lorebay; this sign-in cannot relay.",
+            "G-1 isn't confirmed yet. An unattended run can't relay",
         );
         let ny = GoalNotYetAnswer {
             request: None,
@@ -1393,7 +1393,7 @@ async fn unattended_run_cannot_confirm_or_defer_goal() {
         assert_refused(
             res,
             "request.relay_not_allowed",
-            "Decide in Lorebay; this sign-in cannot relay.",
+            "G-1 isn't answered yet. An unattended run can't relay",
         );
     })
     .await;

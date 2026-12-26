@@ -208,8 +208,8 @@ pub(super) async fn relay_gate(
 pub(super) async fn relay_gate_at(
     (state, tx): (&LibraryState, &DatabaseTransaction),
     caller: &Caller,
-    _target: RelayTarget<'_>,
-    (has_quote, _act): (bool, RelayAct),
+    target: RelayTarget<'_>,
+    (has_quote, act): (bool, RelayAct),
 ) -> Result<Option<RelaySignIn>, PersonRequestError> {
     if !caller.is_agent() {
         if has_quote {
@@ -227,7 +227,18 @@ pub(super) async fn relay_gate_at(
     if !sign_in.unattended && !sign_in.posts {
         return Ok(Some(sign_in));
     }
-    Err(shared_relay_refusal())
+    if !sign_in.unattended {
+        return Err(shared_relay_refusal());
+    }
+    let words = refusal_words_at((state, tx), caller, target, act).await?;
+    Err(PersonRequestError::RelayNotAllowed(agent_only(format!(
+        "{} An unattended run can't relay {}'s decisions, so {} {}{}.",
+        words.prefix,
+        words.person,
+        words.person,
+        act.does(target),
+        words.at()
+    ))))
 }
 
 pub(super) fn shared_relay_refusal() -> PersonRequestError {

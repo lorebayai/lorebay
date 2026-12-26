@@ -352,7 +352,10 @@ async fn unattended_run_never_relays_or_reads_personal_context() {
     let refused = call_error(server, &tokens, "decline_knowledge", arguments).await;
     assert_eq!(refused["code"], "request.relay_not_allowed");
     let detail = refused["detail"].as_str().unwrap();
-    assert_eq!(detail, "Decide in Lorebay; this sign-in cannot relay.");
+    assert!(
+        detail.contains("An unattended run can't relay alice's decisions"),
+        "{detail}"
+    );
     let arguments = json!({"space_id": space});
     let refused = call_error(server, &tokens, "get_personal_context", arguments).await;
     assert_eq!(refused["code"], "agent_sign_in.audience_not_allowed");
@@ -646,4 +649,112 @@ async fn add_run_stops_with_account_and_returns() {
     let team_after = fixture.post_run("team", &team_cli).await;
     assert_problem(team_after, StatusCode::UNAUTHORIZED, "cli_sign_in.ended").await;
     fixture.server.stop().await;
+}
+
+async fn run_question(server: &Server, tokens: &Value, task: Option<&Value>) -> Value {
+    let to = person_id(server, tokens, TEST_USERNAME).await;
+    let mut args = json!({"space_id":server.space_id(),"to":to,
+        "question":"Which lane?","wait":task.is_some()});
+    if let Some(task) = task {
+        args["task_id"] = task["task_id"].clone();
+    }
+    call(server, tokens, "ask_question", args).await
+}
+
+#[tokio::test]
+async fn unattended_request_reads_keep_own_question_and_answer() {
+    let sponsor = sponsor().await;
+    let server = &sponsor.server;
+    let tokens = exchanged(server, &sponsor.client, &add_run(&sponsor).await).await;
+    let question = run_question(server, &tokens, None).await;
+    let id = question["id"].as_str().unwrap();
+    let path = format!("{}/requests/{id}", namespace_space_path("team"));
+    let args = json!({"space_id":server.space_id()});
+    let listed = call(server, &tokens, "list_requests", args.clone()).await;
+    assert_eq!(listed["items"][0]["key"], question["key"]);
+    assert_eq!(listed["items"][0]["words"]["question"], "Which lane?");
+    let web = list_page(server, &tokens, &namespace_space_path("team/requests"), &[]).await;
+    assert_eq!(web["items"], listed["items"]);
+    let read = call(server, &tokens, "get_request", json!({"request_id":id})).await;
+    assert_eq!(read["words"]["question"], "Which lane?");
+    assert_eq!(
+        list_page(server, &tokens, &path, &[]).await["key"],
+        question["key"]
+    );
+    let answered = request(
+        server,
+        &sponsor.alice,
+        Method::POST,
+        &format!("{path}/answer"),
+        json!({"text":"Use north lane"}),
+    )
+    .await;
+    assert_eq!(answered.status(), StatusCode::OK);
+    for route in [path, namespace_path(&format!("/requests/{id}"))] {
+        let answer = list_page(server, &tokens, &route, &[]).await;
+        assert_eq!(answer["words"]["question"], "Which lane?");
+        assert!(answer.to_string().contains("Use north lane"), "{answer}");
+        assert!(answer["receipts"]["picked_up_at"].is_string(), "{answer}");
+    }
+    let answer = call(server, &tokens, "get_request", json!({"request_id":id})).await;
+    assert!(answer.to_string().contains("Use north lane"), "{answer}");
+    let mut args = args;
+    args["status"] = json!("resolved");
+    let answered = call(server, &tokens, "list_requests", args).await;
+    assert_eq!(answered["items"][0]["id"], question["id"]);
+    assert!(
+        answered.to_string().contains("Use north lane"),
+        "{answered}"
+    );
+    sponsor.server.stop().await;
+}
+
+#[tokio::test]
+async fn unattended_task_reads_keep_own_waiting_request() {
+    let sponsor = sponsor().await;
+    let server = &sponsor.server;
+    let tokens = exchanged(server, &sponsor.client, &add_run(&sponsor).await).await;
+    let task = crate::tasks::helpers::create(server, &tokens, "team", "Route planning").await;
+    let question = run_question(server, &tokens, Some(&task)).await;
+    let args = json!({"task_id":task["task_id"]});
+    let read = call(server, &tokens, "get_task", args).await;
+    assert_eq!(read["waiting_requests"][0]["key"], question["key"]);
+    let path = format!(
+        "{}/{}",
+        namespace_space_path("team/tasks"),
+        task["task_id"].as_str().unwrap()
+    );
+    let web = list_page(server, &tokens, &path, &[]).await;
+    assert_eq!(web["waiting_requests"], read["waiting_requests"]);
+    let listed = call(
+        server,
+        &tokens,
+        "list_tasks",
+        json!({"space_id":server.space_id()}),
+    )
+    .await;
+    assert_eq!(
+        listed["items"][0]["waiting_request"]["key"],
+        question["key"]
+    );
+    for path in [namespace_space_path("team/tasks"), namespace_path("/tasks")] {
+        let listed = list_page(server, &tokens, &path, &[]).await;
+        assert_eq!(
+            listed["items"][0]["waiting_request"]["key"],
+            question["key"]
+        );
+    }
+    sponsor.server.stop().await;
+}
+
+#[tokio::test]
+async fn unattended_search_finds_own_request() {
+    let sponsor = sponsor().await;
+    let server = &sponsor.server;
+    let tokens = exchanged(server, &sponsor.client, &add_run(&sponsor).await).await;
+    let question = run_question(server, &tokens, None).await;
+    let q = question["key"].as_str().unwrap();
+    let found = list_page(server, &tokens, &namespace_path("/search"), &[("q", q)]).await;
+    assert_eq!(found["groups"][0]["items"][0]["id"], question["id"]);
+    sponsor.server.stop().await;
 }
