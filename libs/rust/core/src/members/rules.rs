@@ -1,4 +1,4 @@
-use lorebay_messages::Message;
+use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_storage::{PurgeClass, Scope, ScopeKind};
 use lorebay_types::{CursorBinding, SortKey, now_millis, sha256_hex};
 use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, Set};
@@ -29,6 +29,7 @@ use crate::domain::{
 };
 use crate::entity::{member, space, space_person};
 use crate::events::ALREADY_VIEWER;
+use crate::messages;
 use crate::operation::object_refs;
 use crate::repository::{
     GroupedPersonRecord, GroupedRosterAfter, GroupedRosterQuery, MemberRemovalActor,
@@ -77,20 +78,33 @@ pub struct MemberRemovalPreview {
 
 impl MemberRemovalPreview {
     /// What a removal says before its effects.
-    pub fn departure_lines(&self) -> [String; 2] {
+    pub fn departure_lines(&self) -> [Message; 2] {
         let (person, space) = (&self.person_name, &self.space_name);
         [
-            format!("{person} loses access to {space} now."),
-            format!("{person}'s work stays marked as theirs."),
+            message!(
+                messages,
+                "core-validation-failed-member-removal-access",
+                person = MessageValue::Text(person.clone()),
+                space = MessageValue::Text(space.clone())
+            ),
+            message!(
+                messages,
+                "core-validation-failed-member-removal-work",
+                person = MessageValue::Text(person.clone())
+            ),
         ]
     }
 
     /// What leaving a space says before its effects.
-    pub fn leave_lines(&self) -> [String; 2] {
+    pub fn leave_lines(&self) -> [Message; 2] {
         let space = &self.space_name;
         [
-            format!("You lose access to {space} now."),
-            "Your work stays marked as yours.".to_owned(),
+            message!(
+                messages,
+                "core-validation-failed-member-leave-access",
+                space = MessageValue::Text(space.clone())
+            ),
+            message!(messages, "core-validation-failed-member-leave-work"),
         ]
     }
 }
@@ -141,35 +155,35 @@ pub enum SpaceMemberError {
     Access(#[from] SpaceAccessError),
     #[error(transparent)]
     Caller(#[from] CallerError),
-    #[error("Confirm leaving this space.")]
+    #[error("{}", self.message().english())]
     ConfirmLeavePreview(Box<MemberRemovalPreview>),
-    #[error("Confirm this member removal.")]
+    #[error("{}", self.message().english())]
     ConfirmPreview(Box<MemberRemovalPreview>),
-    #[error("Confirm making this person a Viewer.")]
+    #[error("{}", self.message().english())]
     ConfirmViewerPreview(Box<MemberRemovalPreview>),
     #[error(transparent)]
     Database(#[from] DbErr),
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
-    #[error("Invalid cursor")]
+    #[error("{}", self.message().english())]
     InvalidCursor,
-    #[error("{detail}")]
+    #[error("{}", detail.english())]
     InvalidInput {
         field: &'static str,
         code: &'static str,
-        detail: &'static str,
+        detail: Message,
     },
     #[error(transparent)]
     InvalidPageSize(#[from] PageSizeError),
-    #[error("Confirm joining as an Owner.")]
+    #[error("{}", self.message().english())]
     JoinPreview { space_name: String },
-    #[error("Make someone else Owner first.")]
+    #[error("{}", self.message().english())]
     LastOwner,
-    #[error("Space member not found")]
+    #[error("{}", self.message().english())]
     NotFound,
-    #[error("Only an Owner or Admin can add {person} back to {space}.")]
+    #[error("{}", self.message().english())]
     RemovedByLead { person: String, space: String },
-    #[error("User not found")]
+    #[error("{}", self.message().english())]
     UserNotFound,
 }
 
@@ -199,16 +213,29 @@ impl SpaceMemberError {
             Self::Caller(error) => error.message(),
             Self::Database(_) | Self::Internal(_) => Message::default(),
             Self::InvalidPageSize(error) => error.message(),
-            Self::ConfirmLeavePreview(_)
-            | Self::ConfirmPreview(_)
-            | Self::ConfirmViewerPreview(_)
-            | Self::InvalidCursor
-            | Self::InvalidInput { .. }
-            | Self::JoinPreview { .. }
-            | Self::LastOwner
-            | Self::NotFound
-            | Self::RemovedByLead { .. }
-            | Self::UserNotFound => self.to_string().into(),
+            Self::ConfirmLeavePreview(_) => {
+                message!(messages, "core-validation-failed-member-leave-confirm")
+            }
+            Self::ConfirmPreview(_) => {
+                message!(messages, "core-validation-failed-member-removal-confirm")
+            }
+            Self::ConfirmViewerPreview(_) => {
+                message!(messages, "core-validation-failed-member-viewer-confirm")
+            }
+            Self::InvalidCursor => message!(messages, "request-invalid-query-invalid-cursor"),
+            Self::JoinPreview { .. } => {
+                message!(messages, "core-validation-failed-member-join-confirm")
+            }
+            Self::LastOwner => message!(messages, "space-last-owner"),
+            Self::NotFound => message!(messages, "core-space-not-found-member"),
+            Self::RemovedByLead { person, space } => message!(
+                messages,
+                "core-access-role-not-allowed-member-removed",
+                person = MessageValue::Text(person.clone()),
+                space = MessageValue::Text(space.clone())
+            ),
+            Self::UserNotFound => message!(messages, "member-not-in-tenant"),
+            Self::InvalidInput { detail, .. } => detail.clone(),
         }
     }
 }
@@ -1216,7 +1243,7 @@ pub(crate) fn check_agent_role_cap(
         return Err(SpaceMemberError::InvalidInput {
             field: "role",
             code: "invalid",
-            detail: "An agent's role can't exceed Contributor or its sponsor's space role.",
+            detail: message!(messages, "core-validation-failed-member-agent-role"),
         });
     }
     Ok(())
@@ -1350,7 +1377,7 @@ fn clean_host_reason(mut reason: HostReason) -> Result<HostReason, SpaceMemberEr
         return Err(SpaceMemberError::InvalidInput {
             field: "code",
             code: "invalid",
-            detail: "Reason code must be 1 to 100 portable ASCII key characters.",
+            detail: message!(messages, "core-validation-failed-host-reason-code"),
         });
     }
     TextSanitizer::new().clean(&mut reason.words, "member removal");
@@ -1362,7 +1389,7 @@ fn clean_host_reason(mut reason: HostReason) -> Result<HostReason, SpaceMemberEr
         return Err(SpaceMemberError::InvalidInput {
             field: "words",
             code: "invalid",
-            detail: "Words must be 1 to 2,000 characters without NUL bytes.",
+            detail: message!(messages, "core-validation-failed-member-words"),
         });
     }
     Ok(reason)
@@ -2145,7 +2172,7 @@ fn validate_agent_member_target(target: AgentMemberTarget<'_>) -> Result<(), Spa
             return Err(SpaceMemberError::InvalidInput {
                 field,
                 code: "invalid",
-                detail: "Send a nonblank name or ID without NUL characters.",
+                detail: message!(messages, "core-validation-failed-nonblank-reference"),
             });
         }
     }
