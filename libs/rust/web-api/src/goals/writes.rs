@@ -1,6 +1,6 @@
 use axum::Json;
 use axum::extract::State;
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use lorebay_core::{
     CallTarget, Caller, ConfirmGoalOutcome, Goal, GoalChanges, GoalCheckChange, GoalCheckKind,
@@ -19,7 +19,7 @@ use super::{BudgetRequest, GateRequest, GoalPath, TargetRequest, write_goal_once
 use crate::WebApiState;
 use crate::extract::{ApiJson, ApiPath, NamespaceCaller};
 use crate::idempotency::keyed_write;
-use crate::person_requests::WaitingApprovalResponse;
+use crate::person_requests::{WaitingApprovalResponse, is_step_up_channel};
 use crate::problems::ApiProblem;
 
 const GOAL_ROUTE: &str = "/namespaces/{namespace}/spaces/{space}/goals/{goal}";
@@ -543,10 +543,11 @@ pub(crate) async fn not_yet<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<GoalPath>,
-    key: Option<IdempotencyKey>,
+    (key, headers): (Option<IdempotencyKey>, HeaderMap),
     ApiJson(request): ApiJson<GoalNotYetRequest>,
 ) -> Result<Response, ApiProblem> {
     let action = GoalAction::NotYet(GoalNotYetAnswer {
+        from_step_up_page: is_step_up_channel(&headers),
         request: request.request,
         reason: request.reason,
         quote: request.quote,
@@ -631,9 +632,14 @@ async fn write_goal<S: WebApiState>(
             .status(status.as_u16())
             .result_ids(result_ids)
             .build();
-        Ok::<_, ApiProblem>((applied, outcome))
+        Ok::<_, GoalWriteExit>((applied, outcome))
     };
-    let applied = match write_once(state.library(), call, apply.clone()).await? {
+    let written = write_once(state.library(), call, apply.clone()).await;
+    let written = match written {
+        Ok(value) => value,
+        Err(error) => return Err(record_relay_opener(state, &caller, error).await),
+    };
+    let applied = match written {
         Written::First(applied) => applied,
         // A wait records no words, so its repeat asks again and reads them as the goal stands.
         Written::Repeated(outcome) if outcome.status == StatusCode::ACCEPTED.as_u16() => {
@@ -643,14 +649,63 @@ async fn write_goal<S: WebApiState>(
                 operation,
                 target,
             };
-            match write_once(state.library(), again, apply).await? {
-                Written::First(applied) => applied,
-                Written::Repeated(_) => Err(anyhow::anyhow!("An unkeyed write was repeated"))?,
+            match write_once(state.library(), again, apply).await {
+                Err(error) => return Err(record_relay_opener(state, &caller, error).await),
+                Ok(Written::First(applied)) => applied,
+                Ok(Written::Repeated(_)) => Err(anyhow::anyhow!("An unkeyed write was repeated"))?,
             }
         }
         Written::Repeated(outcome) => recorded_goal(state, &caller, &space, outcome).await?,
     };
+    record_cli_opener(state, &caller, &applied).await?;
     Ok(applied.into_response())
+}
+
+async fn record_cli_opener<S: WebApiState>(
+    state: &S,
+    caller: &Caller,
+    applied: &Applied,
+) -> Result<(), ApiProblem> {
+    if caller.channel == Some(lorebay_core::ActorChannel::Cli)
+        && let Applied::Waiting(wait) = applied
+        && wait.destination.is_some()
+    {
+        lorebay_core::record_step_up_opener(
+            state.library(),
+            caller,
+            Uuid::parse_str(&wait.request_id).map_err(anyhow::Error::from)?,
+            None,
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+async fn record_relay_opener<S: WebApiState>(
+    state: &S,
+    caller: &Caller,
+    error: GoalWriteExit,
+) -> ApiProblem {
+    let error = match error {
+        GoalWriteExit::Goal(error) => error,
+        GoalWriteExit::Transport(error) => return error,
+    };
+    if let GoalError::StepUpRelay {
+        request_id,
+        tool_name,
+        ..
+    } = &error
+        && let Err(opener_error) = lorebay_core::record_step_up_opener(
+            state.library(),
+            caller,
+            *request_id,
+            Some(tool_name),
+        )
+        .await
+    {
+        return opener_error.into();
+    }
+    error.into()
 }
 
 /// Reads again the goal a keyed write already answered.
@@ -705,4 +760,29 @@ async fn apply_action(
         GoalAction::Reopen => lorebay_core::reopen_goal(write, caller, space, goal).await,
     };
     Ok(Applied::Done(Box::new(changed?)))
+}
+
+enum GoalWriteExit {
+    Goal(GoalError),
+    Transport(ApiProblem),
+}
+impl From<GoalError> for GoalWriteExit {
+    fn from(error: GoalError) -> Self {
+        Self::Goal(error)
+    }
+}
+impl From<lorebay_http::IdempotencyError> for GoalWriteExit {
+    fn from(error: lorebay_http::IdempotencyError) -> Self {
+        Self::Transport(error.into())
+    }
+}
+impl From<lorebay_core::SpaceError> for GoalWriteExit {
+    fn from(error: lorebay_core::SpaceError) -> Self {
+        Self::Transport(error.into())
+    }
+}
+impl From<anyhow::Error> for GoalWriteExit {
+    fn from(error: anyhow::Error) -> Self {
+        Self::Transport(error.into())
+    }
 }

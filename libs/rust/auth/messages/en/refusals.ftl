@@ -92,3 +92,6 @@ sign-up-provider-email-unverified = Your sign-in provider didn't share a verifie
     .title = Provider email unverified
 step-up-password-mismatch = That password doesn't match. Nothing was recorded.
     .title = Password mismatch
+
+auth-validation-failed-step-up-goal-field = Omit this field when confirming a goal.
+auth-validation-failed-step-up-decision = Send `approve` or `confirm`.

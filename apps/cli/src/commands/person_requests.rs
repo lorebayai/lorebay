@@ -104,11 +104,13 @@ async fn run_rest(
             person_request,
             yes,
             quote,
+            no_wait,
         } => {
             confirm_asked(
                 store,
                 (space.as_deref(), &person_request),
                 (yes, quote.as_deref(), mode),
+                no_wait,
             )
             .await
         }
@@ -271,9 +273,10 @@ async fn confirm_asked(
     store: &Store,
     (space, person_request): (Option<&str>, &str),
     (yes, quote, mode): (bool, Option<&str>, OutputMode),
+    no_wait: bool,
 ) -> Result<Outcome> {
     let (space, goal, id) = asked_goal(store, space, person_request).await?;
-    goals::confirm((&space, &goal), Some(&id), (yes, quote, mode)).await
+    goals::confirm((&space, &goal), Some(&id), (yes, quote, mode, no_wait)).await
 }
 
 async fn answer_not_yet(
@@ -880,6 +883,18 @@ pub(super) async fn hand_off_step_up(
     wait_in_browser(session, waiting_body, (line, watched), no_wait).await
 }
 
+pub(super) async fn hand_off_goal_step_up(
+    session: &Session,
+    body: Value,
+    no_wait: bool,
+) -> Result<Outcome> {
+    let line = body["detail"]
+        .as_str()
+        .ok_or_else(invalid_response)?
+        .to_owned();
+    wait_in_browser(session, body, (line, Watched::Goal), no_wait).await
+}
+
 async fn wait_in_browser(
     session: &Session,
     waiting_body: Value,
@@ -910,6 +925,7 @@ async fn wait_in_browser(
 /// What a browser hand-off waits for.
 #[derive(Clone, Copy, Debug)]
 enum Watched {
+    Goal,
     Join,
     /// One change: its request stays open while another change in it is pending.
     Proposal(Uuid),
@@ -975,7 +991,24 @@ async fn poll_approval_status(
     let body = http.authorized(session, Method::GET, path, None).await?;
     match watched {
         Watched::Join => join_poll(body),
+        Watched::Goal => goal_poll(body),
         Watched::Proposal(proposal) => change_poll(body, proposal),
+    }
+}
+
+fn goal_poll(body: Value) -> Result<ApprovalPoll> {
+    match body["status"].as_str() {
+        Some("pending") => Ok(ApprovalPoll::Pending),
+        Some("resolved") => {
+            let text = receipt_line(&body, "confirm");
+            Ok(ApprovalPoll::Done(Outcome::sentence(body, text)))
+        }
+        Some("stale") => Err(Failure::local(
+            REQUEST_ALREADY_STALE,
+            "This request is already stale.",
+        )),
+        Some("withdrawn") => Err(withdrawn_while_waiting()),
+        _ => Err(invalid_response()),
     }
 }
 
@@ -1340,6 +1373,8 @@ fn request_label(request: &Value) -> Option<&str> {
 fn receipt_line(body: &Value, action: &str) -> String {
     let verb = match body["resolution"]["decision"].as_str() {
         Some("ok_agent") => "approved",
+        Some("confirm_goal") => "confirmed",
+        Some("not_yet_goal") => "answered not yet",
         Some("decline_agent") => "declined",
         Some("decline_request") if body["kind"] == "question" => "dismissed",
         _ => match action {
@@ -1371,11 +1406,11 @@ fn receipt_line(body: &Value, action: &str) -> String {
     if let (Some(by), Some(at)) = (by, at.and_then(utc_clock)) {
         line.push_str(&format!(" by {by}"));
         if let Some(channel) = channel.filter(|text| !text.is_empty()) {
-            line.push_str(&format!(" · {channel}"));
+            append_channel(&mut line, channel);
         }
         line.push_str(&format!(" · {at}"));
     }
-    if matches!(action, "answer" | "decline")
+    if (matches!(action, "answer" | "decline") || resolution["decision"] == "not_yet_goal")
         && let Some(reason) = reason.filter(|text| !text.is_empty())
     {
         line.push_str(&format!(": {reason}"));
@@ -1403,12 +1438,7 @@ fn change_receipt(body: &Value, change: &Value) -> String {
             .flatten()
             .any(|other| other["decided_at"].as_str().is_some_and(|other| other > at));
         if !decided_since && let Some(channel) = body["resolution"]["channel"].as_str() {
-            let separator = if channel.starts_with(STEP_UP_CHANNEL) {
-                " "
-            } else {
-                " · "
-            };
-            line.push_str(&format!("{separator}{channel}"));
+            append_channel(&mut line, channel);
         }
         line.push_str(&format!(" · {time}"));
     }
@@ -1416,6 +1446,15 @@ fn change_receipt(body: &Value, change: &Value) -> String {
         line.push_str(&format!(": {reason}"));
     }
     line
+}
+
+fn append_channel(line: &mut String, channel: &str) {
+    let separator = if channel.starts_with(STEP_UP_CHANNEL) {
+        " "
+    } else {
+        " · "
+    };
+    line.push_str(&format!("{separator}{channel}"));
 }
 
 fn utc_clock(timestamp: &str) -> Option<String> {

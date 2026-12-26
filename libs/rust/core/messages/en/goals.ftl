@@ -195,3 +195,7 @@ request-already-decided-goal-unnamed = Nothing new was recorded. { $request } wa
     [confirmed] confirmed
    *[not_yet] answered Not yet
 } by a person.
+
+goal-confirm-step-up-wait = { $statement }, so confirming { $goal } steps up. Review its checks and confirm at { $link }.
+goal-confirm-unclaimed = { $check } can't be passed here. Pass each claimed check once.
+goal-confirm-to-check = { $count } to check

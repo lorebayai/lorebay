@@ -1482,6 +1482,12 @@ pub enum GoalError {
     },
     #[error("{}", .0.english())]
     StateInvalid(Message),
+    #[error("{}", detail.english())]
+    StepUpRelay {
+        request_id: Uuid,
+        tool_name: String,
+        detail: Message,
+    },
     #[error(transparent)]
     Tenant(#[from] TenantError),
     #[error("{}", self.message().english())]
@@ -1529,6 +1535,7 @@ impl GoalError {
             | Self::NotReady(detail)
             | Self::Pursued(detail)
             | Self::RelayNotAllowed(detail)
+            | Self::StepUpRelay { detail, .. }
             | Self::RequestDecided(detail)
             | Self::RequestStale(detail)
             | Self::RequestWithdrawn(detail)

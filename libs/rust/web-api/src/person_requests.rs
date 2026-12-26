@@ -2114,7 +2114,7 @@ pub(crate) async fn read_namespace<S: WebApiState>(
     read_answer(state.library(), &caller, request, query.detail_view()).await
 }
 
-fn is_step_up_channel(headers: &HeaderMap) -> bool {
+pub(crate) fn is_step_up_channel(headers: &HeaderMap) -> bool {
     let mut values = headers.get_all("Lorebay-Channel").iter();
     values
         .next()

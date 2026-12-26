@@ -3097,6 +3097,7 @@ async fn relay_and_void_goal_decisions(
 ) -> (Event, Event) {
     use lorebay_core::{GoalNotYetAnswer, not_yet_goal};
     let ny = GoalNotYetAnswer {
+        from_step_up_page: false,
         request: None,
         reason: "Wait".into(),
         quote: Some("Hold on".into()),

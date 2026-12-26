@@ -49,6 +49,10 @@ const owners = [
     /^views\/spaces\/goals\/(goal-page|goals-list)\/(?!checks-tab\.)/,
     "goalPages",
   ],
+  [
+    /^views\/spaces\/requests\/step-up\/(rule-step-up|goal-step-up|step-up-shell)/,
+    "stepUp",
+  ],
   [/^views\/spaces\/([a-z]+)\//],
   [/^(views\/spaces\/|widgets\.|next\/layouts\/space)/, "spaces"],
   [/^core-roles\./, "people"],
@@ -68,6 +72,7 @@ const owners = [
   [/^next\/pages\/file-panel-error\./, "spaces"],
   [byName("file|notice-files"), "files"],
   [byName("task|use-task"), "tasks"],
+  [byName("request-step-up"), "stepUp"],
   [byName("request|focused-request|review-decision|answer-action"), "requests"],
   [/^next\/pages\/knowledge/, "library"],
   [/^next\/(actions|handlers)\/personal-context/, "knowledge"],

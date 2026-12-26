@@ -606,6 +606,7 @@ fn finding() -> TableCreateStatement {
         .col(big_integer(WordingVersion))
         .col(uuid(PersonId))
         .col(uuid_null(AgentId))
+        .col(uuid_null(EvidenceAgentId))
         .col(boolean(Independent))
         .col(boolean(SetsState))
         .col(text(Verdict))
@@ -668,6 +669,12 @@ fn finding_constraints(table: &mut TableCreateStatement) {
 
 fn finding_checks(table: &mut TableCreateStatement) {
     use SpaceGoalFinding::*;
+    table.check((
+        "space_goal_finding_evidence_agent_check",
+        Cond::any()
+            .add(Expr::col(EvidenceAgentId).is_null())
+            .add(Expr::col(AgentId).is_null()),
+    ));
     table
         .check((
             "space_goal_finding_verdict_check",

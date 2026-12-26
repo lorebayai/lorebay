@@ -1,6 +1,5 @@
 use chrono::TimeDelta;
 use lorebay_http::ApiTime;
-use lorebay_messages::message;
 use sea_orm::sea_query::{Expr, OnConflict, Order, Query};
 use sea_orm::{ColumnTrait, DatabaseTransaction, DbErr, EntityTrait, QueryFilter, Set};
 use serde::Serialize;
@@ -18,7 +17,6 @@ use super::space_access::{READ_ROLES, check_space};
 use super::stored::{require_stored_id, stored_id};
 use super::{PersonRequestError, PersonRequestStatus, RequestDecision};
 use crate::entity::{space_request_opener, space_step_up};
-use crate::messages;
 use crate::operation::object_refs;
 use crate::repository::PersonRequestRepository;
 use crate::{
@@ -72,17 +70,28 @@ pub struct CreatedStepUp {
 #[builder(field_defaults(setter(into)))]
 pub struct CreateStepUpInput<'a> {
     pub request_id: Uuid,
-    pub decision: &'a str,
-    pub proposal: &'a str,
-    pub hash: &'a str,
+    pub target: StepUpTarget<'a>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum StepUpTarget<'a> {
+    Goal,
+    Proposal { proposal: Uuid, hash: &'a str },
+}
+
+impl StepUpTarget<'_> {
+    pub fn decision(self) -> &'static str {
+        match self {
+            Self::Goal => "confirm",
+            Self::Proposal { .. } => STEP_UP_APPROVE_DECISION,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct StepUpFor<'a> {
     pub request: Uuid,
-    pub decision: &'a str,
-    pub proposal: Uuid,
-    pub hash: &'a str,
+    pub target: StepUpTarget<'a>,
 }
 
 pub fn step_up_served(settings: &LibrarySettings) -> bool {
@@ -101,6 +110,7 @@ pub fn step_up_decisions(
         .proposals
         .iter()
         .flat_map(|proposal| proposal.decisions.iter())
+        .chain(request.details.decisions.iter())
         .filter(|decision| decision.requires_step_up)
         .cloned()
         .map(|decision| StepUpDecision {
@@ -110,17 +120,25 @@ pub fn step_up_decisions(
         .collect()
 }
 
-/// Checks that `request` offers an `approve_knowledge` step-up for `proposal_id` matching `hash`.
+/// Checks that the request offers the target's decision with a step-up.
 pub fn check_step_up_target(
     settings: &LibrarySettings,
     request: &PersonRequest,
-    proposal_id: Uuid,
-    hash: &str,
+    target: StepUpTarget<'_>,
 ) -> Result<(), PersonRequestError> {
     if !step_up_served(settings) || request.details.status != PersonRequestStatus::Pending {
         return Err(PersonRequestError::NotFound);
     }
-    let proposal_id_str = proposal_id.to_string();
+    let StepUpTarget::Proposal { proposal, hash } = target else {
+        return request
+            .details
+            .decisions
+            .iter()
+            .any(|decision| decision.operation == "confirm_goal" && decision.requires_step_up)
+            .then_some(())
+            .ok_or(PersonRequestError::NotFound);
+    };
+    let proposal_id_str = proposal.to_string();
     let Some(proposal) = request
         .details
         .proposals
@@ -200,15 +218,9 @@ where
     E: From<PersonRequestError>,
     F: AsyncFnOnce(&DatabaseTransaction) -> Result<(), E>,
 {
-    if input.decision != STEP_UP_APPROVE_DECISION {
-        return Err(PersonRequestError::Validation {
-            field: "decision",
-            detail: message!(messages, "core-validation-failed-step-up-decision"),
-        }
-        .into());
+    if let StepUpTarget::Proposal { hash, .. } = input.target {
+        validate_proposal_hash(hash)?;
     }
-    let proposal_id = stored_id(input.proposal).ok_or(PersonRequestError::InvalidProposal)?;
-    validate_proposal_hash(input.hash)?;
     let request_id_str = input.request_id.to_string();
     write
         .begin_operation(
@@ -222,7 +234,7 @@ where
     let session_id = browser_session_id(caller)?;
     let (request, space) =
         read_request_in_tenant((write.handle(), write.state()), caller, &request_id_str).await?;
-    check_step_up_target(write.state().settings(), &request, proposal_id, input.hash)?;
+    check_step_up_target(write.state().settings(), &request, input.target)?;
     if let Some(space) = space {
         let authorized = check_space(write.access(), caller, &space.id, READ_ROLES)
             .await
@@ -240,7 +252,7 @@ where
         write,
         caller,
         &request.details.id,
-        (session_id, proposal_id, input.hash),
+        (session_id, input.target),
     )
     .await
     .map_err(Into::into)
@@ -250,7 +262,7 @@ async fn insert_step_up(
     write: &mut Write<'_>,
     caller: &Caller,
     request_id: &str,
-    (session_id, proposal_id, hash): (Uuid, Uuid, &str),
+    (session_id, target): (Uuid, StepUpTarget<'_>),
 ) -> Result<CreatedStepUp, PersonRequestError> {
     let row = PersonRequestRepository::builder()
         .connection(write.transaction())
@@ -262,14 +274,18 @@ async fn insert_step_up(
     let expires_at = now + TimeDelta::minutes(STEP_UP_WINDOW_MINUTES);
     let id = primary_key();
     let tenant_id = require_stored_id(&caller.tenant_id)?;
+    let (proposal_id, hash) = match target {
+        StepUpTarget::Goal => (None, None),
+        StepUpTarget::Proposal { proposal, hash } => (Some(proposal), Some(hash.to_owned())),
+    };
     space_step_up::Entity::insert(space_step_up::ActiveModel {
         id: Set(id),
         tenant_id: Set(tenant_id),
         request_id: Set(row.id),
         session_id: Set(session_id),
-        decision: Set(STEP_UP_APPROVE_DECISION.to_owned()),
+        decision: Set(target.decision().to_owned()),
         proposal_id: Set(proposal_id),
-        proposal_hash: Set(hash.to_owned()),
+        proposal_hash: Set(hash),
         expires_at: Set(expires_at.fixed_offset()),
         spent_at: Set(None),
         created_at: Set(now.fixed_offset()),
@@ -284,7 +300,7 @@ async fn insert_step_up(
     Ok(CreatedStepUp {
         step_up: StepUp {
             id: id.to_string(),
-            decision: STEP_UP_APPROVE_DECISION.to_owned(),
+            decision: target.decision().to_owned(),
             request: row.id.to_string(),
             expires_at: ApiTime(expires_at),
         },
@@ -335,13 +351,15 @@ pub(super) async fn spend_step_up(
         .from(space_step_up::Entity)
         .and_where(space_step_up::Column::SessionId.eq(session_id))
         .and_where(space_step_up::Column::RequestId.eq(target.request))
-        .and_where(space_step_up::Column::Decision.eq(target.decision))
-        .and_where(space_step_up::Column::ProposalId.eq(target.proposal))
-        .and_where(space_step_up::Column::ProposalHash.eq(target.hash))
+        .and_where(space_step_up::Column::Decision.eq(target.target.decision()))
         .and_where(space_step_up::Column::SpentAt.is_null())
         .and_where(space_step_up::Column::ExpiresAt.gt(now.fixed_offset()))
         .order_by(space_step_up::Column::CreatedAt, Order::Asc)
         .limit(1);
+    if let StepUpTarget::Proposal { proposal, hash } = target.target {
+        pick.and_where(space_step_up::Column::ProposalId.eq(proposal))
+            .and_where(space_step_up::Column::ProposalHash.eq(hash));
+    }
     let result = space_step_up::Entity::update_many()
         .col_expr(
             space_step_up::Column::SpentAt,

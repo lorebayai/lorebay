@@ -75,6 +75,10 @@ export function TargetLink({
 }
 
 export function Provenance({
+  words = {
+    forPerson: (name: string) => `for ${name}`,
+    openedFrom: (from: string) => `Opened from ${from}`,
+  },
   request,
   showOpening,
   openingLine,
@@ -86,6 +90,10 @@ export function Provenance({
     StepUpRequest | StepUpQuestion,
     "asker" | "age" | "openedFrom" | "requestKey" | "target"
   >;
+  words?: {
+    forPerson: (name: string) => string;
+    openedFrom: (from: string) => string;
+  };
   showOpening?: boolean;
   openingLine?: string;
   showRequestKey?: boolean;
@@ -110,7 +118,9 @@ export function Provenance({
               <strong>{asker.name}</strong>
             </>
           )}
-          {asker.kind === "agent" && <span>for {asker.sponsor}</span>}
+          {asker.kind === "agent" && (
+            <span>{words.forPerson(asker.sponsor)}</span>
+          )}
         </span>
         {age && (
           <span className={css.age}>
@@ -123,7 +133,7 @@ export function Provenance({
         {showOpening &&
           (openingLine
             ? `${openingLine} · `
-            : openedFrom && `Opened from ${openedFrom} · `)}
+            : openedFrom && `${words.openedFrom(openedFrom)} · `)}
         {target.space && target.space !== target.title && `${target.space} · `}
         <TargetLink
           target={target}

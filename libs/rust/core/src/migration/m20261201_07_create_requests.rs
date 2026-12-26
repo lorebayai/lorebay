@@ -1892,15 +1892,16 @@ async fn create_step_up(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
         .col(uuid(S::RequestId))
         .col(uuid(S::SessionId))
         .col(text(S::Decision))
-        .col(uuid(S::ProposalId))
-        .col(text(S::ProposalHash))
+        .col(uuid_null(S::ProposalId))
+        .col(text_null(S::ProposalHash))
         .col(timestamp_with_time_zone(S::ExpiresAt))
         .col(timestamp_with_time_zone_null(S::SpentAt))
         .col(timestamp_with_time_zone(S::CreatedAt))
         .check((
             "space_step_up_decision_check",
-            Expr::col(S::Decision).is_in(["approve"]),
+            Expr::col(S::Decision).is_in(["approve", "confirm"]),
         ))
+        .check(("space_step_up_proposal_check", step_up_target_check()))
         .check((
             "space_step_up_proposal_hash_check",
             length(S::ProposalHash).between(1, 256),
@@ -1929,6 +1930,23 @@ async fn create_step_up(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
         .to_owned();
     manager.create_table(table).await?;
     create_step_up_indexes(manager).await
+}
+
+fn step_up_target_check() -> Cond {
+    use SpaceStepUp as S;
+    Cond::any()
+        .add(
+            Cond::all()
+                .add(Expr::col(S::Decision).eq("approve"))
+                .add(Expr::col(S::ProposalId).is_not_null())
+                .add(Expr::col(S::ProposalHash).is_not_null()),
+        )
+        .add(
+            Cond::all()
+                .add(Expr::col(S::Decision).eq("confirm"))
+                .add(Expr::col(S::ProposalId).is_null())
+                .add(Expr::col(S::ProposalHash).is_null()),
+        )
 }
 
 async fn create_step_up_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {

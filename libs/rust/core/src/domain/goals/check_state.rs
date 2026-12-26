@@ -85,7 +85,13 @@ impl Board {
             .for_versions(&wordings)
             .await?;
         let reopened = reopened_versions(tx, row.id, checks).await?;
-        let agents: Vec<_> = shown().filter_map(|finding| finding.agent_id).collect();
+        let agents: Vec<_> = shown()
+            .flat_map(|finding| {
+                [finding.agent_id, finding.evidence_agent_id]
+                    .into_iter()
+                    .flatten()
+            })
+            .collect();
         let tenant = row.tenant_id.to_string();
         let agents = named_agents(
             (tx, state),
@@ -190,7 +196,12 @@ impl Board {
                 let setter = self.setter(finding)?;
                 let author = self.author(setter, names)?;
                 let checker = self.checker(setter, names)?;
-                state_words(setter, self.worded(setter)?, (&author, &checker))?
+                state_words(
+                    setter,
+                    self.worded(setter)?,
+                    (&author, &checker),
+                    self.evidence_agent_name(setter)?,
+                )?
             }
             None => match &check.reset {
                 Some(reset) => reset.clone(),
@@ -204,6 +215,15 @@ impl Board {
             .map(|finding| self.finding(finding, names))
             .collect::<Result<_, _>>()?;
         Ok(())
+    }
+
+    fn evidence_agent_name(
+        &self,
+        row: &space_goal_finding::Model,
+    ) -> Result<Option<&str>, GoalError> {
+        row.evidence_agent_id
+            .map(|id| self.agent(id).map(|agent| agent.name.as_str()))
+            .transpose()
     }
 
     pub(super) fn finding(
@@ -230,11 +250,21 @@ impl Board {
                 sponsor: None,
             },
         };
+        let evidence_by = row
+            .evidence_agent_id
+            .map(|id| {
+                self.agent(id).map(|agent| PersonRef {
+                    id,
+                    name: agent.name.clone(),
+                })
+            })
+            .transpose()?
+            .unwrap_or_else(|| source.by.clone());
         let evidence = has_evidence(row).then(|| GoalEvidence {
             link: row.evidence_link.clone(),
             note: row.evidence_note.clone(),
             file: None,
-            by: source.by.clone(),
+            by: evidence_by,
             at: api_time(row.created_at),
         });
         Ok(GoalFinding {
@@ -305,7 +335,12 @@ impl Board {
             let day = format_month_day(row.created_at);
             format!("{author} reports {value} {unit} · {day}")
         } else {
-            state_words(row, worded, (&author, &self.checker(row, names)?))?
+            state_words(
+                row,
+                worded,
+                (&author, &self.checker(row, names)?),
+                self.evidence_agent_name(row)?,
+            )?
         })
     }
 
@@ -499,10 +534,15 @@ fn state_words(
     finding: &space_goal_finding::Model,
     worded: &space_goal_term_check::Model,
     (author, checker): (&str, &str),
+    evidence_agent: Option<&str>,
 ) -> Result<String, GoalError> {
     let failed = finding.verdict == FAILED;
     let checked = finding.independent && has_evidence(finding);
     let day = format_month_day(finding.created_at);
+    let day = evidence_agent.map_or_else(
+        || day.clone(),
+        |agent| format!("{day} · {agent}'s evidence"),
+    );
     if let Some((value, unit)) = finding.reading_value.zip(finding.reading_unit.as_ref()) {
         let reading = format!("{value} {unit} · {}", target_words(worded)?);
         return Ok(if checked {

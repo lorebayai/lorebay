@@ -18,6 +18,7 @@ import shell from "./shell.json";
 import spaceManage from "./space-manage.json";
 import spaceOverview from "./space-overview.json";
 import spaces from "./spaces.json";
+import stepUp from "./step-up.json";
 import tasks from "./tasks.json";
 
 export default {
@@ -41,5 +42,6 @@ export default {
   spaceManage,
   spaceOverview,
   spaces,
+  stepUp,
   tasks,
 };

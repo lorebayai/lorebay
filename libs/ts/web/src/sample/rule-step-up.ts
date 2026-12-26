@@ -59,6 +59,7 @@ export const sampleSecondRuleOpenChange: RuleStepUpOpenChange = {
 };
 
 const baseModel: RuleStepUpModel = {
+  kind: "rule",
   token: "abcd2345",
   namespaceId: "01950000-0000-7000-8000-000000000001",
   namespaceSlug: world.org.slug,

@@ -808,3 +808,295 @@ async fn step_up_refuses_stale_hash_without_consuming_request_link() {
     assert_eq!(fresh.status(), StatusCode::CREATED);
     team.server.stop().await;
 }
+
+async fn claimed_goal(team: &RuleTeam, title: &str) -> Value {
+    let path = format!("{}/goals", namespace_space_path("team"));
+    let goal = body(request(&team.server, &team.sam, Method::POST, &path, json!({"title":title,"outcome":title,"due":"2099-12-31","checks":[{"wording":"The release is usable"}]})).await, StatusCode::CREATED).await;
+    call(
+        &team.server,
+        &team.juno,
+        "pursue_goal",
+        json!({"goal_id":goal["id"]}),
+    )
+    .await;
+    call(&team.server, &team.juno, "add_finding", json!({"goal_id":goal["id"],"check_id":goal["terms"]["checks"][0]["id"],"verdict":"pass","evidence":"https://ci.example.com/runs/1"})).await;
+    let goal = list_page(
+        &team.server,
+        &team.sam,
+        &format!("{path}/{}", goal["id"].as_str().unwrap()),
+        &[],
+    )
+    .await;
+    read(
+        &team.server,
+        &team.sam,
+        goal["waiting"][0]["request"]["id"].as_str().unwrap(),
+    )
+    .await
+}
+
+fn confirm_goal_path(req: &Value) -> String {
+    format!(
+        "{}/goals/{}/confirm",
+        namespace_space_path("team"),
+        req["target"]["id"].as_str().unwrap()
+    )
+}
+
+fn goal_step_up_body(req: &Value, password: Option<&str>) -> Value {
+    let mut payload = json!({"request":req["id"],"decision":"confirm"});
+    if let Some(password) = password {
+        payload["password"] = json!(password);
+    }
+    payload
+}
+
+async fn confirm_claimed_goal(team: &RuleTeam, web: &Value, req: &Value) {
+    let path = confirm_goal_path(req);
+    let response = web_post_with(
+        &team.server,
+        web,
+        &path,
+        ("127.0.0.1", None, None),
+        json!({"request":req["id"]}),
+    )
+    .await;
+    let preview = assert_problem(
+        response,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    body(
+        post_step_up(
+            &team.server,
+            web,
+            "127.0.0.1",
+            None,
+            goal_step_up_body(req, Some(TEST_PASSWORD)),
+        )
+        .await,
+        StatusCode::CREATED,
+    )
+    .await;
+    let input = json!({"request":req["id"],"revision":preview["preview"][0]["revision"],"passes":["C-1"],"confirm":true});
+    let key = Uuid::now_v7().to_string();
+    for _ in 0..2 {
+        let answer = body(
+            web_post_with(
+                &team.server,
+                web,
+                &path,
+                ("127.0.0.1", Some(&key), None),
+                input.clone(),
+            )
+            .await,
+            StatusCode::OK,
+        )
+        .await;
+        assert_eq!(answer["state"], "achieved");
+    }
+}
+
+#[tokio::test]
+async fn goal_step_up_is_only_for_the_owner_of_a_claimed_goal() {
+    let team = RuleTeam::start(RuleMode::StepUp).await;
+    let req = claimed_goal(&team, "Claimed goal").await;
+    let bob = create_password_session_for(&team.server, "bob", DEVICE_A).await;
+    assert_problem(
+        post_step_up(
+            &team.server,
+            &bob,
+            "127.0.0.1",
+            None,
+            goal_step_up_body(&req, Some("wrong")),
+        )
+        .await,
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await;
+    let cross_tenant = web_post_with(
+        &team.server,
+        &bob,
+        "/v1/namespaces/bob/step-ups",
+        ("127.0.0.1", None, None),
+        goal_step_up_body(&req, Some("wrong")),
+    )
+    .await;
+    assert_problem(cross_tenant, StatusCode::NOT_FOUND, "not_found.generic").await;
+    let web = create_password_session_ok(&team.server, DEVICE_A).await;
+    let path = format!(
+        "{}/goals/{}/checks/C-1/findings",
+        namespace_space_path("team"),
+        req["target"]["id"].as_str().unwrap()
+    );
+    body(web_post_with(&team.server,&web,&path,("127.0.0.1",None,None),json!({"wording_version":1,"verdict":"pass","evidence":"https://ci.example.com/runs/2"})).await,StatusCode::CREATED).await;
+    assert_problem(
+        post_step_up(
+            &team.server,
+            &web,
+            "127.0.0.1",
+            None,
+            goal_step_up_body(&req, Some("wrong")),
+        )
+        .await,
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await;
+    team.server.stop().await;
+}
+
+#[tokio::test]
+async fn goal_step_up_refuses_a_proposal_and_hash() {
+    let team = RuleTeam::start(RuleMode::StepUp).await;
+    let req = claimed_goal(&team, "Field check").await;
+    let web = create_password_session_ok(&team.server, DEVICE_A).await;
+    for (field, value) in [
+        ("proposal", Uuid::now_v7().to_string()),
+        ("hash", "any".into()),
+    ] {
+        let mut payload = goal_step_up_body(&req, Some(TEST_PASSWORD));
+        payload[field] = json!(value);
+        let problem = assert_problem(
+            post_step_up(&team.server, &web, "127.0.0.1", None, payload).await,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        )
+        .await;
+        assert_eq!(problem["errors"][0]["field"], field);
+    }
+    team.server.stop().await;
+}
+
+#[tokio::test]
+async fn sign_in_from_a_goals_link_steps_up_once() {
+    let team = RuleTeam::start(RuleMode::StepUp).await;
+    let req = claimed_goal(&team, "Link proof").await;
+    let web = create_session_with_link(&team.server, Some(link_token(&req["short_link"]))).await;
+    let key = Uuid::now_v7().to_string();
+    let input = goal_step_up_body(&req, None);
+    let first = body(
+        post_step_up(&team.server, &web, "127.0.0.1", Some(&key), input.clone()).await,
+        StatusCode::CREATED,
+    )
+    .await;
+    let replay = body(
+        post_step_up(&team.server, &web, "127.0.0.1", Some(&key), input.clone()).await,
+        StatusCode::CREATED,
+    )
+    .await;
+    assert_eq!(replay["id"], first["id"]);
+    assert_problem(
+        post_step_up(&team.server, &web, "127.0.0.1", None, input).await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    team.server.stop().await;
+}
+
+#[tokio::test]
+async fn goal_confirmation_names_what_sent_the_person() {
+    let team = RuleTeam::start(RuleMode::StepUp).await;
+    let web = create_password_session_ok(&team.server, DEVICE_A).await;
+    for tool in [false, true] {
+        let req = claimed_goal(
+            &team,
+            if tool {
+                "Tool confirmation"
+            } else {
+                "CLI confirmation"
+            },
+        )
+        .await;
+        if tool {
+            let error = call_error(
+                &team.server,
+                &team.juno,
+                "confirm_goal",
+                json!({"goal_id":req["target"]["id"]}),
+            )
+            .await;
+            assert_eq!(error["code"], "request.relay_not_allowed");
+        } else {
+            let response = request(
+                &team.server,
+                &team.sam,
+                Method::POST,
+                &confirm_goal_path(&req),
+                json!({"request":req["id"]}),
+            )
+            .await;
+            assert_eq!(response.status(), StatusCode::ACCEPTED);
+            let waiting: Value = response.json().await.unwrap();
+            assert_eq!(waiting["destination"], req["short_link"]);
+        }
+        confirm_claimed_goal(&team, &web, &req).await;
+        let decided = read(&team.server, &team.sam, req["id"].as_str().unwrap()).await;
+        assert_eq!(
+            decided["resolution"]["channel"],
+            if tool {
+                "on the step-up page, opened from Juno"
+            } else {
+                APPROVED_CHANNEL
+            }
+        );
+    }
+    team.server.stop().await;
+}
+
+#[tokio::test]
+async fn not_yet_names_the_step_up_page_only_with_an_opener() {
+    let team = RuleTeam::start(RuleMode::StepUp).await;
+    let web = create_password_session_ok(&team.server, DEVICE_A).await;
+    for opener in [false, true] {
+        let req = claimed_goal(
+            &team,
+            if opener {
+                "CLI Not yet"
+            } else {
+                "Direct Not yet"
+            },
+        )
+        .await;
+        if opener {
+            let response = request(
+                &team.server,
+                &team.sam,
+                Method::POST,
+                &confirm_goal_path(&req),
+                json!({"request":req["id"]}),
+            )
+            .await;
+            assert_eq!(response.status(), StatusCode::ACCEPTED);
+        }
+        let path = confirm_goal_path(&req)
+            .trim_end_matches("confirm")
+            .to_owned()
+            + "not-yet";
+        body(
+            web_post_with(
+                &team.server,
+                &web,
+                &path,
+                ("127.0.0.1", None, Some("step-up")),
+                json!({"request":req["id"],"reason":"The EU page isn't live"}),
+            )
+            .await,
+            StatusCode::OK,
+        )
+        .await;
+        let decided = read(&team.server, &team.sam, req["id"].as_str().unwrap()).await;
+        assert_eq!(
+            decided["resolution"]["channel"],
+            if opener {
+                APPROVED_CHANNEL
+            } else {
+                "on the web"
+            }
+        );
+    }
+    team.server.stop().await;
+}

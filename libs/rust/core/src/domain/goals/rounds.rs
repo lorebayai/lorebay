@@ -546,6 +546,7 @@ async fn record_findings(
         let (number, check) = check_by_reference(row, &draft, &identities, &item.check, "check")
             .map_err(|err| round_finding_error(idx, err))?;
         prepared.push(FindingInput {
+            evidence_agent_id: None,
             number,
             check,
             input: item.finding,

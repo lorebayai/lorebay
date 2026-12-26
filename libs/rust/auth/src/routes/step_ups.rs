@@ -7,6 +7,7 @@ use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use lorebay_core::read_namespace;
 use lorebay_http::{ApiTime, ClientIp, IdempotencyKey, WriteOutcome, malformed, present};
+use lorebay_messages::message;
 use lorebay_problem::ProblemDocument;
 use lorebay_types::Secret;
 use serde::{Deserialize, Serialize};
@@ -18,6 +19,7 @@ use crate::AuthState;
 use crate::caller::SignedInAccount;
 use crate::domain::caller::VerifiedCaller;
 use crate::domain::step_up::{StepUpInput, create_step_up as create_domain_step_up};
+use crate::messages;
 use crate::oauth::no_store_headers;
 use crate::problem::{
     AuthProblem, empty_field_message, field_problem, internal_problem, not_found_problem,
@@ -83,7 +85,8 @@ struct StepUpResponse {
     ),
     extensions(("x-internal" = json!(true))),
 )]
-/// Records a step-up proof for approving a Rule change.
+/// Records a step-up for approving a Rule change or confirming a goal achieved.
+/// Send `approve` with `proposal` and `hash`, or `confirm` without either field.
 ///
 /// Accounts without a password must send an `Idempotency-Key` on the first call, or receive
 /// `422 validation.failed` before any challenge. On `403 session.fresh_sign_in_required`, a Host
@@ -125,8 +128,30 @@ fn parse_input(
 ) -> Result<StepUpInput, AuthProblem> {
     let request = required_text_field("request", body.request.as_ref())?;
     let decision = required_text_field("decision", body.decision.as_ref())?;
-    let proposal = required_text_field("proposal", body.proposal.as_ref())?;
-    let hash = required_text_field("hash", body.hash.as_ref())?;
+    let (proposal, hash) = match decision.as_str() {
+        "approve" => (
+            Some(required_text_field("proposal", body.proposal.as_ref())?),
+            Some(required_text_field("hash", body.hash.as_ref())?),
+        ),
+        "confirm" => {
+            for (field, value) in [("proposal", &body.proposal), ("hash", &body.hash)] {
+                if value.is_some() {
+                    return Err(field_problem(
+                        field,
+                        "invalid",
+                        message!(messages, "auth-validation-failed-step-up-goal-field"),
+                    )
+                    .into());
+                }
+            }
+            (None, None)
+        }
+        _ => {
+            return Err(
+                field_problem("decision", "invalid", "Send `approve` or `confirm`.").into(),
+            );
+        }
+    };
     let password = match body.password.as_ref().map(Secret::expose) {
         None | Some(Value::Null) => None,
         Some(Value::String(value)) => {
