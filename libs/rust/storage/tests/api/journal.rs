@@ -42,7 +42,7 @@ const MARK_LAG: Duration = Duration::from_secs(2);
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
 #[tokio::test]
-async fn journal_mark_waits_for_an_open_erasure() {
+async fn journal_mark_is_bounded_by_an_open_erasure() {
     let fixture = Fixture::new(ScopeKind::Version, None).await;
     let db = &fixture.db.database;
     if !postgres(db) {
@@ -62,16 +62,17 @@ async fn journal_mark_waits_for_an_open_erasure() {
     let before = database_now(db).await - DAY;
     set_mark(db, before).await;
     let tx = write_tx(db).await;
+    let held_mark = database_now(&tx).await - MARK_LAG;
     erase(&tx, &fixture.registry, &[], &parts()).await.unwrap();
     reapply_journal(&fixture.db.runtime, &store, &fixture.registry)
         .await
         .unwrap();
-    assert_eq!(mark(db).await, before);
+    assert_eq!(mark(db).await, held_mark);
     tx.rollback().await.unwrap();
     reapply_journal(&fixture.db.runtime, &store, &fixture.registry)
         .await
         .unwrap();
-    assert_mark_advanced(db, before).await;
+    assert_mark_advanced(db, held_mark).await;
     fixture.db.close().await;
 }
 

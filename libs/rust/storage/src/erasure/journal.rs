@@ -21,7 +21,7 @@ use uuid::Uuid;
 
 use super::tombstones::{
     CLOCK_MARGIN, TombstoneStamp, erase_key, lock_erasure_scopes, lock_order, record_tombstone,
-    try_erasure_clock,
+    sample_tombstone_clock,
 };
 use super::{database_error, database_time, scope_kind};
 use crate::entity::{
@@ -423,7 +423,7 @@ pub(super) async fn move_mark(database: &Database, journal: bool) -> Result<(), 
     database
         .write_with_transaction_timeout(async |tx| {
             // A commit can outlive the lag while its erasure entry is still invisible.
-            let Some(now) = try_erasure_clock(tx).await? else {
+            let Some(bound) = sample_tombstone_clock(tx).await? else {
                 return Ok(());
             };
             let oldest = if journal {
@@ -437,13 +437,13 @@ pub(super) async fn move_mark(database: &Database, journal: bool) -> Result<(), 
             } else {
                 None
             };
-            let lagged = SystemTime::from(now) - lag;
+            let lagged = SystemTime::from(bound) - lag;
             let mark: DateTimeWithTimeZone =
                 DateTimeUtc::from(oldest.map_or(lagged, |oldest| oldest.min(lagged))).into();
             let result = marks::Entity::update_many()
                 .filter(marks::Column::Id.eq(true))
                 .col_expr(marks::Column::Mark, Expr::val(mark))
-                .col_expr(marks::Column::UpdatedAt, Expr::val(now))
+                .col_expr(marks::Column::UpdatedAt, Expr::current_timestamp())
                 .exec(tx)
                 .await
                 .map_err(database_error)?;

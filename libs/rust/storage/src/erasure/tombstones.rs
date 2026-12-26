@@ -634,7 +634,7 @@ async fn erasure_time(tx: &impl ConnectionTrait) -> Result<DateTimeWithTimeZone,
     Ok(cutoff.map_or(now, |cutoff| Ord::max(now, cutoff)))
 }
 
-async fn sample_tombstone_clock(
+pub(super) async fn sample_tombstone_clock(
     tx: &impl ConnectionTrait,
 ) -> Result<Option<DateTimeWithTimeZone>, StorageError> {
     match try_erasure_clock(tx).await? {
@@ -643,7 +643,7 @@ async fn sample_tombstone_clock(
     }
 }
 
-pub(super) async fn try_erasure_clock(
+async fn try_erasure_clock(
     tx: &impl ConnectionTrait,
 ) -> Result<Option<DateTimeWithTimeZone>, StorageError> {
     if tx.get_database_backend() != DbBackend::Postgres {
