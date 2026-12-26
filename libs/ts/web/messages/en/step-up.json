@@ -26,7 +26,7 @@
   "declineNote": "Why decline?",
   "declineSubmit": "Decline Rule change",
   "approveUnavailable": "{brand} couldn’t record this {kind, select, goal {confirmation} other {approval}}. Try again.",
-  "declineUnavailable": "{brand} couldn’t record this decline. Try again.",
+  "declineUnavailable": "{brand} couldn’t record this {kind, select, goal {answer} other {decline}}. Try again.",
   "revisedNotice": "This change was revised since you opened it. Review the new text.",
   "notRule": "This entry is no longer a Rule, so this change isn’t decided on this page.",
   "evidenceLabel": "What you’re deciding",
