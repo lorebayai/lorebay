@@ -12,8 +12,8 @@ use uuid::Uuid;
 
 use super::helpers::{
     AuthHarness, TestDatabase, auth_json, auth_request_inner, auth_request_on_listener,
-    auth_request_with_headers, cli_sign_in, create_browser_session, past_org_id, response_json,
-    token, with_database,
+    auth_request_with_headers, cli_sign_in, create_browser_session, past_org_id,
+    pending_device_code, response_json, token, with_database,
 };
 use super::profile_sessions::org_free_account;
 use super::tokens::run_cleanup;
@@ -167,6 +167,35 @@ async fn cli_step_question_follows_request() -> Result<()> {
             "[qaa] Confirm adding an unattended run to Team access from the Lorebay CLI on [qaa] an unnamed computer? Code {code}"
         );
         assert_eq!(details["step"]["question"], question);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn cli_sign_in_read_omits_language_headers() -> Result<()> {
+    with_database(async |db| {
+        let harness = AuthHarness::new(db).await?;
+        let org = past_org_id(1);
+        harness.create_org(org, "team").await?;
+        let (auth, _) = harness.apply_org(org, "team", &["alice"]).await?;
+        let browser = create_browser_session(&auth, "alice").await?;
+        let (device, _) = pending_device_code(&auth).await?;
+
+        let response = auth_request_with_headers(
+            &auth,
+            (Method::GET, &device),
+            Value::Null,
+            Some(token(&browser)?),
+            &[("accept-language", "qaa")],
+        )
+        .await?;
+
+        assert!(!response.headers().contains_key("content-language"));
+        assert!(!response.headers().contains_key("vary"));
+        let details = response_json(response, StatusCode::OK).await?;
+        assert!(details["namespaces"].is_array());
+        assert!(details.get("step").is_none());
         Ok(())
     })
     .await
