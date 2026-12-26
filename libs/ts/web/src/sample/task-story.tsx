@@ -894,6 +894,11 @@ function TaskState({
           ...currentScene,
           ask: {
             ...currentScene.ask,
+            ...(record &&
+              recipientId &&
+              currentScene.ask.kind !== "verdict" && {
+                forReader: recipientId === readerId,
+              }),
             chatHint:
               availability === "ready" &&
               canAnswer &&

@@ -147,6 +147,7 @@ const crewTasks: Task[] = [
   },
   {
     id: "T-19",
+    recordId: "task-demo-crew-faq",
     spaceId: "crew",
     key: "T-19",
     title: scenes.review.title,
@@ -389,7 +390,7 @@ const refundQuestion = requiredFixture(
 const otherSpaceTasks = [
   {
     id: refunds.key,
-    recordId: "task-demo-refund-order",
+    recordId: refunds.id,
     spaceId: refunds.space,
     space: refunds.space,
     key: refunds.key,
@@ -430,6 +431,7 @@ const otherSpaceTasks = [
 const searchTaskFixtures = [
   {
     id: world.searchExamples.nonLatinTask.key,
+    recordId: "task-demo-interview-plan",
     spaceId: world.searchExamples.nonLatinTask.space,
     ...world.searchExamples.nonLatinTask,
     reason:
@@ -442,6 +444,7 @@ const searchTaskFixtures = [
   },
   {
     id: world.searchExamples.forecastTask.key,
+    recordId: "task-demo-quarterly-forecast",
     spaceId: world.searchExamples.forecastTask.space,
     ...world.searchExamples.forecastTask,
     reason: "Checking the forecast against the latest operating costs.",
@@ -637,6 +640,7 @@ function workingTasks(length: number): Task[] {
     const minutes = Math.round(6 + index ** 1.35);
     return {
       id: "T-" + String(760 + index),
+      recordId: `task-demo-generated-work-${String(index + 1)}`,
       spaceId: "crew",
       key: "T-" + String(760 + index),
       title: `${title} for ${audience}${language}`,
@@ -1465,7 +1469,7 @@ export function listTaskFixtures(
             const status = states[source.state];
             return {
               id: source.key,
-              recordId: "id" in source ? source.id : undefined,
+              recordId: source.id,
               spaceId: source.space,
               key: source.key,
               title: source.title,

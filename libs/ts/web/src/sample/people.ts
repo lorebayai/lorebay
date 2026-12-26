@@ -171,24 +171,28 @@ export function joinTools(
 const [launchNote, launchLinks, supplierReceipts, customerNotes] = [
   {
     title: "Launch note",
+    recordId: "task-demo-crew-launch-note",
     key: "T-52",
     spaceId: crew.id,
     href: `${crew.href}/tasks/T-52`,
   },
   {
     title: "Launch link check",
+    recordId: "task-demo-crew-launch-link-check",
     key: "T-53",
     spaceId: crew.id,
     href: `${crew.href}/tasks/T-53`,
   },
   {
     title: "Supplier receipts",
+    recordId: "task-demo-supplier-receipts",
     key: "T-54",
     spaceId: ops.id,
     href: `${ops.href}/tasks/T-54`,
   },
   {
     title: "Customer notes",
+    recordId: "task-demo-customer-notes",
     key: "T-55",
     spaceId: research.id,
     href: `${research.href}/tasks/T-55`,
@@ -213,7 +217,7 @@ const launchQuestion: Request = {
     title: launchNote.title,
     href: launchNote.href,
     objectKey: launchNote.key,
-    objectId: "task-demo-crew-launch-note",
+    objectId: launchNote.recordId,
   },
   meanwhile: "Drafting the launch note.",
   options: [
@@ -566,7 +570,7 @@ export function agentTask(record: AgentRecord): Task | undefined {
         : "working";
   return {
     id: task.key,
-    recordId: request?.target.objectId,
+    recordId: task.recordId,
     spaceId: task.spaceId,
     key: task.key,
     title: task.title,

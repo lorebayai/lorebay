@@ -1966,6 +1966,7 @@ export function roomTaskRecords(
   reader?: TaskAuthority,
 ): SpaceTask[] {
   const base = listTaskFixtures("default", reader, space);
+  const effects = membersOf(session, space).state;
 
   const tasks = new Map(base.map((task) => [task.key, task]));
   const scoped = (session.agents ?? rosterSample("default")).map(agentTask);
@@ -1999,13 +2000,24 @@ export function roomTaskRecords(
     )
       tasks.set(task.key, task);
   }
-  for (const entry of Object.values(
-    membersOf(session, space).state?.departedTasks ?? {},
-  ))
+  for (const entry of Object.values(effects?.departedTasks ?? {}))
     if (!tasks.has(entry.task.key)) tasks.set(entry.task.key, entry.task);
-  return [...tasks.values()].map((task) =>
-    taskWithCurrentWork(task, membersOf(session, space).state),
-  );
+  for (const href of Object.keys(effects?.taskWork ?? {})) {
+    const route = matchRoute(href);
+    if (
+      route?.id !== "task" ||
+      route.params.space !== space ||
+      !route.params.key ||
+      tasks.has(route.params.key)
+    )
+      continue;
+    const addressed = addressedTask(
+      href,
+      reader ?? { name: world.me.name, role: "Viewer", writable: false },
+    );
+    if (addressed) tasks.set(addressed.task.key, addressed.task);
+  }
+  return [...tasks.values()].map((task) => taskWithCurrentWork(task, effects));
 }
 
 const crewOverviewReviews = [

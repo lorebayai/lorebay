@@ -64,7 +64,7 @@ function task(key: string) {
     spaceId: row.space,
     section: "tasks" as const,
     objectKey: row.key,
-    objectId: "id" in row ? row.id : row.key,
+    objectId: row.id,
     title: row.title,
     href: routePath("task", {
       namespace: world.org.slug,

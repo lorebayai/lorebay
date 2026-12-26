@@ -693,6 +693,7 @@ export const world = {
   ],
   tasks: [
     {
+      id: "task-demo-refund-order",
       key: "T-41",
       title: "Refunds batch 3",
       agent: "Harbor",
@@ -702,6 +703,7 @@ export const world = {
       age: "4 min",
     },
     {
+      id: "task-demo-tidewater-invoice",
       key: "T-38",
       title: "Tidewater invoice",
       agent: "Scout",
@@ -711,6 +713,7 @@ export const world = {
       age: "2 h",
     },
     {
+      id: "task-demo-merge-discount-rules",
       key: "T-44",
       title: "Merge discount rules",
       agent: "Quill",
@@ -720,6 +723,7 @@ export const world = {
       age: "3 h",
     },
     {
+      id: "task-demo-crew-launch-preview",
       key: "T-29",
       title: "Crew launch preview",
       agent: "Harbor",
@@ -729,6 +733,7 @@ export const world = {
       age: "1 d",
     },
     {
+      id: "task-demo-supplier-list",
       key: "T-45",
       title: "Supplier list",
       agent: "Scout",
@@ -738,6 +743,7 @@ export const world = {
       age: "",
     },
     {
+      id: "task-demo-support-macros",
       key: "T-46",
       title: "Support macros",
       agent: "Tide",
@@ -747,6 +753,7 @@ export const world = {
       age: "6 h",
     },
     {
+      id: "task-demo-interview-follow-up",
       key: "T-47",
       title: "Interview follow-up emails",
       agent: "Harbor",
@@ -757,6 +764,7 @@ export const world = {
       goal: "Q4 customer stories",
     },
     {
+      id: "task-demo-story-review-calls",
       key: "T-48",
       title: "Book story review calls",
       agent: "Harbor",
@@ -767,6 +775,7 @@ export const world = {
       goal: "Q4 customer stories",
     },
     {
+      id: "task-demo-crew-faq",
       key: "T-19",
       title: "Crew FAQ and emails",
       agent: "Harbor",
@@ -779,6 +788,7 @@ export const world = {
       goal: "Crew launch",
     },
     {
+      id: "task-demo-launch-week-summary",
       key: "T-51",
       title: "Launch week summary",
       agent: "Lark",
@@ -811,6 +821,7 @@ export const world = {
       goal: "Crew launch",
     },
     {
+      id: "task-demo-help-center-draft",
       key: "T-53",
       title: "Help center page",
       agent: "Harbor",
@@ -1156,6 +1167,7 @@ export const world = {
     {
       id: "o4",
       recordId: "request-demo-pricing-order",
+      whoId: "priya",
       kind: "Question" as const,
       agent: "Quill",
       who: "Priya Nair",

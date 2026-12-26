@@ -96,6 +96,7 @@ const pricingRequest: Request = {
   kind: pricing.kind,
   asker: pricing.agent,
   assignedTo: pricing.who,
+  assignedToId: pricing.whoId,
   question: pricing.q,
   target: goalTarget(pricingGoal),
   age: pricing.age,

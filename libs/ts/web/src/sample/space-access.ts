@@ -710,6 +710,7 @@ export function taskWithCurrentWork(source: Task, state?: MemberState): Task {
         ...work.questions.map((question, index) => ({
           id: sponsorQuestionId(task, index),
           recordId: question.id,
+          version: 1,
           answererId: question.recipientId,
           taskId: task.id,
           spaceId: task.spaceId,
