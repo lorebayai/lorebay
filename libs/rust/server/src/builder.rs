@@ -102,7 +102,6 @@ pub struct ServerBuilder {
     users_file_accounts: Option<Arc<dyn UsersFileAccountMap>>,
     consumers: Vec<Arc<dyn ChangeConsumer>>,
     edition: String,
-    extensions: Vec<HostExtension>,
     jobs: Vec<Arc<dyn Job>>,
     initialize: Option<Initializer>,
     library_hook: Option<LibraryHook>,
@@ -157,7 +156,6 @@ impl Server {
             users_file_accounts: None,
             consumers: Vec::new(),
             edition: DEFAULT_EDITION.to_owned(),
-            extensions: Vec::new(),
             jobs: Vec::new(),
             initialize: None,
             library_hook: None,
@@ -279,7 +277,7 @@ impl ServerBuilder {
 
     /// Adds the host's extensions to discovery and the rendered agent skill.
     pub fn extensions(mut self, extensions: Vec<HostExtension>) -> Self {
-        self.extensions = extensions;
+        self.parts.insert(extensions);
         self
     }
 
@@ -701,7 +699,6 @@ impl ServerBuilder {
         let (answer, skill) = discovery::build(
             &self.parts,
             &self.routes,
-            &self.extensions,
             surfaces,
             &self.edition,
             &self.config,

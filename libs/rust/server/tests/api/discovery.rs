@@ -109,6 +109,22 @@ async fn get_skill_lists_only_released_extensions_and_mcp_tools() {
             .build()
             .await
             .unwrap();
+        let discovery = get_json(&router, "/api/v1/discovery").await;
+        let expected_tools = if mcp_on {
+            json!([{"name": "acme_list_reviews", "description": "List open release reviews."}])
+        } else {
+            json!([])
+        };
+        assert_eq!(
+            discovery["extensions"],
+            json!([{
+                "name": "host_open",
+                "description": "Manages release review sign-offs.",
+                "surface": "host_open",
+                "tools": expected_tools,
+                "commands": [],
+            }])
+        );
         let response = router
             .oneshot(Request::get("/api/v1/skill").body(Body::empty()).unwrap())
             .await
@@ -129,6 +145,14 @@ async fn get_skill_lists_only_released_extensions_and_mcp_tools() {
         assert!(!text.contains("acme_hidden_reviews"));
         fixture.close().await;
     }
+}
+
+async fn get_json(router: &Router, path: &str) -> Value {
+    let request = Request::get(path).body(Body::empty()).unwrap();
+    let response = router.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), 200);
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    serde_json::from_slice(&body).unwrap()
 }
 
 #[tokio::test]
@@ -158,12 +182,12 @@ async fn get_openapi_keeps_skill_when_web_api_is_off() {
 fn skill_extensions() -> Vec<HostExtension> {
     vec![
         HostExtension::builder()
-            .name("acme_reviews")
+            .name("host_open")
             .description("Manages release review sign-offs.")
             .surface(Some(Surface("host_open")))
             .build(),
         HostExtension::builder()
-            .name("acme_hidden")
+            .name("host_closed")
             .description("Hidden extension.")
             .surface(Some(Surface("host_closed")))
             .build(),
