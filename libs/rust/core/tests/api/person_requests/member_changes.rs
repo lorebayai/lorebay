@@ -2,12 +2,14 @@ use std::sync::Arc;
 
 use lorebay_core::{
     ApproveRequestOutcome, AskQuestion, Caller, Event, PageOptions, PersonDetails,
-    PersonRequestFilters, PersonRequestStatus, RemovalConfirmation, SpaceChanges, SpaceHoldScope,
-    SpaceMemberError, SpaceMemberFilters, SpaceRole, WriteOperation, add_space_member,
-    ask_question, change_agent_member_role, change_person, change_space, get_goal, list_arrivals,
-    list_person_requests, list_space_members, read_person_request, read_person_request_by_id,
-    read_space, read_space_agent_member, read_space_member, remove_agent, remove_space_member,
-    resolve_tenant_person_id, set_goal,
+    PersonRequestFilters, PersonRequestListItem, PersonRequestStatus, PersonRequestTarget,
+    RemovalConfirmation, SpaceChanges, SpaceHoldScope, SpaceMemberError, SpaceMemberFilters,
+    SpaceRole, WaitingRequestFilters, WriteOperation, add_space_member, ask_question,
+    change_agent_member_role, change_person, change_space, get_goal, list_arrivals,
+    list_person_requests, list_space_members, list_waiting_requests, read_person_request,
+    read_person_request_by_id, read_space, read_space_agent_member, read_space_member,
+    remove_agent, remove_space_member, request_notifications_in, resolve_tenant_person_id,
+    set_goal, withdraw_person_request,
 };
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -21,6 +23,112 @@ use super::super::helpers::{
 use super::super::pins::RefuseWrite;
 use super::control_changes::{OneMore, approve, ask_on, assert_resolved, lead_with_agent, request};
 use super::writes::{member, person};
+
+#[tokio::test]
+async fn read_request_names_member_to_parties_of_open_request_alone() {
+    with_postgres(async |fixture| shows_member_details(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| shows_member_details(fixture).await.unwrap()).await;
+}
+
+async fn shows_member_details(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    person(fixture, "lee").await?;
+    let (bob, _) = lead_with_agent(fixture, "bob").await?;
+    let other = fixture.agent_named(&fixture.person, "Other").await;
+    let id = ask(fixture, "add_member", json!({"person": "lee"})).await?;
+    for reader in [&bob, &other] {
+        assert_private_read(fixture, reader, &id).await?;
+    }
+    for reader in [&fixture.person, &fixture.agent] {
+        let (read, _) = read_person_request_by_id(&fixture.state, reader, &id).await?;
+        let words = serde_json::to_value(read.details.words)?;
+        assert_eq!(
+            words["action"],
+            "A change only the people it concerns can see"
+        );
+        assert_eq!(
+            words["values"],
+            json!([
+                {"name": "Change", "value": "Add lee to Team as a Contributor"},
+                {"name": "Person", "value": "lee (@lee)"},
+                {"name": "Role", "value": "Contributor"}
+            ])
+        );
+        assert_eq!(read.details.target.unwrap().title, "lee");
+    }
+    let listed = list_person_requests(
+        &fixture.state,
+        &bob,
+        SPACE,
+        PageOptions::new(None, None)?,
+        PersonRequestFilters::new(None, None)?,
+    )
+    .await?;
+    let waiting = list_waiting_requests(
+        &fixture.state,
+        &fixture.person,
+        PageOptions::new(None, None)?,
+        WaitingRequestFilters::default(),
+        None,
+    )
+    .await?;
+    for item in listed.items.iter().chain(&waiting.items) {
+        assert_private(item)?;
+    }
+    let notifications = request_notifications_in(
+        &fixture.database,
+        "https://lorebay.example",
+        Uuid::parse_str(TENANT_ID)?,
+        Uuid::parse_str(fixture.person.person_id())?,
+        &[Uuid::parse_str(&id)?],
+    )
+    .await?;
+    assert!(!format!("{notifications:?}").contains("lee"));
+    let created = events(fixture, "request.created", 1).await?;
+    assert!(!serde_json::to_string(&created)?.contains("lee"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn read_request_hides_member_details_after_approval_or_withdrawal() {
+    with_postgres(async |fixture| hides_closed_details(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| hides_closed_details(fixture).await.unwrap()).await;
+}
+
+async fn hides_closed_details(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    person(fixture, "lee").await?;
+    let id = ask(fixture, "add_member", json!({"person": "lee"})).await?;
+    approve(&fixture.state, &browser(&fixture.person), &id).await?;
+    assert_private_read(fixture, &fixture.person, &id).await?;
+    let id = ask(fixture, "remove_member", json!({"member": "lee"})).await?;
+    fixture
+        .state
+        .run_write(async |w| {
+            withdraw_person_request(w, &fixture.agent, PersonRequestTarget::Id(&id), None).await
+        })
+        .await?;
+    assert_private_read(fixture, &fixture.person, &id).await?;
+    let resolved = events(fixture, "request.resolved", 1).await?;
+    assert!(!serde_json::to_string(&resolved)?.contains("lee"));
+    Ok(())
+}
+
+async fn assert_private_read(fixture: &Fixture, reader: &Caller, id: &str) -> anyhow::Result<()> {
+    let (read, _) = read_person_request_by_id(&fixture.state, reader, id).await?;
+    assert_private(&read.details)
+}
+
+fn assert_private(item: &PersonRequestListItem) -> anyhow::Result<()> {
+    let words = serde_json::to_value(&item.words)?;
+    assert_eq!(
+        words["action"],
+        "A change only the people it concerns can see"
+    );
+    assert_eq!(words["values"], json!([]));
+    assert!(item.target.is_none(), "{:?}", item.target);
+    Ok(())
+}
 
 #[tokio::test]
 async fn approve_request_adds_member_when_agent_asked() {
@@ -109,6 +217,7 @@ async fn changes_agent(fixture: &Fixture) -> anyhow::Result<()> {
     let wanted = json!({"member": "bob agent", "sponsor": "bob", "role": "viewer"});
     let id = ask(fixture, "change_member", wanted).await?;
     assert_target(fixture, &id, ("agent", "bob agent")).await?;
+    assert_private_read(fixture, &bob, &id).await?;
 
     let owner = browser(&fixture.person);
     approve(&fixture.state, &owner, &id).await?;
@@ -144,10 +253,7 @@ async fn changes_agent(fixture: &Fixture) -> anyhow::Result<()> {
         panic!("{outcome:?}");
     };
     let reason = decided.request.details.reason.as_deref();
-    assert_eq!(
-        reason,
-        Some("bob's bob agent is no longer a member of Team.")
-    );
+    assert_eq!(reason, Some("What this would change is no longer there."));
     Ok(())
 }
 
@@ -160,10 +266,11 @@ async fn approve_request_removes_member_when_agent_asked() {
 async fn removes(fixture: &Fixture) -> anyhow::Result<()> {
     fixture.space().await;
     lead_with_agent(fixture, "lee").await?;
-    lead_with_agent(fixture, "sam").await?;
+    let (sam, _) = lead_with_agent(fixture, "sam").await?;
     let id = ask(fixture, "remove_member", json!({"member": "lee"})).await?;
     assert_target(fixture, &id, ("person", "lee")).await?;
     assert_shows_preview(fixture, &id, "lee").await?;
+    assert_private_read(fixture, &sam, &id).await?;
 
     let owner = browser(&fixture.person);
     approve(&fixture.state, &owner, &id).await?;
@@ -197,7 +304,7 @@ async fn withdraws_gone(fixture: &Fixture) -> anyhow::Result<()> {
     let request = decided.request;
     assert_eq!(request.details.status, PersonRequestStatus::Withdrawn);
     let reason = request.details.reason.as_deref();
-    assert_eq!(reason, Some("lee is no longer a member of Team."));
+    assert_eq!(reason, Some("What this would change is no longer there."));
     assert_eq!(request.decided_by.as_deref(), Some("alice"));
     let named = |event: &Event| event.metadata.get("request") == Some(&json!(id));
     assert!(
@@ -206,8 +313,11 @@ async fn withdraws_gone(fixture: &Fixture) -> anyhow::Result<()> {
             .iter()
             .all(|e| !named(e))
     );
-    assert_eq!(events(fixture, "request.withdrawn", 1).await?.len(), 1);
+    let withdrawn = events(fixture, "request.withdrawn", 1).await?;
+    assert_eq!(withdrawn.len(), 1);
+    assert!(!serde_json::to_string(&withdrawn)?.contains("lee"));
     let arrivals = list_arrivals(&fixture.state, &fixture.agent, None).await?;
+    assert!(!serde_json::to_string(&arrivals.items)?.contains("lee"));
     let told = arrivals.items.iter();
     assert!(
         told.map(|item| &item.request_id)
@@ -792,8 +902,8 @@ async fn assert_shows_preview(fixture: &Fixture, id: &str, name: &str) -> anyhow
         .collect();
     let [access, work] = preview.departure_lines();
     let agent = &preview.agents[0];
-    assert_eq!(shown[1], (json!("Access"), json!(access.english())));
-    assert_eq!(shown[2], (json!("Work"), json!(work.english())));
+    assert_eq!(shown[2], (json!("Access"), json!(access.english())));
+    assert_eq!(shown[3], (json!("Work"), json!(work.english())));
     let leaves = format!("Agent {} leaves", agent.agent_name);
     let counts = format!(
         "{} goals released, {} tasks canceled, {} planned tasks returned, {} requests withdrawn.",
@@ -802,7 +912,7 @@ async fn assert_shows_preview(fixture: &Fixture, id: &str, name: &str) -> anyhow
         agent.planned_tasks_returned,
         agent.requests_withdrawn
     );
-    assert_eq!(shown[3], (json!(leaves), json!(counts)));
+    assert_eq!(shown[4], (json!(leaves), json!(counts)));
     Ok(())
 }
 

@@ -16,9 +16,7 @@ use uuid::Uuid;
 use super::agent_names::{
     agent_name, agent_names_for_reader, qualified_agent_name, qualifies_for_caller,
 };
-use super::control_members::{
-    LeaveProjectionData, load_leave_projection, pending_leave_words, stored_member,
-};
+use super::control_members::{LeaveProjectionData, load_leave_projection, pending_leave_words};
 use super::decision_channel::DecisionChannel;
 use super::goals::AchievementValues;
 use super::id::encode_task_id;
@@ -940,8 +938,7 @@ fn projection_people(
 ) -> Vec<String> {
     let mut people = Vec::new();
     for row in rows {
-        let member = stored_member(row).map(|member| member.person);
-        people.extend([Some(row.requested_by), row.waits_on, row.decided_by, member]);
+        people.extend([Some(row.requested_by), row.waits_on, row.decided_by]);
     }
     for (child, _) in children {
         people.extend([Some(child.requested_by), child.revised_by, child.decided_by]);
@@ -1379,26 +1376,17 @@ impl RequestProjection<'_> {
 
     // A control Approval's target is the record its change is on.
     fn control_target(&self, row: &space_person_request::Model) -> Option<PersonRequestEntry> {
-        let (kind, id, title) = match stored_member(row) {
-            Some(member) => match member.agent {
-                Some(agent) => ("agent", agent, self.agents.get(&agent).cloned()),
-                None => {
-                    let name = self.names.get(&member.person.to_string()).cloned();
-                    ("person", member.person, name)
-                }
-            },
-            None => {
-                let space = self.spaces.get(&row.space_id?)?;
-                ("space", row.space_id?, Some(space.name.clone()))
-            }
-        };
+        if row.details.is_some() {
+            return None;
+        }
+        let space = self.spaces.get(&row.space_id?)?;
         Some(PersonRequestEntry {
-            kind: kind.into(),
-            id: id.to_string(),
+            kind: "space".into(),
+            id: space.id.clone(),
             key: None,
             short_link: None,
             path: String::new(),
-            title: title.unwrap_or_default(),
+            title: space.name.clone(),
             version: Some(1),
         })
     }
@@ -2572,7 +2560,7 @@ fn request_words(
         }),
         "approval" => RequestWords::Approval(ApprovalWords {
             action: row.prompt.clone().unwrap_or_default(),
-            values: approval_values(row).map_err(anyhow::Error::from)?,
+            values: approval_values(row.values.as_ref()).map_err(anyhow::Error::from)?,
             meanwhile: row.meanwhile.clone(),
             leave_handoffs: super::control_members::leave_handoffs(row),
         }),
@@ -2586,9 +2574,9 @@ fn request_words(
 }
 
 pub(super) fn approval_values(
-    row: &space_person_request::Model,
+    values: Option<&Value>,
 ) -> Result<Vec<ApprovalValue>, serde_json::Error> {
-    serde_json::from_value(row.values.clone().unwrap_or_else(|| json!([])))
+    serde_json::from_value(values.cloned().unwrap_or_else(|| json!([])))
 }
 
 pub(super) async fn effective_requests(
