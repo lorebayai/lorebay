@@ -171,7 +171,6 @@ async fn refused_person_writes(
                 | "DismissKnowledge"
                 | "ApproveGoal"
                 | "DeclineGoal"
-                | "ProposeGoal"
                 | "SetGoal"
                 | "ChangeGoal"
                 | "ChangeGoalGates"
