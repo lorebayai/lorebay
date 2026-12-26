@@ -220,7 +220,6 @@ export default withAreas(
     "agents",
     "ui.files",
     "goals",
-    "ui.homeWidgets",
     "web.knowledge",
     "requests",
     "spaceOverview",
