@@ -136,6 +136,19 @@ async function requireStepUpSurfaces() {
   }
 }
 
+async function sessionRedirect(
+  error: unknown,
+): Promise<Extract<RuleStepUpActionOutcome, { kind: "redirect" }> | undefined> {
+  const cleanReturn = new URL(await requestAddress(), "http://localhost");
+  cleanReturn.searchParams.delete("resume");
+  const destination = sessionRefusalAddress(
+    host.bases,
+    error,
+    `${cleanReturn.pathname}${cleanReturn.search}`,
+  );
+  return destination ? { kind: "redirect", href: destination.href } : undefined;
+}
+
 async function changedOutcome(
   token: string,
   shown: readonly string[],
@@ -148,14 +161,8 @@ async function changedOutcome(
       ? { kind: "changed", page, detail: error.detail }
       : { kind: "changed", page };
   } catch (readError) {
-    const cleanReturn = new URL(await requestAddress(), "http://localhost");
-    cleanReturn.searchParams.delete("resume");
-    const destination = sessionRefusalAddress(
-      host.bases,
-      readError,
-      `${cleanReturn.pathname}${cleanReturn.search}`,
-    );
-    if (destination) return { kind: "redirect", href: destination.href };
+    const redirectOutcome = await sessionRedirect(readError);
+    if (redirectOutcome) return redirectOutcome;
     // Keep the write refusal intact when the follow-up read fails.
     return {
       kind: "refused_refresh_failed",
@@ -286,6 +293,8 @@ export async function approveRuleAction(
             retryAtLabel,
           };
         }
+        const redirectOutcome = await sessionRedirect(error);
+        if (redirectOutcome) return redirectOutcome;
         throw error;
       }
 
@@ -312,6 +321,8 @@ export async function approveRuleAction(
         if (error instanceof WebApiError && isChangedOrGone(error)) {
           return changedOutcome(token, shown, error);
         }
+        const redirectOutcome = await sessionRedirect(error);
+        if (redirectOutcome) return redirectOutcome;
         throw error;
       }
 
