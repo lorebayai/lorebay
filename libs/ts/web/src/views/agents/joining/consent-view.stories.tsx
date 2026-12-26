@@ -3,9 +3,8 @@ import { action } from "storybook/actions";
 import { expect } from "storybook/test";
 import {
   consentFixture,
+  consentNamespaces,
   consentTools,
-  waysInFixture,
-  waysInNamespaces,
 } from "../../../sample/ways-in";
 import {
   ConsentStory,
@@ -277,10 +276,14 @@ export const ChooseTheOrg: Story = {
   ...story("choose-org"),
   name: "Choose the org",
 };
+export const ChooseTheOrgPhone: Story = {
+  ...story("choose-org", true),
+  name: "Choose the org on a phone",
+};
 
-const namespaces = waysInNamespaces(waysInFixture.demo);
-
-function withoutScript(picked?: (typeof namespaces)[number]): Story["render"] {
+function withoutScript(
+  picked?: (typeof consentNamespaces)[number],
+): Story["render"] {
   return () => (
     <ConsentView
       state="prompt"
@@ -288,7 +291,7 @@ function withoutScript(picked?: (typeof namespaces)[number]): Story["render"] {
       org={picked && { ...picked, initial: picked.letter }}
       request={consentFixture.connect}
       namespacePick={{
-        options: namespaces,
+        options: consentNamespaces,
         value: picked?.id ?? "",
         onChange: action("Choose namespace"),
         review: true,
@@ -325,7 +328,7 @@ export const ChooseWithoutScriptPhone: Story = {
 export const ReviewWithoutScript: Story = {
   ...story("default"),
   name: "Review permissions without script",
-  render: withoutScript(namespaces[0]),
+  render: withoutScript(consentNamespaces[0]),
 };
 export const ReviewWithoutScriptPhone: Story = {
   ...ReviewWithoutScript,

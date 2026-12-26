@@ -160,6 +160,9 @@ async function consentPageContent({ token }: { token?: string }) {
     record.kind === "first_sign_in" && record.posts_set_by !== "tool";
   const declaredPosts =
     record.kind === "first_sign_in" && !choosePosts ? record.posts : undefined;
+  const mcpBase = host.bases.mcp
+    .replace(/^https?:\/\//iu, "")
+    .replace(/\/+$/u, "");
   return (
     <ConsentClient
       webBase={host.bases.web}
@@ -168,9 +171,10 @@ async function consentPageContent({ token }: { token?: string }) {
       request={prompt}
       tool={tool}
       namespaces={allowed.map((org) => ({
-        id: org.slug,
+        id: org.id,
         ...party(org.person_name ?? org.name),
         name: namespaceName(t, org),
+        address: `${mcpBase}/${org.slug}`,
         readOnly: org.read_only,
       }))}
       myAgents={isReleased("my_agents", await readReleasedSurfaces())}
@@ -182,7 +186,7 @@ async function consentPageContent({ token }: { token?: string }) {
         null,
         {
           request,
-          namespaces: allowed.map(({ slug }) => slug),
+          namespaceIds: allowed.map(({ id }) => id),
           agent:
             record.kind === "second_sign_in" ? record.agent?.id : undefined,
           name: record.kind === "second_agent" ? record.name : undefined,

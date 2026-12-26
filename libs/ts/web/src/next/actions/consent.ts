@@ -23,7 +23,7 @@ export type ConsentResult = AuthState<
 
 type ConsentDecision = {
   request: z.input<typeof createSignIn.input.shape.request>;
-  namespaces: readonly string[];
+  namespaceIds: readonly string[];
   agent?: string;
   name?: string;
   choosePosts: boolean;
@@ -64,19 +64,19 @@ export async function consentAction(
       ok: false,
       code: "unavailable",
       namespace:
-        reviewed && options.namespaces.includes(reviewed)
+        reviewed && options.namespaceIds.includes(reviewed)
           ? reviewed
           : undefined,
       draft: {
         namespace:
-          namespace && options.namespaces.includes(namespace)
+          namespace && options.namespaceIds.includes(namespace)
             ? namespace
             : undefined,
         posting: options.choosePosts ? selected.data?.posting : undefined,
       },
     };
   }
-  if (review.success && options.namespaces.includes(review.data.namespace))
+  if (review.success && options.namespaceIds.includes(review.data.namespace))
     return {
       ok: true,
       value: { kind: "review", namespace: review.data.namespace },
@@ -88,10 +88,10 @@ export async function consentAction(
   const namespace =
     selected.data.namespace ||
     reviewed ||
-    (options.namespaces.length === 1 || decision === "cancel"
-      ? options.namespaces[0]
+    (options.namespaceIds.length === 1 || decision === "cancel"
+      ? options.namespaceIds[0]
       : undefined);
-  if (!namespace || !options.namespaces.includes(namespace))
+  if (!namespace || !options.namespaceIds.includes(namespace))
     return {
       ok: false,
       code: "validation.failed",
