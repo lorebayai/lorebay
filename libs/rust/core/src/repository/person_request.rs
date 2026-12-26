@@ -19,7 +19,7 @@ use uuid::Uuid;
 
 use super::DepartureSpaces;
 use super::knowledge::folded_condition;
-use super::member::{readable_spaces_subquery, reader_active_spaces};
+use super::member::{agent_active_spaces, readable_spaces_subquery, reader_active_spaces};
 use super::request_hold::{
     PickDeadlines, RequestHoldRepository, effective_request_status, effective_waits_on,
     held_not_me_by, held_void_scope,
@@ -914,6 +914,26 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .limit(request.limit)
             .all(self.connection)
             .await
+    }
+
+    pub async fn active_space_of(
+        &self,
+        (tenant, id): (&str, &str),
+        (sponsor, agent): (Uuid, Option<Uuid>),
+    ) -> Result<Option<Uuid>, DbErr> {
+        let (Some(tenant), Some(id)) = (stored_id(tenant), stored_id(id)) else {
+            return Ok(None);
+        };
+        let mut query = Entity::find_by_id(id)
+            .select_only()
+            .column(Column::SpaceId)
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::SpaceId.is_not_null())
+            .filter(Column::SpaceId.in_subquery(reader_active_spaces(sponsor)));
+        if let Some(agent) = agent {
+            query = query.filter(Column::SpaceId.in_subquery(agent_active_spaces(agent)));
+        }
+        query.into_tuple::<Uuid>().one(self.connection).await
     }
 
     pub async fn space_of(&self, tenant: &str, id: &str) -> Result<Option<Uuid>, DbErr> {

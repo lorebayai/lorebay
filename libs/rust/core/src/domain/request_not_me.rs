@@ -32,8 +32,6 @@ use crate::repository::{
 use crate::repository::{KnowledgeRepository, RESULT_BATCH, SpaceRepository};
 use crate::{LibrarySettings, RelaySignIn, WriteOperation};
 
-const APPROVE_KNOWLEDGE: &str = "approve_knowledge";
-
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum DecisionTarget {
     Knowledge { entry_id: Uuid, version: i64 },
@@ -80,6 +78,8 @@ pub struct NotMeEntry {
     pub key: String,
     pub short_link: Option<String>,
 }
+
+const APPROVE_KNOWLEDGE: &str = "approve_knowledge";
 
 /// The tasks and agent memberships that decide whether a request's asker is still there.
 struct Askers {
@@ -1277,14 +1277,17 @@ async fn not_me_parent(
         .connection(write.transaction())
         .build();
     let (space, item) = match target {
-        super::PersonRequestTarget::Id(id) => (
-            repository
-                .space_of(&caller.tenant_id, id)
-                .await?
-                .ok_or(PersonRequestError::NotFound)?
-                .to_string(),
-            super::key::ItemRef::Id(id),
-        ),
+        super::PersonRequestTarget::Id(id) => {
+            let sponsor = require_stored_id(caller.person_id())?;
+            (
+                repository
+                    .active_space_of((&caller.tenant_id, id), (sponsor, caller.agent_id()))
+                    .await?
+                    .ok_or(PersonRequestError::NotFound)?
+                    .to_string(),
+                super::key::ItemRef::Id(id),
+            )
+        }
         super::PersonRequestTarget::Space { space, request } => (
             space.to_owned(),
             super::key::ItemRef::parse(KeyKind::Request, request),

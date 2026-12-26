@@ -475,6 +475,30 @@ pub(crate) async fn visible_target_space(
     }))
 }
 
+pub(crate) async fn active_request_space(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    id: &str,
+) -> Result<Option<space::Model>> {
+    let Some(sponsor) = stored_id(caller.person_id()) else {
+        return Ok(None);
+    };
+    let Some(space_id) = PersonRequestRepository::builder()
+        .connection(transaction)
+        .build()
+        .active_space_of((&caller.tenant_id, id), (sponsor, caller.agent_id()))
+        .await?
+    else {
+        return Ok(None);
+    };
+    Ok(SpaceRepository::builder()
+        .connection(transaction)
+        .build()
+        .live_by_id(&space_id.to_string())
+        .await?
+        .filter(|found| Some(found.tenant_id) == stored_id(&caller.tenant_id)))
+}
+
 pub(crate) async fn target_space_row(
     transaction: &DatabaseTransaction,
     caller: &Caller,

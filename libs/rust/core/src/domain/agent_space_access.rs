@@ -16,8 +16,8 @@ use crate::repository::{
 };
 use crate::{
     CallContext, CallOperation, CallTarget, Caller, CallerError, LibraryState, Refusal,
-    RefusalKind, ServerWordPlace, ServerWordsInput, SpaceAccessError, WriteOperation, read_role,
-    space_of_target,
+    RefusalKind, ServerWordPlace, ServerWordsInput, SpaceAccessError, TargetKind, WriteOperation,
+    read_role, space_of_target,
 };
 
 /// Reports whether an agent was ever admitted to a space in `tenant_id`; erased spaces don't count.
@@ -192,7 +192,9 @@ pub(crate) async fn check_agent_in_space(
         call.operation,
         CallOperation::Write(WriteOperation::JoinSpace)
             | CallOperation::Read("resolve_caller_namespace")
-    ) {
+    ) && !(call.operation == CallOperation::Write(WriteOperation::NotMeRequest)
+        && matches!(call.target, CallTarget::Object(TargetKind::Request, _)))
+    {
         let target = call
             .space
             .map_or(call.target, |space| CallTarget::Space(&space.id));

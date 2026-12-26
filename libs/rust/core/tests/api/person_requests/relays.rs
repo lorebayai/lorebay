@@ -28,13 +28,17 @@ pub(super) async fn setup(fixture: &Fixture) -> (LibraryState, Caller) {
     relay_state(fixture, Gates::default())
 }
 
-pub(crate) fn relay_state(fixture: &Fixture, mut gates: Gates) -> (LibraryState, Caller) {
+pub(crate) fn relay_state(fixture: &Fixture, gates: Gates) -> (LibraryState, Caller) {
+    relay_state_with(fixture, gates, false)
+}
+
+fn relay_state_with(fixture: &Fixture, mut gates: Gates, posts: bool) -> (LibraryState, Caller) {
     let resolver = Arc::new(TestCallerResolver::default());
     let id = Uuid::now_v7().to_string();
     resolver.set_relay_sign_in(
         &id,
         RelaySignIn {
-            posts: false,
+            posts,
             unattended: false,
             tool_name: "Juno".into(),
             tool_version: None,
@@ -1318,7 +1322,7 @@ async fn latest_relay_taken_back(fixture: &Fixture) {
         .unwrap_err();
     assert_eq!(err.code(), "validation.failed");
     assert!(err.to_string().contains("not_me_knowledge"), "{err}");
-    let (bot_state, bot) = bot_caller(fixture).await;
+    let (bot_state, bot) = relay_state_with(fixture, Gates::default(), true);
     let err = not_me_latest(&bot_state, &bot, id).await.unwrap_err();
     assert_eq!(err.code(), "request.relay_not_allowed");
 }
@@ -1338,40 +1342,35 @@ async fn other_person_refused_latest(fixture: &Fixture) {
     let id = answered_question_id(fixture, &state, &agent).await;
     let err = not_me_latest(&state, &other, &id).await.unwrap_err();
     assert_eq!(err.code(), "person_request.not_found");
-    let outsider = writes::person(fixture, "outsider").await.unwrap();
-    let missing = not_me_latest(&state, &outsider, &Uuid::now_v7().to_string())
+    let missing = not_me_latest(&state, &agent, &Uuid::now_v7().to_string())
         .await
         .unwrap_err();
-    let hidden = not_me_latest(&state, &outsider, &id).await.unwrap_err();
+    let (waiting, _) = state
+        .run_write(async |w| {
+            let space = lorebay_core::NewSpace::new("Waiting".into(), None)
+                .unwrap()
+                .agent_joining(true, SpaceRole::Contributor)
+                .unwrap();
+            lorebay_core::create_space(w, &fixture.person, space).await
+        })
+        .await
+        .unwrap();
+    fixture.join_agent(&agent, &waiting.id).await;
+    let hidden_id = state
+        .run_write(async |w| {
+            let src = PersonRequestSource::Space(&waiting.id);
+            let mut body = writes::create("Hidden").unwrap();
+            if let PersonRequestContent::Create { rationale, .. } = &mut body {
+                *rationale = None;
+            }
+            submit_person_request(w, &fixture.person, src, body).await
+        })
+        .await
+        .unwrap()
+        .person_request
+        .details
+        .id;
+    let hidden = not_me_latest(&state, &agent, &hidden_id).await.unwrap_err();
     assert_eq!(hidden.code(), missing.code());
     assert_eq!(hidden.message(), missing.message());
-}
-
-async fn bot_caller(fixture: &Fixture) -> (LibraryState, Caller) {
-    let resolver = Arc::new(TestCallerResolver::default());
-    let id = Uuid::now_v7().to_string();
-    resolver.set_relay_sign_in(
-        &id,
-        RelaySignIn {
-            posts: true,
-            unattended: false,
-            tool_name: "Bot".into(),
-            tool_version: None,
-            vendor: RelayVendor {
-                code: None,
-                name: "Bot".into(),
-                strength: "self_described".into(),
-            },
-        },
-    );
-    let state = fixture.state_with(Gates {
-        caller: Some(resolver),
-        ..Gates::default()
-    });
-    let bot = Caller {
-        agent_sign_in_id: Some(id),
-        channel: Some(ActorChannel::Mcp),
-        ..fixture.agent.clone()
-    };
-    (state, bot)
 }
