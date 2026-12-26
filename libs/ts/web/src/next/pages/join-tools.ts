@@ -25,9 +25,9 @@ export const joinToolCatalog = joinPromptToolCodes.map((code) => ({
 
 export function joinToolLabel(
   code: string,
-  t?: (key: "web.agents.joinControl.otherTool") => string,
+  t?: (key: "web.connectAi.otherTool") => string,
 ): string {
-  if (code === "other" && t) return t("web.agents.joinControl.otherTool");
+  if (code === "other" && t) return t("web.connectAi.otherTool");
   return joinPromptToolCodes.find((entry) => entry === code)
     ? toolLabels[code as JoinPromptTool]
     : code;
@@ -60,9 +60,17 @@ export function joinTool(
     JoinPromptAnswer,
     "mcp_address" | "connect_message" | "connect_step"
   >,
-  { namespaceSlug, webBase }: { namespaceSlug: string; webBase: string },
+  {
+    namespaceSlug,
+    webBase,
+    t,
+  }: {
+    namespaceSlug: string;
+    webBase: string;
+    t?: (key: "web.connectAi.otherTool") => string;
+  },
 ): JoinTool {
-  const label = joinToolLabel(code);
+  const label = joinToolLabel(code, t);
   const address = answer.mcp_address;
   const step = answer.connect_step ?? undefined;
   if (code === "claude-code" || code === "codex" || code === "antigravity")

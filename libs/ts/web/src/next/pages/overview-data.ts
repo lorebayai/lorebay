@@ -177,6 +177,7 @@ async function readTasks(context: OverviewContext) {
     namespace: context.namespaceId,
     space: context.space.id,
     limit: 20,
+    without_prompt: true,
   });
   const live = groups.flatMap(({ group, count, next_cursor }) =>
     group in atWorkCounts
