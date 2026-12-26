@@ -70,18 +70,54 @@ export function waitingItem(request: OutlineRequest) {
   };
 }
 
+function isGeneratedOutcome(
+  kind: string,
+  decision: string,
+  outcome: string | undefined,
+): boolean {
+  if (!outcome || decision === "answer_request") return false;
+  switch (decision) {
+    case "approve_request":
+    case "ok_agent":
+      return outcome === "Approved";
+    case "accept_task":
+      return outcome === "Accepted";
+    case "confirm_goal":
+      return outcome === "Confirmed";
+    case "not_yet_goal":
+      return outcome === "Not yet";
+    case "return_task":
+      return outcome === "Returned";
+    case "decline_request":
+      return outcome === (kind === "question" ? "Dismissed" : "Declined");
+    default:
+      return outcome === "Declined";
+  }
+}
+
 export function decided(
   { kind, resolution, decided_by }: OutlineRequest,
   fallbackMark = "Resolved",
+  t?: Translate,
 ) {
+  const decision = resolution?.decision;
+  const decisionKey =
+    kind === "question" && decision === "decline_request"
+      ? "decline_request_question"
+      : (decision ?? "");
   const mark =
-    (resolution && verbForRequest({ kind }, resolution.decision)) ??
-    fallbackMark;
+    decision && t
+      ? t("web.tasks.taskPage.liveDecisionMark", { decision: decisionKey })
+      : ((decision && verbForRequest({ kind }, decision)) ?? fallbackMark);
+  const rawOutcome = resolution?.outcome;
   return {
     mark,
     by: resolution?.by?.name ?? decided_by,
-    // An approval's outcome only repeats its verb, so the action names it.
-    answer: resolution?.outcome === mark ? undefined : resolution?.outcome,
+    // Suppress only server-generated defaults so an actual answer like "Answered" survives.
+    answer:
+      decision && isGeneratedOutcome(kind, decision, rawOutcome)
+        ? undefined
+        : rawOutcome,
   };
 }
 
@@ -264,6 +300,7 @@ function record(
       const { mark, by, answer } = decided(
         row.record,
         t("web.tasks.taskPage.liveResolved"),
+        t,
       );
       const detailParts = [
         answer && `“${asked}”`,

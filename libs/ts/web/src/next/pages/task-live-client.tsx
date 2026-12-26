@@ -349,7 +349,7 @@ export function TaskLiveClient({
       )[0]
     : undefined;
   const settledBy =
-    settled && decided(settled, t("web.tasks.taskPage.liveResolved"));
+    settled && decided(settled, t("web.tasks.taskPage.liveResolved"), t);
   const request =
     current ??
     held ??

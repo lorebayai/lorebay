@@ -535,7 +535,7 @@ export function projectCompletedReview(
         kind: "delivered",
         tone: "wait",
         word: t("web.tasks.taskReview.statusNoReviewer"),
-        why: reviewWords ?? t("web.tasks.taskReview.finishedOn", { date: on }),
+        why: t("web.tasks.taskReview.finishedOn", { date: on }),
         noReviewerReason:
           reviewReason ??
           t("web.tasks.taskReview.noReviewerReason", {
@@ -545,6 +545,12 @@ export function projectCompletedReview(
     };
   }
 
+  const isDirectCurrentDelivery =
+    !selected &&
+    !task.review_request &&
+    !task.review_reason &&
+    !task.planner &&
+    !task.planner_agent_name;
   const settledBy = task.state_changed_agent_name
     ? undefined
     : (task.state_changed_by ?? undefined);
@@ -562,13 +568,14 @@ export function projectCompletedReview(
       tone: "ok",
       word: t("web.tasks.taskReview.statusDone"),
       why:
-        reviewWords ??
-        (settledBy
-          ? t("web.tasks.taskReview.finishedByOn", {
-              person: settledBy,
-              date: on,
-            })
-          : t("web.tasks.taskReview.finishedOn", { date: on })),
+        !isDirectCurrentDelivery && reviewWords
+          ? reviewWords
+          : settledBy
+            ? t("web.tasks.taskReview.finishedByOn", {
+                person: settledBy,
+                date: on,
+              })
+            : t("web.tasks.taskReview.finishedOn", { date: on }),
       statusBy: !selected ? settledBy : undefined,
     },
   };

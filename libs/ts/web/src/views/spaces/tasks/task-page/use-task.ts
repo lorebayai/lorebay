@@ -976,6 +976,10 @@ export function useTask(
   }
 
   function latest() {
+    if (stale && latestVersion === undefined) {
+      props.onLatest();
+      return;
+    }
     props.onClearDecisionError?.();
     setCompareOpen(false);
     rebindReview();

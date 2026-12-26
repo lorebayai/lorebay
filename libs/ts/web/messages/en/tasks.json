@@ -215,6 +215,7 @@
     "liveStarting": "Starting",
     "liveProposalTitle": "Knowledge change",
     "liveResolved": "Resolved",
+    "liveDecisionMark": "{decision, select, answer_request {Answered} approve_request {Approved} decline_request_question {Dismissed} decline_request {Declined} accept_task {Accepted} return_task {Changes requested} decline_task {Declined} approve_knowledge {Approved} decline_knowledge {Declined} dismiss_knowledge {Dismissed} approve_goal {Approved} confirm_goal {Confirmed} not_yet_goal {Not yet} accept_goal {Accepted} decline_goal {Declined} answer_goal {Provided} ack_goal {Acknowledged} hand_off_request {Handed off} reassign_request {Reassigned} ack_request {Acknowledged} ok_agent {Approved} decline_agent {Declined} other {Resolved}}",
     "liveRuledOut": "Ruled out: {value}",
     "alternativesRuledOut": "alternatives ruled out: {value}",
     "askLead": "{kind, select, approval {<who></who> asked for approval} answer {<who></who> asked} verdict {<who></who> asks} other {<who></who> {verb}}}",

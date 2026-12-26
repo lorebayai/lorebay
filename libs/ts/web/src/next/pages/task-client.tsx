@@ -769,6 +769,10 @@ export function TaskClient({
         }}
         onStepUpChange={noop}
         onLatest={() => {
+          if (staleVersion && newerResultVersion === undefined) {
+            refresh();
+            return;
+          }
           review.clearCheckRecovery();
           review.clearConflict();
           review.clearDecidedNow();
