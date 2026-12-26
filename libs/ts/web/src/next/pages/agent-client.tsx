@@ -181,7 +181,6 @@ export default function AgentClient({
     openSignIn,
   } = useAgentDisconnect({
     namespaceId: namespace.id,
-    namespaceSlug: namespace.slug,
     namespaceName: namespace.name,
     viewerId,
     reloadRoster: refreshRecord,
@@ -210,7 +209,7 @@ export default function AgentClient({
               window.location.origin,
             )
           : new URL("/web/agent-prompt", window.location.origin);
-      promptPath.searchParams.set("namespace", namespace.slug);
+      promptPath.searchParams.set("namespace", namespace.id);
       promptPath.searchParams.set("agent", detail.id);
       promptPath.searchParams.set("kind", kind);
       if (params?.task !== undefined)
@@ -278,7 +277,7 @@ export default function AgentClient({
         };
       }
     },
-    [detail.id, detail.name, namespace.slug, refresh, router, webBase],
+    [detail.id, detail.name, namespace.id, refresh, router, webBase],
   );
 
   const openPrompt = useCallback(

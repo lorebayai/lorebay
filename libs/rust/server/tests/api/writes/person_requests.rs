@@ -252,7 +252,10 @@ async fn verify_space_less_ask_and_namespace_reads(
         asked
             .inbox
             .as_deref()
-            .is_some_and(|url| url.ends_with(&format!("/inbox?namespace=team&request={req_id}")))
+            .is_some_and(|url| url.ends_with(&format!(
+                "/inbox?namespace={}&request={req_id}",
+                setup.asking_agent.tenant_id
+            )))
     );
     check_t12_http_reads_and_approve(addresses, setup, &req_id).await;
 }

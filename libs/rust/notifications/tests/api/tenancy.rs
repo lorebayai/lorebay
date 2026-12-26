@@ -147,7 +147,6 @@ fn added_notice_is_raised_only_when_someone_else_adds_person() -> Result<()> {
     let fields = notice.handler.fields(&event).context("Sam added someone")?;
     let mut context = render_context()?;
     context.names = BTreeMap::from([(tenant, "Acme".into()), (sam, "Sam".into())]);
-    context.slugs = BTreeMap::from([(tenant, "acme".into())]);
     let text = registry
         .render(&notice.key, &fields, &context)
         .context("the addition renders")?;
@@ -156,7 +155,7 @@ fn added_notice_is_raised_only_when_someone_else_adds_person() -> Result<()> {
         text.action
             .and_then(|action| action.link)
             .map(|link| link.url.to_string()),
-        Some("https://lorebay.example.com/acme".into())
+        Some(format!("https://lorebay.example.com/{tenant}"))
     );
 
     event.recipients = vec![sam];

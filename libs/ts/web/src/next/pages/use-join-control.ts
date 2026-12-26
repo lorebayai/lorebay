@@ -46,12 +46,12 @@ const joinPromptReadError =
 
 function joinPromptEndpoint(
   webBase: string,
-  namespaceSlug: string,
+  namespaceId: string,
   spaceId: string,
   tool: JoinPromptTool,
 ): string {
   const url = new URL(webBase.replace(/\/+$/u, "") + "/web/join-prompt");
-  url.searchParams.set("namespace", namespaceSlug);
+  url.searchParams.set("namespace", namespaceId);
   // A slug can be renamed and then taken by another space; the ID stays this one.
   url.searchParams.set("space", spaceId);
   url.searchParams.set("tool", tool);
@@ -62,13 +62,13 @@ function joinPromptEndpoint(
 
 async function fetchJoinPrompt(
   webBase: string,
-  namespaceSlug: string,
+  namespaceId: string,
   spaceId: string,
   tool: JoinPromptTool,
 ): Promise<FetchResult> {
   try {
     const response = await fetch(
-      joinPromptEndpoint(webBase, namespaceSlug, spaceId, tool),
+      joinPromptEndpoint(webBase, namespaceId, spaceId, tool),
       { cache: "no-store" },
     );
     if (response.status === 401) return { ok: false, reload: true };
@@ -109,7 +109,7 @@ export function useJoinControl({
   check,
   onReceipt,
 }: {
-  namespace: { slug: string; name: string };
+  namespace: { id: string; slug: string; name: string };
   memberSpaces: readonly AgentMemberSpace[];
   initialJoin?: InitialJoin;
   initialView?: "prompt" | "connect";
@@ -325,7 +325,7 @@ export function useJoinControl({
       void (async () => {
         const result = await fetchJoinPrompt(
           webBase,
-          namespace.slug,
+          namespace.id,
           space,
           tool,
         );
@@ -338,7 +338,7 @@ export function useJoinControl({
         then?.(result.answer);
       })();
     },
-    [applyAnswer, failed, namespace.slug, webBase],
+    [applyAnswer, failed, namespace.id, webBase],
   );
 
   const open = useCallback(
@@ -435,7 +435,7 @@ export function useJoinControl({
       reading = true;
       const result = await fetchJoinPrompt(
         webBase,
-        namespace.slug,
+        namespace.id,
         spaceId,
         watched,
       );
@@ -462,7 +462,7 @@ export function useJoinControl({
     applyAnswer,
     checkDurationSeconds,
     checkIntervalSeconds,
-    namespace.slug,
+    namespace.id,
     spaceId,
     watched,
     webBase,
