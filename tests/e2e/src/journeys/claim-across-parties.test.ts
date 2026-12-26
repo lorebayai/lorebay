@@ -65,7 +65,9 @@ test("core/spaces/tasks: Claim planned work without colliding", async ({
       );
       expect(read.state).toBe("planned");
       expect(read.parent).toEqual({
-        task_id: parent.task_id, key: parent.key, short_link: parent.short_link,
+        task_id: parent.task_id,
+        key: parent.key,
+        short_link: parent.short_link,
       });
       return planned;
     });

@@ -85,7 +85,7 @@ pub async fn read_task_results(
                 filter_task_files(
                     (state, caller),
                     handle,
-                    task.space_id,
+                    &task.space_id.to_string(),
                     &mut Vec::new(),
                     page.items.iter_mut().map(|version| &mut version.result),
                 )
@@ -101,7 +101,7 @@ pub async fn read_task_results(
 pub(super) async fn filter_task_files<'a>(
     (state, caller): (&LibraryState, &Caller),
     handle: OperationHandle<'_>,
-    space_id: Uuid,
+    space: &str,
     files: &mut Vec<AgentFile>,
     results: impl Iterator<Item = &'a mut TaskResult>,
 ) -> Result<(), TaskError> {
@@ -119,8 +119,7 @@ pub(super) async fn filter_task_files<'a>(
         return Ok(());
     }
     let ids = ids.into_iter().collect::<Vec<_>>();
-    let space = space_id.to_string();
-    let calls = once(CallTarget::Space(&space))
+    let calls = once(CallTarget::Space(space))
         .chain(
             ids.iter()
                 .map(|id| CallTarget::Object(TargetKind::File, id)),

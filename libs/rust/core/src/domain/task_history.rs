@@ -95,7 +95,7 @@ pub async fn read_task_history(
             filter_task_files(
                 (state, caller),
                 handle,
-                task.space_id,
+                &task.space_id.to_string(),
                 &mut Vec::new(),
                 history
                     .items
