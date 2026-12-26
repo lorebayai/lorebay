@@ -23,6 +23,7 @@ const owners = [
   [/^product\/([a-z]+)\//],
   [/^views\/agents\/joining\/(consent-view|org-pick)/, "account"],
   [/^views\/people\/audit-log\//, "audit"],
+  [/^shell\/api-reference\//, "apiReference"],
   [/^views\/(home|agents|people|account)\//],
   [/^views\/catch-up\/catch-up\/feed\/feed-loading\./, "shell"],
   [/^views\/catch-up\//, "catchUp"],
@@ -45,6 +46,7 @@ const owners = [
   [/^(views\/spaces\/|widgets\.|next\/layouts\/space)/, "spaces"],
   [/^core-roles\./, "people"],
   [/^next\/auth\//, "account"],
+  [byName("api-reference"), "apiReference"],
   [byName("audit"), "audit"],
   [/^next\/layouts\/agent-panel\./, "agents"],
   [

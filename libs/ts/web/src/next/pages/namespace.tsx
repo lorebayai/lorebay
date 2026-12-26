@@ -383,7 +383,7 @@ async function NamespacePage({
 
 export default withAreas(
   [
-    "agents",
+    "ui.agents",
     "catchUp",
     "ui.files",
     "ui.goals",
