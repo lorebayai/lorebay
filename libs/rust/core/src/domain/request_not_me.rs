@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::slice::from_ref;
 
 use chrono::{DateTime, Utc};
 use lorebay_http::ApiTime;
@@ -9,6 +10,8 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::key::{KeyKind, format_key};
+use super::people::people_names;
+use super::request_arrivals::queue_withdrawal;
 use super::request_decide::{
     HoldAction, HoldKind, insert_hold, lock_decision_target, named_request,
     settle_or_take_back_hold,
@@ -87,6 +90,10 @@ struct Askers {
 impl Askers {
     /// A task must still wait on this result; without a task, the asking agent must still be in the space.
     fn gone(&self, row: &request::Model) -> bool {
+        // Offers close on Not me instead of reopening, so the answer can always be struck.
+        if row.take_option_id.is_some() {
+            return false;
+        }
         // Only a Question or Approval waits on its asker; `askers` loads nothing for other kinds.
         if !matches!(row.kind.as_str(), "question" | "approval") {
             return false;
@@ -870,10 +877,11 @@ async fn not_me_decision(
         ))
         .await?
     } else {
-        reopen_request(write, row, relay.person_id).await?
+        reopen_request(write, row, relay.person_id, at).await?
     };
     super::goals::refresh_if_reopened(write, &before.status, &parent).await?;
     record_void(write, caller, (&before, &parent), (relay, at)).await?;
+    queue_offer_void_withdrawal(write, &parent, at)?;
     // After the record, which gives the task's waiting entry its actor.
     reconcile_request_at(write, &parent, at, DueVoids::Settle).await?;
     not_me_result(write, caller, &parent, removed).await
@@ -1052,7 +1060,7 @@ pub(super) async fn settle_void(
         ))
         .await?
     } else {
-        reopen_request(write, before.clone(), relay.person_id).await?
+        reopen_request(write, before.clone(), relay.person_id, at).await?
     };
     RequestRelayRepository::builder()
         .connection(write.transaction())
@@ -1065,6 +1073,7 @@ pub(super) async fn settle_void(
         deadline,
         void_fact(&before, &parent, decision),
     );
+    queue_offer_void_withdrawal(write, &parent, at)?;
     // A Knowledge batch blocks no task.
     if !knowledge {
         reconcile_request_at(write, &parent, at, DueVoids::Leave).await?;
@@ -1382,22 +1391,37 @@ pub(super) async fn reopen_parent(
     apply_due_void(&mut reopened, person);
     if original.status == "resolved"
         && let Some(task) = original.from_task_id
+        && requests.open_task(task).await?.is_none()
     {
-        reopened.open_task_id = requests.open_task(task).await?.is_none().then_some(task);
+        reopened.open_task_id = Some(task);
     }
     Ok(requests
         .update(reopened.into_active_model().reset_all())
         .await?)
 }
 
-/// Puts a Question or plain Approval back to its decider. No `open_task_id`: only a Knowledge
-/// batch takes the task's later proposals.
+/// Puts a Question or plain Approval back to its decider, or closes an offer with `not_me`.
+/// No `open_task_id`: only a Knowledge batch takes the task's later proposals.
 async fn reopen_request(
     write: &crate::Write<'_>,
     mut row: request::Model,
     person: Uuid,
+    at: i64,
 ) -> Result<request::Model, PersonRequestError> {
     apply_due_void(&mut row, person);
+    if row.take_option_id.is_some() {
+        let holder = row.decided_by.unwrap_or(person);
+        let id = holder.to_string();
+        let name = people_names(
+            write.transaction(),
+            &row.tenant_id.to_string(),
+            from_ref(&id),
+        )
+        .await?
+        .remove(&id)
+        .ok_or_else(|| anyhow::anyhow!("Offer holder name is missing"))?;
+        apply_offer_void_meta(&mut row, stored_time(at)?.to_utc(), Some(&name));
+    }
     if row.kind == "question" && row.blocking {
         let finished = row.from_task_deleted
             || match row.from_task_id {
@@ -1420,17 +1444,34 @@ async fn reopen_request(
         .await?)
 }
 
-/// The row as a Not me by `holder` leaves it: a decided one waits on them again, and an open
-/// batch that waits on no one comes to them.
+fn queue_offer_void_withdrawal(
+    write: &mut crate::Write<'_>,
+    parent: &request::Model,
+    at: i64,
+) -> Result<(), PersonRequestError> {
+    if parent.take_option_id.is_some() && parent.status == "withdrawn" {
+        queue_withdrawal(write, parent, stored_time(at)?);
+    }
+    Ok(())
+}
+
+/// The row as a Not me by `holder` leaves it: a decided one waits on them again, an offer closes
+/// withdrawn with `not_me`, and an open batch that waits on no one comes to them.
 pub(super) fn apply_due_void(row: &mut request::Model, holder: Uuid) {
     if row.status != "resolved" {
         row.waits_on = row.waits_on.or(Some(holder));
         return;
     }
-    row.status = "pending".into();
-    row.waits_on = Some(holder);
-    row.decided_by = None;
-    row.decided_at = None;
+    if row.take_option_id.is_some() {
+        row.status = "withdrawn".into();
+        row.cause = Some("not_me".into());
+        row.decided_by = Some(holder);
+    } else {
+        row.status = "pending".into();
+        row.waits_on = Some(holder);
+        row.decided_by = None;
+        row.decided_at = None;
+    }
     row.decided_channel = None;
     row.decided_device = None;
     row.decided_tool = None;
@@ -1439,6 +1480,29 @@ pub(super) fn apply_due_void(row: &mut request::Model, holder: Uuid) {
     row.resolution_option_id = None;
     row.resolution_text = None;
     row.picked_up_at = None;
+}
+
+pub(super) fn apply_offer_void_meta(
+    row: &mut request::Model,
+    at: DateTime<Utc>,
+    holder_name: Option<&str>,
+) {
+    if row.take_option_id.is_some()
+        && row.status == "withdrawn"
+        && row.cause.as_deref() == Some("not_me")
+    {
+        row.decided_at = Some(at.fixed_offset());
+        if let Some(name) = holder_name {
+            row.reason = Some(
+                message!(
+                    messages,
+                    "core-offer-reason-not-me",
+                    name = Value::Text(name.to_owned())
+                )
+                .english(),
+            );
+        }
+    }
 }
 
 async fn restore_create(
