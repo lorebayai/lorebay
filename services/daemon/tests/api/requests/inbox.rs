@@ -1750,10 +1750,7 @@ async fn mark_goal_off_track(dir: &Directory, goal_id: Uuid) -> Result<()> {
     let mut goal = Query::update();
     goal.table(Alias::new("space_goal"))
         .value(Alias::new("health"), "off_track")
-        .value(
-            Alias::new("health_rules"),
-            json!(["past_deadline"]).to_string(),
-        )
+        .value(Alias::new("health_rules"), json!(["past_deadline"]))
         .and_where(Expr::col(Alias::new("id")).eq(goal_id));
     db.execute(&goal).await?;
     db.close().await?;
