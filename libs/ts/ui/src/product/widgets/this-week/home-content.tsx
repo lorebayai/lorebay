@@ -14,7 +14,6 @@ import {
   type WidgetRequest,
 } from "@lorebay/ui/widget-content";
 import { formats, useFormats } from "../../../format";
-import { joinDot } from "../since-you-looked/home-content";
 import css from "../widget-content/widget-content.module.css";
 
 const weekdayOptions = { weekday: "short", timeZone: "UTC" } as const;
@@ -224,8 +223,7 @@ export function HomeThisWeek({
               today: dayFormat.format(asOfDay),
               count: upcoming.length,
               hasItems: upcoming.length ? "yes" : "no",
-              items: joinDot(
-                t,
+              items: format.list(
                 upcoming.map(({ at, title, label, health }) =>
                   t("ui.homeOnlyWidgets.thisWeek.stripItem", {
                     title: `\u2068${title}\u2069`,
@@ -235,6 +233,7 @@ export function HomeThisWeek({
                     health: health ? (words[health] ?? health) : "",
                   }),
                 ),
+                "dot",
               ),
             },
           )}

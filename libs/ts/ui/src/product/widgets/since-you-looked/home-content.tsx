@@ -28,14 +28,6 @@ export type HomeGoalChange = HomeChange & {
   goal: { key: string; name: string; href: string };
 };
 
-export function joinDot(t: Translate, items: readonly string[]) {
-  return items.length
-    ? items.reduce((first, second) =>
-        t("ui.homeOnlyWidgets.joinDot", { first, second }),
-      )
-    : "";
-}
-
 export function homeChangeKinds(t: Translate) {
   return [
     t("ui.homeOnlyWidgets.changeKinds.goalUpdates"),
@@ -143,6 +135,7 @@ export function HomeSinceYouLooked({
   limit = 3,
 }: HomeSinceYouLookedProps) {
   const t = useTranslations();
+  const format = useFormats();
   if (!changes.length) return <p className={css.empty}>{nothingNewText(t)}</p>;
   const max = Math.max(1, ...changes.map(({ parts }) => totalFor(parts)));
   return (
@@ -153,14 +146,14 @@ export function HomeSinceYouLooked({
         const record = spaces.find((space) => space.id === id);
         if (!record) return null;
         const total = totalFor(parts);
-        const kindWords = joinDot(
-          t,
+        const kindWords = format.list(
           parts
             .map((part, index) => {
               const key = changeCounts[index];
               return part && key ? t(key, { count: part }) : "";
             })
             .filter(Boolean),
+          "dot",
         );
         const changesLabel = t("ui.homeOnlyWidgets.sinceYouLooked.newCount", {
           count: total,

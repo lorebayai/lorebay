@@ -3,7 +3,6 @@ import { Calendar } from "lucide-react";
 import type { Translate } from "../../../../messages";
 import { formats } from "../../../format";
 import { healthWords } from "../widget-content";
-import { joinDot } from "../since-you-looked/home-content";
 import {
   TimelineChart,
   TimelineChartDraft,
@@ -218,11 +217,11 @@ function WeekStrip({
   const description = t("ui.homeOnlyWidgets.thisWeek.stripDescription", {
     today: format.dateTime(dayDate(today), fullDateOptions),
     hasItems: deadlines.length ? "yes" : "no",
-    items: joinDot(
-      t,
+    items: format.list(
       deadlines.map((deadline) =>
         describeDeadline(t, deadline, viewerId, locale),
       ),
+      "dot",
     ),
   });
 
@@ -318,11 +317,11 @@ function limitNote(
   return (
     <VisuallyHidden>
       {t("ui.homeOnlyWidgets.thisWeek.alsoDue", {
-        items: joinDot(
-          t,
+        items: formats(locale, "UTC").list(
           deadlines
             .slice(limit)
             .map((deadline) => describeDeadline(t, deadline, viewerId, locale)),
+          "dot",
         ),
       })}
     </VisuallyHidden>
