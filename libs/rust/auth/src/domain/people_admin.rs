@@ -297,6 +297,12 @@ struct RemovePersonBody {
     added_at: Option<i64>,
 }
 
+#[derive(Serialize)]
+struct RemovalChallengeBinding<'a> {
+    request_digest: &'a [u8],
+    member_added_at: i64,
+}
+
 #[derive(Debug)]
 pub(crate) struct PersonRemovalPreview {
     pub(crate) person: Person,
@@ -837,15 +843,15 @@ async fn removal_fresh_ask(
         &ask.target.tenant.name,
         &ask.target.target_person.name,
     );
+    // Bind both the caller's request digest and this membership's start time without changing the receipt digest.
     let challenge_digest = RequestDigest::of(
         &keyed.call,
-        &RemovePersonBody {
-            confirm: true,
-            added_at: Some(ask.target.target_person.created_at),
+        &RemovalChallengeBinding {
+            request_digest: keyed.digest.as_bytes(),
+            member_added_at: ask.target.target_person.created_at,
         },
     )
     .map_err(|error| PeopleError::Internal(error.into()))?;
-    // Bind the challenge to this membership's start time without changing the recorded request digest.
     let challenge_keyed = KeyedWrite {
         digest: challenge_digest,
         ..keyed.clone()

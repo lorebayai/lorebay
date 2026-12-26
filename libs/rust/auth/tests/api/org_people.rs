@@ -222,6 +222,34 @@ async fn remove_person_asks_fresh_sign_in_when_policy_requires_one() -> Result<(
     .await
 }
 
+async fn fresh_alice_session(state: &AuthState, challenge: &str) -> Result<Value> {
+    auth_json(
+        state,
+        (Method::POST, "/me/sessions"),
+        json!({"method":"password","login":"alice","password":"test-password","fresh_challenge":challenge}),
+        None,
+        StatusCode::CREATED,
+    )
+    .await
+}
+
+async fn delete_person_at(
+    state: &AuthState,
+    path: &str,
+    bearer: &str,
+    added_at: &str,
+) -> Result<Response> {
+    let key = Uuid::now_v7().to_string();
+    auth_request_with_headers(
+        state,
+        (Method::DELETE, path),
+        json!({"confirm": true, "added_at": added_at}),
+        Some(bearer),
+        &[("Idempotency-Key", &key)],
+    )
+    .await
+}
+
 #[tokio::test]
 async fn remove_person_refuses_when_added_at_does_not_match() -> Result<()> {
     with_database(async |db| {
@@ -246,15 +274,8 @@ async fn remove_person_refuses_when_added_at_does_not_match() -> Result<()> {
             .as_str()
             .context("missing added_at")?;
 
-        let wrong_key = Uuid::now_v7().to_string();
-        let wrong = auth_request_with_headers(
-            &state,
-            (Method::DELETE, &path),
-            json!({"confirm": true, "added_at": "2020-01-01T00:00:00.000Z"}),
-            Some(alice_token),
-            &[("Idempotency-Key", &wrong_key)],
-        )
-        .await?;
+        let wrong =
+            delete_person_at(&state, &path, alice_token, "2020-01-01T00:00:00.000Z").await?;
         assert_eq!(
             response_json(wrong, StatusCode::CONFLICT).await?["code"],
             "person.membership_changed"
@@ -270,10 +291,12 @@ async fn remove_person_refuses_when_added_at_does_not_match() -> Result<()> {
             &[("Idempotency-Key", &match_key)],
         )
         .await?;
-        assert_eq!(
-            response_json(matching, StatusCode::FORBIDDEN).await?["code"],
-            "session.fresh_sign_in_required"
-        );
+        let refused = response_json(matching, StatusCode::FORBIDDEN).await?;
+        assert_eq!(refused["code"], "session.fresh_sign_in_required");
+        let challenge = refused["challenge"].as_str().context("missing challenge")?;
+        let fresh = fresh_alice_session(&state, challenge).await?;
+        let _ = assert_removal_fresh_refusal(&state, &path, token(&fresh)?, &match_key).await?;
+        assert_bob_removed(&state, &org.tenant.id, &bob_id, false).await?;
         Ok(())
     })
     .await
