@@ -275,25 +275,8 @@ def read_json(path: Path, *, strict: bool = False) -> dict[str, Any]:
         return {}
 
 
-def _replace_file(path: Path, text: str, mode: int) -> None:
-    tmp_fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
-    try:
-        os.chmod(tmp_name, mode)
-        with os.fdopen(tmp_fd, "w", encoding="utf-8", newline="") as handle:
-            handle.write(text)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(tmp_name, path)
-    except Exception:
-        try:
-            os.unlink(tmp_name)
-        except OSError:
-            pass
-        raise
-
-
 def _replace_json_file(path: Path, data: dict[str, Any]) -> None:
-    _replace_file(path, json.dumps(data, indent=2) + "\n", 0o600)
+    _write_atomic_bytes(path, (json.dumps(data, indent=2) + "\n").encode("utf-8"), 0o600)
 
 
 def update_json_file(path: Path, mutator: Callable[[dict[str, Any]], dict[str, Any]]) -> dict[str, Any]:
@@ -2910,7 +2893,7 @@ def _set_codex_url(url: str) -> bool:
     # The file is the person's: write only when nothing but that value differs.
     if tomllib.loads(updated) != expected:
         return False
-    _replace_file(path, updated, stat.S_IMODE(path.stat().st_mode))
+    _write_atomic_bytes(path, updated.encode("utf-8"), stat.S_IMODE(path.stat().st_mode))
     return True
 
 
