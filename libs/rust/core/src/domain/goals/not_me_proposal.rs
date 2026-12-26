@@ -56,16 +56,26 @@ pub(in crate::domain) async fn not_me_goal_proposal(
                 "declined"
             };
     let key = goal_key(&locked.goal);
+    let planned = locked
+        .tasks
+        .iter()
+        .filter(|task| task.state == "planned")
+        .count();
     let preview = if stands {
-        vec![message!(
-            messages,
-            "goal-take-back-proposal",
-            goal = Value::Text(key),
-            count = Value::Count(
-                i64::try_from(locked.tasks.iter().filter(|t| t.state == "planned").count())
-                    .unwrap_or(i64::MAX)
+        vec![if planned == 0 {
+            message!(
+                messages,
+                "goal-take-back-proposal-only",
+                goal = Value::Text(key)
             )
-        )]
+        } else {
+            message!(
+                messages,
+                "goal-take-back-proposal",
+                goal = Value::Text(key),
+                count = Value::Count(i64::try_from(planned).unwrap_or(i64::MAX))
+            )
+        }]
     } else {
         vec![message!(
             messages,
@@ -166,6 +176,7 @@ async fn apply(
         } else {
             let mut active = locked.goal.clone().into_active_model();
             active.state = Set("proposed".into());
+            active.revision = Set(locked.goal.revision + 1);
             active.updated_at = Set(stored_time(write.now_millis()?)?);
             GoalRepository::builder()
                 .connection(write.transaction())

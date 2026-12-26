@@ -161,17 +161,20 @@ async fn declined_goal_returns_to_proposed_when_taken_back() {
             reason: "Not now".into(),
             quote: Some("Not now".into()),
         };
-        r.state
+        let declined = r
+            .state
             .run_write(async |w| decline_goal(w, &r.juno, at(&goal.key), input).await)
             .await
             .unwrap();
         let key = &goal.proposed.as_ref().unwrap().request.key;
         let decision = relayed_decision(&r, key).await;
-        super::confirming::confirm_not_me(&r, key, decision).await;
+        let preview = super::confirming::confirm_not_me(&r, key, decision).await;
+        assert_eq!(preview, vec![format!("Returns {} to Proposed.", goal.key)]);
         let read = get_goal(&r.state, &r.sam, SPACE, &goal.key, None)
             .await
             .unwrap();
         assert_eq!(read.goal.state, GoalState::Proposed);
+        assert_eq!(read.goal.revision, declined.revision + 1);
         assert_eq!(read.goal.proposed.unwrap().version, 2);
     })
     .await;

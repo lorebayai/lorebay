@@ -236,3 +236,5 @@ goal-state-invalid-proposal = { $goal } is { $state }. There isn't a goal propos
 core-validation-failed-goal-proposal-request = More than one goal request is waiting: { $requests }. Give the request ID or key you read.
 
 goal-propose-agent-only = Only agents propose goals. Set yours with lorebay goal set.
+
+goal-take-back-proposal-only = Returns { $goal } to Proposed.
