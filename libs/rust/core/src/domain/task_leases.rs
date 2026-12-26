@@ -218,22 +218,32 @@ pub async fn cancel_task(
     super::tasks::task_write_response(write, caller, row, cleaner.into_removals()).await
 }
 
+pub(in crate::domain) async fn has_unlocked_open_children(
+    tx: &DatabaseTransaction,
+    parents: &[Uuid],
+    locked: &BTreeSet<Uuid>,
+) -> Result<bool, sea_orm::DbErr> {
+    if parents.is_empty() {
+        return Ok(false);
+    }
+    // A concurrent plan_task may commit a child before its parent row is locked.
+    Ok(TaskRepository::builder()
+        .connection(tx)
+        .build()
+        .open_child_ids(parents)
+        .await?
+        .into_iter()
+        .any(|id| !locked.contains(&id)))
+}
+
 async fn ensure_locked_children(
     write: &Write<'_>,
     root_id: Uuid,
     descendants: &[task::Model],
 ) -> Result<(), TaskError> {
-    // A concurrent plan_task may commit a child before lock_task locks its parent.
     let locked: BTreeSet<Uuid> = descendants.iter().map(|t| t.id).chain([root_id]).collect();
     let parents: Vec<Uuid> = locked.iter().copied().collect();
-    if TaskRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .open_child_ids(&parents)
-        .await?
-        .into_iter()
-        .any(|id| !locked.contains(&id))
-    {
+    if has_unlocked_open_children(write.transaction(), &parents, &locked).await? {
         write.mark_stale_plan();
         return Err(TaskAccessError::from(SpaceAccessError::StalePlan).into());
     }
@@ -540,6 +550,22 @@ pub(super) async fn put_down(
         (TASK_UNCLAIMED, "working"),
         now,
     )?;
+    Ok(())
+}
+
+pub(super) async fn check_live_claim(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    row: &mut task::Model,
+) -> Result<(), super::TaskAccessError> {
+    if row.holder != caller.agent_id() || row.holder.is_none() {
+        return Ok(());
+    }
+    let now = write.now_millis()?;
+    reconcile_wait(write, row, now).await?;
+    if let Err(error) = require_live_claim(write, caller, row, now).await {
+        return Err(lapsed_refusal(write, caller, (row, now), error).await?);
+    }
     Ok(())
 }
 
@@ -1071,6 +1097,9 @@ async fn lock_worker_task(
     let Some(row) = row.filter(|row| row.space_id == observed.space_id) else {
         return Ok(None);
     };
+    if with_parents && (row.goal_id != observed.goal_id || row.parent_id != observed.parent_id) {
+        return Ok(None);
+    }
     if !super::space_state::open_job_space(write, row.space_id).await? {
         return Ok(None);
     }
@@ -1544,10 +1573,9 @@ pub(in crate::domain) async fn finish_canceled_task(
     ended.extend(planned.iter().cloned());
     let ended_ids: Vec<Uuid> = ended.iter().map(|t| t.id).collect();
     withdraw_tasks_requests(write, (tenant, caller.map(Caller::person_id)), &ended).await?;
-    let told: Vec<Uuid> = held
+    let told: Vec<(Uuid, Uuid)> = held
         .iter()
-        .filter(|child| cancel_target(child).0.is_some())
-        .map(|child| child.id)
+        .filter_map(|child| Some((child.id, cancel_target(child).0?)))
         .collect();
     queue_upstream_canceled(write, tenant, &ended_ids, &told).await?;
     let stored_tenant = require_stored_id(tenant)?;
@@ -1684,7 +1712,10 @@ async fn lock_open_descendants(
         .await
 }
 
-fn cascade_walk(roots: &[task::Model], rows: &[task::Model]) -> (BTreeSet<Uuid>, BTreeSet<Uuid>) {
+pub(in crate::domain) fn cascade_walk(
+    roots: &[task::Model],
+    rows: &[task::Model],
+) -> (BTreeSet<Uuid>, BTreeSet<Uuid>) {
     let mut by_parent: HashMap<Uuid, Vec<&task::Model>> = HashMap::new();
     for row in rows {
         if let Some(parent_id) = row.parent_id {
