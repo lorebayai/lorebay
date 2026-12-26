@@ -203,6 +203,7 @@ export function AuthenticatorSetupView({
       id={form}
       busy={busy}
       errors={controls && feedback?.message}
+      focusKey={controls && !busy ? feedback?.status : undefined}
       controls={controls}
       onSubmit={() => {
         if (ready) onVerify(code);
@@ -487,6 +488,7 @@ function PasswordDialog({
       <form
         id={form}
         className={styles.form}
+        noValidate
         onSubmit={(event) => {
           event.preventDefault();
           if (!dialog.busy) {
@@ -610,6 +612,7 @@ function FreshDialog({
       <form
         id={form}
         className={styles.form}
+        noValidate
         onSubmit={(event) => {
           event.preventDefault();
           if (blocked) return;

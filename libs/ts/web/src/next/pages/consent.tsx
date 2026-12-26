@@ -72,10 +72,17 @@ function consentTool({
   };
 }
 
+const graphemeSegmenter = new Intl.Segmenter(undefined, {
+  granularity: "grapheme",
+});
+
 function party(name: string) {
+  const first =
+    graphemeSegmenter.segment(name.trim())[Symbol.iterator]().next().value
+      ?.segment ?? "";
   return {
     name,
-    initial: Array.from(name.trim())[0]?.toLocaleUpperCase() ?? "",
+    initial: first.toUpperCase(),
     tone: "tint-1" as const,
   };
 }
@@ -168,7 +175,7 @@ async function consentPageContent({ token }: { token?: string }) {
       request={prompt}
       tool={tool}
       namespaces={allowed.map((org) => ({
-        id: org.slug,
+        id: org.id,
         ...party(org.person_name ?? org.name),
         name: namespaceName(t, org),
         readOnly: org.read_only,
@@ -182,7 +189,7 @@ async function consentPageContent({ token }: { token?: string }) {
         null,
         {
           request,
-          namespaces: allowed.map(({ slug }) => slug),
+          namespaces: allowed.map(({ id }) => id),
           agent:
             record.kind === "second_sign_in" ? record.agent?.id : undefined,
           name: record.kind === "second_agent" ? record.name : undefined,

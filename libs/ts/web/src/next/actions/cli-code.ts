@@ -61,7 +61,7 @@ export async function decideCliCodeAction(
     return {
       ok: false,
       code: "validation.failed",
-      detail: "Choose a namespace.",
+      messageKey: "web.account.cliCode.chooseNamespace",
     };
 
   try {

@@ -33,7 +33,6 @@ import {
   newIdempotencyKey,
   type ActionResult,
 } from "../../shell/action-result";
-import { digestTime } from "../../views/catch-up/notifications/notification-settings/model";
 import { answerAction } from "./answer-action";
 
 export type ProfileActionResult =
@@ -167,7 +166,7 @@ export async function updateProfileAction(
     return {
       ok: false,
       code: "validation.failed",
-      detail: "Check your changes and try again.",
+      messageKey: "web.account.profile.saved.checkInput",
     };
   }
   const { viewerId, idempotencyKey, returnPath } = parsed.data;
@@ -198,6 +197,7 @@ export async function updateProfileAction(
         readDiscovery(),
       ]);
       if (access.kind !== "open") {
+        refusalKey = "web.account.profile.saved.unavailable";
         throw new WebApiError(
           501,
           "server.feature_unsupported",
@@ -221,6 +221,7 @@ export async function updateProfileAction(
         username !== undefined &&
         !discovery.capabilities.account.includes("username_change")
       ) {
+        refusalKey = "web.account.profile.saved.usernameUnavailable";
         throw new WebApiError(
           409,
           "profile.username_fixed",
@@ -252,11 +253,12 @@ export async function updateProfileAction(
   );
 
   if (result.ok) return result;
+  const fieldDetail = result.fieldErrors?.[0]?.detail;
   return {
     ok: false,
     code: result.code,
-    detail: result.fieldErrors?.[0]?.detail ?? result.detail,
-    messageKey: result.messageKey ?? refusalKey,
+    detail: fieldDetail ?? result.detail,
+    messageKey: fieldDetail ? undefined : (result.messageKey ?? refusalKey),
     suggestion,
   };
 }
@@ -272,7 +274,7 @@ export async function recordOfferedTimeZoneAction(raw: {
     return {
       ok: false,
       code: "validation.failed",
-      detail: "Check your changes and try again.",
+      messageKey: "web.account.profile.saved.checkInput",
     };
   }
   const { viewerId, idempotencyKey, returnPath, time_zone_offered } =
@@ -314,45 +316,55 @@ export async function deleteSessionAction(raw: {
     return {
       ok: false,
       code: "validation.failed",
-      detail: "That sign-in can’t be ended.",
+      messageKey: "web.account.security.signOut.cannotEnd",
     };
   }
   const { viewerId, idempotencyKey, returnPath, target } = parsed.data;
-  const result = await answerAction(async () => {
-    const viewer = await requireViewer(returnPath);
-    if (viewer.userId !== viewerId) {
-      throw new WebApiError(
-        409,
-        "viewer.changed",
-        "problem",
-        "Your signed-in account changed. Reload the page to continue.",
-      );
-    }
-    const [access, released] = await Promise.all([
-      gate("settings_security"),
-      readReleasedSurfaces(),
-    ]);
-    if (
-      access.kind !== "open" ||
-      !isReleased("sign_in_security", released) ||
-      !isReleased("sign_in", released)
-    ) {
-      throw new WebApiError(
-        501,
-        "server.feature_unsupported",
-        "problem",
-        "Sign-in management isn’t available on this web host.",
-      );
-    }
-    return await call(deleteSession, { session: target }, { idempotencyKey });
-  }, "We couldn’t end that sign-in. Try again.");
+  let refusalKey: WebMessageKey | undefined;
+  const result = await answerAction(
+    async () => {
+      const viewer = await requireViewer(returnPath);
+      if (viewer.userId !== viewerId) {
+        refusalKey = "web.account.profile.saved.viewerChanged";
+        throw new WebApiError(
+          409,
+          "viewer.changed",
+          "problem",
+          "Your signed-in account changed. Reload the page to continue.",
+        );
+      }
+      const [access, released] = await Promise.all([
+        gate("settings_security"),
+        readReleasedSurfaces(),
+      ]);
+      if (
+        access.kind !== "open" ||
+        !isReleased("sign_in_security", released) ||
+        !isReleased("sign_in", released)
+      ) {
+        refusalKey = "web.account.security.signOut.unavailable";
+        throw new WebApiError(
+          501,
+          "server.feature_unsupported",
+          "problem",
+          "Sign-in management isn’t available on this web host.",
+        );
+      }
+      return await call(deleteSession, { session: target }, { idempotencyKey });
+    },
+    {
+      detail: "We couldn’t end that sign-in. Try again.",
+      messageKey: "web.account.security.signOut.failed",
+    },
+  );
 
   if (result.ok) return result;
+  const fieldDetail = result.fieldErrors?.[0]?.detail;
   return {
     ok: false,
     code: result.code,
-    detail: result.fieldErrors?.[0]?.detail ?? result.detail,
-    messageKey: result.messageKey,
+    detail: fieldDetail ?? result.detail,
+    messageKey: fieldDetail ? undefined : (result.messageKey ?? refusalKey),
   };
 }
 
@@ -684,22 +696,21 @@ export async function changeNotificationSettingsAction(
     const hourInvalid = parsed.error.issues.some(
       (issue) => issue.path[0] === "digest" && issue.path[1] === "hour",
     );
-    const example = hourInvalid
-      ? digestTime(8 * 60, await getLocale())
-      : undefined;
     return {
       ok: false,
       code: "validation.failed",
-      detail: example
-        ? `Pick a whole hour, such as ${example}.`
-        : "Check your changes and try again.",
+      messageKey: hourInvalid
+        ? "web.account.notifications.pickHour"
+        : "web.account.notifications.checkInput",
     };
   }
   const { viewerId, idempotencyKey, returnPath, waiting_on_you, digest } =
     parsed.data;
+  let refusalKey: WebMessageKey | undefined;
   const result = await answerAction(async () => {
     const viewer = await requireViewer(returnPath);
     if (viewer.userId !== viewerId) {
+      refusalKey = "web.account.profile.saved.viewerChanged";
       throw new WebApiError(
         409,
         "viewer.changed",
@@ -745,10 +756,11 @@ export async function changeNotificationSettingsAction(
 
   if (result.ok) return result;
   if (result.code === "unavailable") return { ok: false, code: result.code };
+  const fieldDetail = result.fieldErrors?.[0]?.detail;
   return {
     ok: false,
     code: result.code,
-    messageKey: result.messageKey,
-    detail: result.fieldErrors?.[0]?.detail ?? result.detail,
+    messageKey: fieldDetail ? undefined : (result.messageKey ?? refusalKey),
+    detail: fieldDetail ?? result.detail,
   };
 }

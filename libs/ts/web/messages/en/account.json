@@ -9,7 +9,8 @@
     "removed": "Removed.",
     "removedBy": "It was removed by {name} · {date}. Its History stays at this address.",
     "newer": "v{version} is newer.",
-    "linkIsFor": "This link is for v{version}."
+    "linkIsFor": "This link is for v{version}.",
+    "fileVersionDeleted": "File version deleted."
   },
   "newPassword": {
     "confirm": "Confirm new password",
@@ -253,6 +254,7 @@
   },
   "page": {
     "loadingPage": "Loading page",
+    "settingsFallback": "Settings",
     "backTo": {
       "signInAndSecurity": "Back to Sign-in & security",
       "appearance": "Back to Appearance",
@@ -292,6 +294,12 @@
     "method": {
       "emailAndPassword": "Email and password"
     },
+    "device": {
+      "browserOnSystem": "{browser} on {system}",
+      "unknownSystem": "{browser} on an unknown system",
+      "unknownBrowserOnSystem": "An unknown browser on {system}",
+      "unknownBrowser": "An unknown browser"
+    },
     "actions": {
       "setPassword": "Set a password",
       "setPasswordMore": "Set a password…",
@@ -319,7 +327,14 @@
       "setUpMore": "Set up…",
       "backupCodes": "Backup codes",
       "backupCodesLeft": "{count, plural, one {# of {total} left} other {# of {total} left}}",
-      "newCodesMore": "New codes…"
+      "newCodesMore": "New codes…",
+      "failed": "We couldn’t change two-step sign-in. Try again.",
+      "unconfirmed": "We didn’t hear back. The change may have gone through.",
+      "unconfirmedCodes": "We didn’t hear back. Your old codes may no longer work, so make new ones.",
+      "emailed": "A security email is on its way.",
+      "turnedOff": "Two-step sign-in is off.",
+      "enterCode": "Enter a code.",
+      "unavailable": "Two-step sign-in isn’t available on this web host."
     },
     "sessions": {
       "heading": "Where you’re signed in",
@@ -424,7 +439,15 @@
       "otherBrowsersCli": "Other browsers & CLI",
       "staySignedIn": "Stay signed in",
       "keepSignedIn": "Keep signed in",
-      "confirmBrowser": "Sign out browser"
+      "confirmBrowser": "Sign out browser",
+      "signedOutElsewhere": "Signed out everywhere else.",
+      "signedOutDevice": "Signed out {device}.",
+      "signedOutBrowser": "Browser signed out.",
+      "onlyBrowser": "This is the only browser signed in.",
+      "alreadyEnded": "That sign-in has already ended.",
+      "cannotEnd": "That sign-in can’t be ended.",
+      "unavailable": "Sign-in management isn’t available on this web host.",
+      "failed": "We couldn’t end that sign-in. Try again."
     },
     "provider": {
       "unlinkTitle": "Unlink <name></name>?",
@@ -564,6 +587,9 @@
       "email": "Saved.",
       "emailLinksSent": "{count, plural, one {Confirmation link sent.} other {Confirmation links sent.}}",
       "failed": "We couldn’t save your profile. Try again.",
+      "checkInput": "Check your changes and try again.",
+      "unavailable": "Profile changes aren’t available on this web host.",
+      "usernameUnavailable": "Usernames can't be changed on this server.",
       "emailUnavailable": "Email changes aren’t available on this server.",
       "viewerChanged": "Your signed-in account changed. Reload the page to continue."
     },
@@ -669,5 +695,137 @@
       "confirm": "Delete my account",
       "cancel": "Keep my account"
     }
+  },
+  "consent": {
+    "prompt": {
+      "connectHeading": "<tool></tool> wants to act for <person></person>",
+      "connectHeadingIn": "<tool></tool> wants to act for <person></person> in <org></org>",
+      "continueHeading": "Continue as <agent></agent>?",
+      "keeps": "It keeps <agent></agent>'s tasks and spaces in <org></org>.",
+      "continueAs": "Continue as <agent></agent>",
+      "addAgentHeading": "Add a second agent, <agent></agent>, to this <tool></tool>?",
+      "connect": "Connect <tool></tool>",
+      "connecting": "Connecting…",
+      "add": "Add",
+      "adding": "Adding…",
+      "cancel": "Cancel",
+      "namespace": "Which namespace should this tool work in?",
+      "chooseNamespace": "Choose a namespace",
+      "review": "Review permissions",
+      "verified": "{tool}, verified",
+      "unverifiedName": "{tool} · unverified",
+      "startedIt": "Only continue if you just started this yourself.",
+      "detailsFrom": "App details come from <host></host>.",
+      "signInReturnsTo": "Sign-in returns to <domain></domain>.",
+      "signInReturnsHere": "Sign-in returns to this computer.",
+      "signInWentTo": "Its sign-in went to <domain></domain>.",
+      "signInWentToProgram": "Its sign-in went to a program on a computer.",
+      "alreadyOn": "Already on {tool}",
+      "alreadyHere": "Already here: {agent}",
+      "asked": "Asked {when}",
+      "offline": "You're offline, so nothing was sent. Try again when you're back.",
+      "disconnect": "Disconnect it any time on My agents.",
+      "disconnectOne": "Disconnect the agent, or this tool alone, any time on My agents.",
+      "disconnectByAgent": "Ask your agent to disconnect it any time.",
+      "onlyYou": "Only you read its replies. Do others read them?",
+      "changePosting": "Change this.",
+      "wherePosts": "Where does this tool post?",
+      "private": "Only to you",
+      "shared": "In a shared team channel",
+      "worksOnly": "Works only in <org></org>.",
+      "readsOnlyPrivate": "Can only read in the <org></org> spaces it joins. Can pass on your answers.",
+      "readsOnlyShared": "Can only read in the <org></org> spaces it joins. This chat gets links. Open {brand} to answer.",
+      "canWorkShared": "Can work in the spaces it joins. This chat gets links. Open {brand} to answer.",
+      "canWorkPrivate": "Can work in the spaces it joins and pass on your answers.",
+      "receives": "<tool></tool> gets what it reads there{personal, select, true { and your Personal context} other {, but no Personal context}}.",
+      "receivesTerms": "<terms><tool></tool> gets what it reads there{personal, select, true { and your Personal context} other {, but no Personal context}}, under {vendor}'s terms</terms>",
+      "unknownTerms": "{brand} doesn't know this tool's data terms.",
+      "detail": "What exactly",
+      "actsFor": "Acts for",
+      "worksIn": "Works in",
+      "only": "<org></org> only. Each org connects separately.",
+      "posts": "Posts",
+      "postsShared": "in a shared team channel",
+      "postsPrivate": "only to you",
+      "can": "It can",
+      "detailReadPrivate": "only read in the <org></org> spaces it joins; pass on your answers, in your words",
+      "detailReadShared": "only read in the <org></org> spaces it joins. This chat gets links. Open {brand} to answer.",
+      "detailWorkPrivate": "do work and propose edits, never approve its own work, in the spaces it joins; pass on your answers, in your words",
+      "detailWorkShared": "do work and propose edits, never approve its own work, in the spaces it joins. This chat gets links. Open {brand} to answer.",
+      "receivesLabel": "Receives",
+      "receivesDetail": "what it reads there: the Rules, {personal, select, true {your Personal context, } other {}}the Knowledge index, tasks, requests and the files it reads, on your authority.",
+      "receivesDetailTerms": "what it reads there: the Rules, {personal, select, true {your Personal context, } other {}}the Knowledge index, tasks, requests and the files it reads, on your authority, <terms>under {vendor}'s terms</terms>.",
+      "retention": "{brand} can't check how long <tool></tool> keeps it or whether it trains on it."
+    },
+    "loading": "Loading Consent…",
+    "continue": "Continue",
+    "lapsed": {
+      "title": "This link has lapsed",
+      "leadAsk": "Ask your agent to join again.",
+      "leadNew": "It gives you a new one."
+    },
+    "wrongAccount": {
+      "switch": "Use another account"
+    },
+    "refused": {
+      "title": "This app can't connect",
+      "nothing": "Nothing was connected.",
+      "causes": {
+        "address": "{brand} can't use this app's address. Tell the people who make the app.",
+        "clientIdMismatch": "The app details at {hasHost, select, true {<host></host>} other {the app's site}} belong to another address. Tell the people who make the app.",
+        "invalidDocument": "{brand} can't use the app details at {hasHost, select, true {<host></host>} other {the app's site}}. Tell the people who make the app.",
+        "limited": "{brand} has checked too many apps just now. Try again in {hasMinutes, select, true {{minutes, plural, one {# minute} other {# minutes}}} other {a few minutes}}.",
+        "redirectUriNotListed": "The app details at {hasHost, select, true {<host></host>} other {the app's site}} don't list where this sign-in would return. Tell the people who make the app.",
+        "response": "{hasHost, select, true {<host></host>} other {the app's site}} didn't answer with the app's details. Tell the people who make the app.",
+        "tooLarge": "The app details at {hasHost, select, true {<host></host>} other {the app's site}} are too large. Tell the people who make the app.",
+        "unreachable": "{brand} couldn't reach {hasHost, select, true {<host></host>} other {the app's site}}. Try again in a few minutes, or ask your server's administrator."
+      }
+    },
+    "connected": {
+      "connect": "<tool></tool> is connected",
+      "connectTo": "<tool></tool> is connected to <org></org>",
+      "addAgent": "<agent></agent> is added",
+      "lead": "Go back to <tool></tool>. You can close this tab."
+    },
+    "canceled": {
+      "connect": "<tool></tool> wasn't connected",
+      "add": "Nothing was added",
+      "lead": "Go back to <tool></tool>. You can close this tab."
+    },
+    "decisionFailed": "We couldn’t make that decision. Try again.",
+    "chooseNamespace": "Choose a namespace."
+  },
+  "cliCode": {
+    "refusal": "That code doesn't match a waiting sign-in, or it lapsed. Run lorebay login again.",
+    "unnamedComputer": "an unnamed computer",
+    "title": "Sign in the {brand} CLI on <device></device>? Code <code></code>",
+    "confirming": "Confirming…",
+    "signingIn": "Signing in…",
+    "confirm": "Confirm",
+    "cancel": "Cancel",
+    "checkTerminal": "Check that your terminal shows this code.",
+    "facts": {
+      "device": "Device",
+      "asked": "Asked",
+      "expires": "Expires",
+      "signedInAs": "Signed in as"
+    },
+    "worksIn": "Works in",
+    "enterTitle": "Sign the CLI in",
+    "checkingCode": "Checking the code…",
+    "continue": "Continue",
+    "codeLabel": "Code",
+    "codeHint": "Your terminal shows it.",
+    "lapsedTitle": "This code has lapsed",
+    "declinedStep": "Not confirmed. The {brand} CLI won't go on.",
+    "declined": "The {brand} CLI is not signed in",
+    "signedInStep": "Confirmed. Go back to the {brand} CLI.",
+    "signedIn": "The {brand} CLI on <device></device> is signed in. You can close this.",
+    "decisionFailed": "We couldn’t make that decision. Try again.",
+    "chooseNamespace": "Choose a namespace."
+  },
+  "notifications": {
+    "pickHour": "Pick a whole hour, such as {example}.",
+    "checkInput": "Check your changes and try again."
   }
 }

@@ -47,46 +47,62 @@ export async function secondStepSettingsAction(
 ): Promise<SecondStepSettingsResult> {
   const parsed = settingsInput.safeParse(raw);
   if (!parsed.success)
-    return { ok: false, code: "validation.failed", detail: "Enter a code." };
+    return {
+      ok: false,
+      code: "validation.failed",
+      messageKey: "web.account.security.twoStep.enterCode",
+    };
   const returnPath = routePath("settings_security");
   let ran = false;
-  const result = await answerAction(async () => {
-    if ((await requireViewer(returnPath)).userId !== parsed.data.viewerId) {
-      throw new WebApiError(
-        409,
-        "viewer.changed",
-        "problem",
-        "Your signed-in account changed. Reload the page to continue.",
-      );
-    }
-    const [access, released, discovery] = await Promise.all([
-      gate("settings_security"),
-      readReleasedSurfaces(),
-      readDiscovery(),
-    ]);
-    if (
-      access.kind !== "open" ||
-      !isReleased("sign_in_security", released) ||
-      !isReleased("second_step", released) ||
-      !discovery.capabilities.account.includes("second_step")
-    ) {
-      throw new WebApiError(
-        501,
-        "server.feature_unsupported",
-        "problem",
-        "Two-step sign-in isn’t available on this web host.",
-      );
-    }
-    ran = true;
-    return runChange(parsed.data);
-  }, "We couldn’t change two-step sign-in. Try again.");
+  let refusalKey:
+    | "web.account.profile.saved.viewerChanged"
+    | "web.account.security.twoStep.unavailable"
+    | undefined;
+  const result = await answerAction(
+    async () => {
+      if ((await requireViewer(returnPath)).userId !== parsed.data.viewerId) {
+        refusalKey = "web.account.profile.saved.viewerChanged";
+        throw new WebApiError(
+          409,
+          "viewer.changed",
+          "problem",
+          "Your signed-in account changed. Reload the page to continue.",
+        );
+      }
+      const [access, released, discovery] = await Promise.all([
+        gate("settings_security"),
+        readReleasedSurfaces(),
+        readDiscovery(),
+      ]);
+      if (
+        access.kind !== "open" ||
+        !isReleased("sign_in_security", released) ||
+        !isReleased("second_step", released) ||
+        !discovery.capabilities.account.includes("second_step")
+      ) {
+        refusalKey = "web.account.security.twoStep.unavailable";
+        throw new WebApiError(
+          501,
+          "server.feature_unsupported",
+          "problem",
+          "Two-step sign-in isn’t available on this web host.",
+        );
+      }
+      ran = true;
+      return runChange(parsed.data);
+    },
+    {
+      detail: "We couldn’t change two-step sign-in. Try again.",
+      messageKey: "web.account.security.twoStep.failed",
+    },
+  );
 
   if (!result.ok)
     return {
       ok: false,
       code: result.code,
       detail: result.detail,
-      messageKey: result.messageKey,
+      messageKey: result.messageKey ?? refusalKey,
       nothingRan: !ran,
     };
   const answer = result.value;

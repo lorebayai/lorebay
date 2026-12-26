@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { useContext } from "react";
 
 import { matchRoute, pageRoute, routes } from "../../routes";
@@ -9,12 +10,16 @@ import { ProfileLoading } from "../../views/account/accounts/profile/profile-vie
 import { PersonalSection } from "./personal-section";
 
 export default function PersonalSettingsLoadingPage() {
+  const t = useTranslations();
   const context = useContext(FrameContext);
   const pages = context?.frame.pageRoutes ?? routes;
   const match = context ? matchRoute(context.path, pages) : null;
   const routeId = match?.id;
   const entry = routeId ? pageRoute(routeId, pages) : undefined;
-  const title = entry?.searchName ?? "Settings";
+  const title =
+    entry?.searchName ??
+    pageRoute("settings", pages)?.searchName ??
+    t("web.account.page.settingsFallback");
 
   return (
     <PersonalSection title={title}>

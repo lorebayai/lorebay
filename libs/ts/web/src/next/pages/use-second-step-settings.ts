@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useRef, useState, type Dispatch, type SetStateAction } from "react";
 
+import type { WebMessageKey } from "../../../messages";
 import type {
   CodeFeedback,
   SecurityDialog,
@@ -14,27 +15,61 @@ import {
 } from "../actions/second-step-settings";
 import { networkResult } from "./network-result";
 import { useAppRefresh } from "../../shell/navigation";
+import type { LocaleScope } from "./use-locale-scope";
 
-const failed = "We couldn’t change two-step sign-in. Try again.";
-const unconfirmed = "We didn’t hear back. The change may have gone through.";
-const unconfirmedCodes =
-  "We didn’t hear back. Your old codes may no longer work, so make new ones.";
+export type DeviceParts = { browser?: string; system?: string };
+
+export type SecurityFeedbackState =
+  | {
+      kind:
+        | "password-set"
+        | "password-changed"
+        | "signed-out-elsewhere"
+        | "signed-out-browser"
+        | "only-browser"
+        | "already-ended"
+        | "two-step-emailed";
+    }
+  | { kind: "signed-out-device"; device: DeviceParts }
+  | { kind: "two-step-off"; emailed: boolean }
+  | {
+      kind: "refusal";
+      messageKey?: WebMessageKey;
+      detail?: string;
+      fallback: "sign-out" | "two-step";
+      scope?: LocaleScope;
+    };
+
+export type SecurityErrorState =
+  | { kind: "unconfirmed" }
+  | { kind: "unconfirmed-codes" }
+  | {
+      kind: "refusal";
+      messageKey?: WebMessageKey;
+      detail?: string;
+      fallback: "password" | "sign-out" | "two-step";
+      scope?: LocaleScope;
+    };
 
 /** Sign-in & security's two-step dialogs; the setup key and backup codes live only in the open dialog. */
 export function useSecondStepSettings({
   viewerId,
   codeRule,
   showSecurityEmails,
+  scope,
   dialog,
   setDialog,
   setFeedback,
+  setError,
 }: {
   viewerId: string;
   codeRule?: string;
   showSecurityEmails: boolean;
+  scope: LocaleScope;
   dialog?: SecurityDialog;
   setDialog: Dispatch<SetStateAction<SecurityDialog | undefined>>;
-  setFeedback: (feedback: string | undefined) => void;
+  setFeedback: (feedback: SecurityFeedbackState | undefined) => void;
+  setError: (error: SecurityErrorState | undefined) => void;
 }) {
   const router = useRouter();
   const refresh = useAppRefresh();
@@ -45,7 +80,7 @@ export function useSecondStepSettings({
   const [starting, setStarting] = useState(false);
   const issue = useRef(0);
   const emailed = showSecurityEmails
-    ? "A security email is on its way."
+    ? ({ kind: "two-step-emailed" } as const)
     : undefined;
 
   function run(change: SecondStepChange): Promise<SecondStepSettingsResult> {
@@ -54,7 +89,7 @@ export function useSecondStepSettings({
     ).catch(() => ({
       ok: false as const,
       code: "unavailable",
-      detail: failed,
+      messageKey: "web.account.security.twoStep.failed" as const,
     }));
   }
 
@@ -73,6 +108,7 @@ export function useSecondStepSettings({
   }
 
   function open(kind: "setup" | "remove" | "new") {
+    setError(undefined);
     if (kind !== "setup") {
       setDialog({ kind, codeRule });
       return;
@@ -84,7 +120,13 @@ export function useSecondStepSettings({
       startPending.current = false;
       setStarting(false);
       if (!result.ok || result.value.kind !== "set_up") {
-        setFeedback((!result.ok && result.detail) || failed);
+        setFeedback({
+          kind: "refusal",
+          messageKey: !result.ok ? result.messageKey : undefined,
+          detail: !result.ok ? result.detail : undefined,
+          fallback: "two-step",
+          scope,
+        });
         if (result.ok || result.code !== "unavailable") router.refresh();
         return;
       }
@@ -108,6 +150,7 @@ export function useSecondStepSettings({
 
   function saved() {
     setDialog(undefined);
+    setError(undefined);
     setFeedback(emailed);
     // Setting up signed the other browsers out.
     refresh();
@@ -115,6 +158,7 @@ export function useSecondStepSettings({
 
   function submit(kind: "setup" | "remove" | "new", code: string) {
     if (pending.current) return;
+    setError(undefined);
     if (dialog?.kind === "setup") setDialog({ ...dialog, busy: true });
     else showCode({ value: code, status: "verifying" });
     const change =
@@ -133,15 +177,18 @@ export function useSecondStepSettings({
               : current,
           );
         }
-        showCode({
-          value: code,
-          status: "wrong",
-          message: lost
-            ? kind === "new"
-              ? unconfirmedCodes
-              : unconfirmed
-            : (!result.ok && result.detail) || failed,
-        });
+        setError(
+          lost
+            ? { kind: kind === "new" ? "unconfirmed-codes" : "unconfirmed" }
+            : {
+                kind: "refusal",
+                messageKey: !result.ok ? result.messageKey : undefined,
+                detail: !result.ok ? result.detail : undefined,
+                fallback: "two-step",
+                scope,
+              },
+        );
+        showCode({ value: code, status: "wrong" });
         if (!unavailable) router.refresh();
         return;
       }
@@ -158,7 +205,7 @@ export function useSecondStepSettings({
       setDialog(undefined);
       setFeedback(
         kind === "remove"
-          ? ["Two-step sign-in is off.", emailed].filter(Boolean).join(" ")
+          ? { kind: "two-step-off", emailed: showSecurityEmails }
           : emailed,
       );
       router.refresh();

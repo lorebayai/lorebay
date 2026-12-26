@@ -1,7 +1,9 @@
 "use client";
 
+import { useLocale, useTranslations } from "#translator";
 import { useState } from "react";
 
+import { refusalText } from "../../shell/action-result";
 import { SignOutGuard } from "../../shell/sign-out-guard";
 import { useSignOutRedirect } from "../../shell/sign-out-signal";
 import {
@@ -72,6 +74,8 @@ function CliDecision({
   step,
   action,
 }: Request) {
+  const t = useTranslations();
+  const locale = useLocale();
   const hydrated = useHydrated();
   const signOut = useSignOutRedirect(webBase, { reader, returnPath });
   const { result, formAction, pending, onSubmit } = useAuthSubmission(action, {
@@ -101,7 +105,7 @@ function CliDecision({
           code={code}
           device={device}
           email={email}
-          expires={utcTime(expires)}
+          expires={utcTime(expires, locale)}
           namespace={namespace}
           namespaces={namespaces}
           busy={pending}
@@ -109,8 +113,8 @@ function CliDecision({
             result?.code === "sign_in.locked"
               ? lockedNotice(result)
               : result
-                ? (result.detail ??
-                  "We couldn’t make that decision. Try again.")
+                ? (refusalText(t, result) ??
+                  t("web.account.cliCode.decisionFailed"))
                 : undefined
           }
           controls={{

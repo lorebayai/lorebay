@@ -1,8 +1,10 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { isRedirectError } from "next/dist/client/components/redirect-error";
 import { useId, useState } from "react";
 
+import { refusalText } from "../../shell/action-result";
 import { SignOutGuard } from "../../shell/sign-out-guard";
 import {
   announceSignOut,
@@ -97,6 +99,7 @@ export function ConsentClient({
     form: FormData,
   ) => Promise<ConsentResult>;
 }) {
+  const t = useTranslations();
   const id = useId();
   const hydrated = useHydrated();
   const { basePath } = signOutTarget(webBase);
@@ -181,7 +184,8 @@ export function ConsentClient({
         busy={pending}
         refusal={
           result?.ok === false
-            ? (result.detail ?? "We couldn’t make that decision. Try again.")
+            ? (refusalText(t, result) ??
+              t("web.account.consent.decisionFailed"))
             : undefined
         }
         onConfirm={() => {}}

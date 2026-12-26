@@ -196,7 +196,7 @@ async function requestNotice(
   const page = await pageNamespace();
   const [request, readerPersonId] = await Promise.all([
     readRequestForNotice(namespace, space, reference),
-    page.slug === namespace
+    page.id === namespace || page.slug === namespace
       ? page.person_id
       : call(getNamespace, { namespace }).then((read) => read.person_id),
   ]);
@@ -343,7 +343,7 @@ async function shortNotice(
 ): Promise<Found> {
   const namespace = await pageNamespace();
   const link = await call(getLink, {
-    namespace: namespace.slug,
+    namespace: namespace.id,
     token,
     v: id === "file_link" ? noticeFileVersion(query) : numberParam(query, "v"),
     r: numberParam(query, "r"),
@@ -354,6 +354,10 @@ async function shortNotice(
     return {};
 
   const scope = link.space && {
+    namespace: link.namespace.id,
+    space: link.space.id,
+  };
+  const addressScope = link.space && {
     namespace: link.namespace.slug,
     space: link.space.slug,
   };
@@ -361,7 +365,7 @@ async function shortNotice(
   if (link.kind === "request") {
     redirect(requestLinkDestination(link, query));
   }
-  if (!scope) notFound();
+  if (!scope || !addressScope) notFound();
   if (
     link.kind === "task" ||
     link.kind === "file" ||
@@ -375,13 +379,13 @@ async function shortNotice(
       link.space.id,
       !query.has("request"),
     );
-    return spaceNotice(scope.namespace, space);
+    return spaceNotice(addressScope.namespace, space);
   }
   const space = await readSpace(scope.namespace, scope.space);
   const t = await getTranslations();
   const within = {
-    namespace: scope.namespace,
-    space: { slug: scope.space, name: space.name },
+    namespace: addressScope.namespace,
+    space: { slug: space.slug, name: space.name },
   };
   if (link.kind === "suggestion") {
     return {
@@ -391,13 +395,7 @@ async function shortNotice(
   }
   // Other explained links may name a version that's gone.
   const read = link.notice ? new URLSearchParams() : query;
-  const notice = await readObject(
-    link.kind,
-    scope,
-    space.name,
-    link.key ?? link.id,
-    read,
-  );
+  const notice = await readObject(link.kind, scope, space.name, link.id, read);
   return { ...notice, change: shortChange(t, link, notice.change), within };
 }
 
@@ -550,7 +548,8 @@ export default async function LinkNoticePage() {
   const entry = pageRoute(match.id, readPageRoutes());
   if (!entry) notFound();
   const { frame, audience } = entry;
-  const title = readPageNames(await getLocale())[match.id] ?? "Settings";
+  const pageNames = readPageNames(await getLocale());
+  const title = pageNames[match.id] ?? pageNames.settings ?? "";
   const wrap = (heading: string, children: ReactNode) =>
     settingsRouteScope(entry) ? (
       <SettingsSection title={heading}>{children}</SettingsSection>
@@ -580,11 +579,15 @@ export default async function LinkNoticePage() {
         current,
         new URLSearchParams(search),
         access.kind === "open" && audience === "space_lead",
-      ).catch((error: unknown) => {
-        if (isDeletedVersion(error))
+      ).catch(async (error: unknown) => {
+        if (isDeletedVersion(error)) {
+          const t = await getTranslations();
           return {
-            change: serverChange(error.detail ?? "File version deleted."),
+            change: serverChange(
+              error.detail ?? t("web.account.linkChange.fileVersionDeleted"),
+            ),
           };
+        }
         throw error;
       });
       return finishNotice(found, new URL(pathname, host.bases.web).pathname);
