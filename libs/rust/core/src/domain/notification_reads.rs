@@ -1019,7 +1019,9 @@ fn inbox_goal_state(state: &str) -> String {
     match state {
         "achieved" => "Achieved".into(),
         "active" => "Active".into(),
+        "declined" => "Declined".into(),
         "dropped" => "Dropped".into(),
+        "proposed" => "Proposed".into(),
         _ => state.to_owned(),
     }
 }
