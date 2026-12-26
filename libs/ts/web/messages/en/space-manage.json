@@ -36,6 +36,7 @@
     "dialogTitle": "Export {name}?",
     "dialogDescription": "One ZIP file of this space’s Knowledge, goals, tasks and files.",
     "dialogNote": "You may be asked to sign in again to start the export. Follow its progress here, and sign in again to download it when it’s ready.",
+    "dialogReplaceNote": "The new export takes the place of the one that’s ready on this page.",
     "dialogConfirm": "Start the export",
     "dialogCancel": "Cancel",
     "running": "Preparing the export…",

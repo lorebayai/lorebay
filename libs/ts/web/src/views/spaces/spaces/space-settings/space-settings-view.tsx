@@ -58,7 +58,9 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import {
+  Children,
   Fragment,
+  isValidElement,
   useContext,
   useId,
   useLayoutEffect,
@@ -760,12 +762,22 @@ function editorKey(id: string, { field }: NonNullable<SpaceSetting["edit"]>) {
     : viewStateKey(id, field.kind, field.initial, constraints);
 }
 
+function exportActions(action: ReactNode, stacked: boolean): ReactNode {
+  if (!stacked || !isValidElement<{ children?: ReactNode }>(action)) {
+    return action;
+  }
+  const items =
+    action.type === Fragment ? Children.toArray(action.props.children) : [];
+  return items.length === 2 ? [items[1], items[0]] : action;
+}
+
 function Section({
   section,
   edit,
   onEdit,
   editable,
   locked = false,
+  compact = false,
   visibilityConfirmNotice,
   visibilityRow,
   visibilitySave,
@@ -776,12 +788,37 @@ function Section({
   onEdit: (id?: string) => void;
   editable: boolean;
   locked?: boolean;
+  compact?: boolean;
   visibilityConfirmNotice?: ReactNode;
   visibilityRow?: RefObject<HTMLDivElement | null>;
   visibilitySave?: RefObject<HTMLButtonElement | null>;
   hideHeading?: boolean;
 }) {
   const t = useTranslations();
+  const hasExportRow = section.rows.some((row) => row.id === "export");
+  const exportRowRef = useRef<HTMLDivElement>(null);
+  const [narrowExport, setNarrowExport] = useState(false);
+  useLayoutEffect(() => {
+    const node = exportRowRef.current;
+    if (
+      !hasExportRow ||
+      !node ||
+      compact ||
+      typeof ResizeObserver === "undefined"
+    ) {
+      return;
+    }
+    const update = () => {
+      setNarrowExport(node.getBoundingClientRect().width <= 440);
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(node);
+    return () => {
+      observer.disconnect();
+    };
+  }, [compact, hasExportRow]);
+  const stackExport = compact || narrowExport;
   const resetAction = editable &&
     section.reset?.onReset &&
     !section.rows.every(atDefault) && (
@@ -805,8 +842,18 @@ function Section({
         {section.rows.map((row) => (
           <Fragment key={row.id}>
             <SettingsRow
-              ref={row.id === "visibility" ? visibilityRow : undefined}
+              ref={
+                row.id === "export"
+                  ? exportRowRef
+                  : row.id === "visibility"
+                    ? visibilityRow
+                    : undefined
+              }
               tabIndex={row.id === "visibility" ? -1 : undefined}
+              className={row.id === "export" ? css.exportRow : undefined}
+              data-stacked-actions={
+                row.id === "export" && stackExport ? "" : undefined
+              }
               variant="profile"
               stackValue={row.id === "export"}
               label={row.label}
@@ -819,7 +866,9 @@ function Section({
                 editable &&
                 (row.action || row.edit || (row.reset && !atDefault(row))) ? (
                   <div className={css.rowActions}>
-                    {row.action}
+                    {row.id === "export"
+                      ? exportActions(row.action, stackExport)
+                      : row.action}
                     {!row.action && row.edit && edit !== row.id && (
                       <Button
                         variant="ghost"
@@ -1211,6 +1260,7 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
                     onEdit={props.onEdit}
                     editable={activePhone.editable}
                     locked={locked}
+                    compact
                     visibilityConfirmNotice={props.visibilityConfirmNotice}
                     visibilityRow={visibilityRow}
                     visibilitySave={visibilitySave}
