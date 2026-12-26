@@ -186,9 +186,9 @@ pub async fn search_records(
         .map_err(|_| SearchError::Busy)?
         .map_err(anyhow::Error::from)?;
     let space = query.space.as_deref();
-    let (mut found, names, current) = state
+    let (mut found, names, current, sees_open) = state
         .run_read(caller, "search_records", CallTarget::None, async |handle| {
-            let mut search = Search::open(state, handle, caller, None).await?;
+            let (mut search, sees_open) = Search::open(state, handle, caller, None, None).await?;
             let current = match space {
                 Some(space) => Some(search.enter(space).await?),
                 None => None,
@@ -206,7 +206,7 @@ pub async fn search_records(
             } else {
                 None
             };
-            Ok::<_, SearchError>((found, names, current))
+            Ok::<_, SearchError>((found, names, current, sees_open))
         })
         .await?;
     if let Some(names) = names {
@@ -218,7 +218,8 @@ pub async fn search_records(
         if !close.is_empty() {
             state
                 .run_read(caller, "search_records", CallTarget::None, async |handle| {
-                    let search = Search::open(state, handle, caller, current).await?;
+                    let (search, _) =
+                        Search::open(state, handle, caller, current, sees_open).await?;
                     search.by_misspelled_name(&words, close, &mut found).await
                 })
                 .await?;

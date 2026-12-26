@@ -830,7 +830,7 @@ impl LibraryState {
         self.caller_policy.permissions(transaction, caller).await
     }
 
-    /// Whether Open spaces the caller isn't in are named in lists, search and suggestions.
+    /// Whether Open spaces the caller isn't in are discovered by Open visibility alone.
     pub async fn sees_open_spaces(
         &self,
         transaction: &DatabaseTransaction,

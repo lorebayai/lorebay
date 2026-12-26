@@ -1124,36 +1124,57 @@ async fn check_open_space_visibility(policy: Option<Arc<HideOpenFrom>>) {
         policy.asks.lock().unwrap().clear();
     }
     let first = get(internal, &format!("{SPACES}?limit=1"), &alice).await;
+    assert_eq!(first["items"][0]["role"], "owner");
+    assert_eq!(first["items"][0]["counts"]["people"], 1);
+    assert_eq!(first["items"][0]["counts"]["agents"], 0);
     if let Some(policy) = &policy {
         assert_eq!(*policy.asks.lock().unwrap(), [alice_id.clone()]);
         assert_eq!(first["items"][0]["name"], "Alice Home");
         assert_eq!(first["next_cursor"], Value::Null, "{first}");
     } else {
         assert_ne!(first["next_cursor"], Value::Null, "{first}");
+        let all = collect_space_pages(internal, &alice, first).await;
         assert_eq!(
-            collect_space_names(internal, &alice).await,
+            space_item_names(&all),
             ["Alice Home", "Open Alpha", "Open Beta"]
         );
     }
-    let alice_search = get(internal, "/v1/namespaces/team/search?q=Open", &alice).await;
-    if let Some(policy) = &policy {
+    assert_open_space_search(internal, (&alice, &bob), policy.as_deref()).await;
+    let bob_first = get(internal, &format!("{SPACES}?limit=1"), &bob).await;
+    let bob_pages = collect_space_pages(internal, &bob, bob_first).await;
+    assert_eq!(
+        space_item_names(&bob_pages),
+        ["Open Alpha", "Open Beta", "Alice Home"]
+    );
+    let outside = &bob_pages[2];
+    assert!(outside.get("role").is_none(), "{outside}");
+    assert_eq!(outside["visibility"], "open");
+    assert_eq!(outside["counts"], json!({"agents": 0, "people": 1}));
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+}
+
+async fn assert_open_space_search(
+    internal: SocketAddr,
+    (alice, bob): (&str, &str),
+    policy: Option<&HideOpenFrom>,
+) {
+    let alice_search = get(internal, "/v1/namespaces/team/search?q=Open", alice).await;
+    if let Some(policy) = policy {
         assert_eq!(policy.asks.lock().unwrap().len(), 2);
         assert_eq!(alice_search["groups"], json!([]));
+        let typo = get(internal, "/v1/namespaces/team/search?q=Alcie", alice).await;
+        assert_eq!(policy.asks.lock().unwrap().len(), 3);
+        assert_eq!(space_search_names(&typo), ["Alice Home"]);
     } else {
         assert_eq!(
             space_search_names(&alice_search),
             ["Open Alpha", "Open Beta"]
         );
     }
-    assert_eq!(
-        collect_space_names(internal, &bob).await,
-        ["Open Alpha", "Open Beta"]
-    );
-    let bob_search = get(internal, "/v1/namespaces/team/search?q=Open", &bob).await;
-    assert_eq!(space_search_names(&bob_search), ["Open Alpha", "Open Beta"]);
-    serving.abort();
-    let _ = serving.await;
-    fixture.close().await;
+    let bob_search = get(internal, "/v1/namespaces/team/search?q=Home", bob).await;
+    assert_eq!(space_search_names(&bob_search), ["Alice Home"]);
 }
 
 async fn start_open_space_server(
@@ -1177,8 +1198,8 @@ async fn start_open_space_server(
     let (serving, (_, internal, _)) = serve(builder).await;
     let alice = browser_session(internal, "alice").await;
     let bob = browser_session(internal, "bob").await;
-    let private = json!({"name":"Alice Home","visibility":"private"});
-    json_call(internal, ("POST", SPACES), &alice, private, 201).await;
+    let home = json!({"name":"Alice Home","visibility":"open"});
+    json_call(internal, ("POST", SPACES), &alice, home, 201).await;
     for name in ["Open Alpha", "Open Beta"] {
         let open = json!({"name":name,"visibility":"open"});
         json_call(internal, ("POST", SPACES), &bob, open, 201).await;
@@ -1186,23 +1207,23 @@ async fn start_open_space_server(
     (serving, fixture, internal, alice, bob)
 }
 
-async fn collect_space_names(internal: SocketAddr, token: &str) -> Vec<String> {
-    let mut names = Vec::new();
-    let mut cursor: Option<String> = None;
+async fn collect_space_pages(internal: SocketAddr, token: &str, mut page: Value) -> Vec<Value> {
+    let mut items = Vec::new();
     loop {
-        let path = match &cursor {
-            Some(cursor) => format!("{SPACES}?limit=1&cursor={cursor}"),
-            None => format!("{SPACES}?limit=1"),
+        items.extend(page["items"].as_array().unwrap().iter().cloned());
+        let Some(cursor) = page["next_cursor"].as_str() else {
+            return items;
         };
-        let page = get(internal, &path, token).await;
-        for item in page["items"].as_array().unwrap() {
-            names.push(item["name"].as_str().unwrap().to_owned());
-        }
-        cursor = page["next_cursor"].as_str().map(str::to_owned);
-        if cursor.is_none() {
-            return names;
-        }
+        let path = format!("{SPACES}?limit=1&cursor={cursor}");
+        page = get(internal, &path, token).await;
     }
+}
+
+fn space_item_names(items: &[Value]) -> Vec<&str> {
+    items
+        .iter()
+        .map(|item| item["name"].as_str().unwrap())
+        .collect()
 }
 
 fn space_search_names(answer: &Value) -> Vec<&str> {

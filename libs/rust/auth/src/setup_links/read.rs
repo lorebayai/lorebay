@@ -1,6 +1,6 @@
 use chrono::{DateTime, Utc};
 use lorebay_core::{
-    AccountCall, ActorChannel, SetupLinkSpace, SetupLinkSpaceOffer, Tenant,
+    AccountCall, ActorChannel, Caller, SetupLinkSpace, SetupLinkSpaceOffer, Tenant,
     givable_setup_link_spaces, open_space_ids, tenants_by_id,
 };
 use lorebay_database::begin_read;
@@ -123,12 +123,13 @@ pub(crate) async fn read_by_code(
     };
     let tenant = live_tenant(&transaction, &link.tenant_id.to_string()).await?;
     // The link's own code names no space; only a confirm link proves the account may see them.
-    let spaces = if confirmed {
-        offered_now(state, &transaction, &link, &offers(&link)?, account).await?
+    let link_offers = if confirmed {
+        offers(&link)?
     } else {
         Vec::new()
     };
-    let open_spaces = open_now(state, &transaction, &link, account).await?;
+    let (spaces, open_spaces) =
+        read_link_spaces(state, &transaction, &link, (link_offers, account), true).await?;
     let named = named_account(&transaction, link.account_id).await?;
     transaction.commit().await.map_err(anyhow::Error::from)?;
     let mut view = view(link, tenant)?;
@@ -246,7 +247,9 @@ pub async fn read_setup_link_in(
     let spaces = if ended {
         Vec::new()
     } else {
-        offered_now(state, transaction, &link, &offers(&link)?, account).await?
+        let (spaces, _) =
+            read_link_spaces(state, transaction, &link, (offers(&link)?, account), false).await?;
+        spaces
     };
     let mut view = view(link, org)?;
     view.spaces = spaces;
@@ -293,74 +296,83 @@ async fn live_confirm_link(
     Ok(link)
 }
 
-/// The offered spaces as an acceptance by `account` would add them now.
-async fn offered_now(
+async fn read_link_spaces(
     state: &AuthState,
     transaction: &DatabaseTransaction,
     link: &setup_link::Model,
-    offers: &[SetupLinkSpaceOffer],
-    account: Option<Uuid>,
-) -> Result<Vec<SetupLinkSpace>, SetupLinkError> {
-    if offers.is_empty() {
-        return Ok(Vec::new());
-    }
-    let joiner = joiner_caller(transaction, link, account).await?;
-    offered_with(state, transaction, link, offers, joiner.as_ref()).await
-}
-
-async fn offered_with(
-    state: &AuthState,
-    transaction: &DatabaseTransaction,
-    link: &setup_link::Model,
-    offers: &[SetupLinkSpaceOffer],
-    joiner: Option<&lorebay_core::Caller>,
-) -> Result<Vec<SetupLinkSpace>, SetupLinkError> {
-    if offers.is_empty() {
-        return Ok(Vec::new());
-    }
-    givable_setup_link_spaces(&state.library, transaction, link.tenant_id, offers, joiner)
+    (link_offers, account): (Vec<SetupLinkSpaceOffer>, Option<Uuid>),
+    include_choices: bool,
+) -> Result<(Vec<SetupLinkSpace>, Vec<SetupLinkSpace>), SetupLinkError> {
+    let needs_choices = include_choices && link.account_id.is_none();
+    let needs_open = needs_choices || link_offers.iter().any(|offer| offer.given_by.is_none());
+    let (joiner, sees_open) = if link_offers.is_empty() && !needs_choices {
+        (None, true)
+    } else {
+        joiner_visibility(state, transaction, link, (account, needs_open)).await?
+    };
+    let offered = if sees_open {
+        link_offers
+    } else {
+        link_offers
+            .into_iter()
+            .filter(|offer| offer.given_by.is_some())
+            .collect()
+    };
+    let spaces = givable_setup_link_spaces(
+        &state.library,
+        transaction,
+        link.tenant_id,
+        &offered,
+        joiner.as_ref(),
+    )
+    .await
+    .map_err(space_error)?;
+    let open_spaces = if needs_choices && sees_open {
+        let ids = open_space_ids(transaction, link.tenant_id)
+            .await
+            .map_err(anyhow::Error::from)?;
+        givable_setup_link_spaces(
+            &state.library,
+            transaction,
+            link.tenant_id,
+            &open_offers(ids),
+            joiner.as_ref(),
+        )
         .await
-        .map_err(space_error)
+        .map_err(space_error)?
+    } else {
+        Vec::new()
+    };
+    Ok((spaces, open_spaces))
 }
 
-async fn joiner_caller(
+async fn joiner_visibility(
+    state: &AuthState,
     transaction: &DatabaseTransaction,
     link: &setup_link::Model,
-    account: Option<Uuid>,
-) -> Result<Option<lorebay_core::Caller>, SetupLinkError> {
-    let Some(account) = account else {
-        return Ok(None);
+    (account, needs_open): (Option<Uuid>, bool),
+) -> Result<(Option<Caller>, bool), SetupLinkError> {
+    let Some(account_id) = account else {
+        return Ok((None, true));
     };
     let linked = AccountPersonRepository {
         connection: transaction,
     }
-    .by_account_and_tenant(account, link.tenant_id)
+    .by_account_and_tenant(account_id, link.tenant_id)
     .await?;
-    let person = linked.map_or_else(primary_key, |row| row.person_id);
-    let tenant = link.tenant_id.to_string();
-    Ok(Some(joining_caller(person, tenant, ActorChannel::Web)))
-}
-
-/// The Open spaces an acceptance may add now. A link that names an account adds no person.
-async fn open_now(
-    state: &AuthState,
-    transaction: &DatabaseTransaction,
-    link: &setup_link::Model,
-    account: Option<Uuid>,
-) -> Result<Vec<SetupLinkSpace>, SetupLinkError> {
-    if link.account_id.is_some() {
-        return Ok(Vec::new());
-    }
-    let joiner = joiner_caller(transaction, link, account).await?;
-    if let Some(caller) = &joiner
-        && !state.library.sees_open_spaces(transaction, caller).await?
-    {
-        return Ok(Vec::new());
-    }
-    let ids = open_space_ids(transaction, link.tenant_id)
-        .await
-        .map_err(anyhow::Error::from)?;
-    offered_with(state, transaction, link, &open_offers(ids), joiner.as_ref()).await
+    let (person, org_role) = match linked {
+        Some(row) => (row.person_id, row.role.as_deref().and_then(OrgRole::parse)),
+        None => (primary_key(), None),
+    };
+    let mut caller = joining_caller(person, link.tenant_id.to_string(), ActorChannel::Web);
+    caller.account_id = Some(account_id.to_string());
+    caller.org_role = org_role;
+    let sees_open = if needs_open {
+        state.library.sees_open_spaces(transaction, &caller).await?
+    } else {
+        true
+    };
+    Ok((Some(caller), sees_open))
 }
 
 fn view(link: setup_link::Model, org: Tenant) -> Result<SetupLinkView, SetupLinkError> {

@@ -23,7 +23,8 @@ use crate::entity::space::{ActiveModel, Column, Entity, Model, Relation};
 use crate::entity::{member, space_hold, space_person, space_slug, space_tenant};
 use crate::{MembershipPosition, SpaceIdentity, SpaceRole, SpaceVisibility, TaskKeyword};
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct OutsideSpaces<'a> {
     pub tenant: &'a str,
     pub person: Uuid,

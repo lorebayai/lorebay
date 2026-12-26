@@ -542,9 +542,8 @@ const MAX_AGENT_PAGE_LIMIT: u64 = 100;
 
 async fn facts_for_connections(
     transaction: &DatabaseTransaction,
-    (tenant, reader): (Uuid, Uuid),
+    (tenant, reader, sees_open): (Uuid, Uuid, bool),
     connections: Vec<(agent_sign_in::Model, Option<oauth_client::Model>)>,
-    sees_open: bool,
 ) -> Result<AgentFacts, DbErr> {
     let connection_ids = connections
         .iter()
@@ -563,7 +562,7 @@ async fn facts_for_connections(
         .build()
         .by_ids_by_name(tenant, &agent_ids)
         .await?;
-    let spaces = run_spaces(transaction, (tenant, reader), &connections, sees_open).await?;
+    let spaces = run_spaces(transaction, (tenant, reader, sees_open), &connections).await?;
     let reader_awaits_plugin = connections
         .iter()
         .find(|(row, _)| row.sponsor_person_id == reader && awaits_plugin(row));
@@ -589,9 +588,8 @@ async fn facts_for_connections(
 
 async fn run_spaces(
     transaction: &DatabaseTransaction,
-    (tenant, reader): (Uuid, Uuid),
+    (tenant, reader, sees_open): (Uuid, Uuid, bool),
     connections: &[(agent_sign_in::Model, Option<oauth_client::Model>)],
-    sees_open: bool,
 ) -> Result<HashMap<Uuid, AgentTaskSpace>, DbErr> {
     let ids = connections
         .iter()
@@ -614,9 +612,9 @@ async fn run_spaces(
 
 async fn facts_for_agents(
     transaction: &DatabaseTransaction,
-    (tenant, reader): (Uuid, Uuid),
-    (agents, cutoff): (&[agent::Model], i64),
-    sees_open: bool,
+    (tenant, reader, sees_open): (Uuid, Uuid, bool),
+    agents: &[agent::Model],
+    cutoff: i64,
 ) -> Result<AgentFacts, DbErr> {
     let agent_ids = agents.iter().map(|agent| agent.id).collect::<Vec<_>>();
     let links = AgentSignInAgentRepository::builder()
@@ -636,7 +634,7 @@ async fn facts_for_agents(
         .by_ids_with_client(tenant, &connection_ids)
         .await?;
     connections.retain(|(row, _)| row.ended_at.is_none_or(|at| wire_time(at) >= cutoff));
-    facts_for_connections(transaction, (tenant, reader), connections, sees_open).await
+    facts_for_connections(transaction, (tenant, reader, sees_open), connections).await
 }
 
 pub(super) fn retention_cutoff(state: &AuthState) -> Result<i64, DbErr> {
@@ -888,9 +886,8 @@ pub(crate) async fn list(
             )?;
             let (candidates, auth_facts) = load_auth_candidates(
                 tx,
-                (tenant, sponsor),
+                (tenant, sponsor, sees_open),
                 (parsed.all, cutoff, sign_in_cutoff),
-                sees_open,
             )
             .await?;
             let request = build_core_request(
@@ -1025,9 +1022,8 @@ fn agent_refusal(
 
 async fn load_auth_candidates(
     transaction: &DatabaseTransaction,
-    (tenant, reader): (Uuid, Uuid),
+    (tenant, reader, sees_open): (Uuid, Uuid, bool),
     (all, cutoff, sign_in_cutoff): (bool, i64, i64),
-    sees_open: bool,
 ) -> Result<(Vec<agent::Model>, AgentFacts), AgentError> {
     let repo = AgentRepository::builder().connection(transaction).build();
     let rows = if all {
@@ -1045,9 +1041,9 @@ async fn load_auth_candidates(
         .collect();
     let facts = facts_for_agents(
         transaction,
-        (tenant, reader),
-        (&candidates, sign_in_cutoff),
-        sees_open,
+        (tenant, reader, sees_open),
+        &candidates,
+        sign_in_cutoff,
     )
     .await?;
     Ok((candidates, facts))
@@ -1359,9 +1355,9 @@ pub(crate) async fn read_written_agent(
                 .ok_or(AgentError::NotFound)?;
             let auth_facts = facts_for_agents(
                 tx,
-                (tenant, reader),
-                (from_ref(&row), sign_in_cutoff),
-                sees_open,
+                (tenant, reader, sees_open),
+                from_ref(&row),
+                sign_in_cutoff,
             )
             .await?;
             let (agent_id, sponsor_id) = (row.id, row.sponsor_person_id);
@@ -1436,9 +1432,9 @@ async fn load_agent_target(
     let reader = require_stored_id(&caller.person()?.person_id)?;
     let auth_facts = facts_for_agents(
         tx,
-        (row.tenant_id, reader),
-        (from_ref(&row), sign_in_cutoff),
-        sees_open,
+        (row.tenant_id, reader, sees_open),
+        from_ref(&row),
+        sign_in_cutoff,
     )
     .await?;
     Ok((row, auth_facts))
@@ -1863,9 +1859,8 @@ pub(crate) async fn list_sign_ins(
         .await?;
     let facts = facts_for_connections(
         &transaction,
-        (tenant, require_stored_id(&person.person_id)?),
+        (tenant, require_stored_id(&person.person_id)?, sees_open),
         page.items,
-        sees_open,
     )
     .await?;
     let index = AgentFactsIndex::new(&facts);
@@ -1906,9 +1901,8 @@ pub(crate) async fn read_sign_in(
         .await?;
     let facts = facts_for_connections(
         &transaction,
-        (tenant, require_stored_id(&person.person_id)?),
+        (tenant, require_stored_id(&person.person_id)?, sees_open),
         vec![(row, client)],
-        sees_open,
     )
     .await?;
     let index = AgentFactsIndex::new(&facts);

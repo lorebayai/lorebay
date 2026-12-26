@@ -64,9 +64,8 @@ pub trait CallerPolicy: Send + Sync {
         .boxed()
     }
 
-    /// Whether Open spaces the caller isn't in are named in lists, search and suggestions.
-    /// Asked once per read in the read's transaction, for a person or an agent's sponsor alike.
-    /// Reading and joining one space stay governed by `allow`. Defaults to `true`.
+    /// Whether Open spaces the caller isn't in are discovered by Open visibility alone.
+    /// Asked once per call that needs it, in that read's transaction. Defaults to `true`.
     fn sees_open_spaces<'a>(
         &'a self,
         _transaction: &'a DatabaseTransaction,
