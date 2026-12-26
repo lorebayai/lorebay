@@ -691,7 +691,8 @@ async fn assert_summary_delivered(
                 .is_some_and(|html| without_bdi(html).contains("They&#39;re in Team.")),
         "{summary:?}"
     );
-    let link = format!("{WEB_BASE}/inbox?namespace=team");
+    let team_id = server.namespace_id(None, "team").await;
+    let link = format!("{WEB_BASE}/inbox?namespace={team_id}");
     ensure!(mail_contains(&summary, &link), "{summary:?}");
     let delivered = harbor_emails_for(stub, address);
     ensure!(delivered == 6, "{address}: got {delivered}");

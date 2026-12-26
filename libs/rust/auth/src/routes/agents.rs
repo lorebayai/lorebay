@@ -10,7 +10,7 @@ use axum::{
 };
 use lorebay_core::{
     AgentDeparture, AgentDepartureKey, CallTarget, Caller, SpaceAccessError, TaskAccessError,
-    TaskError, WriteCall, WriteOperation, Written, write_once,
+    TaskError, WriteCall, WriteOperation, Written, mark_general_role_refusal, write_once,
 };
 use lorebay_core::{
     AgentMembershipError, ArrivalsList, KnowledgeError, KnowledgeMap, KnowledgeMapItem,
@@ -2406,6 +2406,7 @@ fn space_access_problem(error: SpaceAccessError) -> AuthProblem {
 
 fn task_access_problem(error: TaskAccessError) -> AuthProblem {
     let detail = error.message();
+    let is_general = matches!(error, TaskAccessError::PermissionRequired);
     let code = match error {
         TaskAccessError::Canceled(_) => TASK_CANCELED,
         TaskAccessError::ClaimLapsed(_) => TASK_CLAIM_LAPSED,
@@ -2423,7 +2424,11 @@ fn task_access_problem(error: TaskAccessError) -> AuthProblem {
         }
         error => return internal_problem(&error, "task access failed").into(),
     };
-    Problem::builder().code(code).detail(detail).build().into()
+    let mut problem = Problem::builder().code(code).detail(detail).build();
+    if is_general {
+        mark_general_role_refusal(&mut problem);
+    }
+    problem.into()
 }
 
 fn task_renewal_problem(error: TaskError) -> AuthProblem {

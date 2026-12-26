@@ -391,8 +391,8 @@ export function TaskLiveClient({
   );
   const source = {
     webBase,
-    namespace: scene.namespace,
-    space: scene.spaceSlug,
+    namespace: namespaceId,
+    space: scene.spaceId,
     task: detail.task_id,
   };
   const permissions = scene.navigation.permissions;

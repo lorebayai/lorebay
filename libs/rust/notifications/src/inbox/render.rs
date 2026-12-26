@@ -186,26 +186,23 @@ pub(crate) struct RenderedUpdate<'a> {
 
 pub(crate) async fn render_context_for(
     state: &NotificationsState,
-    scope: &InboxScope,
     account_id: Uuid,
 ) -> Result<RenderContext> {
     let zones = state.directory.time_zones(&[account_id]).await?;
-    Ok(build_render_context(state, scope, account_id, &zones))
+    Ok(build_render_context(state, account_id, &zones))
 }
 
 pub(crate) async fn render_context_in(
     tx: &DatabaseTransaction,
     state: &NotificationsState,
-    scope: &InboxScope,
     account_id: Uuid,
 ) -> Result<RenderContext> {
     let zones = state.directory.time_zones_in(tx, &[account_id]).await?;
-    Ok(build_render_context(state, scope, account_id, &zones))
+    Ok(build_render_context(state, account_id, &zones))
 }
 
 fn build_render_context(
     state: &NotificationsState,
-    scope: &InboxScope,
     account_id: Uuid,
     zones: &HashMap<Uuid, String>,
 ) -> RenderContext {
@@ -226,10 +223,6 @@ fn build_render_context(
                 .channels
                 .contains(&Channel::Email),
         )
-        .slugs(BTreeMap::from([(
-            scope.tenant_id,
-            scope.namespace.slug.clone(),
-        )]))
         .build()
 }
 

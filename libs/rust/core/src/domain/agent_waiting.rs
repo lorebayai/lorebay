@@ -304,19 +304,20 @@ pub(super) async fn waiting_words_input(
         .agent(agent)
         .host(settings.web_base.trim_end_matches('/'))
         .namespace(tenant.slug)
+        .namespace_id(caller.tenant_id.clone())
         .inbox_released(settings.released.contains(crate::INBOX_SURFACE))
         .build())
 }
 
 pub(crate) fn generic_waiting_sentence(
     host: &str,
-    namespace: &str,
+    (namespace, namespace_id): (&str, &str),
     space_slug: Option<&str>,
     request_id: &str,
     key: Option<&str>,
 ) -> (String, String) {
     let host = host.trim_end_matches('/');
-    let inbox = inbox_destination(host, namespace);
+    let inbox = inbox_destination(host, namespace_id);
     let address = match (space_slug, key) {
         (Some(slug), Some(key)) => {
             format!("{}/requests/{key}", space_address(host, namespace, slug))
@@ -335,7 +336,7 @@ pub(super) fn worded_request(
 ) -> (WaitingRequest, String) {
     let (address, generic_line) = generic_waiting_sentence(
         &words.host,
-        &words.namespace,
+        (&words.namespace, &words.namespace_id),
         item.space.as_ref().map(|space| space.slug.as_str()),
         &item.id,
         item.key.as_deref(),

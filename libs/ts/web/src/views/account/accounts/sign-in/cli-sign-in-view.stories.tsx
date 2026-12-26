@@ -7,8 +7,11 @@ import {
   CliSignInView,
   CliSignedInView,
 } from "./cli-sign-in-view";
-import { personalSpaceNamespace } from "../../../../sample/personal-space";
-import { waysInCliCode, waysInFixture } from "../../../../sample/ways-in";
+import {
+  waysInCliCode,
+  waysInCliNamespaces,
+  waysInFixture,
+} from "../../../../sample/ways-in";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { type WaysInState } from "../../../../sample/ways-in";
 import { renderWaysInHandoff } from "../../../../sample/ways-in-handoff";
@@ -176,12 +179,8 @@ export const CliWithoutScript: Story = {
     <CliSignInView
       code={waysInCliCode}
       device={waysInFixture.demo.device}
-      namespace={world.org.slug}
-      namespaces={[
-        { id: world.org.slug, name: world.org.name },
-        { id: "pinecrest", name: waysInFixture.demo.otherOrg },
-        { id: "personal", name: personalSpaceNamespace.name },
-      ]}
+      namespace="org"
+      namespaces={waysInCliNamespaces(waysInFixture.demo)}
       native
       controls={{ action: action("Submit") }}
       onNamespaceChange={action("Choose namespace")}

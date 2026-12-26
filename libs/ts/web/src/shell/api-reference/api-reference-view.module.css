@@ -92,11 +92,13 @@
 
 .nav {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-md);
 }
 
 .navGroup {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-2xs);
 }
 
@@ -107,8 +109,16 @@
   color: var(--color-on-surface-muted);
 }
 
+.navPrefix {
+  margin: 0;
+  font: var(--type-mono-xs);
+  color: var(--color-on-surface-muted);
+  overflow-wrap: anywhere;
+}
+
 .navList {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-3xs);
   margin: 0;
   padding: 0;
@@ -117,7 +127,7 @@
 
 .navLink {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: var(--space-xs);
   padding: var(--space-2xs) var(--space-xs);
   border-radius: var(--radius-md);
@@ -143,6 +153,19 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font: var(--type-mono-xs);
+}
+
+.navRoutePath {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+  font: var(--type-mono-xs);
+}
+
+.pathSegment {
+  display: inline-block;
+  max-inline-size: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .navMethod {

@@ -42,7 +42,6 @@ pub(super) struct BatchReads {
     stops: AccountRead<AccountStop>,
     zones: AccountRead<String>,
     languages: AccountRead<AccountLanguage>,
-    slugs: Cached<Option<BTreeMap<Uuid, String>>>,
     scoped: Vec<ScopedRead>,
 }
 
@@ -83,19 +82,6 @@ impl BatchReads {
             }
             directory.time_zones(&zone_accounts).await.ok()
         });
-        let slug_tenants: Vec<_> = accounts
-            .iter()
-            .filter_map(|row| row.tenant_id)
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect();
-        let directory = settings.directory.clone();
-        let slugs = cached(async move {
-            if slug_tenants.is_empty() {
-                return Some(BTreeMap::new());
-            }
-            directory.namespace_slugs(&slug_tenants).await.ok()
-        });
         Self {
             preferences,
             statuses: email_accounts(settings, &accounts, EmailLookup::Status),
@@ -103,7 +89,6 @@ impl BatchReads {
             stops,
             zones,
             languages: account_languages(settings, &accounts),
-            slugs,
             scoped: scoped_reads(settings, &accounts),
         }
     }
@@ -201,11 +186,6 @@ impl BatchReads {
             .as_ref()
             .ok_or_else(Resolution::unavailable)?;
         Ok(languages.get(&account).copied().unwrap_or_default())
-    }
-
-    pub(super) async fn slugs(&self) -> Result<BTreeMap<Uuid, String>, Resolution> {
-        let slugs = self.slugs.clone().await;
-        (*slugs).clone().ok_or_else(Resolution::unavailable)
     }
 
     pub(super) async fn facts(&self, row: &Model) -> Result<NotificationFacts, Resolution> {

@@ -28,8 +28,8 @@ use lorebay_core::{
     LiveBus, LiveMessage, NewSpace, NewTenant, NotificationObjectKind, NotificationReadCandidate,
     NotificationReadDecision, PersonDetails, TenantDetails, TenantKind, TenantSlug, WriteOperation,
     WriteRecord, WriteScope, add_person, create_space, create_tenant, keep_moment_facts,
-    moment_facts, namespace_slugs_in, notification_names_in, people_in_tenant,
-    read_notifications_in, register_positions, tenants_by_id,
+    moment_facts, notification_names_in, people_in_tenant, read_notifications_in,
+    register_positions, tenants_by_id,
 };
 use lorebay_database::{Database, DatabaseOptions, HostMigrations, begin_read, migrate};
 use lorebay_http::{ListenerKind, default_rate_limit_store};
@@ -1285,12 +1285,6 @@ impl RecipientDirectory for TestNotificationDirectory {
             let names = notification_names_in(self.database.connection(), ids).await?;
             Ok(values(names))
         })
-    }
-    fn namespace_slugs<'a>(
-        &'a self,
-        tids: &'a [Uuid],
-    ) -> BoxFuture<'a, Result<BTreeMap<Uuid, String>>> {
-        Box::pin(async move { Ok(namespace_slugs_in(self.database.connection(), tids).await?) })
     }
     fn identical_questions<'a>(
         &'a self,

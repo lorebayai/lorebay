@@ -194,8 +194,8 @@ export function TaskClient({
   }, [finished, first, namespaceId, onScreen, refresh, task.task_id]);
   const source = {
     webBase,
-    namespace: scene.namespace,
-    space: scene.spaceSlug,
+    namespace: namespaceId,
+    space: scene.spaceId,
     task: task.task_id,
   };
   const { checkpoints, historyPage } = useTaskOutline(source, task, setChapter);
@@ -602,8 +602,8 @@ export function TaskClient({
       {(layout === "page" || panelOpen) && (
         <>
           <Opening
-            namespace={scene.namespace}
-            space={scene.spaceSlug}
+            namespace={namespaceId}
+            space={scene.spaceId}
             object={{ kind: "task", id: task.task_id }}
             request={
               focusedRequest?.id ??
@@ -613,10 +613,10 @@ export function TaskClient({
             }
           />
           {inlineRequest && (
-            <OpenedSignal namespace={scene.namespace} request={inlineRequest} />
+            <OpenedSignal namespace={namespaceId} request={inlineRequest} />
           )}
           {sponsorsFailure && (
-            <OpenedSignal namespace={scene.namespace} task={task.task_id} />
+            <OpenedSignal namespace={namespaceId} task={task.task_id} />
           )}
         </>
       )}
