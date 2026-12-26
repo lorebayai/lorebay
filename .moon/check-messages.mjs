@@ -1,6 +1,7 @@
-import { globSync, readFileSync } from "node:fs";
+import { existsSync, globSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
+import ts from "typescript";
 
 import {
   checkCatalogs,
@@ -209,6 +210,7 @@ function routeAreas() {
 }
 
 const routes = routeAreas();
+checkRouteMessages();
 for (const locale of locales) {
   const catalogs = roots.map((root) => catalog(root, locale));
   const sizes = routes.map(({ page, areas }) => {
@@ -238,4 +240,506 @@ for (const locale of locales) {
 if (problems.length) {
   console.error(problems.join("\n"));
   process.exit(1);
+}
+
+/**
+ * Checks that every client component reachable from each route, layout, branch
+ * and fallback only reads message keys from the base or the areas sent to it.
+ */
+function checkRouteMessages() {
+  const app = "apps/app/src/app";
+  const srcRoots = {
+    "@lorebay/ui/": "libs/ts/ui/src",
+    "@lorebay/web/": "libs/ts/web/src",
+  };
+  // Areas whose readers live in shared views behind props the live route omits.
+  const unserved = {
+    "libs/ts/web/src/next/pages/agent-loading.tsx": [
+      "ui.agents",
+      "ui.charts",
+      "ui.requests",
+      "ui.widgets",
+      "web.requests",
+    ],
+    "libs/ts/web/src/next/pages/agent-panel-loading.tsx": [
+      "ui.agents",
+      "ui.charts",
+      "ui.requests",
+      "ui.widgets",
+      "web.requests",
+    ],
+    "libs/ts/web/src/next/pages/home.tsx": [
+      "ui.agentWidgets",
+      "ui.fileWidgets",
+    ],
+    "libs/ts/web/src/next/pages/files.tsx": [
+      "ui.charts",
+      "ui.diffView",
+      "ui.fileWidgets",
+      "ui.goalChecks",
+      "web.goals",
+    ],
+    "libs/ts/web/src/next/pages/file.tsx": [
+      "ui.charts",
+      "ui.diffView",
+      "ui.goalChecks",
+    ],
+    "libs/ts/web/src/next/pages/file-panel.tsx": [
+      "ui.charts",
+      "ui.diffView",
+      "ui.goalChecks",
+    ],
+    "libs/ts/web/src/next/pages/tasks.tsx": ["ui.goalCharts"],
+    "libs/ts/web/src/next/pages/my-agents.tsx": [
+      "ui.agentWidgets",
+      "ui.charts",
+    ],
+    "libs/ts/web/src/next/pages/agent.tsx": ["ui.charts"],
+    "libs/ts/web/src/next/pages/agent-panel.tsx": ["ui.charts"],
+  };
+  const keyPattern = /^(?:ui|web)\.\w+(?:\.\w+)+$/;
+  const exportMaps = [
+    ["libs/ts/ui/package.json", "libs/ts/ui"],
+    ["libs/ts/web/package.json", "libs/ts/web"],
+  ].reduce((map, [pkgPath, dir]) => {
+    const pkg = JSON.parse(read(pkgPath));
+    for (const [sub, target] of Object.entries(pkg.exports ?? {})) {
+      if (sub === "." || sub.includes("*")) continue;
+      const file =
+        typeof target === "string" ? target : (target.default ?? target.import);
+      if (typeof file === "string")
+        map.set(pkg.name + sub.slice(1), path.join(dir, file));
+    }
+    return map;
+  }, new Map());
+  const tryCache = new Map();
+  const resolveFile = (base) => {
+    if (tryCache.has(base)) return tryCache.get(base);
+    const hit = [
+      "",
+      ".ts",
+      ".tsx",
+      ".mts",
+      ".js",
+      ".jsx",
+      "/index.ts",
+      "/index.tsx",
+    ]
+      .map((ext) => base + ext)
+      .find((file) => existsSync(file) && /\.(ts|tsx|mts|js|jsx)$/.test(file));
+    tryCache.set(base, hit ?? null);
+    return hit ?? null;
+  };
+  const resolveSpec = (from, spec) => {
+    for (const [prefix, dir] of Object.entries(srcRoots))
+      if (spec.startsWith(prefix))
+        return (
+          resolveFile(path.join(dir, spec.slice(prefix.length))) ??
+          exportMaps.get(spec) ??
+          null
+        );
+    if (spec.startsWith("."))
+      return resolveFile(
+        path.relative(process.cwd(), path.resolve(path.dirname(from), spec)),
+      );
+    return null;
+  };
+  const isTypeOnly = (node) =>
+    ts.isTypeNode(node) ||
+    ts.isTypeAliasDeclaration(node) ||
+    ts.isInterfaceDeclaration(node) ||
+    ts.isTypeParameterDeclaration(node);
+  const collect = (node, refs, keys) => {
+    if (!node || isTypeOnly(node)) return;
+    if (ts.isStringLiteralLike(node) && keyPattern.test(node.text)) {
+      keys.add(node.text);
+      return;
+    }
+    if (ts.isIdentifier(node)) {
+      const p = node.parent;
+      if (
+        p &&
+        ((ts.isPropertyAccessExpression(p) && p.name === node) ||
+          (ts.isPropertyAssignment(p) && p.name === node) ||
+          (ts.isMethodDeclaration(p) && p.name === node) ||
+          (ts.isJsxAttribute(p) && p.name === node))
+      )
+        return;
+      refs.add(node.text);
+      return;
+    }
+    ts.forEachChild(node, (child) => collect(child, refs, keys));
+  };
+  const bindNames = (name, out) => {
+    if (ts.isIdentifier(name)) out.push(name.text);
+    else if (ts.isObjectBindingPattern(name) || ts.isArrayBindingPattern(name))
+      for (const el of name.elements)
+        if (ts.isBindingElement(el)) bindNames(el.name, out);
+  };
+  const hasMod = (node, kind) =>
+    Boolean(node.modifiers?.some((mod) => mod.kind === kind));
+  const modules = new Map();
+  const parseModule = (file) => {
+    if (modules.has(file)) return modules.get(file);
+    if (!existsSync(file)) return null;
+    const sf = ts.createSourceFile(
+      file,
+      read(file),
+      ts.ScriptTarget.Latest,
+      true,
+      file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
+    );
+    const first = sf.statements[0];
+    const directive =
+      first &&
+      ts.isExpressionStatement(first) &&
+      ts.isStringLiteral(first.expression) &&
+      (first.expression.text === "use client" ||
+        first.expression.text === "use server")
+        ? first.expression.text
+        : null;
+    const locals = new Map();
+    const exports = new Map();
+    const imports = new Map();
+    const reexports = new Map();
+    const starExports = [];
+    const initRefs = new Set();
+    const initKeys = new Set();
+    const addLocal = (name, node) => {
+      const entry = locals.get(name) ?? { refs: new Set(), keys: new Set() };
+      collect(node, entry.refs, entry.keys);
+      locals.set(name, entry);
+    };
+    for (const st of sf.statements) {
+      if (
+        ts.isImportDeclaration(st) &&
+        ts.isStringLiteral(st.moduleSpecifier)
+      ) {
+        const c = st.importClause;
+        if (!c || c.isTypeOnly) continue;
+        const target = resolveSpec(file, st.moduleSpecifier.text);
+        if (!target) continue;
+        if (c.name)
+          imports.set(c.name.text, { file: target, remote: "default" });
+        const b = c.namedBindings;
+        if (b && ts.isNamespaceImport(b))
+          imports.set(b.name.text, { file: target, remote: "*" });
+        else if (b && ts.isNamedImports(b))
+          for (const el of b.elements)
+            if (!el.isTypeOnly)
+              imports.set(el.name.text, {
+                file: target,
+                remote: (el.propertyName ?? el.name).text,
+              });
+      } else if (ts.isExportDeclaration(st) && !st.isTypeOnly) {
+        const ec = st.exportClause;
+        if (st.moduleSpecifier && ts.isStringLiteral(st.moduleSpecifier)) {
+          const target = resolveSpec(file, st.moduleSpecifier.text);
+          if (!target) continue;
+          if (!ec) starExports.push(target);
+          else if (ts.isNamespaceExport(ec))
+            reexports.set(ec.name.text, { file: target, remote: "*" });
+          else if (ts.isNamedExports(ec))
+            for (const el of ec.elements)
+              if (!el.isTypeOnly)
+                reexports.set(el.name.text, {
+                  file: target,
+                  remote: (el.propertyName ?? el.name).text,
+                });
+        } else if (ec && ts.isNamedExports(ec)) {
+          for (const el of ec.elements)
+            if (!el.isTypeOnly)
+              exports.set(el.name.text, (el.propertyName ?? el.name).text);
+        }
+      } else if (ts.isExportAssignment(st) && !st.isExportEquals) {
+        addLocal("default", st.expression);
+        exports.set("default", "default");
+      } else if (ts.isFunctionDeclaration(st) || ts.isClassDeclaration(st)) {
+        const isDefault = hasMod(st, ts.SyntaxKind.DefaultKeyword);
+        const name = st.name?.text ?? (isDefault ? "default" : null);
+        if (name) {
+          addLocal(name, st);
+          if (hasMod(st, ts.SyntaxKind.ExportKeyword))
+            exports.set(isDefault ? "default" : name, name);
+        }
+      } else if (ts.isVariableStatement(st)) {
+        const isExport = hasMod(st, ts.SyntaxKind.ExportKeyword);
+        for (const decl of st.declarationList.declarations) {
+          const names = [];
+          bindNames(decl.name, names);
+          for (const name of names) {
+            addLocal(name, decl.initializer);
+            if (isExport) exports.set(name, name);
+          }
+        }
+      } else if (ts.isEnumDeclaration(st)) {
+        addLocal(st.name.text, st);
+        if (hasMod(st, ts.SyntaxKind.ExportKeyword))
+          exports.set(st.name.text, st.name.text);
+      } else if (
+        !ts.isTypeAliasDeclaration(st) &&
+        !ts.isInterfaceDeclaration(st) &&
+        !(
+          ts.isExpressionStatement(st) &&
+          ts.isStringLiteral(st.expression) &&
+          (st.expression.text === "use client" ||
+            st.expression.text === "use server")
+        )
+      ) {
+        collect(st, initRefs, initKeys);
+      }
+    }
+    const mod = {
+      file,
+      sf,
+      directive,
+      locals,
+      exports,
+      imports,
+      reexports,
+      starExports,
+      initRefs,
+      initKeys,
+    };
+    modules.set(file, mod);
+    return mod;
+  };
+  const resolveExport = (file, name, seen = new Set()) => {
+    const key = `${file}\0${name}`;
+    if (seen.has(key)) return null;
+    seen.add(key);
+    const mod = parseModule(file);
+    if (!mod) return null;
+    if (mod.exports.has(name)) {
+      const local = mod.exports.get(name);
+      if (mod.locals.has(local)) return { mod, local };
+      if (mod.imports.has(local)) {
+        const imp = mod.imports.get(local);
+        return imp.remote === "*"
+          ? { mod: parseModule(imp.file), local: "*" }
+          : resolveExport(imp.file, imp.remote, seen);
+      }
+    }
+    if (mod.reexports.has(name)) {
+      const re = mod.reexports.get(name);
+      return re.remote === "*"
+        ? { mod: parseModule(re.file), local: "*" }
+        : resolveExport(re.file, re.remote, seen);
+    }
+    if (name !== "default")
+      for (const star of mod.starExports) {
+        const hit = resolveExport(star, name, seen);
+        if (hit) return hit;
+      }
+    return null;
+  };
+  const traceKeys = (seeds) => {
+    const seen = new Set();
+    const found = new Map();
+    const work = [...seeds];
+    const pushAll = (file) => {
+      const mod = parseModule(file);
+      if (!mod || mod.directive === "use server") return;
+      for (const name of [...mod.exports.keys(), ...mod.reexports.keys()])
+        work.push({ file, name });
+      for (const star of mod.starExports) pushAll(star);
+    };
+    while (work.length) {
+      const item = work.pop();
+      if (!item.file) continue;
+      const target = item.local
+        ? { mod: parseModule(item.file), local: item.local }
+        : item.name === "*"
+          ? null
+          : resolveExport(item.file, item.name);
+      if (!item.local && item.name === "*") {
+        pushAll(item.file);
+        continue;
+      }
+      if (!target?.mod || target.mod.directive === "use server") continue;
+      if (target.local === "*") {
+        pushAll(target.mod.file);
+        continue;
+      }
+      const visit = `${target.mod.file}\0${target.local}`;
+      if (seen.has(visit)) continue;
+      seen.add(visit);
+      const entry = target.mod.locals.get(target.local);
+      if (!entry) continue;
+      for (const k of [...entry.keys, ...target.mod.initKeys])
+        if (!found.has(k)) found.set(k, target.mod.file);
+      for (const ref of [...entry.refs, ...target.mod.initRefs]) {
+        if (target.mod.locals.has(ref))
+          work.push({ file: target.mod.file, local: ref });
+        else if (target.mod.imports.has(ref)) {
+          const imp = target.mod.imports.get(ref);
+          if (imp.remote === "*") pushAll(imp.file);
+          else work.push({ file: imp.file, name: imp.remote });
+        }
+      }
+    }
+    return found;
+  };
+  const listAreas = (text) =>
+    [...text.matchAll(/"([\w.]+)"/g)].map(([, area]) => area);
+  const serverSeeds = (rootFile, ignoreLinkNotice) => {
+    const seen = new Set();
+    const main = [];
+    const branches = [];
+    const walk = (file, name, bucket) => {
+      if (!file || !existsSync(file)) return;
+      if (
+        ignoreLinkNotice &&
+        file.endsWith("/link-notice.tsx") &&
+        file !== rootFile
+      )
+        return;
+      const mod = parseModule(file);
+      if (!mod || mod.directive === "use server") return;
+      if (mod.directive === "use client") {
+        bucket.push({ file, name });
+        return;
+      }
+      const visit = `${file}\0${name}\0${bucket === main ? "m" : "b"}`;
+      if (seen.has(visit)) return;
+      seen.add(visit);
+      const localFns = new Map();
+      for (const st of mod.sf.statements)
+        if (ts.isFunctionDeclaration(st) && st.name)
+          localFns.set(st.name.text, st);
+      const walkJsx = (node, target, inside) => {
+        if (ts.isJsxElement(node)) {
+          const tag = node.openingElement.tagName.getText(mod.sf);
+          if (tag === "Messages") {
+            const attr = node.openingElement.attributes.properties.find(
+              (p) => ts.isJsxAttribute(p) && p.name.text === "areas",
+            );
+            const sub = [];
+            branches.push({
+              areas: attr?.initializer
+                ? listAreas(attr.initializer.getText())
+                : [],
+              seeds: sub,
+            });
+            for (const ch of node.children) walkJsx(ch, sub, inside);
+            return;
+          }
+          const imp = mod.imports.get(tag);
+          if (imp && imp.remote !== "*") walk(imp.file, imp.remote, target);
+          else if (localFns.has(tag) && tag !== inside)
+            walkJsx(localFns.get(tag), target, tag);
+        } else if (ts.isJsxSelfClosingElement(node)) {
+          const tag = node.tagName.getText(mod.sf);
+          const imp = mod.imports.get(tag);
+          if (imp && imp.remote !== "*") walk(imp.file, imp.remote, target);
+          else if (localFns.has(tag) && tag !== inside)
+            walkJsx(localFns.get(tag), target, tag);
+        }
+        ts.forEachChild(node, (ch) => walkJsx(ch, target, inside));
+      };
+      const entries = new Set();
+      if (mod.exports.has(name) && localFns.has(mod.exports.get(name)))
+        entries.add(mod.exports.get(name));
+      for (const st of mod.sf.statements) {
+        if (ts.isExportAssignment(st) && !st.isExportEquals) {
+          if (
+            ts.isIdentifier(st.expression) &&
+            localFns.has(st.expression.text)
+          )
+            entries.add(st.expression.text);
+          else if (ts.isCallExpression(st.expression))
+            for (const arg of st.expression.arguments)
+              if (ts.isIdentifier(arg) && localFns.has(arg.text))
+                entries.add(arg.text);
+        } else if (
+          ts.isFunctionDeclaration(st) &&
+          st.name &&
+          ((name === "default" && hasMod(st, ts.SyntaxKind.DefaultKeyword)) ||
+            st.name.text === name)
+        ) {
+          entries.add(st.name.text);
+        }
+      }
+      if (entries.size) {
+        for (const fnName of entries) {
+          const fn = localFns.get(fnName);
+          walkJsx(fn, bucket, fnName);
+          const walkCalls = (node) => {
+            if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
+              const callee = node.expression.text;
+              if (localFns.has(callee) && callee !== fnName)
+                walkJsx(localFns.get(callee), bucket, callee);
+              else if (mod.imports.has(callee)) {
+                const imp = mod.imports.get(callee);
+                if (imp.remote !== "*") walk(imp.file, imp.remote, bucket);
+              }
+            }
+            ts.forEachChild(node, walkCalls);
+          };
+          walkCalls(fn);
+        }
+      } else {
+        for (const st of mod.sf.statements)
+          if (!ts.isFunctionDeclaration(st)) walkJsx(st, bucket, null);
+      }
+      for (const re of mod.reexports.values())
+        if (re.remote !== "*") walk(re.file, re.remote, bucket);
+    };
+    walk(rootFile, "default", main);
+    return { main, branches };
+  };
+  const layouts = globSync("**/layout.tsx", { cwd: app });
+  const entryOf = (rel) => {
+    const web = read(path.join(app, rel)).match(
+      /@lorebay\/web\/next\/([\w/-]+)/,
+    );
+    return web ? `libs/ts/web/src/next/${web[1]}.tsx` : null;
+  };
+  const areasOf = (file) =>
+    file && existsSync(file)
+      ? listAreas(read(file).match(/withAreas\(\s*\[([^\]]*)\]/)?.[1] ?? "")
+      : [];
+  const covered = (areas, key) => {
+    const [pkg, area] = key.split(".");
+    return (
+      baseAreas[pkg]?.includes(area) ||
+      areas.includes(area) ||
+      areas.includes(`${pkg}.${area}`)
+    );
+  };
+  const seen = new Set();
+  for (const page of globSync("**/{page,loading,error,not-found}.tsx", {
+    cwd: app,
+  })) {
+    const above = layouts.filter((layout) =>
+      page.startsWith(layout.slice(0, -"layout.tsx".length)),
+    );
+    const entry = entryOf(page);
+    if (!entry) continue;
+    const sig = `${above.join(",")}|${entry}`;
+    if (seen.has(sig)) continue;
+    seen.add(sig);
+    const declared = [
+      ...above.flatMap((layout) => areasOf(entryOf(layout))),
+      ...areasOf(entry),
+      ...(unserved[entry] ?? []),
+    ];
+    const { main, branches } = serverSeeds(
+      entry,
+      !entry.endsWith("/link-notice.tsx"),
+    );
+    for (const layout of above) {
+      const le = entryOf(layout);
+      if (le) main.push(...serverSeeds(le, true).main);
+    }
+    for (const [key, reader] of traceKeys(main))
+      if (!covered(declared, key))
+        problems.push(`${page}: ${reader} reads ${key} (not sent)`);
+    for (const [index, branch] of branches.entries()) {
+      const branchAreas = [...declared, ...branch.areas];
+      for (const [key, reader] of traceKeys(branch.seeds))
+        if (!covered(branchAreas, key))
+          problems.push(`${page}#${index}: ${reader} reads ${key} (not sent)`);
+    }
+  }
 }
