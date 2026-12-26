@@ -29,6 +29,7 @@ import { isOpenRequest, type Activity } from "./activity";
 import { FailedWrites } from "./failed-writes";
 import {
   requestWords,
+  taskVerdict,
   verbLabel,
   verbSelectKey,
   type InboxDecisionBinding,
@@ -72,9 +73,17 @@ export function receiptOf(
       : receipt.channel;
   const act = (chunks: ReactNode) => <bdi>{chunks}</bdi>;
   const txt = (chunks: ReactNode) => <bdi>{chunks}</bdi>;
+  const verdict = taskVerdict(t, {
+    actor,
+    text: receipt.text,
+    verb: receipt.verb,
+    version: item.request?.submittedVersion,
+  });
   return {
     words:
       outcome?.rich ??
+      (verdict &&
+        [verdict.decision, verdict.reason].filter(Boolean).join(" · ")) ??
       outcome?.message ??
       (actor
         ? receipt.text

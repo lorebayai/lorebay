@@ -1239,7 +1239,7 @@ function InboxContent(projection: InboxViewProps) {
               })
             : t("web.catchUp.inbox.kindFromAsker", {
                 kind: kindLabel(t, queueRecord.kind),
-                asker: `\u2068${queueRecord.asker}\u2069`,
+                asker: `\u2068${queueRecord.askerLabel ?? queueRecord.asker}\u2069`,
               })
       }
       onClose={() => {

@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { CopyButton } from "@lorebay/ui/copy-button";
 import { Link } from "@lorebay/ui/link";
 import { LtrValue } from "@lorebay/ui/ltr-value";
@@ -8,6 +9,7 @@ import css from "./email-us.module.css";
 
 /** "Email us" with the address after it, for a person with no mail app set up. */
 export function EmailUs({ address }: { address: string }) {
+  const t = useTranslations();
   const shown = useRef<HTMLElement>(null);
   return (
     <div className={css.line}>
@@ -15,14 +17,14 @@ export function EmailUs({ address }: { address: string }) {
         href={`mailto:${encodeURIComponent(address).replace("%40", "@")}`}
         className={css.action}
       >
-        Email us
+        {t("web.shell.emailUs.action")}
       </Link>
       <span className={css.address}>
         <LtrValue ref={shown}>{address}</LtrValue>
         <CopyButton
           iconOnly
           size="sm"
-          label="Copy email address"
+          label={t("web.shell.emailUs.copy")}
           text={address}
           selectionRef={shown}
         />
