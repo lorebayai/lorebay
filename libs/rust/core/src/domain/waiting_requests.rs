@@ -16,7 +16,7 @@ use crate::{CallTarget, Caller, LibraryState, OperationHandle};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::people::people_names;
 use super::person_request_list::{RequestProjectionMode, project_requests_at};
-use super::space_access::check_active_person;
+use super::space_access::{check_active_person, tenant_space};
 use super::{PageOptions, PersonRequestError, PersonRequestListItem};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
@@ -143,43 +143,17 @@ pub async fn list_waiting_requests(
     state: &LibraryState,
     caller: &Caller,
     options: PageOptions,
-    filters: WaitingRequestFilters,
+    mut filters: WaitingRequestFilters,
     time_zone: Option<&str>,
 ) -> Result<WaitingRequestsPage, PersonRequestError> {
     caller.person()?;
     options.validate()?;
     filters.validate()?;
-    let scope =
-        serde_json::to_string(&(&caller.tenant_id, &filters)).map_err(anyhow::Error::from)?;
-    let binding = cursor_binding(
-        format!("waiting-requests:{}", sha256_hex(&scope)),
-        1,
-        caller,
-    );
-    let after = match decode_keyset(
-        &binding,
-        options.cursor.as_deref(),
-        PersonRequestError::InvalidCursor,
-    )? {
-        Some(position) => match position.sort_key {
-            SortKey::Text(value) => serde_json::from_str::<WaitingAfter>(&value)
-                .ok()
-                .filter(|position| {
-                    valid_wire_time(position.created_at.timestamp_millis())
-                        && position
-                            .space
-                            .as_deref()
-                            .is_none_or(|space| !space.is_empty())
-                })
-                .map(Some)
-                .ok_or(PersonRequestError::InvalidCursor)?,
-            _ => return Err(PersonRequestError::InvalidCursor),
-        },
-        None => None,
-    };
     state
         .run_read(caller, "list_requests", CallTarget::None, async |handle| {
             check_active_person(handle, caller).await?;
+            let space = resolve_request_space(handle, caller, &mut filters.space).await?;
+            let (binding, after) = waiting_binding(caller, &filters, &options)?;
             waiting_page(
                 handle,
                 caller,
@@ -187,6 +161,7 @@ pub async fn list_waiting_requests(
                     state,
                     options: &options,
                     filters: &filters,
+                    space,
                     after: after.as_ref(),
                     binding: &binding,
                     time_zone,
@@ -197,12 +172,64 @@ pub async fn list_waiting_requests(
         .await
 }
 
+pub(super) async fn resolve_request_space(
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    reference: &mut Option<String>,
+) -> Result<Option<Uuid>, PersonRequestError> {
+    let Some(value) = reference else {
+        return Ok(None);
+    };
+    let id = match Uuid::parse_str(value) {
+        Ok(id) => id,
+        Err(_) => {
+            tenant_space(handle.transaction(), caller, value)
+                .await?
+                .0
+                .id
+        }
+    };
+    *value = id.to_string();
+    Ok(Some(id))
+}
+
+fn waiting_binding(
+    caller: &Caller,
+    filters: &WaitingRequestFilters,
+    options: &PageOptions,
+) -> Result<(CursorBinding, Option<WaitingAfter>), PersonRequestError> {
+    let scope =
+        serde_json::to_string(&(&caller.tenant_id, filters)).map_err(anyhow::Error::from)?;
+    let binding = cursor_binding(
+        format!("waiting-requests:{}", sha256_hex(&scope)),
+        2,
+        caller,
+    );
+    let after = match decode_keyset(
+        &binding,
+        options.cursor.as_deref(),
+        PersonRequestError::InvalidCursor,
+    )? {
+        Some(position) => match position.sort_key {
+            SortKey::Text(value) => serde_json::from_str::<WaitingAfter>(&value)
+                .ok()
+                .filter(|position| valid_wire_time(position.created_at.timestamp_millis()))
+                .map(Some)
+                .ok_or(PersonRequestError::InvalidCursor)?,
+            _ => return Err(PersonRequestError::InvalidCursor),
+        },
+        None => None,
+    };
+    Ok((binding, after))
+}
+
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct WaitingRead<'a> {
     state: &'a LibraryState,
     options: &'a PageOptions,
     filters: &'a WaitingRequestFilters,
+    space: Option<Uuid>,
     after: Option<&'a WaitingAfter>,
     binding: &'a CursorBinding,
     time_zone: Option<&'a str>,
@@ -222,7 +249,7 @@ async fn waiting_page(
         .person(caller.person_id())
         .build();
     let selection = WaitingSelection {
-        space: read.filters.space.as_deref(),
+        space: read.space,
         agent: read.filters.agent.as_deref(),
         kind: read.filters.kind.as_deref(),
         reach: None,
@@ -246,7 +273,7 @@ async fn waiting_page(
     )
     .await?;
     let next_cursor = more
-        .then(|| waiting_cursor(read.binding, &items, &rows))
+        .then(|| waiting_cursor(read.binding, &rows))
         .flatten()
         .transpose()?;
     if read.filters.view == WaitingRequestView::AlsoDecide {
@@ -273,15 +300,14 @@ async fn waiting_page(
 
 fn waiting_cursor(
     binding: &CursorBinding,
-    items: &[PersonRequestListItem],
     rows: &[space_person_request::Model],
 ) -> Option<Result<String, PersonRequestError>> {
-    items.last().zip(rows.last()).map(|(item, row)| {
+    rows.last().map(|row| {
         let position = serde_json::to_string(&WaitingAfter {
             blocking: None,
             due: None,
             kind: None,
-            space: item.space.as_ref().map(|space| space.slug.clone()),
+            space: row.space_id,
             created_at: row.created_at.with_timezone(&Utc),
             id: row.id,
         })

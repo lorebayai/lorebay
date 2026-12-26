@@ -129,10 +129,8 @@ pub struct RelayDecisionRead {
 impl InboxScope {
     /// Matches a space reference by ID, current slug, or retained slug inside openable spaces.
     pub fn resolve_space(&self, reference: &str) -> Option<Uuid> {
-        if let Ok(id) = Uuid::parse_str(reference)
-            && self.spaces.contains_key(&id)
-        {
-            return Some(id);
+        if let Ok(id) = Uuid::parse_str(reference) {
+            return self.spaces.contains_key(&id).then_some(id);
         }
         if let Some(space) = self.spaces.values().find(|space| space.slug == reference) {
             return Some(space.id);
@@ -216,10 +214,11 @@ pub async fn read_inbox_record(
     connection: &impl ConnectionTrait,
     scope: &InboxScope,
     target: &InboxRecordRef,
+    task_title: Option<&str>,
 ) -> Result<Option<InboxRecordFact>, DbErr> {
     match target.kind.as_str() {
         "knowledge" => read_inbox_knowledge(connection, scope, target).await,
-        "task" => read_inbox_task(connection, scope, target).await,
+        "task" => read_inbox_task(connection, scope, target, task_title).await,
         _ => Ok(target.key.clone().map(key_only_fact)),
     }
 }
@@ -700,21 +699,21 @@ async fn read_inbox_task(
     c: &impl ConnectionTrait,
     scope: &InboxScope,
     target: &InboxRecordRef,
+    title: Option<&str>,
 ) -> Result<Option<InboxRecordFact>, DbErr> {
-    let row: Option<(Uuid, Uuid, Uuid, String, i64, String)> = stask::Entity::find_by_id(target.id)
+    let row: Option<(Uuid, Uuid, Uuid, i64, String)> = stask::Entity::find_by_id(target.id)
         .select_only()
         .columns([
             stask::Column::TenantId,
             stask::Column::SpaceId,
             stask::Column::RandomId,
-            stask::Column::Title,
             stask::Column::Number,
             stask::Column::State,
         ])
         .into_tuple()
         .one(c)
         .await?;
-    let Some((tenant_id, space_id, random_id, title, number, state)) = row else {
+    let Some((tenant_id, space_id, random_id, number, state)) = row else {
         return missing_record_fact(c, "task", target).await;
     };
     let Some(space) = visible_space(scope, tenant_id, space_id) else {
@@ -728,6 +727,9 @@ async fn read_inbox_task(
             removed_fact("task", key, "Removed".into())
         }));
     }
+    let Some(title) = title else {
+        return Ok(Some(key_only_fact(key)));
+    };
     Ok(Some(InboxRecordFact {
         short_link: None,
         id: Some(encode_task_id(random_id)),
@@ -739,7 +741,7 @@ async fn read_inbox_task(
             &space.slug,
         )),
         state: Some(inbox_task_state(&state)),
-        title: Some(title),
+        title: Some(title.into()),
         key,
     }))
 }

@@ -1,14 +1,19 @@
 use std::collections::{HashMap, HashSet};
 
+use anyhow::Result;
 use lorebay_storage::{Scope, ScopeKind, covering_tombstones};
-use sea_orm::{ConnectionTrait, DbErr};
+use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::TaskState;
 use super::id::encode_task_id;
+use super::live::readable_live_tasks;
+use super::space_access::readable_space_roles;
+use super::{InboxScope, TaskState};
+use crate::entity::space_task;
 use crate::events::tombstone_read_error;
 use crate::repository::{KnowledgeRepository, PersonRequestRepository, TaskRepository};
+use crate::{Caller, LibraryState};
 
 /// What the Inbox reads of a task an update names.
 #[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
@@ -24,6 +29,7 @@ pub struct InboxTask {
 }
 
 /// What the Inbox reads of the records its updates keep by stored ID.
+#[derive(Default)]
 pub struct InboxRecords {
     /// Each record that is a task still kept.
     pub tasks: HashMap<Uuid, InboxTask>,
@@ -42,6 +48,41 @@ pub async fn inbox_records(
         .build()
         .by_ids(records)
         .await?;
+    project_inbox_records(connection, person_id, records, tasks).await
+}
+
+/// Projects Inbox records after checking task access for the current reader.
+pub async fn read_inbox_records_in(
+    tx: &DatabaseTransaction,
+    (state, caller): (&LibraryState, &Caller),
+    scope: &InboxScope,
+    records: &[Uuid],
+) -> Result<InboxRecords> {
+    let mut tasks = TaskRepository::builder()
+        .connection(tx)
+        .build()
+        .by_ids(records)
+        .await?;
+    let spaces = scope.visible_space_ids();
+    tasks.retain(|task| task.tenant_id == scope.tenant_id && spaces.contains(&task.space_id));
+    if !tasks.is_empty() {
+        let mut spaces: Vec<_> = tasks.iter().map(|task| task.space_id).collect();
+        spaces.sort_unstable();
+        spaces.dedup();
+        let roles = readable_space_roles(tx, caller, &spaces).await?;
+        tasks.retain(|task| roles.contains_key(&task.space_id));
+        let allowed = readable_live_tasks(state, tx, Some(caller), &tasks).await?;
+        tasks.retain(|task| allowed.contains(&task.id));
+    }
+    Ok(project_inbox_records(tx, scope.person_id, records, tasks).await?)
+}
+
+async fn project_inbox_records(
+    connection: &impl ConnectionTrait,
+    person_id: Uuid,
+    records: &[Uuid],
+    tasks: Vec<space_task::Model>,
+) -> Result<InboxRecords, DbErr> {
     let entries = KnowledgeRepository::builder()
         .connection(connection)
         .build()

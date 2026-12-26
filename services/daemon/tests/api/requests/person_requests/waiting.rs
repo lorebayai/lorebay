@@ -398,6 +398,8 @@ async fn inbox_view_pages_across_a_resolution_for_web_sessions() {
         .await;
         asked.push(question);
     }
+    assert_waiting_cursor_survives_space_rename(&server, &alice, &web, &inbox_path).await;
+    let path = format!("{}/requests", namespace_space_path("team-renamed"));
     sleep(Duration::from_millis(5)).await;
     let first_option = asked[1]["words"]["options"][0]["id"].clone();
     let answered = replay(
@@ -547,6 +549,47 @@ async fn inbox_view_pages_across_a_resolution_for_web_sessions() {
     )
     .await;
     server.stop().await;
+}
+
+async fn assert_waiting_cursor_survives_space_rename(
+    server: &Server,
+    alice: &Value,
+    web: &Value,
+    inbox_path: &str,
+) {
+    let first = web_page(
+        server,
+        web,
+        inbox_path,
+        &[("view", "waiting"), ("order", "space"), ("limit", "1")],
+    )
+    .await;
+    let cursor = first["next_cursor"].as_str().unwrap();
+    let renamed = request(
+        server,
+        alice,
+        Method::PATCH,
+        &namespace_space_path("team"),
+        json!({"slug":"team-renamed"}),
+    )
+    .await;
+    assert_eq!(renamed.status(), StatusCode::OK);
+    let next = web_page(
+        server,
+        web,
+        inbox_path,
+        &[
+            ("view", "waiting"),
+            ("order", "space"),
+            ("limit", "2"),
+            ("cursor", cursor),
+        ],
+    )
+    .await;
+    let rest = next["items"].as_array().unwrap();
+    assert_eq!(rest.len(), 2);
+    assert!(rest.iter().all(|row| row["id"] != first["items"][0]["id"]));
+    assert_eq!(next["next_cursor"], Value::Null);
 }
 
 #[tokio::test]

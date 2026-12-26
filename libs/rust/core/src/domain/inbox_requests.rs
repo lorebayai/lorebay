@@ -1,6 +1,6 @@
 use chrono::{DateTime, Utc};
 use lorebay_messages::message;
-use lorebay_types::SortKey;
+use lorebay_types::{CursorBinding, SortKey};
 use sea_orm::sea_query::{Alias, Expr, Func, Query};
 use sea_orm::{ConnectionTrait, DbBackend, DbErr};
 use serde::Serialize;
@@ -10,8 +10,8 @@ use typed_builder::TypedBuilder;
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::person_request_list::{RequestProjectionMode, project_requests_at};
 use super::request_decide::live_database_now;
-use super::space_access::{SpaceAccessError, check_active_person, tenant_space};
-use super::waiting_requests::validate_request_filters;
+use super::space_access::check_active_person;
+use super::waiting_requests::{resolve_request_space, validate_request_filters};
 use crate::repository::{InboxAfter, WaitingRequestRepository, WaitingSelection};
 use crate::{
     ActorChannel, CallTarget, Caller, LibraryState, OperationHandle, PageOptions,
@@ -116,13 +116,7 @@ pub async fn list_inbox_requests(
     state
         .run_read(caller, "list_requests", CallTarget::None, async |handle| {
             check_active_person(handle, caller).await?;
-            if let Some(space) = filters.space.as_deref() {
-                match tenant_space(handle.transaction(), caller, space).await {
-                    Ok((space, _)) => filters.space = Some(space.id.to_string()),
-                    Err(SpaceAccessError::NotFound) => {}
-                    Err(error) => return Err(error.into()),
-                }
-            }
+            let space = resolve_request_space(handle, caller, &mut filters.space).await?;
             let (binding, after) = inbox_binding(caller, &filters, &options, &place)?;
             let db_now = inbox_now(handle).await?;
             let db_ms = db_now.timestamp_millis();
@@ -155,7 +149,7 @@ pub async fn list_inbox_requests(
                 .person(caller.person_id())
                 .build();
             let selection = WaitingSelection {
-                space: filters.space.as_deref(),
+                space,
                 agent: filters.agent.as_deref(),
                 kind: filters.kind.as_deref(),
                 reach: None,
@@ -215,7 +209,7 @@ fn inbox_binding(
     filters: &InboxRequestFilters,
     options: &PageOptions,
     place: &InboxPlace,
-) -> Result<(lorebay_types::CursorBinding, Option<InboxAfter>), PersonRequestError> {
+) -> Result<(CursorBinding, Option<InboxAfter>), PersonRequestError> {
     let scope =
         serde_json::to_string(&(&caller.tenant_id, filters)).map_err(anyhow::Error::from)?;
     let binding = cursor_binding(

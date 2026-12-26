@@ -674,25 +674,31 @@ async fn project_parents(
     projection: &RequestProjection<'_>,
     rows: &[space_person_request::Model],
 ) -> Result<Vec<PersonRequestListItem>, PersonRequestError> {
-    let mut readable = HashSet::new();
-    if let Some(reader) = reader.filter(|reader| {
+    let candidates = projection
+        .tasks
+        .values()
+        .filter(|task| projection.can_read_space(task.space_id))
+        .cloned()
+        .collect::<Vec<_>>();
+    let readable = readable_live_tasks(state, handle.transaction(), reader, &candidates).await?;
+    let browser_inbox = reader.is_some_and(|reader| {
         projection.mode == RequestProjectionMode::Inbox
             && !reader.is_agent()
             && reader.channel == Some(ActorChannel::Web)
-    }) {
-        let candidates = projection
-            .tasks
-            .values()
-            .filter(|task| projection.can_read_space(task.space_id))
-            .cloned()
-            .collect::<Vec<_>>();
-        readable =
-            readable_live_tasks(state, handle.transaction(), Some(reader), &candidates).await?;
-    }
+    });
     rows.iter()
         .map(|row| {
             let mut item = projection.parent(row)?;
-            item.source_task_title = projection.source_task_title(row, &readable);
+            let title = projection.source_task_title(row, &readable);
+            if let (Some(task), Some(target)) = (&item.task, &mut item.target)
+                && target.kind == "task"
+                && target.id == task.task_id
+            {
+                target.title = title.clone().unwrap_or_else(|| task.key.clone());
+            }
+            if browser_inbox {
+                item.source_task_title = title;
+            }
             Ok(item)
         })
         .collect()

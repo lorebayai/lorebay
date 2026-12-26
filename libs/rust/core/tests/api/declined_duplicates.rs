@@ -4,12 +4,13 @@ use std::sync::Arc;
 use futures_util::future::BoxFuture;
 use lorebay_core::{
     ActorChannel, AllowAll, Allowance, CallContext, CallOperation, CallTarget, Caller,
-    CallerPolicy, CreatedTask, DeclineTaskInput, InboxPlace, InboxRequestFilters, LibraryState,
-    PersonRequestFilters, PersonRequestStatus, Refusal, RefusalKind, Task, TaskDeclineReason,
-    TaskError, TaskOutlineContent, TaskOutlineInput, TaskVerdict, TaskVerdictOutcome,
-    WaitingRequestFilters, decline_task, list_inbox_requests, list_person_requests,
-    list_waiting_requests, read_person_request, read_space, read_task, read_task_outline,
-    read_task_results, read_task_verdict, resolve_task_viewer,
+    CallerPolicy, CreatedTask, DeclineTaskInput, InboxPlace, InboxRecordRef, InboxRequestFilters,
+    LibraryState, PersonRequestFilters, PersonRequestStatus, Refusal, RefusalKind, Task,
+    TaskDeclineReason, TaskError, TaskOutlineContent, TaskOutlineInput, TaskVerdict,
+    TaskVerdictOutcome, WaitingRequestFilters, decline_task, inbox_scope_in, list_inbox_requests,
+    list_person_requests, list_waiting_requests, read_inbox_record, read_inbox_records_in,
+    read_person_request, read_space, read_task, read_task_outline, read_task_results,
+    read_task_verdict, resolve_task_viewer,
 };
 use lorebay_storage::{Erasure, ErasureCause, ErasureParts, PurgeClass, Scope, ScopeKind, erase};
 use sea_orm::DatabaseTransaction;
@@ -93,8 +94,13 @@ async fn inbox_omits_source_task_titles_for_denied_or_erased_tasks() {
     with_sqlite(async |fixture, _| assert_unreadable_source_title(fixture).await).await;
 }
 
-async fn inbox_source_title(state: &LibraryState, reader: &Caller, key: &str) -> Option<String> {
-    list_inbox_requests(
+async fn inbox_source_title(
+    state: &LibraryState,
+    reader: &Caller,
+    key: &str,
+    source: &CreatedTask,
+) -> Option<String> {
+    let request = list_inbox_requests(
         state,
         reader,
         page(),
@@ -107,23 +113,45 @@ async fn inbox_source_title(state: &LibraryState, reader: &Caller, key: &str) ->
     .into_iter()
     .find(|item| item.request.key.as_deref() == Some(key))
     .unwrap()
-    .request
-    .source_task_title
+    .request;
+    let target = request.target.unwrap();
+    assert_eq!(&target.id, source.task_id.expose());
+    assert_eq!(
+        target.title,
+        request
+            .source_task_title
+            .as_ref()
+            .unwrap_or(&source.key)
+            .as_str(),
+    );
+    request.source_task_title
 }
 
 async fn assert_unreadable_source_title(fixture: &Fixture) {
     let (reader, _, source, key, _) = setup_declined_duplicate(fixture).await;
     assert_eq!(
-        inbox_source_title(&fixture.state, &reader, &key)
+        inbox_source_title(&fixture.state, &reader, &key, &source)
             .await
             .as_deref(),
         Some(source.task_title.as_str())
     );
     let denied = refused_state(fixture, source.task_id.expose().clone());
-    assert_eq!(inbox_source_title(&denied, &reader, &key).await, None);
+    assert_eq!(
+        inbox_source_title(&denied, &reader, &key, &source).await,
+        None
+    );
+    let detail = read_person_request(&denied, &reader, SPACE, &key)
+        .await
+        .unwrap();
+    assert_eq!(detail.details.target.unwrap().title, source.key);
 
     let source_id = task_id(fixture, &source.key).await;
     let space = read_space(&fixture.state, &reader, SPACE).await.unwrap();
+    let title = Some(source.task_title.as_str());
+    assert_update_task_title(&fixture.state, &reader, source_id, (title, title)).await;
+    assert_update_task_title(&denied, &reader, source_id, (None, None)).await;
+    let denied_space = refused_state(fixture, space.id.clone());
+    assert_update_task_title(&denied_space, &reader, source_id, (None, None)).await;
     tombstone(
         fixture,
         uid(&space.id),
@@ -134,9 +162,32 @@ async fn assert_unreadable_source_title(fixture: &Fixture) {
     )
     .await;
     assert_eq!(
-        inbox_source_title(&fixture.state, &reader, &key).await,
+        inbox_source_title(&fixture.state, &reader, &key, &source).await,
         None
     );
+    assert_update_task_title(&fixture.state, &reader, source_id, (None, Some("Erased"))).await;
+}
+
+async fn assert_update_task_title(
+    state: &LibraryState,
+    reader: &Caller,
+    id: Uuid,
+    (list_title, detail_title): (Option<&str>, Option<&str>),
+) {
+    state
+        .run_server_read(async |handle| {
+            let tx = handle.transaction();
+            let scope = inbox_scope_in(tx, reader, "team").await?;
+            let records = read_inbox_records_in(tx, (state, reader), &scope, &[id]).await?;
+            let title = records.tasks.get(&id).map(|task| task.title.as_str());
+            assert_eq!(title, list_title);
+            let target = InboxRecordRef::builder().id(id).kind("task").build();
+            let detail = read_inbox_record(tx, &scope, &target, title).await?;
+            assert_eq!(detail.and_then(|fact| fact.title).as_deref(), detail_title);
+            Ok::<_, anyhow::Error>(())
+        })
+        .await
+        .unwrap();
 }
 
 async fn assert_reader_policy(fixture: &Fixture) {
