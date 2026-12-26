@@ -243,5 +243,9 @@
   },
   "settingsFrame": {
     "org": "Org"
+  },
+  "agentPanel": {
+    "title": "Agent",
+    "close": "Close agent"
   }
 }

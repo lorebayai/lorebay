@@ -198,7 +198,6 @@ export function useSetupCard(
     flowOpen: stepsOpen,
     check: connectCheck,
     onReceipt: say,
-    onLiveReceipt: say,
   });
 
   // A failed join read leaves no steps to offer, so no card either.

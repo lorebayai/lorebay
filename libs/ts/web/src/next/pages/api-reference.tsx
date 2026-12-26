@@ -43,7 +43,7 @@ async function ApiReferenceContent({
     const detail =
       error instanceof WebApiError && error.detail
         ? error.detail
-        : t("web.apiReference.errorDetail");
+        : t("web.apiReference.view.errorDetail");
     return (
       <ApiReferenceView
         state="error"

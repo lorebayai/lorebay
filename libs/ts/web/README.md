@@ -88,7 +88,7 @@ What people read comes from ICU MessageFormat catalogs, `messages/<locale>/<area
 | --- | --- |
 | the folder's name | `views/{home,agents,people,account}/`, `views/spaces/<area>/`; in `@lorebay/ui`, `{primitives,patterns,blocks,brand,marketing}/`, `blocks/account/` included, and `product/<area>/` |
 | `account` | `views/agents/joining/{consent-view,org-pick}`, `next/auth/`, and by name `account*`, `auth*`, `cli-code*`, `consent*`, `forgot-password*`, `new-password*`, `second-step*`, `use-second-step*`, `settings*`, `personal*`, `sign-*`, `setup-link*`, `unsubscribe*`, `link-notice*`, `notice-change*` |
-| `agents` | `next/layouts/agent-panel.tsx`, and by name `agent*`, `my-agents*`, `connector*`, `join-tools*`, `use-agent*`, `use-join*`, `connect-ai*` |
+| `agents` | by name `agent*`, `my-agents*`, `connector*`, `join-tools*`, `use-agent*`, `use-join*`, `connect-ai*` |
 | `apiReference` | `shell/api-reference/`, and by name `api-reference*` |
 | `audit` | `views/people/audit-log/`, and by name `audit*` |
 | `catchUp` | `views/catch-up/`, and by name `inbox*`, `feed*` |

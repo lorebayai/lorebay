@@ -48,7 +48,6 @@ const owners = [
   [/^next\/auth\//, "account"],
   [byName("api-reference"), "apiReference"],
   [byName("audit"), "audit"],
-  [/^next\/layouts\/agent-panel\./, "agents"],
   [
     byName(
       "agent|my-agents|connector|join-tools|use-agent|use-join|connect-ai",

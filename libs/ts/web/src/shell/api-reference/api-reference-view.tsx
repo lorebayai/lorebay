@@ -134,9 +134,9 @@ function matchesQuery(
 }
 
 function authLabelKey(auth: ApiAuth) {
-  if (auth === "none") return "web.apiReference.authNone";
-  if (auth === "optional") return "web.apiReference.authOptional";
-  return "web.apiReference.authBearer";
+  if (auth === "none") return "web.apiReference.view.authNone";
+  if (auth === "optional") return "web.apiReference.view.authOptional";
+  return "web.apiReference.view.authBearer";
 }
 
 function FieldsTable({
@@ -154,9 +154,11 @@ function FieldsTable({
         <Table variant="framed" aria-label={label}>
           <TableHeader>
             <TableRow>
-              <TableHead>{t("web.apiReference.columnName")}</TableHead>
-              <TableHead>{t("web.apiReference.columnType")}</TableHead>
-              <TableHead>{t("web.apiReference.columnDescription")}</TableHead>
+              <TableHead>{t("web.apiReference.view.columnName")}</TableHead>
+              <TableHead>{t("web.apiReference.view.columnType")}</TableHead>
+              <TableHead>
+                {t("web.apiReference.view.columnDescription")}
+              </TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -170,7 +172,7 @@ function FieldsTable({
                     <>
                       {" "}
                       <span className={styles.required}>
-                        {t("web.apiReference.required")}
+                        {t("web.apiReference.view.required")}
                       </span>
                     </>
                   )}
@@ -201,7 +203,7 @@ function FieldsTable({
                 <>
                   <span>·</span>
                   <span className={styles.required}>
-                    {t("web.apiReference.required")}
+                    {t("web.apiReference.view.required")}
                   </span>
                 </>
               )}
@@ -289,10 +291,12 @@ function ParametersBlock({
         <Table variant="framed" aria-label={label}>
           <TableHeader>
             <TableRow>
-              <TableHead>{t("web.apiReference.columnName")}</TableHead>
-              <TableHead>{t("web.apiReference.columnLocation")}</TableHead>
-              <TableHead>{t("web.apiReference.columnType")}</TableHead>
-              <TableHead>{t("web.apiReference.columnDescription")}</TableHead>
+              <TableHead>{t("web.apiReference.view.columnName")}</TableHead>
+              <TableHead>{t("web.apiReference.view.columnLocation")}</TableHead>
+              <TableHead>{t("web.apiReference.view.columnType")}</TableHead>
+              <TableHead>
+                {t("web.apiReference.view.columnDescription")}
+              </TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -306,7 +310,7 @@ function ParametersBlock({
                     <>
                       {" "}
                       <span className={styles.required}>
-                        {t("web.apiReference.required")}
+                        {t("web.apiReference.view.required")}
                       </span>
                     </>
                   )}
@@ -349,7 +353,7 @@ function ParametersBlock({
                 <>
                   <span>·</span>
                   <span className={styles.required}>
-                    {t("web.apiReference.required")}
+                    {t("web.apiReference.view.required")}
                   </span>
                 </>
               )}
@@ -402,7 +406,7 @@ function OperationCard({
         <DisclosurePanel className={styles.operationPanel}>
           {operation.operationId && (
             <div className={styles.metaRow}>
-              <span>{t("web.apiReference.operationId")}:</span>
+              <span>{t("web.apiReference.view.operationId")}:</span>
               <code className={styles.mono} dir="ltr">
                 {operation.operationId}
               </code>
@@ -417,23 +421,23 @@ function OperationCard({
           {operation.parameters.length > 0 && (
             <section className={styles.subSection}>
               <h3 className={styles.subHeading}>
-                {t("web.apiReference.arguments")}
+                {t("web.apiReference.view.arguments")}
               </h3>
               <ParametersBlock
                 parameters={operation.parameters}
-                label={`${operation.method} ${operation.path} ${t("web.apiReference.arguments")}`}
+                label={`${operation.method} ${operation.path} ${t("web.apiReference.view.arguments")}`}
               />
             </section>
           )}
           {operation.requestBody && (
             <section className={styles.subSection}>
               <h3 className={styles.subHeading}>
-                {t("web.apiReference.requestBody")}
+                {t("web.apiReference.view.requestBody")}
                 {operation.requestBody.required && (
                   <>
                     {" "}
                     <span className={styles.required}>
-                      {t("web.apiReference.required")}
+                      {t("web.apiReference.view.required")}
                     </span>
                   </>
                 )}
@@ -447,7 +451,7 @@ function OperationCard({
                 <MediaBlock
                   key={media.contentType}
                   media={media}
-                  label={`${operation.method} ${operation.path} ${t("web.apiReference.requestBody")} ${media.contentType}`}
+                  label={`${operation.method} ${operation.path} ${t("web.apiReference.view.requestBody")} ${media.contentType}`}
                 />
               ))}
             </section>
@@ -455,7 +459,7 @@ function OperationCard({
           {operation.answers.length > 0 && (
             <section className={styles.subSection}>
               <h3 className={styles.subHeading}>
-                {t("web.apiReference.answers")}
+                {t("web.apiReference.view.answers")}
               </h3>
               {operation.answers.map((answer) => (
                 <div key={answer.status} className={styles.subSection}>
@@ -483,7 +487,7 @@ function OperationCard({
           {operation.problems.length > 0 && (
             <section className={styles.subSection}>
               <h3 className={styles.subHeading}>
-                {t("web.apiReference.problems")}
+                {t("web.apiReference.view.problems")}
               </h3>
               <ul className={styles.problemList}>
                 {operation.problems.map((problem) => (
@@ -589,8 +593,8 @@ export function ApiReferenceView(props: ApiReferenceViewProps) {
       <AddressStateView
         state="error"
         outside="standalone"
-        title={t("web.apiReference.errorTitle")}
-        detail={props.detail ?? t("web.apiReference.errorDetail")}
+        title={t("web.apiReference.view.errorTitle")}
+        detail={props.detail ?? t("web.apiReference.view.errorDetail")}
         {...errorProps}
       />
     );
@@ -628,12 +632,12 @@ export function ApiReferenceView(props: ApiReferenceViewProps) {
                   }
                 }}
               >
-                {t("web.apiReference.back")}
+                {t("web.apiReference.view.back")}
               </Button>
             )}
           </div>
           <div className={styles.titleRow}>
-            <h1 className={styles.title}>{t("web.apiReference.title")}</h1>
+            <h1 className={styles.title}>{t("web.apiReference.view.title")}</h1>
             {props.state === "loading" ? (
               <Skeleton className={styles.loadingVersion} aria-hidden="true" />
             ) : (
@@ -644,14 +648,14 @@ export function ApiReferenceView(props: ApiReferenceViewProps) {
           </div>
           <div className={styles.baseRow}>
             <span className={styles.baseLabel}>
-              {t("web.apiReference.baseUrl")}
+              {t("web.apiReference.view.baseUrl")}
             </span>
             <code ref={baseRef} className={styles.baseCode} dir="ltr">
               {props.apiBase}
             </code>
             <CopyButton
               text={props.apiBase}
-              label={t("web.apiReference.copyBaseUrl")}
+              label={t("web.apiReference.view.copyBaseUrl")}
               size="sm"
               variant="secondary"
               selectionRef={baseRef}
@@ -671,22 +675,22 @@ export function ApiReferenceView(props: ApiReferenceViewProps) {
       >
         <aside
           className={styles.sidebar}
-          aria-label={t("web.apiReference.indexLabel")}
+          aria-label={t("web.apiReference.view.indexLabel")}
         >
           {props.state === "ready" && totalRoutes > 0 && (
             <>
               <SearchField
                 inputRef={searchRef}
-                label={t("web.apiReference.searchLabel")}
-                placeholder={t("web.apiReference.searchPlaceholder")}
-                clearLabel={t("web.apiReference.clearSearch")}
+                label={t("web.apiReference.view.searchLabel")}
+                placeholder={t("web.apiReference.view.searchPlaceholder")}
+                clearLabel={t("web.apiReference.view.clearSearch")}
                 value={query}
                 onValueChange={setQuery}
               />
               {(groups.length > 0 || types.length > 0) && (
                 <nav
                   className={styles.nav}
-                  aria-label={t("web.apiReference.routesLabel")}
+                  aria-label={t("web.apiReference.view.routesLabel")}
                 >
                   {groups.map((group) => {
                     const prefix = sharedPathPrefix(
@@ -737,7 +741,7 @@ export function ApiReferenceView(props: ApiReferenceViewProps) {
                   {types.length > 0 && (
                     <div className={styles.navGroup}>
                       <h2 className={styles.navHeading}>
-                        {t("web.apiReference.types")}
+                        {t("web.apiReference.view.types")}
                       </h2>
                       <ul className={styles.navList}>
                         {types.map((type) => (
@@ -769,7 +773,9 @@ export function ApiReferenceView(props: ApiReferenceViewProps) {
         <main className={styles.main}>
           {props.state === "loading" ? (
             <div className={styles.loadingStack} role="status">
-              <VisuallyHidden>{t("web.apiReference.loading")}</VisuallyHidden>
+              <VisuallyHidden>
+                {t("web.apiReference.view.loading")}
+              </VisuallyHidden>
               <Skeleton className={styles.loadingIntro} aria-hidden="true" />
               <Skeleton className={styles.loadingCard} aria-hidden="true" />
               <Skeleton className={styles.loadingCard} aria-hidden="true" />
@@ -781,9 +787,9 @@ export function ApiReferenceView(props: ApiReferenceViewProps) {
                 <div className={styles.phoneSearch}>
                   <SearchField
                     inputRef={phoneSearchRef}
-                    label={t("web.apiReference.searchLabel")}
-                    placeholder={t("web.apiReference.searchPlaceholder")}
-                    clearLabel={t("web.apiReference.clearSearch")}
+                    label={t("web.apiReference.view.searchLabel")}
+                    placeholder={t("web.apiReference.view.searchPlaceholder")}
+                    clearLabel={t("web.apiReference.view.clearSearch")}
                     value={query}
                     onValueChange={setQuery}
                   />
@@ -803,14 +809,14 @@ export function ApiReferenceView(props: ApiReferenceViewProps) {
               {totalRoutes === 0 ? (
                 <EmptyState
                   reason="seal"
-                  title={t("web.apiReference.emptyTitle")}
-                  description={t("web.apiReference.emptyDetail")}
+                  title={t("web.apiReference.view.emptyTitle")}
+                  description={t("web.apiReference.view.emptyDetail")}
                 />
               ) : groups.length === 0 ? (
                 <EmptyState
                   reason="filtered"
-                  title={t("web.apiReference.noMatchesTitle")}
-                  description={t("web.apiReference.noMatchesDetail")}
+                  title={t("web.apiReference.view.noMatchesTitle")}
+                  description={t("web.apiReference.view.noMatchesDetail")}
                   action={
                     <Button
                       variant="secondary"
@@ -819,7 +825,7 @@ export function ApiReferenceView(props: ApiReferenceViewProps) {
                         focusSearch();
                       }}
                     >
-                      {t("web.apiReference.clearSearch")}
+                      {t("web.apiReference.view.clearSearch")}
                     </Button>
                   }
                 />
@@ -860,7 +866,7 @@ export function ApiReferenceView(props: ApiReferenceViewProps) {
                   aria-labelledby="types-heading"
                 >
                   <h2 id="types-heading" className={styles.groupHeading}>
-                    {t("web.apiReference.types")}
+                    {t("web.apiReference.view.types")}
                   </h2>
                   {types.map((type) => (
                     <TypeCard key={type.id} type={type} />

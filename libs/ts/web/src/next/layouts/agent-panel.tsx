@@ -50,8 +50,8 @@ export function AgentPanel({
       <SidePanel
         variant="record"
         open={record !== undefined}
-        label={label ?? t("web.agents.agentPanel.title")}
-        closeLabel={t("web.agents.agentPanel.close")}
+        label={label ?? t("web.shell.agentPanel.title")}
+        closeLabel={t("web.shell.agentPanel.close")}
         contentKey={record}
         onOpenChange={(nextOpen) => {
           if (nextOpen || leaving.current) return;

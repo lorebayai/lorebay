@@ -360,8 +360,7 @@ function MyAgentsClientInNamespace({
     webBase,
     flowOpen: selection?.kind === "join",
     check: connectCheck,
-    onReceipt: setReceipt,
-    onLiveReceipt: showLiveReceipt,
+    onReceipt: showLiveReceipt,
   });
   const join = joinControl && {
     ...joinControl,
