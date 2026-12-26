@@ -1786,7 +1786,13 @@ async fn task_finish_ignores_null_spend_and_refuses_non_object_spend() {
         .await;
     let task = task["task_id"].as_str().unwrap();
     let id = find_agent_id(&server, "Task agent").await;
-    let env = agent_shell(&server, Some(&token), (Some(&id), Some(&space)), "null-spend").await;
+    let env = agent_shell(
+        &server,
+        Some(&token),
+        (Some(&id), Some(&space)),
+        "null-spend",
+    )
+    .await;
     let bad_file = server.directory.path().join("finish-bad-spend.json");
     fs::write(&bad_file, json!({"spend": "bad"}).to_string()).unwrap();
     let bad = spend_shell(

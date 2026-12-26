@@ -77,8 +77,14 @@ pub(super) async fn reads(
         .latest_for(&ids)
         .await?;
     let agents = unique_uuids(&reports.iter().map(|row| row.agent_id).collect::<Vec<_>>());
-    let agents =
-        named_agents((tx, state), &caller.tenant_id, &spaces, &agents, Some(caller)).await?;
+    let agents = named_agents(
+        (tx, state),
+        &caller.tenant_id,
+        &spaces,
+        &agents,
+        Some(caller),
+    )
+    .await?;
     let mut figures = figures(state, reports, &agents)?;
     let bare_names = if qualifies_for_caller(caller) && !pursuers.is_empty() {
         Some(agent_names(tx, &spaces).await?)
