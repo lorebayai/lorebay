@@ -29,7 +29,7 @@
   --row-separator-width: 0px;
   --row-status-width: 0px;
   --row-figure-width: 0px;
-  --row-role-width: 148px;
+  --row-role-width: min(40%, 14rem);
 }
 .formSelect {
   --select-width: 100%;
@@ -47,18 +47,24 @@
 }
 .staticStatus {
   display: block;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
   font: var(--type-label-sm);
 }
 .agentStatus {
   display: flex;
   min-inline-size: 0;
-  flex-flow: row nowrap;
+  max-inline-size: 100%;
+  flex-flow: row wrap;
   align-items: baseline;
-  white-space: nowrap;
+  column-gap: var(--space-2xs);
+  row-gap: 2px;
+  overflow-wrap: anywhere;
   font: var(--type-label-sm);
 }
 .agentSeparator {
-  margin-inline: var(--space-2xs);
+  margin-inline-end: var(--space-2xs);
 }
 @container rows (width < 16em) {
   .agentStatus {
