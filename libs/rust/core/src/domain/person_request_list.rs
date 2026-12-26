@@ -500,7 +500,7 @@ pub struct PersonRequestListItem {
     #[serde(skip)]
     #[builder(default = None)]
     pub source_task_title: Option<String>,
-    /// Whether the request's source task was deleted.
+    /// Whether the request's target task was deleted.
     #[serde(skip)]
     #[builder(default = false)]
     pub source_task_deleted: bool,
@@ -804,6 +804,8 @@ async fn project_parents(
             if browser_title {
                 item.source_task_title = title;
             }
+            item.source_task_deleted =
+                row.from_task_deleted && row.host_kind.is_none() && request_targets_task(&row.kind);
             Ok(item)
         })
         .collect()
@@ -1130,7 +1132,7 @@ impl RequestProjection<'_> {
             agent_open_count: self.agent_open_count(row),
             task: self.task(row),
             source_task_title: None,
-            source_task_deleted: row.from_task_deleted,
+            source_task_deleted: false,
             id: row.id.to_string(),
             key: row
                 .number
@@ -1431,7 +1433,7 @@ impl RequestProjection<'_> {
                 version: Some(1),
             });
         }
-        if matches!(row.kind.as_str(), "question" | "approval" | "result") {
+        if request_targets_task(&row.kind) {
             row.from_task_id
                 .and_then(|id| self.tasks.get(&id))
                 .map(|task| PersonRequestEntry {
@@ -2872,6 +2874,10 @@ pub(super) async fn duplicate_entries(
 
 pub(super) fn request_blocking(row: &space_person_request::Model) -> bool {
     (row.blocking || row.kind == "agent_join") && row.status == "pending"
+}
+
+pub(super) fn request_targets_task(kind: &str) -> bool {
+    matches!(kind, "question" | "approval" | "result")
 }
 
 pub(super) fn request_wire_kind(row: &space_person_request::Model) -> &str {

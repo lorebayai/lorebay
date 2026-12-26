@@ -15,7 +15,7 @@ use super::goals::AchievementValues;
 use super::key::{KeyKind, format_key};
 use super::live::{readable_live_goals, readable_live_tasks_by_policy};
 use super::notification_reads::namespace_slugs_in;
-use super::person_request_list::{AchievementWords, join_approval_action};
+use super::person_request_list::{AchievementWords, join_approval_action, request_targets_task};
 use super::request_ask::{inbox_destination, inbox_with_request};
 use super::space_access::readable_space_roles;
 use super::spaces::space_address;
@@ -268,7 +268,7 @@ async fn load_task_targets(
         .iter()
         .filter(|row| row.host_target.is_none())
         .filter(|row| !row.from_task_deleted)
-        .filter(|row| matches!(row.kind.as_str(), "question" | "approval" | "result"))
+        .filter(|row| request_targets_task(&row.kind))
         .filter_map(|row| row.from_task_id)
         .collect();
     let mut tasks = TaskRepository::builder()
@@ -546,33 +546,24 @@ fn target(
             .map(|target| target.title);
         return (None, title, None);
     }
-    if let Some((number, title)) = row.goal_id.and_then(|id| context.goals.get(&id)) {
-        return (
-            Some(format_key(KeyKind::Goal, *number)),
-            title.clone(),
-            None,
-        );
+    let (key, kind, name) = if let Some(id) = row.goal_id {
+        (KeyKind::Goal, TargetKind::Goal, context.goals.get(&id))
+    } else if request_targets_task(&row.kind)
+        && (row.from_task_deleted || row.from_task_id.is_some())
+    {
+        let task = row.from_task_id.filter(|_| !row.from_task_deleted);
+        (
+            KeyKind::Task,
+            TargetKind::Task,
+            task.and_then(|id| context.tasks.get(&id)),
+        )
+    } else {
+        return (None, None, None);
+    };
+    match name {
+        Some((number, title)) => (Some(format_key(key, *number)), title.clone(), None),
+        None => (None, None, Some(kind)),
     }
-    if row.goal_id.is_some() {
-        return (None, None, Some(TargetKind::Goal));
-    }
-    if matches!(row.kind.as_str(), "question" | "approval" | "result") {
-        if row.from_task_deleted {
-            return (None, None, Some(TargetKind::Task));
-        }
-        let task = row.from_task_id.and_then(|id| context.tasks.get(&id));
-        if let Some((number, title)) = task {
-            return (
-                Some(format_key(KeyKind::Task, *number)),
-                title.clone(),
-                None,
-            );
-        }
-        if row.from_task_id.is_some() {
-            return (None, None, Some(TargetKind::Task));
-        }
-    }
-    (None, None, None)
 }
 
 fn open_question_waiting_on(row: &spr::Model, person_id: Uuid) -> bool {

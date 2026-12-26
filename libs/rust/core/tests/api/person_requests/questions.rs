@@ -18,7 +18,6 @@ use lorebay_core::{
     read_task_outline, record_pickup_if_needed, record_request_pickup, remove_agent,
     withdraw_person_request,
 };
-use lorebay_database::begin_read;
 use lorebay_http::PageSizes;
 use lorebay_jobs::{
     InProcessLeases, JobLeases, JobRunner, ProcessRole, RunnerSettings, RunningJobs,
@@ -1817,7 +1816,7 @@ async fn org_departure_handoffs(
     state: &lorebay_core::LibraryState,
     holder: &Caller,
 ) -> anyhow::Result<u64> {
-    let transaction = begin_read(&fixture.database).await?;
+    let transaction = lorebay_database::begin_read(&fixture.database).await?;
     let preview = lorebay_core::preview_person_departure(
         state,
         &transaction,
