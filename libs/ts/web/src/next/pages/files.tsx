@@ -71,12 +71,7 @@ async function FilesPage({
         }}
         webBase={host.bases.web}
         reader={namespace.person_id ?? space.caller_person}
-        space={{
-          name: space.name,
-          role: space.role,
-          archived: space.state === "archived",
-          held: space.held === true,
-        }}
+        space={{ name: space.name, role: space.role }}
         query={query}
         readAt={readAt}
         timeZone={timeZone}

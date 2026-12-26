@@ -3,11 +3,12 @@
 import { useTranslations } from "#translator";
 import type { RecordPinControls } from "@lorebay/ui/pin-button";
 import { createToaster, ToastRegion } from "@lorebay/ui/toast";
+import { useRouter } from "next/navigation";
 import { useOptimistic, useState, useTransition } from "react";
 
 import type { RecordPinState } from "../../server/record-pin-read";
 import { newIdempotencyKey, refusalText } from "../../shell/action-result";
-import { useAppRefresh } from "../../shell/navigation";
+import { refreshPage } from "../../shell/navigation";
 import { usePinUndoFeedback } from "../../shell/pin-undo";
 import { pinAction, unpinAction } from "../actions/space-layout";
 import { networkResult } from "./network-result";
@@ -40,7 +41,7 @@ export function useRecordPin({
   pin: RecordPinState | undefined;
 }) {
   const t = useTranslations();
-  const refresh = useAppRefresh();
+  const router = useRouter();
   const serverPin = record && pin?.recordId === record.id ? pin : undefined;
   const [optimisticPin, setOptimisticPin] = useOptimistic(serverPin);
   const [, startPin] = useTransition();
@@ -98,7 +99,7 @@ export function useRecordPin({
           ? {
               recordId: target.id,
               pinned: true,
-              place: place ?? previousPlace ?? 1,
+              place: place ?? previousPlace,
               version,
               by: intent === "undo" ? restore?.by : undefined,
               pinnedBy: undefined,
@@ -158,7 +159,9 @@ export function useRecordPin({
           },
         });
       }
-      refresh();
+      refreshPage(() => {
+        router.refresh();
+      });
     });
   };
 

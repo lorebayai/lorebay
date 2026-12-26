@@ -10,7 +10,7 @@ export type RecordPinState =
   | {
       recordId: string;
       pinned: true;
-      place: number;
+      place?: number;
       version?: number;
       by?: string;
       pinnedBy?: string;

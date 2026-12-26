@@ -202,12 +202,7 @@ export function FilesClient({
   };
   webBase: string;
   reader: string;
-  space: {
-    name: string;
-    role: TaskSpaceAccess["role"];
-    archived: boolean;
-    held: boolean;
-  };
+  space: { name: string; role: TaskSpaceAccess["role"] };
   query: FilesQuery;
   readAt: number;
   timeZone: string;
@@ -679,10 +674,6 @@ export function FilesClient({
     ...pin,
     space: { id: scene.spaceId, name: space.name },
   }));
-  const isLead =
-    (space.role === "owner" || space.role === "admin") &&
-    !space.archived &&
-    !space.held;
 
   return (
     <FilesPageView
@@ -699,7 +690,7 @@ export function FilesClient({
       onSearch={noop}
       layout={filesLayout(pinsReleased)}
       widgetData={{
-        isLead,
+        isLead: false,
         prompt,
         pins: pinnedRecords,
         access: [],
