@@ -1026,7 +1026,8 @@ pub async fn plan_task(
             .into());
     }
     if let Some(goal) = goal.as_ref() {
-        check_active_goal(write.transaction(), &caller.tenant_id, goal, true).await?;
+        let at = (write.transaction(), write.state().settings());
+        check_active_goal(at, &caller.tenant_id, goal, true).await?;
     }
     let content = PlannedContent {
         title: task.title,
@@ -1683,7 +1684,7 @@ impl<'a> TaskCreation<'a> {
 }
 
 async fn resolve_start_goal(
-    transaction: &DatabaseTransaction,
+    (transaction, settings): (&DatabaseTransaction, &crate::LibrarySettings),
     tenant: &str,
     space: &space::Model,
     reference: &str,
@@ -1705,12 +1706,12 @@ async fn resolve_start_goal(
             ),
         });
     };
-    check_active_goal(transaction, tenant, &goal, false).await?;
+    check_active_goal((transaction, settings), tenant, &goal, false).await?;
     Ok(goal)
 }
 
 async fn check_active_goal(
-    transaction: &DatabaseTransaction,
+    (transaction, settings): (&DatabaseTransaction, &crate::LibrarySettings),
     tenant: &str,
     goal: &space_goal::Model,
     planned: bool,
@@ -1720,6 +1721,17 @@ async fn check_active_goal(
     }
     let key = Value::Text(format_key(KeyKind::Goal, goal.number));
     let action = Value::Text(if planned { "planned" } else { "started" }.to_owned());
+    if goal.state == "proposed" {
+        let reason = super::goals::proposed_refusal((transaction, settings), goal)
+            .await
+            .map_err(anyhow::Error::from)?;
+        return Err(TaskError::GoalNotInForce(message!(
+            messages,
+            "task-goal-proposed-refusal",
+            action = action,
+            reason = Value::Message(reason)
+        )));
+    }
     let sentence = if goal.state == "dropped" {
         let dropper = goal_actor_name(transaction, tenant, goal.finished_by_person_id).await?;
         let reason = goal
@@ -1898,7 +1910,7 @@ async fn create_new_task(
     let started_goal = match creation {
         TaskCreation::Started(Some(reference)) => Some(
             resolve_start_goal(
-                write.transaction(),
+                (write.transaction(), write.state().settings()),
                 &caller.tenant_id,
                 &authorized.space,
                 reference,
@@ -2347,6 +2359,27 @@ async fn add_plan_flag(
             .await
             .map_err(anyhow::Error::from)?;
         task.flags.extend(not_in_plan);
+        if let Some(goal) = GoalRepository::builder()
+            .connection(tx)
+            .build()
+            .by_id(&goal_id.to_string())
+            .await?
+            .filter(|g| g.state == "proposed")
+        {
+            let owner = goal_actor_name(tx, &caller.tenant_id, Some(goal.owner_person_id)).await?;
+            if let GoalDropper::Named(owner) = owner {
+                task.flags.push(crate::TaskFlag {
+                    kind: crate::TaskFlagKind::NotInForce,
+                    words: message!(
+                        messages,
+                        "task-goal-proposed-flag",
+                        goal = Value::Text(format_key(KeyKind::Goal, goal.number)),
+                        owner = Value::Text(owner)
+                    )
+                    .english(),
+                });
+            }
+        }
     }
     Ok(())
 }

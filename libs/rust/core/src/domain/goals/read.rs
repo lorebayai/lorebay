@@ -251,7 +251,7 @@ async fn doing_now(
     }))
 }
 
-fn doing_now_age(now: DateTime<Utc>, at: DateTimeWithTimeZone) -> String {
+pub(super) fn doing_now_age(now: DateTime<Utc>, at: DateTimeWithTimeZone) -> String {
     let minutes = now
         .signed_duration_since(at.with_timezone(&Utc))
         .num_minutes();
@@ -351,21 +351,33 @@ pub(super) async fn render(
         goal_board((tx, state, caller), (&row, space, &terms)).await?;
     let answers = confirmation::answers(tx, &caller.tenant_id, &[row.id], &mut names).await?;
     let reader = (&names, caller.person_id());
-    let (confirmation, waiting) = confirmation::view(&row, answers.get(&row.id), reader)?;
+    let (confirmation, mut waiting) = confirmation::view(&row, answers.get(&row.id), reader)?;
+    let (proposed, proposal_waiting) = proposal_view(
+        (tx, state, caller),
+        &row,
+        words::person(&names, row.owner_person_id)?,
+    )
+    .await?;
+    waiting.extend(proposal_waiting);
     let finished = words::finished(&row, &names)?;
     let title = terms.title.clone();
     let pursuit = latest_pursuit((tx, state), caller, row.id).await?;
     let pursuer = pursuit.as_ref().and_then(|latest| latest.pursuer(&row));
     let said = (&confirmation, finished.as_ref());
-    let health = render_health((tx, state), &row, &terms, (pursuer.is_some(), said)).await?;
+    let mut health = render_health((tx, state), &row, &terms, (pursuer.is_some(), said)).await?;
+    if let Some(proposed) = &proposed {
+        health.reason = proposed.reason();
+    }
     let verifiers = verifiers((tx, state, caller), &row).await?;
     let checks = words::checks(&identities, &checks, &names, &board)?;
-    let terms = words::terms(&terms, checks, &names)?;
+    let relayed = terms_relayer((tx, state, caller), &row, &terms).await?;
+    let mut terms = words::terms(&terms, checks, &names)?;
+    terms.made.relayed = relayed;
     let passed = terms.checks.iter().filter(|check| check.state == PASSED);
     Ok(Goal {
         id: row.id,
         key: format_key(KeyKind::Goal, row.number),
-        short_link: short_link_address(&state.settings().web_base, LinkKind::Goal, &row.link_token),
+        short_link: goal_link(state, &row),
         space: GoalSpace {
             id: row.space_id,
             slug: space.slug.clone(),
@@ -383,6 +395,7 @@ pub(super) async fn render(
         verifiers,
         next_update_due: None,
         waiting,
+        proposed,
         changes_waiting: None,
         confirmation,
         finished,
@@ -744,6 +757,7 @@ pub(in crate::domain) async fn summaries(
     let slugs = space_slugs(tx, &rows).await?;
     let terms: HashMap<_, _> = terms.into_iter().map(|row| (row.goal_id, row)).collect();
     let mut pursuers = current_pursuers((tx, state), caller, &rows).await?;
+    let proposals = super::proposal::views((tx, state, caller), &rows).await?;
     rows.into_iter()
         .map(|row| {
             let terms = terms
@@ -753,15 +767,14 @@ pub(in crate::domain) async fn summaries(
             let reader = (&names, caller.person_id());
             let (confirmation, _) = confirmation::view(&row, answers.get(&row.id), reader)?;
             let finished = words::finished(&row, &names)?;
-            let instead = said_instead(&confirmation, finished.as_ref(), &row.state);
+            let instead = proposals
+                .get(&row.id)
+                .map(GoalProposed::reason)
+                .or_else(|| said_instead(&confirmation, finished.as_ref(), &row.state));
             Ok(GoalSummary {
                 id: row.id,
                 key: format_key(KeyKind::Goal, row.number),
-                short_link: short_link_address(
-                    &state.settings().web_base,
-                    LinkKind::Goal,
-                    &row.link_token,
-                ),
+                short_link: goal_link(state, &row),
                 space: summary_space(&row, &slugs)?,
                 title: row.title.clone(),
                 state: enum_value(&row.state)?,
@@ -962,4 +975,58 @@ fn summary_space(
             .cloned()
             .ok_or_else(|| anyhow::anyhow!("Missing goal space slug"))?,
     })
+}
+
+async fn terms_relayer(
+    (tx, state, caller): (&DatabaseTransaction, &LibraryState, &Caller),
+    goal: &space_goal::Model,
+    terms: &space_goal_terms::Model,
+) -> Result<Option<GoalRelayed>, GoalError> {
+    let Some(id) = terms.decision_id else {
+        return Ok(None);
+    };
+    let Some(relay) = crate::repository::RequestRelayRepository::builder()
+        .connection(tx)
+        .build()
+        .by_ids(&[id])
+        .await?
+        .into_iter()
+        .next()
+    else {
+        return Ok(None);
+    };
+    let mut agents = super::pursuit::named_agents(
+        (tx, state),
+        &caller.tenant_id,
+        &[goal.space_id],
+        &[relay.agent_id],
+        None,
+    )
+    .await?;
+    let by = agents.remove(&relay.agent_id).ok_or(GoalError::NotFound)?;
+    Ok(Some(GoalRelayed {
+        by,
+        reply: relay.quote,
+    }))
+}
+
+async fn proposal_view(
+    (tx, state, caller): (&DatabaseTransaction, &LibraryState, &Caller),
+    goal: &space_goal::Model,
+    owner: PersonRef,
+) -> Result<(Option<GoalProposed>, Vec<GoalWaiting>), GoalError> {
+    let requests = super::proposal::requests(tx, &[goal.id]).await?;
+    let waiting = requests
+        .iter()
+        .filter(|r| r.status == "pending")
+        .map(|r| super::proposal::waiting(r, owner.clone()))
+        .collect();
+    let proposed = super::proposal::views((tx, state, caller), from_ref(goal))
+        .await?
+        .remove(&goal.id);
+    Ok((proposed, waiting))
+}
+
+fn goal_link(state: &LibraryState, goal: &space_goal::Model) -> String {
+    short_link_address(&state.settings().web_base, LinkKind::Goal, &goal.link_token)
 }

@@ -644,13 +644,13 @@ async fn owner_confirms_goal_after_its_space_is_restored() {
     .await;
 }
 
-struct RelayTeam {
-    state: LibraryState,
+pub(super) struct RelayTeam {
+    pub(super) state: LibraryState,
     clock: Arc<StepClock>,
     resolver: Arc<TestCallerResolver>,
-    sam: Caller,
-    quill: Caller,
-    juno: Caller,
+    pub(super) sam: Caller,
+    pub(super) quill: Caller,
+    pub(super) juno: Caller,
     dana: Caller,
 }
 
@@ -685,7 +685,7 @@ fn sign_in_with(
     }
 }
 
-async fn relay_setup(
+pub(super) async fn relay_setup(
     f: &Fixture,
     checks: Vec<NewGoalCheck>,
     (pursue_g1, verified): (bool, bool),
@@ -778,7 +778,7 @@ fn void_input(decision: &str) -> NotMeRequestInput {
     }
 }
 
-async fn confirm_not_me(r: &RelayTeam, req_key: &str, decision: Uuid) -> Vec<String> {
+pub(super) async fn confirm_not_me(r: &RelayTeam, req_key: &str, decision: Uuid) -> Vec<String> {
     let target = PersonRequestTarget::Space {
         space: SPACE,
         request: req_key,

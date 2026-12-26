@@ -323,6 +323,12 @@ server error, repeat it once with the same key and arguments before you count
 the server as unreachable. On `idempotency.in_progress`, wait a moment and
 send the same call again. Never use a key for another write.
 
+## When your person asks for a goal
+
+Call `propose_goal` only when your person asks for a goal: quote their words,
+mark what you inferred, and add no budget they didn't state. When it is
+approved, ask them whether to work on it.
+
 ## When stopping and ending
 
 ### 10. Write the result

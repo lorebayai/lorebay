@@ -1103,3 +1103,36 @@ fn by_subject<'a>(emails: &'a [RenderedEmail], subject: &str) -> Result<&'a Rend
         .find(|email| email.subject == subject)
         .with_context(|| format!("no email titled {subject}"))
 }
+
+#[tokio::test]
+async fn goal_proposal_waits_for_owner_in_email() -> Result<()> {
+    with_database(async |db| {
+        let mut asks = Vec::new();
+        for trigger in ["request.created", "request.handed_off"] {
+            let event =
+                request_event(trigger, json!({"kind":"proposal","goal_id":Uuid::now_v7()}))?;
+            let facts = RequestFacts {
+                target_key: Some("G-7".into()),
+                target_title: Some("Release plan".into()),
+                ..question("Ship the release")?
+            };
+            asks.push((event, ready(facts)));
+        }
+        let (emails, _) = mail(db, asks, AT.parse()?).await?;
+        assert_eq!(emails.len(), 2);
+        assert!(
+            emails
+                .iter()
+                .any(|e| e.subject.contains("asks you to approve: Ship the release"))
+        );
+        assert!(
+            emails
+                .iter()
+                .any(|e| e.subject.contains("handed you Harbor's proposal"))
+        );
+        assert!(emails.iter().all(|e| e.text.contains("G-7")
+            && e.text.contains(&format!("Open in Lorebay: {SHORT_LINK}"))));
+        Ok(())
+    })
+    .await
+}

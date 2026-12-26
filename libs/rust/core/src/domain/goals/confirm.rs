@@ -21,10 +21,10 @@ use crate::domain::agent_only;
 use crate::domain::id::primary_key;
 use crate::domain::key::{ItemRef, KeyKind};
 use crate::domain::people::people_names;
-use crate::domain::person_request_apply::waiting_person_name;
+use crate::domain::person_request_apply::{resolution_channel_and_tool, waiting_person_name};
 use crate::domain::person_request_withdraw::withdrawn_error;
 use crate::domain::request_arrivals::NewArrival;
-use crate::domain::request_decide::{decided_channel_and_device, named_request, request_label};
+use crate::domain::request_decide::{named_request, request_label};
 use crate::domain::request_relays::{
     RelayAct, RelayContext, RelayTarget, refusal_words, relay_context, relay_gate, relay_gate_at,
     relay_words,
@@ -210,7 +210,7 @@ pub async fn not_yet_goal(
             caller,
             (&row, request),
             (DEFERRED, Some(input.reason), RelayAct::NotYetGoal),
-            relay.as_ref(),
+            (relay.as_ref(), false),
         )
         .await?;
         write.record_metadata(
@@ -253,17 +253,25 @@ pub(crate) async fn authorize_decision_repeat(
     .await?;
     require_decider(handle, caller, operation, &authorized, &row).await?;
     if caller.is_agent() {
-        let act = if operation == WriteOperation::ConfirmGoal {
-            RelayAct::ConfirmGoal
-        } else {
-            RelayAct::NotYetGoal
+        let act = match operation {
+            WriteOperation::ApproveGoal => RelayAct::ApproveGoal,
+            WriteOperation::DeclineGoal => RelayAct::DeclineGoal,
+            WriteOperation::ConfirmGoal => RelayAct::ConfirmGoal,
+            _ => RelayAct::NotYetGoal,
         };
-        let request = PersonRequestRepository::builder()
+        let repo = PersonRequestRepository::builder()
             .connection(handle.transaction())
-            .build()
-            .latest_achievements_for_goals(&[row.id])
-            .await?
-            .remove(&row.id);
+            .build();
+        let request = if matches!(
+            operation,
+            WriteOperation::ApproveGoal | WriteOperation::DeclineGoal
+        ) {
+            repo.goal_proposals(&[row.id]).await?.into_iter().next()
+        } else {
+            repo.latest_achievements_for_goals(&[row.id])
+                .await?
+                .remove(&row.id)
+        };
         let target = RelayTarget::Goal {
             goal: &row,
             request: request.as_ref(),
@@ -360,14 +368,14 @@ async fn commit_confirmation(
         caller,
         (ctx.goal, ctx.request),
         (CONFIRMED, None, RelayAct::ConfirmGoal),
-        relay,
+        (relay, false),
     )
     .await?;
     Ok(updated)
 }
 
 /// Locks the space's member rows in `id` order, then the goal, for a decision only its owner takes.
-async fn lock_decided_goal(
+pub(super) async fn lock_decided_goal(
     write: &mut Write<'_>,
     caller: &Caller,
     target: PursuitTarget<'_>,
@@ -476,7 +484,7 @@ fn require_confirmable(row: &space_goal::Model) -> Result<(), GoalError> {
     Err(GoalError::StateInvalid(detail))
 }
 
-fn reject_person_quote(caller: &Caller, quote: Option<&str>) -> Result<(), GoalError> {
+pub(super) fn reject_person_quote(caller: &Caller, quote: Option<&str>) -> Result<(), GoalError> {
     if !caller.is_agent() && quote.is_some() {
         return Err(invalid(
             "quote",
@@ -528,14 +536,14 @@ async fn resolve_goal_request(
     clippy::disallowed_methods,
     reason = "stored request reason has no code yet"
 )]
-fn stale_request_error(label: &str, reason: Option<&str>) -> GoalError {
+pub(super) fn stale_request_error(label: &str, reason: Option<&str>) -> GoalError {
     GoalError::RequestStale(Message::verbatim(format!(
         "Nothing was recorded. {label} went stale: {}.",
         reason.unwrap_or_default()
     )))
 }
 
-async fn withdrawn(
+pub(super) async fn withdrawn(
     write: &Write<'_>,
     caller: &Caller,
     row: &space_person_request::Model,
@@ -549,16 +557,17 @@ async fn withdrawn(
     })
 }
 
-async fn decided(
+pub(super) async fn decided(
     write: &Write<'_>,
     caller: &Caller,
     row: &space_person_request::Model,
 ) -> Result<GoalError, GoalError> {
     let answer = MessageValue::Text(
-        if row.resolution_decision.as_deref() == Some(CONFIRMED) {
-            "confirmed"
-        } else {
-            "not_yet"
+        match row.resolution_decision.as_deref() {
+            Some("approve_goal") => "approved",
+            Some("decline_goal") => "declined",
+            Some(CONFIRMED) => "confirmed",
+            _ => "not_yet",
         }
         .to_owned(),
     );
@@ -825,14 +834,21 @@ fn preview_check(check: &StandingCheck) -> PreviewCheck {
     }
 }
 
-async fn resolve(
+pub(super) async fn resolve(
     write: &mut Write<'_>,
     caller: &Caller,
     (goal, mut row): (&space_goal::Model, space_person_request::Model),
     (decision, text, act): (&str, Option<String>, RelayAct),
-    relay: Option<&RelayContext>,
+    (relay, from_step_up_page): (Option<&RelayContext>, bool),
 ) -> Result<(), GoalError> {
-    let (channel, device) = decided_channel_and_device(caller);
+    let (channel, device, tool) = resolution_channel_and_tool(
+        write.transaction(),
+        caller,
+        row.id,
+        (relay.is_some(), from_step_up_page),
+    )
+    .await
+    .map_err(goal_relay_error)?;
     let decision_id = primary_key();
     if let Some(relay) = relay {
         let target = RelayTarget::Goal {
@@ -850,12 +866,13 @@ async fn resolve(
     row.decided_at = Some(stored_time(write.now_millis()?)?);
     row.decided_channel = Some(channel.into());
     row.decided_device = device;
+    row.decided_tool = tool;
     row.resolution_decision = Some(decision.into());
     row.resolution_text = text;
     confirmation::save(write, caller, &row, REQUEST_RESOLVED).await
 }
 
-fn goal_relay_error(error: PersonRequestError) -> GoalError {
+pub(super) fn goal_relay_error(error: PersonRequestError) -> GoalError {
     match error {
         PersonRequestError::Caller(error) => GoalError::Caller(error),
         PersonRequestError::Database(error) => GoalError::Database(error),

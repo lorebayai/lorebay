@@ -377,12 +377,119 @@ async fn write_goal(
         };
         let goal = write(context, target).await?;
         let outcome = recorded(goal.id);
-        Ok::<_, ToolError>((goal, outcome))
+        Ok::<_, GoalWriteExit>((goal, outcome))
     })
-    .await?;
+    .await;
+    let written = match written {
+        Ok(written) => written,
+        Err(GoalWriteExit::Transport(error)) => return Err(error),
+        Err(GoalWriteExit::Goal(error)) => {
+            if let GoalError::StepUpRelay {
+                request_id,
+                tool_name,
+                ..
+            } = &error
+            {
+                lorebay_core::record_step_up_opener(state, caller, *request_id, Some(tool_name))
+                    .await?;
+            }
+            return Err(error.into());
+        }
+    };
     let goal = match written {
         Written::First(goal) => goal,
         Written::Repeated(_) => get_goal_by_id(state, caller, &goal_id, None).await?.goal,
     };
     value(WriteResult::done(goal))
+}
+
+pub(super) async fn approve(
+    state: &LibraryState,
+    caller: &Caller,
+    args: &Arguments,
+) -> Result<Value, ToolError> {
+    let mut input = args.ask_input::<lorebay_core::GoalApproval>()?;
+    input.request = input.request.map(id_only);
+    write_goal(
+        state,
+        caller,
+        (args, WriteOperation::ApproveGoal),
+        async |write, target| lorebay_core::approve_goal(write, caller, target, input).await,
+    )
+    .await
+}
+pub(super) async fn decline(
+    state: &LibraryState,
+    caller: &Caller,
+    args: &Arguments,
+) -> Result<Value, ToolError> {
+    let mut input = args.ask_input::<lorebay_core::GoalDecline>()?;
+    input.request = input.request.map(id_only);
+    write_goal(
+        state,
+        caller,
+        (args, WriteOperation::DeclineGoal),
+        async |write, target| lorebay_core::decline_goal(write, caller, target, input).await,
+    )
+    .await
+}
+pub(super) async fn propose(
+    state: &LibraryState,
+    caller: &Caller,
+    args: &Arguments,
+) -> Result<Value, ToolError> {
+    let space = args.space_id()?;
+    let mut input = args.ask_input::<lorebay_core::ProposedGoal>()?;
+    for check in &mut input.checks {
+        check.decider = check.decider.take().map(id_only);
+    }
+    for gate in &mut input.gates {
+        gate.person = id_only(std::mem::take(&mut gate.person));
+    }
+    let call = args.write_call(
+        caller,
+        WriteOperation::ProposeGoal,
+        CallTarget::Space(&space),
+    );
+    let written = write_once(state, call, async |write| {
+        let goal = lorebay_core::propose_goal(write, caller, &space, input).await?;
+        let id = goal.id;
+        Ok::<_, ToolError>((goal, recorded(id)))
+    })
+    .await?;
+    let goal = match written {
+        Written::First(goal) => goal,
+        Written::Repeated(outcome) => {
+            get_goal_by_id(state, caller, &first_id(&outcome)?.to_string(), None)
+                .await?
+                .goal
+        }
+    };
+    value(WriteResult::done(goal))
+}
+
+enum GoalWriteExit {
+    Goal(GoalError),
+    Transport(ToolError),
+}
+impl From<GoalError> for GoalWriteExit {
+    fn from(error: GoalError) -> Self {
+        Self::Goal(error)
+    }
+}
+
+impl From<lorebay_http::IdempotencyError> for GoalWriteExit {
+    fn from(error: lorebay_http::IdempotencyError) -> Self {
+        Self::Transport(error.into())
+    }
+}
+impl From<lorebay_core::SpaceError> for GoalWriteExit {
+    fn from(error: lorebay_core::SpaceError) -> Self {
+        Self::Transport(error.into())
+    }
+}
+impl From<anyhow::Error> for GoalWriteExit {
+    fn from(error: anyhow::Error) -> Self {
+        Self::Transport(error.into())
+    }
 }

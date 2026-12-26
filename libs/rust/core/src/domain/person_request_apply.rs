@@ -903,7 +903,7 @@ async fn close_if_decided(
     Ok(true)
 }
 
-async fn resolution_channel_and_tool(
+pub(super) async fn resolution_channel_and_tool(
     transaction: &DatabaseTransaction,
     caller: &Caller,
     request_id: Uuid,

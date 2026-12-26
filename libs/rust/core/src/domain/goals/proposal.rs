@@ -1,0 +1,271 @@
+use crate::domain::short_links::request_short_link;
+use crate::domain::space_access::{READ_ROLES, check_space};
+use crate::messages;
+use sea_orm::{DatabaseTransaction, IntoActiveModel};
+use serde_json::json;
+use std::collections::HashMap;
+use uuid::Uuid;
+
+use super::confirmation;
+use super::read::render;
+use super::{GoalError, GoalRequest, GoalWaiting};
+use crate::domain::key::{KeyKind, format_key};
+use crate::domain::space_access::AuthorizedSpace;
+use crate::entity::{space_goal, space_person_request};
+use crate::repository::PersonRequestRepository;
+use crate::{Caller, LibraryState, REQUEST_CREATED, Write};
+
+pub(super) async fn open(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (goal, authorized): (&space_goal::Model, &AuthorizedSpace),
+) -> Result<space_person_request::Model, GoalError> {
+    let mut row = confirmation::new_request(write, caller, goal, (&[], 1)).await?;
+    row.target_version = requests(write.transaction(), &[goal.id])
+        .await?
+        .iter()
+        .map(|r| r.target_version)
+        .max()
+        .unwrap_or(1);
+    row.kind = "goal_proposal".into();
+    row.prompt = Some(format!("Proposed goal: {}", goal.title));
+    let record = Box::pin(render(
+        (write.transaction(), write.state(), caller),
+        goal.clone(),
+        authorized,
+        None,
+    ))
+    .await?;
+    row.values = Some(json!({"lines":lines(&record)}));
+    PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .insert_many(vec![row.clone().into_active_model()])
+        .await?;
+    confirmation::save(write, caller, &row, REQUEST_CREATED).await?;
+    Ok(row)
+}
+
+pub(super) async fn requests(
+    tx: &DatabaseTransaction,
+    ids: &[Uuid],
+) -> Result<Vec<space_person_request::Model>, GoalError> {
+    Ok(PersonRequestRepository::builder()
+        .connection(tx)
+        .build()
+        .goal_proposals(ids)
+        .await?)
+}
+
+pub(super) fn waiting(row: &space_person_request::Model, owner: crate::PersonRef) -> GoalWaiting {
+    GoalWaiting {
+        request: GoalRequest {
+            id: row.id,
+            key: row
+                .number
+                .map(|n| format_key(KeyKind::Request, n))
+                .unwrap_or_default(),
+        },
+        kind: "proposal".into(),
+        waits_on: owner,
+        since: super::words::api_time(row.created_at),
+    }
+}
+
+pub(super) fn lines(goal: &super::Goal) -> Vec<String> {
+    let text = |t: &super::GoalText| {
+        t.parts
+            .iter()
+            .map(|p| match p {
+                super::GoalTextPart::Quoted { quoted, .. } => quoted.as_str(),
+                super::GoalTextPart::Inferred { inferred } => inferred.as_str(),
+            })
+            .collect::<String>()
+    };
+    let mut lines = vec![
+        format!("Title: {}", goal.title),
+        format!("Outcome: {}", text(&goal.terms.outcome)),
+    ];
+    if let Some(constraints) = &goal.terms.constraints {
+        lines.push(format!("Constraints: {}", text(constraints)));
+    }
+    lines.extend(
+        goal.terms
+            .checks
+            .iter()
+            .map(|check| format!("{}: {}", check.key, text(&check.wording))),
+    );
+    lines.push(format!(
+        "Due: {}",
+        goal.terms.deadline.as_deref().unwrap_or_default()
+    ));
+    lines.push(format!("Updates: {}", goal.terms.cadence));
+    if let Some(budget) = &goal.terms.budget {
+        lines.push(format!("Budget: {} {}", budget.amount, budget.unit));
+    }
+    lines.extend(
+        goal.terms
+            .gates
+            .iter()
+            .map(|gate| format!("Ask {}: {}", gate.person.name, text(&gate.wording))),
+    );
+    lines
+}
+
+pub(super) async fn views(
+    (tx, state, caller): (&DatabaseTransaction, &LibraryState, &Caller),
+    goals: &[space_goal::Model],
+) -> Result<HashMap<Uuid, super::GoalProposed>, GoalError> {
+    let ids: Vec<_> = goals
+        .iter()
+        .filter(|g| g.state == "proposed")
+        .map(|g| g.id)
+        .collect();
+    let requests = requests(tx, &ids).await?;
+    let agents: Vec<_> = requests
+        .iter()
+        .filter_map(|r| r.requester_agent_id)
+        .collect();
+    let spaces: Vec<_> = goals.iter().map(|g| g.space_id).collect();
+    let agents =
+        super::pursuit::named_agents((tx, state), &caller.tenant_id, &spaces, &agents, None)
+            .await?;
+    let people: Vec<_> = requests
+        .iter()
+        .map(|r| r.requested_by.to_string())
+        .chain(goals.iter().map(|g| g.owner_person_id.to_string()))
+        .collect();
+    let names = crate::people_names(tx, &caller.tenant_id, &people).await?;
+    let mut views = HashMap::new();
+    for request in requests.into_iter().rev() {
+        let Some(goal) = goals.iter().find(|g| Some(g.id) == request.goal_id) else {
+            continue;
+        };
+        let Some(agent) = request
+            .requester_agent_id
+            .and_then(|id| agents.get(&id))
+            .cloned()
+        else {
+            continue;
+        };
+        let proposed = proposal_view(goal, &request, agent, &names, (state.read_time(), caller))?;
+        views.insert(goal.id, proposed);
+    }
+    Ok(views)
+}
+
+pub(in crate::domain) async fn detail(
+    (handle, state, caller): (crate::OperationHandle<'_>, &LibraryState, &Caller),
+    details: &mut crate::PersonRequestListItem,
+) -> Result<(), crate::PersonRequestError> {
+    let Some(target) = details
+        .target
+        .as_ref()
+        .filter(|target| target.kind == "goal")
+    else {
+        return Ok(());
+    };
+    let row = crate::repository::GoalRepository::builder()
+        .connection(handle.transaction())
+        .build()
+        .by_id(&target.id)
+        .await?
+        .ok_or(crate::PersonRequestError::NotFound)?;
+    let authorized = check_space(
+        crate::OperationAccess::Read(handle),
+        caller,
+        &row.space_id.to_string(),
+        READ_ROLES,
+    )
+    .await?;
+    let goal = Box::pin(render(
+        (handle.transaction(), state, caller),
+        row,
+        &authorized,
+        None,
+    ))
+    .await
+    .map_err(anyhow::Error::from)?;
+    if let Some(crate::RequestWords::Proposal(words)) = &mut details.words
+        && let Some(proposal) = words.proposals.first_mut()
+    {
+        proposal.goal = Some(Box::new(goal));
+    }
+    Ok(())
+}
+
+pub(in crate::domain) async fn proposed_refusal(
+    (tx, settings): (&DatabaseTransaction, &crate::LibrarySettings),
+    goal: &space_goal::Model,
+) -> Result<lorebay_messages::Message, GoalError> {
+    let names = crate::people_names(
+        tx,
+        &goal.tenant_id.to_string(),
+        &[goal.owner_person_id.to_string()],
+    )
+    .await?;
+    let owner = names
+        .get(&goal.owner_person_id.to_string())
+        .cloned()
+        .ok_or(GoalError::NotFound)?;
+    let request = requests(tx, &[goal.id])
+        .await?
+        .into_iter()
+        .find(|r| r.status == "pending");
+    let at = request
+        .and_then(|r| request_short_link(settings, &r.link_token))
+        .map_or_else(String::new, |link| format!(" at {link}"));
+    Ok(lorebay_messages::message!(
+        messages,
+        "goal-state-invalid-proposed",
+        goal = lorebay_messages::Value::Text(super::change::goal_key(goal)),
+        owner = lorebay_messages::Value::Text(owner),
+        at = lorebay_messages::Value::Text(at)
+    ))
+}
+
+fn proposal_view(
+    goal: &space_goal::Model,
+    request: &space_person_request::Model,
+    agent: super::GoalAgent,
+    names: &HashMap<String, String>,
+    (now, caller): (chrono::DateTime<chrono::Utc>, &Caller),
+) -> Result<super::GoalProposed, GoalError> {
+    let person = crate::PersonRef {
+        id: request.requested_by,
+        name: names
+            .get(&request.requested_by.to_string())
+            .cloned()
+            .ok_or(GoalError::NotFound)?,
+    };
+    let owner = names
+        .get(&goal.owner_person_id.to_string())
+        .ok_or(GoalError::NotFound)?;
+    let age = super::read::doing_now_age(now, request.created_at);
+    let by = super::GoalProposedBy { agent, person };
+    Ok(super::GoalProposed {
+        words: format!("{} · {age}", proposal_reason(&by)),
+        by,
+        at: super::words::api_time(request.created_at),
+        version: request.target_version,
+        request: GoalRequest {
+            id: request.id,
+            key: request
+                .number
+                .map(|n| format_key(KeyKind::Request, n))
+                .unwrap_or_default(),
+        },
+        not_started: (caller.is_agent() || caller.person_id() != goal.owner_person_id.to_string())
+            .then(|| format!("Not started: agents wait until {owner} approves it.")),
+    })
+}
+
+impl super::GoalProposed {
+    pub(super) fn reason(&self) -> String {
+        proposal_reason(&self.by)
+    }
+}
+
+fn proposal_reason(by: &super::GoalProposedBy) -> String {
+    format!("Proposed by {}'s {}", by.person.name, by.agent.label())
+}

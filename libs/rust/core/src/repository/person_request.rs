@@ -180,6 +180,16 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         query.one(self.connection).await
     }
 
+    pub async fn goal_proposals(&self, goals: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::GoalId.is_in(goals.iter().copied()))
+            .filter(Column::Kind.eq("goal_proposal"))
+            .order_by_desc(Column::CreatedAt)
+            .order_by_desc(Column::Id)
+            .all(self.connection)
+            .await
+    }
+
     /// The goal's open or last answered Achievement request, locked.
     pub async fn lock_latest_achievement(&self, goal_id: Uuid) -> Result<Option<Model>, DbErr> {
         let mut query = latest_achievements(Column::GoalId.eq(goal_id));
@@ -549,7 +559,11 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
                     .add(
                         Condition::all()
                             // A goal's confirmation outlasts the agent whose finding asked for it.
-                            .add(Column::Kind.is_not_in(["achievement", "agent_join"]))
+                            .add(Column::Kind.is_not_in([
+                                "achievement",
+                                "goal_proposal",
+                                "agent_join",
+                            ]))
                             .add(Column::FromTaskId.is_null())
                             .add(Column::RequesterAgentId.is_in(agents.iter().copied()))
                             .add(Column::SpaceId.is_not_null())
@@ -1199,6 +1213,7 @@ fn folded_request_text(model: &ActiveModel) -> String {
             fields.extend(model.prompt.try_as_ref().and_then(Option::as_ref).cloned());
         }
         Some("achievement") => fields.extend(achievement_text(values)),
+        Some("goal_proposal") => fields.extend(goal_proposal_text(values)),
         _ => {}
     }
     folded_text(fields.iter().map(|field| Some(field.as_str())))
@@ -1262,4 +1277,15 @@ fn request_keyword_condition(backend: DbBackend, keyword: &str) -> Condition {
             [(Entity, Column::TextFolded).into_column_ref()],
         ))
         .add(Expr::exists(matching))
+}
+
+fn goal_proposal_text(values: Option<&Value>) -> Vec<String> {
+    values
+        .and_then(|v| v.get("lines"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect()
 }

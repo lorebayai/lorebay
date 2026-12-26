@@ -1342,3 +1342,54 @@ async fn assert_declined_pursuer_excluded(server: &Server, space: &str) {
     assert_success(&empty);
     assert!(list_items(&empty).is_empty());
 }
+
+#[tokio::test]
+async fn goal_proposal_waits_for_request_approval_before_pursuit() {
+    let server = Server::signed_in().await;
+    let space = create(&server, "Proposals").await;
+    let tokens = server.agent("Harbor").await;
+    let agent_id = find_agent_id(&server, "Harbor").await;
+    let env = agent_shell(
+        &server,
+        Some(&tokens),
+        (Some(&agent_id), Some(&space)),
+        "proposal",
+    )
+    .await;
+    let result = run_shell(
+        &server,
+        &env,
+        &[
+            "goal",
+            "propose",
+            "--outcome",
+            "Ship the release",
+            "--check",
+            "The export opens",
+            "--inferred",
+            "check:1",
+            "--due",
+            "2099-12-31",
+            "--json",
+        ],
+    )
+    .await;
+    assert_success(&result);
+    let goal = body(&result);
+    assert_eq!(goal["state"], "proposed");
+    let shown = run_shell(&server, &env, &["goal", "show", "G-1"]).await;
+    assert_success(&shown);
+    assert!(String::from_utf8_lossy(&shown.stdout).contains("inferred"));
+    assert_json_error(
+        &run_shell(&server, &env, &["goal", "pursue", "G-1", "--json"]).await,
+        1,
+        "goal.state_invalid",
+    );
+    let key = goal["proposed"]["request"]["key"].as_str().unwrap();
+    assert_success(
+        &server
+            .run(&["request", "approve", key, "--space", &space])
+            .await,
+    );
+    assert_success(&run_shell(&server, &env, &["goal", "pursue", "G-1"]).await);
+}

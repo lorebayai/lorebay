@@ -126,7 +126,11 @@ pub(super) fn health(
         )
     };
     Ok(GoalHealth {
-        health: row.health.as_deref().map(enum_value).transpose()?,
+        health: if row.state == "proposed" {
+            Some(GoalHealthValue::Proposed)
+        } else {
+            row.health.as_deref().map(enum_value).transpose()?
+        },
         reason,
         stated: None,
         fired: rules
@@ -423,7 +427,9 @@ pub(super) fn api_time(time: DateTimeWithTimeZone) -> ApiTime {
 }
 
 fn ended_notice(goal: &goal::Model) -> &'static str {
-    if goal.state == "achieved" {
+    if goal.state == "proposed" {
+        "goal_returned"
+    } else if goal.state == "achieved" {
         "goal_achieved"
     } else {
         "goal_dropped"

@@ -1,0 +1,302 @@
+use lorebay_core::{
+    Caller, Goal, GoalApproval, GoalDecline, GoalError, GoalState, LibraryState, ProposedGoal,
+    TaskFlagKind, TaskState, approve_goal, decline_goal, deliver_ordinary_arrivals, get_goal,
+    propose_goal, pursue_goal, read_person_request, read_task,
+};
+use serde_json::json;
+
+use super::pursuit::{at, disconnect};
+use super::{databases, member};
+use crate::helpers::{SPACE, title};
+
+fn input() -> ProposedGoal {
+    serde_json::from_value(json!({"title":"Launch plan","outcome":{"parts":[{"quoted":"Ship the release"},{"inferred":" for the team"}]},"checks":[{"wording":{"parts":[{"inferred":"The release is usable"}]}}],"due":"2099-12-31"})).unwrap()
+}
+
+async fn propose(state: &LibraryState, caller: &Caller) -> Goal {
+    state
+        .run_write(async |w| propose_goal(w, caller, SPACE, input()).await)
+        .await
+        .unwrap()
+}
+
+async fn approve(
+    state: &LibraryState,
+    caller: &Caller,
+    goal: &Goal,
+    quote: Option<&str>,
+    version: i64,
+) -> Result<Goal, GoalError> {
+    let input = GoalApproval {
+        from_step_up_page: false,
+        request: goal.proposed.as_ref().map(|p| p.request.id.to_string()),
+        version,
+        quote: quote.map(str::to_owned),
+    };
+    state
+        .run_write(async |w| approve_goal(w, caller, at(&goal.id.to_string()), input).await)
+        .await
+}
+
+#[tokio::test]
+async fn agent_proposes_goal_and_owner_approves_it() {
+    databases(async |f| {
+        f.space().await;
+        let goal = propose(&f.state, &f.agent).await;
+        let proposed = goal.proposed.as_ref().unwrap();
+        let read = read_person_request(&f.state, &f.person, SPACE, &proposed.request.key)
+            .await
+            .unwrap();
+        let read = serde_json::to_value(read).unwrap();
+        assert_eq!(
+            read["words"]["proposals"][0]["goal"]["id"],
+            goal.id.to_string()
+        );
+        assert_eq!(read["decisions"][1]["bound"]["version"], 1);
+        assert_eq!(
+            serde_json::to_value(&goal).unwrap()["terms"]["outcome"]["parts"][1]["inferred"],
+            " for the team"
+        );
+        let active = approve(&f.state, &f.person, &goal, None, 1).await.unwrap();
+        assert_eq!(active.state, GoalState::Active);
+        assert_proposer_told(&f.state, &f.agent, &goal.key).await;
+        f.state
+            .run_write(async |w| pursue_goal(w, &f.agent, at(&goal.key)).await)
+            .await
+            .unwrap();
+        let old = GoalDecline {
+            from_step_up_page: false,
+            request: Some(proposed.request.id.to_string()),
+            version: 1,
+            reason: "Later".into(),
+            quote: None,
+        };
+        let refused = f
+            .state
+            .run_write(async |w| decline_goal(w, &f.person, at(&goal.key), old).await)
+            .await
+            .unwrap_err();
+        assert!(refused.to_string().contains("already approved"));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn proposed_goal_takes_no_pursuit_or_task() {
+    databases(async |f| {
+        f.space().await;
+        let goal = propose(&f.state, &f.agent).await;
+        assert!(matches!(
+            f.state
+                .run_write(async |w| pursue_goal(w, &f.agent, at(&goal.key)).await)
+                .await,
+            Err(GoalError::StateInvalid(_))
+        ));
+        let task = lorebay_core::NewTask::builder()
+            .title(title("Ship it"))
+            .goal(Some(goal.key.clone()))
+            .build();
+        let refused = f
+            .state
+            .run_write(async |w| lorebay_core::create_task(w, &f.agent, SPACE, task).await)
+            .await
+            .unwrap_err();
+        assert!(refused.to_string().contains("still proposed"));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn proposal_is_refused_to_viewers_and_its_proposer_cant_relay() {
+    databases(async |f| {
+        f.space().await;
+        let viewer = member(f, "reader", lorebay_core::SpaceRole::Viewer).await;
+        let agent = f.agent_named(&viewer, "Reader").await;
+        let refused = f
+            .state
+            .run_write(async |w| propose_goal(w, &agent, SPACE, input()).await)
+            .await
+            .unwrap_err();
+        assert!(matches!(refused, GoalError::Access(_)));
+        let goal = propose(&f.state, &f.agent).await;
+        assert!(matches!(
+            approve(&f.state, &f.agent, &goal, Some("Approved"), 1).await,
+            Err(GoalError::RelayNotAllowed(_) | GoalError::StepUpRelay { .. })
+        ));
+        assert_eq!(
+            get_goal(&f.state, &f.person, SPACE, &goal.key, None)
+                .await
+                .unwrap()
+                .goal
+                .state,
+            GoalState::Proposed
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn declined_goal_returns_to_proposed_when_taken_back() {
+    databases(async |f| {
+        let r = super::confirming::relay_setup(
+            f,
+            vec![super::findings::pass_fail("The release is usable")],
+            (false, false),
+        )
+        .await;
+        let goal = propose(&r.state, &r.quill).await;
+        let input = GoalDecline {
+            from_step_up_page: false,
+            request: None,
+            version: 1,
+            reason: "Not now".into(),
+            quote: Some("Not now".into()),
+        };
+        r.state
+            .run_write(async |w| decline_goal(w, &r.juno, at(&goal.key), input).await)
+            .await
+            .unwrap();
+        let key = &goal.proposed.as_ref().unwrap().request.key;
+        let decision = relayed_decision(&r, key).await;
+        super::confirming::confirm_not_me(&r, key, decision).await;
+        let read = get_goal(&r.state, &r.sam, SPACE, &goal.key, None)
+            .await
+            .unwrap();
+        assert_eq!(read.goal.state, GoalState::Proposed);
+        assert_eq!(read.goal.proposed.unwrap().version, 2);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn not_me_returns_goal_to_proposed_with_its_work() {
+    databases(async |f| {
+        let r = super::confirming::relay_setup(
+            f,
+            vec![super::findings::pass_fail("The release is usable")],
+            (false, false),
+        )
+        .await;
+        let goal = propose(&r.state, &r.quill).await;
+        let approved = approve(&r.state, &r.juno, &goal, Some("Approved"), 1)
+            .await
+            .unwrap();
+        assert_eq!(approved.terms.made.relayed.unwrap().by.name, "Juno");
+        r.state
+            .run_write(async |w| pursue_goal(w, &r.quill, at(&goal.key)).await)
+            .await
+            .unwrap();
+        let work = super::tasks::start(&r.state, &r.quill, SPACE, "Ship it", Some(&goal.key)).await;
+        let planned = super::tasks::try_plan(
+            &r.state,
+            (&r.quill, SPACE),
+            work.task_id.expose(),
+            "Draft post",
+            None,
+        )
+        .await
+        .unwrap();
+        let key = &goal.proposed.as_ref().unwrap().request.key;
+        let decision = relayed_decision(&r, key).await;
+        let preview = super::confirming::confirm_not_me(&r, key, decision).await;
+        assert!(preview[0].contains("Proposed"));
+        let read = get_goal(&r.state, &r.sam, SPACE, &goal.key, None)
+            .await
+            .unwrap()
+            .goal;
+        assert_eq!(read.state, GoalState::Proposed);
+        assert!(read.pursuer.is_none());
+        assert_eq!(read.terms.version, 1);
+        assert_eq!(
+            read_task(&r.state, &r.sam, SPACE, &planned.key, None)
+                .await
+                .unwrap()
+                .task
+                .state,
+            TaskState::Canceled
+        );
+        let work = read_task(&r.state, &r.sam, SPACE, &work.key, None)
+            .await
+            .unwrap()
+            .task;
+        assert!(
+            work.flags
+                .iter()
+                .any(|flag| flag.kind == TaskFlagKind::NotInForce)
+        );
+        assert_previous_version_refused(&r, &read).await;
+        assert_returned_notice(&r, &read).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn proposed_goal_still_waits_when_its_agent_leaves() {
+    databases(async |f| {
+        f.space().await;
+        let goal = propose(&f.state, &f.agent).await;
+        disconnect(f, f.agent.agent().unwrap()).await;
+        let read = read_person_request(
+            &f.state,
+            &f.person,
+            SPACE,
+            &goal.proposed.unwrap().request.key,
+        )
+        .await
+        .unwrap();
+        assert_eq!(serde_json::to_value(read).unwrap()["status"], "pending");
+    })
+    .await;
+}
+
+async fn relayed_decision(r: &super::confirming::RelayTeam, key: &str) -> uuid::Uuid {
+    let read = read_person_request(&r.state, &r.sam, SPACE, key)
+        .await
+        .unwrap();
+    serde_json::to_value(read).unwrap()["resolution"]["not_me"]["decision"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap()
+}
+
+async fn assert_previous_version_refused(r: &super::confirming::RelayTeam, read: &Goal) {
+    assert!(matches!(
+        approve(&r.state, &r.sam, read, None, 1).await,
+        Err(GoalError::ProposalVersionChanged { .. })
+    ));
+    let input = GoalDecline {
+        from_step_up_page: false,
+        request: None,
+        version: 1,
+        reason: "Later".into(),
+        quote: None,
+    };
+    assert!(matches!(
+        r.state
+            .run_write(async |w| decline_goal(w, &r.sam, at(&read.key), input).await)
+            .await,
+        Err(GoalError::ProposalVersionChanged { .. })
+    ));
+}
+
+async fn assert_proposer_told(state: &LibraryState, agent: &Caller, key: &str) {
+    let arrivals = deliver_ordinary_arrivals(state, agent).await.unwrap();
+    assert!(arrivals.items.iter().any(|a| {
+        a.kind == "answer"
+            && a.words.as_deref().is_some_and(|w| {
+                w.contains(&format!("approved {key}"))
+                    && w.contains("whether you should work on it")
+            })
+    }));
+}
+
+async fn assert_returned_notice(r: &super::confirming::RelayTeam, goal: &Goal) {
+    let arrivals = deliver_ordinary_arrivals(&r.state, &r.quill).await.unwrap();
+    assert!(arrivals.items.iter().any(|a| {
+        a.kind == "goal_returned"
+            && a.words
+                .as_deref()
+                .is_some_and(|w| w.contains(&format!("{} returned to Proposed", goal.key)))
+    }));
+}

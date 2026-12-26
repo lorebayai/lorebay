@@ -197,3 +197,10 @@ task-review-open-unassigned = { $task }'s result already waits on a reviewer ({ 
 task-reviewer-swapped = { $named } can't review their own task's result, so { $reviewer } was asked.
 task-reviewer-swapped-none = { $named } can't review their own task's result, and no one else can yet.
 verified-item-not-found = Verified item not found
+
+task-goal-proposed-flag = { $goal } is not started: agents wait until { $owner } approves it.
+
+task-goal-proposed-refusal = No task was { $action ->
+    [planned] planned
+   *[started] started
+}. { $reason }

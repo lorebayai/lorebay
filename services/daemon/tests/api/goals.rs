@@ -1226,3 +1226,81 @@ async fn assert_mcp_plan_and_takeover(
     );
     assert_eq!(call(server, agent2, "pursue_goal", take_args).await, taken);
 }
+
+#[tokio::test]
+async fn agent_proposes_goal_and_owner_approves_it() {
+    let (server, person, agent) = setup().await;
+    let proposed = json!({
+        "title":"Launch plan", "outcome":{"parts":[{"quoted":"Ship the release"},{"inferred":" for the team"}]},
+        "checks":[{"wording":{"parts":[{"inferred":"The release is usable"}]}}], "due":"2099-12-31"
+    });
+    let response = request(
+        &server,
+        &agent,
+        Method::POST,
+        &format!("{GOALS}/propose"),
+        proposed,
+    )
+    .await;
+    let status = response.status();
+    let goal: Value = response.json().await.unwrap();
+    assert_eq!(status, StatusCode::CREATED, "{goal}");
+    assert_eq!(goal["state"], "proposed");
+    assert_eq!(
+        goal["terms"]["outcome"]["parts"][1]["inferred"],
+        " for the team"
+    );
+    let request_id = &goal["proposed"]["request"]["id"];
+    let approved = request(
+        &server,
+        &person,
+        Method::POST,
+        &format!("{GOALS}/G-1/approve"),
+        json!({"request":request_id,"version":1}),
+    )
+    .await;
+    let status = approved.status();
+    let approved: Value = approved.json().await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{approved}");
+    assert_eq!(approved["state"], "active");
+    let pursued = call(
+        &server,
+        &agent,
+        "pursue_goal",
+        json!({"goal_id":goal["id"]}),
+    )
+    .await;
+    assert_eq!(pursued["outcome"], "done", "{pursued}");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn goal_proposal_answers_the_same_through_web_api_and_mcp() {
+    let (server, person, agent) = setup().await;
+    let space = list_page(&server, &person, "/v1/namespaces/team/spaces/team", &[]).await;
+    let proposed = json!({"space_id":space["id"],"title":"Launch plan", "outcome":{"parts":[{"quoted":"Ship the release"}]},"checks":[{"wording":{"parts":[{"inferred":"The export opens"}]}}],"due":"2099-12-31"});
+    let goal = call(&server, &agent, "propose_goal", proposed).await;
+    assert_eq!(goal["outcome"], "done", "{goal}");
+    let read = list_page(&server, &agent, &format!("{GOALS}/G-1"), &[]).await;
+    let mcp = call(&server, &agent, "get_goal", json!({"goal_id":goal["id"]})).await;
+    assert_eq!(read, mcp);
+    let refused = call_error(
+        &server,
+        &agent,
+        "approve_goal",
+        json!({"goal_id":goal["id"],"version":1,"quote":"Approved"}),
+    )
+    .await;
+    assert_eq!(refused["code"], "request.relay_not_allowed");
+    let declined = call(
+        &server,
+        &agent,
+        "decline_goal",
+        json!({"goal_id":goal["id"],"version":1,"reason":"Not now","quote":"Not now"}),
+    )
+    .await;
+    assert_eq!(declined["state"], "declined", "{declined}");
+    let read = list_page(&server, &agent, &format!("{GOALS}/G-1"), &[]).await;
+    assert_eq!(read["state"], "declined");
+    server.stop().await;
+}

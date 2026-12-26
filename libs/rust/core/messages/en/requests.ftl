@@ -132,6 +132,7 @@ request-approval-unapprovable = Nobody can approve { $request } now: this Loreba
 request-decision-noun = { $operation ->
     [accept_task] acceptance
     [answer_request] answer
+    [approve_goal] approval
     [approve_request] approval
     [approve_knowledge] approval
     [confirm_goal] confirmation
@@ -142,6 +143,7 @@ request-decision-noun = { $operation ->
 }
 # What a decision that carries no words of its own came to, quoted inside another sentence.
 request-decision-outcome = { $decision ->
+    [approve_goal] Approved
     [approve_request] Approved
     [ok_agent] Approved
     [accept_task] Accepted
@@ -228,3 +230,5 @@ request-unnamed-person = { $who ->
 request-version-changed =
     .title = Request version changed
 request-version-changed-answer = Nothing was recorded. { $request } is at v{ $latest }; the answer was for v{ $given }.
+
+core-validation-failed-kind-goal-proposal = Use goal approve or goal decline with the proposal version to decide a goal proposal.

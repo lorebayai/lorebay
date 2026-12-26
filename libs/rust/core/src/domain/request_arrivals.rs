@@ -42,9 +42,9 @@ use super::person_request_list::{RequestProjectionMode, project_requests_at};
 use super::request_arrivals_format::{
     ArrivalLookups, FlippedCheck, format_acceptance, format_answer, format_cancellation,
     format_check_flipped, format_goal_achieved, format_goal_changed, format_goal_dropped,
-    format_goal_not_yet, format_handoff, format_not_in_plan, format_plan_result,
-    format_pursuit_released, format_readable_request, format_sent_back, format_taken_back,
-    format_unreadable_request, format_upstream_canceled, format_withdrawal,
+    format_goal_not_yet, format_goal_returned, format_handoff, format_not_in_plan,
+    format_plan_result, format_pursuit_released, format_readable_request, format_sent_back,
+    format_taken_back, format_unreadable_request, format_upstream_canceled, format_withdrawal,
 };
 use super::request_decide::live_database_now;
 use super::request_not_me::{apply_due_void, apply_offer_void_meta};
@@ -959,7 +959,7 @@ async fn load_lookups(
     let pursuits = load_pursuits(tx, rows).await?;
     let plans = load_plans(tx, rows).await?;
     let flips = load_flips((tx, state), caller, rows).await?;
-    let goals = load_goals(tx, rows, &tasks, (&pursuits, &flips, &plans)).await?;
+    let goals = load_goals(tx, rows, &tasks, &requests, (&pursuits, &flips, &plans)).await?;
     let assignments = load_latest_assignments(tx, rows, &requests).await?;
     let mut proposals = load_proposals_by_request(tx, rows, &requests).await?;
     let duplicates = load_duplicate_entries(state, tx, caller, &proposals).await?;
@@ -976,6 +976,7 @@ async fn load_lookups(
         &caller.tenant_id,
         rows,
         (&requests, &tasks, &assignments, &proposals),
+        &goals,
     )
     .await?;
     Ok(LoadedLookups {
@@ -1115,6 +1116,7 @@ fn is_goal_notice(kind: &str) -> bool {
         kind,
         CHECK_FLIPPED
             | "goal_achieved"
+            | "goal_returned"
             | "goal_changed"
             | "goal_dropped"
             | "goal_not_yet"
@@ -1139,6 +1141,7 @@ async fn load_goals(
     tx: &DatabaseTransaction,
     rows: &[agent_arrival::Model],
     tasks: &HashMap<Uuid, space_task::Model>,
+    requests: &HashMap<Uuid, space_person_request::Model>,
     (pursuits, flips, plans): GoalSources<'_>,
 ) -> Result<HashMap<Uuid, space_goal::Model>, DbErr> {
     let ids: Vec<Uuid> = rows
@@ -1146,6 +1149,7 @@ async fn load_goals(
         .filter(|row| is_goal_notice(&row.kind))
         .filter_map(|row| notice_goal_id(row, tasks, (pursuits, flips, plans)))
         .chain(plans.values().map(|plan| plan.goal_id))
+        .chain(requests.values().filter_map(|row| row.goal_id))
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
@@ -1180,7 +1184,7 @@ async fn load_relays(
                 "knowledge" => !proposals.get(&request.id).is_some_and(|list| {
                     list.iter().any(|proposal| proposal.decision_id == Some(id))
                 }),
-                kind => matches!(kind, "question" | "approval"),
+                kind => matches!(kind, "question" | "approval" | "goal_proposal"),
             };
             missed.then_some(id)
         })
@@ -1515,8 +1519,10 @@ async fn load_people_names(
     tenant_id: &str,
     rows: &[agent_arrival::Model],
     (requests, tasks, assignments, proposals): PeopleSources<'_>,
+    goals: &HashMap<Uuid, space_goal::Model>,
 ) -> Result<HashMap<String, String>, DbErr> {
     let mut ids = BTreeSet::new();
+    ids.extend(goals.values().map(|goal| goal.owner_person_id));
     for row in rows {
         ids.extend(row.actor_person_id);
     }
@@ -1825,6 +1831,7 @@ fn render_agent_row(
         "not_in_plan" => Ok(format_not_in_plan(row, lookups)),
         "upstream_canceled" => Ok(format_upstream_canceled(row, lookups)),
         CHECK_FLIPPED => Ok(format_check_flipped(row, lookups)),
+        "goal_returned" => Ok(format_goal_returned(row, lookups)),
         "goal_achieved" => Ok(format_goal_achieved(row, lookups)),
         "goal_changed" => Ok(format_goal_changed(row, lookups)),
         "goal_dropped" => Ok(format_goal_dropped(row, lookups)),

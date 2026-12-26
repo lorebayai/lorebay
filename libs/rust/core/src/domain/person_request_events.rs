@@ -41,6 +41,7 @@ pub(super) fn request_event_metadata(
         ),
         ("blocking".into(), json!(blocking)),
         ("task_id".into(), json!(parent.from_task_id)),
+        ("goal_id".into(), json!(parent.goal_id)),
         (
             REQUEST_ASKER.into(),
             json!(

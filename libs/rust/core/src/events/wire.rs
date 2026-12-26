@@ -116,6 +116,21 @@ pub const GOAL_SET: EventKind = EventKind {
     name: "goal.set",
     version: 1,
 };
+/// An agent proposed a new goal for its owner.
+pub const GOAL_PROPOSED: EventKind = EventKind {
+    name: "goal.proposed",
+    version: 1,
+};
+/// The owner activated a proposed goal.
+pub const GOAL_APPROVED: EventKind = EventKind {
+    name: "goal.approved",
+    version: 1,
+};
+/// The owner declined a proposed goal.
+pub const GOAL_DECLINED: EventKind = EventKind {
+    name: "goal.declined",
+    version: 1,
+};
 /// A goal passed to its next eligible owner.
 pub const GOAL_OWNER_CHANGED: EventKind = EventKind {
     name: "goal.owner_changed",
@@ -507,6 +522,9 @@ const CORE_KINDS: &[EventKind] = &[
     PLAN_REVISED,
     GOAL_VERIFIER_JOINED,
     GOAL_SET,
+    GOAL_PROPOSED,
+    GOAL_APPROVED,
+    GOAL_DECLINED,
     GOAL_OWNER_CHANGED,
     KNOWLEDGE_DISMISSED,
     KNOWLEDGE_TAKEN_BACK,
@@ -620,6 +638,9 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::ChangeGoalGates => "ChangeGoalGates",
         WriteOperation::ChangeGoalHealth => "ChangeGoalHealth",
         WriteOperation::DropGoal => "DropGoal",
+        WriteOperation::ApproveGoal => "ApproveGoal",
+        WriteOperation::DeclineGoal => "DeclineGoal",
+        WriteOperation::ProposeGoal => "ProposeGoal",
         WriteOperation::ConfirmGoal => "ConfirmGoal",
         WriteOperation::NotYetGoal => "NotYetGoal",
         WriteOperation::AddFinding => "AddFinding",
@@ -771,6 +792,8 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::AddPin => Some(PIN_ADDED),
         WriteOperation::ChangeGoal | WriteOperation::ChangeGoalGates => Some(GOAL_TERMS_CHANGED),
         WriteOperation::DropGoal => Some(GOAL_DROPPED),
+        WriteOperation::ProposeGoal => Some(GOAL_PROPOSED),
+        WriteOperation::ApproveGoal | WriteOperation::DeclineGoal => None,
         WriteOperation::ConfirmGoal => Some(GOAL_ACHIEVED),
         WriteOperation::NotYetGoal => Some(GOAL_NOT_YET),
         WriteOperation::AddFinding => Some(FINDING_ADDED),
@@ -1018,6 +1041,9 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::ChangeGoalGates
         | WriteOperation::ChangeGoalHealth
         | WriteOperation::DropGoal
+        | WriteOperation::ApproveGoal
+        | WriteOperation::DeclineGoal
+        | WriteOperation::ProposeGoal
         | WriteOperation::ConfirmGoal
         | WriteOperation::NotYetGoal
         | WriteOperation::AddFinding

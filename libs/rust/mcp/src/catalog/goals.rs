@@ -6,6 +6,9 @@ use super::{ToolName, paged, tool};
 
 pub(super) fn tools(limits: &TaskSettings) -> Vec<(ToolName, Tool)> {
     vec![
+        propose_goal(),
+        approve_goal(),
+        decline_goal(),
         get_goal(),
         list_goals(),
         pursue_goal(),
@@ -181,6 +184,43 @@ pub(super) fn not_yet_goal() -> (ToolName, Tool) {
             "quote":{"type":"string"}
         }),
         &["goal_id", "reason"],
+        false,
+    )
+}
+
+fn marked_text() -> serde_json::Value {
+    json!({"type":"object","properties":{"parts":{"type":"array","minItems":1,"items":{"type":"object","properties":{"quoted":{"type":"string"},"inferred":{"type":"string"}},"additionalProperties":false,"oneOf":[{"type":"object","properties":{"quoted":{"type":"string"}},"required":["quoted"],"additionalProperties":false},{"type":"object","properties":{"inferred":{"type":"string"}},"required":["inferred"],"additionalProperties":false}]}}},"required":["parts"],"additionalProperties":false})
+}
+fn propose_goal() -> (ToolName, Tool) {
+    let text = marked_text();
+    tool(
+        ToolName::ProposeGoal,
+        "Propose a goal only when your person asks. Quote their words, mark inferences in text parts and add no budget they did not state. The goal waits on its owner; no work starts before approval. After approval ask whether to work on it.",
+        json!({
+            "space_id":{"type":"string"},"title":{"type":"string"},"outcome":text,"constraints":text,
+            "checks":{"type":"array","minItems":1,"items":{"type":"object","properties":{"wording":text,"evidence_needed":text,"kind":{"type":"string","enum":["pass_fail","judgment","target"]},"decider":{"type":"string"},"target":{"type":"object","properties":{"name":{"type":"string"},"unit":{"type":"string"},"direction":{"type":"string","enum":["at_least","at_most"]},"baseline":{"type":"number"},"baseline_unit":{"type":"string"},"target":{"type":"number"}},"required":["name","unit","direction","baseline","target"]}},"additionalProperties":false}},
+            "due":{"type":"string"},"cadence":{"type":"string"},"budget":{"type":"object","properties":{"amount":{"type":"number"},"unit":{"type":"string"},"words":text},"required":["amount","unit"],"additionalProperties":false},
+            "gates":{"type":"array","items":{"type":"object","properties":{"wording":text,"person":{"type":"string"}},"required":["wording","person"],"additionalProperties":false}}
+        }),
+        &["title", "outcome", "checks", "due"],
+        false,
+    )
+}
+fn approve_goal() -> (ToolName, Tool) {
+    tool(
+        ToolName::ApproveGoal,
+        "Relay your person's approval of the exact goal proposal version by goal_id, version and their exact words in quote. Never decide on your own. The proposing or pursuing agent cannot relay approval.",
+        json!({"goal_id":{"type":"string"},"version":{"type":"integer","minimum":1},"request":{"type":"string"},"quote":{"type":"string"}}),
+        &["goal_id", "version"],
+        false,
+    )
+}
+fn decline_goal() -> (ToolName, Tool) {
+    tool(
+        ToolName::DeclineGoal,
+        "Relay your person's decline of the exact goal proposal version by goal_id, version, one-line reason and their exact words in quote. Never decide on your own.",
+        json!({"goal_id":{"type":"string"},"version":{"type":"integer","minimum":1},"request":{"type":"string"},"reason":{"type":"string"},"quote":{"type":"string"}}),
+        &["goal_id", "version", "reason"],
         false,
     )
 }

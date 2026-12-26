@@ -33,6 +33,56 @@ pub(super) async fn run(
     matches: &ArgMatches,
 ) -> Result<Outcome> {
     match command {
+        GoalCommand::Propose(options) => {
+            set_goal_input(
+                store,
+                options.goal,
+                goal_matches(matches, "propose")?,
+                GoalCreation::Proposed(options.inferred),
+            )
+            .await
+        }
+        GoalCommand::Approve {
+            target,
+            version,
+            quote,
+        } => {
+            let (space, goal) = goal_named(store, &target).await?;
+            decide_proposal(
+                (&space, &goal),
+                None,
+                ("approve", version, None, quote.as_deref()),
+            )
+            .await
+        }
+        GoalCommand::Decline {
+            target,
+            version,
+            reason,
+            quote,
+        } => {
+            let (space, goal) = goal_named(store, &target).await?;
+            decide_proposal(
+                (&space, &goal),
+                None,
+                ("decline", version, Some(reason.as_str()), quote.as_deref()),
+            )
+            .await
+        }
+        command => run_existing(command, store, mode, matches).await,
+    }
+}
+
+async fn run_existing(
+    command: GoalCommand,
+    store: &Store,
+    mode: OutputMode,
+    matches: &ArgMatches,
+) -> Result<Outcome> {
+    match command {
+        GoalCommand::Propose(_) | GoalCommand::Approve { .. } | GoalCommand::Decline { .. } => {
+            Err(usage("Choose a supported goal command."))
+        }
         GoalCommand::Change(options) => {
             change(store, *options, goal_matches(matches, "change")?).await
         }
@@ -987,6 +1037,21 @@ async fn list_query(
 }
 
 async fn set(store: &Store, options: GoalSet, matches: &ArgMatches) -> Result<Outcome> {
+    set_goal_input(store, options, matches, GoalCreation::Set).await
+}
+
+#[derive(Clone, Debug)]
+enum GoalCreation {
+    Proposed(Vec<String>),
+    Set,
+}
+
+async fn set_goal_input(
+    store: &Store,
+    options: GoalSet,
+    matches: &ArgMatches,
+    creation: GoalCreation,
+) -> Result<Outcome> {
     parse_due(&options.due)?;
     let budget = options.budget.as_deref().map(parse_budget).transpose()?;
     let space = Space::required(store, options.space.as_deref(), GOAL_GROUP).await?;
@@ -1000,22 +1065,30 @@ async fn set(store: &Store, options: GoalSet, matches: &ArgMatches) -> Result<Ou
             .await?;
         gate["person"] = json!(person);
     }
+    let generated_title = options.title.is_none();
     let title = options
         .title
         .unwrap_or_else(|| outcome_title(&options.outcome));
-    let request = json!({"title": title, "outcome": options.outcome, "due": options.due,
+    let mut request = json!({"title": title, "outcome": options.outcome, "due": options.due,
         "constraints": options.constraints, "cadence": options.cadence, "budget": budget,
         "checks": checks, "gates": gates});
+    if let GoalCreation::Proposed(inferred) = &creation {
+        prepare_proposal(&mut request, inferred, generated_title)?;
+    }
     let body = Http::new()?
         .authorized(
             &space.session,
             Method::POST,
-            &space.path(&[GOALS])?,
+            &space.path(if matches!(creation, GoalCreation::Proposed(_)) {
+                &[GOALS, "propose"]
+            } else {
+                &[GOALS]
+            })?,
             Some(&request),
         )
         .await?;
     let slug = body["space"]["slug"].as_str().unwrap_or(&space.slug);
-    let lines = vec![
+    let mut lines = vec![
         record_line(&body),
         format!(
             "Work on {} in {slug}: {}",
@@ -1023,6 +1096,9 @@ async fn set(store: &Store, options: GoalSet, matches: &ArgMatches) -> Result<Ou
             display_value(&body["short_link"])
         ),
     ];
+    if matches!(creation, GoalCreation::Proposed(_)) {
+        lines = goal_lines(&body);
+    }
     Ok(Outcome::new(
         body,
         GoalLines::builder().lines(lines).build(),
@@ -1240,19 +1316,21 @@ pub(super) fn attributed_text(value: &Value) -> String {
         .as_array()
         .into_iter()
         .flatten()
-        .map(|part| {
-            part["quoted"]
-                .as_str()
-                .or_else(|| part["inferred"].as_str())
-                .unwrap_or_default()
-        })
+        .map(
+            |part| match (part["quoted"].as_str(), part["inferred"].as_str()) {
+                (Some(quoted), _) => quoted.to_owned(),
+                (_, Some(inferred)) => format!("[inferred: {inferred}]"),
+                _ => String::new(),
+            },
+        )
         .collect::<Vec<_>>()
         .join("")
 }
 
-fn goal_lines(body: &Value) -> Vec<String> {
+pub(super) fn goal_lines(body: &Value) -> Vec<String> {
     let terms = &body["terms"];
     let mut lines = vec![record_line(body), terms_line(body, Some("made"))];
+    proposal_lines(body, &mut lines);
     lines.push(attributed_text(&terms["outcome"]));
     if !terms["constraints"].is_null() {
         lines.push(attributed_text(&terms["constraints"]));
@@ -1373,4 +1451,160 @@ fn no_agent_lines(body: &Value, space: &Space, lines: &mut Vec<String>) {
 
 fn usage(text: impl Into<String>) -> Failure {
     Failure::local(CLI_USAGE, text)
+}
+
+fn mark_proposal(body: &mut Value) {
+    for key in ["outcome", "constraints"] {
+        mark_field(&mut body[key]);
+    }
+    if body["budget"].is_object() {
+        mark_field(&mut body["budget"]["words"]);
+    }
+    for check in body["checks"].as_array_mut().into_iter().flatten() {
+        for key in ["wording", "evidence_needed"] {
+            mark_field(&mut check[key]);
+        }
+    }
+    for gate in body["gates"].as_array_mut().into_iter().flatten() {
+        mark_field(&mut gate["wording"]);
+    }
+}
+
+fn mark_field(value: &mut Value) {
+    if let Some(text) = value.as_str() {
+        *value = json!({"parts":[{"quoted":text}]});
+    }
+}
+
+pub(super) async fn decide_proposal(
+    (space, goal): (&Space, &str),
+    request: Option<&str>,
+    (action, version, reason, quote): (&str, Option<i64>, Option<&str>, Option<&str>),
+) -> Result<Outcome> {
+    let store = &space.session.store;
+    let write = WriteKey::begin_with_target(store, &space.session.sign_in).await?;
+    let result = async {
+        let target = proposal_target((space, goal), request, (action, version), &write).await?;
+        let mut body = json!({"version":target.version,"request":target.id,"quote":quote});
+        if let Some(reason) = reason {
+            body["reason"] = json!(reason);
+        }
+        let path = target.path.as_deref().ok_or_else(invalid_response)?;
+        let answer = Http::new()?
+            .authorized_write(&space.session, (Method::POST, path), &body, &write)
+            .await?;
+        Ok(terms_outcome(answer, None))
+    }
+    .await;
+    write
+        .finish(store, result.as_ref().err().map_or(0, Failure::exit_code))
+        .await?;
+    result
+}
+
+async fn proposal_target(
+    (space, goal): (&Space, &str),
+    request: Option<&str>,
+    (action, version): (&str, Option<i64>),
+    write: &WriteKey,
+) -> Result<WriteTarget> {
+    let store = &space.session.store;
+    if let Some(target) = write.target(store).await? {
+        return Ok(target);
+    }
+    let read = Http::new()?
+        .authorized(
+            &space.session,
+            Method::GET,
+            &space.path(&[GOALS, goal])?,
+            None,
+        )
+        .await?;
+    let version = version
+        .or_else(|| read["proposed"]["version"].as_i64())
+        .ok_or_else(|| usage("Read the goal's proposal version before deciding it."))?;
+    let request = request
+        .or_else(|| read["proposed"]["request"]["id"].as_str())
+        .ok_or_else(invalid_response)?;
+    let id = Uuid::parse_str(request).map_err(|_| invalid_response())?;
+    let goal = read["id"].as_str().ok_or_else(invalid_response)?;
+    let path = space.path(&[GOALS, goal, action])?;
+    write
+        .bind_target(
+            store,
+            WriteTarget::builder()
+                .id(id)
+                .version(Some(version))
+                .path(Some(path))
+                .build(),
+        )
+        .await
+}
+
+fn mark_inferred(body: &mut Value, field: &str) -> Result<()> {
+    let pointer = match field {
+        "outcome" => "/outcome".to_owned(),
+        "constraints" => "/constraints".to_owned(),
+        "budget" => "/budget/words".to_owned(),
+        _ => {
+            let (kind, number) = field
+                .split_once(':')
+                .ok_or_else(|| usage("Name an inferred field, such as outcome or check:2."))?;
+            let index = number
+                .parse::<usize>()
+                .ok()
+                .and_then(|n| n.checked_sub(1))
+                .ok_or_else(|| usage("Use a positive inferred field number."))?;
+            match kind {
+                "check" => format!("/checks/{index}/wording"),
+                "evidence" => format!("/checks/{index}/evidence_needed"),
+                "gate" => format!("/gates/{index}/wording"),
+                _ => {
+                    return Err(usage(
+                        "Use outcome, constraints, budget, check:N, evidence:N, or gate:N.",
+                    ));
+                }
+            }
+        }
+    };
+    let value = body
+        .pointer_mut(&pointer)
+        .filter(|v| v.is_object())
+        .ok_or_else(|| usage(format!("The proposal has no {field} text.")))?;
+    for part in value["parts"].as_array_mut().into_iter().flatten() {
+        if let Some(quoted) = part.as_object_mut().and_then(|p| p.remove("quoted")) {
+            part["inferred"] = quoted;
+        }
+    }
+    Ok(())
+}
+
+fn prepare_proposal(request: &mut Value, inferred: &[String], generated_title: bool) -> Result<()> {
+    mark_proposal(request);
+    for field in inferred {
+        mark_inferred(request, field)?;
+    }
+    if generated_title {
+        let words = request["outcome"]["parts"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|p| p["quoted"].as_str().or_else(|| p["inferred"].as_str()))
+            .collect::<String>();
+        request["title"] = json!(outcome_title(&words));
+    }
+    Ok(())
+}
+
+fn proposal_lines(body: &Value, lines: &mut Vec<String>) {
+    if let Some(words) = body["proposed"]["words"].as_str() {
+        lines.push(format!(
+            "{words} · proposal v{} · {}",
+            display_value(&body["proposed"]["version"]),
+            display_value(&body["proposed"]["request"]["key"])
+        ));
+        if let Some(words) = body["proposed"]["not_started"].as_str() {
+            lines.push(words.into());
+        }
+    }
 }

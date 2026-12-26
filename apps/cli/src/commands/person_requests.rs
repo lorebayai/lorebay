@@ -271,7 +271,26 @@ async fn decline(
     let named = records::named(store, space, person_request, RecordKind::Request).await?;
     let store = &named.store;
     let (place, key, current) = placed(store, named.space.as_deref(), &named.item).await?;
-    decide_request(store, (&place, &key), "decline", input, current).await
+    let current = match current {
+        Some(current) => current,
+        None => place.read(&key).await?,
+    };
+    if current["target"]["kind"] == "goal" && current["kind"] == "proposal" {
+        let goal = current["target"]["id"]
+            .as_str()
+            .ok_or_else(|| Failure::local(CLI_USAGE, "The request names no goal."))?;
+        let RequestPlace::Space(space) = place else {
+            return Err(Failure::local(CLI_USAGE, "The goal has no space."));
+        };
+        let reason = input["text"].as_str().or_else(|| input["reason"].as_str());
+        return goals::decide_proposal(
+            (&space, goal),
+            current["id"].as_str(),
+            ("decline", current["version"].as_i64(), reason, None),
+        )
+        .await;
+    }
+    decide_request(store, (&place, &key), "decline", input, Some(current)).await
 }
 
 async fn confirm_asked(
@@ -1043,6 +1062,20 @@ async fn approve(
         Some(current) => current,
         None => place.read(&key).await?,
     };
+    if current["target"]["kind"] == "goal" && current["kind"] == "proposal" {
+        let goal = current["target"]["id"]
+            .as_str()
+            .ok_or_else(|| Failure::local(CLI_USAGE, "The request names no goal."))?;
+        let RequestPlace::Space(space) = place else {
+            return Err(Failure::local(CLI_USAGE, "The goal has no space."));
+        };
+        return goals::decide_proposal(
+            (&space, goal),
+            current["id"].as_str(),
+            ("approve", current["version"].as_i64(), None, None),
+        )
+        .await;
+    }
     if is_agent_join(&current) {
         return approve_agent_join(place.session(), current, no_wait).await;
     }

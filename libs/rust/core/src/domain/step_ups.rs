@@ -101,7 +101,8 @@ pub fn step_up_decisions(
         .proposals
         .iter()
         .flat_map(|proposal| proposal.decisions.iter())
-        .filter(|decision| decision.requires_step_up)
+        .chain(request.details.decisions.iter())
+        .filter(|decision| decision.requires_step_up || decision.operation == "approve_goal")
         .cloned()
         .map(|decision| StepUpDecision {
             decision,
