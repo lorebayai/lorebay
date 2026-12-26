@@ -732,6 +732,7 @@ impl Records {
                     .values()
                     .map(|member| record_scope(member.account_id)),
             )
+            .chain(self.agents.keys().map(|(_, id)| record_scope(*id)))
             .chain(cards.flat_map(|row| {
                 [
                     Some(tenant_scope(row.tenant_id)),

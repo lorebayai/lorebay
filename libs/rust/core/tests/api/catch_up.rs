@@ -3873,54 +3873,89 @@ async fn feed_goal_confirmation_keeps_claimed_evidence_attribution() {
         f.space().await;
         let goal = feed_goal(f, super::goals::input()).await;
         feed_finding(f, &goal.key, "C-1", GoalVerdict::Pass).await;
-        let state = f.state_with(Gates {
-            decision_pages: DecisionPages {
-                step_up: true,
-                ..Default::default()
-            },
-            ..Default::default()
-        });
-        let owner = Caller {
-            channel: Some(ActorChannel::Web),
-            person_sign_in_id: Some(Uuid::now_v7().to_string()),
-            ..f.person.clone()
+        let state = feed_confirm_claim(f, &goal.key).await;
+        let is_confirmation = |event: &Event| {
+            event.kind == "finding.added"
+                && event
+                    .actor
+                    .as_ref()
+                    .is_some_and(|actor| actor.agent_id.is_none())
         };
-        let goal = get_goal(&state, &owner, SPACE, &goal.key, None)
+        let confirmed = wait_for_events(&f.database, 1, is_confirmation)
             .await
             .unwrap()
-            .goal;
-        let request_id = goal.waiting[0].request.id;
-        let step_up = CreateStepUpInput {
-            request_id,
-            target: StepUpTarget::Goal,
-        };
-        state
-            .run_write(async |w| create_step_up(w, &owner, step_up).await)
-            .await
+            .into_iter()
+            .find(is_confirmation)
             .unwrap();
-        let input = GoalConfirm {
-            confirm: true,
-            revision: Some(goal.revision),
-            request: Some(request_id.to_string()),
-            passes: vec!["C-1".into()],
-            ..Default::default()
+        let consumer = change_index_consumer(Arc::new(Hints::default()), []);
+        apply_batch(
+            &f.runtime,
+            consumer.after_commit().unwrap(),
+            from_ref(&confirmed),
+        )
+        .await
+        .unwrap();
+        let filters = FeedFilters {
+            cards: Some(BTreeSet::from([confirmed.id])),
+            ..goal_filter(&goal.key)
         };
-        state
-            .run_write(async |w| confirm_goal(w, &owner, feed_goal_at(&goal.key), input).await)
-            .await
-            .unwrap();
-        index_goal_events(f, "finding.added", 2).await;
-        let page = read_feed(f, &state, goal_filter(&goal.key)).await;
-        let lines = flat_lines(&page.items[0].lines);
-        assert!(
-            lines.iter().any(|line| {
-                line.counts.contains_key("check_changed")
-                    && line.text.contains("checked this")
-                    && line.text.ends_with("research's evidence")
-            }),
-            "{lines:?}"
-        );
+        let page = read_feed(f, &state, filters.clone()).await;
+        let line = &page.items[0].lines[0];
+        assert_eq!(line.changes, [confirmed.id]);
+        assert_eq!(line.actor.as_ref().unwrap().kind, "person");
+        assert!(line.text.ends_with("research's evidence"), "{line:?}");
+        remove_feed_words(
+            f,
+            &confirmed,
+            ScopeKind::Record,
+            f.agent.agent_id().unwrap(),
+        )
+        .await;
+        let page = read_feed(f, &state, filters).await;
+        let line = &page.items[0].lines[0];
+        assert!(line.text.contains("checked this"), "{line:?}");
+        assert!(!line.text.contains("research"), "{line:?}");
     };
     with_postgres(scenario).await;
     with_sqlite(async |f, _| scenario(f).await).await;
+}
+
+async fn feed_confirm_claim(f: &Fixture, key: &str) -> LibraryState {
+    let state = f.state_with(Gates {
+        decision_pages: DecisionPages {
+            step_up: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+    let owner = Caller {
+        channel: Some(ActorChannel::Web),
+        person_sign_in_id: Some(Uuid::now_v7().to_string()),
+        ..f.person.clone()
+    };
+    let goal = get_goal(&state, &owner, SPACE, key, None)
+        .await
+        .unwrap()
+        .goal;
+    let request_id = goal.waiting[0].request.id;
+    let step_up = CreateStepUpInput {
+        request_id,
+        target: StepUpTarget::Goal,
+    };
+    state
+        .run_write(async |w| create_step_up(w, &owner, step_up).await)
+        .await
+        .unwrap();
+    let input = GoalConfirm {
+        confirm: true,
+        revision: Some(goal.revision),
+        request: Some(request_id.to_string()),
+        passes: vec!["C-1".into()],
+        ..Default::default()
+    };
+    state
+        .run_write(async |w| confirm_goal(w, &owner, feed_goal_at(key), input).await)
+        .await
+        .unwrap();
+    state
 }
