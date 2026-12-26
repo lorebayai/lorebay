@@ -241,6 +241,7 @@ export default withAreas(
     "ui.files",
     "ui.goals",
     "web.home",
+    "ui.homeWidgets",
     "web.knowledge",
     "requests",
     "ui.widgets",

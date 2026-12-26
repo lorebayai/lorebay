@@ -1,6 +1,6 @@
 use super::space_hold::EffectivePick;
 use sea_orm::{DatabaseTransaction, DbErr, TryIntoModel};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::slice;
 
 use chrono::{DateTime, Utc};
@@ -21,6 +21,7 @@ use super::goals::AchievementValues;
 use super::id::encode_task_id;
 use super::key::{KeyKind, format_key};
 use super::knowledge::readable_entries;
+use super::live::readable_live_tasks;
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::people::people_names;
 use super::request_decide::{decision_outcome, live_database_now, option_label};
@@ -51,8 +52,8 @@ use crate::repository::{
     TaskRepository, TaskResultRepository, TaskVerdictRepository, WaitingRequestRepository,
 };
 use crate::{
-    AgentVendorMark, CallTarget, Caller, GoalTextPart, HostTarget, LibrarySettings, LibraryState,
-    OperationHandle, VendorStrength,
+    ActorChannel, AgentVendorMark, CallTarget, Caller, GoalTextPart, HostTarget, LibrarySettings,
+    LibraryState, OperationHandle, VendorStrength,
 };
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -470,6 +471,10 @@ pub struct PersonRequestListItem {
     pub fold: Option<RequestFold>,
     pub agent_open_count: Option<i64>,
     pub task: Option<RequestTaskRef>,
+    /// The title of the source task when the reader may open it.
+    #[serde(skip)]
+    #[builder(default = None)]
+    pub source_task_title: Option<String>,
     pub id: String,
     pub key: Option<String>,
     pub short_link: Option<String>,
@@ -582,6 +587,7 @@ pub(super) enum RequestProjectionMode<'a> {
     /// A list read as the agent's sponsor, for this agent.
     AgentSummary(&'a Caller),
     Full,
+    Inbox,
     Summary,
 }
 
@@ -665,7 +671,45 @@ pub(super) async fn project_requests_at(
         caller,
         mode,
     };
-    rows.iter().map(|row| projection.parent(row)).collect()
+    project_parents((handle, state), reader, &projection, rows).await
+}
+
+async fn project_parents(
+    (handle, state): (OperationHandle<'_>, &LibraryState),
+    reader: Option<&Caller>,
+    projection: &RequestProjection<'_>,
+    rows: &[space_person_request::Model],
+) -> Result<Vec<PersonRequestListItem>, PersonRequestError> {
+    let candidates = projection
+        .tasks
+        .values()
+        .filter(|task| projection.can_read_space(task.space_id))
+        .cloned()
+        .collect::<Vec<_>>();
+    let readable = readable_live_tasks(state, handle.transaction(), reader, &candidates).await?;
+    let browser_title = reader.is_some_and(|reader| {
+        matches!(
+            projection.mode,
+            RequestProjectionMode::Inbox | RequestProjectionMode::Full
+        ) && !reader.is_agent()
+            && reader.channel == Some(ActorChannel::Web)
+    });
+    rows.iter()
+        .map(|row| {
+            let mut item = projection.parent(row)?;
+            let title = projection.source_task_title(row, &readable);
+            if let (Some(task), Some(target)) = (&item.task, &mut item.target)
+                && target.kind == "task"
+                && target.id == task.task_id
+            {
+                target.title = title.clone().unwrap_or_else(|| task.key.clone());
+            }
+            if browser_title {
+                item.source_task_title = title;
+            }
+            Ok(item)
+        })
+        .collect()
 }
 
 type RelayedRequests = (
@@ -935,6 +979,7 @@ impl RequestProjection<'_> {
             fold: None,
             agent_open_count: self.agent_open_count(row),
             task: self.task(row),
+            source_task_title: None,
             id: row.id.to_string(),
             key: row
                 .number
@@ -1063,6 +1108,18 @@ impl RequestProjection<'_> {
                 ),
                 state: task.state.clone(),
             })
+    }
+
+    fn source_task_title(
+        &self,
+        row: &space_person_request::Model,
+        readable: &HashSet<Uuid>,
+    ) -> Option<String> {
+        let task = self.tasks.get(&row.from_task_id?)?;
+        (!row.from_task_deleted
+            && row.space_id == Some(task.space_id)
+            && readable.contains(&task.id))
+        .then(|| task.title.clone())
     }
 
     fn parent_decisions(
