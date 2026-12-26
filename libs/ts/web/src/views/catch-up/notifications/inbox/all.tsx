@@ -290,32 +290,43 @@ export function ActivityRow({
           actor &&
           item.outcomeVerb &&
           item.noteKind === "resolved"
-        ? verdict
-          ? ""
-          : t("web.catchUp.inbox.requestResolvedNote", {
-              actor: `\u2068${actor}\u2069`,
-              verb: verbSelectKey(item.outcomeVerb),
-            })
+        ? t("web.catchUp.inbox.requestResolvedNote", {
+            actor: `\u2068${actor}\u2069`,
+            verb: verbSelectKey(item.outcomeVerb),
+          })
         : taskActivity || item.note;
   const subline = [
-    ...(taskRequest ? taskRequestParts(t, item, actor) : note.split(" · ")),
+    ...(taskRequest
+      ? taskRequestParts(t, item, actor)
+      : verdict
+        ? [
+            verdict.decision,
+            verdict.reason,
+            item.after,
+            ...(!item.noteKind &&
+            item.note !== actor &&
+            item.note !== item.actor
+              ? item.note.split(" · ")
+              : []),
+          ]
+        : note.split(" · ")),
     otherSpace,
   ].filter(Boolean);
   const shownState = item.waiting
     ? t("web.catchUp.inbox.waitingOnYou")
-    : verdict
-      ? [verdict.decision, verdict.reason].filter(Boolean).join(" · ")
-      : item.outcomeState
-        ? item.outcomeState.answer
-          ? t("web.catchUp.inbox.outcomePair", {
-              verb: verbLabel(t, item.outcomeState.verb),
-              answer: item.outcomeState.answer,
-            })
-          : verbLabel(t, item.outcomeState.verb)
-        : item.state;
-  const rowState = taskRequest && item.receipt ? undefined : shownState;
+    : item.outcomeState
+      ? item.outcomeState.answer
+        ? t("web.catchUp.inbox.outcomePair", {
+            verb: verbLabel(t, item.outcomeState.verb),
+            answer: item.outcomeState.answer,
+          })
+        : verbLabel(t, item.outcomeState.verb)
+      : item.state;
+  const rowState =
+    (taskRequest && item.receipt) || verdict ? undefined : shownState;
   const heading =
     taskTitle || (item.title ?? item.text ?? capital(requestObject(t, item)));
+  const undoName = item.request?.question.trim() || heading.trim();
   const hasContext = Boolean(subline.length || rowState);
   const words = (
     <VisuallyHidden>
@@ -324,10 +335,14 @@ export function ActivityRow({
         <>
           <bdi>{taskTitle}</bdi> ·{" "}
         </>
+      ) : verdict ? (
+        <>
+          <bdi>{isolateValues(heading)}</bdi> ·{" "}
+        </>
       ) : (
         item.title && item.text && `${item.title} · `
       )}
-      {taskRequest ? (
+      {taskRequest || verdict ? (
         <DotValues values={subline} leads />
       ) : (
         <>
@@ -430,8 +445,8 @@ export function ActivityRow({
           variant="ghost"
           size="sm"
           aria-label={
-            heading.trim()
-              ? t("web.catchUp.inbox.undoItem", { item: heading })
+            undoName
+              ? t("web.catchUp.inbox.undoItem", { item: undoName })
               : t("web.catchUp.inbox.undo")
           }
           onClick={undo}

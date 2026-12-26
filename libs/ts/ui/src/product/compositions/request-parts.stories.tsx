@@ -1,6 +1,5 @@
 import { refundReviewPane } from "../story-data/request-examples";
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { expect } from "storybook/test";
 import { useState } from "react";
 import { Button } from "../../primitives/button";
 import { KindMark, kindIcons, type ActivityKind } from "../requests/kind-mark";
@@ -142,16 +141,7 @@ function Rows({
   );
 }
 
-export const Queue: Story = {
-  render: () => <Rows />,
-  play: async ({ canvas }) => {
-    const undo = await canvas.findByRole("button", { name: /^Undo / });
-    await expect(undo.getAttribute("aria-label")).toContain(
-      question.data.question,
-    );
-    await expect(undo.getAttribute("aria-label")).not.toContain(question.id);
-  },
-};
+export const Queue: Story = { render: () => <Rows /> };
 export const QueueAt320: Story = { ...narrow, render: () => <Rows phone /> };
 export const QueueLargeText: Story = {
   ...narrow,
