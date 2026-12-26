@@ -78,7 +78,7 @@ async function inboxPage(query: Search) {
       readLinkedRequest(
         namespace.id,
         addressed,
-        namespace.permissions.includes("read_content"),
+        namespace.permissions.has("read_content"),
       ),
       readFrameProjection(),
       readFrameTimeZone(),
