@@ -31,6 +31,8 @@ pub(super) enum DeletedRecord {
 pub(super) enum DeletedOfferOutcome {
     Settled {
         request_id: Uuid,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hold_id: Option<Uuid>,
         holder_person_id: Uuid,
         option_id: Option<Uuid>,
         decided_at_millis: i64,

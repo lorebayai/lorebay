@@ -1304,11 +1304,12 @@ pub(super) async fn replay_task_deletion(
     if task.is_some_and(|task| {
         task.tenant_id == deletion.tenant_id && task.space_id == deletion.space_id
     }) {
+        let app_at = stored_time(deletion.at_millis)?.to_utc();
         let compare_at = stored_time(deletion.db_at_millis.unwrap_or(deletion.at_millis))?.to_utc();
         replay_end_offers(
             tx,
             (deletion.tenant_id, deletion.id),
-            compare_at,
+            (app_at, compare_at),
             &deletion.offers,
         )
         .await

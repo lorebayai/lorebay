@@ -872,9 +872,10 @@ pub(super) async fn batch_matches_claim(
                     .claimed_at
                     .is_none_or(|claimed| parent.created_at >= claimed)
         }
-        // After a task ends, each agent keeps its own batch from the current attempt;
-        // the caller check above prevents another agent from appending to it.
-        "done" | "failed" | "canceled" => {
+        // After a task finishes Done (which cannot be put down), each agent keeps its own batch
+        // from the current attempt; the caller check above prevents another agent from appending.
+        // Canceled and Failed tasks never reopen or reuse an open batch slot across a put-down.
+        "done" => {
             parent.requester_agent_id.is_some()
                 && task
                     .claimed_at
