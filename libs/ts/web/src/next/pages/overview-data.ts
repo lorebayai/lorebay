@@ -3,11 +3,13 @@ import type { LatestResult } from "@lorebay/ui/latest-results";
 import type { Translate } from "@lorebay/ui/messages";
 import type { PinnedRecord } from "@lorebay/ui/pinned";
 import type { SinceYouLookedCounts } from "@lorebay/ui/since-you-looked";
+import type { HomeGoal } from "@lorebay/ui/widget-content";
 import { formats } from "@lorebay/ui/format";
 import "server-only";
 
 import { getSpaceUnseenCounts, listFeed } from "../../api/catch-up";
 import { listNamespaceResults } from "../../api/files";
+import { listSpaceGoals } from "../../api/objects";
 import { listSpacePins } from "../../api/pins";
 import { listSpaceRequestRows } from "../../api/requests";
 import {
@@ -83,6 +85,52 @@ async function walk<Item>(
     cursor = answer.next_cursor ?? undefined;
   } while (cursor);
   return items;
+}
+
+const goalHealthStates = {
+  off_track: "off",
+  blocked_goal: "blocked",
+  at_risk: "risk",
+  update_missing: "missing",
+  on_track: "on",
+  proposed: "proposed",
+} as const;
+
+async function readGoals(context: OverviewContext): Promise<HomeGoal[]> {
+  const { namespaceId, space } = context;
+  // A summary has no due date, so the server's order is the only deadline order.
+  const rows = await walk((cursor) =>
+    call(listSpaceGoals, {
+      namespace: namespaceId,
+      space: space.id,
+      order: "deadline",
+      limit: 100,
+      cursor,
+    }),
+  );
+  return rows.map((item) => {
+    const finished = item.state === "achieved" || item.state === "dropped";
+    const state =
+      finished || item.state === "proposed"
+        ? item.state
+        : item.health.health
+          ? goalHealthStates[item.health.health]
+          : "unrated";
+    return {
+      id: item.id,
+      key: item.key,
+      name: item.title,
+      space: space.id,
+      owner: item.owner.name,
+      ownerId: item.owner.id,
+      state,
+      reason: finished
+        ? (item.finished?.words ?? item.health.reason)
+        : item.health.reason,
+      passed: item.checks_passed.passed,
+      total: item.checks_passed.total,
+    };
+  });
 }
 
 async function readWaiting(context: OverviewContext) {
@@ -451,6 +499,7 @@ async function readPins(context: OverviewContext) {
 
 const sources = {
   feed: readActivity,
+  goals: readGoals,
   members: readMembers,
   pins: readPins,
   results: readResults,

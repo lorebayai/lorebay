@@ -219,6 +219,7 @@ export default withAreas(
   [
     "agents",
     "ui.files",
+    "ui.homeWidgets",
     "goals",
     "web.knowledge",
     "requests",

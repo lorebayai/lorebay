@@ -40,6 +40,68 @@ export const getSpace = {
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
 
+const checksPassed = z.string().transform((value, ctx) => {
+  const match = /^Checks (\d+) of (\d+)$/u.exec(value);
+  if (!match) {
+    ctx.addIssue({
+      code: "custom",
+      message: "Expected Checks <passed> of <total>",
+    });
+    return z.NEVER;
+  }
+  const passed = Number(match[1]);
+  const total = Number(match[2]);
+  if (passed > total) {
+    ctx.addIssue({
+      code: "custom",
+      message: "Passed checks exceed total",
+    });
+    return z.NEVER;
+  }
+  return { passed, total };
+});
+
+export const listSpaceGoals = {
+  method: "GET",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/goals",
+  input: scope.extend({
+    view: z
+      .enum(["active", "waiting", "mine", "repeating", "finished"])
+      .optional(),
+    order: z.enum(["health", "deadline"]).optional(),
+    limit: z.number().int().min(1).max(100).optional(),
+    cursor: z.string().optional(),
+  }),
+  answer: z.object({
+    items: z.array(
+      keyed.extend({
+        id: z.uuid(),
+        title: z.string(),
+        state: z.enum(["proposed", "active", "achieved", "dropped"]),
+        owner: z.object({ id: z.uuid(), name: z.string() }),
+        health: z.object({
+          health: z
+            .enum([
+              "at_risk",
+              "blocked_goal",
+              "off_track",
+              "on_track",
+              "proposed",
+              "update_missing",
+            ])
+            .nullable(),
+          reason: z.string(),
+        }),
+        checks_passed: checksPassed,
+        finished: z.object({ words: z.string() }).nullable(),
+      }),
+    ),
+    next_cursor: z.string().nullable(),
+  }),
+  surface: "web_api",
+  caller: "web_session",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
 export const getGoal = {
   method: "GET",
   path: "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}",

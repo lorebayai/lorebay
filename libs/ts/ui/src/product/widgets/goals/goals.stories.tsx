@@ -57,3 +57,60 @@ export const SpaceOverviewOnPhone: Story = {
   render: () => <OverviewGoals phone />,
   globals: { viewport: { value: "phone", isRotated: false } },
 };
+
+function OverviewGoalsAggregate({
+  finishedOnly = false,
+  phone = false,
+}: {
+  finishedOnly?: boolean;
+  phone?: boolean;
+}) {
+  const rows = finishedOnly
+    ? world.goals.filter((goal) => goal.state === "achieved")
+    : world.goals.map((goal) => ({
+        ...goal,
+        checks: undefined,
+        total: goal.key === "G-2" ? 0 : goal.total,
+        passed: goal.key === "G-2" ? 0 : goal.passed,
+      }));
+  return (
+    <main>
+      <h1>Goals</h1>
+      <HomeGoals
+        variant="check-progress"
+        detail={!phone}
+        phone={phone}
+        limit={phone ? 1 : 8}
+        day="2026-11-25"
+        spaces={world.spaces.map(({ id, name }) => ({
+          id,
+          name,
+          href: `/${world.org.slug}/${id}`,
+        }))}
+        goals={rows.map((goal) => ({
+          id: goal.id,
+          key: goal.key,
+          name: goal.name,
+          space: goal.space,
+          state: goal.state,
+          owner: goal.owner,
+          ownerId: goal.ownerId,
+          passed: goal.passed,
+          total: goal.total,
+          reason: "reason" in goal ? goal.reason : undefined,
+        }))}
+      />
+    </main>
+  );
+}
+
+export const AggregateChecks: Story = {
+  render: () => <OverviewGoalsAggregate />,
+};
+export const AggregateChecksOnPhone: Story = {
+  render: () => <OverviewGoalsAggregate phone />,
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+export const FinishedOnly: Story = {
+  render: () => <OverviewGoalsAggregate finishedOnly />,
+};

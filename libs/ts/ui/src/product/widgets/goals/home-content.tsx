@@ -16,6 +16,7 @@ import {
 } from "@lorebay/ui/widget-content";
 import { useState, type ReactNode } from "react";
 import type { Translate } from "../../../../messages";
+import { resolveStatusLabel } from "../../shared/status-label/status-label";
 import css from "../widget-content/records.module.css";
 
 type CheckState = CheckPipState;
@@ -176,19 +177,31 @@ export function HomeGoals({
       data-variant={variant}
     >
       {visibleGoals.map((goal) => {
-        const word = words[goal.state] ?? words.on ?? goal.state;
+        const statusWord =
+          goal.state === "dropped"
+            ? resolveStatusLabel(t, { object: "goal", state: "dropped" })?.label
+            : undefined;
+        const word =
+          goal.state === "unrated"
+            ? undefined
+            : (words[goal.state] ?? statusWord ?? goal.state);
         const href = `${spaces.find(({ id }) => id === goal.space)?.href ?? "/spaces"}/goals/${goal.key}`;
-        const states = checkStates(goal);
-        const passed = states.filter((state) => state === "passed").length;
-        const checksLabel = format.list(
-          states.map((state, index) =>
-            t("ui.homeWidgets.homeGoals.checkState", {
-              number: index + 1,
-              state: pipWord(t, state),
-            }),
-          ),
-          "comma",
-        );
+        const states = goal.checks ? checkStates(goal) : undefined;
+        const passed = states
+          ? states.filter((state) => state === "passed").length
+          : goal.passed;
+        const total = states ? states.length : goal.total;
+        const checksLabel = states
+          ? format.list(
+              states.map((state, index) =>
+                t("ui.homeWidgets.homeGoals.checkState", {
+                  number: index + 1,
+                  state: pipWord(t, state),
+                }),
+              ),
+              "comma",
+            )
+          : "";
         const pending = requests.find(
           ({ target }) => target.objectKey === goal.key,
         );
@@ -201,6 +214,8 @@ export function HomeGoals({
               t("ui.homeWidgets.homeGoals.noReport"),
           }),
         );
+        const showWord = variant === "check-progress" && Boolean(word);
+        const showChecks = total > 0;
         const body = (
           <>
             {variant === "check-progress" && !phone && goal.owner && (
@@ -211,21 +226,23 @@ export function HomeGoals({
             <span className={css.goalText}>
               <strong dir="auto">{goal.name}</strong>
               <span className={css.goalFacts}>
-                {variant !== "check-progress" && (
+                {variant !== "check-progress" && word && (
                   <DotWord state={goal.state}>{word}</DotWord>
                 )}
                 {variant !== "check-progress" && (
                   <DateLeft due={goal.due} day={day} />
                 )}
-                {detail && goal.reason && <span dir="auto">{goal.reason}</span>}
+                {(detail || variant === "check-progress") && goal.reason && (
+                  <span dir="auto">{goal.reason}</span>
+                )}
               </span>
             </span>
-            {(states.length > 0 || weeks?.length) && (
+            {(showWord || showChecks || weeks?.length) && (
               <span className={css.goalFigures}>
-                {variant === "check-progress" && (
+                {showWord && word && (
                   <DotWord state={goal.state}>{word}</DotWord>
                 )}
-                {states.length > 0 && (
+                {showChecks && (
                   <span
                     className={css.checkFigure}
                     role="img"
@@ -233,32 +250,34 @@ export function HomeGoals({
                       "ui.homeWidgets.homeGoals.checksPassedSummary",
                       {
                         passed,
-                        total: states.length,
+                        total,
                         checks: checksLabel,
                       },
-                    )}
-                    title={checksLabel}
+                    ).trim()}
+                    title={checksLabel || undefined}
                   >
                     <span>
                       <bdi>
                         {t("ui.homeWidgets.homeGoals.checksFraction", {
                           passed,
-                          total: states.length,
+                          total,
                         })}
                       </bdi>
                     </span>
-                    <CheckPipsTrack
-                      variant="pips"
-                      name={t("ui.homeWidgets.homeGoals.checksLabel")}
-                      items={states.map((state, index) => ({
-                        key: String(index + 1),
-                        label: t("ui.homeWidgets.homeGoals.checkState", {
-                          number: index + 1,
-                          state: pipWord(t, state),
-                        }),
-                        state,
-                      }))}
-                    />
+                    {states && (
+                      <CheckPipsTrack
+                        variant="pips"
+                        name={t("ui.homeWidgets.homeGoals.checksLabel")}
+                        items={states.map((state, index) => ({
+                          key: String(index + 1),
+                          label: t("ui.homeWidgets.homeGoals.checkState", {
+                            number: index + 1,
+                            state: pipWord(t, state),
+                          }),
+                          state,
+                        }))}
+                      />
+                    )}
                   </span>
                 )}
                 {weeks && historyWords && (
@@ -289,16 +308,15 @@ export function HomeGoals({
             type="button"
             className={css.goalRow}
             onClick={() => {
-              onOpen(
-                goal.name,
-                goal.reason
+              const summary = word
+                ? goal.reason
                   ? t("ui.homeWidgets.homeGoals.openSummary", {
                       state: word,
                       reason: goal.reason,
                     })
-                  : word,
-                href,
-              );
+                  : word
+                : goal.reason;
+              onOpen(goal.name, summary, href);
             }}
           >
             {body}
@@ -307,7 +325,7 @@ export function HomeGoals({
           <div className={css.goalRow}>{body}</div>
         );
         return (
-          <li key={goal.key} data-goal-key={goal.key}>
+          <li key={goal.id ?? goal.key} data-goal-key={goal.key}>
             {historyWords && onOpen ? (
               <Tooltip>
                 {control}
