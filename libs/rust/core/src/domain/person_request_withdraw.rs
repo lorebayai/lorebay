@@ -453,12 +453,18 @@ pub(super) async fn withdrawn_error(
         .unwrap_or(&request.details.requested_by);
     let at = at.ok_or_else(|| anyhow::anyhow!("Withdrawn request has no time"))?;
     let task_key = request.details.task.as_ref().map(|task| task.key.as_str());
-    let detail = withdrawn_receipt(parent, task_key, (actor, at.with_timezone(&Utc)));
+    let detail = withdrawn_receipt(
+        parent,
+        write.handle().catalogs(),
+        task_key,
+        (actor, at.with_timezone(&Utc)),
+    );
     Ok(PersonRequestError::Withdrawn(detail))
 }
 
 fn withdrawn_receipt(
     parent: &request::Model,
+    catalogs: &lorebay_messages::Catalogs,
     task_key: Option<&str>,
     (actor, at): (&str, DateTime<Utc>),
 ) -> Message {
@@ -487,7 +493,7 @@ fn withdrawn_receipt(
             task = Value::Text(task.to_owned())
         );
     }
-    if let Some(reason) = withdrawal_reason(parent, task_key) {
+    if let Some(reason) = withdrawal_reason(parent, catalogs, task_key) {
         message!(
             messages,
             "request-already-withdrawn-reason",

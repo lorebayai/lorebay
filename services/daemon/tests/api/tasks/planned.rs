@@ -258,6 +258,14 @@ async fn assert_canceled_parent_children(
     let canceled_child = read(server, person, c_key).await;
     assert_eq!(canceled_child["state"], "canceled");
     assert_eq!(
+        canceled_child["state_reason_code"],
+        "work_end.task_canceled"
+    );
+    assert_eq!(
+        canceled_child["state_reason_values"],
+        json!({"task":parent["key"]})
+    );
+    assert_eq!(
         canceled_child["state_reason"],
         format!("not needed: {p_key} was canceled")
     );

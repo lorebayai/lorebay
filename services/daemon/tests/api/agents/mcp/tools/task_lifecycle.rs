@@ -92,6 +92,8 @@ async fn ending_tools_require_one_line_reason_before_stopping() {
         json!({
             "reason": "password=[secret removed by Lorebay]",
             "source": "agent",
+            "reason_code": null,
+            "reason_values": null,
             "tried": "password=[secret removed by Lorebay]",
             "needs": Value::Null,
             "next": Value::Null
@@ -462,12 +464,14 @@ fn assert_ending_record(task: &Value, state: &str) {
             assert_eq!(
                 task["failure"],
                 json!({
-                    "reason": "Work stopped",
-                    "source": "agent",
-                    "tried": Value::Null,
-                    "needs": Value::Null,
-                    "next": Value::Null
-                })
+                        "reason": "Work stopped",
+                        "source": "agent",
+                "reason_code": null,
+                "reason_values": null,
+                        "tried": Value::Null,
+                        "needs": Value::Null,
+                        "next": Value::Null
+                    })
             );
             assert!(task["result"].is_null());
             assert_eq!(task["result_version"], 0);

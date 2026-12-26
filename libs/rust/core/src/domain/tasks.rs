@@ -1,6 +1,7 @@
 use super::request_decide::{end_offers, live_database_now, replay_end_offers};
 use super::space_hold::HoldEpisodes;
 use super::task_leases::{task_claim, task_episodes, waiting_silent_flag};
+use crate::StoredReason;
 use std::time::{Duration, SystemTime};
 
 use std::collections::{HashMap, HashSet};
@@ -381,6 +382,8 @@ pub struct Task {
     pub agent_id: Option<String>,
     pub holder: Option<String>,
     pub state_reason: Option<String>,
+    pub state_reason_code: Option<String>,
+    pub state_reason_values: Option<serde_json::Value>,
     pub state_changed_by: Option<String>,
     pub state_changed_agent_id: Option<String>,
     pub state_changed_at: i64,
@@ -554,9 +557,10 @@ impl Task {
             lapses_at: wire_time(at),
             lapsed: task.claim_lapsed_at.is_some(),
         });
-        let failure = stored_failure(&task);
+        let failure = stored_failure(&task, &settings.catalogs);
         let cancel_reason = stored_cancellation(&task, cancel_of)?;
-        let state_reason = visible_state_reason(task.state_reason, cancel_reason.as_ref());
+        let (state_reason, state_reason_code, state_reason_values) =
+            visible_state_reason(&task, &settings.catalogs, cancel_reason.as_ref());
         let attempt = if task.state == "done" {
             task.result_version
         } else {
@@ -590,6 +594,8 @@ impl Task {
             .planner_agent_name(None)
             .state_changed_agent_name(None)
             .state_reason(state_reason)
+            .state_reason_code(state_reason_code)
+            .state_reason_values(state_reason_values)
             .state_changed_by(task.state_changed_by.map(|id| id.to_string()))
             .state_changed_agent_id(task.state_changed_agent_id.map(|id| id.to_string()))
             .state_changed_at(wire_time(task.state_changed_at))
@@ -611,15 +617,20 @@ impl Task {
 }
 
 fn visible_state_reason(
-    stored: Option<String>,
+    task: &task::Model,
+    catalogs: &lorebay_messages::Catalogs,
     cancel_reason: Option<&TaskCancellation>,
-) -> Option<String> {
-    match cancel_reason {
+) -> (Option<String>, Option<String>, Option<serde_json::Value>) {
+    let (words, values) = match cancel_reason {
         Some(reason) if reason.code == TaskCancelCode::Duplicate && reason.of.is_none() => {
-            Some("duplicate".to_owned())
+            (Some("duplicate".to_owned()), Some(serde_json::json!({})))
         }
-        _ => stored,
-    }
+        _ => (
+            StoredReason::task(task).map(|reason| reason.message(catalogs).english()),
+            task.state_reason_values.clone(),
+        ),
+    };
+    (words, task.state_reason_code.clone(), values)
 }
 
 /// The state reason a read would show this caller, which hides a duplicate of a task they can't read.
@@ -631,10 +642,7 @@ pub(super) async fn readable_state_reason(
     let parents = parents_for((state, Some(caller)), handle, from_ref(task)).await?;
     let cancel_of = task.cancel_of.and_then(|id| parents.get(&id).cloned());
     let cancel_reason = stored_cancellation(task, cancel_of)?;
-    Ok(visible_state_reason(
-        task.state_reason.clone(),
-        cancel_reason.as_ref(),
-    ))
+    Ok(visible_state_reason(task, handle.catalogs(), cancel_reason.as_ref()).0)
 }
 
 fn stored_checkpoint(
@@ -647,9 +655,16 @@ fn stored_checkpoint(
     })
 }
 
-fn stored_failure(task: &task::Model) -> Option<TaskFailure> {
+fn stored_failure(
+    task: &task::Model,
+    catalogs: &lorebay_messages::Catalogs,
+) -> Option<TaskFailure> {
     (task.state == "failed").then(|| TaskFailure {
-        reason: task.state_reason.clone().unwrap_or_default(),
+        reason: StoredReason::task(task)
+            .map(|reason| reason.message(catalogs).english())
+            .unwrap_or_default(),
+        reason_code: task.state_reason_code.clone(),
+        reason_values: task.state_reason_values.clone(),
         source: if task.state_changed_agent_id.is_some() {
             TaskFailureSource::Agent
         } else {
@@ -861,6 +876,8 @@ pub struct TaskSummary {
     pub agent_id: Option<String>,
     pub holder: Option<String>,
     pub state_reason: Option<String>,
+    pub state_reason_code: Option<String>,
+    pub state_reason_values: Option<serde_json::Value>,
     pub state_changed_at: i64,
     pub planner: Option<String>,
     pub planner_agent_id: Option<String>,
@@ -902,6 +919,8 @@ impl From<Task> for TaskSummary {
             holder_id: task.holder_id,
             holder: task.holder,
             state_reason: task.state_reason,
+            state_reason_code: task.state_reason_code,
+            state_reason_values: task.state_reason_values,
             state_changed_at: task.state_changed_at,
             planner: task.planner,
             planner_agent_id: task.planner_agent_id.map(|id| id.to_string()),
@@ -942,6 +961,8 @@ impl Serialize for NamespaceTaskSummary {
         row.serialize_entry("agent_id", &task.agent_id)?;
         row.serialize_entry("holder", &task.holder)?;
         row.serialize_entry("state_reason", &task.state_reason)?;
+        row.serialize_entry("state_reason_code", &task.state_reason_code)?;
+        row.serialize_entry("state_reason_values", &task.state_reason_values)?;
         row.serialize_entry("planner", &task.planner)?;
         row.serialize_entry("planner_agent_id", &task.planner_agent_id)?;
         row.serialize_entry("last_activity_at", &task.last_activity_at)?;
@@ -1643,7 +1664,6 @@ impl<'a> TaskCreation<'a> {
             parent_id: Set(self.parent().map(|parent| parent.id)),
             planner_person_id: Set(planned.then_some(require_stored_id(&caller.person_id)?)),
             planner_agent_id: Set(planned.then(|| caller.agent_id()).flatten()),
-            state_reason: Set(None),
             state_changed_by: Set(Some(require_stored_id(&caller.person_id)?)),
             state_changed_agent_id: Set(caller.agent_id()),
             state_changed_at: Set(stored_time(now)?),
@@ -1670,6 +1690,7 @@ impl<'a> TaskCreation<'a> {
             started_at: Set((!planned).then_some(stored_time(now)?)),
             ended_at: Set(None),
             last_activity_at: Set(stored_time(now)?),
+            ..Default::default()
         })
     }
 

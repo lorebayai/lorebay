@@ -10,6 +10,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::{DepartureSpaces, agent_active_spaces, reader_active_spaces};
+use crate::StoredReason;
 use crate::entity::space_goal_pursuit::{ActiveModel, Column, Entity, Model};
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -54,6 +55,8 @@ impl<C: ConnectionTrait> GoalPursuitRepository<'_, C> {
         let mut active = row.into_active_model();
         active.ended_at = sea_orm::Set(None);
         active.end_reason = sea_orm::Set(None);
+        active.end_reason_code = sea_orm::Set(None);
+        active.end_reason_values = sea_orm::Set(None);
         active.updated_at = sea_orm::Set(at);
         active.update(self.connection).await
     }
@@ -151,22 +154,38 @@ impl<C: ConnectionTrait> GoalPursuitRepository<'_, C> {
     /// Ends the given pursuits, each group with its reason.
     pub async fn end(
         &self,
-        reasons: &BTreeMap<&str, Vec<Uuid>>,
+        reasons: &BTreeMap<&StoredReason, Vec<Uuid>>,
         at: DateTimeWithTimeZone,
     ) -> Result<(), DbErr> {
         if reasons.is_empty() {
             return Ok(());
         }
-        Entity::update_many()
-            .col_expr(
-                Column::EndReason,
-                super::grouped_reason(Column::Id, Column::EndReason, reasons),
-            )
-            .col_expr(Column::EndedAt, Expr::value(at))
-            .col_expr(Column::UpdatedAt, Expr::value(at))
-            .filter(Column::Id.is_in(reasons.values().flatten().copied()))
-            .exec(self.connection)
-            .await?;
+        for batch in super::reason_batches(reasons) {
+            Entity::update_many()
+                .col_expr(
+                    Column::EndReason,
+                    super::grouped_reason(Column::Id, Column::EndReason, &batch, |reason| {
+                        reason.columns().0.into()
+                    }),
+                )
+                .col_expr(
+                    Column::EndReasonCode,
+                    super::grouped_reason(Column::Id, Column::EndReasonCode, &batch, |reason| {
+                        reason.columns().1.into()
+                    }),
+                )
+                .col_expr(
+                    Column::EndReasonValues,
+                    super::grouped_reason(Column::Id, Column::EndReasonValues, &batch, |reason| {
+                        reason.columns().2.into()
+                    }),
+                )
+                .col_expr(Column::EndedAt, Expr::value(at))
+                .col_expr(Column::UpdatedAt, Expr::value(at))
+                .filter(Column::Id.is_in(batch.values().flatten().copied()))
+                .exec(self.connection)
+                .await?;
+        }
         Ok(())
     }
 }

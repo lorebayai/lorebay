@@ -1,3 +1,4 @@
+use lorebay_core::StoredReason;
 use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
@@ -516,7 +517,7 @@ async fn disconnect(fixture: &Fixture, agent: &Caller) -> anyhow::Result<()> {
         agent_id: agent.agent()?.into(),
         space_id: None,
         cause: "agent_disconnected".into(),
-        reason: "Disconnected".into(),
+        reason: StoredReason::Words("Disconnected".into()),
         actor_id: None,
         now: lorebay_types::now_millis()?,
         membership: AgentMembershipEffect::Remove,

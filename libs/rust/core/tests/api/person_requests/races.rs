@@ -1,3 +1,4 @@
+use lorebay_core::StoredReason;
 use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
@@ -1933,7 +1934,7 @@ async fn reopened_departure(
             agent_id: sub.harbor.agent().unwrap().into(),
             space_id: None,
             cause: "agent_disconnected".into(),
-            reason: "Harbor disconnected".into(),
+            reason: StoredReason::Words("Harbor disconnected".into()),
             actor_id: None,
             now: lorebay_types::now_millis()?,
             membership: AgentMembershipEffect::Remove,

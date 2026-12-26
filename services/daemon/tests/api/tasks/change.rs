@@ -162,6 +162,8 @@ async fn assert_failed_ending(server: &Server, agent: &Value) -> Value {
         failed["failure"],
         json!({
             "reason":"Blocked on credentials",
+            "reason_code":null,
+            "reason_values":null,
             "source":"agent",
             "tried":"Checked workspace env",
             "needs":"API token",

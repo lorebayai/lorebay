@@ -4262,7 +4262,7 @@ async fn removed_membership_refuses_rename(
                         agent_id: agent.into(),
                         space_id: Some(prompt.space.id.clone()),
                         cause: "agent_removed".into(),
-                        reason: "disconnected by alice".into(),
+                        reason: lorebay_core::agent_work_reason("alice", None),
                         actor_id: Some(owner.person_id.clone()),
                         now: lorebay_types::now_millis()?,
                         membership: lorebay_core::AgentMembershipEffect::Remove,

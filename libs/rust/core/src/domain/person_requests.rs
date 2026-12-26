@@ -1093,6 +1093,8 @@ pub(super) fn new_parent(
         opened_for_join: false,
         cause: None,
         reason: None,
+        reason_code: None,
+        reason_values: None,
         decided_by: None,
         decided_at: None,
         created_at: stored_time(now)?,

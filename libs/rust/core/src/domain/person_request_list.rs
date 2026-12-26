@@ -1,4 +1,5 @@
 use super::space_hold::EffectivePick;
+use crate::StoredReason;
 use sea_orm::{DatabaseTransaction, DbErr, TryIntoModel};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::slice;
@@ -453,6 +454,8 @@ pub enum RequestAsker {
 pub struct PersonRequestListItem {
     pub cause: Option<String>,
     pub reason: Option<String>,
+    pub reason_code: Option<String>,
+    pub reason_values: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent_join: Option<crate::AgentAdmission>,
     pub decisions: Vec<RequestDecision>,
@@ -949,11 +952,13 @@ impl RequestProjection<'_> {
         row: &space_person_request::Model,
     ) -> Result<Option<String>, PersonRequestError> {
         if row.reason.is_some()
+            || row.reason_code.is_some()
             || row.take_option_id.is_none()
             || row.status != "withdrawn"
             || row.cause.as_deref() != Some("not_me")
         {
-            return Ok(row.reason.clone());
+            return Ok(StoredReason::request(row)
+                .map(|reason| reason.message(&self.settings.catalogs).english()));
         }
         let holder = row
             .decided_by
@@ -981,6 +986,8 @@ impl RequestProjection<'_> {
         Ok(PersonRequestListItem {
             cause: row.cause.clone(),
             reason: self.effective_reason(row)?,
+            reason_code: row.reason_code.clone(),
+            reason_values: row.reason_values.clone(),
             agent_join: admission,
             decisions: self.parent_decisions(row, may_decide, &proposals),
             words: self.request_words(row)?,

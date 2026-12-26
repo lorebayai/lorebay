@@ -1,3 +1,4 @@
+use lorebay_core::StoredReason;
 mod backup_restore;
 mod propose_knowledge;
 
@@ -1145,7 +1146,8 @@ async fn assert_departure_previews(fix: &Fixture, h: &Harness, rev: &str) {
     let tx = fix.database.begin().await.unwrap();
     let bid = bot.agent.unwrap().id;
     let b = AgentDepartureInput::builder().agent_id(bid).space_id(None);
-    let b = b.cause("agent_removed").reason("check").actor_id(None);
+    let reason = StoredReason::Words("check".into());
+    let b = b.cause("agent_removed").reason(reason).actor_id(None);
     let inp = b.now(0).membership(AgentMembershipEffect::Remove).build();
     let prev = preview_agent_departure(&tx, &p.tenant_id, &inp)
         .await

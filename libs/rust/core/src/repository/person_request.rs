@@ -26,6 +26,7 @@ use super::request_hold::{
     held_not_me_by, held_void_scope,
 };
 use super::space::addressable_space;
+use crate::StoredReason;
 use crate::domain::key::ItemRef;
 use crate::domain::stored::{stored_id, stored_time};
 use crate::entity::space_person_request::{ActiveModel, Column, Entity, Model};
@@ -629,7 +630,12 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         at: i64,
         (cause, reason): (&str, Option<&str>),
     ) -> Result<(), DbErr> {
-        Self::withdraw_query(actor, at, cause, Expr::value(reason))?
+        let reason = [
+            Expr::value(reason),
+            Expr::value(Option::<String>::None),
+            Expr::value(Option::<serde_json::Value>::None),
+        ];
+        Self::withdraw_query(actor, at, cause, reason)?
             .filter(Column::Id.is_in(ids.iter().copied()))
             .exec(self.connection)
             .await?;
@@ -638,7 +644,7 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
 
     pub async fn withdraw_with_reasons(
         &self,
-        reasons: &BTreeMap<&str, Vec<Uuid>>,
+        reasons: &BTreeMap<&StoredReason, Vec<Uuid>>,
         actor: Option<Uuid>,
         at: i64,
         cause: &str,
@@ -646,11 +652,23 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         if reasons.is_empty() {
             return Ok(());
         }
-        let reason = super::grouped_reason(Column::Id, Column::Reason, reasons);
-        Self::withdraw_query(actor, at, cause, reason)?
-            .filter(Column::Id.is_in(reasons.values().flatten().copied()))
-            .exec(self.connection)
-            .await?;
+        for batch in super::reason_batches(reasons) {
+            let values = [
+                super::grouped_reason(Column::Id, Column::Reason, &batch, |reason| {
+                    reason.columns().0.into()
+                }),
+                super::grouped_reason(Column::Id, Column::ReasonCode, &batch, |reason| {
+                    reason.columns().1.into()
+                }),
+                super::grouped_reason(Column::Id, Column::ReasonValues, &batch, |reason| {
+                    reason.columns().2.into()
+                }),
+            ];
+            Self::withdraw_query(actor, at, cause, values)?
+                .filter(Column::Id.is_in(batch.values().flatten().copied()))
+                .exec(self.connection)
+                .await?;
+        }
         Ok(())
     }
 
@@ -658,12 +676,14 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         actor: Option<Uuid>,
         at: i64,
         cause: &str,
-        reason: Expr,
+        [reason, code, values]: [Expr; 3],
     ) -> Result<UpdateMany<Entity>, DbErr> {
         Ok(Entity::update_many()
             .col_expr(Column::Status, Expr::value("withdrawn"))
             .col_expr(Column::Cause, Expr::value(cause))
             .col_expr(Column::Reason, reason)
+            .col_expr(Column::ReasonCode, code)
+            .col_expr(Column::ReasonValues, values)
             .col_expr(Column::OpenTaskId, Expr::value(Option::<Uuid>::None))
             .col_expr(Column::WaitsOn, Expr::value(Option::<Uuid>::None))
             .col_expr(Column::OpenedBy, Expr::value(Option::<Uuid>::None))

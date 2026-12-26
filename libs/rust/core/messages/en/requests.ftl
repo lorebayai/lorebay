@@ -215,3 +215,5 @@ request-unnamed-person = { $who ->
 request-version-changed =
     .title = Request version changed
 request-version-changed-answer = Nothing was recorded. { $request } is at v{ $latest }; the answer was for v{ $given }.
+
+work-end-space-archived = { $space } was archived

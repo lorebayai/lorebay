@@ -113,6 +113,8 @@ fn person_request() -> TableCreateStatement {
         .col(text(SpacePersonRequest::Kind))
         .col(text_null(SpacePersonRequest::Cause))
         .col(text_null(SpacePersonRequest::Reason))
+        .col(text_null(SpacePersonRequest::ReasonCode))
+        .col(json_binary_null(SpacePersonRequest::ReasonValues))
         .col(uuid_null(SpacePersonRequest::DecidedBy))
         .col(timestamp_with_time_zone_null(SpacePersonRequest::DecidedAt))
         .col(timestamp_with_time_zone(SpacePersonRequest::CreatedAt))
@@ -138,6 +140,7 @@ fn person_request() -> TableCreateStatement {
         );
     person_request_checks_and_keys(&mut table);
     request_checks(&mut table);
+    request_reason_checks(&mut table);
     request_columns(&mut table);
     table
 }
@@ -2004,4 +2007,24 @@ async fn create_request_opener(manager: &SchemaManager<'_>) -> Result<(), DbErr>
         ))
         .await?;
     Ok(())
+}
+
+fn request_reason_checks(table: &mut TableCreateStatement) {
+    table
+        .check((
+            "space_person_request_reason_code_values_check",
+            Expr::col(SpacePersonRequest::ReasonCode)
+                .is_null()
+                .eq(Expr::col(SpacePersonRequest::ReasonValues).is_null()),
+        ))
+        .check((
+            "space_person_request_reason_code_check",
+            length(SpacePersonRequest::ReasonCode).between(1, 100),
+        ))
+        .check((
+            "space_person_request_reason_words_code_check",
+            Expr::col(SpacePersonRequest::Reason)
+                .is_null()
+                .or(Expr::col(SpacePersonRequest::ReasonCode).is_null()),
+        ));
 }
