@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use reqwest::header::CONNECTION;
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -356,9 +357,14 @@ async fn register_client_succeeds_after_refused_requests() {
     .await;
     let mut oversized = registration("Codex", "http://127.0.0.1:46137/callback");
     oversized["padding"] = json!("x".repeat(OVER_BODY_LIMIT));
+    let oversized_response = register(&server, &oversized).await;
+    assert_eq!(oversized_response.status(), StatusCode::PAYLOAD_TOO_LARGE);
     assert_eq!(
-        register(&server, &oversized).await.status(),
-        StatusCode::PAYLOAD_TOO_LARGE
+        oversized_response
+            .headers()
+            .get(CONNECTION)
+            .and_then(|value| value.to_str().ok()),
+        Some("close")
     );
     let invalid = registration("Codex", "http://client.example/callback");
     for _ in 0..7 {

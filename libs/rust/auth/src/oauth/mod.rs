@@ -2,6 +2,7 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::extract::{FromRef, Request, State};
+use axum::http::header::CONNECTION;
 use axum::http::{HeaderValue, StatusCode};
 use axum::middleware::{Next, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
@@ -134,7 +135,12 @@ async fn answer_as_oauth(
         StatusCode::PAYLOAD_TOO_LARGE | StatusCode::UNSUPPORTED_MEDIA_TYPE
     ) {
         // A new response: `apply_problems` would render the limit's problem extension over the body.
-        return refusal(status).into_response();
+        let connection = response.headers().get(CONNECTION).cloned();
+        let mut response = refusal(status).into_response();
+        if let Some(connection) = connection {
+            response.headers_mut().insert(CONNECTION, connection);
+        }
+        return response;
     }
     let headers = response.headers_mut();
     for (name, value) in no_store_headers() {
