@@ -9062,13 +9062,9 @@ async fn rename_without_code_keeps_identity_in_one_space() -> Result<()> {
 #[tokio::test]
 async fn rename_without_code_omits_session_start_in_two_spaces() -> Result<()> {
     with_database(async |db| {
-        let (_, auth, _) = agent_org(db, &["alice"]).await?;
-        let alice = cli_sign_in(&auth, "alice").await?;
+        let (auth, alice, first, tool, id) = seed_alpha(db).await?;
         let owner = token_caller(&auth, token(&alice)?, "org-a").await?;
-        let first = team_prompt(&auth, &alice).await?;
         let second = second_space_prompt(&auth, &alice, "Ops").await?;
-        let tool = connection(&auth, token(&alice)?, "Workbench").await?;
-        let id = seed_joined_agent(&auth, &first, &tool, "Alpha").await?;
         seed_joined_agent(&auth, &second, &tool, "Alpha").await?;
         let mcp = mcp_caller(&auth, token(&tool)?).await?;
         let renamed =
@@ -9224,14 +9220,35 @@ async fn rename_without_code_refuses_wrong_or_unbound_session() -> Result<()> {
 }
 
 #[tokio::test]
-async fn rename_without_code_renames_bound_agent_and_refuses_cross_session_replay() -> Result<()> {
+async fn rename_without_code_renames_bound_agent_on_shared_sign_in() -> Result<()> {
+    with_database(async |db| {
+        let (auth, alice, tool, alpha, beta) = setup_shared_sessions(db).await?;
+        let mcp = mcp_caller(&auth, token(&tool)?).await?;
+        let input = self_rename_input(&alpha, "Comet", Some("win-a"));
+        let ok = lorebay_auth::join_space(&auth, &mcp, input, None).await?;
+        assert_eq!(ok.agent.context("alpha")?.name, "Comet");
+        assert_eq!(ok.previous_name.as_deref(), Some("Alpha"));
+        assert_eq!(
+            read_agent_name(&auth, token(&alice)?, "org-a", &alpha).await?,
+            "Comet"
+        );
+        assert_eq!(
+            read_agent_name(&auth, token(&alice)?, "org-a", &beta).await?,
+            "Beta"
+        );
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn rename_without_code_refuses_cross_session_replay() -> Result<()> {
     with_database(async |db| {
         let (auth, alice, tool, alpha, beta) = setup_shared_sessions(db).await?;
         let mcp = mcp_caller(&auth, token(&tool)?).await?;
         let input = self_rename_input(&alpha, "Comet", Some("win-a"));
         let key = test_join_key(&mcp, &input, auth.clock.now())?;
-        let ok = lorebay_auth::join_space(&auth, &mcp, input, Some(key.clone())).await?;
-        assert_eq!(ok.agent.context("alpha")?.name, "Comet");
+        lorebay_auth::join_space(&auth, &mcp, input, Some(key.clone())).await?;
         let replay_b = self_rename_input(&alpha, "Comet", Some("win-b"));
         let err = lorebay_auth::join_space(&auth, &mcp, replay_b, Some(key))
             .await
@@ -9284,13 +9301,7 @@ async fn rename_without_code_after_bound_agent_disconnected_delivers_live_agent(
 #[tokio::test]
 async fn rename_without_code_refuses_taken_name() -> Result<()> {
     with_database(async |db| {
-        let (_, auth, _) = agent_org(db, &["alice"]).await?;
-        let alice = cli_sign_in(&auth, "alice").await?;
-        let prompt = team_prompt(&auth, &alice).await?;
-        let tool = connection(&auth, token(&alice)?, "Workbench").await?;
-        let (alpha, _) = share_connection(&auth, ("alice", &tool), &prompt).await?;
-        let caller = verified(&auth, token(&tool)?).await?.library_caller();
-        lorebay_auth::get_session_start(&auth, &caller, Some(&alpha), Some("win-a"), None).await?;
+        let (auth, alice, tool, alpha, _) = setup_shared_sessions(db).await?;
         let mcp = mcp_caller(&auth, token(&tool)?).await?;
         let input = self_rename_input(&alpha, "Beta", Some("win-a"));
         let err = lorebay_auth::join_space(&auth, &mcp, input, None)
@@ -9313,13 +9324,9 @@ async fn rename_without_code_refuses_taken_name() -> Result<()> {
 #[tokio::test]
 async fn rename_without_code_replays_after_losing_latest_space() -> Result<()> {
     with_database(async |db| {
-        let (_, auth, _) = agent_org(db, &["alice"]).await?;
-        let alice = cli_sign_in(&auth, "alice").await?;
+        let (auth, alice, first, tool, id) = seed_alpha(db).await?;
         let owner = token_caller(&auth, token(&alice)?, "org-a").await?;
-        let first = team_prompt(&auth, &alice).await?;
         let second = second_space_prompt(&auth, &alice, "Ops").await?;
-        let tool = connection(&auth, token(&alice)?, "Workbench").await?;
-        let id = seed_joined_agent(&auth, &first, &tool, "Alpha").await?;
         seed_joined_agent(&auth, &second, &tool, "Alpha").await?;
         let mcp = mcp_caller(&auth, token(&tool)?).await?;
         let input = self_rename_input(&id, "Comet", None);
