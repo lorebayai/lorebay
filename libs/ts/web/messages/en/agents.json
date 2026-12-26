@@ -1,1 +1,9 @@
-{}
+{
+  "agentPanel": {
+    "title": "Agent",
+    "close": "Close agent"
+  },
+  "connectAi": {
+    "loading": "Getting the steps…"
+  }
+}

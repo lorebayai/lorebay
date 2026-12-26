@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { SidePanel } from "@lorebay/ui/side-panel";
 import { useRouter, useSelectedLayoutSegments } from "next/navigation";
 import { Fragment, useContext, useEffect, useRef, type ReactNode } from "react";
@@ -30,6 +31,7 @@ export function AgentPanel({
   children: ReactNode;
   panel?: ReactNode;
 }) {
+  const t = useTranslations();
   const router = useRouter();
   const parentActive = useContext(FileViewActivity);
   const segments = useSelectedLayoutSegments("panel");
@@ -48,8 +50,8 @@ export function AgentPanel({
       <SidePanel
         variant="record"
         open={record !== undefined}
-        label={label ?? "Agent"}
-        closeLabel="Close agent"
+        label={label ?? t("web.agents.agentPanel.title")}
+        closeLabel={t("web.agents.agentPanel.close")}
         contentKey={record}
         onOpenChange={(nextOpen) => {
           if (nextOpen || leaving.current) return;

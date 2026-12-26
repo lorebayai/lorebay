@@ -644,7 +644,9 @@ export function ApiReferenceView(props: ApiReferenceViewProps) {
               <Skeleton className={styles.loadingVersion} aria-hidden="true" />
             ) : (
               <code className={styles.version} dir="ltr">
-                {`v${props.document.version}`}
+                {t("web.shell.apiReference.version", {
+                  version: props.document.version,
+                })}
               </code>
             )}
           </div>

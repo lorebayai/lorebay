@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import type { PinnedProps, UnavailablePin } from "@lorebay/ui/pinned";
 import {
   createToaster,
@@ -101,6 +102,7 @@ export function PinUndoScope({ children }: { children: ReactNode }) {
 }
 
 export function AppPinUndoRegion({ children }: { children: ReactNode }) {
+  const t = useTranslations();
   const [toaster] = useState(() => createToaster({ duration: 10_000 }));
   const [announcement, setAnnouncement] = useState({ text: "", revision: 0 });
   const toast = useRef<HTMLLIElement>(null);
@@ -178,7 +180,7 @@ export function AppPinUndoRegion({ children }: { children: ReactNode }) {
 
     const id = toaster(notice.message, {
       action: {
-        label: "Undo",
+        label: t("web.shell.pinUndo.undo"),
         dismiss: false,
         onAction: () => {
           if (current.current?.id !== id || restoring || dismissed) return;
@@ -235,8 +237,8 @@ export function AppPinUndoRegion({ children }: { children: ReactNode }) {
     if (keyboard) fallback?.focus({ preventScroll: true });
     unpinned({
       key: pin.id,
-      message: `Unpinned ${pin.title}`,
-      restoredMessage: `Pinned ${pin.title}`,
+      message: t("web.shell.pinUndo.unpinned", { title: pin.title }),
+      restoredMessage: t("web.shell.pinUndo.pinned", { title: pin.title }),
       focusUndo: keyboard,
       onDismiss: (focusInsideToast) => {
         if (
@@ -284,7 +286,7 @@ export function AppPinUndoRegion({ children }: { children: ReactNode }) {
         <span key={announcement.revision}>{announcement.text}</span>
       </VisuallyHidden>
       <ToastRegion
-        aria-label="Pin notifications"
+        aria-label={t("web.shell.pinUndo.regionLabel")}
         className={css.region}
         toaster={toaster}
         maxVisible={1}

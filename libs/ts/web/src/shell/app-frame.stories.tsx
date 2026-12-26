@@ -797,7 +797,9 @@ export const PhoneThemePreference: Story = {
   play: async ({ canvas, canvasElement, userEvent }) => {
     const page = within(canvasElement.ownerDocument.body);
     await userEvent.click(
-      canvas.getByRole("button", { name: /Elena Ortiz: your account/u }),
+      canvas.getByRole("button", {
+        name: /\u2068Elena Ortiz\u2069: your account/u,
+      }),
     );
     await userEvent.click(
       await page.findByRole("menuitemradio", { name: "Dark" }),
@@ -881,7 +883,7 @@ export const NamespaceMenu: Story = {
   play: async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body);
     const settings = await page.findByRole("menuitem", {
-      name: `${namespaceWithSettings.name} settings`,
+      name: `\u2068${namespaceWithSettings.name}\u2069 settings`,
     });
     await waitFor(async () => {
       await expect(settings).toBeVisible();
@@ -1021,7 +1023,7 @@ const playNamespaceMenuDialog: NonNullable<Story["play"]> = async ({
   setHostDialogState({ open: false, saved: "" });
   const page = within(canvasElement.ownerDocument.body);
   const trigger = await page.findByRole("button", {
-    name: `${namespaceWithSettings.initial} ${namespaceWithSettings.name} menu`,
+    name: `${namespaceWithSettings.initial} \u2068${namespaceWithSettings.name}\u2069 menu`,
   });
   await userEvent.click(trigger);
   const item = await page.findByRole("menuitem", { name: "Edit label…" });

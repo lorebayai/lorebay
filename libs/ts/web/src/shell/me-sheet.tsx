@@ -31,21 +31,6 @@ const meTabDataSchema = z.object({
 
 export type MeTabData = z.output<typeof meTabDataSchema>;
 
-const themes = { light: "Light", dark: "Dark", system: "Match my device" };
-
-const meLabels: UserMenuMeLabels = {
-  navigation: "Your account",
-  agents: "My agents",
-  notifications: "Notifications",
-  appearance: "Appearance",
-  sessions: "Sign-in & security",
-  developer: "Developer",
-  help: "Help",
-  signOut: "Sign out",
-  themes,
-  themeChoices: themes,
-};
-
 const personalRoutes: Readonly<Record<keyof FramePersonalLinks, RouteId>> = {
   settings: "settings",
   profile: "settings_profile",
@@ -345,6 +330,23 @@ export function MeSheet({
   onSignOut: () => void;
 }) {
   const t = useTranslations();
+  const themes = {
+    light: t("web.shell.account.themeLight"),
+    dark: t("web.shell.account.themeDark"),
+    system: t("web.shell.account.themeSystem"),
+  };
+  const meLabels: UserMenuMeLabels = {
+    navigation: t("web.shell.meSheet.navigation"),
+    agents: t("web.shell.pageNames.my_agents"),
+    notifications: t("web.shell.pageNames.settings_notifications"),
+    appearance: t("web.shell.pageNames.settings_appearance"),
+    sessions: t("web.shell.pageNames.settings_security"),
+    developer: t("web.shell.meSheet.developer"),
+    help: t("web.shell.meSheet.help"),
+    signOut: t("web.shell.account.signOut"),
+    themes,
+    themeChoices: themes,
+  };
   const [live, setLive] = useState<MeTabData>();
   const [prevOpen, setPrevOpen] = useState(open);
   const cycleRef = useRef(0);
@@ -404,19 +406,19 @@ export function MeSheet({
   if (personalLinks.tokens)
     developer.push({
       id: "tokens",
-      label: "Tokens",
+      label: t("web.shell.pageNames.settings_tokens"),
       href: personalLinks.tokens,
     });
   if (personalLinks.webhooks)
     developer.push({
       id: "webhooks",
-      label: "Webhooks",
+      label: t("web.shell.pageNames.settings_webhooks"),
       href: personalLinks.webhooks,
     });
   if (externals.includes("plugin-commands") && pluginCommandsHref)
     developer.push({
       id: "plugin-commands",
-      label: "Plugin commands",
+      label: t("web.shell.meSheet.pluginCommands"),
       href: pluginCommandsHref,
       external: true,
     });
@@ -459,7 +461,7 @@ export function MeSheet({
 
   return (
     <SettingsSheet
-      title="Me"
+      title={t("web.shell.frame.me")}
       open={open}
       onOpenChange={onOpenChange}
       finalFocus={finalFocus}
@@ -472,7 +474,7 @@ export function MeSheet({
         labels={meLabels}
         settingsIndex={{
           current,
-          profileLabel: "Profile",
+          profileLabel: t("web.shell.pageNames.settings_profile"),
           profileHref: personalLinks.profile ?? "",
           appearanceHref: personalLinks.appearance,
           entries: entries.length > 0 ? entries : undefined,

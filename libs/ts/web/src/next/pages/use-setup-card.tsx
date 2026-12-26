@@ -73,9 +73,17 @@ export function useSetupCard(
     (message: ReactNode, undo?: () => void) => {
       if (left.current) return;
       toaster.dismiss();
-      toaster(message, undo && { action: { label: "Undo", onAction: undo } });
+      toaster(
+        message,
+        undo && {
+          action: {
+            label: t("web.spaceOverview.setupCard.undo"),
+            onAction: undo,
+          },
+        },
+      );
     },
-    [toaster],
+    [t, toaster],
   );
 
   function reread() {
@@ -87,10 +95,10 @@ export function useSetupCard(
     inFlight.current = true;
     const undo = () => void write(forEveryone, false);
     const unanswered = !hidden
-      ? "Couldn't show Get started. Try again."
+      ? t("web.spaceOverview.setupCard.showFailed")
       : forEveryone
         ? dismissFailed(t)
-        : "Couldn't hide Get started. Try again.";
+        : t("web.spaceOverview.setupCard.hideFailed");
     setWriting(true);
     let result;
     try {
@@ -123,9 +131,10 @@ export function useSetupCard(
     if (forEveryone) {
       if (result.value.dismissed)
         say(
-          <>
-            Get started is gone for everyone in <bdi>{space.name}</bdi>.
-          </>,
+          t.rich("web.spaceOverview.setupCard.dismissed", {
+            space: space.name,
+            v: (chunks) => <bdi>{chunks}</bdi>,
+          }),
           undo,
         );
       return;
@@ -136,7 +145,7 @@ export function useSetupCard(
       !result.value.dismissed &&
       !latest.current.setup_card?.agent?.here
     )
-      say("Get started is hidden.", undo);
+      say(t("web.spaceOverview.setupCard.hidden"), undo);
   }
 
   const [stepsOpen, setStepsOpen] = useState(false);
@@ -177,12 +186,15 @@ export function useSetupCard(
   useEffect(() => {
     if (drawnBefore.current && joined !== undefined)
       say(
-        <>
-          <bdi>{joined}</bdi> joined <bdi>{space.name}</bdi>.
-        </>,
+        t.rich("web.spaceOverview.setupCard.joined", {
+          agent: joined,
+          space: space.name,
+          aName: (chunks) => <bdi>{chunks}</bdi>,
+          sName: (chunks) => <bdi>{chunks}</bdi>,
+        }),
       );
     drawnBefore.current = drawn;
-  }, [drawn, joined, say, space.name]);
+  }, [drawn, joined, say, space.name, t]);
 
   useReadOnReturn(drawn, refresh);
 
@@ -192,9 +204,9 @@ export function useSetupCard(
       tool:
         shown.connectedTool && shown.connectedTool !== joinToolLabel("other")
           ? shown.connectedTool
-          : "your tool",
+          : t("web.spaceOverview.setupCard.yourTool"),
       space: space.name,
-      agent: card?.agent?.name ?? "Your agent",
+      agent: card?.agent?.name ?? t("web.spaceOverview.setupCard.yourAgent"),
     },
     step: !needed
       ? ("optional" as const)

@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Notice } from "@lorebay/ui/notice";
 import type { PageWidget } from "@lorebay/ui/widget-grid";
 import { useRef, useState, type ReactNode } from "react";
@@ -57,6 +58,7 @@ export function useLayoutEditor({
   released: ReadonlySet<string>;
   onEdit: () => void;
 }) {
+  const t = useTranslations();
   const [saved, setSaved] = useState(layout);
   const [served, setServed] = useState(layout);
   if (served !== layout) {
@@ -156,7 +158,7 @@ export function useLayoutEditor({
       },
     },
     catalog: {
-      ...overviewCatalog(released),
+      ...overviewCatalog(t, released),
       galleryOpen,
       onGallery: setGalleryOpen,
       templatesOpen,

@@ -171,6 +171,93 @@
     "columnDescription": "Description",
     "required": "required",
     "indexLabel": "Route groups",
-    "routesLabel": "Public routes"
+    "routesLabel": "Public routes",
+    "version": "v{version}"
+  },
+  "frame": {
+    "search": "Search",
+    "overview": "Overview",
+    "searchByName": "Search by name or key",
+    "searchByKey": "Search by key",
+    "searchKeyHint": "Type the whole key, like T-41",
+    "searchNoMatches": "No matches in \u2068{namespace}\u2069",
+    "searchFailed": "Couldn't search. Try again.",
+    "waitingOnYou": "Waiting on you",
+    "spaceChanged": "A space changed",
+    "unreadUpdates": "Unread updates",
+    "me": "Me",
+    "allSpaces": "All spaces",
+    "yourSpaces": "Your spaces",
+    "createSpace": "Create a space",
+    "switchSpace": "\u2068{name}\u2069: switch space",
+    "switchSpaceWaiting": "\u2068{name}\u2069, {count, plural, one {# waiting on you} other {# waiting on you}}: switch space",
+    "namespaceSettings": "\u2068{name}\u2069 settings",
+    "namespaceMenu": "{initial} \u2068{name}\u2069 menu",
+    "yourAccount": "{initial} \u2068{name}\u2069: your account",
+    "areas": "Areas",
+    "phoneNavigation": "Phone navigation",
+    "spaceSections": "\u2068{name}\u2069 sections",
+    "youAreHere": "You are here",
+    "spaceSwitcher": "Space switcher",
+    "orderSaved": "Order saved for every device",
+    "changesCanceled": "Changes canceled"
+  },
+  "account": {
+    "help": "Help and shortcuts",
+    "helpKey": "Question mark",
+    "signOut": "Sign out",
+    "theme": "Theme",
+    "themeLight": "Light",
+    "themeDark": "Dark",
+    "themeSystem": "Match my device"
+  },
+  "arrangeSpaces": {
+    "title": "Arrange spaces",
+    "backLabel": "Back to spaces",
+    "description": "Keep your most used spaces first, on every device.",
+    "help": "Drag a grip, or use Space and the arrow keys.",
+    "listLabel": "Your space order",
+    "pinned": "Pinned",
+    "noPinned": "No pinned spaces",
+    "noOtherSpaces": "No other spaces",
+    "save": "Save"
+  },
+  "emailUs": {
+    "action": "Email us",
+    "copy": "Copy email address"
+  },
+  "shortcuts": {
+    "close": "Close shortcuts",
+    "singleKeys": "Single-key shortcuts",
+    "refused": "Couldn’t save Single-key shortcuts. Try again.",
+    "search": "Open search",
+    "inbox": "Open the Inbox",
+    "agents": "Open My agents",
+    "spaces": "Open the space switcher with focus in its list",
+    "home": "Open Home",
+    "feed": "Open the Feed",
+    "listFocus": "Move to the next or the previous item in a list",
+    "openItem": "Open the item in focus",
+    "pageSearch": "Move focus to the page’s search",
+    "files": "Step through files",
+    "compare": "Flip between versions",
+    "answer": "Pick an option; Enter sends it",
+    "help": "List these shortcuts",
+    "closePanel": "Close a side panel, a menu or search"
+  },
+  "meSheet": {
+    "navigation": "Your account",
+    "developer": "Developer",
+    "help": "Help",
+    "pluginCommands": "Plugin commands"
+  },
+  "pinUndo": {
+    "undo": "Undo",
+    "unpinned": "Unpinned \u2068{title}\u2069",
+    "pinned": "Pinned \u2068{title}\u2069",
+    "regionLabel": "Pin notifications"
+  },
+  "settingsFrame": {
+    "org": "Org"
   }
 }

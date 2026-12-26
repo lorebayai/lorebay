@@ -46,9 +46,16 @@ const owners = [
   [/^core-roles\./, "people"],
   [/^next\/auth\//, "account"],
   [byName("audit"), "audit"],
-  [byName("agent|my-agents|connector|join-tools|use-agent|use-join"), "agents"],
+  [/^next\/layouts\/agent-panel\./, "agents"],
+  [
+    byName(
+      "agent|my-agents|connector|join-tools|use-agent|use-join|connect-ai",
+    ),
+    "agents",
+  ],
   [byName("space-(settings|members|exports)(?!-loading)"), "spaceManage"],
   [byName("space|unpin|join-space|namespace|notice-namespace"), "spaces"],
+  [/^next\/pages\/(overview|use-setup-card)/, "spaceOverview"],
   [byName("member|people"), "people"],
   [/^next\/pages\/file-panel-error\./, "spaces"],
   [byName("file|notice-files"), "files"],

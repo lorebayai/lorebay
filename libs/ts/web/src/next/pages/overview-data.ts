@@ -92,12 +92,7 @@ async function readWaiting(context: OverviewContext) {
     namespaceId: context.namespaceId,
     viewer: context.userId,
   };
-  const clock = new Intl.DateTimeFormat("en-US", {
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-    timeZone,
-  });
+  const format = formats(context.locale, timeZone);
   const rows = await walk((cursor) =>
     call(listSpaceRequestRows, {
       namespace,
@@ -125,8 +120,8 @@ async function readWaiting(context: OverviewContext) {
       due:
         row.due && Date.parse(row.due) > nowMs
           ? {
-              day: formats(context.locale, timeZone).isoDay(row.due),
-              time: clock.format(new Date(row.due)),
+              day: format.isoDay(row.due),
+              time: format.isoTime(row.due),
             }
           : undefined,
     };

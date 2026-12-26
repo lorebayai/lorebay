@@ -106,6 +106,9 @@ function create(tag: string, zone: string) {
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
     timeZone,
   });
 
@@ -125,6 +128,13 @@ function create(tag: string, zone: string) {
     const part = (type: Intl.DateTimeFormatPartTypes) =>
       parts.find((found) => found.type === type)?.value ?? "";
     return `${part("year")}-${part("month")}-${part("day")}`;
+  }
+
+  function isoTime(at: DateInput) {
+    const parts = dayParts.formatToParts(new Date(at));
+    const part = (type: Intl.DateTimeFormatPartTypes) =>
+      parts.find((found) => found.type === type)?.value ?? "";
+    return `${part("hour")}:${part("minute")}`;
   }
 
   const number = (value: number, options?: NumberFormatOptions) =>
@@ -190,6 +200,7 @@ function create(tag: string, zone: string) {
     },
     dateTime,
     isoDay,
+    isoTime,
     age,
     ago,
     number,

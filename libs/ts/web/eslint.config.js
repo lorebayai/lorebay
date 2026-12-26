@@ -4,7 +4,7 @@ import reactHooks from "eslint-plugin-react-hooks";
 import tseslint from "typescript-eslint";
 import { restrictedImports, typescriptConfig } from "../../../eslint.base.js";
 
-// TODO(#1424): each screen conversion deletes its lines; remove this list when empty.
+// TODO(#1423): each screen conversion deletes its lines; remove this list when empty.
 const unconverted = [
   "src/views/spaces/comments/**",
   //
@@ -38,14 +38,6 @@ const unconverted = [
   "src/views/people/**",
   //
   "src/next/pages/{agent,audit,members,my-agents}*",
-  //
-  "src/shell/**",
-  //
-  "src/next/pages/{connect-ai,overview,use-setup-card}*",
-  //
-  "src/next/layouts/agent-panel.tsx",
-  //
-  "src/server/proxy.ts",
 ];
 
 const serverReadMessage = "Views take plain props; pages read on the server.";

@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Spinner } from "@lorebay/ui/spinner";
 import { useEffect, useState, type ReactNode } from "react";
 
@@ -66,6 +67,7 @@ export function ConnectAi({
   secondary,
   onSteps,
 }: ConnectAiProps) {
+  const t = useTranslations();
   const refresh = useAppRefresh();
   const [chosen, setChosen] = useState<Read>();
   const [admin, setAdmin] = useState(false);
@@ -174,7 +176,8 @@ export function ConnectAi({
       return <ConnectedNextStep {...next} />;
     if (failed)
       return <ConnectAiFailed phone={phone} onRetry={() => void read(tool)} />;
-    if (!answer) return <Spinner size="md" label="Getting the steps…" />;
+    if (!answer)
+      return <Spinner size="md" label={t("web.agents.connectAi.loading")} />;
     const shown = joinTool(tool, answer, {
       namespaceSlug: namespace.slug,
       webBase,
