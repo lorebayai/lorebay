@@ -705,6 +705,7 @@ const CORE_TOOLS: &[(&str, bool)] = &[
     ("list_people", true),
     ("ask_approval", false),
     ("ask_question", false),
+    ("offer_task", false),
     ("start_task", false),
     ("create_task", false),
     ("change_task", false),
@@ -818,6 +819,7 @@ fn assert_tool_entry(tool: &Value, name: &str, read_only: bool) {
         name,
         "ask_approval"
             | "ask_question"
+            | "offer_task"
             | "propose_knowledge"
             | "get_request"
             | "revise_request"

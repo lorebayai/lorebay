@@ -597,6 +597,7 @@ fn assert_core_types_registered(registry: &TypeRegistry) {
         "spaces.removed",
         "tasks.finished",
         "tasks.canceled",
+        "tasks.taken_over",
         "tasks.verdict",
         "knowledge.out_of_date",
         "comments.mentioned",
