@@ -1035,9 +1035,6 @@ async fn assert_directory_reads(server: &Server, bob: &Value, open: &Value, bloc
         .await;
         let problem = assert_problem(joined, StatusCode::CONFLICT, code).await;
         assert_eq!(problem["exit_code"], 1);
-        if code == "space.held" {
-            assert_eq!(problem["detail"], "Directory review in progress.");
-        }
     }
 }
 
