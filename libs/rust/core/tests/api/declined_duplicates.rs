@@ -37,6 +37,11 @@ impl CallerPolicy for RefuseReadTarget {
         AllowAll.permissions(transaction, caller)
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Test policies supply deliberately verbatim refusal text"
+    )]
+
     fn allow<'a>(
         &'a self,
         _transaction: &'a DatabaseTransaction,
@@ -53,7 +58,9 @@ impl CallerPolicy for RefuseReadTarget {
                 Refusal::builder()
                     .kind(RefusalKind::Rule)
                     .code("test.read_refused")
-                    .sentence("This read is refused by the Host.")
+                    .sentence(lorebay_messages::Message::verbatim(
+                        "This read is refused by the Host.",
+                    ))
                     .build(),
             )
         } else {

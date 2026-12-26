@@ -254,7 +254,7 @@ async fn changes_agent(fixture: &Fixture) -> anyhow::Result<()> {
         panic!("{outcome:?}");
     };
     let reason = decided.request.details.reason.as_deref();
-    assert_eq!(reason, Some("What this would change is no longer there."));
+    assert_eq!(reason, Some("The member is no longer in this space."));
     Ok(())
 }
 
@@ -305,7 +305,7 @@ async fn withdraws_gone(fixture: &Fixture) -> anyhow::Result<()> {
     let request = decided.request;
     assert_eq!(request.details.status, PersonRequestStatus::Withdrawn);
     let reason = request.details.reason.as_deref();
-    assert_eq!(reason, Some("What this would change is no longer there."));
+    assert_eq!(reason, Some("The member is no longer in this space."));
     assert_eq!(request.decided_by.as_deref(), Some("alice"));
     let named = |event: &Event| event.metadata.get("request") == Some(&json!(id));
     assert!(

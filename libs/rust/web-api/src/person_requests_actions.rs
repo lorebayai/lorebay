@@ -910,8 +910,17 @@ async fn finish_action<S: WebApiState>(
         Err(ApproveExit::Problem(problem)) => return Err(problem),
     };
     if withdrawn_by(operation, &request) {
-        let reason = request.details.reason.unwrap_or_default();
-        return Err(PersonRequestError::Withdrawn(reason.into()).into());
+        let details = request.details;
+        let reason = match (details.reason_code, details.reason_values) {
+            (Some(code), Some(values)) => state.library().settings().catalogs.stored(
+                &code,
+                values.as_object().ok_or_else(|| {
+                    anyhow::anyhow!("Stored request reason values are not an object")
+                })?,
+            ),
+            _ => message!(core_messages, "core-request-already-withdrawn"),
+        };
+        return Err(PersonRequestError::Withdrawn(reason).into());
     }
     if status == StatusCode::ACCEPTED {
         let wait = control_wait(state.library(), caller, &request).await?;

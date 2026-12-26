@@ -926,7 +926,7 @@ pub(super) async fn withdraw_tasks_requests(
     if rows.is_empty() {
         return Ok(());
     }
-    withdraw_and_record_task_requests(write, (tenant, actor), rows, &ended_at).await
+    withdraw_and_record_task_requests(write, (tenant, actor), rows, tasks).await
 }
 
 async fn clear_finished_questions(
@@ -995,7 +995,7 @@ pub(super) async fn end_offers(
     write: &mut Write<'_>,
     caller: &Caller,
     task: &space_task::Model,
-    (cause, reason): (&str, &str),
+    (cause, reason): (&str, &StoredReason),
 ) -> Result<Vec<DeletedOfferOutcome>, PersonRequestError> {
     let rows = pending_offers(write.transaction(), task.id).await?;
     end_offer_rows(write, caller, task, rows, (cause, reason)).await
@@ -1019,7 +1019,7 @@ pub(super) async fn end_offer_rows(
     caller: &Caller,
     task: &space_task::Model,
     mut rows: Vec<space_person_request::Model>,
-    (cause, reason): (&str, &str),
+    (cause, reason): (&str, &StoredReason),
 ) -> Result<Vec<DeletedOfferOutcome>, PersonRequestError> {
     if rows.is_empty() {
         return Ok(Vec::new());
@@ -1054,16 +1054,9 @@ pub(super) async fn end_offer_rows(
             decided_at_millis: now.timestamp_millis(),
         });
     }
-    let times = HashMap::from([(task.id, now)]);
+    let times = HashMap::from([(task.id, (now, reason.clone()))]);
     let actor = Some(caller.person_id());
-    withdraw_and_record_requests(
-        write,
-        (&caller.tenant_id, actor),
-        rows,
-        &times,
-        (cause, Some(reason)),
-    )
-    .await?;
+    withdraw_and_record_requests(write, (&caller.tenant_id, actor), rows, &times, cause).await?;
     Ok(outcomes)
 }
 
@@ -1071,7 +1064,7 @@ pub(super) async fn end_offer_rows(
 pub(super) async fn withdraw_offer_rows(
     write: &mut Write<'_>,
     tenant: &str,
-    rows: Vec<(space_person_request::Model, String)>,
+    rows: Vec<(space_person_request::Model, StoredReason)>,
     cause: &str,
     now: DateTime<Utc>,
 ) -> Result<(), PersonRequestError> {
@@ -1082,13 +1075,9 @@ pub(super) async fn withdraw_offer_rows(
     let repo = PersonRequestRepository::builder()
         .connection(write.transaction())
         .build();
-    let stored: Vec<_> = rows
-        .iter()
-        .map(|(row, reason)| (row.id, StoredReason::Words(reason.clone())))
-        .collect();
     let mut by_reason: BTreeMap<&StoredReason, Vec<Uuid>> = BTreeMap::new();
-    for (id, reason) in &stored {
-        by_reason.entry(reason).or_default().push(*id);
+    for (row, reason) in &rows {
+        by_reason.entry(reason).or_default().push(row.id);
     }
     repo.withdraw_with_reasons(&by_reason, None, at, cause)
         .await?;
@@ -1096,7 +1085,7 @@ pub(super) async fn withdraw_offer_rows(
         queue_withdrawal(write, &withdrawn, now.fixed_offset());
         withdrawn.status = "withdrawn".into();
         withdrawn.cause = Some(cause.to_owned());
-        withdrawn.reason = Some(reason);
+        StoredReason::set_request(&reason, &mut withdrawn);
         let (refs, mut metadata) = event_parts(&withdrawn, "pending");
         metadata.insert("cause".into(), serde_json::json!(cause));
         metadata.insert("recipients".into(), serde_json::json!([]));
@@ -1157,7 +1146,10 @@ pub(super) async fn replay_end_offers(
         withdraw_ids.push(row.id);
     }
     if !withdraw_ids.is_empty() {
-        let reason = message!(messages, "core-offer-reason-deleted").english();
+        let reason = StoredReason::coded(
+            "request_withdrawn.task_deleted",
+            message!(messages, "request-withdrawn-task-deleted"),
+        );
         req_repo
             .withdraw(
                 &withdraw_ids,
@@ -1205,7 +1197,7 @@ struct ReplayOfferTables<'a> {
     people: &'a BTreeSet<Uuid>,
     rows: HashMap<Uuid, space_person_request::Model>,
     holds: BTreeMap<Uuid, space_request_hold::Model>,
-    fallback_reason: String,
+    fallback_reason: StoredReason,
 }
 
 async fn apply_recorded_offer_outcomes(
@@ -1235,7 +1227,10 @@ async fn apply_recorded_offer_outcomes(
                 .collect::<HashMap<_, _>>(),
         )
         .holds(hold_repo.active_for_requests(&req_ids).await?)
-        .fallback_reason(message!(messages, "core-offer-reason-deleted").english())
+        .fallback_reason(StoredReason::coded(
+            "request_withdrawn.task_deleted",
+            message!(messages, "request-withdrawn-task-deleted"),
+        ))
         .build();
     for outcome in recorded {
         apply_one_recorded_outcome(&req_repo, &hold_repo, &mut tables, at, outcome).await?;
@@ -1261,7 +1256,7 @@ async fn apply_one_recorded_outcome(
         } => {
             let hold = tables.holds.remove(request_id).filter(|h| h.kind == "pick");
             if !tables.people.contains(holder_person_id) {
-                let reason = Some(tables.fallback_reason.as_str());
+                let reason = Some(&tables.fallback_reason);
                 let info = (*request_id, None, *decided_at_millis, reason);
                 return apply_recorded_withdrawn(req_repo, hold_repo, hold, at, info).await;
             }
@@ -1287,7 +1282,7 @@ async fn apply_one_recorded_outcome(
         } => {
             let hold = tables.holds.remove(request_id).filter(|h| h.kind == "pick");
             let actor = actor_person_id.filter(|id| tables.people.contains(id));
-            let reason = Some(tables.fallback_reason.as_str());
+            let reason = Some(&tables.fallback_reason);
             let info = (*request_id, actor, *decided_at_millis, reason);
             apply_recorded_withdrawn(req_repo, hold_repo, hold, at, info).await
         }
@@ -1303,7 +1298,7 @@ async fn apply_recorded_withdrawn(
         Uuid,
         Option<Uuid>,
         i64,
-        Option<&str>,
+        Option<&StoredReason>,
     ),
 ) -> Result<(), PersonRequestError> {
     if let Some(mut hold) = hold {
@@ -1381,48 +1376,67 @@ async fn withdraw_and_record_task_requests(
     write: &mut Write<'_>,
     (tenant, actor): (&str, Option<&str>),
     rows: Vec<space_person_request::Model>,
-    ended_at: &HashMap<Uuid, DateTime<Utc>>,
+    tasks: &[space_task::Model],
 ) -> Result<(), PersonRequestError> {
-    withdraw_and_record_requests(write, (tenant, actor), rows, ended_at, ("task_ended", None)).await
+    let ended = tasks
+        .iter()
+        .map(|task| {
+            let at = task
+                .ended_at
+                .ok_or_else(|| anyhow::anyhow!("Ending task has no time"))?
+                .to_utc();
+            let reason = StoredReason::coded(
+                "work_end.task_ended",
+                message!(
+                    messages,
+                    "work-end-task-ended",
+                    task = Value::Text(format_key(KeyKind::Task, task.number))
+                ),
+            );
+            Ok((task.id, (at, reason)))
+        })
+        .collect::<Result<HashMap<_, _>, PersonRequestError>>()?;
+    withdraw_and_record_requests(write, (tenant, actor), rows, &ended, "task_ended").await
 }
 
 async fn withdraw_and_record_requests(
     write: &mut Write<'_>,
     (tenant, actor): (&str, Option<&str>),
     rows: Vec<space_person_request::Model>,
-    ended_at: &HashMap<Uuid, DateTime<Utc>>,
-    (cause, reason): (&str, Option<&str>),
+    ended: &HashMap<Uuid, (DateTime<Utc>, StoredReason)>,
+    cause: &str,
 ) -> Result<(), PersonRequestError> {
-    let mut by_time: BTreeMap<i64, Vec<Uuid>> = BTreeMap::new();
+    let mut by_time: BTreeMap<i64, BTreeMap<&StoredReason, Vec<Uuid>>> = BTreeMap::new();
     for row in &rows {
-        let now = row
+        let (now, reason) = row
             .from_task_id
-            .and_then(|id| ended_at.get(&id).copied())
-            .ok_or_else(|| anyhow::anyhow!("Ending task has no time"))?;
+            .and_then(|id| ended.get(&id))
+            .ok_or_else(|| anyhow::anyhow!("Ending task has no time or reason"))?;
         by_time
             .entry(now.timestamp_millis())
             .or_default()
+            .entry(reason)
+            .or_default()
             .push(row.id);
     }
-    let actor_id = actor.and_then(stored_id);
     let repository = PersonRequestRepository::builder()
         .connection(write.transaction())
         .build();
-    for (at, ids) in &by_time {
+    for (at, reasons) in &by_time {
         repository
-            .withdraw(ids, actor_id, *at, (cause, reason))
+            .withdraw_with_reasons(reasons, actor.and_then(stored_id), *at, cause)
             .await?;
     }
     let operation = write
         .task_operation()
         .unwrap_or(WriteOperation::WithdrawRequest);
     for mut row in rows {
-        if let Some(at) = row.from_task_id.and_then(|id| ended_at.get(&id)) {
+        if let Some((at, reason)) = row.from_task_id.and_then(|id| ended.get(&id)) {
             queue_withdrawal(write, &row, at.fixed_offset());
+            StoredReason::set_request(reason, &mut row);
         }
         row.status = "withdrawn".into();
         row.cause = Some(cause.to_owned());
-        row.reason = reason.map(str::to_owned);
         let (refs, mut metadata) = event_parts(&row, "pending");
         metadata.insert("cause".into(), serde_json::json!(cause));
         metadata.insert("recipients".into(), serde_json::json!([]));
@@ -2339,7 +2353,7 @@ async fn resolve_immediate(
         Prepared::Nothing
     };
     if let Prepared::Withdraw { cause, words } = &change {
-        let end = (*cause, words.as_str(), stored_id(caller.person_id()));
+        let end = (*cause, words, stored_id(caller.person_id()));
         *row = apply_withdrawal(write, &caller.tenant_id, row.clone(), end, now).await?;
         return Ok(());
     }

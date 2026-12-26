@@ -10,3 +10,5 @@ core-space-limit-reached = { $max ->
     [one] «This org has reached this server's limit of { $max } space; a Server admin can raise it.»
    *[other] «This org has reached this server's limit of { $max } spaces; a Server admin can raise it.»
     }
+
+agent-declined-withdrawn-reason-period = [qaa] { $agent }'s request to join { $space } was withdrawn: { $reason }.

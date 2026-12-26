@@ -323,12 +323,14 @@ pub async fn offer_task(
         "planned" => {}
         _ => return Err(TaskAccessError::StateInvalid(task.state).into()),
     }
-    let offered_again = message!(
-        messages,
-        "core-offer-reason-offered-again",
-        task = MessageValue::Text(task_key.clone())
-    )
-    .english();
+    let offered_again = crate::StoredReason::coded(
+        "request_withdrawn.offered_again",
+        message!(
+            messages,
+            "request-withdrawn-offered-again",
+            task = MessageValue::Text(task_key.clone())
+        ),
+    );
     end_offers(write, caller, &task, ("offered_again", &offered_again)).await?;
     let space_id = authorized.space.id.to_string();
     let (number, link_token) = next_identifiers(write.transaction(), &space_id).await?;

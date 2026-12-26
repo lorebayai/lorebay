@@ -1,3 +1,4 @@
+use crate::helpers::messages as host_messages;
 use anyhow::Context as _;
 use futures_util::future::BoxFuture;
 use lorebay_core::{
@@ -1493,7 +1494,11 @@ async fn server_approves(
         .run_retrying_write(async |write| {
             let reason = HostReason {
                 code: SERVER_CODE,
-                words: SERVER_WORDS.into(),
+                words: lorebay_messages::message!(
+                    host_messages,
+                    "plan-covers",
+                    words = lorebay_messages::Value::Text((SERVER_WORDS).into())
+                ),
             };
             approve_host_request(write, tenant, request, reason).await
         })
@@ -1510,7 +1515,11 @@ async fn server_withdraws(
         .run_retrying_write(async |write| {
             let reason = HostReason {
                 code: "plan_ended",
-                words: words.into(),
+                words: lorebay_messages::message!(
+                    host_messages,
+                    "plan-ended",
+                    words = lorebay_messages::Value::Text((words).into())
+                ),
             };
             withdraw_host_request(write, tenant, request, reason).await
         })

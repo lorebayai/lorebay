@@ -1,3 +1,4 @@
+use crate::helpers::messages as host_messages;
 use std::sync::Arc;
 use std::time::SystemTime;
 
@@ -107,7 +108,7 @@ async fn remove(fixture: &Fixture, caller: &Caller, space: Uuid) -> Result<(), S
     let person = caller.person_id.parse().map_err(anyhow::Error::from)?;
     let reason = HostReason {
         code: "host_role",
-        words: "Roles changed.".into(),
+        words: lorebay_messages::message!(host_messages, "host-role"),
     };
     fixture
         .state

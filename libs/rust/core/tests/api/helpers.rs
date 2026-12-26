@@ -74,6 +74,10 @@ pub mod messages {
         "testing",
         "review-required = { $sentence }\n\
          test-held-join = Agent waits for host verification.\n\
+         ref-stale = { $words }\n\
+         plan-covers = { $words }\n\
+         plan-ended = { $words }\n\
+         host-role = Roles changed.\n\
          test-approve = Approve\n\
          test-decline = Decline\n\
          test-allow-vendor = Allow vendor\n\
@@ -569,6 +573,11 @@ impl CallerPolicy for RefuseRead {
         AllowAll.permissions(transaction, caller)
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Test policies supply deliberately verbatim refusal text"
+    )]
+
     fn allow<'a>(
         &'a self,
         transaction: &'a DatabaseTransaction,
@@ -588,7 +597,9 @@ impl CallerPolicy for RefuseRead {
                 Refusal::builder()
                     .kind(RefusalKind::Rule)
                     .code("test.read_refused")
-                    .sentence("This read is refused by the Host.")
+                    .sentence(lorebay_messages::Message::verbatim(
+                        "This read is refused by the Host.",
+                    ))
                     .build(),
             ))
         }
@@ -650,6 +661,11 @@ pub fn browser(person: &Caller) -> Caller {
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Test policies supply deliberately verbatim refusal text"
+)]
+
 pub fn assert_read_refusal(error: CallerError) {
     let actual = match error {
         CallerError::Refused(refusal) => Some(refusal),
@@ -661,7 +677,9 @@ pub fn assert_read_refusal(error: CallerError) {
             Refusal::builder()
                 .kind(RefusalKind::Rule)
                 .code("test.read_refused")
-                .sentence("This read is refused by the Host.")
+                .sentence(lorebay_messages::Message::verbatim(
+                    "This read is refused by the Host."
+                ))
                 .build()
         )
     );

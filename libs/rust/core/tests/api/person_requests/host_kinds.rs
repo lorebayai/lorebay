@@ -1,3 +1,4 @@
+use crate::helpers::messages as host_messages;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -1280,6 +1281,11 @@ impl CallerPolicy for RefuseKind {
         AllowAll.permissions(transaction, caller)
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Test policies supply deliberately verbatim refusal text"
+    )]
+
     fn allow<'a>(
         &'a self,
         _transaction: &'a DatabaseTransaction,
@@ -1288,7 +1294,9 @@ impl CallerPolicy for RefuseKind {
         let refusal = Refusal::builder()
             .kind(RefusalKind::Rule)
             .code("test.kind_refused")
-            .sentence("You may no longer allow vendors.")
+            .sentence(lorebay_messages::Message::verbatim(
+                "You may no longer allow vendors.",
+            ))
             .build();
         let allowance = match call.host_kind {
             Some(_) => Allowance::Refused(refusal),
@@ -1362,7 +1370,11 @@ async fn tells_withdrawal(fixture: &Fixture) -> anyhow::Result<()> {
         let request = Uuid::parse_str(&stale)?;
         let reason = HostReason {
             code: "ref.stale",
-            words: "it waited more than 7 days.".into(),
+            words: lorebay_messages::message!(
+                host_messages,
+                "ref-stale",
+                words = lorebay_messages::Value::Text(("it waited more than 7 days.").into())
+            ),
         };
         state
             .run_write(async |w| withdraw_host_request(w, tenant, request, reason).await)
@@ -1464,7 +1476,11 @@ async fn refused_space(fixture: &Fixture) -> anyhow::Result<()> {
     let id = Uuid::parse_str(&asked.request.details.id)?;
     let reason = HostReason {
         code: "ref.stale",
-        words: "it waited too long.".into(),
+        words: lorebay_messages::message!(
+            host_messages,
+            "ref-stale",
+            words = lorebay_messages::Value::Text(("it waited too long.").into())
+        ),
     };
     let tenant = &fixture.person.tenant_id;
     state
@@ -1600,5 +1616,72 @@ async fn assert_withdrawn_alone(
     let withdrawn = |event: &lorebay_core::Event| event.kind == "request.withdrawn";
     let events = wait_for_events(&fixture.database, 1, withdrawn).await?;
     assert_eq!(events.iter().filter(|event| withdrawn(event)).count(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn host_withdrawal_keeps_catalog_code_and_values() {
+    with_postgres(async |fixture| coded_withdrawal(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| coded_withdrawal(fixture).await.unwrap()).await;
+}
+
+async fn coded_withdrawal(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let (state, _) = registered_people(fixture, None);
+    let request = ask_outside(&state, &fixture.agent, &fixture.person).await?;
+    let request_id = Uuid::parse_str(&request)?;
+    let reason = HostReason {
+        code: "ref.stale",
+        words: message!(
+            messages,
+            "ref-stale",
+            words = lorebay_messages::Value::Text("it waited too long.".into())
+        ),
+    };
+    state
+        .run_write(async |write| {
+            withdraw_host_request(write, &fixture.person.tenant_id, request_id, reason).await
+        })
+        .await?;
+    let (read, _) = read_person_request_by_id(&state, &fixture.person, &request).await?;
+    assert_eq!(read.details.reason_code.as_deref(), Some("ref.stale"));
+    assert_eq!(
+        read.details.reason_values,
+        Some(json!({"words": "it waited too long."}))
+    );
+    assert_eq!(read.details.reason.as_deref(), Some("it waited too long."));
+    Ok(())
+}
+
+#[tokio::test]
+async fn unknown_host_withdrawal_reason_leaves_request_pending() {
+    with_postgres(async |fixture| unknown_withdrawal(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| unknown_withdrawal(fixture).await.unwrap()).await;
+}
+
+async fn unknown_withdrawal(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let (state, _) = registered_people(fixture, None);
+    let request = ask_outside(&state, &fixture.agent, &fixture.person).await?;
+    let request_id = Uuid::parse_str(&request)?;
+    let reason = HostReason {
+        code: "unregistered.reason",
+        words: message!(
+            messages,
+            "ref-stale",
+            words = lorebay_messages::Value::Text("it waited too long.".into())
+        ),
+    };
+    let refused = state
+        .run_write(async |write| {
+            withdraw_host_request(write, &fixture.person.tenant_id, request_id, reason).await
+        })
+        .await;
+    assert!(matches!(refused, Err(PersonRequestError::Internal(_))));
+    let (read, _) = read_person_request_by_id(&state, &fixture.person, &request).await?;
+    assert_eq!(read.details.status, PersonRequestStatus::Pending);
+    assert!(read.details.reason.is_none());
+    assert!(read.details.reason_code.is_none());
+    assert!(read.details.reason_values.is_none());
     Ok(())
 }

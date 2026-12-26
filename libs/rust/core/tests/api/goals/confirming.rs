@@ -1793,3 +1793,34 @@ async fn assert_achievement_found(f: &Fixture, t: &Team, keyword: &str, expected
         .collect();
     assert_eq!(keys, expected.into_iter().collect::<Vec<_>>());
 }
+
+#[tokio::test]
+async fn stale_achievement_refusal_follows_reader_language() {
+    databases(async |f| {
+        let t = waiting(f).await;
+        let key = request_key(&goal(f, &t).await).to_owned();
+        record(&t, &t.dana, "C-1", fail()).await;
+        let read = request(f, &t, &key).await;
+        assert_eq!(read["reason_code"], "request_stale.check_lost_pass");
+        assert_eq!(
+            read["reason_values"],
+            json!({"goal": "G-1", "check": "C-1"})
+        );
+        let input = GoalConfirm {
+            request: Some(key.clone()),
+            ..GoalConfirm::default()
+        };
+        let refused = confirm(&t, &f.person, input).await.unwrap_err();
+        let locale = t
+            .state
+            .settings()
+            .catalogs
+            .negotiate(["qaa"].into_iter(), 1)
+            .unwrap();
+        assert_eq!(
+            refused.message().render(&locale).unwrap(),
+            format!("[qaa] Nothing was recorded. {key} went stale: [qaa] G-1's C-1 lost its pass.")
+        );
+    })
+    .await;
+}

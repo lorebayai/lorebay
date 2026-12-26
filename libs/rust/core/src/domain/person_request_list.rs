@@ -1007,7 +1007,7 @@ impl RequestProjection<'_> {
         Ok(Some(
             message!(
                 messages,
-                "core-offer-reason-not-me",
+                "request-withdrawn-not-me",
                 name = MessageValue::Text(name)
             )
             .english(),

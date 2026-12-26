@@ -157,7 +157,7 @@ pub(super) enum Verdict {
     /// The change can never be made, so approving withdraws the request.
     Gone {
         cause: &'static str,
-        words: String,
+        words: crate::StoredReason,
     },
     Ready(Option<OwnSubject>),
     /// A refusal the change's own call makes before it asks the server's limits.
@@ -168,7 +168,10 @@ pub(super) enum Verdict {
 pub(super) enum Prepared {
     Change(&'static dyn ControlOperation, Caller),
     Nothing,
-    Withdraw { cause: &'static str, words: String },
+    Withdraw {
+        cause: &'static str,
+        words: crate::StoredReason,
+    },
 }
 
 struct ChangeSpace;

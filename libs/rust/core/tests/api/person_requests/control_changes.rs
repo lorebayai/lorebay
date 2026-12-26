@@ -1,3 +1,4 @@
+use crate::helpers::messages as host_messages;
 use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
@@ -39,6 +40,10 @@ pub(super) enum OneMore {
 }
 
 impl Entitlements for OneMore {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Test policies supply deliberately verbatim refusal text"
+    )]
     fn allow<'a>(
         &'a self,
         transaction: &'a DatabaseTransaction,
@@ -79,7 +84,7 @@ impl Entitlements for OneMore {
                 Refusal::builder()
                     .kind(RefusalKind::Limit)
                     .code(code)
-                    .sentence(sentence)
+                    .sentence(lorebay_messages::Message::verbatim(sentence))
                     .build(),
             ))
         }
@@ -230,7 +235,11 @@ async fn server_refuses_change(fixture: &Fixture) -> anyhow::Result<()> {
         .run_retrying_write(async |write| {
             let reason = HostReason {
                 code: "plan_covers",
-                words: "Acme covers it.".into(),
+                words: lorebay_messages::message!(
+                    host_messages,
+                    "plan-covers",
+                    words = lorebay_messages::Value::Text(("Acme covers it.").into())
+                ),
             };
             approve_host_request(write, tenant, asked, reason).await
         })

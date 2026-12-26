@@ -3,6 +3,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::slice::from_ref;
 
+use crate::{StoredReason, messages};
+use lorebay_messages::{Value as MessageValue, message};
 use sea_orm::{ActiveModelTrait, ConnectionTrait, DbErr, IntoActiveModel};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -395,7 +397,14 @@ pub(super) async fn sync(
     if goal.state == "dropped"
         && let Some(open) = open
     {
-        let reason = format!("{} was dropped", goal_key(goal));
+        let reason = StoredReason::coded(
+            "request_stale.goal_dropped",
+            message!(
+                messages,
+                "request-stale-goal-dropped",
+                goal = MessageValue::Text(goal_key(goal))
+            ),
+        );
         stale(write, caller, open, reason).await?;
         return Ok(false);
     }
@@ -502,14 +511,32 @@ pub(super) fn lost_reason(
     goal: &space_goal::Model,
     open: &space_person_request::Model,
     check: &str,
-) -> Result<String, GoalError> {
+) -> Result<StoredReason, GoalError> {
     let listed = AchievementValues::read(open)?;
-    let lost = if listed.checks.iter().any(|listed| listed.key == check) {
-        "lost its pass"
+    let goal = MessageValue::Text(goal_key(goal));
+    let check_value = MessageValue::Text(check.into());
+    let (code, reason) = if listed.checks.iter().any(|listed| listed.key == check) {
+        (
+            "request_stale.check_lost_pass",
+            message!(
+                messages,
+                "request-stale-check-lost-pass",
+                goal = goal,
+                check = check_value
+            ),
+        )
     } else {
-        "has no pass"
+        (
+            "request_stale.check_has_no_pass",
+            message!(
+                messages,
+                "request-stale-check-has-no-pass",
+                goal = goal,
+                check = check_value
+            ),
+        )
     };
-    Ok(format!("{}'s {check} {lost}", goal_key(goal)))
+    Ok(StoredReason::coded(code, reason))
 }
 
 async fn open_request(
@@ -633,10 +660,10 @@ async fn stale(
     write: &mut Write<'_>,
     caller: &Caller,
     mut row: space_person_request::Model,
-    reason: String,
+    reason: StoredReason,
 ) -> Result<(), GoalError> {
     row.status = "stale".into();
-    row.reason = Some(reason);
+    StoredReason::set_request(&reason, &mut row);
     row.decided_at = Some(stored_time(write.now_millis()?)?);
     save(write, caller, &row, REQUEST_STALE).await
 }
