@@ -2404,3 +2404,124 @@ async fn shared_channel_request_decisions_return_generic_refusals() {
         );
     }
 }
+
+async fn shared_cli_task_fixture(session: &str) -> (Server, String, Value, Vec<(String, String)>) {
+    let (server, space) = knowledge_context().await;
+    let tokens = server.posting_agent("Shared bot").await;
+    let id = find_agent_id(&server, "Shared bot").await;
+    let env = agent_shell(&server, Some(&tokens), (Some(&id), Some(&space)), session).await;
+    (server, space, tokens, env)
+}
+
+#[tokio::test]
+async fn shared_channel_request_task_output_prints_waiting_notice() {
+    let (server, space, tokens, env) = shared_cli_task_fixture("shared-task").await;
+    let task = create_task(&server, &space, &tokens, "Route planning").await;
+    let question = ask_request(
+        &server,
+        &space,
+        &tokens,
+        (
+            "ask",
+            json!({"question":"Which lane?","task_id":task["task_id"],"wait":true}),
+        ),
+    )
+    .await;
+    let notice = format!(
+        "A request is waiting · open in Lorebay: {}/team/{space}/requests/{}",
+        server.url,
+        question["id"].as_str().unwrap()
+    );
+    let show = [
+        "task",
+        "show",
+        task["task_id"].as_str().unwrap(),
+        "--space",
+        &space,
+    ];
+    let before = server.run(&show).await.stdout;
+    for args in [show.to_vec(), vec!["task", "list", "--space", &space]] {
+        let output = run_shell(&server, &env, &args).await;
+        assert_success(&output);
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert!(text.contains(&notice), "{text}");
+        assert!(
+            !text.contains("Which lane?") && !text.contains(question["key"].as_str().unwrap()),
+            "{text}"
+        );
+    }
+    assert_eq!(before, server.run(&show).await.stdout);
+}
+
+#[tokio::test]
+async fn shared_channel_request_offer_output_prints_waiting_notice() {
+    let (server, space, tokens, env) = shared_cli_task_fixture("shared-offer").await;
+    let to = shared_offer_recipient(&server, &space).await;
+    let task = create_task(&server, &space, &tokens, "Offered route").await;
+    let path = format!(
+        "{}/tasks/{}/offer",
+        space_path(&space),
+        task["task_id"].as_str().unwrap()
+    );
+    let offered = server
+        .json(
+            Method::POST,
+            &path,
+            json!({"to":to,"note":"Which lane?"}),
+            tokens["access_token"].as_str(),
+        )
+        .await;
+    let notice = format!(
+        "Offer: A request is waiting · open in Lorebay: {}/team/{space}/requests/{}",
+        server.url,
+        offered["id"].as_str().unwrap()
+    );
+    let show = [
+        "task",
+        "show",
+        task["task_id"].as_str().unwrap(),
+        "--space",
+        &space,
+    ];
+    let before = server.run(&show).await.stdout;
+    let output = run_shell(&server, &env, &show).await;
+    assert_success(&output);
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains(&notice), "{text}");
+    assert!(
+        !text.contains("Which lane?") && !text.contains(offered["key"].as_str().unwrap()),
+        "{text}"
+    );
+    assert_eq!(before, server.run(&show).await.stdout);
+}
+
+async fn shared_offer_recipient(server: &Server, space: &str) -> Value {
+    assert_success(
+        &server
+            .run(&[
+                "member",
+                "add",
+                SECOND_USERNAME,
+                "--space",
+                &space,
+                "--role",
+                "contributor",
+            ])
+            .await,
+    );
+    let people = server
+        .json(
+            Method::GET,
+            &api("/namespaces/team/people"),
+            Value::Null,
+            server.credentials()["access_token"].as_str(),
+        )
+        .await;
+    people["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|person| person["username"] == SECOND_USERNAME)
+        .unwrap()["id"]
+        .clone()
+}

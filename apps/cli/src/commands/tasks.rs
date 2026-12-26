@@ -509,8 +509,10 @@ fn task_field(item: &Value, field: &str) -> String {
     } else if field == "parent" {
         display_value(&item["parent"]["key"])
     } else if field == "state_reason" {
-        item["review_reason"]
+        item["waiting_request"]["say"]
             .as_str()
+            .or_else(|| item["review_request"]["say"].as_str())
+            .or_else(|| item["review_reason"].as_str())
             .map(str::to_owned)
             .unwrap_or_else(|| display_field(item, field))
     } else if field.ends_with("_at") {
@@ -721,6 +723,9 @@ fn task_output(body: Value) -> Outcome {
         ("Flags", "flags"),
     ] {
         push_standard_field(&body, &mut fields, label, field);
+    }
+    if let Some(say) = body["offer"]["say"].as_str() {
+        fields.push(Field::SingleLine("Offer", say.to_owned()));
     }
     push_plan_fields(&body, &mut fields);
     push_reason_fields(&body, &mut fields);
@@ -1154,6 +1159,11 @@ fn task_waiting_requests(requests: &Value) -> String {
 }
 
 fn format_waiting_request(request: &Value) -> String {
+    if request.get("id").is_none()
+        && let Some(say) = request["say"].as_str()
+    {
+        return say.to_owned();
+    }
     let base = format!(
         "{} ({})",
         display_field(request, "key"),
