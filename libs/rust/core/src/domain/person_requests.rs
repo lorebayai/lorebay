@@ -29,7 +29,7 @@ use super::spaces::{SpaceIdentity, space_identity};
 use super::task_access::{TaskAction, check_task, resolve_task};
 use super::time::now_millis;
 use super::{KnowledgeError, PersonRequestContent, PersonRequestError, PersonRequestSource};
-use crate::domain::stored::{require_stored_id, stored_time, wire_time};
+use crate::domain::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use crate::entity::{
     space, space_knowledge as entry, space_knowledge_proposal as proposal,
     space_person_request as person_request, space_task,
@@ -804,7 +804,7 @@ async fn submission_parents(
         None
     };
     let existing = match existing {
-        Some(parent) => open_batch(write, space, parent.id).await?,
+        Some(parent) => open_batch(write, caller, space, (parent.id, task_id)).await?,
         None => None,
     };
     let mut parents = Vec::new();
@@ -835,10 +835,12 @@ async fn submission_parents(
 }
 
 /// Locks the task's batch and settles its due Not me, which leaves it pending to take proposals.
+/// A proposal joins only its own agent's batch; otherwise the slot is cleared and proposals stay pending.
 async fn open_batch(
     write: &mut Write<'_>,
+    caller: &Caller,
     space: &str,
-    id: Uuid,
+    (id, task_id): (Uuid, Option<Uuid>),
 ) -> Result<Option<person_request::Model>, PersonRequestError> {
     let mut parent = PersonRequestRepository::builder()
         .connection(write.transaction())
@@ -846,7 +848,22 @@ async fn open_batch(
         .locked(space, ItemRef::Id(&id.to_string()))
         .await?;
     settle_held_voids(write, parent.as_mut_slice(), |_, _| HoldAction::Keep).await?;
-    Ok(parent.filter(|parent| parent.status == "pending"))
+    let Some(parent) = parent.filter(|parent| parent.status == "pending") else {
+        return Ok(None);
+    };
+    let same_agent = parent.requester_agent_id == caller.agent_id()
+        && Some(parent.requested_by) == stored_id(caller.person_id());
+    if !same_agent {
+        if let Some(task_id) = task_id {
+            PersonRequestRepository::builder()
+                .connection(write.transaction())
+                .build()
+                .close_batch(task_id)
+                .await?;
+        }
+        return Ok(None);
+    }
+    Ok(Some(parent))
 }
 
 async fn prepare_batch(
@@ -1063,6 +1080,7 @@ pub(super) fn new_parent(
         decision_id: None,
         resolution_decision: None,
         resolution_option_id: None,
+        take_option_id: None,
         resolution_text: None,
         from_task_deleted: false,
         picked_up_at: None,

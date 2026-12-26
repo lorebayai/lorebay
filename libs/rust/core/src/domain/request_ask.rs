@@ -6,6 +6,7 @@ use std::slice::from_ref;
 use lorebay_http::{ApiTime, present};
 use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_types::Secret;
+use sea_orm::sea_query::LockType;
 use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -21,7 +22,7 @@ use super::people::people_names;
 use super::person_request_list::effective_requests;
 use super::person_requests::{is_asking_agent, person_request_result};
 use super::request_decide::{
-    is_task_holding_caller, live_database_now, named_request, request_event,
+    end_offers, is_task_holding_caller, live_database_now, named_request, request_event,
 };
 use super::request_routing::{lock_caller, lock_caller_for_people_change, lock_request_space};
 use super::short_links::{LinkKind, request_short_link, reserve_link_token};
@@ -30,15 +31,17 @@ use super::space_state::{SpaceEntry, open_space};
 use super::spaces::space_address;
 use super::stored::stored_time;
 use super::stored::{require_stored_id, stored_id};
-use super::task_access::resolve_task;
+use super::task_access::{TaskAccessError, TaskStateHint, resolve_task};
+use super::task_leases::put_down;
 use super::{
     CHECKPOINT_MAX_CHARACTERS, PERSON_REQUEST_REASON_MAX_CHARACTERS, PersonRequest,
     PersonRequestError, PersonRequestStatus, StepUpWait, TITLE_MAX_CHARACTERS, agent_only,
 };
-use crate::entity::{space, space_person_request, space_task};
+use crate::entity::{space, space_goal, space_person_request, space_task};
 use crate::messages;
 use crate::repository::{
-    MemberRepository, PersonRepository, PersonRequestRepository, SpaceRepository, TaskRepository,
+    GoalRepository, MemberRepository, PersonRepository, PersonRequestRepository, SpaceRepository,
+    TaskRepository,
 };
 use crate::{
     ActorChannel, CallTarget, Caller, HostRequestKind, HostTarget, LibraryState, RequestAudience,
@@ -70,6 +73,16 @@ pub struct IfNoAnswer {
 pub struct ApprovalValue {
     pub name: String,
     pub value: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+pub struct OfferTask {
+    pub task_id: Secret<String>,
+    pub to: String,
+    #[builder(default = None)]
+    pub note: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder)]
@@ -261,6 +274,131 @@ pub async fn ask_question(
         .as_ref()
         .is_some_and(|task| is_task_holding_caller(caller, task));
     persist_ask(write, caller, row, WriteOperation::AskQuestion, cleaner).await
+}
+
+/// Offers a task to another active contributor or above, putting down the caller's claim first.
+pub async fn offer_task(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    space: &str,
+    input: OfferTask,
+) -> Result<AskedRequest, PersonRequestError> {
+    write
+        .begin_operation(
+            caller,
+            WriteOperation::AskQuestion,
+            CallTarget::Space(space),
+        )
+        .await??;
+    if stored_id(&input.to).is_some() && stored_id(&input.to) == stored_id(caller.person_id()) {
+        return Err(invalid(
+            "to",
+            message!(messages, "core-validation-failed-offer-self"),
+        ));
+    }
+    let (authorized, recipient, goal, task) = open_ask(
+        write,
+        caller,
+        space,
+        (Some(&input.to), Some(&input.task_id)),
+    )
+    .await?;
+    let mut task = task.ok_or(TaskAccessError::NotFound)?;
+    let task_key = format_key(KeyKind::Task, task.number);
+    let (note, mut cleaner) = clean_offer_note(&task_key, input.note)?;
+    if goal.is_some_and(|goal| goal.state != "active") {
+        return Err(TaskAccessError::invalid_state(task.state, TaskStateHint::GoalInactive).into());
+    }
+    match task.state.as_str() {
+        "working" | "waiting" => {
+            put_down(write, caller, &mut task)
+                .await
+                .map_err(offer_task_error)?;
+        }
+        "planned" => {}
+        _ => return Err(TaskAccessError::StateInvalid(task.state).into()),
+    }
+    let offered_again = message!(
+        messages,
+        "core-offer-reason-offered-again",
+        task = MessageValue::Text(task_key.clone())
+    )
+    .english();
+    end_offers(write, caller, &task, ("offered_again", &offered_again)).await?;
+    let space_id = authorized.space.id.to_string();
+    let (number, link_token) = next_identifiers(write.transaction(), &space_id).await?;
+    let mut row = new_request(
+        caller,
+        (Some(authorized.space.id), Some(number), link_token),
+        ("question", Some(&task)),
+        recipient,
+        stored_time(write.now_millis()?)?.with_timezone(&Utc),
+    )?;
+    let ask = offer_question(&task_key, recipient, note);
+    prepare_question_with(&mut row, ask, &mut cleaner, "note")?;
+    row.take_option_id = first_option_id(&row);
+    persist_ask(write, caller, row, WriteOperation::AskQuestion, cleaner).await
+}
+
+fn clean_offer_note(
+    task_key: &str,
+    mut note: Option<String>,
+) -> Result<(Option<String>, TextSanitizer), PersonRequestError> {
+    let mut cleaner = TextSanitizer::new();
+    let location = format!("{task_key}'s offer");
+    clean_optional(
+        &mut cleaner,
+        &mut note,
+        &location,
+        "note",
+        TITLE_MAX_CHARACTERS,
+    )?;
+    check_why_line(note.as_deref(), "note")?;
+    Ok((note, cleaner))
+}
+
+fn offer_question(task_key: &str, recipient: Uuid, note: Option<String>) -> AskQuestion {
+    AskQuestion {
+        to: Some(recipient.to_string()),
+        question: message!(
+            messages,
+            "core-offer-question",
+            task = MessageValue::Text(task_key.to_owned())
+        )
+        .english(),
+        options: vec![
+            AskQuestionOption {
+                label: message!(messages, "core-offer-take").english(),
+                recommended: false,
+            },
+            AskQuestionOption {
+                label: message!(messages, "core-offer-decline").english(),
+                recommended: false,
+            },
+        ],
+        why: note,
+        meanwhile: None,
+        if_no_answer: None,
+        task_id: None,
+        wait: false,
+    }
+}
+
+fn offer_task_error(error: super::TaskError) -> PersonRequestError {
+    match error {
+        super::TaskError::Access(access) => access.into(),
+        other => anyhow::Error::from(other).into(),
+    }
+}
+
+fn first_option_id(row: &space_person_request::Model) -> Option<Uuid> {
+    row.options
+        .as_ref()?
+        .as_array()?
+        .first()?
+        .get("id")?
+        .as_str()
+        .and_then(stored_id)
 }
 
 pub async fn ask_approval(
@@ -982,17 +1120,24 @@ fn clean_options(
     Ok(options.into_iter().map(|option| serde_json::json!({"id": Uuid::now_v7(), "label": option.label, "recommended": option.recommended})).collect())
 }
 
-async fn opening(
+async fn open_ask(
     write: &mut Write<'_>,
     caller: &Caller,
     space: &str,
     (to, task): (Option<&str>, Option<&Secret<String>>),
-    kind: &str,
-) -> Result<(space_person_request::Model, Option<space_task::Model>), PersonRequestError> {
+) -> Result<
+    (
+        AuthorizedSpace,
+        Uuid,
+        Option<space_goal::Model>,
+        Option<space_task::Model>,
+    ),
+    PersonRequestError,
+> {
     let authorized = lock_request_space(write, caller, space, WRITE_ROLES).await?;
     let space_id = authorized.space.id.to_string();
     let recipient = resolve_recipient(write.transaction(), caller, &space_id, to).await?;
-    let mut task = if let Some(task) = task {
+    let (goal, task) = if let Some(task) = task {
         let task = resolve_task(
             write.transaction(),
             caller,
@@ -1001,14 +1146,25 @@ async fn opening(
         )
         .await?
         .filter(|task| task.space_id == authorized.space.id)
-        .ok_or(super::TaskAccessError::NotFound)?;
-        TaskRepository::builder()
+        .ok_or(TaskAccessError::NotFound)?;
+        // Goal before task matches drop_goal's lock order.
+        let goal = if let Some(goal_id) = task.goal_id {
+            GoalRepository::builder()
+                .connection(write.transaction())
+                .build()
+                .share_by_id(goal_id)
+                .await?
+        } else {
+            None
+        };
+        let locked = TaskRepository::builder()
             .connection(write.transaction())
             .build()
-            .lock_by_id(&task.id.to_string())
-            .await?
+            .lock_by_id_with(&task.id.to_string(), LockType::NoKeyUpdate)
+            .await?;
+        (goal, locked)
     } else {
-        None
+        (None, None)
     };
     open_space(
         write,
@@ -1016,6 +1172,18 @@ async fn opening(
         SpaceEntry::Target(authorized.role),
     )
     .await?;
+    Ok((authorized, recipient, goal, task))
+}
+
+async fn opening(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    space: &str,
+    (to, task): (Option<&str>, Option<&Secret<String>>),
+    kind: &str,
+) -> Result<(space_person_request::Model, Option<space_task::Model>), PersonRequestError> {
+    let (authorized, recipient, _, mut task) = open_ask(write, caller, space, (to, task)).await?;
+    let space_id = authorized.space.id.to_string();
     if let Some(task) = task.as_mut() {
         super::task_leases::renew(write, caller, task).await?;
     }
@@ -1221,6 +1389,7 @@ fn new_request(
         decision_id: None,
         resolution_decision: None,
         resolution_option_id: None,
+        take_option_id: None,
         resolution_text: None,
         from_task_deleted: false,
         picked_up_at: None,
@@ -1302,64 +1471,78 @@ fn asked_operation(
     }
 }
 
-fn check_why_line(why: Option<&str>) -> Result<(), PersonRequestError> {
+fn check_why_line(why: Option<&str>, field: &'static str) -> Result<(), PersonRequestError> {
     if why.is_some_and(|why| why.contains(['\n', '\r'])) {
-        return Err(invalid(
-            "why",
-            message!(messages, "core-validation-failed-why-line"),
-        ));
+        let detail = if field == "note" {
+            message!(messages, "core-validation-failed-note-line")
+        } else {
+            message!(messages, "core-validation-failed-why-line")
+        };
+        return Err(invalid(field, detail));
     }
     Ok(())
 }
 
 fn prepare_question(
     row: &mut space_person_request::Model,
-    mut input: AskQuestion,
+    input: AskQuestion,
 ) -> Result<TextSanitizer, PersonRequestError> {
+    let mut cleaner = TextSanitizer::new();
+    prepare_question_with(row, input, &mut cleaner, "why")?;
+    Ok(cleaner)
+}
+
+fn prepare_question_with(
+    row: &mut space_person_request::Model,
+    mut input: AskQuestion,
+    cleaner: &mut TextSanitizer,
+    why_field: &'static str,
+) -> Result<(), PersonRequestError> {
     if input.wait && row.from_task_id.is_none() {
         return Err(invalid(
             "wait",
             message!(messages, "core-validation-failed-wait-task"),
         ));
     }
-    let mut cleaner = TextSanitizer::new();
     let label = row.number.map_or_else(
         || "the request".to_owned(),
         |number| format_key(KeyKind::Request, number),
     );
     let location = format!("{label}'s question");
     clean_text(
-        &mut cleaner,
+        cleaner,
         &mut input.question,
         &location,
         "question",
         CHECKPOINT_MAX_CHARACTERS,
     )?;
+    if why_field != "note" {
+        clean_optional(
+            cleaner,
+            &mut input.why,
+            &location,
+            why_field,
+            TITLE_MAX_CHARACTERS,
+        )?;
+        check_why_line(input.why.as_deref(), why_field)?;
+    }
     clean_optional(
-        &mut cleaner,
-        &mut input.why,
-        &location,
-        "why",
-        TITLE_MAX_CHARACTERS,
-    )?;
-    clean_optional(
-        &mut cleaner,
+        cleaner,
         &mut input.meanwhile,
         &location,
         "meanwhile",
         TITLE_MAX_CHARACTERS,
     )?;
-    check_why_line(input.why.as_deref())?;
     if let Some(fallback) = &mut input.if_no_answer {
         clean_text(
-            &mut cleaner,
+            cleaner,
             &mut fallback.text,
             &location,
             "if_no_answer.text",
             TITLE_MAX_CHARACTERS,
         )?;
     }
-    let options = clean_options(&mut cleaner, input.options, &location)?;
+    let options = clean_options(cleaner, input.options, &location)?;
     row.prompt = Some(input.question);
     row.why = input.why;
     row.meanwhile = input.meanwhile;
@@ -1372,7 +1555,7 @@ fn prepare_question(
         .map(|fallback| fallback.by.0.fixed_offset());
     row.options = Some(serde_json::Value::Array(options));
     row.blocking = input.wait;
-    Ok(cleaner)
+    Ok(())
 }
 
 fn prepare_approval(

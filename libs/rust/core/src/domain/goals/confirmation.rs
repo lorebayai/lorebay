@@ -598,6 +598,7 @@ async fn new_request(
         decision_id: None,
         resolution_decision: None,
         resolution_option_id: None,
+        take_option_id: None,
         resolution_text: None,
         from_task_deleted: false,
         picked_up_at: None,

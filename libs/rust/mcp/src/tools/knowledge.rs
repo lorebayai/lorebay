@@ -1,14 +1,15 @@
 use lorebay_core::{
     AskApproval, AskControlOperation, AskQuestion, AskedRequest, CallTarget, Caller,
-    DecidedRequest, KnowledgeChanges, LibraryState, PersonRequest, PersonRequestError,
+    DecidedRequest, KnowledgeChanges, LibraryState, OfferTask, PersonRequest, PersonRequestError,
     PersonRequestRevision, PersonRequestSource, PersonRequestTarget, RequestAnswer, RequestDecline,
     SpaceIdentity, SubmittedPersonRequest, TargetKind, Write, WriteOperation,
     answer_request_in_namespace, approval_words, ask_approval, ask_control_operation, ask_question,
-    control_wait, decline_request_in_namespace, list_knowledge, list_request_reads, question_words,
-    read_knowledge_entry, read_knowledge_entry_by_id, read_person_request_after_withdrawal,
-    read_person_request_by_id, read_person_request_by_proposal_id, read_task_by_id,
-    resent_approval_words, revise_person_request_by_id, rule_words,
-    submit_person_request_with_space, withdraw_person_request,
+    control_wait, decline_request_in_namespace, list_knowledge, list_request_reads, offer_task,
+    question_words, read_knowledge_entry, read_knowledge_entry_by_id,
+    read_person_request_after_withdrawal, read_person_request_by_id,
+    read_person_request_by_proposal_id, read_task_by_id, resent_approval_words,
+    revise_person_request_by_id, rule_words, submit_person_request_with_space,
+    withdraw_person_request,
 };
 use lorebay_http::{WriteOutcome, WriteResult};
 use lorebay_messages::Message;
@@ -26,7 +27,7 @@ pub(super) async fn ask(
     arguments: &Arguments,
 ) -> Result<CallToolResult, ToolError> {
     let space_id = arguments.space_id()?;
-    let operation = if name == ToolName::AskQuestion {
+    let operation = if matches!(name, ToolName::AskQuestion | ToolName::OfferTask) {
         WriteOperation::AskQuestion
     } else {
         WriteOperation::AskApproval
@@ -293,11 +294,15 @@ enum Ask {
     Approval(AskApproval),
     /// `ask_approval` with `operation`, for a change only the person makes.
     Control(AskControlOperation),
+    Offer(OfferTask),
     Question(AskQuestion),
 }
 
 impl Ask {
     fn parse(name: ToolName, arguments: &Arguments) -> Result<Self, ToolError> {
+        if name == ToolName::OfferTask {
+            return arguments.ask_input().map(Self::Offer);
+        }
         if name == ToolName::AskQuestion {
             return arguments.ask_input().map(Self::Question);
         }
@@ -316,6 +321,7 @@ impl Ask {
         match self {
             Self::Approval(input) => ask_approval(write, caller, space, input).await,
             Self::Control(input) => ask_control_operation(write, caller, space, input).await,
+            Self::Offer(input) => offer_task(write, caller, space, input).await,
             Self::Question(input) => ask_question(write, caller, space, input).await,
         }
     }

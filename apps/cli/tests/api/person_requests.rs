@@ -18,8 +18,9 @@ use crate::helpers::{
     create_person_request, create_task, done_body, knowledge_context, knowledge_json,
     knowledge_key, list_items, next_command, output_args, parent_submission, person_request_json,
     propose_rollback, read_entry_version, request_key, request_proposal_id, rule_approvals,
-    rule_request, run_list_hint, show_entry, show_person_request, space_path, step_up_line,
-    submit_agent_person_request, team, while_waiting,
+    rule_request, rule_request_on, run_list_hint, server_without_step_up, show_entry,
+    show_person_request, space_path, step_up_line, submit_agent_person_request, team,
+    while_waiting,
 };
 use crate::network::{Proxy, SPACE_LESS_REQUEST};
 use tokio::time::timeout;
@@ -232,7 +233,8 @@ async fn knowledge_edit_and_request_change_fail_when_contributor_version_is_olde
 
 #[tokio::test]
 async fn knowledge_rule_prints_that_nobody_can_approve_rule_change() {
-    let (server, space) = knowledge_context().await;
+    let server = server_without_step_up().await;
+    let space = create(&server, "Team").await;
     contributor(&server, &space).await;
     let target = create_entry(&server, &space, "rule.md", "Rule", "Body").await;
     let key = target["key"].as_str().unwrap();
@@ -520,7 +522,6 @@ async fn person_request_approve_makes_agent_person_request_readable_as_knowledge
         approved
     );
     assert_approved_entry_readback(&server, &space, &agent, &person_request).await;
-    assert_rule_proposal_waiting_and_decline(&server, &space).await;
 }
 
 async fn assert_approved_entry_readback(
@@ -550,6 +551,14 @@ async fn assert_approved_entry_readback(
         person_request["proposals"][0]["new_content"]
     );
     assert_eq!(read["version"], 1);
+}
+
+#[tokio::test]
+async fn rule_change_waits_and_can_be_declined_without_a_step_up_page() {
+    let server = server_without_step_up().await;
+    let space = create(&server, "Team").await;
+    contributor(&server, &space).await;
+    assert_rule_proposal_waiting_and_decline(&server, &space).await;
 }
 
 async fn assert_rule_proposal_waiting_and_decline(server: &Server, space: &str) {
@@ -584,9 +593,16 @@ async fn assert_rule_proposal_waiting_and_decline(server: &Server, space: &str) 
     let shown_text = String::from_utf8_lossy(&shown.stdout);
     assert!(shown_text.contains("Rule change: true\n"));
     assert!(shown_text.contains("Proposed rule: true\n"));
-    assert!(shown_text.contains(
-        "Decisions: Decline. Rule changes can't be approved here yet. You can still decline this one.\n"
-    ));
+    assert!(shown_text.contains("Decisions: Decline\n"));
+    assert_eq!(
+        shown_text
+            .matches(
+                "Note: Rule changes can't be approved here yet. You can still decline this one."
+            )
+            .count(),
+        1
+    );
+    assert!(!shown_text.contains("Approve ("), "{shown_text}");
 
     assert_cli_waiting_approval(server, space, req_key, proposal_id, hash).await;
 
@@ -645,6 +661,52 @@ async fn assert_cli_waiting_approval(
         show_person_request(server, space, req_key).await["proposals"][0]["status"],
         "pending"
     );
+}
+
+#[tokio::test]
+async fn request_show_offers_a_rule_change_approval_on_a_default_server() {
+    let (server, space, request) = rule_request(&["rule.md"]).await;
+    let key = request["key"].as_str().unwrap();
+    let shown = server
+        .run(&["request", "show", key, "--space", &space])
+        .await;
+    assert_success(&shown);
+    let text = String::from_utf8_lossy(&shown.stdout);
+    assert!(
+        text.contains("Decisions: Approve (requires step-up · step_up_page), Decline\n"),
+        "{text}"
+    );
+    assert!(!text.contains("can't be approved here"), "{text}");
+}
+
+#[tokio::test]
+async fn declining_one_rule_change_offers_no_approval_for_the_other_without_a_step_up_page() {
+    let server = server_without_step_up().await;
+    let names = ["first.md", "second.md"];
+    let (server, space, request) = rule_request_on(server, &names).await;
+    let change = &request["proposals"][0];
+    let [id, hash] = [&change["id"], &change["hash"]].map(|value| value.as_str().unwrap());
+    let declined = server
+        .run(&[
+            "knowledge",
+            "decline",
+            id,
+            "--space",
+            &space,
+            "--hash",
+            hash,
+        ])
+        .await;
+    assert_success(&declined);
+    let text = String::from_utf8_lossy(&declined.stdout);
+    assert!(
+        text.contains(
+            "Note: Rule changes can't be approved here yet. You can still decline this one."
+        ),
+        "{text}"
+    );
+    assert!(text.contains("Decisions: Decline\n"), "{text}");
+    assert!(!text.contains("Approve ("), "{text}");
 }
 
 #[cfg_attr(
