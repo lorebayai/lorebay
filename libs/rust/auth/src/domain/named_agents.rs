@@ -4207,15 +4207,7 @@ async fn confirm_link(
     request: &consent_hand_off::Model,
     intent: JoinIntent,
 ) -> Result<JoinAttempt, NamedAgentError> {
-    let JoinIntent {
-        input,
-        allowance,
-        now,
-        web_base,
-        hand_off_lifetime,
-        catalogs,
-        ..
-    } = intent;
+    let now = intent.now;
     let tenant = require_stored_id(&caller.tenant_id)?;
     let connection = AgentSignInRepository::builder()
         .connection(write.transaction())
@@ -4257,12 +4249,7 @@ async fn confirm_link(
         named,
         JoinIntent {
             graph_changed: false,
-            input,
-            allowance,
-            now,
-            web_base,
-            hand_off_lifetime,
-            catalogs,
+            ..intent
         },
     )
     .await
