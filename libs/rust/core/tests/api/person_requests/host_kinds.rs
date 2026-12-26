@@ -573,7 +573,7 @@ async fn assert_resolved_agent_target_filtering(
             .await
         })
         .await?;
-    let (_, facts) = load_agent_list_facts(state, &fixture.person, async |_| {
+    let (_, facts) = load_agent_list_facts(state, &fixture.person, async |_, _| {
         Ok::<_, lorebay_core::AgentListError>((
             (),
             AgentListFactsRequest::builder()

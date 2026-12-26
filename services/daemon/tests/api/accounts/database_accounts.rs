@@ -262,7 +262,16 @@ async fn recovery_needs_an_email_notifier() {
             .send()
             .await
             .unwrap();
-        assert_problem(response, StatusCode::NOT_FOUND, "not_found.generic").await;
+        if path == "/v1/me/recovery-links" {
+            assert_problem(
+                response,
+                StatusCode::NOT_IMPLEMENTED,
+                "server.feature_unsupported",
+            )
+            .await;
+        } else {
+            assert_problem(response, StatusCode::NOT_FOUND, "not_found.generic").await;
+        }
     }
     server.stop().await;
 }

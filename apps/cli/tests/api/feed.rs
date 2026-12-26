@@ -349,15 +349,8 @@ async fn feed_list_refusals_keep_their_codes() {
     assert_feed_space_hidden(&server).await;
     let agent = server.agent("Harbor").await;
     let home = save_agent_credentials(&server, "feed-agent", &agent);
-    let refused = run_in_home(&server, &home, &["feed", "list", "--json"], None).await;
-    let error = assert_json_error(&refused, 1, "caller.person_only");
-    assert_eq!(
-        error["detail"],
-        format!(
-            "lorebay feed runs only as a person. {} reads the Feed in Lorebay's web.",
-            server.username
-        )
-    );
+    let allowed = run_in_home(&server, &home, &["feed", "list", "--json"], None).await;
+    assert_success(&allowed);
     assert_feed_surface_closed(&mut server).await;
 }
 

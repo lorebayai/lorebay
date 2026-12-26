@@ -564,7 +564,8 @@ struct SetupLinkResponse {
     username: Option<String>,
     tenant: SetupLinkTenantResponse,
     role: SetupLinkRole,
-    /// The spaces accepting would add, on a confirm link's code only.
+    /// The spaces accepting would add, on a confirm link's code only, leaving out default Open
+    /// spaces the host keeps from the reader (which accepting may still add).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     spaces: Vec<SetupLinkSpaceResponse>,
     /// The Open spaces the caller may choose, each with the role accepting would give; omitted when

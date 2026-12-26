@@ -97,4 +97,17 @@ impl Related<super::space_person::Entity> for Entity {
     }
 }
 
+impl Related<super::space::Entity> for Entity {
+    fn to() -> RelationDef {
+        super::space_goal_round_decision::Relation::Space.def()
+    }
+    fn via() -> Option<RelationDef> {
+        Some(
+            super::space_goal_round_decision::Relation::SpaceGoalRound
+                .def()
+                .rev(),
+        )
+    }
+}
+
 impl ActiveModelBehavior for ActiveModel {}

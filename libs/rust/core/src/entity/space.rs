@@ -28,6 +28,7 @@ pub struct Model {
     pub agent_role: String,
     pub next_task_number: i64,
     pub next_goal_number: i64,
+    pub next_decision_number: i64,
     pub next_knowledge_number: i64,
     pub next_agent_file_number: i64,
     pub next_person_request_number: i64,
@@ -71,6 +72,8 @@ pub enum Relation {
     SpaceCommentTarget,
     #[sea_orm(has_many = "super::space_goal::Entity")]
     SpaceGoal,
+    #[sea_orm(has_many = "super::space_goal_round_decision::Entity")]
+    SpaceGoalRoundDecision,
     #[sea_orm(has_many = "super::space_hold::Entity")]
     SpaceHold,
     #[sea_orm(has_many = "super::space_knowledge::Entity")]
@@ -199,6 +202,12 @@ impl Related<super::space_goal::Entity> for Entity {
     }
 }
 
+impl Related<super::space_goal_round_decision::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceGoalRoundDecision.def()
+    }
+}
+
 impl Related<super::space_hold::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpaceHold.def()
@@ -322,6 +331,19 @@ impl Related<super::space_task_verdict::Entity> for Entity {
 impl Related<super::space_tenant::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpaceTenant.def()
+    }
+}
+
+impl Related<super::space_goal_round::Entity> for Entity {
+    fn to() -> RelationDef {
+        super::space_goal_round_decision::Relation::SpaceGoalRound.def()
+    }
+    fn via() -> Option<RelationDef> {
+        Some(
+            super::space_goal_round_decision::Relation::Space
+                .def()
+                .rev(),
+        )
     }
 }
 

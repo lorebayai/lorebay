@@ -1,6 +1,15 @@
-use lorebay_config::DurationText;
+use std::ops::RangeInclusive;
+
+use lorebay_config::{DurationText, Group};
 use serde::Deserialize;
 use typed_builder::TypedBuilder;
+
+const DEFAULT_FEED_CARDS: usize = 25;
+const DEFAULT_FEED_CHANGES: usize = 5;
+const DEFAULT_FEED_TEXT: usize = 200;
+const FEED_CARDS_RANGE: RangeInclusive<usize> = 1..=100;
+const FEED_CHANGES_RANGE: RangeInclusive<usize> = 1..=50;
+const FEED_TEXT_RANGE: RangeInclusive<usize> = 50..=2_000;
 
 /// The server config's `agents` section, as written; the crate that reads a key checks it.
 #[derive(Clone, Debug, Default, Deserialize, TypedBuilder)]
@@ -39,6 +48,38 @@ pub struct AgentsAdvanced {
     pub waiting_considered: Option<i64>,
     /// The characters of checkpoints a task read with its outline gives an agent, 2,000 to 100,000; 20,000 by default.
     pub checkpoint_preview: Option<i64>,
+    pub feed: FeedToolConfig,
+}
+
+/// Limits for the `list_feed` MCP tool under `agents.advanced.feed`.
+#[derive(Clone, Debug, Default, Deserialize, TypedBuilder)]
+#[serde(default)]
+#[builder(field_defaults(default = Default::default(), setter(into)))]
+pub struct FeedToolConfig {
+    /// Cards returned per `list_feed` part, 1 to 100; 25 by default.
+    pub cards: Option<usize>,
+    /// Newest changes kept per card before merging, 1 to 50; 5 by default.
+    pub changes: Option<usize>,
+    /// Characters kept per change text before truncation with an ellipsis, 50 to 2,000; 200 by default.
+    pub text: Option<usize>,
+}
+
+/// Checked `agents.advanced.feed` limits passed to the `list_feed` MCP tool.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FeedToolLimits {
+    pub cards: usize,
+    pub changes: usize,
+    pub text: usize,
+}
+
+impl Default for FeedToolLimits {
+    fn default() -> Self {
+        Self {
+            cards: DEFAULT_FEED_CARDS,
+            changes: DEFAULT_FEED_CHANGES,
+            text: DEFAULT_FEED_TEXT,
+        }
+    }
 }
 
 impl Agents {
@@ -66,5 +107,37 @@ impl Agents {
             .waiting_considered(advanced.waiting_considered)
             .checkpoint_preview(advanced.checkpoint_preview)
             .build()
+    }
+
+    /// Checks `agents.advanced.feed` through the `agents` group.
+    pub(crate) fn check_feed(&self, group: &mut Group<'_>) -> FeedToolLimits {
+        let mut advanced = group.group("advanced");
+        let mut feed = advanced.group("feed");
+        FeedToolLimits {
+            cards: feed
+                .count(
+                    "cards",
+                    self.advanced.feed.cards,
+                    DEFAULT_FEED_CARDS,
+                    FEED_CARDS_RANGE,
+                )
+                .value,
+            changes: feed
+                .count(
+                    "changes",
+                    self.advanced.feed.changes,
+                    DEFAULT_FEED_CHANGES,
+                    FEED_CHANGES_RANGE,
+                )
+                .value,
+            text: feed
+                .count(
+                    "text",
+                    self.advanced.feed.text,
+                    DEFAULT_FEED_TEXT,
+                    FEED_TEXT_RANGE,
+                )
+                .value,
+        }
     }
 }

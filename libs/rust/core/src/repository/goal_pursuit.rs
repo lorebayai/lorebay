@@ -23,6 +23,10 @@ impl<C: ConnectionTrait> GoalPursuitRepository<'_, C> {
         row.insert(self.connection).await
     }
 
+    pub async fn update(&self, row: ActiveModel) -> Result<Model, DbErr> {
+        row.update(self.connection).await
+    }
+
     pub async fn by_ids(&self, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
         if ids.is_empty() {
             return Ok(Vec::new());
@@ -109,7 +113,7 @@ impl<C: ConnectionTrait> GoalPursuitRepository<'_, C> {
             .filter(Column::AgentId.eq(agent))
             .filter(Column::EndedAt.is_null())
             .filter(Column::SpaceId.in_subquery(reader_active_spaces(person)))
-            .filter(Column::SpaceId.in_subquery(agent_active_spaces(agent)))
+            .filter(Column::SpaceId.in_subquery(agent_active_spaces(tenant, person, agent)))
             .into_tuple()
             .all(self.connection)
             .await

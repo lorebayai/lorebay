@@ -44,6 +44,7 @@ import {
   DecisionEvidence,
   confirmBlocked,
   hasDecisionActions,
+  receiptVerbKey,
 } from "./decision-view";
 import type {
   Decide,
@@ -56,11 +57,6 @@ import type {
 import { SelectedReview, type KnowledgeReviewActions } from "./review-evidence";
 import css from "./request-detail.module.css";
 
-const ownAnswer = {
-  id: "own",
-  label: "Write my own answer",
-  own: true as const,
-};
 export function RequestDetail({
   request,
   shortcuts,
@@ -147,6 +143,11 @@ export function RequestDetail({
   readOnlyHint?: string;
 }) {
   const t = useTranslations();
+  const ownAnswer = {
+    id: "own",
+    label: t("web.requests.inlineDecision.writeOwnAnswer"),
+    own: true as const,
+  };
   const currentReceipt = notice ?? receipt;
   const base = useContext(FrameWebBase);
   const stepUp = needsStepUp(request);
@@ -200,9 +201,19 @@ export function RequestDetail({
   ) : outcome ? (
     <OutcomeLine
       words={
-        outcome.rich ?? outcome.message ?? `${outcome.verb} ${outcome.answer}`
+        outcome.rich ??
+        outcome.message ??
+        t.rich("web.requests.decisionView.receiptLine", {
+          verb: receiptVerbKey(outcome.verb),
+          fallback: outcome.verb,
+          hasAnswer: outcome.answer ? "yes" : "no",
+          answer: outcome.answer,
+          v: (chunks) => <bdi>{chunks}</bdi>,
+        })
       }
-      action={onUndo && { label: "Undo", run: onUndo }}
+      action={
+        onUndo && { label: t("web.requests.inlineDecision.undo"), run: onUndo }
+      }
     />
   ) : undefined;
   if (request.ownAgentApproval)
@@ -295,7 +306,11 @@ export function RequestDetail({
               variant="stacked"
               layout={phone ? "phone" : undefined}
               labels={{
-                ownAnswerSubmit: offline ? "Reconnect to send" : "Send answer",
+                ownAnswerSubmit: t(
+                  offline
+                    ? "web.requests.requestDetail.reconnectToSend"
+                    : "web.requests.inlineDecision.sendAnswer",
+                ),
               }}
               draft={request.optionOnly ? undefined : draft}
               onDraftChange={
@@ -353,6 +368,7 @@ export function RequestDetail({
       />
     ) : (
       hasDecisionActions({
+        t,
         request,
         navigation,
         isDecisionAllowed,
@@ -530,16 +546,23 @@ export function RequestDetail({
         <div className={css.chat}>{chat}</div>
       )}
       {receipt?.trail && (
-        <ol className={css.answerTrail} aria-label="Answer receipt">
+        <ol
+          className={css.answerTrail}
+          aria-label={t("web.requests.requestDetail.answerReceipt")}
+        >
           <li>
-            <strong>Answered</strong>
+            <strong>{t("web.requests.requestDetail.answered")}</strong>
             <span>{receipt.trail.answered}</span>
           </li>
           {receipt.trail.pickedUp && (
             <li>
-              <strong>Picked up</strong>
+              <strong>{t("web.requests.requestDetail.pickedUp")}</strong>
               <span>
-                {request.asker} · {receipt.trail.pickedUp}
+                {t.rich("web.requests.requestDetail.pickedUpDetail", {
+                  asker: request.asker,
+                  when: receipt.trail.pickedUp,
+                  who: (chunks) => <bdi>{chunks}</bdi>,
+                })}
               </span>
             </li>
           )}
@@ -552,10 +575,10 @@ export function RequestDetail({
                     followRouteLink(event, trailHref, navigation.onNavigate);
                   }}
                 >
-                  Addressed ›
+                  {t("web.requests.requestDetail.addressedLink")}
                 </Link>
               ) : (
-                <strong>Addressed</strong>
+                <strong>{t("web.requests.requestDetail.addressed")}</strong>
               )}
               <span>{receipt.trail.addressed}</span>
             </li>
@@ -572,10 +595,10 @@ export function RequestDetail({
       )}
       {!receipt && request.meanwhile && (
         <p className={css.subdued} dir="auto">
-          Meanwhile ·{" "}
-          <bdi>
-            “<bdi>{isolateValues(request.meanwhile)}</bdi>”
-          </bdi>
+          {t.rich("web.requests.requestDetail.meanwhile", {
+            quote: (chunks) => <bdi>{chunks}</bdi>,
+            v: () => <bdi>{isolateValues(request.meanwhile ?? "")}</bdi>,
+          })}
         </p>
       )}
       {waiting && request.alreadyHolds && (

@@ -23,8 +23,8 @@ use crate::entity::{
     space_person_request as request, space_slug as slug, space_task as task,
 };
 use crate::repository::{
-    KnowledgeName, NameRows, SearchNames, SearchRow, SearchSpaces, SpaceRepository, current_name,
-    outside_space_ids, readable_spaces_subquery, visible_files_query,
+    KnowledgeName, NameRows, OutsideSpaces, SearchNames, SearchRow, SearchSpaces, SpaceRepository,
+    current_name, outside_space_ids, readable_spaces_subquery, visible_files_query,
 };
 use crate::search_text::fold;
 use crate::{
@@ -185,34 +185,46 @@ impl<'a> Search<'a> {
         handle: OperationHandle<'a>,
         caller: &'a Caller,
         current: Option<Uuid>,
-    ) -> Result<Self, SearchError> {
+        cached_open: Option<bool>,
+    ) -> Result<(Self, Option<bool>), SearchError> {
         check_active_person(handle, caller).await?;
         let agent = if caller.is_agent() {
             Some(require_stored_id(caller.agent()?)?)
         } else {
             None
         };
-        let directory = if agent.is_none() && caller.tenant_kind == TenantKind::Org {
+        let (directory, sees_open) = if agent.is_none() && caller.tenant_kind == TenantKind::Org {
             let person = person_for(handle, caller).await?;
-            Some(outside_space_ids((
-                &caller.tenant_id,
-                person.id,
-                person.reach,
-            )))
+            let open = match cached_open {
+                Some(open) => open,
+                None => state.sees_open_spaces(handle.transaction(), caller).await?,
+            };
+            let directory = (open || person.reach).then(|| {
+                outside_space_ids(OutsideSpaces {
+                    tenant: &caller.tenant_id,
+                    person: person.id,
+                    reach: person.reach,
+                    open,
+                })
+            });
+            (directory, Some(open))
         } else {
-            None
+            (None, None)
         };
-        Ok(Self {
-            state,
-            handle,
-            caller,
-            spaces: SearchSpaces {
-                tenant: require_stored_id(&caller.tenant_id)?,
-                current,
-                readable: readable_spaces_subquery(caller.person_id(), agent),
-                directory,
+        Ok((
+            Self {
+                state,
+                handle,
+                caller,
+                spaces: SearchSpaces {
+                    tenant: require_stored_id(&caller.tenant_id)?,
+                    current,
+                    readable: readable_spaces_subquery(caller.person_id(), agent),
+                    directory,
+                },
             },
-        })
+            sees_open,
+        ))
     }
 
     /// Puts the named space's hits first, else `not_found.generic` for one the caller can't see.

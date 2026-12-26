@@ -1,8 +1,6 @@
 "use client";
 
 import { useTranslations } from "#translator";
-import type { RecordPinControls } from "@lorebay/ui/pin-button";
-import { createToaster, ToastRegion } from "@lorebay/ui/toast";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   useContext,
@@ -10,10 +8,8 @@ import {
   useEffectEvent,
   useLayoutEffect,
   useMemo,
-  useOptimistic,
   useRef,
   useState,
-  useTransition,
 } from "react";
 
 import type { TaskDetail } from "../../api/tasks";
@@ -23,9 +19,8 @@ import {
 } from "../../api/view-choices";
 import type { Outline } from "../../live/live-outline";
 import { routePath } from "../../routes";
-import { newIdempotencyKey, refusalText } from "../../shell/action-result";
+import type { RecordPinState } from "../../server/record-pin-read";
 import { refreshPage } from "../../shell/navigation";
-import { usePinUndoFeedback } from "../../shell/pin-undo";
 import {
   sceneRouteHref,
   type SceneNavigation,
@@ -36,11 +31,10 @@ import {
   type TaskLiveViewProps,
 } from "../../views/spaces/outlines/task-live-view/task-live-view";
 import { taskQuestionBinding } from "../../views/spaces/outlines/task-live-view/model";
-import { taskPinAction } from "../actions/task-pin";
 import { saveLiveViewChoiceAction } from "../actions/view-choice";
 import { CurrentLiveView } from "../layouts/current-namespace";
 import { spaceFileHref } from "./files-data";
-import { networkResult } from "./network-result";
+import { useRecordPin } from "./use-record-pin";
 import {
   CHAPTER,
   decided,
@@ -95,12 +89,6 @@ function useMinuteClock(clock: TaskClock, running: boolean): TaskClock {
   );
 }
 
-export interface TaskLivePinState {
-  pinned: boolean;
-  place?: number;
-  pinnedBy?: string;
-}
-
 export interface TaskLiveClientProps {
   scene: SceneNavigation;
   webBase: string;
@@ -111,7 +99,7 @@ export interface TaskLiveClientProps {
     archived?: boolean;
     held?: boolean;
   };
-  pin?: TaskLivePinState;
+  pin?: RecordPinState;
   choice?: LiveViewChoice;
   detail: TaskDetail;
   index: Outline;
@@ -303,90 +291,19 @@ export function TaskLiveClient({
         settle(false);
       });
   };
-  const [optimisticPin, setOptimisticPin] = useOptimistic(pin);
-  const [, startPin] = useTransition();
-  const pinFeedback = usePinUndoFeedback();
-  const [pinErrorToaster] = useState(() => createToaster({ duration: 10_000 }));
-  const canPin =
-    (space.role === "owner" || space.role === "admin") &&
-    !space.archived &&
-    !space.held;
-  const changePin = (next: boolean, intent?: "undo", restorePlace?: number) => {
-    const place = next ? restorePlace : optimisticPin?.place;
-    const key = `live-view:${detail.task_id}`;
-    const spaceName = space.name ?? "";
-    const pinnedText = (translate: typeof t) =>
-      translate("web.tasks.liveViewPin.pinned", {
-        key: detail.key,
-        space: spaceName,
-      });
-    const unpinnedText = (translate: typeof t) =>
-      translate("web.tasks.liveViewPin.unpinned", {
-        key: detail.key,
-        space: spaceName,
-      });
-    startPin(async () => {
-      setOptimisticPin(
-        next ? { pinned: true, place, pinnedBy: undefined } : { pinned: false },
-      );
-      const result = await networkResult(() =>
-        taskPinAction({
-          namespace: namespaceId,
-          space: scene.spaceId,
-          taskId: detail.task_id,
-          pinned: next,
-          place: next && intent === "undo" ? place : undefined,
-          idempotencyKey: newIdempotencyKey(),
-          moveKey:
-            next && intent === "undo" && place !== undefined
-              ? newIdempotencyKey()
-              : undefined,
-        }),
-      );
-      if (!result.ok) {
-        pinErrorToaster(
-          refusalText(t, result) ?? t("web.tasks.liveViewPin.updateFailed"),
-        );
-        return;
-      }
-      if (next) {
-        pinFeedback?.pinned(key, pinnedText);
-      } else {
-        pinFeedback?.unpinned({
-          key,
-          message: unpinnedText,
-          restoredMessage: pinnedText,
-          restore: () => {
-            changePin(true, "undo", place);
-            return false;
-          },
-        });
-      }
-      router.refresh();
-    });
-  };
-  const pinControls: RecordPinControls | undefined =
-    optimisticPin && (canPin || optimisticPin.pinned)
-      ? {
-          objectName: detail.key,
-          targets: [
-            {
-              id: scene.spaceId,
-              label: space.name ?? "",
-              pinned: optimisticPin.pinned,
-              disabled: !canPin,
-              pinnedBy: optimisticPin.pinned
-                ? optimisticPin.pinnedBy
-                : undefined,
-            },
-          ],
-          onTargetChange: canPin
-            ? (_id, next, intent) => {
-                changePin(next, intent);
-              }
-            : undefined,
-        }
-      : undefined;
+  const recordPin = useRecordPin({
+    namespaceId,
+    spaceId: scene.spaceId,
+    space: {
+      name: space.name,
+      role: space.role,
+      archived: Boolean(space.archived),
+      held: Boolean(space.held),
+    },
+    record: { id: detail.task_id, objectName: detail.key, kind: "live-view" },
+    pin,
+  });
+  const pinControls = recordPin.controls;
   const clock = useMinuteClock(
     pageClock,
     !detail.ended_at && !index?.header?.ended_at,
@@ -774,7 +691,7 @@ export function TaskLiveClient({
         onSuggest={noop}
         onWithdraw={noop}
       />
-      <ToastRegion toaster={pinErrorToaster} maxVisible={1} />
+      {recordPin.toaster}
     </>
   );
 }

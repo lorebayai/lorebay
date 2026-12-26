@@ -53,6 +53,11 @@ pub fn retention_rules(settings: &Settings) -> Vec<RetentionRule> {
     let idle_sessions = settings.browser_idle + settings.ended_sessions;
     vec![
         RetentionRule::builder()
+            .table("account_link")
+            .age_column("expires_at")
+            .window(Duration::ZERO)
+            .build(),
+        RetentionRule::builder()
             .table("agent_sign_in")
             .age_column("ended_at")
             .window(settings.ended_sign_ins)

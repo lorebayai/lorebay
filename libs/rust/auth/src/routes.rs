@@ -268,6 +268,7 @@ mod device_sign_in;
 mod openapi;
 mod people;
 mod person_sign_in;
+mod recovery_links;
 mod server_accounts;
 pub(crate) mod sessions;
 mod setup_links;
@@ -301,4 +302,13 @@ where
     S: Clone + Send + Sync + 'static,
 {
     post(bot_checks::verify).layer(idempotency_layer())
+}
+
+/// Internal recovery requests, gated by the recovery surface and store capability.
+pub fn recovery_link_route<S>() -> MethodRouter<S>
+where
+    AuthState: FromRef<S>,
+    S: Clone + Send + Sync + 'static,
+{
+    post(recovery_links::create)
 }
