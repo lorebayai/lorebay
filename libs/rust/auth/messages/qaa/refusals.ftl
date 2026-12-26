@@ -9,6 +9,8 @@ account-confirm-mismatch = [qaa] Type { $target } to delete your account.
 auth-validation-failed-delete-account-confirm = [qaa] Type your confirmation value to delete your account.
 step-add-run = [qaa] Confirm adding an unattended run to { $target } from the Lorebay CLI on { $device }? Code { $code }
 step-delete-account = [qaa] Confirm deleting your account from the Lorebay CLI on { $device }? Code { $code }
+step-leave-org = [qaa] Confirm leaving { $target } from the Lorebay CLI on { $device }? Code { $code }
+step-remove-person = [qaa] Confirm removing { $target } from the Lorebay CLI on { $device }? Code { $code }
 step-unnamed-computer = [qaa] an unnamed computer
 
 auth-validation-failed-appearance-language = [qaa] Send one of these languages: { $tags }.

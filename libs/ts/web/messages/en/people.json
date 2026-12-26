@@ -17,6 +17,13 @@
     "resumeCheckMember": "The role change may already have gone through. Open the member to check their current role.",
     "addressHidden": "[address hidden]"
   },
+  "removal": {
+    "resumeAccountChanged": "Your signed-in account changed, so nobody was removed.",
+    "resumeUnavailable": "This removal is no longer available, so nothing was changed.",
+    "resumeFreshSignInFailed": "A fresh sign-in is still required for this removal. Try again.",
+    "resumeNoAnswer": "No answer came back. Reload to see if the removal happened.",
+    "resumeCheckMember": "This removal may already have gone through. Open the member to check."
+  },
   "roles": {
     "adminLabel": "Admin",
     "adminDescription": "Manages people and the org's settings",

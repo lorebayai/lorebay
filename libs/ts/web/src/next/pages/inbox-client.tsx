@@ -1408,6 +1408,7 @@ export function InboxClient({
           ? goalOutcome(t, intent.operation, {
               you: true,
               channel: "web",
+              channel_code: "web",
               reason: raw,
             })
           : {

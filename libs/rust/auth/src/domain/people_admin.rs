@@ -3,11 +3,11 @@ use std::slice::from_ref;
 
 use axum::http::{Method, StatusCode};
 use lorebay_core::{
-    AgentRemovalPreview, Caller, CallerError, CliSignInEndReason, Namespace, OrgRole, Person,
-    PersonChange, PersonDeparturePreview, PersonDetails, PersonError, Preview, RoleChange,
-    TenantError, TenantKind, Write, WriteAsk, WriteOperation, WriteSubject, change_person_as,
-    lock_tenant_for_person_change, person_by_id, preview_person_departure, remove_person_as,
-    resolve_tenant,
+    AgentRemovalPreview, Caller, CallerError, CliSignInEndReason, FreshAction, FreshAsk, FreshNeed,
+    Namespace, OrgRole, Person, PersonChange, PersonDeparturePreview, PersonDetails, PersonError,
+    Preview, RoleChange, Tenant, TenantError, TenantKind, Write, WriteAsk, WriteOperation,
+    WriteSubject, change_person_as, lock_tenant_for_person_change, person_by_id,
+    preview_person_departure, remove_person_as, resolve_tenant,
 };
 use lorebay_database::begin_read;
 use lorebay_http::{
@@ -22,10 +22,13 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::access::{PersonCaller, active_linked_person, link_org_role, tenant_kind};
+use super::access::{PersonCaller, PersonSignIn, active_linked_person, link_org_role, tenant_kind};
 use super::account_deletion::refuse_inactive_account;
+use super::agent_ending::AgentEnding;
 use super::stored::require_stored_id;
-use super::tenant_deletion::{CliTenantEnding, end_tenant_credentials};
+use super::tenant_deletion::{
+    AgentTenantEnding, CliTenantEnding, end_locked_tenant_credentials, lock_tenant_credentials,
+};
 use crate::entity::account_person;
 use crate::problem::{confirm_removal_message, name_or_role_message};
 use crate::repository::account::AccountRepository;
@@ -141,6 +144,10 @@ pub(crate) enum PeopleError {
     Idempotency(#[from] IdempotencyError),
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
+    #[error("{}", self.message().english())]
+    MembershipChanged,
+    #[error("{}", self.message().english())]
+    MissingKey,
     #[error("Person not found")]
     NotFound,
     #[error(transparent)]
@@ -159,6 +166,8 @@ impl PeopleError {
             Self::ConfirmPreview(_) => confirm_removal_message(),
             Self::Database(_) | Self::Internal(_) | Self::NotFound => Message::default(),
             Self::Idempotency(error) => error.message(),
+            Self::MembershipChanged => message!(messages, "person-membership-changed"),
+            Self::MissingKey => message!(messages, "auth-validation-failed-idempotency-key"),
             Self::Person(error) => error.message(),
             Self::PersonalNamespace { name } => message!(
                 messages,
@@ -232,11 +241,19 @@ pub(crate) async fn change_person(
         .build())
 }
 
+#[derive(Clone, Copy, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct RemovePersonInput {
+    pub(crate) confirm: bool,
+    #[builder(default = None)]
+    pub(crate) added_at: Option<i64>,
+}
+
 pub(crate) async fn remove_person(
     state: &AuthState,
     caller: &PersonCaller,
     target: PeopleTarget,
-    confirm: bool,
+    input: RemovePersonInput,
 ) -> Result<StatusCode, PeopleError> {
     let context = WriteContext::new(caller, target)?;
     let keyed = context
@@ -247,11 +264,14 @@ pub(crate) async fn remove_person(
                 &context,
                 Method::DELETE,
                 key,
-                &RemovePersonBody { confirm },
+                &RemovePersonBody {
+                    confirm: input.confirm,
+                    added_at: input.added_at,
+                },
             )
         })
         .transpose()?;
-    if !confirm {
+    if !input.confirm {
         let preview = preview_removal(state, &context, keyed.as_ref()).await?;
         return Err(PeopleError::ConfirmPreview(Box::new(preview)));
     }
@@ -263,9 +283,8 @@ pub(crate) async fn remove_person(
             return status_from_u16(outcome.status);
         }
     };
-    let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
     run_fresh_write(state, tx, fresh, context.target_id, async |write| {
-        run_person_removal(write, state, &context, now).await
+        run_person_removal(write, state, &context, keyed.as_ref(), input.added_at).await
     })
     .await?;
     Ok(StatusCode::OK)
@@ -274,6 +293,15 @@ pub(crate) async fn remove_person(
 #[derive(Serialize)]
 struct RemovePersonBody {
     confirm: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    added_at: Option<i64>,
+}
+
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct RemovalChallengeBinding<'a> {
+    request_digest: &'a [u8],
+    member_added_at: i64,
 }
 
 #[derive(Debug)]
@@ -460,6 +488,7 @@ struct WriteContext {
     library_caller: Caller,
     actor_account_id: Uuid,
     actor_person_id: Uuid,
+    cli_sign_in_id: Option<Uuid>,
     tenant_uuid: Uuid,
     namespace: Namespace,
     target_id: Uuid,
@@ -470,10 +499,15 @@ struct WriteContext {
 
 impl WriteContext {
     fn new(caller: &PersonCaller, target: PeopleTarget) -> Result<Self, OrgPersonError> {
+        let cli_sign_in_id = match &caller.sign_in {
+            PersonSignIn::Cli(id) => Some(require_stored_id(id)?),
+            PersonSignIn::Session(_) => None,
+        };
         Ok(Self {
             library_caller: VerifiedCaller::Person(caller.clone()).library_caller(),
             actor_account_id: require_stored_id(&caller.account_id)?,
             actor_person_id: require_stored_id(&caller.person_id)?,
+            cli_sign_in_id,
             tenant_uuid: require_stored_id(&caller.tenant_id)?,
             namespace: target.namespace,
             target_id: target.person_id,
@@ -482,11 +516,36 @@ impl WriteContext {
             requested_role: None,
         })
     }
+
+    fn cli_self_sign_in_id(&self) -> Option<Uuid> {
+        self.cli_sign_in_id
+            .filter(|_| self.actor_person_id == self.target_id)
+    }
 }
 
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 struct LockedTarget {
+    tenant: Tenant,
     actor_link: Option<account_person::Model>,
     target_link: Option<account_person::Model>,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct AuthorizedTarget {
+    tenant: Tenant,
+    actor_link: Option<account_person::Model>,
+    target_link: account_person::Model,
+    target_person: Person,
+}
+
+#[derive(Clone, Copy, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct RemovalAsk<'a> {
+    caller: &'a Caller,
+    target: &'a AuthorizedTarget,
+    keyed: Option<&'a KeyedWrite>,
 }
 
 fn build_keyed_write(
@@ -603,8 +662,11 @@ async fn run_person_change(
     body: OrgPersonChange,
     check: impl AsyncFnOnce(&DatabaseTransaction, OrgPersonCheck<'_>) -> Result<(), OrgPersonError>,
 ) -> Result<CheckedOrgPerson, OrgPersonError> {
-    let (target_link, target_person) =
-        lock_and_authorize(write, context, WriteMode::Change).await?;
+    let AuthorizedTarget {
+        target_link,
+        target_person,
+        ..
+    } = lock_and_authorize(write, context, WriteMode::Change).await?;
     if target_person.removed_at.is_some() {
         return Err(OrgPersonError::NotFound);
     }
@@ -658,41 +720,167 @@ async fn run_person_removal(
     write: &mut Write<'_>,
     state: &AuthState,
     context: &WriteContext,
-    now: i64,
+    keyed: Option<&KeyedWrite>,
+    added_at: Option<i64>,
 ) -> Result<(), PeopleError> {
-    let (target_link, target_person) =
-        lock_and_authorize(write, context, WriteMode::Remove).await?;
+    let locked = lock_and_authorize(write, context, WriteMode::Remove).await?;
     check_removal_source(state, &context.namespace)?;
     write
         .allow_person_removal(&context.library_caller, &context.target_id_str)
         .await??;
-    let already_removed = target_person.removed_at.is_some();
-    if !already_removed {
-        end_tenant_credentials(
-            &state.library,
-            write.transaction(),
-            (target_link.tenant_id, Some(target_link.account_id)),
-            CliTenantEnding::Retain {
-                now,
-                reason: CliSignInEndReason::Removed,
-            },
-            super::tenant_deletion::AgentTenantEnding::Retain(
-                super::agent_ending::AgentEnding::new(
-                    now,
-                    if context.target_id_str == context.library_caller.person_id() {
-                        "left"
-                    } else {
-                        "removed"
-                    },
-                    Some(context.actor_person_id),
-                )
-                .with_channel(context.library_caller.channel),
-            ),
-        )
-        .await?;
+    if let Some(expected_added_at) = added_at
+        && locked.target_person.created_at != expected_added_at
+    {
+        return Err(PeopleError::MembershipChanged);
     }
+    let held_refusal = if locked.target_person.removed_at.is_none() {
+        end_removal_credentials(write, state, context, &locked, keyed).await?
+    } else {
+        None
+    };
     remove_person_as(write, &context.library_caller, &context.target_id_str).await?;
+    if let Some(refusal) = held_refusal {
+        return Err(refusal);
+    }
     Ok(())
+}
+
+async fn end_removal_credentials(
+    write: &Write<'_>,
+    state: &AuthState,
+    context: &WriteContext,
+    locked: &AuthorizedTarget,
+    keyed: Option<&KeyedWrite>,
+) -> Result<Option<PeopleError>, PeopleError> {
+    let now = unix_millis(state.clock.now()).map_err(anyhow::Error::from)?;
+    let locked_caller = locked_removal_caller(&locked.actor_link, context)?;
+    let scope = (
+        locked.target_link.tenant_id,
+        Some(locked.target_link.account_id),
+    );
+    let cli_ending = CliTenantEnding::Retain {
+        now,
+        reason: CliSignInEndReason::Removed,
+    };
+    let needs_fresh = write
+        .removal_needs_fresh_sign_in(&locked_caller, &context.target_id_str)
+        .await?;
+    // Lock credentials first on CLI self-leave so freshness re-locks rows in ascending ID order.
+    let prelocked = if needs_fresh && keyed.is_some() && context.cli_self_sign_in_id().is_some() {
+        Some(lock_tenant_credentials(write.transaction(), scope, cli_ending).await?)
+    } else {
+        None
+    };
+    let held_refusal = if needs_fresh {
+        let ask = RemovalAsk::builder()
+            .caller(&locked_caller)
+            .target(locked)
+            .keyed(keyed)
+            .build();
+        removal_fresh_ask(write.transaction(), state, context, ask).await?
+    } else {
+        None
+    };
+    let credentials = match prelocked {
+        Some(credentials) => credentials,
+        None => lock_tenant_credentials(write.transaction(), scope, cli_ending).await?,
+    };
+    end_locked_tenant_credentials(
+        &state.library,
+        write.transaction(),
+        scope,
+        credentials,
+        (
+            cli_ending,
+            removal_agent_ending(context, &locked_caller, now),
+        ),
+    )
+    .await?;
+    Ok(held_refusal)
+}
+
+fn locked_removal_caller(
+    actor_link: &Option<account_person::Model>,
+    context: &WriteContext,
+) -> Result<Caller, PeopleError> {
+    let link = actor_link.as_ref().ok_or(PeopleError::NotFound)?;
+    let org_role = link_org_role(link, context.namespace.kind).map_err(anyhow::Error::from)?;
+    Ok(Caller {
+        org_role,
+        ..context.library_caller.clone()
+    })
+}
+
+fn removal_agent_ending(context: &WriteContext, caller: &Caller, now: i64) -> AgentTenantEnding {
+    let reason = if context.target_id_str == caller.person_id() {
+        "left"
+    } else {
+        "removed"
+    };
+    AgentTenantEnding::Retain(
+        AgentEnding::new(now, reason, Some(context.actor_person_id)).with_channel(caller.channel),
+    )
+}
+
+fn removal_fresh_action<'a>(
+    context: &WriteContext,
+    tenant_name: &'a str,
+    person_name: &'a str,
+) -> FreshAction<'a> {
+    let (step, target) = if context.target_id == context.actor_person_id {
+        ("step.leave_org", tenant_name)
+    } else {
+        ("step.remove_person", person_name)
+    };
+    FreshAction {
+        operation: "remove_person",
+        step,
+        target,
+    }
+}
+
+async fn removal_fresh_ask(
+    transaction: &DatabaseTransaction,
+    state: &AuthState,
+    context: &WriteContext,
+    ask: RemovalAsk<'_>,
+) -> Result<Option<PeopleError>, PeopleError> {
+    let Some(keyed) = ask.keyed else {
+        return Ok(Some(PeopleError::MissingKey));
+    };
+    let action = removal_fresh_action(
+        context,
+        &ask.target.tenant.name,
+        &ask.target.target_person.name,
+    );
+    // Bind both the caller's request digest and this membership's start time without changing the receipt digest.
+    let challenge_digest = RequestDigest::of(
+        &keyed.call,
+        &RemovalChallengeBinding {
+            request_digest: keyed.digest.as_bytes(),
+            member_added_at: ask.target.target_person.created_at,
+        },
+    )
+    .map_err(|error| PeopleError::Internal(error.into()))?;
+    let challenge_keyed = KeyedWrite {
+        digest: challenge_digest,
+        ..keyed.clone()
+    };
+    let fresh_ask = FreshAsk {
+        need: FreshNeed::Write(&challenge_keyed),
+        action,
+    };
+    match state
+        .library
+        .require_fresh_sign_in(transaction, ask.caller, fresh_ask)
+        .await
+    {
+        Ok(()) => Ok(None),
+        Err(error) => match error.downcast::<CallerError>() {
+            Ok(caller_error) => Ok(Some(PeopleError::Caller(caller_error))),
+            Err(other) => Err(PeopleError::Internal(other)),
+        },
+    }
 }
 
 fn check_removal_source(state: &AuthState, namespace: &Namespace) -> Result<(), PeopleError> {
@@ -711,7 +899,7 @@ async fn lock_and_authorize(
     write: &mut Write<'_>,
     context: &WriteContext,
     mode: WriteMode,
-) -> Result<(account_person::Model, Person), OrgPersonError> {
+) -> Result<AuthorizedTarget, OrgPersonError> {
     write
         .ask_caller_policy(&context.library_caller, mode.operation())
         .await??;
@@ -750,7 +938,12 @@ async fn lock_and_authorize(
     else {
         return Err(OrgPersonError::NotFound);
     };
-    Ok((target_link, target_person))
+    Ok(AuthorizedTarget {
+        tenant: locked.tenant,
+        actor_link: locked.actor_link,
+        target_link,
+        target_person,
+    })
 }
 
 async fn acquire_locks(
@@ -760,7 +953,7 @@ async fn acquire_locks(
     mode: WriteMode,
 ) -> Result<LockedTarget, OrgPersonError> {
     lock_accounts(tx, context.actor_account_id, target_account_id, mode).await?;
-    lock_tenant_for_person_change(tx, &context.library_caller.tenant_id).await?;
+    let tenant = lock_tenant_for_person_change(tx, &context.library_caller.tenant_id).await?;
     check_locked_state(tx, context).await?;
     let links = AccountPersonRepository { connection: tx };
     let (actor_link, target_link) = match target_account_id {
@@ -790,6 +983,7 @@ async fn acquire_locks(
         }
     };
     Ok(LockedTarget {
+        tenant,
         actor_link,
         target_link,
     })

@@ -96,6 +96,7 @@ export const removePerson = endpoint({
     namespace: z.string(),
     person: z.string(),
     confirm: z.boolean(),
+    added_at: timestamp.optional(),
   }),
   answer: z.object({
     outcome: z.literal("done"),
