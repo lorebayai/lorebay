@@ -22,14 +22,15 @@ export function PriorVerdict({
   const format = useFormats();
   const structured = Boolean(record.review);
   const takenBack = Boolean(record.mark || record.voidedBy);
+  const declined = record.review === "declined";
   const dup = record.declineOfKey
     ? t("web.tasks.taskReview.duplicateOf", { key: record.declineOfKey })
     : undefined;
   const metaParts = [
-    !structured &&
+    (!structured || declined) &&
       t("web.tasks.taskPage.versionLabel", { version: record.version }),
     record.tag,
-    dup ?? record.declineReason,
+    !declined && (dup ?? record.declineReason),
     record.when,
     record.channel,
     record.relayAttribution,
@@ -41,16 +42,23 @@ export function PriorVerdict({
     <div className={css.earlier}>
       <Mark name={record.who} />
       <span>
-        {record.review && !takenBack ? (
-          t.rich("web.tasks.taskReview.priorVerdictLine", {
-            state: record.review,
-            version: record.version,
-            ownParty: record.ownParty ? "yes" : "no",
-            name: record.who,
-            who: () => (
-              <VerdictName name={record.who} channel={record.channel} />
-            ),
-          })
+        {record.review ? (
+          takenBack ? (
+            record.words
+          ) : (
+            t.rich("web.tasks.taskReview.priorVerdictLine", {
+              state: record.review,
+              version: record.version,
+              ownParty: record.ownParty ? "yes" : "no",
+              declineCode: record.declineCode ?? "",
+              hasDuplicateKey: record.declineOfKey ? "yes" : "no",
+              duplicateKey: record.declineOfKey ?? "",
+              name: record.who,
+              who: () => (
+                <VerdictName name={record.who} channel={record.channel} />
+              ),
+            })
+          )
         ) : (
           <q>{record.words}</q>
         )}
@@ -71,7 +79,7 @@ export function PriorVerdict({
               })}
               {record.relayAttribution && ` · ${record.relayAttribution}`}
             </>
-          ) : record.review ? (
+          ) : record.review && !declined ? (
             format.list(metaParts, "dot")
           ) : (
             <>

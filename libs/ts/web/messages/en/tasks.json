@@ -1,12 +1,12 @@
 {
   "reviewSheet": {
-    "hearsNextChat": "⁨{agent}⁩ gets your words the next time you open a chat with it.",
-    "hearsNextCall": "⁨{agent}⁩ gets your words at its next call."
+    "hearsNextChat": "\u2068{agent}\u2069 gets your words the next time you open a chat with it.",
+    "hearsNextCall": "\u2068{agent}\u2069 gets your words at its next call."
   },
   "cancelTask": {
     "confirm": "Cancel task",
-    "consequence": "Closes the task. ⁨{agent}⁩ can keep working.",
-    "consequenceWithNotice": "Closes the task. ⁨{agent}⁩ can keep working. ⁨{sponsor}⁩ is told why.",
+    "consequence": "Closes the task. \u2068{agent}\u2069 can keep working.",
+    "consequenceWithNotice": "Closes the task. \u2068{agent}\u2069 can keep working. \u2068{sponsor}\u2069 is told why.",
     "actor": "<agent></agent> for <sponsor></sponsor>",
     "reason": "Reason (required)",
     "addReason": "Add a reason to cancel",
@@ -493,8 +493,8 @@
     "noReviewerReason": "Ask an owner or admin of {space} to review this result.",
     "ageAgo": "{age} ago",
     "standingNameDate": "{name}, {date}",
-    "standingVerdictLine": "{state, select, accepted {{ownParty, select, yes {accepted v{version, number} by <who></who> · ⁨{name}⁩’s own agent’s work · {date}} other {accepted v{version, number} by <who></who> · {date}}}} changes_requested {<who></who>, {date}} declined {<who></who> declined v{version, number} · {date}} other {<who></who>, {date}}}",
-    "priorVerdictLine": "{state, select, accepted {{ownParty, select, yes {accepted v{version, number} by <who></who> · ⁨{name}⁩’s own agent’s work} other {accepted v{version, number} by <who></who>}}} changes_requested {<who></who> returned v{version, number}} declined {<who></who> declined v{version, number}} other {<who></who> reviewed v{version, number}}}",
+    "standingVerdictLine": "{state, select, accepted {{ownParty, select, yes {accepted v{version, number} by <who></who> · ⁨{name}⁩’s own agent’s work · {date}} other {accepted v{version, number} by <who></who> · {date}}}} changes_requested {<who></who>, {date}} declined {<who></who> · {declineCode, select, not_needed {declined: not needed} wrong_approach {declined: wrong approach} duplicate {{hasDuplicateKey, select, yes {declined: duplicate of {duplicateKey}} other {declined: duplicate}}} other {declined}} · {date}} other {<who></who>, {date}}}",
+    "priorVerdictLine": "{state, select, accepted {{ownParty, select, yes {accepted v{version, number} by <who></who> · ⁨{name}⁩’s own agent’s work} other {accepted v{version, number} by <who></who>}}} changes_requested {<who></who> returned v{version, number}} declined {{declineCode, select, not_needed {declined: not needed} wrong_approach {declined: wrong approach} duplicate {{hasDuplicateKey, select, yes {declined: duplicate of {duplicateKey}} other {declined: duplicate}}} other {declined}}} other {<who></who> reviewed v{version, number}}}",
     "acceptResult": "Accept result",
     "acceptResultEllipsis": "Accept result…",
     "acceptVersion": "Accept version {version, number}",

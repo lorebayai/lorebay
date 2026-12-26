@@ -159,6 +159,7 @@ export interface EarlierVerdict {
   ownParty?: boolean;
   reason?: string;
   tag?: string;
+  declineCode?: "duplicate" | "not_needed" | "wrong_approach";
   declineReason?: string;
   declineOfKey?: string;
 }

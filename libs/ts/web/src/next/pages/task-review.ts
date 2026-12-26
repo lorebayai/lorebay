@@ -174,6 +174,7 @@ export function mergeEarlierVerdicts(
       ownParty: item.own_party,
       reason: item.reason ?? undefined,
       tag: item.tag ? returnTagLabel(t, item.tag) : undefined,
+      declineCode: item.decline_reason ?? undefined,
       declineReason: item.decline_reason
         ? declineReasonLabel(t, item.decline_reason)
         : undefined,
@@ -207,6 +208,7 @@ export interface CompletedReviewProjection {
     | "verdictOwnParty"
     | "verdictDate"
     | "verdictTag"
+    | "verdictDeclineCode"
     | "verdictDeclineReason"
     | "verdictDeclineOfKey"
     | "noReviewerReason"
@@ -451,6 +453,7 @@ export function projectCompletedReview(
         verdictState: standing ? "declined" : undefined,
         verdictVersion: standing?.version,
         verdictDate: standing ? day(standing.at, clock) : undefined,
+        verdictDeclineCode: standing?.decline_reason ?? undefined,
         verdictDeclineReason: standing ? declineLabel : undefined,
         verdictDeclineOfKey: standing?.decline_of?.key,
       },

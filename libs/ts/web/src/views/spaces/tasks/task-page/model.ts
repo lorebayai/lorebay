@@ -291,6 +291,7 @@ export interface Scene {
   verdictOwnParty?: boolean;
   verdictDate?: string;
   verdictTag?: string;
+  verdictDeclineCode?: "duplicate" | "not_needed" | "wrong_approach";
   verdictDeclineReason?: string;
   verdictDeclineOfKey?: string;
   facts: readonly Fact[];

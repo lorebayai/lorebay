@@ -96,6 +96,9 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
               state: scene.verdictState,
               version: scene.verdictVersion ?? view.version,
               ownParty: scene.verdictOwnParty ? "yes" : "no",
+              declineCode: scene.verdictDeclineCode ?? "",
+              hasDuplicateKey: scene.verdictDeclineOfKey ? "yes" : "no",
+              duplicateKey: scene.verdictDeclineOfKey ?? "",
               name: statusName,
               date: scene.verdictDate ?? "",
               who: () => (
@@ -103,11 +106,6 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
               ),
             })}
             {scene.verdictTag && ` · ${scene.verdictTag}`}
-            {scene.verdictDeclineOfKey
-              ? ` · ${t("web.tasks.taskReview.duplicateOf", { key: scene.verdictDeclineOfKey })}`
-              : scene.verdictDeclineReason
-                ? ` · ${scene.verdictDeclineReason}`
-                : null}
             {recordedReason && (
               <>
                 {" · "}
