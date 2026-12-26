@@ -333,7 +333,7 @@ pub async fn list_agent_arrivals(
     session: Option<&str>,
     seen: Option<&str>,
 ) -> Result<ArrivalsList, NamedAgentError> {
-    agent_arrivals(state, caller, (agent, session), (seen, false)).await
+    list_agent_arrivals_with_told(state, caller, (agent, session), (seen, false), None).await
 }
 
 /// `list_agent_arrivals` with others' work, for a Web API call that asks for it.
@@ -344,30 +344,18 @@ pub async fn list_agent_arrivals_with_news(
     session: Option<&str>,
     seen: Option<&str>,
 ) -> Result<ArrivalsList, NamedAgentError> {
-    agent_arrivals(state, caller, (agent, session), (seen, true)).await
+    list_agent_arrivals_with_told(state, caller, (agent, session), (seen, true), None).await
 }
 
-/// Marks those of `told` that are the agent's own returns and declines as told. A failure is only
-/// logged, so that the arrivals already read still go out.
-pub(crate) async fn mark_agent_arrivals_told(
-    state: &AuthState,
-    caller: &Caller,
-    (agent, session): (&str, Option<&str>),
-    told: &[Uuid],
-) {
-    match arrivals_caller(state, caller, (agent, session)).await {
-        Ok(selected) => lorebay_core::mark_arrivals_told(&state.library, &selected, told).await,
-        Err(error) => tracing::warn!(%error, "Could not mark arrivals as told"),
-    }
-}
-
-async fn agent_arrivals(
+pub(crate) async fn list_agent_arrivals_with_told(
     state: &AuthState,
     caller: &Caller,
     (agent, session): (&str, Option<&str>),
     (seen, news): (Option<&str>, bool),
+    told: Option<&str>,
 ) -> Result<ArrivalsList, NamedAgentError> {
     let selected_caller = arrivals_caller(state, caller, (agent, session)).await?;
+    let told = told.map(lorebay_core::parse_told_arrivals).transpose()?;
     lorebay_core::record_agent_call(&state.library, &selected_caller).await?;
     let library = &state.library;
     let arrivals = if news {
@@ -375,6 +363,9 @@ async fn agent_arrivals(
     } else {
         lorebay_core::list_arrivals(library, &selected_caller, seen).await?
     };
+    if let Some(told) = told {
+        lorebay_core::mark_arrivals_told(library, &selected_caller, &told).await;
+    }
     Ok(arrivals)
 }
 
