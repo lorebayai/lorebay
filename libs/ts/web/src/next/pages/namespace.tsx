@@ -390,6 +390,7 @@ async function NamespacePage({
           "web.home",
           "web.knowledge",
           "requests",
+          "ui.spaces",
         ]}
       >
         <Suspense fallback={<NamespaceLoading />}>

@@ -340,7 +340,12 @@ export function Storage({
       icon={HardDrive}
       size={size}
       state={frameState}
-      seeAll={seeAll && { ...seeAll, label: t("ui.fileWidgets.seeAllInFiles") }}
+      seeAll={
+        seeAll && {
+          ...seeAll,
+          label: t("ui.fileWidgets.evidenceForChecks.seeAllInFiles"),
+        }
+      }
       className={cx(styles.frame, className)}
       cardClassName={cx(pending && styles.pending, cardClassName)}
     >

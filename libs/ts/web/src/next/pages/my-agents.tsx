@@ -268,9 +268,7 @@ async function MyAgentsPage({
 
 export default withAreas(
   [
-    "ui.agentWidgets",
     "agents",
-    "ui.charts",
     "web.connectAi",
     "ui.files",
     "goals",

@@ -219,7 +219,6 @@ export default withAreas(
   [
     "web.agents",
     "ui.charts",
-    "web.comments",
     "web.connectAi",
     "ui.diffView",
     "ui.files",

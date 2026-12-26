@@ -37,10 +37,10 @@
     "countCovered": "with evidence",
     "rowsLabel": "Checks and evidence",
     "allCovered": "Every check has evidence",
-    "empty": "No checks yet"
+    "empty": "No checks yet",
+    "seeAllInFiles": "See all in Files",
+    "versionIsNewer": "{version} is newer"
   },
-  "seeAllInFiles": "See all in Files",
-  "versionIsNewer": "{version} is newer",
   "storage": {
     "title": "Storage",
     "byPart": "Storage by part",

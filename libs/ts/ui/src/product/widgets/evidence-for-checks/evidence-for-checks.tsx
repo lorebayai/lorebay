@@ -151,7 +151,9 @@ function evidenceWords(
         t("ui.fileWidgets.evidenceForChecks.verifiedVersion", {
           version: evidence.verifiedVersion,
         }),
-        t("ui.fileWidgets.versionIsNewer", { version: evidence.newerVersion }),
+        t("ui.fileWidgets.evidenceForChecks.versionIsNewer", {
+          version: evidence.newerVersion,
+        }),
       ];
     case "copy":
       return [
@@ -433,7 +435,10 @@ export function EvidenceForChecks({
       state={frameState}
       seeAll={
         showRows && seeAll
-          ? { ...seeAll, label: t("ui.fileWidgets.seeAllInFiles") }
+          ? {
+              ...seeAll,
+              label: t("ui.fileWidgets.evidenceForChecks.seeAllInFiles"),
+            }
           : undefined
       }
       menu={{

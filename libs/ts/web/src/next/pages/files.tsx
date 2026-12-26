@@ -82,12 +82,8 @@ async function FilesPage({
 
 export default withAreas(
   [
-    "ui.charts",
     "web.comments",
-    "ui.diffView",
-    "ui.fileWidgets",
     "files",
-    "ui.goalChecks",
     "ui.goals",
     "ui.knowledge",
     "requests",
