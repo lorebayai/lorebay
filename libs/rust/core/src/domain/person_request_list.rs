@@ -1,6 +1,6 @@
 use super::space_hold::EffectivePick;
 use sea_orm::{DatabaseTransaction, DbErr, TryIntoModel};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::slice;
 
 use chrono::{DateTime, Utc};
@@ -162,6 +162,18 @@ impl DecisionRequiredParts {
     }
 }
 
+#[derive(Clone, Debug, Default, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct LeaveHandoffs {
+    #[builder(default = BTreeMap::new())]
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub goals: BTreeMap<String, String>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub requests: Option<String>,
+}
+
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct ApprovalWords {
@@ -169,6 +181,10 @@ pub struct ApprovalWords {
     pub values: Vec<ApprovalValue>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub meanwhile: Option<String>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub leave_handoffs: Option<LeaveHandoffs>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -2027,6 +2043,7 @@ impl RequestProjection<'_> {
             action: join_approval_action(&self.join_asker(row, &agent_name)?, space_name),
             values,
             meanwhile: None,
+            leave_handoffs: None,
         }))
     }
 
@@ -2512,6 +2529,7 @@ fn request_words(
             action: row.prompt.clone().unwrap_or_default(),
             values: approval_values(row).map_err(anyhow::Error::from)?,
             meanwhile: row.meanwhile.clone(),
+            leave_handoffs: super::control_members::leave_handoffs(row),
         }),
         "result" => RequestWords::Result(ResultWords {
             version: row.target_version,

@@ -13,6 +13,7 @@ use super::agent_only;
 use super::control_members::{LeaveSpace, MemberChange};
 use super::key::{ItemRef, KeyKind};
 use super::person_request_input::PersonRequestError;
+use super::person_request_list::ApprovalWords;
 use super::person_request_withdraw::PersonRequestTarget;
 use super::person_requests::unknown_request;
 use super::request_ask::{ApprovalValue, invalid};
@@ -64,9 +65,15 @@ pub(super) trait ControlOperation: Send + Sync {
         lock_in_space(write, caller, observed).boxed()
     }
 
-    /// Roles whose members (and their agents) may ask for or approve this operation.
-    fn asker_roles(&self) -> &'static [SpaceRole] {
-        WRITE_ROLES
+    /// Recomputes live labels from stored IDs when a pending Approval is read.
+    fn refresh_words<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        _caller: &'a Caller,
+        _row: &'a space_person_request::Model,
+        _words: &'a mut ApprovalWords,
+    ) -> BoxFuture<'a, Result<(), PersonRequestError>> {
+        ready(Ok(())).boxed()
     }
 
     /// Judges the role rules that need no one looked up, and gives the target the caller policy hears.
@@ -410,7 +417,7 @@ pub(super) async fn lock_for_click(
     write.check_planned_space(space)?;
     // A closed request still answers an approver whom its change made a Viewer.
     let allowed = if row.status == "pending" {
-        control.asker_roles()
+        WRITE_ROLES
     } else {
         READ_ROLES
     };

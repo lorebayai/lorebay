@@ -376,6 +376,9 @@ async fn add_kind_details(
         return Ok(());
     }
     if let Some(control) = control_operations::of(&row)? {
+        control
+            .refresh_words(handle.transaction(), caller, &row, words)
+            .await?;
         if decider
             && let Verdict::AlreadyHolds(words) = control.check(handle.transaction(), &row).await?
         {

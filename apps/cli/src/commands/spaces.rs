@@ -326,6 +326,20 @@ async fn leave(
     let space = Space::resolve(store, space, SPACE_GROUP).await?;
     let http = Http::new()?;
     let path = space.path(&["leave"])?;
+    // An agent's call raises an Approval for its person, so it sends no confirm and has no preview.
+    if store.agent.is_some() {
+        let mut body = json!({});
+        if !goals.is_empty() {
+            body["goals"] = json!(goals);
+        }
+        if let Some(requests) = &requests {
+            body["requests"] = json!(requests);
+        }
+        let answer = http
+            .authorized(&space.session, Method::POST, &path, Some(&body))
+            .await?;
+        return Ok(Outcome::completion_with_body(answer, "Left the space."));
+    }
     let mut body = json!({"confirm": false});
     if !goals.is_empty() {
         body["goals"] = json!(goals);

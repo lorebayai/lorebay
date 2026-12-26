@@ -1608,8 +1608,12 @@ fn space_reaches_non_request(
         && row
             .request_id
             .and_then(|id| lookups.requests.get(&id))
-            .is_some_and(|req| req.kind == "agent_join")
-        && context.join_answer_spaces.contains(&space)
+            .is_some_and(|req| {
+                (req.kind == "agent_join" && context.join_answer_spaces.contains(&space))
+                    || (req.operation.as_deref() == Some("leave_space")
+                        && req.requester_agent_id == Some(context.agent_id)
+                        && context.withdrawal_spaces.contains(&space))
+            })
 }
 
 fn handoff_reaches_caller(lookups: &LoadedLookups, row: &agent_arrival::Model) -> bool {

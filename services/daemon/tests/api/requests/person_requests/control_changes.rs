@@ -66,6 +66,38 @@ async fn change_space_raises_approval_when_agent_calls_it() {
         }
     }
     assert_eq!(list_page(&server, &owner, &members, &[]).await, before);
+    let goal_body = json!({
+        "title": "Ship",
+        "outcome": "The release reaches every team",
+        "checks": [{"wording": "The release is usable"}],
+        "due": "2099-12-31"
+    });
+    let goal = request(
+        &server,
+        &owner,
+        Method::POST,
+        &format!("{space}/goals"),
+        goal_body,
+    )
+    .await;
+    assert_eq!(goal.status(), StatusCode::CREATED);
+    let goal_key = goal.json::<Value>().await.unwrap()["key"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let with_goal = json!({
+        "space_id": server.space_id(),
+        "operation": "leave_space",
+        "arguments": {"goals": {goal_key: "bob"}}
+    });
+    let goal_ask = call(&server, &agent, "ask_approval", with_goal).await;
+    assert_eq!(goal_ask["outcome"], "waiting", "{goal_ask}");
+    assert!(
+        goal_ask["request"]["words"]["leave_handoffs"]["goals"]
+            .as_object()
+            .is_some_and(|goals| !goals.is_empty()),
+        "{goal_ask}"
+    );
     server.stop().await;
 }
 

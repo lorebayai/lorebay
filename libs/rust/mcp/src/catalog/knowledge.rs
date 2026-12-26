@@ -55,7 +55,7 @@ pub(super) fn ask_approval() -> (ToolName, Tool) {
                 "joining_role":{"type":"string","enum":["admin","contributor","viewer"]}, "adders":{"type":"string","enum":["leads","contributors"]},
                 "person":{"type":"string"}, "member":{"type":"string"}, "sponsor":{"type":"string"},
                 "role":{"type":"string","enum":["owner","admin","contributor","viewer"]},
-                "goals":{"type":"object","additionalProperties":{"type":"string"}}, "requests":{"type":"string"}
+                "goals":{"type":"object","properties":{},"additionalProperties":{"type":"string"}}, "requests":{"type":"string"}
             }, "additionalProperties":false}
         }),
         &[],

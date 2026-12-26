@@ -3,6 +3,7 @@ use std::slice::from_ref;
 
 use lorebay_messages::message;
 use sea_orm::DatabaseTransaction;
+use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
@@ -24,17 +25,28 @@ use crate::{
 };
 
 /// Optional recipients for a leaving person's goals and open requests.
-#[derive(Clone, Debug, Default, TypedBuilder)]
+#[derive(Clone, Debug, Default, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
 pub struct LeaveRecipients {
     #[builder(default = BTreeMap::new())]
+    #[serde(default)]
     pub goals: BTreeMap<String, String>,
     #[builder(default = None)]
+    #[serde(default)]
     pub requests: Option<String>,
 }
 
+/// Resolved goal and recipient IDs for leaving a space.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
 pub(crate) struct ResolvedRecipients {
+    #[builder(default = BTreeMap::new())]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) goals: BTreeMap<Uuid, Uuid>,
+    #[builder(default = None)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) requests: Option<Uuid>,
 }
 
@@ -100,8 +112,7 @@ pub async fn leave_space_in(
     leave_member(write, caller, space, recipients, confirmation).await
 }
 
-/// Leaves a space in the current write transaction, shared by the own call and its control Approval.
-pub(crate) async fn leave_member(
+async fn leave_member(
     write: &mut Write<'_>,
     caller: &Caller,
     space: &str,
@@ -111,6 +122,43 @@ pub(crate) async fn leave_member(
     let (target, account, space_name) = lock_leave_target(write, caller, space).await?;
     let resolved =
         resolve_leave_recipients(write.transaction(), caller, &target, recipients).await?;
+    finish_leave(
+        write,
+        caller,
+        (target, account, space_name),
+        resolved,
+        confirmation,
+    )
+    .await
+}
+
+/// Leaves a space using already-resolved IDs, matching them strictly by ID.
+pub(crate) async fn leave_member_resolved(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    space: &str,
+    resolved: &ResolvedRecipients,
+    confirmation: RemovalConfirmation,
+) -> Result<(), SpaceMemberError> {
+    let (target, account, space_name) = lock_leave_target(write, caller, space).await?;
+    validate_leave_recipients(write.transaction(), caller, &target, resolved).await?;
+    finish_leave(
+        write,
+        caller,
+        (target, account, space_name),
+        resolved.clone(),
+        confirmation,
+    )
+    .await
+}
+
+async fn finish_leave(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (target, account, space_name): (member::Model, space_person::Model, String),
+    resolved: ResolvedRecipients,
+    confirmation: RemovalConfirmation,
+) -> Result<(), SpaceMemberError> {
     if confirmation == RemovalConfirmation::Preview {
         let preview = leave_preview(
             write,
@@ -261,6 +309,49 @@ async fn eligible_recipients(
         .collect())
 }
 
+pub(crate) async fn validate_leave_recipients(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    target: &member::Model,
+    resolved: &ResolvedRecipients,
+) -> Result<(), SpaceMemberError> {
+    if resolved.goals.is_empty() && resolved.requests.is_none() {
+        return Ok(());
+    }
+    let roster = MemberRepository::builder()
+        .connection(transaction)
+        .build()
+        .active_in_space(&caller.tenant_id, &target.space_id.to_string())
+        .await?;
+    let eligible = eligible_recipients(transaction, &caller.tenant_id, &roster, target).await?;
+    if let Some(person_id) = resolved.requests
+        && !eligible.iter().any(|person| person.id == person_id)
+    {
+        return Err(invalid_recipient("requests"));
+    }
+    if resolved.goals.is_empty() {
+        return Ok(());
+    }
+    let goals = GoalRepository::builder()
+        .connection(transaction)
+        .build()
+        .owned_in_spaces(&[target.space_id], from_ref(&target.account_id))
+        .await?;
+    for (goal_id, person_id) in &resolved.goals {
+        if !goals.iter().any(|goal| goal.id == *goal_id) {
+            return Err(SpaceMemberError::InvalidInput {
+                field: "goals",
+                code: "invalid",
+                detail: message!(messages, "core-validation-failed-member-goal"),
+            });
+        }
+        if !eligible.iter().any(|person| person.id == *person_id) {
+            return Err(invalid_recipient("goals"));
+        }
+    }
+    Ok(())
+}
+
 fn find_recipient(
     eligible: &[EligibleRecipient],
     reference: &str,
@@ -270,10 +361,17 @@ fn find_recipient(
     if trimmed.is_empty() || trimmed.contains('\0') {
         return Err(invalid_recipient(field));
     }
-    let by_id = Uuid::parse_str(trimmed).ok();
+    // A parsed UUID matches strictly by ID so a username shaped like another person's ID cannot collide.
+    if let Ok(id) = Uuid::parse_str(trimmed) {
+        return eligible
+            .iter()
+            .find(|person| person.id == id)
+            .map(|person| person.id)
+            .ok_or_else(|| invalid_recipient(field));
+    }
     eligible
         .iter()
-        .find(|person| by_id == Some(person.id) || person.username == trimmed)
+        .find(|person| person.username == trimmed)
         .map(|person| person.id)
         .ok_or_else(|| invalid_recipient(field))
 }
@@ -313,11 +411,20 @@ fn find_goal<'a>(
     goals: &'a [space_goal::Model],
     reference: &str,
 ) -> Result<&'a space_goal::Model, SpaceMemberError> {
-    let by_id = Uuid::parse_str(reference).ok();
+    if let Ok(id) = Uuid::parse_str(reference) {
+        return goals
+            .iter()
+            .find(|goal| goal.id == id)
+            .ok_or(SpaceMemberError::InvalidInput {
+                field: "goals",
+                code: "invalid",
+                detail: message!(messages, "core-validation-failed-member-goal"),
+            });
+    }
     let by_key = parse_key(KeyKind::Goal, reference);
     goals
         .iter()
-        .find(|goal| by_id == Some(goal.id) || by_key == Some(goal.number))
+        .find(|goal| by_key == Some(goal.number))
         .ok_or(SpaceMemberError::InvalidInput {
             field: "goals",
             code: "invalid",
