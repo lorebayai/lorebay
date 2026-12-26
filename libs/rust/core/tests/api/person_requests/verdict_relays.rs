@@ -230,14 +230,7 @@ fn assert_relayed_event(
                 && e.metadata.get("decision") == Some(&json!(decision))
         })
         .unwrap();
-    let req_id = &task
-        .read
-        .task
-        .review_request
-        .as_ref()
-        .unwrap()
-        .expect_full()
-        .id;
+    let req_id = review_request_id(task);
     let mut expected = expected_recipients.to_vec();
     expected.sort();
     assert_eq!(ev.recipients, expected);
@@ -273,14 +266,7 @@ async fn void_events(fixture: &Fixture) {
     void_decision(
         &state,
         &fixture.person,
-        &reopened
-            .read
-            .task
-            .review_request
-            .as_ref()
-            .unwrap()
-            .expect_full()
-            .id,
+        review_request_id(&reopened),
         &reopened_v.verdict.id,
     )
     .await;
@@ -297,14 +283,7 @@ async fn void_events(fixture: &Fixture) {
     void_decision(
         &state,
         &fixture.person,
-        &standing
-            .read
-            .task
-            .review_request
-            .as_ref()
-            .unwrap()
-            .expect_full()
-            .id,
+        review_request_id(&standing),
         &standing_v.verdict.id,
     )
     .await;
@@ -322,6 +301,17 @@ async fn void_events(fixture: &Fixture) {
         json!(fixture.person.person_id()),
     );
     assert_void_event(&events, &standing_v.verdict.id, "resolved", Value::Null);
+}
+
+fn review_request_id(task: &TaskWrite) -> &str {
+    &task
+        .read
+        .task
+        .review_request
+        .as_ref()
+        .unwrap()
+        .expect_full()
+        .id
 }
 
 fn assert_void_event(
@@ -371,15 +361,7 @@ async fn verdict_states(fixture: &Fixture) {
         Some(ACCEPT_WORDS),
     )
     .await;
-    let voided_req = voided
-        .read
-        .task
-        .review_request
-        .as_ref()
-        .unwrap()
-        .expect_full()
-        .id
-        .as_str();
+    let voided_req = review_request_id(&voided);
     void_decision(&state, &fixture.person, voided_req, &voided_v.verdict.id).await;
     let direct = finish_reviewed(&state, &agent, "Direct verdict", true).await;
     let direct_v = relay_accept(
@@ -394,17 +376,7 @@ async fn verdict_states(fixture: &Fixture) {
     let voided_target = decision_target(&voided, &voided_v.verdict.id);
     let direct_target = decision_target(&direct, &direct_v.verdict.id);
     let missing = DecisionTarget::Request {
-        request_id: Uuid::parse_str(
-            &avail
-                .read
-                .task
-                .review_request
-                .as_ref()
-                .unwrap()
-                .expect_full()
-                .id,
-        )
-        .unwrap(),
+        request_id: Uuid::parse_str(review_request_id(&avail)).unwrap(),
         decision_id: Uuid::now_v7(),
     };
     assert_verdict_states(
@@ -417,17 +389,7 @@ async fn verdict_states(fixture: &Fixture) {
 
 fn decision_target(task: &TaskWrite, decision: &str) -> DecisionTarget {
     DecisionTarget::Request {
-        request_id: Uuid::parse_str(
-            &task
-                .read
-                .task
-                .review_request
-                .as_ref()
-                .unwrap()
-                .expect_full()
-                .id,
-        )
-        .unwrap(),
+        request_id: Uuid::parse_str(review_request_id(task)).unwrap(),
         decision_id: Uuid::parse_str(decision).unwrap(),
     }
 }
@@ -493,15 +455,7 @@ async fn delete_relayed_tasks(fixture: &Fixture) {
     )
     .await;
     let with_req_id = with_req.read.task.task_id.expose().to_owned();
-    let req_id = with_req
-        .read
-        .task
-        .review_request
-        .as_ref()
-        .unwrap()
-        .expect_full()
-        .id
-        .clone();
+    let req_id = review_request_id(&with_req).clone();
 
     let without_req = finish_reviewed(&state, &agent, "Relayed without request", false).await;
     relay_return(
