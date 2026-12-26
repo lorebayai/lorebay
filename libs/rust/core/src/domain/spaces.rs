@@ -1610,34 +1610,44 @@ async fn authorize_repeat_target(
     };
     if let Some(space) = space {
         let authorized = check_space(OperationAccess::Read(handle), caller, &space, roles).await?;
-        if operation == WriteOperation::SetGoal && authorized.role == SpaceRole::Viewer {
-            return Err(SpaceAccessError::GoalRoleRequired {
-                space: authorized.space.name,
-            }
-            .into());
+        authorize_repeat_role_checks(handle, caller, operation, (target, &authorized)).await?;
+    }
+    Ok(())
+}
+
+async fn authorize_repeat_role_checks(
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    operation: WriteOperation,
+    (target, authorized): (CallTarget<'_>, &AuthorizedSpace),
+) -> Result<(), SpaceError> {
+    if operation == WriteOperation::SetGoal && authorized.role == SpaceRole::Viewer {
+        return Err(SpaceAccessError::GoalRoleRequired {
+            space: authorized.space.name.clone(),
         }
-        if matches!(
-            operation,
-            WriteOperation::ChangeSpaceLayout
-                | WriteOperation::ChangeSpaceTemplate
-                | WriteOperation::DismissSetupCard
-                | WriteOperation::RestoreSpaceLayout
-        ) {
-            super::space_layout::require_lead(&authorized)?;
-        }
-        if operation == WriteOperation::RemoveComment {
-            super::comments::require_removal_owner(&authorized)?;
-        }
-        if operation == WriteOperation::CancelTask {
-            authorize_cancel_repeat(handle, caller, target, authorized.role).await?;
-        }
-        if matches!(
-            operation,
-            WriteOperation::ChangeTask | WriteOperation::FinishTask
-        ) && !matches!(authorized.role, SpaceRole::Owner | SpaceRole::Admin)
-        {
-            authorize_task_change_repeat(handle, caller, target).await?;
-        }
+        .into());
+    }
+    if matches!(
+        operation,
+        WriteOperation::ChangeSpaceLayout
+            | WriteOperation::ChangeSpaceTemplate
+            | WriteOperation::DismissSetupCard
+            | WriteOperation::RestoreSpaceLayout
+    ) {
+        super::space_layout::require_lead(authorized)?;
+    }
+    if operation == WriteOperation::RemoveComment {
+        super::comments::require_removal_owner(authorized)?;
+    }
+    if operation == WriteOperation::CancelTask {
+        authorize_cancel_repeat(handle, caller, target, authorized.role).await?;
+    }
+    if matches!(
+        operation,
+        WriteOperation::ChangeTask | WriteOperation::FinishTask
+    ) && !matches!(authorized.role, SpaceRole::Owner | SpaceRole::Admin)
+    {
+        authorize_task_change_repeat(handle, caller, target).await?;
     }
     Ok(())
 }

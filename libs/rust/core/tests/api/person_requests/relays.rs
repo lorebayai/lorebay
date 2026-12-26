@@ -1364,6 +1364,14 @@ async fn other_person_refused_latest(fixture: &Fixture) {
     };
     fixture.join_agent(&first, &waiting_id).await;
     assert_same_not_me_refusal(&state, &first, &hidden_id).await;
+    let target = lorebay_core::CallTarget::Object(lorebay_core::TargetKind::Request, &hidden_id);
+    let seen = state
+        .run_server_read(async |handle| {
+            lorebay_core::space_of_target(handle.transaction(), &first, target).await
+        })
+        .await
+        .unwrap();
+    assert!(seen.is_none());
 }
 
 async fn assert_same_not_me_refusal(state: &LibraryState, caller: &Caller, hidden_id: &str) {

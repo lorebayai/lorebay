@@ -440,7 +440,11 @@ pub async fn space_of_target(
     if tenants.by_id(&caller.tenant_id).await?.is_none() {
         return Ok(None);
     }
-    let space = target_space_row(transaction, caller, target).await?;
+    let space = if let CallTarget::Object(TargetKind::Request, id) = target {
+        active_request_space(transaction, caller, id).await?
+    } else {
+        target_space_row(transaction, caller, target).await?
+    };
     visible_target_space(transaction, caller, target, space.as_ref()).await
 }
 
