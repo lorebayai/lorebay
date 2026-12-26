@@ -301,6 +301,8 @@ pub(super) async fn end_locked_browser_session(
     Ok(ended > 0)
 }
 
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(super) struct LockedTenantCredentials {
     pub(super) agent_rows: Vec<agent_sign_in::Model>,
     pub(super) person_rows: Vec<person_sign_in::Model>,
@@ -331,10 +333,10 @@ pub(super) async fn lock_tenant_credentials(
                 .await?
         }
     };
-    Ok(LockedTenantCredentials {
-        agent_rows,
-        person_rows,
-    })
+    Ok(LockedTenantCredentials::builder()
+        .agent_rows(agent_rows)
+        .person_rows(person_rows)
+        .build())
 }
 
 pub(super) async fn end_locked_tenant_credentials(

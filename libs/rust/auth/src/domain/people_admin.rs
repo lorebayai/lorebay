@@ -6,8 +6,8 @@ use lorebay_core::{
     AgentRemovalPreview, Caller, CallerError, CliSignInEndReason, FreshAction, FreshAsk, FreshNeed,
     Namespace, OrgRole, Person, PersonChange, PersonDeparturePreview, PersonDetails, PersonError,
     Preview, RoleChange, Tenant, TenantError, TenantKind, Write, WriteAsk, WriteOperation,
-    WriteSubject, change_person_as, check_person_goal_departure, lock_tenant_for_person_change,
-    person_by_id, preview_person_departure, remove_person_as, resolve_tenant,
+    WriteSubject, change_person_as, lock_tenant_for_person_change, person_by_id,
+    preview_person_departure, remove_person_as, resolve_tenant,
 };
 use lorebay_database::begin_read;
 use lorebay_http::{
@@ -27,11 +27,9 @@ use super::account_deletion::refuse_inactive_account;
 use super::agent_ending::AgentEnding;
 use super::stored::require_stored_id;
 use super::tenant_deletion::{
-    AgentTenantEnding, CliTenantEnding, LockedTenantCredentials, end_locked_tenant_credentials,
-    lock_tenant_credentials,
+    AgentTenantEnding, CliTenantEnding, end_locked_tenant_credentials, lock_tenant_credentials,
 };
 use crate::entity::account_person;
-use crate::fresh_sign_in::{FreshCaller, FreshSignIn, Freshness, cli_freshness_from_row};
 use crate::problem::{confirm_removal_message, name_or_role_message};
 use crate::repository::account::AccountRepository;
 use crate::repository::account_change::AccountChangeRepository;
@@ -494,17 +492,29 @@ impl WriteContext {
     }
 }
 
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 struct LockedTarget {
     tenant: Tenant,
     actor_link: Option<account_person::Model>,
     target_link: Option<account_person::Model>,
 }
 
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 struct AuthorizedTarget {
     tenant: Tenant,
     actor_link: Option<account_person::Model>,
     target_link: account_person::Model,
     target_person: Person,
+}
+
+#[derive(Clone, Copy, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct RemovalAsk<'a> {
+    caller: &'a Caller,
+    target: &'a AuthorizedTarget,
+    keyed: Option<&'a KeyedWrite>,
 }
 
 fn build_keyed_write(
@@ -686,6 +696,7 @@ async fn run_person_removal(
     write
         .allow_person_removal(&context.library_caller, &context.target_id_str)
         .await??;
+    let mut held_refusal = None;
     if locked.target_person.removed_at.is_none() {
         let locked_caller = locked_removal_caller(&locked.actor_link, context)?;
         let scope = (
@@ -696,16 +707,25 @@ async fn run_person_removal(
             now,
             reason: CliSignInEndReason::Removed,
         };
-        let agent_ending = removal_agent_ending(context, &locked_caller, now);
-        let locked_credentials = check_removal_freshness(
-            write,
-            state,
-            context,
-            (&locked_caller, &locked),
-            (keyed, scope, cli_ending),
-        )
-        .await?;
-        let credentials = match locked_credentials {
+        let needs_fresh = write
+            .removal_needs_fresh_sign_in(&locked_caller, &context.target_id_str)
+            .await?;
+        // Lock credentials first on CLI self-leave so freshness re-locks rows in ascending ID order.
+        let prelocked = if needs_fresh && keyed.is_some() && context.cli_self_sign_in_id().is_some()
+        {
+            Some(lock_tenant_credentials(write.transaction(), scope, cli_ending).await?)
+        } else {
+            None
+        };
+        if needs_fresh {
+            let ask = RemovalAsk::builder()
+                .caller(&locked_caller)
+                .target(&locked)
+                .keyed(keyed)
+                .build();
+            held_refusal = removal_fresh_ask(write.transaction(), state, context, ask).await?;
+        }
+        let credentials = match prelocked {
             Some(credentials) => credentials,
             None => lock_tenant_credentials(write.transaction(), scope, cli_ending).await?,
         };
@@ -714,11 +734,17 @@ async fn run_person_removal(
             write.transaction(),
             scope,
             credentials,
-            (cli_ending, agent_ending),
+            (
+                cli_ending,
+                removal_agent_ending(context, &locked_caller, now),
+            ),
         )
         .await?;
     }
     remove_person_as(write, &context.library_caller, &context.target_id_str).await?;
+    if let Some(refusal) = held_refusal {
+        return Err(refusal);
+    }
     Ok(())
 }
 
@@ -762,80 +788,32 @@ fn removal_fresh_action<'a>(
     }
 }
 
-async fn check_removal_freshness(
-    write: &Write<'_>,
-    state: &AuthState,
-    context: &WriteContext,
-    (locked_caller, target): (&Caller, &AuthorizedTarget),
-    (keyed, scope, cli_ending): (Option<&KeyedWrite>, (Uuid, Option<Uuid>), CliTenantEnding),
-) -> Result<Option<LockedTenantCredentials>, PeopleError> {
-    if !write
-        .removal_needs_fresh_sign_in(locked_caller, &context.target_id_str)
-        .await?
-    {
-        return Ok(None);
-    }
-    let (refusal, locked_credentials) = removal_fresh_ask(
-        write,
-        state,
-        context,
-        (locked_caller, target),
-        (keyed, scope, cli_ending),
-    )
-    .await?;
-    if let Some(refusal) = refusal {
-        check_person_goal_departure(
-            &state.library,
-            write.transaction(),
-            &locked_caller.tenant_id,
-            &context.target_id_str,
-        )
-        .await
-        .map_err(|error| PeopleError::Person(PersonError::Access(error)))?;
-        return Err(refusal);
-    }
-    Ok(locked_credentials)
-}
-
 async fn removal_fresh_ask(
-    write: &Write<'_>,
+    transaction: &DatabaseTransaction,
     state: &AuthState,
     context: &WriteContext,
-    (locked_caller, target): (&Caller, &AuthorizedTarget),
-    (keyed, scope, cli_ending): (Option<&KeyedWrite>, (Uuid, Option<Uuid>), CliTenantEnding),
-) -> Result<(Option<PeopleError>, Option<LockedTenantCredentials>), PeopleError> {
-    let Some(keyed) = keyed else {
-        return Ok((Some(PeopleError::MissingKey), None));
+    ask: RemovalAsk<'_>,
+) -> Result<Option<PeopleError>, PeopleError> {
+    let Some(keyed) = ask.keyed else {
+        return Ok(Some(PeopleError::MissingKey));
     };
-    let action = removal_fresh_action(context, &target.tenant.name, &target.target_person.name);
-    let ask = FreshAsk {
+    let action = removal_fresh_action(
+        context,
+        &ask.target.tenant.name,
+        &ask.target.target_person.name,
+    );
+    let fresh_ask = FreshAsk {
         need: FreshNeed::Write(keyed),
         action,
     };
-    if let Some(cli_id) = context.cli_self_sign_in_id() {
-        let locked = lock_tenant_credentials(write.transaction(), scope, cli_ending).await?;
-        let row = locked
-            .person_rows
-            .iter()
-            .find(|row| row.id == cli_id && row.account_id == context.actor_account_id);
-        let fresh_caller = FreshCaller {
-            account_id: context.actor_account_id,
-            sign_in: FreshSignIn::Cli(cli_id),
-        };
-        let refusal = match cli_freshness_from_row(state.fresh_parts(), &fresh_caller, row, ask)? {
-            Freshness::Fresh => None,
-            Freshness::Stale(error) => Some(PeopleError::Caller(error)),
-        };
-        return Ok((refusal, Some(locked)));
-    }
     match state
         .library
-        .require_fresh_sign_in(write.transaction(), locked_caller, ask)
+        .require_fresh_sign_in(transaction, ask.caller, fresh_ask)
         .await
     {
-        Ok(()) => Ok((None, None)),
+        Ok(()) => Ok(None),
         Err(error) => match error.downcast::<CallerError>() {
-            Ok(caller_error) => Ok((Some(PeopleError::Caller(caller_error)), None)),
+            Ok(caller_error) => Ok(Some(PeopleError::Caller(caller_error))),
             Err(other) => Err(PeopleError::Internal(other)),
         },
     }

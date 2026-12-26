@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
+use axum::response::Response;
 use chrono::Utc;
 use futures_util::future::BoxFuture;
 use futures_util::{FutureExt, TryFutureExt};
@@ -124,7 +125,7 @@ async fn delete_person_keyed(
     path: &str,
     bearer: &str,
     key: &str,
-) -> Result<axum::response::Response> {
+) -> Result<Response> {
     auth_request_with_headers(
         state,
         (Method::DELETE, path),
