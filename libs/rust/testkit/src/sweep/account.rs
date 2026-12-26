@@ -128,16 +128,19 @@ async fn server_account_boundary(
     ledger: &mut Ledger,
     advertised: &Value,
 ) -> Result<()> {
-    if !advertised["surfaces"].as_array().is_some_and(|surfaces| {
+    let released = advertised["surfaces"].as_array().is_some_and(|surfaces| {
         ["web_api", "server_settings"]
             .iter()
             .all(|surface| surfaces.contains(&json!(surface)))
-    }) {
-        return Ok(());
-    }
+    });
+    let (status, code) = if released {
+        (StatusCode::UNAUTHORIZED, "auth.unauthorized")
+    } else {
+        (StatusCode::NOT_IMPLEMENTED, "server.feature_unsupported")
+    };
     let path = "/v1/server/accounts/00000000-0000-7000-8000-000000000001/setup-links";
     let response = server.request(Method::POST, path, None).send().await?;
-    problem(response, StatusCode::UNAUTHORIZED, "auth.unauthorized").await?;
+    problem(response, status, code).await?;
     record(ledger, "POST", "/v1/server/accounts/{account}/setup-links");
     Ok(())
 }
