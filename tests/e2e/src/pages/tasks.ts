@@ -425,19 +425,9 @@ export class TaskPage {
     return dialog.getByRole("button", { name: "Cancel task", exact: true });
   }
 
-  /** Sends the reason, and expects the server's sentence about the task to take the focus. */
-  async previewCancel(dialog: Locator, key: string): Promise<void> {
-    await this.sendReason(dialog).click();
-    await expect(
-      dialog.getByText(new RegExp(`^Cancel ${key}\\? Closes the task\\.`, "u")),
-    ).toBeFocused();
-  }
-
   /** Closes a refused cancel, which offers no second try. */
   async leaveRefusedCancel(dialog: Locator): Promise<void> {
-    await expect(
-      dialog.getByRole("button", { name: "Yes, cancel task", exact: true }),
-    ).toBeDisabled();
+    await expect(this.sendReason(dialog)).toBeDisabled();
     await this.dismissCancel(dialog);
   }
 
@@ -446,12 +436,6 @@ export class TaskPage {
       .getByRole("button", { name: "Keep the task", exact: true })
       .click();
     await expect(dialog).toBeHidden();
-  }
-
-  async confirmCancel(dialog: Locator): Promise<void> {
-    await dialog
-      .getByRole("button", { name: "Yes, cancel task", exact: true })
-      .click();
   }
 
   waitingCard(container: Page | Locator = this.page): Locator {

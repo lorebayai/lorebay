@@ -1,3 +1,12 @@
 # The refusals lorebay-core words.
 core-validation-failed-member-removal-confirm = [qaa] Confirm this member removal.
 core-validation-failed-member-removal-access = [qaa] { $person } loses access to { $space } now.
+
+space-held =
+    .title = «Space held»
+
+core-access-role-not-allowed-space-creators = «Only the people a Server admin names may create spaces on this server.»
+core-space-limit-reached = { $max ->
+    [one] «This org has reached this server's limit of { $max } space; a Server admin can raise it.»
+   *[other] «This org has reached this server's limit of { $max } spaces; a Server admin can raise it.»
+    }

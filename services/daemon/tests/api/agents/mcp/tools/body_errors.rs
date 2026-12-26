@@ -13,6 +13,30 @@ const MALFORMED: (StatusCode, &str) = (StatusCode::BAD_REQUEST, "validation.malf
 const FAILED: (StatusCode, &str) = (StatusCode::UNPROCESSABLE_ENTITY, "validation.failed");
 
 #[tokio::test]
+async fn mcp_refuses_more_json_values_than_valid_call_holds() {
+    let (server, _, agent) = setup().await;
+    let mut body = request_body("tools/list", NEWEST_VERSION);
+    body["params"]["values"] = json!(vec![0; 100_000]);
+    let response = server
+        .client
+        .post(format!(
+            "http://{}{}",
+            server.address,
+            server.mcp_path().await
+        ))
+        .bearer_auth(agent["access_token"].as_str().unwrap())
+        .header("accept", ACCEPT_TYPES)
+        .header(VERSION_HEADER, NEWEST_VERSION)
+        .header("mcp-method", "tools/list")
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    assert_problem(response, StatusCode::BAD_REQUEST, "validation.malformed").await;
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn ask_question_names_wrong_option() {
     let (server, _, agent) = setup().await;
     let error = call_error(

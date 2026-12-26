@@ -97,7 +97,7 @@ pub async fn read_space_knowledge_part5(
                         .await?;
                 let text = Secret::from(render_part5_text(None, &rules, None, &map));
                 Ok(SpacePart5 {
-                    space: authorized.identity(handle.transaction()).await?,
+                    space: authorized.identity(handle).await?,
                     space_id: None,
                     space_instruction: None,
                     rules,

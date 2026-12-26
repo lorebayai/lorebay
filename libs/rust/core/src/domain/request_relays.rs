@@ -458,10 +458,11 @@ async fn request_subject(
         Some(id) => SpaceRepository::builder()
             .connection(tx)
             .build()
-            .identities(&caller.tenant_id, &[id])
+            .names_in(&caller.tenant_id, &[id])
             .await?
-            .remove(&id)
-            .map(|space| space.name),
+            .into_iter()
+            .next()
+            .map(|(_, name)| name),
         None => None,
     };
     let noun = match row.kind.as_str() {

@@ -233,11 +233,10 @@ function capReason(
 ): string | undefined {
   const cap = item.space_role_cap;
   if (cap?.role !== authorizedRole(item)) return undefined;
-  const first = item.person.name.split(" ")[0] ?? item.person.name;
   return cap.role === "viewer"
     ? t("web.spaceManage.membersData.readOnlyCapReason", {
-        first: `\u2068${first}\u2069`,
-        organization: `\u2068${organization}\u2069`,
+        name: item.person.name,
+        organization,
         role: spaceRoleName(t, "viewer"),
       })
     : t("web.spaceManage.membersData.setByCapReason", {

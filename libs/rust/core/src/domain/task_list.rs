@@ -151,7 +151,7 @@ async fn run_list_task_groups(
     let filters = &query.filters;
     let authorized = listing_space(handle, caller, space, filters).await?;
     let space_id = authorized.space.id;
-    let identity = space_identity(handle.transaction(), &space_id.to_string()).await?;
+    let identity = space_identity(handle, &space_id.to_string()).await?;
     let list = filters
         .cursor_version(&space_id.to_string())
         .map_err(anyhow::Error::from)?;
@@ -448,9 +448,7 @@ async fn review_space_name(
         return Ok(None);
     };
     Ok(Some(
-        space_identity(handle.transaction(), &space_id.to_string())
-            .await?
-            .name,
+        space_identity(handle, &space_id.to_string()).await?.name,
     ))
 }
 

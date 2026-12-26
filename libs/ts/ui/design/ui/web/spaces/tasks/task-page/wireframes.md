@@ -117,7 +117,9 @@ Story: Task page, canceled.
 
 ## Cancel a task
 
-An eligible sponsor, owner or admin gives a reason and confirms after reading the consequences.
+The dialog shows the consequences before an eligible sponsor, owner or admin
+enters a reason and presses Cancel task. If someone else cancels the task, the
+dialog says its sponsor is told why.
 
 Story: Cancel a task.
 

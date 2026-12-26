@@ -232,7 +232,7 @@ async fn prepare(
                         if let Some(hold) =
                             space_hold_at(handle.transaction(), &space.space).await?
                         {
-                            return Err(hold.refusal().into());
+                            return Err(hold.refusal(handle.catalogs()).into());
                         }
                         return Err(error);
                     }
