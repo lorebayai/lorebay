@@ -119,7 +119,26 @@ fn assert_waiting_notice(value: &Value) {
     value.as_object_mut().unwrap().remove("arrived");
     assert_eq!(value.as_object().unwrap().len(), 2, "{value}");
     let address = value["address"].as_str().unwrap();
-    assert!(address.contains("/requests/"), "{value}");
+    assert!(
+        Uuid::parse_str(address.rsplit('/').next().unwrap()).is_ok(),
+        "{value}"
+    );
+    let text = value.to_string();
+    for concealed in [
+        "R-",
+        "Which",
+        "lane",
+        "North",
+        "South",
+        "Delivery",
+        "route",
+        "alice",
+        "Arrival agent",
+        "Shared bot",
+        "Private guide",
+    ] {
+        assert!(!text.contains(concealed), "{concealed}: {text}");
+    }
     assert_eq!(
         value["say"],
         format!("A request is waiting · open in Lorebay: {address}")

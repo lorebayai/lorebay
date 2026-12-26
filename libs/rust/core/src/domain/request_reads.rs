@@ -94,7 +94,7 @@ fn waiting_read<T>(request: &PersonRequestListItem, words: &ServerWordsInput) ->
         (&words.namespace, &words.namespace_id),
         request.space.as_ref().map(|space| space.slug.as_str()),
         &request.id,
-        request.key.as_deref(),
+        Some(&request.id),
     );
     RequestRead::Waiting { say, address }
 }
