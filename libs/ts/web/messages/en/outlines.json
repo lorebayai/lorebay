@@ -104,6 +104,7 @@
   },
   "record": {
     "deadEnd": "Dead end",
+    "originalEvidence": "Original evidence",
     "relatedRecord": "Related record",
     "chapterLine": "Chapter {id} · {title}"
   },

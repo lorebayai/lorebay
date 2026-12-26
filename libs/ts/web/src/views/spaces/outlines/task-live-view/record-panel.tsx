@@ -26,7 +26,12 @@ export function SelectedRecordPanel({
   );
   const related = record.linkTo ? view.latest.get(record.linkTo) : undefined;
   const resolvedFiles = [
-    ...new Set([record.fileId, test?.evidence, test && record.detail]),
+    ...new Set([
+      record.fileId,
+      test?.outcomeEvidence,
+      test?.evidence,
+      test && record.detail,
+    ]),
   ].flatMap((id) => {
     const file = id && view.files.get(id);
     return file
@@ -46,12 +51,27 @@ export function SelectedRecordPanel({
       file.filename ? [file.id, file.filename] : [file.id],
     ),
   );
-  const evidence = test
+  const decidingEvidence =
+    test?.outcomeEvidence &&
+    !fileKeys.has(test.outcomeEvidence) &&
+    (test.state !== "claimed" ||
+      Boolean(test.words) ||
+      test.outcomeEvidence !== test.evidence)
+      ? test.outcomeEvidence
+      : undefined;
+  const originalEvidence = test
     ? [...new Set([record.detail, test.evidence])].filter(
         (value): value is string =>
-          value !== undefined && value !== "" && !fileKeys.has(value),
+          value !== undefined &&
+          value !== "" &&
+          !fileKeys.has(value) &&
+          value !== decidingEvidence,
       )
     : [];
+  const separateOriginal = Boolean(
+    decidingEvidence ||
+    (test?.words && test.state !== "claimed" && test.state !== "unchecked"),
+  );
   const lane = laneFor(record.kind);
   const line = [lane && laneLabel(t, lane), test?.stateLine ?? record.mark]
     .filter(Boolean)
@@ -92,7 +112,7 @@ export function SelectedRecordPanel({
       }
     >
       {line && <p>{line}</p>}
-      {test?.words ? (
+      {test && (test.words || decidingEvidence) ? (
         <div className={css.group}>
           {test.who && (
             <PersonLine
@@ -104,23 +124,37 @@ export function SelectedRecordPanel({
                 : null}
             </PersonLine>
           )}
-          <p>{test.words}</p>
+          {test.words && <p dir="auto">{test.words}</p>}
+          {decidingEvidence && (
+            <section className={css.group}>
+              <h3>{t("web.outlines.result.evidence")}</h3>
+              <p dir="auto">{decidingEvidence}</p>
+            </section>
+          )}
         </div>
       ) : (
-        !test && record.detail && <p>{record.detail}</p>
+        !test && record.detail && <p dir="auto">{record.detail}</p>
       )}
-      {evidence.length > 0 && (
+      {originalEvidence.length > 0 && (
         <section className={css.group}>
-          <h3>{t("web.outlines.result.evidence")}</h3>
-          {evidence.map((item) => (
-            <p key={item}>{item}</p>
+          <h3>
+            {t(
+              separateOriginal
+                ? "web.outlines.record.originalEvidence"
+                : "web.outlines.result.evidence",
+            )}
+          </h3>
+          {originalEvidence.map((item) => (
+            <p key={item} dir="auto">
+              {item}
+            </p>
           ))}
         </section>
       )}
       {record.deadEnd && (
         <section className={css.group}>
           <h3>{t("web.outlines.record.deadEnd")}</h3>
-          <p>{record.deadEnd}</p>
+          <p dir="auto">{record.deadEnd}</p>
         </section>
       )}
       {files.length > 0 && (

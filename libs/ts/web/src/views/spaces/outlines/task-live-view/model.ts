@@ -307,6 +307,8 @@ export interface TaskLiveViewProps extends SceneNavigation {
   requestCard?: {
     /** `show` also opens the request's sheet on a phone. */
     select: (id: string, show?: boolean) => void;
+    /** Where to open a request this card cannot display, if known. */
+    fallbackHref?: (id: string) => string | undefined;
     card: (id: string) => ReactNode;
     dock: ReactNode;
   };

@@ -593,6 +593,19 @@ export function TaskLiveClient({
     requestHref: links.request,
     fileHref: links.file,
   });
+  const canShowRequest = (entry: (typeof waits)[number] | undefined) =>
+    Boolean(
+      entry &&
+      task.state !== "done" &&
+      entry.words &&
+      ("question" in entry.words || "action" in entry.words),
+    );
+  const cardRequest =
+    request &&
+    (closed ||
+      (canShowRequest(request) && projected.scene.ask?.id === request.id))
+      ? request
+      : undefined;
   const close = () => {
     setSheet(undefined);
     setView({ ...view, selection: undefined });
@@ -718,11 +731,27 @@ export function TaskLiveClient({
         }
         requestCard={{
           select: (id, show) => {
+            if (!canShowRequest(waits.find((entry) => entry.id === id))) return;
             setChosen(id);
             if (show) setSheet(id);
           },
-          card: () => card("card"),
-          dock: phone && request ? card("dock") : undefined,
+          fallbackHref: (id) => {
+            const entry = waits.find((item) => item.id === id);
+            if (canShowRequest(entry)) return undefined;
+            const key =
+              entry?.key ??
+              [...(index?.objects ?? []), ...(body?.objects ?? [])].flatMap(
+                (row) =>
+                  (row.kind === "request" || row.kind === "outcome") &&
+                  row.record.id === id &&
+                  row.record.key
+                    ? [row.record.key]
+                    : [],
+              )[0];
+            return key ? links.route("request", key) : undefined;
+          },
+          card: () => (cardRequest ? card("card") : undefined),
+          dock: phone && cardRequest ? card("dock") : undefined,
         }}
         outlineOrder={order}
         onOutlineOrderChange={(next) => {

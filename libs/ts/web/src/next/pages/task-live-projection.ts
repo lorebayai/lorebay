@@ -640,7 +640,15 @@ export function projectLiveScene({
   fileHref: FileSource["fileHref"];
 }): TaskLiveScene {
   const task = liveTask(detail, index);
-  const testedVersion = index?.header?.draft ? undefined : task.result_version;
+  // `detail.result` may hold a version-0 draft until `detail` is read after completion.
+  const testedVersion =
+    !index?.header?.draft &&
+    detail.state === "done" &&
+    task.state === "done" &&
+    detail.result_version > 0 &&
+    detail.attempt === task.attempt
+      ? detail.result_version
+      : undefined;
   const agent = liveAgent(task);
   const chapters = sceneChapters(
     index,
