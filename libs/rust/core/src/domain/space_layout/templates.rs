@@ -22,7 +22,7 @@ const TEMPLATES: &[(&str, &[(&str, &str)])] = &[
             ("waiting_on_people", "m"),
             ("since_you_looked", "s"),
             ("deadlines", "m"),
-            ("agent_spend", "s"),
+            ("feed", "s"),
             ("latest_results", "l"),
         ],
     ),
@@ -31,15 +31,12 @@ const TEMPLATES: &[(&str, &[(&str, &str)])] = &[
         &[
             ("at_work_now", "l"),
             ("goals", "m"),
-            ("returned_and_failed", "s"),
-            ("agent_spend", "m"),
             ("latest_results", "s"),
         ],
     ),
     (
         "knowledge_hub",
         &[
-            ("knowledge_health", "l"),
             ("waiting_on_people", "m"),
             ("feed", "s"),
             ("pinned", "m"),

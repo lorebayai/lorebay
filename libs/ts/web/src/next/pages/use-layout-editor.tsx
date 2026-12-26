@@ -72,6 +72,7 @@ export function useLayoutEditor({
     setSaved(newest(layout));
   }
   const [editing, setEditing] = useState<Editing>();
+  const [draftKinds, setDraftKinds] = useState<readonly string[]>([]);
   const [galleryOpen, setGalleryOpen] = useState(false);
   const [templatesOpen, setTemplatesOpen] = useState(false);
   // A Save nobody answered goes again under the same key, so it can't apply twice.
@@ -149,6 +150,7 @@ export function useLayoutEditor({
     cancel: () => {
       if (!inFlight.current) setEditing(undefined);
     },
+    onDraftKinds: setDraftKinds,
     save: (draft, template, replaced) => {
       void submit(draft, template, replaced);
     },
@@ -180,6 +182,7 @@ export function useLayoutEditor({
   return {
     saved,
     editing: Boolean(editing),
+    draftKinds,
     /** `tools` are drawn in the editor, under what a refused save says. */
     layout: (tools: ReactNode): SpaceLayout => ({
       items: pageWidgets((editing?.base ?? saved).widgets, released),
@@ -198,6 +201,9 @@ export function useLayoutEditor({
       },
       onEdit: () => {
         onEdit();
+        setDraftKinds(
+          pageWidgets(saved.widgets, released).map(({ kind }) => kind),
+        );
         setGalleryOpen(false);
         setTemplatesOpen(false);
         setEditing({ session: 0, base: saved });
