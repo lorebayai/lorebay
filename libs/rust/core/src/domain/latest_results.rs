@@ -152,7 +152,9 @@ pub(super) async fn open_spaces(
         .zip(answers)
         .filter_map(|(id, answer)| matches!(answer, Allowance::Allowed).then_some(id))
         .collect();
-    Ok(spaces.identities(&caller.tenant_id, &allowed).await?)
+    Ok(spaces
+        .identities(&caller.tenant_id, &allowed, &state.settings().catalogs)
+        .await?)
 }
 
 /// Each task's latest finished result that finished with a requested file or link.

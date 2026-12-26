@@ -536,13 +536,13 @@ enum SpaceHold {
     DbStartedAt,
     Id,
     Reason,
-    Sentence,
     SetAt,
     SpaceId,
     StartedAt,
     Table,
     TenantId,
     UpdatedAt,
+    Values,
 }
 
 #[derive(DeriveIden)]
@@ -3920,7 +3920,7 @@ async fn verify_space_hold_history(fixture: &Fixture, refs: &MkrRefs) {
                 SpaceHold::TenantId,
                 SpaceHold::SpaceId,
                 SpaceHold::Reason,
-                SpaceHold::Sentence,
+                SpaceHold::Values,
                 SpaceHold::SetAt,
                 SpaceHold::StartedAt,
                 SpaceHold::DbStartedAt,
@@ -3932,7 +3932,7 @@ async fn verify_space_hold_history(fixture: &Fixture, refs: &MkrRefs) {
                 refs.tenant_a.into(),
                 refs.space_b.into(),
                 "maintenance".into(),
-                "Writes resume after maintenance.".into(),
+                serde_json::json!({}).into(),
                 refs.now.into(),
                 refs.now.into(),
                 refs.now.into(),

@@ -1008,7 +1008,7 @@ fn drops_of_outcome(
         .collect()
 }
 
-fn compute_diff(
+pub(in crate::domain) fn compute_diff(
     (base_number, base): (i64, &[space_goal_plan_item::Model]),
     current: &[space_goal_plan_item::Model],
 ) -> PlanRevisionDiff {

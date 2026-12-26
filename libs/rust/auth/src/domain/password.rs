@@ -2,15 +2,28 @@ use anyhow::{Result, anyhow};
 use argon2::password_hash::{
     Error as PasswordError, PasswordHasher, PasswordVerifier, phc::PasswordHash,
 };
-use argon2::{Argon2, Params};
+use argon2::{Algorithm, Argon2, Params, Version};
 use lorebay_types::Secret;
 
-/// Produces an Argon2id PHC string with a fresh random salt.
+use crate::PasswordHashSettings;
+
+/// Produces an Argon2id PHC string with a fresh random salt, at the default cost.
 pub fn hash_password(password: &str) -> Result<Secret<String>> {
-    Argon2::default()
+    hash_password_with(password, Params::default())
+}
+
+pub(crate) fn hash_password_with(password: &str, cost: Params) -> Result<Secret<String>> {
+    Argon2::new(Algorithm::Argon2id, Version::V0x13, cost)
         .hash_password(password.as_bytes())
         .map(|hash| Secret::from(hash.to_string()))
         .map_err(|_| anyhow!("could not hash password"))
+}
+
+/// The cost `sign_in.advanced.password_hash` sets.
+pub(crate) fn password_cost(settings: &PasswordHashSettings) -> Result<Params> {
+    let kib = u32::try_from(settings.memory / 1024)?;
+    Params::new(kib, settings.rounds, Params::DEFAULT_P_COST, None)
+        .map_err(|_| anyhow!("invalid password hash cost"))
 }
 
 pub(crate) fn verify_password(password: &str, hash: &str) -> Result<bool> {

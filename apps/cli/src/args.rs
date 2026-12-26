@@ -1745,6 +1745,7 @@ pub(crate) enum TaskCommand {
         #[arg(
             long,
             requires = "results",
+            allow_hyphen_values = true,
             help = "Continue after the cursor from a previous part"
         )]
         after: Option<String>,
@@ -1917,7 +1918,11 @@ pub(crate) struct KnowledgeEdits {
 #[derive(Args, Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct Page {
-    #[arg(long, help = "Continue after the cursor from a previous part")]
+    #[arg(
+        long,
+        allow_hyphen_values = true,
+        help = "Continue after the cursor from a previous part"
+    )]
     pub after: Option<String>,
 }
 
@@ -1928,7 +1933,11 @@ pub(crate) struct OutlineOptions {
     pub chapter: Option<u64>,
     #[arg(long, help = "Which part of an outline that comes in parts")]
     pub part: Option<u64>,
-    #[arg(long, help = "Revision the text gave; part 2 and later need it")]
+    #[arg(
+        long,
+        allow_hyphen_values = true,
+        help = "Revision the text gave; part 2 and later need it"
+    )]
     pub revision: Option<String>,
     #[arg(
         long,

@@ -450,13 +450,13 @@ async fn prepare_restricted_spaces(internal: SocketAddr, url: &str, owner: &str,
     json_call(internal, ("POST", &archive), owner, confirm, 200).await;
     let space = create("Review room").await;
     let id = Uuid::parse_str(space["id"].as_str().unwrap()).unwrap();
-    let hold = ("review_required", "Review in progress.");
+    let hold = "review_required";
     set_fixture_hold(url.to_owned(), tenant, Some(id), Some(hold))
         .await
         .unwrap();
 }
 
-lorebay_testkit::__fixture_space_hold!();
+lorebay_testkit::__fixture_space_hold!(lorebay_testkit::hold_messages);
 
 async fn check_member_retries(
     internal: SocketAddr,

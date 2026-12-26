@@ -167,7 +167,7 @@ async fn load_outline(read: &OutlineRead<'_>) -> Result<LoadedOutline, TaskError
         let ns = space_namespace(tx, &read.caller.tenant_id)
             .await
             .map_err(anyhow::Error::from)?;
-        let space = space_identity(tx, &read.task.space_id.to_string()).await?;
+        let space = space_identity(read.handle, &read.task.space_id.to_string()).await?;
         (ns.slug, space.slug)
     } else {
         (String::new(), String::new())

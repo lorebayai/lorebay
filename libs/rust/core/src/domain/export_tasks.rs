@@ -99,7 +99,7 @@ async fn project_tasks(
     );
     let parents = parents_for((state, None), handle, &rows).await?;
     let goals = goals_for(handle, &rows).await?;
-    let space_name = space_identity(tx, &space.to_string()).await?.name;
+    let space_name = space_identity(handle, &space.to_string()).await?.name;
     let last_calls = load_holder_activity(tx, tenant, &rows).await?;
     let episodes = task_episodes_since(tx, &rows, last_calls.values().copied().min())
         .await?

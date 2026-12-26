@@ -24,8 +24,7 @@ use crate::account_store::{refuse, refuse_change};
 use crate::domain::access::AccessError;
 use crate::domain::account::{NewAccountRow, create_database_account};
 use crate::domain::account_deletion::refuse_deleted_account;
-use crate::domain::password::{hash_password, verify_password};
-use crate::domain::person_sign_in::password_check_slots;
+use crate::domain::password::{hash_password_with, password_cost, verify_password};
 use crate::domain::random_id;
 use crate::domain::stored::{require_stored_id, stored_time};
 use crate::domain::write::finish_write;
@@ -36,18 +35,14 @@ use crate::repository::account_password::AccountPasswordRepository;
 use crate::{
     AccountChangeError, AccountFeature, AccountFlow, AccountStore, AccountStoreCapabilities,
     AuthState, Config, EmailChange, EmailChangeReason, EndedCounts, FlowMode, LinkedIdentity,
-    NewAccount, OutsideIdentity, PasswordChangeReason, PasswordWay, SecondStep, WaysToSignIn,
-    messages, normalized_address,
+    NewAccount, OutsideIdentity, PasswordChangeReason, PasswordSettings, PasswordWay, SecondStep,
+    WaysToSignIn, messages, normalized_address,
 };
-
-const PASSWORD_MIN_CHARS: usize = 12;
-const PASSWORD_MAX_CHARS: usize = 128;
 
 /// Keeps local account credentials in the server's database.
 pub struct DatabaseAccounts {
     bound: OnceLock<BoundDatabase>,
     library: OnceLock<Weak<LibraryState>>,
-    pub(crate) password_checks: Arc<Semaphore>,
 }
 
 #[derive(Debug, Error)]
@@ -56,10 +51,12 @@ pub enum PasswordError {
     Database(#[from] DbErr),
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
+    /// Longer than `sign_in.advanced.password_max_length`, which it carries.
     #[error("{}", self.message().english())]
-    TooLong,
+    TooLong(usize),
+    /// Shorter than `sign_in.password_min_length`, which it carries.
     #[error("{}", self.message().english())]
-    TooShort,
+    TooShort(usize),
 }
 
 impl PasswordError {
@@ -67,15 +64,15 @@ impl PasswordError {
         let count = |value: usize| MessageValue::Count(i64::try_from(value).unwrap_or(i64::MAX));
         match self {
             Self::Database(_) | Self::Internal(_) => Message::default(),
-            Self::TooLong => message!(
+            Self::TooLong(max) => message!(
                 messages,
                 "auth-validation-failed-password-too-long",
-                max = count(PASSWORD_MAX_CHARS)
+                max = count(*max)
             ),
-            Self::TooShort => message!(
+            Self::TooShort(min) => message!(
                 messages,
                 "auth-validation-failed-password-too-short",
-                min = count(PASSWORD_MIN_CHARS)
+                min = count(*min)
             ),
         }
     }
@@ -99,7 +96,6 @@ impl Default for DatabaseAccounts {
         Self {
             bound: OnceLock::new(),
             library: OnceLock::new(),
-            password_checks: password_check_slots(),
         }
     }
 }
@@ -110,12 +106,14 @@ impl DatabaseAccounts {
         &self,
         database: Database,
         config: &Config,
+        rule: &PasswordSettings,
         clock: Arc<dyn Clock>,
     ) -> Result<()> {
         let hash_key = hash_key(config)?;
-        let dummy_hash = spawn_blocking(|| {
+        let cost = password_cost(&rule.hash)?;
+        let dummy_hash = spawn_blocking(move || {
             let password = Secret::from(random_id()?);
-            hash_password(password.expose())
+            hash_password_with(password.expose(), cost)
         })
         .await??;
         self.bound
@@ -124,6 +122,8 @@ impl DatabaseAccounts {
                 clock,
                 hash_key,
                 dummy_hash,
+                password_checks: Arc::new(Semaphore::new(rule.hash.checks_at_once)),
+                rule: rule.clone(),
             })
             .map_err(|_| anyhow!("database accounts are already bound"))
     }
@@ -133,6 +133,12 @@ impl DatabaseAccounts {
         self.library
             .set(Arc::downgrade(library))
             .map_err(|_| anyhow!("database account write adapters are already bound"))
+    }
+
+    /// The slots password checks share, once bound.
+    pub(crate) fn password_checks(&self) -> Option<Arc<Semaphore>> {
+        let bound = self.bound.get()?;
+        Some(Arc::clone(&bound.password_checks))
     }
 
     fn database(&self) -> Result<&BoundDatabase> {
@@ -153,8 +159,9 @@ impl DatabaseAccounts {
             .map_or(&bound.dummy_hash, |(_, hash)| hash)
             .clone();
         let password = password.clone();
+        let cost = password_cost(&bound.rule.hash)?;
         let (matches, replacement) =
-            spawn_blocking(move || verify_and_rehash(&password, &hash)).await??;
+            spawn_blocking(move || verify_and_rehash(&password, &hash, cost)).await??;
         let Some((id, previous)) = stored.filter(|_| matches) else {
             return Ok(None);
         };
@@ -178,9 +185,10 @@ impl DatabaseAccounts {
         let username = TenantSlug::try_from(account.username)?;
         let password = match account.password {
             Some(password) => {
-                let password = password_rule(&password)?;
+                let password = password_rule(&password, &bound.rule)?;
                 let now = bound.clock.now();
-                Some(prepare_in_slot(&self.password_checks, password, None, now).await?)
+                let slots = (&bound.password_checks, &bound.rule);
+                Some(prepare_in_slot(slots, password, None, now).await?)
             }
             None => None,
         };
@@ -297,7 +305,7 @@ impl AccountStore for DatabaseAccounts {
             let bound = self.database().map_err(platform_failure)?;
             let prepared = prepare_for_account(
                 &bound.database,
-                &self.password_checks,
+                (&bound.password_checks, &bound.rule),
                 Some(id),
                 password,
                 bound.clock.now(),
@@ -409,7 +417,7 @@ pub async fn prepare_password(
 ) -> Result<PreparedPassword, PasswordError> {
     prepare_for_account(
         &state.database,
-        &state.identity.password_checks,
+        (&state.identity.password_checks, &state.settings.password),
         account_id,
         password,
         state.clock.now(),
@@ -465,9 +473,11 @@ async fn set_locked_password_in(
 
 fn password_change_error(error: PasswordError) -> AccountChangeError {
     match error {
-        PasswordError::TooLong | PasswordError::TooShort => AccountChangeError::PasswordRule {
-            sentence: error.message(),
-        },
+        PasswordError::TooLong(_) | PasswordError::TooShort(_) => {
+            AccountChangeError::PasswordRule {
+                sentence: error.message(),
+            }
+        }
         PasswordError::Database(error) => platform_failure(error),
         PasswordError::Internal(error) => platform_failure(error),
     }
@@ -510,15 +520,20 @@ struct BoundDatabase {
     clock: Arc<dyn Clock>,
     hash_key: HashKey,
     dummy_hash: Secret<String>,
+    password_checks: Arc<Semaphore>,
+    rule: PasswordSettings,
 }
 
-pub(crate) fn password_rule(password: &Secret<String>) -> Result<Secret<String>, PasswordError> {
+pub(crate) fn password_rule(
+    password: &Secret<String>,
+    rule: &PasswordSettings,
+) -> Result<Secret<String>, PasswordError> {
     let normalized = Secret::from(password.expose().nfkc().collect::<String>());
     let count = normalized.expose().chars().count();
-    if count < PASSWORD_MIN_CHARS {
-        Err(PasswordError::TooShort)
-    } else if count > PASSWORD_MAX_CHARS {
-        Err(PasswordError::TooLong)
+    if count < rule.min_length {
+        Err(PasswordError::TooShort(rule.min_length))
+    } else if count > rule.max_length {
+        Err(PasswordError::TooLong(rule.max_length))
     } else {
         Ok(normalized)
     }
@@ -526,12 +541,12 @@ pub(crate) fn password_rule(password: &Secret<String>) -> Result<Secret<String>,
 
 async fn prepare_for_account(
     database: &Database,
-    slots: &Arc<Semaphore>,
+    (slots, rule): (&Arc<Semaphore>, &PasswordSettings),
     account_id: Option<Uuid>,
     password: Secret<String>,
     now: SystemTime,
 ) -> Result<PreparedPassword, PasswordError> {
-    let password = password_rule(&password)?;
+    let password = password_rule(&password, rule)?;
     let compared = match account_id {
         Some(id) => {
             AccountPasswordRepository::builder()
@@ -542,15 +557,16 @@ async fn prepare_for_account(
         }
         None => None,
     };
-    prepare_in_slot(slots, password, compared, now).await
+    prepare_in_slot((slots, rule), password, compared, now).await
 }
 
 async fn prepare_in_slot(
-    slots: &Arc<Semaphore>,
+    (slots, rule): (&Arc<Semaphore>, &PasswordSettings),
     password: Secret<String>,
     current: Option<Secret<String>>,
     prepared_at: SystemTime,
 ) -> Result<PreparedPassword, PasswordError> {
+    let cost = password_cost(&rule.hash)?;
     let slot = Arc::clone(slots)
         .acquire_owned()
         .await
@@ -563,7 +579,7 @@ async fn prepare_in_slot(
                 verify_password(password.expose(), hash.expose()).map(|matched| (hash, matched))
             })
             .transpose()?;
-        let hash = hash_password(password.expose())?;
+        let hash = hash_password_with(password.expose(), cost)?;
         Ok(PreparedPassword {
             hash,
             compared,
@@ -577,22 +593,23 @@ async fn prepare_in_slot(
 fn verify_and_rehash(
     password: &Secret<String>,
     hash: &Secret<String>,
+    cost: Params,
 ) -> Result<(bool, Option<Secret<String>>)> {
     let password = Secret::from(password.expose().nfkc().collect::<String>());
     if !verify_password(password.expose(), hash.expose())? {
         return Ok((false, None));
     }
     let parsed = PasswordHash::new(hash.expose()).map_err(|_| anyhow!("invalid password hash"))?;
-    // The parsed digest supplies a length that the default parameters leave implicit.
+    // The parsed digest supplies a length that the configured parameters leave implicit.
     if Params::try_from(&parsed.params).map_err(|_| anyhow!("invalid password hash parameters"))?
-        == Params::default()
+        == cost
         && parsed
             .hash
             .is_some_and(|output| output.len() == Params::DEFAULT_OUTPUT_LEN)
     {
         return Ok((true, None));
     }
-    let replacement = hash_password(password.expose())
+    let replacement = hash_password_with(password.expose(), cost)
         .inspect_err(|_| {
             tracing::warn!("could not hash password with current parameters");
         })

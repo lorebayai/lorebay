@@ -150,7 +150,12 @@ async fn read_agent_session_start_tasks_unlocked(
         .build();
     let total = repository.count_namespace(&query, &spaces).await?;
     let records = repository
-        .list_namespace(&query, &spaces, None, SESSION_START_TASKS_CANDIDATE_LIMIT)
+        .list_namespace(
+            &query,
+            &spaces,
+            None,
+            state.settings().core.agents.start_tasks_considered,
+        )
         .await?;
     let listed: Vec<_> = records
         .iter()
@@ -379,8 +384,6 @@ async fn read_sent_back(
 const SESSION_START_TASKS_TEXT_LIMIT: usize = 2000;
 // Half the part at most, so long titles there never push out the agent's own tasks.
 const OTHER_AGENT_TASKS_TEXT_LIMIT: usize = SESSION_START_TASKS_TEXT_LIMIT / 2;
-// Shortest task line exceeds 20 bytes, so 200 candidates always fills < 2,000.
-const SESSION_START_TASKS_CANDIDATE_LIMIT: u64 = 200;
 
 fn pack_session_start_tasks(
     items: Vec<NamespaceTaskSummary>,

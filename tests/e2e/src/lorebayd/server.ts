@@ -22,10 +22,10 @@ export const journeyTimers = {
   "requests.remind_after": 180_000,
   "tasks.lapse": 180_000,
   "emails.advanced.digest_every": 60_000,
-  "timers.sign_in_unused": 300_000,
-  "timers.sign_in_disconnect": 600_000,
+  "agents.advanced.flag_unused_after": 300_000,
+  "agents.disconnect_unused_after": 600_000,
   "history.advanced.ended_sign_ins": 600_000,
-  "timers.oauth_client_unused": 300_000,
+  "agents.advanced.unused_app_after": 300_000,
 } as const satisfies Record<CoreTimer, number>;
 
 /** Four loopback ports for server `block`, counted from `LOREBAY_E2E_PORT`: public, internal, render and the web process. */
@@ -360,13 +360,17 @@ function serverConfig(
     audit: true,
     telemetry: { log_format: "json" },
     ...timerGroups(),
-    identity: {
-      hash_key: hashKey,
-      // Every journey signs its people in from one address.
-      registration_rate_limit: 1000,
-      device_rate_limit: 1000,
-      device_verification_rate_limit: 1000,
-      device_poll_interval_seconds: 1,
+    identity: { hash_key: hashKey },
+    sign_in: {
+      advanced: {
+        // Every journey signs its people in from one address.
+        registration: { per_hour: 1000 },
+        device: {
+          starts_per_minute: 1000,
+          wrong_codes_per_minute: 100,
+          poll: "1s",
+        },
+      },
     },
   };
 }

@@ -15,6 +15,7 @@ use url::Url;
 use crate::bases::join;
 use crate::discovery::DISCOVERY_PATH;
 use crate::router::{CORE_NAMESPACE_AREAS, NAMESPACES, OSS_ROUTES};
+use crate::skill::SKILL_PATH;
 use crate::{HostRoute, Listener, catalogs};
 
 /// The item that prevents a server from starting.
@@ -268,6 +269,7 @@ fn public_families(bases: &Bases) -> Vec<(&Url, String)> {
     ));
     for origin in [&bases.web, &bases.api, &bases.mcp] {
         families.push((origin, DISCOVERY_PATH.to_owned()));
+        families.push((origin, SKILL_PATH.to_owned()));
         for (prefix, base) in [
             ("/.well-known/oauth-authorization-server", &bases.api),
             ("/.well-known/oauth-protected-resource", &bases.mcp),

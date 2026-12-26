@@ -98,7 +98,8 @@ impl AccountInbound {
         let open = sessions.lock_open_for_account(account_id).await?;
 
         let now = DateTime::<Utc>::from(self.state.clock.now()).trunc_subsecs(3);
-        let idle_cutoff = session_idle_cutoff(now.timestamp_millis())?;
+        let idle_cutoff =
+            session_idle_cutoff(now.timestamp_millis(), self.state.settings.browser_idle)?;
         let target = open
             .iter()
             .find(|row| row.id == session_id && row.last_used_at > idle_cutoff)

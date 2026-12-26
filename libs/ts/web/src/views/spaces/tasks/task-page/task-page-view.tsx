@@ -406,7 +406,6 @@ function TaskPage({
           sponsor={scene.sponsor}
           sponsorIsViewer={view.isSponsor}
           pending={view.cancelPending}
-          preview={view.cancelPreview}
           error={view.cancelError}
           refused={view.cancelRefused}
           onCancel={() => {

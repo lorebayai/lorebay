@@ -304,6 +304,7 @@ async fn accept_agent_sign_in(
 fn use_saved_every(ctx: &AgentVerifyContext<'_>) -> anyhow::Result<i64> {
     let every = ctx
         .identity
+        .settings
         .agent_use_saved_every
         .min(ctx.timers.unused / 2)
         .min(ctx.timers.disconnect / 2);
@@ -816,8 +817,6 @@ pub(crate) async fn ended_sign_in_error(
     words: &ServerWords,
     clock: &dyn Clock,
 ) -> Result<AccessError, AccessError> {
-    const SECONDS_PER_DAY: u64 = 86_400;
-
     let cutoff = timers.retention_cutoff(clock)?;
     if sign_in.ended_at.is_some_and(|at| wire_time(at) < cutoff) {
         return Ok(AccessError::Unauthorized);
@@ -829,13 +828,10 @@ pub(crate) async fn ended_sign_in_error(
     match reason {
         "removed" | "left" => departed_sponsor(transaction, sign_in, reason, words).await,
         "account_deleted" => departed_sponsor(transaction, sign_in, "left", words).await,
-        _ => {
-            let disconnect_days = timers.disconnect.as_secs() / SECONDS_PER_DAY;
-            Ok(AccessError::AgentEnded {
-                reason: reason.into(),
-                sentence: sign_in_ended_sentence(transaction, sign_in, disconnect_days).await?,
-            })
-        }
+        _ => Ok(AccessError::AgentEnded {
+            reason: reason.into(),
+            sentence: sign_in_ended_sentence(transaction, sign_in, timers.disconnect).await?,
+        }),
     }
 }
 

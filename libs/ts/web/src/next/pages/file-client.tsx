@@ -7,6 +7,7 @@ import { ErrorState } from "@lorebay/ui/error-state";
 import { formats, useFormats } from "@lorebay/ui/format";
 import { useSidePanelPhone } from "@lorebay/ui/side-panel";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useEffect } from "react";
 
 import {
   fileVersionParam,
@@ -257,7 +258,10 @@ function FileDetailView({
   const format = useFormats();
   const router = useRouter();
   const refresh = useAppRefresh();
-  const { panelOpen } = useSpacePanelKept();
+  const { panelOpen, reportActiveFileId } = useSpacePanelKept();
+  useEffect(() => {
+    if (layout === "panel") reportActiveFileId(file.id);
+  }, [file.id, layout, reportActiveFileId]);
   const sidePanelPhone = useSidePanelPhone();
   const pagePhone = usePhone();
   const inPanel = layout === "panel";

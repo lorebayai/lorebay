@@ -33,7 +33,6 @@ core-validation-failed-space-agent-role = An agent joins as contributor or viewe
 core-validation-failed-space-archive-confirm = Review the archive before continuing.
 core-validation-failed-space-delete-confirm = Review what will be deleted before continuing.
 core-validation-failed-space-hold-reason = Use 1 to 100 ASCII letters, digits, periods, underscores or hyphens.
-core-validation-failed-space-hold-sentence = Must not contain control characters.
 core-validation-failed-space-joining-role = A person joins as admin, contributor or viewer.
 core-validation-failed-space-name-mismatch = Type the space's name exactly.
 core-validation-failed-space-no-changes = Provide a name, slug, about, visibility, joining_role, adders, agent_ok or agent_role.
@@ -135,10 +134,19 @@ core-cli-sign-in-ended-removed = This CLI's sign-in ended: { $device } ended bec
 core-cli-sign-in-ended-reset = This CLI's sign-in ended: { $device } ended because your sign-in was reset. Run lorebay login --server { $host }.
 core-cli-sign-in-ended-signed-out = This CLI's sign-in ended: { $device } was signed out. Run lorebay login --server { $host }.
 core-cli-sign-in-ended-signed-out-elsewhere = This CLI's sign-in ended: { $device } was signed out everywhere else. Run lorebay login --server { $host }.
-core-cli-sign-in-ended-unused = This CLI's sign-in ended: { $device } ended after 90 days unused. Run lorebay login --server { $host }.
+core-cli-sign-in-ended-unused = This CLI's sign-in ended: { $device } ended after { $idle } unused. Run lorebay login --server { $host }.
 core-validation-failed-space-role-cap-setter = Use 1 to 100 characters without control characters for the setter.
 core-validation-failed-space-role-cap-person = A Space-role cap requires an org person.
 core-validation-failed-space-role-cap-confirm = Confirm this Space-role cap change.
 core-access-role-not-allowed-comment-removal = Only an Owner of { $space } can remove a comment's text.
 core-access-role-not-allowed-layout = Only Owners and Admins of { $space } can change this.
 core-access-role-not-allowed-pin = Only Owners and Admins of { $space } can pin.
+
+space-held =
+    .title = Space held
+
+core-access-role-not-allowed-space-creators = Only the people a Server admin names may create spaces on this server.
+core-space-limit-reached = { $max ->
+    [one] This org has reached this server's limit of { $max } space; a Server admin can raise it.
+   *[other] This org has reached this server's limit of { $max } spaces; a Server admin can raise it.
+    }

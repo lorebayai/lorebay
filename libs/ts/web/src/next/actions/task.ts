@@ -19,25 +19,18 @@ const cancelSchema = z.strictObject({
   space: liveSlug,
   task: taskRef,
   reason: z.string().trim().min(1),
-  confirm: z.literal(true).optional(),
   idempotencyKey: z.uuidv7(),
 });
 
-const cancelPreview = z.tuple([z.string().regex(/\S/u)]);
-
 const openedSchema = z.strictObject({ namespaceId: z.uuidv7(), task: taskId });
-
-/** The canceled task, or the server's sentence a person confirms first. */
-type TaskCancelAnswer =
-  { kind: "canceled"; task: TaskDetail } | { kind: "preview"; words: string };
 
 export async function cancelTaskAction(
   input: z.input<typeof cancelSchema>,
-): Promise<ActionResult<TaskCancelAnswer>> {
+): Promise<ActionResult<TaskDetail>> {
   const checked = cancelSchema.safeParse(input);
   if (!checked.success) return { ok: false, code: "rejected" };
   const { idempotencyKey, ...cancel } = checked.data;
-  const result = await answerAction(async (): Promise<TaskCancelAnswer> => {
+  const result = await answerAction(async () => {
     await requireViewer(await requestAddress());
     if (!isReleased("space_pages", await readReleasedSurfaces()))
       throw new WebApiError(
@@ -46,28 +39,14 @@ export async function cancelTaskAction(
         "problem",
         "This task is unavailable.",
       );
-    try {
-      const task = await call(cancelTask, cancel, { idempotencyKey });
-      if (task.outcome !== "done" || task.state !== "canceled")
-        throw new WebApiError(422, "server.invalid_answer", "invalid_answer");
-      return { kind: "canceled", task };
-    } catch (error) {
-      if (
-        cancel.confirm ||
-        !(error instanceof WebApiError) ||
-        error.kind !== "problem" ||
-        error.status !== 422 ||
-        error.code !== "validation.failed" ||
-        !error.fieldErrors?.some(
-          ({ field, code }) => field === "confirm" && code === "required",
-        )
-      )
-        throw error;
-      const preview = cancelPreview.safeParse(error.preview);
-      if (!preview.success)
-        throw new WebApiError(422, "server.invalid_answer", "invalid_answer");
-      return { kind: "preview", words: preview.data[0] };
-    }
+    const task = await call(
+      cancelTask,
+      { ...cancel, confirm: true },
+      { idempotencyKey },
+    );
+    if (task.outcome !== "done" || task.state !== "canceled")
+      throw new WebApiError(422, "server.invalid_answer", "invalid_answer");
+    return task;
   }, "Lorebay couldn't get the result of this change. Try again.");
   if (result.ok) return result;
   return {

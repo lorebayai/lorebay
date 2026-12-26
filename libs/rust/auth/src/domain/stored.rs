@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use chrono::DateTime;
 use sea_orm::DbErr;
 use sea_orm::prelude::{DateTimeWithTimeZone, Uuid};
@@ -5,9 +7,20 @@ use sea_orm::prelude::{DateTimeWithTimeZone, Uuid};
 pub(crate) const DAY_MILLIS: i64 = 86_400_000;
 pub(crate) const HOUR_MILLIS: i64 = 3_600_000;
 
-/// Truncates Unix milliseconds down to the enclosing UTC hour.
-pub(crate) fn truncate_hour(millis: i64) -> i64 {
-    millis - millis.rem_euclid(HOUR_MILLIS)
+/// Truncates Unix milliseconds down to the enclosing step since the epoch.
+pub(crate) fn truncate_to(at: i64, step: Duration) -> i64 {
+    at - at.rem_euclid(millis(step).max(1))
+}
+
+/// The step a last use is saved in: an hour, or less, so a sign-in in use never reads as idle.
+pub(crate) fn use_step(idle: Duration, access_token: Duration) -> Duration {
+    let step = idle.saturating_sub(access_token) / 2;
+    step.clamp(Duration::from_millis(1), Duration::from_secs(3_600))
+}
+
+/// `duration` in milliseconds, as far as they reach.
+pub(crate) fn millis(duration: Duration) -> i64 {
+    i64::try_from(duration.as_millis()).unwrap_or(i64::MAX)
 }
 
 /// The UUID a write stores; a type error when the supplied ID is malformed.

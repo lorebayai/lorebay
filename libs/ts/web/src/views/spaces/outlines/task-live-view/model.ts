@@ -41,6 +41,12 @@ export interface TaskLiveRecord {
   /** The tool `actor` works in; a person has none. */
   harness?: string;
   when: string;
+  /** Human-readable ID shown beside the revision; omitted when the record has none. */
+  key?: string;
+  /** Where this record's key links, such as a request's page. */
+  keyHref?: string;
+  /** The tested item this record represents, when different from `id`. */
+  testId?: string;
   detail?: string;
   mark?: string;
   linkTo?: string;

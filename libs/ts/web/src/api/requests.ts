@@ -381,6 +381,7 @@ export const listWaitingFirst = {
   answer: waiting.extend({
     also_decide: readable(open, 100),
     resolved: readable(resolved),
+    resolved_today_count: count.optional(),
   }),
   surface: "inbox",
 } as const;

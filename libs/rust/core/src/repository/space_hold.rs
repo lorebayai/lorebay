@@ -7,6 +7,7 @@ use sea_orm::{
 };
 use uuid::Uuid;
 
+use crate::Write;
 use crate::domain::space_hold::{Episode, HoldEpisode, HoldEpisodes};
 use crate::domain::stored::stored_time;
 use crate::entity::{
@@ -14,7 +15,6 @@ use crate::entity::{
     space_request_attachment_span as span,
 };
 use crate::live_database_now;
-use crate::{SpaceHold, Write};
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum HoldClock {
@@ -46,7 +46,7 @@ pub(crate) async fn active_holds<C: ConnectionTrait>(
 pub(crate) async fn active_space_holds<C: ConnectionTrait>(
     connection: &C,
     scopes: impl IntoIterator<Item = (Uuid, Uuid)>,
-) -> Result<HashMap<Uuid, SpaceHold>, DbErr> {
+) -> Result<HashMap<Uuid, hold::Model>, DbErr> {
     let scopes: BTreeSet<_> = scopes.into_iter().collect();
     if scopes.is_empty() {
         return Ok(HashMap::new());
@@ -60,7 +60,7 @@ pub(crate) async fn active_space_holds<C: ConnectionTrait>(
                 .get(&(tenant, None))
                 .or_else(|| holds.get(&(tenant, Some(space))))
                 .cloned()
-                .map(|row| (space, SpaceHold::from(row)))
+                .map(|row| (space, row))
         })
         .collect())
 }

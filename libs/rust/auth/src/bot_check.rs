@@ -18,12 +18,10 @@ use tokio::time::timeout;
 use typed_builder::TypedBuilder;
 use url::Url;
 
-use crate::AuthState;
 use crate::problem::{AuthProblem, bot_check_failed};
+use crate::{AuthState, ProviderSettings};
 
-const BOT_CHECK_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_TOKEN_BYTES: usize = 4096;
-const MAX_REPLY_BYTES: usize = 16 * 1024;
 
 /// Proves a sign-up, a password sign-in or a recovery comes from a person.
 pub trait BotCheck: Send + Sync {
@@ -212,14 +210,17 @@ fn configured_value<T: DeserializeOwned>(
 }
 
 /// Selects the configured provider, or logs invalid settings and starts with checks off.
-pub fn default_bot_check(config: &BotCheckConfig) -> Arc<dyn BotCheck> {
+pub fn default_bot_check(
+    config: &BotCheckConfig,
+    provider: &ProviderSettings,
+) -> Arc<dyn BotCheck> {
     let invalid = invalid_settings(config);
     if !invalid.is_empty() {
         for key in invalid {
             tracing::error!(key = %key, "bot checks disabled by invalid configuration");
         }
     } else if config.provider != BotCheckProvider::None {
-        match build_provider(config) {
+        match build_provider(config, provider) {
             Ok(check) => return check,
             Err(error) => {
                 tracing::error!(key = %error, "bot checks disabled by invalid configuration");
@@ -249,7 +250,10 @@ fn invalid_settings(config: &BotCheckConfig) -> Vec<&'static str> {
     invalid
 }
 
-fn build_provider(config: &BotCheckConfig) -> Result<Arc<dyn BotCheck>> {
+fn build_provider(
+    config: &BotCheckConfig,
+    provider: &ProviderSettings,
+) -> Result<Arc<dyn BotCheck>> {
     let site_key = config
         .site_key
         .clone()
@@ -259,8 +263,12 @@ fn build_provider(config: &BotCheckConfig) -> Result<Arc<dyn BotCheck>> {
         .clone()
         .ok_or_else(|| anyhow::anyhow!("bot_check.secret_key"))?;
     match config.provider {
-        BotCheckProvider::Hcaptcha => Ok(Arc::new(HcaptchaBotCheck::new(site_key, secret_key)?)),
-        BotCheckProvider::Turnstile => Ok(Arc::new(TurnstileBotCheck::new(site_key, secret_key)?)),
+        BotCheckProvider::Hcaptcha => Ok(Arc::new(HcaptchaBotCheck::with_provider(
+            site_key, secret_key, provider,
+        )?)),
+        BotCheckProvider::Turnstile => Ok(Arc::new(TurnstileBotCheck::with_provider(
+            site_key, secret_key, provider,
+        )?)),
         BotCheckProvider::None => Ok(Arc::new(NoBotCheck)),
     }
 }
@@ -271,12 +279,16 @@ pub struct TurnstileBotCheck(SiteVerify);
 
 impl TurnstileBotCheck {
     pub fn new(site_key: String, secret_key: Secret<String>) -> Result<Self> {
-        SiteVerify::new(
-            site_key,
-            secret_key,
-            "https://challenges.cloudflare.com/turnstile/v0/siteverify",
-        )
-        .map(Self)
+        Self::with_provider(site_key, secret_key, &ProviderSettings::default())
+    }
+
+    fn with_provider(
+        site_key: String,
+        secret_key: Secret<String>,
+        provider: &ProviderSettings,
+    ) -> Result<Self> {
+        let url = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
+        SiteVerify::new(site_key, secret_key, (url, provider)).map(Self)
     }
 
     #[cfg(test)]
@@ -305,7 +317,16 @@ pub struct HcaptchaBotCheck(SiteVerify);
 
 impl HcaptchaBotCheck {
     pub fn new(site_key: String, secret_key: Secret<String>) -> Result<Self> {
-        SiteVerify::new(site_key, secret_key, "https://api.hcaptcha.com/siteverify").map(Self)
+        Self::with_provider(site_key, secret_key, &ProviderSettings::default())
+    }
+
+    fn with_provider(
+        site_key: String,
+        secret_key: Secret<String>,
+        provider: &ProviderSettings,
+    ) -> Result<Self> {
+        let url = "https://api.hcaptcha.com/siteverify";
+        SiteVerify::new(site_key, secret_key, (url, provider)).map(Self)
     }
 
     #[cfg(test)]
@@ -333,6 +354,8 @@ struct SiteVerify {
     secret_key: Secret<String>,
     url: Url,
     client: Client,
+    /// The largest reply in bytes.
+    reply: usize,
 }
 
 impl fmt::Debug for SiteVerify {
@@ -345,24 +368,33 @@ impl fmt::Debug for SiteVerify {
 }
 
 impl SiteVerify {
-    fn new(site_key: String, secret_key: Secret<String>, url: &str) -> Result<Self> {
-        Self::with_client(site_key, secret_key, url, Self::client_builder().build()?)
+    fn new(
+        site_key: String,
+        secret_key: Secret<String>,
+        (url, provider): (&str, &ProviderSettings),
+    ) -> Result<Self> {
+        let client = Self::client_builder(provider.timeout).build()?;
+        Self::with_client(site_key, secret_key, url, (client, provider.reply))
     }
 
     #[cfg(test)]
     fn new_no_proxy(site_key: String, secret_key: Secret<String>, url: &str) -> Result<Self> {
+        let provider = ProviderSettings::default();
         Self::with_client(
             site_key,
             secret_key,
             url,
-            Self::client_builder().no_proxy().build()?,
+            (
+                Self::client_builder(provider.timeout).no_proxy().build()?,
+                provider.reply,
+            ),
         )
     }
 
-    fn client_builder() -> ClientBuilder {
+    fn client_builder(timeout: Duration) -> ClientBuilder {
         // Never forward the form to a redirect destination.
         Client::builder()
-            .timeout(BOT_CHECK_TIMEOUT)
+            .timeout(timeout)
             .connect_timeout(Duration::from_secs(3))
             .redirect(Policy::none())
     }
@@ -371,7 +403,7 @@ impl SiteVerify {
         site_key: String,
         secret_key: Secret<String>,
         url: &str,
-        client: Client,
+        (client, reply): (Client, usize),
     ) -> Result<Self> {
         ensure!(valid_key(&site_key), "bot_check.site_key");
         ensure!(valid_key(secret_key.expose()), "bot_check.secret_key");
@@ -381,6 +413,7 @@ impl SiteVerify {
             secret_key,
             url,
             client,
+            reply,
         })
     }
 
@@ -416,13 +449,13 @@ impl SiteVerify {
         if response.status() != StatusCode::OK
             || response
                 .content_length()
-                .is_some_and(|length| length > MAX_REPLY_BYTES as u64)
+                .is_some_and(|length| length > self.reply as u64)
         {
             return Ok(false);
         }
         let mut body = Vec::new();
         while let Some(chunk) = response.chunk().await? {
-            if chunk.len() > MAX_REPLY_BYTES - body.len() {
+            if chunk.len() > self.reply - body.len() {
                 return Ok(false);
             }
             body.extend_from_slice(&chunk);
@@ -460,7 +493,8 @@ pub(crate) async fn verify_bot_check(
                 && !token.chars().any(char::is_control)
         })
         .ok_or_else(bot_check_failed)?;
-    match timeout(BOT_CHECK_TIMEOUT, state.bot_check.verify(token, address)).await {
+    let wait = state.settings.provider.timeout;
+    match timeout(wait, state.bot_check.verify(token, address)).await {
         Ok(Ok(true)) => Ok(()),
         Ok(Ok(false)) => Err(bot_check_failed()),
         _ => {

@@ -996,7 +996,7 @@ async fn settled_export_mail(conn: &DatabaseConnection, account: Uuid) -> Result
 /// A server with transactional mail whose users file holds alice.
 fn export_config(fixture: &Fixture, stub: &MailStub) -> Result<ServerConfig> {
     let mut cfg = fixture.config.clone();
-    cfg.identity.fresh_sign_in_for = Some("15m".into());
+    cfg.sign_in.fresh_for = Some("15m".into());
     let users = write_users_file(fixture.directory.path(), "users.json", &["alice"]);
     cfg.users_file = Some(users);
     configure_security_email(&mut cfg, stub)?;
