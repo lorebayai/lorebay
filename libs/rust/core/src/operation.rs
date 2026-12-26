@@ -17,7 +17,7 @@ use lorebay_http::{
     ApiTime, AttemptLimit, Decision, KeyedWrite, MemoryRateLimitStore, RateLimitReservation,
     RateLimitStore, RouteCall, TransactionHit,
 };
-use lorebay_messages::Catalogs;
+use lorebay_messages::{AccountLanguage, Catalogs, Locale};
 use lorebay_renderer::PreviewKind;
 pub use lorebay_storage::ErasureRecord;
 use lorebay_storage::ErasureRegistry;
@@ -229,6 +229,11 @@ impl Caller {
 pub type PersonIdentities = HashMap<Uuid, (Uuid, Option<OrgRole>)>;
 
 pub trait CallerResolver: Send + Sync {
+    /// The caller account's language preferences, or none when the host has no account language.
+    fn account_language(&self, _account: Uuid) -> BoxFuture<'_, InterfaceResult<AccountLanguage>> {
+        Box::pin(async { Ok(AccountLanguage::default()) })
+    }
+
     /// People whose account deletion has been accepted are ineligible goal successors.
     fn pending_account_deletion_people_in_transaction<'a>(
         &'a self,
@@ -693,6 +698,16 @@ impl LibraryState {
                 tombstone_ids: Vec::new(),
             })
             .await
+    }
+
+    /// The language for words addressed to the caller's person, using current account preferences.
+    pub async fn person_locale(&self, caller: &Caller) -> InterfaceResult<Locale> {
+        let account = caller.account_id.as_deref().and_then(stored_id);
+        let language = match account {
+            Some(account) => self.caller.account_language(account).await?,
+            None => AccountLanguage::default(),
+        };
+        Ok(self.settings.catalogs.pick(&language))
     }
 
     pub(crate) async fn personal_context_access(

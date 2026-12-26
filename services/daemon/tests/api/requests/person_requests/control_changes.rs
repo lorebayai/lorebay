@@ -17,8 +17,10 @@ async fn change_space_raises_approval_when_agent_calls_it() {
     let (server, owner, agent) = setup_member(two_people().await).await;
     let space = namespace_space_path("team");
     let rotate = format!("{space}/rotate-join-code");
+    let leave = format!("{space}/leave");
     let members = format!("{space}/members");
     let bob = format!("{members}/bob");
+    set_role(&server, &owner, &bob, "owner").await;
     let before = list_page(&server, &owner, &members, &[]).await;
     for (operation, (method, path, body), arguments) in [
         (
@@ -46,6 +48,7 @@ async fn change_space_raises_approval_when_agent_calls_it() {
             (Method::DELETE, &bob, json!({})),
             json!({"member":"bob"}),
         ),
+        ("leave_space", (Method::POST, &leave, json!({})), json!({})),
     ] {
         let key = Uuid::now_v7().to_string();
         let call_as_agent = || send(&server, &agent, (method.clone(), path, &key), body.clone());
@@ -63,18 +66,61 @@ async fn change_space_raises_approval_when_agent_calls_it() {
         }
     }
     assert_eq!(list_page(&server, &owner, &members, &[]).await, before);
+    assert_leave_goal_ask(&server, &owner, &agent, &space).await;
     server.stop().await;
+}
+
+async fn assert_leave_goal_ask(server: &Server, owner: &Value, agent: &Value, space: &str) {
+    let goal_body = json!({
+        "title": "Ship",
+        "outcome": "The release reaches every team",
+        "checks": [{"wording": "The release is usable"}],
+        "due": "2099-12-31"
+    });
+    let goal = request(
+        server,
+        owner,
+        Method::POST,
+        &format!("{space}/goals"),
+        goal_body,
+    )
+    .await;
+    assert_eq!(goal.status(), StatusCode::CREATED);
+    let goal_key = goal.json::<Value>().await.unwrap()["key"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let with_goal = json!({
+        "space_id": server.space_id(),
+        "operation": "leave_space",
+        "arguments": {"goals": {goal_key: "bob"}}
+    });
+    let goal_ask = call(server, agent, "ask_approval", with_goal).await;
+    assert_eq!(goal_ask["outcome"], "waiting", "{goal_ask}");
+    assert!(
+        goal_ask["request"]["words"]["leave_handoffs"]["goals"]
+            .as_object()
+            .is_some_and(|goals| !goals.is_empty()),
+        "{goal_ask}"
+    );
 }
 
 #[tokio::test]
 async fn remove_member_refuses_confirm_when_agent_sends_it() {
     let (server, _, agent) = setup_member(two_people().await).await;
-    let bob = format!("{}/members/bob", namespace_space_path("team"));
-    for (method, body) in [
-        (Method::DELETE, json!({"confirm":false})),
-        (Method::PATCH, json!({"role":"viewer", "confirm":true})),
+    let space = namespace_space_path("team");
+    let bob = format!("{space}/members/bob");
+    let leave = format!("{space}/leave");
+    for (method, path, body) in [
+        (Method::DELETE, &bob, json!({"confirm":false})),
+        (
+            Method::PATCH,
+            &bob,
+            json!({"role":"viewer", "confirm":true}),
+        ),
+        (Method::POST, &leave, json!({"confirm":true})),
     ] {
-        let answer = request(&server, &agent, method, &bob, body).await;
+        let answer = request(&server, &agent, method, path, body).await;
         assert_problem(
             answer,
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -189,6 +235,27 @@ async fn approve_request_keeps_key_when_slug_is_taken() {
     )
     .await;
     assert_eq!(freed.status(), StatusCode::OK);
+    assert_problem(approve().await, StatusCode::CONFLICT, "space.slug_taken").await;
+    assert_eq!(read(&server, &owner, &id).await["status"], "pending");
+    let free = namespace_space_path("free");
+    let archived = request(
+        &server,
+        &owner,
+        Method::POST,
+        &format!("{free}/archive"),
+        json!({"confirm":true}),
+    )
+    .await;
+    assert_eq!(archived.status(), StatusCode::OK);
+    let deleted = request(
+        &server,
+        &owner,
+        Method::DELETE,
+        &free,
+        json!({"confirm":true,"name":"Taken"}),
+    )
+    .await;
+    assert_eq!(deleted.status(), StatusCode::OK);
     body(approve().await, StatusCode::OK).await;
     let moved = list_page(&server, &owner, &namespace_space_path("taken"), &[]).await;
     assert_eq!(moved["name"], "Team");

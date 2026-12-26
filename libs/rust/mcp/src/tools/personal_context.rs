@@ -1,7 +1,7 @@
 use lorebay_core::{
     CallTarget, Caller, LibraryState, PersonalContextWriter, RemovedTextItem, WriteOperation,
     encode_personal_context_json_string, get_personal_context_with_selectors,
-    propose_personal_context, set_personal_context,
+    personal_context_disclosure, propose_personal_context, set_personal_context,
 };
 use rmcp::model::{CallToolResult, ContentBlock};
 use serde_json::{Value, json};
@@ -18,7 +18,9 @@ pub(super) async fn get(
 ) -> Result<CallToolResult, ToolError> {
     let space_id = arguments.space_id()?;
     let selectors = arguments.personal_context_selectors();
-    let result = get_personal_context_with_selectors(state, caller, &space_id, &selectors).await?;
+    let mut result =
+        get_personal_context_with_selectors(state, caller, &space_id, &selectors).await?;
+    result.disclosure = personal_context_disclosure(state.person_locale(caller).await?);
     let body = result.text.as_deref().map_or_else(
         || "No Personal context in this space.".to_owned(),
         encode_personal_context_json_string,
@@ -70,6 +72,7 @@ pub(super) async fn propose(
 ) -> Result<CallToolResult, ToolError> {
     let space_id = arguments.space_id()?;
     let input = arguments.propose_personal_context_input()?;
+    let locale = state.person_locale(caller).await?;
     let call = arguments.write_call(
         caller,
         WriteOperation::ProposePersonalContext,
@@ -80,9 +83,10 @@ pub(super) async fn propose(
         Ok::<_, ToolError>((result, recorded_private(None)))
     })
     .await?;
-    let Written::First(result) = written else {
+    let Written::First(mut result) = written else {
         return Ok(replay_receipt());
     };
+    result.disclosure = personal_context_disclosure(locale);
     let agent_name = match &result.proposal.writer {
         PersonalContextWriter::Agent { name, .. } | PersonalContextWriter::Person { name, .. } => {
             name.as_str()

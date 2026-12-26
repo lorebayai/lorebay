@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::io;
 use std::iter::once;
 use std::mem::take;
@@ -17,12 +17,20 @@ use lorebay_core::{
     KnowledgeChanges, KnowledgeTarget, LibraryState, LiveBus, LiveBusCapabilities, LiveMessage,
     LogConsumerJob, LogHandler, NewKnowledgeEntry, Position, Presence, RESYNC_KIND, RecordRef,
     Refs, Refusal, RefusalKind, RemovalConfirmation, Scope, SeenMark, SeenMutes, SeenRead,
-    SpaceChanges, States, TargetKind, TaskError, VersionedKnowledgeTarget, WriteOperation,
-    applied_position, catch_up_purge_functions, change_index_consumer, change_knowledge_entry,
-    change_space, check_live_scopes, create_knowledge_entry, delete_task, event_kinds, finish_task,
-    get_since_you_looked, list_feed, mark_seen, parked_events, read_events, register_positions,
-    remove_space_member, resolve_live_open, resolve_task_viewer,
+    SpaceAccessError, SpaceChanges, States, TargetKind, TaskError, VersionedKnowledgeTarget,
+    WriteOperation, applied_position, catch_up_purge_functions, change_index_consumer,
+    change_knowledge_entry, change_space, check_live_scopes, create_knowledge_entry, delete_task,
+    event_kinds, finish_task, get_since_you_looked, list_feed, mark_seen, parked_events,
+    read_events, register_positions, remove_space_member, resolve_live_open, resolve_task_viewer,
     resolve_viewer_scopes_in_namespace, space_of_target,
+};
+
+use http::{Extensions, HeaderMap};
+use lorebay_core::{
+    AgentVendorMark, CallerResolver, FeedLine, Goal, GoalCheckKind, GoalDirection, GoalVerdict,
+    NewFinding, NewGoal, NewGoalCheck, NewGoalReading, NewGoalTarget, NewPlanItem, NewPlanRevision,
+    NewRound, PursuitTarget, TaskTarget, add_finding, add_round, claim_task, join_goal,
+    pursue_goal, revise_plan, set_goal,
 };
 use lorebay_database::Database;
 use lorebay_jobs::{
@@ -3283,4 +3291,563 @@ async fn feed_texts(fixture: &Fixture, reader: &Caller) -> Vec<String> {
         .unwrap();
     let lines = page.items.into_iter().flat_map(|card| card.lines);
     lines.map(|line| line.text).collect()
+}
+
+#[tokio::test]
+async fn feed_goal_filter_reads_one_goals_changes_and_task_results() {
+    with_postgres(check_goal_feed).await;
+    with_sqlite(async |f, _| check_goal_feed(f).await).await;
+}
+
+async fn check_goal_feed(f: &Fixture) {
+    f.space().await;
+    let goal = feed_goal(f, super::goals::input()).await;
+    let other = feed_goal(f, super::goals::input()).await;
+    feed_finding(f, &goal.key, "C-1", GoalVerdict::Fail).await;
+    let task = feed_plan_result(f, &goal.key).await;
+    feed_finding(f, &other.key, "C-1", GoalVerdict::Pass).await;
+    index_goal_events(f, "finding.added", 2).await;
+    let page = list_feed(
+        &f.state,
+        &f.person,
+        "team",
+        goal_filter(&goal.key),
+        FeedPosition::default(),
+    )
+    .await;
+    assert!(page.is_ok(), "a readable goal must have a Feed: {page:?}");
+    let page = page.unwrap();
+    assert_eq!(page.items.len(), 1);
+    let card = &page.items[0];
+    assert_eq!(card.record.kind, "goal");
+    assert_eq!(card.record.id, goal.id.to_string());
+    assert_eq!(card.record.key.as_deref(), Some("G-1"));
+    assert!(card.record.short_link.as_deref().unwrap().contains("/g/"));
+    let lines = flat_lines(&card.lines);
+    for subkind in [
+        "goal_health_changed",
+        "check_changed",
+        "plan_revision",
+        "result_delivered",
+    ] {
+        assert!(
+            lines.iter().any(|line| line.counts.contains_key(subkind)),
+            "{subkind}"
+        );
+    }
+    assert!(lines.iter().any(|line| line.text == "Now Off track"));
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.text.starts_with("Plan changed · +1"))
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|line| { line.records.iter().any(|record| record.id == task) })
+    );
+    let all = read_feed(f, &f.state, FeedFilters::default()).await;
+    assert!(
+        all.items
+            .iter()
+            .any(|card| card.record.id == goal.id.to_string())
+    );
+}
+
+async fn feed_goal(f: &Fixture, terms: NewGoal) -> Goal {
+    let goal = f
+        .state
+        .run_write(async |w| set_goal(w, &f.person, SPACE, terms).await)
+        .await
+        .unwrap();
+    f.state
+        .run_write(async |w| pursue_goal(w, &f.agent, feed_goal_at(&goal.key)).await)
+        .await
+        .unwrap();
+    goal
+}
+
+fn feed_goal_at(key: &str) -> PursuitTarget<'_> {
+    PursuitTarget {
+        path_space: Some(SPACE),
+        goal_id: key,
+    }
+}
+
+fn goal_filter(key: &str) -> FeedFilters {
+    FeedFilters {
+        space: Some(SPACE.into()),
+        goal: Some(key.into()),
+        ..Default::default()
+    }
+}
+
+async fn feed_finding(f: &Fixture, goal: &str, check: &str, verdict: GoalVerdict) {
+    let input = NewFinding {
+        verdict: Some(verdict),
+        wording_version: Some(1),
+        evidence: Some("https://ci.example.com/run/4821".into()),
+        ..Default::default()
+    };
+    f.state
+        .run_write(async |w| add_finding(w, &f.agent, feed_goal_at(goal), check, input).await)
+        .await
+        .unwrap();
+}
+
+async fn feed_plan_result(f: &Fixture, goal: &str) -> String {
+    let revision = NewPlanRevision {
+        reason: "Publish the release".into(),
+        items: vec![NewPlanItem {
+            title: Some("Release".into()),
+            brief: Some("Publish the reviewed release".into()),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    f.state
+        .run_write(async |w| revise_plan(w, &f.agent, feed_goal_at(goal), revision).await)
+        .await
+        .unwrap();
+    let task = f
+        .state
+        .run_write(async |w| {
+            claim_task(
+                w,
+                &f.agent,
+                TaskTarget {
+                    path_space: Some(SPACE),
+                    task_id: "T-1",
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    f.state
+        .run_write(async |w| {
+            finish_task(
+                w,
+                &f.agent,
+                TaskTarget {
+                    path_space: Some(SPACE),
+                    task_id: task.task.task_id.expose(),
+                },
+                super::ended(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    task.task.task_id.expose().clone()
+}
+
+async fn index_goal_events(f: &Fixture, last_kind: &str, minimum: usize) {
+    wait_for_events(&f.database, minimum, |event| event.kind == last_kind)
+        .await
+        .unwrap();
+    index_feed(f, 1, |record| {
+        matches!(record.kind.as_str(), "goal" | "task" | "request")
+    })
+    .await;
+}
+
+fn flat_lines(lines: &[FeedLine]) -> Vec<&FeedLine> {
+    lines
+        .iter()
+        .flat_map(|line| {
+            if line.folded.is_empty() {
+                vec![line]
+            } else {
+                flat_lines(&line.folded)
+            }
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn feed_goal_filter_hides_unknown_cross_space_and_cross_tenant_goals() {
+    let scenario = async |f: &Fixture| {
+        f.space().await;
+        let goal = feed_goal(f, super::goals::input()).await;
+        let elsewhere = mk_space(&f.state, &f.person, "elsewhere").await;
+        let other = other_tenant(f).await;
+        for (reader, namespace, space, key) in [
+            (&f.person, "team", SPACE, "G-999".to_owned()),
+            (&f.person, "team", elsewhere.as_str(), goal.id.to_string()),
+            (&other, "other", SPACE, goal.id.to_string()),
+        ] {
+            let filters = FeedFilters {
+                space: Some(space.into()),
+                goal: Some(key),
+                ..Default::default()
+            };
+            assert!(matches!(
+                list_feed(
+                    &f.state,
+                    reader,
+                    namespace,
+                    filters,
+                    FeedPosition::default()
+                )
+                .await,
+                Err(FeedError::NotFound) | Err(FeedError::Space(SpaceAccessError::NotFound))
+            ));
+        }
+    };
+    with_postgres(scenario).await;
+    with_sqlite(async |f, _| scenario(f).await).await;
+}
+
+#[tokio::test]
+async fn feed_goal_readings_fold_by_check_beside_agent_changes_and_ignore_unchanged_findings() {
+    let scenario = async |f: &Fixture| {
+        f.space().await;
+        let goal = feed_readings(f).await;
+        index_goal_events(f, "round.added", 1).await;
+        let page = read_feed(f, &f.state, goal_filter(&goal.key)).await;
+        let lines = &page.items[0].lines;
+        let reading = lines
+            .iter()
+            .find(|line| line.counts.contains_key("check_reading"))
+            .unwrap();
+        assert_eq!(reading.kind, "fold");
+        assert_eq!(reading.counts["check_reading"], 3);
+        assert!(reading.text.contains("3 readings · latest"));
+        assert!(reading.text.contains("115 ms"));
+        let latest = &reading.folded[0].text;
+        assert!(latest.contains("checked this"));
+        let day = latest.rsplit_once(" · ").unwrap().1;
+        assert_eq!(reading.text.matches(day).count(), 1);
+        assert_eq!(reading.folded.len(), 3);
+        assert_eq!(
+            flat_lines(lines)
+                .iter()
+                .filter(|line| line.counts.contains_key("check_changed"))
+                .count(),
+            1
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.counts.contains_key("goal_started")
+                    && !line.counts.contains_key("check_reading"))
+        );
+        assert_eq!(page.items[0].count, 6);
+    };
+    with_postgres(scenario).await;
+    with_sqlite(async |f, _| scenario(f).await).await;
+}
+
+async fn feed_readings(f: &Fixture) -> Goal {
+    let mut terms = super::goals::input();
+    terms.checks.push(NewGoalCheck {
+        kind: Some(GoalCheckKind::Target),
+        wording: None,
+        evidence_needed: None,
+        decider: None,
+        target: Some(NewGoalTarget {
+            name: "Latency".into(),
+            unit: "ms".into(),
+            direction: GoalDirection::AtMost,
+            baseline: 200.0,
+            baseline_unit: None,
+            target: 120.0,
+        }),
+    });
+    let goal = feed_goal(f, terms).await;
+    for _ in 0..2 {
+        feed_finding(f, &goal.key, "C-1", GoalVerdict::Pass).await;
+    }
+    for (caller, value) in [(&f.agent, 118.0), (&f.agent, 116.0), (&f.person, 115.0)] {
+        let finding = NewFinding {
+            wording_version: Some(1),
+            evidence: Some("https://ci.example.com/latency".into()),
+            reading: Some(NewGoalReading {
+                value: Some(value),
+                unit: Some("ms".into()),
+            }),
+            ..Default::default()
+        };
+        f.state
+            .run_write(async |w| {
+                add_finding(w, caller, feed_goal_at(&goal.key), "C-2", finding).await
+            })
+            .await
+            .unwrap();
+    }
+    f.state
+        .run_write(async |w| {
+            add_round(
+                w,
+                &f.agent,
+                feed_goal_at(&goal.key),
+                NewRound::builder()
+                    .headline("Measured latency".to_owned())
+                    .build(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    goal
+}
+
+async fn feed_open_goal(f: &Fixture) -> Goal {
+    let mut terms = super::goals::input();
+    let mut outstanding = terms.checks[0].clone();
+    outstanding.wording = Some("The release announcement is published".into());
+    terms.checks.push(outstanding);
+    feed_goal(f, terms).await
+}
+
+fn goal_live(key: &str) -> SeenRead {
+    SeenRead::LiveView {
+        space: SPACE.into(),
+        goal: Some(key.into()),
+        task: None,
+    }
+}
+
+#[tokio::test]
+async fn feed_goal_open_marks_changes_and_records_last_look() {
+    let scenario = async |f: &Fixture| {
+        f.space().await;
+        let goal = feed_open_goal(f).await;
+        feed_finding(f, &goal.key, "C-1", GoalVerdict::Pass).await;
+        index_goal_events(f, "finding.added", 1).await;
+        let caller = mark_caller(f);
+        let state = f.state_with(Gates {
+            seen_state: true,
+            ..Default::default()
+        });
+        let live = read_seen(&state, &caller, goal_live(&goal.key)).await;
+        assert_eq!(live["total"], 2);
+        assert!(live["last_looked_at"].is_null());
+        assert_eq!(live["objects"], json!([goal.id]));
+        send_mark(
+            &state,
+            &caller,
+            Some(SPACE),
+            json!({
+                "kind":"open", "object":{"kind":"goal", "id": goal.key}, "request":null
+            }),
+        )
+        .await
+        .unwrap();
+        let live = read_seen(&state, &caller, goal_live(&goal.id.to_string())).await;
+        assert_eq!(live["total"], 0);
+        assert!(live["last_looked_at"].is_string());
+    };
+    with_postgres(scenario).await;
+    with_sqlite(async |f, _| scenario(f).await).await;
+}
+
+#[tokio::test]
+async fn feed_goal_mark_all_preserves_other_goal_and_counts_each_goal() {
+    let scenario = async |f: &Fixture| {
+        f.space().await;
+        let first = feed_open_goal(f).await;
+        let second = feed_open_goal(f).await;
+        feed_finding(f, &first.key, "C-1", GoalVerdict::Pass).await;
+        feed_finding(f, &second.key, "C-1", GoalVerdict::Pass).await;
+        index_goal_events(f, "finding.added", 2).await;
+        let caller = mark_caller(f);
+        let state = f.state_with(Gates {
+            seen_state: true,
+            ..Default::default()
+        });
+        let counts = read_seen(&state, &caller, space_counts()).await;
+        let bars = counts["bars"].as_array().unwrap();
+        assert_eq!(bars.len(), 2);
+        for goal in [&first, &second] {
+            assert!(
+                bars.iter()
+                    .any(|bar| bar["goal"] == json!(goal.id) && bar["count"] == 2)
+            );
+        }
+        let live = read_seen(&state, &caller, goal_live(&first.key)).await;
+        send_mark(
+            &state,
+            &caller,
+            Some(SPACE),
+            json!({
+                "kind":"all", "as_of":live["as_of"], "space":SPACE, "goal":first.key,
+            }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            read_seen(&state, &caller, goal_live(&first.key)).await["total"],
+            0
+        );
+        assert_eq!(
+            read_seen(&state, &caller, goal_live(&second.key)).await["total"],
+            2
+        );
+        let counts = read_seen(&state, &caller, space_counts()).await;
+        assert_eq!(counts["total"], 2);
+        assert_eq!(counts["bars"][0]["goal"], json!(second.id));
+    };
+    with_postgres(scenario).await;
+    with_sqlite(async |f, _| scenario(f).await).await;
+}
+
+#[tokio::test]
+async fn feed_goal_policy_refusal_keeps_task_result_without_goal_identity() {
+    let scenario = async |f: &Fixture| {
+        f.space().await;
+        let goal = feed_goal(f, super::goals::input()).await;
+        feed_finding(f, &goal.key, "C-1", GoalVerdict::Pass).await;
+        let task = feed_plan_result(f, &goal.key).await;
+        index_goal_events(f, "task.finished", 1).await;
+        let state = refused_read(f, "get_goal", None);
+        assert!(matches!(
+            list_feed(
+                &state,
+                &f.person,
+                "team",
+                goal_filter(&goal.key),
+                FeedPosition::default()
+            )
+            .await,
+            Err(FeedError::NotFound)
+        ));
+        let page = read_feed(
+            f,
+            &state,
+            FeedFilters {
+                space: Some(SPACE.into()),
+                ..Default::default()
+            },
+        )
+        .await;
+        assert_eq!(page.items.len(), 1);
+        assert_eq!(page.items[0].record.kind, "space");
+        let text = serde_json::to_string(&page).unwrap();
+        assert!(!text.contains(&goal.title));
+        assert!(!text.contains(&goal.key));
+        assert!(
+            flat_lines(&page.items[0].lines)
+                .iter()
+                .any(|line| { line.records.iter().any(|record| record.id == task) })
+        );
+        let counts = read_seen(&state, &f.person, space_counts()).await;
+        assert_eq!(counts["bars"][0]["goal"], serde_json::Value::Null);
+        assert_eq!(counts["bars"][0]["count"], counts["total"]);
+    };
+    with_postgres(scenario).await;
+    with_sqlite(async |f, _| scenario(f).await).await;
+}
+
+struct FeedVendor {
+    agent: Uuid,
+    sponsor: Uuid,
+}
+
+impl CallerResolver for FeedVendor {
+    fn resolve<'a>(
+        &'a self,
+        _headers: &'a HeaderMap,
+        _extensions: &'a Extensions,
+    ) -> BoxFuture<'a, Result<Option<Caller>>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn agent_vendor_marks_in_transaction<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        _tenant: Uuid,
+        agents: &'a [Uuid],
+        _now: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<HashMap<Uuid, AgentVendorMark>>> {
+        Box::pin(async move {
+            Ok(agents
+                .iter()
+                .filter(|&&id| id == self.agent)
+                .map(|&id| {
+                    (
+                        id,
+                        AgentVendorMark {
+                            vendor_name: "Codex".into(),
+                            vendor_code: None,
+                            strength: None,
+                            sponsor_id: self.sponsor,
+                        },
+                    )
+                })
+                .collect())
+        })
+    }
+}
+
+#[tokio::test]
+async fn feed_goal_finding_names_verifier_agent_and_removed_agent() {
+    let scenario = async |f: &Fixture| {
+        let (goal, scout, state) = feed_verifier_finding(f).await;
+        let page = read_feed(f, &state, goal_filter(&goal.key)).await;
+        let texts = flat_lines(&page.items[0].lines)
+            .into_iter()
+            .filter(|line| line.counts.contains_key("check_changed"))
+            .map(|line| line.text.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(texts.len(), 1);
+        assert!(
+            texts[0].contains("bob's Scout (Codex) checked this"),
+            "{texts:?}"
+        );
+        let event = request_event(f, &goal.id.to_string(), "finding.added").await;
+        remove_feed_words(f, &event, ScopeKind::Record, scout.agent_id().unwrap()).await;
+        let page = read_feed(f, &state, goal_filter(&goal.key)).await;
+        let lines = flat_lines(&page.items[0].lines);
+        let removed = lines
+            .iter()
+            .find(|line| line.counts.contains_key("check_changed"))
+            .unwrap();
+        assert!(
+            removed.text.contains("Removed checked this"),
+            "{}",
+            removed.text
+        );
+        assert!(!removed.text.contains("bob"));
+    };
+    with_postgres(scenario).await;
+    with_sqlite(async |f, _| scenario(f).await).await;
+}
+
+async fn feed_verifier_finding(f: &Fixture) -> (Goal, Caller, LibraryState) {
+    f.space().await;
+    let goal = feed_goal(f, super::goals::input()).await;
+    let (sponsor, _) = org_member(
+        &f.state,
+        &TestCallerResolver::default(),
+        &f.person,
+        "bob",
+        &[SPACE],
+    )
+    .await;
+    let scout = f.agent_named(&sponsor, "Scout").await;
+    f.state
+        .run_write(async |w| join_goal(w, &scout, feed_goal_at(&goal.key)).await)
+        .await
+        .unwrap();
+    let input = NewFinding {
+        verdict: Some(GoalVerdict::Pass),
+        wording_version: Some(1),
+        evidence: Some("https://ci.example.com/run/4821".into()),
+        ..Default::default()
+    };
+    f.state
+        .run_write(async |w| add_finding(w, &scout, feed_goal_at(&goal.key), "C-1", input).await)
+        .await
+        .unwrap();
+    index_goal_events(f, "finding.added", 1).await;
+    let state = f.state_with(Gates {
+        caller: Some(Arc::new(FeedVendor {
+            agent: scout.agent_id().unwrap(),
+            sponsor: uid(sponsor.person_id()),
+        })),
+        ..Default::default()
+    });
+    (goal, scout, state)
 }

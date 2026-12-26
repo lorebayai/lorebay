@@ -17,7 +17,7 @@ use lorebay_core::{
     read_person_request_by_id, read_person_request_in_namespace, resent_approval_words, write_once,
 };
 use lorebay_http::{IdempotencyKey, RecordedOutcome, WriteResult};
-use lorebay_messages::message;
+use lorebay_messages::{Message, message};
 use lorebay_problem::ProblemDocument;
 use lorebay_types::Secret;
 use serde::{Deserialize, Serialize};
@@ -190,7 +190,7 @@ pub(crate) async fn offer<S: WebApiState>(
         &state,
         &caller,
         (prepared, ids),
-        (WriteOperation::AskQuestion, route, key),
+        (WriteOperation::AskQuestion, "POST", route, key),
         &hash_body,
     )
     .await
@@ -237,7 +237,7 @@ pub(crate) async fn ask<S: WebApiState>(
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/requests/ask-approval", operation_id = "ask_approval",
     params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path)), request_body = AskApprovalBody, responses(
         (status = 202, description = "Waiting: the control operation asked for happens only when the agent's person approves", body = WaitingApprovalResponse),
-        (status = 409, description = "space.held", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "space.archived; space.held; space.last_owner", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 201, body = WriteResult<ActionResponse>),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json"),
@@ -355,7 +355,7 @@ pub(crate) async fn answer_namespace<S: WebApiState>(
         (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "caller.person_only; access.role_not_allowed; request.not_decider; request.relay_not_allowed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "request.already_decided; request.already_stale; request.already_withdrawn; request.version_changed; space.held", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "request.already_decided; request.already_stale; request.already_withdrawn; request.preview_changed; request.version_changed; space.held; space.last_owner", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying")))
     ))]
@@ -393,7 +393,7 @@ pub(crate) async fn approve<S: WebApiState>(
         (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "caller.person_only; access.role_not_allowed; request.not_decider; request.relay_not_allowed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "request.already_decided; request.already_stale; request.already_withdrawn; request.version_changed; space.held", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "request.already_decided; request.already_stale; request.already_withdrawn; request.preview_changed; request.version_changed; space.held; space.last_owner", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying")))
     ))]
@@ -590,8 +590,13 @@ enum Action {
 
 impl Action {
     fn parse(operation: WriteOperation, body: Value) -> Result<Self, ApiProblem> {
-        let error =
-            |error: serde_json::Error| ApiProblem::invalid("body", "invalid", error.to_string());
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "JSON field and Rust type names are for client authors"
+        )]
+        let error = |error: serde_json::Error| {
+            ApiProblem::invalid("body", "invalid", Message::verbatim(error.to_string()))
+        };
         Ok(match operation {
             WriteOperation::NotMeRequest => {
                 Self::NotMe(serde_json::from_value(body).map_err(error)?)
@@ -744,11 +749,28 @@ pub(crate) async fn ask_for_change<S: WebApiState>(
     (space, key, route): (&str, Option<IdempotencyKey>, &str),
     (operation, arguments): (&str, Value),
 ) -> Result<Response, ApiProblem> {
-    perform(
+    perform_with_route(
         state,
         caller,
         (ActionTarget::Space { space, request: "" }, key),
-        (WriteOperation::AskApproval, route),
+        (WriteOperation::AskApproval, "POST", route, Vec::new()),
+        json!({"operation": operation, "arguments": arguments}),
+    )
+    .await
+}
+
+pub(crate) async fn ask_for_member_change<S: WebApiState>(
+    state: &S,
+    caller: &Caller,
+    (method, space, key, route): (&str, &str, Option<IdempotencyKey>, &str),
+    extra_ids: Vec<Uuid>,
+    (operation, arguments): (&str, Value),
+) -> Result<Response, ApiProblem> {
+    perform_with_route(
+        state,
+        caller,
+        (ActionTarget::Space { space, request: "" }, key),
+        (WriteOperation::AskApproval, method, route, extra_ids),
         json!({"operation": operation, "arguments": arguments}),
     )
     .await
@@ -763,8 +785,25 @@ type ActionWriteResult =
 async fn perform<S: WebApiState>(
     state: &S,
     caller: &Caller,
-    (path, key): (ActionTarget<'_>, Option<IdempotencyKey>),
+    target: (ActionTarget<'_>, Option<IdempotencyKey>),
     (operation, route): (WriteOperation, &str),
+    body: Value,
+) -> Result<Response, ApiProblem> {
+    perform_with_route(
+        state,
+        caller,
+        target,
+        (operation, "POST", route, Vec::new()),
+        body,
+    )
+    .await
+}
+
+async fn perform_with_route<S: WebApiState>(
+    state: &S,
+    caller: &Caller,
+    (path, key): (ActionTarget<'_>, Option<IdempotencyKey>),
+    (operation, method, route, extra_ids): (WriteOperation, &str, &str, Vec<Uuid>),
     body: Value,
 ) -> Result<Response, ApiProblem> {
     let (space, request, action) = prepare_action(state, caller, path, operation, &body).await?;
@@ -775,11 +814,12 @@ async fn perform<S: WebApiState>(
     if !request.is_empty() {
         ids.push(Uuid::parse_str(&request).map_err(anyhow::Error::from)?);
     }
+    ids.extend(extra_ids);
     perform_prepared(
         state,
         caller,
         ((space, request, action), ids),
-        (operation, route, key),
+        (operation, method, route, key),
         &body,
     )
     .await
@@ -789,11 +829,11 @@ async fn perform_prepared<S: WebApiState>(
     state: &S,
     caller: &Caller,
     ((space, request, action), ids): ((Option<String>, String, Action), Vec<Uuid>),
-    (operation, route, key): (WriteOperation, &str, Option<IdempotencyKey>),
+    (operation, method, route, key): (WriteOperation, &str, &str, Option<IdempotencyKey>),
     body: &Value,
 ) -> Result<Response, ApiProblem> {
     let asking = request.is_empty();
-    let keyed = keyed_write(caller, key, ("POST", route, ids), Some(body))?;
+    let keyed = keyed_write(caller, key, (method, route, ids), Some(body))?;
     let call_target = match space.as_deref() {
         Some(space) => CallTarget::Space(space),
         None => CallTarget::Object(TargetKind::Request, &request),

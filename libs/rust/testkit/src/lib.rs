@@ -3,6 +3,18 @@
 pub mod database;
 pub mod object_store;
 
+#[doc(hidden)]
+pub mod hold_messages {
+    use lorebay_messages::{Catalog, File};
+
+    pub const FILES: &[File] = &[File::new(
+        "en",
+        "holds",
+        "review-required = This space is read-only while the review is open.\n",
+    )];
+    pub static MESSAGES: Catalog = Catalog::new(FILES);
+}
+
 pub use fixture::*;
 pub use mail_stub::*;
 pub use passkey::*;

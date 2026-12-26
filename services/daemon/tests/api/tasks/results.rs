@@ -165,7 +165,10 @@ async fn finish_task_serializes_concurrent_finishes() {
     assert_problem(conflict, StatusCode::CONFLICT, "task.state_invalid").await;
     let mut expected = winner.clone();
     expected.as_object_mut().unwrap().remove("say");
-    assert_eq!(read(&server, &person, &task_key(1)).await, expected);
+    assert_eq!(
+        super::helpers::without_next_chat_hint(read(&server, &person, &task_key(1)).await),
+        expected
+    );
     let history = list_page(
         &server,
         &person,

@@ -7,10 +7,12 @@ use lorebay_core::{
     SpaceHoldScope, TaskSettings, TenantError, change_space_hold, create_space_as_owner,
     read_space, read_task_by_id,
 };
+use lorebay_messages::{Value as MessageValue, message};
 use lorebay_types::Clock;
 use serde_json::json;
 use uuid::Uuid;
 
+use super::helpers::messages;
 use super::helpers::{
     Fixture, Gates, SPACE, new_task, wait_for_events, with_postgres, with_sqlite,
 };
@@ -26,7 +28,11 @@ const HOLD_SENTENCES: [&str; 4] = [
 fn input(sentence: &str) -> SpaceHoldInput {
     SpaceHoldInput::builder()
         .reason("review_required")
-        .sentence(sentence)
+        .sentence(message!(
+            messages,
+            "review-required",
+            sentence = MessageValue::Text(sentence.into())
+        ))
         .build()
 }
 
@@ -42,6 +48,38 @@ pub(super) async fn hold_for_review(
     change_space_hold(state, tenant, scope, Some(review_hold()))
         .await
         .map(|_| ())
+}
+
+#[tokio::test]
+async fn unregistered_space_hold_is_refused_without_changing_hold() {
+    with_postgres(async |fixture| unregistered_hold(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| unregistered_hold(fixture).await.unwrap()).await;
+}
+
+async fn unregistered_hold(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let (state, caller) = (&fixture.state, &fixture.person);
+    let space = read_space(state, caller, SPACE).await?;
+    let scope = SpaceHoldScope::Space(Uuid::parse_str(&space.id)?);
+    let mut unregistered = review_hold();
+    unregistered.reason = "unknown_hold".into();
+    let error = change_space_hold(state, &caller.tenant_id, scope, Some(unregistered))
+        .await
+        .unwrap_err();
+    assert!(matches!(error, SpaceError::Internal(_)));
+    assert!(error.to_string().contains("unknown_hold"));
+    assert_eq!(read_space(state, caller, SPACE).await?.hold, space.hold);
+    hold_for_review(state, &caller.tenant_id, scope).await?;
+    let before = read_space(state, caller, SPACE).await?.hold;
+    let mut unregistered = review_hold();
+    unregistered.reason = "unknown_hold".into();
+    assert!(
+        change_space_hold(state, &caller.tenant_id, scope, Some(unregistered))
+            .await
+            .is_err()
+    );
+    assert_eq!(read_space(state, caller, SPACE).await?.hold, before);
+    Ok(())
 }
 
 #[tokio::test]
@@ -69,6 +107,10 @@ async fn scope_lifecycle(fixture: &Fixture) -> anyhow::Result<()> {
         let hold = change_space_hold(&state, tenant, scope, Some(input(sentence))).await?;
         assert!(hold.changed);
         assert_eq!(hold.hold.as_ref().unwrap().sentence, *sentence);
+        assert_eq!(
+            json!(hold.hold.as_ref().unwrap().values),
+            json!({"sentence":sentence})
+        );
         assert_eq!(hold.effective_hold, hold.hold);
     }
     let repeat = change_space_hold(&state, tenant, scope, Some(input(HOLD_SENTENCES[2]))).await?;

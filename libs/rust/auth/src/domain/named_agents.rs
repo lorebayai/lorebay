@@ -21,7 +21,7 @@ use lorebay_http::{
     RecordedOutcome, RequestDigest, RouteCall, claim_write,
 };
 use lorebay_messages::{Catalogs, Message, Value as MessageValue, message};
-use lorebay_types::{Secret, unix_millis};
+use lorebay_types::{Reference, Secret, is_id_shaped, unix_millis};
 use sea_orm::{
     ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbErr, IntoActiveModel, Set, SqlErr,
     TransactionTrait,
@@ -4854,6 +4854,14 @@ async fn sponsored_control_owner(
     ))
 }
 
+fn matches_sponsor(sponsor: &str, person: &lorebay_core::Person) -> bool {
+    match Reference::parse(sponsor) {
+        Reference::Id(id) => person.id == id.to_string(),
+        Reference::Name(name) if is_id_shaped(name) => false,
+        Reference::Name(name) => person.username == name,
+    }
+}
+
 async fn require_sponsored_manage_agents(
     state: &AuthState,
     transaction: &DatabaseTransaction,
@@ -4874,7 +4882,7 @@ async fn require_sponsored_manage_agents(
         .map_err(anyhow::Error::from)?
         .remove(&fresh_caller.tenant_id)
         .ok_or(NamedAgentError::NotFound)?;
-    if sponsor != person.id && sponsor != person.username {
+    if !matches_sponsor(sponsor, &person) {
         return Err(NamedAgentError::NotFound);
     }
     if !state

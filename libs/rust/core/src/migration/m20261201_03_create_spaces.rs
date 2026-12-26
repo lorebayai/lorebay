@@ -1,7 +1,7 @@
 use lorebay_types::{INDEXED_LINE_CEILING, LINE_CEILING};
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::schema::{
-    big_integer, boolean, text, text_null, text_uniq, timestamp_with_time_zone,
+    big_integer, boolean, json_binary, text, text_null, text_uniq, timestamp_with_time_zone,
     timestamp_with_time_zone_null, uuid, uuid_null,
 };
 
@@ -189,7 +189,7 @@ fn space_hold() -> TableCreateStatement {
         .col(uuid(Hold::TenantId))
         .col(uuid_null(Hold::SpaceId))
         .col(text(Hold::Reason))
-        .col(text(Hold::Sentence))
+        .col(json_binary(Hold::Values))
         .col(big_integer(Hold::Revision).default(1))
         .col(timestamp_with_time_zone(Hold::SetAt))
         .col(timestamp_with_time_zone(Hold::StartedAt))
@@ -202,10 +202,6 @@ fn space_hold() -> TableCreateStatement {
         .check((
             "space_hold_reason_check",
             length(Hold::Reason).between(1, 100),
-        ))
-        .check((
-            "space_hold_sentence_check",
-            length(Hold::Sentence).between(1, LINE_CEILING),
         ))
         .check((
             "space_hold_revision_check",

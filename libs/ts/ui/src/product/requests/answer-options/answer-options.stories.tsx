@@ -44,12 +44,14 @@ function Example({
   worst = false,
   recommended = placement !== "inline",
   layout,
+  writeOnly = false,
 }: {
   placement?: Placement;
   frame?: Frame;
   worst?: boolean;
   recommended?: boolean;
   layout?: AnswerOptionsProps["layout"];
+  writeOnly?: boolean;
 }) {
   const scopeRef = useRef<HTMLDivElement>(null);
   const {
@@ -150,7 +152,7 @@ function Example({
               tint: agent("Harbor")?.tint,
             }
           }
-          options={options}
+          options={writeOnly ? [own] : options}
           variant={phone ? "stacked" : placement}
           layout={layout}
           scopeRef={scopeRef}
@@ -253,6 +255,15 @@ export const Phone: Story = {
     </PhoneStoryShell>
   ),
   globals: { viewport: { value: "phone", isRotated: false } },
+};
+export const QuestionWithoutChoices: Story = {
+  name: "Question without choices",
+  args: { placement: "stacked", writeOnly: true },
+};
+export const QuestionWithoutChoicesPhone: Story = {
+  ...Phone,
+  name: "Question without choices on a phone",
+  args: { placement: "phone", writeOnly: true },
 };
 export const RecordLayout: Story = {
   args: { placement: "phone", layout: "phone" },

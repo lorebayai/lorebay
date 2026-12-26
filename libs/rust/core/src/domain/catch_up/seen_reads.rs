@@ -6,6 +6,7 @@ use crate::domain::previews::browser_only_refusal;
 use chrono::{DateTime, Utc};
 use lorebay_messages::message;
 use lorebay_storage::{ErasureCause, Scope, ScopeKind, covering_tombstones};
+use lorebay_types::{Reference, is_id_shaped};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{Cond, Expr, ExprTrait, Order};
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Select};
@@ -19,15 +20,15 @@ use super::feed::{
     CHANGE_KINDS, FeedError, FeedFilters, FeedKey, FeedPageRequest, FeedPosition, wire_time,
 };
 use super::feed_query::{
-    BATCH, ChangeAccess, FeedAccess, FeedSpace, ObjectIds, allowed_records, col, feed_access,
-    first_permitted_change, has_peer_change, live_cards, readable_changes, requested_cards,
-    resolved_card, task_key, unseen,
+    BATCH, ChangeAccess, FeedAccess, FeedSpace, ObjectIds, RecordRead, allow_targets,
+    allowed_records, col, feed_access, first_permitted_change, goal_key, has_peer_change,
+    live_cards, readable_changes, requested_cards, resolved_card, task_key, unseen,
 };
 use crate::domain::{
     space_access::read_operation_allowed, stored::require_stored_id, tasks::task_in_space,
 };
 use crate::entity::{change_card as card, indexed_change as change, last_look, space};
-use crate::repository::{SpaceSlugRepository, TaskRepository};
+use crate::repository::{GoalRepository, SpaceRepository, SpaceSlugRepository, TaskRepository};
 use crate::{
     ActorChannel, CallTarget, Caller, LibraryState, OperationHandle, TargetKind, TaskAccessError,
     TaskError, encode_task_id, messages,
@@ -267,7 +268,7 @@ pub async fn get_since_you_looked(
             let mut spaces = match &read {
                 SeenRead::ChangedSpaces { .. } => Vec::new(),
                 SeenRead::Counts { spaces, .. } if !spaces.is_empty() => {
-                    let ids = resolve_space_slugs(&access, spaces).await?;
+                    let ids = resolve_spaces(&access, spaces).await?;
                     access.spaces(&filters, OPERATION, Some(&ids)).await?
                 }
                 _ => access.spaces(&filters, OPERATION, None).await?,
@@ -275,6 +276,12 @@ pub async fn get_since_you_looked(
             spaces.sort_unstable_by_key(|space| space.identity.id);
             if filters.space.is_some() {
                 filters.space = spaces.first().map(|space| space.identity.id.to_string());
+            }
+            if filters.goal.is_some() {
+                filters.goal = spaces
+                    .first()
+                    .and_then(|space| space.goal)
+                    .map(|id| id.to_string());
             }
             let tenant = access.tenant;
             let result = Reader {
@@ -293,15 +300,30 @@ pub async fn get_since_you_looked(
     Ok(result)
 }
 
-async fn resolve_space_slugs(
+async fn resolve_spaces(
     access: &FeedAccess<'_>,
-    slugs: &[String],
+    references: &[String],
 ) -> Result<HashSet<Uuid>, FeedError> {
-    let slugs = slugs.iter().cloned().collect::<BTreeSet<_>>();
-    let slugs = slugs.into_iter().collect::<Vec<_>>();
-    let repo = SpaceSlugRepository::builder().connection(access.tx).build();
+    let unique = references.iter().cloned().collect::<BTreeSet<_>>();
+    let (mut id_tokens, mut slug_tokens) = (Vec::new(), Vec::new());
+    for value in unique {
+        match Reference::parse(&value) {
+            Reference::Id(id) => id_tokens.push(id.to_string()),
+            Reference::Name(name) if is_id_shaped(name) => return Err(FeedError::NotFound),
+            Reference::Name(_) => slug_tokens.push(value),
+        }
+    }
     let mut ids = HashSet::new();
-    for chunk in slugs.chunks(BATCH as usize) {
+    let spaces = SpaceRepository::builder().connection(access.tx).build();
+    for chunk in id_tokens.chunks(BATCH as usize) {
+        let rows = spaces.live_by_ids(chunk.to_vec()).await?;
+        if rows.len() != chunk.len() || rows.iter().any(|row| row.tenant_id != access.tenant) {
+            return Err(FeedError::NotFound);
+        }
+        ids.extend(rows.into_iter().map(|row| row.id));
+    }
+    let repo = SpaceSlugRepository::builder().connection(access.tx).build();
+    for chunk in slug_tokens.chunks(BATCH as usize) {
         let rows = repo.by_slugs(&access.caller.tenant_id, chunk).await?;
         if rows.len() != chunk.len() {
             return Err(FeedError::NotFound);
@@ -335,6 +357,7 @@ pub(super) struct RecentChange {
     pub unseen: bool,
     pub outermost_id: Option<Uuid>,
     pub version_id: Option<Uuid>,
+    pub goal_id: Option<Uuid>,
     #[sea_orm(nested)]
     pub access: ChangeAccess,
 }
@@ -382,6 +405,9 @@ impl Reader<'_> {
             SeenRead::LiveView {
                 task: Some(task), ..
             } => self.live_view(handle, &task, coverage).await,
+            SeenRead::LiveView {
+                goal: Some(goal), ..
+            } => self.live_view(handle, &goal, coverage).await,
             SeenRead::LiveView { .. } => Err(FeedError::NotFound),
             SeenRead::ChangedSpaces {
                 spaces,
@@ -415,8 +441,10 @@ impl Reader<'_> {
                 C::RecordId,
                 C::OutermostId,
                 C::VersionId,
+                C::GoalId,
             ])
             .expr_as(task_key(), "task_key")
+            .expr_as(goal_key(), "goal_key")
             .expr_as(resolved_card(), "resolved_id");
         let unseen = unseen(self.person, space.joined_at?.with_timezone(&Utc));
         let flag = match mode {
@@ -735,28 +763,33 @@ impl Reader<'_> {
         let mut by_kind = empty_counts();
         let single = self.filters.space.is_some();
         for space in self.spaces {
-            let mut counts = empty_counts();
-            self.scan(space, (None, Cond::all(), Scan::Unseen), false, |row| {
-                *counts.entry(row.kind).or_default() += 1;
-                true
-            })
-            .await?;
-            let count = counts.values().sum();
-            if single || count > 0 {
+            let mut visible = self.goal_counts(space).await?;
+            if single && visible.is_empty() {
+                visible.insert(None, empty_counts());
+            }
+            let mut space_counts = empty_counts();
+            for (goal, counts) in visible {
                 for (kind, count) in &counts {
                     *by_kind.entry(kind.clone()).or_default() += count;
+                    *space_counts.entry(kind.clone()).or_default() += count;
                 }
-                let subject = if single {
-                    CountSubject::Goal { goal: None }
-                } else {
-                    CountSubject::Space {
-                        space: space.identity.id,
-                    }
-                };
+                if single {
+                    bars.push(CountBar {
+                        subject: CountSubject::Goal { goal },
+                        count: counts.values().sum(),
+                        by_kind: counts,
+                        update: None,
+                    });
+                }
+            }
+            let count = space_counts.values().sum();
+            if !single && count > 0 {
                 bars.push(CountBar {
-                    subject,
+                    subject: CountSubject::Space {
+                        space: space.identity.id,
+                    },
                     count,
-                    by_kind: counts,
+                    by_kind: space_counts,
                     update: None,
                 });
             }
@@ -775,6 +808,36 @@ impl Reader<'_> {
             bars,
             current_goals,
         })
+    }
+
+    async fn goal_counts(
+        &self,
+        space: &FeedSpace,
+    ) -> Result<BTreeMap<Option<Uuid>, Counts>, FeedError> {
+        let mut grouped = BTreeMap::<Option<Uuid>, Counts>::new();
+        self.scan(space, (None, Cond::all(), Scan::Unseen), false, |row| {
+            *grouped
+                .entry(row.goal_id)
+                .or_insert_with(empty_counts)
+                .entry(row.kind)
+                .or_default() += 1;
+            true
+        })
+        .await?;
+        if self.filters.space.is_none() {
+            return Ok(grouped);
+        }
+        let goals = grouped.keys().flatten().copied().map(RecordRead::Goal);
+        let allowed = allow_targets(&self.access, goals).await?;
+        let mut visible = BTreeMap::<Option<Uuid>, Counts>::new();
+        for (goal, counts) in grouped {
+            let goal = goal.filter(|id| allowed.contains(&RecordRead::Goal(*id)));
+            let bar = visible.entry(goal).or_insert_with(empty_counts);
+            for (kind, count) in counts {
+                *bar.entry(kind).or_default() += count;
+            }
+        }
+        Ok(visible)
     }
 
     async fn current_goals(&self) -> Result<Option<Uuid>, FeedError> {
@@ -883,10 +946,15 @@ impl Reader<'_> {
     ) -> Result<SeenState, FeedError> {
         let space = self.spaces.first().ok_or(FeedError::NotFound)?;
         let space_id = space.identity.id;
-        let task_id = self.access.live_task(handle, space_id, key).await?;
-        let mut token = self.position(ReadKind::LiveView, Some(task_id), SeenMutes::Apply);
+        let (object_id, condition) = if let Some(id) = space.goal {
+            (id, C::GoalId.eq(id))
+        } else {
+            let id = self.access.live_task(handle, space_id, key).await?;
+            (id, C::TaskId.eq(id))
+        };
+        let mut token = self.position(ReadKind::LiveView, Some(object_id), SeenMutes::Apply);
         let last_looked_at = if space.joined_at.is_some() {
-            last_look::Entity::find_by_id((self.access.tenant, self.person, task_id))
+            last_look::Entity::find_by_id((self.access.tenant, self.person, object_id))
                 .filter(last_look::Column::SpaceId.eq(space_id))
                 .filter(last_look::Column::LookedAt.gte(self.caught_up_from()))
                 .one(self.access.tx)
@@ -900,11 +968,7 @@ impl Reader<'_> {
         let mut ids = Vec::new();
         self.scan(
             space,
-            (
-                None,
-                Cond::all().add(C::TaskId.eq(task_id)),
-                Scan::RecentCards,
-            ),
+            (None, Cond::all().add(condition), Scan::RecentCards),
             false,
             |row| {
                 if row.unseen {
@@ -930,6 +994,52 @@ impl Reader<'_> {
 }
 
 impl FeedAccess<'_> {
+    pub(super) async fn live_goal(
+        &self,
+        handle: OperationHandle<'_>,
+        space_id: Uuid,
+        reference: &str,
+    ) -> Result<Uuid, FeedError> {
+        let repo = GoalRepository::builder().connection(self.tx).build();
+        let goal = match handle {
+            OperationHandle::Read(..) => repo.by_space_and_number(space_id, reference).await?,
+            OperationHandle::Write(..) => repo.share_in_space(space_id, reference).await?,
+        }
+        .filter(|goal| goal.tenant_id == self.tenant)
+        .ok_or(FeedError::NotFound)?;
+        let scopes = [
+            Scope {
+                kind: ScopeKind::Tenant,
+                id: self.tenant,
+            },
+            Scope {
+                kind: ScopeKind::Space,
+                id: space_id,
+            },
+            Scope {
+                kind: ScopeKind::Record,
+                id: goal.id,
+            },
+        ];
+        if !read_operation_allowed(
+            self.tx,
+            self.state,
+            self.caller,
+            CallTarget::Object(TargetKind::Goal, &goal.id.to_string()),
+            "get_goal",
+        )
+        .await?
+            || covering_tombstones(self.tx, &scopes)
+                .await
+                .map_err(anyhow::Error::from)?
+                .iter()
+                .any(|row| row.cause != ErasureCause::Removal)
+        {
+            return Err(FeedError::NotFound);
+        }
+        Ok(goal.id)
+    }
+
     pub(super) async fn live_task(
         &self,
         handle: OperationHandle<'_>,

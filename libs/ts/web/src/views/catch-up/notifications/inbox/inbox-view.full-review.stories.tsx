@@ -156,6 +156,16 @@ export const LittleStatedPhone = {
   name: "A result with little stated · phone",
 };
 
+export const NoChecks = {
+  ...review("result-review", "noChecks"),
+  name: "A result without checks",
+};
+
+export const NoChecksPhone = {
+  ...review("result-review", "noChecks", true),
+  name: "A result without checks · phone",
+};
+
 export const ConfirmManyChecks = {
   ...confirmation("many"),
   name: "Confirm achieved with many checks",

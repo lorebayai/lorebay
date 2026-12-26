@@ -272,6 +272,14 @@ export function ActivityRow({
   const actor = item.actorIsYou
     ? t("web.catchUp.inbox.you")
     : (item.actor ?? "");
+  const verdict =
+    item.outcomeState &&
+    taskVerdict(t, {
+      version: item.request?.submittedVersion,
+      verb: item.outcomeState.verb,
+      actor,
+      text: item.outcomeState.answer,
+    });
   const note =
     item.request && actor && !item.receipt && item.noteKind === "request"
       ? t("web.catchUp.inbox.requestNote", {
@@ -288,7 +296,20 @@ export function ActivityRow({
           })
         : taskActivity || item.note;
   const subline = [
-    ...(taskRequest ? taskRequestParts(t, item, actor) : note.split(" · ")),
+    ...(taskRequest
+      ? taskRequestParts(t, item, actor)
+      : verdict
+        ? [
+            verdict.decision,
+            verdict.reason,
+            item.after,
+            ...(!item.noteKind &&
+            item.note !== actor &&
+            item.note !== item.actor
+              ? item.note.split(" · ")
+              : []),
+          ]
+        : note.split(" · ")),
     otherSpace,
   ].filter(Boolean);
   const shownState = item.waiting
@@ -301,7 +322,11 @@ export function ActivityRow({
           })
         : verbLabel(t, item.outcomeState.verb)
       : item.state;
-  const rowState = taskRequest && item.receipt ? undefined : shownState;
+  const rowState =
+    (taskRequest && item.receipt) || verdict ? undefined : shownState;
+  const heading =
+    taskTitle || (item.title ?? item.text ?? capital(requestObject(t, item)));
+  const undoName = item.request?.question.trim() || heading.trim();
   const hasContext = Boolean(subline.length || rowState);
   const words = (
     <VisuallyHidden>
@@ -310,10 +335,14 @@ export function ActivityRow({
         <>
           <bdi>{taskTitle}</bdi> ·{" "}
         </>
+      ) : verdict ? (
+        <>
+          <bdi>{isolateValues(heading)}</bdi> ·{" "}
+        </>
       ) : (
         item.title && item.text && `${item.title} · `
       )}
-      {taskRequest ? (
+      {taskRequest || verdict ? (
         <DotValues values={subline} leads />
       ) : (
         <>
@@ -344,12 +373,7 @@ export function ActivityRow({
       )}
       {/* The cut line takes its direction from here, not from a child. */}
       <span className={css.activitySentence} aria-hidden="true" dir="auto">
-        <strong>
-          {isolateValues(
-            taskTitle ||
-              (item.title ?? item.text ?? capital(requestObject(t, item))),
-          )}
-        </strong>
+        <strong>{isolateValues(heading)}</strong>
       </span>
       {error ? (
         <span className={css.activityContext} role="alert">
@@ -420,7 +444,11 @@ export function ActivityRow({
           className={css.allUndo}
           variant="ghost"
           size="sm"
-          aria-label={t("web.catchUp.inbox.undoItem", { id: item.id })}
+          aria-label={
+            undoName
+              ? t("web.catchUp.inbox.undoItem", { item: undoName })
+              : t("web.catchUp.inbox.undo")
+          }
           onClick={undo}
         >
           {t("web.catchUp.inbox.undo")}

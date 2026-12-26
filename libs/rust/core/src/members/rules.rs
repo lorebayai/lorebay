@@ -1,6 +1,6 @@
 use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_storage::{PurgeClass, Scope, ScopeKind};
-use lorebay_types::{CursorBinding, SortKey, now_millis, sha256_hex};
+use lorebay_types::{CursorBinding, Reference, SortKey, is_id_shaped, now_millis, sha256_hex};
 use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -243,6 +243,7 @@ impl SpaceMemberError {
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct SpaceMember {
+    pub person_id: String,
     pub username: String,
     /// The person's display name, or the sponsor's for an agent.
     pub name: String,
@@ -724,7 +725,7 @@ async fn member_add_space(
         return Err(SpaceAccessError::Archived { space: space.name }.into());
     }
     if let Some(hold) = space_hold_at(tx, &space).await? {
-        return Err(hold.refusal().into());
+        return Err(hold.refusal(handle.catalogs()).into());
     }
     let grant = role.map_or_else(|| stored_joining_role(&space.joining_role), Ok)?;
     check_space_member_add_role(caller_role, stored_adders(&space.adders)?, grant)?;
@@ -748,21 +749,20 @@ async fn member_add_target(
     (username, bound): (&str, Option<Uuid>),
 ) -> Result<MemberAddTarget, SpaceMemberError> {
     let people = PersonRepository::builder().connection(tx).build();
-    let id = Uuid::parse_str(username).ok();
-    let by_id = if let Some(id) = id {
-        people.by_id(&caller.tenant_id, &id.to_string()).await?
-    } else {
-        None
-    };
-    let target = match by_id {
-        Some(person) => Some(person),
-        None => {
-            people
-                .active_by_username(&caller.tenant_id, username)
-                .await?
+    let (by_id, target) = match Reference::parse(username) {
+        Reference::Id(id) => (
+            true,
+            people.by_id(&caller.tenant_id, &id.to_string()).await?,
+        ),
+        Reference::Name(name) if is_id_shaped(name) => {
+            return Err(SpaceAccessError::NotFound.into());
         }
+        Reference::Name(name) => (
+            false,
+            people.active_by_username(&caller.tenant_id, name).await?,
+        ),
     };
-    if id.is_some() && target.is_none() {
+    if by_id && target.is_none() {
         return Err(SpaceAccessError::NotFound.into());
     }
     if caller.tenant_kind == TenantKind::Personal
@@ -1264,6 +1264,7 @@ fn agent_member(
     role: SpaceRole,
 ) -> SpaceMember {
     SpaceMember {
+        person_id: sponsor.id.to_string(),
         username: sponsor.username,
         name: sponsor.name,
         role,
@@ -1867,6 +1868,7 @@ pub(super) fn person_member(
 ) -> SpaceMember {
     let cap = SpaceRoleCap::of(&account);
     SpaceMember::builder()
+        .person_id(account.id.to_string())
         .username(account.username)
         .name(account.name)
         .role(role)
@@ -1924,7 +1926,7 @@ async fn mutation_target(
         && target.account_id.to_string() == caller.person_id()
         && let Some(hold) = space_hold_at(transaction, &space).await?
     {
-        return Err(hold.refusal().into());
+        return Err(hold.refusal(&write.state().settings().catalogs).into());
     }
     keep_an_owner(transaction, &caller.tenant_id, &target, role).await?;
     Ok((target, account, space_name))
@@ -2013,21 +2015,26 @@ pub(super) async fn check_role(
     Ok(AuthorizedSpace { space, role })
 }
 
-/// Resolves an active person in the caller's tenant before a keyed write.
+/// Resolves an active person in the caller's tenant by username or ID before a keyed write.
 pub async fn resolve_tenant_person_id(
     state: &LibraryState,
     caller: &Caller,
-    username: &str,
+    person: &str,
 ) -> Result<Uuid, SpaceMemberError> {
     state
         .run_read(caller, "get_space", CallTarget::None, async |handle| {
-            PersonRepository::builder()
+            let repo = PersonRepository::builder()
                 .connection(handle.transaction())
-                .build()
-                .active_by_username(&caller.tenant_id, username)
-                .await?
-                .map(|person| person.id)
-                .ok_or(SpaceMemberError::NotFound)
+                .build();
+            let found = match Reference::parse(person) {
+                Reference::Id(id) => repo
+                    .by_id(&caller.tenant_id, &id.to_string())
+                    .await?
+                    .filter(|row| row.removed_at.is_none()),
+                Reference::Name(name) if is_id_shaped(name) => None,
+                Reference::Name(name) => repo.active_by_username(&caller.tenant_id, name).await?,
+            };
+            found.map(|row| row.id).ok_or(SpaceMemberError::NotFound)
         })
         .await
 }
@@ -2137,26 +2144,26 @@ async fn read_agent_member_target(
                     return Err(SpaceAccessError::Archived { space: space.name }.into());
                 }
                 if let Some(hold) = space_hold_at(tx, &space).await? {
-                    return Err(hold.refusal().into());
+                    return Err(hold.refusal(handle.catalogs()).into());
                 }
                 validate_agent_member_target(target)?;
                 let people = PersonRepository::builder().connection(tx).build();
-                let sponsor_id = target
-                    .resolved
-                    .map(|(id, _)| id)
-                    .or_else(|| Uuid::parse_str(target.sponsor).ok());
-                let mut sponsor = match sponsor_id {
-                    Some(id) => people
+                let sponsor = match target.resolved {
+                    Some((id, _)) => people
                         .by_id(&caller.tenant_id, &id.to_string())
                         .await?
                         .filter(|row| row.removed_at.is_none()),
-                    None => None,
+                    None => match Reference::parse(target.sponsor) {
+                        Reference::Id(id) => people
+                            .by_id(&caller.tenant_id, &id.to_string())
+                            .await?
+                            .filter(|row| row.removed_at.is_none()),
+                        Reference::Name(name) if is_id_shaped(name) => None,
+                        Reference::Name(name) => {
+                            people.active_by_username(&caller.tenant_id, name).await?
+                        }
+                    },
                 };
-                if sponsor.is_none() && target.resolved.is_none() {
-                    sponsor = people
-                        .active_by_username(&caller.tenant_id, target.sponsor)
-                        .await?;
-                }
                 let sponsor = sponsor.ok_or(SpaceMemberError::NotFound)?;
                 active_sponsor_role(tx, space.id, sponsor.id).await?;
                 let member = find_agent_member(tx, space.id, sponsor.id, target).await?;
@@ -2190,16 +2197,19 @@ async fn lock_sponsor_person(
             .lock_active_by_id(&caller.tenant_id, &id.to_string())
             .await;
     }
-    if let Ok(id) = Uuid::parse_str(target.sponsor)
-        && let Some(person) = people
-            .lock_active_by_id(&caller.tenant_id, &id.to_string())
-            .await?
-    {
-        return Ok(Some(person));
+    match Reference::parse(target.sponsor) {
+        Reference::Id(id) => {
+            people
+                .lock_active_by_id(&caller.tenant_id, &id.to_string())
+                .await
+        }
+        Reference::Name(name) if is_id_shaped(name) => Ok(None),
+        Reference::Name(name) => {
+            people
+                .lock_active_by_username(&caller.tenant_id, name)
+                .await
+        }
     }
-    people
-        .lock_active_by_username(&caller.tenant_id, target.sponsor)
-        .await
 }
 
 pub(crate) async fn active_sponsor_role(
@@ -2223,20 +2233,22 @@ pub(crate) async fn find_agent_member(
     target: AgentMemberTarget<'_>,
 ) -> Result<member::Model, SpaceMemberError> {
     let members = MemberRepository::builder().connection(tx).build();
-    let agent_id = target
-        .resolved
-        .map(|(_, id)| id)
-        .or_else(|| Uuid::parse_str(target.agent).ok());
-    if let Some(id) = agent_id
-        && let Some(member) = members
+    let agent_id = match target.resolved {
+        Some((_, id)) => Some(id),
+        None => match Reference::parse(target.agent) {
+            Reference::Id(id) => Some(id),
+            Reference::Name(name) if is_id_shaped(name) => {
+                return Err(SpaceMemberError::NotFound);
+            }
+            Reference::Name(_) => None,
+        },
+    };
+    if let Some(id) = agent_id {
+        return members
             .by_agent(space, id)
             .await?
             .filter(|row| row.account_id == sponsor && row.state == "active")
-    {
-        return Ok(member);
-    }
-    if target.resolved.is_some() {
-        return Err(SpaceMemberError::NotFound);
+            .ok_or(SpaceMemberError::NotFound);
     }
     let name = target.agent.to_lowercase();
     members
@@ -2261,17 +2273,26 @@ fn agent_member_identity(member: &member::Model) -> Result<(Uuid, &str), SpaceMe
 pub(super) async fn lock_member_person(
     transaction: &DatabaseTransaction,
     caller: &Caller,
-    (username, resolved): (&str, Option<Uuid>),
+    (person, resolved): (&str, Option<Uuid>),
 ) -> Result<Option<space_person::Model>, DbErr> {
     let people = PersonRepository::builder().connection(transaction).build();
     if let Some(id) = resolved {
-        people
+        return people
             .lock_active_by_id(&caller.tenant_id, &id.to_string())
-            .await
-    } else {
-        people
-            .lock_active_by_username(&caller.tenant_id, username)
-            .await
+            .await;
+    }
+    match Reference::parse(person) {
+        Reference::Id(id) => {
+            people
+                .lock_active_by_id(&caller.tenant_id, &id.to_string())
+                .await
+        }
+        Reference::Name(name) if is_id_shaped(name) => Ok(None),
+        Reference::Name(name) => {
+            people
+                .lock_active_by_username(&caller.tenant_id, name)
+                .await
+        }
     }
 }
 

@@ -1323,6 +1323,7 @@ function TaskState({
       }}
       layout={panel ? "panel" : "page"}
       ownAgentWork={sample.isSponsor}
+      hearsNextChat={sample.isSponsor}
       backHref={routePath("namespace", { namespace: "rowanfield" })}
       taskHref={taskHref}
       planSheetHref="https://sheets.rowanfield.example/crew/plan"
@@ -1385,7 +1386,6 @@ function TaskState({
       reviewer={reviewer}
       cancelReason={cancelReason}
       cancelPending={servedCancel?.pending}
-      cancelPreview={servedCancel?.preview}
       cancelError={servedCancel?.error}
       cancelRefused={servedCancel?.refused}
       sponsorQuestions={

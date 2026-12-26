@@ -178,12 +178,15 @@ export function AnswerOptions({
   ...props
 }: AnswerOptionsProps) {
   const t = useTranslations();
+  const writeOnly = options.length === 1 && options[0]?.own === true;
   const labels: AnswerOptionsLabels = {
     answered: t("ui.requests.answerOptions.answered"),
     ownAnswerPlaceholder: (asker) =>
-      asker
-        ? t("ui.requests.answerOptions.ownAnswerPlaceholder", { asker })
-        : t("ui.requests.answerOptions.ownAnswerPlaceholderFallback"),
+      writeOnly
+        ? t("ui.requests.answerOptions.writeAnswerPlaceholder")
+        : asker
+          ? t("ui.requests.answerOptions.ownAnswerPlaceholder", { asker })
+          : t("ui.requests.answerOptions.ownAnswerPlaceholderFallback"),
     ownAnswerSubmit: t("ui.requests.answerOptions.ownAnswerSubmit"),
     recorded: (answer, time) =>
       t("ui.requests.answerOptions.recorded", {
@@ -200,7 +203,11 @@ export function AnswerOptions({
     undone: t("ui.requests.answerOptions.undone"),
     ...labelOverrides,
   };
-  const ownLabel = t("ui.requests.answerOptions.ownAnswer");
+  const ownLabel = t(
+    writeOnly
+      ? "ui.requests.answerOptions.writeAnswer"
+      : "ui.requests.answerOptions.ownAnswer",
+  );
   const { time } = useFormats();
   const name = typeof asker === "string" ? asker : asker?.name;
   const tint = typeof asker === "string" ? 1 : (asker?.tint ?? 1);

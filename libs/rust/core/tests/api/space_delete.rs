@@ -56,6 +56,66 @@ use crate::tenant_foreign_keys::{seed_beaten_hold, seed_handoff_assignment, subm
 use crate::tenants::observe_space_deletion;
 
 #[tokio::test]
+async fn deleted_space_id_is_not_found_and_slugs_stay_with_live_space() {
+    databases(async |f| {
+        let first = create_space_as_owner(
+            &f.state,
+            &f.person,
+            NewSpace::new("Alpha".into(), Some("alpha".into())).unwrap(),
+        )
+        .await
+        .unwrap();
+        let renamed = SpaceChanges::new(None, None, Some("beta".into()), None, None).unwrap();
+        f.state
+            .run_write(async |write| change_space(write, &f.person, &first.id, renamed).await)
+            .await
+            .unwrap();
+        let taken = create_space_as_owner(
+            &f.state,
+            &f.person,
+            NewSpace::new("Other".into(), Some("alpha".into())).unwrap(),
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(taken, SpaceError::SlugTaken { slug, .. } if slug == "alpha"));
+        let second = create_space_as_owner(
+            &f.state,
+            &f.person,
+            NewSpace::new("Gamma".into(), Some("gamma".into())).unwrap(),
+        )
+        .await
+        .unwrap();
+        let steal = SpaceChanges::new(None, None, Some("alpha".into()), None, None).unwrap();
+        let err = f
+            .state
+            .run_write(async |write| change_space(write, &f.person, &second.id, steal).await)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, SpaceError::SlugTaken { slug, .. } if slug == "alpha"));
+        archive_space(&f.state, &f.person, &first.id, true)
+            .await
+            .unwrap();
+        delete_space(&f.state, &f.person, &first.id, true, Some("Alpha"))
+            .await
+            .unwrap();
+        let recreated = create_space_as_owner(
+            &f.state,
+            &f.person,
+            NewSpace::new("Alpha again".into(), Some("alpha".into())).unwrap(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(recreated.slug, "alpha");
+        missing(
+            read_space(&f.state, &f.person, &first.id)
+                .await
+                .unwrap_err(),
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn delete_space_returns_not_archived_for_active_space() {
     databases(async |f| {
         f.space().await;

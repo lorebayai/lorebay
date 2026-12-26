@@ -581,7 +581,7 @@ async fn path_and_summary_refusals(fixture: &Fixture) {
             .await
             .unwrap_err()
             .to_string(),
-            "Choose a valid new entry path outside existing entries."
+            "Choose a valid folder and page name outside existing pages."
         );
     }
     for taken in ["docs/live", "docs/removed"] {
