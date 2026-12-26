@@ -5,7 +5,7 @@ use clap::error::ErrorKind;
 use clap::{ArgMatches, CommandFactory, FromArgMatches};
 
 use crate::args::{Cli, Command, OutputMode};
-use crate::constants::{GATED_COMMANDS, RUN_CREDENTIAL_ENV};
+use crate::constants::{GATED_COMMANDS, RUN_CREDENTIAL_ENV, SERVER_GROUP, SETUP_LINK_VERB};
 use crate::error::{Failure, Result};
 
 mod addressing;
@@ -107,7 +107,8 @@ fn help_command() -> clap::Command {
         .collect();
     command.mut_subcommands(|group| {
         let name = group.get_name().to_owned();
-        let whole = gated.contains(&name.as_str());
+        let whole = gated.contains(&name.as_str())
+            || (name == SERVER_GROUP && !sign_in.lists_command(SERVER_GROUP, SETUP_LINK_VERB));
         group
             .mut_subcommands(|verb| {
                 let path = format!("{name} {}", verb.get_name());

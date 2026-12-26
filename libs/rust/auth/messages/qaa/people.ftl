@@ -1,1 +1,15 @@
 # People and setup-link refusals lorebay-auth words.
+setup-link-account-reset = [qaa] { $name }'s sign-in is reset: the password, every browser and CLI sign-in and every token stopped; agents stay connected.
+setup-link-admin-only = [qaa] Only a Server admin can give a setup link for { $name }.
+    .title = [qaa] Server admins only
+setup-link-cli-only = [qaa] Give the setup link from your Lorebay CLI sign-in and confirm the action on the CLI code page in your browser.
+setup-link-not-offered = [qaa] { $org }'s people come from its Users file, so Lorebay gives no setup links here.
+    .title = [qaa] Setup links not offered
+setup-link-not-offered-provider = [qaa] { $org } signs in with { $provider }, so Lorebay gives no setup links here.
+setup-link-not-offered-server = [qaa] This server has no organization configured for giving account setup links.
+setup-link-not-offered-store = [qaa] The account store for { $org } doesn't support setup links.
+setup-link-not-shown-again = [qaa] The setup link for { $username } can't be shown again, so make another.
+setup-link-own-next-cli = [qaa] Open it to set your new password. Your CLI sign-in ended; run lorebay login once it is set.
+setup-link-pass-on = [qaa] Pass it to { $name } yourself.
+setup-link-person-only = [qaa] A setup link is printed only to a person's own CLI sign-in, so { $sponsor } runs it there.
+    .title = [qaa] Person required

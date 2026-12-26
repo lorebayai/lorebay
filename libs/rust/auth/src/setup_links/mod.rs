@@ -23,6 +23,7 @@ mod confirm;
 mod host;
 mod issue;
 mod read;
+mod reset;
 mod spaces;
 mod used;
 
@@ -39,6 +40,7 @@ pub(crate) use read::{SetupLinkAcceptanceMode, read_by_code};
 pub use read::{
     SetupLinkAccount, SetupLinkView, read_setup_link_by_confirm_code_in, read_setup_link_in,
 };
+pub(crate) use reset::{AccountLinkError, ResetAccount, reset_account_by_link};
 pub use spaces::accepted_spaces_in;
 pub use used::{SetupLinkUsed, SetupLinkUsedCallback};
 

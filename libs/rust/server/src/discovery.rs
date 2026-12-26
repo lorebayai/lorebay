@@ -22,6 +22,12 @@ pub(crate) fn build(
 ) -> Result<Bytes> {
     let bases = parts.get::<Bases>().context("missing Bases")?;
     let released = parts.get::<Released>().context("missing Released")?;
+    let commands =
+        if released.contains(Surface("web_api")) && released.contains(Surface("server_settings")) {
+            vec![json!({"group":"server", "verb":"setup-link", "surface":"server_settings"})]
+        } else {
+            Vec::new()
+        };
     let answer = json!({
         "edition":edition,
         "bases":{
@@ -33,7 +39,7 @@ pub(crate) fn build(
         "surfaces":surfaces.iter().map(|surface| surface.0).collect::<Vec<_>>(),
         "capabilities":capabilities::read(parts, routes, &released)?,
         "extensions":[],
-        "commands":[],
+        "commands":commands,
         "help_email":config.help_email,
         "default_language":config.default_language,
     });
