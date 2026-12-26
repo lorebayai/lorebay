@@ -20,6 +20,7 @@ use lorebay_core::{
     WriteSubject, count_private_spaces,
 };
 use lorebay_http::IdempotencyKey;
+use lorebay_mcp::McpTool;
 use lorebay_server::{Capability, HostRoute, Listener, Server};
 use lorebay_types::{Secret, Surface, Unsupported};
 use sea_orm::prelude::DateTimeUtc;
@@ -91,6 +92,48 @@ async fn get_discovery_publishes_the_wired_adapters_capabilities() {
         );
         fixture.close().await;
     }
+}
+
+#[tokio::test]
+async fn get_skill_lists_only_released_extra_tools_in_servers_words() {
+    let mut fixture = Fixture::new().await;
+    fixture.config.release.insert("host_open".into(), true);
+    fixture.config.release.insert("host_closed".into(), false);
+    let open = McpTool::builder()
+        .name("acme_list_reviews")
+        .description("List open release reviews.")
+        .input_schema(serde_json::Map::new())
+        .surface(Some(Surface("host_open")))
+        .handler(Arc::new(|_, _| Box::pin(ready(Ok(json!({}))))))
+        .build();
+    let closed = McpTool::builder()
+        .name("acme_hidden_reviews")
+        .description("Should stay omitted.")
+        .input_schema(serde_json::Map::new())
+        .surface(Some(Surface("host_closed")))
+        .handler(Arc::new(|_, _| Box::pin(ready(Ok(json!({}))))))
+        .build();
+    let router = Server::builder(fixture.config.clone())
+        .release(&[Surface("host_open"), Surface("host_closed")])
+        .mcp_tools(vec![open, closed])
+        .build()
+        .await
+        .unwrap();
+    let response = router
+        .oneshot(Request::get("/api/v1/skill").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    assert_eq!(
+        response.headers()["content-type"],
+        "text/markdown; charset=utf-8"
+    );
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let text = std::str::from_utf8(&body).unwrap();
+    assert!(text.contains("`acme_list_reviews`: List open release reviews."));
+    assert!(!text.contains("acme_hidden_reviews"));
+    assert!(!text.contains("Should stay omitted."));
+    fixture.close().await;
 }
 
 /// Holds the sign-up flow's mode, or none for a store that doesn't offer it.

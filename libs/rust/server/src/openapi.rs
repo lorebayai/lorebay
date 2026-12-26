@@ -100,7 +100,7 @@ pub(crate) fn reference<S: Clone + Send + Sync + 'static>(document: OpenApi) -> 
 }
 
 #[derive(DeriveOpenApi)]
-#[openapi(paths(crate::discovery::get_discovery, reference))]
+#[openapi(paths(crate::discovery::get_discovery, crate::skill::get_skill, reference))]
 struct ServerDocument;
 
 fn core_route_released(path: &str, method: &str, released: &Released) -> bool {

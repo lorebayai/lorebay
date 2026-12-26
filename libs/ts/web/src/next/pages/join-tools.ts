@@ -3,6 +3,7 @@ import {
   type JoinPromptAnswer,
   type JoinPromptTool,
 } from "../../api/space-settings";
+import { isReleased } from "../../capabilities";
 import { routePath } from "../../routes";
 import { basedRouteHref } from "../../shell/route-navigation";
 import type { JoinTool } from "../../views/agents/join-prompt/join-view";
@@ -33,8 +34,7 @@ export function joinToolLabel(
     : code;
 }
 
-const skillAddress =
-  /https:\/\/github\.com\/lorebayai\/lorebay\/tree\/\S+\/skill/u;
+const skillAddress = /https?:\/\/\S+\/v1\/skill(?=$|\s)/u;
 
 /** Whether what was typed under "Use another server" still names this one. */
 export function namesThisServer(mcpAddress: string, server: string): boolean {
@@ -63,10 +63,12 @@ export function joinTool(
   {
     namespaceSlug,
     webBase,
+    released,
     t,
   }: {
     namespaceSlug: string;
     webBase: string;
+    released?: ReadonlySet<string>;
     t?: (key: "web.connectAi.otherTool") => string;
   },
 ): JoinTool {
@@ -101,6 +103,9 @@ export function joinTool(
     label,
     kind: "other",
     address,
-    skillHref: step?.match(skillAddress)?.[0],
+    skillHref:
+      released && !isReleased("web", released)
+        ? undefined
+        : step?.match(skillAddress)?.[0],
   };
 }

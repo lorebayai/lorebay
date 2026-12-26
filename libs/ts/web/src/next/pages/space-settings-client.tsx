@@ -632,6 +632,7 @@ export function SpaceSettingsClient({
           view: joinTool(code, next, {
             namespaceSlug: namespace.slug,
             webBase,
+            released: navigation.released,
           }),
           prompt: next.prompt,
         });
@@ -716,6 +717,7 @@ export function SpaceSettingsClient({
         view: joinTool(tool, result.answer, {
           namespaceSlug: namespace.slug,
           webBase,
+          released: navigation.released,
         }),
         prompt: result.answer.prompt,
         shown: true,

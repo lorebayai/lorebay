@@ -458,18 +458,22 @@ async fn discovery_from_any_base_names_the_others() {
         let expected =
             default_discovery(json!({"web":web,"api":api,"mcp":mcp,"previews":bases["previews"]}));
         let mut canonical = None;
+        let mut canonical_skill = None;
+        let api_skill = if bases["api"].is_null() {
+            "/api/v1/skill"
+        } else {
+            "/v1/skill"
+        };
+        let api_discovery = if bases["api"].is_null() {
+            "/api/v1/discovery"
+        } else {
+            "/v1/discovery"
+        };
         for (base, path) in [
             (web, "/v1/discovery"),
             (api, "/v1/discovery"),
             (mcp, "/v1/discovery"),
-            (
-                api,
-                if bases["api"].is_null() {
-                    "/api/v1/discovery"
-                } else {
-                    "/v1/discovery"
-                },
-            ),
+            (api, api_discovery),
         ] {
             let host = Url::parse(base).unwrap().authority().to_owned();
             for bearer in [None, Some("bad")] {
@@ -480,12 +484,32 @@ async fn discovery_from_any_base_names_the_others() {
                 assert_eq!(&body, canonical.get_or_insert_with(|| body.clone()));
             }
         }
+        for (base, path) in [
+            (web, "/v1/skill"),
+            (api, "/v1/skill"),
+            (mcp, "/v1/skill"),
+            (api, api_skill),
+        ] {
+            let host = Url::parse(base).unwrap().authority().to_owned();
+            for bearer in [None, Some("bad")] {
+                let (status, headers, body) = call("GET", path, &host, bearer, Value::Null).await;
+                assert_eq!(status, 200, "{host}{path}");
+                assert_eq!(headers["content-type"], "text/markdown; charset=utf-8");
+                let text = std::str::from_utf8(&body).unwrap();
+                assert!(text.starts_with("---\nname: lorebay\n"), "{host}{path}");
+                assert_eq!(&body, canonical_skill.get_or_insert_with(|| body.clone()));
+            }
+        }
         if let Some(previews) = bases["previews"].as_str() {
             let host = Url::parse(previews).unwrap().authority().to_owned();
             assert_eq!(
                 call("GET", "/v1/discovery", &host, None, Value::Null)
                     .await
                     .0,
+                404
+            );
+            assert_eq!(
+                call("GET", "/v1/skill", &host, None, Value::Null).await.0,
                 404
             );
         }

@@ -5,10 +5,12 @@ use axum::extract::State;
 use axum::http::header;
 use axum::response::IntoResponse;
 use axum::routing::get;
+use lorebay_mcp::McpTool;
 use lorebay_types::{Bases, Parts, Released, Surface};
 use serde_json::json;
 
 use crate::capabilities;
+use crate::skill::{self, SkillDocument, get_skill};
 use crate::{AppState, HostRoute, ServerConfig};
 
 pub(crate) const DISCOVERY_PATH: &str = "/v1/discovery";
@@ -19,7 +21,7 @@ pub(crate) fn build(
     surfaces: &[Surface],
     edition: &str,
     config: &ServerConfig,
-) -> Result<Bytes> {
+) -> Result<(Bytes, SkillDocument)> {
     let bases = parts.get::<Bases>().context("missing Bases")?;
     let released = parts.get::<Released>().context("missing Released")?;
     let commands =
@@ -43,13 +45,18 @@ pub(crate) fn build(
         "help_email":config.help_email,
         "default_language":config.default_language,
     });
-    serde_json::to_vec(&answer)
+    let discovery = serde_json::to_vec(&answer)
         .map(Bytes::from)
-        .context("could not serialize discovery")
+        .context("could not serialize discovery")?;
+    let tools = parts.get::<Vec<McpTool>>().unwrap_or_default();
+    let skill = SkillDocument(skill::build(&answer, &tools, &released));
+    Ok((discovery, skill))
 }
 
 pub(crate) fn routes() -> Router<AppState> {
-    Router::new().route("/discovery", get(get_discovery))
+    Router::new()
+        .route("/discovery", get(get_discovery))
+        .route("/skill", get(get_skill))
 }
 
 #[utoipa::path(get, path = "/v1/discovery", operation_id = "get_discovery", security(()), responses(

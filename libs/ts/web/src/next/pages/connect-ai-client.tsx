@@ -181,6 +181,7 @@ export function ConnectAi({
     const shown = joinTool(tool, answer, {
       namespaceSlug: namespace.slug,
       webBase,
+      released,
       t,
     });
     if (shown.kind === "message")

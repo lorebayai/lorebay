@@ -689,7 +689,7 @@ impl ServerBuilder {
     }
 
     fn load_discovery(&mut self, surfaces: &[Surface]) -> Result<()> {
-        let answer = discovery::build(
+        let (answer, skill) = discovery::build(
             &self.parts,
             &self.routes,
             surfaces,
@@ -697,6 +697,7 @@ impl ServerBuilder {
             &self.config,
         )?;
         self.parts.insert(answer);
+        self.parts.insert(skill);
         Ok(())
     }
 
