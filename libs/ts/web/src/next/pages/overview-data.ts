@@ -256,7 +256,11 @@ async function readResults(context: OverviewContext) {
                 kind: "image",
                 src: spaceFileDownloadHref(
                   webBase,
-                  { namespace, spaceSlug: space.slug },
+                  {
+                    namespace: context.namespaceId,
+                    spaceSlug: space.slug,
+                    spaceId: space.id,
+                  },
                   file.id,
                   file.version,
                 ),

@@ -83,7 +83,6 @@ pub(super) async fn check(db: &TestDatabase) -> Result<()> {
     let clock = Arc::new(TestClock::new(event.occurred_at + TimeDelta::seconds(21)));
     let mut directory = Directory {
         accounts: HashMap::from([(harness.person, harness.account)]),
-        slugs: HashMap::from([(harness.tenant, "team".into())]),
         database: Some(db.database.clone()),
         ..Directory::default()
     };
@@ -1351,7 +1350,6 @@ async fn agent_inbox(db: &TestDatabase, harness: &InboxHarness, events: &[Event]
     .await?;
     let mut directory = Directory {
         accounts: HashMap::from([(harness.person, harness.account)]),
-        slugs: HashMap::from([(harness.tenant, "team".into())]),
         database: Some(db.database.clone()),
         ..Directory::default()
     };
