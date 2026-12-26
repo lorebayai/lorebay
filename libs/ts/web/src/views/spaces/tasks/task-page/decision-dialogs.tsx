@@ -1,3 +1,4 @@
+import { useTranslations } from "#translator";
 import type { OverlayLifecycle } from "../../../../shell/overlay-presence";
 import { Button } from "@lorebay/ui/button";
 import type { ConfirmationPresence } from "../../../../shell/confirm-dialog-presence";
@@ -15,13 +16,7 @@ import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
 import { Notice } from "@lorebay/ui/notice";
 import { Textarea } from "@lorebay/ui/textarea";
 import { ChevronDown } from "lucide-react";
-import {
-  useId,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type RefObject,
-} from "react";
+import { useId, useRef, useState, type RefObject } from "react";
 import { Who } from "./frame";
 import css from "./decision-dialogs.module.css";
 
@@ -65,9 +60,6 @@ export function AskForReview({
   );
 }
 
-// "Yes, cancel task" takes the place of "Cancel task", so a repeated tap would confirm the sentence unread.
-const confirmDelay = 500;
-
 export function CancelTaskDialog({
   presence,
   focusRoot,
@@ -77,7 +69,6 @@ export function CancelTaskDialog({
   sponsor,
   sponsorIsViewer,
   pending = false,
-  preview,
   error,
   refused = false,
   onCancel,
@@ -91,52 +82,23 @@ export function CancelTaskDialog({
   sponsor: string;
   sponsorIsViewer: boolean;
   pending?: boolean;
-  /** The server's sentence to confirm, which makes this the confirm step. */
-  preview?: string;
   error?: string;
   /** Set once the server says the task can't be canceled, so a repeat can't help. */
   refused?: boolean;
   onCancel: () => void;
   onConfirm: (reason: string) => void;
 }) {
+  const t = useTranslations();
   const [reason, setReason] = useState("");
   const inputId = useId();
   const origin = useRef(
     typeof document === "undefined" ? null : document.activeElement,
   );
-  const sentence = useRef<HTMLSpanElement>(null);
-  const [confirmReady, setConfirmReady] = useState(false);
-  useLayoutEffect(() => {
-    if (!preview) return;
-    sentence.current?.focus();
-    const timer = setTimeout(() => {
-      setConfirmReady(true);
-    }, confirmDelay);
-    return () => {
-      clearTimeout(timer);
-      setConfirmReady(false);
-    };
-  }, [preview]);
   const trimmedReason = reason.trim();
-  const confirmLabel = preview ? "Yes, cancel task" : "Cancel task";
-  const cancelLead = preview
-    ?.trim()
-    .match(
-      /^(Cancel [A-Za-z]+-\d+\?) This closes its record but cannot stop its agent\. The person it acts for is told why\.$/iu,
-    )?.[1];
-  const consequence = (
-    <>
-      Closes the task. {agent} can keep working.{" "}
-      {sponsorIsViewer ? (
-        "You are told\u00a0why."
-      ) : (
-        <>
-          <span className={css.personName}>{sponsor}</span>
-          {" is told\u00a0why."}
-        </>
-      )}
-    </>
-  );
+  const confirmLabel = t("web.tasks.cancelTask.confirm");
+  const consequence = sponsorIsViewer
+    ? t("web.tasks.cancelTask.consequence", { agent })
+    : t("web.tasks.cancelTask.consequenceWithNotice", { agent, sponsor });
   return (
     <ConfirmDialog
       className={css.cancel}
@@ -165,31 +127,29 @@ export function CancelTaskDialog({
       }}
       variant="required-reason"
       tone="danger"
-      title="Cancel task"
+      title={confirmLabel}
       description={
         <span className={css.cancelDescription}>
           <span className={css.people}>
-            <Who name={agent} size="sm" harness={harness} /> for{" "}
-            <Who name={sponsor} size="sm" />
+            {t.rich("web.tasks.cancelTask.actor", {
+              agent: () => (
+                <bdi>
+                  <Who name={agent} size="sm" harness={harness} />
+                </bdi>
+              ),
+              sponsor: () => (
+                <bdi>
+                  <Who name={sponsor} size="sm" />
+                </bdi>
+              ),
+            })}
           </span>
-          {preview ? (
-            <span ref={sentence} className={css.preview} tabIndex={-1}>
-              {cancelLead ? (
-                <>
-                  {cancelLead} {consequence}
-                </>
-              ) : (
-                preview
-              )}
-            </span>
-          ) : (
-            <span>{consequence}</span>
-          )}
+          <span>{consequence}</span>
         </span>
       }
       reason={
         <div className={css.field}>
-          <label htmlFor={inputId}>Reason (required)</label>
+          <label htmlFor={inputId}>{t("web.tasks.cancelTask.reason")}</label>
           <Textarea
             id={inputId}
             rows={3}
@@ -204,12 +164,10 @@ export function CancelTaskDialog({
         </div>
       }
       reasonFilled={Boolean(trimmedReason)}
-      blockedLabel="Add a reason to cancel"
-      cancelLabel="Keep the task"
+      blockedLabel={t("web.tasks.cancelTask.addReason")}
+      cancelLabel={t("web.tasks.cancelTask.keep")}
       confirmLabel={confirmLabel}
-      confirmDisabled={
-        pending || refused || (Boolean(preview) && !confirmReady)
-      }
+      confirmDisabled={pending || refused}
       confirmLoading={refused ? false : pending || undefined}
       confirmLoadingLabel={confirmLabel}
     >

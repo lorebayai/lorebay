@@ -1986,7 +1986,7 @@ export function InboxClient({
   const serverHead = waiting?.head;
   const head = serverHead && {
     alsoDecide: waiting.also_decide_count,
-    resolved: resolved.length,
+    resolved: waiting.resolved_today_count,
   };
   const failedGoal = goalConsent
     ? failedWrites.findLast(

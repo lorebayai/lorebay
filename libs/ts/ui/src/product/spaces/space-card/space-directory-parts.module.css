@@ -266,6 +266,11 @@
   text-wrap: balance;
 }
 
+.takeaway[data-quiet] {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-md);
+}
+
 .scope {
   margin-block-start: var(--space-2xs);
   font: var(--type-body-sm);

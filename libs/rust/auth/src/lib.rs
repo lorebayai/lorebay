@@ -22,7 +22,7 @@ pub use domain::{
         list_agent_arrivals, list_agent_arrivals_with_news, read_space_session_start,
         read_space_session_start_with_news,
     },
-    agents::{audit_agent_names, live_agent_tools},
+    agents::{agent_hears_next_chat, audit_agent_names, live_agent_tools},
     caller::{BrowserCallerError, PersonCallerError, VerifiedCaller},
     credential_cleanup::{CredentialCleanupError, RemovedCredentials, remove_expired_credentials},
     named_agents::{
