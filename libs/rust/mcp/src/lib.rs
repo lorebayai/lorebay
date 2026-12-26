@@ -632,10 +632,18 @@ impl McpServer {
                     }
                 }
                 let arguments = Value::Object(values);
-                (host.handler)(caller.clone(), arguments)
+                let value = (host.handler)(caller.clone(), arguments)
                     .await
-                    .map(CallToolResult::structured)
-                    .map_err(|error| ToolError::from_host(&host.name, &error))
+                    .map_err(|error| ToolError::from_host(&host.name, &error))?;
+                let (value, text) = match &host.result_formatter {
+                    Some(formatter) => formatter(value),
+                    None => (value, None),
+                };
+                let mut result = CallToolResult::structured(value);
+                if let Some(text) = text {
+                    result.content.push(ContentBlock::text(text));
+                }
+                Ok(result)
             }
         }
     }

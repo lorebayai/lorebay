@@ -3090,3 +3090,39 @@ async fn join_space_restores_disconnected_agent_when_keyed_join_repeats_its_name
     assert_eq!(named_agent_id(&server, &second).await, id);
     server.stop().await;
 }
+
+#[tokio::test]
+async fn join_space_renames_self_without_code_and_reports_both_names() {
+    let (server, _person, agent) = tasks::setup().await;
+    let id = named_agent_id(&server, &agent).await;
+    let missing = call_error(&server, &agent, "join_space", json!({})).await;
+    assert_eq!(missing["code"], "validation.failed");
+    assert_eq!(missing["errors"][0]["field"], "code");
+    assert_eq!(missing["errors"][0]["code"], "required");
+    let renamed = invoke(
+        &server,
+        &agent,
+        "join_space",
+        json!({"rename_of": id, "name": "Comet"}),
+        NEWEST_VERSION,
+    )
+    .await;
+    assert_eq!(renamed["structuredContent"]["outcome"], "done");
+    assert_eq!(renamed["structuredContent"]["join"], "joined");
+    assert_eq!(renamed["structuredContent"]["agent"]["id"], id);
+    assert_eq!(renamed["structuredContent"]["agent"]["name"], "Comet");
+    let text = renamed["content"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|block| block["text"].as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        text.contains("Research agent") && text.contains("Comet"),
+        "{text}"
+    );
+    let started = call(&server, &agent, "get_session_start", json!({})).await;
+    assert_eq!(started["agent"]["name"], "Comet");
+    server.stop().await;
+}

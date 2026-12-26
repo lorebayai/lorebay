@@ -4150,7 +4150,7 @@ async fn rename_avoids_person_locks(
     worker_auth.library = join_hold_state(harness, &host.person_id, None, "Held join")?;
     let input = JoinSpaceInput {
         name: Some("Renamed racer".into()),
-        join_code: prompt.join_code.clone(),
+        join_code: Some(prompt.join_code.clone()),
         target_space: Some(prompt.space.id.clone()),
         rename_of: Some(agent.into()),
         new_agent: false,
@@ -4214,7 +4214,7 @@ async fn removed_membership_refuses_rename(
     let caller = agent_caller(auth, token(tool)?).await?;
     let input = JoinSpaceInput {
         name: Some("Removed rename".into()),
-        join_code: prompt.join_code.clone(),
+        join_code: Some(prompt.join_code.clone()),
         target_space: Some(prompt.space.id.clone()),
         rename_of: Some(agent.into()),
         new_agent: false,
@@ -4347,7 +4347,7 @@ async fn join_refuses_host_removed_while_write_waits() -> Result<()> {
                 &caller,
                 JoinSpaceInput {
                     name: Some("Host racer".into()),
-                    join_code: prompt.join_code,
+                    join_code: Some(prompt.join_code),
                     target_space: None,
                     rename_of: None,
                     new_agent: false,
@@ -4478,7 +4478,7 @@ async fn raced_joins(
     );
     let input = JoinSpaceInput {
         name: Some("Alpha".into()),
-        join_code: prompt.join_code.clone(),
+        join_code: Some(prompt.join_code.clone()),
         target_space: None,
         rename_of: None,
         new_agent: false,
@@ -8968,6 +8968,322 @@ async fn session_start_returns_server_plugin_only_when_asked() -> Result<()> {
         assert_eq!(
             with_plugin["plugin"]["ref"],
             auth.library.settings().source_ref
+        );
+        Ok(())
+    })
+    .await
+}
+
+async fn mcp_caller(auth: &AuthState, bearer: &str) -> Result<AgentCaller> {
+    let mut caller = agent_caller(auth, bearer).await?;
+    caller.channel = Some(lorebay_core::ActorChannel::Mcp);
+    Ok(caller)
+}
+
+async fn second_space_prompt(
+    auth: &AuthState,
+    person: &Value,
+    name: &str,
+) -> Result<SpaceJoinPrompt> {
+    let owner = token_caller(auth, token(person)?, "org-a").await?;
+    let space =
+        create_space_as_owner(&auth.library, &owner, NewSpace::new(name.into(), None)?).await?;
+    Ok(get_space_join_prompt(&auth.library, &owner, &space.id).await?)
+}
+
+fn self_rename_input(agent: &str, name: &str, session: Option<&str>) -> JoinSpaceInput {
+    JoinSpaceInput::builder()
+        .name(name)
+        .rename_of(Some(agent.to_owned()))
+        .session(session.map(str::to_owned))
+        .build()
+}
+
+#[tokio::test]
+async fn rename_without_code_keeps_identity_in_one_space() -> Result<()> {
+    with_database(async |db| {
+        let (_, auth, parts) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let owner = token_caller(&auth, token(&alice)?, "org-a").await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let tool = connection(&auth, token(&alice)?, "Workbench").await?;
+        let id = seed_joined_agent(&auth, &prompt, &tool, "Alpha").await?;
+        lorebay_core::rotate_space_join_code(&auth.library, &owner, &prompt.space.id).await?;
+        let caller = resolve_agent(&parts, token(&tool)?)
+            .await?
+            .context("Alpha")?;
+        let title: lorebay_core::TaskTitle = "Retained".to_owned().try_into()?;
+        let task = auth
+            .library
+            .run_write(async |write| {
+                lorebay_core::create_task(write, &caller, &prompt.space.id, title).await
+            })
+            .await?;
+        let mcp = mcp_caller(&auth, token(&tool)?).await?;
+        let renamed =
+            lorebay_auth::join_space(&auth, &mcp, self_rename_input(&id, "Comet", None), None)
+                .await?;
+        let agent = renamed.agent.context("renamed identity")?;
+        assert_eq!(
+            (agent.id.as_str(), agent.name.as_str()),
+            (id.as_str(), "Comet")
+        );
+        assert_eq!(renamed.previous_name.as_deref(), Some("Alpha"));
+        assert_eq!(renamed.space_id.as_deref(), Some(prompt.space.id.as_str()));
+        let read =
+            lorebay_core::read_task_by_id(&auth.library, &caller, task.task_id.expose(), None)
+                .await?;
+        assert_eq!(read.task.agent_name.as_deref(), Some("Comet"));
+        assert_eq!(read.task.holder_id.as_deref(), Some(id.as_str()));
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn rename_without_code_omits_session_start_in_two_spaces() -> Result<()> {
+    with_database(async |db| {
+        let (_, auth, _) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let owner = token_caller(&auth, token(&alice)?, "org-a").await?;
+        let first = team_prompt(&auth, &alice).await?;
+        let second = second_space_prompt(&auth, &alice, "Ops").await?;
+        let tool = connection(&auth, token(&alice)?, "Workbench").await?;
+        let id = seed_joined_agent(&auth, &first, &tool, "Alpha").await?;
+        seed_joined_agent(&auth, &second, &tool, "Alpha").await?;
+        let mcp = mcp_caller(&auth, token(&tool)?).await?;
+        let renamed =
+            lorebay_auth::join_space(&auth, &mcp, self_rename_input(&id, "Comet", None), None)
+                .await?;
+        assert_eq!(renamed.previous_name.as_deref(), Some("Alpha"));
+        let json = serde_json::to_value(&renamed)?;
+        let mut keys = json
+            .as_object()
+            .context("object")?
+            .keys()
+            .collect::<Vec<_>>();
+        keys.sort();
+        assert_eq!(keys, ["agent", "join", "outcome"]);
+        assert_eq!(json["agent"]["id"], id);
+        assert_eq!(json["agent"]["name"], "Comet");
+        for space in [&first.space.id, &second.space.id] {
+            let filters = lorebay_core::SpaceMemberFilters::default();
+            let roster = lorebay_core::list_space_members(
+                &auth.library,
+                &owner,
+                space,
+                PageOptions::new(None, None)?,
+                filters,
+            )
+            .await?;
+            assert!(
+                roster
+                    .items
+                    .iter()
+                    .flat_map(|row| &row.agents)
+                    .any(|row| row.agent.id == id && row.agent.name == "Comet")
+            );
+        }
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn rename_without_code_returns_not_found_when_agent_is_not_carried() -> Result<()> {
+    with_database(async |db| {
+        let (harness, auth, _) = agent_org(db, &["alice", "bob"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let bob = cli_sign_in(&auth, "bob").await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let tool = connection(&auth, token(&alice)?, "Workbench").await?;
+        let other_tool = connection(&auth, token(&alice)?, "Other").await?;
+        let bob_tool = connection(&auth, token(&bob)?, "BobTool").await?;
+        seed_joined_agent(&auth, &prompt, &tool, "Alpha").await?;
+        let other = seed_joined_agent(&auth, &prompt, &other_tool, "OtherAlpha").await?;
+        let bobs = seed_joined_agent(&auth, &prompt, &bob_tool, "Bobs").await?;
+        let org_b = past_org_id(2);
+        harness.create_org(org_b, "org-b").await?;
+        let (auth_b, _) = harness.apply_org(org_b, "org-b", &["alice"]).await?;
+        let alice_b = cli_sign_in(&auth_b, "alice").await?;
+        let owner_b = token_caller(&auth_b, token(&alice_b)?, "org-b").await?;
+        let space_b =
+            create_space_as_owner(&auth_b.library, &owner_b, NewSpace::new("B".into(), None)?)
+                .await?;
+        let prompt_b = get_space_join_prompt(&auth_b.library, &owner_b, &space_b.id).await?;
+        let tool_b = connection(&auth_b, token(&alice_b)?, "BTool").await?;
+        let (mut parts_b, ()) = Request::builder()
+            .uri("/namespaces/org-b/session-start")
+            .extension(ListenerKind::Internal)
+            .extension(TargetNamespace("org-b".into()))
+            .header("authorization", format!("Bearer {}", token(&tool_b)?))
+            .body(())?
+            .into_parts();
+        let VerifiedCaller::Agent(caller_b) =
+            VerifiedCaller::from_request_parts(&mut parts_b, &auth_b)
+                .await
+                .map_err(|error| anyhow::anyhow!("verified caller: {error:?}"))?
+        else {
+            anyhow::bail!("expected agent in org-b");
+        };
+        let join_b = JoinSpaceInput::builder()
+            .name("Foreign")
+            .join_code(prompt_b.join_code)
+            .build();
+        let foreign = lorebay_auth::join_space(&auth_b, &caller_b, join_b, None)
+            .await?
+            .agent
+            .context("foreign agent")?
+            .id;
+        let mcp = mcp_caller(&auth, token(&tool)?).await?;
+        for target in [other, bobs, foreign] {
+            let err =
+                lorebay_auth::join_space(&auth, &mcp, self_rename_input(&target, "X", None), None)
+                    .await
+                    .unwrap_err();
+            assert!(matches!(err, NamedAgentError::NotFound), "{err:?}");
+        }
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn rename_without_code_requires_bound_session_on_shared_sign_in() -> Result<()> {
+    with_database(async |db| {
+        let (_, auth, _) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let tool = connection(&auth, token(&alice)?, "Workbench").await?;
+        let (alpha, beta) = share_connection(&auth, ("alice", &tool), &prompt).await?;
+        let caller = verified(&auth, token(&tool)?).await?.library_caller();
+        for (session, id) in [("win-a", &alpha), ("win-b", &beta)] {
+            lorebay_auth::get_session_start(&auth, &caller, Some(id), Some(session), None).await?;
+        }
+        let mcp = mcp_caller(&auth, token(&tool)?).await?;
+        let expected = "To rename another agent, paste that agent's rename prompt from Lorebay.";
+        for session in [None, Some("win-b")] {
+            let err = lorebay_auth::join_space(
+                &auth,
+                &mcp,
+                self_rename_input(&alpha, "Comet", session),
+                None,
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(err.message().english(), expected);
+        }
+        let input = self_rename_input(&alpha, "Comet", Some("win-a"));
+        let key = test_join_key(&mcp, &input, auth.clock.now())?;
+        let ok = lorebay_auth::join_space(&auth, &mcp, input, Some(key.clone())).await?;
+        assert_eq!(ok.agent.context("alpha")?.name, "Comet");
+        let replay_b = self_rename_input(&alpha, "Comet", Some("win-b"));
+        let err = lorebay_auth::join_space(&auth, &mcp, replay_b, Some(key))
+            .await
+            .unwrap_err();
+        assert_eq!(err.message().english(), expected);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn rename_without_code_refuses_taken_name() -> Result<()> {
+    with_database(async |db| {
+        let (_, auth, _) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let tool = connection(&auth, token(&alice)?, "Workbench").await?;
+        let (alpha, _) = share_connection(&auth, ("alice", &tool), &prompt).await?;
+        let caller = verified(&auth, token(&tool)?).await?.library_caller();
+        lorebay_auth::get_session_start(&auth, &caller, Some(&alpha), Some("win-a"), None).await?;
+        let mcp = mcp_caller(&auth, token(&tool)?).await?;
+        let input = self_rename_input(&alpha, "Beta", Some("win-a"));
+        let err = lorebay_auth::join_space(&auth, &mcp, input, None)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, NamedAgentError::NameTaken), "{err:?}");
+        assert_eq!(
+            err.message().english(),
+            "That name is already taken. Choose another name."
+        );
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn rename_without_code_replays_after_losing_latest_space() -> Result<()> {
+    with_database(async |db| {
+        let (_, auth, _) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let owner = token_caller(&auth, token(&alice)?, "org-a").await?;
+        let first = team_prompt(&auth, &alice).await?;
+        let second = second_space_prompt(&auth, &alice, "Ops").await?;
+        let tool = connection(&auth, token(&alice)?, "Workbench").await?;
+        let id = seed_joined_agent(&auth, &first, &tool, "Alpha").await?;
+        seed_joined_agent(&auth, &second, &tool, "Alpha").await?;
+        let mcp = mcp_caller(&auth, token(&tool)?).await?;
+        let input = self_rename_input(&id, "Comet", None);
+        let key = test_join_key(&mcp, &input, auth.clock.now())?;
+        let initial =
+            lorebay_auth::join_space(&auth, &mcp, input.clone(), Some(key.clone())).await?;
+        assert!(initial.space_id.is_none());
+        lorebay_core::remove_agent(&auth.library, &owner, &second.space.id, &id, true).await?;
+        let replay = lorebay_auth::join_space(&auth, &mcp, input, Some(key)).await?;
+        assert_eq!(replay.join.as_deref(), Some("joined"));
+        assert_eq!(replay.agent.context("replayed")?.name, "Comet");
+        assert!(replay.previous_name.is_none());
+        assert_eq!(replay.space_id.as_deref(), Some(first.space.id.as_str()));
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn join_without_code_refuses_web_empty_and_no_space() -> Result<()> {
+    with_database(async |db| {
+        let (_, auth, _) = agent_org(db, &["alice"]).await?;
+        let alice = cli_sign_in(&auth, "alice").await?;
+        let prompt = team_prompt(&auth, &alice).await?;
+        let tool = connection(&auth, token(&alice)?, "Workbench").await?;
+        let id = seed_joined_agent(&auth, &prompt, &tool, "Alpha").await?;
+        let body = json!({"rename_of": id, "name": "Comet"});
+        let problem = join_body(
+            &auth,
+            token(&tool)?,
+            &prompt.space.id,
+            body,
+            StatusCode::UNPROCESSABLE_ENTITY,
+        )
+        .await?;
+        assert_eq!(problem["code"], "validation.failed");
+        assert_eq!(problem["errors"][0]["field"], "code");
+        assert_eq!(problem["errors"][0]["code"], "required");
+        let mcp = mcp_caller(&auth, token(&tool)?).await?;
+        let empty = JoinSpaceInput::builder().build();
+        let err = lorebay_auth::join_space(&auth, &mcp, empty, None)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, NamedAgentError::Required { field: "code", .. }),
+            "{err:?}"
+        );
+        let owner = token_caller(&auth, token(&alice)?, "org-a").await?;
+        lorebay_core::remove_agent(&auth.library, &owner, &prompt.space.id, &id, true).await?;
+        let err =
+            lorebay_auth::join_space(&auth, &mcp, self_rename_input(&id, "Comet", None), None)
+                .await
+                .unwrap_err();
+        assert!(
+            matches!(
+                err,
+                NamedAgentError::Validation {
+                    field: "rename_of",
+                    ..
+                }
+            ) && err.message().english().contains("in no space"),
+            "{err:?}"
         );
         Ok(())
     })

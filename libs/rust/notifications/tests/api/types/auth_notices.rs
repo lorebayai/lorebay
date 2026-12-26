@@ -245,7 +245,7 @@ async fn produced_sign_in(db: &TestDatabase) -> Result<(InboxHarness, Event, Val
         &caller,
         JoinSpaceInput {
             name: Some("Harbor".into()),
-            join_code: prompt.join_code.clone(),
+            join_code: Some(prompt.join_code.clone()),
             target_space: None,
             rename_of: None,
             new_agent: false,
@@ -280,7 +280,7 @@ async fn produced_sign_in(db: &TestDatabase) -> Result<(InboxHarness, Event, Val
         &caller,
         JoinSpaceInput {
             name: Some("Renamed after the notice".into()),
-            join_code: prompt.join_code,
+            join_code: Some(prompt.join_code),
             target_space: None,
             rename_of: Some(joined.agent.context("created identity")?.id),
             new_agent: false,

@@ -1050,7 +1050,7 @@ async fn earlier_task(auth: &AuthState, owner: &Caller, author: &Caller) -> Resu
                     .name
                     .clone(),
             ),
-            join_code: prompt.join_code,
+            join_code: Some(prompt.join_code),
             target_space: None,
             rename_of: None,
             new_agent: false,
