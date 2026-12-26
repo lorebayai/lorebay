@@ -19,6 +19,7 @@ use lorebay_core::{
 use lorebay_http::{ApiTime, Page, PageQuery, present};
 use lorebay_http::{IdempotencyKey, KeyedWrite, OutcomeResponse, RecordedOutcome};
 use lorebay_http::{WriteResult, validation_failed};
+use lorebay_messages::{Message, message};
 use lorebay_problem::{InvalidField, ProblemDocument};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -29,6 +30,7 @@ use uuid::Uuid;
 use crate::WebApiState;
 use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller};
 use crate::idempotency::{keyed_write, resolve_write_space};
+use crate::messages;
 use crate::pagination::{api_page, page_options};
 use crate::person_requests::WaitingApprovalResponse;
 use crate::person_requests_actions::ask_for_change;
@@ -478,8 +480,13 @@ impl TryFrom<ChangeSpaceRequest> for SpaceChanges {
 fn agent_role(value: Option<&str>) -> Result<Option<SpaceRole>, ApiProblem> {
     value
         .map(|value| {
-            SpaceRole::try_from(value)
-                .map_err(|error| ApiProblem::invalid("agent_role", "invalid", error.to_string()))
+            SpaceRole::try_from(value).map_err(|_| {
+                ApiProblem::invalid(
+                    "agent_role",
+                    "invalid",
+                    message!(messages, "web-api-validation-failed-space-role"),
+                )
+            })
         })
         .transpose()
 }
@@ -772,10 +779,15 @@ async fn create_as_agent<S: WebApiState>(
     .into_iter()
     .filter(|(_, sent)| *sent)
     .map(|(field, _)| {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "only an agent reads this refusal"
+        )]
+        let detail = Message::verbatim("An agent's create takes name, slug and visibility.");
         InvalidField::builder()
             .field(field)
             .code("invalid")
-            .detail("An agent's create takes name, slug and visibility.")
+            .detail(detail)
             .build()
     })
     .collect();
@@ -1009,11 +1021,12 @@ pub(crate) async fn change<S: WebApiState>(
 ) -> Result<Response, ApiProblem> {
     if caller.is_agent() {
         if request.expected_name.is_some() {
-            return Err(ApiProblem::invalid(
-                "expected_name",
-                "unsupported",
-                "Agents cannot send expected_name.",
-            ));
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "only an agent reads this refusal"
+            )]
+            let detail = Message::verbatim("Agents cannot send expected_name.");
+            return Err(ApiProblem::invalid("expected_name", "unsupported", detail));
         }
         let route = (path.space.as_str(), key, SPACE_ROUTE);
         let arguments = serde_json::to_value(&request).map_err(anyhow::Error::from)?;

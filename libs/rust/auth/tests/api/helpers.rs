@@ -54,7 +54,7 @@ use lorebay_jobs::{
     InProcessLeases, Job, JobLeases, JobRunner, PostgresLeases, ProcessRole, RunMode,
     RunnerSettings, RunningJobs,
 };
-use lorebay_messages::Catalogs;
+use lorebay_messages::{Catalogs, Locale, Value as MessageValue};
 use lorebay_problem::ExitCodes;
 use lorebay_storage::{
     BlobPage, BlobStore, BlobStoreCapabilities, ByteStream, Config as StorageConfig, ErasureRecord,
@@ -2402,10 +2402,24 @@ pub async fn assert_cli_ended_http(
     assert_eq!(body["code"], "cli_sign_in.ended");
     assert_eq!(body["exit_code"], 3);
     let detail = body["detail"].as_str().context("missing detail")?;
+    let idle = MessageValue::Duration(state.settings.cli_idle)
+        .render(&Locale::ENGLISH)
+        .context("CLI idle duration")?;
+    let unused = format!("ended after {idle} unused");
     assert!(
         detail.contains(&format!(
             "Command line on an unnamed computer {}",
-            expected.clause(state.settings.cli_idle)
+            match expected {
+                CliSignInEndReason::Expired => "ended because its refresh token expired",
+                CliSignInEndReason::Recovered =>
+                    "ended because your password was reset from a recovery link",
+                CliSignInEndReason::RefreshReused => "ended because its refresh token was reused",
+                CliSignInEndReason::Removed => "ended because you were removed from this org",
+                CliSignInEndReason::Reset => "ended because your sign-in was reset",
+                CliSignInEndReason::SignedOut => "was signed out",
+                CliSignInEndReason::SignedOutElsewhere => "was signed out everywhere else",
+                CliSignInEndReason::Unused => &unused,
+            }
         )),
         "{body}"
     );

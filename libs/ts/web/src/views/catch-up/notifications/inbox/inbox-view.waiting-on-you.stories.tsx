@@ -785,7 +785,6 @@ function claimedGoal(
   { checkForms, phone = false }: { checkForms: boolean; phone?: boolean },
 ): Story {
   const released = new Set(everySurface);
-  released.delete("step_up");
   if (!checkForms) released.delete("goal_check_forms");
   return {
     ...scenario("goal-achieved", phone, name),
@@ -839,13 +838,13 @@ function claimedGoal(
   };
 }
 
-export const ClaimedWithoutStepUp = claimedGoal(
-  "A goal passed on an agent's word, no step-up",
+export const ClaimedWithoutCheckForms = claimedGoal(
+  "A goal passed on an agent's word",
   { checkForms: false },
 );
 
-export const ClaimedWithoutStepUpPhone = claimedGoal(
-  "A goal passed on an agent's word, no step-up · phone",
+export const ClaimedWithoutCheckFormsPhone = claimedGoal(
+  "A goal passed on an agent's word · phone",
   { checkForms: false, phone: true },
 );
 

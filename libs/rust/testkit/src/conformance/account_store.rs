@@ -1388,6 +1388,7 @@ macro_rules! __identity_scenario_support {
             use ::chrono::{DateTime, Utc};
             use ::lorebay_auth::{AccountInbound, OutsideIdentity, Verified};
             use ::lorebay_http::{ApiTime, ClientIp, ListenerKind, TargetNamespace};
+            use ::lorebay_messages::{Locale, Value as MessageValue};
             use ::lorebay_types::Secret;
             use ::serde_json::{Value, json};
             use ::serde_json::{from_slice, to_value};
@@ -2189,7 +2190,10 @@ macro_rules! __identity_account_support {
                     anyhow::bail!("expected an ended CLI sign-in, got {error}");
                 };
                 assert_eq!(*reason, expected_reason);
-                let clause = expected_reason.clause(*idle);
+                let idle = MessageValue::Duration(*idle)
+                    .render(&Locale::ENGLISH)
+                    .context("CLI idle duration")?;
+                let unused = format!("ended after {idle} unused");
                 let response = self
                     .request(Method::GET, "/me/profile", Value::Null, Some(bearer))
                     .await?;
@@ -2199,7 +2203,16 @@ macro_rules! __identity_account_support {
                 assert!(
                     body["detail"]
                         .as_str()
-                        .is_some_and(|detail| detail.contains(clause.as_ref())),
+                        .is_some_and(|detail| detail.contains(match expected_reason {
+                            CliSignInEndReason::Expired => "ended because its refresh token expired",
+                            CliSignInEndReason::Recovered => "ended because your password was reset from a recovery link",
+                            CliSignInEndReason::RefreshReused => "ended because its refresh token was reused",
+                            CliSignInEndReason::Removed => "ended because you were removed from this org",
+                            CliSignInEndReason::Reset => "ended because your sign-in was reset",
+                            CliSignInEndReason::SignedOut => "was signed out",
+                            CliSignInEndReason::SignedOutElsewhere => "was signed out everywhere else",
+                            CliSignInEndReason::Unused => &unused,
+                        })),
                     "{body}"
                 );
                 Ok(())

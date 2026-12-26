@@ -170,13 +170,12 @@ pub use upload_address::upload_address_caller;
 pub use waiting_requests::*;
 
 use lorebay_http::ApiTime;
-use lorebay_messages::{Locale, Message, TimeStyle, Value, ceil_minute, message};
+use lorebay_messages::{Message, TimeStyle, Value, ceil_minute, message};
 use lorebay_types::{
     CALLER_ACCOUNT_DELETED_CODE, CALLER_ACCOUNT_STOPPED_CODE, CLI_SIGN_IN_ENDED_CODE,
     SESSION_ENDED_CODE, SESSION_FRESH_SIGN_IN_REQUIRED_CODE, SESSION_SECOND_STEP_REQUIRED_CODE,
     Secret,
 };
-use std::borrow::Cow;
 use std::time::Duration;
 use thiserror::Error;
 
@@ -221,7 +220,7 @@ pub enum CallerError {
     CliConfirmationReplaced {
         challenge: Option<Secret<String>>,
     },
-    #[error("{}", format_cli_sign_in_ended(device, *reason, host, *idle))]
+    #[error("{}", cli_sign_in_ended(device, *reason, host, *idle).english())]
     CliSignInEnded {
         device: String,
         reason: CliSignInEndReason,
@@ -246,26 +245,6 @@ pub enum CallerError {
     Refused(Refusal),
     SecondStepRequired,
     SessionEnded,
-}
-
-impl CliSignInEndReason {
-    /// What happened to the sign-in; `idle` is how long an unused one lasts.
-    pub fn clause(self, idle: Duration) -> Cow<'static, str> {
-        let fixed = match self {
-            Self::Expired => "ended because its refresh token expired",
-            Self::Recovered => "ended because your password was reset from a recovery link",
-            Self::RefreshReused => "ended because its refresh token was reused",
-            Self::Removed => "ended because you were removed from this org",
-            Self::Reset => "ended because your sign-in was reset",
-            Self::SignedOut => "was signed out",
-            Self::SignedOutElsewhere => "was signed out everywhere else",
-            Self::Unused => {
-                let idle = Value::Duration(idle).render(&Locale::ENGLISH);
-                return format!("ended after {} unused", idle.unwrap_or_default()).into();
-            }
-        };
-        fixed.into()
-    }
 }
 
 impl CallerError {
@@ -325,7 +304,12 @@ impl CallerError {
             Self::CliConfirmationReplaced { .. } | Self::FreshSignInRequired { .. } => {
                 message!(messages, "core-session-fresh-sign-in-required")
             }
-            Self::CliSignInEnded { .. } => self.to_string().into(),
+            Self::CliSignInEnded {
+                device,
+                reason,
+                host,
+                idle,
+            } => cli_sign_in_ended(device, *reason, host, *idle),
             Self::InvalidCallerHeader { header, too_long } => {
                 if *too_long {
                     message!(
@@ -357,17 +341,66 @@ impl CallerError {
     }
 }
 
-/// Formats the user-facing `cli_sign_in.ended` detail sentence.
-pub fn format_cli_sign_in_ended(
+/// The user-facing `cli_sign_in.ended` detail sentence.
+pub fn cli_sign_in_ended(
     device: &str,
     reason: CliSignInEndReason,
     host: &str,
     idle: Duration,
-) -> String {
-    format!(
-        "This CLI's sign-in ended: {device} {}. Run lorebay login --server {host}.",
-        reason.clause(idle)
-    )
+) -> Message {
+    let device = Value::Text(device.to_owned());
+    let host = Value::Text(host.to_owned());
+    match reason {
+        CliSignInEndReason::Expired => message!(
+            messages,
+            "core-cli-sign-in-ended-expired",
+            device = device,
+            host = host
+        ),
+        CliSignInEndReason::Recovered => message!(
+            messages,
+            "core-cli-sign-in-ended-recovered",
+            device = device,
+            host = host
+        ),
+        CliSignInEndReason::RefreshReused => message!(
+            messages,
+            "core-cli-sign-in-ended-refresh-reused",
+            device = device,
+            host = host
+        ),
+        CliSignInEndReason::Removed => message!(
+            messages,
+            "core-cli-sign-in-ended-removed",
+            device = device,
+            host = host
+        ),
+        CliSignInEndReason::Reset => message!(
+            messages,
+            "core-cli-sign-in-ended-reset",
+            device = device,
+            host = host
+        ),
+        CliSignInEndReason::SignedOut => message!(
+            messages,
+            "core-cli-sign-in-ended-signed-out",
+            device = device,
+            host = host
+        ),
+        CliSignInEndReason::SignedOutElsewhere => message!(
+            messages,
+            "core-cli-sign-in-ended-signed-out-elsewhere",
+            device = device,
+            host = host
+        ),
+        CliSignInEndReason::Unused => message!(
+            messages,
+            "core-cli-sign-in-ended-unused",
+            device = device,
+            host = host,
+            idle = Value::Duration(idle)
+        ),
+    }
 }
 
 pub(super) fn reject_nul<E>(value: &str, error: impl FnOnce() -> E) -> Result<(), E> {
