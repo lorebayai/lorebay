@@ -10,7 +10,9 @@ use super::confirm::{
     decided, goal_relay_error, lock_decided_goal, reject_person_quote, resolve,
     stale_request_error, withdrawn,
 };
-use super::input::deciding_person;
+use std::collections::{BTreeMap, BTreeSet};
+
+use super::DeciderRefusal;
 use super::pursuit::{PursuitTarget, latest_row, update_goal};
 use super::read::render;
 use super::write::enum_text;
@@ -29,8 +31,8 @@ use crate::domain::task_input::validate_one_line;
 use crate::entity::{space_goal, space_person_request};
 use crate::operation::object_refs;
 use crate::repository::{
-    GoalRepository, GoalTermCheckRepository, GoalTermsRepository, PersonRequestRepository,
-    TaskRepository,
+    GoalRepository, GoalTermCheckRepository, GoalTermsRepository, MemberRepository,
+    PersonRequestRepository, TaskRepository,
 };
 use crate::{Caller, GOAL_APPROVED, GOAL_DECLINED, Write, WriteOperation};
 
@@ -427,20 +429,45 @@ async fn recheck_people(
         .build()
         .at_version(goal.id, goal.terms_version)
         .await?;
-    for id in checks.iter().filter_map(|c| c.decider_person_id) {
-        deciding_person(write.transaction(), caller, space, Some(&id.to_string())).await?;
-    }
     let terms = GoalTermsRepository::builder()
         .connection(write.transaction())
         .build()
         .at_version(goal.id, goal.terms_version)
         .await?
         .ok_or(GoalError::NotFound)?;
-    if let Some(gates) = terms.gates.as_array() {
-        for gate in gates {
-            if let Some(id) = gate["person_id"].as_str() {
-                deciding_person(write.transaction(), caller, space, Some(id)).await?;
+    let mut ids: BTreeSet<_> = checks.iter().filter_map(|c| c.decider_person_id).collect();
+    ids.extend(
+        terms
+            .gates
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|gate| gate["person_id"].as_str().and_then(stored_id)),
+    );
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let members: BTreeMap<_, _> = MemberRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .active_in_space(&caller.tenant_id, &space.space.id.to_string())
+        .await?
+        .into_iter()
+        .map(|m| (m.account_id, m.role))
+        .collect();
+    for id in ids {
+        match members.get(&id).map(String::as_str) {
+            None => {
+                return Err(GoalError::DeciderNotAllowed(DeciderRefusal::NotMember {
+                    space: space.space.name.clone(),
+                }));
             }
+            Some("viewer") => {
+                return Err(GoalError::DeciderNotAllowed(DeciderRefusal::Viewer {
+                    space: space.space.name.clone(),
+                }));
+            }
+            Some(_) => {}
         }
     }
     Ok(())
