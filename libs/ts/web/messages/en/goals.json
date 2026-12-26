@@ -66,6 +66,7 @@
     "checkThis": "Check this",
     "passedCount": "{count, plural, other {# passed}}",
     "notCheckedYet": "Not checked yet",
+    "notCheckedYetDetail": "Not checked yet.",
     "defaultFinding": "a link or a note"
   },
   "setup": {

@@ -422,7 +422,7 @@ export function GoalSetupView({
           title: check.wording.trim(),
           state: "unchecked",
           finding: check.proof.trim(),
-          defaultFinding: !check.proof.trim() || undefined,
+          defaultFinding: !check.proof.trim() ? "proof" : undefined,
           summary: "",
           defaultSummary: true,
           decider: check.kind === "judgment" ? check.decider : undefined,

@@ -306,7 +306,7 @@ export function goalSample(state: string) {
         id: `C-${String(index + 4)}`,
         state: "unchecked" as const,
         finding: "",
-        defaultFinding: true as const,
+        defaultFinding: "not_checked_yet" as const,
         summary: "",
         defaultSummary: true as const,
         canCheck,

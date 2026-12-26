@@ -92,7 +92,11 @@ function CheckRow({
   const usesDefault = check.state === "unchecked" || check.state === "proposed";
   const finding =
     usesDefault && check.defaultFinding && !check.finding
-      ? t("web.goals.checksTab.defaultFinding")
+      ? t(
+          check.defaultFinding === "not_checked_yet"
+            ? "web.goals.checksTab.notCheckedYetDetail"
+            : "web.goals.checksTab.defaultFinding",
+        )
       : check.finding;
   const summary =
     usesDefault && check.defaultSummary && !check.summary
