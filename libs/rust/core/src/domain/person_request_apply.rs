@@ -150,12 +150,7 @@ fn record_approval(
     caller: &Caller,
     parent: &person_request::Model,
     (entry, version_id, before_rule): (&entry::Model, Uuid, bool),
-    (decision, action, (removed, relayed, replaces_content), proposer): (
-        Uuid,
-        String,
-        (bool, bool, bool),
-        Uuid,
-    ),
+    (decision, action, removed, relayed, proposer): (Uuid, String, bool, bool, Uuid),
 ) {
     let mut refs = object_refs("knowledge", entry.id, Some(entry.space_id));
     refs.version = entry.latest_version;
@@ -181,7 +176,6 @@ fn record_approval(
         );
     }
     if action == "change" {
-        metadata.insert("replaces_content".into(), json!(replaces_content));
         metadata.insert("before".into(), json!({"rule": before_rule}));
         metadata.insert("after".into(), json!({"rule": entry.rule}));
     }
@@ -1485,7 +1479,6 @@ async fn persist_approval(
 ) -> Result<((Uuid, DateTimeWithTimeZone), Vec<String>), PersonRequestError> {
     let version = latest(write.transaction(), entry).await?;
     let removed = model.action == "delete" && model.base_version != entry.latest_version;
-    let replaces_content = model.new_content.is_some() || model.new_summary.is_some();
     let action = model.action.clone();
     let (proposal_id, proposer) = (model.id, model.requested_by);
     let decision = save_decision(write.transaction(), caller, model, "approved", None).await?;
@@ -1513,12 +1506,7 @@ async fn persist_approval(
         caller,
         parent,
         (entry, version.id, before_rule),
-        (
-            decision.0,
-            action,
-            (removed, relay.is_some(), replaces_content),
-            proposer,
-        ),
+        (decision.0, action, removed, relay.is_some(), proposer),
     );
     Ok((decision, removed_words))
 }

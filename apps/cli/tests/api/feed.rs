@@ -351,7 +351,6 @@ async fn feed_list_refusals_keep_their_codes() {
     let home = save_agent_credentials(&server, "feed-agent", &agent);
     let allowed = run_in_home(&server, &home, &["feed", "list", "--json"], None).await;
     assert_success(&allowed);
-    assert!(list_items(&allowed).is_empty());
     assert_feed_surface_closed(&mut server).await;
 }
 

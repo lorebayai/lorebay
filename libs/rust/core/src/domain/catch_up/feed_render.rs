@@ -1728,7 +1728,7 @@ fn removed_task_sentence(subkind: &str) -> &'static str {
     }
 }
 
-fn rule_transition_words(values: &Value, title: &str) -> Option<String> {
+fn rule_flags(values: &Value) -> (Option<bool>, Option<bool>) {
     let before = values
         .get("before")
         .and_then(|value| value.get("rule"))
@@ -1737,18 +1737,16 @@ fn rule_transition_words(values: &Value, title: &str) -> Option<String> {
         .get("after")
         .and_then(|value| value.get("rule"))
         .and_then(Value::as_bool);
-    match (before, after) {
-        (Some(false), Some(true)) => Some(format!("Added rule {title}")),
-        (Some(true), Some(false)) => Some(format!("Removed rule {title}")),
-        _ => None,
-    }
+    (before, after)
 }
 
 fn knowledge_rule_sentence(reader: ReaderKind, values: &Value, title: &str) -> String {
-    if reader != ReaderKind::Person
-        && let Some(words) = rule_transition_words(values, title)
-    {
-        return words;
+    if reader != ReaderKind::Person {
+        match rule_flags(values) {
+            (Some(false), Some(true)) => return format!("Added rule {title}"),
+            (Some(true), Some(false)) => return format!("Removed rule {title}"),
+            _ => {}
+        }
     }
     format!("Changed rule {title}")
 }
@@ -1757,24 +1755,15 @@ fn knowledge_approved_sentence(reader: ReaderKind, values: &Value, title: &str) 
     if reader == ReaderKind::Person {
         return format!("Approved {title}");
     }
-    let action = values.get("action").and_then(Value::as_str);
-    let replaces_content = values.get("replaces_content").and_then(Value::as_bool);
-    if action == Some("change")
-        && let Some(rule_words) = rule_transition_words(values, title)
-    {
-        if replaces_content == Some(true) {
-            return if rule_words.starts_with("Added rule ") {
-                format!("Approved replacement and added rule {title}")
-            } else {
-                format!("Approved replacement and removed rule {title}")
-            };
-        }
-        return rule_words;
-    }
-    match (action, replaces_content) {
-        (Some("create"), _) => format!("Approved new {title}"),
-        (Some("change"), Some(true)) => format!("Approved replacement of {title}"),
-        (Some("change"), Some(false)) => format!("Approved edit to {title}"),
+    match values.get("action").and_then(Value::as_str) {
+        Some("create") => format!("Approved new {title}"),
+        Some("change") => match rule_flags(values) {
+            (Some(false), Some(true)) => format!("Approved a change to {title}, now a rule"),
+            (Some(true), Some(false)) => {
+                format!("Approved a change to {title}, no longer a rule")
+            }
+            _ => format!("Approved a change to {title}"),
+        },
         _ => format!("Approved {title}"),
     }
 }
@@ -2070,64 +2059,41 @@ mod rule_tests {
 
     #[test]
     fn words_approved_knowledge_actions_for_agents() {
-        let create = serde_json::json!({"action": "create", "replaces_content": true});
-        let promote = serde_json::json!({
-            "action": "change",
-            "replaces_content": false,
-            "before": {"rule": false},
-            "after": {"rule": true},
-        });
-        let demote = serde_json::json!({
-            "action": "change",
-            "replaces_content": false,
-            "before": {"rule": true},
-            "after": {"rule": false},
-        });
-        let keep_rule = serde_json::json!({
-            "action": "change",
-            "replaces_content": false,
-            "before": {"rule": true},
-            "after": {"rule": true},
-        });
-        let replace_promote = serde_json::json!({
-            "action": "change", "replaces_content": true,
-            "before": {"rule": false}, "after": {"rule": true},
-        });
-        let replace_demote = serde_json::json!({
-            "action": "change", "replaces_content": true,
-            "before": {"rule": true}, "after": {"rule": false},
-        });
-        let replace = serde_json::json!({"action": "change", "replaces_content": true});
-        let missing = serde_json::json!({"action": "change"});
-        for (reader, values, expected) in [
-            (ReaderKind::DirectAgent, &create, "Approved new Guide"),
-            (ReaderKind::SharedAgent, &promote, "Added rule Guide"),
-            (ReaderKind::DirectAgent, &demote, "Removed rule Guide"),
-            (
-                ReaderKind::SharedAgent,
-                &replace_promote,
-                "Approved replacement and added rule Guide",
-            ),
+        let cases = [
             (
                 ReaderKind::DirectAgent,
-                &replace_demote,
-                "Approved replacement and removed rule Guide",
-            ),
-            (
-                ReaderKind::DirectAgent,
-                &keep_rule,
-                "Approved edit to Guide",
+                serde_json::json!({"action": "create"}),
+                "Approved new Guide",
             ),
             (
                 ReaderKind::SharedAgent,
-                &replace,
-                "Approved replacement of Guide",
+                serde_json::json!({"action": "change", "before": {"rule": false}, "after": {"rule": true}}),
+                "Approved a change to Guide, now a rule",
             ),
-            (ReaderKind::DirectAgent, &missing, "Approved Guide"),
-            (ReaderKind::Person, &replace, "Approved Guide"),
-        ] {
+            (
+                ReaderKind::DirectAgent,
+                serde_json::json!({"action": "change", "before": {"rule": true}, "after": {"rule": false}}),
+                "Approved a change to Guide, no longer a rule",
+            ),
+            (
+                ReaderKind::DirectAgent,
+                serde_json::json!({"action": "change", "before": {"rule": true}, "after": {"rule": true}}),
+                "Approved a change to Guide",
+            ),
+            (
+                ReaderKind::SharedAgent,
+                serde_json::json!({"action": "change"}),
+                "Approved a change to Guide",
+            ),
+            (
+                ReaderKind::Person,
+                serde_json::json!({"action": "change"}),
+                "Approved Guide",
+            ),
+        ];
+        for (reader, values, expected) in cases {
             assert_eq!(
-                knowledge_approved_sentence(reader, values, "Guide"),
+                knowledge_approved_sentence(reader, &values, "Guide"),
                 expected
             );
         }
