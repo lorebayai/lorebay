@@ -268,7 +268,7 @@ async function SettingsSecurityPage() {
     (sessionMode === "run" || sessionMode === "hosted");
   const passwordRule =
     sessionMode === "hosted"
-      ? host.passwordRule?.sentence
+      ? host.passwordRule?.(locale).sentence
       : t("web.account.security.password.rule");
   const resumeParam = new URL(address, host.bases.web).searchParams.get(
     "resume",

@@ -352,18 +352,6 @@ export function createProxy(
   );
 
   return async (request) => {
-    // Set before any API read and over a caller's own value, so pages and reads agree.
-    const picked = request.cookies.get(languageCookie)?.value;
-    request.headers.set(
-      languageHeader,
-      matchLocale(
-        [
-          ...(picked ? [picked] : []),
-          ...acceptedLanguages(request.headers.get("accept-language")),
-        ],
-        offeredLocales(host.locales, getConfig().localeFixture),
-      ),
-    );
     const { path, prefix } = pathnameAtBase(request, configuredPrefix);
     const query = new URLSearchParams(
       Array.from(request.nextUrl.searchParams).filter(
@@ -379,6 +367,27 @@ export function createProxy(
       prefix === configuredPrefix
         ? matchRoute(documentPath, pages)?.id
         : undefined;
+    // Set before any API read and over a caller's own value, so pages and reads agree.
+    const offered = offeredLocales(host.locales, getConfig().localeFixture);
+    const langHint =
+      mountedRoute === "unsubscribe"
+        ? request.nextUrl.searchParams.getAll("lang")[0]
+        : undefined;
+    const hintedLocale = langHint
+      ? offered.find((other) => other.toLowerCase() === langHint.toLowerCase())
+      : undefined;
+    const picked = request.cookies.get(languageCookie)?.value;
+    request.headers.set(
+      languageHeader,
+      hintedLocale ??
+        matchLocale(
+          [
+            ...(picked ? [picked] : []),
+            ...acceptedLanguages(request.headers.get("accept-language")),
+          ],
+          offered,
+        ),
+    );
     const accountRoute = accountDocumentRoute(
       mountedRoute && isRouteId(mountedRoute) ? mountedRoute : undefined,
     );
