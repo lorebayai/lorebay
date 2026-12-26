@@ -352,9 +352,7 @@ async fn task_reads_omit_files_and_passages_refused_by_host() {
             result: Some(result.clone()),
         };
         f.state
-            .run_write(async |write| {
-                add_checkpoint(write, &f.agent, target(&task), checkpoint).await
-            })
+            .run_write(async |w| add_checkpoint(w, &f.agent, target(&task), checkpoint).await)
             .await
             .unwrap();
         let finish = TaskFinishInput::builder()
@@ -406,15 +404,8 @@ async fn assert_task_file_visibility(
     visible: bool,
 ) {
     let (caller, key) = (&f.person, &task.key);
-    let read = read_task(
-        state,
-        caller,
-        SPACE,
-        key,
-        Some(TaskInclude::Results(page())),
-    )
-    .await
-    .unwrap();
+    let include = Some(TaskInclude::Results(page()));
+    let read = read_task(state, caller, SPACE, key, include).await.unwrap();
     assert_eq!(!read.files.is_empty(), visible);
     let versions = read_task_results(state, &f.person, SPACE, &task.key, page())
         .await
@@ -433,10 +424,8 @@ async fn assert_task_file_visibility(
         .chain(snapshots.map(|snapshot| &snapshot.result))
     {
         assert_eq!(!result.deliverables.is_empty(), visible);
-        assert_eq!(
-            result.empty_sections.contains(&ResultSection::Deliverables),
-            !visible
-        );
+        let empty = result.empty_sections.contains(&ResultSection::Deliverables);
+        assert_eq!(empty, !visible);
         assert_eq!(result.open[0].passage.is_some(), visible);
     }
 }

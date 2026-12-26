@@ -47,9 +47,7 @@ impl CallerPolicy for FailingTaskRead {
     ) -> BoxFuture<'a, anyhow::Result<Allowance>> {
         Box::pin(async move {
             if matches!(call.target, CallTarget::Object(TargetKind::Task, _)) {
-                return Err(anyhow::Error::new(io::Error::other(
-                    "Host task read failed",
-                )));
+                return Err(io::Error::other("Host task read failed").into());
             }
             Ok(Allowance::Allowed)
         })
