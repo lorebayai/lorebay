@@ -419,7 +419,7 @@ export async function focusInbox(scope: InboxScope, focus: InboxFocus) {
     const canDecide =
       !!navigation &&
       routeIsVisible(navigation, "inbox") &&
-      !(row.kind === "result" && !row.task?.title);
+      !(row.state === "open" && row.kind === "result" && !row.task?.title);
     const [target, review] = canDecide
       ? await Promise.all([
           readInboxTarget(scope.namespaceId, row),
