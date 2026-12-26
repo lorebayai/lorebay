@@ -1,6 +1,6 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
 use lorebay_core::{
-    AgentAdmissionInput, Caller, PageOptions, PersonRequestStatus, SpaceMemberFilters,
+    AgentAdmissionInput, Caller, PageOptions, PersonRequestStatus, SpaceMemberFilters, SpaceRole,
     WriteOperation, agent_join_code, list_space_members, remove_agent, rename_agent_memberships,
     resolve_space,
 };
@@ -8,6 +8,7 @@ use serde_json::json;
 
 use super::super::helpers::{Fixture, Records, SPACE, browser, with_postgres, with_sqlite};
 use super::control_changes::{approve, ask_on, assert_resolved};
+use super::writes::{member, person};
 
 #[tokio::test]
 async fn approve_request_removes_agent_when_agent_asked() {
@@ -17,8 +18,10 @@ async fn approve_request_removes_agent_when_agent_asked() {
 
 async fn removes_agent(fixture: &Fixture) -> Result<()> {
     fixture.space().await;
-    let target = fixture.agent_named(&fixture.person, "Worker").await;
-    let other = fixture.agent_named(&fixture.person, "Other").await;
+    let sponsor = person(fixture, "bob").await?;
+    member(fixture, "bob", SpaceRole::Contributor).await?;
+    let target = fixture.agent_named(&sponsor, "Worker").await;
+    let other = fixture.agent_named(&sponsor, "Other").await;
     let records = Records::default();
     let state = fixture.recording_state(&records);
     let raised = ask_on(
@@ -28,11 +31,8 @@ async fn removes_agent(fixture: &Fixture) -> Result<()> {
         ("remove_agent", json!({"agent":target.agent()?})),
     )
     .await?;
-    assert!(
-        agent_ids(fixture)
-            .await?
-            .contains(&target.agent()?.to_owned())
-    );
+    let before = agent_ids(fixture).await?;
+    assert!(before.contains(&target.agent()?.to_owned()));
     assert_resolved(
         &approve(
             &state,
@@ -41,11 +41,8 @@ async fn removes_agent(fixture: &Fixture) -> Result<()> {
         )
         .await?,
     );
-    assert!(
-        !agent_ids(fixture)
-            .await?
-            .contains(&target.agent()?.to_owned())
-    );
+    let after = agent_ids(fixture).await?;
+    assert!(!after.contains(&target.agent()?.to_owned()));
     remove_agent(
         &state,
         &browser(&fixture.person),
@@ -54,7 +51,9 @@ async fn removes_agent(fixture: &Fixture) -> Result<()> {
         true,
     )
     .await?;
-    let records = records.lock().unwrap();
+    let records = records
+        .lock()
+        .map_err(|error| anyhow::anyhow!(error.to_string()))?;
     let changes = records
         .iter()
         .flatten()
@@ -138,7 +137,7 @@ async fn already_out(fixture: &Fixture) -> Result<()> {
     assert!(
         !records
             .lock()
-            .unwrap()
+            .map_err(|error| anyhow::anyhow!(error.to_string()))?
             .iter()
             .flatten()
             .any(|record| record.operation == WriteOperation::RemoveAgent)
@@ -167,7 +166,7 @@ async fn agent_ids(fixture: &Fixture) -> Result<Vec<String>> {
 }
 
 async fn rename(fixture: &Fixture, caller: &Caller) -> Result<()> {
-    let mut agent = caller.agent.clone().unwrap();
+    let mut agent = caller.agent.clone().context("an agent caller")?;
     agent.name = "Renamed".into();
     fixture
         .state

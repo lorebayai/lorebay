@@ -1511,7 +1511,7 @@ impl From<AgentDeparture> for AgentEffectsResponse {
     }
 }
 
-#[utoipa::path(delete,path="/v1/namespaces/{namespace}/spaces/{space}/agents/{agent}",operation_id="remove_agent",params(("namespace"=String,Path,description="The namespace's slug or ID"),("space"=String,Path),("agent"=String,Path)),request_body=RemoveAgentRequest,responses((status = 409, description = "space.held", body = ProblemDocument, content_type = "application/problem+json"),(status=503,description="idempotency.in_progress",body=ProblemDocument,headers(("Retry-After"=u64,description="Seconds before retrying"))),(status=422,description="idempotency.key_reused; idempotency.key_expired",body=ProblemDocument),(status=200,body=RemoveAgentResponse)))]
+#[utoipa::path(delete,path="/v1/namespaces/{namespace}/spaces/{space}/agents/{agent}",operation_id="remove_agent",params(("namespace"=String,Path,description="The namespace's slug or ID"),("space"=String,Path),("agent"=String,Path)),request_body=RemoveAgentRequest,responses((status = 409, description = "space.held", body = ProblemDocument, content_type = "application/problem+json"),(status=503,description="idempotency.in_progress",body=ProblemDocument,headers(("Retry-After"=u64,description="Seconds before retrying"))),(status=422,description="idempotency.key_reused; idempotency.key_expired",body=ProblemDocument),(status=200,body=RemoveAgentResponse),(status=202,description="An agent asks its person to approve; nothing changes yet")))]
 pub(crate) async fn remove_agent<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,

@@ -351,6 +351,7 @@ async fn agent_disconnect_waits_for_person_in_agent_shell() {
     }
     let shown = body(&server.run(&["agent", "show", &id, "--json"]).await);
     assert_eq!(shown["state"], "connected");
+    assert_eq!(shown["spaces"].as_array().unwrap().len(), 1);
     let pending = server
         .internal_json(
             Method::GET,

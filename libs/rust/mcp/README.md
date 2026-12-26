@@ -44,21 +44,21 @@ person's `space_role_cap`, `reach` and `takes_ownerless`. Any other agent gets
 `space_role_cap` alone, and only when it names, in `space_id`, a space it has
 joined where its person may add people.
 
-`list_spaces` and `get_space` (optional `space_id` when the agent has one
-space) read only spaces the agent has joined with an active sponsor
-membership. The list takes `q`, `view`, and `visibility` filters. Both
-operations return `caller_person` (the name) and `caller_person_id` (the UUID)
-of the person the agent acts for. Leave `to` out on `ask_question` and
-`ask_approval` to ask that person; pass `space_id` only when the agent has
-more than one space (active or waiting) and no task, proposal, entry or goal
-in the call names one (Personal context tools and `list_goals` have their own
-`space_id` rules, and `ask_approval` with a space operation needs it). A Question
-with `task_id` and `wait: true`, or an Approval with `task_id`, holds the task
-Waiting when raised by its holder. Task reads list `waiting_requests`;
-resolving the last blocking one resumes it. `change_task` cannot set or clear Waiting
-(it can file, move or unfile a task's goal via `goal_id`);
-`finish_task` and `cancel_task` end a task. Knowledge proposals take no `wait`
-and leave task state alone.
+`list_spaces` and `get_space` read spaces the agent has joined with an active
+sponsor membership; `space_id` is optional with one space. `list_spaces` takes
+`q`, `view`, and `visibility`. Both return `caller_person` (the name) and
+`caller_person_id` (the UUID). Leave `to` out on `ask_question` and
+`ask_approval` to ask that person. Without a named task, proposal, entry or
+goal, multiple active or waiting spaces need `space_id`. Personal context
+and `list_goals` have separate space rules. With `operation`, `ask_approval`
+needs `space_id` for a space change, including `remove_agent`;
+`disconnect_agent` and `disconnect_sign_in` take none. Targets are stored by
+ID, and the person's browser approval makes the change. A Question with
+`task_id` and `wait: true`, or an Approval with `task_id`, holds its holder's
+task Waiting. Reads list `waiting_requests`; resolving its last blocking
+request resumes it. `change_task` cannot set or clear Waiting; `goal_id`
+files, moves or unfiles its goal. `finish_task` and `cancel_task` end a task.
+Knowledge proposals take no `wait` and leave task state alone.
 
 `list_members` groups people by name with their agents and pending state. It
 accepts `space_id`, `role`, `kind`, `q`, `former`, `limit` and `cursor`, and
@@ -69,12 +69,6 @@ On protocol versions with an initialization handshake, `initialize.instructions`
 its rules on requests, decisions, writes and Personal context. On 2026-07-28, each successful
 `get_session_start` result opens with the same introduction as its first text content block.
 An answer to a call that names no `session_id` leaves out `binding.session`, inside `session_start` too, and keeps `binding.connection`.
-
-An agent may ask to remove an agent from a space with `operation: remove_agent`,
-or to disconnect an agent or sign-in with `disconnect_agent` or
-`disconnect_sign_in`. Disconnect operations take no `space_id`. The request
-stores the target's ID; only the person's browser approval makes the change.
-
 
 `get_personal_context`, `set_personal_context` and `propose_personal_context`
 read, directly save or propose private Personal context per person and space,

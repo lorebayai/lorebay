@@ -549,10 +549,6 @@ async fn disconnect_agent_ends_agent_sign_in() {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one API flow includes malformed identities and caller-kind refusal"
-)]
 async fn disconnect_agent_fails_when_name_is_not_utf8() {
     let server = Server::start().await;
     let person = server.tokens().await;

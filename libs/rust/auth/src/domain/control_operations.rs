@@ -10,7 +10,6 @@ use lorebay_core::{
     ServerWordPlace, ServerWordsInput, TextSanitizer, Verdict, Write, WriteOperation,
     agent_departure_approval_values, lock_agent_control_departure, qualified_agent_name,
 };
-use lorebay_messages::Message;
 use lorebay_types::{Clock, Parts, unix_millis};
 use sea_orm::DatabaseTransaction;
 use serde::{Deserialize, Serialize};
@@ -28,6 +27,7 @@ use super::named_agents::{
 use super::stored::{require_stored_id, stored_id, wire_time};
 use crate::AgentSignInTimers;
 use crate::entity::{agent, agent_sign_in};
+use crate::problem::agent_only;
 use crate::repository::{agent::AgentRepository, agent_sign_in::AgentSignInRepository};
 
 /// The agent operations auth owns, assembled before the library is opened.
@@ -78,6 +78,7 @@ struct AskedSignIn {
 #[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct StoredTarget {
+    #[serde(alias = "agent_id", alias = "sign_in_id")]
     id: Uuid,
     person_id: Uuid,
     account_id: Uuid,
@@ -559,14 +560,9 @@ fn named_error(error: NamedAgentError) -> PersonRequestError {
 }
 
 fn invalid_arguments(error: serde_json::Error) -> PersonRequestError {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "agent-only refusal stays English"
-    )]
-    let detail = Message::verbatim(error.to_string());
     PersonRequestError::Validation {
         field: "arguments",
-        detail,
+        detail: agent_only(error.to_string()),
     }
 }
 

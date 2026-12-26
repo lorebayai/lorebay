@@ -954,7 +954,7 @@ pub(crate) struct DisconnectedAgentResponse {
     effects: Option<AgentEffectsResponse>,
 }
 
-#[utoipa::path(post,path="/v1/namespaces/{namespace}/agents/{agent}/disconnect",operation_id="disconnect_agent",params(("namespace"=String,Path,description="The namespace's slug or ID"),("agent"=String,Path)),request_body=AgentControlRequest,responses((status=503,description="idempotency.in_progress",body=ProblemDocument,headers(("Retry-After"=u64,description="Seconds before retrying"))),(status=422,description="idempotency.key_reused; idempotency.key_expired",body=ProblemDocument),(status=200,body=DisconnectedAgentResponse)))]
+#[utoipa::path(post,path="/v1/namespaces/{namespace}/agents/{agent}/disconnect",operation_id="disconnect_agent",params(("namespace"=String,Path,description="The namespace's slug or ID"),("agent"=String,Path)),request_body=AgentControlRequest,responses((status=503,description="idempotency.in_progress",body=ProblemDocument,headers(("Retry-After"=u64,description="Seconds before retrying"))),(status=422,description="idempotency.key_reused; idempotency.key_expired",body=ProblemDocument),(status=200,body=DisconnectedAgentResponse),(status=202,description="An agent asks its person to approve; nothing changes yet")))]
 pub(crate) async fn disconnect(
     State(state): State<AuthState>,
     caller: VerifiedCaller,
@@ -1045,6 +1045,7 @@ pub(crate) async fn disconnect(
     request_body = ControlRequest,
     responses(
         (status = 200, body = AgentControlResponse),
+        (status = 202, description = "An agent asks its person to approve; nothing changes yet"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 409, description = "agent_sign_in.only_one", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),

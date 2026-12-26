@@ -168,7 +168,7 @@ pub async fn readable_agent_departure(
 }
 
 /// Filters departure keys in the transaction where an approval is prepared.
-pub async fn readable_agent_departure_in(
+async fn readable_agent_departure_in(
     state: &LibraryState,
     transaction: &DatabaseTransaction,
     caller: &Caller,

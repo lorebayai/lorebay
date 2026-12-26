@@ -11,6 +11,8 @@ use super::control_members::find_person;
 use super::control_operations::{current_space, lock_request_and_space, parse, row_space};
 use super::request_routing::lock_control_caller;
 use super::space_access::{READ_ROLES, check_space_membership};
+use super::stored::stored_id;
+use crate::entity::member;
 use crate::repository::MemberRepository;
 use crate::{
     AgentMemberTarget, AgentMembershipError, CallTarget, Caller, CallerError, ControlOperation,
@@ -122,21 +124,16 @@ impl ControlOperation for RemoveAgent {
                 }
                 None => Uuid::parse_str(&ask.approver.person_id).map_err(anyhow::Error::from)?,
             };
-            let member = find_agent_member(
-                write.transaction(),
-                ask.space()?,
-                sponsor,
-                AgentMemberTarget::builder()
-                    .agent(input.agent.as_str())
-                    .sponsor(ask.approver.person_id.as_str())
-                    .build(),
-            )
-            .await?;
+            let member = find_target(write, &ask, &input, sponsor).await?;
             let stored = StoredAgent {
                 agent_id: member.agent_id.ok_or(PersonRequestError::NotFound)?,
-                person_id: sponsor,
+                person_id: member.account_id,
                 sponsor: input.sponsor.as_ref().map(|_| sponsor),
             };
+            let arguments = serde_json::to_value(&stored).map_err(anyhow::Error::from)?;
+            let space = ask.space()?.to_string();
+            self.target_rights(write, ask.approver, Some(&space), &arguments)
+                .await?;
             let departure = removal_input(
                 write.transaction(),
                 ask.approver,
@@ -150,7 +147,7 @@ impl ControlOperation for RemoveAgent {
                 .map_err(agent_error)?;
             let name = member.agent_name.unwrap_or_default();
             Ok(ResolvedAsk::builder()
-                .arguments(serde_json::to_value(stored).map_err(anyhow::Error::from)?)
+                .arguments(arguments)
                 .prompt(format!("Remove {name} from {}", ask.space_name))
                 .values(values)
                 .concerns_person(true)
@@ -286,6 +283,33 @@ impl ControlOperation for RemoveAgent {
         }
         .boxed()
     }
+}
+
+async fn find_target(
+    write: &Write<'_>,
+    ask: &ResolveAsk<'_>,
+    input: &AskedAgent,
+    sponsor: Uuid,
+) -> Result<member::Model, PersonRequestError> {
+    if let Some(id) = stored_id(&input.agent) {
+        return MemberRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .by_agent(ask.space()?, id)
+            .await?
+            .filter(|member| input.sponsor.is_none() || member.account_id == sponsor)
+            .ok_or(PersonRequestError::NotFound);
+    }
+    Ok(find_agent_member(
+        write.transaction(),
+        ask.space()?,
+        sponsor,
+        AgentMemberTarget::builder()
+            .agent(input.agent.as_str())
+            .sponsor(ask.approver.person_id.as_str())
+            .build(),
+    )
+    .await?)
 }
 
 fn stored(request: &ControlRequest) -> Result<StoredAgent, PersonRequestError> {
