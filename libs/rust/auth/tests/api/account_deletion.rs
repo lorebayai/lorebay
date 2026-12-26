@@ -12,10 +12,10 @@ use chrono::{TimeDelta, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_auth::{
     AccountDeletionError, AccountEmailLookup, AccountEmailRead, AccountEmailState, AccountInbound,
-    AuthState, DatabaseAccounts, NewOrg, OrgPersonJoin, OrgTenant, OutsideIdentity, PersonCaller,
+    AuthState, DatabaseAccounts, OrgPersonJoin, OrgTenant, OutsideIdentity, PersonCaller,
     ProfileChange, ProfileError, TenantDeletionError, VerifiedCaller, account_email_states_in,
     account_identities_in, account_is_live, account_purge_functions, add_org_person,
-    change_profile, create_org, delete_account, delete_org_tenant, deleting_accounts_in,
+    change_profile, delete_account, delete_org_tenant, deleting_accounts_in,
     notification_accounts_in, notification_tenant_links_in, org_role_in,
     previous_account_addresses_in, remove_expired_credentials,
 };
@@ -24,11 +24,10 @@ use lorebay_core::{
     EntitlementsCapabilities, ExportError, ExportRead, ExportScope, ExportState, FileStreams,
     FreedBytes, Limit, LimitSubject, NewGoal, NewGoalCheck, NewSpace, OperationWriteRecord,
     OrgRole, PageOptions, Preview, RecordRef, Refs, Refusal, RefusalKind, RoleChange,
-    SetPersonalContextInput, SpaceAccessError, SpaceRole, StoreAsk, TenantDetails, TenantError,
-    TenantSlug, WriteAsk, WriteOperation, WriteScope, WriteSubject, add_space_member,
-    create_export_in, create_space_as_owner, get_export, get_goal, get_personal_context,
-    list_space_members, person_by_id, read_space, resolve_tenant, set_goal, set_personal_context,
-    tenants_by_id,
+    SetPersonalContextInput, SpaceAccessError, SpaceRole, StoreAsk, TenantError, TenantSlug,
+    WriteAsk, WriteOperation, WriteScope, WriteSubject, add_space_member, create_export_in,
+    create_space_as_owner, get_export, get_goal, get_personal_context, list_space_members,
+    person_by_id, read_space, resolve_tenant, set_goal, set_personal_context, tenants_by_id,
 };
 use lorebay_http::{
     IdempotencyCaller, IdempotencyKey, KeyedWrite, ListenerKind, RequestDigest, RouteCall,
@@ -63,6 +62,7 @@ use super::helpers::{
     wait_for_database_lock_waiters, wait_for_events, with_database, with_database_snapshot,
     with_database_source,
 };
+use super::org_people::make_org;
 use super::tokens::refresh_oauth_response;
 
 lorebay_testkit::identity_fixture!();
@@ -1441,7 +1441,7 @@ async fn restore_account_deletion(phase: RestorePhase) -> Result<()> {
             create_password_account(original.store.as_ref(), "alice", "test-password").await?;
         let bob = create_password_account(original.store.as_ref(), "bob", "test-password").await?;
         let alice_p = Uuid::parse_str(&original.personal_tenant("alice").await?.id)?;
-        let (org, session) = create_restore_org(&original.state, alice, bob).await?;
+        let (org, session) = create_restore_org(&original, alice, bob).await?;
         let alice_creds = issue_user_creds(&original.state, "alice", "restore-agent").await?;
         let bob_cli = cli_sign_in(&original.state, "bob").await?;
         let bearers = [token(&session)?, token(&alice_creds.cli)?];
@@ -1510,22 +1510,12 @@ async fn database_account_harness(
 }
 
 async fn create_restore_org(
-    state: &AuthState,
+    harness: &AuthHarness,
     alice: Uuid,
     bob: Uuid,
 ) -> Result<((String, String), Value)> {
-    let org = create_org(
-        state,
-        NewOrg::builder()
-            .creator(alice)
-            .channel(ActorChannel::WebApi)
-            .details(TenantDetails::new(
-                "Restore".into(),
-                TenantSlug::try_from("org-a".to_owned())?,
-            )?)
-            .build(),
-    )
-    .await?;
+    let org = make_org(harness, "alice", "org-a").await?;
+    let state = &harness.state;
     state.org_tenant.set(org.tenant.id.clone())?;
     let session = create_browser_session(state, "alice").await?;
     let caller = org_person_caller(state, token(&session)?, "org-a").await?;
