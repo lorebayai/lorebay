@@ -112,17 +112,7 @@ async fn signed_out_routes(
         }
         record(ledger, "POST", "/v1/me/bot-checks");
     }
-    let response = server
-        .request(Method::POST, "/v1/me/recovery-links", None)
-        .json(&json!({"email":"unknown@example.com"}))
-        .send()
-        .await?;
-    problem(
-        response,
-        StatusCode::NOT_IMPLEMENTED,
-        "server.feature_unsupported",
-    )
-    .await?;
+    recovery_link(server, advertised).await?;
     record(ledger, "POST", "/v1/me/recovery-links");
     sign_in_attempts(server, ledger, advertised).await?;
     let response = server
@@ -132,6 +122,40 @@ async fn signed_out_routes(
     let (status, code) = server.host.setup_links().refusal();
     problem(response, status, code).await?;
     record(ledger, "GET", "/v1/me/setup-links/by-code");
+    Ok(())
+}
+
+async fn recovery_link(server: &RunningServer, advertised: &Value) -> Result<()> {
+    let response = server
+        .request(Method::POST, "/v1/me/recovery-links", None)
+        .json(&json!({"email":"unknown@example.com"}))
+        .send()
+        .await?;
+    let offered = advertised["surfaces"]
+        .as_array()
+        .is_some_and(|surfaces| surfaces.contains(&json!("recovery")))
+        && advertised["capabilities"]["flow_modes"]["recovery"] == "run";
+    if !offered {
+        problem(
+            response,
+            StatusCode::NOT_IMPLEMENTED,
+            "server.feature_unsupported",
+        )
+        .await?;
+    } else if !advertised["capabilities"]["bot_check"].is_null() {
+        problem(
+            response,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "bot_check.failed",
+        )
+        .await?;
+    } else {
+        ensure!(response.status() == StatusCode::OK, "recovery is offered");
+        ensure!(
+            response.json::<Value>().await? == json!({"outcome":"done"}),
+            "recovery request completed"
+        );
+    }
     Ok(())
 }
 
