@@ -760,24 +760,6 @@ export function ToolList({
   );
 }
 
-function skillLinkHref(base: string, href: string) {
-  const target = URL.parse(href);
-  const web = URL.parse(base);
-  if (
-    web &&
-    target &&
-    ["http:", "https:"].includes(target.protocol) &&
-    !target.username &&
-    !target.password &&
-    !target.search &&
-    !target.hash &&
-    target.origin === web.origin &&
-    target.pathname.endsWith("/v1/skill")
-  )
-    return target.href;
-  return externalWebHref(base, href);
-}
-
 function JoinSkillLink({
   href,
   navigation,
@@ -788,9 +770,12 @@ function JoinSkillLink({
   children: ReactNode;
 }) {
   const base = useContext(FrameWebBase);
-  if (!isReleased("web", navigation.released)) return null;
   const shared = allowedRouteHref(base, navigation, href);
-  const destination = shared ?? skillLinkHref(base, href);
+  const destination =
+    shared ??
+    (href === URL.parse("/v1/skill", base)?.href
+      ? href
+      : externalWebHref(base, href));
   return (
     destination && (
       <Link

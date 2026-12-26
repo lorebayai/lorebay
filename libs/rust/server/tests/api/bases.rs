@@ -1,3 +1,5 @@
+use std::str::from_utf8;
+
 use axum::Router;
 use axum::body::{Body, Bytes, to_bytes};
 use axum::http::{HeaderMap, Request, StatusCode};
@@ -458,17 +460,7 @@ async fn discovery_from_any_base_names_the_others() {
         let expected =
             default_discovery(json!({"web":web,"api":api,"mcp":mcp,"previews":bases["previews"]}));
         let mut canonical = None;
-        let mut canonical_skill = None;
-        let api_skill = if bases["api"].is_null() {
-            "/api/v1/skill"
-        } else {
-            "/v1/skill"
-        };
-        let api_discovery = if bases["api"].is_null() {
-            "/api/v1/discovery"
-        } else {
-            "/v1/discovery"
-        };
+        let api_discovery = api_path(&bases, "/v1/discovery");
         for (base, path) in [
             (web, "/v1/discovery"),
             (api, "/v1/discovery"),
@@ -484,6 +476,34 @@ async fn discovery_from_any_base_names_the_others() {
                 assert_eq!(&body, canonical.get_or_insert_with(|| body.clone()));
             }
         }
+        assert_preview_absent(&bases, "/v1/discovery", &call).await;
+        assert!(calls.try_recv().is_err());
+        serving.abort();
+        upstream.abort();
+        fixture.close().await;
+    }
+}
+
+#[tokio::test]
+async fn skill_from_any_base_answers_without_credentials() {
+    for bases in [
+        json!({}),
+        json!({"web":"https://lorebay.test", "api":"https://api.lorebay.test", "mcp":"https://mcp.lorebay.test"}),
+        json!({"web":"https://lorebay.test", "api":"https://api.lorebay.test", "mcp":"https://mcp.lorebay.test", "previews":"https://previews.lorebay.test"}),
+    ] {
+        let fixture = Fixture::new().await;
+        let (upstream_url, upstream, mut calls) = recording_upstream().await;
+        let router = Server::builder(origin_config(&fixture, &bases, &upstream_url))
+            .build()
+            .await
+            .unwrap();
+        let (public, serving) = serve(router).await;
+        let call = caller(public);
+        let web = bases["web"].as_str().unwrap_or("http://127.0.0.1:8080");
+        let api = bases["api"].as_str().unwrap_or("http://127.0.0.1:8080/api");
+        let mcp = bases["mcp"].as_str().unwrap_or("http://127.0.0.1:8080/mcp");
+        let mut canonical = None;
+        let api_skill = api_path(&bases, "/v1/skill");
         for (base, path) in [
             (web, "/v1/skill"),
             (api, "/v1/skill"),
@@ -495,28 +515,39 @@ async fn discovery_from_any_base_names_the_others() {
                 let (status, headers, body) = call("GET", path, &host, bearer, Value::Null).await;
                 assert_eq!(status, 200, "{host}{path}");
                 assert_eq!(headers["content-type"], "text/markdown; charset=utf-8");
-                let text = std::str::from_utf8(&body).unwrap();
+                let text = from_utf8(&body).unwrap();
                 assert!(text.starts_with("---\nname: lorebay\n"), "{host}{path}");
-                assert_eq!(&body, canonical_skill.get_or_insert_with(|| body.clone()));
+                assert_eq!(&body, canonical.get_or_insert_with(|| body.clone()));
             }
         }
-        if let Some(previews) = bases["previews"].as_str() {
-            let host = Url::parse(previews).unwrap().authority().to_owned();
-            assert_eq!(
-                call("GET", "/v1/discovery", &host, None, Value::Null)
-                    .await
-                    .0,
-                404
-            );
-            assert_eq!(
-                call("GET", "/v1/skill", &host, None, Value::Null).await.0,
-                404
-            );
-        }
+        assert_preview_absent(&bases, "/v1/skill", &call).await;
         assert!(calls.try_recv().is_err());
         serving.abort();
         upstream.abort();
         fixture.close().await;
+    }
+}
+
+fn api_path<'a>(bases: &Value, path: &'a str) -> &'a str {
+    if bases["api"].is_null() {
+        match path {
+            "/v1/discovery" => "/api/v1/discovery",
+            "/v1/skill" => "/api/v1/skill",
+            _ => path,
+        }
+    } else {
+        path
+    }
+}
+
+async fn assert_preview_absent(
+    bases: &Value,
+    path: &str,
+    call: &impl AsyncFn(&str, &str, &str, Option<&str>, Value) -> Reply,
+) {
+    if let Some(previews) = bases["previews"].as_str() {
+        let host = Url::parse(previews).unwrap().authority().to_owned();
+        assert_eq!(call("GET", path, &host, None, Value::Null).await.0, 404);
     }
 }
 

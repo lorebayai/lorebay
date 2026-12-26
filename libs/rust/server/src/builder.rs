@@ -83,8 +83,9 @@ use crate::release_gates::released;
 use crate::router::Routers;
 use crate::server_admins;
 use crate::{
-    AllowlistAction, AppState, HostRoute, MigrationRefusal, OrgDirectory, OssMigrator,
-    ServerCommand, ServerConfig, ServerError, ServerListeners, catalogs, default_org_directory,
+    AllowlistAction, AppState, HostExtension, HostRoute, MigrationRefusal, OrgDirectory,
+    OssMigrator, ServerCommand, ServerConfig, ServerError, ServerListeners, catalogs,
+    default_org_directory,
 };
 use crate::{discovery, server_setting};
 
@@ -101,6 +102,7 @@ pub struct ServerBuilder {
     users_file_accounts: Option<Arc<dyn UsersFileAccountMap>>,
     consumers: Vec<Arc<dyn ChangeConsumer>>,
     edition: String,
+    extensions: Vec<HostExtension>,
     jobs: Vec<Arc<dyn Job>>,
     initialize: Option<Initializer>,
     library_hook: Option<LibraryHook>,
@@ -155,6 +157,7 @@ impl Server {
             users_file_accounts: None,
             consumers: Vec::new(),
             edition: DEFAULT_EDITION.to_owned(),
+            extensions: Vec::new(),
             jobs: Vec::new(),
             initialize: None,
             library_hook: None,
@@ -271,6 +274,12 @@ impl ServerBuilder {
     /// Sets the display label discovery answers as `edition`; `self-hosted` unless set.
     pub fn edition(mut self, edition: impl Into<String>) -> Self {
         self.edition = edition.into();
+        self
+    }
+
+    /// Adds the host's extensions to discovery and the rendered agent skill.
+    pub fn extensions(mut self, extensions: Vec<HostExtension>) -> Self {
+        self.extensions = extensions;
         self
     }
 
@@ -692,6 +701,7 @@ impl ServerBuilder {
         let (answer, skill) = discovery::build(
             &self.parts,
             &self.routes,
+            &self.extensions,
             surfaces,
             &self.edition,
             &self.config,

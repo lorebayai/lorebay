@@ -11,13 +11,14 @@ use serde_json::json;
 
 use crate::capabilities;
 use crate::skill::{self, SkillDocument, get_skill};
-use crate::{AppState, HostRoute, ServerConfig};
+use crate::{AppState, HostExtension, HostRoute, ServerConfig};
 
 pub(crate) const DISCOVERY_PATH: &str = "/v1/discovery";
 
 pub(crate) fn build(
     parts: &Parts,
     routes: &[HostRoute],
+    extensions: &[HostExtension],
     surfaces: &[Surface],
     edition: &str,
     config: &ServerConfig,
@@ -30,6 +31,19 @@ pub(crate) fn build(
         } else {
             Vec::new()
         };
+    let released_extensions: Vec<_> = extensions
+        .iter()
+        .filter(|ext| ext.surface.is_none_or(|surface| released.contains(surface)))
+        .map(|ext| {
+            json!({
+                "name": ext.name,
+                "description": ext.description,
+                "surface": ext.surface.map(|surface| surface.0),
+                "tools": [],
+                "commands": [],
+            })
+        })
+        .collect();
     let answer = json!({
         "edition":edition,
         "bases":{
@@ -40,7 +54,7 @@ pub(crate) fn build(
         },
         "surfaces":surfaces.iter().map(|surface| surface.0).collect::<Vec<_>>(),
         "capabilities":capabilities::read(parts, routes, &released)?,
-        "extensions":[],
+        "extensions":released_extensions,
         "commands":commands,
         "help_email":config.help_email,
         "default_language":config.default_language,
