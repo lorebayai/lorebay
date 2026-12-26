@@ -1,15 +1,15 @@
 use lorebay_core::{
-    AskApproval, AskQuestion, AskedRequest, Caller, NewSpace, PageOptions, PersonRequestFilters,
-    PersonRequestSource, PersonRequestStatus, RequestDecline, ReviewerRef, SpaceRole,
-    SpaceVisibility, TaskEnding, TaskFinishInput, TaskResultDraft, TaskResultInput, ask_approval,
-    ask_question, create_space_as_owner, decline_request, finish_task, list_person_requests,
-    submit_person_request,
+    AskApproval, AskQuestion, AskedRequest, Caller, NewSpace, PageOptions, PersonRequestContent,
+    PersonRequestFilters, PersonRequestSource, PersonRequestStatus, RequestDecline, ReviewerRef,
+    SpaceRole, SpaceVisibility, TaskEnding, TaskFinishInput, TaskResultDraft, TaskResultInput,
+    ask_approval, ask_question, create_space_as_owner, decline_request, finish_task,
+    list_person_requests, submit_person_request,
 };
 use serde_json::json;
 
 use super::knowledge_proposals::assert_requests_found;
 use super::questions::question;
-use super::writes::{create, member, person};
+use super::writes::{member, new_entry, person};
 use crate::helpers::{Fixture, SPACE, new_task, target, with_postgres, with_sqlite};
 use crate::isolation::other_tenant;
 
@@ -140,7 +140,10 @@ async fn assert_word_isolation(f: &Fixture) -> anyhow::Result<()> {
                 w,
                 &f.person,
                 PersonRequestSource::Space(&other.slug),
-                create("Hiddenword")?,
+                PersonRequestContent::Create {
+                    entry: new_entry("Hiddenword")?,
+                    rationale: None,
+                },
             )
             .await
         })
