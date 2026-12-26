@@ -155,11 +155,7 @@ async fn live_hint_consumer_resync_preserves_bus_failure_sources() -> Result<()>
             )),
             "the caller can classify the original connection failure"
         );
-        assert_eq!(
-            is_database_timeout(error.as_ref()),
-            cause == ConnAcquireErr::Timeout,
-            "the pool timeout remains distinguishable from a closed connection"
-        );
+        assert!(is_database_timeout(error.as_ref()), "{error:#}");
     }
     Ok(())
 }

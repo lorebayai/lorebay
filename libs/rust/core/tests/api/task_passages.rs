@@ -364,10 +364,9 @@ async fn task_reads_omit_files_and_passages_refused_by_host() {
             .await
             .unwrap();
         let mut denied = f.state.clone();
-        let space = helpers::space_uuid(&f.state, &f.person, SPACE)
-            .await
-            .to_string();
-        assert_task_file_visibility(f, &f.state, &task, true).await;
+        let space = helpers::space_uuid(&f.state, &f.person, SPACE).await;
+        let space = space.to_string();
+        assert_task_files(f, &f.state, &task, true).await;
         for target in [file.file_id.clone(), space] {
             denied = f.state_with(Gates {
                 caller_policy: Some(Arc::new(RefuseReadTarget {
@@ -377,7 +376,7 @@ async fn task_reads_omit_files_and_passages_refused_by_host() {
                 })),
                 ..Gates::default()
             });
-            assert_task_file_visibility(f, &denied, &task, false).await;
+            assert_task_files(f, &denied, &task, false).await;
         }
         helpers::delete(&f.state, &f.person, target(&task), &file.key)
             .await
@@ -393,27 +392,17 @@ async fn task_reads_omit_files_and_passages_refused_by_host() {
     .await;
 }
 
-#[expect(
-    clippy::unwrap_used,
-    reason = "scenario assertions require successful task reads"
-)]
-async fn assert_task_file_visibility(
-    f: &Fixture,
-    state: &LibraryState,
-    task: &CreatedTask,
-    visible: bool,
-) {
+#[expect(clippy::unwrap_used, reason = "task reads must succeed")]
+async fn assert_task_files(f: &Fixture, state: &LibraryState, task: &CreatedTask, visible: bool) {
     let (caller, key) = (&f.person, &task.key);
     let include = Some(TaskInclude::Results(page()));
     let read = read_task(state, caller, SPACE, key, include).await.unwrap();
     assert_eq!(!read.files.is_empty(), visible);
-    let versions = read_task_results(state, &f.person, SPACE, &task.key, page())
-        .await
-        .unwrap();
+    let versions = read_task_results(state, caller, SPACE, key, page()).await;
+    let versions = versions.unwrap();
     let history_page = HistoryPageInput::builder().build();
-    let history = read_task_history(state, caller, target(task), history_page)
-        .await
-        .unwrap();
+    let history = read_task_history(state, caller, target(task), history_page).await;
+    let history = history.unwrap();
     let included = &read.results.as_ref().unwrap().items;
     let snapshots = history.items.iter().filter_map(|cp| cp.result.as_ref());
     assert!(snapshots.clone().next().is_some());
