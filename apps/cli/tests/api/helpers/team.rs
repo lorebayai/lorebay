@@ -36,7 +36,7 @@ pub fn assert_space_member(output: &Output, mode: &str, role: &str) {
         let person_id = actual
             .as_object_mut()
             .and_then(|map| map.remove("person_id"))
-            .expect("person_id");
+            .unwrap();
         assert!(
             person_id
                 .as_str()
