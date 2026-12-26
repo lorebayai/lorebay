@@ -77,6 +77,7 @@ import type { ShelfGoalRecord } from "../tasks-board/shelves";
 import { TasksBoardView } from "../tasks-board/tasks-board-view";
 import {
   isWaitingOnReader,
+  isTaskStatus,
   oldestWait,
   singleQueueReviews,
   statusWord,
@@ -399,84 +400,164 @@ export function taskFilterLabel(t: Translate, key: FilterKey) {
 }
 
 const waiterIdPrefix = "waiting:";
-const waiterLabelPrefix = "waiting-label:";
-const legacyWaitingPrefix = "waiting-task:";
+const waitRequestPrefix = "waiting-request:";
+
+type Wait = {
+  task: Task;
+  pair: string;
+  recipient?: string;
+  revision: number;
+  value: string;
+};
+
+type WaitingFilters = {
+  tasks: readonly Task[];
+  readerId?: string;
+  requests: ReadonlyMap<string, Wait>;
+  byTask: ReadonlyMap<string, string>;
+  active: ReadonlySet<string>;
+  labels: ReadonlyMap<string, string>;
+  aliases: ReadonlyMap<string, string>;
+  recipients: ReadonlyMap<string, string>;
+};
 
 function waitingFilters(
   tasks: readonly Task[],
-  reader?: string,
   readerId?: string,
-) {
-  const idsByLabel = new Map<string, Set<string>>();
-  if (reader && readerId) idsByLabel.set(reader, new Set([readerId]));
-  for (const { waiter, waiterId } of tasks) {
-    if (!waiter || !waiterId) continue;
-    const ids = idsByLabel.get(waiter) ?? new Set<string>();
-    ids.add(waiterId);
-    idsByLabel.set(waiter, ids);
-  }
-  const byTask = new Map<string, string>();
-  const byRequest = new Map<string, string>();
-  const byLabel = new Map<string, string>();
-  const labels = new Map<string, string>();
+  previous?: WaitingFilters,
+): WaitingFilters {
+  const groups = new Map<string, Wait[]>();
+  const introductions = new Map<string, Set<string>>();
   for (const task of tasks) {
     if (task.status !== "waiting") continue;
-    const ids = task.waiter ? idsByLabel.get(task.waiter) : undefined;
-    const id = task.waiterId ?? (ids?.size === 1 ? [...ids][0] : undefined);
-    const value = id
-      ? waiterIdPrefix + id
-      : task.waiter
-        ? waiterLabelPrefix + encodeURIComponent(task.waiter)
-        : undefined;
-    if (!value) continue;
-    byTask.set(task.id, value);
-    if (task.waiter) {
-      labels.set(value, task.waiter);
-      if (!task.waiterId)
-        byLabel.set(waiterLabelPrefix + encodeURIComponent(task.waiter), value);
-    }
-    // Old request selections carry no recipient, so a transfer cannot vouch for them.
-    if (task.requestAssignment || task.passedOn) continue;
     const request = task.requests?.find(({ blocking }) => blocking !== false);
-    byRequest.set(
-      `${encodeURIComponent(task.id)}:${encodeURIComponent(request?.id ?? "")}`,
-      value,
+    const pair = viewStateKey(task.id, request?.id);
+    const prior =
+      previous?.readerId === readerId
+        ? previous?.requests.get(pair)
+        : undefined;
+    const confirmed =
+      task.waiterId ??
+      (request?.forReader && !task.requestAssignment && !task.passedOn
+        ? readerId
+        : undefined);
+    const same =
+      prior &&
+      prior.task.requestAssignment === task.requestAssignment &&
+      prior.task.passedOn === task.passedOn &&
+      ((confirmed && confirmed === prior.recipient) ||
+        (task.waiter === prior.task.waiter &&
+          (!confirmed || !prior.recipient) &&
+          !(
+            request?.forReader === false &&
+            readerId &&
+            prior.recipient === readerId
+          )));
+    const recipient =
+      confirmed ?? (same && request ? prior.recipient : undefined);
+    if (!recipient && !task.waiter) continue;
+    const continuous = same && (!prior.recipient || recipient);
+    const group = recipient
+      ? waiterIdPrefix + recipient
+      : viewStateKey(task.waiter);
+    const revision = prior ? prior.revision + Number(!continuous) : 0;
+    const value = continuous
+      ? prior.value
+      : waitRequestPrefix + viewStateKey(pair, revision);
+    const members = groups.get(group) ?? [];
+    members.push({ task, pair, recipient, revision, value });
+    groups.set(group, members);
+    const destinations = introductions.get(value) ?? new Set<string>();
+    destinations.add(group);
+    introductions.set(value, destinations);
+  }
+  const requests = new Map<string, Wait>();
+  const byTask = new Map<string, string>();
+  const labels = new Map<string, string>();
+  const aliases = new Map<string, string>();
+  const recipients = new Map<string, string>();
+  for (const [group, members] of groups) {
+    const compatible = members.filter(
+      ({ value }) => introductions.get(value)?.size === 1,
     );
+    const confirmedGroup = group.startsWith(waiterIdPrefix);
+    const established = confirmedGroup
+      ? previous?.aliases.get(group)
+      : undefined;
+    const surviving = compatible.filter(
+      (member) => previous?.requests.get(member.pair)?.value === member.value,
+    );
+    // A request-backed option keeps its checkbox when that request gains a recipient ID.
+    const requestOptions = surviving.filter((member) =>
+      member.value.startsWith(waitRequestPrefix),
+    );
+    const value =
+      requestOptions.find(({ value }) => value === established)?.value ??
+      requestOptions[0]?.value ??
+      surviving[0]?.value ??
+      (confirmedGroup
+        ? group
+        : waitRequestPrefix +
+          viewStateKey(
+            ...members
+              .map(({ pair, revision }) => viewStateKey(pair, revision))
+              .sort(),
+          ));
+    if (confirmedGroup) {
+      aliases.set(group, value);
+      recipients.set(value, group);
+    }
+    for (const member of compatible) aliases.set(member.value, value);
+    for (const member of members) {
+      requests.set(member.pair, { ...member, value });
+      byTask.set(member.task.id, value);
+      if (member.task.waiter) labels.set(value, member.task.waiter);
+    }
   }
   return {
+    tasks,
+    readerId,
+    requests,
     byTask,
-    byRequest,
-    byLabel,
+    active: new Set(byTask.values()),
     labels,
-    available: new Set(byTask.values()),
+    aliases,
+    recipients,
   };
 }
 
-type WaitingFilters = ReturnType<typeof waitingFilters>;
+function waitingAddress(filters: FilterSelections, waiting: WaitingFilters) {
+  return filters.status
+    ? {
+        ...filters,
+        status: [
+          ...new Set(
+            filters.status.map(
+              (value) => waiting.recipients.get(value) ?? value,
+            ),
+          ),
+        ],
+      }
+    : filters;
+}
 
 function reconcileWaitingFilters(
   filters: FilterSelections,
   waiting: WaitingFilters,
+  restore = false,
 ) {
   const { status } = filters;
   if (!status?.length) return filters;
   const current = [
     ...new Set(
       status.flatMap((value) => {
-        if (value.startsWith(legacyWaitingPrefix)) {
-          const matches = new Set(
-            value
-              .slice(legacyWaitingPrefix.length)
-              .split(",")
-              .flatMap((key) => waiting.byRequest.get(key) ?? []),
-          );
-          return matches.size === 1 ? [...matches] : [];
-        }
-        if (value.startsWith(waiterLabelPrefix))
-          return waiting.byLabel.get(value) ?? [];
-        if (value.startsWith(waiterIdPrefix))
-          return waiting.available.has(value) ? [value] : [];
-        return [value];
+        if (waiting.active.has(value)) return [value];
+        if (
+          value.startsWith(waiterIdPrefix) ||
+          value.startsWith(waitRequestPrefix)
+        )
+          return (restore ? waiting.aliases.get(value) : undefined) ?? [];
+        return value;
       }),
     ),
   ];
@@ -589,7 +670,7 @@ function normalizedFilters(
     ...new Set(filters.group?.flatMap((value) => groupCode(value) ?? [])),
   ];
   const selected: Record<string, readonly string[]> = {
-    ...(waiting ? reconcileWaitingFilters(filters, waiting) : filters),
+    ...(waiting ? reconcileWaitingFilters(filters, waiting, true) : filters),
     ...(filters.group ? { group } : {}),
   };
 
@@ -603,7 +684,13 @@ function normalizedFilters(
             const code = filterValue(task, key, waiting);
             return code && statusWord(task) === value ? [code] : [];
           });
-          return codes.length ? codes : [value];
+          if (codes.length) return codes;
+          return waiting &&
+            key === "status" &&
+            !waiting.active.has(value) &&
+            !isTaskStatus(value)
+            ? []
+            : [value];
         }),
       ),
     ];
@@ -650,9 +737,24 @@ export function orderedTasks(
   reader: string,
   readerId?: string,
 ) {
-  const search = address.query;
-  const waiting = waitingFilters(tasks, reader, readerId);
-  const filters = normalizedFilters(address.filters, tasks, waiting);
+  const waiting = waitingFilters(tasks, readerId);
+  return sortTasks(
+    tasks,
+    { ...address, filters: normalizedFilters(address.filters, tasks, waiting) },
+    reader,
+    readerId,
+    waiting,
+  );
+}
+
+function sortTasks(
+  tasks: readonly Task[],
+  address: Pick<TasksListAddress, "filters" | "query" | "sort">,
+  reader: string,
+  readerId: string | undefined,
+  waiting: WaitingFilters,
+) {
+  const { filters, query: search } = address;
   const goalKeys = goalFilterKeys(tasks);
   return tasks
     .filter((task) => matches(task, filters, search, goalKeys, waiting))
@@ -887,27 +989,50 @@ function ScopedTasksList(props: TasksListViewProps) {
     renderRecord,
     renderRecordFooter,
     renderRecordActions,
-    onAddress,
+    onAddress: publishAddress,
     onOpen,
     onAcceptBatch,
     onChanges,
     onRetry,
     onBack,
   } = props;
-  const waiting = waitingFilters(tasks, reader, readerId);
-  const current = served
-    ? props.address.filters
-    : reconcileWaitingFilters(props.address.filters, waiting);
-  const address = {
-    ...props.address,
-    filters: normalizedFilters(current, tasks, served ? undefined : waiting),
-  };
+  const [snapshot, setSnapshot] = useState(() =>
+    waitingFilters(tasks, readerId),
+  );
+  const waiting =
+    snapshot.tasks === tasks && snapshot.readerId === readerId
+      ? snapshot
+      : waitingFilters(tasks, readerId, snapshot);
+  if (waiting !== snapshot) setSnapshot(waiting);
+  const filters = normalizedFilters(
+    props.address.filters,
+    tasks,
+    served ? undefined : waiting,
+  );
+  const address = { ...props.address, filters };
   const [recentWaiters] = useState(() => new Map<string, string>());
+  function onAddress(next: TasksListAddress) {
+    publishAddress(
+      served
+        ? next
+        : { ...next, filters: waitingAddress(next.filters, waiting) },
+    );
+  }
   useEffect(() => {
     for (const [value, name] of waiting.labels) recentWaiters.set(value, name);
-    if (state === "ready" && current !== props.address.filters)
-      onAddress({ ...props.address, filters: current });
-  }, [current, onAddress, props.address, recentWaiters, state, waiting]);
+    if (served || state !== "ready") return;
+    const current = waitingAddress(filters, waiting);
+    if (!sameFilters(current, props.address.filters))
+      publishAddress({ ...props.address, filters: current });
+  }, [
+    filters,
+    props.address,
+    publishAddress,
+    recentWaiters,
+    served,
+    state,
+    waiting,
+  ]);
   const t = useTranslations();
   const format = useFormats();
   const sidePanel = props.presentation === "side-panel";
@@ -1025,7 +1150,7 @@ function ScopedTasksList(props: TasksListViewProps) {
     ? group
       ? tasks.filter((task) => task.group === group)
       : tasks
-    : orderedTasks(tasks, address, reader, readerId);
+    : sortTasks(tasks, address, reader, readerId, waiting);
   const folded = ordered.filter(({ key }) => foldedResults.includes(key));
   const under = subtaskRows(
     ordered.filter(({ key }) => !foldedResults.includes(key)),
@@ -1169,7 +1294,7 @@ function ScopedTasksList(props: TasksListViewProps) {
                   ...options,
                   ...(draft.status ?? []).flatMap((value) => {
                     const name = recentWaiters.get(value);
-                    return name && !waiting.available.has(value)
+                    return name && !waiting.active.has(value)
                       ? [
                           {
                             value,
