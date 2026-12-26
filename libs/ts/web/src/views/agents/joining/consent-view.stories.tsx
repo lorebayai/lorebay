@@ -275,10 +275,12 @@ export const WorstCasePhone: Story = {
 export const ChooseTheOrg: Story = {
   ...story("choose-org"),
   name: "Choose the org",
+  tags: ["rtl"],
 };
 export const ChooseTheOrgPhone: Story = {
   ...story("choose-org", true),
   name: "Choose the org on a phone",
+  tags: ["rtl"],
 };
 
 function withoutScript(
@@ -290,12 +292,21 @@ function withoutScript(
       tool={consentTools.ledger}
       org={picked && { ...picked, initial: picked.letter }}
       request={consentFixture.connect}
-      namespacePick={{
-        options: consentNamespaces,
-        value: picked?.id ?? "",
-        onChange: action("Choose namespace"),
-        review: true,
-      }}
+      namespacePick={
+        picked
+          ? undefined
+          : {
+              options: consentNamespaces,
+              value: "",
+              onChange: action("Choose namespace"),
+              review: true,
+            }
+      }
+      changeNamespaceHref={
+        picked
+          ? "?id=agents-joining--choose-without-script&viewMode=story"
+          : undefined
+      }
       myAgents
       posting={{
         kind: "choose",
@@ -329,6 +340,12 @@ export const ReviewWithoutScript: Story = {
   ...story("default"),
   name: "Review permissions without script",
   render: withoutScript(consentNamespaces[0]),
+  play: async ({ canvas }) => {
+    await expect(
+      canvas.getByRole("link", { name: "Change organization" }),
+    ).toBeVisible();
+    await expect(canvas.queryByRole("combobox")).toBeNull();
+  },
 };
 export const ReviewWithoutScriptPhone: Story = {
   ...ReviewWithoutScript,

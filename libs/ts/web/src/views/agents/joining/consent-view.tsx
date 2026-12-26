@@ -105,6 +105,7 @@ type ConsentPrompt = {
   state: "prompt";
   tool: ConsentTool;
   org?: ConsentOrg;
+  changeNamespaceHref?: string;
   namespacePick?: {
     options: readonly OrgOption[];
     value: string;
@@ -463,7 +464,6 @@ function NamespaceReview({
         id={id}
         name="namespace"
         defaultValue={pick.value}
-        onPicked={pick.onChange}
         disabled={disabled}
         required
       >
@@ -473,7 +473,7 @@ function NamespaceReview({
         {pick.options.map((option) => (
           <option key={option.id} value={option.id}>
             {isolate(option.name)}
-            {option.address && ` (${isolate(option.address)})`}
+            {option.address && ` (\u2066${option.address}\u2069)`}
           </option>
         ))}
       </NativeSelect>
@@ -687,6 +687,7 @@ function Permissions({
 function Prompt({
   tool,
   org,
+  changeNamespaceHref,
   namespacePick,
   request,
   posting,
@@ -850,6 +851,13 @@ function Prompt({
           native={nativeForm !== undefined}
           defaultDetailsOpen={defaultDetailsOpen}
         >
+          {changeNamespaceHref && (
+            <FocusedPageLead>
+              <Link variant="inline" href={changeNamespaceHref}>
+                {t("web.accountAccess.consent.prompt.changeNamespace")}
+              </Link>
+            </FocusedPageLead>
+          )}
           {posting && (
             <PostingOptions
               posting={posting}

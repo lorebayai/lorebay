@@ -66,7 +66,11 @@ export function OrgPick({
                 value={option.id}
                 label={option.name}
                 disabled={option.disabled}
-                description={option.address ?? option.description}
+                description={
+                  option.address
+                    ? `\u2066${option.address}\u2069`
+                    : option.description
+                }
               >
                 <span className={styles.option}>
                   <Tile letter={option.letter} tone={option.tone} size="sm" />
