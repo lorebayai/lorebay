@@ -2,6 +2,7 @@ import type { RegistryAgentActivity } from "@lorebay/ui/agent-registry";
 import { matchesFoldedText, type Formats } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
 import type { StatusLabelValue } from "@lorebay/ui/status-label";
+import type { AgentStatusTask } from "../my-agents/model";
 
 const statusLabels = {
   waiting_on_you: {
@@ -46,7 +47,11 @@ export type RegistryAgentRecord = {
   disconnected: RegistryDisconnection | null;
 };
 
-export type RegistryStatusDetail = { who?: string; since?: string | number };
+export type RegistryStatusDetail = {
+  who?: string;
+  since?: string | number;
+  blockingTask?: AgentStatusTask;
+};
 export type RegistryFilters = Partial<
   Record<"sponsor" | "vendor" | "space" | "status" | "connection", string>
 >;

@@ -12,7 +12,7 @@ import {
   getPersonRequest,
   type PersonRequestDetail,
 } from "../../api/requests";
-import { readTask, type TaskDetail } from "../../api/tasks";
+import { readTask, readTaskById, type TaskDetail } from "../../api/tasks";
 import { call } from "../../server/caller";
 import {
   emptyAgentPageFacts,
@@ -271,8 +271,9 @@ export async function readAgentPageFacts(
     missingActors.delete(id);
   }
 
-  const [{ taskTitles, taskDetails }] = await Promise.all([
+  const [{ taskTitles, taskDetails }, failedTasks] = await Promise.all([
     readAgentTasks(namespaceSlug, items),
+    requests ? readFailedTasks(namespaceSlug, items) : {},
     (async () => {
       if (!waitingAgentIds.size) return;
       try {
@@ -408,10 +409,37 @@ export async function readAgentPageFacts(
 
   return {
     taskTitles,
+    failedTasks,
     waitingQuestions,
     waitingRequests,
     actorNames,
   };
+}
+
+async function readFailedTasks(
+  namespace: string,
+  items: readonly ListedAgent[],
+): Promise<AgentPageFacts["failedTasks"]> {
+  const tasks = items.flatMap((item) =>
+    !item.disconnected && item.status === "failed" && item.status_task
+      ? [item.status_task]
+      : [],
+  );
+  const details = await runBounded(tasks, 6, async (task) => {
+    try {
+      const detail = await call(readTaskById, {
+        namespace,
+        task: task.task_id,
+      });
+      return [
+        task.task_id,
+        { title: detail.title, reason: detail.failure?.reason ?? undefined },
+      ] as const;
+    } catch {
+      return undefined;
+    }
+  });
+  return Object.fromEntries(details.filter((detail) => detail !== undefined));
 }
 
 /** Counts agents disconnected in the last 30 days, reusing the unfiltered first page when complete. */

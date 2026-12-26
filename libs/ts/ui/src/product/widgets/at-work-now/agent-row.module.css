@@ -123,6 +123,28 @@ button.agentRow {
   outline-offset: -2px;
 }
 
+.agentRow[data-linked-status] {
+  position: relative;
+}
+
+.rowOpener {
+  position: absolute;
+  inset: 0;
+  border: 0;
+  outline-offset: -2px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.agentRow[data-linked-status] .rosterMark {
+  z-index: 1;
+  justify-self: start;
+}
+
+.agentRow[data-linked-status] .rosterMark bdi {
+  white-space: nowrap;
+}
+
 .agentRow[data-selected],
 .splitRow[data-selected] {
   /* The tile's own tint is the selection's, so it lifts off a picked row. */

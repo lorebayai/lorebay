@@ -241,6 +241,10 @@
   grid-column: 1 / -1;
 }
 
+.failedRecovery > div {
+  overflow-wrap: anywhere;
+}
+
 .pluginHint {
   display: grid;
   justify-items: start;

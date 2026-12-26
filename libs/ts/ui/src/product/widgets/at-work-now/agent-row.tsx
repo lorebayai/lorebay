@@ -1,6 +1,6 @@
 import { useTranslations } from "#translator";
 import { ChevronRight } from "lucide-react";
-import type { CSSProperties, ReactNode } from "react";
+import { useId, type CSSProperties, type ReactNode } from "react";
 import type { BarSeriesPoint } from "../../../patterns/bar-series";
 import { useFormats } from "../../../format";
 import { Icon } from "../../../icon";
@@ -56,7 +56,7 @@ export function AgentStatus({
   tone = "neutral",
   variant = "roster",
 }: {
-  label: string;
+  label: ReactNode;
   tone?: AgentStatusTone;
   variant?: "roster" | "home";
 }) {
@@ -119,12 +119,14 @@ type AgentRowProps = {
       openerId?: string;
       onDetails?: (trigger: HTMLElement) => void;
       action?: ReactNode;
+      linkedStatus?: ReactNode;
     }
 );
 
 export function AgentRow(props: AgentRowProps) {
   const t = useTranslations();
   const { agent, status, onOpen, variant } = props;
+  const nameId = useId();
   const name = <strong dir="auto">{agent.name}</strong>;
   const faceSize = variant === "work-summary" ? "home" : variant;
   const statusLabel = status && <AgentStatus {...status} variant={faceSize} />;
@@ -196,12 +198,13 @@ export function AgentRow(props: AgentRowProps) {
     openerId,
     onDetails,
     action,
+    linkedStatus,
   } = props;
   const body = (
     <>
       <span className={styles.rosterFace}>{face}</span>
       <span className={styles.agentTitle}>
-        {name}
+        {linkedStatus ? <span id={nameId}>{name}</span> : name}
         {sponsor && (
           <span className={styles.attribution}>
             {t.rich("ui.widgets.atWorkNow.forSponsor", {
@@ -211,7 +214,9 @@ export function AgentRow(props: AgentRowProps) {
           </span>
         )}
       </span>
-      {statusLabel && <span className={styles.rosterMark}>{statusLabel}</span>}
+      {(linkedStatus || statusLabel) && (
+        <span className={styles.rosterMark}>{linkedStatus ?? statusLabel}</span>
+      )}
       {line && (
         <span className={styles.rosterLine} title={line}>
           {line}
@@ -245,25 +250,36 @@ export function AgentRow(props: AgentRowProps) {
     );
   }
 
+  const opener = {
+    type: "button" as const,
+    id: openerId,
+    "aria-description":
+      vendor && !harnessNamedBy(agent.name, agent.harness ?? vendor)
+        ? vendor
+        : undefined,
+    "aria-expanded": requestOpen ?? selected ?? false,
+    onClick: onOpen,
+  };
+
   return (
     <div
       className={onDetails ? styles.splitRow : undefined}
       data-selected={(onDetails && selected) || undefined}
     >
-      <button
-        type="button"
-        id={openerId}
-        {...attributes}
-        aria-description={
-          vendor && !harnessNamedBy(agent.name, agent.harness ?? vendor)
-            ? vendor
-            : undefined
-        }
-        aria-expanded={requestOpen ?? selected ?? false}
-        onClick={onOpen}
-      >
-        {body}
-      </button>
+      {linkedStatus ? (
+        <div {...attributes} data-linked-status>
+          {body}
+          <button
+            {...opener}
+            className={styles.rowOpener}
+            aria-labelledby={nameId}
+          />
+        </div>
+      ) : (
+        <button {...attributes} {...opener}>
+          {body}
+        </button>
+      )}
       {onDetails && (
         <IconButton
           className={styles.details}
