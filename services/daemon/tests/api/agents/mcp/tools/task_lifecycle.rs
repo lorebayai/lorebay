@@ -464,14 +464,14 @@ fn assert_ending_record(task: &Value, state: &str) {
             assert_eq!(
                 task["failure"],
                 json!({
-                        "reason": "Work stopped",
-                        "source": "agent",
-                "reason_code": null,
-                "reason_values": null,
-                        "tried": Value::Null,
-                        "needs": Value::Null,
-                        "next": Value::Null
-                    })
+                    "reason": "Work stopped",
+                    "source": "agent",
+                    "reason_code": null,
+                    "reason_values": null,
+                    "tried": Value::Null,
+                    "needs": Value::Null,
+                    "next": Value::Null
+                })
             );
             assert!(task["result"].is_null());
             assert_eq!(task["result_version"], 0);
