@@ -1,3 +1,6 @@
+import { useTranslations } from "#translator";
+import { useFormats } from "@lorebay/ui/format";
+import type { Translate } from "@lorebay/ui/messages";
 import { Button } from "@lorebay/ui/button";
 import { Icon } from "@lorebay/ui/icon";
 import {
@@ -18,12 +21,17 @@ import { useId, useState } from "react";
 import type { ResultChoice, TaskView } from "./use-task";
 import css from "./version-switcher.module.css";
 
-export function resultChoices(view: TaskView): readonly ResultChoice[] {
+export function resultChoices(
+  view: TaskView,
+  t?: Translate,
+): readonly ResultChoice[] {
   return (
     view.resultChoices ??
     view.resultVersions?.map((version) => ({
       key: `saved:${String(version)}`,
-      label: `Version ${String(version)}`,
+      label: t
+        ? t("web.tasks.taskPage.versionLabel", { version })
+        : `Version ${String(version)}`,
       version,
       attempt: version,
       kind: "saved" as const,
@@ -44,10 +52,10 @@ function activeChoice(
   return choices.find((choice) => choice.key === key) ?? choices[0];
 }
 
-function choiceTitle(choice: ResultChoice) {
+function choiceTitle(t: Translate, choice: ResultChoice) {
   return choice.kind === "current"
     ? choice.label
-    : `Version ${String(choice.version)}`;
+    : t("web.tasks.taskPage.versionLabel", { version: choice.version });
 }
 
 function formattedReview(words: string | undefined) {
@@ -55,15 +63,20 @@ function formattedReview(words: string | undefined) {
   return `${words.charAt(0).toUpperCase()}${words.slice(1)}`;
 }
 
-function choiceMeta(choice: ResultChoice) {
+function choiceMeta(
+  t: Translate,
+  format: ReturnType<typeof useFormats>,
+  choice: ResultChoice,
+) {
   if (choice.kind === "current") return undefined;
-  return [
-    `attempt ${String(choice.attempt)}`,
-    formattedReview(choice.review),
-    choice.date,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  return format.list(
+    [
+      t("web.tasks.taskPage.attemptLower", { attempt: choice.attempt }),
+      formattedReview(choice.review),
+      choice.date,
+    ].filter((part): part is string => Boolean(part)),
+    "dot",
+  );
 }
 
 function VersionRows({
@@ -77,10 +90,12 @@ function VersionRows({
   focusOrigin: "pointer" | "keyboard";
   onSelect: (choice: ResultChoice) => void;
 }) {
+  const t = useTranslations();
+  const format = useFormats();
   return (
     <ul className={css.rows}>
       {choices.map((choice) => {
-        const meta = choiceMeta(choice);
+        const meta = choiceMeta(t, format, choice);
         const active = choice.key === current;
         return (
           <li key={choice.key}>
@@ -94,7 +109,7 @@ function VersionRows({
               }}
             >
               <span className={css.rowWords}>
-                <strong>{choiceTitle(choice)}</strong>
+                <strong>{choiceTitle(t, choice)}</strong>
                 {meta && <span className={css.meta}>{meta}</span>}
               </span>
               {active && (
@@ -118,7 +133,8 @@ export function VersionSwitcher({
   view: TaskView;
   className?: string;
 }) {
-  const choices = resultChoices(view);
+  const t = useTranslations();
+  const choices = resultChoices(view, t);
   const current = activeChoice(view, choices);
   const [open, setOpen] = useState(false);
   const [focusOrigin, setFocusOrigin] = useState<"pointer" | "keyboard">(
@@ -140,6 +156,7 @@ export function VersionSwitcher({
   if (choices.length < 2 || !current) return null;
   const choose = (choice: ResultChoice) => {
     setOpen(false);
+    if (choice.key === current.key) return;
     view.chooseChoice(choice);
   };
   const trigger = (
@@ -157,7 +174,7 @@ export function VersionSwitcher({
         setFocusOrigin("keyboard");
       }}
     >
-      {choiceTitle(current)}
+      {choiceTitle(t, current)}
     </Button>
   );
   const sheet = view.phone && latest > 1 && comparable && (
@@ -169,7 +186,10 @@ export function VersionSwitcher({
         view.openCompare();
       }}
     >
-      Compare version {String(latest - 1)} and {String(latest)}
+      {t("web.tasks.taskPage.compareVersionsAction", {
+        older: latest - 1,
+        newer: latest,
+      })}
     </PhoneSheetAction>
   );
   return (
@@ -194,13 +214,13 @@ export function VersionSwitcher({
               setOpen(true);
             }}
           >
-            {choiceTitle(current)}
+            {choiceTitle(t, current)}
           </Button>
           <PhoneSheet open={open} onOpenChange={setOpen}>
             <PhoneSheetContent
               variant="question"
               size="resting"
-              title="Versions"
+              title={t("web.tasks.taskPage.versionsTitle")}
               onKeyDownCapture={() => {
                 setFocusOrigin("keyboard");
               }}
@@ -216,7 +236,9 @@ export function VersionSwitcher({
               />
               {view.version > 1 && comparable && (
                 <div className={css.switchRow}>
-                  <label htmlFor={switchId}>Show changes</label>
+                  <label htmlFor={switchId}>
+                    {t("web.tasks.taskPage.showChanges")}
+                  </label>
                   <Switch
                     id={switchId}
                     checked={view.readingMode === "changes"}
@@ -246,7 +268,9 @@ export function VersionSwitcher({
             }}
           >
             <VisuallyHidden>
-              <PopoverTitle>Versions</PopoverTitle>
+              <PopoverTitle>
+                {t("web.tasks.taskPage.versionsTitle")}
+              </PopoverTitle>
             </VisuallyHidden>
             <VersionRows
               choices={choices}
@@ -259,7 +283,7 @@ export function VersionSwitcher({
       )}
       <VisuallyHidden role="status">
         {loadingVersion !== undefined &&
-          `Loading version ${String(loadingVersion)}`}
+          t("web.tasks.taskPage.loadingVersion", { version: loadingVersion })}
       </VisuallyHidden>
     </>
   );

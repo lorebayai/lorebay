@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import type { TaskResult } from "../../api/tasks";
 import type { TaskFilesRead } from "../handlers/task-results";
 import { readingFiles } from "./task-reading";
@@ -26,6 +27,7 @@ export function useTaskFiles(
   version: number | undefined,
   revision: unknown,
 ) {
+  const t = useTranslations();
   const { webBase, ...scope } = source;
   const url = new URL(`${webBase.replace(/\/+$/u, "")}/web/task-results`);
   url.search = new URLSearchParams({
@@ -35,7 +37,7 @@ export function useTaskFiles(
   }).toString();
   return useFreshRead(url.href, revision, async (signal) => {
     const response = await fetch(url, { signal, cache: "no-store" });
-    if (!response.ok) throw new Error("Couldn’t read task files.");
+    if (!response.ok) throw new Error(t("web.tasks.taskPage.readFilesFailed"));
     const { files, result } = (await response.json()) as TaskFilesRead;
     const texts = new Map<string, string>();
     const refused = new Map<string, number>();
@@ -61,9 +63,9 @@ export function useTaskFiles(
           ? [
               {
                 key: item.key,
-                name: "File",
+                name: t("web.tasks.taskPage.deletedFileName"),
                 role: item.role ?? "supporting",
-                tombstone: "File version deleted.",
+                tombstone: t("web.tasks.taskPage.fileVersionDeleted"),
               },
             ]
           : [];

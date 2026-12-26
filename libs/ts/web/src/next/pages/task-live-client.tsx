@@ -1,6 +1,7 @@
 "use client";
 
 import { useTranslations } from "#translator";
+import { formats } from "@lorebay/ui/format";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   useContext,
@@ -347,7 +348,8 @@ export function TaskLiveClient({
           : [],
       )[0]
     : undefined;
-  const settledBy = settled && decided(settled);
+  const settledBy =
+    settled && decided(settled, t("web.tasks.taskPage.liveResolved"), t);
   const request =
     current ??
     held ??
@@ -526,19 +528,22 @@ export function TaskLiveClient({
           closed
             ? {
                 id: request.id,
-                title: requestWording(request),
+                title: requestWording(request, t),
                 asker: requester(request, { name: live.agent }).name,
                 outcome:
                   settledBy &&
-                  [
-                    settledBy.mark,
-                    settled.resolution?.by?.id === reader
-                      ? "you"
-                      : settledBy.by,
-                    settledBy.answer,
-                  ]
-                    .filter(Boolean)
-                    .join(" · "),
+                  formats(clock.locale, clock.timeZone).list(
+                    [
+                      settledBy.mark,
+                      settled.resolution?.by?.id === reader
+                        ? t("web.tasks.taskPage.you")
+                        : settledBy.by
+                          ? `\u2068${settledBy.by}\u2069`
+                          : undefined,
+                      settledBy.answer,
+                    ].filter((part): part is string => Boolean(part)),
+                    "dot",
+                  ),
                 close,
               }
             : undefined

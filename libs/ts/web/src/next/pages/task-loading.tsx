@@ -1,6 +1,6 @@
 "use client";
 
-import { LoadingTask } from "../../views/spaces/tasks/task-page/edges";
+import { LoadingTask } from "../../views/spaces/tasks/task-page/task-loading";
 import { usePhone } from "./use-phone";
 
 export default function TaskLoading() {

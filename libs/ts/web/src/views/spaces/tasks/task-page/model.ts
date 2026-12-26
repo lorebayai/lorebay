@@ -187,6 +187,8 @@ export interface Fact {
   label: string;
   value: string;
   sub?: string;
+  refParts?: readonly string[];
+  subParts?: readonly string[];
   /** Keeps `sub` on the page's narrow side, where others are hidden. */
   keepSub?: boolean;
   href?: string;
@@ -284,6 +286,14 @@ export interface Scene {
   verdictRelayAttribution?: string;
   /** Standing verdict words formatted server-side (not quoted as free text). */
   verdictWords?: boolean;
+  verdictState?: "accepted" | "changes_requested" | "declined";
+  verdictVersion?: number;
+  verdictOwnParty?: boolean;
+  verdictDate?: string;
+  verdictTag?: string;
+  verdictDeclineCode?: "duplicate" | "not_needed" | "wrong_approach";
+  verdictDeclineReason?: string;
+  verdictDeclineOfKey?: string;
   facts: readonly Fact[];
   ask?: Ask;
   comments: number;
@@ -292,7 +302,9 @@ export interface Scene {
 /** The accept button's words; with one version there is none to tell apart. */
 export function acceptWords(t: Translate, version: number, named: boolean) {
   if (version <= 1) return t("web.tasks.looksGood");
-  return named ? `Accept version ${String(version)}` : "Accept result";
+  return named
+    ? t("web.tasks.taskReview.acceptVersion", { version })
+    : t("web.tasks.taskReview.acceptResult");
 }
 
 /** Heads a prompt the page offers, which nobody is waiting for. */
@@ -305,8 +317,7 @@ export function isUnrequestedDelivery(
 ) {
   return (
     scene.kind === "delivered" &&
-    scene.word === "Done" &&
-    (!scene.status || scene.status === "delivered") &&
+    (scene.status ? scene.status === "delivered" : scene.word === "Done") &&
     !scene.noReviewerReason
   );
 }
