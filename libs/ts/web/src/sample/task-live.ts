@@ -80,7 +80,16 @@ function record(
   actor = "Harbor",
   extras?: Partial<LiveRecord>,
 ): LiveRecord {
-  return { id, revision: 1, title, kind, actor, when: "Nov 24", ...extras };
+  return {
+    id,
+    key: id,
+    revision: 1,
+    title,
+    kind,
+    actor,
+    when: "Nov 24",
+    ...extras,
+  };
 }
 
 function fileRecord(file: LiveFile, version = file.version): LiveRecord {
@@ -102,6 +111,7 @@ const picked = record(
   "decision",
   "Harbor",
   {
+    key: undefined,
     detail:
       "The Crew plan sheet gives the user limits and which plans include phone support.",
     deadEnd: "Pricing page · It disagrees with the plan sheet.",
@@ -112,9 +122,7 @@ const picked = record(
 const checks = tested.map((item) =>
   record(item.id, item.title, "check", item.who ?? "Harbor", {
     when: item.when?.startsWith("Nov") ? item.when : "Nov 24",
-    detail: item.words
-      ? [item.words, item.evidence].filter(Boolean).join(" · ")
-      : "Harbor has not run this check.",
+    detail: item.evidence ?? undefined,
     mark: {
       passed: "Checked",
       claimed: "Claimed pass",

@@ -12,7 +12,7 @@ import {
   type TaskLiveRecord,
 } from "./model";
 import { recordAddress, type TaskPanelContext } from "./panel-context";
-import { PanelFrame } from "./panel-frame";
+import { PanelFrame, RecordRevision } from "./panel-frame";
 import { PersonLine } from "../goal-live-view/request-panel";
 import css from "./task-panel.module.css";
 
@@ -115,10 +115,7 @@ export function SuggestPanel({
       <div className={css.suggestReceipt}>
         <strong>{anchor.title}</strong>
         <span>
-          {t("web.outlines.task.revision", {
-            id: anchor.id,
-            revision: format.number(anchor.revision),
-          })}
+          <RecordRevision view={view} record={anchor} />
         </span>
       </div>
       {receipt ? (
