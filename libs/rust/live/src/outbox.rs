@@ -25,7 +25,7 @@ use crate::entity::live_outbox::{ActiveModel, Column, Entity, Model};
 /// The minimum age of rows recovered by the outbox job.
 pub const OUTBOX_AGE: Duration = Duration::from_secs(1);
 
-/// Drains outbox rows a stopped writer left, once a second, on every work process.
+/// Drains outbox rows a stopped writer left, at the configured cadence, on every work process.
 pub struct LiveOutboxJob {
     bus: Arc<dyn LiveBus>,
     check: Duration,

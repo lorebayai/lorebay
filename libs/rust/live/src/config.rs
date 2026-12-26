@@ -136,8 +136,8 @@ impl Default for Replay {
 }
 
 impl Config {
-    /// Checks the `live` section through `group` and builds the numbers. `write_time` is the
-    /// checked time a write's work may take, which `advanced.reload.after` must exceed.
+    /// Checks the `live` section through `group` and builds the numbers. `write_time` and
+    /// `event_poll` are the checked times that `advanced.reload.after` must exceed.
     pub fn check(
         &self,
         group: &mut Group<'_>,
