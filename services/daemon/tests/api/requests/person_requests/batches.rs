@@ -17,21 +17,11 @@ use super::helpers::{
     submit, submit_path, with_task,
 };
 
+const TASK_TITLE: &str = "Update the team handbook";
+
 #[tokio::test]
 async fn inbox_names_the_source_task_of_a_proposal_batch() {
-    let (server, owner) = setup().await;
-    let agent = authorize_for(&server, &owner, "Batch writer").await;
-    let title = "Update the team handbook";
-    let task = create_task(&server, &agent, "team", title).await;
-    let proposals = ["Onboarding", "Expenses"].map(|name| {
-        let mut proposal = creation(name);
-        proposal["rationale"] = json!("Update the handbook");
-        proposal
-    });
-    let proposal = with_task(json!({"proposals": proposals}), &task);
-    let submitted = request(&server, &agent, Method::POST, &submit_path(), proposal).await;
-    assert_eq!(submitted.status(), StatusCode::CREATED);
-
+    let (server, task, batch) = task_proposal_batch().await;
     let web = create_password_session_ok(&server, DEVICE_A).await;
     let page = web_page(
         &server,
@@ -41,16 +31,39 @@ async fn inbox_names_the_source_task_of_a_proposal_batch() {
     )
     .await;
     let row = &page["items"][0];
+    assert_eq!(row["id"], batch["requests"][0]["id"]);
     assert_eq!(row["target"], Value::Null);
     assert_eq!(row["task"]["task_id"], task["task_id"]);
-    assert_eq!(row["task"]["title"], title);
-    let id = row["id"].as_str().unwrap();
+    assert_eq!(row["task"]["title"], TASK_TITLE);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn inbox_detail_names_the_source_task_of_a_proposal_batch() {
+    let (server, _, batch) = task_proposal_batch().await;
+    let web = create_password_session_ok(&server, DEVICE_A).await;
+    let id = batch["requests"][0]["id"].as_str().unwrap();
     let detail_path = format!("{}/{id}", requests_path());
     let detail = web_page(&server, &web, &detail_path, &[("inbox", "true")]).await;
-    assert_eq!(detail["task"]["title"], title);
+    assert_eq!(detail["task"]["title"], TASK_TITLE);
     let regular = web_page(&server, &web, &detail_path, &[]).await;
     assert_eq!(regular["task"].get("title"), None);
     server.stop().await;
+}
+
+async fn task_proposal_batch() -> (Server, Value, Value) {
+    let (server, owner) = setup().await;
+    let agent = authorize_for(&server, &owner, "Batch writer").await;
+    let task = create_task(&server, &agent, "team", TASK_TITLE).await;
+    let proposals = ["Onboarding", "Expenses"].map(|name| {
+        let mut proposal = creation(name);
+        proposal["rationale"] = json!("Update the handbook");
+        proposal
+    });
+    let proposal = with_task(json!({"proposals": proposals}), &task);
+    let submitted = request(&server, &agent, Method::POST, &submit_path(), proposal).await;
+    assert_eq!(submitted.status(), StatusCode::CREATED);
+    (server, task, submitted.json().await.unwrap())
 }
 
 #[tokio::test]

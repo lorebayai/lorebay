@@ -14,11 +14,10 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use crate::helpers::{
-    DEVICE_A, REDIRECT_URI, Server, TEST_PASSWORD, TEST_USERNAME, assert_problem, authorize_for,
-    call, create_password_session_for, create_password_session_ok, create_space,
-    exchange_client_with, join_agent_in_space, list, list_page, list_response, login,
-    namespace_path, namespace_space_path, password_session, request, two_people, web_page,
-    web_response,
+    DEVICE_A, REDIRECT_URI, Server, TEST_USERNAME, assert_problem, authorize_for, call,
+    create_password_session_for, create_password_session_ok, create_space, exchange_client_with,
+    join_agent_in_space, list, list_page, list_response, login, namespace_path,
+    namespace_space_path, request, two_people, web_page, web_response,
 };
 use crate::idempotency::replay;
 use crate::knowledge::helpers::create as create_knowledge;
@@ -617,19 +616,9 @@ async fn inbox_view_isolates_second_account_and_second_tenant() {
     assert_eq!(visible["items"].as_array().unwrap().len(), 1);
     assert_eq!(visible["items"][0]["id"], asked["id"]);
 
-    let bob_resp = server
-        .create_session(
-            "127.0.0.1",
-            Some(DEVICE_A),
-            None,
-            password_session("bob", TEST_PASSWORD),
-        )
-        .await;
-    assert_eq!(bob_resp.status(), StatusCode::CREATED);
-    let bob_web: Value = bob_resp.json().await.unwrap();
+    let bob_web = create_password_session_for(&server, "bob", DEVICE_A).await;
     let bob_team = web_page(&server, &bob_web, &team_inbox, &[("view", "inbox")]).await;
     assert_eq!(bob_team["items"], json!([]));
-    assert_private_request_space_answers_not_found(&server, &alice, &bob_web, &team_inbox).await;
     assert_problem(
         web_response(
             &server,
@@ -645,16 +634,14 @@ async fn inbox_view_isolates_second_account_and_second_tenant() {
     server.stop().await;
 }
 
-async fn assert_private_request_space_answers_not_found(
-    server: &Server,
-    owner: &Value,
-    other: &Value,
-    inbox: &str,
-) {
+#[tokio::test]
+async fn inbox_and_waiting_hide_private_space_filters() {
+    let server = two_people().await;
+    let owner = server.tokens().await;
     let private = body(
         request(
-            server,
-            owner,
+            &server,
+            &owner,
             Method::POST,
             &namespace_path("/spaces"),
             json!({"name":"Private team", "visibility":"private"}),
@@ -664,16 +651,19 @@ async fn assert_private_request_space_answers_not_found(
     )
     .await;
     let id = private["id"].as_str().unwrap();
+    let other = create_password_session_for(&server, "bob", DEVICE_A).await;
+    let inbox = namespace_path("/requests");
     for view in ["waiting", "inbox"] {
         for space in ["private-team", "missing-space", id] {
             assert_problem(
-                web_response(server, other, inbox, &[("view", view), ("space", space)]).await,
+                web_response(&server, &other, &inbox, &[("view", view), ("space", space)]).await,
                 StatusCode::NOT_FOUND,
                 "not_found.generic",
             )
             .await;
         }
     }
+    server.stop().await;
 }
 
 #[tokio::test]
