@@ -21,6 +21,7 @@ Its states, in [the wireframes](wireframes.md):
 - [Task page, failed](wireframes.md#task-page-failed)
 - [Task page, canceled](wireframes.md#task-page-canceled)
 - [Cancel a task](wireframes.md#cancel-a-task)
+- [Goal](wireframes.md#goal)
 - [Phone, a result waiting for review](wireframes.md#phone-a-result-waiting-for-review)
 - [Phone, Tested](wireframes.md#phone-tested)
 - [Phone, the review sheet](wireframes.md#phone-the-review-sheet)

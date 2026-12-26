@@ -4,11 +4,11 @@ use lorebay_core::{
     SpaceRoleCap, SpaceRoleCaps, TaskError, TaskGroups, TaskRead, TaskTarget, TaskTitle,
     TaskVerdictOutcome, TaskWrite, Write, WriteOperation, accept_task, add_checkpoint, cancel_task,
     change_task, claim_task, create_task, decline_task, decode_task_id, encode_task_id,
-    finish_task, list_arrivals_with_news, list_directory_people, list_space_members,
-    list_spaces_filtered, list_task_groups, plan_task, read_checkpoint, read_review_outcome,
-    read_space, read_task_by_id, read_task_history, read_task_outline_text, read_task_verdict,
-    read_verified_item, resolve_result_passages, resolve_verified_item_id, return_task,
-    review_task, take_over_task, verify_task,
+    finish_task, goals_to_file_under, list_arrivals_with_news, list_directory_people,
+    list_space_members, list_spaces_filtered, list_task_groups, plan_task, read_checkpoint,
+    read_review_outcome, read_space, read_task_by_id, read_task_history, read_task_outline_text,
+    read_task_verdict, read_verified_item, resolve_result_passages, resolve_verified_item_id,
+    return_task, review_task, take_over_task, verify_task,
 };
 use lorebay_http::WriteResult;
 use rmcp::model::{CallToolResult, ContentBlock};
@@ -296,25 +296,22 @@ async fn start_or_plan(
     };
     let call = arguments.write_call(caller, operation, CallTarget::Space(&space));
     // start_task's schema takes none of these, so only create_task sends them.
-    let (brief, blocked_by, knowledge) = (
-        arguments.optional_string("brief"),
-        arguments.optional_task_ids("blocked_by")?,
-        arguments
-            .optional_string_list("knowledge")?
-            .unwrap_or_default(),
-    );
+    let new_task = NewTask::builder()
+        .title(title)
+        .goal(goal)
+        .brief(arguments.optional_string("brief"))
+        .blocked_by(arguments.optional_task_ids("blocked_by")?)
+        .knowledge(
+            arguments
+                .optional_string_list("knowledge")?
+                .unwrap_or_default(),
+        )
+        .build();
     let written = write_once(state, call, async |write| {
-        let task = NewTask::builder()
-            .title(title)
-            .goal(goal)
-            .brief(brief)
-            .blocked_by(blocked_by)
-            .knowledge(knowledge)
-            .build();
         let created = if let Some(parent) = parent.as_deref() {
-            plan_task(write, caller, &space, parent, task).await?
+            plan_task(write, caller, &space, parent, new_task).await?
         } else {
-            create_task(write, caller, &space, task).await?
+            create_task(write, caller, &space, new_task).await?
         };
         let id = task_record(created.task_id.expose())?;
         let task = created.into_task_write(write, caller).await?;
@@ -334,7 +331,28 @@ async fn start_or_plan(
             }
         }
     };
-    task_write_response(task)
+    finish_start_or_plan(state, caller, parent.is_none(), task).await
+}
+
+async fn finish_start_or_plan(
+    state: &LibraryState,
+    caller: &Caller,
+    started: bool,
+    task: TaskWrite,
+) -> Result<Value, ToolError> {
+    let offer_space =
+        (started && task.read.task.goal.is_none()).then(|| task.read.space.id.clone());
+    let mut answer = task_write_response(task)?;
+    if let Some(space_id) = offer_space {
+        let (goals, more) = goals_to_file_under(state, caller, &space_id).await;
+        if !goals.is_empty() {
+            answer["goals_to_file_under"] = json!(goals);
+        }
+        if more {
+            answer["more_goals"] = json!(true);
+        }
+    }
+    Ok(answer)
 }
 
 async fn resolve_if_fresh(

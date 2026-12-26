@@ -3,7 +3,13 @@
 import { z } from "zod";
 
 import { markInboxRead } from "../../api/notifications";
-import { cancelTask, taskId, taskRef, type TaskDetail } from "../../api/tasks";
+import {
+  cancelTask,
+  fileTask,
+  taskId,
+  taskRef,
+  type TaskDetail,
+} from "../../api/tasks";
 import { isReleased } from "../../capabilities";
 import { liveSlug } from "../../live/scope";
 import { requestAddress } from "../../server/address";
@@ -13,6 +19,52 @@ import { requireViewer } from "../../server/session";
 import type { ActionResult } from "../../shell/action-result";
 import { answerAction } from "./answer-action";
 import { answerRequestAction, decideApprovalAction } from "./request";
+
+const fileSchema = z.strictObject({
+  namespace: liveSlug,
+  space: liveSlug,
+  task: taskRef,
+  goal: z.string().min(1),
+  idempotencyKey: z.uuidv7(),
+});
+
+export async function fileTaskAction(
+  input: z.input<typeof fileSchema>,
+): Promise<ActionResult<TaskDetail>> {
+  const checked = fileSchema.safeParse(input);
+  if (!checked.success) return { ok: false, code: "rejected" };
+  const { idempotencyKey, ...body } = checked.data;
+  const result = await answerAction(
+    async () => {
+      await requireViewer(await requestAddress());
+      if (!isReleased("space_pages", await readReleasedSurfaces())) {
+        const error = new WebApiError(
+          403,
+          "access.denied",
+          "problem",
+          "This task is unavailable.",
+        );
+        error.messageKey = "web.tasks.goalPicker.taskUnavailable";
+        throw error;
+      }
+      const task = await call(fileTask, body, { idempotencyKey });
+      if (task.outcome !== "done")
+        throw new WebApiError(422, "server.invalid_answer", "invalid_answer");
+      return task;
+    },
+    {
+      detail: "Lorebay couldn’t save the goal. Try again.",
+      messageKey: "web.tasks.goalPicker.saveFailed",
+    },
+  );
+  if (result.ok) return result;
+  return {
+    ok: false,
+    code: result.code,
+    detail: result.fieldErrors?.[0]?.detail ?? result.detail,
+    messageKey: result.messageKey,
+  };
+}
 
 const cancelSchema = z.strictObject({
   namespace: liveSlug,

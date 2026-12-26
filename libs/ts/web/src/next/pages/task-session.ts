@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   useEffect,
   useEffectEvent,
@@ -34,6 +35,7 @@ import {
   answerTaskRequestAction,
   cancelTaskAction,
   decideTaskApprovalAction,
+  fileTaskAction,
 } from "../actions/task";
 import type { InitialHold } from "./task-projection";
 import { networkResult } from "./network-result";
@@ -769,6 +771,70 @@ export function useTaskCancel(
     },
     onCancel: (reason: string) => {
       void onCancel(reason);
+    },
+  };
+}
+
+export function useTaskFiling(
+  source: TaskSource,
+  allowed: boolean,
+  onAnswer: (updated?: TaskDetail) => void,
+) {
+  const t = useTranslations();
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string>();
+  const busy = useRef(false);
+  const attempt = useRef<{ goal: string; key: string } | undefined>(undefined);
+
+  async function onSelect(goal: string) {
+    if (!allowed || busy.current) return;
+    busy.current = true;
+    setPending(true);
+    setError(undefined);
+    if (attempt.current?.goal !== goal)
+      attempt.current = { goal, key: newIdempotencyKey() };
+    const { key } = attempt.current;
+    const { namespace, space, task } = source;
+    try {
+      const result = await networkResult(() =>
+        fileTaskAction({
+          namespace,
+          space,
+          task,
+          goal,
+          idempotencyKey: key,
+        }),
+      );
+      if (result.ok) {
+        attempt.current = undefined;
+        setError(undefined);
+        onAnswer(result.value);
+        return;
+      }
+      const message = result.messageKey
+        ? t(result.messageKey)
+        : (result.detail ?? t("web.tasks.goalPicker.saveFailed"));
+      if (result.code === "unavailable") {
+        setError(message);
+        return;
+      }
+      attempt.current = undefined;
+      setError(result.detail ?? message);
+      onAnswer();
+    } catch (caught) {
+      setError(t("web.tasks.goalPicker.saveFailed"));
+      throw caught;
+    } finally {
+      busy.current = false;
+      setPending(false);
+    }
+  }
+
+  return {
+    pending,
+    error,
+    onSelect: (goal: string) => {
+      void onSelect(goal);
     },
   };
 }

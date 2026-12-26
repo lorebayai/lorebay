@@ -110,6 +110,19 @@ impl<C: ConnectionTrait> GoalRepository<'_, C> {
         query.one(self.connection).await
     }
 
+    pub async fn share_by_ids(&self, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut query = Entity::find()
+            .filter(Column::Id.is_in(ids.iter().copied()))
+            .order_by_asc(Column::Id);
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock(LockType::Share);
+        }
+        query.all(self.connection).await
+    }
+
     pub async fn by_ids(&self, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
         if ids.is_empty() {
             return Ok(Vec::new());

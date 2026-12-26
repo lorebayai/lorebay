@@ -232,7 +232,7 @@ impl NewArrival {
 
     pub(super) fn goal_changed(
         (space_id, agent_id): (Uuid, Uuid),
-        (task_id, goal_version): (Uuid, i64),
+        (task_id, goal_id, goal_version): (Uuid, Uuid, i64),
         actor_person_id: Option<Uuid>,
         target_session: Option<(Uuid, String)>,
         created_at: DateTimeWithTimeZone,
@@ -244,7 +244,7 @@ impl NewArrival {
             kind: "goal_changed",
             request_id: None,
             task_id: Some(task_id),
-            source_id: None,
+            source_id: Some(goal_id),
             actor_person_id,
             captured_target: target_session,
             version: Some(goal_version),
@@ -253,7 +253,7 @@ impl NewArrival {
     }
 
     pub(super) fn goal_ended(
-        (kind, task_id): (&'static str, Uuid),
+        (kind, task_id, goal_id): (&'static str, Uuid, Uuid),
         (space_id, agent_id): (Uuid, Uuid),
         actor_person_id: Option<Uuid>,
         target_session: Option<(Uuid, String)>,
@@ -266,7 +266,7 @@ impl NewArrival {
             kind,
             request_id: None,
             task_id: Some(task_id),
-            source_id: None,
+            source_id: Some(goal_id),
             actor_person_id,
             captured_target: target_session,
             version: None,
@@ -1125,11 +1125,11 @@ fn is_goal_notice(kind: &str) -> bool {
 /// The goal a notice is about, through its task, or else its finding or pursuit.
 fn notice_goal_id(
     row: &agent_arrival::Model,
-    tasks: &HashMap<Uuid, space_task::Model>,
+    _tasks: &HashMap<Uuid, space_task::Model>,
     (pursuits, flips, _): GoalSources<'_>,
 ) -> Option<Uuid> {
     match row.task_id {
-        Some(task) => tasks.get(&task)?.goal_id,
+        Some(_) => row.source_id,
         None if row.kind == CHECK_FLIPPED => Some(flips.get(&row.source_id?)?.finding.goal_id),
         None => Some(pursuits.get(&row.source_id?)?.goal_id),
     }

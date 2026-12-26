@@ -58,3 +58,26 @@
     gap: var(--space-3xs);
   }
 }
+
+.goalPicker {
+  display: grid;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+}
+
+.goalTrigger {
+  inline-size: fit-content;
+  max-inline-size: 100%;
+  min-inline-size: 0;
+}
+
+.goalValue,
+.goalOption {
+  overflow-wrap: anywhere;
+  white-space: normal;
+  text-align: start;
+}
+
+.goalError {
+  margin: 0;
+}

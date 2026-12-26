@@ -35,6 +35,7 @@ import {
 } from "../../views/spaces/tasks/task-page/task-page-view";
 import type {
   Mode,
+  TaskGoalOption,
   Verdict,
 } from "../../views/spaces/tasks/task-page/use-task";
 import { useSpacePanelKept } from "../layouts/space-panel";
@@ -44,6 +45,7 @@ import type { FocusedRequestModel } from "./request-projection";
 import {
   canActInSpace,
   canCancelTask,
+  canFileTask,
   projectTask,
   waitingHoldEntry,
   type InitialHold,
@@ -55,6 +57,7 @@ import {
   useResultVersions,
   useTaskCancel,
   useTaskDecision,
+  useTaskFiling,
   useTaskOutline,
 } from "./task-session";
 import { projectReading } from "./task-reading";
@@ -116,6 +119,7 @@ export function TaskClient({
   waitingRequests,
   focusedRequest,
   verdictNotMe,
+  filingGoals = [],
   clock,
 }: {
   layout: "page" | "panel";
@@ -129,6 +133,7 @@ export function TaskClient({
   waitingRequests?: Readonly<Record<string, TaskRequestDetail>>;
   focusedRequest?: FocusedRequestModel;
   verdictNotMe?: { requestId: string; decisionId: string };
+  filingGoals?: readonly TaskGoalOption[];
   clock: TaskClock;
 }) {
   const t = useTranslations();
@@ -140,6 +145,10 @@ export function TaskClient({
   const panelPhone = useSidePanelPhone();
   const phone = layout === "panel" ? panelPhone : pagePhone;
   const [answered, setAnswered] = useState<TaskDetail>();
+  const [goalOverride, setGoalOverride] = useState<{
+    base: TaskDetail;
+    goal: TaskGoalOption | null;
+  }>();
   const [selectedRequestId, setSelectedRequestId] = useState<string>();
   const [verdictOverride, setVerdictOverride] = useState<VerdictTaskResult>();
   const [tab, setTab] = useState<TaskPageViewProps["tab"]>("result");
@@ -164,10 +173,13 @@ export function TaskClient({
     () => newestTask(first, answered),
     [first, answered],
   );
-  const task = useMemo(
-    () => applyVerdictOverride(baseTask, verdictOverride),
-    [baseTask, verdictOverride],
-  );
+  const task = useMemo(() => {
+    const withVerdict = applyVerdictOverride(baseTask, verdictOverride);
+    if (goalOverride && goalOverride.base === first) {
+      return { ...withVerdict, goal: goalOverride.goal };
+    }
+    return withVerdict;
+  }, [baseTask, first, goalOverride, verdictOverride]);
   const finished = task.state === "done";
   // A closed side panel keeps its task mounted.
   const onScreen = layout === "page" || panelOpen;
@@ -254,6 +266,7 @@ export function TaskClient({
     version === task.result_version &&
     task.result_version > 0;
   const canCancel = writable && canCancelTask(task, reader, space);
+  const canFile = writable && canFileTask(task, reader, space);
   const readerHolds = useMemo(
     () =>
       waitingRequestsForReader(task.waiting_requests, reader).filter(({ id }) =>
@@ -322,6 +335,12 @@ export function TaskClient({
   }, [task, readerHolds, activeWaitingRequest, waitingRequests, clock]);
   const cancel = useTaskCancel(source, canCancel, (canceled) => {
     if (canceled) setAnswered(canceled);
+    refresh();
+  });
+  const filing = useTaskFiling(source, canFile, (updated) => {
+    if (updated) {
+      setGoalOverride({ base: first, goal: updated.goal ?? null });
+    }
     refresh();
   });
   const decision = useTaskDecision(
@@ -692,6 +711,21 @@ export function TaskClient({
         cancelError={cancel.error}
         cancelRefused={cancel.refused}
         onCancel={cancel.onCancel}
+        filing={
+          canFile &&
+          (filingGoals.length > 0 ||
+            task.goal != null ||
+            filing.error !== undefined ||
+            filing.pending)
+            ? {
+                current: task.goal ?? null,
+                options: filingGoals,
+                pending: filing.pending,
+                error: filing.error,
+                onSelect: filing.onSelect,
+              }
+            : undefined
+        }
         navigate={(href) => {
           if (
             (layout === "panel" || panelOpen) &&

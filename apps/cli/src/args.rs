@@ -1639,6 +1639,15 @@ pub(crate) enum TaskCommand {
         #[arg(long, help = "Confirm cancellation without prompting")]
         yes: bool,
     },
+    /// File, move or unfile a task under a goal.
+    Change {
+        #[arg(long, help = "Space containing the task")]
+        space: Option<String>,
+        #[arg(help = "Task key, ID, text reference, address or short link")]
+        task: String,
+        #[arg(long, help = "Goal key or ID in this space, or `unfiled`")]
+        goal: String,
+    },
     /// Save a checkpoint on a task you hold, as its agent.
     Checkpoint(CheckpointOptions),
     /// Decline a finished task's result version.

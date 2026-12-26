@@ -16,10 +16,11 @@ use lorebay_core::{
     PeopleListOptions, PeopleSort, ResultConfidence, ReturnTaskInput, ReviewTaskInput, ReviewerRef,
     SpaceMemberFilters, SpaceMemberKind, SpaceRole, SpaceView, SpaceVisibility, TaskCancelCode,
     TaskCancelReason, TaskChangeError, TaskChanges, TaskDeclineReason, TaskEnding,
-    TaskFailureInput, TaskFilters, TaskFinishInput, TaskGroup, TaskGroupError, TaskGroupQuery,
-    TaskInclude, TaskIncludeRequest, TaskKeyword, TaskNote, TaskOutlineTextInput, TaskReason,
-    TaskResultDraft, TaskResultInput, TaskReturnTag, TaskState, TaskStateError, TaskTitle,
-    VerifiedAgentOutcome, VerifiedItemInput, VerifyTaskInput, WriteOperation, decode_task_id,
+    TaskFailureInput, TaskFilters, TaskFinishInput, TaskGoalChange, TaskGroup, TaskGroupError,
+    TaskGroupQuery, TaskInclude, TaskIncludeRequest, TaskKeyword, TaskNote, TaskOutlineTextInput,
+    TaskReason, TaskResultDraft, TaskResultInput, TaskReturnTag, TaskState, TaskStateError,
+    TaskTitle, VerifiedAgentOutcome, VerifiedItemInput, VerifyTaskInput, WriteOperation,
+    decode_task_id,
 };
 use lorebay_http::{ApiTime, DEFAULT_PAGE_LIMIT, KeyedWrite};
 use lorebay_problem::InvalidField;
@@ -262,17 +263,19 @@ impl Arguments {
     pub fn change_task(&self) -> Result<TaskChanges, ToolError> {
         let title = self.optional_task_title()?;
         let result = self.optional_task_result()?;
-        if title.is_none() && result.is_none() {
+        let goal = self.optional_goal_id(true)?.map(TaskGoalChange::from);
+        if title.is_none() && result.is_none() && goal.is_none() {
             return Err(ToolError::validation_field(
                 TaskChangeError::FIELD,
                 TaskChangeError::FIELD_CODE,
-                "Provide a title or result.",
+                "Provide a title, result or goal_id.",
             ));
         }
         Ok(TaskChanges::builder()
             .title(title)
             .state(None::<TaskState>)
             .result(result)
+            .goal(goal)
             .build())
     }
 

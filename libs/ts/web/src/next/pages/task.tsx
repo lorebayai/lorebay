@@ -7,6 +7,7 @@ import {
   getNamespacePersonRequest,
   getPersonRequest,
 } from "../../api/requests";
+import { listSpaceGoals } from "../../api/objects";
 import { getTaskRequest, readTask } from "../../api/tasks";
 import { isReleased } from "../../capabilities";
 import { readReleasedSurfaces } from "../../server/discovery";
@@ -34,11 +35,42 @@ import {
 } from "./space-page";
 import { TaskClient } from "./task-client";
 import { TaskPanelFailure } from "./task-panel-error";
+import { canFileTask } from "./task-projection";
 import { readTaskWaitingRequests } from "./task-request";
 
 export const generateMetadata = pageTitleMetadata("task");
 
 export type TaskParams = { namespace: string; space: string; key: string };
+
+async function readActiveGoals(namespace: string, space: string) {
+  const options: { id: string; key: string; title: string }[] = [];
+  const seen = new Set<string>();
+  let cursor: string | undefined;
+  try {
+    do {
+      if (cursor) {
+        if (seen.has(cursor)) break;
+        seen.add(cursor);
+      }
+      const page = await call(listSpaceGoals, {
+        namespace,
+        space,
+        view: "active",
+        limit: 100,
+        ...(cursor && { cursor }),
+      });
+      for (const goal of page.items) {
+        if (goal.state === "active") {
+          options.push({ id: goal.id, key: goal.key, title: goal.title });
+        }
+      }
+      cursor = page.next_cursor ?? undefined;
+    } while (cursor);
+  } catch {
+    return [];
+  }
+  return options;
+}
 
 async function readTaskPage(
   { namespace, space, key }: TaskParams,
@@ -66,39 +98,44 @@ async function readTaskPage(
   ) {
     notFound();
   }
-  const [{ waitingRequest, waitingRequests }, focusedRaw] = await Promise.all([
-    readTaskWaitingRequests(
-      {
-        namespace: page.namespace.slug,
-        space: task.space.slug,
-        task,
-        reader: page.namespace.person_id,
-        focused: focusedKey,
-      },
-      (input) => call(getTaskRequest, input).catch(() => undefined),
-    ),
-    focusedKey
-      ? call(getPersonRequest, {
+  const [{ waitingRequest, waitingRequests }, focusedRaw, filingGoals] =
+    await Promise.all([
+      readTaskWaitingRequests(
+        {
           namespace: page.namespace.slug,
           space: task.space.slug,
-          request: focusedKey,
-        }).catch((error: unknown) => {
-          if (
-            error instanceof WebApiError &&
-            error.kind === "problem" &&
-            (error.code === "not_found.generic" ||
-              error.status === 404 ||
-              error.status === 403)
-          ) {
-            return call(getNamespacePersonRequest, {
-              namespace: page.namespace.slug,
-              request: focusedKey,
-            }).catch(() => null);
-          }
-          throw error;
-        })
-      : undefined,
-  ]);
+          task,
+          reader: page.namespace.person_id,
+          focused: focusedKey,
+        },
+        (input) => call(getTaskRequest, input).catch(() => undefined),
+      ),
+      focusedKey
+        ? call(getPersonRequest, {
+            namespace: page.namespace.slug,
+            space: task.space.slug,
+            request: focusedKey,
+          }).catch((error: unknown) => {
+            if (
+              error instanceof WebApiError &&
+              error.kind === "problem" &&
+              (error.code === "not_found.generic" ||
+                error.status === 404 ||
+                error.status === 403)
+            ) {
+              return call(getNamespacePersonRequest, {
+                namespace: page.namespace.slug,
+                request: focusedKey,
+              }).catch(() => null);
+            }
+            throw error;
+          })
+        : undefined,
+      (page.navigation.permissions?.has("write_content") ?? false) &&
+      canFileTask(task, page.namespace.person_id, { role: page.space.role })
+        ? readActiveGoals(page.namespace.id, task.space.id)
+        : Promise.resolve([]),
+    ]);
   if (focusedKey && !focusedRaw) notFound();
   if (
     focusedRaw &&
@@ -173,6 +210,7 @@ async function readTaskPage(
     waitingRequests,
     focusedRequest,
     verdictNotMe,
+    filingGoals,
     clock: { locale, now, timeZone },
   } as const;
 }
@@ -230,6 +268,7 @@ export async function TaskRoute({
     waitingRequests,
     focusedRequest,
     verdictNotMe,
+    filingGoals,
     clock,
   } = result.value;
   redirectToCurrentSpace(address, "task", await params, space);
@@ -264,6 +303,7 @@ export async function TaskRoute({
         waitingRequests={waitingRequests}
         focusedRequest={focusedRequest}
         verdictNotMe={verdictNotMe}
+        filingGoals={filingGoals}
         clock={clock}
       />
     </>

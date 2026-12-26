@@ -3512,6 +3512,53 @@ export const OwnAgentContributor: Story = {
   },
 };
 
+function baseTaskProps(
+  working: ReturnType<typeof taskSample>,
+  tab: TaskPageViewProps["tab"],
+  onTabChange: (tab: TaskPageViewProps["tab"]) => void,
+) {
+  return {
+    ...working,
+    navigation: sampleNavigation(sharedFrame, undefined, true),
+    webBase: "https://lorebay.example.com",
+    namespace: world.org.slug,
+    spaceId: working.scene.spaceId,
+    spaceSlug: working.scene.space,
+    taskId: working.scene.id,
+    taskKey: working.scene.key,
+    earlierVerdicts: [],
+    reviewers: [],
+    latestVersion: working.version,
+    tab,
+    onTabChange,
+    previewFile: null,
+    onPreviewFileChange: noop,
+    onResultFileChange: noop,
+    onVersionChange: noop,
+    onChapterChange: noop,
+    decisionOpen: false,
+    onDecisionOpenChange: noop,
+    dialog: null,
+    onDialogChange: noop,
+    onStepUpChange: noop,
+    navigate: noop,
+    onRetry: noop,
+    onLatest: noop,
+    onVerdict: () => false,
+    onReview: noop,
+    onTest: noop,
+    onCancel: noop,
+    onAnswer: async () => {
+      await Promise.resolve();
+      return { ok: true as const };
+    },
+    onUndoAnswer: async () => {
+      await Promise.resolve();
+      return { ok: true as const };
+    },
+  };
+}
+
 function NonBlockingQuestionStory({ phone = false }: { phone?: boolean }) {
   const working = taskSample("working", phone, false, false, []);
   const waiting = taskSample("waiting", phone, false, false, []);
@@ -3529,7 +3576,7 @@ function NonBlockingQuestionStory({ phone = false }: { phone?: boolean }) {
   return (
     <StoryAppFrame spaceId={working.scene.spaceId} title={working.scene.title}>
       <TaskPageView
-        {...working}
+        {...baseTaskProps(working, tab, setTab)}
         scene={{
           ...working.scene,
           ask,
@@ -3543,43 +3590,6 @@ function NonBlockingQuestionStory({ phone = false }: { phone?: boolean }) {
               keepSub: true,
             },
           ],
-        }}
-        navigation={sampleNavigation(sharedFrame, undefined, true)}
-        webBase="https://lorebay.example"
-        namespace={world.org.slug}
-        spaceId={working.scene.spaceId}
-        spaceSlug={working.scene.space}
-        taskId={working.scene.id}
-        taskKey={working.scene.key}
-        earlierVerdicts={[]}
-        reviewers={[]}
-        latestVersion={working.version}
-        tab={tab}
-        onTabChange={setTab}
-        previewFile={null}
-        onPreviewFileChange={noop}
-        onResultFileChange={noop}
-        onVersionChange={noop}
-        onChapterChange={noop}
-        decisionOpen={false}
-        onDecisionOpenChange={noop}
-        dialog={null}
-        onDialogChange={noop}
-        onStepUpChange={noop}
-        navigate={noop}
-        onRetry={noop}
-        onLatest={noop}
-        onVerdict={() => false}
-        onReview={noop}
-        onTest={noop}
-        onCancel={noop}
-        onAnswer={async () => {
-          await Promise.resolve();
-          return { ok: true };
-        }}
-        onUndoAnswer={async () => {
-          await Promise.resolve();
-          return { ok: true };
         }}
       />
     </StoryAppFrame>
@@ -3595,4 +3605,62 @@ export const NonBlockingQuestionPhone: Story = {
   name: "Working task with open non-blocking question · phone",
   globals: { viewport: { value: "phone", isRotated: false } },
   render: () => <NonBlockingQuestionStory phone />,
+};
+
+function GoalPickerStory({ phone = false }: { phone?: boolean }) {
+  const working = taskSample("working", phone, false, false, []);
+  const options = world.goals.slice(0, 3).map((goal) => ({
+    id: goal.id,
+    key: goal.key,
+    title: goal.name,
+  }));
+  const [tab, setTab] = useState<TaskPageViewProps["tab"]>("details");
+  const [current, setCurrent] = useState<(typeof options)[number] | null>(null);
+  const scene: Scene = current
+    ? {
+        ...working.scene,
+        facts: [
+          ...working.scene.facts.filter((fact) => fact.id !== "goal"),
+          {
+            id: "goal",
+            label: "Goal",
+            value: `${current.key} · ${current.title}`,
+          },
+        ],
+      }
+    : {
+        ...working.scene,
+        facts: working.scene.facts.filter((fact) => fact.id !== "goal"),
+      };
+  return (
+    <StoryAppFrame spaceId={working.scene.spaceId} title={working.scene.title}>
+      <TaskPageView
+        {...baseTaskProps(working, tab, setTab)}
+        scene={scene}
+        filing={{
+          current,
+          options,
+          pending: false,
+          onSelect: (next) => {
+            setCurrent(
+              next === "unfiled"
+                ? null
+                : (options.find((option) => option.id === next) ?? null),
+            );
+          },
+        }}
+      />
+    </StoryAppFrame>
+  );
+}
+
+export const GoalPicker: Story = {
+  name: "Task page, working, goal picker",
+  render: () => <GoalPickerStory />,
+};
+
+export const GoalPickerPhone: Story = {
+  name: "Task page, working, goal picker on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => <GoalPickerStory phone />,
 };

@@ -19,8 +19,8 @@ use lorebay_core::{
     ReviewTaskResult, ReviewerRef, SpaceAccessError, SpaceIdentity, TargetKind, TaskCancelCode,
     TaskCancelReason, TaskCancellation, TaskChanges, TaskClaim, TaskDeclineReason, TaskEnding,
     TaskFailure, TaskFailureInput, TaskFailureSource, TaskFilters, TaskFinishInput, TaskFlag,
-    TaskGoal, TaskGroup, TaskGroupPage, TaskGroupQuery, TaskGroups, TaskHistory, TaskInclude,
-    TaskIncludeRequest, TaskKeyword, TaskKnowledgeLink, TaskLink, TaskListPrompt,
+    TaskGoal, TaskGoalChange, TaskGroup, TaskGroupPage, TaskGroupQuery, TaskGroups, TaskHistory,
+    TaskInclude, TaskIncludeRequest, TaskKeyword, TaskKnowledgeLink, TaskLink, TaskListPrompt,
     TaskListPromptAgent, TaskNote, TaskOffer, TaskOutlineInput, TaskOutlineTextInput, TaskRead,
     TaskReason, TaskResult, TaskResultDraft, TaskResultInput, TaskResultVersion, TaskReturnTag,
     TaskReviewState, TaskState, TaskSummary, TaskTarget, TaskTextError, TaskTitle, TaskVerdict,
@@ -29,11 +29,11 @@ use lorebay_core::{
     VerifiedItemInput, VerifiedItemState, VerifiedOutcome, VerifyTaskInput, VerifyTaskResult,
     accept_task, add_checkpoint, cancel_task, change_task, claim_task, create_task, decline_task,
     decode_task_id, encode_task_id, finish_task, get_space_join_prompt_for_tool,
-    list_namespace_tasks, list_task_groups, plan_task, read_checkpoint, read_review_outcome,
-    read_task, read_task_by_id, read_task_history, read_task_outline, read_task_outline_text,
-    read_task_verdict, read_verified_item, record_task_opening_if_needed, resolve_result_passages,
-    resolve_verified_item_id, return_task as core_return_task, review_task, take_over_task,
-    verify_task,
+    goals_to_file_under, list_namespace_tasks, list_task_groups, plan_task, read_checkpoint,
+    read_review_outcome, read_task, read_task_by_id, read_task_history, read_task_outline,
+    read_task_outline_text, read_task_verdict, read_verified_item, record_task_opening_if_needed,
+    resolve_result_passages, resolve_verified_item_id, return_task as core_return_task,
+    review_task, take_over_task, verify_task,
 };
 use lorebay_core::{
     CallTarget, ToolNaming, WriteCall, WriteOperation, Written, find_repeat, write_once,
@@ -379,6 +379,14 @@ pub(crate) struct ChangeTaskRequest {
     #[serde(default, deserialize_with = "present")]
     #[schema(nullable = false)]
     result: Option<TaskResultRequest>,
+    /// A goal's key or ID in this space, or `unfiled` to remove the task's goal.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(nullable = false)]
+    goal: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
@@ -899,6 +907,12 @@ pub(crate) struct CreatedTaskResponse {
     short_link: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     removed: Vec<String>,
+    /// Active goals this unfiled started task could be filed under; omitted otherwise.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    goals_to_file_under: Vec<TaskGoalResponse>,
+    /// True when more active goals exist beyond `goals_to_file_under`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    more_goals: bool,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -2011,10 +2025,12 @@ impl TryFrom<ChangeTaskRequest> for TaskChanges {
     fn try_from(request: ChangeTaskRequest) -> Result<Self, Self::Error> {
         let title = parse_optional_title(request.title)?;
         let result = request.result.map(TaskResultInput::try_from).transpose()?;
+        let goal = request.goal.map(TaskGoalChange::from);
         let changes = Self::builder()
             .title(title)
             .state(None::<TaskState>)
             .result(result)
+            .goal(goal)
             .build();
         changes.validate()?;
         Ok(changes)
@@ -2148,6 +2164,8 @@ impl TryFrom<CreatedTask> for CreatedTaskResponse {
             .short_link(task.short_link)
             .title(task.task_title)
             .removed(task.removed)
+            .goals_to_file_under(Vec::new())
+            .more_goals(false)
             .build())
     }
 }
@@ -2834,7 +2852,24 @@ pub(crate) async fn create<S: WebApiState>(
             repeat_created_task(state.library(), &caller, &outcome).await?
         }
     };
-    Ok((StatusCode::CREATED, Json(task.try_into()?)))
+    let response = attach_start_goals(state.library(), &caller, parent.is_none(), task).await?;
+    Ok((StatusCode::CREATED, Json(response)))
+}
+
+async fn attach_start_goals(
+    library: &lorebay_core::LibraryState,
+    caller: &Caller,
+    started: bool,
+    task: CreatedTask,
+) -> Result<CreatedTaskResponse, ApiProblem> {
+    let offer_space = (started && task.goal.is_none()).then(|| task.space_id.to_string());
+    let mut response: CreatedTaskResponse = task.try_into()?;
+    if let Some(space_id) = offer_space {
+        let (goals, more) = goals_to_file_under(library, caller, &space_id).await;
+        response.goals_to_file_under = goals.into_iter().map(Into::into).collect();
+        response.more_goals = more;
+    }
+    Ok(response)
 }
 
 fn requested_task(request: &CreateTaskRequest, title: TaskTitle, goal: Option<String>) -> NewTask {
@@ -2858,6 +2893,7 @@ async fn repeat_created_task(
         claim: read.task.claim,
         parent: read.task.parent,
         goal: read.task.goal,
+        space_id: Uuid::parse_str(&read.space.id).map_err(anyhow::Error::from)?,
         task_title: read.task.title,
         key: read.task.key,
         task_id: read.task.task_id,
@@ -2986,7 +3022,7 @@ async fn read_response(
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "task.canceled; task.claim_lapsed; task.failed; task.not_holder; task.state_invalid; space.held", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "task.canceled; task.claim_lapsed; task.failed; task.goal_not_in_force; task.not_holder; task.state_invalid; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired; task.passage_not_deliverable; task.passage_not_text; task.passage_version_mismatch; task.passage_out_of_range; task.passage_quote_missing; task.passage_ambiguous", body = ProblemDocument, content_type = "application/problem+json"),

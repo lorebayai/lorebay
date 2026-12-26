@@ -177,6 +177,11 @@ export function taskRow(
     ...rowAgent(summary),
     sponsor: summary.person,
     parentId: summary.parent?.task_id,
+    goal: summary.goal?.id,
+    goalId: summary.goal?.id,
+    goalLabel: summary.goal
+      ? `${summary.goal.key} · ${summary.goal.title}`
+      : undefined,
     version: summary.attempt,
     blocker: blockedWords(summary),
     ...fields,

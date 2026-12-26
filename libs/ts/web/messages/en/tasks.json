@@ -145,5 +145,12 @@
     "more": "Type a name to find others",
     "none": "No one called “{query}” in this space",
     "failed": "Couldn’t load people."
+  },
+  "goalPicker": {
+    "label": "Goal",
+    "search": "Find a goal",
+    "empty": "No matching goals",
+    "saveFailed": "Lorebay couldn’t save the goal. Try again.",
+    "taskUnavailable": "This task is unavailable."
   }
 }
