@@ -34,6 +34,16 @@ export const Default: Story = {
   ...story("default"),
   name: "Settings, Appearance",
 };
+export const LanguageAndTheme: Story = {
+  ...story("language"),
+  name: "Settings, Appearance with Language and Theme",
+};
+
+export const LanguageWithoutTheme: Story = {
+  ...story("language-only"),
+  name: "Settings, Appearance with Language",
+};
+
 export const DefaultPhone: Story = {
   ...story("default", true),
   name: "Settings, Appearance on a phone",
