@@ -2,7 +2,6 @@ use crate::{StorageOrigin, StorageTotals};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::mem::{replace, take};
-use std::num::NonZeroU32;
 use std::pin::Pin;
 use std::result::Result;
 use std::slice::from_ref;
@@ -32,6 +31,7 @@ use typed_builder::TypedBuilder;
 use url::Url;
 use uuid::Uuid;
 
+use crate::AGENT_WRITE_WINDOW;
 use crate::FactName;
 use crate::STALE_PLAN_RERUNS;
 use crate::TenantSlug;
@@ -48,7 +48,6 @@ use crate::rate_limit::{AGENT_WRITE_PREFIX, counts_toward_agent_write_limit};
 use crate::repository::{
     AgentArrivalRepository, AgentDepartureNoticeRepository, PersonRequestRepository, TaskRepository,
 };
-use crate::{AGENT_WRITE_LIMIT, AGENT_WRITE_WINDOW};
 use crate::{RequestKinds, ServerWords};
 
 use crate::{
@@ -2097,9 +2096,8 @@ impl<'a> Write<'a> {
             .state
             .hash_key
             .limiter_key(AGENT_WRITE_PREFIX, agent_id);
-        let limit = AttemptLimit::builder()
-            .attempts(NonZeroU32::new(AGENT_WRITE_LIMIT).context("agent write limit is positive")?)
-            .build();
+        let writes = self.state.settings.core.agents.writes_per_minute;
+        let limit = AttemptLimit::builder().attempts(writes).build();
         let hit = match self.state.rate_limits.hit_in_transaction(
             transaction,
             key.as_str(),
@@ -2125,6 +2123,7 @@ impl<'a> Write<'a> {
             }
             return Ok(Err(CallerError::AgentTooManyWrites {
                 agent: agent_name.to_owned(),
+                limit: writes.get(),
                 retry_after,
                 retry_at: ApiTime(DateTime::<Utc>::from(self.state.clock.now() + retry_after)),
             }));

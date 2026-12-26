@@ -8,18 +8,17 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use lorebay_core::{
-    AGENT_WRITE_LIMIT, AgentDepartureInput, AgentMembershipEffect, CallTarget, Caller,
-    DeletePersonalContextInput, FORBIDDEN_PERSONAL_CONTEXT_SELECTORS, IneligibleReason,
-    KnowledgeFilters, LibraryState, NewTenant, PERSONAL_CONTEXT_DISCLOSURE,
-    PERSONAL_CONTEXT_MAX_CHARACTERS, PersonDetails, PersonalContextAccess,
-    PersonalContextAgentWriter, PersonalContextError, PersonalContextTextError,
-    PersonalContextVendor, PersonalContextWriter, Position, RemovalConfirmation, RemovedTextItem,
-    RemovedTextKind, SetPersonalContextInput, SpaceMemberError, SpaceRole, TenantDetails,
-    TenantKind, WriteCall, WriteOperation, Written, add_person, add_space_member, authorize_repeat,
-    create_tenant, delete_personal_context, delete_personal_namespace, get_personal_context,
-    get_personal_context_with_selectors, list_knowledge, list_spaces, preview_agent_departure,
-    read_events, read_space_knowledge_part5, remove_agent, set_personal_context,
-    validate_personal_context_selectors, write_once,
+    AgentDepartureInput, AgentMembershipEffect, CallTarget, Caller, DeletePersonalContextInput,
+    FORBIDDEN_PERSONAL_CONTEXT_SELECTORS, IneligibleReason, KnowledgeFilters, LibraryState,
+    NewTenant, PERSONAL_CONTEXT_DISCLOSURE, PERSONAL_CONTEXT_MAX_CHARACTERS, PersonDetails,
+    PersonalContextAccess, PersonalContextAgentWriter, PersonalContextError,
+    PersonalContextTextError, PersonalContextVendor, PersonalContextWriter, Position,
+    RemovalConfirmation, RemovedTextItem, RemovedTextKind, SetPersonalContextInput,
+    SpaceMemberError, SpaceRole, TenantDetails, TenantKind, WriteCall, WriteOperation, Written,
+    add_person, add_space_member, authorize_repeat, create_tenant, delete_personal_context,
+    delete_personal_namespace, get_personal_context, get_personal_context_with_selectors,
+    list_knowledge, list_spaces, preview_agent_departure, read_events, read_space_knowledge_part5,
+    remove_agent, set_personal_context, validate_personal_context_selectors, write_once,
 };
 use lorebay_http::{
     DEFAULT_WRITE_REPLAY, DatabaseRateLimitStore, IdempotencyCaller, IdempotencyKey, KeyedWrite,
@@ -483,7 +482,7 @@ async fn assert_noop_savepoint_and_fallback(
     let current = h.read(&h.agent).await.unwrap();
     assert_eq!(current.revision, rev);
     let journal_before = fixture.personal_context_erasure.entries().len();
-    for _ in 0..=AGENT_WRITE_LIMIT {
+    for _ in 0..=agent_write_limit() {
         let noop = h
             .save(
                 &h.agent,
@@ -522,7 +521,7 @@ async fn assert_exhausted_db_quota_noop(
     mut latest_rev: String,
     mut latest_text: String,
 ) -> (String, String) {
-    for step in 3..AGENT_WRITE_LIMIT {
+    for step in 3..agent_write_limit() {
         latest_text = format!("Line A\nDB quota {step}");
         let saved = h
             .save(
@@ -574,7 +573,7 @@ async fn assert_memory_noop_limit(
     mut text: String,
 ) -> (String, String) {
     let mem_h = Harness::from(fixture, false);
-    for _ in 0..=AGENT_WRITE_LIMIT {
+    for _ in 0..=agent_write_limit() {
         assert!(
             !mem_h
                 .save(
@@ -589,7 +588,7 @@ async fn assert_memory_noop_limit(
                 .changed
         );
     }
-    for step in 0..AGENT_WRITE_LIMIT {
+    for step in 0..agent_write_limit() {
         text = format!("Line A\nMem quota {step}");
         let saved = mem_h
             .save(
@@ -1480,4 +1479,10 @@ async fn delete_archived_context(h: &Harness, revision: &str) {
     context.del(&h.person, revision).await.unwrap();
     let deleted = context.get(&h.person).await;
     assert!(deleted.text.is_none() && deleted.proposals == Some(vec![]));
+}
+
+fn agent_write_limit() -> u32 {
+    lorebay_core::AgentSettings::default()
+        .writes_per_minute
+        .get()
 }

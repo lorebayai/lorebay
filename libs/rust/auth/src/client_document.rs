@@ -1,7 +1,6 @@
 use std::error::Error as StdError;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::Arc;
-use std::time::Duration;
 
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
@@ -13,9 +12,11 @@ use thiserror::Error;
 use tokio::net::lookup_host;
 use url::{Host, Url};
 
+use crate::AppDocumentSettings;
+
 /// Reads the client metadata document an app publishes at its `https` address.
 pub trait ClientDocumentSource: Send + Sync {
-    /// Returns the body of the document at `url`, at most 5 KiB.
+    /// Returns the body of the document at `url`, at most `sign_in.advanced.app_document.size`.
     fn fetch<'a>(
         &'a self,
         url: &'a Url,
@@ -37,7 +38,9 @@ pub enum ClientDocumentFetchError {
 }
 
 /// The source that reads documents from public internet addresses only.
-pub fn default_client_document_source() -> anyhow::Result<Arc<dyn ClientDocumentSource>> {
+pub fn default_client_document_source(
+    limits: &AppDocumentSettings,
+) -> anyhow::Result<Arc<dyn ClientDocumentSource>> {
     let client = Client::builder()
         .https_only(true)
         // A redirect to an IP address would connect without passing the resolver.
@@ -49,17 +52,19 @@ pub fn default_client_document_source() -> anyhow::Result<Arc<dyn ClientDocument
         .no_deflate()
         .no_gzip()
         .no_zstd()
-        .timeout(FETCH_TIMEOUT)
+        .timeout(limits.timeout)
         .user_agent("lorebay")
         .dns_resolver(PublicAddresses)
         .build()?;
-    Ok(Arc::new(PublicWeb(client)))
+    let size = limits.size;
+    Ok(Arc::new(PublicWeb { client, size }))
 }
 
-const MAX_DOCUMENT_BYTES: usize = 5 * 1024;
-const FETCH_TIMEOUT: Duration = Duration::from_secs(5);
-
-struct PublicWeb(Client);
+struct PublicWeb {
+    client: Client,
+    /// The largest document in bytes.
+    size: usize,
+}
 
 impl ClientDocumentSource for PublicWeb {
     fn fetch<'a>(
@@ -72,7 +77,7 @@ impl ClientDocumentSource for PublicWeb {
                 return Err(ClientDocumentFetchError::Unreachable);
             }
             let response = self
-                .0
+                .client
                 .get(url.clone())
                 .header(header::ACCEPT, "application/json")
                 .send()
@@ -81,7 +86,7 @@ impl ClientDocumentSource for PublicWeb {
                     tracing::debug!(error = ?error.without_url(), "client metadata fetch failed");
                     ClientDocumentFetchError::Unreachable
                 })?;
-            read_document(response).await
+            read_document(response, self.size).await
         }
         .boxed()
     }
@@ -144,7 +149,10 @@ fn is_public(address: IpAddr) -> bool {
     }
 }
 
-async fn read_document(mut response: Response) -> Result<Vec<u8>, ClientDocumentFetchError> {
+async fn read_document(
+    mut response: Response,
+    size: usize,
+) -> Result<Vec<u8>, ClientDocumentFetchError> {
     let status = response.status();
     if status.is_server_error()
         || matches!(
@@ -160,7 +168,7 @@ async fn read_document(mut response: Response) -> Result<Vec<u8>, ClientDocument
     // A declared size is refused before a slow body can hold one of the few reads in flight.
     if response
         .content_length()
-        .is_some_and(|length| length > MAX_DOCUMENT_BYTES as u64)
+        .is_some_and(|length| length > size as u64)
     {
         return Err(ClientDocumentFetchError::TooLarge);
     }
@@ -170,7 +178,7 @@ async fn read_document(mut response: Response) -> Result<Vec<u8>, ClientDocument
         .await
         .map_err(|_| ClientDocumentFetchError::Unreachable)?
     {
-        if chunk.len() > MAX_DOCUMENT_BYTES - document.len() {
+        if chunk.len() > size - document.len() {
             return Err(ClientDocumentFetchError::TooLarge);
         }
         document.extend_from_slice(&chunk);
@@ -201,6 +209,8 @@ mod tests {
     use reqwest::{Body, Response, header};
 
     use super::{ClientDocumentFetchError, is_public, read_document};
+
+    const LIMIT: usize = 5 * 1024;
 
     /// A body that may declare a length, then sends one chunk or drops the connection.
     struct Sent(Option<u64>, Option<Bytes>);
@@ -263,7 +273,8 @@ mod tests {
 
     #[tokio::test]
     async fn read_document_returns_a_json_body_up_to_the_limit() {
-        let document = read_document(answer(200, "application/cimd+json; charset=utf-8", 5120));
+        let response = answer(200, "application/cimd+json; charset=utf-8", 5120);
+        let document = read_document(response, LIMIT);
 
         assert_eq!(document.await.unwrap().len(), 5120);
     }
@@ -284,7 +295,7 @@ mod tests {
                     .unwrap(),
             );
 
-            let result = read_document(response).await;
+            let result = read_document(response, LIMIT).await;
 
             assert_eq!(
                 result,
@@ -326,7 +337,7 @@ mod tests {
         ];
 
         for (status, content_type, bytes, expected) in cases {
-            let result = read_document(answer(status, content_type, bytes)).await;
+            let result = read_document(answer(status, content_type, bytes), LIMIT).await;
 
             assert_eq!(result, Err(expected), "{status} {content_type} {bytes}");
         }

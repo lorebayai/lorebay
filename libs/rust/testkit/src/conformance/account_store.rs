@@ -2183,13 +2183,13 @@ macro_rules! __identity_account_support {
                     .await
                     .err()
                     .context("ended CLI sign-in must be a typed refusal")?;
-                assert!(
-                    matches!(
-                        error.downcast_ref::<CallerError>(),
-                        Some(CallerError::CliSignInEnded { reason, .. }) if *reason == expected_reason
-                    ),
-                    "{error}"
-                );
+                let Some(CallerError::CliSignInEnded { reason, idle, .. }) =
+                    error.downcast_ref::<CallerError>()
+                else {
+                    anyhow::bail!("expected an ended CLI sign-in, got {error}");
+                };
+                assert_eq!(*reason, expected_reason);
+                let clause = expected_reason.clause(*idle);
                 let response = self
                     .request(Method::GET, "/me/profile", Value::Null, Some(bearer))
                     .await?;
@@ -2199,7 +2199,7 @@ macro_rules! __identity_account_support {
                 assert!(
                     body["detail"]
                         .as_str()
-                        .is_some_and(|detail| detail.contains(expected_reason.clause())),
+                        .is_some_and(|detail| detail.contains(clause.as_ref())),
                     "{body}"
                 );
                 Ok(())

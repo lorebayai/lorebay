@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::fmt::{self, Debug, Formatter};
 use std::slice::from_ref;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use lorebay_core::{
     ActorChannel, AgentAdmission, AgentAdmissionInput, AgentIdentity, AgentWaiting, Allowance,
@@ -42,7 +42,7 @@ use super::authorization::{AuthorizationDecision, validate_agent_name};
 use super::caller::VerifiedCaller;
 use super::personal_context::is_personal_tool;
 use super::plugin_offer;
-use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
+use super::stored::{millis, require_stored_id, stored_id, stored_time, wire_time};
 use super::tenant_deletion::end_agent_sign_ins;
 use crate::AuthState;
 use crate::entity::{agent, agent_session, agent_sign_in, agent_sign_in_agent, consent_hand_off};
@@ -1511,7 +1511,14 @@ async fn run_named_create(
     {
         FirstAgent::Ready(agent, new_agent) => (agent, new_agent),
         FirstAgent::Waiting(existing) => {
-            return create_space_hand_off(write, connection, (&existing, now), run).await;
+            return create_space_hand_off(
+                write,
+                connection,
+                (&existing, now),
+                state.settings.step,
+                run,
+            )
+            .await;
         }
     };
     let fresh_caller = acting_as(current_caller, &agent);
@@ -1572,6 +1579,7 @@ async fn create_space_hand_off(
     write: &mut Write<'_>,
     connection: &AgentCaller,
     (existing, now): (&agent::Model, i64),
+    hand_off_lifetime: Duration,
     run: Option<FreshRun>,
 ) -> Result<CreateSpaceAttempt, RoleRefreshStep> {
     let token = insert_or_reuse_hand_off(
@@ -1579,7 +1587,7 @@ async fn create_space_hand_off(
         connection,
         (Some(existing.id), &existing.name, "second_sign_in"),
         None,
-        now,
+        (now, hand_off_lifetime),
     )
     .await?;
     // Don't pin the key to a temporary link: repeats reuse/renew it, then record the real space.
@@ -1845,7 +1853,10 @@ pub(super) async fn bind_agent_session_for_space(
                 caller,
                 &agent,
                 session,
-                unix_millis(state.clock.now()).map_err(anyhow::Error::from)?,
+                (
+                    unix_millis(state.clock.now()).map_err(anyhow::Error::from)?,
+                    state.settings.chats_per_sign_in,
+                ),
             )
             .await?;
             let mut session_caller = library_caller.clone();
@@ -2258,6 +2269,7 @@ async fn execute_hand_off(
         allowance,
         now,
         web_base: state.library.settings().web_base.clone(),
+        hand_off_lifetime: state.settings.step,
     });
     let attempt =
         complete_hand_off(write, &agent_caller, locked, (intent, now), input.decision).await?;
@@ -2705,8 +2717,6 @@ pub(crate) async fn disconnect_agent_keyed(
     .await
 }
 
-const HAND_OFF_LIFETIME_MILLIS: i64 = 600_000;
-
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct NamedJoinInput {
@@ -2726,6 +2736,7 @@ struct JoinIntent {
     allowance: Allowance,
     now: i64,
     web_base: String,
+    hand_off_lifetime: Duration,
 }
 
 enum JoinAttempt {
@@ -2824,6 +2835,7 @@ async fn run_join(
             allowance,
             now,
             web_base: state.library.settings().web_base.clone(),
+            hand_off_lifetime: state.settings.step,
         },
         &rows,
     ))
@@ -3196,7 +3208,7 @@ async fn save_binding(
     caller: &AgentCaller,
     agent: &agent::Model,
     session: Option<&str>,
-    now: i64,
+    (now, chats_kept): (i64, u64),
 ) -> Result<(), NamedAgentError> {
     validate_session_key(session)?;
     let tenant = require_stored_id(&caller.tenant_id)?;
@@ -3221,7 +3233,8 @@ async fn save_binding(
         repo.update(model).await?;
     } else {
         // The held connection graph lock serializes eviction with other bindings.
-        repo.prune_for_new_binding(tenant, connection).await?;
+        repo.prune_for_new_binding(tenant, connection, chats_kept)
+            .await?;
         repo.insert(model).await?;
     }
     Ok(())
@@ -3796,6 +3809,7 @@ async fn attach_and_admit(
         now,
         graph_changed,
         web_base,
+        ..
     } = intent;
     if let Allowance::Refused(refusal) = allowance {
         return retain_policy_refusal(write, &named, refusal, now).await;
@@ -3964,7 +3978,12 @@ async fn hand_off(
     (agent, display_name): (Option<Uuid>, &str),
     kind: &str,
 ) -> Result<JoinAttempt, NamedAgentError> {
-    let JoinIntent { input, now, .. } = intent;
+    let JoinIntent {
+        input,
+        now,
+        hand_off_lifetime,
+        ..
+    } = intent;
     let library_caller = VerifiedCaller::Agent(caller.clone()).library_caller();
     let space = space_for_join(
         write.transaction(),
@@ -3979,7 +3998,7 @@ async fn hand_off(
         caller,
         (agent, &input.name, kind),
         Some((space_id, &input.join_code)),
-        now,
+        (now, hand_off_lifetime),
     )
     .await?;
     write.record(WriteOperation::JoinSpace, &caller.tenant_id, Vec::new());
@@ -4002,7 +4021,7 @@ async fn insert_or_reuse_hand_off(
     caller: &AgentCaller,
     (agent, name, kind): (Option<Uuid>, &str, &str),
     space: Option<(Uuid, &str)>,
-    now: i64,
+    (now, hand_off_lifetime): (i64, Duration),
 ) -> Result<String, NamedAgentError> {
     let tenant = require_stored_id(&caller.tenant_id)?;
     let sign_in = require_stored_id(&caller.agent_sign_in_id)?;
@@ -4031,7 +4050,7 @@ async fn insert_or_reuse_hand_off(
         decision: Set(None),
         created_at: Set(stored_time(now)?),
         updated_at: Set(stored_time(now)?),
-        expires_at: Set(stored_time(now + HAND_OFF_LIFETIME_MILLIS)?),
+        expires_at: Set(stored_time(now + millis(hand_off_lifetime))?),
         taken_at: Set(None),
     };
     repo.insert(model).await?;
@@ -4140,6 +4159,7 @@ async fn confirm_link(
         allowance,
         now,
         web_base,
+        hand_off_lifetime,
         ..
     } = intent;
     let tenant = require_stored_id(&caller.tenant_id)?;
@@ -4187,6 +4207,7 @@ async fn confirm_link(
             allowance,
             now,
             web_base,
+            hand_off_lifetime,
         },
     )
     .await

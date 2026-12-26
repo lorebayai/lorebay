@@ -3,7 +3,8 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
 use chrono::{DateTime, Utc};
-use lorebay_auth::AuthState;
+use lorebay_auth::{AgentSignInTimers, AgentsConfig, AuthState, Config, HistoryConfig};
+use lorebay_config::{Checks, DurationText};
 use lorebay_core::{
     ActorChannel, Caller, FactsReader, NewGoal, NewGoalCheck, NewKnowledgeEntry, NewSpace,
     PersonRequestContent, PersonRequestSource, Position, PursuitTarget, TaskEnding,
@@ -18,11 +19,12 @@ use uuid::Uuid;
 
 use super::helpers::{
     AuthHarness, OAUTH_REDIRECT, aligned_now, auth_json, cli_sign_in, past_org_id,
-    register_and_authorize, register_and_authorize_with, resolve_agent, response_json, token,
-    token_sid, wait_for_events, with_database,
+    register_and_authorize, register_and_authorize_with, resolve_agent, response_json, settings,
+    token, token_sid, wait_for_events, with_database,
 };
 use super::named_agents::{
-    advance_person, exchanged_run, join, join_agent_id, seed_org_admin, team_prompt,
+    advance_person, connection_history, exchanged_run, join, join_agent_id, seed_org_admin,
+    team_prompt,
 };
 use super::tokens::{exchange_code_response, refresh_oauth_response, run_cleanup, token_caller};
 
@@ -133,11 +135,64 @@ async fn mark_sign_in_unused_records_one_moment_for_sponsor() -> Result<()> {
 }
 
 #[tokio::test]
+async fn a_shorter_unused_limit_flags_at_half_of_it_and_disconnects_at_it() -> Result<()> {
+    with_database(async |db| {
+        let mut harness = AuthHarness::new(db).await?;
+        let config = harness.state.config.clone();
+        let timers = timers_disconnecting_after(&config, "20d")?;
+        let store = harness.store.clone();
+        harness
+            .configure_with_timers(config, timers, store, Vec::new())
+            .await?;
+        let (auth, mut person, tool, _, agent) = joined_agent(&harness).await?;
+        let sid = token_sid(&tool)?;
+        let last = auth.clock.now();
+        let day = |count: u64| last + Duration::from_secs(count * 86_400);
+
+        advance_person(&harness, &auth, &mut person, day(10)).await?;
+        run_cleanup(&auth).await?;
+        let unused = connection_history(&auth, &person, sid).await?;
+        assert_eq!(unused["state"], "unused");
+        assert_eq!(
+            unused["disconnects_at"],
+            json!(ApiTime(DateTime::<Utc>::from(day(20))))
+        );
+
+        advance_person(&harness, &auth, &mut person, day(20)).await?;
+        assert_eq!(run_cleanup(&auth).await?.agent_sign_ins, 1);
+        let refused = lorebay_auth::get_session_start(&auth, &agent, None, None, None)
+            .await
+            .err()
+            .context("an ended sign-in")?;
+        assert_eq!(
+            lorebay_problem::Problem::from(refused).detail,
+            "This tool went unused for 20 days, so Lorebay disconnected it. \
+             Ask alice to reconnect it; nothing you do is recorded in Lorebay until then."
+        );
+        Ok(())
+    })
+    .await
+}
+
+fn timers_disconnecting_after(config: &Config, after: &str) -> Result<AgentSignInTimers> {
+    let mut checks = Checks::new(Vec::new());
+    let mut root = checks.root();
+    let mut numbers = settings(config)?;
+    let [ended, _] = HistoryConfig::default().check(&mut root.group("history"), &mut numbers);
+    let written = AgentsConfig::builder()
+        .disconnect_unused_after(Some(DurationText::from(after)))
+        .build();
+    let (timers, _) = written.check(&mut root.group("agents"), &ended, &mut numbers);
+    checks.finish()?;
+    Ok(timers)
+}
+
+#[tokio::test]
 async fn sign_in_notices_name_unattended_run() -> Result<()> {
     with_database(async |db| {
         let mut harness = AuthHarness::new(db).await?;
-        let mut config = harness.state.config.clone();
-        config.fresh_sign_in_for = Some("15m".into());
+        harness.sign_in.fresh_for = Some("15m".into());
+        let config = harness.state.config.clone();
         let store = harness.store.clone();
         harness.configure(config, store, Vec::new()).await?;
         harness.clock.set(aligned_now()?);

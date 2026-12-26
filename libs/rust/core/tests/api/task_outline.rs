@@ -4,15 +4,15 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use futures_util::future::BoxFuture;
 use lorebay_core::{
-    AGENT_RENAMED, AgentAdmissionInput, AllowAll, Allowance, CHECKPOINT_PREVIEW_MAX_CHARACTERS,
-    CallContext, CallTarget, Caller, CallerPolicy, Checkpoint, CreatedTask, HistoryPageInput,
-    LibraryState, NewCheckpoint, NewSpace, NewTask, PageArgument, TASK_CHECKPOINT_ADDED,
-    TASK_STARTED, TargetKind, TaskEnding, TaskError, TaskFinishInput, TaskGroup, TaskInclude,
-    TaskOutline, TaskOutlineChapterState, TaskOutlineContent, TaskOutlineHeaderField,
-    TaskOutlineInput, TaskOutlineObject, TaskResultDraft, TaskResultInput, TaskReviewState,
-    TaskState, TaskSummary, TaskTitle, add_checkpoint, agent_join_code, answer_request,
-    ask_question, claim_task, create_space_as_owner, create_task, finish_task, plan_task,
-    read_task, read_task_history, read_task_outline, rename_agent_memberships, resolve_space,
+    AGENT_RENAMED, AgentAdmissionInput, AllowAll, Allowance, CallContext, CallTarget, Caller,
+    CallerPolicy, Checkpoint, CreatedTask, HistoryPageInput, LibraryState, NewCheckpoint, NewSpace,
+    NewTask, PageArgument, TASK_CHECKPOINT_ADDED, TASK_STARTED, TargetKind, TaskEnding, TaskError,
+    TaskFinishInput, TaskGroup, TaskInclude, TaskOutline, TaskOutlineChapterState,
+    TaskOutlineContent, TaskOutlineHeaderField, TaskOutlineInput, TaskOutlineObject,
+    TaskResultDraft, TaskResultInput, TaskReviewState, TaskState, TaskSummary, TaskTitle,
+    add_checkpoint, agent_join_code, answer_request, ask_question, claim_task,
+    create_space_as_owner, create_task, finish_task, plan_task, read_task, read_task_history,
+    read_task_outline, rename_agent_memberships, resolve_space,
 };
 use sea_orm::sea_query::{Alias, Func, Query};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, TransactionTrait};
@@ -89,8 +89,9 @@ async fn check_cut_checkpoint(fixture: &Fixture) {
     let answer = serde_json::to_value(&preview).unwrap();
     assert!(answer["body_cut"].is_string());
     let used = answer.to_string().chars().count();
-    assert!(used <= CHECKPOINT_PREVIEW_MAX_CHARACTERS, "{used}");
-    assert!(used > CHECKPOINT_PREVIEW_MAX_CHARACTERS - 10, "{used}");
+    let limit = lorebay_core::AgentSettings::default().checkpoint_preview;
+    assert!(used <= limit, "{used}");
+    assert!(used > limit - 10, "{used}");
     let page = HistoryPageInput::builder().build();
     let history = read_task_history(&fixture.state, &fixture.agent, target(&task), page)
         .await

@@ -439,7 +439,12 @@ impl Team {
         let accounts = self.harness.store.clone().database_accounts();
         let accounts = accounts.context("database accounts")?;
         accounts
-            .bind(state.database.clone(), &state.config, state.clock.clone())
+            .bind(
+                state.database.clone(),
+                &state.config,
+                &state.settings.password,
+                state.clock.clone(),
+            )
             .await?;
         // The store holds the library weakly, so it lives to the end of this creation.
         let library = Arc::new(state.library.clone());
