@@ -235,6 +235,27 @@ async fn approve_request_keeps_key_when_slug_is_taken() {
     )
     .await;
     assert_eq!(freed.status(), StatusCode::OK);
+    assert_problem(approve().await, StatusCode::CONFLICT, "space.slug_taken").await;
+    assert_eq!(read(&server, &owner, &id).await["status"], "pending");
+    let free = namespace_space_path("free");
+    let archived = request(
+        &server,
+        &owner,
+        Method::POST,
+        &format!("{free}/archive"),
+        json!({"confirm":true}),
+    )
+    .await;
+    assert_eq!(archived.status(), StatusCode::OK);
+    let deleted = request(
+        &server,
+        &owner,
+        Method::DELETE,
+        &free,
+        json!({"confirm":true,"name":"Taken"}),
+    )
+    .await;
+    assert_eq!(deleted.status(), StatusCode::OK);
     body(approve().await, StatusCode::OK).await;
     let moved = list_page(&server, &owner, &namespace_space_path("taken"), &[]).await;
     assert_eq!(moved["name"], "Team");

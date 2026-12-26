@@ -24,15 +24,15 @@ export function resolveHarness(harness?: string) {
 export type HarnessProvenance = "verified" | "declared" | "unknown" | "missing";
 
 const provenanceDetails = {
-  verified: "ui.agents.harnessLogo.verifiedDetail",
-  declared: "ui.agents.harnessLogo.declaredDetail",
-  unknown: "ui.agents.harnessLogo.unknownDetail",
+  verified: "ui.shared.harnessLogo.verifiedDetail",
+  declared: "ui.shared.harnessLogo.declaredDetail",
+  unknown: "ui.shared.harnessLogo.unknownDetail",
 } as const satisfies Record<Exclude<HarnessProvenance, "missing">, string>;
 
 const provenanceLabels = {
-  verified: "ui.agents.harnessLogo.verifiedTool",
-  declared: "ui.agents.harnessLogo.declaredTool",
-  unknown: "ui.agents.harnessLogo.unknownTool",
+  verified: "ui.shared.harnessLogo.verifiedTool",
+  declared: "ui.shared.harnessLogo.declaredTool",
+  unknown: "ui.shared.harnessLogo.unknownTool",
 } as const satisfies Record<Exclude<HarnessProvenance, "missing">, string>;
 
 export function harnessNamedBy(
@@ -89,14 +89,14 @@ export function HarnessLogo({
   if (provenance === "missing") {
     return presentation === "named" ? (
       <span className={cx(styles.strength, className)}>
-        {t("ui.agents.harnessLogo.noToolGiven")}
+        {t("ui.shared.harnessLogo.noToolGiven")}
       </span>
     ) : null;
   }
   if (provenance === "unknown" && presentation === "named") {
     return (
       <span className={cx(styles.strength, className)}>
-        {t("ui.agents.harnessLogo.toolUnknown")}
+        {t("ui.shared.harnessLogo.toolUnknown")}
       </span>
     );
   }
@@ -109,7 +109,7 @@ export function HarnessLogo({
       ? t(provenanceLabels.unknown)
       : harness?.trim()
         ? resolvedName
-        : t("ui.agents.harnessLogo.customClient");
+        : t("ui.shared.harnessLogo.customClient");
   const detail =
     provenance && t(provenanceDetails[provenance], { brand: t("brand") });
   const markProps = {
@@ -141,14 +141,14 @@ export function HarnessLogo({
             <span aria-hidden="true">·</span>
             <span className={styles.strengthCue}>
               <Icon icon={CircleCheck} className={styles.verifiedIcon} />
-              {t("ui.agents.harnessLogo.verified")}
+              {t("ui.shared.harnessLogo.verified")}
             </span>
           </>
         ) : (
           <>
             <span className={styles.strengthCue}>
               <Icon icon={CircleHelp} />
-              {t("ui.agents.harnessLogo.declared")}
+              {t("ui.shared.harnessLogo.declared")}
             </span>
             {identity}
           </>

@@ -6,6 +6,7 @@ use crate::domain::previews::browser_only_refusal;
 use chrono::{DateTime, Utc};
 use lorebay_messages::message;
 use lorebay_storage::{ErasureCause, Scope, ScopeKind, covering_tombstones};
+use lorebay_types::{Reference, is_id_shaped};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{Cond, Expr, ExprTrait, Order};
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Select};
@@ -27,7 +28,7 @@ use crate::domain::{
     space_access::read_operation_allowed, stored::require_stored_id, tasks::task_in_space,
 };
 use crate::entity::{change_card as card, indexed_change as change, last_look, space};
-use crate::repository::{SpaceSlugRepository, TaskRepository};
+use crate::repository::{SpaceRepository, SpaceSlugRepository, TaskRepository};
 use crate::{
     ActorChannel, CallTarget, Caller, LibraryState, OperationHandle, TargetKind, TaskAccessError,
     TaskError, encode_task_id, messages,
@@ -267,7 +268,7 @@ pub async fn get_since_you_looked(
             let mut spaces = match &read {
                 SeenRead::ChangedSpaces { .. } => Vec::new(),
                 SeenRead::Counts { spaces, .. } if !spaces.is_empty() => {
-                    let ids = resolve_space_slugs(&access, spaces).await?;
+                    let ids = resolve_spaces(&access, spaces).await?;
                     access.spaces(&filters, OPERATION, Some(&ids)).await?
                 }
                 _ => access.spaces(&filters, OPERATION, None).await?,
@@ -293,15 +294,30 @@ pub async fn get_since_you_looked(
     Ok(result)
 }
 
-async fn resolve_space_slugs(
+async fn resolve_spaces(
     access: &FeedAccess<'_>,
-    slugs: &[String],
+    references: &[String],
 ) -> Result<HashSet<Uuid>, FeedError> {
-    let slugs = slugs.iter().cloned().collect::<BTreeSet<_>>();
-    let slugs = slugs.into_iter().collect::<Vec<_>>();
-    let repo = SpaceSlugRepository::builder().connection(access.tx).build();
+    let unique = references.iter().cloned().collect::<BTreeSet<_>>();
+    let (mut id_tokens, mut slug_tokens) = (Vec::new(), Vec::new());
+    for value in unique {
+        match Reference::parse(&value) {
+            Reference::Id(id) => id_tokens.push(id.to_string()),
+            Reference::Name(name) if is_id_shaped(name) => return Err(FeedError::NotFound),
+            Reference::Name(_) => slug_tokens.push(value),
+        }
+    }
     let mut ids = HashSet::new();
-    for chunk in slugs.chunks(BATCH as usize) {
+    let spaces = SpaceRepository::builder().connection(access.tx).build();
+    for chunk in id_tokens.chunks(BATCH as usize) {
+        let rows = spaces.live_by_ids(chunk.to_vec()).await?;
+        if rows.len() != chunk.len() || rows.iter().any(|row| row.tenant_id != access.tenant) {
+            return Err(FeedError::NotFound);
+        }
+        ids.extend(rows.into_iter().map(|row| row.id));
+    }
+    let repo = SpaceSlugRepository::builder().connection(access.tx).build();
+    for chunk in slug_tokens.chunks(BATCH as usize) {
         let rows = repo.by_slugs(&access.caller.tenant_id, chunk).await?;
         if rows.len() != chunk.len() {
             return Err(FeedError::NotFound);

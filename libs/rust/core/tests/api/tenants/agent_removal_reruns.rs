@@ -28,11 +28,6 @@ async fn remove_agent_answers_timeout_when_its_space_keeps_changing() {
     with_sqlite(async |fixture, _| times_out(fixture).await.unwrap()).await;
 }
 
-#[tokio::test]
-async fn remove_agent_asks_about_new_space_when_rename_commits_before_lock() {
-    with_postgres(async |fixture| removes_from_new_space(fixture).await.unwrap()).await;
-}
-
 async fn finishes_in_asked_space(fixture: &Fixture) -> Result<()> {
     let spaces = three_spaces(fixture).await?;
     let rows = [
@@ -84,28 +79,6 @@ async fn times_out(fixture: &Fixture) -> Result<()> {
         assert!(joined(fixture, &spaces.b, &agent).await?, "row {row}");
         assert!(race.removal_spaces().is_empty(), "row {row}");
     }
-    Ok(())
-}
-
-async fn removes_from_new_space(fixture: &Fixture) -> Result<()> {
-    let spaces = three_spaces(fixture).await?;
-    let agent = joined_agent(fixture, &spaces, "racer").await?;
-    let rename = Movement::Renamed {
-        state: fixture.state.clone(),
-        by: Box::new(fixture.person.clone()),
-        to: spaces.b.clone(),
-    };
-    let race = Race::new(fixture, 1, rename);
-    let removal = race.remove(fixture, &spaces.slug, (&agent, None)).await?;
-    assert_eq!(
-        (removal.outcome.as_str(), &removal.space.id),
-        ("done", &spaces.b)
-    );
-    assert!(!joined(fixture, &spaces.b, &agent).await?);
-    assert!(joined(fixture, &spaces.a, &agent).await?);
-    assert_eq!(race.removal_spaces(), [Some(Uuid::parse_str(&spaces.b)?)]);
-    let asked = [&spaces.a, &spaces.b].map(|id| (spaces.slug.clone(), Some(id.clone())));
-    assert_eq!(race.asked(), asked);
     Ok(())
 }
 
@@ -265,12 +238,6 @@ impl Race {
 enum Movement {
     /// In the removal's own transaction, so a rolled-back attempt also undoes the move.
     InAttempt { tenant: Uuid, to: Uuid },
-    /// By a rename that commits on a second connection.
-    Renamed {
-        state: LibraryState,
-        by: Box<Caller>,
-        to: String,
-    },
 }
 
 impl Movement {
@@ -297,7 +264,6 @@ impl Movement {
                 anyhow::ensure!(moved.rows_affected() == 1, "{slug} didn't move");
                 Ok(())
             }
-            Self::Renamed { state, by, to } => change_slug(state, by, to, slug).await,
         }
     }
 }

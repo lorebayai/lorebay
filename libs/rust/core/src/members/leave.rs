@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::slice::from_ref;
 
 use lorebay_messages::message;
+use lorebay_types::{Reference, is_id_shaped};
 use sea_orm::DatabaseTransaction;
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
@@ -363,17 +364,12 @@ fn find_recipient(
     if trimmed.is_empty() || trimmed.contains('\0') {
         return Err(invalid_recipient(field));
     }
-    // A parsed UUID matches strictly by ID so a username shaped like another person's ID cannot collide.
-    if let Ok(id) = Uuid::parse_str(trimmed) {
-        return eligible
-            .iter()
-            .find(|person| person.id == id)
-            .map(|person| person.id)
-            .ok_or_else(|| invalid_recipient(field));
-    }
-    eligible
-        .iter()
-        .find(|person| person.username == trimmed)
+    let found = match Reference::parse(trimmed) {
+        Reference::Id(id) => eligible.iter().find(|person| person.id == id),
+        Reference::Name(name) if is_id_shaped(name) => None,
+        Reference::Name(name) => eligible.iter().find(|person| person.username == name),
+    };
+    found
         .map(|person| person.id)
         .ok_or_else(|| invalid_recipient(field))
 }
@@ -413,25 +409,20 @@ fn find_goal<'a>(
     goals: &'a [space_goal::Model],
     reference: &str,
 ) -> Result<&'a space_goal::Model, SpaceMemberError> {
-    if let Ok(id) = Uuid::parse_str(reference) {
-        return goals
-            .iter()
-            .find(|goal| goal.id == id)
-            .ok_or(SpaceMemberError::InvalidInput {
-                field: "goals",
-                code: "invalid",
-                detail: message!(messages, "core-validation-failed-member-goal"),
-            });
+    let invalid = || SpaceMemberError::InvalidInput {
+        field: "goals",
+        code: "invalid",
+        detail: message!(messages, "core-validation-failed-member-goal"),
+    };
+    match Reference::parse(reference) {
+        Reference::Id(id) => goals.iter().find(|goal| goal.id == id),
+        Reference::Name(name) if is_id_shaped(name) => None,
+        Reference::Name(name) => {
+            let number = parse_key(KeyKind::Goal, name).ok_or_else(invalid)?;
+            goals.iter().find(|goal| goal.number == number)
+        }
     }
-    let by_key = parse_key(KeyKind::Goal, reference);
-    goals
-        .iter()
-        .find(|goal| by_key == Some(goal.number))
-        .ok_or(SpaceMemberError::InvalidInput {
-            field: "goals",
-            code: "invalid",
-            detail: message!(messages, "core-validation-failed-member-goal"),
-        })
+    .ok_or_else(invalid)
 }
 
 fn invalid_recipient(field: &'static str) -> SpaceMemberError {
