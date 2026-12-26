@@ -33,10 +33,11 @@ use crate::repository::{
     SpaceRepository,
 };
 use crate::{
-    AgentIdentity, CallContext, CallTarget, Caller, CallerError, HeldJoin, HostTarget,
-    LibrarySettings, LibraryState, MEMBER_JOINED, RequestForm, RouteAsk, SHORT_LINKS_SURFACE,
-    SpaceAccessError, SpaceIdentity, SpaceInputError, SpaceRole, Write, WriteOperation,
-    fold_letters, lock_tenant_for_write, messages, person_by_id, read_role, require_live_tenant,
+    ActorChannel, AgentIdentity, CallContext, CallTarget, Caller, CallerError, HeldJoin,
+    HostTarget, LibrarySettings, LibraryState, MEMBER_JOINED, RequestForm, RouteAsk,
+    SHORT_LINKS_SURFACE, SpaceAccessError, SpaceIdentity, SpaceInputError, SpaceRole, Write,
+    WriteOperation, fold_letters, lock_tenant_for_write, messages, person_by_id, read_role,
+    require_live_tenant,
 };
 
 /// Longest agent name, in characters.
@@ -223,6 +224,9 @@ pub struct SpaceJoinPrompt {
     /// The message a person pastes into Claude Code, Codex or Antigravity to connect, sign in and join.
     pub connect_message: Option<String>,
     pub connect_step: Option<String>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub connect_note: Option<String>,
     pub connected_tool: Option<String>,
     /// The tool the person last named here.
     pub last_named_tool: Option<String>,
@@ -351,12 +355,14 @@ pub async fn get_space_join_prompt_for_tool(
         },
     );
     if !live || request.connect_step == ConnectStep::Always {
-        prompt.connect_step = Some(join_prompt_connect::connect_step(
+        let (step, note) = join_prompt_connect::connect_step(
             state,
             tool,
             &prompt.namespace.slug,
             &prompt.mcp_address,
-        ));
+        );
+        prompt.connect_step = Some(step);
+        prompt.connect_note = note.filter(|_| caller.channel == Some(ActorChannel::Web));
     }
     if let (Some(named), ToolNaming::Keep) = (request.tool, request.naming) {
         name_connect_tool(state, caller, named).await?;
@@ -408,6 +414,7 @@ async fn join_prompt_in_namespace(
                     prompt,
                     connect_message: None,
                     connect_step: None,
+                    connect_note: None,
                     connected_tool: None,
                     last_named_tool: last_named_tool(handle.transaction(), caller).await?,
                 };
@@ -2036,6 +2043,8 @@ fn build_host_request_model(
         kind: "approval".into(),
         cause: None,
         reason: None,
+        reason_code: None,
+        reason_values: None,
         decided_by: None,
         decided_at: None,
         created_at: time,
@@ -2222,6 +2231,8 @@ fn join_request_model(
         kind: "agent_join".into(),
         cause: None,
         reason: None,
+        reason_code: None,
+        reason_values: None,
         decided_by: None,
         decided_at: None,
         created_at,

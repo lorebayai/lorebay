@@ -40,6 +40,10 @@ pub struct Model {
     pub planner_agent_id: Option<Uuid>,
     #[sea_orm(column_type = "Text", nullable)]
     pub state_reason: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub state_reason_code: Option<String>,
+    #[sea_orm(column_type = "JsonBinary", nullable)]
+    pub state_reason_values: Option<Json>,
     pub state_changed_by: Option<Uuid>,
     pub state_changed_agent_id: Option<Uuid>,
     pub state_changed_at: DateTimeWithTimeZone,

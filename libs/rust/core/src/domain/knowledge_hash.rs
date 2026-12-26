@@ -3,28 +3,57 @@ use serde_json::{Value, json};
 
 use super::PersonRequestError;
 use super::knowledge::display_name_or_derived;
+use super::knowledge_input::derive_knowledge_title;
 use crate::entity::{
     space_knowledge as entry, space_knowledge_proposal as proposal,
     space_knowledge_version as version,
 };
+
+pub(super) fn resolved_proposal_title(
+    proposal: &proposal::Model,
+    entry: &entry::Model,
+    base: Option<&version::Model>,
+) -> String {
+    let base_path = proposal.base_path.as_deref().unwrap_or(&entry.path);
+    if proposal.action == "delete" {
+        let derived = (proposal.base_path.as_deref() == Some(&entry.path))
+            .then_some(entry.derived_display_name.as_deref())
+            .flatten();
+        return display_name_or_derived(base_path, proposal.base_display_name.as_deref(), derived);
+    }
+    let path = proposal.new_path.as_deref().unwrap_or(base_path);
+    let body = proposal
+        .new_content
+        .as_deref()
+        .or_else(|| base.and_then(|v| v.content.as_deref()))
+        .unwrap_or_default();
+    proposal_author_name(proposal)
+        .map(str::to_owned)
+        .unwrap_or_else(|| derive_knowledge_title(path, Some(body)))
+}
+
+fn proposal_author_name(proposal: &proposal::Model) -> Option<&str> {
+    if proposal.clear_display_name {
+        return None;
+    }
+    let base_name = (proposal.action != "create")
+        .then_some(proposal.base_display_name.as_deref())
+        .flatten();
+    proposal.new_display_name.as_deref().or(base_name)
+}
 
 pub(super) fn proposal_hash(
     proposal: &proposal::Model,
     entry: &entry::Model,
     base: Option<&version::Model>,
 ) -> Result<String, PersonRequestError> {
+    let title = resolved_proposal_title(proposal, entry, base);
     let path = proposal.base_path.as_deref().unwrap_or(&entry.path);
-    let name = proposal.base_display_name.as_deref();
     let value = if proposal.action == "delete" {
         json!({"action":"delete", "base_version":proposal.base_version,
-            "name":display_name_or_derived(path, name), "path":path, "rule":entry.rule})
+            "name":title, "path":path, "rule":entry.rule})
     } else {
         let path = proposal.new_path.as_deref().unwrap_or(path);
-        let name = if proposal.clear_display_name {
-            None
-        } else {
-            proposal.new_display_name.as_deref().or(name)
-        };
         let summary = proposal
             .new_summary
             .as_deref()
@@ -35,7 +64,7 @@ pub(super) fn proposal_hash(
             .as_deref()
             .or_else(|| base.and_then(|v| v.content.as_deref()))
             .ok_or_else(|| anyhow::anyhow!("Proposal has no content"))?;
-        json!({"body":body,"name":display_name_or_derived(path, name),"path":path,"rule":proposal.new_rule.unwrap_or(entry.rule),"summary":summary})
+        json!({"body":body,"name":title,"path":path,"rule":proposal.new_rule.unwrap_or(entry.rule),"summary":summary})
     };
     Ok(sha256_hex(
         &canonical_json(&value).map_err(anyhow::Error::from)?,

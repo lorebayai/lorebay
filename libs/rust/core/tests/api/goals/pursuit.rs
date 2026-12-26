@@ -415,7 +415,15 @@ async fn pursuit_ends_when_its_agent_loses_access() {
                 "disconnected" | "agent_removed" => "disconnected by alice".into(),
                 _ => "disconnected by Lorebay".into(),
             };
-            assert_eq!(goal.released.unwrap().reason, expected, "{mode}");
+            let released = goal.released.unwrap();
+            assert_eq!(released.reason, expected, "{mode}");
+            let code = if mode.contains("viewer") || mode == "sponsor_capped" {
+                "work_end.became_viewer"
+            } else {
+                "work_end.disconnected"
+            };
+            assert_eq!(released.reason_code.as_deref(), Some(code));
+            assert!(released.reason_values.unwrap().is_object());
         }
         assert_release_events(f).await;
     })
@@ -496,7 +504,7 @@ pub(super) async fn disconnect(f: &Fixture, agent: &str) {
         .agent_id(agent)
         .space_id(None)
         .cause("agent_disconnected")
-        .reason("disconnected by alice")
+        .reason(lorebay_core::agent_work_reason("alice", None))
         .actor_id(Some(f.person.person_id().to_owned()))
         .now(chrono::Utc::now().timestamp_millis())
         .membership(AgentMembershipEffect::Remove)

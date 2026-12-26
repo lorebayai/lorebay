@@ -7,8 +7,8 @@ use super::join_prompt_connect::{self, ConnectGoal, ConnectMessage, FirstSpacePr
 use crate::domain::stored::require_stored_id;
 use crate::repository::{MemberRepository, SpaceRepository};
 use crate::{
-    AgentMembershipError, CallTarget, Caller, ConnectStep, JOIN_PROMPT_TOOLS, JoinPromptRequest,
-    LibraryState, NamespaceIdentity, SpaceAccessError, ToolNaming,
+    ActorChannel, AgentMembershipError, CallTarget, Caller, ConnectStep, JOIN_PROMPT_TOOLS,
+    JoinPromptRequest, LibraryState, NamespaceIdentity, SpaceAccessError, ToolNaming,
 };
 
 /// What connects a person's tool where no space is named, with no join code.
@@ -22,6 +22,8 @@ pub struct AccountJoinPrompt {
     /// The same for Claude Code, Codex and Antigravity, from before they are connected.
     pub connect_message: Option<String>,
     pub connect_step: Option<String>,
+    #[builder(default = None)]
+    pub connect_note: Option<String>,
     pub connected_tool: Option<String>,
     /// The tool the person last named here.
     pub last_named_tool: Option<String>,
@@ -56,9 +58,10 @@ pub async fn get_account_join_prompt(
     } else {
         (None, None)
     };
-    let connect_step = shown
+    let (connect_step, connect_note) = shown
         .filter(|_| !live || request.connect_step == ConnectStep::Always)
-        .map(|tool| join_prompt_connect::connect_step(state, tool, &namespace.slug, &address));
+        .map(|tool| join_prompt_connect::connect_step(state, tool, &namespace.slug, &address))
+        .map_or((None, None), |(step, note)| (Some(step), note));
     let connected_tool = match request.tool {
         Some(tool) => live.then(|| tool.to_owned()),
         None => live_tools.first().cloned(),
@@ -73,6 +76,7 @@ pub async fn get_account_join_prompt(
         prompt,
         connect_message,
         connect_step,
+        connect_note: connect_note.filter(|_| caller.channel == Some(ActorChannel::Web)),
         connected_tool,
         last_named_tool,
         in_space,

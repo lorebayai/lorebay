@@ -70,24 +70,40 @@ export function waitingItem(request: OutlineRequest) {
   };
 }
 
-export function decided({ kind, resolution, decided_by }: OutlineRequest) {
+export function decided(
+  { kind, resolution, decided_by }: OutlineRequest,
+  fallbackMark = "Resolved",
+  t?: Translate,
+) {
+  const decision = resolution?.decision;
+  const decisionKey =
+    kind === "question" && decision === "decline_request"
+      ? "decline_request_question"
+      : (decision ?? "");
   const mark =
-    (resolution && verbForRequest({ kind }, resolution.decision)) ?? "Resolved";
+    decision && t
+      ? t("web.tasks.taskPage.liveDecisionMark", { decision: decisionKey })
+      : ((decision && verbForRequest({ kind }, decision)) ?? fallbackMark);
   return {
     mark,
     by: resolution?.by?.name ?? decided_by,
-    // An approval's outcome only repeats its verb, so the action names it.
-    answer: resolution?.outcome === mark ? undefined : resolution?.outcome,
+    answer: resolution?.outcome_bare ? undefined : resolution?.outcome,
   };
 }
 
-function elapsed(from: string, to: number) {
+function elapsed(from: string, to: number, locale: string) {
+  const fmt = readerFormats(locale);
   // Rounded up to a minute, as the card's age is.
   const minutes = Math.max(1, Math.floor((to - Date.parse(from)) / 60_000));
   const hours = Math.floor(minutes / 60);
-  if (hours >= 24) return `${String(Math.floor(hours / 24))} d`;
-  if (hours > 0) return `${String(hours)} h ${String(minutes % 60)} min`;
-  return `${String(minutes)} min`;
+  if (hours >= 24) return fmt.age(minutes);
+  if (hours > 0) {
+    const remainder = minutes % 60;
+    return remainder > 0
+      ? `${fmt.age(hours * 60)} ${fmt.age(remainder)}`
+      : fmt.age(hours * 60);
+  }
+  return fmt.age(minutes);
 }
 
 function moment(at: string, { locale, timeZone, now }: TaskClock) {
@@ -194,11 +210,14 @@ function shelfFiles(
     );
 }
 
-export function requestWording({ words, verb }: OutlineRequest) {
+export function requestWording({ words, verb }: OutlineRequest, t?: Translate) {
   if (words && "question" in words) return words.question;
   if (words && "action" in words) return words.action;
-  if (words && "version" in words)
-    return `Review version ${String(words.version)}`;
+  if (words && "version" in words) {
+    return t
+      ? t("web.tasks.taskPage.liveReviewVersion", { version: words.version })
+      : `Review version ${String(words.version)}`;
+  }
   return verb;
 }
 
@@ -214,6 +233,7 @@ function liveAgent(task: TaskSummary): Named {
 }
 
 function record(
+  t: Translate,
   row: OutlineObject,
   agent: Named,
   clock: TaskClock,
@@ -221,6 +241,7 @@ function record(
   testedVersion: number | undefined,
   requestHref: (key: string) => string | undefined,
 ): TaskLiveRecord | undefined {
+  const fmt = readerFormats(clock.locale, clock.timeZone);
   const base = {
     id: recordKey(row),
     revision: row.result_version ?? 1,
@@ -236,30 +257,37 @@ function record(
         key: row.record.key ?? undefined,
         keyHref: row.record.key ? requestHref(row.record.key) : undefined,
         ...actorOf(requester(row.record, agent)),
-        title: requestWording(row.record),
-        mark: isReview(row.record)
-          ? "Review asked"
-          : row.record.words && "action" in row.record.words
-            ? "Approval asked"
-            : "Question asked",
+        title: requestWording(row.record, t),
+        mark: t("web.tasks.taskPage.liveRequestMark", {
+          kind: isReview(row.record)
+            ? "review"
+            : row.record.words && "action" in row.record.words
+              ? "approval"
+              : "question",
+        }),
       };
     case "outcome": {
       // A withdrawn request closes with nothing decided and no one to name.
       if (!row.record.resolution) return undefined;
-      const asked = requestWording(row.record);
-      const { mark, by, answer } = decided(row.record);
+      const asked = requestWording(row.record, t);
+      const { mark, by, answer } = decided(
+        row.record,
+        t("web.tasks.taskPage.liveResolved"),
+        t,
+      );
+      const detailParts = [
+        answer && `“${asked}”`,
+        row.record.resolution.channel,
+      ].filter((part): part is string => Boolean(part));
       return {
         ...base,
         kind: "answer",
         key: row.record.key ?? undefined,
         keyHref: row.record.key ? requestHref(row.record.key) : undefined,
-        ...actorOf({ name: by ?? "Former member" }),
+        ...actorOf({ name: by ?? t("web.tasks.taskPage.formerMember") }),
         title: answer ?? asked,
         mark,
-        detail:
-          [answer && `“${asked}”`, row.record.resolution.channel]
-            .filter(Boolean)
-            .join(" · ") || undefined,
+        detail: detailParts.length ? fmt.list(detailParts, "dot") : undefined,
       };
     }
     case "request_link":
@@ -268,23 +296,24 @@ function record(
         kind: "event",
         key: row.record,
         keyHref: requestHref(row.record),
-        title: `Sign-in asked in ${row.record}`,
+        title: t("web.tasks.taskPage.liveSignInAsked", { key: row.record }),
       };
-    case "decision":
+    case "decision": {
+      const detailParts = [
+        row.record.reason,
+        row.record.alternatives_ruled_out &&
+          t("web.tasks.taskPage.liveRuledOut", {
+            value: row.record.alternatives_ruled_out,
+          }),
+      ].filter((part): part is string => Boolean(part));
       return {
         ...base,
         kind: "decision",
         title: row.record.choice,
-        detail:
-          [
-            row.record.reason,
-            row.record.alternatives_ruled_out &&
-              `Ruled out: ${row.record.alternatives_ruled_out}`,
-          ]
-            .filter(Boolean)
-            .join(" · ") || undefined,
+        detail: detailParts.length ? fmt.list(detailParts, "dot") : undefined,
         deadEnd: row.record.dead_ends ?? undefined,
       };
+    }
     case "verification":
       return {
         ...base,
@@ -301,15 +330,20 @@ function record(
     case "verification_outcome": {
       const { note, pass, evidence, by } = row.record;
       const check = checks.get(checkKey(row.result_version, row.item_key));
+      const mark = t("web.tasks.taskPage.liveCheckMark", {
+        pass: pass ? "yes" : "no",
+      });
+      const detailParts = [check && note, evidence].filter(
+        (part): part is string => Boolean(part),
+      );
       return {
         ...base,
         kind: "check",
         key: row.item_key,
         ...actorOf({ name: by.name, harness: by.vendor?.name }),
-        title: check ?? note ?? (pass ? "Passed" : "Failed"),
-        mark: pass ? "Passed" : "Failed",
-        detail:
-          [check && note, evidence].filter(Boolean).join(" · ") || undefined,
+        title: check ?? note ?? mark,
+        mark,
+        detail: detailParts.length ? fmt.list(detailParts, "dot") : undefined,
       };
     }
     case "result":
@@ -322,8 +356,12 @@ function record(
         }),
         title:
           row.record.result.headline ??
-          `Version ${String(row.record.version)} of the result`,
-        mark: `Version ${String(row.record.version)}`,
+          t("web.tasks.taskPage.liveResultVersion", {
+            version: row.record.version,
+          }),
+        mark: t("web.tasks.taskPage.versionLabel", {
+          version: row.record.version,
+        }),
       };
     case "verdict":
       return {
@@ -351,7 +389,9 @@ function record(
           row.kind === "link_status"
             ? row.record.link?.status
             : row.record.version && row.record.version > 1
-              ? `Version ${String(row.record.version)}`
+              ? t("web.tasks.taskPage.versionLabel", {
+                  version: row.record.version,
+                })
               : undefined,
         detail: row.record.summary,
       };
@@ -400,6 +440,7 @@ export interface OpenChapter {
 }
 
 function sceneChapters(
+  t: Translate,
   index: Outline | null,
   open: OpenChapter,
   agent: Named,
@@ -444,7 +485,8 @@ function sceneChapters(
             : undefined,
         records: own.flatMap(
           (row) =>
-            record(row, agent, clock, checks, testedVersion, requestHref) ?? [],
+            record(t, row, agent, clock, checks, testedVersion, requestHref) ??
+            [],
         ),
         notes: own.flatMap((row) =>
           row.kind === "open_note" ? [row.record.text] : [],
@@ -460,7 +502,7 @@ function sceneChapters(
     ...chapters,
     {
       id: String(latest),
-      title: headline ?? "Starting",
+      title: headline ?? t("web.tasks.taskPage.liveStarting"),
       time: at ? moment(at, clock) : "",
       href: chapterHref(latest),
       records: [],
@@ -471,6 +513,7 @@ function sceneChapters(
 }
 
 function questions(
+  t: Translate,
   task: TaskDetail,
   requests: readonly OutlineRequest[],
   agent: Named,
@@ -480,7 +523,7 @@ function questions(
   return requests.map((request) => {
     const asker = requester(request, agent);
     const words = request.words;
-    const title = requestWording(request);
+    const title = requestWording(request, t);
     return {
       id: request.id,
       version: boundVersion(request),
@@ -490,7 +533,8 @@ function questions(
       short: title,
       asker: asker.name,
       askerHarness: asker.harness,
-      answerer: request.waits_on?.name ?? "Not assigned yet",
+      answerer:
+        request.waits_on?.name ?? t("web.tasks.taskPage.notAssignedYet"),
       answererId: request.waits_on?.id,
       age: age(request.created_at, clock),
       why: (words && "why" in words ? words.why : undefined) ?? "",
@@ -566,6 +610,7 @@ function children(
 }
 
 function proposal(
+  t: Translate,
   task: TaskDetail,
   index: Outline | null,
   href: string,
@@ -579,10 +624,10 @@ function proposal(
     id: request.id,
     taskId: task.task_id,
     spaceId: task.space.id,
-    title: "Knowledge change",
+    title: t("web.tasks.taskPage.liveProposalTitle"),
     target: first.target.key,
     effect: first.difference.join(" "),
-    approver: request.waits_on?.name ?? "Not assigned yet",
+    approver: request.waits_on?.name ?? t("web.tasks.taskPage.notAssignedYet"),
     chapter: "",
     targetHref: href,
     handoffHref: request.key ? requestHref(request.key) : undefined,
@@ -598,7 +643,9 @@ function faces(
   const rank = ({ id, role }: Person) =>
     addressed.has(id) ? 0 : role === "viewer" ? 2 : 1;
   return [...people]
-    .sort((a, b) => rank(a) - rank(b) || a.id.localeCompare(b.id))
+    .sort(
+      (a, b) => rank(a) - rank(b) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+    )
     .map((person) => ({
       id: person.id,
       name: person.name,
@@ -660,6 +707,7 @@ export function projectLiveScene({
   const testedVersion = confirmedPublished ? detail.result_version : undefined;
   const agent = liveAgent(task);
   const chapters = sceneChapters(
+    t,
     index,
     open,
     agent,
@@ -705,10 +753,12 @@ export function projectLiveScene({
     goalHref: "",
     elapsed:
       task.started_at && task.state !== "planned"
-        ? elapsed(task.started_at, end)
+        ? elapsed(task.started_at, end, clock.locale)
         : "",
     started: task.started_at ? moment(task.started_at, clock) : "",
-    updated: `${age(task.last_activity_at, clock)} ago`,
+    updated: t("web.tasks.taskReview.ageAgo", {
+      age: age(task.last_activity_at, clock),
+    }),
     liveAge: age(latestAt ?? task.last_activity_at, clock),
     attempt: task.attempt,
     version: task.result_version || undefined,
@@ -722,11 +772,11 @@ export function projectLiveScene({
       [...(index?.objects ?? []), ...(open.body?.objects ?? [])],
       { task, clock, download, fileHref },
     ),
-    requests: questions(task, waits, agent, clock, taskHref),
+    requests: questions(t, task, waits, agent, clock, taskHref),
     children: children(task, index, open, childHref),
     canSuggest: false,
     canReview: false,
-    proposal: proposal(task, index, knowledgeHref, requestHref),
+    proposal: proposal(t, task, index, knowledgeHref, requestHref),
     terminal,
     reason:
       task.failure?.reason ??

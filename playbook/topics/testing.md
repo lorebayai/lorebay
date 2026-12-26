@@ -88,6 +88,11 @@ The project is a black box: its API is the only way in.
 - On Postgres a committed write can be invisible to a log or derived read for
   a moment. Wait, with a deadline, until the thing you wrote is visible before
   reading what depends on it.
+- A test passes on correct code however slow the machine is. Put no tight
+  limit on real work, such as a start or a database, file or network call. A
+  wait for a condition has a generous deadline, a minute or more, and its
+  failure names what was missing. A short limit is only for a call the test
+  itself holds.
 - Never compare event positions, global counts or timestamps across writers.
 - A race gets a test only after it caused a real bug, and the test forces the
   order with a gate. It never relies on timing.

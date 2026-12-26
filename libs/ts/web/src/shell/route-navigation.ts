@@ -1,4 +1,5 @@
 import type { MouseEvent } from "react";
+import { hasAppearanceSettings } from "../capabilities";
 import {
   matchRoute,
   pageRoute,
@@ -18,6 +19,7 @@ type NavigationSpace = {
 
 export type RouteNavigation = {
   released: ReadonlySet<string>;
+  multipleLanguages?: boolean;
   restrictedTo?: readonly string[] | null;
   pageRoutes?: PageRoutes;
   namespace?: string;
@@ -189,14 +191,20 @@ export function drawUnbuiltPages() {
 }
 
 export function routeIsVisible(
-  navigation: Pick<RouteNavigation, "released" | "restrictedTo" | "pageRoutes">,
+  navigation: Pick<
+    RouteNavigation,
+    "released" | "restrictedTo" | "pageRoutes" | "multipleLanguages"
+  >,
   route: string,
 ) {
   const entry = pageRoute(route, navigation.pageRoutes);
   return (
     entry !== undefined &&
     (entry.built !== false || drawUnbuilt) &&
-    (entry.surface === undefined || navigation.released.has(entry.surface)) &&
+    (route === "settings_appearance"
+      ? hasAppearanceSettings(navigation.released, navigation.multipleLanguages)
+      : entry.surface === undefined ||
+        navigation.released.has(entry.surface)) &&
     (navigation.restrictedTo == null || navigation.restrictedTo.includes(route))
   );
 }

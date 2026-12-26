@@ -67,5 +67,6 @@ moon run libs/rust/messages:format libs/rust/messages:lint \
   title is that message's `.title`.
 - A Host's message IDs carry its prefix, as its codes do.
 - Only a crate that isn't converted turns on `untranslated`, and never from
-  `[dev-dependencies]`. Only `[dev-dependencies]` turn on `fixture-locale`,
-  which offers the fixture language `qaa`.
+  `[dev-dependencies]`. Test dependencies and the isolated
+  [journey daemon build](../../../tests/e2e/README.md#usage) may turn on
+  `fixture-locale`, which offers the fixture language `qaa`.
