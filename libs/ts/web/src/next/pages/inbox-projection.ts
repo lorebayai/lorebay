@@ -464,6 +464,9 @@ export function requestRowActivity(
   t: Translate,
 ): Activity {
   const item = requestActivity(request, outcome);
+  if (row.target?.kind === "task" && row.target.id === row.task?.task_id) {
+    item.taskTitle = row.target.title;
+  }
   if (!row.resolution || !item.receipt) return item;
   const target = row.resolution.not_me;
   const alreadyTakenBack =
@@ -479,7 +482,7 @@ export function requestRowActivity(
     ...item,
     actor: row.resolution.by?.name,
     actorIsYou: undefined,
-    noteKind: undefined,
+    noteKind: item.taskTitle && !row.resolution.relay ? "resolved" : undefined,
     note: row.resolution.relay?.attribution ?? row.resolution.by?.name ?? "",
     after: taken,
     minutes: (now - Date.parse(row.resolution.resolved_at)) / minute,

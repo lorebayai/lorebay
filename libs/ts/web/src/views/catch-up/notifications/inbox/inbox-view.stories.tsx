@@ -3,7 +3,10 @@ import { useState } from "react";
 import { expect, within } from "storybook/test";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { rightToLeft, world } from "@lorebay/ui/story-data";
-import type { InboxStoryState } from "../../../../sample/inbox";
+import {
+  serverTaskResults,
+  type InboxStoryState,
+} from "../../../../sample/inbox";
 import {
   relayedAnswerActivity,
   relayedAnswerId,
@@ -68,12 +71,42 @@ export const AllReadPhone = {
   name: "All · after Mark all read · phone",
 };
 
-export const AllServerUpdates = {
+export const AllServerUpdates: Story = {
   ...scenario("all-server"),
   name: "All · server updates",
+  play: async ({ canvas }) => {
+    await expect(
+      canvas.getAllByRole("button", {
+        name: /^Result · .* · .* delivered a result · /,
+      }),
+    ).toHaveLength(2);
+    for (const { title, taskActivity } of serverTaskResults) {
+      if (!title || !taskActivity) throw new Error("Expected a titled result");
+      const button = canvas.getByRole("button", {
+        name: (name) =>
+          name.startsWith(`Result · ${title} · ${taskActivity} · `),
+      });
+      const row = button.closest("li");
+      if (!row) throw new Error("Expected a result row");
+      const headline = within(row).getByText(title, {
+        exact: true,
+        selector: "strong",
+      });
+      await expect(headline).toBeVisible();
+      await expect(
+        within(row).getByText(
+          (_, element) => element?.textContent === taskActivity,
+          {
+            selector: '[aria-hidden="true"] span',
+          },
+        ),
+      ).toBeVisible();
+    }
+  },
 };
 
 export const AllServerUpdatesPhone = {
+  ...AllServerUpdates,
   ...scenario("all-server", true),
   name: "All · server updates · phone",
 };

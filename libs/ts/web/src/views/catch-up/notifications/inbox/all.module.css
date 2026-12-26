@@ -276,10 +276,18 @@
   margin-block-start: calc((1lh - 6px) / 2);
 }
 
-[data-phone] .activityList .activityRow > .activitySentence {
+[data-phone]
+  .activityList
+  .activityRow:not([data-task-title])
+  > .activitySentence {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+[data-phone] .activityList .activityRow[data-task-title] .activitySpace {
   white-space: normal;
   overflow-wrap: anywhere;
 }

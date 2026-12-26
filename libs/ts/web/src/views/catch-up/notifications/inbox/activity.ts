@@ -49,6 +49,8 @@ export type Activity = {
   /** The second line of a two-line row: who did what. */
   note: string;
   title?: string;
+  taskTitle?: string;
+  taskActivity?: string;
   /** One fact about the object, shown in the pane. */
   fact?: string;
   result?: ResultEvidence;
@@ -192,8 +194,8 @@ export function listUpdateActivity(update: InboxUpdate, now: number): Activity {
     account: account || undefined,
     by: update.agent?.name,
     text: update.text,
-    // The server's sentence names a task by key only, so a given title leads the row.
     title: update.record_title ?? undefined,
+    taskActivity: update.task_activity || undefined,
     note: update.record_title ? update.text : "",
     kind: known?.[0],
     group:

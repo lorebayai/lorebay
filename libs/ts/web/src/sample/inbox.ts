@@ -1094,23 +1094,6 @@ export const accessLost = {
 const sampleNow = Date.UTC(2026, 10, 25, 15);
 const serverPayloads: readonly InboxUpdate[] = [
   {
-    id: "up_8d3h7c1x",
-    kind: "result",
-    label: "",
-    text: "Harbor delivered a result on T-19 · Crew launch",
-    occurred_at: "2026-11-25T14:48:00Z",
-    account: false,
-    org: null,
-    space: { id: "crew", name: "Crew launch", slug: "crew" },
-    agent: { id: "harbor", name: "Harbor" },
-    record_id: null,
-    record_title: null,
-    record_key: "T-19",
-    short_link: null,
-    position: "1",
-    read: false,
-  },
-  {
     id: "up_7k2m9x4q",
     kind: "space",
     label: "",
@@ -1213,10 +1196,6 @@ const serverPayloads: readonly InboxUpdate[] = [
     read: true,
   },
 ];
-export const serverUpdates: readonly Activity[] = serverPayloads.map((item) =>
-  listUpdateActivity(item, sampleNow),
-);
-
 function finished(
   id: string,
   name: string,
@@ -1237,6 +1216,7 @@ function finished(
     record_id: id,
     record_key: key,
     record_title: title,
+    task_activity: `${name} delivered a result · Crew launch`,
     short_link: null,
     position: id,
     read: false,
@@ -1271,6 +1251,14 @@ export const newWork: readonly Activity[] = [
     "Launch week summary",
     "2026-11-25T12:40:00Z",
   ),
+];
+
+export const serverTaskResults = newWork
+  .filter(({ actor }) => actor === agent("harbor")?.name)
+  .map((result, index) => ({ ...result, minutes: 12 + index }));
+export const serverUpdates: readonly Activity[] = [
+  ...serverTaskResults,
+  ...serverPayloads.map((item) => listUpdateActivity(item, sampleNow)),
 ];
 
 const finishedWork = [

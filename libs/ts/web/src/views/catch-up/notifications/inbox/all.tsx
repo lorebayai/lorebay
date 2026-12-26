@@ -194,6 +194,7 @@ export function ActivityRow({
   choose,
   href,
   onNavigate,
+  titleTask,
 }: {
   item: Activity;
   actors: Readonly<Record<string, KindActor>>;
@@ -209,10 +210,14 @@ export function ActivityRow({
   choose?: (item: Activity, keyboard: boolean) => void;
   href?: string;
   onNavigate?: RouteNavigation["onNavigate"];
+  titleTask?: boolean;
 }) {
   const t = useTranslations();
   const time = readTime(item.minutes);
   const spaceName = item.space && spaces[item.space]?.name;
+  const taskTitle =
+    titleTask && (item.taskActivity ? item.title : spaceName && item.taskTitle);
+  const taskActivity = taskTitle && item.taskActivity;
   const otherSpace =
     !item.spaceInText && spaceName !== item.object && spaceName;
   // The server sends the note as one string of values.
@@ -233,7 +238,7 @@ export function ActivityRow({
             actor: `\u2068${actor}\u2069`,
             verb: verbSelectKey(item.outcomeVerb),
           })
-        : item.note;
+        : taskActivity || item.note;
   const subline = [...note.split(" · "), otherSpace].filter(Boolean);
   const hasContext = Boolean(subline.length || item.state);
   const shownState = item.waiting
@@ -249,8 +254,14 @@ export function ActivityRow({
   const words = (
     <VisuallyHidden>
       {item.kind && `${kindLabel(t, item.kind)} · `}
-      {item.title && item.text && `${item.title} · `}
-      <Sentence item={item} />
+      {taskTitle ? (
+        <>
+          <bdi>{taskTitle}</bdi> ·{" "}
+        </>
+      ) : (
+        item.title && item.text && `${item.title} · `
+      )}
+      {taskActivity || <Sentence item={item} />}
       {otherSpace && ` · ${otherSpace}`}
       {shownState && <> · {shownState}</>}
       {unread && ` · ${t("web.catchUp.inbox.unreadSuffix")}`} · {time.label}
@@ -261,6 +272,7 @@ export function ActivityRow({
       className={css.activityRow}
       data-unread={unread || undefined}
       data-selected={selected || undefined}
+      data-task-title={taskTitle ? "" : undefined}
       data-layout-columns
     >
       <span className={css.activityDot} aria-hidden="true" />
@@ -275,7 +287,8 @@ export function ActivityRow({
       <span className={css.activitySentence} aria-hidden="true" dir="auto">
         <strong>
           {isolateValues(
-            item.title ?? item.text ?? capital(requestObject(t, item)),
+            taskTitle ||
+              (item.title ?? item.text ?? capital(requestObject(t, item))),
           )}
         </strong>
       </span>
@@ -444,6 +457,7 @@ export function AllList({
                 choose={choose}
                 href={rowHref?.(item)}
                 onNavigate={onNavigate}
+                titleTask
               />
             ))}
           </ul>
