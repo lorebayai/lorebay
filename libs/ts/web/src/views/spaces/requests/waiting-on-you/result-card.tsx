@@ -1,6 +1,8 @@
+import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { CheckPipsTrack } from "@lorebay/ui/check-pips";
 import { FileThumbnail } from "@lorebay/ui/file-thumbnail";
+import { useFormats } from "@lorebay/ui/format";
 import { Icon } from "@lorebay/ui/icon";
 import { FileText } from "lucide-react";
 import type { ReactNode } from "react";
@@ -26,8 +28,14 @@ export function ResultCard({
   excerpt?: string;
   presentation?: "pips";
 }) {
+  const t = useTranslations();
+  const { number } = useFormats();
   const summary = checks
-    ? `Tested · ${String(checks.passed)} of ${String(checks.total)} checked`
+    ? t("web.requests.resultCard.testedSummary", {
+        checked: number(checks.passed, { useGrouping: false }),
+        total: number(checks.total, { useGrouping: false }),
+        totalNumber: checks.total,
+      })
     : fact;
   if (excerpt !== undefined) {
     return (
@@ -63,10 +71,13 @@ export function ResultCard({
           (presentation === "pips" ? (
             <CheckPipsTrack
               variant="pips"
-              name="Tested"
+              name={t("web.requests.resultCard.tested")}
               items={states.map((state, index) => ({
                 key: String(index + 1),
-                label: `Check ${String(index + 1)}: ${state === "says" ? "reported passing" : state}`,
+                label: t("web.requests.resultCard.checkState", {
+                  index: number(index + 1, { useGrouping: false }),
+                  state,
+                }),
                 state,
               }))}
             />
@@ -75,9 +86,12 @@ export function ResultCard({
           ))}
         {(summary || after) && (
           <span>
-            {summary && <span>{summary}</span>}
-            {summary && after && " · "}
-            {after}
+            {summary && after
+              ? t.rich("web.requests.resultCard.summaryWithAfter", {
+                  summary,
+                  after: () => after,
+                })
+              : (summary ?? after)}
           </span>
         )}
       </span>
@@ -90,7 +104,7 @@ export function ResultCard({
             followRouteLink(event, href, onNavigate);
           }}
         >
-          See the result
+          {t("web.requests.resultCard.seeResult")}
         </Button>
       )}
     </div>
