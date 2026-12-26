@@ -11,8 +11,6 @@ export const namespaceHeader = "x-lorebay-namespace";
 export const signInEndedHeader = "x-lorebay-sign-in-ended";
 export const inboxDocumentHeader = "x-lorebay-inbox-document";
 export const languageHeader = "x-lorebay-language";
-/** Set by the proxy on Next router reads so older browsers without Fetch Metadata still match. */
-export const pageReadHeader = "x-lorebay-page-read";
 
 export type InboxDocumentRestriction =
   "denied" | "scope-denied" | "unavailable";
@@ -31,12 +29,10 @@ export async function readInboxDocumentRestriction(): Promise<
 
 /** Whether the router asks, not the browser loading a page, also without Fetch Metadata. */
 export function isPageRead(incoming: Headers): boolean {
-  return (
-    incoming.get(pageReadHeader) === "1" ||
-    incoming.get("sec-fetch-dest") === "empty" ||
-    incoming.has("rsc") ||
-    incoming.get("accept") === "text/x-component"
-  );
+  const dest = incoming.get("sec-fetch-dest");
+  if (dest !== null) return dest === "empty";
+  const accept = incoming.get("accept") ?? "";
+  return !accept.toLowerCase().includes("text/html");
 }
 
 /** Returns the path and query set by the proxy for the current page. */

@@ -24,10 +24,8 @@ import {
 import {
   addressHeader,
   inboxDocumentHeader,
-  isPageRead,
   languageHeader,
   namespaceHeader,
-  pageReadHeader,
   signInEndedHeader,
   webAddress,
   type InboxDocumentRestriction,
@@ -530,7 +528,6 @@ export function createProxy(
       cspHeader,
       namespaceHeader,
       addressHeader,
-      pageReadHeader,
       signInEndedHeader,
       inboxDocumentHeader,
       appearanceHeader,
@@ -548,13 +545,6 @@ export function createProxy(
       );
     }
     headers.set(addressHeader, address);
-    if (
-      (request.method === "GET" || request.method === "HEAD") &&
-      !request.headers.has("next-action") &&
-      isPageRead(headers)
-    ) {
-      headers.set(pageReadHeader, "1");
-    }
     if (ended) headers.set(signInEndedHeader, "1");
     if (namespace !== null)
       headers.set(namespaceHeader, encodeURIComponent(namespace));
