@@ -1243,11 +1243,13 @@ pub async fn delete_task(
     let offers = end_offers(write, caller, &task, ("task_deleted", &deleted_reason))
         .await
         .map_err(anyhow::Error::from)?;
+    let db_at_millis = write.pick_now().await?.timestamp_millis();
     let deletion = RecordDeletion::builder()
         .tenant_id(task.tenant_id)
         .space_id(task.space_id)
         .id(task.id)
         .at_millis(write.now_millis()?)
+        .db_at_millis(Some(db_at_millis))
         .target(DeletedRecord::Task)
         .offers(offers)
         .build();
@@ -1298,10 +1300,11 @@ pub(super) async fn replay_task_deletion(
     if task.is_some_and(|task| {
         task.tenant_id == deletion.tenant_id && task.space_id == deletion.space_id
     }) {
+        let compare_at = stored_time(deletion.db_at_millis.unwrap_or(deletion.at_millis))?.to_utc();
         replay_end_offers(
             tx,
             (deletion.tenant_id, deletion.id),
-            stored_time(deletion.at_millis)?.to_utc(),
+            compare_at,
             &deletion.offers,
         )
         .await

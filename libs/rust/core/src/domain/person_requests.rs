@@ -857,17 +857,25 @@ pub(super) async fn batch_matches_claim(
         return Ok(false);
     };
     let same_claim = match task.state.as_str() {
-        // Reuse a planner's open batch only during the same unclaimed period (never on reopen).
+        // Reuse an open batch during the same unchanged unclaimed period, including reopen.
         "planned" => {
-            caller.is_some()
-                && task.holder.is_none()
+            task.holder.is_none()
                 && parent.requester_agent_id.is_some()
                 && task.person_id == parent.requested_by
                 && parent.created_at >= task.state_changed_at
         }
-        "working" | "waiting" | "done" => {
-            task.holder.or(task.agent_id) == parent.requester_agent_id
+        // Once held, only the current holder's batch from this claim matches.
+        "working" | "waiting" => {
+            task.holder == parent.requester_agent_id
                 && task.person_id == parent.requested_by
+                && task
+                    .claimed_at
+                    .is_none_or(|claimed| parent.created_at >= claimed)
+        }
+        // After a task ends, each agent keeps its own batch from the current attempt;
+        // the caller check above prevents another agent from appending to it.
+        "done" | "failed" | "canceled" => {
+            parent.requester_agent_id.is_some()
                 && task
                     .claimed_at
                     .is_none_or(|claimed| parent.created_at >= claimed)

@@ -40,7 +40,6 @@ pub(super) enum DeletedOfferOutcome {
         request_id: Uuid,
         actor_person_id: Option<Uuid>,
         decided_at_millis: i64,
-        reason: Option<String>,
     },
 }
 
@@ -51,6 +50,10 @@ pub(super) struct RecordDeletion {
     pub space_id: Uuid,
     pub id: Uuid,
     pub at_millis: i64,
+    /// Database clock captured at live deletion for offer deadline comparisons on replay.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub db_at_millis: Option<i64>,
     pub target: DeletedRecord,
     /// Exact offer outcomes settled or withdrawn during live task deletion, kept for replay.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

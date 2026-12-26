@@ -517,7 +517,7 @@
             ? `${String(subjects.length)} Knowledge changes`
             : first.summary,
           changes: several ? `${String(subjects.length)} changes` : first.row,
-          held: "",
+          held: text(data.held_space_detail) ?? "",
           openLink: /** @type {string | undefined} */ (undefined),
           createdAt: timestamp(data.created_at),
           outcome: outcome(proposals, decided, text(data.decided_by)),

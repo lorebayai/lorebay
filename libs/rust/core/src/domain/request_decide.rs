@@ -1044,7 +1044,6 @@ pub(super) async fn end_offer_rows(
             request_id: row.id,
             actor_person_id,
             decided_at_millis: now.timestamp_millis(),
-            reason: Some(reason.to_owned()),
         });
     }
     let times = HashMap::from([(task.id, now)]);
@@ -1130,7 +1129,7 @@ pub(super) async fn replay_end_offers(
             let mut hold = pick.hold.clone();
             hold.deadline_at = pick.effective.deadline().fixed_offset();
             hold.updated_at = at.fixed_offset();
-            if let Some(deadline) = pick.effective.expired_at().filter(|_| !pick.scope_held) {
+            if let Some(deadline) = pick.effective.expired_at() {
                 replay_settle_offer_pick(&req_repo, &mut row, &hold, deadline).await?;
                 hold.state = "settled".into();
                 hold_repo
@@ -1272,11 +1271,11 @@ async fn apply_one_recorded_outcome(
             request_id,
             actor_person_id,
             decided_at_millis,
-            reason,
         } => {
             let hold = tables.holds.remove(request_id).filter(|h| h.kind == "pick");
             let actor = actor_person_id.filter(|id| tables.people.contains(id));
-            let info = (*request_id, actor, *decided_at_millis, reason.as_deref());
+            let reason = Some(tables.fallback_reason.as_str());
+            let info = (*request_id, actor, *decided_at_millis, reason);
             apply_recorded_withdrawn(req_repo, hold_repo, hold, at, info).await
         }
     }
