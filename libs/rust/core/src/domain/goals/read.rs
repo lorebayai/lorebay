@@ -1025,9 +1025,10 @@ async fn proposal_view(
         .filter(|r| r.status == "pending")
         .map(|r| super::proposal::waiting(r, owner.clone()))
         .collect();
-    let proposed = super::proposal::views((tx, state, caller), from_ref(goal))
-        .await?
-        .remove(&goal.id);
+    let proposed =
+        super::proposal::views_for_requests((tx, state, caller), from_ref(goal), &requests)
+            .await?
+            .remove(&goal.id);
     Ok((proposed, waiting))
 }
 

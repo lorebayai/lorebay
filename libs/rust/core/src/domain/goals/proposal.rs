@@ -145,7 +145,21 @@ pub(super) async fn views(
         .filter(|g| g.state == "proposed")
         .map(|g| g.id)
         .collect();
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
     let requests = requests(tx, &ids).await?;
+    views_for_requests((tx, state, caller), goals, &requests).await
+}
+
+pub(super) async fn views_for_requests(
+    (tx, state, caller): (&DatabaseTransaction, &LibraryState, &Caller),
+    goals: &[space_goal::Model],
+    requests: &[space_person_request::Model],
+) -> Result<HashMap<Uuid, super::GoalProposed>, GoalError> {
+    if !goals.iter().any(|goal| goal.state == "proposed") {
+        return Ok(HashMap::new());
+    }
     let agents: Vec<_> = requests
         .iter()
         .filter_map(|r| r.requester_agent_id)
@@ -161,8 +175,11 @@ pub(super) async fn views(
         .collect();
     let names = crate::people_names(tx, &caller.tenant_id, &people).await?;
     let mut views = HashMap::new();
-    for request in requests.into_iter().rev() {
-        let Some(goal) = goals.iter().find(|g| Some(g.id) == request.goal_id) else {
+    for request in requests.iter().rev() {
+        let Some(goal) = goals
+            .iter()
+            .find(|g| g.state == "proposed" && Some(g.id) == request.goal_id)
+        else {
             continue;
         };
         let Some(agent) = request
@@ -172,7 +189,7 @@ pub(super) async fn views(
         else {
             continue;
         };
-        let proposed = proposal_view(goal, &request, agent, &names, (state.read_time(), caller))?;
+        let proposed = proposal_view(goal, request, agent, &names, (state.read_time(), caller))?;
         views.insert(goal.id, proposed);
     }
     Ok(views)
