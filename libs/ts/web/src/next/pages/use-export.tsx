@@ -138,17 +138,29 @@ export function useExport({
   const [localConfirmError, setLocalConfirmError] = useState<
     string | undefined
   >();
+  const [unansweredRetry, setUnansweredRetry] = useState(false);
   if (initial !== prevInitial) {
-    // A running job, new ID, or running job reaching a terminal state proves an unanswered start settled.
+    // Compare against the displayed record so a poll finishing A never dismisses a failed replacement B.
+    const sameShownRecord =
+      initial !== null &&
+      record !== null &&
+      initial.id === record.id &&
+      initial.state === record.state;
     const settled =
       initial?.state === "running" ||
       (initial !== null &&
-        (initial.id !== prevInitial?.id || prevInitial.state === "running"));
+        !sameShownRecord &&
+        (record === null ||
+          initial.id !== record.id ||
+          record.state === "running"));
     setPrevInitial(initial);
     setRecord(initial);
-    if (settled) {
+    if (initial?.state !== record?.state || initial?.id !== record?.id) {
       setConflict(undefined);
+    }
+    if (settled) {
       setError(undefined);
+      setUnansweredRetry(false);
       if (!confirmation) {
         setLocalOpen(false);
         setLocalConfirmError(undefined);
@@ -206,12 +218,7 @@ export function useExport({
 
   const dismissSharedConfirmRef = useRef<(() => void) | undefined>(undefined);
   useEffect(() => {
-    dismissSharedConfirmRef.current = confirmation
-      ? () => {
-          confirmation.onError(undefined);
-          confirmation.onClose();
-        }
-      : undefined;
+    dismissSharedConfirmRef.current = confirmation?.onClose;
   });
 
   useEffect(() => {
@@ -243,6 +250,7 @@ export function useExport({
             } else {
               clearPendingAttempt();
               setError(undefined);
+              setUnansweredRetry(false);
             }
           } else if (
             result.code === "not_found.generic" ||
@@ -296,6 +304,7 @@ export function useExport({
   function showStartFailure(
     result: Parameters<typeof refusalText>[1],
     asRowError: boolean,
+    keepRowError = false,
   ) {
     const detail =
       refusalText(t, result) ??
@@ -304,6 +313,7 @@ export function useExport({
       setError(detail);
       dismissConfirm();
     } else {
+      if (keepRowError) setError(detail);
       setConfirmError(detail);
     }
   }
@@ -315,6 +325,7 @@ export function useExport({
       : pendingAttemptRef.current;
     if (attempt?.resume && Date.now() - attempt.resume.made >= resumeMaxAgeMs) {
       clearPendingAttempt(attempt.key);
+      setUnansweredRetry(false);
       if (resumeArg) return;
       attempt = undefined;
     }
@@ -341,10 +352,12 @@ export function useExport({
         (("unanswered" in result && result.unanswered === true) ||
           result.messageKey === connectionMissingKey);
       if (unanswered) {
-        showStartFailure(result, resumeArg !== undefined);
+        setUnansweredRetry(true);
+        showStartFailure(result, resumeArg !== undefined, true);
         return;
       }
       clearPendingAttempt(key);
+      setUnansweredRetry(false);
       if (!result.ok) {
         if (
           !resume &&
@@ -470,13 +483,14 @@ export function useExport({
             ? exportDownloadHref(webBase, record.id, scope)
             : undefined,
         editing,
+        retrying: unansweredRetry,
       })
     : undefined;
 
   const dialog =
     allowed && isOpen
       ? {
-          ...exportDialog({ t, scope, ready }),
+          ...exportDialog({ t, scope, ready, retrying: unansweredRetry }),
           pending,
           error: confirmError,
           onConfirm: () => {

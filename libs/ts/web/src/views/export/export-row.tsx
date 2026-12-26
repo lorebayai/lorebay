@@ -187,6 +187,7 @@ export function exportRow({
   onStart,
   downloadHref,
   editing = false,
+  retrying = false,
 }: {
   t: Translate;
   fmt: Pick<Formats, "date" | "time" | "size">;
@@ -199,11 +200,16 @@ export function exportRow({
   onStart: () => void;
   downloadHref?: string;
   editing?: boolean;
+  retrying?: boolean;
 }): ExportRowData {
   const label = t("web.dataExport.export.label");
   const startActionFor = (variant: "secondary" | "ghost") => (
     <Button variant={variant} size="page-action" onClick={onStart}>
-      {t("web.dataExport.export.action")}
+      {t(
+        retrying
+          ? "web.dataExport.export.retryAction"
+          : "web.dataExport.export.action",
+      )}
     </Button>
   );
   const startAction = startActionFor("secondary");
@@ -361,11 +367,26 @@ export function exportDialog({
   t,
   scope,
   ready,
+  retrying = false,
 }: {
   t: Translate;
   scope: ExportScope;
   ready: boolean;
+  retrying?: boolean;
 }): ExportDialogData {
+  if (retrying) {
+    return {
+      intent: "export",
+      title: t("web.dataExport.export.retryTitle"),
+      description: t("web.dataExport.export.retryDescription", {
+        brand: t("brand"),
+      }),
+      children: null,
+      label: t("web.dataExport.export.retryConfirm"),
+      cancelLabel: t("web.dataExport.export.dialogCancel"),
+      backLabel: t("web.dataExport.page.backToExport"),
+    };
+  }
   const title =
     scope.kind === "space"
       ? t("web.dataExport.export.dialogTitleSpace", {
