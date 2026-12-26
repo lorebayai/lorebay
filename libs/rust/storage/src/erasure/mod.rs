@@ -38,6 +38,23 @@ const LOCATION: &str = "location";
 /// Each registered part's replay input, keyed by its purge function's name; IDs only, never text.
 pub type ErasureParts = BTreeMap<String, Value>;
 
+/// Replay data for an erasing write.
+#[derive(Clone, Debug)]
+pub enum ErasureEntryParts<'a> {
+    New(&'a ErasureParts),
+    /// A parts-only entry whose ID the caller reuses with the same parts on retry.
+    Replay {
+        id: Uuid,
+        parts: &'a ErasureParts,
+    },
+}
+
+impl<'a> From<&'a ErasureParts> for ErasureEntryParts<'a> {
+    fn from(parts: &'a ErasureParts) -> Self {
+        Self::New(parts)
+    }
+}
+
 /// Each cause records a separate permanent tombstone for the same scope.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum ErasureCause {

@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use super::facts::READ_CHUNK;
 use super::{
-    Actor, ActorChannel, ActorKind, Event, FactName, OWNER_AUTHORIZED, REQUEST_ASKER,
+    Actor, ActorChannel, ActorKind, Event, EventLog, FactName, OWNER_AUTHORIZED, REQUEST_ASKER,
     REQUEST_ASKER_AGENT, REQUEST_WAITS_ON_AFTER, TARGET_PUBLIC_ID, keep_moment_facts_batch,
     target_scope_kind,
 };
@@ -25,9 +25,9 @@ use crate::entity::{
 };
 use crate::repository::{MemberRepository, SpaceRepository};
 use crate::{
-    Caller, LibraryState, OperationWriteRecord, SpaceAccessError, SpaceRole, TASK_ACCEPTED,
-    TASK_DECLINED, TASK_FINISHED, TASK_FLAGS_CHANGED, TASK_ITEM_VERIFIED, TASK_RETURNED,
-    TASK_REVIEW_ASKED, WriteOperation, WriteScope, read_role,
+    Caller, OperationWriteRecord, SpaceAccessError, SpaceRole, TASK_ACCEPTED, TASK_DECLINED,
+    TASK_FINISHED, TASK_FLAGS_CHANGED, TASK_ITEM_VERIFIED, TASK_RETURNED, TASK_REVIEW_ASKED,
+    WriteOperation, WriteScope, read_role,
 };
 
 // Rows read once for all of a write's events. Members and roles are keyed by space, then by the
@@ -895,9 +895,9 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
     }
 }
 
-/// Appends each recorded operation's event in the write's transaction, keeping each moment's facts first.
-pub(crate) async fn append_write_events(
-    state: &LibraryState,
+/// Appends the operation records' events and runs in-write consumers in the caller's transaction.
+pub(super) async fn append_write_events(
+    log: &EventLog,
     transaction: &DatabaseTransaction,
     records: &[OperationWriteRecord],
 ) -> Result<()> {
@@ -949,7 +949,7 @@ pub(crate) async fn append_write_events(
         .filter_map(|(event, names)| Some((event, names.as_ref()?)))
         .collect();
     keep_moment_facts_batch(transaction, &facts).await?;
-    state.events().append(transaction, &events).await?;
+    log.append(transaction, &events).await?;
     Ok(())
 }
 
