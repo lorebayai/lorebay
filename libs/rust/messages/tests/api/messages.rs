@@ -35,8 +35,8 @@ fn message_renders_value_and_plural_without_marks() {
 fn notice_keeps_quoted_lines_and_joins_those_of_a_name() {
     let named = |name| message!(words, "named", name = name).render_notice(&Locale::ENGLISH);
 
-    let quote = named(Value::Quote("first\nsecond".to_owned()));
-    let name = named(Value::Text("first\nsecond".to_owned()));
+    let quote = named(Value::Quote("first\n\u{202E}second".to_owned()));
+    let name = named(Value::Text("first\n\u{202E}second".to_owned()));
 
     assert_eq!(quote.as_deref(), Some("the first\nsecond"));
     assert_eq!(name.as_deref(), Some("the first second"));

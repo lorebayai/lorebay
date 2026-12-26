@@ -50,7 +50,7 @@ mod messages {
             "host",
             "host-news = Your news\nhost-news-line = Something happened.\n\
              host-reason = You asked us for this.\nhost-from = News from { $name }\n\
-             host-with = With { $names }.\n",
+             host-isolated = \u{2068}{ $name }\u{2069} wrote.\nhost-with = With { $names }.\n",
         ),
         File::new(
             "qaa",
@@ -189,6 +189,27 @@ fn mail_keeps_each_inserted_name_on_one_line() -> Result<()> {
         email.text.contains("With Bo Ray and Cy Dee."),
         "{}",
         email.text
+    );
+    Ok(())
+}
+
+#[test]
+fn mail_drops_bidi_controls_of_an_inserted_name() -> Result<()> {
+    // A right-to-left mark is part of an ordinary name; an override or isolate reorders the sentence.
+    let name = || MessageValue::Text("\u{200F}Dana\u{202E} Lee\u{2067}".into());
+
+    let email = host_mail(
+        message!(messages, "host-from", name = name()),
+        message!(messages, "host-isolated", name = name()),
+    )?;
+
+    assert_eq!(email.subject, "News from \u{200F}Dana Lee");
+    let line = "\u{2068}\u{200F}Dana Lee\u{2069} wrote.";
+    assert!(email.text.contains(line), "{}", email.text);
+    assert!(
+        !email.html.contains(['\u{202E}', '\u{2067}']),
+        "{}",
+        email.html
     );
     Ok(())
 }
