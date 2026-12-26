@@ -227,8 +227,7 @@ pub async fn reject_person_request(
         write.transaction(),
         caller,
         model,
-        "rejected",
-        rejection.text,
+        ("rejected", rejection.text),
         (relay.is_some(), from_step_up_page),
     )
     .await?;
@@ -846,8 +845,7 @@ async fn save_decision(
     transaction: &DatabaseTransaction,
     caller: &Caller,
     model: proposal::Model,
-    status: &str,
-    reason: Option<String>,
+    (status, reason): (&str, Option<String>),
     channel_source: (bool, bool),
 ) -> Result<(Uuid, DateTimeWithTimeZone), PersonRequestError> {
     let (channel, device, tool) =
@@ -1436,8 +1434,7 @@ pub async fn dismiss_person_request(
         write.transaction(),
         caller,
         locked.proposal,
-        "dismissed",
-        None,
+        ("dismissed", None),
         (false, false),
     )
     .await?;
@@ -1485,8 +1482,7 @@ async fn persist_approval(
         write.transaction(),
         caller,
         model,
-        "approved",
-        None,
+        ("approved", None),
         (relay.is_some(), spent_step_up),
     )
     .await?;
