@@ -176,29 +176,18 @@ test("core/spaces/files: Attach the files my work made to my task", async ({
         }),
       ).toBeVisible();
       if (spacePagesReleased) {
-        const card = session.page
-          .getByRole("list", { name: "Latest results" })
-          .getByRole("link", { name: /Write the bug report/ });
-        await expect(card).toBeVisible();
         await expect(
-          session.page.getByText("Write the bug report", { exact: true }),
-        ).toBeVisible();
-        await session.page
-          .getByRole("button", { name: "All files", exact: true })
-          .click();
-        await expect(
-          session.page.getByRole("heading", {
-            level: 1,
-            name: "All files",
-            exact: true,
-          }),
-        ).toBeVisible();
-        await expect(
-          session.page.getByText(`${key} · Write the bug report`),
+          session.page.getByText(/Write the bug report/),
         ).toBeVisible();
         await expect(
           session.page.getByText(fileName, { exact: true }),
         ).toBeVisible();
+        await expect(
+          session.page.getByRole("button", { name: "All files", exact: true }),
+        ).toBeHidden();
+        await expect(
+          session.page.getByRole("list", { name: "Latest results" }),
+        ).toBeHidden();
       }
     }
 
@@ -229,7 +218,7 @@ test("core/spaces/files: Attach the files my work made to my task", async ({
         await expect(
           session.page.getByRole("heading", {
             level: 1,
-            name: "All files",
+            name: "Files",
             exact: true,
           }),
         ).toBeVisible();
