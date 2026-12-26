@@ -23,6 +23,7 @@ use lorebay_core::{
     remove_space_member, revise_person_request, roll_back_knowledge_entry, rule_knowledge,
     submit_person_request, submit_person_requests, withdraw_person_request,
 };
+use lorebay_http::PageSizes;
 use sea_orm::sea_query::{Alias, Asterisk, Expr, ExprTrait, Query};
 use sea_orm::{ConnectionTrait, TransactionTrait};
 use serde_json::{Value, json};
@@ -35,9 +36,9 @@ use uuid::Uuid;
 use super::super::catch_up::{index_change_at, read_seen, seen_at, space_counts};
 use super::super::events::{WAIT, eventually};
 use super::super::helpers::{
-    Fixture, Gates, Pause, Records, RefuseRead, SPACE, admit_agent, change_space_member_role,
-    complete, page, put, register, target, wait_for_database_lock_waiters, wait_for_events,
-    with_postgres, with_sqlite,
+    Fixture, Gates, Pause, Records, RefuseRead, SPACE, admit_agent, browser,
+    change_space_member_role, complete, page, put, register, target,
+    wait_for_database_lock_waiters, wait_for_events, with_postgres, with_sqlite,
 };
 use super::super::task_claims::StepClock;
 use crate::space_hold::hold_for_review;
@@ -412,7 +413,7 @@ async fn assert_proposed_visibility(
             &fixture.agent,
             SPACE,
             lookup.clone(),
-            PageOptions::new(None, Some("invalid".into()))?
+            PageOptions::new(None, Some("invalid".into()), PageSizes::default())?
         )
         .await
         .unwrap_err()
@@ -2441,7 +2442,7 @@ async fn assert_ownerless_waiting(
     let page = lorebay_core::list_waiting_requests(
         &fixture.state,
         decider,
-        PageOptions::new(None, None)?,
+        PageOptions::new(None, None, PageSizes::default())?,
         lorebay_core::WaitingRequestFilters::default(),
         Some("UTC"),
     )
@@ -2460,7 +2461,7 @@ async fn assert_ownerless_waiting(
         let page = lorebay_core::list_waiting_requests(
             &fixture.state,
             excluded,
-            PageOptions::new(None, None)?,
+            PageOptions::new(None, None, PageSizes::default())?,
             lorebay_core::WaitingRequestFilters::default(),
             Some("UTC"),
         )
@@ -2552,11 +2553,15 @@ async fn withdrawal_paths(fixture: &Fixture, decider: &Caller) -> anyhow::Result
             "validation.failed"
         );
         if decide_first {
-            decide(fixture, decider, &ids[1]).await?;
+            decide(fixture, &browser(decider), &ids[1]).await?;
         } else {
             withdraw(&fixture.agent, Some(&ids[1])).await?;
         }
         let closed = withdraw(&fixture.agent, Some(&ids[2])).await?;
+        if decide_first {
+            let resolution = closed.details.resolution.as_ref().unwrap();
+            assert_eq!(resolution.channel_code.as_deref(), Some("web"));
+        }
         assert_eq!(
             closed.details.status,
             if decide_first {

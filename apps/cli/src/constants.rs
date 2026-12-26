@@ -47,6 +47,8 @@ pub(crate) const ERROR: &str = "error";
 pub(crate) const EXIT_CODE: &str = "exit_code";
 pub(crate) const FAILURE_EXIT: u8 = 1;
 pub(crate) const FEATURE_UNSUPPORTED: &str = "server.feature_unsupported";
+pub(crate) const FEED_GROUP: &str = "feed";
+pub(crate) const FEED_SURFACE: &str = "feed";
 pub(crate) const FILE_GROUP: &str = "file";
 pub(crate) const GOAL_GROUP: &str = "goal";
 pub(crate) const GOAL_STATE_INVALID: &str = "goal.state_invalid";
@@ -100,9 +102,10 @@ pub(crate) const SETUP_LINK_VERB: &str = "setup-link";
 pub(crate) const SERVER_SETTINGS_SURFACE: &str = "server_settings";
 pub(crate) const SETUP_LINK_PERSON_ONLY: &str = "setup_link.person_only";
 // Help hides a command path, such as `pin` or `pin list`, when none of its surfaces is listed.
-pub(crate) const GATED_COMMANDS: [(&[&str], &[&str]); 7] = [
+pub(crate) const GATED_COMMANDS: [(&[&str], &[&str]); 8] = [
     (&[WEB_API_SURFACE], &WEB_API_GROUPS),
     (&[AUDIT_LOG_SURFACE], &[AUDIT_GROUP]),
+    (&[FEED_SURFACE], &[FEED_GROUP]),
     (&[PINS_SURFACE], &[PIN_GROUP]),
     (&[PROFILE_SURFACE], &[PROFILE_GROUP]),
     (&[SERVER_SETTINGS_SURFACE], &[SERVER_GROUP]),
@@ -126,10 +129,11 @@ pub(crate) const REQUEST_ALREADY_STALE: &str = "request.already_stale";
 pub(crate) const REQUEST_ALREADY_WITHDRAWN: &str = "request.already_withdrawn";
 pub(crate) const REQUEST_ID: &str = "request_id";
 
-const WEB_API_GROUPS: [&str; 19] = [
+const WEB_API_GROUPS: [&str; 20] = [
     AGENT_GROUP,
     AUDIT_GROUP,
     CONTEXT_GROUP,
+    FEED_GROUP,
     GOAL_GROUP,
     KNOWLEDGE_GROUP,
     REQUEST_GROUP,

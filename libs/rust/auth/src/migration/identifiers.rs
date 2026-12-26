@@ -427,3 +427,14 @@ pub(super) enum ConsentHandOff {
     Token,
     UpdatedAt,
 }
+
+#[derive(DeriveIden)]
+pub(crate) enum AccountLink {
+    AccountId,
+    CodeHash,
+    CreatedAt,
+    ExpiresAt,
+    Purpose,
+    Table,
+    UpdatedAt,
+}

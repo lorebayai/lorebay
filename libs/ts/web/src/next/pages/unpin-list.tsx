@@ -11,7 +11,7 @@ import {
   type ActionResult,
 } from "../../shell/action-result";
 import type { WebMessageKey } from "../../../messages";
-import { repinAction, unpinAction } from "../actions/space-layout";
+import { pinAction, unpinAction } from "../actions/space-layout";
 import { networkResult } from "./network-result";
 import type { OverviewAnswers } from "./overview-data";
 
@@ -166,7 +166,7 @@ export function UnpinList({
       { pin, at, unpinned: true, until },
       "web.spaces.unpin.undoFailed",
       "web.spaces.unpin.notRestored",
-      () => repinAction(input),
+      () => pinAction(input),
     );
     if (!done) return;
     // Pinned again but out of its place, the row says why.

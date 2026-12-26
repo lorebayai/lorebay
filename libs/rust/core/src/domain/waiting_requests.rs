@@ -155,7 +155,7 @@ pub async fn list_waiting_requests(
     time_zone: Option<&str>,
 ) -> Result<WaitingRequestsPage, PersonRequestError> {
     caller.person()?;
-    options.validate()?;
+    options.validate(state.settings().core.pages.largest)?;
     filters.validate()?;
     state
         .run_read(caller, "list_requests", CallTarget::None, async |handle| {

@@ -63,6 +63,17 @@ pub trait CallerPolicy: Send + Sync {
         }
         .boxed()
     }
+
+    /// Whether Open spaces the caller isn't in are discovered by Open visibility alone.
+    /// Asked once per call that needs it, in that read's transaction. Defaults to `true`.
+    /// Setup-link reads may pass no org role and a new person ID for an account not yet in the org.
+    fn sees_open_spaces<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        _caller: &'a Caller,
+    ) -> BoxFuture<'a, Result<bool>> {
+        ready(Ok(true)).boxed()
+    }
 }
 
 /// A person's account read or write, with no org or space scope.
@@ -303,6 +314,7 @@ impl Entitlements for AllowAll {
             | WriteOperation::RevisePlan
             | WriteOperation::JoinGoal
             | WriteOperation::PursueGoal
+            | WriteOperation::BindGoal
             | WriteOperation::ReleaseGoal
             | WriteOperation::ReopenGoal
             | WriteOperation::SetGoal

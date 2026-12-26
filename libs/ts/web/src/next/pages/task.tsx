@@ -20,7 +20,7 @@ import { DrawnNamespace } from "../layouts/current-namespace";
 import { withAreas } from "../messages";
 import LinkNoticePage from "./link-notice";
 import { inboxAddress } from "./notice-namespace";
-import { readKnowledgeBatch } from "./knowledge-batch";
+import { readKnowledgeBatch, withKnowledgeEntryLinks } from "./knowledge-batch";
 import { words, type Search } from "./query-values";
 import { guardedRead } from "./read-guard";
 import {
@@ -120,15 +120,24 @@ async function readTaskPage(
           page.space,
           focusedRaw,
           page.namespace.person_id,
-        ).catch((error: unknown) => {
-          if (error instanceof WebApiError)
-            return {
-              detail:
-                error.detail ??
-                "Lorebay couldn’t load the decision’s review. Try again.",
-            };
-          throw error;
-        })
+        )
+          .then((review) =>
+            withKnowledgeEntryLinks(
+              page.namespace,
+              page.space,
+              page.navigation,
+              review,
+            ),
+          )
+          .catch((error: unknown) => {
+            if (error instanceof WebApiError)
+              return {
+                detail:
+                  error.detail ??
+                  "Lorebay couldn’t load the decision’s review. Try again.",
+              };
+            throw error;
+          })
       : undefined;
   if (
     focusedRaw &&
@@ -272,14 +281,14 @@ export async function TaskRoute({
 
 export default withAreas(
   [
-    "agents",
-    "comments",
+    "web.comments",
+    "ui.diffView",
     "ui.files",
     "goals",
     "knowledge",
     "requests",
     "spaces",
-    "tasks",
+    "web.tasks",
   ],
   TaskPage,
 );

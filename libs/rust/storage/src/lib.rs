@@ -1,6 +1,7 @@
 //! Blob stores, the key provider and erasure.
 
 pub use blob::*;
+pub use capacity::*;
 pub use config::*;
 pub use erasure::*;
 pub use error::*;
@@ -13,6 +14,7 @@ pub use scope::*;
 pub use sealing::*;
 
 mod blob;
+mod capacity;
 mod config;
 #[expect(
     clippy::arbitrary_source_item_ordering,

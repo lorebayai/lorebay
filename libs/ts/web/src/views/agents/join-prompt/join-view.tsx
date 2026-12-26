@@ -1393,6 +1393,7 @@ export function JoinFlow(props: JoinFlowProps) {
   const connectView = view === "connect";
   // A person already connected gets the prompt until they pick a tool.
   const connectedPrompt = !connectView && !tool && props.connected;
+  const otherServer = tool !== undefined && !(props.ownServer ?? true);
   const linked = tools.find(({ id }) => id === props.connectedToolCode);
   return (
     <AgentPane
@@ -1456,11 +1457,14 @@ export function JoinFlow(props: JoinFlowProps) {
         ) : (
           <>
             {(!tool ||
-              props.error ||
-              props.loading ||
-              !props.target.prompt) && <SpacePicker {...props} />}
+              (!otherServer &&
+                (props.error || props.loading || !props.target.prompt))) && (
+              <SpacePicker {...props} />
+            )}
             <ToolList {...props} />
-            {props.error ? (
+            {otherServer ? (
+              <ToolPanel key={tool.id} {...props} tool={tool} />
+            ) : props.error ? (
               <JoinReadError
                 error={props.error}
                 phone={phone}

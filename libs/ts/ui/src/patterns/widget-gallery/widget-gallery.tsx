@@ -68,10 +68,11 @@ export function widgetGallerySuggestionLabels(
   t: Translate,
 ): WidgetGallerySuggestionLabels {
   return {
-    suggested: t("ui.patterns.widgetGallery.suggested"),
-    question: (widget) => t("ui.patterns.widgetGallery.question", { widget }),
-    add: t("ui.patterns.widgetGallery.add"),
-    dismiss: t("ui.patterns.widgetGallery.dismiss"),
+    suggested: t("ui.widgetPatterns.widgetGallery.suggested"),
+    question: (widget) =>
+      t("ui.widgetPatterns.widgetGallery.question", { widget }),
+    add: t("ui.widgetPatterns.widgetGallery.add"),
+    dismiss: t("ui.widgetPatterns.widgetGallery.dismiss"),
   };
 }
 
@@ -166,17 +167,18 @@ export function widgetGalleryLabels(
   return {
     ...widgetGallerySuggestionLabels(t),
     ...widgetGalleryTemplatesLabels(t),
-    destination: t("ui.patterns.widgetGallery.destination", { context }),
-    title: t("ui.patterns.widgetGallery.title"),
-    close: t("ui.patterns.widgetGallery.close"),
-    show: t("ui.patterns.widgetGallery.show"),
-    spaces: t("ui.patterns.widgetGallery.spaces"),
-    allSpaces: t("ui.patterns.widgetGallery.allSpaces"),
-    onBoard: t("ui.patterns.widgetGallery.onBoard", { context }),
-    added: t("ui.patterns.widgetGallery.added"),
+    destination: t("ui.widgetPatterns.widgetGallery.destination", { context }),
+    title: t("ui.widgetPatterns.widgetGallery.title"),
+    close: t("ui.widgetPatterns.widgetGallery.close"),
+    show: t("ui.widgetPatterns.widgetGallery.show"),
+    spaces: t("ui.widgetPatterns.widgetGallery.spaces"),
+    allSpaces: t("ui.widgetPatterns.widgetGallery.allSpaces"),
+    onBoard: t("ui.widgetPatterns.widgetGallery.onBoard", { context }),
+    added: t("ui.widgetPatterns.widgetGallery.added"),
     addTo: (widget) =>
-      t("ui.patterns.widgetGallery.addTo", { context, widget }),
-    addedName: (widget) => t("ui.patterns.widgetGallery.addedName", { widget }),
+      t("ui.widgetPatterns.widgetGallery.addTo", { context, widget }),
+    addedName: (widget) =>
+      t("ui.widgetPatterns.widgetGallery.addedName", { widget }),
   };
 }
 
@@ -244,7 +246,7 @@ export function WidgetGallery({
   function chooseTemplate(template: WidgetGalleryTemplate) {
     if (template.id === templateId && !changes) {
       setAnnouncement(
-        t("ui.patterns.widgetGallery.alreadyUses", {
+        t("ui.widgetPatterns.widgetGallery.alreadyUses", {
           context,
           template: `\u2068${template.name}\u2069`,
         }),
@@ -259,10 +261,10 @@ export function WidgetGallery({
     const space = spaces.find((option) => option.id === spaceId);
     setAnnouncement(
       space
-        ? t("ui.patterns.widgetGallery.showingSpaceOnly", {
+        ? t("ui.widgetPatterns.widgetGallery.showingSpaceOnly", {
             space: `\u2068${space.label}\u2069`,
           })
-        : t("ui.patterns.widgetGallery.showingEverySpace"),
+        : t("ui.widgetPatterns.widgetGallery.showingEverySpace"),
     );
   }
 
@@ -290,7 +292,8 @@ export function WidgetGallery({
       .filter(({ widgets }) => widgets.length > 0);
     const category =
       categories.find(({ id }) => id === pickedCategory) ?? categories[0];
-    if (!category) return <p>{t("ui.patterns.widgetGallery.allInLayout")}</p>;
+    if (!category)
+      return <p>{t("ui.widgetPatterns.widgetGallery.allInLayout")}</p>;
     return (
       <>
         {full && (
@@ -302,7 +305,7 @@ export function WidgetGallery({
           <div
             className={styles.categories}
             role="group"
-            aria-label={t("ui.patterns.widgetGallery.widgetGroups")}
+            aria-label={t("ui.widgetPatterns.widgetGallery.widgetGroups")}
           >
             {categories.map((option) => (
               <Button
@@ -367,7 +370,7 @@ export function WidgetGallery({
             if (event.detail === 0) heading.current?.focus();
             suggestion.onDismiss();
             setAnnouncement(
-              t("ui.patterns.widgetGallery.suggestionDismissed", {
+              t("ui.widgetPatterns.widgetGallery.suggestionDismissed", {
                 widget: suggestion.title,
               }),
             );

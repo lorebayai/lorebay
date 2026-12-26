@@ -35,6 +35,7 @@ import { X } from "lucide-react";
 
 import { routePath, type RouteId } from "../../routes";
 import type { ResolvedKnowledge } from "../../server/knowledge";
+import type { RecordPinState } from "../../server/record-pin-read";
 import type {
   KnowledgeReviewData,
   readWayToChange,
@@ -89,6 +90,7 @@ import {
   folderPathLabel,
   knowledgeFolderOptions,
   knowledgeHref,
+  knowledgeLinks,
   levelsAt,
   type Folder,
   type KnowledgeOrder,
@@ -120,6 +122,7 @@ import css from "./knowledge.module.css";
 import { personalContextSource } from "./personal-context-source";
 import { filled } from "../../slots";
 import { usePhone } from "./use-phone";
+import { useRecordPin } from "./use-record-pin";
 
 export interface KnowledgeClientProps {
   scene: {
@@ -134,6 +137,7 @@ export interface KnowledgeClientProps {
   role: "owner" | "admin" | "contributor" | "viewer" | null;
   /** The space is archived or held. */
   readOnly?: boolean;
+  pin?: RecordPinState;
   personalContext?: {
     sessionKey: string;
     access: PersonalContextAccess;
@@ -304,6 +308,7 @@ function KnowledgeWorkspace({
   spaceName,
   role,
   readOnly,
+  pin,
   personalContext,
   viewer,
   resolved,
@@ -389,6 +394,14 @@ function KnowledgeWorkspace({
         ]),
       ),
     [allEntries, knowledgeBase, resolved.root],
+  );
+  const entryLinks = useMemo(
+    () =>
+      knowledgeLinks(resolved.root, knowledgeBase, availableEntries, {
+        base: webBase,
+        navigation: scene.navigation,
+      }).markdown,
+    [resolved.root, knowledgeBase, availableEntries, webBase, scene.navigation],
   );
 
   const contextSource = useMemo(
@@ -497,6 +510,26 @@ function KnowledgeWorkspace({
   const contributor = role === "contributor";
   const olderVersion =
     resolved.mode === "entry" ? resolved.olderVersion : undefined;
+  const canShowEntryPin =
+    !gone &&
+    resolved.mode === "entry" &&
+    !resolved.entry.proposed &&
+    !resolved.entry.removed &&
+    !olderVersion?.removal;
+  const recordPin = useRecordPin({
+    namespaceId: scene.namespaceId,
+    spaceId: scene.spaceId,
+    space: {
+      name: spaceName,
+      role,
+      archived: Boolean(readOnly),
+      held: false,
+    },
+    record: canShowEntryPin
+      ? { id: resolved.entry.id, objectName: resolved.entry.name }
+      : undefined,
+    pin,
+  });
   const canEditHere = canWrite && !olderVersion && !gone;
   const impact = ruleImpact(t, format, 0, 0, "", "");
   const isEmpty =
@@ -709,6 +742,7 @@ function KnowledgeWorkspace({
   const editorActionsProps = editor && {
     phone,
     formId,
+    spaceName,
     base: editor.base,
     draft: editor.draft,
     contributor,
@@ -794,10 +828,15 @@ function KnowledgeWorkspace({
     }: { removed: readonly string[]; requestKey: string | null },
     backHref?: string,
     backLabel?: string,
+    creating = false,
   ) {
     showReceipt(currentUrlPath, {
       tone: removed.length > 0 ? "warning" : "success",
-      title: t("web.library.client.sentForApproval"),
+      title: t(
+        creating
+          ? "web.library.client.sentForApprovalNew"
+          : "web.library.client.sentForApproval",
+      ),
       detail: removed.join(" ") || undefined,
       backHref,
       backLabel,
@@ -877,6 +916,9 @@ function KnowledgeWorkspace({
           1
         }
         dialog={dialog}
+        spaceName={spaceName}
+        creating={editor?.creating}
+        entryLinks={entryLinks}
         name={
           editor?.draft.name ||
           confirmationBaseDraft.name ||
@@ -1190,6 +1232,7 @@ function KnowledgeWorkspace({
               submitted.creating
                 ? t("web.library.client.backToFolder")
                 : t("web.library.client.backToEntry"),
+              submitted.creating,
             );
             return undefined;
           }
@@ -1626,6 +1669,7 @@ function KnowledgeWorkspace({
         changeLink={changeLink}
         canEdit={canEditHere}
         canFix={false}
+        pin={canShowEntryPin ? recordPin.controls : undefined}
         canSeeProposed={
           resolved.mode === "entry" && Boolean(resolved.entry.proposed)
         }
@@ -1724,6 +1768,7 @@ function KnowledgeWorkspace({
                 }}
                 folderOf={(id) => folderByEntryId.get(id) ?? rootName}
                 entryHref={(id) => entryUrlById.get(id)}
+                entryLinks={entryLinks}
                 actions={
                   editorActionsProps && (
                     <EntryEditorActions {...editorActionsProps} />
@@ -1766,6 +1811,7 @@ function KnowledgeWorkspace({
                 canErase={false}
                 canVoid={() => false}
                 disabled={!canWrite || inlineConfirmation}
+                entryLinks={entryLinks}
                 onSelect={(version) => {
                   const base = `${entryHref}/history`;
                   navigate(
@@ -1832,6 +1878,7 @@ function KnowledgeWorkspace({
           </Drawer>
         ))}
       {!(phone && editor) && confirmationPresence}
+      {recordPin.toaster}
     </>
   );
 }

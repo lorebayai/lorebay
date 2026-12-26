@@ -60,7 +60,7 @@ pub(crate) struct InboxListOptions {
     pub(crate) include_read: bool,
     #[builder(default = None)]
     pub(crate) kind: Option<KindGroup>,
-    pub(crate) limit: u8,
+    pub(crate) limit: u16,
     /// The language of each item's words.
     pub(crate) locale: Locale,
     /// Lists New for you in place of the updates.

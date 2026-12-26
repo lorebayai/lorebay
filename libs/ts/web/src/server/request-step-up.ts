@@ -11,10 +11,14 @@ import {
   type PersonRequestDetail,
   type RequestKnowledgeProposal,
 } from "../api/requests";
-import { readKnowledgeBatch } from "../next/pages/knowledge-batch";
+import {
+  readKnowledgeBatch,
+  withKnowledgeEntryLinks,
+} from "../next/pages/knowledge-batch";
 import { inboxAddress } from "../next/pages/notice-namespace";
 import { isReleased } from "../capabilities";
 import { routePath } from "../routes";
+import type { RouteNavigation } from "../shell/route-navigation";
 import { initials } from "../views/people/members/model";
 import type {
   RuleStepUpAsker,
@@ -39,28 +43,25 @@ const hasOp = (ops: readonly { operation: string }[], name: string) =>
 function latestDecidedProposalId(
   proposals: readonly RequestKnowledgeProposal[],
 ): string | undefined {
-  let latestPersonMs = -Infinity;
-  let latestOtherMs = -Infinity;
+  let latest = -Infinity;
   let winner: string | undefined;
-  let tied = false;
   for (const proposal of proposals) {
-    if (!proposal.decided_at) continue;
-    const ms = Date.parse(proposal.decided_at);
-    if (!Number.isFinite(ms)) continue;
-    // A later stale/withdrawn close leaves request.resolution.channel unset, which reads as CLI.
-    if (proposal.status === "stale" || proposal.status === "withdrawn") {
-      if (ms > latestOtherMs) latestOtherMs = ms;
+    if (
+      !proposal.decided_at ||
+      proposal.status === "stale" ||
+      proposal.status === "withdrawn"
+    ) {
       continue;
     }
-    if (ms > latestPersonMs) {
-      latestPersonMs = ms;
+    const time = Date.parse(proposal.decided_at);
+    if (time > latest) {
+      latest = time;
       winner = proposal.id;
-      tied = false;
-    } else if (ms === latestPersonMs) {
-      tied = true;
+    } else if (time === latest) {
+      winner = undefined;
     }
   }
-  return tied || latestOtherMs > latestPersonMs ? undefined : winner;
+  return winner;
 }
 
 function askerOf(request: PersonRequestDetail): RuleStepUpAsker {
@@ -214,7 +215,7 @@ export async function readRuleStepUp(
       lead: space.role === "owner" || space.role === "admin",
     },
   ];
-  const batch = hasPendingRules
+  const rawBatch = hasPendingRules
     ? await readKnowledgeBatch(
         resolved.namespaceId,
         space,
@@ -222,6 +223,20 @@ export async function readRuleStepUp(
         viewerPersonId,
       )
     : undefined;
+  const linkNavigation: RouteNavigation = {
+    namespace: resolved.namespaceSlug,
+    namespaceId: resolved.namespaceId,
+    released,
+    permissions: new Set(record.permissions),
+    restrictedTo,
+    spaces,
+  };
+  const batch = await withKnowledgeEntryLinks(
+    { id: resolved.namespaceId, slug: resolved.namespaceSlug },
+    space,
+    linkNavigation,
+    rawBatch,
+  );
   const openById = new Map(
     batch?.kind === "knowledge"
       ? batch.proposals
@@ -275,20 +290,6 @@ export async function readRuleStepUp(
         review.complete &&
         hasOp(item.decisions, "approve_knowledge") &&
         stepUpApprove(item.id, item.hash);
-      const proposal =
-        review.before && review.entry.path
-          ? {
-              ...review,
-              entry: {
-                ...review.entry,
-                short_link: routePath("knowledge", {
-                  namespace: resolved.namespaceSlug,
-                  space: space.slug,
-                  path: review.entry.path,
-                }),
-              },
-            }
-          : review;
       return {
         kind: "open",
         id: item.id,
@@ -300,16 +301,13 @@ export async function readRuleStepUp(
         isReversal,
         canApprove,
         canDecline,
-        proposal,
+        proposal: review,
       };
     }
 
     const channel =
-      requestResolved &&
-      request.resolution &&
-      latestDecidedId === item.id &&
-      (!request.resolution.by || request.resolution.by.name === item.decided_by)
-        ? request.resolution.channel
+      requestResolved && latestDecidedId === item.id
+        ? request.resolution?.channel
         : undefined;
     return {
       kind: "decided",
@@ -364,6 +362,9 @@ export async function readRuleStepUp(
     inboxHref: isReleased("inbox", released)
       ? inboxAddress(resolved.namespaceSlug).href
       : undefined,
+    ...(batch?.kind === "knowledge" && batch.entries
+      ? { knowledgeEntries: batch.entries }
+      : {}),
     changes,
     released: [...released],
     navigation: {

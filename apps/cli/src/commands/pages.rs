@@ -1,4 +1,4 @@
-use chrono::{DateTime, Local, TimeDelta};
+use chrono::{DateTime, Local, NaiveDate, TimeDelta};
 use reqwest::Method;
 use serde_json::Value;
 use typed_builder::TypedBuilder;
@@ -159,6 +159,12 @@ pub(crate) fn display_value(value: &Value) -> String {
         Value::String(text) => text.clone(),
         value => value.to_string(),
     }
+}
+
+pub(super) fn parse_date(text: &str) -> Option<NaiveDate> {
+    NaiveDate::parse_from_str(text, "%Y-%m-%d")
+        .ok()
+        .filter(|date| date.format("%Y-%m-%d").to_string() == text)
 }
 
 pub(crate) fn display_time(value: &Value) -> String {

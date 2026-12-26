@@ -539,7 +539,7 @@ pub async fn list_person_requests(
     options: PageOptions,
     filters: PersonRequestFilters,
 ) -> Result<Page<PersonRequestListItem>, PersonRequestError> {
-    options.validate()?;
+    options.validate(state.settings().core.pages.largest)?;
     let keyword = filters.keyword.as_ref().map(TaskKeyword::as_str);
     let scope =
         serde_json::to_string(&(space, filters.status, keyword)).map_err(anyhow::Error::from)?;
@@ -797,13 +797,9 @@ async fn projection_relays(
     caller: Option<&Caller>,
     (rows, holds): (&[space_person_request::Model], &[space_request_hold::Model]),
 ) -> Result<RelayedRequests, PersonRequestError> {
-    // A Knowledge batch closed by staling keeps a relayed decision without the relay channel.
     let relay_ids: Vec<_> = rows
         .iter()
-        .filter(|row| {
-            row.decided_channel.as_deref() == Some("relay")
-                || (row.kind == "knowledge" && row.status == "resolved")
-        })
+        .filter(|row| row.decided_channel.as_deref() == Some("relay"))
         .filter_map(|row| row.decision_id)
         .chain(holds.iter().filter_map(|hold| {
             hold.decision_id

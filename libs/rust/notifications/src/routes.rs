@@ -3,8 +3,8 @@ use axum::extract::rejection::{PathRejection, QueryRejection};
 use axum::extract::{
     Extension, FromRef, FromRequestParts, OriginalUri, Path, Query, Request, State,
 };
-use axum::http::Method;
 use axum::http::header::AUTHORIZATION;
+use axum::http::{Extensions, Method};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get, patch, post};
 use axum::{Json, Router};
@@ -14,9 +14,9 @@ use lorebay_core::{
     resolve_caller_namespace,
 };
 use lorebay_http::{
-    DEFAULT_PAGE_LIMIT, IdempotencyCaller, IdempotencyKey, KeyedWrite, MAX_PAGE_LIMIT,
-    NOT_FOUND_GENERIC, PageQuery, ProblemResponse, RequestDigest, RequestLanguage, RouteCall,
-    WriteResult, idempotency_layer, malformed, method_not_allowed, validation_failed,
+    HttpLimits, IdempotencyCaller, IdempotencyKey, KeyedWrite, NOT_FOUND_GENERIC, PageQuery,
+    PageSizes, ProblemResponse, RequestDigest, RequestLanguage, RouteCall, WriteResult,
+    idempotency_layer, malformed, method_not_allowed, validation_failed,
 };
 use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_problem::{InvalidField, Problem, ProblemDocument};
@@ -280,7 +280,7 @@ pub(crate) async fn list(
     State(auth): State<AuthState>,
     (caller, language): (VerifiedCaller, Option<Extension<RequestLanguage>>),
     path: Result<Path<String>, PathRejection>,
-    query: Result<Query<Vec<(String, String)>>, QueryRejection>,
+    (query, extensions): ListQuery,
 ) -> Result<Response, AuthProblem> {
     let Query(pairs) = query.map_err(|_| malformed())?;
     caller.person()?;
@@ -295,7 +295,7 @@ pub(crate) async fn list(
     let scope = inbox_scope(&auth.library, &library_caller, &namespace, "list_inbox")
         .await
         .map_err(scope_problem)?;
-    let parsed = parse_list_query(pairs)?;
+    let parsed = parse_list_query(pairs, HttpLimits::of(&extensions).pages)?;
     let space = parsed
         .space
         .as_deref()
@@ -605,12 +605,18 @@ fn mark_keyed_write(
     ))
 }
 
+/// The list's query and the request's extensions, which hold the server's page sizes.
+type ListQuery = (
+    Result<Query<Vec<(String, String)>>, QueryRejection>,
+    Extensions,
+);
+
 struct ParsedListQuery {
     after: Option<String>,
     agent: Option<Uuid>,
     cursor: Option<String>,
     kind: Option<KindGroup>,
-    limit: u8,
+    limit: u16,
     new_work: bool,
     order: InboxOrder,
     space: Option<String>,
@@ -623,7 +629,7 @@ struct RawListQuery {
     agent: Option<Uuid>,
     cursor: Option<String>,
     kind: Option<KindGroup>,
-    limit: Option<u8>,
+    limit: Option<u16>,
     new_work: Option<bool>,
     order: Option<InboxOrder>,
     space: Option<String>,
@@ -644,11 +650,14 @@ fn worded_answer(language: RequestLanguage, answer: impl Serialize) -> Response 
     response
 }
 
-fn parse_list_query(pairs: Vec<(String, String)>) -> Result<ParsedListQuery, AuthProblem> {
+fn parse_list_query(
+    pairs: Vec<(String, String)>,
+    pages: PageSizes,
+) -> Result<ParsedListQuery, AuthProblem> {
     let mut raw = RawListQuery::default();
     let mut errors = Vec::new();
     for (name, value) in pairs {
-        apply_query_pair(&mut raw, &mut errors, &name, value);
+        apply_query_pair(&mut raw, &mut errors, (&name, pages.largest), value);
     }
     if raw.cursor.is_some() && raw.after.is_some() {
         errors.push(invalid_field(
@@ -672,7 +681,7 @@ fn parse_list_query(pairs: Vec<(String, String)>) -> Result<ParsedListQuery, Aut
         agent: raw.agent,
         cursor: raw.cursor,
         kind: raw.kind,
-        limit: raw.limit.unwrap_or(DEFAULT_PAGE_LIMIT),
+        limit: raw.limit.unwrap_or(pages.list),
         new_work: raw.new_work.unwrap_or(false),
         order: raw.order.unwrap_or_default(),
         space: raw.space,
@@ -683,7 +692,7 @@ fn parse_list_query(pairs: Vec<(String, String)>) -> Result<ParsedListQuery, Aut
 fn apply_query_pair(
     raw: &mut RawListQuery,
     errors: &mut Vec<InvalidField>,
-    name: &str,
+    (name, largest): (&str, u16),
     value: String,
 ) {
     match name {
@@ -705,13 +714,14 @@ fn apply_query_pair(
             &mut raw.limit,
             "limit",
             value
-                .parse::<u8>()
+                .parse::<u16>()
                 .ok()
-                .filter(|l| (1..=MAX_PAGE_LIMIT).contains(l))
+                .filter(|l| (1..=largest).contains(l))
                 .ok_or_else(|| {
+                    let largest = MessageValue::Count(largest.into());
                     (
                         "out_of_range",
-                        message!(lorebay_http, "validation-failed-limit"),
+                        message!(lorebay_http, "validation-failed-limit", largest = largest),
                     )
                 }),
             errors,

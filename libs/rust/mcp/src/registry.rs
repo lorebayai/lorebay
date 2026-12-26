@@ -2,13 +2,13 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use anyhow::{Result, bail};
-use rmcp::model::Tool;
+use rmcp::model::{Tool, ToolAnnotations};
 
 use lorebay_core::{LibrarySettings, TenantKind};
 use lorebay_types::{Released, Surface};
 
-use crate::McpTool;
 use crate::catalog::{ToolName, core_tools};
+use crate::{McpTool, Settings};
 
 #[derive(Clone, Debug)]
 pub(crate) enum ToolHandler {
@@ -38,10 +38,15 @@ impl RegisteredTool {
 #[derive(Clone, Debug)]
 pub(crate) struct ToolRegistry {
     tools: Vec<RegisteredTool>,
+    unknown_fields_named: usize,
 }
 
 impl ToolRegistry {
-    pub(crate) fn new(host_tools: Vec<McpTool>, settings: &LibrarySettings) -> Result<Self> {
+    pub(crate) fn new(
+        host_tools: Vec<McpTool>,
+        settings: &LibrarySettings,
+        numbers: Settings,
+    ) -> Result<Self> {
         let mut names = HashSet::new();
         let mut tools = Vec::new();
         for (name, mut definition) in core_tools(settings) {
@@ -63,17 +68,24 @@ impl ToolRegistry {
                     tool.name
                 );
             }
-            let definition = Tool::new(
+            let mut definition = Tool::new(
                 tool.name.clone(),
                 tool.description.clone(),
                 Arc::new(tool.input_schema.clone()),
             );
-            let personal_definition =
+            let mut personal_definition =
                 tool.personal_listing
                     .clone()
                     .map(|(description, input_schema)| {
                         Tool::new(tool.name.clone(), description, Arc::new(input_schema))
                     });
+            if tool.read_only {
+                let annotations = ToolAnnotations::new().read_only(true);
+                definition = definition.with_annotations(annotations.clone());
+                if let Some(personal) = personal_definition.as_mut() {
+                    *personal = personal.clone().with_annotations(annotations);
+                }
+            }
             tools.push(RegisteredTool {
                 definition,
                 personal_definition,
@@ -86,7 +98,14 @@ impl ToolRegistry {
                 selectors(definition);
             }
         }
-        Ok(Self { tools })
+        Ok(Self {
+            tools,
+            unknown_fields_named: numbers.unknown_fields_named,
+        })
+    }
+
+    pub(crate) fn unknown_fields_named(&self) -> usize {
+        self.unknown_fields_named
     }
 
     pub(crate) fn find(&self, name: &str) -> Option<&RegisteredTool> {

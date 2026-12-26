@@ -51,7 +51,8 @@ tasks, waiting requests, Rules, map and supported work. Pass any `session_id`
 and `agent_id` the session-start context or `get_session_start` supplies on every
 Lorebay call; without a `session_id` the connection is the session. After a
 compaction, call `get_session_start` again unless a hook has delivered that
-context since.
+context since. When your person asks what happened or what the team did over a
+period, call `list_feed`.
 
 If asked whether Lorebay's hooks are on, say they are on when this chat
 received a `Lorebay session_id` line from the plugin (and mention it if that
@@ -322,6 +323,19 @@ Give each write a new `idempotency_key`. When a write gets no answer or a
 server error, repeat it once with the same key and arguments before you count
 the server as unreachable. On `idempotency.in_progress`, wait a moment and
 send the same call again. Never use a key for another write.
+
+## When pursuing a goal
+
+Pursue a goal only when your person asks, such as by pasting "Work on G-1 in
+annual-plans". Call `pursue_goal` before planning, and take your bearings from
+its answer, or later from `get_goal_bearings`. Record the whole plan with
+`revise_plan` and each round with `add_round`, its headline saying what you do
+now. When you stop, call `release_goal` with the reason.
+
+If your person starts your tool's goal mode with a goal's done condition, take
+up the pursuit first if you don't hold it, then call `bind_goal` with the goal
+mode. Record its "met" verdict as your own findings, each with its evidence and
+that done condition's terms version. It never means the goal is achieved.
 
 ## When stopping and ending
 

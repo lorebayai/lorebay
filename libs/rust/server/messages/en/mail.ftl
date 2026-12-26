@@ -23,3 +23,7 @@ server-digest-row-deliver = { $asker } delivered result v{ $version }
 server-digest-row-deliver-quoted = { $asker } delivered result v{ $version }: "{ $words }"
 # The summary's preview line where its first row has words.
 server-digest-row-preview = { $asker }: "{ $words }"
+
+server-recovery-subject = Reset your Lorebay password
+server-recovery-body = Someone asked to reset the password of your Lorebay account. This link works once, until { $time }. If it wasn't you, ignore this email; your password stays the same.
+server-recovery-action = Set a new password

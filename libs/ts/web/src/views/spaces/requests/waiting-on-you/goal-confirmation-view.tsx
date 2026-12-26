@@ -1,6 +1,8 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
+import { useFormats } from "@lorebay/ui/format";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { useEffect, useRef } from "react";
 
@@ -39,6 +41,8 @@ export function GoalConfirmationView({
   onConfirm: () => void;
   onClose: () => void;
 }) {
+  const t = useTranslations();
+  const { number } = useFormats();
   const left = preview.checks.filter(
     ({ state }) => state === "claimed_pass",
   ).length;
@@ -49,8 +53,8 @@ export function GoalConfirmationView({
   }, [error]);
   return (
     <ActionDialog
-      title="Confirm achieved"
-      backLabel="Back to Inbox"
+      title={t("web.requests.goalConfirmation.title")}
+      backLabel={t("web.requests.goalConfirmation.backToInbox")}
       phone={phone}
       onClose={onClose}
       actions={
@@ -63,7 +67,7 @@ export function GoalConfirmationView({
               onClick={retry}
               loading={pending}
             >
-              Try again
+              {t("web.requests.goalConfirmation.tryAgain")}
             </Button>
           ) : left && handoff ? (
             <Button
@@ -74,7 +78,7 @@ export function GoalConfirmationView({
                 followRouteLink(event, handoff, navigation.onNavigate);
               }}
             >
-              Continue to approval
+              {t("web.requests.decisionView.continueToApproval")}
             </Button>
           ) : (
             <Button
@@ -84,14 +88,25 @@ export function GoalConfirmationView({
               loading={pending}
               onClick={onConfirm}
             >
-              Confirm achieved
+              {t("web.requests.decisionView.confirmAchieved")}
             </Button>
           )}
         </>
       }
     >
-      {left > 0 && <p role="status">{left} to check</p>}
-      <ol aria-label="Checks" className={css.checks} role="list">
+      {left > 0 && (
+        <p role="status">
+          {t("web.requests.goalConfirmation.remainingToCheck", {
+            count: number(left, { useGrouping: false }),
+            countNumber: left,
+          })}
+        </p>
+      )}
+      <ol
+        aria-label={t("web.requests.decisionView.checksLabel")}
+        className={css.checks}
+        role="list"
+      >
         {preview.checks.map((check) => (
           <ProofCheck
             key={check.key}
@@ -102,6 +117,12 @@ export function GoalConfirmationView({
             checked={false}
             mayCheck={false}
             disabled
+            words={{
+              passed: t("web.requests.goalConfirmation.checkPassed"),
+              claimed: t("web.requests.goalConfirmation.checkClaimed"),
+              missing: t("web.requests.goalConfirmation.checkMissing"),
+              pass: t("web.requests.goalConfirmation.checkPass"),
+            }}
             onCheck={() => undefined}
           />
         ))}
@@ -110,7 +131,10 @@ export function GoalConfirmationView({
         <p key={index}>{effect}</p>
       ))}
       {!!preview.spend.length && (
-        <section aria-label="Reported spend" className={css.spend}>
+        <section
+          aria-label={t("web.requests.goalConfirmation.reportedSpend")}
+          className={css.spend}
+        >
           {preview.spend.map((line, index) => (
             <p key={index}>{line}</p>
           ))}

@@ -25,6 +25,9 @@ pub struct Model {
     pub end_reason_code: Option<String>,
     #[sea_orm(column_type = "JsonBinary", nullable)]
     pub end_reason_values: Option<Json>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub goal_mode: Option<String>,
+    pub goal_mode_bound_at: Option<DateTimeWithTimeZone>,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
 }

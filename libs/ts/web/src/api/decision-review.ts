@@ -257,6 +257,9 @@ export type DecisionReview =
         complete: boolean;
         previousBody?: string;
       })[];
+      entries?: Readonly<
+        Record<string, { readonly href: string; readonly title: string }>
+      >;
     }
   | { kind: "goal"; change: z.output<typeof selectedGoalChange> }
   | {

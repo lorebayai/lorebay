@@ -52,7 +52,7 @@ pub async fn list_knowledge_versions(
     target: KnowledgeTarget,
     options: PageOptions,
 ) -> Result<Page<KnowledgeVersion>, KnowledgeError> {
-    options.validate()?;
+    options.validate(state.settings().core.pages.largest)?;
     state
         .run_read(
             caller,

@@ -766,7 +766,12 @@ export default async function LinkNoticePage() {
         reloadOnRestore
       >
         <Messages
-          areas={["web.requests", "web.knowledge", "web.requestStepUp"]}
+          areas={[
+            "ui.diffView",
+            "web.requests",
+            "web.knowledge",
+            "web.requestStepUp",
+          ]}
         >
           <RequestStepUpClient
             initial={page.value.model}

@@ -179,18 +179,23 @@ export function ReviewChangeActions({
       folderLabel(folders, decision.destinationPath);
     return (
       <p className={css.outcome} role="status">
-        <span>
-          {t.rich("web.knowledge.reviewActions.statusBy", {
+        {destination ? (
+          t.rich("web.knowledge.reviewActions.statusByWithDestination", {
             status: decisionStatusCode(decision),
+            folder: isolate(destination),
+            statusLine: (chunks) => <span>{chunks}</span>,
+            destinationLine: (chunks) => <span>{chunks}</span>,
             actor: () => (
               <ActorMark actor={decision.recordedBy?.reviewer ?? reviewer} />
             ),
-          })}
-        </span>
-        {destination && (
+          })
+        ) : (
           <span>
-            {t("web.knowledge.reviewActions.destination", {
-              folder: isolate(destination),
+            {t.rich("web.knowledge.reviewActions.statusBy", {
+              status: decisionStatusCode(decision),
+              actor: () => (
+                <ActorMark actor={decision.recordedBy?.reviewer ?? reviewer} />
+              ),
             })}
           </span>
         )}
