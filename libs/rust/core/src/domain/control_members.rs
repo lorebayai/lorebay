@@ -4,7 +4,7 @@ use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, ready};
 use lorebay_http::present;
 use lorebay_messages::{Message, Value as MessageValue, message};
-use sea_orm::{ActiveModelTrait, DatabaseTransaction, DbErr, IntoActiveModel, Set};
+use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use typed_builder::TypedBuilder;
@@ -32,7 +32,8 @@ use super::stored::require_stored_id;
 use crate::entity::{member, space_goal, space_person, space_person_request};
 use crate::messages;
 use crate::repository::{
-    GoalRepository, MemberRepository, PersonRepository, PersonalContextRepository,
+    GoalRepository, MemberRepository, PersonRepository, PersonRequestRepository,
+    PersonalContextRepository,
 };
 use crate::{
     AgentMemberTarget, AgentMembershipEffect, CallTarget, Caller, LeaveRecipients,
@@ -347,7 +348,11 @@ async fn approve_leave(
     active.values = Set(Some(
         serde_json::to_value(approved_values).map_err(anyhow::Error::from)?,
     ));
-    active.update(write.transaction()).await?;
+    PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .update(active)
+        .await?;
     apply_leave_member(write, approver, target, stored.recipients).await?;
     Ok(())
 }

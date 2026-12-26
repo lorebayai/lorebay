@@ -566,6 +566,27 @@ async fn assert_leave_effects(
     );
     let event = approval_event(fixture, "member.left", id).await?;
     assert_eq!(event.metadata["asked_by"], json!(bob_agent.agent()?));
+    let found = list_person_requests(
+        state,
+        &fixture.person,
+        SPACE,
+        PageOptions::new(None, None)?,
+        PersonRequestFilters::new(
+            Some(PersonRequestStatus::Resolved),
+            Some("old-carol".into()),
+        )?,
+    )
+    .await?;
+    assert!(found.items.iter().any(|item| item.id == id), "{found:?}");
+    let missed = list_person_requests(
+        state,
+        &fixture.person,
+        SPACE,
+        PageOptions::new(None, None)?,
+        PersonRequestFilters::new(Some(PersonRequestStatus::Resolved), Some("@carol".into()))?,
+    )
+    .await?;
+    assert!(missed.items.iter().all(|item| item.id != id), "{missed:?}");
     Ok(())
 }
 
