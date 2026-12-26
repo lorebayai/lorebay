@@ -322,27 +322,38 @@ pub async fn wait_for_database_lock_waiters(
     count: usize,
     matches: impl Fn(&[String]) -> bool,
 ) -> Result<()> {
-    loop {
-        let waiting = database
-            .query_all(
-                Query::select()
-                    .column(Alias::new("query"))
-                    .from(Alias::new("pg_stat_activity"))
-                    .and_where(
-                        Expr::col(Alias::new("datname"))
-                            .eq(Func::cust(Alias::new("current_database"))),
-                    )
-                    .and_where(Expr::col(Alias::new("wait_event_type")).eq("Lock")),
-            )
-            .await?;
-        let queries = waiting
-            .into_iter()
-            .map(|row| row.try_get_by_index(0))
-            .collect::<Result<Vec<String>, DbErr>>()?;
-        if queries.len() == count && matches(&queries) {
-            return Ok(());
+    let mut last_queries = Vec::new();
+    match timeout(super::events::WAIT, async {
+        loop {
+            let waiting = database
+                .query_all(
+                    Query::select()
+                        .column(Alias::new("query"))
+                        .from(Alias::new("pg_stat_activity"))
+                        .and_where(
+                            Expr::col(Alias::new("datname"))
+                                .eq(Func::cust(Alias::new("current_database"))),
+                        )
+                        .and_where(Expr::col(Alias::new("wait_event_type")).eq("Lock")),
+                )
+                .await?;
+            let queries = waiting
+                .into_iter()
+                .map(|row| row.try_get_by_index(0))
+                .collect::<Result<Vec<String>, DbErr>>()?;
+            if queries.len() == count && matches(&queries) {
+                return Ok(());
+            }
+            last_queries = queries;
+            yield_now().await;
         }
-        yield_now().await;
+    })
+    .await
+    {
+        Ok(result) => result,
+        Err(_) => anyhow::bail!(
+            "timed out waiting for {count} PostgreSQL lock waiter(s); last observed queries: {last_queries:?}"
+        ),
     }
 }
 

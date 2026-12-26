@@ -4691,19 +4691,25 @@ async fn feed_spend(f: &Fixture, state: &LibraryState, goal: &str, amount: f64) 
 }
 
 async fn index_spend_feed(f: &Fixture, record_id: Uuid) {
-    let events = loop {
-        let events = read_events(&f.database, Position::START, 1_000)
-            .await
-            .unwrap();
-        if events.iter().any(|event| {
-            ["report_id", "round_id"]
-                .iter()
-                .any(|key| event.metadata.get(*key) == Some(&json!(record_id)))
-        }) {
-            break events;
+    let events = tokio::time::timeout(WAIT, async {
+        loop {
+            let events = read_events(&f.database, Position::START, 1_000)
+                .await
+                .unwrap();
+            if events.iter().any(|event| {
+                ["report_id", "round_id"]
+                    .iter()
+                    .any(|key| event.metadata.get(*key) == Some(&json!(record_id)))
+            }) {
+                return events;
+            }
+            yield_now().await;
         }
-        yield_now().await;
-    };
+    })
+    .await
+    .unwrap_or_else(|_| {
+        panic!("timed out waiting for spend feed event with report_id or round_id {record_id}")
+    });
     let consumer = change_index_consumer(Arc::new(Hints::default()), []);
     apply_batch(&f.runtime, consumer.after_commit().unwrap(), &events)
         .await
