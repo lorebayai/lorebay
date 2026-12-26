@@ -36,11 +36,7 @@ export type ConnectedToolRecord = Pick<SignInRow, "name" | "machine"> &
 
 export type ConnectedToolsOrder = "state" | "agent" | "tool";
 
-export const orderOptions = [
-  { value: "state", label: "Needs sign-in first" },
-  { value: "agent", label: "By agent" },
-  { value: "tool", label: "By tool" },
-] as const;
+export const orderValues = ["state", "agent", "tool"] as const;
 
 export function sameStatus(a: ConnectedToolStatus, b: ConnectedToolStatus) {
   return (

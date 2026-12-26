@@ -13,13 +13,10 @@ import {
   type WidgetContentProps,
   type WidgetRequest,
 } from "@lorebay/ui/widget-content";
-import { useFormats } from "../../../format";
+import { formats, useFormats } from "../../../format";
 import css from "../widget-content/widget-content.module.css";
 
-const weekday = new Intl.DateTimeFormat("en-US", {
-  weekday: "short",
-  timeZone: "UTC",
-});
+const weekdayOptions = { weekday: "short", timeZone: "UTC" } as const;
 type Deadline = {
   id: string;
   kind: "goal" | "request";
@@ -59,6 +56,8 @@ export function HomeThisWeek({
   const due = dueWords(t);
   const dayFormat = date(useLocale());
   const format = useFormats();
+  const weekday = (at: number) =>
+    formats(format.locale, "UTC").dateTime(at, weekdayOptions);
   const asOfDay = Date.parse(data.today);
   const subjectGoals = followAlong
     ? [
@@ -89,7 +88,7 @@ export function HomeThisWeek({
           kind: "goal",
           title: goal.name,
           space: goal.space,
-          label: "Goal",
+          label: t("ui.homeWidgets.thisWeek.goalLabel"),
           detail: words[goal.state] ?? goal.state,
           href: `${spacePath(spaces, goal.space)}/goals/${goal.key}`,
           at,
@@ -132,7 +131,7 @@ export function HomeThisWeek({
   if (!dates.length || (phone && !fullList && !upcoming.length))
     return (
       <p className={css.compactEmpty}>
-        <span aria-hidden="true" /> No deadlines this week
+        <span aria-hidden="true" /> {t("ui.homeWidgets.thisWeek.noDeadlines")}
       </p>
     );
 
@@ -140,25 +139,42 @@ export function HomeThisWeek({
     const dueDate = new Date(deadline.at);
     const when =
       deadline.at < asOfDay
-        ? `${dayFormat.format(deadline.at)} · overdue`
+        ? t("ui.homeWidgets.thisWeek.overdueWhen", {
+            date: dayFormat.format(deadline.at),
+          })
         : deadline.kind === "request" && deadline.at < asOfDay + day
-          ? `in ${format.age((deadline.at - data.asOf) / minute)}`
+          ? t("ui.homeWidgets.thisWeek.inWhen", {
+              age: format.age((deadline.at - data.asOf) / minute),
+            })
           : dayFormat.format(deadline.at);
+    const spaceName =
+      spaces.find(({ id }) => id === deadline.space)?.name ?? deadline.space;
     const body = (
       <>
         <span className={css.nextDate} aria-hidden="true">
-          <span>{weekday.format(deadline.at)}</span>
-          <strong>{dueDate.getUTCDate()}</strong>
+          <span>{weekday(deadline.at)}</span>
+          <strong>{format.number(dueDate.getUTCDate())}</strong>
         </span>
         <span className={css.nextWords}>
           <strong>
             <bdi>{deadline.title}</bdi>
           </strong>
           <span>
-            {deadline.label} due{" "}
-            <time dateTime={dueDate.toISOString()}>{when}</time>
-            {fullList &&
-              ` · ${spaces.find(({ id }) => id === deadline.space)?.name ?? deadline.space}`}
+            {fullList
+              ? t.rich("ui.homeWidgets.thisWeek.dueMetaInSpace", {
+                  label: deadline.label,
+                  space: spaceName,
+                  time: () => (
+                    <time dateTime={dueDate.toISOString()}>{when}</time>
+                  ),
+                  v: (chunks) => <bdi>{chunks}</bdi>,
+                })
+              : t.rich("ui.homeWidgets.thisWeek.dueMeta", {
+                  label: deadline.label,
+                  time: () => (
+                    <time dateTime={dueDate.toISOString()}>{when}</time>
+                  ),
+                })}
           </span>
         </span>
       </>
@@ -175,7 +191,10 @@ export function HomeThisWeek({
         onClick={() => {
           onOpen(
             deadline.title,
-            `${deadline.detail} · Due ${dayFormat.format(deadline.at)}`,
+            t("ui.homeWidgets.thisWeek.dueDetail", {
+              detail: deadline.detail,
+              date: dayFormat.format(deadline.at),
+            }),
             deadline.href,
           );
         }}
@@ -195,16 +214,31 @@ export function HomeThisWeek({
         <div
           className={css.calendar}
           role="img"
-          aria-label="Seven day deadline strip"
+          aria-label={t("ui.homeWidgets.thisWeek.stripLabel")}
           data-size={size}
-          aria-description={`Today is ${dayFormat.format(asOfDay)}. ${String(upcoming.length)} ${upcoming.length === 1 ? "deadline" : "deadlines"}. ${upcoming.map(({ at, title, label, health }) => `${title}, ${label} due ${dayFormat.format(at)}${health ? `, ${words[health] ?? health}` : ""}`).join(" · ")}`}
+          aria-description={t("ui.homeWidgets.thisWeek.stripDescription", {
+            today: dayFormat.format(asOfDay),
+            count: upcoming.length,
+            hasItems: upcoming.length ? "yes" : "no",
+            items: upcoming
+              .map(({ at, title, label, health }) =>
+                t("ui.homeWidgets.thisWeek.stripItem", {
+                  title: `\u2068${title}\u2069`,
+                  label,
+                  date: dayFormat.format(at),
+                  hasHealth: health ? "yes" : "no",
+                  health: health ? (words[health] ?? health) : "",
+                }),
+              )
+              .join(" · "),
+          })}
         >
           {Array.from({ length: 7 }, (_, index) => {
             const at = asOfDay + index * day;
             const deadlines = upcoming.filter(
               (item) => item.at >= at && item.at < at + day,
             );
-            const dayWord = weekday.format(at);
+            const dayWord = weekday(at);
             return (
               <div
                 className={css.calendarDay}
@@ -215,7 +249,7 @@ export function HomeThisWeek({
                 <span className={css.dayName} data-short={dayWord.slice(0, 2)}>
                   {dayWord}
                 </span>
-                <strong>{new Date(at).getUTCDate()}</strong>
+                <strong>{format.number(new Date(at).getUTCDate())}</strong>
                 <span className={css.dayMarks}>
                   {deadlines.slice(0, 4).map((deadline) => (
                     <span
@@ -225,7 +259,11 @@ export function HomeThisWeek({
                     />
                   ))}
                   {deadlines.length > 4 && (
-                    <small>+{deadlines.length - 4}</small>
+                    <small>
+                      {t("ui.homeWidgets.thisWeek.moreCount", {
+                        count: deadlines.length - 4,
+                      })}
+                    </small>
                   )}
                 </span>
               </div>
@@ -235,7 +273,7 @@ export function HomeThisWeek({
       )}
       {fullList && (
         <p className={css.caption}>
-          {dates.length} {dates.length === 1 ? "deadline" : "deadlines"}
+          {t("ui.homeWidgets.thisWeek.deadlineCount", { count: dates.length })}
         </p>
       )}
       {fullList ? (

@@ -1,19 +1,15 @@
+import { formats } from "../../../format";
 import { calendarDay } from "../../../patterns/timeline-chart";
 import type { WidgetFrameState } from "../../../patterns/widget-frame";
 
 const dayMs = 86_400_000;
-const shortDate = new Intl.DateTimeFormat("en-US", {
-  month: "short",
-  day: "numeric",
-  timeZone: "UTC",
-});
 
 function isoDay(day: number) {
   return new Date(day * dayMs).toISOString().slice(0, 10);
 }
 
-export function formatDoneLatelyDay(day: number) {
-  return shortDate.format(day * dayMs);
+export function formatDoneLatelyDay(day: number, locale = "en-US") {
+  return formats(locale, "UTC").monthDay(day * dayMs);
 }
 
 export type DoneLatelyWeek = {
@@ -73,17 +69,21 @@ export function isDoneLatelyHidden(input: DoneLatelyVisibilityInput) {
   return goalsAchieved === 0 && resultsAccepted === 0;
 }
 
-export function doneLatelySeries(input: DoneLatelyVisibilityInput) {
+export function doneLatelySeries(
+  input: DoneLatelyVisibilityInput,
+  locale = "en-US",
+  labelFor: (date: string) => string = (tick) => `Week of ${tick}`,
+) {
   const { start } = doneLatelyWeek(input.today);
   const inScope = doneLatelyScope(input.scopeIds);
   return Array.from({ length: 8 }, (_, index) => {
     const day = start - (7 - index) * 7;
     const id = isoDay(day);
-    const tick = formatDoneLatelyDay(day);
+    const tick = formatDoneLatelyDay(day, locale);
     return {
       id,
       tick,
-      label: `Week of ${tick}`,
+      label: labelFor(tick),
       value: totals(input.weeks, id, inScope).resultsAccepted,
     };
   });

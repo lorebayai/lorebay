@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { ChevronRight, Plug, Target } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { Icon } from "../../../icon";
@@ -24,6 +25,7 @@ export function HomeGetStarted({
   onHide,
   setupCardLine,
 }: Props) {
+  const t = useTranslations();
   const [expanded, setExpanded] = useState(false);
   if (hidden) return null;
 
@@ -34,7 +36,7 @@ export function HomeGetStarted({
         rows={[
           {
             id: "bring",
-            title: "Bring your own agent",
+            title: t("ui.homeWidgets.getStarted.bringYourOwnAgent"),
             icon: <Icon icon={Plug} />,
             mark: <Icon icon={ChevronRight} />,
             expanded,
@@ -44,13 +46,20 @@ export function HomeGetStarted({
           },
           ...(expanded && !preview
             ? [
-                { id: "connect", title: "Connect your tool", open: onConnect },
-                { id: "join", title: "Paste the join prompt" },
+                {
+                  id: "connect",
+                  title: t("ui.homeWidgets.getStarted.connectYourTool"),
+                  open: onConnect,
+                },
+                {
+                  id: "join",
+                  title: t("ui.homeWidgets.getStarted.pasteJoinPrompt"),
+                },
               ]
             : []),
           {
             id: "goal",
-            title: "Set a goal",
+            title: t("ui.homeWidgets.getStarted.setAGoal"),
             icon: <Icon icon={Target} />,
             mark: <Icon icon={ChevronRight} />,
             open: onSetGoal,
@@ -69,7 +78,7 @@ export function HomeGetStarted({
           size="sm"
           onClick={onHide}
         >
-          Hide
+          {t("ui.homeWidgets.getStarted.hide")}
         </Button>
       )}
     </>

@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Undo2 } from "lucide-react";
 import {
   useCallback,
@@ -51,6 +52,7 @@ export function useGetStartedVisibility({
   eligible?: boolean;
   onHiddenChange?: (hidden: boolean) => void;
 } = {}): GetStartedVisibility {
+  const t = useTranslations();
   const [localHidden, setLocalHidden] = useState(defaultHidden);
   const hidden = controlledHidden ?? localHidden;
   const [restored, setRestored] = useState<GetStartedRestoreState>();
@@ -106,7 +108,7 @@ export function useGetStartedVisibility({
     toaster.dismiss();
     focusNext.current = keyboard ? "undo" : undefined;
     const until = performance.now() + undoWindowMs;
-    const id = toaster("Get started is hidden.", {
+    const id = toaster(t("ui.homeWidgets.getStarted.hiddenToast"), {
       // Undo runs on its own timer, which keeps going while Undo has keyboard focus.
       duration: Infinity,
       data: getStartedHide,
@@ -116,7 +118,7 @@ export function useGetStartedVisibility({
         if (focusNext.current === "undo") focusNext.current = undefined;
       },
       action: {
-        label: "Undo",
+        label: t("ui.homeWidgets.getStarted.undo"),
         onAction() {
           const active =
             allowed.current &&
@@ -149,7 +151,7 @@ export function useGetStartedVisibility({
         <ToastAction ref={undoRef}>
           <span className={styles.undoLabel}>
             <Icon icon={Undo2} className={styles.smallIcon} />
-            Undo
+            {t("ui.homeWidgets.getStarted.undo")}
           </span>
         </ToastAction>
       </Toast>

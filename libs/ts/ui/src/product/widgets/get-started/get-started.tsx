@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { ChevronRight, ListChecks } from "lucide-react";
 import {
   useEffect,
@@ -87,13 +88,14 @@ function OptionalSetup({
   disclosureRef: Ref<HTMLDetailsElement>;
   initiallyOpen: boolean;
 }) {
+  const t = useTranslations();
   const [open] = useState(initiallyOpen);
   return (
     <ul className={styles.optional} role="list">
       <li>
         <details ref={disclosureRef} open={open}>
           <summary className={styles.go}>
-            Bring your own agent
+            {t("ui.homeWidgets.getStarted.bringYourOwnAgent")}
             <Icon icon={ChevronRight} className={styles.chevron} />
           </summary>
           <ol className={styles.substeps} role="list">
@@ -102,7 +104,7 @@ function OptionalSetup({
                 1
               </span>
               <Link href={connectHref} className={styles.connectLink}>
-                <span>Connect your tool</span>
+                <span>{t("ui.homeWidgets.getStarted.connectYourTool")}</span>
                 <Icon icon={ChevronRight} className={styles.smallIcon} />
               </Link>
             </li>
@@ -110,14 +112,14 @@ function OptionalSetup({
               <span className={styles.marker} aria-hidden="true">
                 2
               </span>
-              <span>Paste the join prompt</span>
+              <span>{t("ui.homeWidgets.getStarted.pasteJoinPrompt")}</span>
             </li>
           </ol>
         </details>
       </li>
       <li>
         <a className={styles.go} href={goalHref}>
-          Set a goal
+          {t("ui.homeWidgets.getStarted.setAGoal")}
           <Icon icon={ChevronRight} className={styles.chevron} />
         </a>
       </li>
@@ -152,6 +154,7 @@ function SetupBody({
   initialCopied: boolean;
   ref: Ref<{ copied: boolean }>;
 }) {
+  const t = useTranslations();
   const [activity, setActivity] = useState<SetupActivity | undefined>(
     initialCopied ? "copied" : undefined,
   );
@@ -173,19 +176,29 @@ function SetupBody({
       await action();
       if (joining) {
         setActivity("copied");
-        setAnnouncement(`Join prompt copied. Paste it in ${data.tool}.`);
+        setAnnouncement(
+          t("ui.homeWidgets.getStarted.joinPromptCopied", {
+            tool: `\u2068${data.tool}\u2069`,
+          }),
+        );
       } else {
         setActivity(undefined);
         setAnnouncement(
-          `${data.tool} is connected. Step 2 of 2: paste the join prompt.`,
+          t("ui.homeWidgets.getStarted.toolConnected", {
+            tool: `\u2068${data.tool}\u2069`,
+            next: 2,
+            total: 2,
+          }),
         );
       }
     } catch {
       setActivity(undefined);
       setMessage(
-        joining
-          ? "Couldn’t copy the join prompt. Try again."
-          : "Couldn’t connect your tool. Try again.",
+        t(
+          joining
+            ? "ui.homeWidgets.getStarted.copyFailed"
+            : "ui.homeWidgets.getStarted.connectFailed",
+        ),
       );
     } finally {
       busy.current = false;
@@ -246,6 +259,7 @@ function GetStartedFrame({
   scope,
   ...frame
 }: GetStartedProps) {
+  const t = useTranslations();
   const disclosureRef = useRef<HTMLDetailsElement>(null);
   const setupRef = useRef<{ copied: boolean }>(null);
   const hidden = isGetStartedHidden({
@@ -284,12 +298,11 @@ function GetStartedFrame({
     visibility?.hide(keyboard, restore);
   }
 
-  const progress =
-    step === "connect" ? "0 of 2" : step === "join" ? "1 of 2" : undefined;
+  const done = step === "connect" ? 0 : step === "join" ? 1 : undefined;
   const title =
-    setupReady && progress && !hidden
-      ? `Get started · ${progress}`
-      : "Get started";
+    setupReady && done !== undefined && !hidden
+      ? t("ui.homeWidgets.getStarted.titleStep", { done, total: 2 })
+      : t("ui.homeWidgets.getStarted.title");
   const frameState: WidgetFrameState = hidden
     ? { kind: "ready" }
     : state.kind === "loading"
@@ -328,7 +341,7 @@ function GetStartedFrame({
                   : undefined
               }
             >
-              Hide
+              {t("ui.homeWidgets.getStarted.hide")}
             </Button>
           </>
         ) : preview ? undefined : (

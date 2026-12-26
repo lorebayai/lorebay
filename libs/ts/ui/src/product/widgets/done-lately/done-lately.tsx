@@ -32,14 +32,7 @@ import {
 } from "./done-lately-data";
 import styles from "./done-lately.module.css";
 
-const title = "Done lately";
-const emptyMessage = "Nothing achieved this week";
-const trendName = "Results accepted, last 8 weeks";
-const orders = [
-  { value: "newest", label: "Newest" },
-  { value: "by-space", label: "By space" },
-] as const;
-const number = new Intl.NumberFormat("en-US");
+const orderValues = ["newest", "by-space"] as const;
 
 type Destination =
   | Omit<Extract<WidgetFrameSeeAll, { href: string }>, "label">
@@ -65,7 +58,7 @@ export type DoneLatelyResult = DoneLatelyRow & {
   file: { kind: string; facts: string; preview?: FileThumbnailPreview };
 };
 
-export type DoneLatelyOrder = (typeof orders)[number]["value"];
+export type DoneLatelyOrder = (typeof orderValues)[number];
 
 export type DoneLatelyProps = Omit<
   WidgetFrameProps,
@@ -89,26 +82,38 @@ export type DoneLatelyProps = Omit<
     seeAll?: Destination;
   };
 
-function item(count: number, singular: string, plural: string) {
-  return {
-    value: count > 99 ? "99+" : number.format(count),
-    label: count === 1 ? singular : plural,
-  };
-}
-
 function WeekCounts({
   goalsAchieved,
   resultsAccepted,
   stale,
 }: ReturnType<typeof doneLatelyTotals> & { stale: boolean }) {
-  const goals = item(goalsAchieved, "goal achieved", "goals achieved");
-  const results = item(resultsAccepted, "result accepted", "results accepted");
+  const t = useTranslations();
+  const format = useFormats();
+  const formatValue = (count: number) =>
+    count > 99
+      ? t("ui.homeWidgets.doneLately.overCap", { max: 99 })
+      : format.number(count);
+  const goals = {
+    value: formatValue(goalsAchieved),
+    label: t("ui.homeWidgets.doneLately.goalsAchieved", {
+      count: goalsAchieved,
+    }),
+  };
+  const results = {
+    value: formatValue(resultsAccepted),
+    label: t("ui.homeWidgets.doneLately.resultsAccepted", {
+      count: resultsAccepted,
+    }),
+  };
   return (
     <StatFigure
       className={styles.pair}
-      name={`${number.format(goalsAchieved)} ${goals.label}, ${number.format(resultsAccepted)} ${results.label}`}
+      name={t("ui.homeWidgets.doneLately.weekCountsName", {
+        goalsCount: goalsAchieved,
+        resultsCount: resultsAccepted,
+      })}
       variant="pair"
-      comparison="This week, since Monday"
+      comparison={t("ui.homeWidgets.doneLately.thisWeekSinceMonday")}
       items={[goals, results]}
       data-muted={stale || undefined}
     />
@@ -116,6 +121,8 @@ function WeekCounts({
 }
 
 function AchievedGoal({ goal }: { goal: DoneLatelyGoal }) {
+  const t = useTranslations();
+  const format = useFormats();
   return (
     <div className={styles.goal}>
       <div className={styles.goalText}>
@@ -123,10 +130,18 @@ function AchievedGoal({ goal }: { goal: DoneLatelyGoal }) {
           {goal.title}
         </p>
         <p className={styles.byline}>
-          {goal.space.name} · achieved{" "}
-          <time dateTime={goal.achievedOn}>
-            {formatDoneLatelyDay(calendarDay(goal.achievedOn))}
-          </time>
+          {t.rich("ui.homeWidgets.doneLately.goalByline", {
+            space: goal.space.name,
+            time: () => (
+              <time dateTime={goal.achievedOn}>
+                {formatDoneLatelyDay(
+                  calendarDay(goal.achievedOn),
+                  format.locale,
+                )}
+              </time>
+            ),
+            v: (chunks) => <bdi>{chunks}</bdi>,
+          })}
           {goal.agent && (
             <>
               <span className={styles.separator} aria-hidden="true">
@@ -147,8 +162,10 @@ function AchievedGoal({ goal }: { goal: DoneLatelyGoal }) {
 }
 
 function AcceptedResult({ result }: { result: DoneLatelyResult }) {
+  const t = useTranslations();
+  const format = useFormats();
   const { title, agent, file, acceptedBy, acceptedOn } = result;
-  const reviewer = acceptedBy.trim().split(/\s+/u)[0];
+  const reviewer = acceptedBy.trim().split(/\s+/u)[0] ?? "";
   return (
     <div className={styles.result}>
       <FileThumbnail
@@ -174,13 +191,18 @@ function AcceptedResult({ result }: { result: DoneLatelyResult }) {
               ·{" "}
             </span>
           )}
-          <span title={acceptedBy}>accepted by {reviewer}</span>
+          <span title={acceptedBy}>
+            {t.rich("ui.homeWidgets.doneLately.acceptedBy", {
+              name: reviewer,
+              v: (chunks) => <bdi>{chunks}</bdi>,
+            })}
+          </span>
           <span className={styles.separator} aria-hidden="true">
             {" "}
             ·{" "}
           </span>
           <time dateTime={acceptedOn}>
-            {formatDoneLatelyDay(calendarDay(acceptedOn))}
+            {formatDoneLatelyDay(calendarDay(acceptedOn), format.locale)}
           </time>
         </p>
       </div>
@@ -198,6 +220,7 @@ function DoneRows({
   limit: number;
   order: DoneLatelyOrder;
 }) {
+  const t = useTranslations();
   const format = useFormats();
   const { start, end } = doneLatelyWeek(input.today);
   const inScope = doneLatelyScope(input.scopeIds);
@@ -237,7 +260,7 @@ function DoneRows({
   return (
     <ul
       className={styles.rows}
-      aria-label="Achievements and accepted results"
+      aria-label={t("ui.homeWidgets.doneLately.rowsLabel")}
       role="list"
     >
       {rows.map(({ key, content }) => (
@@ -259,19 +282,39 @@ export function DoneLatelyFigure({
   stale?: boolean;
 }) {
   const t = useTranslations();
-  const points = doneLatelySeries(input);
+  const format = useFormats();
+  const trendName = t("ui.homeWidgets.doneLately.trendName");
+  const latestLabel = t("ui.homeWidgets.doneLately.latestLabel");
+  const points = doneLatelySeries(input, format.locale, (date) =>
+    t("ui.homeWidgets.doneLately.weekOf", { date }),
+  );
   const average =
     points.reduce((sum, { value }) => sum + value, 0) / points.length;
-  const averageLabel = average.toFixed(1);
+  const averageLabel = format.number(average, {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+  });
   const comparison =
     current === average
-      ? `Matches the ${averageLabel} weekly average.`
-      : `${current > average ? "Above" : "Below"} the ${averageLabel} weekly average.`;
+      ? t("ui.homeWidgets.doneLately.matchesAverage", {
+          average: averageLabel,
+        })
+      : current > average
+        ? t("ui.homeWidgets.doneLately.aboveAverage", {
+            average: averageLabel,
+          })
+        : t("ui.homeWidgets.doneLately.belowAverage", {
+            average: averageLabel,
+          });
   return (
     <Figure
       className={styles.trend}
       name={trendName}
-      takeaway={compact ? undefined : `${number.format(current)} this week.`}
+      takeaway={
+        compact
+          ? undefined
+          : t("ui.homeWidgets.doneLately.thisWeekCount", { count: current })
+      }
       continuation={compact ? undefined : comparison}
       data-muted={stale || undefined}
       table={
@@ -280,22 +323,22 @@ export function DoneLatelyFigure({
           : barSeriesTable(t, points, {
               caption: trendName,
               unit: "count",
-              latestLabel: "this week",
-              periodColumn: "Week",
-              valueColumn: "Accepted",
+              latestLabel,
+              periodColumn: t("ui.homeWidgets.doneLately.weekColumn"),
+              valueColumn: t("ui.homeWidgets.doneLately.acceptedColumn"),
             })
       }
     >
       <BarSeries
         className={styles.bars}
-        name="Results accepted per week"
+        name={t("ui.homeWidgets.doneLately.barsName")}
         points={points}
         unit="count"
         average={compact ? undefined : average}
         values={compact ? "none" : "all"}
         ticks={compact ? "ends" : "auto"}
         height={compact ? 28 : undefined}
-        latestLabel="this week"
+        latestLabel={latestLabel}
       />
     </Figure>
   );
@@ -319,9 +362,21 @@ export function DoneLately(input: DoneLatelyProps) {
     cardClassName,
     ...frameProps
   } = input;
+  const t = useTranslations();
+  const orders = [
+    {
+      value: "newest" as const,
+      label: t("ui.homeWidgets.doneLately.orderNewest"),
+    },
+    {
+      value: "by-space" as const,
+      label: t("ui.homeWidgets.doneLately.orderBySpace"),
+    },
+  ];
+  const emptyMessage = t("ui.homeWidgets.doneLately.empty");
   const [localOrder, setLocalOrder] = useState(defaultOrder);
-  const boardOrder = orders.find(({ value }) => value === menu?.order?.value);
-  const activeOrder = boardOrder?.value ?? order ?? localOrder;
+  const boardOrder = orderValues.find((value) => value === menu?.order?.value);
+  const activeOrder = boardOrder ?? order ?? localOrder;
   const visibility = { weeks, today, scopeIds, state };
 
   const hidden = isDoneLatelyHidden(visibility);
@@ -342,7 +397,7 @@ export function DoneLately(input: DoneLatelyProps) {
       {...frameProps}
       cardClassName={cx(styles.card, cardClassName)}
       size={size}
-      title={title}
+      title={t("ui.homeWidgets.doneLately.title")}
       icon={CheckCheck}
       state={frameState}
       menu={{
@@ -361,7 +416,7 @@ export function DoneLately(input: DoneLatelyProps) {
       }}
       seeAll={
         !hidden && seeAll
-          ? { ...seeAll, label: "See all this week" }
+          ? { ...seeAll, label: t("ui.homeWidgets.doneLately.seeAll") }
           : undefined
       }
     >

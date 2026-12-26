@@ -1,6 +1,8 @@
 import { useLocale, useTranslations } from "#translator";
 import { Calendar } from "lucide-react";
+import type { Translate } from "../../../../messages";
 import { formats } from "../../../format";
+import { healthWords } from "../widget-content";
 import {
   TimelineChart,
   TimelineChartDraft,
@@ -69,30 +71,16 @@ function deadlineTime({ deadline }: ScheduledDeadline) {
   return deadline.kind === "request" ? (deadline.time ?? "24:00") : "24:00";
 }
 
-const title = "This week";
 const weekLength = 7;
 const agendaLimits = { S: 3, M: 5, L: 8, phone: 3 } as const;
-const emptyState = {
-  kind: "empty",
-  message: "No deadlines this week",
-  illustration: <TimelineChartDraft />,
-} as const;
-const dateOptions = { timeZone: "UTC" } as const;
-const weekday = new Intl.DateTimeFormat("en-US", {
-  ...dateOptions,
-  weekday: "short",
-});
-const longWeekday = new Intl.DateTimeFormat("en-US", {
-  ...dateOptions,
-  weekday: "long",
-});
-const fullDate = new Intl.DateTimeFormat("en-US", {
-  ...dateOptions,
+const shortWeekdayOptions = { timeZone: "UTC", weekday: "short" } as const;
+const longWeekdayOptions = { timeZone: "UTC", weekday: "long" } as const;
+const fullDateOptions = {
+  timeZone: "UTC",
   month: "long",
   day: "numeric",
   year: "numeric",
-});
-const digits = new Intl.NumberFormat("en-US");
+} as const;
 
 function dayDate(day: number) {
   return new Date(day * 86_400_000);
@@ -110,41 +98,59 @@ function firstName(name: string) {
   return name.trim().split(/\s+/u)[0] ?? "";
 }
 
-const healthLabels = { on: "On track", risk: "At risk", off: "Off track" };
-
 function requestRecipient(
+  t: Translate,
   deadline: Extract<ThisWeekDeadline, { kind: "request" }>,
   viewerId?: string,
 ) {
   return deadline.recipient.id === viewerId
-    ? "you"
+    ? t("ui.homeWidgets.thisWeek.you")
     : firstName(deadline.recipient.name);
 }
 
-function deadlineStatus(deadline: ThisWeekDeadline, viewerId?: string) {
-  if (deadline.kind === "goal") return healthLabels[deadline.health];
+function deadlineStatus(
+  t: Translate,
+  deadline: ThisWeekDeadline,
+  viewerId?: string,
+) {
+  if (deadline.kind === "goal") {
+    const words = healthWords(t);
+    return words[deadline.health] ?? deadline.health;
+  }
 
-  const recipient = requestRecipient(deadline, viewerId);
-  return recipient ? `Waiting on ${recipient}` : "Waiting";
+  const self = deadline.recipient.id === viewerId;
+  const recipient = self ? "" : firstName(deadline.recipient.name);
+  return t("ui.homeWidgets.thisWeek.waitingOn", {
+    self: self ? "yes" : "no",
+    hasRecipient: recipient ? "yes" : "no",
+    recipient: `\u2068${recipient}\u2069`,
+  });
 }
 
 function describeDeadline(
+  t: Translate,
   { deadline, day }: ScheduledDeadline,
   viewerId: string | undefined,
   locale: string,
 ) {
-  const when = [
-    fullDate.format(dayDate(day)),
+  const format = formats(locale, "UTC");
+  const date = format.dateTime(dayDate(day), fullDateOptions);
+  const when =
     deadline.kind === "request" && deadline.time
-      ? formats(locale).clockTime(deadline.time)
-      : undefined,
-  ]
-    .filter(Boolean)
-    .join(" by ");
-  return `${deadline.title}, ${when}, ${deadlineStatus(deadline, viewerId)}`;
+      ? t("ui.homeWidgets.thisWeek.dateByTime", {
+          date,
+          time: format.clockTime(deadline.time),
+        })
+      : date;
+  return t("ui.homeWidgets.thisWeek.describeDeadline", {
+    title: `\u2068${deadline.title}\u2069`,
+    when,
+    status: deadlineStatus(t, deadline, viewerId),
+  });
 }
 
 function agendaItem(
+  t: Translate,
   deadline: ThisWeekDeadline,
   viewerId: string | undefined,
   plain: boolean,
@@ -152,7 +158,13 @@ function agendaItem(
   const owner =
     deadline.kind === "goal"
       ? deadline.owner
-      : `${deadline.asker} asks ${requestRecipient(deadline, viewerId)}`;
+      : t("ui.homeWidgets.thisWeek.asksRecipient", {
+          asker: `\u2068${deadline.asker}\u2069`,
+          recipient:
+            deadline.recipient.id === viewerId
+              ? requestRecipient(t, deadline, viewerId)
+              : `\u2068${requestRecipient(t, deadline, viewerId)}\u2069`,
+        });
   const item = {
     id: deadline.id,
     label: deadline.title,
@@ -167,7 +179,7 @@ function agendaItem(
     state: plain
       ? undefined
       : {
-          label: deadlineStatus(deadline, viewerId),
+          label: deadlineStatus(t, deadline, viewerId),
           content:
             deadline.kind === "goal" ? (
               <StatusLabel object="goal" state={deadline.health} />
@@ -199,11 +211,15 @@ function WeekStrip({
   deadlines: readonly ScheduledDeadline[];
   viewerId?: string;
 }) {
+  const t = useTranslations();
   const locale = useLocale();
+  const format = formats(locale, "UTC");
   const description = [
-    `Today is ${fullDate.format(dayDate(today))}.`,
+    t("ui.homeWidgets.thisWeek.todayIs", {
+      date: format.dateTime(dayDate(today), fullDateOptions),
+    }),
     ...deadlines.map((deadline) =>
-      describeDeadline(deadline, viewerId, locale),
+      describeDeadline(t, deadline, viewerId, locale),
     ),
   ].join(" · ");
 
@@ -211,7 +227,7 @@ function WeekStrip({
     <div
       className={styles.week}
       role="img"
-      aria-label="This week"
+      aria-label={t("ui.homeWidgets.thisWeek.title")}
       aria-description={description}
     >
       {Array.from({ length: weekLength }, (_, offset) => {
@@ -225,8 +241,10 @@ function WeekStrip({
             key={day}
             aria-hidden="true"
           >
-            <span className={styles.weekday}>{weekday.format(date)}</span>
-            <b>{date.getUTCDate()}</b>
+            <span className={styles.weekday}>
+              {format.dateTime(date, shortWeekdayOptions)}
+            </span>
+            <b>{format.number(date.getUTCDate())}</b>
             <span className={styles.dots}>
               {due.slice(0, 4).map(({ deadline }) => (
                 <span
@@ -254,30 +272,40 @@ function WeekLead({
 }) {
   const t = useTranslations();
   const locale = useLocale();
+  const format = formats(locale, "UTC");
   const first = deadlines[0];
-  if (!first) return <p className={styles.lead}>No deadlines this week.</p>;
+  if (!first)
+    return (
+      <p className={styles.lead}>
+        {t("ui.homeWidgets.thisWeek.noDeadlinesPeriod")}
+      </p>
+    );
 
   const time =
     first.deadline.kind === "request" ? first.deadline.time : undefined;
+  const relative = relativeDue(t, first.day, today);
   const when =
     first.day === today
-      ? [
-          relativeDue(t, first.day, today),
-          time && `by ${formats(locale).clockTime(time)}`,
-        ]
-          .filter(Boolean)
-          .join(", ")
-      : longWeekday.format(dayDate(first.day));
-  const count = deadlines.length;
+      ? time
+        ? t("ui.homeWidgets.thisWeek.byTime", {
+            relative,
+            time: format.clockTime(time),
+          })
+        : relative
+      : format.dateTime(dayDate(first.day), longWeekdayOptions);
   return (
     <p className={styles.lead} dir="auto">
-      {digits.format(count)} {count === 1 ? "deadline" : "deadlines"}.{" "}
-      <span>The first is {when}.</span>
+      {t.rich("ui.homeWidgets.thisWeek.leadCount", {
+        count: deadlines.length,
+        when,
+        muted: (chunks) => <span>{chunks}</span>,
+      })}
     </p>
   );
 }
 
 function limitNote(
+  t: Translate,
   deadlines: readonly ScheduledDeadline[],
   limit: number,
   viewerId: string | undefined,
@@ -286,11 +314,12 @@ function limitNote(
   if (deadlines.length <= limit) return null;
   return (
     <VisuallyHidden>
-      Also due:{" "}
-      {deadlines
-        .slice(limit)
-        .map((deadline) => describeDeadline(deadline, viewerId, locale))
-        .join(" · ")}
+      {t("ui.homeWidgets.thisWeek.alsoDue", {
+        items: deadlines
+          .slice(limit)
+          .map((deadline) => describeDeadline(t, deadline, viewerId, locale))
+          .join(" · "),
+      })}
     </VisuallyHidden>
   );
 }
@@ -307,7 +336,15 @@ export function ThisWeek({
   menu,
   ...frameProps
 }: ThisWeekProps) {
+  const t = useTranslations();
   const locale = useLocale();
+  const format = formats(locale, "UTC");
+  const title = t("ui.homeWidgets.thisWeek.title");
+  const emptyState = {
+    kind: "empty" as const,
+    message: t("ui.homeWidgets.thisWeek.noDeadlines"),
+    illustration: <TimelineChartDraft />,
+  };
   const day = isoCalendarDay(today);
   const scheduled = deadlines
     .filter(({ space }) => !scopeIds?.length || scopeIds.includes(space.id))
@@ -316,7 +353,7 @@ export function ThisWeek({
     .sort(
       (first, second) =>
         first.day - second.day ||
-        deadlineTime(first).localeCompare(deadlineTime(second)),
+        format.compare(deadlineTime(first), deadlineTime(second)),
     );
   const week = scheduled.filter(
     (entry) => entry.day >= day && entry.day < day + weekLength,
@@ -354,35 +391,38 @@ export function ThisWeek({
         <TimelineChart
           name={title}
           items={week.map(({ deadline }) =>
-            agendaItem(deadline, viewerId, size === "S"),
+            agendaItem(t, deadline, viewerId, size === "S"),
           )}
           today={today}
           variant="agenda"
           agendaLimit={limit}
         />
-        {!showStrip && limitNote(week, limit, viewerId, locale)}
+        {!showStrip && limitNote(t, week, limit, viewerId, locale)}
       </>
     );
+    const pastTitle = t("ui.homeWidgets.thisWeek.pastDeadline");
     body =
       size === "L" ? (
         <div className={styles.split}>
           <div className={styles.main}>{main}</div>
           <div className={styles.past}>
-            <p className={styles.pastTitle}>Past deadline</p>
+            <p className={styles.pastTitle}>{pastTitle}</p>
             {past.length > 0 ? (
               <TimelineChart
-                name="Past deadline"
+                name={pastTitle}
                 items={past.map(({ deadline }) =>
-                  agendaItem(deadline, viewerId, false),
+                  agendaItem(t, deadline, viewerId, false),
                 )}
                 today={today}
                 variant="agenda"
                 agendaLimit={limit}
               />
             ) : (
-              <p className={styles.pastEmpty}>No goal is past its deadline.</p>
+              <p className={styles.pastEmpty}>
+                {t("ui.homeWidgets.thisWeek.noPastDeadlines")}
+              </p>
             )}
-            {limitNote(past, limit, viewerId, locale)}
+            {limitNote(t, past, limit, viewerId, locale)}
           </div>
         </div>
       ) : (
@@ -401,7 +441,7 @@ export function ThisWeek({
       menu={menu && { ...menu, order: undefined }}
       seeAll={
         size !== "S" && seeAll
-          ? { ...seeAll, label: "See all deadlines" }
+          ? { ...seeAll, label: t("ui.homeWidgets.thisWeek.seeAll") }
           : undefined
       }
       loadingPlaceholder={frameState?.kind === "loading" ? body : undefined}

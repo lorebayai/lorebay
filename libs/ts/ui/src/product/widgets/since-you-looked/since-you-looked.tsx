@@ -1,6 +1,8 @@
 "use client";
 
 import { useTranslations } from "#translator";
+import type { Translate } from "../../../../messages";
+import { useFormats } from "../../../format";
 import { History } from "lucide-react";
 import { useState } from "react";
 import {
@@ -27,27 +29,38 @@ import { AgentMark, type AgentMarkProps } from "../../shared/agent-mark";
 import { StatusLabel } from "../../shared/status-label";
 import styles from "./since-you-looked.module.css";
 
-const kinds = [
-  { id: "goal", one: "goal update", many: "goal updates" },
-  { id: "result", one: "result", many: "results" },
-  { id: "answer", one: "answer", many: "answers" },
-  { id: "knowledge", one: "Knowledge change", many: "Knowledge changes" },
+const kindMeta = [
+  {
+    id: "goal",
+    count: "ui.spaceOverview.sinceYouLooked.kindGoal",
+    heading: "ui.spaceOverview.sinceYouLooked.kindHeadingGoal",
+  },
+  {
+    id: "result",
+    count: "ui.spaceOverview.sinceYouLooked.kindResult",
+    heading: "ui.spaceOverview.sinceYouLooked.kindHeadingResult",
+  },
+  {
+    id: "answer",
+    count: "ui.spaceOverview.sinceYouLooked.kindAnswer",
+    heading: "ui.spaceOverview.sinceYouLooked.kindHeadingAnswer",
+  },
+  {
+    id: "knowledge",
+    count: "ui.spaceOverview.sinceYouLooked.kindKnowledge",
+    heading: "ui.spaceOverview.sinceYouLooked.kindHeadingKnowledge",
+  },
   {
     id: "people-and-live-views",
-    one: "people and live views",
-    many: "people and live views",
+    count: "ui.spaceOverview.sinceYouLooked.kindPeopleAndLiveViews",
+    heading: "ui.spaceOverview.sinceYouLooked.kindHeadingPeopleAndLiveViews",
   },
-] as const;
-const orderOptions = [
-  { value: "most-change", label: "Most change" },
-  { value: "by-kind", label: "By kind" },
 ] as const;
 const limits = { S: 3, M: 5, L: 8, phone: 3 };
 const healthRank = { off: 0, risk: 1, on: 2 } as const;
-const number = new Intl.NumberFormat("en-US");
 
-export type SinceYouLookedKind = (typeof kinds)[number]["id"];
-export type SinceYouLookedOrder = (typeof orderOptions)[number]["value"];
+export type SinceYouLookedKind = (typeof kindMeta)[number]["id"];
+export type SinceYouLookedOrder = "most-change" | "by-kind";
 /** Unseen changes by kind. Counts are nonnegative whole numbers. */
 export type SinceYouLookedCounts = Readonly<
   Partial<Record<SinceYouLookedKind, number>>
@@ -104,31 +117,41 @@ export type SinceYouLookedProps = Omit<
     { href: string; onClick?: never } | { onClick: () => void; href?: never };
 };
 
-function countLabel(value: number, one: string, many = `${one}s`) {
-  return `${number.format(value)} ${value === 1 ? one : many}`;
-}
-
 function hasChanges({ counts }: SinceYouLookedChange) {
   return Object.values(counts).some((value) => value > 0);
 }
 
-function kindParts(counts: SinceYouLookedCounts) {
-  return kinds.map(({ id, one, many }) => {
+function kindParts(t: Translate, counts: SinceYouLookedCounts) {
+  return kindMeta.map(({ id, count }) => {
     const value = counts[id] ?? 0;
-    return { id, value, label: value === 1 ? one : many };
+    return {
+      id,
+      value,
+      label:
+        id === "people-and-live-views" ? t(count) : t(count, { count: value }),
+    };
   });
 }
 
 function updateDetail(
+  t: Translate,
   update: SinceYouLookedUpdate,
 ): NonNullable<BarListRow["detail"]> {
   if ("noUpdateSince" in update) {
-    const text = `No goal update since ${update.noUpdateSince}`;
+    const text = t("ui.spaceOverview.sinceYouLooked.noUpdateSince", {
+      since: update.noUpdateSince,
+    });
     return { content: <span className={styles.update}>{text}</span>, text };
   }
-  const quote = `“${update.text}”`;
+  const quote = t("ui.spaceOverview.sinceYouLooked.quotedUpdate", {
+    text: update.text,
+  });
   return {
-    text: `${update.author.name}: ${quote} ${update.age}`,
+    text: t("ui.spaceOverview.sinceYouLooked.updateText", {
+      author: `\u2068${update.author.name}\u2069`,
+      quote,
+      age: update.age,
+    }),
     content: (
       <span className={styles.update}>
         <Tile
@@ -139,7 +162,11 @@ function updateDetail(
           size="sm"
           className={styles.updateMark}
         />
-        <VisuallyHidden>{update.author.name}: </VisuallyHidden>
+        <VisuallyHidden>
+          {t("ui.spaceOverview.sinceYouLooked.updateAuthorPrefix", {
+            author: `\u2068${update.author.name}\u2069`,
+          })}
+        </VisuallyHidden>
         <span className={styles.quote}>{quote}</span>
         <small>{update.age}</small>
       </span>
@@ -148,15 +175,16 @@ function updateDetail(
 }
 
 function changeRows(
+  t: Translate,
   changes: readonly SinceYouLookedChange[],
   byKind: boolean,
   showUpdates: boolean,
   limit: number,
 ): BarListRow[] {
   const rows = byKind
-    ? kinds.map(({ id, many }) => ({
+    ? kindMeta.map(({ id, heading }) => ({
         id,
-        label: many.charAt(0).toUpperCase() + many.slice(1),
+        label: t(heading),
         segments: changes.map((row) => ({
           id: row.id,
           label: row.name,
@@ -166,8 +194,8 @@ function changeRows(
     : changes.map(({ id, name, counts, update }) => ({
         id,
         label: name,
-        segments: kindParts(counts),
-        detail: showUpdates && update ? updateDetail(update) : undefined,
+        segments: kindParts(t, counts),
+        detail: showUpdates && update ? updateDetail(t, update) : undefined,
       }));
 
   return rows
@@ -192,9 +220,11 @@ function ChangeBody({
   byKind: boolean;
 }) {
   const t = useTranslations();
+  const format = useFormats();
   const parts = kindParts(
+    t,
     Object.fromEntries(
-      kinds.map(({ id }) => [
+      kindMeta.map(({ id }) => [
         id,
         changes.reduce((sum, row) => sum + (row.counts[id] ?? 0), 0),
       ]),
@@ -203,8 +233,18 @@ function ChangeBody({
   const total = parts.reduce((sum, { value }) => sum + value, 0);
   const summary = (
     <p className={styles.lead} dir="auto">
-      {countLabel(total, "change")}{" "}
-      <span>in {space?.name ?? countLabel(changes.length, "space")}.</span>
+      {space
+        ? t.rich("ui.spaceOverview.sinceYouLooked.summaryInSpace", {
+            count: total,
+            space: space.name,
+            muted: (chunks) => <span>{chunks}</span>,
+            v: (chunks) => <bdi>{chunks}</bdi>,
+          })
+        : t.rich("ui.spaceOverview.sinceYouLooked.summaryInSpaces", {
+            count: total,
+            spaces: changes.length,
+            muted: (chunks) => <span>{chunks}</span>,
+          })}
     </p>
   );
   if (size === "S" || size === "phone") {
@@ -213,7 +253,7 @@ function ChangeBody({
         {summary}
         <div className={styles.compact}>
           <StackedBar
-            name="Since you looked, by kind"
+            name={t("ui.spaceOverview.sinceYouLooked.compactName")}
             legend={false}
             parts={parts.map(({ value, ...part }) => ({
               ...part,
@@ -226,7 +266,7 @@ function ChangeBody({
                 .filter(({ value }) => value > 0)
                 .map(({ id, value, label }) => (
                   <span key={id}>
-                    <b>{number.format(value)}</b>&nbsp;{label}
+                    <b>{format.number(value)}</b>&nbsp;{label}
                   </span>
                 ))}
             </p>
@@ -237,13 +277,33 @@ function ChangeBody({
   }
 
   const withUpdates = size === "L" && !byKind;
-  const rows = changeRows(changes, byKind, withUpdates, limits[size]);
-  const subject = byKind ? "Kind" : space ? "Goal" : "Space";
-  const grouping = subject.toLowerCase();
+  const rows = changeRows(t, changes, byKind, withUpdates, limits[size]);
+  const subject = t(
+    byKind
+      ? "ui.spaceOverview.sinceYouLooked.subjectKind"
+      : space
+        ? "ui.spaceOverview.sinceYouLooked.subjectGoal"
+        : "ui.spaceOverview.sinceYouLooked.subjectSpace",
+  );
+  const caption = t(
+    byKind
+      ? "ui.spaceOverview.sinceYouLooked.captionKind"
+      : space
+        ? "ui.spaceOverview.sinceYouLooked.captionGoal"
+        : "ui.spaceOverview.sinceYouLooked.captionSpace",
+  );
+  const figureName = t(
+    byKind
+      ? "ui.spaceOverview.sinceYouLooked.figureNameKind"
+      : space
+        ? "ui.spaceOverview.sinceYouLooked.figureNameGoal"
+        : "ui.spaceOverview.sinceYouLooked.figureNameSpace",
+    { label: `\u2068${rows[0]?.label ?? ""}\u2069` },
+  );
   const table = barListTable(t, rows, {
-    caption: `Changes by ${grouping}`,
+    caption,
     rowColumn: subject,
-    valueColumn: "Changes",
+    valueColumn: t("ui.spaceOverview.sinceYouLooked.valueColumn"),
   });
 
   return (
@@ -251,23 +311,30 @@ function ChangeBody({
       {summary}
       <Figure
         className={styles.chart}
-        name={`Since you looked, by ${grouping}. Most in ${rows[0]?.label ?? ""}`}
+        name={figureName}
         table={
           byKind
             ? table
             : {
                 ...table,
-                columns: table.columns.map((column) => ({
-                  ...column,
-                  label:
-                    kinds.find(({ id }) => column.id === `segment:${id}`)
-                      ?.many ?? column.label,
-                })),
+                columns: table.columns.map((column) => {
+                  const found = kindMeta.find(
+                    ({ id }) => column.id === `segment:${id}`,
+                  );
+                  return {
+                    ...column,
+                    label: found
+                      ? found.id === "people-and-live-views"
+                        ? t(found.count)
+                        : t(found.count, { count: 2 })
+                      : column.label,
+                  };
+                }),
               }
         }
       >
         <BarList
-          name={`Changes by ${grouping}`}
+          name={caption}
           className={withUpdates ? styles.withUpdates : undefined}
           rows={rows}
         />
@@ -284,6 +351,7 @@ function CurrentGoals({
 }: Pick<SinceYouLookedFirstVisit, "goals" | "viewer" | "viewerId"> & {
   size: WidgetFrameSize;
 }) {
+  const t = useTranslations();
   const compact = size === "S" || size === "phone";
   const visible = [...goals]
     .sort((a, b) => healthRank[a.status.state] - healthRank[b.status.state])
@@ -297,7 +365,12 @@ function CurrentGoals({
             <div className={styles.goal}>
               <span className={styles.goalName}>{status.name}</span>
               <div className={styles.goalMeta}>
-                <span>{status.reason ?? `due ${status.due}`}</span>
+                <span>
+                  {status.reason ??
+                    t("ui.spaceOverview.sinceYouLooked.dueLabel", {
+                      due: status.due,
+                    })}
+                </span>
                 {!compact && agent && (
                   <AgentMark {...agent} className={styles.goalAgent} />
                 )}
@@ -326,7 +399,7 @@ function CurrentGoals({
       </ul>
       <CheckPipsLegend
         className={styles.checkLegend}
-        aria-label="Check states"
+        aria-label={t("ui.spaceOverview.sinceYouLooked.checkStatesLabel")}
       />
     </>
   );
@@ -347,6 +420,17 @@ export function SinceYouLooked({
   cardClassName,
   ...frameProps
 }: SinceYouLookedProps) {
+  const t = useTranslations();
+  const orderOptions = [
+    {
+      value: "most-change" as const,
+      label: t("ui.spaceOverview.sinceYouLooked.orderMostChange"),
+    },
+    {
+      value: "by-kind" as const,
+      label: t("ui.spaceOverview.sinceYouLooked.orderByKind"),
+    },
+  ];
   const [localOrder, setOrder] = useState<SinceYouLookedOrder>(defaultOrder);
   const options = orderOptions.filter(
     ({ value }) => orders?.includes(value) ?? true,
@@ -390,7 +474,7 @@ export function SinceYouLooked({
     showEmpty || state?.kind === "empty"
       ? {
           kind: "empty" as const,
-          message: "Nothing new since you looked",
+          message: t("ui.spaceOverview.sinceYouLooked.empty"),
           ...(state?.kind === "empty" ? state : undefined),
         }
       : state?.kind === "loading"
@@ -424,8 +508,10 @@ export function SinceYouLooked({
       {...frameProps}
       title={
         currentTitle
-          ? `Current goals in ${current.space.name}`
-          : "Since you looked"
+          ? t("ui.spaceOverview.sinceYouLooked.currentGoalsTitle", {
+              space: `\u2068${current.space.name}\u2069`,
+            })
+          : t("ui.spaceOverview.sinceYouLooked.title")
       }
       icon={History}
       size={size}
@@ -437,8 +523,8 @@ export function SinceYouLooked({
         seeAll && {
           ...seeAll,
           label: showCurrentGoals
-            ? "See all goals, worst first"
-            : "See all in Feed",
+            ? t("ui.spaceOverview.sinceYouLooked.seeAllGoals")
+            : t("ui.spaceOverview.sinceYouLooked.seeAllFeed"),
         }
       }
     >

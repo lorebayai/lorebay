@@ -1,7 +1,4 @@
 {
-  "spend": {
-    "totalToDate": "Total to date"
-  },
   "agentDepartureDialog": {
     "lorebayCantStopAnAgents": "{brand} can’t stop an agent’s own runtime.",
     "copyAStopPrompt": "Copy a stop prompt",
@@ -77,19 +74,6 @@
     "openFailed": "Couldn't open",
     "copied": "Copied",
     "opening": "Opening"
-  },
-  "harnessLogo": {
-    "noToolGiven": "No tool given",
-    "toolUnknown": "Tool unknown",
-    "verifiedDetail": "Verified: {brand} confirmed this from the tool's own sign-in.",
-    "declaredDetail": "Self-declared: the agent told {brand} which tool it runs on.",
-    "unknownDetail": "{brand} can't tell which tool this agent runs on.",
-    "verifiedTool": "Verified tool",
-    "declaredTool": "Self-declared tool",
-    "unknownTool": "Unknown tool",
-    "customClient": "Custom client",
-    "verified": "verified",
-    "declared": "says it's"
   },
   "setupIllustration": {
     "lorebay": "{brand}",
@@ -216,5 +200,46 @@
     "stopPrompt": "Copy a stop prompt",
     "renamePrompt": "Copy a rename prompt",
     "disconnect": "Disconnect <name>{agent}</name>…"
+  },
+  "connectedTools": {
+    "title": "Connected tools",
+    "orderState": "Needs sign-in first",
+    "orderAgent": "By agent",
+    "orderTool": "By tool",
+    "stateNeedsSignIn": "Needs sign-in",
+    "stateWaitingOk": "Waiting for an OK",
+    "stateUnused": "Unused",
+    "stateDisconnected": "Disconnected",
+    "stateLive": "In use",
+    "countNeedsSignIn": "needs sign-in",
+    "countWaitingOk": "waiting for an OK",
+    "countUnused": "unused",
+    "countLive": "in use",
+    "waitingForApprover": "Waiting for <v>{name}</v>'s OK",
+    "firstUsed": "First used {date}",
+    "lastUsed": "last {date}",
+    "firstAndLastUsed": "First used {first} · last {last}",
+    "who": "{agent}'s {tool}",
+    "whoOnMachine": "{agent}'s {tool} on {machine}",
+    "reconnecting": "Reconnecting",
+    "reconnect": "Reconnect",
+    "reconnectAria": "Reconnect {who}",
+    "disconnect": "Disconnect",
+    "disconnectAria": "Disconnect {who}",
+    "summaryLead": "{tools, plural, one {# connected tool} other {# connected tools}} <muted>· {agents, plural, one {# agent} other {# agents}}</muted>",
+    "countStripName": "Sign-ins by state",
+    "disconnectedCount": "{count, plural, one {# disconnected} other {# disconnected}}",
+    "empty": "Nothing to fix",
+    "rowsLabel": "Sign-ins",
+    "seeAll": "See every sign-in",
+    "undo": "Undo",
+    "reconnectingAnnounce": "Reconnecting {who}.",
+    "reconnectedAnnounce": "{who} reconnected.",
+    "updatedAnnounce": "{who} sign-in updated.",
+    "reconnectFailed": "Couldn't reconnect. Try again.",
+    "disconnectedNowByYou": "Disconnected now · by you",
+    "disconnectedToast": "Disconnected {who}",
+    "disconnectFailed": "Couldn't disconnect. Try again.",
+    "restoredAnnounce": "Restored {who}."
   }
 }

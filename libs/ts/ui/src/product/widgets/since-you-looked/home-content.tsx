@@ -1,5 +1,6 @@
 import { useTranslations } from "#translator";
 import type { Translate } from "../../../../messages";
+import { useFormats } from "../../../format";
 import { Avatar, AvatarFallback } from "@lorebay/ui/avatar";
 import { HarnessLogo } from "@lorebay/ui/harness-logo";
 import { Tile } from "@lorebay/ui/tile";
@@ -28,15 +29,14 @@ export type HomeGoalChange = HomeChange & {
 
 export function homeChangeKinds(t: Translate) {
   return [
-    t("ui.widgets.changeKinds.goalUpdates"),
-    t("ui.widgets.changeKinds.results"),
-    t("ui.widgets.changeKinds.answers"),
-    t("ui.widgets.changeKinds.knowledgeChanges"),
-    t("ui.widgets.changeKinds.peopleAndLiveViews"),
+    t("ui.homeWidgets.changeKinds.goalUpdates"),
+    t("ui.homeWidgets.changeKinds.results"),
+    t("ui.homeWidgets.changeKinds.answers"),
+    t("ui.homeWidgets.changeKinds.knowledgeChanges"),
+    t("ui.homeWidgets.changeKinds.peopleAndLiveViews"),
   ] as const;
 }
 
-const formatter = new Intl.NumberFormat("en");
 const spaceMarks: Record<string, LucideIcon> = {
   coins: Coins,
   tag: Tag,
@@ -64,10 +64,15 @@ function ChangeSubject({
 }
 
 function Contributors({ people }: { people: readonly HomeContributor[] }) {
-  const names = people.map(({ name }) => name);
+  const format = useFormats();
+  const names = people.map(({ name }) => `\u2068${name}\u2069`);
   if (!names.length) return null;
   return (
-    <span className={css.contributors} role="img" aria-label={names.join(", ")}>
+    <span
+      className={css.contributors}
+      role="img"
+      aria-label={format.list(names, "comma")}
+    >
       {people.map((record) => {
         const { name } = record;
         return record.harness ? (
@@ -99,11 +104,11 @@ function Contributors({ people }: { people: readonly HomeContributor[] }) {
 }
 
 const changeCounts = [
-  "ui.widgets.changeCounts.goalUpdates",
-  "ui.widgets.changeCounts.results",
-  "ui.widgets.changeCounts.answers",
-  "ui.widgets.changeCounts.knowledgeChanges",
-  "ui.widgets.changeCounts.peopleAndLiveViews",
+  "ui.homeWidgets.changeCounts.goalUpdates",
+  "ui.homeWidgets.changeCounts.results",
+  "ui.homeWidgets.changeCounts.answers",
+  "ui.homeWidgets.changeCounts.knowledgeChanges",
+  "ui.homeWidgets.changeCounts.peopleAndLiveViews",
 ] as const;
 
 const totalFor = (parts: readonly number[]) =>
@@ -130,7 +135,11 @@ export function HomeSinceYouLooked({
 }: HomeSinceYouLookedProps) {
   const t = useTranslations();
   if (!changes.length)
-    return <p className={css.empty}>Nothing new since you looked</p>;
+    return (
+      <p className={css.empty}>
+        {t("ui.homeWidgets.sinceYouLooked.nothingNew")}
+      </p>
+    );
   const max = Math.max(1, ...changes.map(({ parts }) => totalFor(parts)));
   return (
     <ul className={css.changeList} data-phone={phone || undefined}>
@@ -147,8 +156,12 @@ export function HomeSinceYouLooked({
           })
           .filter(Boolean)
           .join(" · ");
-        const count = formatter.format(total);
-        const changesLabel = `${count} new`;
+        const changesLabel = t("ui.homeWidgets.sinceYouLooked.newCount", {
+          count: total,
+        });
+        const maxLabel = t("ui.homeWidgets.sinceYouLooked.newCount", {
+          count: max,
+        });
         const body = (
           <>
             <span className={css.changeHeading}>
@@ -159,7 +172,7 @@ export function HomeSinceYouLooked({
               className={css.changeScale}
               role="img"
               aria-label={changesLabel}
-              data-count-reserve={`${formatter.format(max)} new`}
+              data-count-reserve={maxLabel}
             >
               <span
                 className={css.changeFill}
@@ -180,7 +193,12 @@ export function HomeSinceYouLooked({
         const click = () =>
           onOpen?.(
             goal?.name ?? record.name,
-            [changesLabel, kindWords].filter(Boolean).join(" · "),
+            kindWords
+              ? t("ui.homeWidgets.sinceYouLooked.detail", {
+                  changes: changesLabel,
+                  kinds: kindWords,
+                })
+              : changesLabel,
             href,
           );
         return (
