@@ -33,6 +33,7 @@ person-already-member = This account already belongs to the org.
 person-remove-preview-already-left = { $name } already left { $org }; confirming changes nothing.
 person-remove-preview-already-removed = { $name } was already removed from { $org }; confirming changes nothing.
 person-membership-changed = This membership changed since you checked it. Check the member again before removing.
+    .title = Membership changed
 person-remove-preview-other = { $name } loses access to { $org } now; their work stays as a former member's.
 person-remove-preview-self = You lose access to { $org } now; your work stays as a former member's.
 person-setup-link-changed = This link changed since you opened it. Check it again.
