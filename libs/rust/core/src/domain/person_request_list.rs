@@ -660,12 +660,8 @@ pub(super) async fn project_requests_at(
     let (spaces, roles, tasks, attached) = projection_context(handle, caller, rows).await?;
     let goals = request_goals(handle, rows).await?;
     let goal_pursuits = request_goal_pursuits(handle, rows, &relays).await?;
-    let agent_counts = request_agent_counts(handle, caller, rows, (mode, now)).await?;
-    let agents = request_agents(handle, tenant, reader, rows).await?;
-    let bare_agents = bare_request_agents(handle, tenant, reader, (&relays, rows, &agents)).await?;
-    let vendor_marks = asker_vendor_marks(handle, state, tenant, rows, now).await?;
-    let leave_projection =
-        load_leave_projection(handle.transaction(), tenant, reader, rows).await?;
+    let ctx = (tenant, caller, reader);
+    let extras = load_request_extras((handle, state), ctx, (rows, &relays), (mode, now)).await?;
     let projection = RequestProjection {
         relays: &relays,
         not_me: &not_me,
@@ -674,9 +670,9 @@ pub(super) async fn project_requests_at(
         picks: &picks,
         now,
         approvals: &approvals,
-        agents: &agents,
-        bare_agents: &bare_agents,
-        vendor_marks: &vendor_marks,
+        agents: &extras.0,
+        bare_agents: &extras.1,
+        vendor_marks: &extras.2,
         children: &children,
         versions: &versions,
         duplicates: &duplicates,
@@ -691,10 +687,10 @@ pub(super) async fn project_requests_at(
         results: &results,
         verdicts: &verdicts,
         decline_tasks: &decline_tasks,
-        agent_counts: &agent_counts,
+        agent_counts: &extras.3,
         caller,
         mode,
-        leave_projection: &leave_projection,
+        leave_projection: &extras.4,
     };
     project_parents((handle, state), reader, &projection, rows).await
 }
@@ -741,6 +737,35 @@ type RelayedRequests = (
     HashMap<Uuid, relay::Model>,
     HashMap<super::DecisionTarget, super::NotMeRead>,
 );
+
+type RequestExtras = (
+    HashMap<Uuid, String>,
+    HashMap<Uuid, String>,
+    HashMap<Uuid, AgentVendorMark>,
+    HashMap<(Uuid, Uuid), i64>,
+    LeaveProjectionData,
+);
+
+async fn load_request_extras(
+    (handle, state): (OperationHandle<'_>, &LibraryState),
+    (tenant, caller, reader): (&str, Option<&Caller>, Option<&Caller>),
+    (rows, relays): (&[space_person_request::Model], &HashMap<Uuid, relay::Model>),
+    (mode, now): (RequestProjectionMode<'_>, DateTime<Utc>),
+) -> Result<RequestExtras, PersonRequestError> {
+    let agent_counts = request_agent_counts(handle, caller, rows, (mode, now)).await?;
+    let agents = request_agents(handle, tenant, reader, rows).await?;
+    let bare_agents = bare_request_agents(handle, tenant, reader, (relays, rows, &agents)).await?;
+    let vendor_marks = asker_vendor_marks(handle, state, tenant, rows, now).await?;
+    let leave_projection =
+        load_leave_projection(handle.transaction(), tenant, reader, rows).await?;
+    Ok((
+        agents,
+        bare_agents,
+        vendor_marks,
+        agent_counts,
+        leave_projection,
+    ))
+}
 
 fn extend_projection_people(
     people: &mut Vec<String>,
