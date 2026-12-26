@@ -156,14 +156,18 @@ pub(crate) struct OfferBody {
     params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path, description = "The space's slug or ID"), ("task" = String, Path, description = "The task's key or ID")), request_body = OfferBody, responses(
         (status = 201, body = WriteResult<ActionResponse>),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 403, description = "access.role_not_allowed", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 404, description = "not_found.generic; task.not_found", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "task.not_holder; task.claim_lapsed; task.state_invalid; space.held", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
+            headers(("WWW-Authenticate" = String, description = "Bearer"))),
+        (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "access.role_not_allowed; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "task.not_holder; task.claim_lapsed; task.state_invalid; space.archived; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 429, description = "agent.too_many_writes", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying"))),
+        (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying")))
     ))]
 pub(crate) async fn offer<S: WebApiState>(
@@ -174,60 +178,22 @@ pub(crate) async fn offer<S: WebApiState>(
     ApiJson(body): ApiJson<OfferBody>,
 ) -> Result<Response, ApiProblem> {
     let (space, task_id, ids) = resolve_task_write(&state, &caller, &path, key).await?;
-    let call = (
-        "POST",
-        "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/offer",
-        ids,
-    );
-    let keyed = keyed_write(&caller, key, call, Some(&body))?;
-    let call = WriteCall {
-        caller: &caller,
-        keyed: keyed.as_ref(),
-        operation: WriteOperation::AskQuestion,
-        target: CallTarget::Space(&space),
-    };
-    let input = OfferTask {
-        task_id: Secret::from(task_id),
-        to: body.to,
-        note: body.note,
-    };
-    let written = write_once(state.library(), call, async |write| {
-        let asked = offer_task(write, &caller, &space, input.clone()).await?;
-        let id = Uuid::parse_str(&asked.request.details.id)
-            .map_err(|_| anyhow::anyhow!("Invalid request identity"))?;
-        let outcome = RecordedOutcome {
-            status: StatusCode::CREATED.as_u16(),
-            result_ids: vec![id],
-            erasure_entry_id: None,
-        };
-        Ok::<_, ApiProblem>((asked, outcome))
-    })
-    .await?;
-    let asked = match written {
-        Written::First(asked) => asked,
-        Written::Repeated(outcome) => {
-            let (request, _) = read_person_request_by_id(
-                state.library(),
-                &caller,
-                &outcome.result_ids[0].to_string(),
-            )
-            .await?;
-            AskedRequest {
-                request,
-                say: None,
-                address: None,
-                inbox: None,
-                removed: Vec::new(),
-            }
-        }
-    };
-    let response = ActionResponse {
-        request: asked.request.try_into()?,
-        say: asked.say,
-        address: asked.address,
-        removed: asked.removed,
-    };
-    Ok((StatusCode::CREATED, Json(WriteResult::done(response))).into_response())
+    let input = OfferTask::builder()
+        .task_id(Secret::from(task_id))
+        .to(body.to.clone())
+        .note(body.note.clone())
+        .build();
+    let hash_body = serde_json::to_value(&body).map_err(anyhow::Error::from)?;
+    let prepared = (Some(space), String::new(), Action::Offer(input));
+    let route = "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/offer";
+    perform_prepared(
+        &state,
+        &caller,
+        (prepared, ids),
+        (WriteOperation::AskQuestion, route, key),
+        &hash_body,
+    )
+    .await
 }
 
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/requests/ask", operation_id = "ask_question",
@@ -619,6 +585,7 @@ enum Action {
     AskControl(AskControlOperation),
     Decline(RequestDecline),
     NotMe(NotMeRequestInput),
+    Offer(OfferTask),
 }
 
 impl Action {
@@ -654,7 +621,11 @@ impl Action {
             }
             Self::Approve(input) => input.version,
             Self::Decline(input) => input.version,
-            Self::Ask(_) | Self::AskApproval(_) | Self::AskControl(_) | Self::NotMe(_) => None,
+            Self::Ask(_)
+            | Self::AskApproval(_)
+            | Self::AskControl(_)
+            | Self::NotMe(_)
+            | Self::Offer(_) => None,
         };
         if version.is_some_and(|version| version < 1) {
             return Err(ApiProblem::invalid(
@@ -720,7 +691,10 @@ impl Action {
                     .map_err(ApiProblem::from)
                     .map_err(ApproveExit::Problem)?
             }
-            (Self::Ask(_) | Self::AskApproval(_) | Self::AskControl(_), None) => {
+            (Self::Offer(input), Some(space)) => {
+                return asked(offer_task(write, caller, space, input).await);
+            }
+            (Self::Ask(_) | Self::AskApproval(_) | Self::AskControl(_) | Self::Offer(_), None) => {
                 return Err(ApproveExit::Problem(ApiProblem::not_found()));
             }
         };
@@ -794,15 +768,32 @@ async fn perform<S: WebApiState>(
     body: Value,
 ) -> Result<Response, ApiProblem> {
     let (space, request, action) = prepare_action(state, caller, path, operation, &body).await?;
-    let asking = request.is_empty();
     let mut ids = Vec::new();
     if let Some(space) = &space {
         ids.push(Uuid::parse_str(space).map_err(anyhow::Error::from)?);
     }
-    if !asking {
+    if !request.is_empty() {
         ids.push(Uuid::parse_str(&request).map_err(anyhow::Error::from)?);
     }
-    let keyed = keyed_write(caller, key, ("POST", route, ids), Some(&body))?;
+    perform_prepared(
+        state,
+        caller,
+        ((space, request, action), ids),
+        (operation, route, key),
+        &body,
+    )
+    .await
+}
+
+async fn perform_prepared<S: WebApiState>(
+    state: &S,
+    caller: &Caller,
+    ((space, request, action), ids): ((Option<String>, String, Action), Vec<Uuid>),
+    (operation, route, key): (WriteOperation, &str, Option<IdempotencyKey>),
+    body: &Value,
+) -> Result<Response, ApiProblem> {
+    let asking = request.is_empty();
+    let keyed = keyed_write(caller, key, ("POST", route, ids), Some(body))?;
     let call_target = match space.as_deref() {
         Some(space) => CallTarget::Space(space),
         None => CallTarget::Object(TargetKind::Request, &request),

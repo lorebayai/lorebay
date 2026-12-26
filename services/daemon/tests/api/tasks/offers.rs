@@ -9,8 +9,15 @@ use crate::helpers::{
 
 use super::helpers::{SPACE, create, tasks_path};
 
-#[tokio::test]
-async fn offer_over_http_accept_and_claim_over_mcp() {
+struct OfferFixture {
+    server: Server,
+    dana_agent: Value,
+    sam_agent: Value,
+    sam_id: String,
+    task_id: String,
+}
+
+async fn setup_offer_fixture() -> OfferFixture {
     let users = [("alice", TEST_PASSWORD), ("sam", TEST_PASSWORD)];
     let server = Server::restart_with_users(TempDir::new().unwrap(), &users).await;
     let dana = server.tokens().await;
@@ -35,16 +42,27 @@ async fn offer_over_http_accept_and_claim_over_mcp() {
         .as_str()
         .unwrap()
         .to_owned();
-
     let task = create(&server, &dana_agent, SPACE, "Press release").await;
     let task_id = task["task_id"].as_str().unwrap().to_owned();
-    let offer_path = format!("{}/{task_id}/offer", tasks_path());
+    OfferFixture {
+        server,
+        dana_agent,
+        sam_agent,
+        sam_id,
+        task_id,
+    }
+}
+
+#[tokio::test]
+async fn offer_over_http_accept_and_claim_over_mcp() {
+    let fx = setup_offer_fixture().await;
+    let offer_path = format!("{}/{}/offer", tasks_path(), fx.task_id);
     let offered = request(
-        &server,
-        &dana_agent,
+        &fx.server,
+        &fx.dana_agent,
         Method::POST,
         &offer_path,
-        json!({"to": sam_id, "note": "Can you take this?"}),
+        json!({"to": fx.sam_id, "note": "Can you take this?"}),
     )
     .await;
     assert_eq!(offered.status(), StatusCode::CREATED);
@@ -55,32 +73,43 @@ async fn offer_over_http_accept_and_claim_over_mcp() {
         .unwrap()
         .to_owned();
 
-    let before = call(&server, &sam_agent, "get_task", json!({"task_id": task_id})).await;
+    let before = call(
+        &fx.server,
+        &fx.sam_agent,
+        "get_task",
+        json!({"task_id": fx.task_id}),
+    )
+    .await;
     assert_eq!(before["state"], "planned");
     assert_eq!(before["offer"]["request_id"], request_id);
-    assert_eq!(before["offer"]["to"]["id"], sam_id);
+    assert_eq!(before["offer"]["to"]["id"], fx.sam_id);
     assert_eq!(before["offer"]["taken"], false);
 
     call(
-        &server,
-        &sam_agent,
+        &fx.server,
+        &fx.sam_agent,
         "answer_request",
         json!({"request_id": request_id, "option": take_id, "quote": "Take it"}),
     )
     .await;
-
-    let taken = call(&server, &sam_agent, "get_task", json!({"task_id": task_id})).await;
+    let taken = call(
+        &fx.server,
+        &fx.sam_agent,
+        "get_task",
+        json!({"task_id": fx.task_id}),
+    )
+    .await;
     assert_eq!(taken["state"], "planned");
     assert_eq!(taken["offer"]["taken"], true);
 
     let claimed = call(
-        &server,
-        &sam_agent,
+        &fx.server,
+        &fx.sam_agent,
         "claim_task",
-        json!({"task_id": task_id}),
+        json!({"task_id": fx.task_id}),
     )
     .await;
     assert_eq!(claimed["state"], "working");
     assert_eq!(claimed["offer"], Value::Null);
-    server.stop().await;
+    fx.server.stop().await;
 }

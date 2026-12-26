@@ -216,3 +216,4 @@ notifications-comment-removed = Removed
 notifications-comment-removed-on = Removed · { $date }
 notifications-comment-removed-by = Removed by { $name } · { $date }
 notifications-comment-quote = “{ $quote }”
+notifications-offer-options = You can respond with one of these options: { $options }.

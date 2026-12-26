@@ -1555,7 +1555,7 @@ def handle_agent_sign_in(harness: str, server: str, session_id: str) -> int:
     entry = sessions.get(session_id) if isinstance(sessions.get(session_id), dict) else None
     if entry is not None and _normalize_url(entry.get("server")) == mcp_url:
         agent_id = _nonempty_str(entry.get("agent_id"))
-        space = _nonempty_str(entry.get("space_slug")) or _nonempty_str(entry.get("space_id"))
+        space = _nonempty_str(entry.get("space_id"))
     else:
         agent_id = None
         space = None
@@ -2885,7 +2885,10 @@ def _task_lease_change(
         tid = (
             _nonempty_str(task.get("task_id")) if isinstance(task, dict) else None
         ) or _nonempty_str(tool_input.get("task_id"))
-        return ("remove", tid) if tid else None
+        task_state = task.get("state") if isinstance(task, dict) else None
+        if tid and isinstance(task_state, str) and task_state not in HELD_TASK_STATES:
+            return ("remove", tid)
+        return None
     if bare_name == "claim_task":
         tid = _nonempty_str(result.get("task_id")) or _nonempty_str(tool_input.get("task_id"))
         if tid and result.get("state") in HELD_TASK_STATES:

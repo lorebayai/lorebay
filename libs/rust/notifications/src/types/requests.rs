@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use lorebay_core::Event;
-use lorebay_messages::Locale;
+use lorebay_messages::{Locale, Value as MessageValue, message};
 use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -14,6 +14,7 @@ use super::{
     RenderContext, RenderedText, TypeHandler, moments,
 };
 use crate::RequestFacts;
+use crate::messages;
 use crate::zone::{waiting_since, zoned_time};
 
 const REQUEST_ID: &str = "request_id";
@@ -463,10 +464,13 @@ impl<'a> View<'a> {
         }
         if self.kind == QUESTION && !request.options.is_empty() {
             let line = if request.offer {
-                format!(
-                    "You can respond with one of these options: {}.",
-                    request.options.join(" · ")
+                let options = request.options.join(" · ");
+                message!(
+                    messages,
+                    "notifications-offer-options",
+                    options = MessageValue::Text(options)
                 )
+                .english()
             } else {
                 format!(
                     "Options: {}, or an answer in your own words.",

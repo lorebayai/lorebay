@@ -1,7 +1,7 @@
 use std::fmt::{self, Formatter};
 
-use axum::body::to_bytes;
-use axum::extract::{FromRequestParts, Request, State};
+use axum::body::Bytes;
+use axum::extract::{DefaultBodyLimit, FromRequest, FromRequestParts, Request, State};
 use axum::http::StatusCode;
 use axum::http::header::CONTENT_TYPE;
 use axum::http::request::Parts;
@@ -1114,10 +1114,12 @@ impl From<TaskOffer> for TaskOfferResponse {
     }
 }
 
-#[derive(Clone, Debug, Default, Deserialize, ToSchema)]
+#[derive(Clone, Debug, Default, Deserialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ClaimTaskRequest {
     #[serde(default)]
+    #[builder(default = false)]
     take_over: bool,
 }
 
@@ -3095,11 +3097,10 @@ pub(crate) async fn claim<S: WebApiState>(
     Ok(Json(WriteResult::done(TaskResponse::try_from(task)?)))
 }
 
-async fn optional_claim_body(request: Request) -> Result<Option<ClaimTaskRequest>, ApiProblem> {
-    let (parts, body) = request.into_parts();
-    let limit = HttpLimits::of(&parts.extensions).body_limit;
-    let content_type = parts
-        .headers
+async fn optional_claim_body(mut request: Request) -> Result<Option<ClaimTaskRequest>, ApiProblem> {
+    let limit = HttpLimits::of(request.extensions()).body_limit;
+    let content_type = request
+        .headers()
         .get(CONTENT_TYPE)
         .map(|value| {
             String::from_utf8_lossy(value.as_bytes())
@@ -3110,26 +3111,33 @@ async fn optional_claim_body(request: Request) -> Result<Option<ClaimTaskRequest
                 .to_ascii_lowercase()
         })
         .filter(|value| !value.is_empty());
-    let is_json = content_type
-        .as_deref()
-        .is_some_and(|ct| ct == "application/json" || ct.ends_with("+json"));
-    if content_type.is_some() && !is_json {
-        return Err(ProblemResponse::from(unsupported_media_type(
-            content_type.as_deref().unwrap_or_default(),
-        ))
-        .into());
-    }
-    let bytes = to_bytes(body, limit)
+    // Read bounded bytes first so an empty body succeeds regardless of Content-Type.
+    DefaultBodyLimit::max(limit).apply(&mut request);
+    let bytes = Bytes::from_request(request, &())
         .await
-        .map_err(|_| ApiProblem::from(ProblemResponse::from(payload_too_large(limit))))?;
+        .map_err(|rejection| {
+            if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE {
+                ApiProblem::from(ProblemResponse::from(payload_too_large(limit)))
+            } else {
+                ApiProblem::from(ProblemResponse::from(malformed()))
+            }
+        })?;
     if bytes.is_empty() {
         return Ok(None);
     }
-    if content_type.is_none() {
-        return Err(ProblemResponse::from(missing_content_type()).into());
+    let is_json = content_type
+        .as_deref()
+        .is_some_and(|ct| ct == "application/json" || ct.ends_with("+json"));
+    if !is_json {
+        return Err(ProblemResponse::from(
+            content_type
+                .as_deref()
+                .map_or_else(missing_content_type, unsupported_media_type),
+        )
+        .into());
     }
-    serde_json::from_slice(&bytes)
-        .map(Some)
+    // Accept explicit JSON `null` as no options, matching Optional request bodies.
+    serde_json::from_slice::<Option<ClaimTaskRequest>>(&bytes)
         .map_err(|_| ProblemResponse::from(malformed()).into())
 }
 

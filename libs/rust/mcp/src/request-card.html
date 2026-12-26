@@ -302,7 +302,8 @@
                 aria-hidden="true"
               ></span>
               <bdi id="actor-name"></bdi> </span
-            ><span> · Proposal</span><span class="wait" id="wait"></span
+            ><span> · </span><span id="kind-label">Proposal</span
+            ><span class="wait" id="wait"></span
             ><span class="request-key" id="request-key"></span>
           </p>
         </header>
@@ -441,11 +442,6 @@
         const requestId = text(data.id);
         const spaceName = text(object(data.space)?.name);
         const key = text(data.key);
-        const proposals = Array.isArray(data.proposals)
-          ? data.proposals
-              .map(proposalSnapshot)
-              .filter((proposal) => proposal !== undefined)
-          : [];
         const requester =
           text(data.requester_agent_name) ?? text(data.requested_by);
         const { status } = data;
@@ -458,6 +454,19 @@
         )
           return;
         const pending = status === "pending";
+        const offer = offerSnapshot(data, {
+          requestId,
+          spaceName,
+          key,
+          requester,
+          pending,
+        });
+        if (offer) return offer;
+        const proposals = Array.isArray(data.proposals)
+          ? data.proposals
+              .map(proposalSnapshot)
+              .filter((proposal) => proposal !== undefined)
+          : [];
         // A withdrawal records its own person and time, which aren't the decision's.
         const decided = proposals.filter(({ decision }) => decision);
         const open = proposals.filter((item) => item.status === "pending");
@@ -470,6 +479,7 @@
         return {
           lookup: { request_id: requestId },
           key,
+          kindLabel: "Proposal",
           spaceName,
           requester,
           pending,
@@ -488,6 +498,70 @@
               .filter((at) => at !== undefined)
               .sort((a, b) => b - a)[0],
           reason: proposals.length === 1 ? first.reason : undefined,
+        };
+      }
+
+      /**
+       * @param {Record<string, unknown>} data
+       * @param {{
+       *   requestId: string;
+       *   spaceName: string;
+       *   key: string;
+       *   requester: string;
+       *   pending: boolean;
+       * }} base
+       */
+      function offerSnapshot(data, base) {
+        const words = object(data.words);
+        const takeOptionId = text(words?.take_option_id);
+        const question = text(words?.question);
+        const options = Array.isArray(words?.options)
+          ? words.options
+              .map((item) => {
+                const option = object(item);
+                const id = text(option?.id);
+                const label = text(option?.label);
+                return id && label ? { id, label } : undefined;
+              })
+              .filter((item) => item !== undefined)
+          : [];
+        if (!takeOptionId || !question || options.length < 2) return;
+        const decisions = Array.isArray(data.decisions)
+          ? data.decisions.filter((item) => typeof item === "string")
+          : [];
+        const canAnswer = decisions.includes("answer_request");
+        const task = object(data.task);
+        const taskKey = text(task?.key) ?? "Task";
+        const resolution = object(data.resolution);
+        const pickedId = text(resolution?.option_id);
+        const pickedLabel = pickedId
+          ? options.find(({ id }) => id === pickedId)?.label
+          : undefined;
+        const decider = text(data.decided_by);
+        const resolvedLabel = pickedLabel
+          ? decider
+            ? `${decider} chose ${pickedLabel}`
+            : `Chose ${pickedLabel}`
+          : decider
+            ? `${decider} answered`
+            : "Answered";
+        return {
+          lookup: { request_id: base.requestId },
+          key: base.key,
+          kindLabel: "Offer",
+          spaceName: base.spaceName,
+          requester: base.requester,
+          pending: base.pending,
+          entry: taskKey,
+          more: "",
+          summary: question,
+          changes: canAnswer
+            ? options.map(({ label }) => label).join(" · ")
+            : "Waiting on recipient",
+          createdAt: timestamp(data.created_at),
+          outcome: resolvedLabel,
+          decidedAt: timestamp(data.decided_at),
+          reason: undefined,
         };
       }
 
@@ -611,6 +685,7 @@
         const [initial] = new Intl.Segmenter().segment(data.requester);
         element("actor-tile").textContent = initial?.segment ?? "";
         element("actor-name").textContent = data.requester;
+        element("kind-label").textContent = data.kindLabel;
         element("wait").textContent =
           pending && data.createdAt !== undefined
             ? ` · ${wait(data.createdAt)}`
