@@ -288,6 +288,12 @@ export function MembersClient({
       };
     }
     if (result.code === "not_found.generic") return noLongerInOrg();
+    if (result.code === "person.membership_changed") {
+      return {
+        refusal: "",
+        messageKey: "web.people.removal.resumeUnavailable",
+      };
+    }
     return {
       refusal: result.detail ?? "",
       messageKey:
@@ -750,6 +756,12 @@ export function MembersClient({
       };
     }
     if (result.code === "not_found.generic") return noLongerInOrg();
+    if (result.code === "person.membership_changed") {
+      return {
+        refusal: "",
+        messageKey: "web.people.removal.resumeUnavailable",
+      };
+    }
     return {
       refusal: result.detail ?? "",
       messageKey:
@@ -833,7 +845,11 @@ export function MembersClient({
       personId: target.personId,
       operation: { kind: "loading", intent },
     });
-    const expireRemovalResume = (key: string, personId: string) => {
+    const expireRemovalResume = (
+      key: string,
+      personId: string,
+      sent?: boolean,
+    ) => {
       removeKey.current = undefined;
       stripResumeParam();
       setResumed({
@@ -844,7 +860,9 @@ export function MembersClient({
           intent,
           outcome: {
             kind: "refused",
-            messageKey: "web.people.removal.resumeUnavailable",
+            messageKey: sent
+              ? "web.people.removal.resumeCheckMember"
+              : "web.people.removal.resumeUnavailable",
           },
         },
       });
@@ -852,7 +870,7 @@ export function MembersClient({
     const retryPreview = () => {
       const latest = readResume(entry.key, isRemovalResumeEntry);
       if (!latest) {
-        expireRemovalResume(entry.key, target.personId);
+        expireRemovalResume(entry.key, target.personId, entry.sent);
         return;
       }
       const url = new URL(window.location.href);
@@ -940,7 +958,7 @@ export function MembersClient({
     }
     const latest = readResume(entry.key, isRemovalResumeEntry);
     if (!latest) {
-      expireRemovalResume(entry.key, target.personId);
+      expireRemovalResume(entry.key, target.personId, entry.sent);
       return;
     }
     removeKey.current = { personId: latest.personId, key: latest.key };
@@ -970,6 +988,7 @@ export function MembersClient({
         viewerId: accountId,
         person: target.personId,
         confirm: true,
+        addedAt: latest.addedAt,
         idempotencyKey: latest.key,
       }).catch(waitForRoleRedirect);
     } catch {
@@ -998,6 +1017,9 @@ export function MembersClient({
     if (!result.ok) {
       restore?.();
       removeKey.current = undefined;
+      if (result.code === "person.membership_changed") {
+        removalPreview.current = undefined;
+      }
       setResumed({
         id: `refused:${entry.key}`,
         personId: target.personId,
@@ -1252,6 +1274,10 @@ export function MembersClient({
         ? removeKey.current.key
         : newIdempotencyKey();
     removeKey.current = { personId: target.personId, key: idempotencyKey };
+    const addedAt =
+      selectedMember?.id === target.personId
+        ? selectedMember.added_at
+        : undefined;
     const self = target.personId === viewerId;
     const restore = self ? leaveFrame() : undefined;
     try {
@@ -1260,16 +1286,13 @@ export function MembersClient({
         viewerId: accountId,
         person: target.personId,
         confirm: true,
+        ...(addedAt !== undefined && { addedAt }),
         idempotencyKey,
       });
       if (result && !result.ok) {
         restore?.();
         if (result.code === "session.fresh_sign_in_required" && result.held) {
           clearRemovalResumes(accountId, namespace.id);
-          const addedAt =
-            selectedMember?.id === target.personId
-              ? selectedMember.added_at
-              : undefined;
           let saved = false;
           if (addedAt) {
             const resumeEntry: RemovalResumeEntry = {
@@ -1294,6 +1317,9 @@ export function MembersClient({
         }
         if (result.code === "unavailable") throw new Error("unavailable");
         removeKey.current = undefined;
+        if (result.code === "person.membership_changed") {
+          removalPreview.current = undefined;
+        }
         return removalRefusal(result);
       }
       removeKey.current = undefined;

@@ -88,6 +88,7 @@ const removeSchema = z.strictObject({
   viewerId: z.string().trim().min(1),
   person: z.string().trim().min(1),
   confirm: z.literal(true).optional(),
+  addedAt: z.iso.datetime({ offset: true }).optional(),
   idempotencyKey: z.uuidv7(),
 });
 
@@ -205,9 +206,14 @@ export async function removePersonAction(
         return { local: localRefusals.pageUnavailable };
       }
       try {
+        const { addedAt, ...rest } = body;
         await call(
           removePerson,
-          { ...body, confirm: body.confirm ?? false },
+          {
+            ...rest,
+            confirm: rest.confirm ?? false,
+            ...(addedAt !== undefined && { added_at: addedAt }),
+          },
           { idempotencyKey },
         );
         return { done: { kind: "removed" } };
