@@ -107,6 +107,7 @@ export function TokenForm({
       <form
         id={formId}
         className={styles.form}
+        noValidate
         onSubmit={(event) => {
           event.preventDefault();
           if (!allowed || dialog.busy) return;
@@ -350,6 +351,7 @@ export function TokenFreshSignIn({
       <form
         id={formId}
         className={styles.form}
+        noValidate
         onSubmit={(event) => {
           event.preventDefault();
           if (blocked) return;

@@ -16,7 +16,8 @@ use lorebay_auth::{
     OrgPersonInvitation, OrgPersonTarget, PersonCaller, ProfileChange, SetupLinkGiven,
     VerifiedCaller, WEB_API_SURFACE, caller_resolver, change_org_person_checked_in,
     change_org_person_in, change_profile, create_org, create_setup_link, delete_account,
-    invite_org_person, org_members_in, org_role_in, previous_account_addresses_in,
+    invite_org_person, org_member_by_address_in, org_members_in, org_role_in,
+    previous_account_addresses_in,
 };
 use lorebay_core::OrgRole::{Admin, Member};
 use lorebay_core::RoleChange::{Changed, Unchanged};
@@ -431,6 +432,48 @@ async fn member_read_returns_address_and_deleting_state_for_tenant_alone() -> Re
             assert_ne!(member.person_id, other.person.id);
         }
         read.commit().await?;
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn org_member_by_address_finds_verified_address_in_mixed_case() -> Result<()> {
+    with_database(async |db| {
+        let (harness, state, org, _) = fixture(db, &["alice", "bob"]).await?;
+        let alice = harness.personal_tenant("alice").await?;
+        let account = harness.account_id_from_records(&alice.id)?;
+        assign_first_verified_email(&state, account).await?;
+        delete_account(&state, account).await?;
+
+        let read = begin_read(state.database.connection()).await?;
+        let member = org_member_by_address_in(&read, &state, &org.tenant.id, "ALIce@example.com")
+            .await?
+            .context("verified member")?;
+        assert_eq!(member.person_id, org.person.id);
+        assert_eq!(member.role, Some(OrgRole::Admin));
+        assert_eq!(
+            member.verified_address.as_deref(),
+            Some("alice@example.com")
+        );
+        assert!(member.deleting);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn org_member_by_address_hides_members_in_other_organizations() -> Result<()> {
+    with_database(async |db| {
+        let (harness, state, _, other) = fixture(db, &["alice", "bob"]).await?;
+        let alice = harness.personal_tenant("alice").await?;
+        let account = harness.account_id_from_records(&alice.id)?;
+        assign_first_verified_email(&state, account).await?;
+
+        let read = begin_read(state.database.connection()).await?;
+        let member =
+            org_member_by_address_in(&read, &state, &other.tenant.id, "alice@example.com").await?;
+        assert!(member.is_none());
         Ok(())
     })
     .await

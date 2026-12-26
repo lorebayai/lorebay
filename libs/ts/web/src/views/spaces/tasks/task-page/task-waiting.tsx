@@ -228,7 +228,6 @@ export function AcceptanceAuthorityNotice({ view }: { view: TaskView }) {
     view.canAccept ||
     !view.acceptanceAuthority ||
     view.scene.status === "accepted" ||
-    view.scene.word === "Accepted" ||
     view.verdict === "accepted" ||
     view.decisionAsk?.kind === "verdict" ||
     deliveredShown

@@ -13,7 +13,6 @@ import type {
   TaskLiveScene,
 } from "../../views/spaces/outlines/task-live-view/model";
 import { initials } from "../../views/people/members/model";
-import { verbForRequest } from "./inbox-projection";
 import {
   age,
   projectTested,
@@ -72,18 +71,16 @@ export function waitingItem(request: OutlineRequest) {
 
 export function decided(
   { kind, resolution, decided_by }: OutlineRequest,
-  fallbackMark = "Resolved",
-  t?: Translate,
+  t: Translate,
 ) {
   const decision = resolution?.decision;
   const decisionKey =
     kind === "question" && decision === "decline_request"
       ? "decline_request_question"
       : (decision ?? "");
-  const mark =
-    decision && t
-      ? t("web.tasks.taskPage.liveDecisionMark", { decision: decisionKey })
-      : ((decision && verbForRequest({ kind }, decision)) ?? fallbackMark);
+  const mark = decision
+    ? t("web.tasks.taskPage.liveDecisionMark", { decision: decisionKey })
+    : t("web.tasks.taskPage.liveResolved");
   return {
     mark,
     by: resolution?.by?.name ?? decided_by,
@@ -210,13 +207,13 @@ function shelfFiles(
     );
 }
 
-export function requestWording({ words, verb }: OutlineRequest, t?: Translate) {
+export function requestWording({ words, verb }: OutlineRequest, t: Translate) {
   if (words && "question" in words) return words.question;
   if (words && "action" in words) return words.action;
   if (words && "version" in words) {
-    return t
-      ? t("web.tasks.taskPage.liveReviewVersion", { version: words.version })
-      : `Review version ${String(words.version)}`;
+    return t("web.tasks.taskPage.liveReviewVersion", {
+      version: words.version,
+    });
   }
   return verb;
 }
@@ -256,25 +253,26 @@ function record(
         kind: "event",
         key: row.record.key ?? undefined,
         keyHref: row.record.key ? requestHref(row.record.key) : undefined,
-        ...actorOf(requester(row.record, agent)),
+        ...actorOf(
+          requester(row.record, agent, t("web.tasks.taskPage.formerMember")),
+        ),
         title: requestWording(row.record, t),
         mark: t("web.tasks.taskPage.liveRequestMark", {
           kind: isReview(row.record)
             ? "review"
             : row.record.words && "action" in row.record.words
               ? "approval"
-              : "question",
+              : row.record.kind === "knowledge" ||
+                  (row.record.words && "proposals" in row.record.words)
+                ? "knowledge"
+                : "question",
         }),
       };
     case "outcome": {
       // A withdrawn request closes with nothing decided and no one to name.
       if (!row.record.resolution) return undefined;
       const asked = requestWording(row.record, t);
-      const { mark, by, answer } = decided(
-        row.record,
-        t("web.tasks.taskPage.liveResolved"),
-        t,
-      );
+      const { mark, by, answer } = decided(row.record, t);
       const detailParts = [
         answer && `“${asked}”`,
         row.record.resolution.channel,
@@ -521,7 +519,11 @@ function questions(
   taskHref: string,
 ): TaskLiveQuestion[] {
   return requests.map((request) => {
-    const asker = requester(request, agent);
+    const asker = requester(
+      request,
+      agent,
+      t("web.tasks.taskPage.formerMember"),
+    );
     const words = request.words;
     const title = requestWording(request, t);
     return {
