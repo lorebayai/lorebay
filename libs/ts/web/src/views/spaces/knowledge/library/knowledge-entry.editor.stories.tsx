@@ -1,6 +1,14 @@
+import { useFormats } from "@lorebay/ui/format";
+import { useTranslations } from "#translator";
+import { world } from "@lorebay/ui/story-data";
 import { Button } from "@lorebay/ui/button";
 import { useState } from "react";
-import { expect, waitFor, within } from "storybook/test";
+import { expect, fireEvent, waitFor, within } from "storybook/test";
+import { arrangeFrame, sampleNavigation } from "../../../../sample/frame";
+import {
+  knowledgeDate,
+  spaceKnowledgeRoot,
+} from "../../../../sample/knowledge";
 import {
   admittedSampleDestination,
   sampleRouteAddress,
@@ -12,6 +20,15 @@ import {
   useSpaceStorySession,
 } from "../../../../sample/story-session";
 import { FrameWebBase } from "../../../../shell/app-frame";
+import {
+  resolveKeptKnowledge,
+  ruleImpact,
+  seedDraft,
+  type Draft,
+  type KnowledgeDraftTarget,
+} from "../editor/entry-draft";
+import { EntryEditorPage } from "../editor/entry-workflow";
+import { entriesIn } from "./model";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { KnowledgeEntryStory } from "../../../../sample/knowledge-entry-story";
 const meta = {
@@ -339,4 +356,168 @@ export const EntryAliasAfterEditing: Story = {
     );
     await expect(canvas.getByText("Entry removed")).toBeVisible();
   },
+};
+
+function KeptDraftJourney({ phone }: { phone: boolean }) {
+  const root = spaceKnowledgeRoot("crew");
+  const [first, second] = entriesIn(root);
+  const space =
+    world.spaces.find((item) => item.id === "crew") ?? world.spaces[0];
+  if (!first || !second || !space) return null;
+  return (
+    <KeptDraftInner
+      phone={phone}
+      rootName={root.name}
+      first={first}
+      second={second}
+      space={space}
+    />
+  );
+}
+
+function KeptDraftInner({
+  phone,
+  rootName,
+  first,
+  second,
+  space,
+}: {
+  phone: boolean;
+  rootName: string;
+  first: NonNullable<ReturnType<typeof entriesIn>[number]>;
+  second: NonNullable<ReturnType<typeof entriesIn>[number]>;
+  space: (typeof world.spaces)[number];
+}) {
+  const t = useTranslations();
+  const format = useFormats();
+  const initial: KnowledgeDraftTarget = {
+    mode: "entry",
+    path: first.canonicalPath ?? [],
+    entry: first,
+    version: 1,
+  };
+  const [resolved, setResolved] = useState<KnowledgeDraftTarget>(initial);
+  const [held] = useState<KnowledgeDraftTarget>(initial);
+  const base = seedDraft(first, rootName);
+  const [draft, setDraft] = useState<Draft>(base);
+  const { replaced, shown, routeKey } = resolveKeptKnowledge(
+    held,
+    resolved,
+    true,
+  );
+  const shownId = shown?.mode === "entry" ? shown.entry.id : "";
+  return (
+    <FrameWebBase.Provider value={mount}>
+      <div role="toolbar" aria-label="Simulate entry changes">
+        <Button
+          onClick={() => {
+            setResolved({
+              mode: "entry",
+              path: first.canonicalPath ?? [],
+              entry: first,
+              version: 2,
+            });
+          }}
+        >
+          Publish newer version
+        </Button>
+        <Button
+          onClick={() => {
+            setResolved({
+              mode: "entry",
+              path: first.canonicalPath ?? [],
+              entry: second,
+              version: 1,
+            });
+          }}
+        >
+          Replace path
+        </Button>
+        <output aria-label="Route key">{routeKey}</output>
+        <output aria-label="Kept entry">{shownId}</output>
+        <output aria-label="Replaced">{String(replaced)}</output>
+      </div>
+      <EntryEditorPage
+        key={routeKey}
+        namespace={world.org.slug}
+        spaceId={space.id}
+        spaceSlug={space.id}
+        webBase={mount}
+        navigation={sampleNavigation(arrangeFrame, undefined, true)}
+        phone={phone}
+        formId="kept-draft"
+        spaceName={space.name}
+        base={base}
+        draft={draft}
+        entries={[first, second]}
+        folders={[rootName]}
+        creating={false}
+        canSetReviewDate={false}
+        canMarkRule={false}
+        impact={ruleImpact(t, format, 0, 0, "", "")}
+        today={knowledgeDate}
+        onUpdate={setDraft}
+        folderOf={() => rootName}
+        entryHref={() => undefined}
+        onBack={() => {}}
+        onDialog={() => {}}
+      />
+    </FrameWebBase.Provider>
+  );
+}
+
+const playKeptDraft: Story["play"] = async ({ canvas, userEvent }) => {
+  const initialKey = canvas.getByLabelText("Route key", {
+    hidden: true,
+  }).textContent;
+  const initialEntry = canvas.getByLabelText("Kept entry", {
+    hidden: true,
+  }).textContent;
+  await userEvent.click(canvas.getByRole("radio", { name: "Write" }));
+  const body = canvas.getByRole("textbox", { name: "Body" });
+  const typed = "Updated guidance kept across refreshes.";
+  await userEvent.clear(body);
+  await userEvent.type(body, typed);
+
+  await fireEvent.click(
+    canvas.getByRole("button", { name: "Publish newer version", hidden: true }),
+  );
+  await waitFor(async () => {
+    await expect(
+      canvas.getByLabelText("Route key", { hidden: true }),
+    ).toHaveTextContent(initialKey);
+  });
+  await expect(canvas.getByRole("textbox", { name: "Body" })).toHaveValue(
+    typed,
+  );
+
+  await fireEvent.click(
+    canvas.getByRole("button", { name: "Replace path", hidden: true }),
+  );
+  await waitFor(async () => {
+    await expect(
+      canvas.getByLabelText("Replaced", { hidden: true }),
+    ).toHaveTextContent("true");
+  });
+  await expect(
+    canvas.getByLabelText("Kept entry", { hidden: true }),
+  ).toHaveTextContent(initialEntry);
+  await expect(
+    canvas.getByLabelText("Route key", { hidden: true }),
+  ).toHaveTextContent(initialKey);
+  await expect(canvas.getByRole("textbox", { name: "Body" })).toHaveValue(
+    typed,
+  );
+};
+
+export const KeptDraftWhenChanged: Story = {
+  name: "Kept draft when entry changes",
+  render: () => <KeptDraftJourney phone={false} />,
+  play: playKeptDraft,
+};
+export const KeptDraftWhenChangedPhone: Story = {
+  name: "Kept draft when entry changes on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => <KeptDraftJourney phone />,
+  play: playKeptDraft,
 };
