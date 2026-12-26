@@ -70,6 +70,6 @@ async function SettingsNotificationsPage() {
 }
 
 export default withAreas(
-  ["account", "agents", "catchUp"],
+  ["web.account", "web.catchUp"],
   SettingsNotificationsPage,
 );

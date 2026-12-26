@@ -167,6 +167,8 @@
     "pinnedBy": "pinned by <v>{name}</v>",
     "unpin": "Unpin",
     "unpinName": "Unpin \u2068{name}\u2069",
+    "undo": "Undo",
+    "undoHint": "Undo for 10 seconds.",
     "empty": "Nothing pinned. Pin a goal, task or Knowledge entry to keep it here."
   },
   "promptCopy": {

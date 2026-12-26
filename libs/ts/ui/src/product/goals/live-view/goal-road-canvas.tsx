@@ -266,12 +266,12 @@ export function GoalRoadCanvas({
     ];
     const labels = [
       ...Array.from({ length: past.length }, (_, index) =>
-        t("ui.goals.overviewRoad.earlierCount", { count: index + 1 }),
+        t("ui.goalLive.overviewRoad.earlierCount", { count: index + 1 }),
       ),
       ...Array.from({ length: ordered.length }, (_, index) =>
-        t("ui.goals.overviewRoad.moreCount", { count: index + 1 }),
+        t("ui.goalLive.overviewRoad.moreCount", { count: index + 1 }),
       ),
-      t("ui.goals.overviewRoad.stepsCount", { count: ordered.length }),
+      t("ui.goalLive.overviewRoad.stepsCount", { count: ordered.length }),
       ...(period ? [] : past.map((chapter) => chapterTally(t, chapter))),
     ];
     if (period) {

@@ -122,25 +122,6 @@
     "pasteToJoin": "Paste it into {tool}. Your agent joins {space}.",
     "picturePage": "{page, number} of 2"
   },
-  "spendFigure": {
-    "reportedByAgents": "Reported by agents",
-    "eachAgentsOwnToolEnforces": "Each agent's own tool enforces its limits.",
-    "lastReportedOn": "{agent} last reported on {date}.",
-    "noDailySpend": "{tool, select, named {{vendor} includes {agent}’s usage, so the agent doesn’t report daily spend.} other {{agent}’s tool includes its usage, so the agent doesn’t report daily spend.}}",
-    "itsTool": "its tool",
-    "estimated": "{agent} estimates this from its own runs at {tool}.",
-    "metered": "{agent} reports what {tool} meters for it.",
-    "agentAction": "{action, select, stop {How to stop <name>{first}<end>{last}</end></name>} other {Open <name>{first}<end>{last}</end></name>}}",
-    "reportInfo": "How {name}'s spend is reported",
-    "stopped": "Reports stopped {age} ago",
-    "chart": "{count, plural, one {{name}'s spend per day, last # day} other {{name}'s spend per day, last # days}}",
-    "statName": "{period, select, total {{name}'s spend to date} other {{name}'s spend today}}",
-    "statAge": "{period, select, total {{total} · {age} ago} other {today · {age} ago}}",
-    "dailySpendUnavailable": "Usage included",
-    "lastReported": "Last reported {date}",
-    "reportedBy": "Reported by {name}",
-    "rowAge": "{period, select, total {{total} · {age} ago} other {{age} ago}}"
-  },
   "toolPicker": {
     "connectYourTool": "Connect your tool",
     "yourTool": "Your tool",
