@@ -127,6 +127,10 @@ impl DatabaseAccounts {
         .await??;
         self.bound
             .set(BoundDatabase {
+                recovery_window: recovery_window(
+                    database.write_time(),
+                    settings.quick_request_timeout,
+                ),
                 database,
                 clock,
                 hash_key,
@@ -230,6 +234,14 @@ impl DatabaseAccounts {
 
 impl DatabaseAccounts {
     async fn recover(&self, email: &str) -> Result<()> {
+        let deadline = Instant::now() + self.database()?.recovery_window;
+        self.recover_until(email, deadline).await
+    }
+
+    pub(crate) async fn recover_until(&self, email: &str, deadline: Instant) -> Result<()> {
+        if Instant::now() >= deadline {
+            return Err(DatabaseTimeout.into());
+        }
         let mail = self
             .mail
             .get()
@@ -245,7 +257,6 @@ impl DatabaseAccounts {
             return Ok(());
         };
         let key = address_key(&bound.hash_key, &email);
-        let deadline = Instant::now() + bound.database.write_time();
         let tx = timeout_at(deadline, bound.database.begin_write())
             .await
             .map_err(|_| DatabaseTimeout)??;
@@ -649,8 +660,14 @@ struct BoundDatabase {
     password_checks: Arc<Semaphore>,
     rule: PasswordSettings,
     recovery_lifetime: Duration,
+    recovery_window: Duration,
     email_window: FixedRateLimit,
     rate_limits: Arc<dyn RateLimitStore>,
+}
+
+pub(crate) fn recovery_window(write_time: Duration, quick_request_timeout: Duration) -> Duration {
+    // Leave half the request budget for validation and response handling.
+    write_time.min(quick_request_timeout / 2)
 }
 
 pub(crate) fn password_rule(

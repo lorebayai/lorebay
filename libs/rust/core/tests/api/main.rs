@@ -30,6 +30,7 @@ use sea_orm::{ConnectionTrait, TransactionTrait};
 use tokio::sync::{Barrier, mpsc};
 use tokio::{task::yield_now, time::timeout};
 
+use crate::request_reads::RequestReadExt;
 use events::harness::event;
 use helpers::{
     Gates, POSTGRES_CONNECTIONS, Pause, Records, RefuseRead, SPACE, agent_file_input, append,
@@ -114,6 +115,7 @@ mod person_requests;
 mod personal_context;
 #[expect(clippy::unwrap_used, reason = "pin assertions fail the API scenario")]
 mod pins;
+mod request_reads;
 #[expect(
     clippy::unwrap_used,
     reason = "assertion failures fail the name index scenarios"
@@ -1443,6 +1445,7 @@ async fn task_report_records(fixture: &helpers::Fixture) {
         title: None,
         state: Some(TaskState::Done),
         result: None,
+        goal: None,
     };
     let error = state
         .run_write(async |write| change_task(write, &fixture.agent, target(&task), invalid).await)
@@ -1791,6 +1794,7 @@ async fn assert_planned_title_refused(
                     title: Some(helpers::title("Renamed planned")),
                     state: None,
                     result: None,
+                    goal: None,
                 },
             )
             .await
@@ -2501,6 +2505,7 @@ fn report_changes(result: Option<TaskResultInput>) -> TaskChanges {
         title: None,
         state: Some(TaskState::Working),
         result,
+        goal: None,
     }
 }
 
@@ -2832,6 +2837,7 @@ async fn review_task_core_flow(fixture: &helpers::Fixture) {
         .review_request
         .as_ref()
         .unwrap()
+        .expect_full()
         .waits_on
         .as_ref()
         .unwrap()
@@ -2845,6 +2851,7 @@ async fn review_task_core_flow(fixture: &helpers::Fixture) {
         .review_request
         .as_ref()
         .unwrap()
+        .expect_full()
         .waits_on
         .as_ref()
         .unwrap()

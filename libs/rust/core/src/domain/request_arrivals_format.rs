@@ -14,7 +14,7 @@ use crate::entity::{
 use crate::messages;
 use crate::{GoalAgent, LibrarySettings, RequestAudience, ServerWordsInput};
 
-use super::agent_waiting::worded_request;
+use super::agent_waiting::{generic_request_notice, worded_request};
 use super::decision_channel::DecisionChannel;
 use super::id::encode_task_id;
 use super::key::{KeyKind, format_key};
@@ -88,7 +88,10 @@ pub(super) fn format_handoff(
     let waits_on = person_if_private(shared, assignment.to_person_id, lookups.names)?;
     let from = person_if_private(shared, assignment.from_person_id, lookups.names)?;
     let words = if shared {
-        format!("A request is waiting · open in Lorebay: {address}")
+        generic_request_notice(
+            &address,
+            crate::PersonRequestStatus::try_from(request.status.as_str())?,
+        )
     } else {
         passing_words(
             label.as_deref().unwrap_or("The request"),
@@ -330,7 +333,8 @@ pub(super) fn format_upstream_canceled(
     let key = format_key(KeyKind::Task, task.number);
     let address = task_web_address(lookups, task.space_id, &key);
     let shared = lookups.audience == RequestAudience::SharedChannel;
-    let is_parent = task.parent_id == Some(blocker.id);
+    let is_parent =
+        task.parent_id == Some(blocker.id) && task.holder.is_some() && task.holder == row.agent_id;
     let words = if shared {
         let what = if is_parent {
             "A task's parent was canceled"
@@ -630,7 +634,7 @@ fn format_goal_notice(
         None => None,
     };
     let goal_id = match task {
-        Some(task) => task.goal_id?,
+        Some(_) => row.source_id?,
         None => lookups.pursuits.get(&row.source_id?)?.goal_id,
     };
     let goal = lookups.goals.get(&goal_id)?;

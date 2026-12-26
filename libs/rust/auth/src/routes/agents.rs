@@ -20,7 +20,7 @@ use lorebay_core::{
 use lorebay_http::WriteOutcome;
 use lorebay_http::{
     ApiQuery, ApiTime, HttpLimits, IdempotencyKey, Page, PageQuery, ProblemResponse, RouteCall,
-    malformed, payload_too_large, server_internal,
+    malformed, payload_too_large, present, server_internal,
 };
 use lorebay_http::{IdempotencyCaller, KeyedWrite, RecordedOutcome, RequestDigest, find_outcome};
 use lorebay_messages::{Message, message};
@@ -84,7 +84,9 @@ pub(crate) struct ControlRequest {
 #[serde(deny_unknown_fields)]
 pub(crate) struct JoinRequest {
     name: Option<String>,
-    code: String,
+    #[serde(default, deserialize_with = "present")]
+    #[schema(required = true, nullable = false)]
+    code: Option<String>,
     rename_of: Option<String>,
     #[serde(default)]
     new_agent: bool,
@@ -202,6 +204,8 @@ pub(crate) struct JoinResponse {
     join: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     agent: Option<NamedAgentResponse>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    previous_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     namespace: Option<SessionNamespaceResponse>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1349,6 +1353,9 @@ pub(super) fn named_problem(error: NamedAgentError) -> AuthProblem {
         NamedAgentError::NotFound => return not_found_problem().into(),
         NamedAgentError::NotNamed(_) => ("agent.not_named", 422, 2),
         NamedAgentError::OnlyOne => ("agent_sign_in.only_one", 409, 1),
+        NamedAgentError::Required { field, detail } => {
+            return field_problem(*field, "required", detail.clone()).into();
+        }
         NamedAgentError::SignInHasAgent(_) => ("agent.sign_in_has_agent", 409, 1),
         NamedAgentError::SponsorRequired => {
             return lorebay_core::CallerError::PersonRequired.into();

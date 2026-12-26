@@ -38,6 +38,7 @@ type Props = Pick<
   | "methods"
   | "signInHref"
   | "signUpNotice"
+  | "newAccountNotice"
   | "passwordRule"
 > & {
   action: (

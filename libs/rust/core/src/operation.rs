@@ -3360,6 +3360,7 @@ pub enum WriteOperation {
     DeleteAgentFile,
     DeleteCliSignIn,
     DeleteComment,
+    DeleteExpiredAccountLinks,
     DeleteExpiredAuthorizationCodes,
     DeleteExpiredConsentHandOffs,
     DeleteExpiredDeviceSignInRequests,
