@@ -367,50 +367,30 @@ async fn call_list_person_requests_matches_keyword() {
     ] {
         person_requests::submit(&server, &person, body).await;
     }
+    let question = call(
+        &server,
+        &agent,
+        "ask_question",
+        json!({"space_id":server.space_id(),"question":"Which Needle?", "options":[{"label":"East"},{"label":"West"}]}),
+    )
+    .await;
     let path = format!("{}/requests", namespace_space_path(server.space_id()));
     let mut arguments = json!({"space_id":server.space_id(), "keyword":"NEEDLE", "limit":1});
     let mut rows = Vec::new();
     loop {
         let mut page = call(&server, &agent, "list_requests", arguments.clone()).await;
-        let mut query = vec![("keyword", "NEEDLE"), ("limit", "1")];
-        if let Some(cursor) = arguments["cursor"].as_str() {
-            query.push(("cursor", cursor));
-        }
-        let web = without_marks(list_page(&server, &agent, &path, &query).await);
-        page.as_object_mut().unwrap().remove("arrived");
-        assert_eq!(page, web);
-        let item = &page["items"][0];
-        for field in [
-            "id",
-            "key",
-            "status",
-            "proposals",
-            "waits_on",
-            "requested_by",
-            "created_at",
-        ] {
-            assert!(item.get(field).is_some(), "{item}");
-        }
-
-        let read = call(
-            &server,
-            &agent,
-            "get_request",
-            json!({"request_id":item["id"]}),
-        )
-        .await;
-        assert_eq!(item["space"], read["space"]);
-        assert!(page["items"][0].get("new_content").is_none());
+        assert_keyword_page(&server, &agent, &path, &arguments, &mut page).await;
         rows.push(page["items"][0]["key"].clone());
         let Some(cursor) = page["next_cursor"].as_str() else {
             break;
         };
-        assert!(rows.len() < 3);
+        assert!(rows.len() < 4);
         arguments["cursor"] = json!(cursor);
     }
     assert_eq!(
         rows,
         vec![
+            question["key"].clone(),
             json!(request_key(3)),
             json!(request_key(2)),
             json!(request_key(1))
@@ -418,6 +398,43 @@ async fn call_list_person_requests_matches_keyword() {
     );
     assert_invalid_filters(&server, &agent).await;
     server.stop().await;
+}
+
+async fn assert_keyword_page(
+    server: &Server,
+    agent: &Value,
+    path: &str,
+    arguments: &Value,
+    page: &mut Value,
+) {
+    let mut query = vec![("keyword", "NEEDLE"), ("limit", "1")];
+    if let Some(cursor) = arguments["cursor"].as_str() {
+        query.push(("cursor", cursor));
+    }
+    let web = without_marks(list_page(server, agent, path, &query).await);
+    page.as_object_mut().unwrap().remove("arrived");
+    assert_eq!(*page, web);
+    let item = &page["items"][0];
+    for field in [
+        "id",
+        "key",
+        "status",
+        "proposals",
+        "waits_on",
+        "requested_by",
+        "created_at",
+    ] {
+        assert!(item.get(field).is_some(), "{item}");
+    }
+    let read = call(
+        server,
+        agent,
+        "get_request",
+        json!({"request_id":item["id"]}),
+    )
+    .await;
+    assert_eq!(item["space"], read["space"]);
+    assert!(item.get("new_content").is_none());
 }
 
 #[tokio::test]

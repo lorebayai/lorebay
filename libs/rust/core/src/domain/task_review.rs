@@ -694,6 +694,7 @@ async fn insert_result_request(
 ) -> Result<space_person_request::Model, TaskError> {
     let (number, link_token) = next_identifiers(transaction, &task.space_id.to_string()).await?;
     let row = space_person_request::Model {
+        text_folded: String::new(),
         id: primary_key(),
         tenant_id: require_stored_id(&caller.tenant_id)?,
         space_id: Some(task.space_id),
