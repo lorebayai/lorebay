@@ -18,6 +18,7 @@ import { useCallback, useRef, useState } from "react";
 import type { CrewRequestState } from "./crew-request-session";
 import { assignmentWords, type RequestAssignment } from "./request-assignment";
 import {
+  defaultOrgId,
   goalRecordChanges,
   useLinkedGoalFindings,
   type SavedGoalTerms,
@@ -180,10 +181,13 @@ export function initialMemberState(
   };
 }
 
-export function useMemberSession(initial?: () => MemberState | undefined) {
+export function useMemberSession(
+  initial?: () => MemberState | undefined,
+  orgId = defaultOrgId,
+) {
   const [state, setState] = useState<MemberState | undefined>(initial);
   const latest = useRef(state);
-  const findings = useLinkedGoalFindings();
+  const findings = useLinkedGoalFindings(orgId);
 
   const read = useCallback(() => latest.current, []);
   const update = useCallback(
@@ -355,10 +359,15 @@ function goalRequestCaption(
   if (request.kind === "confirm") {
     const total = goal.checks.length;
     const passed = goal.checks.filter(({ state }) => state === "passed").length;
+    const claimed = goal.checks.filter(
+      ({ state }) => state === "claimed",
+    ).length;
     const checks =
       passed === total
         ? `All ${String(total)} checks pass`
-        : `${String(passed)} of ${String(total)} checks pass`;
+        : claimed > 0
+          ? `${String(passed)} of ${String(total)} checks pass · ${String(claimed)} to review`
+          : `${String(passed)} of ${String(total)} checks pass`;
     return `${checks} · ${recipient === reader ? "confirm it’s achieved" : `waiting for ${recipient} to confirm`}`;
   }
   return `${label} · waiting on ${recipient}`;
@@ -368,12 +377,13 @@ export function goalAfterMemberChange(
   goal: GoalListGoal,
   state?: MemberState,
   reader?: string,
+  readerId?: string,
 ): GoalListGoal {
   if (!state) return goal;
   const ownership = state.pendingGoals[goal.key];
-  const owner =
+  const ownerRow =
     ownership &&
-    state.rows.find(({ id, left }) => id === ownership.lead && !left)?.name;
+    state.rows.find(({ id, left }) => id === ownership.lead && !left);
   const released = state.releasedPursuits[goal.key];
   const lostAgent =
     !goal.finished && released && released.agent === goal.agent?.name;
@@ -385,11 +395,12 @@ export function goalAfterMemberChange(
     ? state.withdrawnGoalRequests[requestKey]
     : undefined;
   const work = goalWorkAfterTaskDepartures(goal, state);
-  if (!owner && !lostAgent && !transfer && !withdrawn && !work) return goal;
+  if (!ownerRow && !lostAgent && !transfer && !withdrawn && !work) return goal;
   return {
     ...goal,
     ...work,
-    owner: owner ?? goal.owner,
+    owner: ownerRow?.name ?? goal.owner,
+    ownerId: ownerRow?.id ?? goal.ownerId,
     reason:
       goalRequestCaption(goal, withdrawn, transfer?.name, reader) ??
       (lostAgent ? released.reason : goal.reason),
@@ -399,7 +410,10 @@ export function goalAfterMemberChange(
         request: {
           ...goal.request,
           decider: transfer.name,
-          mayDecide: transfer.name === reader,
+          deciderId: transfer.id,
+          mayDecide: readerId
+            ? transfer.id === readerId
+            : transfer.name === reader,
           terms: [
             goal.request.terms,
             `Passed to ${transfer.name} · ${transfer.reason}`,
@@ -439,7 +453,7 @@ export function offerGoalOwnership(
         actor.id === recipient.id ||
         known?.offeredTo ||
         goal.request?.kind === "offer" ||
-        (known ? known.lead !== actor.id : goal.owner !== actor.name)
+        (known ? known.lead !== actor.id : goal.ownerId !== actor.id)
       )
         return prior;
       return {
@@ -496,7 +510,7 @@ export function recordGoalMembershipEffects(
     const pending = current.pendingGoals[before.key];
     if (
       !actor ||
-      actor.name !== before.owner ||
+      actor.id !== before.ownerId ||
       (pending && pending.lead !== actor.id)
     )
       return prior;
@@ -550,7 +564,7 @@ export function recordGoalMembershipEffects(
             }
           : current.releasedPursuits,
       goalRecords: current.goalRecords?.map((goal) =>
-        goal.href === before.href ? { ...goal, ...changes } : goal,
+        goal.id === before.id ? { ...goal, ...changes } : goal,
       ),
       pendingGoals:
         closed && pending?.offeredTo

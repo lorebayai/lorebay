@@ -884,6 +884,15 @@ impl AuthHarness {
         self.with_overrides(state, step_up)
     }
 
+    pub fn with_personal_step_up(&self, state: &AuthState) -> Result<AuthState> {
+        let step_up = LibraryOverrides {
+            personal_spaces: true,
+            step_up: true,
+            ..Default::default()
+        };
+        self.with_overrides(state, step_up)
+    }
+
     pub fn with_released(&self, state: &AuthState, released: Released) -> Result<AuthState> {
         self.with_overrides(
             state,

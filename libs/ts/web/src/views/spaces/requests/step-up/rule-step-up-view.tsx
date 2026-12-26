@@ -25,6 +25,7 @@ import {
   type RuleStepUpDecidedChange,
   type RuleStepUpModel,
   type RuleStepUpOpenChange,
+  type RuleStepUpSignInNotice,
 } from "./rule-step-up-model";
 import { Frame, InboxLink, Receipt } from "./step-up-view";
 import css from "./step-up.module.css";
@@ -48,9 +49,11 @@ export type RuleStepUpViewProps = {
   phone: boolean;
   online: boolean;
   refreshFailed?: boolean;
+  signInNotice?: RuleStepUpSignInNotice;
   cards: Readonly<Record<string, RuleStepUpCardState>>;
   navigation: RouteNavigation;
   onRetryOnline?: () => void;
+  onReload?: () => void;
   onOpenConfirm: (changeId: string) => void;
   onCloseConfirm: (changeId: string) => void;
   onPasswordChange: (changeId: string, password: string) => void;
@@ -72,9 +75,11 @@ export function RuleStepUpView({
   phone,
   online,
   refreshFailed = false,
+  signInNotice,
   cards,
   navigation,
   onRetryOnline,
+  onReload,
   onOpenConfirm,
   onCloseConfirm,
   onPasswordChange,
@@ -90,6 +95,7 @@ export function RuleStepUpView({
   const actionSize = phone ? "touch" : "lg";
   const cardElements = useRef(new Map<string, HTMLElement>());
   const refreshNotice = useRef<HTMLDivElement>(null);
+  const signInNoticeElement = useRef<HTMLDivElement>(null);
   const pendingFocus = useRef<FocusTarget | null>(null);
   const previousNeedsPassword = useRef<Record<string, boolean>>({});
   const previousKinds = useRef<Record<string, string>>({});
@@ -117,8 +123,8 @@ export function RuleStepUpView({
       const refusalCode = card?.refusal?.code;
       if (
         change.kind === "open" &&
-        refusalCode === "changed" &&
-        previousRefusalCodes.current[change.id] !== "changed"
+        (refusalCode === "changed" || refusalCode === "refresh_failed") &&
+        previousRefusalCodes.current[change.id] !== refusalCode
       ) {
         pendingFocus.current = { changeId: change.id, target: "refusal" };
       }
@@ -162,6 +168,10 @@ export function RuleStepUpView({
     refreshNotice.current?.focus();
   }, [refreshFailed]);
 
+  useEffect(() => {
+    if (signInNotice) signInNoticeElement.current?.focus();
+  }, [signInNotice]);
+
   const allDecided =
     model.changes.length > 0 &&
     model.changes.every(
@@ -197,6 +207,29 @@ export function RuleStepUpView({
           },
     [model.asker],
   );
+
+  function signInNoticeText(notice: RuleStepUpSignInNotice) {
+    switch (notice) {
+      case "unfinished":
+        return t("web.requests.stepUp.signInUnfinished");
+      case "too_long":
+        return t("web.requests.stepUp.signInTooLong");
+      case "other_account":
+        return t("web.requests.stepUp.signInOtherAccount");
+      case "cant_approve":
+        return t("web.requests.stepUp.signInCantApprove", {
+          brand: t("brand"),
+        });
+      case "check_request":
+        return t("web.requests.stepUp.signInCheckRequest");
+      case "check_request_expired":
+        return t("web.requests.stepUp.signInCheckRequestExpired");
+      case "other_account_sent":
+        return t("web.requests.stepUp.signInOtherAccountSent");
+      case "missing":
+        return t("web.requests.stepUp.signInMissing");
+    }
+  }
 
   function receiptTitle(status: RuleStepUpDecidedChange["status"]) {
     switch (status) {
@@ -247,6 +280,27 @@ export function RuleStepUpView({
         <OfflineNotice onRetry={onRetryOnline}>
           {t("web.requests.stepUp.offline")}
         </OfflineNotice>
+      )}
+      {signInNotice && !allDecided && (
+        <div
+          ref={signInNoticeElement}
+          className={ruleCss.refreshNotice}
+          tabIndex={-1}
+        >
+          <Notice
+            tone={
+              signInNotice === "check_request" ||
+              signInNotice === "check_request_expired" ||
+              signInNotice === "other_account_sent" ||
+              signInNotice === "missing"
+                ? "warning"
+                : "danger"
+            }
+            role="alert"
+          >
+            {signInNoticeText(signInNotice)}
+          </Notice>
+        </div>
       )}
       {refreshFailed && (
         <div
@@ -344,6 +398,7 @@ export function RuleStepUpView({
           const isPasswordRefusal =
             refusal?.code === "step_up.password_mismatch";
           const isLocked = refusal?.code === "sign_in.locked";
+          const isRefreshFailed = refusal?.code === "refresh_failed";
           const mayAct =
             model.status === "pending" &&
             (change.canApprove || change.canDecline);
@@ -392,7 +447,18 @@ export function RuleStepUpView({
               </section>
               {refusal && (
                 <div tabIndex={-1} data-refusal-notice="">
-                  <Notice tone="danger" role="alert">
+                  <Notice
+                    tone={isRefreshFailed ? "warning" : "danger"}
+                    role="alert"
+                    action={
+                      isRefreshFailed && onReload
+                        ? {
+                            label: t("web.requests.stepUp.reload"),
+                            onClick: onReload,
+                          }
+                        : undefined
+                    }
+                  >
                     <div className={ruleCss.refusalBody}>
                       {isLocked && refusal.retryAtLabel ? (
                         <p>

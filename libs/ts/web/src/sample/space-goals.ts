@@ -1,7 +1,7 @@
 import { sampleBases } from "./ways-in";
 import { requiredFixture } from "./required-fixture";
 import type { GoalListGoal } from "../views/spaces/goals/goals-list/goals-list-model";
-import { agent, person, world } from "@lorebay/ui/story-data";
+import { world } from "@lorebay/ui/story-data";
 import { goalSample, sampleUpdates } from "./goal";
 import { tokenFindingGoal } from "./goal-findings";
 import { crewProposals, proposalWords } from "./goal-proposals";
@@ -9,15 +9,55 @@ import { octoberPrintGate, requests, storyGoalConfirmation } from "./inbox";
 import { routePath, matchRoute } from "../routes";
 
 const reader = world.me.name;
-type FixtureGoal = Omit<
-  GoalListGoal,
-  "href" | "agent" | "spaceId" | "ownerId"
-> & { agent?: string };
+type FixtureGoal = Omit<GoalListGoal, "href" | "agent" | "spaceId"> & {
+  agent?: string;
+  agentId?: string;
+};
+
+const worldGoalMeta: Readonly<
+  Record<string, { id: string; ownerId: string; agentId?: string }>
+> = {
+  "crew:G-1": {
+    id: "gid-crew-launch",
+    ownerId: "elena",
+    agentId: "harbor",
+  },
+  "crew:G-4": {
+    id: "gid-crew-pricing-target",
+    ownerId: "miles",
+    agentId: "quill",
+  },
+  "crew:G-5": {
+    id: "gid-crew-webinar",
+    ownerId: "miles",
+    agentId: "harbor",
+  },
+  "ops:G-6": {
+    id: "gid-ops-first",
+    ownerId: "alex",
+    agentId: "scout",
+  },
+  "research:G-2": {
+    id: "gid-research-customer-stories",
+    ownerId: "elena",
+    agentId: "tide",
+  },
+  "research:G-3": {
+    id: "gid-research-done",
+    ownerId: "miles",
+    agentId: "tide",
+  },
+};
+
+function requireWorldGoalMeta(space: string, key: string) {
+  return requiredFixture(worldGoalMeta[`${space}:${key}`], `${space}:${key}`);
+}
 export const notInForceGoal = {
-  id: "G-7",
+  id: "gid-crew-not-in-force",
   key: "G-7",
   title: "Crew partner onboarding",
   owner: "Sam Ortiz",
+  ownerId: "sam",
   health: "Proposed",
   reason: "Waiting for Sam to approve",
   outcome: "Give Crew partners one guide for getting started.",
@@ -33,11 +73,12 @@ function goalRecord(key: "G-1" | "G-4" | "G-5"): FixtureGoal {
     world.goals.find((goal) => goal.key === key),
     key,
   );
+  const meta = requireWorldGoalMeta("crew", key);
   const pricing = key === "G-4";
   const crew = key === "G-1";
   const scene = goalSample(pricing ? "target" : "default");
   return {
-    id: key,
+    id: meta.id,
     key,
     title: record.name,
     health: crew ? "Off track" : pricing ? "At risk" : "On track",
@@ -50,13 +91,18 @@ function goalRecord(key: "G-1" | "G-4" | "G-5"): FixtureGoal {
         ? "48% of budget spent, 35% of time gone"
         : "Speakers confirmed · Nov 12",
     owner: record.owner,
+    ownerId: meta.ownerId,
     agent: record.agent,
+    agentId: meta.agentId,
     due: record.due,
     spend: record.budget?.used,
     budget: record.budget?.cap,
-    checks:
-      crew || pricing
-        ? scene.checks
+    checks: crew
+      ? scene.checks
+      : pricing
+        ? scene.checks.map((check) =>
+            check.target ? { ...check, hideTargetTerms: true as const } : check,
+          )
         : record.checks.map((item) => ({
             id: item.key,
             title: item.text,
@@ -97,7 +143,9 @@ function goalRecord(key: "G-1" | "G-4" | "G-5"): FixtureGoal {
           spaceId: "crew",
           goalKey: key,
           asker: payment.asker,
+          askerId: "tide",
           decider: reader,
+          deciderId: world.me.personal,
           question: payment.question,
           minutes: payment.minutes,
           age: payment.age,
@@ -113,10 +161,9 @@ function fixture(
   reason: string,
   owner: string,
   passing: number,
-  extra: Partial<FixtureGoal> = {},
+  extra: Partial<FixtureGoal> & Pick<FixtureGoal, "ownerId" | "id">,
 ): FixtureGoal {
   return {
-    id: key,
     key,
     title,
     reason,
@@ -145,6 +192,8 @@ const finished = [
     reader,
     3,
     {
+      id: "gid-crew-launch-checklist",
+      ownerId: "elena",
       finished: "Achieved",
       due: "Nov 19",
       finishedOn: "2026-11-19",
@@ -157,6 +206,8 @@ const finished = [
     "Priya Nair",
     1,
     {
+      id: "gid-crew-print-kit",
+      ownerId: "priya",
       finished: "Dropped",
       due: "Nov 29",
       finishedOn: "2026-11-21",
@@ -170,6 +221,8 @@ const newGoal = fixture(
   reader,
   0,
   {
+    id: "gid-crew-customer-questions",
+    ownerId: "elena",
     due: "Dec 12",
     budget: 400,
     prompt: {
@@ -187,9 +240,12 @@ const passedTo = fixture(
   reader,
   1,
   {
+    id: "gid-crew-buyer-follow-up",
+    ownerId: "elena",
     health: "On track",
     due: "Dec 11",
     agent: "Quill",
+    agentId: "quill",
   },
 );
 const standing = fixture(
@@ -199,8 +255,11 @@ const standing = fixture(
   "Miles Carter",
   3,
   {
+    id: "gid-crew-answer-within-day",
+    ownerId: "miles",
     health: "On track",
     agent: "Lark",
+    agentId: "lark",
     period: "week",
     periodEnds: "2026-11-29",
     periods: [1, 2, 3, 4, 5, 6, 7, 8, 9].map((week) => ({
@@ -218,9 +277,12 @@ const healthExamples = [
     "Priya Nair",
     1,
     {
+      id: "gid-crew-partner-materials",
+      ownerId: "priya",
       health: "Off track",
       due: "Nov 22",
       agent: "Quill",
+      agentId: "quill",
     },
   ),
   fixture(
@@ -230,19 +292,23 @@ const healthExamples = [
     reader,
     1,
     {
+      id: "gid-crew-support-coverage",
+      ownerId: "elena",
       health: "Update missing",
       due: "Dec 6",
       agent: "Lark",
+      agentId: "lark",
     },
   ),
   newGoal,
 ];
 
 const proposalGoals: readonly FixtureGoal[] = crewProposals.map((proposal) => ({
-  id: proposal.key,
+  id: proposal.id,
   key: proposal.key,
   title: proposal.title,
   owner: proposal.owner,
+  ownerId: proposal.ownerId,
   health: "Proposed",
   reason: `Proposed by ${proposal.asker} for ${proposal.owner.split(" ")[0] ?? proposal.owner} · ${proposal.age}`,
   due: proposal.due?.date,
@@ -262,9 +328,12 @@ const proposalGoals: readonly FixtureGoal[] = crewProposals.map((proposal) => ({
     id: proposal.requestId,
     spaceId: "crew",
     goalKey: proposal.key,
+    goalId: proposal.id,
     kind: "proposal",
     asker: proposal.asker,
+    askerId: proposal.askerId,
     decider: proposal.owner,
+    deciderId: proposal.ownerId,
     question: proposal.question,
     minutes: proposal.minutes,
     age: proposal.age,
@@ -280,16 +349,21 @@ function waitingExamples(webinar: FixtureGoal): FixtureGoal[] {
       reader,
       1,
       {
+        id: "gid-crew-partner-training",
+        ownerId: "elena",
         health: "On track",
         due: "Dec 18",
         agent: "Lark",
+        agentId: "lark",
         request: {
           id: "R-52",
           spaceId: "crew",
           goalKey: "G-12",
           kind: "change",
           asker: "Lark",
+          askerId: "lark",
           decider: reader,
+          deciderId: world.me.personal,
           question: "Approve the new partner-training deadline?",
           terms: "Due Dec 18 → Dec 21",
           minutes: 180,
@@ -304,16 +378,21 @@ function waitingExamples(webinar: FixtureGoal): FixtureGoal[] {
       reader,
       3,
       {
+        id: "gid-crew-partner-handout",
+        ownerId: "elena",
         health: "On track",
         due: "Dec 2",
         agent: "Lark",
+        agentId: "lark",
         request: {
           id: "R-53",
           spaceId: "crew",
           goalKey: "G-17",
           kind: "confirm",
           asker: "Lark",
+          askerId: "lark",
           decider: reader,
+          deciderId: world.me.personal,
           question: "Can you confirm Review the partner handout is achieved?",
           minutes: 90,
           age: "1 h",
@@ -327,16 +406,21 @@ function waitingExamples(webinar: FixtureGoal): FixtureGoal[] {
       "Priya Nair",
       1,
       {
+        id: "gid-crew-launch-dry-run",
+        ownerId: "priya",
         health: "Blocked goal",
         due: "Nov 29",
         agent: "Quill",
+        agentId: "quill",
         request: {
           id: "R-54",
           spaceId: "crew",
           goalKey: "G-18",
           kind: "blocked",
           asker: "Quill",
+          askerId: "quill",
           decider: "Priya Nair",
+          deciderId: "priya",
           question:
             "I need the staging login before I can run the launch dry run.",
           minutes: 1440,
@@ -354,7 +438,9 @@ function waitingExamples(webinar: FixtureGoal): FixtureGoal[] {
         goalKey: webinar.key,
         kind: "offer",
         asker: "Miles Carter",
+        askerId: "miles",
         decider: reader,
+        deciderId: world.me.personal,
         question: "Miles asks you to own Crew launch webinar",
         minutes: 240,
         age: "4 h",
@@ -370,8 +456,9 @@ function worldGoal(source: (typeof world.goals)[number]): FixtureGoal {
     on: "On track",
     achieved: undefined,
   } as const;
+  const meta = requireWorldGoalMeta(source.space, source.key);
   return {
-    id: source.key,
+    id: meta.id,
     key: source.key,
     title: source.name,
     reason: ("reason" in source ? source.reason : undefined) ?? source.name,
@@ -379,7 +466,9 @@ function worldGoal(source: (typeof world.goals)[number]): FixtureGoal {
     finished: source.state === "achieved" ? "Achieved" : undefined,
     finishedOn: "achievedOn" in source ? source.achievedOn : undefined,
     owner: source.owner,
+    ownerId: meta.ownerId,
     agent: source.agent,
+    agentId: meta.agentId,
     due: source.due,
     spend: source.budget?.used,
     budget: source.budget?.cap,
@@ -414,11 +503,16 @@ function listFixtures(worst: boolean, state: string, spaceId: string) {
           request: storyGoalConfirmation,
           checks: goal.checks.map((check) => {
             const checked = preview.checks.find(({ key }) => key === check.id);
+            const firstEvidence = checked?.evidence[0];
             return checked
               ? {
                   ...check,
                   state: "passed",
                   summary: checked.state_line,
+                  finding: firstEvidence?.label ?? check.finding,
+                  proof: firstEvidence?.url
+                    ? { label: firstEvidence.label, href: firstEvidence.url }
+                    : check.proof,
                   by: { kind: "text", text: checked.source },
                 }
               : check;
@@ -475,7 +569,14 @@ function listFixtures(worst: boolean, state: string, spaceId: string) {
         "Launch evidence received Nov 24",
         "María Alejandra von Überlingen-Fernández · Александра",
         1,
-        { health: "On track", agent: "Harbor", due: "Dec 19" },
+        {
+          id: `gid-worst-${String(index + 1)}`,
+          health: "On track",
+          agent: "Harbor",
+          agentId: "harbor",
+          ownerId: `worst-owner-${String(index + 1)}`,
+          due: "Dec 19",
+        },
       ),
     ),
   ];
@@ -490,9 +591,10 @@ export function listGoalFixtures(
   canWrite: boolean,
   spaceId = "crew",
   currentReader = reader,
+  currentReaderId?: string,
 ): GoalListGoal[] {
   return listFixtures(state === "worst-case", state, spaceId).map((goal) =>
-    projectGoalFixture(goal, canWrite, spaceId, currentReader),
+    projectGoalFixture(goal, canWrite, spaceId, currentReader, currentReaderId),
   );
 }
 
@@ -502,18 +604,24 @@ function projectGoalFixture(
   canWrite: boolean,
   spaceId: string,
   currentReader: string,
+  currentReaderId?: string,
 ): GoalListGoal {
-  const worker = goal.agent && agent(goal.agent);
+  const worker = goal.agentId
+    ? world.agents.find(({ id }) => id === goal.agentId)
+    : undefined;
+  const readerId = currentReaderId;
   return {
     ...goal,
+    id: goal.id,
     reason:
       goal.request?.kind === "proposal" &&
-      goal.request.decider === currentReader
+      readerId &&
+      goal.request.deciderId === readerId
         ? `Proposed by ${goal.request.asker} for you · ${goal.request.age}`
         : goal.reason,
     href: goalAddress(spaceId, goal.key),
     spaceId,
-    ownerId: person(goal.owner)?.id ?? goal.owner,
+    ownerId: goal.ownerId,
     checks: goal.checks.map((check) => ({
       ...check,
       state: goal.health === "Proposed" ? "proposed" : check.state,
@@ -532,9 +640,28 @@ function projectGoalFixture(
       ...goal.request,
       spaceId,
       goalKey: goal.key,
-      mayDecide: canWrite && goal.request.decider === currentReader,
+      goalId: goal.id,
+      mayDecide:
+        canWrite &&
+        Boolean(
+          readerId &&
+          goal.request.deciderId &&
+          goal.request.deciderId === readerId,
+        ),
     },
   };
+}
+
+export function reservedGoalKeys(spaceId: string) {
+  const keys = new Set(
+    world.goals.filter(({ space }) => space === spaceId).map(({ key }) => key),
+  );
+  if (spaceId === "crew") {
+    keys.add(tokenFindingGoal.key);
+    keys.add(notInForceGoal.key);
+    for (const proposal of proposalGoals) keys.add(proposal.key);
+  }
+  return keys;
 }
 
 export function addressedGoal(
@@ -543,14 +670,19 @@ export function addressedGoal(
   mayCheck: boolean,
   currentReader: string,
   state = "default",
+  currentReaderId?: string,
 ): GoalListGoal | undefined {
   const route = matchRoute(new URL(href, sampleBases.web).pathname);
   if (route?.id !== "goal" || route.params.namespace !== world.org.slug) return;
   const { space, key } = route.params;
   if (!space || !key) return undefined;
-  const listed = listGoalFixtures(state, mayCheck, space, currentReader).find(
-    (item) => item.key === key,
-  );
+  const listed = listGoalFixtures(
+    state,
+    mayCheck,
+    space,
+    currentReader,
+    currentReaderId,
+  ).find((item) => item.key === key);
   if (listed) return listed;
   if (space === "crew") {
     const fixture = [tokenFindingGoal, notInForceGoal, ...proposalGoals].find(
@@ -563,6 +695,7 @@ export function addressedGoal(
         mayCheck,
         space,
         currentReader,
+        currentReaderId,
       );
   }
   const source = world.goals.find(
@@ -574,6 +707,7 @@ export function addressedGoal(
     mayCheck,
     space,
     currentReader,
+    currentReaderId,
   );
   return {
     ...goal,

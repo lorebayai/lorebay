@@ -23,7 +23,7 @@ use uuid::Uuid;
 use crate::delivery::{TEST_ADDRESS, delivery_when, email_consumer, queue_mail};
 use crate::digest::{add_member, run_digest, seed_schedule};
 use crate::helpers::{
-    AT, CapturingNotifier, TestClock, TestDatabase, append_with_facts, in_english, moment,
+    AT, CapturingNotifier, TestClock, TestDatabase, append_with_facts, in_english, moment, named,
     render_context, run_worker, seed_directory, seed_tenant_people, with_database, without_bdi,
     worded, worker_settings,
 };
@@ -146,7 +146,7 @@ fn added_notice_is_raised_only_when_someone_else_adds_person() -> Result<()> {
         .context("No type claims person.added [1]")?;
     let fields = notice.handler.fields(&event).context("Sam added someone")?;
     let mut context = render_context()?;
-    context.names = BTreeMap::from([(tenant, "Acme".into()), (sam, "Sam".into())]);
+    context.names = BTreeMap::from([(tenant, named("Acme")), (sam, named("Sam"))]);
     let text = registry
         .render(&notice.key, &fields, &context)
         .context("the addition renders")?;
@@ -184,7 +184,7 @@ fn tenancy_removal_renders_when_names_disappear() -> Result<()> {
     assert_eq!(fields.0.get("left"), Some(&json!(false)));
 
     let mut context = render_context()?;
-    context.names.insert(actor, "Sam".into());
+    context.names.insert(actor, named("Sam"));
     assert_eq!(
         registry
             .render(&notice.key, &fields, &context)
@@ -192,7 +192,7 @@ fn tenancy_removal_renders_when_names_disappear() -> Result<()> {
         Some(text("You were removed from an org you were in by Sam"))
     );
     context.names.clear();
-    context.names.insert(tenant, "Cartography".into());
+    context.names.insert(tenant, named("Cartography"));
     assert_eq!(
         registry
             .render(&notice.key, &fields, &context)
@@ -373,7 +373,7 @@ fn deleted_org(
     directory.current.insert((ACCOUNT, event.id), gone.clone());
     directory.current_digest.insert((ACCOUNT, event.id), gone);
     let namespace = NotificationFacts::builder()
-        .names(BTreeMap::from([(personal.0, "Lark".to_owned())]))
+        .names(BTreeMap::from([(personal.0, named("Lark"))]))
         .build();
     directory
         .digest_scopes

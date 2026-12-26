@@ -148,7 +148,8 @@ import {
   type TaskLiveState,
 } from "./task-live";
 import { addressedGoalLive, goalConfirmationRecord } from "./goal-live";
-import { goalWithRecordAction } from "./goal-findings";
+import type { GoalListGoal } from "../views/spaces/goals/goals-list/goals-list-model";
+import { goalForReader, goalWithRecordAction } from "./goal-findings";
 import type { StoryOutcome } from "./story-session";
 import { rosterSample, agentTask, crewAgentMembers } from "./people";
 import { startLayout } from "./home";
@@ -936,6 +937,7 @@ export function writeSpaceAnswer(
           request,
           inherited?.viewer.name ?? spaceStoryViewer(state).name,
           true,
+          inherited?.access.id,
         )
       : undefined;
   const basis = goal && goalConfirmationRecord(goal);
@@ -1043,6 +1045,7 @@ export function writeSpaceAnswer(
             requestId: basis.request.id,
           },
           reader.name,
+          access.id,
         )
       : goalWithRecordAction(
           goal,
@@ -1052,6 +1055,7 @@ export function writeSpaceAnswer(
             requestId: basis.request.id,
           },
           reader.name,
+          access.id,
         );
   if (
     changed === goal ||
@@ -1066,13 +1070,16 @@ export function writeSpaceAnswer(
   };
   if (!session.settleRequest(requestOutcomeKey(request), outcome))
     return refused;
-  members.findings.change(goal, () => changed);
+  members.findings.change(goal, () => ({
+    ...changed,
+    settledConfirmationId: basis.request.id,
+  }));
   return { kind: "settled", outcome };
 }
 
 function requestOutcomeKey(request: Request) {
   return (
-    (request.target.href ?? request.target.spaceId) +
+    (request.target.goalId ?? request.target.href ?? request.target.spaceId) +
     "#request-" +
     (request.targetRequestId ?? request.id)
   );
@@ -1083,6 +1090,7 @@ function currentConfirmationGoal(
   request: Request,
   reader: string,
   writable: boolean,
+  readerId?: string,
 ) {
   const { target } = request;
   if (target.section !== "goals" || !target.href || !target.objectKey) return;
@@ -1100,17 +1108,24 @@ function currentConfirmationGoal(
     writable,
     reader,
     session.populationScene === "goal-achieved" ? "goal-achieved" : undefined,
+    readerId,
   );
   const current = members.findings.readCurrent(
     source,
-    routePath("space", { namespace: world.org.slug, space: target.spaceId }),
+    target.spaceId,
     target.objectKey,
   );
-  if (current?.href === target.href)
+  if (
+    current &&
+    (target.goalId
+      ? current.id === target.goalId
+      : current.href === target.href)
+  )
     return goalAfterMemberChange(
       { ...current, mayCheck: writable },
       members.read(),
       reader,
+      readerId,
     );
 }
 
@@ -1965,6 +1980,63 @@ function worldSpaceTasks(
     .map((task) => projectSpaceTask(session, task, reader, effects));
 }
 
+function confirmationInventoryRequest(
+  template: Request,
+  goal: GoalListGoal,
+  basis: NonNullable<ReturnType<typeof goalConfirmationRecord>>,
+): Request {
+  const { preview } = basis;
+  const passed = preview.checks.filter(
+    ({ state }) => state === "passed",
+  ).length;
+  return {
+    ...template,
+    id: basis.request.id,
+    targetRequestId: basis.request.id,
+    submittedVersion: basis.revision,
+    age: basis.request.age,
+    minutes: basis.request.minutes,
+    question: basis.request.question,
+    asker: basis.request.asker,
+    askerId: basis.request.askerId,
+    target: {
+      ...template.target,
+      spaceId: goal.spaceId,
+      section: "goals",
+      objectKey: goal.key,
+      goalId: goal.id,
+      href: goal.href,
+      title: goal.title,
+    },
+    assignedTo: basis.request.decider,
+    goalFact: {
+      owner: goal.owner,
+      passed,
+      total: preview.checks.length,
+      due: goal.due ?? template.goalFact?.due ?? "",
+    },
+    achievement: {
+      checks: preview.checks.map((row) => ({
+        key: row.key,
+        text: row.wording.parts
+          .map((part) => ("quoted" in part ? part.quoted : part.inferred))
+          .join(""),
+        by: row.source,
+        when: row.state_line,
+        proof: row.evidence.map(({ label }) => label).join(" · "),
+        spaceId: goal.spaceId,
+        href: row.evidence[0]?.url ?? undefined,
+        claim:
+          row.state === "claimed_pass"
+            ? `${row.source} says it passes · ${row.state_line}`
+            : undefined,
+      })),
+      effect: preview.effects.join(" · "),
+      spend: preview.spend.join(" · "),
+    },
+  };
+}
+
 function currentRequest(
   session: StorySession,
 
@@ -1977,18 +2049,19 @@ function currentRequest(
     savedSpaceRequest(session, request)
   )
     return request;
-  const goal = currentConfirmationGoal(session, request, world.me.name, false);
+  const goal = currentConfirmationGoal(
+    session,
+    request,
+    world.me.name,
+    false,
+    "elena",
+  );
   if (!goal || goal.finished) return;
   if (request.goalAction === "confirm") {
     const basis = goalConfirmationRecord(goal);
     if (!basis || basis.request.id !== (request.targetRequestId ?? request.id))
       return;
-    return {
-      ...request,
-      submittedVersion: basis.revision,
-      target: { ...target, title: goal.title },
-      assignedTo: basis.request.decider,
-    };
+    return confirmationInventoryRequest(request, goal, basis);
   }
   if (
     request.kind === "Question" &&
@@ -2007,12 +2080,49 @@ function sessionRequestInventory(session: StorySession) {
   const rooms = world.spaces.map(({ id }) => id);
   if (session.partnerMembers.state) rooms.push(partnerSpace.id);
   const tasks = rooms.flatMap((space) => roomTaskRecords(session, space));
-  return requestInventory(tasks, session.populationScene).flatMap(
-    ({ request, queueId }) => {
-      const record = currentRequest(session, request);
-      return record ? [{ request: record, queueId }] : [];
-    },
-  );
+  const raw = requestInventory(tasks, session.populationScene);
+  const items = raw.flatMap(({ request, queueId }) => {
+    const record = currentRequest(session, request);
+    return record ? [{ request: record, queueId }] : [];
+  });
+  const template = raw.find(({ request }) => request.goalAction === "confirm");
+  if (template) {
+    const seenIds = new Set(
+      items.map(({ request }) => request.targetRequestId ?? request.id),
+    );
+    const addConfirmation = (goal: GoalListGoal) => {
+      const basis = !goal.finished ? goalConfirmationRecord(goal) : undefined;
+      if (!basis || seenIds.has(basis.request.id)) return;
+      const replacement = confirmationInventoryRequest(
+        template.request,
+        goal,
+        basis,
+      );
+      if (savedSpaceRequest(session, replacement)) return;
+      seenIds.add(basis.request.id);
+      items.push({ request: replacement, queueId: replacement.id });
+    };
+    const researchGoal = currentConfirmationGoal(
+      session,
+      template.request,
+      world.me.name,
+      false,
+      "elena",
+    );
+    if (researchGoal) addConfirmation(researchGoal);
+    for (const space of rooms) {
+      const members = membersOf(session, space);
+      const collection = members.findings.collection(space);
+      for (const item of collection?.goals ?? []) {
+        const current = members.findings.read(item);
+        if (current) addConfirmation(current);
+      }
+      for (const item of members.findings.savedGoals(space)) {
+        addConfirmation(item);
+      }
+    }
+  }
+  return items;
 }
 
 export function spaceWaitingRequests(
@@ -3164,10 +3274,10 @@ function SpaceStoryRouteBody({
         })
       : undefined;
   const goalSource =
-    goalHref && canOpenSpace(space)
+    goalHref && goalRoute?.params.key && canOpenSpace(space)
       ? (scopeMembers.findings
-          .collection(routePath("space", { namespace: world.org.slug, space }))
-          ?.goals.find(({ href }) => href === goalHref) ??
+          .collection(space)
+          ?.goals.find(({ key }) => key === goalRoute.params.key) ??
         addressedGoal(
           goalHref,
           writable,
@@ -3175,15 +3285,34 @@ function SpaceStoryRouteBody({
           session.populationScene === "goal-achieved"
             ? "goal-achieved"
             : undefined,
+          access.id,
         ))
       : undefined;
+  const savedGoal = linked.read(goalSource);
   const projectedGoal =
-    goalSource && goalAfterMemberChange(goalSource, memberEffects, reader.name);
-  const goal = linked.read(
+    savedGoal &&
+    goalAfterMemberChange(savedGoal, memberEffects, reader.name, access.id);
+  const storedGoal =
     projectedGoal && space === "crew"
       ? goalWithCrewPayment(projectedGoal, access, memberEffects?.crewRequests)
-      : projectedGoal,
-  );
+      : projectedGoal;
+  const goal =
+    storedGoal &&
+    goalForReader(
+      {
+        ...storedGoal,
+        mayCheck: writable,
+        checks: storedGoal.checks.map((check) => ({
+          ...check,
+          canCheck:
+            writable &&
+            !storedGoal.finished &&
+            storedGoal.health !== "Proposed" &&
+            check.canCheck !== false,
+        })),
+      },
+      access.id,
+    );
   const catalog = currentFileRecords(session);
   const roomTasks = knownSpace ? roomTaskRecords(session, space, reader) : [];
   const task = spaceTaskAt(canonicalAddress, reader, catalog, roomTasks);
@@ -3276,15 +3405,17 @@ function SpaceStoryRouteBody({
     addressedRequest,
   );
   const anchor = url.hash.slice(1);
+  const settledConfirmId =
+    goal?.settledConfirmationId ?? projectedGoal?.request?.id;
   const confirmationReceipt =
-    projectedGoal?.request &&
-    session.requestOutcome(
-      projectedGoal.href + "#request-" + projectedGoal.request.id,
-    );
+    settledConfirmId &&
+    goal &&
+    (session.requestOutcome(goal.id + "#request-" + settledConfirmId) ??
+      session.requestOutcome(goal.href + "#request-" + settledConfirmId));
   const acceptedGoal =
     confirmationReceipt &&
-    (goal?.finished === "Achieved" ||
-      (!goal?.request && goal?.reason.startsWith("Not yet · ")))
+    (goal.finished === "Achieved" ||
+      (!goal.request && Boolean(goal.deferredReason)))
       ? confirmationReceipt.confirmation?.goal
       : undefined;
   const liveGoal = acceptedGoal ?? goal;
@@ -4174,12 +4305,14 @@ function SpaceStoryRouteBody({
               );
             },
             goalOwnershipCandidates(scopeMembers, access),
+            access.id,
           )}
         >
           <Goal
             key={href}
             state="active"
             record={goal}
+            recordAccess={access}
             ownership={goalOwnershipOffer(scopeMembers, access, goal)}
             phone={phone}
 
@@ -4206,7 +4339,7 @@ function SpaceStoryRouteBody({
             }}
             onExit={searchVisit ? undefined : onBack}
             onCheckRecorded={(check) => {
-              linked.save(goal.href, check);
+              if (writable) linked.save(goal, check, access.id);
             }}
             onRecordLink={(next) => {
               navigate(next);

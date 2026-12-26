@@ -2,8 +2,8 @@
 
 import { routePath } from "../routes";
 
-const resumePrefix = "lorebay:fresh-resume:";
-const resumeMaxAgeMs = 10 * 60 * 1000;
+export const resumePrefix = "lorebay:fresh-resume:";
+export const resumeMaxAgeMs = 10 * 60 * 1000;
 
 export type ResumeEntryBase = {
   readonly action: string;

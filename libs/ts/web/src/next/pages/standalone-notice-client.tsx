@@ -1,6 +1,6 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 
 import { SignOutGuard } from "../../shell/sign-out-guard";
 import { useSignOutRedirect } from "../../shell/sign-out-signal";
@@ -9,13 +9,26 @@ export function StandaloneNoticeClient({
   webBase,
   reader,
   returnPath,
+  reloadOnRestore = false,
   children,
 }: {
   webBase: string;
   reader?: string;
   returnPath: string;
+  reloadOnRestore?: boolean;
   children: ReactNode;
 }) {
   const signOut = useSignOutRedirect(webBase, { reader, returnPath });
+  useEffect(() => {
+    if (!reloadOnRestore) return;
+    // Registered above Activity so bfcache restores still fire after pagehide cleanup.
+    const restored = (event: PageTransitionEvent) => {
+      if (event.persisted) window.location.reload();
+    };
+    window.addEventListener("pageshow", restored);
+    return () => {
+      window.removeEventListener("pageshow", restored);
+    };
+  }, [reloadOnRestore]);
   return <SignOutGuard state={signOut}>{children}</SignOutGuard>;
 }

@@ -1,5 +1,8 @@
 "use client";
 
+import { useFormats } from "@lorebay/ui/format";
+import { LtrValue } from "@lorebay/ui/ltr-value";
+import type { Translate } from "@lorebay/ui/messages";
 import { matchesFoldedText } from "@lorebay/ui/format";
 import { useTranslations } from "#translator";
 import {
@@ -76,15 +79,19 @@ import {
   isWaitingOnReader,
   oldestWait,
   singleQueueReviews,
-  statusWord,
+  localizedStatus,
   TaskAgent,
   TaskMark,
   taskTone,
   spokenAgent,
+  taskFirstName,
+  taskQuietWords,
+  taskStatusLabel,
 } from "./task-appearance";
+import { localizedPeopleFind } from "./people-find";
 import { ReviewTaskFold, TaskFold } from "./task-fold";
 import {
-  groupNames,
+  groupLabel,
   order,
   subtaskRows,
   type Task,
@@ -193,6 +200,7 @@ function TasksViewSwitch({
   map: boolean;
   onMode: (mode: TasksMode) => void;
 }) {
+  const t = useTranslations();
   const indicator = useRef<HTMLSpanElement>(null);
   const [pointerRequest, setPointerRequest] = useState<{
     from: TasksMode;
@@ -217,7 +225,7 @@ function TasksViewSwitch({
       data-phone={phone || undefined}
       data-slide={slide || undefined}
       size="page-action"
-      aria-label="Task view"
+      aria-label={t("web.tasks.list.view")}
       value={mode}
       onValueChange={(value, details) => {
         if (
@@ -237,11 +245,19 @@ function TasksViewSwitch({
         ref={indicator}
         className={css.viewIndicator}
       />
-      <SegmentedControlItem value="list">List</SegmentedControlItem>
+      <SegmentedControlItem value="list">
+        {t("web.tasks.list.list")}
+      </SegmentedControlItem>
       {board && (
-        <SegmentedControlItem value="board">Board</SegmentedControlItem>
+        <SegmentedControlItem value="board">
+          {t("web.tasks.list.board")}
+        </SegmentedControlItem>
       )}
-      {map && <SegmentedControlItem value="map">Map</SegmentedControlItem>}
+      {map && (
+        <SegmentedControlItem value="map">
+          {t("web.tasks.list.map")}
+        </SegmentedControlItem>
+      )}
     </SegmentedControl>
   );
 }
@@ -261,6 +277,7 @@ function TaskPromptAction({
   size?: "page-action" | "touch" | "lg";
   render?: (action: ReactNode, fallback: ReactNode) => ReactNode;
 }) {
+  const t = useTranslations();
   const variant = primary ? "primary" : "secondary";
   const copy = prompt?.kind === "copy" ? prompt : undefined;
   return (
@@ -273,11 +290,11 @@ function TaskPromptAction({
       otherAction={
         prompt?.kind === "connect" && (
           <Button size={size} variant={variant} onClick={prompt.onOpen}>
-            Connect your tool
+            {t("web.tasks.list.connect")}
           </Button>
         )
       }
-      fallbackLabel="Task prompt to copy by hand"
+      fallbackLabel={t("web.tasks.list.copyFallback")}
       fallbackClassName={render ? css.headerFallback : css.promptFallback}
       render={render}
     />
@@ -299,25 +316,25 @@ export function TaskPromptDock({
 }
 
 const filterNames = {
-  agent: "Agent",
-  sponsor: "For",
-  goal: "Goal",
-  review: "Review",
-  group: "Task group",
-  status: "State",
-  vendor: "Tool",
-  origin: "Started by",
-  quiet: "Quiet",
-  blocked: "Blocked by a task",
-  incomplete: "Record incomplete",
-  age: "Age",
+  agent: "web.tasks.list.filterAgent",
+  sponsor: "web.tasks.list.filterSponsor",
+  goal: "web.tasks.list.filterGoal",
+  review: "web.tasks.list.filterReview",
+  group: "web.tasks.list.filterGroup",
+  status: "web.tasks.list.filterStatus",
+  vendor: "web.tasks.list.filterVendor",
+  origin: "web.tasks.list.filterOrigin",
+  quiet: "web.tasks.list.filterQuiet",
+  blocked: "web.tasks.list.filterBlocked",
+  incomplete: "web.tasks.list.filterIncomplete",
+  age: "web.tasks.list.filterAge",
 } as const;
 type FilterKey = keyof typeof filterNames;
 const filterKeys = Object.keys(filterNames) as FilterKey[];
-const taskSorts = [
-  { value: "priority", label: "Priority order" },
-  { value: "newest", label: "Newest first" },
-  { value: "oldest", label: "Oldest first" },
+const taskSorts = (t: Translate) => [
+  { value: "priority", label: t("web.tasks.list.priority") },
+  { value: "newest", label: t("web.tasks.list.newest") },
+  { value: "oldest", label: t("web.tasks.list.oldest") },
 ];
 // The most rows a group shows at once; past it the list needs search and counts.
 const pageRows = 20;
@@ -333,9 +350,9 @@ function PresetMenu({
 }) {
   const t = useTranslations();
   const presets = [
-    { value: "active", label: t("web.tasks.active") },
-    { value: "done", label: groupNames.done },
-    { value: "canceled", label: groupNames.canceled },
+    { value: "active", label: t("web.tasks.list.active") },
+    { value: "done", label: groupLabel(t, "done") },
+    { value: "canceled", label: groupLabel(t, "canceled") },
   ];
   return (
     <Menu presentation={phone ? "sheet" : "popover"}>
@@ -353,7 +370,7 @@ function PresetMenu({
             ?.label
         }
       </MenuTrigger>
-      <MenuContent aria-label={t("web.tasks.tasksShown")}>
+      <MenuContent aria-label={t("web.tasks.list.tasksShown")}>
         <MenuRadioGroup
           value={value ?? ""}
           onValueChange={(next) => {
@@ -375,6 +392,10 @@ function PresetMenu({
   );
 }
 
+export function taskFilterLabel(t: Translate, key: FilterKey) {
+  return t(filterNames[key]);
+}
+
 function filterValue(task: Task, key: FilterKey) {
   switch (key) {
     case "agent":
@@ -382,33 +403,84 @@ function filterValue(task: Task, key: FilterKey) {
     case "sponsor":
       return task.sponsor;
     case "goal":
-      return task.goal ?? task.goalLabel ?? "Unfiled";
+      return task.goal ?? task.goalLabel ?? "unfiled";
     case "review":
       return ["to review", "returned", "accepted", "declined"].includes(
         task.status,
       )
-        ? statusWord(task)
+        ? task.status
         : undefined;
     case "group":
-      return groupNames[task.group];
-    case "status":
-      return statusWord(task);
+      return task.group;
+    case "status": {
+      const recipient = task.waiterId ?? task.waiter;
+      return task.status === "waiting" && recipient
+        ? `waiting:${recipient}`
+        : task.status;
+    }
     case "vendor":
       return task.agentInfo?.harness;
     case "origin":
       return task.origin;
     case "quiet":
-      return task.status === "quiet" ? "Quiet" : undefined;
+      return task.status === "quiet" ? "quiet" : undefined;
     case "blocked":
-      return task.blocker ? "Blocked by a task" : undefined;
+      return task.blocker ? "blocked" : undefined;
     case "incomplete":
-      return task.incomplete ? "Record incomplete" : undefined;
+      return task.incomplete ? "incomplete" : undefined;
     case "age":
       return task.age;
   }
 }
+function filterOptionLabel(t: Translate, key: FilterKey, task: Task) {
+  switch (key) {
+    case "goal":
+      return (
+        task.goalLabel ??
+        (filterValue(task, key) === "unfiled"
+          ? t("web.tasks.list.unfiled")
+          : undefined)
+      );
+    case "group":
+      return groupLabel(t, task.group);
+    case "status":
+    case "review":
+      return task.status === "waiting" && task.waiter
+        ? t("web.tasks.appearance.waitingFor", {
+            name: `\u2068${task.waiter}\u2069`,
+          })
+        : taskStatusLabel(t, task.status);
+    case "origin":
+      return t("web.tasks.list.origin", { origin: task.origin ?? "" });
+    case "quiet":
+    case "blocked":
+    case "incomplete":
+      return taskFilterLabel(t, key);
+    default:
+      return undefined;
+  }
+}
+
+function filterExamples(tasks: readonly Task[], key: FilterKey) {
+  const examples = new Map<string, Task>();
+  for (const task of tasks) {
+    const value = filterValue(task, key);
+    const previous = value ? examples.get(value) : undefined;
+    if (
+      value &&
+      (!previous ||
+        (key === "goal" &&
+          goalFilterKey(task) === value &&
+          goalFilterKey(previous) !== value))
+    ) {
+      examples.set(value, task);
+    }
+  }
+  return examples;
+}
+
 function goalFilterKey({ goal, goalLabel }: Task) {
-  return goal ?? (goalLabel ? undefined : "Unfiled");
+  return goal ?? (goalLabel ? undefined : "unfiled");
 }
 
 function goalFilterKeys(tasks: readonly Task[]) {
@@ -436,11 +508,13 @@ function matches(
       const actual = filterValue(task, key);
       return (
         !values?.length ||
-        values.some((value) =>
-          key === "goal" && goalKeys.has(value)
-            ? value === goalFilterKey(task)
-            : value === actual || (key === "goal" && value === task.goalLabel),
-        )
+        values.some((value) => {
+          if (key === "goal" && goalKeys.has(value))
+            return value === goalFilterKey(task);
+          return (
+            value === actual || (key === "goal" && value === task.goalLabel)
+          );
+        })
       );
     })
   );
@@ -451,10 +525,10 @@ export function orderedTasks(
   reader: string,
   readerId?: string,
 ) {
-  const search = address.query;
+  const { filters, query: search } = address;
   const goalKeys = goalFilterKeys(tasks);
   return tasks
-    .filter((task) => matches(task, address.filters, search, goalKeys))
+    .filter((task) => matches(task, filters, search, goalKeys))
     .sort((a, b) => {
       if (address.sort === "oldest") return (b.minutes ?? 0) - (a.minutes ?? 0);
       if (address.sort === "newest")
@@ -471,13 +545,20 @@ export function orderedTasks(
       return (a.minutes ?? Infinity) - (b.minutes ?? Infinity);
     });
 }
-function rowReason(task: Task) {
+function rowReason(t: Translate, task: Task) {
   if (task.status === "returned") {
     if (task.reviewActor)
-      return `${String(task.reviewActor.split(" ")[0])} returned v${String(task.version ?? 1)} · ${task.reviewReason ?? task.reason}`;
+      return t("web.tasks.list.returned", {
+        actor: `\u2068${taskFirstName(task.reviewActor)}\u2069`,
+        version: task.version ?? 1,
+        reason: `\u2068${task.reviewReason ?? task.reason}\u2069`,
+      });
     return task.reviewReason ?? task.reason;
   }
-  if (task.status === "quiet") return task.checkpoint?.headline ?? task.reason;
+  if (task.status === "quiet") {
+    const reason = task.checkpoint?.headline ?? task.reason;
+    return reason === taskQuietWords(task) ? "" : reason;
+  }
   return task.reason;
 }
 function RecordTitle({ task }: { task: Task }) {
@@ -519,6 +600,7 @@ function PagedRows({
   failed?: boolean;
   onNext?: () => void;
 }) {
+  const t = useTranslations();
   const [request, setRequest] = useState({
     source: pageSource,
     query: queryKey,
@@ -551,7 +633,7 @@ function PagedRows({
     <>
       {rows.slice(start, end).map(row)}
       {(count > 20 || more || starts.length > 1) && (
-        <nav className={css.pager} aria-label="Task group pages">
+        <nav className={css.pager} aria-label={t("web.tasks.list.pager")}>
           <Button
             size={size}
             disabled={starts.length === 1}
@@ -560,20 +642,25 @@ function PagedRows({
               show(starts.slice(0, -1));
             }}
           >
-            Previous
+            {t("web.tasks.list.previous")}
           </Button>
           <span role="status">
             {end > start &&
-              `${String(start + 1)}–${String(end)} of ${String(count)}`}
+              t("web.tasks.list.pageRange", {
+                start: start + 1,
+                end,
+                count,
+              })}
           </span>
           <Button
+            data-testid="task-page-next"
             size={size}
             disabled={!nextLoaded && !more}
             focusableWhenDisabled
             loading={loading && !nextLoaded}
             onClick={showNext}
           >
-            Next
+            {t("web.tasks.list.next")}
           </Button>
         </nav>
       )}
@@ -581,12 +668,15 @@ function PagedRows({
         <Notice
           tone="danger"
           role="alert"
+          data-testid="task-page-failed"
           className={css.pageFailed}
           action={
-            onNext ? { label: "Try again", onClick: showNext } : undefined
+            onNext
+              ? { label: t("web.tasks.list.retry"), onClick: showNext }
+              : undefined
           }
         >
-          Couldn’t load more tasks.
+          {t("web.tasks.list.failedMore")}
         </Notice>
       )}
     </>
@@ -608,6 +698,7 @@ function PagedRows({
 }
 
 export function TasksListView(props: TasksListViewProps) {
+  const t = useTranslations();
   const frameBase = useContext(FrameWebBase);
   const base = props.webBase ?? frameBase;
   const back = sceneRouteHref(base, props, "space") ? props.onBack : undefined;
@@ -616,7 +707,7 @@ export function TasksListView(props: TasksListViewProps) {
       <AddressStateView
         state="no-access"
         phone={props.phone}
-        backLabel="Back to Spaces"
+        backLabel={t("web.tasks.list.back")}
         onBack={back}
       />
     );
@@ -677,6 +768,8 @@ function ScopedTasksList(props: TasksListViewProps) {
     onRetry,
     onBack,
   } = props;
+  const t = useTranslations();
+  const format = useFormats();
   const sidePanel = props.presentation === "side-panel";
   const boardReleased = !served && isReleased("board", navigation.released);
   const mapReleased = !served && isReleased("goal_map", navigation.released);
@@ -685,11 +778,17 @@ function ScopedTasksList(props: TasksListViewProps) {
   const mapped = mapAvailable && address.mode === "map";
   const board = !sidePanel && boardReleased && address.mode === "board";
   const viewMode = mapped ? "map" : board ? "board" : "list";
-  const title = goal ? `Tasks · ${goal.key} ${goal.title}` : "Tasks";
+  const title = goal
+    ? t("web.tasks.list.forGoal", {
+        key: `\u2066${goal.key}\u2069`,
+        title: `\u2068${goal.title}\u2069`,
+      })
+    : t("web.tasks.list.title");
   const surface = {
     className: css.page,
     "data-phone": phone || undefined,
     "data-presentation": props.presentation ?? "page",
+    "data-task-list": "",
   };
   const page = useRef<HTMLElement>(null);
   const noMatches = useRef<HTMLDivElement>(null);
@@ -705,7 +804,6 @@ function ScopedTasksList(props: TasksListViewProps) {
     intent: orderIntent,
     select: selectOrder,
   } = useNamedOrderMotion(address.sort);
-  const t = useTranslations();
   const long = order.some(
     (key) =>
       Math.max(
@@ -714,6 +812,7 @@ function ScopedTasksList(props: TasksListViewProps) {
       ) > pageRows,
   );
   const narrowed =
+    !!served?.filtered ||
     !!address.query ||
     Object.values(address.filters).some((values) => values.length > 0);
   // The controls stay once drawn, so clearing a search can't remove the field in use.
@@ -741,7 +840,7 @@ function ScopedTasksList(props: TasksListViewProps) {
       <AddressStateView
         state={state}
         phone={phone}
-        backLabel="Back to Spaces"
+        backLabel={t("web.tasks.list.back")}
         onBack={onBack}
       />
     );
@@ -751,7 +850,11 @@ function ScopedTasksList(props: TasksListViewProps) {
     return (
       <section {...surface}>
         {!sidePanel && <Header title={title} />}
-        <div role="status" aria-busy="true" aria-label="Loading tasks">
+        <div
+          role="status"
+          aria-busy="true"
+          aria-label={t("web.tasks.list.loading")}
+        >
           {[1, 2, 3].map((row) => (
             <Skeleton key={row} shape="block" />
           ))}
@@ -775,12 +878,12 @@ function ScopedTasksList(props: TasksListViewProps) {
       ? address.query
       : undefined;
   const goalKeys = goalFilterKeys(tasks);
-  const group = address.filters.group?.at(-1);
+  const group = order.find((key) => key === address.filters.group?.at(-1));
   const activeGroupShortcut =
     address.filters.group?.length === 1 ? group : undefined;
   const ordered = served
     ? group
-      ? tasks.filter((task) => groupNames[task.group] === group)
+      ? tasks.filter((task) => task.group === group)
       : tasks
     : orderedTasks(tasks, address, reader, readerId);
   const folded = ordered.filter(({ key }) => foldedResults.includes(key));
@@ -795,21 +898,17 @@ function ScopedTasksList(props: TasksListViewProps) {
     const number = Math.max(served?.counts[key] ?? 0, loaded);
     return number ? [{ key, number }] : [];
   });
-  const waiting = tasks.filter(({ group }) => group === "waiting");
+  const waitingTasks = tasks.filter(({ group }) => group === "waiting");
   const allOnReader =
-    waiting.length > 0 &&
-    waiting.length >= (served?.counts.waiting ?? 0) &&
-    waiting.every((task) => isWaitingOnReader(task, reader, readerId));
+    waitingTasks.length > 0 &&
+    waitingTasks.length >= (served?.counts.waiting ?? 0) &&
+    waitingTasks.every((task) => isWaitingOnReader(task, reader, readerId));
   const heading = (key: TaskGroup) =>
     key === "waiting" && allOnReader
-      ? t("web.tasks.waitingOnYou")
-      : groupNames[key];
+      ? t("web.tasks.list.waitingOnYou")
+      : groupLabel(t, key);
   const presetHeld =
-    group === groupNames.done
-      ? "done"
-      : group === groupNames.canceled
-        ? "canceled"
-        : undefined;
+    group === "done" ? "done" : group === "canceled" ? "canceled" : undefined;
   const paged = long || wasLong;
   const toolbar =
     sidePanel || board || paged || narrowed || wasNarrowed || !!group;
@@ -822,17 +921,16 @@ function ScopedTasksList(props: TasksListViewProps) {
       ...address,
       filters: {
         ...address.filters,
-        group: preset ? [groupNames[preset]] : [],
+        group: preset ? [preset] : [],
       },
     });
   }
   function setGroup(group: TaskGroup) {
-    const label = groupNames[group];
     onAddress({
       ...address,
       filters: {
         ...address.filters,
-        group: activeGroupShortcut === label ? [] : [label],
+        group: activeGroupShortcut === group ? [] : [group],
       },
     });
   }
@@ -859,11 +957,7 @@ function ScopedTasksList(props: TasksListViewProps) {
         {taskRecordRow(task)}
         <div className={css.subtasks}>
           <TaskFold
-            label={
-              subtasks.length === 1
-                ? "1 sub-task"
-                : `${String(subtasks.length)} sub-tasks`
-            }
+            label={t("web.tasks.list.subtasks", { count: subtasks.length })}
           >
             {subtasks.map(row)}
           </TaskFold>
@@ -872,6 +966,7 @@ function ScopedTasksList(props: TasksListViewProps) {
     );
   }
   function taskRecordRow(task: Task) {
+    const reason = rowReason(t, task);
     return (
       <Row
         key={task.key}
@@ -879,17 +974,17 @@ function ScopedTasksList(props: TasksListViewProps) {
         title={
           <>
             <RecordTitle task={task} />
-            <VisuallyHidden> {spokenAgent(task)}</VisuallyHidden>
+            <VisuallyHidden> {spokenAgent(t, task)}</VisuallyHidden>
           </>
         }
         reason={
-          <span className={css.taskReason}>
-            {keepTogether(rowReason(task))}
-          </span>
+          reason && (
+            <span className={css.taskReason}>{keepTogether(reason)}</span>
+          )
         }
         wrapReason
-        status={statusWord(task, reader, readerId)}
-        age={task.age}
+        status={localizedStatus(t, task, reader, readerId)}
+        age={taskQuietWords(task) ? undefined : task.age}
         tone={taskTone(task)}
         selected={selected?.key === task.key}
         kept={selected?.key !== task.key && keptTask === task.key}
@@ -906,36 +1001,27 @@ function ScopedTasksList(props: TasksListViewProps) {
   }
   const availablePrompt = !mapped && !unavailable ? prompt : undefined;
   const filterFields =
-    props.filterFields ??
+    props.filterFields?.map((field) =>
+      field.id === "sponsor" && field.find
+        ? { ...field, find: localizedPeopleFind(t, field.find) }
+        : field,
+    ) ??
     (!served
       ? filterKeys
           .filter((key) => key !== "goal" || !goal)
           .map((id) => ({
             id,
-            label: filterNames[id],
-            options: [
-              ...new Set(
-                tasks
-                  .map((task) => filterValue(task, id))
-                  .filter((value): value is string => !!value),
-              ),
-            ].map((value) => ({
+            label: taskFilterLabel(t, id),
+            options: Array.from(filterExamples(tasks, id), ([value, task]) => ({
               value,
-              label:
-                id === "goal"
-                  ? tasks.find(
-                      (task) =>
-                        (goalKeys.has(value)
-                          ? goalFilterKey(task)
-                          : filterValue(task, id)) === value,
-                    )?.goalLabel
-                  : undefined,
+              label: filterOptionLabel(t, id, task),
               count: tasks.filter((task) =>
                 matches(task, { [id]: [value] }, search, goalKeys),
               ).length,
             })),
           }))
       : undefined);
+  const sortOptions = taskSorts(t);
   const changesAction = !!dataChanges && (
     <div className={css.changesAction}>
       <Button
@@ -943,7 +1029,7 @@ function ScopedTasksList(props: TasksListViewProps) {
         size={phone ? "page-action" : "md"}
         onClick={onChanges}
       >
-        {dataChanges} {dataChanges === 1 ? "change" : "changes"}
+        {t("web.tasks.list.changes", { count: dataChanges })}
       </Button>
     </div>
   );
@@ -957,7 +1043,7 @@ function ScopedTasksList(props: TasksListViewProps) {
       >
         <ListToolbar
           phone={phone}
-          label="Search tasks"
+          label={t("web.tasks.list.search")}
           query={address.query}
           onQueryChange={(query) => {
             onAddress({ ...address, query });
@@ -988,9 +1074,12 @@ function ScopedTasksList(props: TasksListViewProps) {
               ? {
                   value: address.groupBy,
                   options: [
-                    { value: "status", label: "Status" },
-                    { value: "agent", label: "Agent" },
-                    { value: "goal", label: "Goal" },
+                    { value: "status", label: t("web.tasks.list.byStatus") },
+                    {
+                      value: "agent",
+                      label: t("web.tasks.list.filterAgent"),
+                    },
+                    { value: "goal", label: t("web.tasks.list.filterGoal") },
                   ],
                 }
               : undefined,
@@ -999,11 +1088,11 @@ function ScopedTasksList(props: TasksListViewProps) {
               selectOrder(sort);
               onAddress({ ...address, sort });
             },
-            sortOptions: taskSorts,
+            sortOptions,
             sortControl: board ? (
               <BoardSort
                 sort={address.sort}
-                sortOptions={taskSorts}
+                sortOptions={sortOptions}
                 groupBy={address.groupBy}
                 onSort={(sort) => {
                   onAddress({ ...address, sort });
@@ -1023,7 +1112,11 @@ function ScopedTasksList(props: TasksListViewProps) {
         {!phone && changesAction}
       </div>
       {strip && groupCounts.length > 0 && (
-        <div className={css.counts} role="group" aria-label="Task groups">
+        <div
+          className={css.counts}
+          role="group"
+          aria-label={t("web.tasks.list.groups")}
+        >
           {!board && !sidePanel && (
             <PresetMenu
               phone={phone}
@@ -1037,12 +1130,16 @@ function ScopedTasksList(props: TasksListViewProps) {
               variant="inline"
               render={<button type="button" />}
               className={css.count}
-              aria-pressed={activeGroupShortcut === groupNames[key]}
+              aria-pressed={activeGroupShortcut === key}
               onClick={() => {
                 setGroup(key);
               }}
             >
-              <strong>{number}</strong> {heading(key).toLocaleLowerCase()}
+              {t.rich("web.tasks.list.groupCount", {
+                count: number,
+                group: key === "waiting" && allOnReader ? "onYou" : key,
+                strong: (chunks) => <strong>{chunks}</strong>,
+              })}
             </Link>
           ))}
         </div>
@@ -1052,8 +1149,8 @@ function ScopedTasksList(props: TasksListViewProps) {
   const empty = (
     <div className={css.empty}>
       <PageListState
-        title="No tasks yet"
-        line="Agents add tasks as they work."
+        title={t("web.tasks.list.empty")}
+        line={t("web.tasks.list.emptyLine")}
         actionContent={
           !sidePanel && prompt?.kind === "copy" && !unavailable ? (
             <TaskPromptAction
@@ -1066,26 +1163,26 @@ function ScopedTasksList(props: TasksListViewProps) {
         }
         action={
           !sidePanel && prompt?.kind === "connect" && !unavailable
-            ? { label: "Connect your tool", onClick: prompt.onOpen }
+            ? { label: t("web.tasks.list.connect"), onClick: prompt.onOpen }
             : undefined
         }
       />
       {sample.length > 0 && (
         <div className={css.sample}>
-          <Group title="Sample">
+          <Group title={t("web.tasks.list.sample")}>
             {sample.map((task) => (
               <Row
                 key={task.key}
                 title={
                   <>
                     {task.title}
-                    <VisuallyHidden> {spokenAgent(task)}</VisuallyHidden>
+                    <VisuallyHidden> {spokenAgent(t, task)}</VisuallyHidden>
                   </>
                 }
                 leading={<TaskAgent name={task.agent} {...task.agentInfo} />}
-                reason={task.reason}
-                status={statusWord(task, reader, readerId)}
-                age={task.age}
+                reason={rowReason(t, task)}
+                status={localizedStatus(t, task, reader, readerId)}
+                age={taskQuietWords(task) ? undefined : task.age}
                 tone={taskTone(task)}
               />
             ))}
@@ -1128,7 +1225,10 @@ function ScopedTasksList(props: TasksListViewProps) {
   const [firstFolded, anotherFolded] = folded;
   const foldedGroup = firstFolded && anotherFolded && (
     <TaskFold
-      label={`${String(folded.length)} results from ${firstFolded.agent}`}
+      label={t("web.tasks.list.foldedResults", {
+        count: folded.length,
+        agent: `\u2068${firstFolded.agent}\u2069`,
+      })}
       leading={
         <TaskAgent name={firstFolded.agent} {...firstFolded.agentInfo} small />
       }
@@ -1146,8 +1246,10 @@ function ScopedTasksList(props: TasksListViewProps) {
               reason={task.reason}
               status={
                 viewedResult(task)
-                  ? "Viewed"
-                  : `View v${String(task.version ?? 1)}`
+                  ? t("web.tasks.list.viewed")
+                  : t("web.tasks.list.viewVersion", {
+                      version: task.version ?? 1,
+                    })
               }
               onOpen={() => {
                 open(task.key);
@@ -1157,8 +1259,11 @@ function ScopedTasksList(props: TasksListViewProps) {
                   <span className={css.foldTested}>
                     <CheckPipsTrack states={states} variant="compact" />
                     <bdi>
-                      {states.filter((state) => state === "passed").length} of{" "}
-                      {states.length} checked
+                      {t("web.tasks.list.checked", {
+                        passed: states.filter((state) => state === "passed")
+                          .length,
+                        total: states.length,
+                      })}
                     </bdi>
                   </span>
                 )
@@ -1181,7 +1286,7 @@ function ScopedTasksList(props: TasksListViewProps) {
               onAcceptBatch(batch);
             }}
           >
-            Accept all
+            {t("web.tasks.list.acceptAll")}
           </Button>
         </div>
       )}
@@ -1225,7 +1330,7 @@ function ScopedTasksList(props: TasksListViewProps) {
           served.onMore(key);
         }),
     };
-    const shortcutOpen = group === groupNames[key];
+    const shortcutOpen = group === key;
     const stateSelected = Boolean(
       served && address.filters.status?.includes(key),
     );
@@ -1235,7 +1340,7 @@ function ScopedTasksList(props: TasksListViewProps) {
       return (
         <TaskFold
           key={key}
-          label={`${String(count)} canceled`}
+          label={t("web.tasks.list.canceledCount", { count })}
           leading={<TaskMark task={first} />}
         >
           <RowGroup>
@@ -1254,7 +1359,7 @@ function ScopedTasksList(props: TasksListViewProps) {
       return (
         <Group
           key={key}
-          title={groupNames.done}
+          title={groupLabel(t, "done")}
           count={past ? undefined : count}
         >
           {unopened.map(row)}
@@ -1262,7 +1367,9 @@ function ScopedTasksList(props: TasksListViewProps) {
             <TaskFold
               key={defaultOpen ? "open" : "shut"}
               label={
-                past ? t("web.tasks.moreDone") : `${String(restCount)} done`
+                past
+                  ? t("web.tasks.list.moreDone")
+                  : t("web.tasks.list.doneCount", { count: restCount })
               }
               defaultOpen={defaultOpen}
             >
@@ -1275,7 +1382,7 @@ function ScopedTasksList(props: TasksListViewProps) {
           )}
           {served?.moreUnopened && (
             <Link variant="inline" href={served.moreUnopened}>
-              {t("web.tasks.moreInInbox")}
+              {t("web.tasks.list.moreInInbox")}
             </Link>
           )}
         </Group>
@@ -1299,7 +1406,15 @@ function ScopedTasksList(props: TasksListViewProps) {
           <Group key={key} title={heading(key)} count={count}>
             <RowGroup>
               <TaskFold
-                label={`${burst.agent} planned ${String(batch.length)} for ${burst.goalLabel ?? "this space"}, ${String(batch.length - toStart)} started, ${String(toStart)} to start`}
+                label={t("web.tasks.list.batch", {
+                  agent: `\u2068${burst.agent}\u2069`,
+                  count: batch.length,
+                  target: burst.goalLabel
+                    ? `\u2068${burst.goalLabel}\u2069`
+                    : t("web.tasks.list.thisSpace"),
+                  started: batch.length - toStart,
+                  remaining: toStart,
+                })}
                 leading={
                   <TaskAgent
                     name={burst.agent}
@@ -1321,7 +1436,12 @@ function ScopedTasksList(props: TasksListViewProps) {
               ? JSON.stringify([key, shortcutOpen, stateSelected, servedSearch])
               : key
           }
-          label={`${String(count)} ${key}`}
+          label={t(
+            key === "planned"
+              ? "web.tasks.list.plannedCount"
+              : "web.tasks.list.doneCount",
+            { count },
+          )}
           leading={<TaskMark task={first} />}
           defaultOpen={defaultOpen}
         >
@@ -1337,13 +1457,18 @@ function ScopedTasksList(props: TasksListViewProps) {
         (served?.more.has(key) ?? false) ||
         (total !== undefined && total > review.length);
       const foldReview =
-        !foldedGroup && (group !== groupNames.review || initialReviewExpanded);
+        !foldedGroup && (group !== "review" || initialReviewExpanded);
       return (
         <Group
           key={key}
           title={heading(key)}
           count={Math.max(total ?? 0, review.length)}
-          headingDetail={oldestWait(review, { more: hasMore, readerId })}
+          headingDetail={oldestWait(review, {
+            more: hasMore,
+            readerId,
+            t,
+            format,
+          })}
         >
           {foldedGroup}
           {foldedGroup ? (
@@ -1387,7 +1512,9 @@ function ScopedTasksList(props: TasksListViewProps) {
       title={<RecordTitle task={selected} />}
       actions={
         <>
-          <small>{selected.key}</small>
+          <small>
+            <LtrValue>{selected.key}</LtrValue>
+          </small>
           {!unavailable && renderRecordActions?.(selected)}
         </>
       }
@@ -1421,9 +1548,9 @@ function ScopedTasksList(props: TasksListViewProps) {
   const layout =
     state === "error" ? (
       <PageListState
-        title="Couldn’t load tasks"
-        line="Try again in a moment."
-        action={{ label: "Try again", onClick: onRetry }}
+        title={t("web.tasks.list.failed")}
+        line={t("web.tasks.list.tryLater")}
+        action={{ label: t("web.tasks.list.retry"), onClick: onRetry }}
         pose="error"
       />
     ) : mapped ? (
@@ -1433,7 +1560,7 @@ function ScopedTasksList(props: TasksListViewProps) {
     ) : !ordered.length ? (
       <div ref={noMatches}>
         <NoListMatches
-          message="No match"
+          message={t("web.tasks.list.noMatch")}
           onClear={() => {
             if (noMatches.current?.contains(document.activeElement))
               page.current?.focus({ preventScroll: true });
@@ -1470,7 +1597,7 @@ function ScopedTasksList(props: TasksListViewProps) {
           onAddress({
             ...address,
             mode: "list",
-            filters: { group: ["Canceled"] },
+            filters: { group: ["canceled"] },
           });
         }}
         onDecision={props.onDecision}
