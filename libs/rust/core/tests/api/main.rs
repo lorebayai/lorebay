@@ -290,6 +290,7 @@ async fn create_task_assigns_distinct_keys_when_created_concurrently() {
             TaskGroupQuery {
                 filters: filters(None),
                 group: None,
+                without_prompt: false,
             },
         )
         .await
@@ -667,6 +668,7 @@ async fn assert_keyword_finds(fixture: &helpers::Fixture, keyword: &str, expecte
         TaskGroupQuery {
             filters: filters(Some(keyword)),
             group: None,
+            without_prompt: false,
         },
     )
     .await
@@ -850,6 +852,7 @@ async fn assert_task_list_policy(fixture: &helpers::Fixture, space: &str) {
                     TaskGroupQuery {
                         filters: filters(None),
                         group: None,
+                        without_prompt: false
                     },
                 )
                 .await
@@ -3196,6 +3199,7 @@ async fn assert_to_review_survives_done_window(
         TaskGroupQuery {
             filters: filters(None),
             group: None,
+            without_prompt: false,
         },
     )
     .await
@@ -3637,6 +3641,7 @@ async fn assert_returned_survives_done_window(
     let q = TaskGroupQuery {
         filters: filters(None),
         group: None,
+        without_prompt: false,
     };
     let listed = list_task_groups(state, &fixture.person, SPACE, page(), q)
         .await
