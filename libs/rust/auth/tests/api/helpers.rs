@@ -47,8 +47,8 @@ use lorebay_core::{
 use lorebay_core::{SpaceMember, SpaceMemberError, SpaceRole};
 use lorebay_database::{Backend, Database, DatabaseOptions, HostMigrations, begin_read, migrate};
 use lorebay_http::{
-    ClientIp, DatabaseRateLimitStore, IdempotencyKey, ListenerKind, MemoryRateLimitStore,
-    ProblemSettings, RateLimitStore, apply_problems,
+    ClientIp, DEFAULT_WRITE_REPLAY, DatabaseRateLimitStore, IdempotencyKey, ListenerKind,
+    MemoryRateLimitStore, ProblemSettings, RateLimitStore, apply_problems,
 };
 use lorebay_jobs::{
     InProcessLeases, Job, JobLeases, JobRunner, PostgresLeases, ProcessRole, RunMode,
@@ -139,7 +139,8 @@ pub mod messages {
         "test-join-hold = { $line }\n\
          test-approve = Approve\n\
          test-decline = Decline\n\
-         test-invite = Invite\n",
+         test-invite = Invite\n\
+         test-join-limit = This Host limits joining.\n",
     )];
     pub static MESSAGES: Catalog = Catalog::new(FILES);
 }
@@ -293,7 +294,7 @@ impl BlobStore for JournalingBlobStore {
     fn capabilities(&self) -> BlobStoreCapabilities {
         BlobStoreCapabilities {
             conditional_writes: self.inner.capabilities().conditional_writes,
-            erasure_journal: true,
+            erasure_journal: Some(Duration::from_secs(42 * 86_400)),
         }
     }
 
@@ -1703,6 +1704,11 @@ pub(super) async fn assert_agent_ended_detail(parts: &Parts, bearer: &str) -> Re
 pub(super) async fn assert_agent_ended(parts: &Parts, bearer: &str) -> Result<()> {
     assert_agent_ended_detail(parts, bearer).await?;
     Ok(())
+}
+
+/// An `Idempotency-Key` kept the default time.
+pub(super) fn new_key() -> IdempotencyKey {
+    IdempotencyKey::mint(DEFAULT_WRITE_REPLAY)
 }
 
 pub(super) fn token(tokens: &Value) -> Result<&str> {

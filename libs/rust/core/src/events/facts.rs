@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use lorebay_storage::{ErasureCause, Scope, ScopeKind, StorageError, covering_tombstones};
@@ -17,6 +18,10 @@ use crate::entity::moment_fact_scope as fact_scope;
 
 /// The fact key of a Host's words on the `member.removed` it caused; no object has this ID.
 pub const HOST_WORDS_FACT: Uuid = Uuid::nil();
+/// A hold's `until` is the moment it counts from plus this: retention releases the facts
+/// `Settings::audit_kept` after that moment.
+// Held facts store it, so changing it moves every existing hold.
+pub const MOMENT_HOLD: Duration = Duration::from_secs(400 * 86_400);
 
 /// Maps an audit/event target kind string to its owning storage scope kind.
 pub(crate) fn target_scope_kind(kind: &str) -> ScopeKind {
@@ -157,7 +162,7 @@ pub async fn moment_facts<C: ConnectionTrait>(
     Ok(facts)
 }
 
-/// Holds a moment's facts until `until`, as long as the longest hold asked.
+/// Holds a moment's facts, as long as the longest `until` asked; see [`MOMENT_HOLD`].
 pub async fn hold_moment_facts(
     transaction: &DatabaseTransaction,
     event_id: Uuid,

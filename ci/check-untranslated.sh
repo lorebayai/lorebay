@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # A workspace build turns `untranslated` on for every crate, so only a build of one converted
 # crate alone refuses a sentence still written as a string.
-# TODO(#1413): remove with the `untranslated` feature.
+# TODO(#1791): remove with the `untranslated` feature.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

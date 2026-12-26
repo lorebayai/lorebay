@@ -49,7 +49,8 @@ use super::task_links::{
 use super::task_marks::{add_agent_marks, checkpoint_slot, read_slots, summary_slots};
 use super::task_result_sections::ResultSection;
 use super::task_results::{
-    checkpoint_results, delete_results_for_task, hydrate_task_results, result_page, snapshot_draft,
+    checkpoint_results, delete_results_for_task, filter_task_files, hydrate_task_results,
+    result_page, snapshot_draft,
 };
 use super::task_review::{TaskReviewContext, TaskReviewState, apply_task_review, used_by_name};
 use super::task_state::change_state;
@@ -3056,6 +3057,19 @@ async fn task_with(
     .await?;
     read.preview = preview;
     read.results = results;
+    filter_task_files(
+        (state, caller),
+        handle,
+        &read.space.id,
+        &mut read.files,
+        read.task.result.iter_mut().chain(
+            read.results
+                .iter_mut()
+                .flat_map(|page| &mut page.items)
+                .map(|version| &mut version.result),
+        ),
+    )
+    .await?;
     let slots = read_slots(&mut read);
     add_agent_marks(state, transaction, &caller.tenant_id, slots).await?;
     Ok(read)

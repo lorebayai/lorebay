@@ -19,6 +19,13 @@ const read = (file) => readFileSync(file, "utf8");
 const byName = (names) =>
   new RegExp(`^(next/(pages|actions)|tables|server)/(${names})`);
 const owners = [
+  [/^views\/export\//, "dataExport"],
+  [
+    byName(
+      "exports|use-export|export-client|export-page|settings-export|namespace-export|export-read",
+    ),
+    "dataExport",
+  ],
   [/^(primitives|patterns|blocks|brand|marketing)\//],
   [/^product\/widgets\/goals\/home-content\./, "homeWidgets"],
   [/^product\/widgets\/(waiting-on-people|deadlines)\//, "spaceOverview"],
@@ -57,7 +64,7 @@ const owners = [
   [byName("audit"), "audit"],
   [byName("join-tools|connect-ai"), "connectAi"],
   [byName("agent|my-agents|connector|use-agent|use-join"), "agents"],
-  [byName("space-(settings|members|exports)(?!-loading)"), "spaceManage"],
+  [byName("space-(settings|members)(?!-loading)"), "spaceManage"],
   [byName("space|unpin|join-space|namespace|notice-namespace"), "spaces"],
   [/^next\/pages\/(overview|use-setup-card)/, "spaceOverview"],
   [byName("member|people"), "people"],

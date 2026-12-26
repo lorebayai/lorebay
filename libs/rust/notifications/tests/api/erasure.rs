@@ -77,7 +77,7 @@ async fn space_purge_removes_updates_and_holds_codes() -> Result<()> {
         let kept = in_space(&base, Uuid::now_v7());
         let events = [both.clone(), first_only.clone(), kept.clone()];
         project(db, &directory, &events).await?;
-        let bus = Arc::new(InProcessLiveBus::default());
+        let bus = Arc::new(InProcessLiveBus::new(100));
         let read = update_ids(db, &accounts[..1], tenant, &[both.id]).await?;
         mark_read(&db.database, &*bus, accounts[0], &read).await?;
         let purged = update_ids(db, &accounts, tenant, &[both.id, first_only.id]).await?;
@@ -137,7 +137,7 @@ async fn space_purge_resumes_after_full_batch() -> Result<()> {
         seed_tenant_people(db, tenant, &[person(1, 1)]).await?;
         insert_updates(db, (account, tenant), space, 251).await?;
         insert_updates(db, (account, tenant), kept, 5).await?;
-        let purges = purges(Arc::new(InProcessLiveBus::default()));
+        let purges = purges(Arc::new(InProcessLiveBus::new(100)));
         let scope = Scope::builder().kind(ScopeKind::Space).id(space).build();
 
         let steps = delete_and_purge(db, &purges, scope, Some(tenant)).await?;
@@ -195,7 +195,7 @@ async fn file_purge_removes_updates_naming_file() -> Result<()> {
         elsewhere.refs.record = Some(file_ref(other));
         project(db, &directory, &[named, inside, elsewhere.clone()]).await?;
 
-        let purges = purges(Arc::new(InProcessLiveBus::default()));
+        let purges = purges(Arc::new(InProcessLiveBus::new(100)));
         let scope = Scope::builder().kind(ScopeKind::File).id(file).build();
         delete_and_purge(db, &purges, scope, Some(tenant)).await?;
 
@@ -221,7 +221,7 @@ async fn comment_mentions_hold_codes_across_file_and_proposal_purge_and_replay()
         let (template, directory) = fan_out(1)?;
         let tenant = template.tenant_id.context("missing tenant")?;
         seed_directory(db, Some(tenant), &directory).await?;
-        let bus = Arc::new(InProcessLiveBus::default());
+        let bus = Arc::new(InProcessLiveBus::new(100));
         let registry = Arc::new(TypeRegistry::new(core_types())?);
         let consumer = |surfaces| {
             NotificationConsumer::new(
@@ -304,7 +304,7 @@ async fn tenant_purge_keeps_deletion_notice() -> Result<()> {
             &[added.clone(), asked(&added)?],
         )
         .await?;
-        let purges = purges(Arc::new(InProcessLiveBus::default()));
+        let purges = purges(Arc::new(InProcessLiveBus::new(100)));
         let scope = Scope::builder().kind(ScopeKind::Tenant).id(tenant).build();
         erase_with(db, &purges, &erasure(scope, None, ErasureCause::Deletion)).await?;
         project_with(db, types, &directory, from_ref(&deleted)).await?;
@@ -348,7 +348,7 @@ async fn account_purge_removes_every_account_row() -> Result<()> {
         set_zones(&directory, &[gone, kept])?;
         let event = asked(&base)?;
         project_with(db, vec![asked_type()], &directory, from_ref(&event)).await?;
-        let bus = Arc::new(InProcessLiveBus::default());
+        let bus = Arc::new(InProcessLiveBus::new(100));
         let clock = TestClock::new(AT.parse::<DateTime<Utc>>()?);
         for account in [gone, kept] {
             let updates = update_ids(db, &[account], tenant, &[event.id]).await?;
@@ -385,7 +385,7 @@ async fn account_purge_removes_every_account_row() -> Result<()> {
 async fn account_purge_finishes_in_one_step_when_account_has_no_rows() -> Result<()> {
     with_database(async |db| {
         let account = Uuid::now_v7();
-        let purges = purges(Arc::new(InProcessLiveBus::default()));
+        let purges = purges(Arc::new(InProcessLiveBus::new(100)));
         let scope = Scope::builder()
             .kind(ScopeKind::Account)
             .id(account)
@@ -630,7 +630,7 @@ async fn consumer_holds_code_when_space_is_deleted_during_batch() -> Result<()> 
         let consumer = email_consumer(
             vec![notice_type()],
             directory,
-            Arc::new(InProcessLiveBus::default()),
+            Arc::new(InProcessLiveBus::new(100)),
             clock,
             vec![EmailClass::Transactional],
         )?;
@@ -898,7 +898,7 @@ fn purges(bus: Arc<InProcessLiveBus>) -> Vec<Arc<dyn PurgeFunction>> {
 }
 
 pub(super) async fn tombstone(db: &TestDatabase, erasure: &Erasure) -> Result<()> {
-    let purges = purges(Arc::new(InProcessLiveBus::default()));
+    let purges = purges(Arc::new(InProcessLiveBus::new(100)));
     erase_with(db, &purges, erasure).await
 }
 

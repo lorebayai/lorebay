@@ -24,7 +24,7 @@ use crate::postgres::{PostgresCommitGate, hold_trigger};
 #[tokio::test]
 async fn drain_delivers_committing_claim_when_caller_cancels() -> Result<()> {
     let db = test_database().await?;
-    cancellation_keeps_claim(&db.database, &InProcessLiveBus::default()).await
+    cancellation_keeps_claim(&db.database, &InProcessLiveBus::new(100)).await
 }
 
 #[cfg(feature = "postgres")]

@@ -18,12 +18,16 @@ async fn two_processes() -> Result<([(Arc<dyn LiveBus>, Database); 2], TestDatab
     #[cfg(feature = "postgres")]
     if db.database.backend() == Backend::Postgres {
         let peer = Database::connect(&DatabaseOptions::from_url(db.url.clone())?).await?;
-        let first: Arc<dyn LiveBus> =
-            Arc::new(PostgresLiveBus::new(db.database.clone(), db.url.clone()));
-        let second: Arc<dyn LiveBus> = Arc::new(PostgresLiveBus::new(peer.clone(), db.url.clone()));
+        let first: Arc<dyn LiveBus> = Arc::new(PostgresLiveBus::new(
+            db.database.clone(),
+            db.url.clone(),
+            100,
+        ));
+        let second: Arc<dyn LiveBus> =
+            Arc::new(PostgresLiveBus::new(peer.clone(), db.url.clone(), 100));
         return Ok(([(first, db.database.clone()), (second, peer)], db));
     }
-    let bus: Arc<dyn LiveBus> = Arc::new(InProcessLiveBus::default());
+    let bus: Arc<dyn LiveBus> = Arc::new(InProcessLiveBus::new(100));
     Ok((
         [
             (Arc::clone(&bus), db.database.clone()),

@@ -30,8 +30,8 @@ use lorebay_core::{
 use lorebay_http::MemoryRateLimitStore;
 use lorebay_jobs::{InProcessLeases, Job, JobRunner, ProcessRole, RunnerSettings};
 use lorebay_storage::{
-    Erasure, ErasureCause, ErasureParts, Location, ObjectKind, PurgeClass, PurgeRequest, Root,
-    Scope, ScopeKind, erase, sealed_len,
+    DeletionLate, Erasure, ErasureCause, ErasureParts, Location, ObjectKind, PurgeClass,
+    PurgeRequest, Root, Scope, ScopeKind, erase, sealed_len,
 };
 use lorebay_types::{Parts, Sha256};
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, Query};
@@ -409,6 +409,7 @@ async fn orphan_scan_keeps_saved_files() {
                 registry(),
                 Root::new("lorebay").unwrap(),
                 clock,
+                DeletionLate::default(),
             ),
         )
         .await;
@@ -1057,14 +1058,12 @@ async fn assert_version_comment_removal(
         serde_json::json!(replay_comment(state, person, replay).await.unwrap()),
         serde_json::json!(removed)
     );
-    erase_scope(
-        store,
-        Scope {
-            kind: ScopeKind::Version,
-            id: first_version.id.parse().unwrap(),
-        },
-    )
-    .await;
+    let first_scope = Scope {
+        kind: ScopeKind::Version,
+        id: first_version.id.parse().unwrap(),
+    };
+    erase_with_cause(store, first_scope, ErasureCause::Removal).await;
+    erase_scope(store, first_scope).await;
     assert!(matches!(
         prepare_comment_call(state, person, call).await,
         Err(CommentError::NotFound)
@@ -1501,6 +1500,7 @@ async fn deleted_tenant_bytes_are_purged_by_row() {
             Arc::new(FixedClock(
                 SystemTime::now() + Duration::from_secs(2 * 24 * 3600),
             )),
+            DeletionLate::default(),
         );
         let runner = run_jobs(store, &fixture.state, jobs).await;
         wait_for_listing(store, &prefix, &[]).await;
@@ -1630,6 +1630,7 @@ async fn purge_prefix_and_wait(store: &StoreFixture, prefix: &str) {
             Arc::new(FixedClock(
                 SystemTime::now() + Duration::from_secs(2 * 3600),
             )),
+            DeletionLate::default(),
         ),
     )
     .await;
@@ -3671,6 +3672,7 @@ async fn run_purges(
             store_registry(port, log),
             Root::new("lorebay").unwrap(),
             clock,
+            DeletionLate::default(),
         ),
     )
     .await

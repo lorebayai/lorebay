@@ -172,6 +172,7 @@ async fn run_purge(harness: &AuthHarness, db: &TestDatabase) -> Result<RunningJo
         registry,
         Root::new("lorebay")?,
         harness.clock.clone(),
+        lorebay_storage::DeletionLate::default(),
     );
     Ok(JobRunner::start(db.runner_settings(harness.parts.clone()), jobs).await?)
 }

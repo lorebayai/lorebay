@@ -13,7 +13,7 @@ use futures_util::future::{BoxFuture, FutureExt};
 use futures_util::poll;
 use lorebay_core::{
     Applied, ChangeConsumer, Event, EventError, EventLog, EventRetentionJob, EventScopes,
-    EventWake, HandlerVersion, LogConsumerJob, LogHandler, Position, Start, read_events,
+    EventWake, HandlerVersion, LogConsumerJob, LogHandler, Position, Settings, Start, read_events,
     register_positions,
 };
 use lorebay_database::{Backend, Database, DatabaseOptions, WriteError};
@@ -557,11 +557,19 @@ pub async fn start_observed_with(
         job: log_job(consumer),
         finished: finished.clone(),
     });
-    (run_job_with(db, job, leases).await, finished)
+    let settings = Settings::default();
+    (run_job_with(db, job, leases, settings).await, finished)
 }
 
 pub async fn run_job(db: &EventsDatabase, job: Arc<dyn Job>) -> RunningJobs {
-    run_job_with(db, job, db.leases.clone()).await
+    run_job_with(db, job, db.leases.clone(), Settings::default()).await
+}
+
+pub async fn start_retention_keeping(db: &EventsDatabase, kept: Duration) -> RunningJobs {
+    let mut settings = Settings::default();
+    settings.changes_kept = kept;
+    let job = EventRetentionJob::new(Arc::new(SystemClock));
+    run_job_with(db, Arc::new(job), db.leases.clone(), settings).await
 }
 
 pub async fn start_retention_at(db: &EventsDatabase, now: DateTime<Utc>) -> RunningJobs {
@@ -573,14 +581,17 @@ async fn run_job_with(
     db: &EventsDatabase,
     job: Arc<dyn Job>,
     leases: Arc<dyn JobLeases>,
+    settings: Settings,
 ) -> RunningJobs {
-    let settings = RunnerSettings::builder()
-        .parts(Arc::default())
+    let mut parts = Parts::default();
+    parts.insert(settings);
+    let runner = RunnerSettings::builder()
+        .parts(Arc::new(parts))
         .database(db.database.clone())
         .leases(leases)
         .roles(vec![ProcessRole::Work])
         .build();
-    JobRunner::start(settings, vec![job]).await.unwrap()
+    JobRunner::start(runner, vec![job]).await.unwrap()
 }
 
 pub async fn eventually(limit: Duration, condition: impl AsyncFn() -> bool) -> bool {

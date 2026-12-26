@@ -14,6 +14,7 @@ use crate::stream::{Mailbox, PresencePermission};
 
 pub(super) struct Announcements {
     next: Option<Instant>,
+    renew_every: Duration,
     desired: watch::Sender<Intent>,
 }
 
@@ -22,12 +23,14 @@ impl Announcements {
         bus: Arc<dyn LiveBus>,
         presence: Presence,
         lifetime: Lifetime,
-        mailbox: Arc<Mailbox>,
+        (mailbox, shown_for): (Arc<Mailbox>, Duration),
     ) -> Self {
         let (desired, changes) = watch::channel(Intent::default());
         tokio::spawn(announce(bus, presence, changes, lifetime, mailbox));
         Self {
             next: None,
+            // Two renewals can be lost before a viewer goes.
+            renew_every: shown_for / 3,
             desired,
         }
     }
@@ -45,7 +48,7 @@ impl Announcements {
             Some(permission) if self.due(now) && permission.is_fresh(now) => {
                 self.desired
                     .send_modify(|intent| intent.permission = Some(permission));
-                self.next = Some(now + RENEW_EVERY);
+                self.next = Some(now + self.renew_every);
             }
             None if self.next.take().is_some() => {
                 self.desired.send_modify(|intent| {
@@ -58,12 +61,19 @@ impl Announcements {
     }
 }
 
-#[derive(Default)]
 pub(super) struct Viewers {
+    shown_for: Duration,
     streams: HashMap<Uuid, Heard>,
 }
 
 impl Viewers {
+    pub(super) fn new(shown_for: Duration) -> Self {
+        Self {
+            shown_for,
+            streams: HashMap::new(),
+        }
+    }
+
     pub(super) fn expire(&mut self, now: Instant) -> BTreeSet<Uuid> {
         let mut changed = BTreeSet::new();
         self.streams.retain(|_, heard| {
@@ -83,7 +93,7 @@ impl Viewers {
                 self.streams.insert(
                     presence.stream_id,
                     Heard {
-                        expires: now + PRESENCE_TTL,
+                        expires: now + self.shown_for,
                         presence,
                     },
                 );
@@ -115,9 +125,6 @@ struct Heard {
     expires: Instant,
     presence: Presence,
 }
-
-const PRESENCE_TTL: Duration = Duration::from_secs(30);
-const RENEW_EVERY: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Copy, Default)]
 struct Intent {

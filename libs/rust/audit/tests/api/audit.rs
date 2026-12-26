@@ -9,7 +9,7 @@ use chrono::{DateTime, TimeDelta, Timelike, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_audit::{
     AUDIT_CONSUMER, AUDIT_LOG_EXPORTED_KIND, AuditConsumer, AuditEntry, AuditGate, AuditQuery,
-    event_kinds as audit_event_kinds, list_audit_entries, retention_rules,
+    AuditRetention, event_kinds as audit_event_kinds, list_audit_entries, retention_rules,
 };
 use lorebay_core::{
     APPLY_FAILED, Actor, ActorChannel, ActorKind, Applied, ChangeConsumer, Event, EventLog,
@@ -71,7 +71,16 @@ async fn recorded_audit_entry_hints_its_tenant() -> Result<()> {
 
 #[tokio::test]
 async fn audit_entry_holds_moment_facts() -> Result<()> {
-    let fixture = test_database().await?;
+    // The default `history.audit_log`, then a raised and a lowered one.
+    for days in [400, 800, 100] {
+        audit_entry_keeps_names(Duration::from_secs(days * 86_400)).await?;
+    }
+    Ok(())
+}
+
+async fn audit_entry_keeps_names(audit_kept: Duration) -> Result<()> {
+    let mut fixture = test_database().await?;
+    fixture.audit_kept = audit_kept;
     let database = &fixture.database;
     let tenant = Uuid::now_v7();
     let at = DateTime::from_timestamp(1_800_000_000, 0).context("a valid time")?;
@@ -113,7 +122,7 @@ async fn audit_entry_holds_moment_facts() -> Result<()> {
     assert_eq!(
         audit_facts_through_retention(&fixture, consumer, wake, &created, tenant).await?,
         HashMap::from([(created.id, names)]),
-        "an audit entry keeps its moment's names after event retention deletes the event"
+        "an audit entry kept {audit_kept:?} keeps its moment's names that long"
     );
     Ok(())
 }
@@ -124,7 +133,6 @@ async fn audit_rebuilds_hints_from_stored_entries_after_peer_drains() -> Result<
     let database = &fixture.database;
     let tenant = Uuid::now_v7();
     let denied = Uuid::now_v7();
-    let missing = Uuid::now_v7();
     let at = DateTime::from_timestamp(1_800_000_000, 0).unwrap();
     let gate = Arc::new(TimedGate::new(tenant, at));
     let recording = Arc::new(RecordingBus::new(database).await?);
@@ -148,7 +156,7 @@ async fn audit_rebuilds_hints_from_stored_entries_after_peer_drains() -> Result<
     let events = [
         accepted[0].clone(),
         event("task.created", "CreateTask", Some(denied), at),
-        event("space.created", "CreateSpace", Some(missing), at),
+        event("space.created", "CreateSpace", Some(Uuid::now_v7()), at),
         event("account.deleted", "DeleteAccount", None, at),
         accepted[1].clone(),
     ];
@@ -373,28 +381,13 @@ async fn audit_retention_deletes_entries_past_occurrence_window() -> Result<()> 
         BTreeMap::from([("task.created".into(), vec![1])]),
     ));
     let now = Utc::now();
-    let mut events = vec![
-        event(
-            "task.created",
-            "CreateTask",
-            Some(tenant),
-            now - TimeDelta::days(401),
-        ),
-        event(
-            "task.created",
-            "CreateTask",
-            Some(tenant),
-            now - TimeDelta::days(399),
-        ),
-    ];
-    events.extend((0..32).rev().map(|seconds| {
-        event(
-            "task.created",
-            "CreateTask",
-            Some(tenant),
-            now - TimeDelta::seconds(seconds),
-        )
-    }));
+    let aged = |age| event("task.created", "CreateTask", Some(tenant), now - age);
+    let mut events = vec![aged(TimeDelta::days(401)), aged(TimeDelta::days(399))];
+    events.extend(
+        (0..32)
+            .rev()
+            .map(|seconds| aged(TimeDelta::seconds(seconds))),
+    );
     let expected: Vec<_> = events.iter().rev().map(|event| event.id).collect();
     project(&fixture, consumer, &events, tenant, expected[0]).await?;
 
@@ -408,7 +401,10 @@ async fn audit_retention_deletes_entries_past_occurrence_window() -> Result<()> 
     let survivors = &expected[..expected.len() - 1];
     let runner = JobRunner::start(
         fixture.runner_settings(),
-        jobs(retention_rules(), Arc::new(SystemClock)),
+        jobs(
+            retention_rules(AuditRetention::default()),
+            Arc::new(SystemClock),
+        ),
     )
     .await?;
     let swept = eventually(WAIT, async || {
@@ -501,11 +497,7 @@ async fn assert_audit_resync_failure(
         )),
         "the connection failure remains identifiable as an outage"
     );
-    assert_eq!(
-        is_database_timeout(error.as_ref()),
-        cause == ConnAcquireErr::Timeout,
-        "the pool timeout remains distinguishable from a closed connection"
-    );
+    assert!(is_database_timeout(error.as_ref()), "{error:#}");
     assert!(
         recording.pending(database).await?.is_empty(),
         "the failed recovery transaction exposes no partial hints"

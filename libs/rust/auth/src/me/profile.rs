@@ -227,7 +227,9 @@ async fn change_email(
         .session_id(caller.cli_tenant_id.is_none().then_some(caller.session_id))
         .credential(bearer(headers))
         .address(address)
-        .key(key.unwrap_or_else(IdempotencyKey::mint))
+        .key(
+            key.unwrap_or_else(|| IdempotencyKey::mint(state.library.settings().core.write_replay)),
+        )
         .keyed(keyed)
         .call(account_call(caller))
         .build();
