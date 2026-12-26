@@ -391,7 +391,6 @@ pub(super) enum SpaceKnowledgeProposal {
     DecidedChannel,
     DecidedDevice,
     DecidedTool,
-    DecisionHash,
     DecisionId,
     DeclineDuplicateOf,
     DeclineReason,

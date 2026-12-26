@@ -2110,6 +2110,8 @@ fn format_vendor_mark(mark: &AgentVendorMark) -> String {
     }
 }
 
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 struct KnowledgeResolution {
     decision: &'static str,
     outcome: String,
@@ -2139,18 +2141,10 @@ fn knowledge_resolution(
     })?;
     let (decision, outcome) =
         knowledge_decision_outcome(closing.status.as_str(), closing.reject_reason.as_deref());
-    let bound = if let Some(hash) = &child.decision_hash {
-        DecisionBound::Proposal {
-            proposal: id,
-            hash: hash.clone(),
-        }
-    } else {
-        DecisionBound::ProposalId { proposal: id }
-    };
     Some(KnowledgeResolution {
         decision,
         outcome,
-        bound,
+        bound: DecisionBound::ProposalId { proposal: id },
     })
 }
 

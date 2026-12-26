@@ -2560,15 +2560,9 @@ async fn withdrawal_paths(fixture: &Fixture, decider: &Caller) -> anyhow::Result
         if decide_first {
             let resolution = closed.details.resolution.as_ref().unwrap();
             assert_eq!(resolution.channel_code.as_deref(), Some("web"));
-            let child = closed
-                .details
-                .proposals
-                .iter()
-                .find(|child| child.id == ids[1])
-                .unwrap();
             assert_eq!(
                 serde_json::to_value(&resolution.bound)?,
-                json!({"proposal": ids[1], "hash": child.hash}),
+                json!({"proposal": ids[1]}),
             );
         }
         assert_eq!(

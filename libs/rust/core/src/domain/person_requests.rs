@@ -1201,7 +1201,6 @@ async fn proposed_model(
         reject_reason: None,
         decline_reason: None,
         decline_duplicate_of: None,
-        decision_hash: None,
         decision_id: None,
         created_at: stored_time(now_millis()?)?,
     })

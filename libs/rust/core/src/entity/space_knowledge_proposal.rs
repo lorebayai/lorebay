@@ -55,8 +55,6 @@ pub struct Model {
     pub reject_reason: Option<String>,
     pub created_at: DateTimeWithTimeZone,
     #[sea_orm(column_type = "Text", nullable)]
-    pub decision_hash: Option<String>,
-    #[sea_orm(column_type = "Text", nullable)]
     pub decided_channel: Option<String>,
     #[sea_orm(column_type = "Text", nullable)]
     pub decided_device: Option<String>,

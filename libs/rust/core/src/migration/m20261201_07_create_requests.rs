@@ -1636,7 +1636,6 @@ fn knowledge_proposal_decision_columns(table: &mut TableCreateStatement) {
     use SpaceKnowledgeProposal as Proposal;
 
     table
-        .col(text_null(Proposal::DecisionHash))
         .col(text_null(Proposal::DecidedChannel))
         .check((
             "space_knowledge_proposal_decided_channel_check",

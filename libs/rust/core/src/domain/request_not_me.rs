@@ -1400,7 +1400,6 @@ pub(super) fn reopened_proposal(model: proposal::Model) -> proposal::ActiveModel
     proposal.decided_channel = Set(None);
     proposal.decided_device = Set(None);
     proposal.decided_tool = Set(None);
-    proposal.decision_hash = Set(None);
     proposal.decline_reason = Set(None);
     proposal.decline_duplicate_of = Set(None);
     proposal.reject_reason = Set(None);

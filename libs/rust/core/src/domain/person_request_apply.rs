@@ -127,7 +127,7 @@ pub async fn approve_person_request(
         caller,
         (&parent, model),
         &entry,
-        (relay.as_ref(), spent_step_up, hash),
+        (relay.as_ref(), spent_step_up),
     )
     .await?;
     let request = finish_decision(
@@ -227,7 +227,8 @@ pub async fn reject_person_request(
         write.transaction(),
         caller,
         model,
-        ("rejected", rejection.text, Some(rejection.hash)),
+        "rejected",
+        rejection.text,
         (relay.is_some(), from_step_up_page),
     )
     .await?;
@@ -845,7 +846,8 @@ async fn save_decision(
     transaction: &DatabaseTransaction,
     caller: &Caller,
     model: proposal::Model,
-    (status, reason, hash): (&str, Option<String>, Option<String>),
+    status: &str,
+    reason: Option<String>,
     channel_source: (bool, bool),
 ) -> Result<(Uuid, DateTimeWithTimeZone), PersonRequestError> {
     let (channel, device, tool) =
@@ -863,7 +865,6 @@ async fn save_decision(
     model.decided_channel = Set(Some(channel.into()));
     model.decided_device = Set(device);
     model.decided_tool = Set(tool);
-    model.decision_hash = Set(hash);
     model.reject_reason = Set(reason);
     KnowledgeProposalRepository::builder()
         .connection(transaction)
@@ -1435,7 +1436,8 @@ pub async fn dismiss_person_request(
         write.transaction(),
         caller,
         locked.proposal,
-        ("dismissed", None, None),
+        "dismissed",
+        None,
         (false, false),
     )
     .await?;
@@ -1473,7 +1475,7 @@ async fn persist_approval(
     caller: &Caller,
     (parent, model): (&person_request::Model, proposal::Model),
     entry: &entry::Model,
-    (relay, spent_step_up, hash): (Option<&RelayContext>, bool, String),
+    (relay, spent_step_up): (Option<&RelayContext>, bool),
 ) -> Result<((Uuid, DateTimeWithTimeZone), Vec<String>), PersonRequestError> {
     let version = latest(write.transaction(), entry).await?;
     let removed = model.action == "delete" && model.base_version != entry.latest_version;
@@ -1483,7 +1485,8 @@ async fn persist_approval(
         write.transaction(),
         caller,
         model,
-        ("approved", None, Some(hash)),
+        "approved",
+        None,
         (relay.is_some(), spent_step_up),
     )
     .await?;
