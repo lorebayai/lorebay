@@ -156,19 +156,14 @@ pub async fn confirm_goal(
         (input.request.as_deref(), answer),
     )
     .await?;
-    Box::pin(finish_confirmation(
-        write,
-        caller,
-        ConfirmContext {
-            space: &space,
-            goal: &row,
-            request,
-            reopened,
-            repeated,
-        },
-        (input, open),
-    ))
-    .await
+    let context = ConfirmContext::builder()
+        .space(&space)
+        .goal(&row)
+        .request(request)
+        .reopened(reopened)
+        .repeated(repeated)
+        .build();
+    Box::pin(finish_confirmation(write, caller, context, (input, open))).await
 }
 
 /// Answers that a goal isn't achieved yet, for a one-line reason; a new finding asks again.
@@ -279,6 +274,8 @@ pub(crate) async fn authorize_decision_repeat(
     Ok(())
 }
 
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 struct ConfirmContext<'a> {
     space: &'a AuthorizedSpace,
     goal: &'a space_goal::Model,

@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::ops::RangeInclusive;
 use std::slice::from_ref;
 use std::str;
 
@@ -140,7 +141,7 @@ impl TaskPassageError {
                 lines,
                 start,
                 end,
-            } => out_of_range_message((*note, file, *version, *lines, *start, *end)),
+            } => out_of_range_message((*note, file, *version, *lines, *start..=*end)),
             Self::VersionMismatch {
                 note,
                 task,
@@ -714,7 +715,7 @@ fn version_mismatch_message(
 }
 
 fn out_of_range_message(
-    (note, file, version, lines, start, end): (usize, &str, u64, i64, i64, i64),
+    (note, file, version, lines, range): (usize, &str, u64, i64, RangeInclusive<i64>),
 ) -> Message {
     let note = count_value(note);
     let file = MessageValue::Text(file.to_owned());
@@ -728,6 +729,7 @@ fn out_of_range_message(
             version = version,
         );
     }
+    let (start, end) = (*range.start(), *range.end());
     let span = if start == end { "single" } else { "range" };
     message!(
         messages,

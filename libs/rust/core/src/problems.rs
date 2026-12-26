@@ -15,16 +15,6 @@ use crate::{
     SpaceRoleCapPreview, TenantError, ViewChoiceError, messages,
 };
 
-/// Marks `problem` as the general `access.role_not_allowed` refusal.
-pub fn mark_general_role_refusal(problem: &mut Problem) {
-    const GENERAL_ROLE_REFUSAL_CODE: &str = "access.role_not_allowed.general";
-    let mut members = problem.members.as_map().clone();
-    members.insert("message_code".into(), json!(GENERAL_ROLE_REFUSAL_CODE));
-    if let Ok(members) = ProblemMembers::try_from(members) {
-        problem.members = members;
-    }
-}
-
 impl crate::ExportError {
     /// Maps export refusals for Hosts. Storage failures remain typed.
     pub fn problem(&self) -> Option<Problem> {
@@ -827,6 +817,16 @@ impl crate::PersonRequestError {
             Self::ProposalChanged { proposal } => proposal_changed_problem(proposal),
             _ => None,
         }
+    }
+}
+
+/// Marks `problem` as the general `access.role_not_allowed` refusal.
+pub fn mark_general_role_refusal(problem: &mut Problem) {
+    const GENERAL_ROLE_REFUSAL_CODE: &str = "access.role_not_allowed.general";
+    let mut members = problem.members.as_map().clone();
+    members.insert("message_code".into(), json!(GENERAL_ROLE_REFUSAL_CODE));
+    if let Ok(members) = ProblemMembers::try_from(members) {
+        problem.members = members;
     }
 }
 
