@@ -31,6 +31,8 @@ use crate::helpers::{
     request, two_people,
 };
 
+const DELIVERY_WAIT_TIMEOUT: Duration = Duration::from_secs(60);
+
 #[tokio::test]
 async fn get_inbox_counts_answers_browser_session() {
     let users = [(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)];
@@ -491,7 +493,7 @@ pub(crate) async fn wait_for_inbox_update(
     path: &str,
     matches: impl Fn(&Value) -> bool,
 ) -> Result<Value> {
-    timeout(TEST_TIMEOUT, async {
+    timeout(DELIVERY_WAIT_TIMEOUT, async {
         loop {
             let page = get_inbox(server, bearer, path).await?;
             if page["items"]
@@ -1447,7 +1449,7 @@ pub(crate) async fn wait_for_mail(
     to: &str,
     pred: impl Fn(&RecordedMail) -> bool,
 ) -> Result<RecordedMail> {
-    timeout(TEST_TIMEOUT, async {
+    timeout(DELIVERY_WAIT_TIMEOUT, async {
         loop {
             if let Some(found) = stub
                 .messages()

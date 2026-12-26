@@ -8,8 +8,8 @@ use lorebay_core::{Actor, ActorChannel, ActorKind, Event, LogHandler, RecordRef,
 use lorebay_live::InProcessLiveBus;
 use lorebay_messages::{Message, Value as MessageValue};
 use lorebay_notifications::{
-    Action, CurrentNotification, DeliveryState, EmailClass, EmailPace, EmailRule, Fields,
-    InboxQuery, InboxUpdate, NotificationClass, NotificationConsumer, NotificationFacts,
+    Action, CurrentNotification, DecisionFacts, DeliveryState, EmailClass, EmailPace, EmailRule,
+    Fields, InboxQuery, InboxUpdate, NotificationClass, NotificationConsumer, NotificationFacts,
     NotificationReader, RecipientDirectory, RenderContext, RenderedText, RowPlace, TypeRegistry,
     UpdateKind, core_types, list_deliveries, list_inbox, with_moment_facts,
 };
@@ -1055,6 +1055,19 @@ fn types_render_nothing_when_required_field_is_unreadable() -> Result<()> {
     let registry = TypeRegistry::new(core_types())?;
     let mut context = context(&directory_names())?;
     context.request = Some(Box::new(request_facts()?));
+    context.decision = Some(Box::new(
+        DecisionFacts::builder()
+            .decider_id(Some(SAM))
+            .decision(Some("answer_request".to_owned()))
+            .request_kind("question")
+            .target_key(Some("T-59".to_owned()))
+            .target_title(Some("Refunds batch 3".to_owned()))
+            .words(Some("stopping it after this run".to_owned()))
+            .space_id(Some(SPACE))
+            .decided_at(None)
+            .link(None)
+            .build(),
+    ));
     context
         .names
         .insert(Uuid::from_u128(7), named("Launch notes"));
@@ -1140,6 +1153,7 @@ fn unreadable_required_cases() -> &'static [(
             &["request_id", "tenant_id"],
             &["kind", "at"],
         ),
+        ("requests.answered", &["request_id", "tenant_id"], &["kind"]),
     ]
 }
 
@@ -1158,6 +1172,8 @@ fn assert_malformed_optionals_render_nothing(registry: &TypeRegistry, context: &
         ("requests.reminder", "space_id", None),
         ("requests.reminder", "at", None),
         ("requests.waiting", "trigger", None),
+        ("requests.answered", "space_id", None),
+        ("requests.answered", "actor_person_id", None),
     ] {
         let mut fields = valid_fields(key);
         fields.insert("reason".into(), json!(reason));
@@ -1175,6 +1191,10 @@ fn assert_malformed_optionals_render_nothing(registry: &TypeRegistry, context: &
             .is_none(),
         "tasks.finished renders nothing for an unexpected state"
     );
+    assert_missing_facts_render_nothing(registry, context);
+}
+
+fn assert_missing_facts_render_nothing(registry: &TypeRegistry, context: &mut RenderContext) {
     context.request = None;
     for key in ["requests.waiting", "requests.reminder"] {
         assert!(
@@ -1184,6 +1204,17 @@ fn assert_malformed_optionals_render_nothing(registry: &TypeRegistry, context: &
             "{key} renders nothing without the facts read at send"
         );
     }
+    context.decision = None;
+    assert!(
+        registry
+            .render(
+                "requests.answered",
+                &Fields(valid_fields("requests.answered")),
+                context,
+            )
+            .is_none(),
+        "requests.answered renders nothing without the decision facts read at send"
+    );
     for key in ["agents.sign_in_unused", "agents.sign_in_cut_off"] {
         let mut bad_agents = valid_fields(key);
         bad_agents.insert("agents".into(), json!(["not-a-uuid"]));
@@ -1222,7 +1253,9 @@ fn valid_fields(key: &str) -> BTreeMap<String, Value> {
         "agents.declined" | "agents.removed_from_space" | "agents.ok_given" => {
             ids(&["agent_id", "space_id"])
         }
-        "requests.waiting" | "requests.reminder" => ids(&["request_id", "tenant_id"]),
+        "requests.waiting" | "requests.reminder" | "requests.answered" => {
+            ids(&["request_id", "tenant_id"])
+        }
         _ => ids(&["token_id", "tenant_id"]),
     };
     for (name, value) in [
@@ -1248,6 +1281,7 @@ fn valid_fields(key: &str) -> BTreeMap<String, Value> {
                 | ("agents.sign_in_cut_off", "at" | "agents")
                 | ("requests.waiting", "kind" | "trigger")
                 | ("requests.reminder", "kind" | "at")
+                | ("requests.answered", "kind")
         ) {
             fields.insert(name.into(), value);
         }
@@ -1312,8 +1346,20 @@ fn catalog() -> Vec<CatalogRow> {
         listed: Some("changes to your access".into()),
         pace: EmailPace::AtOnce,
     };
+    let answers_email = EmailRule::Always {
+        footer: "Lorebay always sends answers to your requests.".into(),
+        listed: Some("answers to your requests".into()),
+        pace: EmailPace::AtOnce,
+    };
     let mut rows = activity_catalog().to_vec();
     rows.extend([
+        (
+            "request.resolved",
+            "requests.answered",
+            NotificationClass::Transactional,
+            UpdateKind::Answer,
+            answers_email,
+        ),
         (
             "agent_sign_in.created",
             "agents.new_sign_in",
