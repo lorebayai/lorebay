@@ -243,14 +243,6 @@ Stories in Storybook
 ## Rule step-up: signed in as an account without access
 
 Where the person comes back signed in as an account that cannot open the
-request, the unknown-address focused page shows its normal title and adds one
-sentence in its lead slot for a matching unsent wrong-account return (or asks
-them to check the request if the call was already sent). Nothing about the
-request is revealed.
-
-Stories in Storybook (`Shell/Not found`, in `libs/ts/web/src/shell/not-found/address-state-view.stories.tsx`)
-
-- Decision link as another account
-- Decision link as another account on a phone
-- Decision link as another account after send
-- Decision link as another account after send on a phone
+request, the shared outside-the-app unknown-address page shows its normal title
+with one sentence in its lead slot and reveals nothing about the request. See
+[Decision link as another account](../../../shell/not-found/wireframes.md#decision-link-as-another-account).

@@ -26,7 +26,7 @@ import {
   resolveRuleStepUpLink,
   type RuleStepUpModel,
 } from "../../server/request-step-up";
-import { requireViewer } from "../../server/session";
+import { endSessionOnRefusal, requireViewer } from "../../server/session";
 import type { WebMessageKey } from "../../../messages";
 import type { ActionResult } from "../../shell/action-result";
 import { answerAction } from "./answer-action";
@@ -145,7 +145,13 @@ async function changedOutcome(
     return error.status === 409
       ? { kind: "changed", page, detail: error.detail }
       : { kind: "changed", page };
-  } catch {
+  } catch (readError) {
+    const cleanReturn = new URL(await requestAddress(), "http://localhost");
+    cleanReturn.searchParams.delete("resume");
+    endSessionOnRefusal(
+      readError,
+      `${cleanReturn.pathname}${cleanReturn.search}`,
+    );
     // Keep the write refusal intact when the follow-up read fails.
     return {
       kind: "refused_refresh_failed",
@@ -318,9 +324,7 @@ export async function rereadRuleStepUpAction(
   const checked = rereadSchema.safeParse(input);
   if (!checked.success) return { ok: false, code: "rejected" };
   const t = await getTranslations();
-  const unavailable = t("web.requests.stepUp.approveUnavailable", {
-    brand: t("brand"),
-  });
+  const unavailable = t("web.requests.stepUp.refreshUnavailable");
   return answerAction(async () => {
     await requireViewer(await requestAddress());
     await requireStepUpSurfaces();

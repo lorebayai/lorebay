@@ -234,12 +234,8 @@ export function RequestStepUpClient({
               ...state,
               pending: true,
               refusal: {
-                code: reread.code,
-                detail:
-                  refusalText(t, reread) ??
-                  t("web.requests.stepUp.approveUnknown", {
-                    brand: t("brand"),
-                  }),
+                code: "refresh_failed",
+                detail: t("web.requests.stepUp.refreshUnavailable"),
               },
             }));
             return;
@@ -428,15 +424,15 @@ export function RequestStepUpClient({
         applyReread(outcome.page, changeId, outcome.detail);
         return;
       case "refused_refresh_failed":
-        updateCard(changeId, () => ({
-          ...initialCardState,
+        // Keep decision controls disabled until reload replaces stale evidence.
+        updateCard(changeId, (state) => ({
+          ...state,
+          pending: true,
+          password: "",
           refusal: {
-            code: "changed",
+            code: "refresh_failed",
             detail:
-              outcome.detail ??
-              t("web.requests.stepUp.approveUnavailable", {
-                brand: t("brand"),
-              }),
+              outcome.detail ?? t("web.requests.stepUp.refreshUnavailable"),
           },
         }));
         return;
@@ -519,6 +515,17 @@ export function RequestStepUpClient({
         return;
       case "done":
         applyReread(outcome.page, change.id);
+        return;
+      case "refused_refresh_failed":
+        updateCard(change.id, (state) => ({
+          ...state,
+          pending: true,
+          refusal: {
+            code: "refresh_failed",
+            detail:
+              outcome.detail ?? t("web.requests.stepUp.refreshUnavailable"),
+          },
+        }));
         return;
       case "recorded_refresh_failed":
         setRefreshFailed(true);
@@ -670,6 +677,9 @@ export function RequestStepUpClient({
         navigation={navigation}
         onRetryOnline={() => {
           setOffline(!navigator.onLine);
+        }}
+        onReload={() => {
+          window.location.reload();
         }}
         onOpenConfirm={(changeId) => {
           updateCard(changeId, () => ({

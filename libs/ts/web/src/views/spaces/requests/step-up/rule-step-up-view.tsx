@@ -53,6 +53,7 @@ export type RuleStepUpViewProps = {
   cards: Readonly<Record<string, RuleStepUpCardState>>;
   navigation: RouteNavigation;
   onRetryOnline?: () => void;
+  onReload?: () => void;
   onOpenConfirm: (changeId: string) => void;
   onCloseConfirm: (changeId: string) => void;
   onPasswordChange: (changeId: string, password: string) => void;
@@ -78,6 +79,7 @@ export function RuleStepUpView({
   cards,
   navigation,
   onRetryOnline,
+  onReload,
   onOpenConfirm,
   onCloseConfirm,
   onPasswordChange,
@@ -396,6 +398,7 @@ export function RuleStepUpView({
           const isPasswordRefusal =
             refusal?.code === "step_up.password_mismatch";
           const isLocked = refusal?.code === "sign_in.locked";
+          const isRefreshFailed = refusal?.code === "refresh_failed";
           const mayAct =
             model.status === "pending" &&
             (change.canApprove || change.canDecline);
@@ -444,7 +447,18 @@ export function RuleStepUpView({
               </section>
               {refusal && (
                 <div tabIndex={-1} data-refusal-notice="">
-                  <Notice tone="danger" role="alert">
+                  <Notice
+                    tone={isRefreshFailed ? "warning" : "danger"}
+                    role="alert"
+                    action={
+                      isRefreshFailed && onReload
+                        ? {
+                            label: t("web.requests.stepUp.reload"),
+                            onClick: onReload,
+                          }
+                        : undefined
+                    }
+                  >
                     <div className={ruleCss.refusalBody}>
                       {isLocked && refusal.retryAtLabel ? (
                         <p>
