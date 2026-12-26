@@ -28,6 +28,10 @@ pub struct SetupLinkSpaceOffer {
     #[builder(default = None)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub given_by: Option<Uuid>,
+    /// Caps an Open space's joining role before the person's cap applies. A named giver forbids it.
+    #[builder(default = None)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ceiling: Option<SpaceRole>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, TypedBuilder)]
@@ -304,12 +308,13 @@ impl Offered {
             .lapsed
             .get(&space.id)
             .is_some_and(|row| row.removed_cause.as_deref() == Some("lead_removed"));
-        // A default offer, one with no giver, takes the space's joining role, not the offer's.
         let Some(giver) = offer.given_by else {
             let open =
                 stored_visibility(space.visibility.as_deref())? == Some(SpaceVisibility::Open);
             return Ok((open && !removed_by_lead)
-                .then(|| stored_joining_role(&space.joining_role))
+                .then(|| {
+                    stored_joining_role(&space.joining_role).map(|role| role.capped(offer.ceiling))
+                })
                 .transpose()?);
         };
         let held = self

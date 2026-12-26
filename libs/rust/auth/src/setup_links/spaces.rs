@@ -33,6 +33,21 @@ pub async fn accepted_spaces_in(
         .map_err(|error| anyhow::Error::from(error).into())
 }
 
+/// Reads a live tenant's stored offers in order, even after the link ends. Archived spaces remain
+/// visible. Deleted spaces and offers with a giver outside the tenant are omitted. The Host
+/// authorizes disclosure. Returns `NotFound` if the link is absent from the tenant.
+pub async fn setup_link_offers_in(
+    tx: &DatabaseTransaction,
+    tenant: Uuid,
+    link: Uuid,
+) -> Result<Vec<SetupLinkSpaceOffer>, SetupLinkError> {
+    let offers = SetupLinkRepository { connection: tx }
+        .stored_offers(tenant, link)
+        .await?
+        .ok_or(SetupLinkError::NotFound)?;
+    serde_json::from_value(offers).map_err(|error| anyhow::Error::from(error).into())
+}
+
 /// The offers of Open spaces a person may choose. None names a giver, so Core gives each the
 /// space's joining role and never the one here.
 pub(super) fn open_offers(spaces: impl IntoIterator<Item = Uuid>) -> Vec<SetupLinkSpaceOffer> {
@@ -69,7 +84,12 @@ pub(super) async fn check_offers(
         return Err(SetupLinkError::TooManySpaces { limit });
     }
     let named: HashSet<_> = offers.iter().map(|offer| offer.space_id).collect();
-    if named.len() != offers.len() || !are_tenant_spaces(transaction, tenant, offers).await? {
+    if named.len() != offers.len()
+        || offers
+            .iter()
+            .any(|offer| offer.given_by.is_some() && offer.ceiling.is_some())
+        || !are_tenant_spaces(transaction, tenant, offers).await?
+    {
         return Err(SetupLinkError::InvalidSpaces);
     }
     Ok(())

@@ -10,7 +10,7 @@ use sea_orm::{
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::SpaceTenant;
+use super::{SpaceTenant, live_tenant};
 use crate::entity::account_person::{ActiveModel, Column, Entity, Model};
 use crate::entity::{account, account_change, account_identity, account_password};
 use crate::repository::account_change::AccountChangeKind;
@@ -104,18 +104,24 @@ impl<C: ConnectionTrait> AccountPersonRepository<'_, C> {
     }
 
     pub async fn active_members(&self, tenant: Uuid) -> Result<Vec<OrgMemberRow>, DbErr> {
-        let query = active_members_select(tenant)
-            .columns([
-                (account::Entity, account::Column::Email),
-                (account::Entity, account::Column::EmailVerifiedAt),
-            ])
-            .expr_as(
-                Expr::col((account_change::Entity, account_change::Column::Id)).is_not_null(),
-                Alias::new("deleting"),
-            )
-            .to_owned();
+        let query = active_members_select(tenant);
         OrgMemberRow::find_by_statement(self.connection.get_database_backend().build(&query))
             .all(self.connection)
+            .await
+    }
+
+    pub async fn active_member_by_address(
+        &self,
+        tenant: Uuid,
+        key: &str,
+    ) -> Result<Option<OrgMemberRow>, DbErr> {
+        let query = active_members_select(tenant)
+            .and_where(account::Column::EmailKey.eq(key))
+            .and_where(account::Column::EmailVerifiedAt.is_not_null())
+            .and_where(live_tenant(tenant))
+            .to_owned();
+        OrgMemberRow::find_by_statement(self.connection.get_database_backend().build(&query))
+            .one(self.connection)
             .await
     }
 
@@ -318,7 +324,7 @@ pub(crate) fn live_member_ids(tenant: Uuid) -> SelectStatement {
 }
 
 #[derive(DeriveIden)]
-enum SpacePerson {
+pub(super) enum SpacePerson {
     Id,
     Name,
     NameFolded,
@@ -511,6 +517,14 @@ fn join_org_person(
 
 fn active_members_select(tenant: Uuid) -> SelectStatement {
     active_people_select(tenant)
+        .columns([
+            (account::Entity, account::Column::Email),
+            (account::Entity, account::Column::EmailVerifiedAt),
+        ])
+        .expr_as(
+            Expr::col((account_change::Entity, account_change::Column::Id)).is_not_null(),
+            Alias::new("deleting"),
+        )
         .inner_join(
             account::Entity,
             Expr::col((account::Entity, account::Column::Id)).equals((Entity, Column::AccountId)),
