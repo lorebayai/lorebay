@@ -30,6 +30,7 @@ use super::knowledge::{
     SpaceWriteLock, append_version, apply_changes, ensure_path_available, latest, next_version,
     readable_entries,
 };
+use super::knowledge_input::stored_derived_display_name;
 use super::knowledge_rebase::{EntrySnapshot, rebase_open_proposals, stale_open_proposals};
 use super::lock_tenant_for_write;
 use super::person_request_events::request_event_metadata;
@@ -1014,6 +1015,39 @@ async fn apply_create(
     let repository = KnowledgeRepository::builder()
         .connection(transaction)
         .build();
+    let (entry, number) = lock_create_slot(transaction, &repository, proposal).await?;
+    let summary = proposal
+        .new_summary
+        .clone()
+        .ok_or_else(|| anyhow::anyhow!("Create proposal has no summary"))?;
+    let content = proposal
+        .new_content
+        .clone()
+        .ok_or_else(|| anyhow::anyhow!("Create proposal has no content"))?;
+    let derived =
+        stored_derived_display_name(&entry.path, entry.display_name.as_deref(), Some(&content));
+    let mut entry = entry.into_active_model();
+    entry.derived_display_name = Set(derived);
+    entry.latest_version = Set(Some(number));
+    entry.deleted_at = Set(None);
+    entry.updated_at = Set(stored_time(now_millis()?)?);
+    let entry = repository.update(entry).await?;
+    append_version(
+        transaction,
+        caller,
+        &entry,
+        Some((summary, content)),
+        (Some(&proposal.request_id.to_string()), None),
+    )
+    .await?;
+    Ok(entry)
+}
+
+async fn lock_create_slot(
+    transaction: &DatabaseTransaction,
+    repository: &KnowledgeRepository<'_, DatabaseTransaction>,
+    proposal: &proposal::Model,
+) -> Result<(entry::Model, i64), PersonRequestError> {
     let entry = repository
         .lock_by_id(&proposal.knowledge_id.to_string())
         .await?
@@ -1044,28 +1078,7 @@ async fn apply_create(
         }
     }
     let number = next_version(entry.latest_version)?;
-    let mut entry = entry.into_active_model();
-    entry.latest_version = Set(Some(number));
-    entry.deleted_at = Set(None);
-    entry.updated_at = Set(stored_time(now_millis()?)?);
-    let entry = repository.update(entry).await?;
-    let summary = proposal
-        .new_summary
-        .clone()
-        .ok_or_else(|| anyhow::anyhow!("Create proposal has no summary"))?;
-    let content = proposal
-        .new_content
-        .clone()
-        .ok_or_else(|| anyhow::anyhow!("Create proposal has no content"))?;
-    append_version(
-        transaction,
-        caller,
-        &entry,
-        Some((summary, content)),
-        (Some(&proposal.request_id.to_string()), None),
-    )
-    .await?;
-    Ok(entry)
+    Ok((entry, number))
 }
 
 async fn check_hash(

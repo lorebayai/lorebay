@@ -3,6 +3,7 @@ use serde_json::{Value, json};
 
 use super::PersonRequestError;
 use super::knowledge::display_name_or_derived;
+use super::knowledge_input::derive_knowledge_title;
 use crate::entity::{
     space_knowledge as entry, space_knowledge_proposal as proposal,
     space_knowledge_version as version,
@@ -16,8 +17,11 @@ pub(super) fn proposal_hash(
     let path = proposal.base_path.as_deref().unwrap_or(&entry.path);
     let name = proposal.base_display_name.as_deref();
     let value = if proposal.action == "delete" {
+        let derived = (proposal.base_path.as_deref() == Some(&entry.path))
+            .then_some(entry.derived_display_name.as_deref())
+            .flatten();
         json!({"action":"delete", "base_version":proposal.base_version,
-            "name":display_name_or_derived(path, name), "path":path, "rule":entry.rule})
+            "name":display_name_or_derived(path, name, derived), "path":path, "rule":entry.rule})
     } else {
         let path = proposal.new_path.as_deref().unwrap_or(path);
         let name = if proposal.clear_display_name {
@@ -35,7 +39,10 @@ pub(super) fn proposal_hash(
             .as_deref()
             .or_else(|| base.and_then(|v| v.content.as_deref()))
             .ok_or_else(|| anyhow::anyhow!("Proposal has no content"))?;
-        json!({"body":body,"name":display_name_or_derived(path, name),"path":path,"rule":proposal.new_rule.unwrap_or(entry.rule),"summary":summary})
+        let title = name
+            .map(str::to_owned)
+            .unwrap_or_else(|| derive_knowledge_title(path, Some(body)));
+        json!({"body":body,"name":title,"path":path,"rule":proposal.new_rule.unwrap_or(entry.rule),"summary":summary})
     };
     Ok(sha256_hex(
         &canonical_json(&value).map_err(anyhow::Error::from)?,

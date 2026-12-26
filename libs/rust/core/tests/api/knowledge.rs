@@ -4,13 +4,14 @@ use std::slice::from_ref;
 use anyhow::Context;
 use lorebay_core::{
     AllowAll, Caller, Comment, CommentCall, CommentCallIds, CommentError, CommentNotificationRead,
-    CommentRecordRef, CommentReplay, CommentState, CommentTarget, KnowledgeChanges, KnowledgeEntry,
-    KnowledgeError, KnowledgeFilters, KnowledgeInputError, KnowledgeTarget, KnowledgeWriteOutcome,
-    LibraryState, NewComment, NewKnowledgeEntry, NotificationObjectKind, NotificationReadCandidate,
-    PersonRequestContent, PersonRequestSource, VersionedKnowledgeTarget, WriteOperation,
-    add_comment, change_knowledge_entry, comment_purge_functions, create_knowledge_entry,
-    delete_knowledge_entry, list_comments, list_knowledge, prepare_comment_call,
-    read_comment_notifications_in, read_knowledge_entry, replay_comment, submit_person_requests,
+    CommentRecordRef, CommentReplay, CommentState, CommentTarget, DisplayNameChange,
+    KnowledgeChanges, KnowledgeEntry, KnowledgeError, KnowledgeFilters, KnowledgeInputError,
+    KnowledgeTarget, KnowledgeWriteOutcome, LibraryState, NewComment, NewKnowledgeEntry,
+    NotificationObjectKind, NotificationReadCandidate, PersonRequestContent, PersonRequestSource,
+    VersionedKnowledgeTarget, WriteOperation, add_comment, change_knowledge_entry,
+    comment_purge_functions, create_knowledge_entry, delete_knowledge_entry, list_comments,
+    list_knowledge, move_knowledge_entry, prepare_comment_call, read_comment_notifications_in,
+    read_knowledge_entry, replay_comment, submit_person_requests,
 };
 use lorebay_database::begin_read;
 use lorebay_storage::{
@@ -796,6 +797,104 @@ async fn change(
         content.map(str::to_owned),
         None,
     )?;
+    let KnowledgeWriteOutcome::Direct(written) = state
+        .run_write(async |write| {
+            change_knowledge_entry(
+                write,
+                caller,
+                SPACE,
+                VersionedKnowledgeTarget::new(target()?, version)?,
+                changes,
+            )
+            .await
+        })
+        .await?
+    else {
+        return Err(anyhow::anyhow!("expected direct knowledge entry").into());
+    };
+    Ok(written.entry)
+}
+
+#[tokio::test]
+async fn derived_title_follows_heading_and_path_while_author_name_stays_sqlite() {
+    with_sqlite(async |fixture, _| assert_derived_title_rules(fixture).await).await;
+}
+
+#[tokio::test]
+async fn derived_title_follows_heading_and_path_while_author_name_stays_postgres() {
+    with_postgres(assert_derived_title_rules).await;
+}
+
+async fn assert_derived_title_rules(fixture: &Fixture) {
+    fixture.space().await;
+    let body = "# Prices include VAT\nAll prices include tax.";
+    let (state, person) = (&fixture.state, &fixture.person);
+    let created = create(state, person, "prices-include-vat", "Tax note", body)
+        .await
+        .unwrap();
+    assert_eq!(created.name, "Prices include VAT");
+    let listed = list_knowledge(state, person, SPACE, page(), no_filters())
+        .await
+        .unwrap();
+    assert_eq!(listed.items[0].name, "Prices include VAT");
+    let renamed = rename_entry(state, person, "vat-prices", 1).await.unwrap();
+    assert_eq!(renamed.name, "Vat prices");
+    let v = renamed.version.unwrap();
+    let restored = rename_entry(state, person, "prices-include-vat", v)
+        .await
+        .unwrap();
+    assert_eq!(restored.name, "Prices include VAT");
+    let v = restored.version.unwrap();
+    let named = set_name(
+        state,
+        person,
+        DisplayNameChange::Set("Custom VAT note".to_owned()),
+        v,
+    )
+    .await
+    .unwrap();
+    assert_eq!(named.name, "Custom VAT note");
+    let kept = rename_entry(state, person, "vat-guide", named.version.unwrap())
+        .await
+        .unwrap();
+    assert_eq!(kept.name, "Custom VAT note");
+}
+
+fn no_filters() -> KnowledgeFilters {
+    KnowledgeFilters::new(None, None).unwrap()
+}
+
+async fn rename_entry(
+    state: &LibraryState,
+    caller: &Caller,
+    to: &str,
+    version: i64,
+) -> Result<KnowledgeEntry, KnowledgeError> {
+    let KnowledgeWriteOutcome::Direct(entry) = state
+        .run_write(async |write| {
+            move_knowledge_entry(
+                write,
+                caller,
+                SPACE,
+                VersionedKnowledgeTarget::new(target()?, version)?,
+                to.to_owned(),
+            )
+            .await
+        })
+        .await?
+    else {
+        return Err(anyhow::anyhow!("expected direct knowledge entry").into());
+    };
+    Ok(entry)
+}
+
+async fn set_name(
+    state: &LibraryState,
+    caller: &Caller,
+    display_name: DisplayNameChange,
+    version: i64,
+) -> Result<KnowledgeEntry, KnowledgeError> {
+    let changes = KnowledgeChanges::new(None, display_name, None, None, None)?;
     let KnowledgeWriteOutcome::Direct(written) = state
         .run_write(async |write| {
             change_knowledge_entry(

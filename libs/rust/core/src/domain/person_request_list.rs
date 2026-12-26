@@ -1986,7 +1986,14 @@ impl RequestProjection<'_> {
             rationale: child.rationale.clone(),
             base_path: child.base_path.clone(),
             base_name: child.base_path.as_ref().map(|path| {
-                super::knowledge::display_name_or_derived(path, child.base_display_name.as_deref())
+                let derived = (child.status == "pending" && path == &entry.path)
+                    .then_some(entry.derived_display_name.as_deref())
+                    .flatten();
+                super::knowledge::display_name_or_derived(
+                    path,
+                    child.base_display_name.as_deref(),
+                    derived,
+                )
             }),
             base_name_explicit: child.base_display_name.is_some(),
             decided_by,

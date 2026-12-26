@@ -1,13 +1,13 @@
 use lorebay_core::{
-    Caller, CreatedTask, DisplayNameChange, Event, KnowledgeChanges, KnowledgeEntryState,
-    KnowledgeInputError, KnowledgeProposalFilters, KnowledgeTarget, KnowledgeWriteOutcome,
-    LibraryState, NewKnowledgeEntry, PageOptions, PersonRequestContent, PersonRequestFilters,
-    PersonRequestRevision, PersonRequestSource, PersonRequestStatus, SpaceRole,
-    SubmittedPersonRequest, TaskSettings, TaskTitle, TenantKind, VersionedKnowledgeTarget,
-    change_knowledge_entry, change_lapsed_claims, claim_task, create_knowledge_entry,
-    delete_knowledge_entry, delete_tenant, list_knowledge_proposals, list_person_requests,
-    plan_task, read_knowledge_entry, read_person_request, revise_person_request,
-    submit_person_request, submit_person_requests,
+    Caller, CreatedTask, DecisionBound, DisplayNameChange, Event, KnowledgeChanges,
+    KnowledgeEntryState, KnowledgeFilters, KnowledgeInputError, KnowledgeProposalFilters,
+    KnowledgeTarget, KnowledgeWriteOutcome, LibraryState, NewKnowledgeEntry, PageOptions,
+    PersonRequestContent, PersonRequestFilters, PersonRequestRevision, PersonRequestSource,
+    PersonRequestStatus, SpaceRole, SubmittedPersonRequest, TaskSettings, TaskTitle, TenantKind,
+    VersionedKnowledgeTarget, change_knowledge_entry, change_lapsed_claims, claim_task,
+    create_knowledge_entry, delete_knowledge_entry, delete_tenant, list_knowledge,
+    list_knowledge_proposals, list_person_requests, plan_task, read_knowledge_entry,
+    read_person_request, revise_person_request, submit_person_request, submit_person_requests,
 };
 use lorebay_http::PageSizes;
 use sea_orm::sea_query::{Alias, Expr, Query};
@@ -736,4 +736,77 @@ async fn list_knowledge_proposals_enforces_too_large_budgets_sqlite() {
 #[tokio::test]
 async fn list_knowledge_proposals_enforces_too_large_budgets_postgres() {
     with_postgres(async |fixture| assert_too_large_budgets(fixture).await).await;
+}
+
+#[tokio::test]
+async fn approved_proposal_publishes_under_the_title_the_person_saw_sqlite() {
+    with_sqlite(async |fixture, _| assert_approved_proposal_title(fixture).await).await;
+}
+
+#[tokio::test]
+async fn approved_proposal_publishes_under_the_title_the_person_saw_postgres() {
+    with_postgres(assert_approved_proposal_title).await;
+}
+
+async fn assert_approved_proposal_title(fixture: &Fixture) {
+    fixture.space().await;
+    let bob = person(fixture, "bob").await.unwrap();
+    member(fixture, "bob", SpaceRole::Contributor)
+        .await
+        .unwrap();
+    let entry = NewKnowledgeEntry::new(
+        "prices-include-vat".to_owned(),
+        None,
+        "Tax note".to_owned(),
+        "# Prices include VAT\nAll prices include tax.".to_owned(),
+    )
+    .unwrap();
+    let submitted = fixture
+        .state
+        .run_write(async |write| {
+            submit_person_request(
+                write,
+                &bob,
+                PersonRequestSource::Space(SPACE),
+                PersonRequestContent::Create {
+                    entry,
+                    rationale: None,
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let proposal_id = submitted.proposal_ids[0].clone();
+    let listed = list_knowledge_proposals(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        page(),
+        KnowledgeProposalFilters::default(),
+    )
+    .await
+    .unwrap();
+    let review = &listed.page.items[0].proposals[0];
+    assert_eq!(review.title, "Prices include VAT");
+    let DecisionBound::Proposal { hash, .. } = &review.decisions[0].bound else {
+        panic!("expected proposal hash bound");
+    };
+    let request = read_person_request(&fixture.state, &fixture.person, SPACE, "R-1")
+        .await
+        .unwrap();
+    assert_eq!(&request.details.proposals[0].hash, hash);
+    decide(fixture, &fixture.person, &proposal_id)
+        .await
+        .unwrap();
+    let path_target = KnowledgeTarget::new(Some("prices-include-vat".to_owned()), None).unwrap();
+    let published = read_knowledge_entry(&fixture.state, &fixture.person, SPACE, path_target)
+        .await
+        .unwrap();
+    assert_eq!(published.name, "Prices include VAT");
+    let filters = KnowledgeFilters::new(None, None).unwrap();
+    let entries = list_knowledge(&fixture.state, &fixture.person, SPACE, page(), filters)
+        .await
+        .unwrap();
+    assert_eq!(entries.items[0].name, "Prices include VAT");
 }

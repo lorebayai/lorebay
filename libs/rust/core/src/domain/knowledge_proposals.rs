@@ -13,14 +13,15 @@ use uuid::Uuid;
 
 use super::agent_names::agent_names_for_caller;
 use super::key::{ItemRef, KeyKind, format_key};
-use super::knowledge::{display_name_or_derived, readable_entries};
+use super::knowledge::{display_name_or_derived, readable_entries, resolved_display_name};
 use super::knowledge_diff::{
     KnowledgeProposalBefore, find_content_version, proposal_before,
     proposal_difference_within_budget,
 };
 use super::knowledge_hash::proposal_hash;
 use super::knowledge_input::{
-    KNOWLEDGE_CONTENT_MAX_CHARACTERS, derive_knowledge_display_name, validate_knowledge_path,
+    KNOWLEDGE_CONTENT_MAX_CHARACTERS, derive_knowledge_display_name, derive_knowledge_title,
+    validate_knowledge_path,
 };
 use super::knowledge_rules::{rules_effect, usage};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
@@ -1120,12 +1121,6 @@ fn resolve_target<'a>(
             .as_deref()
             .or(entry.display_name.as_deref())
     };
-    let after_name = display_name_or_derived(dest_path, dest_display);
-    let title = if child.action == "delete" {
-        display_name_or_derived(&entry.path, entry.display_name.as_deref())
-    } else {
-        after_name.clone()
-    };
     let after_summary = child
         .new_summary
         .as_deref()
@@ -1136,6 +1131,14 @@ fn resolve_target<'a>(
         .as_deref()
         .or_else(|| latest_version.and_then(|version| version.content.as_deref()))
         .unwrap_or_default();
+    let after_name = dest_display
+        .map(str::to_owned)
+        .unwrap_or_else(|| derive_knowledge_title(dest_path, Some(after_body)));
+    let title = if child.action == "delete" {
+        resolved_display_name(entry)
+    } else {
+        after_name.clone()
+    };
     ResolvedTarget {
         dest_path,
         after_name,
@@ -1369,10 +1372,20 @@ fn placement_and_folder(
     let prev = pos
         .checked_sub(1)
         .and_then(|idx| siblings.get(idx))
-        .map(|s| display_name_or_derived(&s.path, s.display_name.as_deref()));
-    let next = siblings
-        .get(pos)
-        .map(|s| display_name_or_derived(&s.path, s.display_name.as_deref()));
+        .map(|s| {
+            display_name_or_derived(
+                &s.path,
+                s.display_name.as_deref(),
+                s.derived_display_name.as_deref(),
+            )
+        });
+    let next = siblings.get(pos).map(|s| {
+        display_name_or_derived(
+            &s.path,
+            s.display_name.as_deref(),
+            s.derived_display_name.as_deref(),
+        )
+    });
     let neighbors = match (prev, next) {
         (Some(p), Some(n)) => format!(", between {p} and {n}"),
         (Some(p), None) => format!(", after {p}"),
@@ -1419,7 +1432,13 @@ fn folder_window(
 ) -> Vec<String> {
     let mut names: Vec<String> = siblings
         .iter()
-        .map(|s| display_name_or_derived(&s.path, s.display_name.as_deref()))
+        .map(|s| {
+            display_name_or_derived(
+                &s.path,
+                s.display_name.as_deref(),
+                s.derived_display_name.as_deref(),
+            )
+        })
         .collect();
     if action != "delete" {
         names.insert(pos, after_name.to_owned());

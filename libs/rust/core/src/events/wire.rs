@@ -1764,16 +1764,30 @@ async fn load_names(
     let files: Vec<FileRow> =
         find_rows::<space_agent_file::Entity, _, 4>(transaction, ids.get("file"), columns).await?;
     use space_knowledge::Column as Entry;
-    let columns = [Entry::Id, Entry::Path, Entry::DisplayName];
-    let entries: Vec<(Uuid, String, Option<String>)> =
-        find_rows::<space_knowledge::Entity, _, 3>(transaction, ids.get("knowledge"), columns)
+    let columns = [
+        Entry::Id,
+        Entry::Path,
+        Entry::DisplayName,
+        Entry::DerivedDisplayName,
+    ];
+    let entries: Vec<(Uuid, String, Option<String>, Option<String>)> =
+        find_rows::<space_knowledge::Entity, _, 4>(transaction, ids.get("knowledge"), columns)
             .await?;
     let files = files
         .into_iter()
         .filter_map(|(id, file_name, title, address)| Some((id, file_name.or(title).or(address)?)));
-    let entries = entries.into_iter().map(|(id, path, display_name)| {
-        (id, display_name_or_derived(&path, display_name.as_deref()))
-    });
+    let entries = entries
+        .into_iter()
+        .map(|(id, path, display_name, derived_display_name)| {
+            (
+                id,
+                display_name_or_derived(
+                    &path,
+                    display_name.as_deref(),
+                    derived_display_name.as_deref(),
+                ),
+            )
+        });
     let tasks = tasks.values().map(|task| (task.0, task.5.clone()));
     Ok(BTreeMap::from([
         ("file", files.collect()),

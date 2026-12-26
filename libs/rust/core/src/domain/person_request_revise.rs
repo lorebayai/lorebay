@@ -4,6 +4,7 @@ use typed_builder::TypedBuilder;
 
 use super::key::{ItemRef, KeyKind, format_key};
 use super::knowledge::{clean_changes, ensure_path_available};
+use super::knowledge_input::stored_derived_display_name;
 use super::person_request_apply::{LockedProposalChild, lock_parent_child};
 use super::person_request_revisions::revision_of;
 use super::person_requests::{person_request_result, unknown_request};
@@ -281,9 +282,10 @@ async fn refresh_reserved_entry(
     proposal: &space_knowledge_proposal::Model,
     entry: &space_knowledge::Model,
 ) -> Result<(), PersonRequestError> {
-    if proposal.action == "create"
-        && let Some(name) = &proposal.new_path
-    {
+    if proposal.action != "create" {
+        return Ok(());
+    }
+    if let Some(name) = &proposal.new_path {
         ensure_path_available(
             write.transaction(),
             &proposal.space_id.to_string(),
@@ -291,19 +293,40 @@ async fn refresh_reserved_entry(
             Some(&entry.id.to_string()),
         )
         .await?;
-        let mut entry = entry.clone().into_active_model();
-        entry.path = Set(name.clone());
-        if proposal.clear_display_name {
-            entry.display_name = Set(None);
-        } else if let Some(name) = &proposal.new_display_name {
-            entry.display_name = Set(Some(name.clone()));
-        }
-        entry.path_key = Set(Some(name.to_lowercase()));
-        entry.updated_at = Set(stored_time(now_millis()?)?);
+    }
+    let next_path = proposal.new_path.as_deref().unwrap_or(&entry.path);
+    let next_name = if proposal.clear_display_name {
+        None
+    } else {
+        proposal
+            .new_display_name
+            .as_deref()
+            .or(entry.display_name.as_deref())
+    };
+    let next_derived =
+        stored_derived_display_name(next_path, next_name, proposal.new_content.as_deref());
+    let mut active = entry.clone().into_active_model();
+    if let Some(name) = &proposal.new_path {
+        active.path = Set(name.clone());
+        active.path_key = Set(Some(name.to_lowercase()));
+    }
+    if proposal.clear_display_name {
+        active.display_name = Set(None);
+    } else if let Some(name) = &proposal.new_display_name {
+        active.display_name = Set(Some(name.clone()));
+    }
+    if next_derived != entry.derived_display_name {
+        active.derived_display_name = Set(next_derived);
+    }
+    if proposal.new_path.is_some()
+        || active.display_name.is_set()
+        || active.derived_display_name.is_set()
+    {
+        active.updated_at = Set(stored_time(now_millis()?)?);
         KnowledgeRepository::builder()
             .connection(write.transaction())
             .build()
-            .update(entry)
+            .update(active)
             .await?;
     }
     Ok(())

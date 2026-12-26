@@ -243,7 +243,7 @@ fn named_revision(
     let base_name = row
         .base_path
         .as_ref()
-        .map(|path| display_name_or_derived(path, row.base_display_name.as_deref()));
+        .map(|path| display_name_or_derived(path, row.base_display_name.as_deref(), None));
     Ok(RequestRevision {
         request_id: request.details.id.clone(),
         short_link: request.details.short_link.clone(),

@@ -787,6 +787,7 @@ async fn read_inbox_knowledge(
         i64,
         String,
         Option<String>,
+        Option<String>,
         Option<DateTime<FixedOffset>>,
         Option<i64>,
         String,
@@ -799,6 +800,7 @@ async fn read_inbox_knowledge(
             sk::Column::Number,
             sk::Column::Path,
             sk::Column::DisplayName,
+            sk::Column::DerivedDisplayName,
             sk::Column::DeletedAt,
             sk::Column::LatestVersion,
             sk::Column::LinkToken,
@@ -806,7 +808,17 @@ async fn read_inbox_knowledge(
         .into_tuple()
         .one(c)
         .await?;
-    let Some((tenant_id, space_id, number, path, display_name, deleted_at, latest, token)) = row
+    let Some((
+        tenant_id,
+        space_id,
+        number,
+        path,
+        display_name,
+        derived_display_name,
+        deleted_at,
+        latest,
+        token,
+    )) = row
     else {
         return missing_record_fact(c, "knowledge", target).await;
     };
@@ -826,7 +838,15 @@ async fn read_inbox_knowledge(
         settings,
         scope,
         &space.slug,
-        (target.id, key, path, display_name, latest, token),
+        (
+            target.id,
+            key,
+            path,
+            display_name,
+            derived_display_name,
+            latest,
+            token,
+        ),
     )))
 }
 
@@ -834,10 +854,11 @@ fn live_knowledge_fact(
     settings: &crate::LibrarySettings,
     scope: &InboxScope,
     space_slug: &str,
-    (id, key, path, display_name, latest, token): (
+    (id, key, path, display_name, derived_display_name, latest, token): (
         Uuid,
         String,
         String,
+        Option<String>,
         Option<String>,
         Option<i64>,
         String,
@@ -858,7 +879,11 @@ fn live_knowledge_fact(
             space_slug,
         )),
         state: Some(inbox_knowledge_state(latest)),
-        title: Some(display_name_or_derived(&path, display_name.as_deref())),
+        title: Some(display_name_or_derived(
+            &path,
+            display_name.as_deref(),
+            derived_display_name.as_deref(),
+        )),
         key,
     }
 }

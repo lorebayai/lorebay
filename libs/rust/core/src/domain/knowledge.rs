@@ -10,6 +10,7 @@ use crate::repository::PinLockRepository;
 
 use super::id::primary_key;
 use super::key::{KeyKind, format_key};
+use super::knowledge_input::{derive_knowledge_display_name, stored_derived_display_name};
 use super::knowledge_provenance::{ProvenanceSource, read_audience, read_provenance};
 use super::knowledge_rebase::{EntrySnapshot, rebase_open_proposals, stale_open_proposals};
 use super::live::{ReadRecord, readable_records};
@@ -621,7 +622,7 @@ pub(super) async fn insert_entry(
     transaction: &DatabaseTransaction,
     (tenant_id, space_id): (Uuid, &str),
     path: &str,
-    display_name: Option<String>,
+    (display_name, derived_display_name): (Option<String>, Option<String>),
     latest_version: Option<i64>,
 ) -> Result<entry::Model, KnowledgeError> {
     let link_token = reserve_link_token(transaction, LinkKind::Knowledge).await?;
@@ -642,6 +643,7 @@ pub(super) async fn insert_entry(
         link_token,
         path: path.to_owned(),
         display_name,
+        derived_display_name,
         path_key: Some(path.to_lowercase()),
         latest_version,
         rule: false,
@@ -673,6 +675,8 @@ pub(super) async fn apply_changes(
     if let Some((_, body)) = &content {
         super::knowledge_rules::check_rules_limit(transaction, &entry, target_rule, body).await?;
     }
+    let next_derived =
+        next_derived_display_name(transaction, &entry, &changes, content.as_ref()).await?;
     let mut model = entry.into_active_model();
     if let Some(rule) = changes.rule {
         model.rule = Set(rule);
@@ -685,6 +689,9 @@ pub(super) async fn apply_changes(
         super::DisplayNameChange::Keep => {}
         super::DisplayNameChange::Clear => model.display_name = Set(None),
         super::DisplayNameChange::Set(name) => model.display_name = Set(Some(name)),
+    }
+    if let Some(derived) = next_derived {
+        model.derived_display_name = Set(derived);
     }
     if content.is_some() {
         model.latest_version = Set(Some(next_version(*model.latest_version.as_ref())?));
@@ -787,11 +794,16 @@ async fn create_direct_entry(
     let mut sanitizer = TextSanitizer::new();
     let location = input.path.clone();
     let input = clean_new_entry(input, &mut sanitizer, &location)?;
+    let derived = stored_derived_display_name(
+        &input.path,
+        input.display_name.as_deref(),
+        Some(&input.content),
+    );
     let entry = insert_entry(
         write.transaction(),
         (require_stored_id(&caller.tenant_id)?, space_id),
         &input.path,
-        input.display_name,
+        (input.display_name, derived),
         Some(1),
     )
     .await?;
@@ -1122,14 +1134,60 @@ fn unknown_entry(error: KnowledgeError) -> KnowledgeError {
     }
 }
 
-pub(crate) fn display_name_or_derived(path: &str, display_name: Option<&str>) -> String {
+pub(crate) fn display_name_or_derived(
+    path: &str,
+    display_name: Option<&str>,
+    derived_display_name: Option<&str>,
+) -> String {
     display_name
+        .or(derived_display_name)
         .map(str::to_owned)
-        .unwrap_or_else(|| super::knowledge_input::derive_knowledge_display_name(path))
+        .unwrap_or_else(|| derive_knowledge_display_name(path))
 }
 
 pub(super) fn resolved_display_name(entry: &entry::Model) -> String {
-    display_name_or_derived(&entry.path, entry.display_name.as_deref())
+    display_name_or_derived(
+        &entry.path,
+        entry.display_name.as_deref(),
+        entry.derived_display_name.as_deref(),
+    )
+}
+
+async fn next_derived_display_name(
+    transaction: &DatabaseTransaction,
+    entry: &entry::Model,
+    changes: &KnowledgeChanges,
+    content: Option<&(String, String)>,
+) -> Result<Option<Option<String>>, KnowledgeError> {
+    if changes.path.is_none()
+        && changes.display_name == DisplayNameChange::Keep
+        && content.is_none()
+    {
+        return Ok(None);
+    }
+    let next_name = match &changes.display_name {
+        DisplayNameChange::Keep => entry.display_name.as_deref(),
+        DisplayNameChange::Clear => None,
+        DisplayNameChange::Set(name) => Some(name.as_str()),
+    };
+    if next_name.is_some() {
+        return Ok(Some(None));
+    }
+    let next_path = changes.path.as_deref().unwrap_or(&entry.path);
+    let owned_body = if content.is_none() && entry.latest_version.is_some() {
+        KnowledgeVersionRepository::builder()
+            .connection(transaction)
+            .build()
+            .last_content(&entry.id.to_string())
+            .await?
+            .content
+    } else {
+        None
+    };
+    let body = content
+        .map(|(_, body)| body.as_str())
+        .or(owned_body.as_deref());
+    Ok(Some(stored_derived_display_name(next_path, None, body)))
 }
 
 async fn changed_content(
