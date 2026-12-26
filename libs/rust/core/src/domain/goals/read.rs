@@ -287,7 +287,7 @@ async fn goal_work(
     let done = tasks.done_under_goal(goal.id, shown).await?;
     let results = task_list::summaries(handle, (state, caller), done, (now, db_now, timers))
         .await
-        .map_err(|error| anyhow::anyhow!("{error}"))?
+        .map_err(anyhow::Error::from)?
         .into_iter()
         .map(|summary| GoalWorkResult {
             task_id: summary.task_id.expose().clone(),

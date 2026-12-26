@@ -2,7 +2,9 @@ use std::time::Duration;
 
 use lorebay_database::{RetentionChild, RetentionRule};
 
-const DAY: Duration = Duration::from_secs(86_400);
+use crate::Settings;
+use crate::domain::session::SESSION_IDLE_MILLIS;
+
 const HOUR: Duration = Duration::from_secs(3_600);
 const AGENT_SIGN_IN_CHILDREN: &[RetentionChild] = &[
     RetentionChild {
@@ -47,41 +49,44 @@ const SETUP_LINK_CONFIRMS: &[RetentionChild] = &[RetentionChild {
     parent_key: "id",
 }];
 
-pub fn retention_rules(sign_in_retention: Duration) -> Vec<RetentionRule> {
+/// How long auth's records last, from its `Settings`.
+pub fn retention_rules(settings: &Settings) -> Vec<RetentionRule> {
+    let idle_sessions =
+        Duration::from_millis(SESSION_IDLE_MILLIS.unsigned_abs()) + settings.ended_sessions;
     vec![
         RetentionRule::builder()
             .table("agent_sign_in")
             .age_column("ended_at")
-            .window(sign_in_retention)
+            .window(settings.ended_sign_ins)
             .children(AGENT_SIGN_IN_CHILDREN)
             .build(),
         RetentionRule::builder()
             .table("session")
             .age_column("last_used_at")
-            .window(430 * DAY)
+            .window(idle_sessions)
             .children(SESSION_HISTORY)
             .build(),
         RetentionRule::builder()
             .table("session")
             .age_column("ended_at")
-            .window(30 * DAY)
+            .window(settings.ended_sessions)
             .children(SESSION_HISTORY)
             .build(),
         RetentionRule::builder()
             .table("device")
             .age_column("last_signed_in_at")
-            .window(400 * DAY)
+            .window(settings.unused_devices)
             .build(),
         RetentionRule::builder()
             .table("setup_link")
             .age_column("expires_at")
-            .window(30 * DAY)
+            .window(settings.old_setup_links)
             .children(SETUP_LINK_CONFIRMS)
             .build(),
         RetentionRule::builder()
             .table("setup_link_confirm")
             .age_column("expires_at")
-            .window(30 * DAY)
+            .window(settings.old_setup_links)
             .build(),
         RetentionRule::builder()
             .table("account_email_change")

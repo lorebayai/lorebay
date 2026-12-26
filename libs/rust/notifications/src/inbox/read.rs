@@ -37,8 +37,7 @@ use crate::types::{
 use crate::{
     CommentNoticeFacts, CurrentNotification, Fields, KindGroup, NotificationCandidate,
     NotificationReadKind, NotificationReader, NotificationRefs, NotificationSource,
-    NotificationsState, RenderContext, RenderedText, UPDATE_RETENTION, UpdateKind,
-    parse_update_code,
+    NotificationsState, RenderContext, RenderedText, UpdateKind, parse_update_code,
 };
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -569,7 +568,7 @@ impl<'a> InboxReader<'a> {
         caller: &Caller,
     ) -> Result<Self> {
         let now = DateTime::<Utc>::from(state.clock.now());
-        let cutoff = now - TimeDelta::from_std(UPDATE_RETENTION)?;
+        let cutoff = now - TimeDelta::from_std(state.history.changes)?;
         Ok(Self {
             account_id,
             cutoff,

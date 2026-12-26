@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use crate::helpers::{
     DEVICE_A, Server, assert_problem, create_password_session_ok, create_space, grant_reach, list,
     list_page, login, namespace_path, namespace_space_path, observe_postgres_event_log, request,
-    two_people, walk,
+    two_people, walk, without_join_times,
 };
 use crate::idempotency::replay;
 use crate::requests::inbox::wait_for_inbox_update;
@@ -39,14 +39,16 @@ async fn list_spaces_lists_every_space_when_caller_has_reach() {
     assert_eq!(response.status(), StatusCode::OK);
 
     let path = namespace_path("/spaces");
-    assert_eq!(list(&server, &bob, &path).await, json!([member]));
+    let listed = list(&server, &bob, &path).await;
+    assert_eq!(without_join_times(&listed), json!([member]));
     grant_reach(&server, &owner, "bob").await;
 
     let expected = vec![member, found(&outside), found(&removed)];
     for size in ["1", "2"] {
+        let listed = json!(walk(&server, &bob, &path, size, expected.len()).await);
         assert_eq!(
-            walk(&server, &bob, &path, size, expected.len()).await,
-            expected,
+            without_join_times(&listed),
+            json!(expected),
             "members come first even when discovery starts on the next page"
         );
     }

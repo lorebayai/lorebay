@@ -1070,7 +1070,7 @@ async fn finished_task_digest(
         &EmailSettings::builder().digest_every(timer).build(),
     )
     .await?;
-    let bus = Arc::new(InProcessLiveBus::default());
+    let bus = Arc::new(InProcessLiveBus::new(100));
     let producer = consumer(core_types(), directory.clone(), bus, 0)?;
     db.register(producer.clone()).await?;
     let events = [event];

@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::slice::from_ref;
 
 use crate::domain::previews::browser_only_refusal;
-use chrono::{DateTime, TimeDelta, Utc};
+use chrono::{DateTime, Utc};
 use lorebay_messages::message;
 use lorebay_storage::{ErasureCause, Scope, ScopeKind, covering_tombstones};
 use lorebay_types::{Reference, is_id_shaped};
@@ -37,7 +37,6 @@ use change::Column as C;
 
 pub const SEEN_STATE_SURFACE: lorebay_types::Surface = lorebay_types::Surface("seen_state");
 pub(super) const OPERATION: &str = "get_since_you_looked";
-pub(super) const HORIZON: TimeDelta = TimeDelta::days(14);
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SeenMutes {
@@ -373,6 +372,11 @@ pub(super) enum Scan {
 }
 
 impl Reader<'_> {
+    /// The oldest change "what changed since" still reaches, `history.catch_up` ago.
+    pub(super) fn caught_up_from(&self) -> DateTimeWithTimeZone {
+        (self.now - self.access.state.settings().core.catch_up).fixed_offset()
+    }
+
     async fn read(
         &self,
         handle: OperationHandle<'_>,
@@ -412,7 +416,7 @@ impl Reader<'_> {
     ) -> Option<Select<change::Entity>> {
         let mut query = readable_changes(self.access.tenant, cards, self.filters, from_ref(space))
             .filter(C::SpaceId.eq(space.identity.id))
-            .filter(C::EventTime.gte((self.now - HORIZON).fixed_offset()))
+            .filter(C::EventTime.gte(self.caught_up_from()))
             .filter(self.window_candidates(space, cards, mode, &extra))
             .filter(extra)
             .select_only()
@@ -900,7 +904,7 @@ impl Reader<'_> {
         let last_looked_at = if space.joined_at.is_some() {
             last_look::Entity::find_by_id((self.access.tenant, self.person, task_id))
                 .filter(last_look::Column::SpaceId.eq(space_id))
-                .filter(last_look::Column::LookedAt.gte((self.now - HORIZON).fixed_offset()))
+                .filter(last_look::Column::LookedAt.gte(self.caught_up_from()))
                 .one(self.access.tx)
                 .await?
                 .map(|row| wire_time(row.looked_at.with_timezone(&Utc)))

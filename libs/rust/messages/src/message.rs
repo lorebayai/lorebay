@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::fmt;
+use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use jiff::tz::TimeZone;
@@ -19,6 +20,8 @@ pub struct Message(Box<Words>);
 pub enum Value {
     /// A number that picks a plural form, written ungrouped.
     Count(i64),
+    /// A length of time, in the largest unit that keeps it whole; one day reads as 24 hours.
+    Duration(Duration),
     /// Values joined as the language joins a list with "and".
     List(Vec<Value>),
     Message(Message),
@@ -193,7 +196,7 @@ impl PartialEq<String> for Message {
     }
 }
 
-// TODO(#1413): remove these conversions with the `untranslated` feature.
+// TODO(#1791): remove these conversions with the `untranslated` feature.
 #[cfg(feature = "untranslated")]
 impl From<String> for Message {
     fn from(text: String) -> Self {

@@ -2,6 +2,7 @@ use lorebay_core::{
     Caller, CallerError, SpaceAccessError, TaskAccessError, TaskClaim, TaskError, TaskTarget,
     TenantError, decode_task_id, record_agent_call, renew_task_claim, validate_agent_session_key,
 };
+use lorebay_messages::Message;
 use lorebay_types::{Secret, sha256_hex, unix_millis};
 use sea_orm::DbErr;
 use thiserror::Error;
@@ -16,6 +17,7 @@ use super::named_agents::NamedAgentError;
 use super::person_sign_in::new_refresh_token;
 use super::stored::stored_id;
 use crate::AuthState;
+use crate::problem::agent_only;
 use crate::repository::agent_sign_in::AgentSignInRepository;
 
 pub(crate) const RENEWAL_TOKEN_PREFIX: &str = "lbr_";
@@ -40,11 +42,11 @@ pub(crate) enum RenewalError {
     TaskAccess(#[from] TaskAccessError),
     #[error(transparent)]
     Tenant(#[from] TenantError),
-    #[error("{detail}")]
+    #[error("{}", .detail.english())]
     Validation {
         field: &'static str,
         code: &'static str,
-        detail: String,
+        detail: Message,
     },
 }
 
@@ -165,7 +167,7 @@ pub(crate) async fn renew_claim_with_renewal_token(
         return Err(RenewalError::Validation {
             field: "session_id",
             code: "required",
-            detail: "Must not be empty.".to_owned(),
+            detail: agent_only("Must not be empty."),
         });
     }
     validate_agent_session_key(Some(session_id))?;
@@ -173,7 +175,7 @@ pub(crate) async fn renew_claim_with_renewal_token(
         return Err(RenewalError::Validation {
             field: "task_id",
             code: "invalid",
-            detail: "Send a task ID.".to_owned(),
+            detail: agent_only("Send a task ID."),
         });
     }
     let selected = state

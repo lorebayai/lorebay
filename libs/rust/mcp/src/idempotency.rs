@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use lorebay_core::{Caller, TaskError};
 pub(crate) use lorebay_core::{WriteCall, Written, find_repeat, write_once};
@@ -157,6 +157,7 @@ fn parse_or_nil(raw: Option<&str>) -> Uuid {
 pub(crate) fn take_key(
     tool: &Tool,
     values: &mut JsonObject,
+    kept: Duration,
 ) -> Result<Option<IdempotencyKey>, ToolError> {
     if tool.input_schema["properties"].get(KEY_ARGUMENT).is_none() {
         return Ok(None);
@@ -166,7 +167,7 @@ pub(crate) fn take_key(
         .map(|value| {
             value
                 .as_str()
-                .and_then(IdempotencyKey::parse_any)
+                .and_then(|key| IdempotencyKey::parse_any(key, kept))
                 .ok_or_else(|| ToolError::invalid_key(KEY_ARGUMENT))
         })
         .transpose()

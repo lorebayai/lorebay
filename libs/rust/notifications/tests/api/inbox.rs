@@ -67,7 +67,7 @@ async fn inbox_counts_leave_out_spaces_reader_cant_open() -> Result<()> {
         let producer = consumer(
             core_types(),
             directory,
-            Arc::new(InProcessLiveBus::default()),
+            Arc::new(InProcessLiveBus::new(100)),
             0,
         )?;
         project(db, &producer, &[event, hidden_update, removed, account]).await?;
@@ -98,7 +98,7 @@ async fn registered_type_fills_the_inbox_without_a_notifier() -> Result<()> {
         let (event, directory) = fan_out(3)?;
         let tenant = event.tenant_id.context("missing tenant")?;
         seed_directory(db, Some(tenant), &directory).await?;
-        let bus = Arc::new(InProcessLiveBus::default());
+        let bus = Arc::new(InProcessLiveBus::new(100));
         let consumer = consumer(core_types(), directory, bus.clone(), 0)?;
         db.register(consumer.clone()).await?;
         let events = append_positioned(database, &[event]).await?;
@@ -182,7 +182,7 @@ async fn removal_reaches_the_personal_namespace() -> Result<()> {
         );
         *directory.names.write().unwrap() =
             HashMap::from([(tenant, "Former org".into()), (actor, "Former name".into())]);
-        let bus = Arc::new(InProcessLiveBus::default());
+        let bus = Arc::new(InProcessLiveBus::new(100));
         seed_directory(db, Some(tenant), &directory).await?;
         let consumer = consumer(core_types(), directory.clone(), bus.clone(), 0)?;
         db.register(consumer.clone()).await?;
@@ -274,7 +274,7 @@ async fn list_inbox_pages_namespace_candidates_after_host_type_disappears() -> R
         elsewhere.recipients = vec![other_person];
         let mut older = account_event(1)?;
         older.occurred_at -= TimeDelta::seconds(1);
-        let bus = Arc::new(InProcessLiveBus::default());
+        let bus = Arc::new(InProcessLiveBus::new(100));
         seed_directory(db, Some(tenant), &directory).await?;
         directory.accounts.insert(other_person, account);
         seed_tenant_people(db, other, &[other_person]).await?;
@@ -344,7 +344,7 @@ async fn inbox_excludes_inactive_updates_from_reads_and_marks() -> Result<()> {
         let connection = database.connection();
         let account = Uuid::from_u128(1);
         let tenant = Uuid::now_v7();
-        let bus = Arc::new(InProcessLiveBus::default());
+        let bus = Arc::new(InProcessLiveBus::new(100));
         let update = project_account(db, bus.clone(), account, tenant).await?;
 
         move_generation(database, update.id, 2).await?;
@@ -387,7 +387,7 @@ async fn mark_read_rolls_back_state_and_hint_when_publish_fails() -> Result<()> 
         let database = &db.database;
         let account = Uuid::from_u128(1);
         let tenant = Uuid::now_v7();
-        let bus = Arc::new(InProcessLiveBus::default());
+        let bus = Arc::new(InProcessLiveBus::new(100));
         let update = project_account(db, bus.clone(), account, tenant).await?;
         let mut stream = bus.subscribe().await?;
         for timeout in [None, Some(DatabaseTimeout)] {
@@ -432,7 +432,7 @@ async fn mark_unread_drains_committed_hint_on_idempotent_retry() -> Result<()> {
         let database = &db.database;
         let account = Uuid::from_u128(1);
         let tenant = Uuid::now_v7();
-        let bus = Arc::new(InProcessLiveBus::default());
+        let bus = Arc::new(InProcessLiveBus::new(100));
         let update = project_account(db, bus.clone(), account, tenant).await?;
         mark_read(database, &*bus, account, &[update.id]).await?;
         let mut stream = bus.subscribe().await?;
@@ -479,7 +479,7 @@ async fn mark_read_raises_display_revision_and_sends_it_on_inbox_hint() -> Resul
         let connection = database.connection();
         let harness = InboxHarness::new(db).await?;
         let account = harness.account;
-        let bus = Arc::new(InProcessLiveBus::default());
+        let bus = Arc::new(InProcessLiveBus::new(100));
         let update = project_account(db, bus.clone(), account, harness.tenant).await?;
         bus.drain(database, Duration::ZERO).await?;
         let before = display_revisions_in(connection, &[account]).await?[&account];
@@ -511,11 +511,17 @@ async fn mark_read_sends_display_before_earlier_mark_seen_hint_arrives() -> Resu
         let database = &db.database;
         let harness = InboxHarness::new(db).await?;
         let account = harness.account;
-        let bus = Arc::new(InProcessLiveBus::default());
+        let bus = Arc::new(InProcessLiveBus::new(100));
         let update = project_account(db, bus.clone(), account, harness.tenant).await?;
         bus.drain(database, Duration::ZERO).await?;
         let stop = CancellationToken::new();
-        let hub = Hub::start(bus.clone(), EventWake::default(), stop.clone()).await?;
+        let hub = Hub::start(
+            bus.clone(),
+            EventWake::default(),
+            stop.clone(),
+            lorebay_live::Settings::default(),
+        )
+        .await?;
         let scopes = StreamScopes::builder().account_id(account).build();
         let ends_at = Utc::now() + TimeDelta::minutes(5);
         let mut feed = hub.open(scopes, Arc::new(EveryScope), ends_at);
@@ -923,7 +929,7 @@ fn inbox_seed_events(
     let producer = consumer(
         core_types(),
         directory,
-        Arc::new(InProcessLiveBus::default()),
+        Arc::new(InProcessLiveBus::new(100)),
         0,
     )?;
     Ok((

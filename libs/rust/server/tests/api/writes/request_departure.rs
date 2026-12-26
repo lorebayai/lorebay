@@ -2,19 +2,19 @@ use axum::Router;
 use axum::http::{Method, StatusCode};
 use serde_json::{Value, json};
 
-use super::{expect_json, signed_in_server};
+use super::{closable_server, close_server, expect_json, signed_in_builder};
 use crate::helpers::{Fixture, sign_in_config, users_file_builder, write_users_file};
 
 #[tokio::test]
 async fn users_file_departure_promotes_admins_and_passes_requests_before_next_read() {
     let mut fixture = Fixture::new().await;
-    let router = signed_in_server(&mut fixture).await;
+    let (router, database) = closable_server(signed_in_builder(&mut fixture)).await;
     let alice = sign_in_config(fixture.config.clone(), "alice")
         .await
         .unwrap();
     let bob = sign_in_config(fixture.config.clone(), "bob").await.unwrap();
     let (base, request) = pending_departure_request(&router, &alice, &bob).await;
-    drop(router);
+    close_server(router, database).await;
     fixture.config.users_file = Some(write_users_file(
         fixture.directory.path(),
         "users.json",

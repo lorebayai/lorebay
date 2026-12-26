@@ -34,6 +34,7 @@ pub mod space_agent_file_version;
 pub mod space_checkpoint;
 pub mod space_comment;
 pub mod space_comment_target;
+pub mod space_connect_tool;
 pub mod space_goal;
 pub mod space_goal_check;
 pub mod space_goal_finding;

@@ -119,7 +119,7 @@ pub(crate) async fn change(
         (None, None) => session_branch(&state, presented, recovery, settings).await?,
     };
     let caller = caller?;
-    let key = require_key(&headers)?;
+    let key = require_key(&state, &headers)?;
     let password = string_field("password", body.remove("password"))?;
     let reference = reference.map(reference_field).transpose()?;
     refuse_other_fields(&body)?;
@@ -152,7 +152,7 @@ async fn change_by_code(
     mut body: BTreeMap<String, Secret<Value>>,
 ) -> Result<Response, AuthProblem> {
     // The link works once, so the key is checked for its form and nothing is replayed.
-    require_key(headers)?;
+    require_key(state, headers)?;
     let device = device_headers(headers)?;
     let code = code_field(code)?;
     let password = string_field("password", body.remove("password"))?;
@@ -209,8 +209,9 @@ async fn session_branch(
         .ok_or_else(|| feature_unsupported("sign_in_security").into())
 }
 
-fn require_key(headers: &HeaderMap) -> Result<IdempotencyKey, AuthProblem> {
-    let (Some(key), _) = check_idempotency_headers(headers)? else {
+fn require_key(state: &AuthState, headers: &HeaderMap) -> Result<IdempotencyKey, AuthProblem> {
+    let kept = state.library.settings().core.write_replay;
+    let (Some(key), _) = check_idempotency_headers(headers, kept)? else {
         return Err(field_problem(
             "Idempotency-Key",
             "required",

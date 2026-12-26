@@ -275,7 +275,7 @@ async fn cancel_and_notify_open_tasks(
                 caller,
                 now_ms,
             )
-            .map_err(|error| anyhow::anyhow!("{error}"))?;
+            .map_err(anyhow::Error::from)?;
         }
         cancel_planned_tasks(write, caller, &planned, now_ms).await?;
     }

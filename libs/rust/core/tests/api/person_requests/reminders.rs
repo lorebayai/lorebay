@@ -668,6 +668,7 @@ async fn start_core_jobs(
 ) -> anyhow::Result<lorebay_jobs::RunningJobs> {
     let mut parts = Parts::default();
     parts.insert(state.clone());
+    parts.insert(lorebay_core::Settings::default());
     let settings = RunnerSettings::builder()
         .parts(Arc::new(parts))
         .database(fixture.runtime.clone())

@@ -6,6 +6,7 @@ use crate::spaces::create_with_visibility;
 
 use super::super::helpers::{
     Server, TEST_PASSWORD, create_space, list, namespace_path, namespace_space_path, request,
+    without_join_times,
 };
 
 pub const USERS: &[(&str, &str)] = &[
@@ -104,10 +105,8 @@ pub async fn assert_role(server: &Server, tokens: &Value, role: &str) {
     let space = response.json::<Value>().await.unwrap();
     assert_eq!(space["role"], role);
     assert_eq!(space["slug"], "team");
-    assert_eq!(
-        list(server, tokens, &namespace_path("/spaces")).await,
-        json!([space])
-    );
+    let listed = list(server, tokens, &namespace_path("/spaces")).await;
+    assert_eq!(without_join_times(&listed), json!([space]));
 }
 
 pub async fn assert_target_role(server: &Server, tokens: &Value, username: &str, role: &str) {
