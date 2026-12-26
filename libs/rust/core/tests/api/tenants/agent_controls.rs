@@ -1,19 +1,19 @@
-use lorebay_core::RemovalConfirmation;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use lorebay_core::{
     AgentDeparture, AgentIdentity, AskQuestion, CallTarget, Caller, CancelTaskInput, CreatedTask,
     LibraryState, NewKnowledgeEntry, NewSpace, PersonDetails, PersonRequestContent,
-    PersonRequestSource, PersonRequestStatus, PersonRequestTarget, PursuitTarget, SpaceChanges,
-    SpaceMemberFilters, SpaceRole, TargetKind, TaskCancelCode, TaskCancelReason, TaskEnding,
-    TaskFinishInput, TaskResultDraft, TaskResultInput, TaskState, TenantKind, WriteOperation,
-    add_person, add_space_member, ask_question, authorize_repeat, cancel_task, change_person,
-    change_space, claim_task, create_knowledge_entry, create_space_as_owner, create_task,
-    decide_agent_join, finish_task, is_admitted_agent, list_space_members, plan_task, pursue_goal,
-    read_agent_admissions, read_person_request, read_person_request_after_withdrawal,
-    read_person_request_by_id, read_person_request_in_namespace, read_space, remove_agent,
-    remove_space_member, set_goal, submit_person_request, withdraw_person_request,
+    PersonRequestSource, PersonRequestStatus, PersonRequestTarget, PursuitTarget,
+    RemovalConfirmation, SpaceChanges, SpaceMemberFilters, SpaceRole, TargetKind, TaskCancelCode,
+    TaskCancelReason, TaskEnding, TaskFinishInput, TaskResultDraft, TaskResultInput, TaskState,
+    TenantKind, WriteOperation, add_person, add_space_member, ask_question, authorize_repeat,
+    cancel_task, change_person, change_space, claim_task, create_knowledge_entry,
+    create_space_as_owner, create_task, decide_agent_join, finish_task, is_admitted_agent,
+    list_space_members, plan_task, pursue_goal, read_agent_admissions, read_person_request,
+    read_person_request_after_withdrawal, read_person_request_by_id,
+    read_person_request_in_namespace, read_space, remove_agent, remove_space_member, set_goal,
+    submit_person_request, withdraw_person_request,
 };
 use sea_orm::sea_query::{Alias, Asterisk, Expr, ExprTrait, LockType, Order, Query};
 use sea_orm::{ConnectionTrait, DbBackend, TransactionTrait};

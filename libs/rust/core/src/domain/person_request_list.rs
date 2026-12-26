@@ -1,6 +1,3 @@
-use super::space_hold::EffectivePick;
-use crate::StoredReason;
-use sea_orm::{DatabaseTransaction, DbErr, TryIntoModel};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::slice;
 
@@ -8,6 +5,7 @@ use chrono::{DateTime, Utc};
 use lorebay_http::ApiTime;
 use lorebay_messages::{Value as MessageValue, message};
 use lorebay_types::{CursorBinding, SortKey, sha256_hex};
+use sea_orm::{DatabaseTransaction, DbErr, TryIntoModel};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use typed_builder::TypedBuilder;
@@ -30,6 +28,7 @@ use super::request_decide::{decision_outcome, live_database_now, option_label};
 use super::request_not_me::{apply_due_void, apply_offer_void_meta, reopened_proposal};
 use super::short_links::request_short_link;
 use super::space_access::{READ_ROLES, SpaceRole, check_space, readable_space_roles};
+use super::space_hold::EffectivePick;
 use super::spaces::SpaceIdentity;
 use super::task_verdicts::{VerdictRelayContext, readable_duplicates, verdict_from_row};
 use super::tasks::ParentTask;
@@ -38,6 +37,7 @@ use super::{
     Page, PageOptions, PersonRequestAction, PersonRequestError, PersonRequestFilters,
     PersonRequestStatus, TaskKeyword,
 };
+use crate::StoredReason;
 use crate::domain::stored::{stored_id, valid_wire_time, wire_time};
 use crate::entity::{
     space_agent_approval, space_goal, space_goal_pursuit, space_knowledge as entry,

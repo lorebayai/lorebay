@@ -1,4 +1,3 @@
-use lorebay_core::StoredReason;
 use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
@@ -6,9 +5,9 @@ use lorebay_core::RemovalConfirmation;
 use lorebay_core::{
     AgentDepartureInput, AgentMembershipEffect, AllowAll, Allowance, CallContext, CallOperation,
     CallTarget, CallerPolicy, DecisionTarget, NewSpace, NotMeRead, NotMeRequestInput,
-    PersonRequest, PersonRequestTarget, RequestForm, SeenMark, SeenObject, WriteOperation,
-    add_space_member, end_agent_work, mark_seen, not_me_request, read_not_me_states, remove_agent,
-    submit_person_requests,
+    PersonRequest, PersonRequestTarget, RequestForm, SeenMark, SeenObject, StoredReason,
+    WriteOperation, add_space_member, end_agent_work, mark_seen, not_me_request,
+    read_not_me_states, remove_agent, submit_person_requests,
 };
 use lorebay_core::{AskApproval, ask_approval, resolve_tenant_person_id};
 use lorebay_core::{
