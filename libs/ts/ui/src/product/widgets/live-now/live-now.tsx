@@ -3,6 +3,7 @@
 import { useTranslations } from "#translator";
 import { Radio } from "lucide-react";
 import { useCallback, useState, useSyncExternalStore } from "react";
+import { useFormats } from "../../../format";
 import { StackedBar, type StackedBarPart } from "../../../patterns/stacked-bar";
 import {
   WidgetFrame,
@@ -101,36 +102,28 @@ export type LiveNowProps = Omit<
 };
 
 const minute = 60_000;
-const orders = [
-  { value: "asks-first", label: "Asks you first" },
-  { value: "started-earliest", label: "Started earliest" },
-] as const;
+const orderValues = ["asks-first", "started-earliest"] as const;
 const limits = { S: 3, M: 5, L: 8, phone: 1 };
-const words = [
-  "No",
-  "One",
-  "Two",
-  "Three",
-  "Four",
-  "Five",
-  "Six",
-  "Seven",
-  "Eight",
-];
 
-function ageLabel(timestamp: number, now: number | null) {
+function ageLabel(
+  timestamp: number,
+  now: number | null,
+  nowLabel: string,
+  formatAge: (minutes: number) => string,
+) {
   if (now === null) return undefined;
   const minutes = Math.floor((now - timestamp) / minute);
-  if (minutes < 1) return "now";
-  if (minutes < 60) return `${String(minutes)} min`;
-  if (minutes < 1440) return `${String(Math.floor(minutes / 60))} h`;
-  return `${String(Math.floor(minutes / 1440))} d`;
+  if (minutes < 1) return nowLabel;
+  return formatAge(minutes);
 }
 
 function Age({ timestamp, now }: { timestamp: number; now: number | null }) {
+  const t = useTranslations();
+  const format = useFormats();
   return (
     <time dateTime={new Date(timestamp).toISOString()}>
-      {ageLabel(timestamp, now) ?? "—"}
+      {ageLabel(timestamp, now, t("ui.homeWidgets.liveNow.now"), format.age) ??
+        "—"}
     </time>
   );
 }
@@ -147,10 +140,17 @@ function RequestStatus({ viewer }: { viewer: LiveNowViewer }) {
 }
 
 function Here({ viewers }: { viewers: readonly LiveNowPresence[] }) {
+  const t = useTranslations();
+  const format = useFormats();
   return (
     <span className={styles.here}>
       <VisuallyHidden>
-        Looking now: {viewers.map(({ name }) => name).join(", ")}
+        {t("ui.homeWidgets.liveNow.lookingNow", {
+          names: format.list(
+            viewers.map(({ name }) => `\u2068${name}\u2069`),
+            "comma",
+          ),
+        })}
       </VisuallyHidden>
       <span className={styles.faces} aria-hidden="true">
         {viewers.slice(0, 3).map(({ id, name, initial, imageUrl }) => (
@@ -161,8 +161,14 @@ function Here({ viewers }: { viewers: readonly LiveNowPresence[] }) {
             </AvatarFallback>
           </Avatar>
         ))}
-        {viewers.length > 3 && <span>+{viewers.length - 3}</span>}
-        <span>here</span>
+        {viewers.length > 3 && (
+          <span>
+            {t("ui.homeWidgets.liveNow.moreViewers", {
+              count: viewers.length - 3,
+            })}
+          </span>
+        )}
+        <span>{t("ui.homeWidgets.liveNow.here")}</span>
       </span>
     </span>
   );
@@ -180,14 +186,33 @@ function RunTally({
   const t = useTranslations();
   const { chapters, checks, counts } = tally;
   const parts: readonly StackedBarPart[] = [
-    { id: "done", label: "Done", tone: "success", count: counts.done },
-    { id: "failed", label: "Failed", tone: "danger", count: counts.failed },
-    { id: "working", label: "Working", tone: "info", count: counts.working },
+    {
+      id: "done",
+      label: t("ui.homeWidgets.liveNow.stateDone"),
+      tone: "success",
+      count: counts.done,
+    },
+    {
+      id: "failed",
+      label: t("ui.homeWidgets.liveNow.stateFailed"),
+      tone: "danger",
+      count: counts.failed,
+    },
+    {
+      id: "working",
+      label: t("ui.homeWidgets.liveNow.stateWorking"),
+      tone: "info",
+      count: counts.working,
+    },
   ];
   return (
     <>
       {chapters.length > 0 && (
-        <ul className={styles.chapters} role="list" aria-label="Chapters">
+        <ul
+          className={styles.chapters}
+          role="list"
+          aria-label={t("ui.homeWidgets.liveNow.chapters")}
+        >
           {chapters.map(({ number, label }) => (
             <li key={number}>
               <Tag>{String(number)}</Tag> <span>{label}</span>
@@ -198,7 +223,9 @@ function RunTally({
       {showBar && (
         <StackedBar
           className={styles.span}
-          name={`${title}, its tasks by state`}
+          name={t("ui.homeWidgets.liveNow.tasksByState", {
+            title: `\u2068${title}\u2069`,
+          })}
           parts={parts}
           variant="state"
           legend={false}
@@ -211,12 +238,18 @@ function RunTally({
               key={check.key}
               state={check.state}
               size="md"
-              aria-label={`${check.key} ${check.text}. ${checkPipWords(t, check)}`}
+              aria-label={t("ui.homeWidgets.liveNow.checkLabel", {
+                key: check.key,
+                text: check.text,
+                state: checkPipWords(t, check),
+              })}
             />
           ))}
           <span>
-            Checks {checks.filter(({ state }) => state === "passed").length} of{" "}
-            {checks.length}
+            {t("ui.homeWidgets.liveNow.checksCount", {
+              passed: checks.filter(({ state }) => state === "passed").length,
+              total: checks.length,
+            })}
           </span>
         </p>
       )}
@@ -234,15 +267,25 @@ function Dot() {
 }
 
 function Update({ item, now }: { item: LiveNowItem; now: number | null }) {
+  const t = useTranslations();
+  const format = useFormats();
   return item.kind === "quiet" ? (
     <StatusLabel
       object="task"
       state="quiet"
-      since={ageLabel(item.reportedAt, now)}
+      since={ageLabel(
+        item.reportedAt,
+        now,
+        t("ui.homeWidgets.liveNow.now"),
+        format.age,
+      )}
     />
   ) : (
     <span className={styles.quote} dir="auto">
-      “<bdi>{item.headline}</bdi>”
+      {t.rich("ui.homeWidgets.liveNow.quoted", {
+        text: item.headline,
+        bdi: (chunks) => <bdi>{chunks}</bdi>,
+      })}
     </span>
   );
 }
@@ -256,8 +299,13 @@ function FoldedTasks({
   now: number | null;
   viewer: LiveNowViewer;
 }) {
+  const t = useTranslations();
   return (
-    <ul className={styles.tasks} role="list" aria-label="Live tasks">
+    <ul
+      className={styles.tasks}
+      role="list"
+      aria-label={t("ui.homeWidgets.liveNow.liveTasks")}
+    >
       {tasks.map(({ key, title, reportedAt, waitingOn, headline }) => (
         <li key={key}>
           <Tag>{key}</Tag> <bdi>{title}</bdi>
@@ -270,9 +318,12 @@ function FoldedTasks({
               viewer={waitingOn.id === viewer.id ? viewer.name : undefined}
             />
           ) : (
-            <>
-              “<bdi>{headline}</bdi>”
-            </>
+            <span>
+              {t.rich("ui.homeWidgets.liveNow.quoted", {
+                text: headline,
+                bdi: (chunks) => <bdi>{chunks}</bdi>,
+              })}
+            </span>
           )}
           <Dot />
           <Age timestamp={reportedAt} now={now} />
@@ -296,6 +347,7 @@ function CompactRun({
   now,
   onOpen,
 }: RunProps & { onOpen: LiveNowProps["onOpen"] }) {
+  const t = useTranslations();
   const { agent } = item;
   return (
     <li className={styles.compact}>
@@ -308,7 +360,11 @@ function CompactRun({
       <div className={styles.compactText}>
         <p className={styles.compactTitle}>
           <strong dir="auto">{item.title}</strong>
-          <VisuallyHidden>, {agent.name}</VisuallyHidden>
+          <VisuallyHidden>
+            {t("ui.homeWidgets.liveNow.agentSuffix", {
+              agent: `\u2068${agent.name}\u2069`,
+            })}
+          </VisuallyHidden>
           {request && (
             <>
               <Dot />
@@ -327,7 +383,10 @@ function CompactRun({
         <button
           type="button"
           className={styles.compactOpen}
-          aria-label={`Open ${item.title} request: ${request.question}`}
+          aria-label={t("ui.homeWidgets.liveNow.openRequest", {
+            title: `\u2068${item.title}\u2069`,
+            question: `\u2068${request.question}\u2069`,
+          })}
           onClick={() => {
             onOpen(item, request);
           }}
@@ -345,6 +404,7 @@ function DetailedRun({
   wide,
   onOpen,
 }: RunProps & { wide: boolean; onOpen: LiveNowProps["onOpen"] }) {
+  const t = useTranslations();
   const { agent, viewers } = item;
   return (
     <li className={styles.run}>
@@ -374,18 +434,23 @@ function DetailedRun({
         <div className={styles.request}>
           <RequestStatus viewer={viewer} />
           <span>
-            “<bdi>{request.question}</bdi>”
+            {t.rich("ui.homeWidgets.liveNow.quoted", {
+              text: request.question,
+              bdi: (chunks) => <bdi>{chunks}</bdi>,
+            })}
           </span>
           {request.canOpen !== false && onOpen && (
             <Button
               size="sm"
               className={styles.open}
-              aria-label={`Open ${item.title}`}
+              aria-label={t("ui.homeWidgets.liveNow.openRun", {
+                title: `\u2068${item.title}\u2069`,
+              })}
               onClick={() => {
                 onOpen(item, request);
               }}
             >
-              Open
+              {t("ui.homeWidgets.liveNow.open")}
             </Button>
           )}
         </div>
@@ -411,16 +476,6 @@ function DetailedRun({
     </li>
   );
 }
-
-const emptyState = {
-  kind: "empty",
-  content: (
-    <div className={styles.empty}>
-      <span aria-hidden="true" />
-      <p>Nothing running now</p>
-    </div>
-  ),
-} as const;
 
 function useMinuteClock(active: boolean, initialNow?: number) {
   const [origin] = useState(Date.now);
@@ -466,9 +521,20 @@ export function LiveNow({
   menu,
   ...frameProps
 }: LiveNowProps) {
+  const t = useTranslations();
   const [localOrder, setLocalOrder] = useState(defaultOrder);
-  const frameOrder = orders.find(({ value }) => value === menu?.order?.value);
-  const activeOrder = frameOrder?.value ?? order ?? localOrder;
+  const orders = [
+    {
+      value: "asks-first",
+      label: t("ui.homeWidgets.liveNow.orderAsksFirst"),
+    },
+    {
+      value: "started-earliest",
+      label: t("ui.homeWidgets.liveNow.orderStartedEarliest"),
+    },
+  ] as const;
+  const frameOrder = orderValues.find((value) => value === menu?.order?.value);
+  const activeOrder = frameOrder ?? order ?? localOrder;
   const rows = items
     .filter(({ spaceId }) => !scopeIds?.length || scopeIds.includes(spaceId))
     .map((item) => {
@@ -494,6 +560,15 @@ export function LiveNow({
   );
   const askCount = rows.reduce((total, row) => total + row.askCount, 0);
   const compact = size === "S" || size === "phone";
+  const emptyState = {
+    kind: "empty",
+    content: (
+      <div className={styles.empty}>
+        <span aria-hidden="true" />
+        <p>{t("ui.homeWidgets.liveNow.empty")}</p>
+      </div>
+    ),
+  } as const;
   const displayState =
     !rows.length && (state == null || state.kind === "ready")
       ? emptyState
@@ -501,14 +576,17 @@ export function LiveNow({
   const body = (
     <>
       <p className={styles.lead} dir="auto">
-        {rows.length} running.{" "}
-        <span>
-          {askCount
-            ? `${words[askCount] ?? String(askCount)} ${askCount === 1 ? "asks" : "ask"} you.`
-            : "Nothing asks you."}
-        </span>
+        {t.rich("ui.homeWidgets.liveNow.lead", {
+          running: rows.length,
+          asks: askCount,
+          muted: (chunks) => <span>{chunks}</span>,
+        })}
       </p>
-      <ul className={styles.rows} role="list" aria-label="Running work">
+      <ul
+        className={styles.rows}
+        role="list"
+        aria-label={t("ui.homeWidgets.liveNow.runningWork")}
+      >
         {rows
           .slice(0, limits[size])
           .map(({ item, request }) =>
@@ -540,7 +618,7 @@ export function LiveNow({
   return (
     <WidgetFrame
       {...frameProps}
-      title="Live now"
+      title={t("ui.homeWidgets.liveNow.title")}
       icon={Radio}
       size={size}
       state={
@@ -554,7 +632,7 @@ export function LiveNow({
           value: activeOrder,
           options: orders,
           onChange: (value) => {
-            const next = orders.find((item) => item.value === value)?.value;
+            const next = orderValues.find((item) => item === value);
             if (!next) return;
             setLocalOrder(next);
             onOrderChange?.(next);
@@ -562,7 +640,9 @@ export function LiveNow({
           },
         },
       }}
-      seeAll={seeAll && { ...seeAll, label: "See all working tasks" }}
+      seeAll={
+        seeAll && { ...seeAll, label: t("ui.homeWidgets.liveNow.seeAll") }
+      }
       loadingPlaceholder={rows.length > 0 ? body : undefined}
     >
       {body}

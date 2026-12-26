@@ -45,18 +45,19 @@ const owners = [
     /^product\/goals\/(proposal-card|finding-form|span-strip|update-card|goal-history)\//,
     "goalCards",
   ],
+  [/^product\/widgets\/connected-tools\//, "agents"],
   [/^product\/widgets\/(agent-spend|asked-by-you)\//, "agentWidgets"],
   [
     /^product\/widgets\/(cant-open|evidence-for-checks|storage)\//,
     "fileWidgets",
   ],
-  [/^product\/widgets\/goals\/home-content\./, "homeWidgets"],
+  [/^product\/widgets\/(goals\/home-content\.|live-now\/)/, "homeWidgets"],
   [
     /^product\/widgets\/(since-you-looked\/home-content\.|this-week\/|done-lately\/|get-started\/)/,
     "homeOnlyWidgets",
   ],
   [
-    /^product\/widgets\/(waiting-on-people|deadlines|since-you-looked)\//,
+    /^product\/widgets\/(waiting-on-people|deadlines|since-you-looked|knowledge-health)\//,
     "spaceOverview",
   ],
   [/^product\/([a-z]+)\//],

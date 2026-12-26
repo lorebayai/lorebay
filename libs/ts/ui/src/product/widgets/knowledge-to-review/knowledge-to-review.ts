@@ -16,9 +16,7 @@ type Destination =
   | Omit<Extract<WidgetFrameSeeAll, { onClick: () => void }>, "label">;
 
 export type KnowledgeToReviewOrder =
-  | "waiting-on-you-first"
-  | "by-space"
-  | "most-proposals";
+  "waiting-on-you-first" | "by-space" | "most-proposals";
 
 export type KnowledgeToReviewBatch = {
   id: string;
