@@ -220,7 +220,6 @@ export function AgentRegistryClient({
             counts: registryCountsFromPage(
               roster.counts,
               roster.disconnectedCount,
-              t,
             ),
             continuation: {
               kind: roster.continuationKind,

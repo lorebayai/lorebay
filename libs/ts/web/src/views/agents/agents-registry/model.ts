@@ -26,9 +26,7 @@ export type RegistryDisconnectActor =
 
 export type RegistryDisconnection = {
   by: string | null;
-  actor?: RegistryDisconnectActor;
-  /** Legacy text kept only for story fixtures. */
-  reason?: string;
+  actor: RegistryDisconnectActor;
   at: string;
 };
 
@@ -68,17 +66,17 @@ export type RegistryDisconnectResult = { id: string } & (
 
 export type RegistryAvailability = "ready" | "loading" | "failed" | "stale";
 
-export type RegistryCount = {
-  label: string;
+export type RegistryCount = { label: string; count: number };
+export type RegistryStatusCount = {
+  status: AgentStatus;
   count: number;
-  status?: AgentStatus;
   who?: string;
 };
 /** Counts of the registry's live agents, before search and filters. */
 export type RegistryCounts = {
   sponsors?: number;
   vendors?: readonly RegistryCount[];
-  statuses?: readonly RegistryCount[];
+  statuses?: readonly RegistryStatusCount[];
   /** Agents disconnected in the last 30 days, which the total leaves out. */
   disconnected?: number;
 };
@@ -141,10 +139,7 @@ export function registryCounts(
   details: Readonly<Record<string, RegistryStatusDetail>> = {},
 ): RegistryCounts {
   const live = agents.filter(({ disconnected }) => !disconnected);
-  const statusEntries = new Map<
-    string,
-    { label: string; count: number; status: AgentStatus; who?: string }
-  >();
+  const statusEntries = new Map<string, RegistryStatusCount>();
   for (const status of registryStatusOrder) {
     for (const agent of live) {
       if (agent.status !== status) continue;
@@ -155,11 +150,8 @@ export function registryCounts(
       if (existing) existing.count += 1;
       else {
         statusEntries.set(key, {
-          label: hasWho
-            ? `Waiting on ${who ?? ""}`
-            : statusLabels[status].label,
-          count: 1,
           status,
+          count: 1,
           ...(hasWho && who ? { who } : {}),
         });
       }

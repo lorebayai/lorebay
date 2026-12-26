@@ -305,7 +305,7 @@
   "disconnect": {
     "privateSpaceCount": "{count, plural, one {# in a private space} other {# in private spaces}}",
     "workingTasksCanceled": "{count, plural, one {Working task canceled} other {Working tasks canceled}}",
-    "plannedTasksReturned": "{count, plural, one {Planned task returned for another agent} other {Planned tasks returned for another agent}}",
+    "plannedTasksReturned": "{count, plural, one {Planned task returned for another agent} other {Planned tasks returned for other agents}}",
     "requestsWithdrawn": "{count, plural, one {Request withdrawn} other {Requests withdrawn}}",
     "requestCount": "{count, plural, one {# request} other {# requests}}",
     "whatStops": "What stops",

@@ -203,7 +203,7 @@ function RegistrySummary({
   const states = [
     ...statuses.map(({ count, status, who }) => {
       const stateLabel = t("web.agents.registry.statusSummaryLabel", {
-        status: status ?? "idle",
+        status,
         hasWho: who ? "yes" : "no",
         who: who ?? "",
       });
@@ -487,23 +487,6 @@ function RegistryRow({
               : format.ago(lastSeen.minutes),
         });
   const date = disconnected && registryDate(disconnected.at, format);
-  const disconnectedLabel =
-    disconnected &&
-    (disconnected.by === viewerId || disconnected.actor
-      ? t("web.agents.registry.disconnected", {
-          actor:
-            disconnected.by === viewerId
-              ? "you"
-              : (disconnected.actor?.kind ?? "unknown"),
-          name:
-            disconnected.actor?.kind === "person"
-              ? `\u2068${disconnected.actor.name}\u2069`
-              : "",
-          brand: t("brand"),
-          hasDate: date ? "yes" : "no",
-          date: date ?? "",
-        })
-      : undefined);
   const { object, state } = agentRegistryStatus(agent.status);
   const placed = spaces.length > 0 || private_spaces > 0;
   const since =
@@ -558,13 +541,19 @@ function RegistryRow({
             state={registryStatus(agent)}
             status={
               disconnected ? (
-                disconnectedLabel ? (
-                  disconnectedLabel
-                ) : (
-                  <Separated
-                    items={[disconnected.reason ?? "", ...(date ? [date] : [])]}
-                  />
-                )
+                t("web.agents.registry.disconnected", {
+                  actor:
+                    disconnected.by === viewerId
+                      ? "you"
+                      : disconnected.actor.kind,
+                  name:
+                    disconnected.actor.kind === "person"
+                      ? `\u2068${disconnected.actor.name}\u2069`
+                      : "",
+                  brand: t("brand"),
+                  hasDate: date ? "yes" : "no",
+                  date: date ?? "",
+                })
               ) : agent.status === "idle" && !placed ? (
                 t("web.agents.registry.idleNoSpace")
               ) : (

@@ -5,7 +5,7 @@ import { pageTitleMetadata } from "../page-metadata";
 
 import { getAgent } from "../../api/agents";
 import { decodeSegment } from "../../routes/web-address";
-import { readAllSpaces, readFrameTimeZone } from "../../server/frame";
+import { readAllSpaces } from "../../server/frame";
 import { basedRouteHref, viewStateKey } from "../../shell/route-navigation";
 import { requestAddress } from "../../server/address";
 import { call } from "../../server/caller";
@@ -38,12 +38,11 @@ async function readAgentPage(
   if (access.kind === "notice") return { kind: "notice" } as const;
   const viewer = access.viewer ?? (await requireViewer(address));
 
-  const [{ name }, search, discovery, namespace, timeZone] = await Promise.all([
+  const [{ name }, search, discovery, namespace] = await Promise.all([
     params,
     searchParams ?? Promise.resolve<AgentsSearch>({}),
     readDiscovery(),
     pageNamespace(),
-    readFrameTimeZone(),
   ]);
 
   if (Array.isArray(search.namespace)) {
@@ -79,7 +78,6 @@ async function readAgentPage(
       .map(({ id }) => id),
     // Where a disconnected agent comes back: a space the reader may write in.
     rejoinSpaceId: spaces.find(({ role }) => role !== "viewer")?.id,
-    timeZone,
     nowMs: Date.now(),
   };
 }
@@ -130,7 +128,6 @@ export async function AgentRoute({
     facts,
     managedSpaceIds,
     rejoinSpaceId,
-    timeZone,
     nowMs,
   } = result.value;
 
@@ -160,7 +157,6 @@ export async function AgentRoute({
         managedSpaceIds={managedSpaceIds}
         rejoinSpaceId={rejoinSpaceId}
         nowMs={nowMs}
-        timeZone={timeZone}
         backHref={basedRouteHref(host.bases.web, "my_agents")}
         agentViewLines={agentViewLines}
       />

@@ -579,8 +579,7 @@ export function registryRow(
 
 export function registryCountsFromPage(
   counts: AgentCounts | undefined,
-  disconnected: number | undefined,
-  t: Translate,
+  disconnected?: number,
 ): RegistryCounts {
   if (!counts) return disconnected !== undefined ? { disconnected } : {};
   const sponsors = counts.sponsor ? Object.keys(counts.sponsor).length : 0;
@@ -598,15 +597,7 @@ export function registryCountsFromPage(
   ];
   const statuses = registryStatusOrder.flatMap((state) => {
     const count = counts.status[state];
-    return count > 0
-      ? [
-          {
-            label: t("web.agents.registry.statusLabel", { status: state }),
-            count,
-            status: state,
-          },
-        ]
-      : [];
+    return count > 0 ? [{ status: state, count }] : [];
   });
   return {
     sponsors,

@@ -127,7 +127,6 @@ export default function AgentClient({
   managedSpaceIds: readonly string[];
   rejoinSpaceId?: string;
   nowMs: number;
-  timeZone?: string | null;
   backHref?: string;
   agentViewLines?: ReactNode;
 }) {
