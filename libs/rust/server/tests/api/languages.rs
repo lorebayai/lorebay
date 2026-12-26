@@ -205,6 +205,66 @@ async fn decline_field_error_follows_request() {
 }
 
 #[tokio::test]
+async fn member_removal_refusal_follows_request() {
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    let users = write_users_file(fixture.directory.path(), "users.json", &["alice", "bob"]);
+    fixture.config.users_file = Some(users);
+    let (serving, (_, internal, _)) = serve(users_file_builder(fixture.config.clone())).await;
+    let alice = browser_session(internal, "alice").await;
+    let spaces = "/v1/namespaces/team/spaces";
+    json_call(
+        internal,
+        ("POST", spaces),
+        &alice,
+        json!({"name":"Team"}),
+        201,
+    )
+    .await;
+    let members = format!("{spaces}/team/members");
+    let member = json!({"person":"bob","role":"contributor"});
+    json_call(internal, ("POST", &members), &alice, member, 201).await;
+    let path = format!("{members}/bob");
+    for (language, detail, preview) in [
+        (
+            "qaa",
+            "[qaa] Confirm this member removal.",
+            "[qaa] bob loses access to Team now.",
+        ),
+        (
+            "en",
+            "Confirm this member removal.",
+            "bob loses access to Team now.",
+        ),
+    ] {
+        let headers = format!("Content-Type: application/json\r\nAccept-Language: {language}\r\n");
+        let target = (
+            "DELETE",
+            path.as_str(),
+            Some(alice.as_str()),
+            headers.as_str(),
+            "{}",
+        );
+        let response = mounted_request(internal, target).await;
+
+        let refused = mounted_body(&response, 422);
+        assert_eq!(refused["detail"], detail, "{response}");
+        assert_eq!(refused["code"], "validation.failed", "{response}");
+        assert_eq!(refused["errors"][0]["field"], "confirm", "{response}");
+        assert_eq!(refused["errors"][0]["code"], "required", "{response}");
+        assert_eq!(refused["errors"][0]["detail"], detail, "{response}");
+        assert_eq!(refused["preview"][0], preview, "{response}");
+        assert_eq!(
+            refused["preview"][1], "bob's work stays marked as theirs.",
+            "{response}"
+        );
+    }
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+}
+
+#[tokio::test]
 async fn readiness_refusal_names_its_language() {
     let fixture = Fixture::new().await;
     let listeners = ServerListeners::builder()
@@ -323,6 +383,7 @@ fn request_and_join_codes_have_titles() {
         ("knowledge.proposal_changed", "Proposal changed"),
         ("knowledge.proposal_out_of_date", "Proposal out of date"),
         ("knowledge.proposal_stale", "Proposal stale"),
+        ("member.not_in_tenant", "Not in the namespace"),
         ("request.already_decided", "Already decided"),
         ("request.already_stale", "Request already stale"),
         ("request.already_withdrawn", "Already withdrawn"),
@@ -332,6 +393,8 @@ fn request_and_join_codes_have_titles() {
         ("request.version_changed", "Request version changed"),
         ("sign_in.wrong_account", "Wrong account"),
         ("space.join_code_invalid", "Invalid join code"),
+        ("space.last_owner", "Last owner"),
+        ("space.name_changed", "Space name changed"),
         ("space.sponsor_not_member", "Sponsor not a member"),
     ] {
         let found = catalogs.title(&message_id(code), &Locale::ENGLISH);

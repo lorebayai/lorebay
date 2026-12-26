@@ -2383,7 +2383,17 @@ pub async fn assert_cli_ended_http(
     assert!(
         detail.contains(&format!(
             "Command line on an unnamed computer {}",
-            expected.clause()
+            match expected {
+                CliSignInEndReason::Expired => "ended because its refresh token expired",
+                CliSignInEndReason::Recovered =>
+                    "ended because your password was reset from a recovery link",
+                CliSignInEndReason::RefreshReused => "ended because its refresh token was reused",
+                CliSignInEndReason::Removed => "ended because you were removed from this org",
+                CliSignInEndReason::Reset => "ended because your sign-in was reset",
+                CliSignInEndReason::SignedOut => "was signed out",
+                CliSignInEndReason::SignedOutElsewhere => "was signed out everywhere else",
+                CliSignInEndReason::Unused => "ended after 90 days unused",
+            }
         )),
         "{body}"
     );

@@ -121,13 +121,11 @@ async function claimServer(
 }
 
 // An org of its own runs on the run's kind of database, so the Postgres run renames on Postgres.
-// A step-up server always uses SQLite so it never claims the single Postgres own-org database.
 async function ownDatabaseUrl(
   folder: string,
   serverFolder: string,
-  stepUp: boolean,
 ): Promise<string> {
-  if (stepUp || !process.env.DATABASE_URL?.startsWith("postgres")) {
+  if (!process.env.DATABASE_URL?.startsWith("postgres")) {
     return `sqlite:${join(serverFolder, "lorebay.sqlite3")}`;
   }
   const url = process.env[ownDatabaseVariable];
@@ -149,7 +147,7 @@ async function ownDatabaseUrl(
   return url;
 }
 
-async function orgOfItsOwn(count: number, stepUp = false): Promise<Org> {
+async function orgOfItsOwn(count: number): Promise<Org> {
   const folder = runFolder();
   const pool = await readPool(folder);
   if (count > pool.usernames.length) {
@@ -167,8 +165,7 @@ async function orgOfItsOwn(count: number, stepUp = false): Promise<Org> {
       at,
       org: own,
       users: join(folder, "users.json"),
-      databaseUrl: await ownDatabaseUrl(folder, serverFolder, stepUp),
-      stepUp,
+      databaseUrl: await ownDatabaseUrl(folder, serverFolder),
     },
     ownShutdown.signal,
   );
@@ -208,14 +205,15 @@ export const lorebayd: Target = {
     "surface.files_page",
     "surface.space_settings",
     "surface.achievement_requests",
+    "surface.step_up",
     "sign_in_methods.password",
     "sign_in_methods.device_code",
     "account.password",
   ],
   facts: { timers: journeyTimers },
   async makeOrg(people: number, options?: OrgOptions): Promise<Org> {
-    if (options?.own || options?.stepUp) {
-      return ownOperation(() => orgOfItsOwn(people, Boolean(options.stepUp)));
+    if (options?.own) {
+      return ownOperation(() => orgOfItsOwn(people));
     }
     return { ...org, people: await freshPeople(people) };
   },

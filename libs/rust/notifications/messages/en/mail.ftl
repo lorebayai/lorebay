@@ -192,6 +192,10 @@ notifications-task-delivered = { $form ->
         [activity] { $agent } delivered a result · { $space }
        *[sentence] { $agent } delivered a result on { $task } · { $space }
     }
+notifications-task-taken-over = { $form ->
+        [activity] { $agent } took over a task · { $space }
+       *[sentence] { $agent } took over { $task } · { $space }
+    }
 notifications-task-failed = { $form ->
         [activity] { $agent }’s task failed · { $space }
        *[sentence] { $agent }'s { $task } failed · { $space }
@@ -396,6 +400,7 @@ notifications-request-words = "{ $words }"
 # The words of an Achievement request are its goal's checks, which the asker didn't write.
 notifications-request-confirm-words = { $asker } asks to confirm: "{ $checks }"
 notifications-request-options = Options: { $options }, or an answer in your own words.
+notifications-offer-options = You can respond with one of these options: { $options }.
 # Joins one more option to those before it.
 notifications-request-option-next = { $list } · { $next }
 notifications-request-blocking = Blocking since { $since }
