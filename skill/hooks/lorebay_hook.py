@@ -48,11 +48,11 @@ def _process_start() -> float:
             age = time.clock_gettime(time.CLOCK_BOOTTIME) - int(rest.split()[19]) / os.sysconf("SC_CLK_TCK")
     except (OSError, ValueError, AttributeError, IndexError, ZeroDivisionError, ctypes.ArgumentError):
         return now
-    # hooks.json ends a hook at 3 s, so an age of a minute is a misread clock.
+    # hooks.json ends a hook at 10 s, so an age of a minute is a misread clock.
     return now - age if 0 <= age < 60 else now
 
 
-# Counts from the fork, because run.sh and Python's own start spend the hook's 3 s too.
+# Counts from the fork, because run.sh and Python's own start spend the hook's time too.
 _PROCESS_START = _process_start()
 
 import tomllib
@@ -62,7 +62,7 @@ import urllib.parse
 import urllib.request
 import uuid
 
-# Keep below the 3s hook timeout so timeouts always exit 0 and trip backoff cleanly.
+# Keep below the hook timeout so timeouts always exit 0 and trip backoff cleanly.
 REQUEST_DEADLINE_SECONDS = 2.5
 BACKOFF_SECONDS = 60.0
 DISCOVERY_TTL_SECONDS = 3600.0
