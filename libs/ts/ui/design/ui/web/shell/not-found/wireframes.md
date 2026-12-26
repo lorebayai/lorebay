@@ -115,3 +115,18 @@ Stories in Storybook
 
 - Loading
 - Loading on a phone
+
+## Decision link as another account
+
+When a person returns to a decision link signed in as an account that cannot
+open the request, the outside-the-app unknown-address page adds one sentence in
+its lead slot for a matching unsent wrong-account return (or asks them to check
+the request if the call was already sent). Nothing about the request is
+revealed.
+
+Stories in Storybook
+
+- Decision link as another account
+- Decision link as another account on a phone
+- Decision link as another account after send
+- Decision link as another account after send on a phone
