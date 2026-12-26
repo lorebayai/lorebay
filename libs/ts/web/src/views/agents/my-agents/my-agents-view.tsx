@@ -172,7 +172,10 @@ export interface MyAgentsViewProps {
   joinFlow?: Omit<
     JoinFlowProps,
     keyof JoinCardProps | "released" | "navigation" | "onClose" | "lifecycle"
-  >;
+  > &
+    Partial<
+      Omit<JoinCardProps, "namespace" | "phone" | "offline" | "onConnect">
+    >;
   empty?: Empty;
   history?: readonly (AgentRecord & { historyLine: string })[];
   historyOpen?: boolean;
@@ -339,6 +342,11 @@ function AgentSetup({
               agent: "Your agent",
             }}
             joinPrompt={join.target.prompt}
+            loading={join.loading}
+            loadingLabel={join.loadingLabel}
+            error={join.error}
+            retryLabel={join.retryLabel}
+            onRetry={join.onRetry}
             connectHref={empty.connectHref}
             goalHref={empty.goalHref}
             onConnect={join.onConnect}
@@ -1077,11 +1085,23 @@ export function MyAgentsView({
     },
   };
 
+  const joinFlowTarget = joinFlow?.target ?? join?.target;
   const joinFlowProps =
-    selection?.kind === "join" && joinCard && joinFlow
+    selection?.kind === "join" && joinFlow && joinFlowTarget
       ? {
-          ...joinCard,
+          ...join,
           ...joinFlow,
+          namespace,
+          phone,
+          offline,
+          targets: joinFlow.targets ?? join?.targets ?? [],
+          target: joinFlowTarget,
+          connected: joinFlow.connected ?? join?.connected ?? false,
+          onTargetChange:
+            joinFlow.onTargetChange ??
+            join?.onTargetChange ??
+            (() => undefined),
+          onConnect: join?.onConnect ?? (() => undefined),
           released: frame.released,
           navigation,
           onClose: close,

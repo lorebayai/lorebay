@@ -172,6 +172,7 @@ export const listTasks = {
     state: z.enum(taskStates).optional(),
     own: z.boolean().optional(),
     keyword: z.string().optional(),
+    without_prompt: z.boolean().optional(),
     limit: z.literal(20),
     cursor: z.string().optional(),
   }),

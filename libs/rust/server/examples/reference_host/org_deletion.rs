@@ -271,7 +271,7 @@ async fn confirm_deletion(
         need: FreshNeed::Write(keyed),
         action: FreshAction {
             operation: "delete_org",
-            label: "deleting {target}",
+            step: "ref.step_delete_org",
             target: name,
         },
     };

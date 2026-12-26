@@ -1,9 +1,12 @@
 {
-  "connectAi": {
-    "loading": "Getting the steps…"
+  "connectStatus": {
+    "waitingFor": "Waiting for {label}…",
+    "notConnectedYet": "{label} hasn’t connected yet.",
+    "checkConnection": "Check connection",
+    "tryAgain": "Try again",
+    "gettingMessage": "Getting the message…"
   },
   "joinControl": {
-    "otherTool": "Other compatible tool",
     "connected": "Connected",
     "connectedTool": "{tool} is connected",
     "connectedClaudeCode": "Claude Code is connected. Go back and tell it you’re signed in.",

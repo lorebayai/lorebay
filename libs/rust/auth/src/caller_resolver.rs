@@ -15,7 +15,7 @@ use lorebay_core::{
 };
 use lorebay_database::Database;
 use lorebay_http::{ListenerKind, TargetNamespace};
-use lorebay_messages::AccountLanguage;
+use lorebay_messages::{AccountLanguage, Catalogs};
 use lorebay_types::{Bases, Clock, HashKey, Parts, Surface, unix_millis};
 use sea_orm::sea_query::SelectStatement;
 use sea_orm::{DatabaseConnection, DatabaseTransaction};
@@ -131,7 +131,7 @@ impl Debug for CallerAccess<'_> {
 
 /// Accepts tokens whose audiences include the Web API or MCP base, with browser sessions on Internal and only agent sign-ins on MCP.
 /// Requires `Arc<dyn TokenVerifier>`, `Bases`, `DatabaseConnection`, `Arc<dyn Clock>`, `AgentSignInTimers` and `Arc<Identity>` in `Parts`.
-/// Fresh sign-in checks also use `Settings` and the hash key from `Arc<Identity>`.
+/// Fresh sign-in checks also use `Settings`, `Arc<Catalogs>` and the hash key from `Arc<Identity>`.
 pub fn caller_resolver(parts: &Parts, surface: Surface) -> Result<Arc<dyn CallerResolver>> {
     ensure!(
         matches!(surface, MCP_SURFACE | WEB_API_SURFACE),
@@ -167,7 +167,8 @@ pub fn caller_resolver(parts: &Parts, surface: Surface) -> Result<Arc<dyn Caller
             .fresh_settings(
                 parts
                     .get::<Settings>()
-                    .map(|settings| (settings, identity.hash_key())),
+                    .zip(parts.get::<Arc<Catalogs>>())
+                    .map(|(settings, catalogs)| (settings, identity.hash_key(), catalogs)),
             )
             .surface(surface)
             .build(),
@@ -416,7 +417,7 @@ struct SignInResolver {
     clock: Arc<dyn Clock>,
     agent_timers: AgentSignInTimers,
     server_words: ServerWords,
-    fresh_settings: Option<(Settings, HashKey)>,
+    fresh_settings: Option<(Settings, HashKey, Arc<Catalogs>)>,
     surface: Surface,
 }
 
@@ -497,7 +498,8 @@ impl CallerResolver for SignInResolver {
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
             let refused = || CallerError::FreshSignInRequired { challenge: None };
-            let (settings, hash_key) = self.fresh_settings.as_ref().ok_or_else(refused)?;
+            let (settings, hash_key, catalogs) =
+                self.fresh_settings.as_ref().ok_or_else(refused)?;
             let account_id = caller
                 .account_id
                 .as_deref()
@@ -526,6 +528,7 @@ impl CallerResolver for SignInResolver {
                 window: settings.fresh_sign_in_for,
                 cli_code_window: settings.cli_code_sign_in_within,
                 clock: self.clock.as_ref(),
+                catalogs,
             };
             let caller = FreshCaller {
                 account_id,
