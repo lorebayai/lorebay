@@ -1418,22 +1418,22 @@ async fn delete_account_refuses_every_credential_with_account_deleted() -> Resul
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum RestorePhase {
+enum DeletionPhase {
     Finished,
     Started,
 }
 
 #[tokio::test]
 async fn delete_account_stays_deleted_after_restore() -> Result<()> {
-    restore_account_deletion(RestorePhase::Finished).await
+    restore_account_deletion(DeletionPhase::Finished).await
 }
 
 #[tokio::test]
 async fn delete_account_stays_deleted_after_restore_when_unfinished() -> Result<()> {
-    restore_account_deletion(RestorePhase::Started).await
+    restore_account_deletion(DeletionPhase::Started).await
 }
 
-async fn restore_account_deletion(phase: RestorePhase) -> Result<()> {
+async fn restore_account_deletion(phase: DeletionPhase) -> Result<()> {
     with_database_fixture(None, async |db, postgres| {
         let original = database_account_harness(db, None).await?;
         let alice =
@@ -1449,12 +1449,8 @@ async fn restore_account_deletion(phase: RestorePhase) -> Result<()> {
         let previous = retain_previous_email(&original, alice).await?;
         with_database_fixture(Some((db, postgres)), async |copy, _| {
             delete_account(&original.state, alice).await?;
-            if phase == RestorePhase::Finished {
+            if phase == DeletionPhase::Finished {
                 finish_restore_deletion(&original, db, alice).await?;
-                let entries = original.blobs.journal_entries();
-                let final_entry: Value =
-                    serde_json::from_slice(&entries.last().context("final entry")?.bytes)?;
-                assert_eq!(final_entry["tombstones"][0]["scope_id"], json!(alice));
             }
             let restored = database_account_harness(copy, Some(&original)).await?;
             let db = &copy.database;
@@ -1466,7 +1462,13 @@ async fn restore_account_deletion(phase: RestorePhase) -> Result<()> {
                     .await?
                     .is_some()
             );
-            assert_deleted_credentials(&restored.parts, &alice_creds, &session).await?;
+            assert_deleted_credentials(
+                &restored.parts,
+                &alice_creds,
+                &session,
+                DeletionPhase::Started,
+            )
+            .await?;
             assert_failed_password_sign_in(&restored.state).await?;
             let identities = account_identities_in(db.connection(), alice).await?;
             assert!(identities.is_empty());
@@ -1475,9 +1477,10 @@ async fn restore_account_deletion(phase: RestorePhase) -> Result<()> {
                     .await?
                     .is_empty()
             );
-            if phase == RestorePhase::Finished {
+            if phase == DeletionPhase::Finished {
                 finish_restore_deletion(&restored, copy, alice).await?;
-                assert_cleaned_credentials(&restored, &alice_creds, &session).await?;
+                assert_deleted_credentials(&restored.parts, &alice_creds, &session, phase).await?;
+                assert_failed_password_sign_in(&restored.state).await?;
                 let session_id = token_sid(&session)?;
                 assert_restored_cleanup(&restored, org, alice, alice_p, session_id).await?;
             }
@@ -1552,26 +1555,6 @@ async fn assert_failed_password_sign_in(state: &AuthState) -> Result<()> {
     let problem = password_sign_in(state, "alice", StatusCode::UNAUTHORIZED).await?;
     assert_eq!(problem["code"], "sign_in.failed");
     Ok(())
-}
-
-async fn assert_cleaned_credentials(
-    harness: &AuthHarness,
-    user: &UserCreds,
-    session: &Value,
-) -> Result<()> {
-    for bearer in [token(session)?, token(&user.cli)?] {
-        assert!(verify_token(&harness.parts, bearer).await?.is_none());
-    }
-    let Err(error) = resolve_agent(&harness.parts, token(&user.agent)?).await else {
-        anyhow::bail!("expected the agent's former sponsor to be reported");
-    };
-    if !matches!(
-        error.downcast_ref::<CallerError>(),
-        Some(CallerError::AgentSponsorDeparted(_))
-    ) {
-        return Err(error.context("unexpected refusal after account cleanup"));
-    }
-    assert_failed_password_sign_in(&harness.state).await
 }
 
 async fn assert_restored_cleanup(
@@ -2192,12 +2175,13 @@ async fn assert_s3_journal_entries(
     assert_eq!(first["tombstones"][0]["id"], p_tombstone.to_string());
     assert_eq!(second["tombstones"], json!([]));
     assert_eq!(third["tombstones"][0]["id"], a_tombstone.to_string());
+    assert_eq!(third["tombstones"][0]["scope_id"], json!(account_id));
     assert_eq!(third["parts"], start["parts"]);
     Ok(())
 }
 
 async fn assert_s5_auth_refusals(creds: &OrgCreds, session: &Value) -> Result<()> {
-    assert_deleted_credentials(&creds.parts, &creds.alice, session).await?;
+    assert_deleted_credentials(&creds.parts, &creds.alice, session, DeletionPhase::Started).await?;
     assert_auth_deleted(
         &creds.state,
         Method::GET,
@@ -2265,24 +2249,35 @@ async fn assert_deleted_credentials(
     parts: &Parts,
     user: &UserCreds,
     session: &Value,
+    phase: DeletionPhase,
 ) -> Result<()> {
     for bearer in [token(session)?, token(&user.cli)?] {
-        let Err(error) = verify_token(parts, bearer).await else {
-            anyhow::bail!("expected AccountDeleted refusal");
-        };
-        assert!(matches!(
-            error.downcast_ref::<CallerError>(),
-            Some(CallerError::AccountDeleted)
-        ));
+        let result = verify_token(parts, bearer).await;
+        match phase {
+            DeletionPhase::Started => assert!(matches!(
+                result
+                    .expect_err("expected AccountDeleted refusal")
+                    .downcast_ref::<CallerError>(),
+                Some(CallerError::AccountDeleted)
+            )),
+            DeletionPhase::Finished => assert!(result?.is_none()),
+        }
     }
     let error = resolve_agent(parts, token(&user.agent)?)
         .await
         .err()
         .context("deleted account agent must fail caller resolution")?;
-    assert!(matches!(
-        error.downcast_ref::<CallerError>(),
-        Some(CallerError::AccountDeleted)
-    ));
+    assert!(
+        matches!(
+            (phase, error.downcast_ref::<CallerError>()),
+            (DeletionPhase::Started, Some(CallerError::AccountDeleted))
+                | (
+                    DeletionPhase::Finished,
+                    Some(CallerError::AgentSponsorDeparted(_))
+                )
+        ),
+        "unexpected agent refusal: {error:#}"
+    );
     Ok(())
 }
 

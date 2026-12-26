@@ -737,10 +737,11 @@ impl AuthHarness {
         let key_file = key_source.file.unwrap_or_else(|| dir.path().join("keys"));
         let records = Records::default();
         let hold = Arc::new(CommitHold::default());
-        let storage_path = dir.path().join("blobs");
-        let storage = StorageConfig::builder().path(storage_path).build();
-        let blob_store = default_blob_store(&storage).await?;
-        let blobs = Arc::new(JournalingBlobStore::new(blob_store));
+        let storage = StorageConfig::builder()
+            .path(dir.path().join("blobs"))
+            .build();
+        let blobs = default_blob_store(&storage).await?;
+        let blobs = Arc::new(JournalingBlobStore::new(blobs));
         let key = Secret::from("0".repeat(64));
         let config = Config::builder().hash_key(key).build();
         let org_tenant = OrgTenant::default();
