@@ -160,7 +160,7 @@ function chartItem(
       time: record.time,
       owner: ownerMark(
         record.asker,
-        t("ui.widgets.deadlines.asksRecipient", {
+        t("ui.spaceOverview.deadlines.asksRecipient", {
           mine: mine ? "yes" : "no",
           asker: isolate(record.asker.name),
           recipient: isolate(recipient),
@@ -221,7 +221,7 @@ function timelineTakeaway(
   );
   if (overdue) {
     return {
-      takeaway: t.rich("ui.widgets.deadlines.overdueTakeaway", {
+      takeaway: t.rich("ui.spaceOverview.deadlines.overdueTakeaway", {
         title: overdue.record.title,
         due: relativeDue(t, overdue.due, today),
         v: (chunks) => <bdi>{chunks}</bdi>,
@@ -238,11 +238,11 @@ function timelineTakeaway(
   const next = ordered.find(({ record }) => record.kind !== "request");
   if (nextRequest) {
     return {
-      takeaway: t("ui.widgets.deadlines.requestDueToday", {
+      takeaway: t("ui.spaceOverview.deadlines.requestDueToday", {
         time: formats(locale).clockTime(nextRequest.time),
       }),
       continuation: next
-        ? t.rich("ui.widgets.deadlines.thenDue", {
+        ? t.rich("ui.spaceOverview.deadlines.thenDue", {
             title: next.record.title,
             due: relativeDue(t, next.due, today),
             v: (chunks) => <bdi>{chunks}</bdi>,
@@ -253,12 +253,12 @@ function timelineTakeaway(
 
   const first = ordered[0];
   return {
-    takeaway: t.rich("ui.widgets.deadlines.leadCount", {
+    takeaway: t.rich("ui.spaceOverview.deadlines.leadCount", {
       count: rows.length,
       s: (chunks) => chunks,
     }),
     continuation: first
-      ? t.rich("ui.widgets.deadlines.firstDue", {
+      ? t.rich("ui.spaceOverview.deadlines.firstDue", {
           title: first.record.title,
           due: relativeDue(t, first.due, today),
           v: (chunks) => <bdi>{chunks}</bdi>,
@@ -281,10 +281,10 @@ export function Deadlines({
 }: DeadlinesProps) {
   const t = useTranslations();
   const locale = useLocale();
-  const name = t("ui.widgets.deadlines.title");
+  const name = t("ui.spaceOverview.deadlines.title");
   const emptyState = {
     kind: "empty",
-    message: t("ui.widgets.deadlines.empty"),
+    message: t("ui.spaceOverview.deadlines.empty"),
     illustration: <TimelineChartDraft />,
   } as const;
   const day = calendarDay(today);
@@ -307,7 +307,7 @@ export function Deadlines({
     chartItem(t, record, viewer, viewerId),
   );
   const noRowsState = scheduled.length
-    ? { ...emptyState, message: t("ui.widgets.deadlines.onlyStanding") }
+    ? { ...emptyState, message: t("ui.spaceOverview.deadlines.onlyStanding") }
     : emptyState;
   const frameState =
     state?.kind === "empty"
@@ -324,7 +324,7 @@ export function Deadlines({
       body = (
         <>
           <p className={styles.lead} dir="auto">
-            {t.rich("ui.widgets.deadlines.leadCount", {
+            {t.rich("ui.spaceOverview.deadlines.leadCount", {
               count: rows.length,
               s: (chunks) => <span>{chunks}</span>,
             })}
@@ -345,14 +345,14 @@ export function Deadlines({
       body = (
         <>
           <TimelineChart
-            name={t("ui.widgets.deadlines.nextDeadline")}
+            name={t("ui.spaceOverview.deadlines.nextDeadline")}
             items={chartItems}
             today={today}
             variant="agenda"
             agendaLimit={1}
           />
           <p className={styles.phoneCount}>
-            {t("ui.widgets.deadlines.dueNext7Days", { count: dueSoon })}
+            {t("ui.spaceOverview.deadlines.dueNext7Days", { count: dueSoon })}
           </p>
         </>
       );
@@ -360,7 +360,7 @@ export function Deadlines({
       body = (
         <Figure
           className={styles.figure}
-          name={t("ui.widgets.deadlines.figureName")}
+          name={t("ui.spaceOverview.deadlines.figureName")}
           {...timelineTakeaway(t, locale, rows, day)}
           table={timelineChartTable(t, chartItems, { today, locale })}
         >
@@ -385,7 +385,7 @@ export function Deadlines({
       state={frameState}
       seeAll={
         size !== "S" && seeAll
-          ? { ...seeAll, label: t("ui.widgets.deadlines.seeAll") }
+          ? { ...seeAll, label: t("ui.spaceOverview.deadlines.seeAll") }
           : undefined
       }
       loadingPlaceholder={
