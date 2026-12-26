@@ -86,8 +86,34 @@ pub(super) async fn reads(
     )
     .await?;
     let mut figures = figures(state, reports, &agents)?;
+    let (bare_names, prompts) = bounds_context(tx, caller, &spaces, pursuers).await?;
+    terms
+        .iter()
+        .map(|terms| {
+            let mut spend = render(
+                budget(terms, names)?,
+                figures.remove(&terms.goal_id).unwrap_or_default(),
+            );
+            spend.bounds = pursuers.get(&terms.goal_id).map(|pursuer| {
+                let agent_name = bare_names
+                    .as_ref()
+                    .and_then(|names| names.get(&pursuer.agent.id))
+                    .map_or(pursuer.agent.name.as_str(), String::as_str);
+                bounds(caller, pursuer, &prompts, agent_name)
+            });
+            Ok((terms.goal_id, spend))
+        })
+        .collect()
+}
+
+async fn bounds_context(
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    spaces: &[Uuid],
+    pursuers: &HashMap<Uuid, GoalPursuer>,
+) -> Result<(Option<HashMap<Uuid, String>>, HashMap<Uuid, i64>), GoalError> {
     let bare_names = if qualifies_for_caller(caller) && !pursuers.is_empty() {
-        Some(agent_names(tx, &spaces).await?)
+        Some(agent_names(tx, spaces).await?)
     } else {
         None
     };
@@ -115,27 +141,7 @@ pub(super) async fn reads(
             )
             .await?
     };
-    terms
-        .iter()
-        .map(|terms| {
-            let mut spend = render(
-                budget(terms, names)?,
-                figures.remove(&terms.goal_id).unwrap_or_default(),
-            );
-            spend.bounds = pursuers.get(&terms.goal_id).map(|pursuer| {
-                bounds(
-                    caller,
-                    pursuer,
-                    &prompts,
-                    bare_names
-                        .as_ref()
-                        .and_then(|names| names.get(&pursuer.agent.id))
-                        .map_or(pursuer.agent.name.as_str(), String::as_str),
-                )
-            });
-            Ok((terms.goal_id, spend))
-        })
-        .collect()
+    Ok((bare_names, prompts))
 }
 
 fn figures(
