@@ -1,6 +1,7 @@
 "use client";
 
-import { useLocale, useTranslations } from "#translator";
+import type { Translate } from "@lorebay/ui/messages";
+import { useTranslations } from "#translator";
 import { useFormats } from "@lorebay/ui/format";
 import { AuditActor } from "@lorebay/ui/audit-row";
 import { DateRangePicker, type DateRangeValue } from "@lorebay/ui/date-picker";
@@ -23,7 +24,7 @@ import {
 } from "@lorebay/ui/phone-sheet";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
-import { useContext, useId, useRef, useState } from "react";
+import { useContext, useId, useRef, useState, type ReactNode } from "react";
 import { FrameWebBase } from "../../../shell/app-frame";
 import { Choice } from "../../../shell/dialog-parts";
 import {
@@ -34,7 +35,6 @@ import { OfflineNotice, PageListState } from "../../../shell/state-view";
 import { FrameOfflineNotice } from "../../../shell/frame-offline-notice";
 import {
   followPeopleLink,
-  formatCount,
   peopleText,
   type MembersAvailability,
   type PeopleNamespace,
@@ -42,6 +42,9 @@ import {
 } from "../members/model";
 import {
   auditActor,
+  auditActorText,
+  personName,
+  type AuditActorRecord,
   auditChoices,
   auditDate,
   auditTarget,
@@ -75,25 +78,20 @@ export interface AuditLogViewProps
   onRetry?: () => void;
 }
 
-const paginationLabels = {
-  previous: "Previous",
-  previousPage: "Previous audit log page",
-  next: "Next",
-  nextPage: "Next audit log page",
-  page: (page: string) => `Audit log page ${page}`,
-  range: () => null,
-};
-
 function filterChoices(
+  t: Translate,
   any: string,
   value: string | undefined,
   choices: readonly AuditFilterChoice[],
 ) {
   return [
     { value: "", label: any },
-    ...choices.map(({ value, label }) => ({ value, label: peopleText(label) })),
+    ...choices.map(({ value, label }) => ({
+      value,
+      label: peopleText(t, label),
+    })),
     ...(value && !choices.some((choice) => choice.value === value)
-      ? [{ value, label: peopleText(value) }]
+      ? [{ value, label: peopleText(t, value) }]
       : []),
   ];
 }
@@ -108,12 +106,13 @@ function EventTarget({
   navigation: RouteNavigation;
 }) {
   const href = allowedRouteHref(base, navigation, target.href);
-  const words = auditTarget(target);
+  const t = useTranslations();
+  const words = auditTarget(t, target);
   if (!href)
     return target.kind === "object" && target.harness ? (
       <>
         {words}{" "}
-        <HarnessLogo harness={peopleText(target.harness)} namedBy={words} />
+        <HarnessLogo harness={peopleText(t, target.harness)} namedBy={words} />
       </>
     ) : (
       words
@@ -132,11 +131,53 @@ function EventTarget({
   );
 }
 
+function EventActor({
+  actor,
+  children,
+}: {
+  actor: AuditActorRecord;
+  children: ReactNode;
+}) {
+  const t = useTranslations();
+  const identity = auditActor(t, actor);
+  const label =
+    actor.kind === "agent"
+      ? t.rich("web.audit.identity.sponsoredActor", {
+          sponsor: personName(t, actor.agent.sponsor),
+          agent: () => (
+            <>
+              <bdi>{identity.name}</bdi>
+              {identity.harness && (
+                <>
+                  {" "}
+                  <HarnessLogo
+                    harness={identity.harness}
+                    namedBy={identity.name}
+                  />
+                </>
+              )}
+            </>
+          ),
+        })
+      : actor.kind === "token"
+        ? auditActorText(t, actor)
+        : undefined;
+
+  return (
+    <AuditActor actor={identity} label={label}>
+      {children}
+    </AuditActor>
+  );
+}
+
 export function EventsLoading() {
+  const t = useTranslations();
   return (
     <div role="status">
       <Delayed className={styles.events}>
-        <VisuallyHidden>Loading audit events…</VisuallyHidden>
+        <VisuallyHidden>
+          {t("web.audit.auditLogView.loadingAuditEvents")}
+        </VisuallyHidden>
         {[1, 2, 3, 4].map((row) => (
           <div className={styles.event} key={row}>
             <Skeleton className={styles.loadingTime} />
@@ -162,6 +203,15 @@ export function AuditLogPager({
   onPageChange,
   className,
 }: AuditLogPagerProps) {
+  const t = useTranslations();
+  const paginationLabels = {
+    previous: t("web.audit.auditLogView.previous"),
+    previousPage: t("web.audit.auditLogView.previousPage"),
+    next: t("web.audit.auditLogView.next"),
+    nextPage: t("web.audit.auditLogView.nextPage"),
+    page: (page: string) => t("web.audit.auditLogView.pageLabel", { page }),
+    range: () => null,
+  };
   const count = "count" in page ? page.count : undefined;
   const lastReachable = Math.max(
     page.number,
@@ -171,7 +221,7 @@ export function AuditLogPager({
   return (
     <Pagination
       className={className ?? styles.pager}
-      aria-label="Audit log pages"
+      aria-label={t("web.audit.auditLogView.auditLogPages")}
       labels={paginationLabels}
       page={page.number}
       pageCount={lastReachable}
@@ -188,8 +238,8 @@ export function AuditLogPager({
           <li className={styles.pageCount} aria-live="polite">
             <bdi>
               {count === undefined || count < page
-                ? `Page ${formatCount.format(page)}`
-                : `${formatCount.format(page)} of ${formatCount.format(count)}`}
+                ? t("web.audit.auditLogView.page", { page })
+                : t("web.audit.auditLogView.pageOf", { page, count })}
             </bdi>
           </li>
           <PaginationItem>
@@ -222,14 +272,13 @@ export function AuditLogView({
   ...navigation
 }: AuditLogViewProps) {
   const t = useTranslations();
-  const locale = useLocale();
   const format = useFormats();
   const frameBase = useContext(FrameWebBase);
   const dateLabel = useId();
   const whoChoice = useRef<HTMLDivElement>(null);
   const filterButton = useRef<HTMLButtonElement>(null);
   const [filtersOpen, setFiltersOpen] = useState(false);
-  const options = auditChoices(events, format.compare);
+  const options = auditChoices(t, events, format.compare);
   const visible = newestAuditEvents(events);
   const range = filters.range ?? { from: null, to: today, preset: "all-time" };
   const rangeChanged = Boolean(
@@ -261,7 +310,9 @@ export function AuditLogView({
     ) : page.number > 1 || privateCount ? (
       <div className={styles.log} role="status">
         {page.number > 1 && (
-          <p className={styles.hiddenEvents}>No events on this page</p>
+          <p className={styles.hiddenEvents}>
+            {t("web.audit.auditLogView.noEventsOnThisPage")}
+          </p>
         )}
         {privateCount}
       </div>
@@ -271,7 +322,7 @@ export function AuditLogView({
           reason="filtered"
           placement="inline"
           headingLevel={2}
-          title="No match"
+          title={t("web.audit.auditLogView.noMatch")}
           action={
             <Button
               variant="secondary"
@@ -281,7 +332,7 @@ export function AuditLogView({
                 onFiltersChange({});
               }}
             >
-              Clear
+              {t("web.audit.auditLogView.clear")}
             </Button>
           }
           description={null}
@@ -290,8 +341,8 @@ export function AuditLogView({
     ) : (
       <div role="status">
         <PageListState
-          title="No events yet"
-          line="Changes people and agents make here show up with who made them."
+          title={t("web.audit.auditLogView.noEventsYet")}
+          line={t("web.audit.auditLogView.changesPeopleAndAgentsMake")}
         />
       </div>
     );
@@ -309,13 +360,14 @@ export function AuditLogView({
           ref={inSheet ? undefined : whoChoice}
         >
           <Choice
-            label="Who"
+            label={t("web.audit.auditLogView.who")}
             named
             phone={phone}
-            search="Find a person"
+            search={t("web.audit.auditLogView.findAPerson")}
             value={filters.person ?? ""}
             choices={filterChoices(
-              "Anyone",
+              t,
+              t("web.audit.auditLogView.anyone"),
               filters.person,
               who
                 ? [...who].sort((a, b) => format.compare(a.label, b.label))
@@ -328,13 +380,14 @@ export function AuditLogView({
         </div>
         <div className={inSheet ? styles.sheetField : styles.choice}>
           <Choice
-            label="What"
+            label={t("web.audit.auditLogView.what")}
             named
             phone={phone}
-            search="Find a change"
+            search={t("web.audit.auditLogView.findAChange")}
             value={filters.kind ?? ""}
             choices={filterChoices(
-              "Any change",
+              t,
+              t("web.audit.auditLogView.anyChange"),
               filters.kind,
               what ?? options.what,
             )}
@@ -345,13 +398,16 @@ export function AuditLogView({
         </div>
         <div className={inSheet ? styles.sheetField : styles.choice}>
           <Choice
-            label="Actor"
+            label={t("web.audit.auditLogView.actor")}
             phone={phone}
             value={filters.actor ?? "all"}
             choices={[
-              { value: "all", label: "People and agents" },
-              { value: "people", label: "People" },
-              { value: "agents", label: "Agents" },
+              {
+                value: "all",
+                label: t("web.audit.auditLogView.peopleAndAgents"),
+              },
+              { value: "people", label: t("web.audit.auditLogView.people") },
+              { value: "agents", label: t("web.audit.auditLogView.agents") },
             ]}
             onChange={(actor) => {
               onFiltersChange({
@@ -361,7 +417,9 @@ export function AuditLogView({
             }}
           />
         </div>
-        <VisuallyHidden id={dateLabel}>Date range</VisuallyHidden>
+        <VisuallyHidden id={dateLabel}>
+          {t("web.audit.auditLogView.dateRange")}
+        </VisuallyHidden>
         <DateRangePicker
           className={inSheet ? styles.sheetRange : undefined}
           labelId={dateLabel}
@@ -381,7 +439,7 @@ export function AuditLogView({
   return (
     <section
       className={styles.log}
-      aria-label="Audit log"
+      aria-label={t("web.audit.auditLogView.auditLog")}
       data-phone={phone || undefined}
     >
       {availability === "stale" ? (
@@ -392,7 +450,7 @@ export function AuditLogView({
       <div
         className={styles.filters}
         role="group"
-        aria-label="Audit log filters"
+        aria-label={t("web.audit.auditLogView.auditLogFilters")}
       >
         {phone ? (
           <Button
@@ -405,9 +463,7 @@ export function AuditLogView({
               setFiltersOpen(true);
             }}
           >
-            {activeFilterCount > 0
-              ? `Filters · ${String(activeFilterCount)}`
-              : "Filters"}
+            {t("web.audit.auditLogView.filters", { count: activeFilterCount })}
           </Button>
         ) : (
           filterFields(false)
@@ -416,12 +472,14 @@ export function AuditLogView({
       {phone && (
         <PhoneSheet open={filtersOpen} onOpenChange={setFiltersOpen}>
           <PhoneSheetContent
-            title="Filter the audit log"
+            title={t("web.audit.auditLogView.filterTheAuditLog")}
             finalFocus={() => filterButton.current}
           >
             <div className={styles.sheetBody}>
               <div className={styles.sheetFilters}>{filterFields(true)}</div>
-              <PhoneSheetAction variant="primary">Done</PhoneSheetAction>
+              <PhoneSheetAction variant="primary">
+                {t("web.audit.auditLogView.done")}
+              </PhoneSheetAction>
             </div>
           </PhoneSheetContent>
         </PhoneSheet>
@@ -430,10 +488,10 @@ export function AuditLogView({
       {availability === "failed" && (
         <PageListState
           pose="error"
-          title="The audit log couldn’t load"
-          line="Try again to see who did what."
+          title={t("web.audit.auditLogView.theAuditLogCouldntLoad")}
+          line={t("web.audit.auditLogView.tryAgainToSeeWho")}
           action={{
-            label: "Try again",
+            label: t("web.audit.auditLogView.tryAgain"),
             onClick: () => {
               focusFilters();
               if (onRetry) onRetry();
@@ -443,14 +501,17 @@ export function AuditLogView({
         />
       )}
       {ready && visible.length > 0 && (
-        <ol className={styles.events} aria-label="Audit events">
+        <ol
+          className={styles.events}
+          aria-label={t("web.audit.auditLogView.auditEvents")}
+        >
           {visible.map((event) => (
             <li className={styles.event} key={event.event_id}>
               <time dateTime={event.occurred_at}>
-                {auditDate(event.occurred_at, today, locale)}
+                {auditDate(t, event.occurred_at, today, format)}
               </time>
-              <AuditActor actor={auditActor(event.actor)}>
-                {`\u00a0· ${peopleText(event.action)}`}
+              <EventActor actor={event.actor}>
+                {`\u00a0· ${peopleText(t, event.action)}`}
                 {event.target && (
                   <>
                     {"\u00a0· "}
@@ -461,7 +522,7 @@ export function AuditLogView({
                     />
                   </>
                 )}
-              </AuditActor>
+              </EventActor>
             </li>
           ))}
         </ol>

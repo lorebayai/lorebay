@@ -451,6 +451,8 @@ pub struct TaskWrite {
     pub read: TaskRead,
     pub removed: Vec<String>,
     pub say: Option<String>,
+    /// Explains why the named reviewer was passed over, omitted on keyed replays.
+    pub reviewer_note: Option<String>,
     /// The review request's web address, given with `say`.
     pub address: Option<String>,
 }
@@ -1203,6 +1205,7 @@ pub(super) async fn task_write_response(
     removed: Vec<String>,
 ) -> Result<TaskWrite, TaskError> {
     Ok(TaskWrite {
+        reviewer_note: None,
         read: full_task(
             (write.state(), caller, ToolMarks::Fill),
             write.handle(),

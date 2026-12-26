@@ -118,6 +118,10 @@ pub struct ReviewTaskResult {
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub say: Option<String>,
+    /// Explains why the named reviewer was passed over, omitted on keyed replays.
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reviewer_note: Option<String>,
     /// The review request's web address, given with `say`.
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -164,7 +168,7 @@ pub async fn review_task(
     ensure_no_open_result(write.transaction(), caller, &task).await?;
     ensure_result_unreviewed(write.transaction(), &caller.tenant_id, &task).await?;
     let now = write.now_millis()?;
-    let outcome = ask_task_review(
+    let (outcome, reviewer_note) = ask_task_review(
         write,
         caller,
         (&task, input.reviewer.as_ref()),
@@ -180,7 +184,7 @@ pub async fn review_task(
             .await?;
     }
     record_review_asked_event(write, caller, &task, &outcome);
-    build_review_result(write, caller, &task, outcome).await
+    build_review_result(write, caller, &task, outcome, reviewer_note).await
 }
 
 /// Reconstructs the `review_task` outcome for idempotent replay.
@@ -303,15 +307,22 @@ pub(super) async fn ask_task_review(
     (task, reviewer): (&space_task::Model, Option<&ReviewerRef>),
     operation: WriteOperation,
     now: i64,
-) -> Result<ReviewAskOutcome, TaskError> {
-    let chosen = resolve_review_target(write.transaction(), caller, task, reviewer).await?;
+) -> Result<(ReviewAskOutcome, Option<String>), TaskError> {
+    let (chosen, swapped) =
+        resolve_review_target(write.transaction(), caller, task, reviewer).await?;
+    let reviewer_note = match swapped {
+        Some(named) => {
+            Some(review_swap_words(write.transaction(), &caller.tenant_id, named, chosen).await?)
+        }
+        None => None,
+    };
     let Some(reviewer_id) = chosen else {
         TaskResultRepository::builder()
             .connection(write.transaction())
             .build()
             .set_no_reviewer_yet(task.id, task.result_version, true, stored_time(now)?)
             .await?;
-        return Ok(ReviewAskOutcome::NoReviewerYet);
+        return Ok((ReviewAskOutcome::NoReviewerYet, reviewer_note));
     };
     let row = insert_result_request(write.transaction(), caller, task, reviewer_id, now).await?;
     write.queue_arrival(
@@ -347,11 +358,14 @@ pub(super) async fn ask_task_review(
             .map_err(anyhow::Error::from)?
             .unzip()
     };
-    Ok(ReviewAskOutcome::Opened {
-        request: Box::new(row),
-        say,
-        address,
-    })
+    Ok((
+        ReviewAskOutcome::Opened {
+            request: Box::new(row),
+            say,
+            address,
+        },
+        reviewer_note,
+    ))
 }
 
 pub(super) struct TaskReviewContext<'a> {
@@ -589,23 +603,61 @@ async fn resolve_review_target(
     caller: &Caller,
     task: &space_task::Model,
     reviewer: Option<&ReviewerRef>,
-) -> Result<Option<Uuid>, TaskError> {
+) -> Result<(Option<Uuid>, Option<Uuid>), TaskError> {
     let members = MemberRepository::builder()
         .connection(transaction)
         .build()
         .active_in_space(&caller.tenant_id, &task.space_id.to_string())
         .await?;
     let Some(reviewer) = reviewer else {
-        return rotate_outside_lead(transaction, &caller.tenant_id, task).await;
+        return Ok((
+            rotate_outside_lead(transaction, &caller.tenant_id, task).await?,
+            None,
+        ));
     };
     let member = find_reviewer_member(transaction, &caller.tenant_id, &members, reviewer).await?;
     let Some(member) = member.filter(|member| member.role != "viewer") else {
         return Err(invalid_reviewer());
     };
     if matches!(member.role.as_str(), "owner" | "admin") || member.account_id != task.person_id {
-        return Ok(Some(member.account_id));
+        return Ok((Some(member.account_id), None));
     }
-    rotate_outside_lead(transaction, &caller.tenant_id, task).await
+    Ok((
+        rotate_outside_lead(transaction, &caller.tenant_id, task).await?,
+        Some(member.account_id),
+    ))
+}
+
+async fn review_swap_words(
+    transaction: &DatabaseTransaction,
+    tenant: &str,
+    named: Uuid,
+    chosen: Option<Uuid>,
+) -> Result<String, TaskError> {
+    let ids = [Some(named), chosen]
+        .into_iter()
+        .flatten()
+        .map(|id| id.to_string())
+        .collect::<Vec<_>>();
+    let names = people_names(transaction, tenant, &ids).await?;
+    let name = |id: Uuid| {
+        names
+            .get(&id.to_string())
+            .cloned()
+            .map(Value::Text)
+            .ok_or_else(|| anyhow::anyhow!("Missing reviewer name"))
+    };
+    let named = name(named)?;
+    let words = match chosen {
+        Some(chosen) => message!(
+            messages,
+            "task-reviewer-swapped",
+            named = named,
+            reviewer = name(chosen)?
+        ),
+        None => message!(messages, "task-reviewer-swapped-none", named = named),
+    };
+    Ok(words.english())
 }
 
 async fn find_reviewer_member<'a>(
@@ -744,6 +796,7 @@ async fn build_review_result(
     caller: &Caller,
     task: &space_task::Model,
     outcome: ReviewAskOutcome,
+    reviewer_note: Option<String>,
 ) -> Result<ReviewTaskResult, TaskError> {
     let key = format_key(KeyKind::Task, task.number);
     match outcome {
@@ -772,6 +825,7 @@ async fn build_review_result(
                 .review_reason(None)
                 .request(Some(projected))
                 .say(say)
+                .reviewer_note(reviewer_note)
                 .address(address)
                 .task_random_id(task.random_id)
                 .request_id(Some(request.id))
@@ -795,6 +849,7 @@ async fn build_review_result(
                 .review_reason(Some(no_reviewer_yet_reason(&person, &space)))
                 .request(None)
                 .say(None)
+                .reviewer_note(reviewer_note)
                 .task_random_id(task.random_id)
                 .request_id(None)
                 .build())

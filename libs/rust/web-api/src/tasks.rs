@@ -2964,6 +2964,7 @@ pub(crate) async fn change<S: WebApiState>(
     let task = match written {
         Written::First(task) => task,
         Written::Repeated(outcome) => TaskWrite {
+            reviewer_note: None,
             read: read_task_by_id(
                 state.library(),
                 &caller,
@@ -3437,6 +3438,7 @@ pub(crate) async fn finish<S: WebApiState>(
     let task = match written {
         Written::First(task) => task,
         Written::Repeated(outcome) => TaskWrite {
+            reviewer_note: None,
             read: read_task_by_id(
                 state.library(),
                 &caller,
@@ -3519,6 +3521,7 @@ pub(crate) async fn cancel<S: WebApiState>(
     let task = match written {
         Written::First(task) => task,
         Written::Repeated(outcome) => TaskWrite {
+            reviewer_note: None,
             read: read_task_by_id(
                 state.library(),
                 &caller,

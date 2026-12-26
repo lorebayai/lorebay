@@ -3,6 +3,7 @@ import {
   type DateRangePreset,
   type DateRangeValue,
 } from "@lorebay/ui/date-picker";
+import { endOfDay, startOfDay } from "@lorebay/ui/format";
 import type { AuditFilters } from "../../views/people/audit-log/model";
 import { oneOf, pageNumber, words, type Search } from "./query-values";
 
@@ -96,6 +97,7 @@ export function auditSearch({
 export function auditInput(
   query: AuditQuery,
   today: string,
+  timeZone: string,
 ): {
   person?: string;
   kind?: string[];
@@ -121,8 +123,8 @@ export function auditInput(
     ...(query.person !== undefined ? { person: query.person } : {}),
     ...(query.kind !== undefined ? { kind: [query.kind] } : {}),
     ...(query.actor !== undefined ? { actor: query.actor } : {}),
-    ...(fromDay !== undefined ? { from: `${fromDay}T00:00:00.000Z` } : {}),
-    ...(toDay !== undefined ? { to: `${toDay}T23:59:59.999Z` } : {}),
+    ...(fromDay !== undefined ? { from: startOfDay(fromDay, timeZone) } : {}),
+    ...(toDay !== undefined ? { to: endOfDay(toDay, timeZone) } : {}),
   };
 }
 

@@ -1094,14 +1094,20 @@ fn clean_options(
 ) -> Result<Vec<serde_json::Value>, PersonRequestError> {
     let mut labels = BTreeSet::new();
     let mut recommended = 0;
-    for option in &mut options {
+    for (index, option) in options.iter_mut().enumerate() {
         clean_text(
             cleaner,
             &mut option.label,
             location,
             "options.label",
             TITLE_MAX_CHARACTERS,
-        )?;
+        )
+        .map_err(|error| match error {
+            PersonRequestError::Validation { .. } => {
+                PersonRequestError::InvalidOptionLabel { index }
+            }
+            error => error,
+        })?;
         if !labels.insert(option.label.clone()) {
             return Err(invalid(
                 "options",

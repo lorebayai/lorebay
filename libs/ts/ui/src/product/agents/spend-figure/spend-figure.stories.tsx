@@ -118,7 +118,7 @@ function reportsTable(rows: readonly Example[]): FigureTableData {
           report.kind === "reported"
             ? dollars.format(report.amount)
             : report.kind === "subscription"
-              ? "On a subscription"
+              ? "Usage included"
               : "Not reporting",
         reported:
           report.kind === "stopped"
@@ -168,7 +168,7 @@ function SpendList({
             ) : (
               <span className={styles.takeaway}>
                 <span>$38.10 today</span>
-                <span>1 on a subscription</span>
+                <span>1 with usage included</span>
                 <span>1 not reporting</span>
               </span>
             )
@@ -244,7 +244,9 @@ export const InfoPopover: Story = {
   render: () => <SpendList infoOpen />,
   play: async ({ canvas, userEvent }) => {
     await userEvent.click(
-      canvas.getByRole("button", { name: "How Scout's spend is reported" }),
+      canvas.getByRole("button", {
+        name: "How \u2068Scout\u2069's spend is reported",
+      }),
     );
   },
 };

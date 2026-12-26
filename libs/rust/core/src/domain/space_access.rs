@@ -81,6 +81,8 @@ pub enum SpaceAccessError {
     StalePlan,
     #[error(transparent)]
     Tenant(#[from] TenantError),
+    #[error("{}", self.message().english())]
+    ViewerOnly { space: String },
 }
 
 impl SpaceAccessError {
@@ -100,6 +102,7 @@ impl SpaceAccessError {
             Self::Held { .. } => "space.held",
             Self::NotFound => "space.not_found",
             Self::PermissionRequired
+            | Self::ViewerOnly { .. }
             | Self::LayoutRoleRequired { .. }
             | Self::MemberRoleRequired { .. }
             | Self::PinRoleRequired { .. }
@@ -155,6 +158,7 @@ impl SpaceAccessError {
             Self::MemberRoleRequired { role, space } => member_role_required(*role, text(space)),
             Self::NotFound => message!(messages, "space-not-found"),
             Self::PermissionRequired => message!(messages, "core-access-role-not-allowed"),
+            Self::ViewerOnly { space } => viewer_only_words(text(space)),
             Self::StalePlan => message!(messages, "core-server-timeout-stale-plan"),
             Self::Tenant(error) => error.message(),
             Self::AgentJoinWaiting { detail } => detail.clone(),
@@ -681,9 +685,41 @@ pub(super) async fn check_space_membership(
         .await?
         .ok_or(SpaceAccessError::NotFound)?;
     if !allowed_roles.contains(&role) {
+        if role == SpaceRole::Viewer
+            && let Some(refusal) =
+                local_viewer_refusal(handle.transaction(), caller, &space).await?
+        {
+            return Err(refusal);
+        }
         return Err(SpaceAccessError::PermissionRequired);
     }
     Ok(AuthorizedSpace { space, slug, role })
+}
+
+pub(super) async fn local_viewer_refusal(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    space: &Model,
+) -> Result<Option<SpaceAccessError>, DbErr> {
+    let Some(agent) = caller.agent_id() else {
+        return Ok(None);
+    };
+    let members = MemberRepository::builder().connection(transaction).build();
+    let Some(sponsor) = members
+        .by_space_and_account(&space.id.to_string(), caller.person_id())
+        .await?
+    else {
+        return Ok(None);
+    };
+    let local_viewer = sponsor.own_role == "viewer"
+        || members.by_agent(space.id, agent).await?.is_some_and(|row| {
+            row.state == "active"
+                && row.account_id == sponsor.account_id
+                && row.own_role == "viewer"
+        });
+    Ok(local_viewer.then(|| SpaceAccessError::ViewerOnly {
+        space: space.name.clone(),
+    }))
 }
 
 pub(super) async fn share_agent_membership(
@@ -893,4 +929,12 @@ pub(crate) async fn require_active_person(
         .filter(|person| person.removed_at.is_none())
         .ok_or(TenantError::NotFound)?;
     Ok(())
+}
+
+fn viewer_only_words(space: Value) -> Message {
+    message!(
+        messages,
+        "core-access-role-not-allowed-viewer",
+        space = space
+    )
 }

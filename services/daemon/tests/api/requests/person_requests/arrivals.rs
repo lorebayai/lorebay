@@ -267,7 +267,7 @@ async fn get_session_start_names_cut_returned_tasks_at_next_start() {
 }
 
 #[tokio::test]
-async fn list_arrivals_gives_cancellation_when_sponsor_becomes_viewer() {
+async fn list_arrivals_omits_canceler_when_sponsor_becomes_viewer() {
     let (server, owner, _) = fixture().await;
     space_member(&server, &owner, Method::POST, "contributor").await;
     let bob = login(&server, "bob").await;
@@ -281,7 +281,7 @@ async fn list_arrivals_gives_cancellation_when_sponsor_becomes_viewer() {
     assert_eq!(item["task_id"], task["task_id"]);
     let words = item["words"].as_str().unwrap();
     assert!(
-        words.contains("canceled by alice") && words.ends_with("bob became a Viewer of Team"),
+        words.contains("canceled at") && words.ends_with("bob became a Viewer of Team"),
         "{words}"
     );
     server.stop().await;

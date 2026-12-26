@@ -1,7 +1,7 @@
 "use client";
 
 import { useMedia } from "@lorebay/ui/goal-live-road";
-import { useContext, useSyncExternalStore } from "react";
+import { useContext } from "react";
 import { useTranslations } from "#translator";
 
 import { coreRoleList } from "../../core-roles";
@@ -16,23 +16,13 @@ import {
 } from "../../views/people/members/members-view";
 import { AuditLogClient } from "./audit-log-client";
 
-const noopSubscribe = () => () => undefined;
 const noop = () => {};
-
-function useUtcToday() {
-  return useSyncExternalStore(
-    noopSubscribe,
-    () => new Date().toISOString().slice(0, 10),
-    () => "2026-01-01",
-  );
-}
 
 export default function NamespaceSettingsLoading() {
   const t = useTranslations();
   const context = useContext(FrameContext);
   const webBase = useContext(FrameWebBase);
   const phone = useMedia(settingsCompactViewport);
-  const today = useUtcToday();
   const pages = context?.frame.pageRoutes ?? routes;
   const match = context ? matchRoute(context.path, pages) : undefined;
   const route = match ? pageRoute(match.id, pages) : undefined;
@@ -59,7 +49,6 @@ export default function NamespaceSettingsLoading() {
         query={{ page: 1 }}
         hasNext={false}
         who={[]}
-        today={today}
         availability="loading"
       />
     );
