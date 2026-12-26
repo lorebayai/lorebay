@@ -32,7 +32,7 @@ pub(crate) use requests::{
 };
 pub use setup_links::*;
 pub(crate) use spaces::{SPACES_ADDED, SPACES_REMOVED, added_to, addition};
-pub(crate) use tasks::{TASKS_FINISHED, delivered_result};
+pub(crate) use tasks::{TASKS_FINISHED, delivered_result, task_activity};
 pub(crate) use tenancy::REMOVED_FROM_ORG;
 
 /// Releases the account's sign-in and security settings.

@@ -169,13 +169,34 @@ notifications-org-removed-canceled-untitled = { $count ->
     }
 
 # Task notices. $task is its key, or its title in a digest.
-notifications-task-delivered = { $agent } delivered a result on { $task } · { $space }
-notifications-task-failed = { $agent }'s { $task } failed · { $space }
-notifications-task-canceled = { $actor } canceled { $agent }'s { $task } · { $space }
-notifications-result-accepted = { $decider } accepted { $agent }'s result v{ $version } on { $task } · { $space }
-notifications-result-accepted-own = { $decider } accepted { $agent }'s result v{ $version } on { $task } · { $decider }'s own agent's work · { $space }
-notifications-result-changes-requested = { $decider } requested changes on { $agent }'s result v{ $version } on { $task } · { $space }
-notifications-result-declined = { $decider } declined { $agent }'s result v{ $version } on { $task } · { $space }
+notifications-task-delivered = { $form ->
+        [activity] { $agent } delivered a result · { $space }
+       *[sentence] { $agent } delivered a result on { $task } · { $space }
+    }
+notifications-task-failed = { $form ->
+        [activity] { $agent }’s task failed · { $space }
+       *[sentence] { $agent }'s { $task } failed · { $space }
+    }
+notifications-task-canceled = { $form ->
+        [activity] { $actor } canceled { $agent }’s task · { $space }
+       *[sentence] { $actor } canceled { $agent }'s { $task } · { $space }
+    }
+notifications-result-accepted = { $form ->
+        [activity] { $decider } accepted { $agent }'s result v{ $version } · { $space }
+       *[sentence] { $decider } accepted { $agent }'s result v{ $version } on { $task } · { $space }
+    }
+notifications-result-accepted-own = { $form ->
+        [activity] { $decider } accepted { $agent }'s result v{ $version } · { $decider }'s own agent's work · { $space }
+       *[sentence] { $decider } accepted { $agent }'s result v{ $version } on { $task } · { $decider }'s own agent's work · { $space }
+    }
+notifications-result-changes-requested = { $form ->
+        [activity] { $decider } requested changes on { $agent }'s result v{ $version } · { $space }
+       *[sentence] { $decider } requested changes on { $agent }'s result v{ $version } on { $task } · { $space }
+    }
+notifications-result-declined = { $form ->
+        [activity] { $decider } declined { $agent }'s result v{ $version } · { $space }
+       *[sentence] { $decider } declined { $agent }'s result v{ $version } on { $task } · { $space }
+    }
 
 # Knowledge notices, to a proposal's proposer.
 notifications-proposal-erased = A notice about a proposed change was erased · { $space }

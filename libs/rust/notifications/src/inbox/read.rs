@@ -245,9 +245,9 @@ pub(crate) async fn show_inbox_update(
         .await?;
     let item = RenderedUpdate {
         agent_sponsor: resolved.agent_sponsor.as_ref(),
+        context: &resolved.context,
         fields: &resolved.fields,
         kind: &resolved.kind,
-        names: &resolved.names,
         record_id,
         record_title: None,
         rendered: &resolved.rendered,
@@ -494,9 +494,9 @@ struct PageWindow<'a> {
 struct RenderedResolved {
     agent_sponsor: Option<(Uuid, String)>,
     comment: Option<Box<CommentNoticeFacts>>,
+    context: RenderContext,
     fields: Fields,
     kind: UpdateKind,
-    names: BTreeMap<Uuid, String>,
     rendered: RenderedText,
     update: StoredUpdate,
 }
@@ -847,7 +847,7 @@ impl<'a> InboxReader<'a> {
                 r.comment.as_deref(),
                 &named,
             );
-            let Some((names, rendered)) = render_text(
+            let Some((context, rendered)) = render_text(
                 self.state,
                 req.base,
                 RenderCandidate {
@@ -864,9 +864,9 @@ impl<'a> InboxReader<'a> {
             out.seen.extend(r.update.row.record_id);
             let item = RenderedUpdate {
                 agent_sponsor: r.agent_sponsor.as_ref(),
+                context: &context,
                 fields: &r.fields,
                 kind: &r.kind,
-                names: &names,
                 record_id,
                 record_title: task_title(r.update.row.record_id, &named),
                 rendered: &rendered,
@@ -922,7 +922,7 @@ impl<'a> InboxReader<'a> {
                 &[resolved.update.row.event_id],
             )
             .await?;
-        let Some((names, rendered)) = render_text(
+        let Some((context, rendered)) = render_text(
             self.state,
             base,
             RenderCandidate {
@@ -939,9 +939,9 @@ impl<'a> InboxReader<'a> {
         Ok(Some(RenderedResolved {
             agent_sponsor: resolved.agent_sponsor,
             comment: resolved.comment,
+            context,
             fields: resolved.fields,
             kind: resolved.kind,
-            names,
             rendered,
             update: resolved.update,
         }))

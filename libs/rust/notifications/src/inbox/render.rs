@@ -15,6 +15,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::repository::notification::StoredUpdate;
+use crate::types::task_activity;
 use crate::{
     Channel, CommentNoticeFacts, Fields, NotificationsState, RenderContext, RenderedText,
     UpdateKind, with_moment_facts,
@@ -72,6 +73,10 @@ pub(crate) struct InboxListItemResponse {
     #[schema(required = true)]
     #[builder(default = None)]
     pub(crate) space: Option<InboxSpaceResponse>,
+    /// Who did what, for a task whose title the list can show separately.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub(crate) task_activity: Option<String>,
     pub(crate) text: String,
 }
 
@@ -175,9 +180,9 @@ pub(crate) struct RenderCandidate<'a> {
 
 pub(crate) struct RenderedUpdate<'a> {
     pub(crate) agent_sponsor: Option<&'a (Uuid, String)>,
+    pub(crate) context: &'a RenderContext,
     pub(crate) fields: &'a Fields,
     pub(crate) kind: &'a UpdateKind,
-    pub(crate) names: &'a BTreeMap<Uuid, String>,
     pub(crate) record_id: Option<String>,
     pub(crate) record_title: Option<String>,
     pub(crate) rendered: &'a RenderedText,
@@ -237,7 +242,7 @@ pub(crate) fn render_text(
     state: &NotificationsState,
     base: &RenderContext,
     candidate: RenderCandidate<'_>,
-) -> Option<(BTreeMap<Uuid, String>, RenderedText)> {
+) -> Option<(RenderContext, RenderedText)> {
     let row = &candidate.update.row;
     let names = with_moment_facts(
         &row.type_key,
@@ -245,17 +250,15 @@ pub(crate) fn render_text(
         candidate.kept.get(&row.event_id),
     );
     let ctx = RenderContext {
-        names: names.clone(),
+        names,
         comment: candidate.comment,
         agent_person: candidate.agent_person,
         ..base.clone()
     };
-    Some((
-        names,
-        state
-            .registry
-            .render(&row.type_key, candidate.fields, &ctx)?,
-    ))
+    let rendered = state
+        .registry
+        .render(&row.type_key, candidate.fields, &ctx)?;
+    Some((ctx, rendered))
 }
 
 pub(crate) fn build_list_item(
@@ -267,6 +270,10 @@ pub(crate) fn build_list_item(
 ) -> InboxListItemResponse {
     let actor_info = actors(scope, item);
     let row = &item.update.row;
+    let activity = item
+        .record_title
+        .as_ref()
+        .and_then(|_| task_activity(&row.type_key, item.fields, item.context));
     InboxListItemResponse {
         account: actor_info.account,
         agent: actor_info.agent,
@@ -282,6 +289,7 @@ pub(crate) fn build_list_item(
         record_title: item.record_title.clone(),
         short_link: None,
         space: actor_info.space,
+        task_activity: activity.as_ref().map(|note| worded(note, locale)),
         text: body(item.rendered, locale),
     }
 }
@@ -387,13 +395,14 @@ struct Actors {
 
 fn actors(scope: &InboxScope, item: &RenderedUpdate<'_>) -> Actors {
     let row = &item.update.row;
+    let names = &item.context.names;
     let account = row.tenant_id.is_none();
     let org = if *item.kind == UpdateKind::Org {
         item.fields
             .uuid("tenant_id")
             .filter(|id| *id != scope.tenant_id)
             .and_then(|id| {
-                item.names.get(&id).map(|name| InboxNamedResponse {
+                names.get(&id).map(|name| InboxNamedResponse {
                     id: id.to_string(),
                     name: name.clone(),
                 })
@@ -410,7 +419,7 @@ fn actors(scope: &InboxScope, item: &RenderedUpdate<'_>) -> Actors {
             slug: s.slug.clone(),
         });
     let agent = row.agent_id.and_then(|id| {
-        item.names.get(&id).map(|n| InboxAgentResponse {
+        names.get(&id).map(|n| InboxAgentResponse {
             id: id.to_string(),
             name: n.clone(),
             sponsor: item.agent_sponsor.map(|(id, name)| InboxNamedResponse {
