@@ -12,6 +12,7 @@ use super::words::{api_time, budget};
 use super::{
     GoalAmount, GoalError, GoalPursuer, GoalSpend, GoalSpendBounds, GoalSpendFigure, GoalSpendWords,
 };
+use crate::domain::agent_names::{agent_names, qualifies_for_caller};
 use crate::domain::agent_prompts::stop_prompt_line;
 use crate::domain::stored::require_stored_id;
 use crate::entity::{space_goal, space_goal_spend_report, space_goal_terms};
@@ -75,13 +76,15 @@ pub(super) async fn reads(
         .build()
         .latest_for(&ids)
         .await?;
-    let agents: Vec<_> = reports
-        .iter()
-        .map(|row| row.agent_id)
-        .chain(pursuers.values().map(|pursuer| pursuer.agent.id))
-        .collect();
-    let agents = named_agents((tx, state), &caller.tenant_id, &spaces, &agents, None).await?;
+    let agents: Vec<_> = reports.iter().map(|row| row.agent_id).collect();
+    let agents =
+        named_agents((tx, state), &caller.tenant_id, &spaces, &agents, Some(caller)).await?;
     let mut figures = figures(state, reports, &agents)?;
+    let bare_names = if qualifies_for_caller(caller) && !pursuers.is_empty() {
+        Some(agent_names(tx, &spaces).await?)
+    } else {
+        None
+    };
     let sponsored: Vec<_> = if caller.is_agent() {
         Vec::new()
     } else {
@@ -116,9 +119,10 @@ pub(super) async fn reads(
                     caller,
                     pursuer,
                     &prompts,
-                    agents
-                        .get(&pursuer.agent.id)
-                        .map_or(pursuer.agent.name.as_str(), |agent| agent.name.as_str()),
+                    bare_names
+                        .as_ref()
+                        .and_then(|names| names.get(&pursuer.agent.id))
+                        .map_or(pursuer.agent.name.as_str(), String::as_str),
                 )
             });
             Ok((terms.goal_id, spend))

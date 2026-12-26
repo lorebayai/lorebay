@@ -154,13 +154,22 @@ async fn spend_bounds_give_the_prompt_only_to_the_sponsor() {
         pursue(&state, &f.agent, "G-1").await.unwrap();
         start(&state, &f.agent, SPACE, "Draft launch", Some("G-1")).await;
         let other = member(f, "sam", lorebay_core::SpaceRole::Contributor).await;
-        let own = read(&state, &f.person, "G-1").await.spend.bounds.unwrap();
+        let quill = f.agent_named(&other, "Quill").await;
+        start(&state, &quill, SPACE, "Check launch", Some("G-1")).await;
+        send(&state, &quill, report(10.0, "usd")).await.unwrap();
+        let own = read(&state, &f.person, "G-1").await.spend;
+        assert_eq!(own.figures[0].by.name, "Quill");
+        let own = own.bounds.unwrap();
         assert_eq!(own.words, "Each agent's own tool enforces its limits.");
         assert_eq!(own.stop_prompt.as_deref(), Some("Finish T-1, then stop."));
         for caller in [&other, &f.agent] {
-            let bounds = read(&state, caller, "G-1").await.spend.bounds.unwrap();
+            let spend = read(&state, caller, "G-1").await.spend;
+            let bounds = spend.bounds.unwrap();
             assert!(bounds.stop_prompt.is_none());
             assert!(bounds.stop_route.contains("stops"));
+            if caller.is_agent() {
+                assert_eq!(spend.figures[0].by.name, "sam's Quill");
+            }
         }
     })
     .await;
