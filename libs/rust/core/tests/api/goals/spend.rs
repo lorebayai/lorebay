@@ -157,9 +157,11 @@ async fn spend_bounds_give_the_prompt_only_to_the_sponsor() {
         let own = read(&state, &f.person, "G-1").await.spend.bounds.unwrap();
         assert_eq!(own.words, "Each agent's own tool enforces its limits.");
         assert_eq!(own.stop_prompt.as_deref(), Some("Finish T-1, then stop."));
-        let other = read(&state, &other, "G-1").await.spend.bounds.unwrap();
-        assert!(other.stop_prompt.is_none());
-        assert!(other.stop_route.contains("stops"));
+        for caller in [&other, &f.agent] {
+            let bounds = read(&state, caller, "G-1").await.spend.bounds.unwrap();
+            assert!(bounds.stop_prompt.is_none());
+            assert!(bounds.stop_route.contains("stops"));
+        }
     })
     .await;
 }

@@ -82,20 +82,28 @@ pub(super) async fn reads(
         .collect();
     let agents = named_agents((tx, state), &caller.tenant_id, &spaces, &agents, None).await?;
     let mut figures = figures(state, reports, &agents)?;
-    let sponsored: Vec<_> = pursuers
-        .values()
-        .filter(|p| p.sponsor.id.to_string() == caller.person_id())
-        .map(|p| p.agent.id)
-        .collect();
-    let prompts = TaskRepository::builder()
-        .connection(tx)
-        .build()
-        .latest_live_numbers_for_agents(
-            require_stored_id(&caller.tenant_id)?,
-            require_stored_id(caller.person_id())?,
-            &sponsored,
-        )
-        .await?;
+    let sponsored: Vec<_> = if caller.is_agent() {
+        Vec::new()
+    } else {
+        pursuers
+            .values()
+            .filter(|p| p.sponsor.id.to_string() == caller.person_id())
+            .map(|p| p.agent.id)
+            .collect()
+    };
+    let prompts = if sponsored.is_empty() {
+        HashMap::new()
+    } else {
+        TaskRepository::builder()
+            .connection(tx)
+            .build()
+            .latest_live_numbers_for_agents(
+                require_stored_id(&caller.tenant_id)?,
+                require_stored_id(caller.person_id())?,
+                &sponsored,
+            )
+            .await?
+    };
     terms
         .iter()
         .map(|terms| {
@@ -232,7 +240,7 @@ fn bounds(
     prompts: &HashMap<Uuid, i64>,
     agent_name: &str,
 ) -> GoalSpendBounds {
-    let own = caller.person_id() == pursuer.sponsor.id.to_string();
+    let own = !caller.is_agent() && caller.person_id() == pursuer.sponsor.id.to_string();
     let vendor = if pursuer.agent.vendor.is_empty() {
         String::new()
     } else {
