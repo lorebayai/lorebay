@@ -16,6 +16,7 @@ export {
   roleLabel,
   type MemberRoleOption,
   type RoleChangeImpact,
+  type RoleImpactFor,
   type RolePickerPerson,
 } from "./roles";
 export {

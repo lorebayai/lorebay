@@ -70,7 +70,9 @@ const people = {
 
 const serverRoles = [...coreRoles, roleCapExample.option];
 const impactFor = (role: string) =>
-  role === roleCapExample.option.id ? roleCapExample.impact : undefined;
+  role === roleCapExample.option.id
+    ? { ...roleCapExample.impact, passesKey: "lark-and-moss-work-to-ana" }
+    : undefined;
 
 function Face({ name }: { name: string }) {
   return (

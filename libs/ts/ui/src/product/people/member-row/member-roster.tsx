@@ -10,13 +10,12 @@ import { Input } from "../../../primitives/input";
 import { Link } from "../../../primitives/link";
 import { createToaster, ToastRegion } from "../../../primitives/toast";
 import { Tray, TrayHeader } from "../../../primitives/tray";
+import { RoleImpactDialog, roleLabel } from "../role-picker";
 import {
-  RoleImpactDialog,
-  roleLabel,
-  type MemberRoleOption,
-  type RoleChangeImpact,
-} from "../role-picker";
-import { currentRoleChange, snapshotRoleChange } from "../role-picker/roles";
+  currentRoleChange,
+  snapshotRoleChange,
+  type RoleChangePreview,
+} from "../role-picker/roles";
 import { MemberDetailsSheet, RemovalDialog } from "./member-dialogs";
 import { MemberRow } from "./member-row";
 import {
@@ -36,10 +35,7 @@ type PhoneSelection = { member: Member; closing?: true; intent?: MemberIntent };
 type Confirmation = {
   member: Member;
   closing?: true;
-} & (
-  | { kind: MemberRemoval }
-  | { kind: "role"; option: MemberRoleOption; impact: RoleChangeImpact }
-);
+} & ({ kind: MemberRemoval } | ({ kind: "role" } & RoleChangePreview));
 type RemovalPreview = {
   member: Member;
   organization: string;

@@ -21,18 +21,23 @@ export type RoleChangeImpact = {
   }[];
   moreAgents?: number;
   passes: string;
-  /** Stable identity of the work and recipients described in `passes`. */
-  passesKey?: string;
 };
 
-type RoleChangePreview = {
+export type RolePreviewImpact = RoleChangeImpact & {
+  /** Stable identity of the work and recipients described in `passes`. */
+  passesKey: string;
+};
+
+export type RoleImpactFor = (roleId: string) => RolePreviewImpact | undefined;
+
+export type RoleChangePreview = {
   option: MemberRoleOption;
-  impact: RoleChangeImpact;
+  impact: RolePreviewImpact;
 };
 
 export function snapshotRoleChange(
   option: MemberRoleOption,
-  impact: RoleChangeImpact,
+  impact: RolePreviewImpact,
 ): RoleChangePreview {
   // Callers can update their option or impact objects while a preview is open.
   return {
@@ -44,14 +49,15 @@ export function snapshotRoleChange(
 export function currentRoleChange(
   preview: RoleChangePreview,
   roles: readonly MemberRoleOption[],
-  impactFor: ((roleId: string) => RoleChangeImpact | undefined) | undefined,
+  impactFor: RoleImpactFor | undefined,
 ): RoleChangePreview | undefined {
   const option = roles.find(({ id }) => id === preview.option.id);
   if (!option) return undefined;
 
   const impact = impactFor?.(option.id);
   const previous = preview.impact;
-  return impact &&
+  return typeof impact?.passesKey === "string" &&
+    impact.passesKey.trim() &&
     impact.passesKey === previous.passesKey &&
     (impact.moreAgents ?? 0) === (previous.moreAgents ?? 0) &&
     impact.agents.length === previous.agents.length &&

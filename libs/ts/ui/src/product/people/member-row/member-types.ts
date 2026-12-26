@@ -1,5 +1,9 @@
 import type { ReactNode } from "react";
-import type { MemberRoleOption, RoleChangeImpact } from "../role-picker";
+import type {
+  MemberRoleOption,
+  RoleChangeImpact,
+  RoleImpactFor,
+} from "../role-picker";
 
 export type MemberRemovalImpact = Omit<RoleChangeImpact, "agents"> & {
   agents: readonly (RoleChangeImpact["agents"][number] & { stops: string })[];
@@ -31,7 +35,7 @@ export type MemberRosterProps = {
   header?: ReactNode;
   rowEnd?: (member: Member) => ReactNode;
   footer?: ReactNode;
-  impactFor?: (roleId: string) => RoleChangeImpact | undefined;
+  impactFor?: RoleImpactFor;
   total: number;
   variant?: MemberRosterVariant;
   initialSearch?: string;

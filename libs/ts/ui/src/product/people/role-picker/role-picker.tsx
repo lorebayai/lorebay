@@ -50,6 +50,8 @@ import {
   snapshotRoleChange,
   type MemberRoleOption,
   type RoleChangeImpact,
+  type RoleChangePreview,
+  type RoleImpactFor,
   type RolePickerPerson,
 } from "./roles";
 import styles from "./role-picker.module.css";
@@ -104,7 +106,7 @@ function LockedReason({ children, id }: { children: string; id: string }) {
 
 type PersonSelectionProps = Omit<RoleSelectionProps, "current"> & {
   person: RolePickerPerson;
-  impactFor?: (roleId: string) => RoleChangeImpact | undefined;
+  impactFor?: RoleImpactFor;
 };
 
 function useRolePreview(
@@ -117,12 +119,9 @@ function useRolePreview(
   }: PersonSelectionProps,
   available: boolean,
 ) {
-  const [preview, setPreview] = useState<{
-    person: RolePickerPerson;
-    option: MemberRoleOption;
-    impact: RoleChangeImpact;
-    closing?: true;
-  } | null>(null);
+  const [preview, setPreview] = useState<
+    (RoleChangePreview & { person: RolePickerPerson; closing?: true }) | null
+  >(null);
   function currentPreview() {
     if (
       preview &&

@@ -115,7 +115,9 @@ const formerMember = {
 };
 const serverRoles = [...coreRoles, roleCapExample.option];
 const impactFor = (role: string) =>
-  role === roleCapExample.option.id ? roleCapExample.impact : undefined;
+  role === roleCapExample.option.id
+    ? { ...roleCapExample.impact, passesKey: "lark-and-moss-work-to-ana" }
+    : undefined;
 
 const { long, short, nonLatin, agent: worstAgent } = world.worstCase;
 const worst: Member[] = [

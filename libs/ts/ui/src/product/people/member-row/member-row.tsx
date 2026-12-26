@@ -18,7 +18,7 @@ import {
   RolePicker,
   roleLabel,
   type MemberRoleOption,
-  type RoleChangeImpact,
+  type RoleImpactFor,
   type RolePickerPerson,
 } from "../role-picker";
 import { type Member, type MemberRosterVariant } from "./member-types";
@@ -31,7 +31,7 @@ export type MemberRowProps = {
   variant: MemberRosterVariant;
   roles: readonly MemberRoleOption[];
   canManage?: boolean;
-  impactFor?: (roleId: string) => RoleChangeImpact | undefined;
+  impactFor?: RoleImpactFor;
   end?: ReactNode;
   onRoleChange?: (role: string) => void;
   onCopy?: () => void;
