@@ -17,6 +17,8 @@ pub struct Model {
     pub space_id: Uuid,
     #[sea_orm(unique_key = "space_task_space_number")]
     pub number: i64,
+    #[sea_orm(column_type = "Text", unique)]
+    pub link_token: String,
     #[sea_orm(unique)]
     pub random_id: Uuid,
     pub person_id: Uuid,

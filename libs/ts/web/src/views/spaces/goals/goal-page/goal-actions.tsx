@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { EntityPicker } from "@lorebay/ui/entity-picker";
 import { ManualCopy } from "@lorebay/ui/manual-copy";
@@ -12,8 +13,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@lorebay/ui/select";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Cancel, DecisionShell } from "../decision-shell/decision-shell";
+
+const isolate = (value: string) => `\u2068${value}\u2069`;
+const bdi = (chunks: ReactNode) => <bdi>{chunks}</bdi>;
 
 interface OfferOwnershipProps {
   context: string;
@@ -36,11 +40,12 @@ export function OfferOwnership({
   onClose,
   onOffer,
 }: OfferOwnershipProps) {
+  const t = useTranslations();
   const [picked, setPicked] = useState<string | null>(null);
   const next = members.find(({ id }) => id === picked);
   return (
     <DecisionShell
-      title="Offer to a new owner"
+      title={t("web.goalPages.actions.offerTitle")}
       context={context}
       phone={phone}
       onClose={onClose}
@@ -54,7 +59,7 @@ export function OfferOwnership({
               if (next) onOffer(next.id);
             }}
           >
-            Send offer
+            {t("web.goalPages.actions.sendOffer")}
           </Button>
           <Cancel phone={phone} onClick={onClose} />
         </>
@@ -62,11 +67,13 @@ export function OfferOwnership({
     >
       {phone ? (
         <Select presentation="sheet" value={picked} onValueChange={setPicked}>
-          <SelectLabel>New owner</SelectLabel>
+          <SelectLabel>{t("web.goalPages.actions.newOwner")}</SelectLabel>
           <SelectTrigger size="lg">
-            <SelectValue>{next?.name ?? "Pick an owner"}</SelectValue>
+            <SelectValue>
+              {next?.name ?? t("web.goalPages.actions.pickOwner")}
+            </SelectValue>
           </SelectTrigger>
-          <SelectContent sheetTitle="New owner">
+          <SelectContent sheetTitle={t("web.goalPages.actions.newOwner")}>
             <SelectList>
               {members.map(({ id, name }) => (
                 <SelectItem key={id} value={id}>
@@ -86,9 +93,13 @@ export function OfferOwnership({
         />
       )}
       <p>
-        {next && `${next.name} gets a request. `}
-        {viewerOwns ? "You stay" : `${currentOwner} stays`} the owner until{" "}
-        {next?.name ?? "the new owner"} accepts.
+        {t.rich("web.goalPages.actions.offerNote", {
+          picked: next ? "yes" : "no",
+          viewer: viewerOwns ? "yes" : "no",
+          name: next?.name ?? "",
+          owner: currentOwner,
+          v: bdi,
+        })}
       </p>
     </DecisionShell>
   );
@@ -119,11 +130,12 @@ export function StopGoalWork({
   onAskSponsor,
   onCopy,
 }: StopGoalWorkProps) {
+  const t = useTranslations();
   const [copy, setCopy] = useState<"copied" | "manual">();
   const [manualAttempt, setManualAttempt] = useState(0);
   return (
     <DecisionShell
-      title={`How to stop ${agent}`}
+      title={t("web.goalPages.actions.stopTitle", { agent: isolate(agent) })}
       context={context}
       phone={phone}
       onClose={onClose}
@@ -148,24 +160,35 @@ export function StopGoalWork({
               );
             }}
           >
-            {canStop ? "Copy a stop prompt" : `Ask ${sponsor} to stop ${agent}`}
+            {canStop
+              ? t("web.goalPages.actions.copyStopPrompt")
+              : t.rich("web.goalPages.actions.askSponsorToStop", {
+                  sponsor,
+                  agent,
+                  v: bdi,
+                })}
           </Button>
           <Cancel phone={phone} onClick={onClose} />
         </>
       }
     >
-      <p>Each agent’s own tool enforces its limits.</p>
+      <p>{t("web.goalPages.actions.enforcesLimits")}</p>
       <p>
-        {canStop
-          ? `Stopping happens in ${agent}’s own chat`
-          : `${sponsor} stops ${agent} in its own chat`}
-        , in {vendor}.
+        {t.rich("web.goalPages.actions.stopWhere", {
+          canStop: canStop ? "yes" : "no",
+          agent,
+          sponsor,
+          vendor,
+          v: bdi,
+        })}
       </p>
-      {copy === "copied" && <p role="status">Stop prompt copied.</p>}
+      {copy === "copied" && (
+        <p role="status">{t("web.goalPages.actions.stopPromptCopied")}</p>
+      )}
       {copy === "manual" && (
         <ManualCopy
           key={manualAttempt}
-          label="Stop prompt to copy by hand"
+          label={t("web.goalPages.actions.stopPromptManual")}
           value={prompt}
         />
       )}

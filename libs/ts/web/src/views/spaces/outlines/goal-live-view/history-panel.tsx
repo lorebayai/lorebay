@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { RecordList } from "@lorebay/ui/goal-live-road";
 import { PageListState } from "../../../../shell/state-view";
 import { PersonLine } from "./request-panel";
@@ -32,6 +33,7 @@ export function History({
   open: PanelSelection;
   earlierPeriods?: readonly Chapter[];
 }) {
+  const t = useTranslations();
   if (earlierPeriods)
     return earlierPeriods.length > 0 ? (
       <RecordList>
@@ -39,7 +41,11 @@ export function History({
           <Row
             key={chapter.id}
             title={chapter.name}
-            line={`${chapter.dates} · ${chapter.spend ?? "Spend not reported"}`}
+            line={t("web.goalOutlines.history.period", {
+              dates: chapter.dates,
+              spend:
+                chapter.spend ?? t("web.goalOutlines.history.spendMissing"),
+            })}
             onClick={() => {
               open({ kind: "chapter", id: chapter.id });
             }}
@@ -47,7 +53,10 @@ export function History({
         ))}
       </RecordList>
     ) : (
-      <PageListState title="No earlier periods yet." line={null} />
+      <PageListState
+        title={t("web.goalOutlines.history.noPeriods")}
+        line={null}
+      />
     );
 
   const chapters = [...view.scene.chapters].reverse();
@@ -55,9 +64,16 @@ export function History({
     <div className={css.records}>
       {view.scene.ended && <p className={css.paragraph}>{view.scene.ended}</p>}
       {chapters.length === 0 ? (
-        <PageListState title="No chapters yet." line={null} />
+        <PageListState
+          title={t("web.goalOutlines.history.noChapters")}
+          line={null}
+        />
       ) : (
-        <div className={css.records} role="feed" aria-label="Goal chapters">
+        <div
+          className={css.records}
+          role="feed"
+          aria-label={t("web.goalOutlines.history.chapters")}
+        >
           {chapters.map((chapter, index) => {
             const openChapter = () => {
               open({ kind: "chapter", id: chapter.id });

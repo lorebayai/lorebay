@@ -1,5 +1,9 @@
 "use client";
 
+import {
+  confirmationProofWords,
+  confirmationWords,
+} from "./confirmation-words";
 import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { CapabilityLine } from "@lorebay/ui/capability-line";
@@ -63,6 +67,9 @@ export function FocusedConfirmation({ submission, ...props }: FocusedProps) {
     props.spaceId,
     props.requestId,
     props.targetId,
+    props.view.request.goalBinding?.spaceId,
+    props.view.request.goalBinding?.goalId,
+    props.view.request.goalBinding?.requestId,
     subject.kind === "goal" ? goalProofKey(subject) : undefined,
   );
   const { spaceId } = scope;
@@ -134,6 +141,7 @@ function ScopedConfirmation({
       setSubmissionAttempt((attempt) => attempt + 1);
       const intent = {
         requestId: request.id,
+        goalBinding: request.goalBinding,
         action,
         operation: action === "confirm" ? "confirm_goal" : "not_yet_goal",
         version: preview.revision,
@@ -163,7 +171,8 @@ function ScopedConfirmation({
                 }}
               >
                 <span className={styles.confirmationReturnLabel}>
-                  <Icon icon={ArrowLeft} size="sm" /> Back to goal
+                  <Icon icon={ArrowLeft} size="sm" />{" "}
+                  {t("web.goalOutlines.request.backToGoal")}
                 </span>
               </Link>
             </div>
@@ -172,14 +181,21 @@ function ScopedConfirmation({
       }
       title={
         <h1 ref={heading} tabIndex={-1}>
-          {subject.title}
+          {t("web.goalOutlines.request.confirmation")}
         </h1>
       }
       trust={
-        <PersonLine name={asker.name} actor={asker}>
-          {" reports done"}
-          {request.age && ` · ${request.age}`}
-        </PersonLine>
+        <PersonLine
+          name={asker.name}
+          actor={asker}
+          words={(person) =>
+            t.rich("web.goalOutlines.request.reportsDone", {
+              person: () => person,
+              timed: request.age ? "yes" : "no",
+              age: request.age ?? "",
+            })
+          }
+        />
       }
       actionLayout="stack"
       primaryAction={
@@ -188,11 +204,8 @@ function ScopedConfirmation({
             {reason ? (
               <ReasonForm
                 form={{
-                  label: "What remains?",
-                  variant: "required",
-                  options: [],
-                  hint: `${asker.name} gets your words at its next call.`,
-                  submit: "Keep goal open",
+                  ...confirmationWords(t, asker.name).reason,
+                  cancelLabel: t("web.goalOutlines.request.back"),
                 }}
                 phone={phone}
                 actionSize="page-action"
@@ -214,7 +227,7 @@ function ScopedConfirmation({
               >
                 {left > 0 && (
                   <p className={panel.context} role="status">
-                    {left} to check
+                    {t("web.goalOutlines.request.leftToCheck", { count: left })}
                   </p>
                 )}
                 <Button
@@ -222,11 +235,12 @@ function ScopedConfirmation({
                   size="page-action"
                   density={density}
                   disabled={disabled || left > 0}
+                  data-testid="goal-confirm-achieved"
                   onClick={() => {
                     submit("confirm");
                   }}
                 >
-                  {subject.confirm}
+                  {t("web.goalOutlines.request.confirmAchieved")}
                 </Button>
                 <Button
                   ref={decline}
@@ -237,7 +251,7 @@ function ScopedConfirmation({
                     setReason({ focusOnOpen: true });
                   }}
                 >
-                  Not yet…
+                  {t("web.goalOutlines.request.notYet")}
                 </Button>
               </div>
             )}
@@ -249,7 +263,7 @@ function ScopedConfirmation({
         <OutcomeLine key={submissionAttempt} outcome={submission.outcome} />
         {!online && canDecide && (
           <OfflineNotice onRetry={onRecovery}>
-            Reconnect to decide on this request.
+            {t("web.goalOutlines.request.offline")}
           </OfflineNotice>
         )}
         {request.claim && (
@@ -258,11 +272,15 @@ function ScopedConfirmation({
           </blockquote>
         )}
         <section aria-label={request.target.title}>
-          <ul aria-label="Goal checks" className={stepUpStyles.checks}>
+          <ul
+            aria-label={t("web.goalOutlines.request.checks")}
+            className={stepUpStyles.checks}
+          >
             {preview.checks.map((check) => (
               <ProofCheck
                 key={check.key}
                 check={check}
+                words={confirmationProofWords(t)}
                 base={scope.base}
                 navigation={props.navigation}
                 spaceId={props.spaceId}
@@ -286,7 +304,9 @@ function ScopedConfirmation({
                 <p key={index}>{effect}</p>
               ))}
               {!!preview.spend.length && (
-                <section aria-label="Reported spend">
+                <section
+                  aria-label={t("web.goalOutlines.request.reportedSpend")}
+                >
                   {preview.spend.map((line, index) => (
                     <p key={index}>{line}</p>
                   ))}
@@ -300,7 +320,7 @@ function ScopedConfirmation({
             cause="read-only"
             className={styles.confirmationRestriction}
           >
-            This request is read-only.
+            {t("web.goalOutlines.request.readOnly")}
           </CapabilityLine>
         )}
       </div>

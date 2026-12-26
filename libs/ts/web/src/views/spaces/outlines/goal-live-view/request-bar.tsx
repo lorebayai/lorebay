@@ -1,13 +1,19 @@
 "use client";
 
+import { isolateText } from "../task-live-view/model";
+import { outlineWords } from "../outline-words";
+import type { Translate } from "@lorebay/ui/messages";
+import { useTranslations } from "#translator";
 import type { Ask } from "./records";
 import type { LiveView, Open } from "./view-model";
-function requestWords(ask: Ask) {
-  return ask.barTitle ?? ask.short;
-}
-
 import { WaitingRequestBar } from "@lorebay/ui/goal-live-road";
 import { useActorDirectory } from "./actors";
+
+export function requestAction(t: Translate, action: Ask["act"]) {
+  return action === "Review"
+    ? outlineWords.review(t)
+    : t("web.goalOutlines.request.answer");
+}
 
 export function RequestBar({
   view,
@@ -22,6 +28,7 @@ export function RequestBar({
   exclude?: string;
   layout: "canvas" | "outline";
 }) {
+  const t = useTranslations();
   const actorByName = useActorDirectory();
   const excluded = exclude;
   const choices = view.scene.asks.filter(({ id }) => id !== excluded);
@@ -44,10 +51,14 @@ export function RequestBar({
     <WaitingRequestBar
       actor={actorByName(ask.who)}
       title={
-        held ? held.answer.answer + " · Answer pending" : requestWords(ask)
+        held
+          ? t("web.goalOutlines.request.answerPending", {
+              answer: isolateText(held.answer.answer),
+            })
+          : (ask.barTitle ?? ask.short)
       }
       amount={ask.request.amount ? ask.figure?.value : undefined}
-      action={ask.act}
+      action={requestAction(t, ask.act)}
       position={at + 1}
       total={remaining}
       phone={view.phone}

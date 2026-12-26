@@ -41,7 +41,6 @@ import {
 import {
   hasAchievementBasis,
   type GoalListGoal,
-  type GoalListRequest,
 } from "../views/spaces/goals/goals-list/goals-list-model";
 import type { GoalSetupDraft } from "../views/spaces/goals/new-goal/goal-setup-view";
 import type { GoalCheck } from "../views/spaces/goals/goal-page/goal-model";
@@ -61,16 +60,20 @@ import { GoalStory } from "./goal-story";
 import {
   applyCheckFinding,
   approvedProposalChecks,
+  createsAchievementRequest,
+  goalForReader,
   GoalTermsOwner,
   goalRecordChanges,
   goalWithRecordAction,
   type GoalRecordAction,
   goalWithCheck,
+  goalStateKey,
   goalWithTerms,
+  withAchievementRequest,
   type SavedGoalTerms,
 } from "./goal-findings";
 import { crewProposals } from "./goal-proposals";
-import { listGoalFixtures } from "./space-goals";
+import { listGoalFixtures, reservedGoalKeys } from "./space-goals";
 import { orgPath } from "./spaces";
 
 const inspect: Record<string, string> = {
@@ -183,20 +186,28 @@ function GoalsListScenario({
     return {
       goals: resumed?.goalRecords
         ? [...resumed.goalRecords]
-        : listGoalFixtures(state, canWrite, spaceFixture?.id, reader),
+        : listGoalFixtures(
+            state,
+            canWrite,
+            spaceFixture?.id,
+            reader,
+            access.id,
+          ),
       terms,
       nextAchievement: resumed?.nextGoalAchievement ?? 1,
+      nextCreatedGoal: 1,
     };
   });
   const {
     goals: savedGoals,
     terms,
     nextAchievement,
-  } = session.findings.collection(spaceHref) ?? initialGoalState;
+    nextCreatedGoal,
+  } = session.findings.collection(space.id) ?? initialGoalState;
   function setGoalState(
     change: (current: typeof initialGoalState) => typeof initialGoalState,
   ) {
-    session.findings.changeCollection(spaceHref, initialGoalState, change);
+    session.findings.changeCollection(space.id, initialGoalState, change);
   }
   function setGoals(update: (previous: GoalListGoal[]) => GoalListGoal[]) {
     setGoalState((previous) => ({
@@ -204,15 +215,20 @@ function GoalsListScenario({
       goals: update(previous.goals),
     }));
   }
-  function saveTerms(href: string, draft: SavedGoalTerms) {
+  function saveTerms(goalId: string, draft: SavedGoalTerms) {
     if (!canWrite || availability !== "ready") return;
-    const record = savedGoals.find((goal) => goal.href === href);
+    const record = savedGoals.find((goal) => goal.id === goalId);
     if (!record) return;
     session.findings.change(
       record,
       (current, previous) =>
-        !current.finished && projectGoal(current).owner === reader
-          ? goalWithTerms(current, draft, previous ?? terms.get(href))
+        !current.finished && projectGoal(current).ownerId === access.id
+          ? goalWithTerms(
+              current,
+              draft,
+              previous ??
+                terms.get(goalStateKey(record, session.findings.orgId)),
+            )
           : current,
       draft,
     );
@@ -221,8 +237,13 @@ function GoalsListScenario({
   const crewRequests = crew ? session.state?.crewRequests : undefined;
   function projectGoal(goal: GoalListGoal) {
     const current =
-      crew || shell ? goalAfterMemberChange(goal, session.state, reader) : goal;
-    return crew ? goalWithCrewPayment(current, access, crewRequests) : current;
+      crew || shell
+        ? goalAfterMemberChange(goal, session.state, reader, access.id)
+        : goal;
+    return goalForReader(
+      crew ? goalWithCrewPayment(current, access, crewRequests) : current,
+      access.id,
+    );
   }
   const currentTerms = new Map([...terms, ...session.findings.terms]);
   const recordedGoals = savedGoals.map(
@@ -232,21 +253,21 @@ function GoalsListScenario({
     return projectGoal(session.findings.read(goal) ?? goal);
   }
   const goals = savedGoals.map(effectiveGoal);
-  function actOnGoal(href: string, action: GoalRecordAction) {
+  function actOnGoal(goalId: string, action: GoalRecordAction) {
     if (!canWrite || availability !== "ready") return;
-    const record = savedGoals.find((goal) => goal.href === href);
+    const record = savedGoals.find((goal) => goal.id === goalId);
     if (!record) return;
     const current = effectiveGoal(record);
     recordGoalMembershipEffects(
       session,
       access,
       current,
-      goalWithRecordAction(current, action, reader),
+      goalWithRecordAction(current, action, reader, access.id),
       shell?.tasks,
     );
     session.findings.change(record, (raw) => {
       const current = projectGoal(raw);
-      const next = goalWithRecordAction(current, action, reader);
+      const next = goalWithRecordAction(current, action, reader, access.id);
       return next === current
         ? raw
         : { ...raw, ...goalRecordChanges(current, next) };
@@ -255,7 +276,7 @@ function GoalsListScenario({
   const [address, setAddress] = useState<GoalListAddress>(() => ({
     query: state === "no-match" ? "Renewals" : "",
     filters: {
-      ...(state === "filtered" ? { owner: [reader] } : {}),
+      ...(state === "filtered" ? { owner: [access.id] } : {}),
       ...(state === "finished" ? { view: ["Finished"] } : {}),
     },
     sort: nearestDeadline ? "Nearest deadline" : "Worst first",
@@ -344,10 +365,18 @@ function GoalsListScenario({
   });
 
   function create(draft: GoalSetupDraft) {
+    const reserved = reservedGoalKeys(space.id);
     let next = 301;
-    while (goals.some(({ key }) => key === `G-${String(next)}`)) next++;
+    while (
+      reserved.has(`G-${String(next)}`) ||
+      goals.some(({ key }) => key === `G-${String(next)}`)
+    )
+      next++;
     const key = `G-${String(next)}`;
     const { name, offer, ...terms } = draft;
+    const offeredName = offer
+      ? world.people.find(({ id }) => id === offer)?.name
+      : undefined;
     const goal: GoalListGoal = {
       ...terms,
       checks: terms.checks.map((check) => ({
@@ -355,7 +384,7 @@ function GoalsListScenario({
         canCheck: true,
         mayDecide: !check.decider || check.decider === reader,
       })),
-      id: key,
+      id: `created-${space.id}-${String(nextCreatedGoal)}`,
       key,
       spaceId: space.id,
       ownerId: access.id,
@@ -379,14 +408,20 @@ function GoalsListScenario({
             goalKey: key,
             kind: "offer",
             asker: reader,
-            decider: offer,
-            question: `${reader.split(" ")[0] ?? reader} asks ${offer} to own ${name}`,
+            askerId: access.id,
+            decider: offeredName ?? offer,
+            deciderId: offer,
+            question: `${reader.split(" ")[0] ?? reader} asks ${offeredName ?? offer} to own ${name}`,
             minutes: 0,
             age: "now",
           }
         : undefined,
     };
-    setGoals((records) => [...records, goal]);
+    setGoalState((previous) => ({
+      ...previous,
+      goals: [...previous.goals, goal],
+      nextCreatedGoal: previous.nextCreatedGoal + 1,
+    }));
     setDialog(undefined);
     setNotice("Goal created.");
     setAddress((value) => ({ ...value, mode: undefined, record: key }));
@@ -402,43 +437,33 @@ function GoalsListScenario({
       return previousCheck?.canCheck ? goalWithCheck(goal, updated) : goal;
     };
     const existing = effectiveGoal(record);
-    const createsRequest = (before: GoalListGoal, after: GoalListGoal) =>
-      before !== after &&
-      updated.state === "passed" &&
-      updated.by !== before.checks.find(({ id }) => id === updated.id)?.by &&
-      (!after.request || after.request.kind === "confirm") &&
-      hasAchievementBasis(after);
-    const ticket = createsRequest(existing, apply(existing))
-      ? nextAchievement
+    const ticket = createsAchievementRequest(existing, apply(existing), updated)
+      ? session.findings.allocateAchievementTicket(nextAchievement)
       : undefined;
     if (ticket !== undefined)
       setGoalState((previous) => ({
         ...previous,
-        nextAchievement: previous.nextAchievement + 1,
+        nextAchievement: Math.max(previous.nextAchievement, ticket + 1),
       }));
     session.findings.change(record, (raw) => {
       const before = projectGoal(raw);
       const after = apply(before);
       if (after === before) return raw;
-      if (ticket === undefined || !createsRequest(before, after))
+      if (
+        ticket === undefined ||
+        !createsAchievementRequest(before, after, updated)
+      )
         return { ...raw, ...goalRecordChanges(before, after) };
-      const request: GoalListRequest = {
-        id: `${after.key}-achievement-${String(ticket)}`,
-        spaceId: after.spaceId,
-        goalKey: after.key,
-        kind: "confirm",
-        asker: after.agent?.name ?? after.owner,
-        decider: after.owner,
-        mayDecide: after.owner === reader,
-        question: `Can you confirm ${after.title} is achieved?`,
-        minutes: 0,
-        age: "now",
-      };
       return {
         ...raw,
         ...goalRecordChanges(before, after),
-        request,
-        reason: `All ${String(after.checks.length)} checks pass · ${after.owner === reader ? "confirm it’s achieved" : `waiting for ${after.owner} to confirm`}`,
+        ...withAchievementRequest(
+          after,
+          ticket,
+          access.id,
+          before.request,
+          updated.id,
+        ),
       };
     });
   }
@@ -515,6 +540,7 @@ function GoalsListScenario({
             : {
                 ...settled,
                 reason: `Not yet · ${reason ?? "Elena deferred confirmation"}`,
+                deferredReason: reason ?? "Elena deferred confirmation",
               };
         if (request.kind === "proposal")
           return {
@@ -523,7 +549,8 @@ function GoalsListScenario({
             reason: "New · no agent yet",
             checks: approvedProposalChecks(
               record.checks,
-              savedTerms ?? terms.get(record.href),
+              savedTerms ??
+                terms.get(goalStateKey(record, session.findings.orgId)),
               crewProposals.find(({ key }) => key === record.key),
             ),
           };
@@ -531,6 +558,7 @@ function GoalsListScenario({
           return {
             ...settled,
             owner: accepted ? reader : record.owner,
+            ownerId: accepted ? access.id : record.ownerId,
             reason: "Speakers confirmed · Nov 12",
           };
         if (request.kind === "change")
@@ -585,13 +613,14 @@ function GoalsListScenario({
     return (
       <GoalTermsOwner.Provider
         value={{
+          orgId: session.findings.orgId,
           terms: currentTerms,
           offerMembers:
             crew || shell ? goalOwnershipCandidates(session, access) : [],
           save: saveTerms,
           act: actOnGoal,
-          offer: (href, id) => {
-            const current = goals.find((goal) => goal.href === href);
+          offer: (goalId, id) => {
+            const current = goals.find((goal) => goal.id === goalId);
             if (
               (crew || shell) &&
               current &&
@@ -761,7 +790,7 @@ function GoalsListScenario({
         openUpdates={state === "goal-update"}
         initialPaymentDecline={state === "decline-payment"}
         requesters={Object.fromEntries(
-          world.agents.map((agent) => [agent.name, agent]),
+          world.agents.map((agent) => [agent.id, agent]),
         )}
         onAddress={setAddress}
         onDialog={setDialog}

@@ -32,6 +32,7 @@ type Transfer = {
 };
 type RecordedDecision = { actor: string; at: string; channel: "web" };
 type PaymentDecision = RecordedDecision & {
+  actorId?: string;
   verb: "Approved" | "Declined";
   reason?: string;
 };
@@ -73,6 +74,7 @@ export function crewRequestRows(state?: CrewRequestState) {
     const transfer = state?.transfers[id];
     return {
       id,
+      recordId: request.id === paymentId ? request.recordId : undefined,
       title: request.question,
       asker: request.asker,
       target: request.target,
@@ -196,6 +198,7 @@ export function goalWithCrewPayment(
     request: {
       ...goal.request,
       decider: transfer.name,
+      deciderId: transfer.id,
       mayDecide: transfer.id === access.id && contentWritable(access),
     },
   };
@@ -228,7 +231,14 @@ export function recordCrewPayment(
       ...current,
       crewRequests: {
         ...crew,
-        payment: { verb, actor: actor.name, at, channel: "web", reason },
+        payment: {
+          verb,
+          actor: actor.name,
+          actorId: actor.id,
+          at,
+          channel: "web",
+          reason,
+        },
       },
     };
   });

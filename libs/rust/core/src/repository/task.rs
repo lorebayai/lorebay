@@ -714,6 +714,13 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
             .await
     }
 
+    pub async fn by_link_token(&self, token: &str) -> Result<Option<Model>, DbErr> {
+        self.query()
+            .filter(Column::LinkToken.eq(token))
+            .one(self.connection)
+            .await
+    }
+
     pub async fn by_number(&self, space_id: &str, number: i64) -> Result<Option<Model>, DbErr> {
         self.query()
             .filter(Column::SpaceId.eq(stored_id(space_id)))

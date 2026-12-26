@@ -302,7 +302,7 @@ pub(super) async fn result_page(
 
 pub(super) async fn hydrate_task_results<C: ConnectionTrait>(
     connection: &C,
-    caller: &Caller,
+    (caller, settings): (&Caller, &crate::LibrarySettings),
     task: &space_task::Model,
     rows: &[space_task_result::Model],
     preloaded_agents: Option<&HashMap<Uuid, String>>,
@@ -322,7 +322,7 @@ pub(super) async fn hydrate_task_results<C: ConnectionTrait>(
     hydrate_results_for_tasks(
         connection,
         (&caller.tenant_id, task.space_id, Some(caller)),
-        (&task_numbers, agents),
+        (&task_numbers, agents, settings),
         rows,
         |_, _, _| {},
     )
@@ -332,7 +332,11 @@ pub(super) async fn hydrate_task_results<C: ConnectionTrait>(
 pub(super) async fn hydrate_results_for_tasks<C: ConnectionTrait>(
     connection: &C,
     (tenant_id, space_id, reader): (&str, Uuid, Option<&Caller>),
-    (task_numbers, agents): (&HashMap<Uuid, i64>, &HashMap<Uuid, String>),
+    (task_numbers, agents, settings): (
+        &HashMap<Uuid, i64>,
+        &HashMap<Uuid, String>,
+        &crate::LibrarySettings,
+    ),
     rows: &[space_task_result::Model],
     note_file: impl FnMut(Uuid, Uuid, Option<Uuid>),
 ) -> Result<HashMap<Uuid, TaskResult>, TaskError> {
@@ -340,7 +344,7 @@ pub(super) async fn hydrate_results_for_tasks<C: ConnectionTrait>(
     let mut deliverables = load_deliverables_for_results(
         connection,
         (tenant_id, space_id, reader),
-        (task_numbers, agents),
+        (task_numbers, agents, settings),
         rows,
         note_file,
     )
@@ -632,7 +636,7 @@ async fn copy_snapshot_open_notes(
 
 pub(super) async fn checkpoint_results<C: ConnectionTrait>(
     connection: &C,
-    caller: &Caller,
+    (caller, settings): (&Caller, &crate::LibrarySettings),
     task: &space_task::Model,
     checkpoints: &[&Checkpoint],
     preloaded_agents: Option<&HashMap<Uuid, String>>,
@@ -655,8 +659,14 @@ pub(super) async fn checkpoint_results<C: ConnectionTrait>(
     if rows.is_empty() {
         return Ok(HashMap::new());
     }
-    let mut hydrated =
-        hydrate_task_results(connection, caller, task, &rows, preloaded_agents).await?;
+    let mut hydrated = hydrate_task_results(
+        connection,
+        (caller, settings),
+        task,
+        &rows,
+        preloaded_agents,
+    )
+    .await?;
     let mut out = HashMap::with_capacity(rows.len());
     for row in rows {
         let Some(cp_id) = row.checkpoint_id else {
@@ -741,8 +751,14 @@ pub(super) async fn build_result_versions(
     ids.dedup();
     let names = people_names(handle.transaction(), tenant, &ids).await?;
     let agents = agent_names_for_caller(handle.transaction(), &[task.space_id], caller).await?;
-    let mut hydrated =
-        hydrate_task_results(handle.transaction(), caller, task, &rows, Some(&agents)).await?;
+    let mut hydrated = hydrate_task_results(
+        handle.transaction(),
+        (caller, state.settings()),
+        task,
+        &rows,
+        Some(&agents),
+    )
+    .await?;
     let (mut verdicts, open_result, last_accepted) =
         load_result_reviews(handle.transaction(), (state, caller), task, &rows).await?;
     let context = ResultVersionContext {
