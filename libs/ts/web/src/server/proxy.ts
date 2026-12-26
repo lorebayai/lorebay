@@ -591,14 +591,14 @@ export function createProxy(
         response.cookies.set(change);
       }
     }
-    if (accountDeleted) {
+    if (accountDeleted && (!isData || signsOut)) {
       response.cookies.set({
         name: accountDeletedOtherCookie,
         value: "1",
         httpOnly: true,
         sameSite: "lax",
         path: accountDeletedCookiePath(host.bases.web),
-        maxAge: 300,
+        maxAge: getConfig().deletedNotice.lifetimeSeconds,
       });
     }
     if (preflight || changes)

@@ -7,25 +7,22 @@ import { refusalText } from "../../shell/action-result";
 import { consumeDeletedAccountOrgs } from "../../shell/deleted-account-notice";
 import { announceSignOut, signOutTarget } from "../../shell/sign-out-signal";
 import { DeletedAccountView } from "../../views/account/accounts/sign-in/deleted-account-view";
-import type {
-  clearAccountDeletedDoneAction,
-  continueAfterDeletionAction,
-} from "../actions/account-deleted";
+import type { continueAfterDeletionAction } from "../actions/account-deleted";
 
 export function AccountDeletedClient({
   webBase,
   completedAccountId,
   expectedViewerId,
+  deletedProof,
   signUpHref,
   action,
-  clearDone,
 }: {
   webBase: string;
   completedAccountId?: string;
   expectedViewerId?: string;
+  deletedProof?: string;
   signUpHref?: string;
   action: typeof continueAfterDeletionAction;
-  clearDone: typeof clearAccountDeletedDoneAction;
 }) {
   const t = useTranslations();
   const { basePath } = signOutTarget(webBase);
@@ -38,16 +35,25 @@ export function AccountDeletedClient({
     consumedRef.current = true;
     const saved = consumeDeletedAccountOrgs(completedAccountId);
     announceSignOut(basePath);
-    void clearDone(completedAccountId);
+    // Acknowledge through a route handler so clearing the cookie doesn't rerender this guarded page.
+    void fetch(`${basePath}/web/account-deleted`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "X-Lorebay-Request": "1",
+      },
+      body: JSON.stringify({ accountId: completedAccountId }),
+      credentials: "same-origin",
+    }).catch(() => {});
     if (saved) {
       queueMicrotask(() => {
         setOrganizations(saved);
       });
     }
-  }, [basePath, clearDone, completedAccountId]);
+  }, [basePath, completedAccountId]);
 
   const [state, formAction, pending] = useActionState(async () => {
-    const result = await action(expectedViewerId);
+    const result = await action(expectedViewerId, deletedProof);
     if (result.ok) {
       announceSignOut(basePath);
       setDone(true);

@@ -8,7 +8,8 @@ pub use departure::{
     AgentWorkItem, AgentWorkPreview, DetailedPersonDeparturePreview, PersonDeparturePreview,
     PrivateAgentWorkPreview, PrivateRequestsPreview, SpacePassingRequestsPreview,
     SpaceWithdrawnRequestsPreview, check_person_goal_departure, check_person_goal_departure_read,
-    preview_person_departure, preview_person_departure_detailed,
+    preview_person_departure, preview_person_departure_and_spaces,
+    preview_person_departure_detailed,
 };
 pub use join::{join_space_at_in, join_space_in, resolve_person_join_space};
 pub(crate) use join::{

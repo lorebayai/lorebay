@@ -3,6 +3,7 @@
 import { useTranslations } from "#translator";
 import { browserTimeZone, isTimeZone } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
+import { isRedirectError } from "next/dist/client/components/redirect-error";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   useCallback,
@@ -380,7 +381,11 @@ export function SettingsProfileClient({
               t("web.account.profile.delete.unknownOutcome"),
           );
         })
-        .catch(() => {
+        .catch((error: unknown) => {
+          if (isRedirectError(error)) {
+            clearHeldDeletion(idempotencyKey);
+            throw error;
+          }
           consumeDeletedAccountOrgs(viewerId);
           pendingDeleteRetry.current = {
             confirm,

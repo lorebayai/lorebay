@@ -10,7 +10,7 @@ use axum::response::{IntoResponse, Response};
 use lorebay_core::{
     AccountCall, ActorChannel, AgentWorkPreview, Caller, CallerError, OrgRole,
     PersonDeparturePreview, Preview, SpaceAccessError, TenantKind, WriteAsk, WriteOperation,
-    WriteSubject, preview_person_departure_detailed, tenant_content_counts_in, tenants_by_id,
+    WriteSubject, preview_person_departure_and_spaces, tenant_content_counts_in, tenants_by_id,
 };
 use lorebay_http::{
     HttpLimits, IdempotencyCaller, IdempotencyKey, KeyedWrite, ProblemResponse, RouteCall,
@@ -268,7 +268,7 @@ async fn build_preview(
 async fn append_host_preview(
     state: &AuthState,
     tx: &DatabaseTransaction,
-    live_orgs: &[(Uuid, Uuid)],
+    live_orgs: &[(Uuid, Uuid, Vec<Uuid>)],
     server: Preview,
     items: &mut Vec<PreviewItem>,
 ) -> Result<(), AuthProblem> {
@@ -341,7 +341,7 @@ async fn org_previews(
     tx: &DatabaseTransaction,
     account_id: Uuid,
     personal: Uuid,
-) -> Result<(Vec<PreviewItem>, Vec<(Uuid, Uuid)>), AuthProblem> {
+) -> Result<(Vec<PreviewItem>, Vec<(Uuid, Uuid, Vec<Uuid>)>), AuthProblem> {
     let mut rows = AccountPersonRepository::builder()
         .connection(tx)
         .build()
@@ -383,9 +383,10 @@ async fn org_previews(
             tool_counts.get(&row.tenant_id).copied().unwrap_or(0),
             cli_counts.get(&row.tenant_id).copied().unwrap_or(0),
         );
-        let item = org_preview_for_row(state, tx, account_id, &row, (&tenant.name, counts)).await?;
+        let (item, spaces) =
+            org_preview_for_row(state, tx, account_id, &row, (&tenant.name, counts)).await?;
         items.push(item);
-        live_orgs.push((row.tenant_id, row.person_id));
+        live_orgs.push((row.tenant_id, row.person_id, spaces));
     }
     Ok((items, live_orgs))
 }
@@ -396,7 +397,7 @@ async fn org_preview_for_row(
     account_id: Uuid,
     row: &AccountPersonRow,
     (org_name, (sign_ins, cli_sign_ins)): (&str, (u64, u64)),
-) -> Result<PreviewItem, AuthProblem> {
+) -> Result<(PreviewItem, Vec<Uuid>), AuthProblem> {
     let org_role = row.role.as_deref().and_then(OrgRole::parse);
     let org_caller = Caller::builder()
         .account_id(Some(account_id.to_string()))
@@ -422,9 +423,9 @@ async fn single_org_preview(
     tx: &DatabaseTransaction,
     (caller, tenant_uuid, person_uuid): (&Caller, Uuid, Uuid),
     (org_name, sign_ins, cli_sign_ins): (&str, u64, u64),
-) -> Result<PreviewItem, AuthProblem> {
-    let mut detail =
-        preview_person_departure_detailed(&state.library, tx, caller, &caller.person_id)
+) -> Result<(PreviewItem, Vec<Uuid>), AuthProblem> {
+    let (mut detail, spaces) =
+        preview_person_departure_and_spaces(&state.library, tx, caller, &caller.person_id)
             .await
             .map_err(|error| internal_problem(error.as_ref(), "org departure preview"))?;
     let harnesses =
@@ -434,19 +435,22 @@ async fn single_org_preview(
     let agents = render_org_agents(&detail.departure, &detail.agent_work, &harnesses);
     let passing = render_passing_requests(&detail.departure);
     let withdrawn = render_withdrawn_requests(&detail.departure);
-    Ok(record(
-        "org",
-        [
-            ("namespace_id", json!(tenant_uuid.to_string())),
-            ("name", json!(org_name)),
-            ("sign_ins", json!(sign_ins)),
-            ("cli_sign_ins", json!(cli_sign_ins)),
-            ("tokens", json!(0)),
-            ("stays_as_former_member", json!(true)),
-            ("passing_requests", json!(passing)),
-            ("withdrawn_requests", json!(withdrawn)),
-            ("agents", json!(agents)),
-        ],
+    Ok((
+        record(
+            "org",
+            [
+                ("namespace_id", json!(tenant_uuid.to_string())),
+                ("name", json!(org_name)),
+                ("sign_ins", json!(sign_ins)),
+                ("cli_sign_ins", json!(cli_sign_ins)),
+                ("tokens", json!(0)),
+                ("stays_as_former_member", json!(true)),
+                ("passing_requests", json!(passing)),
+                ("withdrawn_requests", json!(withdrawn)),
+                ("agents", json!(agents)),
+            ],
+        ),
+        spaces,
     ))
 }
 

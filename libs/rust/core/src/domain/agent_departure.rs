@@ -2863,24 +2863,89 @@ pub(crate) async fn preview_org_sponsored_agent_departures(
         (&visible, &read_goals),
     );
     sort_agent_work(&mut preview.agent_work);
-    let approvals = withdrawal_approvals(transaction, &rows).await?;
+    count_readable_withdrawals(
+        state,
+        transaction,
+        (caller, now),
+        (&rows, &mut preview, &mut previews),
+        (&tasks, &visible, &read_requests),
+    )
+    .await?;
+    preview.agents = previews.into_values().collect();
+    Ok(preview)
+}
+
+async fn count_readable_withdrawals(
+    state: &LibraryState,
+    transaction: &DatabaseTransaction,
+    (caller, now): (&Caller, DateTime<Utc>),
+    (rows, preview, previews): (
+        &DepartureRows,
+        &mut SponsoredDeparturePreview,
+        &mut BTreeMap<Uuid, crate::AgentRemovalPreview>,
+    ),
+    (tasks, visible, read_requests): (&BTreeMap<Uuid, Uuid>, &BTreeSet<Uuid>, &BTreeSet<String>),
+) -> anyhow::Result<()> {
+    let approvals = withdrawal_approvals(transaction, rows).await?;
     preview.withdrawn = sponsored_withdrawals(
         state,
         transaction,
-        &rows,
+        rows,
         (&approvals, &preview.ended_members),
         now,
     )
     .await?;
+    let read_outside =
+        readable_outside_requests(state, transaction, caller, (rows, &preview.withdrawn)).await?;
     count_sponsored_withdrawals(
-        &rows,
-        &mut preview,
-        &mut previews,
-        (&tasks, &approvals),
-        (&visible, &read_requests),
+        rows,
+        preview,
+        previews,
+        (tasks, &approvals),
+        (visible, read_requests, &read_outside),
     );
-    preview.agents = previews.into_values().collect();
-    Ok(preview)
+    Ok(())
+}
+
+pub(crate) async fn is_request_readable(
+    state: &LibraryState,
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    request_id: Uuid,
+) -> anyhow::Result<bool> {
+    let id = request_id.to_string();
+    let call = CallContext {
+        caller,
+        operation: CallOperation::Read("get_request"),
+        target: CallTarget::Object(crate::TargetKind::Request, &id),
+        space: None,
+        person_add: None,
+        new_agent: false,
+        host_kind: None,
+    };
+    Ok(state.allow_call(transaction, &call).await?.is_ok())
+}
+
+async fn readable_outside_requests(
+    state: &LibraryState,
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    (rows, withdrawn): (&DepartureRows, &BTreeSet<Uuid>),
+) -> anyhow::Result<BTreeSet<Uuid>> {
+    let outside_ids: BTreeSet<Uuid> = rows
+        .requests
+        .iter()
+        .chain(&rows.host_joins)
+        .filter(|row| withdrawn.contains(&row.id) && row.space_id.is_none())
+        .map(|row| row.id)
+        .collect();
+    let mut readable = BTreeSet::new();
+    for request_id in outside_ids {
+        if is_request_readable(state, transaction, caller, request_id).await? {
+            readable.insert(request_id);
+        }
+    }
+    Ok(readable)
 }
 
 fn collect_sponsored_tasks(
@@ -3050,7 +3115,7 @@ fn count_sponsored_withdrawals(
     preview: &mut SponsoredDeparturePreview,
     agents: &mut BTreeMap<Uuid, crate::AgentRemovalPreview>,
     (tasks, approvals): (&BTreeMap<Uuid, Uuid>, &WithdrawalApprovals),
-    (visible, readable): (&BTreeSet<Uuid>, &BTreeSet<String>),
+    (visible, readable, read_outside): (&BTreeSet<Uuid>, &BTreeSet<String>, &BTreeSet<Uuid>),
 ) {
     let members: BTreeMap<_, _> = rows.members.iter().map(|row| (row.id, row)).collect();
     for request in rows
@@ -3078,7 +3143,12 @@ fn count_sponsored_withdrawals(
             preview.private_work.requests_withdrawn += 1;
             continue;
         }
-        if !spaces.is_empty() && spaces.iter().all(|id| !readable.contains(&id.to_string())) {
+        if request.space_id.is_none() {
+            if !read_outside.contains(&request.id) {
+                continue;
+            }
+        } else if !spaces.is_empty() && spaces.iter().all(|id| !readable.contains(&id.to_string()))
+        {
             continue;
         }
         let agent = request

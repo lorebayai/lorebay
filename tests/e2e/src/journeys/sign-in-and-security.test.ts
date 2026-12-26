@@ -14,9 +14,18 @@ async function verifyPasswordChangeEndsOtherBrowser(
   person: Person,
 ) {
   const response = await fetch(new URL("/v1/discovery", dbWeb));
-  if (!response.ok) return;
+  expect(
+    response.ok,
+    `discovery at ${dbWeb} returned ${String(response.status)}`,
+  ).toBe(true);
   const dbDiscovery = discoverySchema.parse(await response.json());
-  if (dbDiscovery.capabilities.flow_modes.session_token !== "run") return;
+  const sessionMode = dbDiscovery.capabilities.flow_modes.session_token;
+  const hasPasswordFlow =
+    dbDiscovery.surfaces.includes("sign_in") &&
+    dbDiscovery.surfaces.includes("web_api") &&
+    dbDiscovery.surfaces.includes("sign_in_security") &&
+    dbDiscovery.capabilities.account.includes("password") &&
+    (sessionMode === "run" || sessionMode === "hosted");
 
   const contextA = await openContext();
   const contextB = await openContext();
@@ -26,8 +35,21 @@ async function verifyPasswordChangeEndsOtherBrowser(
   const signInB = new SignInPage(pageB, dbWeb);
   const login = loginOf(person);
   await signInA.signIn(login, person.password);
-  await signInB.signIn(login, person.password);
   const secA = new SecuritySettingsPage(pageA, dbWeb);
+  if (!hasPasswordFlow) {
+    if (!dbDiscovery.surfaces.includes("sign_in_security")) {
+      await secA.visit();
+      await expectLinkNotice(pageA);
+    } else {
+      await secA.open();
+      await expect(
+        pageA.getByRole("button", { name: "Change password" }),
+      ).toHaveCount(0);
+    }
+    return;
+  }
+
+  await signInB.signIn(login, person.password);
   const secB = new SecuritySettingsPage(pageB, dbWeb);
   const nextPassword = `${person.password}-updated`;
 
@@ -49,9 +71,10 @@ async function verifyPasswordChangeEndsOtherBrowser(
   await resumedDialog
     .getByRole("button", { name: "Change password", exact: true })
     .click();
-  await expect(pageA.getByRole("status")).toHaveText(
-    "Password changed. Other browsers are signed out.",
-  );
+  const doneText = "Password changed. Other browsers are signed out.";
+  await expect(
+    pageA.getByRole("status").filter({ hasText: doneText }),
+  ).toHaveText(doneText);
 
   await secB.visit();
   await expect(pageB).toHaveURL(/\/sign-in/u);

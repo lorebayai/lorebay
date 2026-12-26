@@ -600,7 +600,7 @@ export async function deleteAccountAction(raw: {
       httpOnly: true,
       sameSite: "lax",
       path: accountDeletedCookiePath(host.bases.web),
-      maxAge: 60,
+      maxAge: getConfig().deletedNotice.lifetimeSeconds,
     });
     redirect(
       webAddress(host.bases, routePath("account_deleted")).href,

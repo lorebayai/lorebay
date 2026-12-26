@@ -442,6 +442,16 @@ function ProfileContent({
             {downloadRefusals[props.downloadRefusal].detail}
           </Notice>
         )}
+        {props.deleteError && !canOpenDeletion && (
+          <Notice
+            variant="tinted"
+            tone="danger"
+            role="alert"
+            className={styles.refusedDownload}
+          >
+            {props.deleteError}
+          </Notice>
+        )}
         <SettingsTray
           heading={t("web.account.profile.heading")}
           icon={UserRound}

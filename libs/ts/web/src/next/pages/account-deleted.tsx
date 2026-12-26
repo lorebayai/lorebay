@@ -3,6 +3,7 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { isReleased } from "../../capabilities";
 import { routePath } from "../../routes";
+import { makeDeletedProof } from "../../server/account-deleted-proof";
 import {
   accountDeletedCookie,
   accountDeletedOtherCookie,
@@ -11,10 +12,7 @@ import {
 import { readReleasedSurfaces } from "../../server/discovery";
 import { gate, isDeletedSignIn } from "../../server/gate";
 import { getViewer } from "../../server/session";
-import {
-  clearAccountDeletedDoneAction,
-  continueAfterDeletionAction,
-} from "../actions/account-deleted";
+import { continueAfterDeletionAction } from "../actions/account-deleted";
 import {
   AuthLinkNotice,
   authPageMetadata,
@@ -40,13 +38,17 @@ const Page = withAuthPageRetry(async function AccountDeletedPage() {
     if (!(await isDeletedSignIn())) {
       redirect(webAddress(host.bases, routePath("start")).href);
     }
+    const session = Object.fromEntries(
+      store.getAll().map(({ name, value }) => [name, value]),
+    );
+    const deletedProof = makeDeletedProof(viewer.userId, session);
     return (
       <AccountDeletedClient
         webBase={host.bases.web}
         expectedViewerId={viewer.userId}
+        deletedProof={deletedProof}
         signUpHref={signUpHref}
         action={continueAfterDeletionAction}
-        clearDone={clearAccountDeletedDoneAction}
       />
     );
   }
@@ -58,7 +60,6 @@ const Page = withAuthPageRetry(async function AccountDeletedPage() {
         completedAccountId={completedAccountId}
         signUpHref={signUpHref}
         action={continueAfterDeletionAction}
-        clearDone={clearAccountDeletedDoneAction}
       />
     );
   }
@@ -70,7 +71,6 @@ const Page = withAuthPageRetry(async function AccountDeletedPage() {
       webBase={host.bases.web}
       signUpHref={signUpHref}
       action={continueAfterDeletionAction}
-      clearDone={clearAccountDeletedDoneAction}
     />
   );
 });

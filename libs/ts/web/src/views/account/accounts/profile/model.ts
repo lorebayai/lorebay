@@ -126,7 +126,7 @@ export function normalizeConfirmationValue(
   value: string,
   by: "email" | "username",
 ): string | null {
-  if (by === "username") return value.trim();
+  if (by === "username") return value.replace(unicodeTrim, "");
   const normalized = value
     .normalize("NFC")
     .replace(unicodeTrim, "")
