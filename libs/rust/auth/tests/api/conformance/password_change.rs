@@ -1135,7 +1135,31 @@ async fn change_password_from_settings_ends_other_browsers_and_keeps_cli_and_age
         assert_eq!(response_json(repeat, StatusCode::OK).await?, done);
         let after_repeat = wait_for_events(database, 1, changed).await?;
         assert_eq!(after_repeat.len(), 1);
-        // Retrying the completed key from a different browser session is refused as reused.
+        // A different key needs a fresh sign-in again when the window is zero.
+        let next = patch_settings_password(&driver, token(&current)?, body, IdempotencyKey::mint())
+            .await?;
+        assert_refused(
+            next,
+            StatusCode::FORBIDDEN,
+            "session.fresh_sign_in_required",
+        )
+        .await?;
+        driver.finish().await
+    })
+    .await
+}
+
+#[tokio::test]
+async fn change_password_from_settings_refuses_reused_key_from_other_session() -> Result<()> {
+    with_database(async |db| {
+        let driver = database_driver(db).await?;
+        let other = create_browser_session(driver.state(), "alice").await?;
+        let key = IdempotencyKey::mint();
+        let current = fresh_settings_session(&driver, token(&other)?, key, PASSWORD).await?;
+        let body = json!({"password": PASSWORD});
+        let done = patch_settings_password(&driver, token(&current)?, body.clone(), key).await?;
+        response_json(done, StatusCode::OK).await?;
+
         let second = auth_json(
             driver.state(),
             (Method::POST, "/me/sessions"),
@@ -1144,20 +1168,11 @@ async fn change_password_from_settings_ends_other_browsers_and_keeps_cli_and_age
             StatusCode::CREATED,
         )
         .await?;
-        let reused = patch_settings_password(&driver, token(&second)?, body.clone(), key).await?;
+        let reused = patch_settings_password(&driver, token(&second)?, body, key).await?;
         assert_refused(
             reused,
             StatusCode::UNPROCESSABLE_ENTITY,
             "idempotency.key_reused",
-        )
-        .await?;
-        // A different key needs a fresh sign-in again when the window is zero.
-        let next = patch_settings_password(&driver, token(&current)?, body, IdempotencyKey::mint())
-            .await?;
-        assert_refused(
-            next,
-            StatusCode::FORBIDDEN,
-            "session.fresh_sign_in_required",
         )
         .await?;
         driver.finish().await

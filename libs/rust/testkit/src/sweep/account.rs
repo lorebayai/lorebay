@@ -635,18 +635,22 @@ async fn identities(
         };
         record(ledger, method.as_str(), recorded);
     }
-    // Settings takes Bob's session now; a missing key checks the branch without changing his password.
+    // A missing key confirms the Settings branch rejects the call without changing Bob's password.
     let response = server
         .request(Method::PATCH, "/v1/me/password", Some(&fixture.bob.browser))
-        .json(&json!({}))
+        .json(&json!({"password": "sweep-new-password"}))
         .send()
         .await?;
-    problem(
+    let body = problem(
         response,
         StatusCode::UNPROCESSABLE_ENTITY,
         "validation.failed",
     )
     .await?;
+    ensure!(
+        body["errors"][0]["field"] == "Idempotency-Key",
+        "expected Idempotency-Key error, got {body}"
+    );
     record(ledger, "PATCH", "/v1/me/password");
     Ok(())
 }

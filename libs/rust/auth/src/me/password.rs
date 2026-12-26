@@ -262,9 +262,7 @@ async fn is_recovery_session(
     Ok(session.is_some_and(|session| session.recovery_expires_at.is_some()))
 }
 
-/// The password is a secret, so the write digests no form of it.
-/// Settings keeps the session ID in `object_ids` for replay checks while digesting the account
-/// and reason alone so a fresh sign-in's new session matches the issued challenge.
+/// Keeps the session ID for replay checks while digesting account and reason for challenge binding.
 fn route_write(
     caller: SignedInAccount,
     key: IdempotencyKey,
