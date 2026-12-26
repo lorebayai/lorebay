@@ -351,28 +351,26 @@ export function readOnlyRequest(
     ) : (
       <Mark name={ask.who} size="md" />
     ),
-    lead: (
-      <>
-        {t.rich("web.tasks.taskPage.askLead", {
-          kind: ask.kind,
-          verb: ask.verb,
-          who: () =>
-            compactOtherParty ? (
-              <MarkedName name={ask.name ?? ask.who} harness={ask.harness} />
-            ) : (
-              <Name name={ask.who} label={ask.name} harness={ask.harness} />
-            ),
-        })}
-        {!unavailableReason && (ask.requestKey || age) && (
-          <small className={css.actionOrigin}>
-            <RequestKeyLink ask={ask} view={view} hasTrailing={Boolean(age)} />
-            {age ? (
-              <bdi>{t("web.tasks.taskReview.ageAgo", { age })}</bdi>
-            ) : null}
-          </small>
-        )}
-      </>
-    ),
+    lead: t.rich("web.tasks.taskPage.askLeadLine", {
+      kind: ask.kind,
+      verb: ask.verb,
+      hasOrigin: !unavailableReason && (ask.requestKey || age) ? "yes" : "no",
+      hasReq: ask.requestKey && ask.requestHref ? "yes" : "no",
+      hasAfterReq: age ? "yes" : "no",
+      hasFrom: "no",
+      hasAge: age ? "yes" : "no",
+      age: age ?? "",
+      who: () =>
+        compactOtherParty ? (
+          <MarkedName name={ask.name ?? ask.who} harness={ask.harness} />
+        ) : (
+          <Name name={ask.who} label={ask.name} harness={ask.harness} />
+        ),
+      origin: (chunks) => <small className={css.actionOrigin}>{chunks}</small>,
+      req: () => <RequestKeyLink ask={ask} view={view} hasTrailing={false} />,
+      from: () => null,
+      ageTag: (chunks) => <bdi>{chunks}</bdi>,
+    }),
     heading,
     subtitle,
     title: ask.title,
@@ -494,35 +492,32 @@ export function currentAction(
     ) : (
       <Mark name={ask.who} size="md" />
     ),
-    lead: (
-      <>
-        {t.rich("web.tasks.taskPage.askLead", {
-          kind:
-            ask.kind === "approval" ||
-            ask.kind === "answer" ||
-            ask.kind === "verdict"
-              ? ask.kind
-              : "other",
-          verb: ask.verb,
-          who: () =>
-            view.embedded ? (
-              <MarkedName name={ask.name ?? ask.who} harness={ask.harness} />
-            ) : (
-              <Name name={ask.who} label={ask.name} harness={ask.harness} />
-            ),
-        })}
-        <small className={css.actionOrigin}>
-          <RequestKeyLink
-            ask={ask}
-            view={view}
-            hasTrailing={Boolean(ask.from || age)}
-          />
-          {ask.from ? <Link href={ask.from.href}>{ask.from.title}</Link> : null}
-          {ask.from && ask.age ? ", " : ""}
-          {age && <bdi>{t("web.tasks.taskReview.ageAgo", { age })}</bdi>}
-        </small>
-      </>
-    ),
+    lead: t.rich("web.tasks.taskPage.askLeadLine", {
+      kind:
+        ask.kind === "approval" ||
+        ask.kind === "answer" ||
+        ask.kind === "verdict"
+          ? ask.kind
+          : "other",
+      verb: ask.verb,
+      hasOrigin: ask.requestKey || ask.from || age ? "yes" : "no",
+      hasReq: ask.requestKey && ask.requestHref ? "yes" : "no",
+      hasAfterReq: ask.from || age ? "yes" : "no",
+      hasFrom: ask.from ? "yes" : "no",
+      hasAge: age ? "yes" : "no",
+      age: age ?? "",
+      who: () =>
+        view.embedded ? (
+          <MarkedName name={ask.name ?? ask.who} harness={ask.harness} />
+        ) : (
+          <Name name={ask.who} label={ask.name} harness={ask.harness} />
+        ),
+      origin: (chunks) => <small className={css.actionOrigin}>{chunks}</small>,
+      req: () => <RequestKeyLink ask={ask} view={view} hasTrailing={false} />,
+      from: () =>
+        ask.from ? <Link href={ask.from.href}>{ask.from.title}</Link> : null,
+      ageTag: (chunks) => <bdi>{chunks}</bdi>,
+    }),
     title:
       ask.kind === "verdict" && view.embedded && view.mode === "changes" ? (
         t("web.tasks.taskReview.whatShouldChange")
@@ -591,18 +586,12 @@ function reviewBarAction(
     title: ask.title,
     heading: t("web.tasks.taskReview.waitingOnYou"),
     short: ask.title,
-    subtitle: (
-      <>
-        <Name name={ask.who} label={ask.name} harness={ask.harness} />{" "}
-        {ask.verb}
-        {ask.age ? (
-          <>
-            {" "}
-            · <bdi>{t("web.tasks.taskReview.ageAgo", { age: ask.age })}</bdi>
-          </>
-        ) : null}
-      </>
-    ),
+    subtitle: t.rich("web.tasks.taskPage.reviewBarLine", {
+      hasAge: ask.age ? "yes" : "no",
+      age: ask.age ?? "",
+      who: () => <Name name={ask.who} label={ask.name} harness={ask.harness} />,
+      ageTag: (chunks) => <bdi>{chunks}</bdi>,
+    }),
     openLabel: t("web.tasks.taskReview.reviewAct"),
     actions: (
       <>

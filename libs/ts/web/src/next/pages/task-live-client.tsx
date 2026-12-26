@@ -537,7 +537,9 @@ export function TaskLiveClient({
                       settledBy.mark,
                       settled.resolution?.by?.id === reader
                         ? t("web.tasks.taskPage.you")
-                        : settledBy.by,
+                        : settledBy.by
+                          ? `\u2068${settledBy.by}\u2069`
+                          : undefined,
                       settledBy.answer,
                     ].filter((part): part is string => Boolean(part)),
                     "dot",

@@ -393,6 +393,14 @@ export function Foot({ view }: { view: TaskView }) {
               <p>
                 <span>
                   {t.rich("web.tasks.taskPage.decisionMeta", {
+                    fromTask: shownAsk.from ? "yes" : "no",
+                    kind:
+                      shownAsk.kind === "approval" ||
+                      shownAsk.kind === "answer" ||
+                      shownAsk.kind === "verdict"
+                        ? shownAsk.kind
+                        : "other",
+                    verb: shownAsk.verb,
                     hasAge: shownAsk.age ? "yes" : "no",
                     age: shownAsk.age ?? "",
                     access: !readOnlyAsk
@@ -405,29 +413,19 @@ export function Foot({ view }: { view: TaskView }) {
                           ? "waitingPerson"
                           : "waitingDecision",
                     name: first ?? "",
-                    lead: () =>
+                    from: () =>
                       shownAsk.from ? (
                         <Link href={shownAsk.from.href}>
                           {shownAsk.from.title}
                         </Link>
-                      ) : (
-                        t.rich("web.tasks.taskPage.askLead", {
-                          kind:
-                            shownAsk.kind === "approval" ||
-                            shownAsk.kind === "answer" ||
-                            shownAsk.kind === "verdict"
-                              ? shownAsk.kind
-                              : "other",
-                          verb: shownAsk.verb,
-                          who: () => (
-                            <Name
-                              name={shownAsk.who}
-                              label={shownAsk.name}
-                              harness={shownAsk.harness}
-                            />
-                          ),
-                        })
-                      ),
+                      ) : null,
+                    who: () => (
+                      <Name
+                        name={shownAsk.who}
+                        label={shownAsk.name}
+                        harness={shownAsk.harness}
+                      />
+                    ),
                   })}
                 </span>
               </p>

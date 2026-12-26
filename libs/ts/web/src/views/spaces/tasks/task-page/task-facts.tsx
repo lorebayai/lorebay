@@ -39,10 +39,9 @@ function FactFigure({ fact, view }: { fact: Fact; view: TaskView }) {
         )}
         <i
           data-state={
-            view.scene.status === "returned" || view.scene.word === "Returned"
+            view.scene.status === "returned"
               ? "returned"
-              : view.scene.status === "accepted" ||
-                  view.scene.word === "Accepted"
+              : view.scene.status === "accepted"
                 ? "accepted"
                 : "open"
           }
@@ -97,41 +96,52 @@ export function Facts({
           : view.version === 1 || view.stale
             ? undefined
             : view.version === 2 &&
-                (view.scene.status === "returned" ||
-                  view.scene.word === "Returned") &&
+                view.scene.status === "returned" &&
                 view.earlierVerdicts.some(({ version }) => version === 1)
               ? t("web.tasks.taskPage.bothReturned")
               : fact.sub;
-        const hasStructuredWait =
-          fact.id.startsWith("wait-") &&
-          Boolean(fact.href) &&
-          Boolean(fact.refParts?.length);
+        const hasStructuredRef = Boolean(fact.refParts?.length);
+        const hasStructuredSub = Boolean(fact.subParts?.length);
+        const structuredAll =
+          hasStructuredRef || hasStructuredSub
+            ? [...(fact.refParts ?? []), ...(fact.subParts ?? [])]
+            : undefined;
         const waitParts =
-          !hasStructuredWait &&
+          !hasStructuredRef &&
           fact.id.startsWith("wait-") &&
           fact.href &&
           detail
             ? detail.split(" · ")
             : undefined;
-        const waitRef = hasStructuredWait
-          ? format.list(fact.refParts ?? [], "dot")
-          : waitParts && waitParts.length >= 2
-            ? waitParts.slice(0, 2).join(" · ")
+        const waitRef =
+          fact.id.startsWith("wait-") && fact.href
+            ? hasStructuredRef
+              ? format.list(fact.refParts ?? [], "dot")
+              : waitParts && waitParts.length >= 2
+                ? waitParts.slice(0, 2).join(" · ")
+                : undefined
             : undefined;
-        const waitTail = hasStructuredWait
-          ? fact.subParts?.length
-            ? format.list(fact.subParts, "dot")
-            : undefined
-          : waitParts && waitParts.length > 2
-            ? waitParts.slice(2).join(" · ")
-            : undefined;
-        const shownDetail = waitRef ? waitTail : detail;
-        const detailParts =
-          fact.keepSub && fact.subParts && fact.subParts.length > 1
-            ? fact.subParts
-            : fact.keepSub && shownDetail?.includes(" · ")
+        const waitTail = waitRef
+          ? hasStructuredRef
+            ? hasStructuredSub
+              ? format.list(fact.subParts ?? [], "dot")
+              : undefined
+            : waitParts && waitParts.length > 2
+              ? waitParts.slice(2).join(" · ")
+              : undefined
+          : undefined;
+        const shownDetail = waitRef
+          ? waitTail
+          : structuredAll
+            ? format.list(structuredAll, "dot")
+            : detail;
+        const detailParts = fact.keepSub
+          ? structuredAll
+            ? structuredAll
+            : shownDetail?.includes(" · ")
               ? shownDetail.split(" · ")
-              : undefined;
+              : undefined
+          : undefined;
         const link = fact.href ? (
           <Link
             className={waitRef ? css.waitLink : undefined}
@@ -142,7 +152,7 @@ export function Facts({
               followRouteLink(event, fact.href, view.navigate);
             }}
           >
-            <span>{fact.value}</span>
+            <span>{fact.who ? <bdi>{fact.value}</bdi> : fact.value}</span>
             {waitRef && <span className={css.waitLinkRef}>{waitRef}</span>}
           </Link>
         ) : undefined;
@@ -189,13 +199,15 @@ export function Facts({
           ),
           detail:
             (version || (waitRef && !view.phone)) && shownDetail
-              ? `· ${shownDetail}`
-              : detailParts
+              ? t("web.tasks.taskPage.factDetailLead", { detail: shownDetail })
+              : detailParts && detailParts.length > 1
                 ? detailParts.map((part, index, parts) => (
                     <Fragment key={index}>
                       {index > 0 && " "}
                       <span className={css.factSubPart}>
-                        {index < parts.length - 1 ? `${part}\u00a0·` : part}
+                        {index < parts.length - 1
+                          ? format.list([part, ""], "dot").trimEnd()
+                          : part}
                       </span>
                     </Fragment>
                   ))
