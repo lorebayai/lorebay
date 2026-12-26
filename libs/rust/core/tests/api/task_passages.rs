@@ -365,16 +365,21 @@ async fn task_reads_omit_files_and_passages_refused_by_host() {
             .run_write(async |write| finish_task(write, &f.agent, target(&task), finish).await)
             .await
             .unwrap();
-        let denied = f.state_with(Gates {
-            caller_policy: Some(Arc::new(RefuseReadTarget {
-                operation: "get_file",
-                target: file.file_id.clone(),
-                agent_only: false,
-            })),
-            ..Gates::default()
-        });
-        for (state, visible) in [(&f.state, true), (&denied, false)] {
-            assert_task_file_visibility(f, state, &task, visible).await;
+        let mut denied = f.state.clone();
+        let space = helpers::space_uuid(&f.state, &f.person, SPACE)
+            .await
+            .to_string();
+        assert_task_file_visibility(f, &f.state, &task, true).await;
+        for target in [file.file_id.clone(), space] {
+            denied = f.state_with(Gates {
+                caller_policy: Some(Arc::new(RefuseReadTarget {
+                    operation: "get_file",
+                    target,
+                    agent_only: false,
+                })),
+                ..Gates::default()
+            });
+            assert_task_file_visibility(f, &denied, &task, false).await;
         }
         helpers::delete(&f.state, &f.person, target(&task), &file.key)
             .await

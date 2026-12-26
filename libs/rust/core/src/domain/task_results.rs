@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::iter::once;
 use std::slice::from_ref;
 
 use lorebay_types::{SortKey, sha256_hex};
@@ -84,6 +85,7 @@ pub async fn read_task_results(
                 filter_task_files(
                     (state, caller),
                     handle,
+                    task.space_id,
                     &mut Vec::new(),
                     page.items.iter_mut().map(|version| &mut version.result),
                 )
@@ -99,14 +101,12 @@ pub async fn read_task_results(
 pub(super) async fn filter_task_files<'a>(
     (state, caller): (&LibraryState, &Caller),
     handle: OperationHandle<'_>,
+    space_id: Uuid,
     files: &mut Vec<AgentFile>,
     results: impl Iterator<Item = &'a mut TaskResult>,
 ) -> Result<(), TaskError> {
     let mut results = results.collect::<Vec<_>>();
-    let mut ids = files
-        .iter()
-        .map(|file| file.id.clone())
-        .collect::<HashSet<_>>();
+    let mut ids: HashSet<_> = files.iter().map(|file| file.id.clone()).collect();
     for result in &results {
         ids.extend(result.deliverables.iter().filter_map(|entry| match entry {
             ResultDeliverable::File(file) => Some(file.file.id.clone()),
@@ -123,23 +123,30 @@ pub(super) async fn filter_task_files<'a>(
         return Ok(());
     }
     let ids = ids.into_iter().collect::<Vec<_>>();
-    let calls = ids
-        .iter()
-        .map(|id| {
+    let space = space_id.to_string();
+    let calls = once(CallTarget::Space(&space))
+        .chain(
+            ids.iter()
+                .map(|id| CallTarget::Object(TargetKind::File, id)),
+        )
+        .map(|target| {
             CallContext::builder()
                 .caller(caller)
                 .operation(CallOperation::Read("get_file"))
-                .target(CallTarget::Object(TargetKind::File, id))
+                .target(target)
                 .build()
         })
         .collect::<Vec<_>>();
     let answers = state
         .allow_caller_policy_batch(handle.transaction(), &calls)
         .await?;
+    let space_allowed = matches!(answers.first(), Some(Allowance::Allowed));
     let allowed = ids
         .into_iter()
-        .zip(answers)
-        .filter_map(|(id, answer)| matches!(answer, Allowance::Allowed).then_some(id))
+        .zip(answers.into_iter().skip(1))
+        .filter_map(|(id, answer)| {
+            (space_allowed && matches!(answer, Allowance::Allowed)).then_some(id)
+        })
         .collect::<HashSet<_>>();
     files.retain(|file| allowed.contains(&file.id));
     for result in &mut results {

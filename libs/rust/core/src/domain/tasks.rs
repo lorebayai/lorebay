@@ -2945,6 +2945,7 @@ async fn task_with(
     filter_task_files(
         (state, caller),
         handle,
+        read.space.id,
         &mut read.files,
         read.task.result.iter_mut().chain(
             read.results
