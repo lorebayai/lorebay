@@ -22,14 +22,10 @@ export const goalHealthOrder = [
 ] as const;
 export type GoalHealth = (typeof goalHealthOrder)[number];
 export type GoalGate = string | GoalGateDraft;
-export type GoalTargetTerms =
-  | string
-  | Pick<
-      NonNullable<GoalCheck["target"]>,
-      "direction" | "target" | "baseline" | "unit"
-    >;
 export type GoalListCheck = GoalCheck & {
-  targetTerms?: GoalTargetTerms;
+  targetTerms?: string;
+  /** Suppresses drawing the target summary line when a fixture omits it. */
+  hideTargetTerms?: true;
   mayDecide?: boolean;
 };
 export interface GoalListRequest {
@@ -38,7 +34,9 @@ export interface GoalListRequest {
   id: string;
   kind: "approval" | "proposal" | "change" | "confirm" | "blocked" | "offer";
   asker: string;
+  askerId?: string;
   decider: string;
+  deciderId?: string;
   question: string;
   age: string;
   minutes: number;
@@ -65,6 +63,7 @@ export interface GoalListGoal {
   checks: readonly GoalListCheck[];
   health?: GoalHealth;
   healthWithoutFailedChecks?: { health?: GoalHealth; reason: string };
+  deferredReason?: string;
   finished?: "Achieved" | "Dropped";
   finishedOn?: string;
   /** ISO day the goal's work began. */

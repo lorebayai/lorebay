@@ -24,16 +24,12 @@ import {
 } from "@lorebay/ui/disclosure";
 import { Plus } from "lucide-react";
 import { useId, useRef, useState } from "react";
-import type {
-  GoalGate,
-  GoalListCheck,
-  GoalTargetTerms,
-} from "../goals-list/goals-list-model";
+import type { GoalGate, GoalListCheck } from "../goals-list/goals-list-model";
+import type { GoalCheck } from "../goal-page/goal-model";
 import css from "../decision-shell/decision-shell.module.css";
 import { Cancel, Modal } from "@lorebay/ui/space-list";
 import layout from "./goal-setup.module.css";
 
-export const defaultGoalFinding = "a link or a note";
 const isolate = (value: string) => `\u2068${value}\u2069`;
 const noOffer = "";
 
@@ -175,23 +171,25 @@ export function gateWords(t: Translate, gate: GoalGate) {
 export function targetTermsWords(
   t: Translate,
   format: Formats,
-  terms: GoalTargetTerms,
+  target: Pick<
+    NonNullable<GoalCheck["target"]>,
+    "direction" | "target" | "baseline" | "unit"
+  >,
 ) {
-  if (typeof terms === "string") return terms;
   return t("web.goals.setup.targetTerms", {
-    direction: t(directionKeys[terms.direction]),
+    direction: t(directionKeys[target.direction]),
     target: isolate(
-      format.number(terms.target, { maximumSignificantDigits: 15 }),
+      format.number(target.target, { maximumSignificantDigits: 15 }),
     ),
     baseline: isolate(
-      format.number(terms.baseline, { maximumSignificantDigits: 15 }),
+      format.number(target.baseline, { maximumSignificantDigits: 15 }),
     ),
-    unit: isolate(terms.unit),
+    unit: isolate(target.unit),
   });
 }
 
 export function cadenceWords(t: Translate, cadence: string) {
-  return cadence in cadenceKeys
+  return Object.hasOwn(cadenceKeys, cadence)
     ? t(cadenceKeys[cadence as keyof typeof cadenceKeys])
     : cadence;
 }
@@ -423,18 +421,11 @@ export function GoalSetupView({
           id: "C-" + String(initial ? check.key : index + 1),
           title: check.wording.trim(),
           state: "unchecked",
-          finding: check.proof.trim() || defaultGoalFinding,
-          summary: "Not checked yet",
+          finding: check.proof.trim(),
+          defaultFinding: !check.proof.trim() || undefined,
+          summary: "",
+          defaultSummary: true,
           decider: check.kind === "judgment" ? check.decider : undefined,
-          targetTerms:
-            check.kind === "target"
-              ? {
-                  direction: check.direction,
-                  target: Number(check.target),
-                  baseline: Number(check.baseline),
-                  unit: check.unit.trim(),
-                }
-              : undefined,
           target:
             check.kind === "target"
               ? {

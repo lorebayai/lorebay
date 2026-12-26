@@ -31,9 +31,11 @@ export interface GoalCheck {
   title: string;
   state: CheckPipState | "claimed";
   finding: string;
+  defaultFinding?: true;
   by?: ProvenanceSegment;
   badge?: { name: string; tint?: 1 | 2 | 3 };
   summary: string;
+  defaultSummary?: true;
   observedOn?: string;
   wordingVersion?: string;
   proof?: { href: string; label: string };

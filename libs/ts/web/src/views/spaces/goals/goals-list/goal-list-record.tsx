@@ -38,7 +38,7 @@ import {
   type GoalListCheck,
   type GoalListGoal,
 } from "./goals-list-model";
-import { healthKeys, periodCode } from "./goal-words";
+import { healthLabel, periodCode, shortName } from "./goal-words";
 import css from "./goals-list-view.module.css";
 
 const isolate = (value: string) => `\u2068${value}\u2069`;
@@ -62,6 +62,12 @@ export function healthTone(health?: string): Tone {
 }
 
 function Pips({ checks }: { checks: readonly GoalListCheck[] }) {
+  const marksIcon = (status: string) =>
+    Object.hasOwn(marks, status) ? marks[status as keyof typeof marks] : Circle;
+  const targetLines = goal.checks.filter(
+    ({ target, targetTerms, hideTargetTerms }) =>
+      !hideTargetTerms && (target || targetTerms),
+  );
   return (
     <CheckPipsTrack
       states={checks.map(({ state }) => (state === "claimed" ? "says" : state))}
@@ -79,6 +85,12 @@ export function ChecksFigure({
 }) {
   const t = useTranslations();
   const tally = checkTally(checks);
+  const marksIcon = (status: string) =>
+    Object.hasOwn(marks, status) ? marks[status as keyof typeof marks] : Circle;
+  const targetLines = goal.checks.filter(
+    ({ target, targetTerms, hideTargetTerms }) =>
+      !hideTargetTerms && (target || targetTerms),
+  );
   return (
     <span
       className={css.checkFigure}
@@ -153,6 +165,12 @@ function GoalFacts({ goal, phone }: { goal: GoalListGoal; phone: boolean }) {
         ]),
   ];
   if (!phone) return <FactList facts={facts} phone={false} />;
+  const marksIcon = (status: string) =>
+    Object.hasOwn(marks, status) ? marks[status as keyof typeof marks] : Circle;
+  const targetLines = goal.checks.filter(
+    ({ target, targetTerms, hideTargetTerms }) =>
+      !hideTargetTerms && (target || targetTerms),
+  );
   return (
     <dl className={css.phoneFacts}>
       {facts.map(({ id, label, value, figure }) => (
@@ -190,7 +208,6 @@ export interface GoalListRecordProps {
 export function GoalListRecord({
   goal,
   phone,
-  reader,
   readerId,
   waiting,
   unavailable,
@@ -210,6 +227,12 @@ export function GoalListRecord({
   const tone = healthTone(status);
   const request = goal.request;
   const noDecision = request && (unavailable || !waiting);
+  const marksIcon = (status: string) =>
+    Object.hasOwn(marks, status) ? marks[status as keyof typeof marks] : Circle;
+  const targetLines = goal.checks.filter(
+    ({ target, targetTerms, hideTargetTerms }) =>
+      !hideTargetTerms && (target || targetTerms),
+  );
   return (
     <article className={css.record}>
       <header>
@@ -229,8 +252,8 @@ export function GoalListRecord({
         </div>
         {status ? (
           <StatusLine
-            icon={marks[status]}
-            word={t(healthKeys[status])}
+            icon={marksIcon(status)}
+            word={healthLabel(t, status)}
             tone={
               status === "Off track"
                 ? "off"
@@ -283,8 +306,8 @@ export function GoalListRecord({
           action={{
             id: request.id,
             heading: t("web.goalPages.record.waitingOn", {
-              you: request.decider === reader ? "yes" : "no",
-              name: isolate(request.decider.split(" ")[0] ?? request.decider),
+              you: request.deciderId === readerId ? "yes" : "no",
+              name: isolate(shortName(request.decider)),
             }),
             lead: requester,
             title: request.question,
@@ -347,24 +370,22 @@ export function GoalListRecord({
               !goal.finished && !goal.period && request?.kind !== "confirm"
                 ? t.rich("web.goalPages.record.whenAllPass", {
                     you: goal.ownerId === readerId ? "yes" : "no",
-                    name: goal.owner.split(" ")[0] ?? goal.owner,
+                    name: shortName(goal.owner),
                     v: bdi,
                   })
                 : undefined
             }
           />
         </div>
-        {goal.checks.some(({ targetTerms }) => targetTerms) && (
+        {targetLines.length > 0 && (
           <div className={css.recordLine}>
-            {goal.checks
-              .filter(({ targetTerms }) => targetTerms)
-              .map(({ id, title, targetTerms }) => (
-                <p key={id}>
-                  {keepTogether(
-                    `${title} · ${targetTerms ? targetTermsWords(t, format, targetTerms) : ""}`,
-                  )}
-                </p>
-              ))}
+            {targetLines.map(({ id, title, target, targetTerms }) => (
+              <p key={id}>
+                {keepTogether(
+                  `${title} · ${targetTerms ?? (target ? targetTermsWords(t, format, target) : "")}`,
+                )}
+              </p>
+            ))}
           </div>
         )}
       </section>
@@ -379,7 +400,9 @@ export function GoalListRecord({
                 who: (chunks) => (
                   <>
                     <Face name={goal.agent?.sponsor ?? ""} />
-                    <span>{chunks}</span>
+                    <span>
+                      <bdi>{chunks}</bdi>
+                    </span>
                   </>
                 ),
               })}
@@ -463,7 +486,13 @@ export function GoalListRecord({
             )}
             {gates.map((gate) => {
               const words = gateWords(t, gate);
-              return (
+              const marksIcon = (status: string) =>
+    Object.hasOwn(marks, status) ? marks[status as keyof typeof marks] : Circle;
+  const targetLines = goal.checks.filter(
+    ({ target, targetTerms, hideTargetTerms }) =>
+      !hideTargetTerms && (target || targetTerms),
+  );
+  return (
                 <p key={words}>
                   {keepTogether(
                     t("web.goalPages.record.askBeforeGate", { value: words }),

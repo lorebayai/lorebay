@@ -88,11 +88,9 @@ import {
 import { needsStepUp } from "../../requests/request";
 import { SelectedReview } from "../../requests/waiting-on-you/review-evidence";
 import { GoalsTimeline } from "./goals-timeline";
-import { healthKeys } from "./goal-words";
+import { healthLabel } from "./goal-words";
 import { PaymentReview } from "./payment-review";
 import css from "./goals-list-view.module.css";
-
-const isolate = (value: string) => `\u2068${value}\u2069`;
 
 export type GoalListAddress = {
   query: string;
@@ -256,7 +254,6 @@ function RequestDecision({
     decided.current = true;
     onDecide(verb, reason);
   }
-  const confirm = request.kind === "confirm";
   const offer = request.kind === "offer";
   const size = phone ? "touch" : "lg";
   return (
@@ -275,16 +272,8 @@ function RequestDecision({
                 requestAnimationFrame(() => decline.current?.focus());
               }}
             />
-            <Button
-              size={size}
-              variant="primary"
-              disabled={confirm && !reason.trim()}
-              type="submit"
-              form={formId}
-            >
-              {confirm
-                ? t("web.goalPages.list.keepGoalOpen")
-                : t("web.goalPages.list.declineProposal")}
+            <Button size={size} variant="primary" type="submit" form={formId}>
+              {t("web.goalPages.list.declineProposal")}
             </Button>
           </>
         ) : (
@@ -299,22 +288,18 @@ function RequestDecision({
             >
               {offer
                 ? t("web.goalPages.list.declinePlain")
-                : confirm
-                  ? t("web.goalPages.waiting.notYet")
-                  : t("web.goalPages.payment.decline")}
+                : t("web.goalPages.payment.decline")}
             </Button>
             <Button
               size={size}
               variant="primary"
               onClick={() => {
-                decide(offer ? "Accepted" : confirm ? "Confirmed" : "Approved");
+                decide(offer ? "Accepted" : "Approved");
               }}
             >
               {offer
                 ? t("web.goalPages.list.accept")
-                : confirm
-                  ? t("web.goalPages.waiting.confirmAchieved")
-                  : t("web.goalPages.list.approve")}
+                : t("web.goalPages.list.approve")}
             </Button>
           </>
         )
@@ -336,23 +321,12 @@ function RequestDecision({
         ) : (
           request.terms && <p>{keepTogether(request.terms)}</p>
         )}
-        {confirm && (
-          <p>
-            {keepTogether(
-              t("web.goalPages.list.confirmCloses", {
-                count: goal.checks.length,
-              }),
-            )}
-          </p>
-        )}
         {writing && (
           <form
             id={formId}
             onSubmit={(event) => {
               event.preventDefault();
-              const text = reason.trim();
-              if (!confirm || text)
-                decide(confirm ? "Not yet" : "Declined", text);
+              decide("Declined", reason.trim());
             }}
             onKeyDown={(event) => {
               if (event.defaultPrevented || event.nativeEvent.isComposing)
@@ -371,21 +345,10 @@ function RequestDecision({
             }}
           >
             <ReasonField
-              label={
-                confirm
-                  ? t("web.goalPages.list.whatRemains")
-                  : t("web.goalPages.payment.whyDecline")
-              }
-              variant={confirm ? "required" : "optional"}
+              label={t("web.goalPages.payment.whyDecline")}
+              variant="optional"
               options={[]}
               size={phone ? "phone" : "default"}
-              hint={
-                confirm
-                  ? t("web.goalPages.list.askerGetsWords", {
-                      asker: isolate(request.asker),
-                    })
-                  : undefined
-              }
               value={{ selectedId: null, text: reason }}
               onValueChange={({ text }) => {
                 setReason(text);
@@ -642,7 +605,7 @@ function ScopedGoalsList({
     const recordState =
       goal.finished ?? (goal.health === "Proposed" ? "Proposed" : "Active");
     return (
-      (!selections.owner?.length || selections.owner.includes(goal.owner)) &&
+      (!selections.owner?.length || selections.owner.includes(goal.ownerId)) &&
       (!selections.health?.length ||
         (!!goal.health && selections.health.includes(goal.health))) &&
       (!selections.state?.length || selections.state.includes(recordState)) &&
@@ -686,6 +649,7 @@ function ScopedGoalsList({
     value,
     label: t(sortKeys[value]),
   }));
+  const ownerById = new Map(eligible.map(({ ownerId, owner }) => [ownerId, owner]));
   const filterFields = [
     filterField("view", t("web.goalPages.list.fieldView"), presets, (value) =>
       t(presetKeys[value]),
@@ -700,11 +664,14 @@ function ScopedGoalsList({
       "health",
       t("web.goalPages.list.fieldHealth"),
       goalHealthOrder,
-      (value) => t(healthKeys[value]),
+      (value) => healthLabel(t, value),
     ),
-    filterField("owner", t("web.goalPages.list.fieldOwner"), [
-      ...new Set(eligible.map(({ owner }) => owner)),
-    ]),
+    filterField(
+      "owner",
+      t("web.goalPages.list.fieldOwner"),
+      [...ownerById.keys()],
+      (id) => ownerById.get(id) ?? id,
+    ),
   ];
   const toolbar = goals.length > 0 && (
     <ListToolbar
@@ -752,7 +719,7 @@ function ScopedGoalsList({
         reason={keepTogether(goal.reason)}
         wrapReason
         leading={<Face name={goal.owner} />}
-        status={status ? t(healthKeys[status]) : undefined}
+        status={status ? healthLabel(t, status) : undefined}
         tone={healthTone(status)}
         figure={<ChecksFigure checks={goal.checks} />}
         selected={selected?.key === goal.key}
@@ -932,6 +899,7 @@ function ScopedGoalsList({
       {listBody}
     </NamedOrderMotion>
   );
+  const requester = request?.askerId ? requesters?.[request.askerId] : undefined;
   const byline =
     request &&
     (request.kind === "offer" ||
@@ -947,15 +915,15 @@ function ScopedGoalsList({
     ) : (
       <Agent
         name={request.asker}
-        harness={requesters?.[request.asker]?.harness}
-        tint={requesters?.[request.asker]?.tint}
+        harness={requester?.harness}
+        tint={requester?.tint}
         small
         label
         labelContent={t.rich("web.goalPages.waiting.asks", {
           who: () => (
             <AgentName
               name={request.asker}
-              harness={requesters?.[request.asker]?.harness}
+              harness={requester?.harness}
             />
           ),
         })}

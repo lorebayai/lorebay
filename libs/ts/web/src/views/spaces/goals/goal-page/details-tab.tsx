@@ -169,7 +169,14 @@ export interface DetailsTabProps {
     onAdd: (gate: GoalGateDraft) => void;
   };
   terms: readonly {
-    id?: "ask_before";
+    id?:
+      | "ask_before"
+      | "owner"
+      | "key"
+      | "done_when"
+      | "due"
+      | "check_in"
+      | "ownership_offer";
     label: string;
     value: ReactNode;
     inferred?: boolean;

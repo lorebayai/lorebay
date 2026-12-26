@@ -11,7 +11,7 @@ import {
 import { goalDate } from "../goal-page/goal-model";
 import { healthTone } from "./goal-list-record";
 import type { GoalListGoal } from "./goals-list-model";
-import { healthKeys, periodCode } from "./goal-words";
+import { healthLabel, periodCode, shortName } from "./goal-words";
 import css from "./goals-list-view.module.css";
 
 const timelineHealth = {
@@ -63,10 +63,10 @@ export function GoalsTimeline({
     }
     const base = {
       id: key,
-      owner: { label: goal.owner, agendaLabel: goal.owner.split(" ")[0] },
+      owner: { label: goal.owner, agendaLabel: shortName(goal.owner) },
       state: health
         ? {
-            label: t(healthKeys[health]),
+            label: healthLabel(t, health),
             content: null,
             health: timelineHealth[healthTone(health)],
           }

@@ -89,6 +89,12 @@ function CheckRow({
       : check.state === "passed"
         ? "passed"
         : "unchecked";
+  const finding = check.defaultFinding
+    ? t("web.goals.checksTab.defaultFinding")
+    : check.finding;
+  const summary = check.defaultSummary
+    ? t("web.goals.checksTab.notCheckedYet")
+    : check.summary;
   return (
     <li className={css.item}>
       <button
@@ -111,7 +117,7 @@ function CheckRow({
         </span>
         <span className={css.rowTitle}>{check.title}</span>
         <VisuallyHidden>
-          {check.finding}
+          {finding}
           {compactHuman && author ? ` · ${author}` : ""}
         </VisuallyHidden>
         <span className={css.meta}>
@@ -131,7 +137,7 @@ function CheckRow({
               })}
             </span>
           ) : (
-            check.summary
+            summary
           )}
         </span>
         <Icon className={css.disclosure} icon={ChevronDown} />
@@ -139,7 +145,7 @@ function CheckRow({
       <div id={id} className={css.evidence} hidden={!expanded}>
         {expanded && (
           <>
-            <p>{check.finding}</p>
+            <p>{finding}</p>
             {by?.kind === "channel" && (
               <p>
                 <ProvenanceLine segments={[by]} />
