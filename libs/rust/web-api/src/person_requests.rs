@@ -1330,21 +1330,15 @@ pub(crate) async fn read<S: WebApiState>(
     ApiQuery(query): ApiQuery<OpeningQuery>,
 ) -> Result<Json<RequestRead<ReadRequestResponse>>, ApiProblem> {
     let opening = opening_id(&state, query.opening.as_deref())?;
-    let request = read_person_request(state.library(), &caller, &path.space, &path.request).await?;
-    read_answer(
-        state.library(),
-        &caller,
-        request,
-        (query.detail_view(), opening),
-    )
-    .await
+    let library = state.library();
+    let request = read_person_request(library, &caller, &path.space, &path.request).await?;
+    read_answer(library, &caller, (request, query.detail_view(), opening)).await
 }
 
 async fn read_answer(
     state: &LibraryState,
     caller: &Caller,
-    request: PersonRequest,
-    (view, opening): (RequestDetailView, Option<Uuid>),
+    (request, view, opening): (PersonRequest, RequestDetailView, Option<Uuid>),
 ) -> Result<Json<RequestRead<ReadRequestResponse>>, ApiProblem> {
     let mut request = match present_person_request(state, caller, request).await? {
         RequestRead::Full(request) => request,
@@ -2135,13 +2129,7 @@ pub(crate) async fn read_namespace<S: WebApiState>(
 ) -> Result<Json<RequestRead<ReadRequestResponse>>, ApiProblem> {
     let opening = opening_id(&state, query.opening.as_deref())?;
     let request = read_person_request_in_namespace(state.library(), &caller, &path.request).await?;
-    read_answer(
-        state.library(),
-        &caller,
-        request,
-        (query.detail_view(), opening),
-    )
-    .await
+    read_answer(library, &caller, (request, query.detail_view(), opening)).await
 }
 
 fn is_step_up_channel(headers: &HeaderMap) -> bool {

@@ -22,7 +22,7 @@ use crate::entity::space_person_request;
 use crate::repository::{OutlineChildRow, RESULT_BATCH, TaskRepository, TaskSnapshot};
 use crate::{
     Allowance, CallContext, CallOperation, CallTarget, CallerError, PersonRequestStatus,
-    RequestAudience, TargetKind, TaskState, TaskWaitingRequest, encode_task_id,
+    RequestAudience, RequestRead, TargetKind, TaskState, TaskWaitingRequest, encode_task_id,
 };
 
 mod work;
@@ -180,8 +180,11 @@ impl OutlineRead<'_> {
         )
         .await?;
         let visible = self.visible_summary_requests(&summaries, audience).await?;
-        let can_show_request = |request: &TaskWaitingRequest| {
-            require_stored_id(&request.id).is_ok_and(|id| visible.contains(&Target::Request(id)))
+        let can_show_request = |request: &RequestRead<TaskWaitingRequest>| {
+            request.full().is_some_and(|request| {
+                require_stored_id(&request.id)
+                    .is_ok_and(|id| visible.contains(&Target::Request(id)))
+            })
         };
         let mut summary = None;
         let mut children = Vec::new();
@@ -255,6 +258,7 @@ impl OutlineRead<'_> {
         let targets = tasks
             .iter()
             .flat_map(|task| task.waiting_request.iter().chain(&task.review_request))
+            .filter_map(RequestRead::full)
             .map(|request| require_stored_id(&request.id).map(Target::Request))
             .collect::<Result<Vec<_>, _>>()?;
         self.visible(targets).await

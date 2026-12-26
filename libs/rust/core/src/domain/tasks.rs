@@ -1,6 +1,8 @@
 use super::request_decide::{end_offers, live_database_now, replay_end_offers};
+use super::request_reads::{shared_request_words, waiting_notice};
 use super::space_hold::HoldEpisodes;
 use super::task_leases::{task_claim, task_episodes, waiting_silent_flag};
+use crate::{RequestRead, ServerWordsInput};
 use std::time::{Duration, SystemTime};
 
 use std::collections::{HashMap, HashSet};
@@ -363,10 +365,10 @@ pub struct Task {
     #[builder(default = None)]
     pub review_revision: Option<i64>,
     #[builder(default = None)]
-    pub review_request: Option<TaskWaitingRequest>,
+    pub review_request: Option<RequestRead<TaskWaitingRequest>>,
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub waiting_request: Option<TaskWaitingRequest>,
+    pub waiting_request: Option<RequestRead<TaskWaitingRequest>>,
     #[builder(default = Vec::new())]
     pub verdicts: Vec<TaskVerdict>,
     #[builder(default = None)]
@@ -422,8 +424,8 @@ pub struct TaskOffer {
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct TaskRead {
-    pub waiting_requests: Vec<TaskWaitingRequest>,
-    pub offer: Option<TaskOffer>,
+    pub waiting_requests: Vec<RequestRead<TaskWaitingRequest>>,
+    pub offer: Option<RequestRead<TaskOffer>>,
     pub space: SpaceIdentity,
     pub task: Task,
     pub outline: Option<Page<Checkpoint>>,
@@ -851,10 +853,10 @@ pub struct TaskSummary {
     #[builder(default = None)]
     pub review_revision: Option<i64>,
     #[builder(default = None)]
-    pub review_request: Option<TaskWaitingRequest>,
+    pub review_request: Option<RequestRead<TaskWaitingRequest>>,
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub waiting_request: Option<TaskWaitingRequest>,
+    pub waiting_request: Option<RequestRead<TaskWaitingRequest>>,
     pub person: String,
     pub person_id: String,
     pub agent_id: Option<String>,
@@ -2313,7 +2315,7 @@ async fn read_full_task(
     boxed(|| populate_full_task_review(((state, caller), task_id), handle, &mut task, review))
         .await?;
     let mut read = task_record(task, &names, space, checkpoints, files)?;
-    read.offer = build_task_offer(latest_offer, &names)?;
+    read.offer = build_task_offer(latest_offer, &names)?.map(RequestRead::Full);
     complete_read((state, caller, marks), tx, &mut read, (holding, &names)).await?;
     Ok(read)
 }
@@ -2357,6 +2359,26 @@ async fn complete_read(
     (holding, names): (Vec<space_person_request::Model>, &HashMap<String, String>),
 ) -> Result<(), TaskError> {
     read.waiting_requests = waiting_request_records(holding, names, state.settings())?;
+    if let Some(words) = shared_request_words(state, caller)
+        .await
+        .map_err(anyhow::Error::from)?
+    {
+        let slug = &read.space.slug;
+        for request in read
+            .waiting_requests
+            .iter_mut()
+            .chain(&mut read.task.waiting_request)
+            .chain(&mut read.task.review_request)
+        {
+            conceal_task_request(request, &words, slug);
+        }
+        read.offer = read.offer.take().and_then(|offer| match offer {
+            RequestRead::Full(offer) if !offer.taken => {
+                Some(waiting_notice((&offer.request_id, Some(slug)), &words))
+            }
+            _ => None,
+        });
+    }
     if marks == ToolMarks::Fill {
         let slots = read_slots(read);
         add_agent_marks(state, tx, &caller.tenant_id, slots).await?;
@@ -2588,12 +2610,22 @@ async fn full_task_names(
     Ok(names_for(caller, handle, from_ref(task), extra).await?)
 }
 
+pub(super) fn conceal_task_request(
+    request: &mut RequestRead<TaskWaitingRequest>,
+    words: &ServerWordsInput,
+    slug: &str,
+) {
+    if let RequestRead::Full(full) = request {
+        *request = waiting_notice((&full.id, Some(slug)), words);
+    }
+}
+
 pub(super) fn waiting_request_record(
     row: space_person_request::Model,
     names: &HashMap<String, String>,
     settings: &LibrarySettings,
-) -> Result<TaskWaitingRequest, DbErr> {
-    Ok(TaskWaitingRequest {
+) -> Result<RequestRead<TaskWaitingRequest>, DbErr> {
+    Ok(RequestRead::Full(TaskWaitingRequest {
         short_link: request_short_link(settings, &row.link_token),
         id: row.id.to_string(),
         key: format_key(
@@ -2615,7 +2647,7 @@ pub(super) fn waiting_request_record(
             })
             .transpose()?,
         asked_at: ApiTime(row.created_at.with_timezone(&chrono::Utc)),
-    })
+    }))
 }
 
 async fn load_single_task_result(
@@ -2662,7 +2694,7 @@ fn waiting_request_records(
     rows: Vec<space_person_request::Model>,
     names: &HashMap<String, String>,
     settings: &LibrarySettings,
-) -> Result<Vec<TaskWaitingRequest>, DbErr> {
+) -> Result<Vec<RequestRead<TaskWaitingRequest>>, DbErr> {
     rows.into_iter()
         .map(|row| waiting_request_record(row, names, settings))
         .collect()
@@ -3177,6 +3209,9 @@ pub(super) async fn namespace_task_items(
         .build()
         .identities(&caller.tenant_id, &ids)
         .await?;
+    let words = shared_request_words(state, caller)
+        .await
+        .map_err(anyhow::Error::from)?;
     let parents = parents_for((state, Some(caller)), handle, &records).await?;
     let goals = goals_for(handle, &records).await?;
     let mut waiting_holding = waiting_holding_for(handle, &records, db_now).await?;
@@ -3211,6 +3246,9 @@ pub(super) async fn namespace_task_items(
             if let Some(request) = waiting_holding.remove(&id) {
                 task.waiting_request =
                     Some(waiting_request_record(request, &names, state.settings())?);
+            }
+            if let (Some(words), Some(request)) = (&words, &mut task.waiting_request) {
+                conceal_task_request(request, words, &space.slug);
             }
             task.flags.extend(blocked.remove(&id).into_iter().flatten());
             Ok(NamespaceTaskSummary {

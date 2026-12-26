@@ -17,6 +17,20 @@ pub enum RequestRead<T> {
 }
 
 impl<T> RequestRead<T> {
+    pub fn map<U>(self, convert: impl FnOnce(T) -> U) -> RequestRead<U> {
+        match self {
+            Self::Full(value) => RequestRead::Full(convert(value)),
+            Self::Waiting { say, address } => RequestRead::Waiting { say, address },
+        }
+    }
+
+    pub(super) fn full(&self) -> Option<&T> {
+        match self {
+            Self::Full(value) => Some(value),
+            Self::Waiting { .. } => None,
+        }
+    }
+
     pub fn try_map<U, E>(
         self,
         convert: impl FnOnce(T) -> Result<U, E>,
@@ -63,7 +77,7 @@ pub async fn list_request_reads(
     })
 }
 
-async fn shared_request_words(
+pub(super) async fn shared_request_words(
     state: &LibraryState,
     caller: &Caller,
 ) -> Result<Option<ServerWordsInput>, PersonRequestError> {
@@ -89,12 +103,25 @@ async fn shared_request_words(
 }
 
 fn waiting_read<T>(request: &PersonRequestListItem, words: &ServerWordsInput) -> RequestRead<T> {
+    waiting_notice(
+        (
+            &request.id,
+            request.space.as_ref().map(|space| space.slug.as_str()),
+        ),
+        words,
+    )
+}
+
+pub(super) fn waiting_notice<T>(
+    (id, space): (&str, Option<&str>),
+    words: &ServerWordsInput,
+) -> RequestRead<T> {
     let (address, say) = generic_waiting_sentence(
         &words.host,
         (&words.namespace, &words.namespace_id),
-        request.space.as_ref().map(|space| space.slug.as_str()),
-        &request.id,
-        Some(&request.id),
+        space,
+        id,
+        Some(id),
     );
     RequestRead::Waiting { say, address }
 }

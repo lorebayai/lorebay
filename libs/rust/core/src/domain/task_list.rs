@@ -1,4 +1,5 @@
 use super::request_decide::live_database_now;
+use super::request_reads::shared_request_words;
 use super::space_hold::HoldEpisodes;
 use super::task_leases::task_episodes;
 use super::task_links::blocked_flags;
@@ -20,8 +21,8 @@ use super::spaces::{SpaceIdentity, space_address, space_identity, space_namespac
 use super::stored::{require_stored_id, stored_micros, stored_time, valid_wire_time};
 use super::task_review::{TaskReviewContext, apply_task_review, used_by_name};
 use super::tasks::{
-    LIST_TASKS, filter_goal, filter_person_id, goals_for, listing_filter, listing_space,
-    named_task, names_for, parents_for, waiting_holding_for, waiting_request_record,
+    LIST_TASKS, conceal_task_request, filter_goal, filter_person_id, goals_for, listing_filter,
+    listing_space, named_task, names_for, parents_for, waiting_holding_for, waiting_request_record,
 };
 use super::{Page, PageOptions, TaskError, TaskFilters, TaskGroup, TaskSummary};
 use crate::entity::{
@@ -332,6 +333,20 @@ pub(super) async fn summaries(
     records: Vec<task::Model>,
     (now, db_now, timers): (i64, chrono::DateTime<chrono::Utc>, &TaskSettings),
 ) -> Result<Vec<TaskSummary>, TaskError> {
+    let concealed = match (
+        shared_request_words(state, caller)
+            .await
+            .map_err(anyhow::Error::from)?,
+        records.first(),
+    ) {
+        (Some(words), Some(row)) => Some((
+            words,
+            space_identity(handle.transaction(), &row.space_id.to_string())
+                .await?
+                .slug,
+        )),
+        _ => None,
+    };
     let parents = parents_for((state, Some(caller)), handle, &records).await?;
     let goals = goals_for(handle, &records).await?;
     let (mut open_results, latest_results, last_accepted, latest_verdicts) =
@@ -379,6 +394,15 @@ pub(super) async fn summaries(
                 settings: state.settings(),
             };
             apply_task_review(&mut task, context, &names, true)?;
+            if let Some((words, slug)) = &concealed {
+                for request in task
+                    .waiting_request
+                    .iter_mut()
+                    .chain(&mut task.review_request)
+                {
+                    conceal_task_request(request, words, slug);
+                }
+            }
             task.flags.extend(blocked.remove(&id).into_iter().flatten());
             Ok(TaskSummary::from(task))
         })

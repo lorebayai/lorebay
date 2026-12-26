@@ -1490,3 +1490,82 @@ async fn shared_channel_list_contains_only_pending_requests() {
     );
     server.stop().await;
 }
+
+#[tokio::test]
+async fn shared_channel_task_reads_and_lists_show_only_waiting_notice() {
+    let (server, owner, agent) = fixture().await;
+    let task = create_task(&server, &agent, "team", "Route planning").await;
+    let question = call(
+        &server,
+        &agent,
+        "ask_question",
+        json!({"task_id":task["task_id"],"question":"Which lane?","wait":true}),
+    )
+    .await;
+    let shared = connect_shared_agent(&server, &owner).await;
+    let id = task["task_id"].as_str().unwrap();
+    let path = format!("{}/{id}", tasks_path());
+    let before = request_bytes(&server, &agent, &path).await;
+    let mcp = call(&server, &shared, "get_task", json!({"task_id":id})).await;
+    let web = list_page(&server, &shared, &path, &[]).await;
+    assert_eq!(mcp["waiting_requests"], web["waiting_requests"]);
+    assert_waiting_notice(&web["waiting_requests"][0]);
+    for path in [tasks_path(), namespace_path("/tasks")] {
+        let listed = list_page(&server, &shared, &path, &[]).await;
+        assert_waiting_notice(&listed["items"][0]["waiting_request"]);
+    }
+    let listed = call(
+        &server,
+        &shared,
+        "list_tasks",
+        json!({"space_id":server.space_id()}),
+    )
+    .await;
+    assert_waiting_notice(&listed["items"][0]["waiting_request"]);
+    assert_eq!(before, request_bytes(&server, &agent, &path).await);
+    assert_eq!(
+        list_page(
+            &server,
+            &owner,
+            &format!("{}/{}", requests_path(), question["id"].as_str().unwrap()),
+            &[]
+        )
+        .await["status"],
+        "pending"
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn shared_channel_pending_task_offer_shows_only_waiting_notice() {
+    let (server, owner, agent) = fixture().await;
+    space_member(&server, &owner, Method::POST, "contributor").await;
+    let task = create_task(&server, &agent, "team", "Route planning").await;
+    let to = person_id(&server, &owner, "bob").await;
+    call(
+        &server,
+        &agent,
+        "offer_task",
+        json!({"task_id":task["task_id"],"to":to,"note":"Which lane?"}),
+    )
+    .await;
+    let shared = connect_shared_agent(&server, &owner).await;
+    let mcp = call(
+        &server,
+        &shared,
+        "get_task",
+        json!({"task_id":task["task_id"]}),
+    )
+    .await;
+    assert_waiting_notice(&mcp["offer"]);
+    let web = list_page(
+        &server,
+        &shared,
+        &format!("{}/{}", tasks_path(), task["task_id"].as_str().unwrap()),
+        &[],
+    )
+    .await;
+    assert_eq!(web["offer"], mcp["offer"]);
+    server.stop().await;
+}
+
