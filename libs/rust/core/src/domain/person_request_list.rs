@@ -1334,6 +1334,9 @@ impl RequestProjection<'_> {
     }
 
     fn achievement_title(&self, row: &space_person_request::Model) -> Option<String> {
+        if row.kind != "achievement" {
+            return None;
+        }
         let goal = self.goal(row)?;
         let key = format_key(KeyKind::Goal, goal.number);
         let label = row.prompt.as_deref()?;

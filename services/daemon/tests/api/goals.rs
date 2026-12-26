@@ -1254,6 +1254,7 @@ async fn agent_proposes_goal_and_owner_approves_it() {
         goal["terms"]["budget"]["words"]["parts"][0]["inferred"],
         "400 usd"
     );
+    assert_proposal_search(&server, &person, &goal).await;
     let request_id = &goal["proposed"]["request"]["id"];
     let approved = request(
         &server,
@@ -1372,4 +1373,22 @@ async fn goal_views_separate_active_proposed_and_declined() {
         (vec![json!("G-3")], vec![json!("G-2")])
     );
     server.stop().await;
+}
+
+async fn assert_proposal_search(server: &Server, person: &Value, goal: &Value) {
+    let key = goal["proposed"]["request"]["key"].as_str().unwrap();
+    let proposal = list_page(
+        server,
+        person,
+        &format!("/v1/namespaces/team/spaces/team/requests/{key}"),
+        &[],
+    )
+    .await;
+    assert!(proposal["achievement_title"].is_null());
+    let matches = list_page(server, person, "/v1/namespaces/team/search", &[("q", key)]).await;
+    assert_eq!(matches["groups"][0]["kind"], "request", "{matches}");
+    assert_eq!(
+        matches["groups"][0]["items"][0]["name"], "Launch plan",
+        "{matches}"
+    );
 }
