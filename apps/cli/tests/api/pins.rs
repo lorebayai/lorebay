@@ -555,6 +555,87 @@ async fn assert_invalid_pin_links(server: &Server, space: &str) {
 }
 
 #[tokio::test]
+async fn pins_use_short_link_ids_and_accept_path_only_targets() {
+    let proxy = Proxy::start().await;
+    proxy.login().await;
+    let server = &proxy.server;
+    let space = create(server, "Team").await;
+    let space_info = body(&server.run(&["space", "use", &space, "--json"]).await);
+    let space_id = field(&space_info, "id");
+    let entry = create_entry(server, &space, "old.md", "Entry", "Body").await;
+    let agent = server.agent("Short link pins agent").await;
+    let task = task_with_agent_files(server, &space, &agent, "Short link file", "Ready").await;
+    let file = upload_task_agent_file(server, &space, &task, &agent, "report.txt").await;
+    assert_eq!(file["version"], 2);
+    let entry_link = field(&entry, "short_link");
+    let file_link = field(&file, "short_link");
+    let entry_tok = entry_link.rsplit('/').next().unwrap();
+    let file_tok = file_link.rsplit('/').next().unwrap();
+    let entry_id = field(&entry, "id");
+    let file_id = field(&file, "id");
+    let by_id = format!("POST /api{}/pins HTTP/1.1", space_path(space_id));
+    let by_slug = format!("POST /api{}/pins HTTP/1.1", space_path(&space));
+    let file_versioned = format!("{file_link}?v=1");
+    let rel_file = format!("/f/{file_tok}?v=1");
+    let rel_entry = format!("/k/{entry_tok}");
+    assert_short_link_add(
+        &proxy,
+        &["pin", "add", entry_link, "--json"],
+        (
+            &by_id,
+            json!({"target": format!("/team/{space_id}/knowledge/{entry_id}"), "version": null}),
+        ),
+        (entry_id, None),
+    )
+    .await;
+    assert_short_link_add(
+        &proxy,
+        &["pin", "add", &file_versioned, "--json"],
+        (
+            &by_id,
+            json!({"target": format!("/team/{space_id}/files/{file_id}"), "version": 1}),
+        ),
+        (file_id, Some(1)),
+    )
+    .await;
+    assert_short_link_add(
+        &proxy,
+        &["pin", "add", &rel_file, "--space", &space, "--json"],
+        (&by_slug, json!({"target": rel_file, "version": null})),
+        (file_id, Some(1)),
+    )
+    .await;
+    assert_short_link_add(
+        &proxy,
+        &["pin", "add", &rel_entry, "--space", &space, "--json"],
+        (&by_slug, json!({"target": rel_entry, "version": null})),
+        (entry_id, None),
+    )
+    .await;
+    let saved_space = server.run(&["pin", "add", &rel_entry, "--json"]).await;
+    assert_success(&saved_space);
+    assert_eq!(body(&saved_space)["pin"]["target"]["id"], entry_id);
+}
+
+async fn assert_short_link_add(
+    proxy: &Proxy,
+    args: &[&str],
+    (request, payload): (&str, Value),
+    (target_id, version): (&str, Option<i64>),
+) {
+    proxy.requests.lock().await.clear();
+    let output = proxy.server.run(args).await;
+    assert_success(&output);
+    let pin = &body(&output)["pin"];
+    assert_eq!(pin["target"]["id"], target_id);
+    assert_eq!(pin["version"]["number"].as_i64(), version);
+    let writes = pin_writes(proxy).await;
+    assert_eq!(writes.len(), 1);
+    assert_eq!(writes[0]["path"], request);
+    assert_eq!(writes[0]["body"], payload.to_string());
+}
+
+#[tokio::test]
 async fn pins_surface_off_hides_help_and_exits_seven() {
     let server = Server::signed_in_with(json!({"release": {"pins": false}})).await;
     let space = create(&server, "Ops").await;

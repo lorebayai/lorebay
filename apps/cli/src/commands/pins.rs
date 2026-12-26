@@ -29,7 +29,17 @@ pub(super) async fn run(command: PinCommand, store: &Store, mode: OutputMode) ->
             record,
             version,
         } => {
-            let pin = resolve(store, space.as_deref(), &record, version).await?;
+            let pin = if is_record_short_link(&record) {
+                let space = Space::of_record(store, space.as_deref(), &record, PIN_GROUP).await?;
+                require_pins(&space)?;
+                PinInput {
+                    space,
+                    record: Record::Reference(record),
+                    version,
+                }
+            } else {
+                resolve(store, space.as_deref(), &record, version).await?
+            };
             add(&pin, mode).await
         }
         PinCommand::Move { space, record, to } => {
@@ -267,6 +277,9 @@ async fn resolve(
                 return Err(wrong_kind());
             }
             let (store, link) = records::read_short_pin(store, &short, &api).await?;
+            if matches!(short.kind.as_str(), "f" | "k") {
+                return short_item_pin(&store, &short, &link, &api, version).await;
+            }
             let address = records::canonical_address(&store, &link, &api)?;
             (store, address, version)
         }
@@ -282,6 +295,48 @@ async fn resolve(
         record,
         version,
     })
+}
+
+async fn short_item_pin(
+    store: &Store,
+    short: &links::ShortLink,
+    link: &Value,
+    api: &str,
+    version: Option<i64>,
+) -> Result<PinInput> {
+    let namespace = link["namespace"]["slug"]
+        .as_str()
+        .ok_or_else(Failure::not_found)?;
+    let slug = link["space"]["slug"]
+        .as_str()
+        .ok_or_else(Failure::not_found)?;
+    let space_id = link["space"]["id"]
+        .as_str()
+        .ok_or_else(Failure::not_found)?;
+    Uuid::parse_str(space_id).map_err(|_| Failure::not_found())?;
+    let item = link["id"].as_str().ok_or_else(Failure::not_found)?;
+    Uuid::parse_str(item).map_err(|_| Failure::not_found())?;
+    let mut space = records::link_space(store, namespace, slug, api, PIN_GROUP).await?;
+    space.id = Some(space_id.to_owned());
+    require_pins(&space)?;
+    let target = if short.kind == "f" {
+        Target::File(item.to_owned())
+    } else {
+        Target::Knowledge(item.to_owned())
+    };
+    Ok(PinInput {
+        space,
+        record: Record::Address(target),
+        version,
+    })
+}
+
+fn is_record_short_link(input: &str) -> bool {
+    let path = input.split_once('#').map_or(input, |(path, _)| path);
+    let path = path.split_once('?').map_or(path, |(path, _)| path);
+    path.strip_prefix("/f/")
+        .or_else(|| path.strip_prefix("/k/"))
+        .is_some_and(|token| !token.is_empty() && !token.contains('/'))
 }
 
 fn address_record(parts: &[&str], rest: &[&str], query: &[(String, String)]) -> Result<Record> {
