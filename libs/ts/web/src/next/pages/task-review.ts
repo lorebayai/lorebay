@@ -121,7 +121,7 @@ export function returnedSponsorAsk(
     short: agent
       ? t("web.tasks.taskReview.continueWithAgent", { agent })
       : t("web.tasks.taskReview.takeNextAttempt"),
-    act: t("web.tasks.taskReview.reviewAct"),
+    act: t("web.tasks.taskReview.continueAct"),
     prompt: {
       button: agent
         ? t("web.tasks.taskReview.copyPromptForAgent", { agent })

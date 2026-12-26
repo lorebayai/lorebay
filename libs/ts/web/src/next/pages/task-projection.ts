@@ -512,10 +512,10 @@ function formatDecision(
       t("web.tasks.taskPage.deadEnds", { value: item.dead_ends }),
   ].filter(Boolean);
   return details.length > 0
-    ? t("web.tasks.taskPage.decisionWithReason", {
+    ? `- ${t("web.tasks.taskPage.decisionWithReason", {
         choice: item.choice,
         reason: details.join("; "),
-      })
+      })}`
     : `- ${item.choice}`;
 }
 

@@ -460,6 +460,7 @@
     "declineReason": "{reason, select, duplicate {Duplicate} not_needed {Not needed} other {Wrong approach}}",
     "returnedPrompt": "{hasTag, select, yes {{hasReason, select, yes {Take the next attempt on {target}. Tag: {tag}. Reason: {reason}.} other {Take the next attempt on {target}. Tag: {tag}.}}} other {{hasReason, select, yes {Take the next attempt on {target}. Reason: {reason}.} other {Take the next attempt on {target}.}}}}",
     "returnedVerb": "returned",
+    "continueAct": "Continue",
     "continueWithAgent": "Continue with {agent}",
     "takeNextAttempt": "Take the next attempt",
     "copyPromptForAgent": "Copy a prompt for {agent}",
