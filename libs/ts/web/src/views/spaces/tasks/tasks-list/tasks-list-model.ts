@@ -1,3 +1,4 @@
+import type { Translate } from "@lorebay/ui/messages";
 import type {
   FileKind,
   FileThumbnailPreview,
@@ -32,6 +33,14 @@ export type TaskStatus =
   | "canceled";
 
 export const order = Object.keys(groupNames) as TaskGroup[];
+
+export function groupCode(value: string | undefined) {
+  return order.find((key) => key === value || groupNames[key] === value);
+}
+
+export function groupLabel(t: Translate, group: TaskGroup) {
+  return t("web.taskList.groups.name", { group });
+}
 export type TaskResultBinding = {
   spaceId: string;
   taskId: string;

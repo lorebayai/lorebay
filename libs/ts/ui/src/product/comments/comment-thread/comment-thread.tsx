@@ -548,10 +548,9 @@ function CommentItem({
           <>
             {comment.removedText ? (
               <p className={styles.notice}>
-                {t.rich("ui.comments.thread.removedBy", {
-                  author: comment.removedText.by,
+                {t("ui.comments.thread.removedBy", {
+                  author: `\u2068${comment.removedText.by}\u2069`,
                   when: comment.removedText.on,
-                  name: (chunks) => <bdi>{chunks}</bdi>,
                 })}
               </p>
             ) : (

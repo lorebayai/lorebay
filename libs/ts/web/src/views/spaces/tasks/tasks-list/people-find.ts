@@ -1,13 +1,15 @@
 import type { FilterFind } from "@lorebay/ui/filter-bar";
+import type { Translate } from "@lorebay/ui/messages";
 
 /** The people filter's search, with `load` reading the space's people. */
-export function peopleFind(load: FilterFind["load"]): FilterFind {
+export function peopleFind(t: Translate, load: FilterFind["load"]): FilterFind {
   return {
-    label: "Find a person",
-    loading: "Loading people…",
-    more: "Type a name to find others",
-    none: (query) => `No one called “${query}” in this space`,
-    failed: "Couldn’t load people.",
+    label: t("web.taskList.people.find"),
+    loading: t("web.taskList.people.loading"),
+    more: t("web.taskList.people.more"),
+    none: (query) =>
+      t("web.taskList.people.none", { query: `\u2068${query}\u2069` }),
+    failed: t("web.taskList.people.failed"),
     load,
   };
 }

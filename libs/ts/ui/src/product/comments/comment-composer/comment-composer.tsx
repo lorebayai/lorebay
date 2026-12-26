@@ -1,7 +1,7 @@
 "use client";
 
 import { useTranslations } from "#translator";
-import { useFormats } from "../../../format";
+import { formats, useFormats } from "../../../format";
 import { Textarea as UiTextarea } from "@ui-sdk/react/textarea";
 import {
   TriggerMenu,
@@ -747,9 +747,8 @@ export function ComposerForm({
               </TriggerMenuList>
               <TriggerMenuEmpty className={styles.empty}>
                 {({ query }) =>
-                  t.rich("ui.comments.composer.noMatch", {
-                    query,
-                    name: (chunks) => <bdi>{chunks}</bdi>,
+                  t("ui.comments.composer.noMatch", {
+                    query: `\u2068${query}\u2069`,
                   })
                 }
               </TriggerMenuEmpty>
@@ -779,14 +778,16 @@ export function ComposerForm({
               <span className={styles.recipients}>
                 <Icon icon={Bell} />
                 <span>
-                  {t.rich("ui.comments.composer.willTell", {
-                    list: () =>
-                      format.list(
-                        recipientNames(members, recipients, memberById).map(
-                          (name) => <bdi>{name}</bdi>,
-                        ),
-                        "and",
+                  {t("ui.comments.composer.willTell", {
+                    list: (format.locale === "en"
+                      ? formats("en-GB")
+                      : format
+                    ).list(
+                      recipientNames(members, recipients, memberById).map(
+                        (name) => `\u2068${name}\u2069`,
                       ),
+                      "and",
+                    ),
                   })}
                 </span>
               </span>

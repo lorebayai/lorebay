@@ -27,13 +27,15 @@ import {
 import { useAppRefresh } from "../../shell/navigation";
 import { useSpacePanelKept } from "../layouts/space-panel";
 import { peopleFind } from "../../views/spaces/tasks/tasks-list/people-find";
-import { stylesFor } from "../../views/spaces/tasks/tasks-list/task-appearance";
+import type { Translate } from "@lorebay/ui/messages";
+import { taskStatusLabel } from "../../views/spaces/tasks/tasks-list/task-appearance";
 import {
-  groupNames,
+  groupCode,
   type TaskGroup,
 } from "../../views/spaces/tasks/tasks-list/tasks-list-model";
 import {
   TasksListView,
+  taskFilterLabel,
   type TasksListAddress,
 } from "../../views/spaces/tasks/tasks-list/tasks-list-view";
 import {
@@ -99,7 +101,7 @@ function listAddress(query: TasksQuery): TasksListAddress {
       sponsor: selected(query.person),
       status: selected(query.state),
       mine: selected(query.own ? "1" : undefined),
-      group: selected(query.group && groupNames[viewGroup(query.group)]),
+      group: selected(query.group && viewGroup(query.group)),
     },
   };
 }
@@ -115,7 +117,7 @@ function queryFromAddress(next: TasksListAddress) {
     state,
     own: mine?.includes("1") ? "1" : undefined,
     group: taskGroupNames.find(
-      (key) => groupNames[viewGroup(key)] === group?.at(-1),
+      (key) => viewGroup(key) === groupCode(group?.at(-1)),
     ),
   });
 }
@@ -130,6 +132,7 @@ function withChosen(
 }
 
 function taskFilters(
+  t: Translate,
   rows: readonly TaskSummary[],
   person: FilterField,
   query: TasksQuery,
@@ -141,7 +144,7 @@ function taskFilters(
   return [
     {
       id: "agent",
-      label: "Agent",
+      label: taskFilterLabel(t, "agent"),
       single: true,
       options: withChosen(
         Array.from(agents, ([value, label]) => ({ value, label })),
@@ -151,18 +154,20 @@ function taskFilters(
     person,
     {
       id: "status",
-      label: "State",
+      label: taskFilterLabel(t, "status"),
       single: true,
       options: taskStates.map((value) => ({
         value,
-        label: stylesFor[value].word,
+        label: taskStatusLabel(t, value),
       })),
     },
     {
       id: "mine",
-      label: "Mine",
+      label: t("web.tasks.listFilters.mine"),
       single: true,
-      options: [{ value: "1", label: "Working or waiting" }],
+      options: [
+        { value: "1", label: t("web.tasks.listFilters.workingOrWaiting") },
+      ],
     },
   ];
 }
@@ -321,10 +326,10 @@ export function TasksClient({
   const state = paging?.kind === "offline" ? "offline" : "ready";
   const personField: FilterField = {
     id: "sponsor",
-    label: "For",
+    label: taskFilterLabel(t, "sponsor"),
     single: true,
     options: chosen ? [chosen] : [],
-    find: peopleFind(findSpacePeople(webBase, scene, chosen?.value, known)),
+    find: peopleFind(t, findSpacePeople(webBase, scene, chosen?.value, known)),
   };
   const filtered = searchParams(query).size > 0;
   const fresh = new Set(unopened.map(({ task_id }) => task_id));
@@ -411,7 +416,7 @@ export function TasksClient({
           void onMore(group);
         },
       }}
-      filterFields={taskFilters(rows, personField, optimistic)}
+      filterFields={taskFilters(t, rows, personField, optimistic)}
       address={address}
       keptTask={keptRecord}
       onAddress={onAddress}

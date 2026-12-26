@@ -124,7 +124,7 @@ function story(host: CommentHost, state: CommentScenario): Story {
           await scope.findByRole("listbox", { name: "People to tell" });
         } else if (state === "mention") {
           await userEvent.paste(`@Dana ${text}`);
-          await scope.findByText("Dana will be told");
+          await scope.findByText("\u2068Dana\u2069 will be told");
         } else if (state === "length") {
           const repeated = text + "\n\n";
           await userEvent.paste(
@@ -255,7 +255,7 @@ function story(host: CommentHost, state: CommentScenario): Story {
         if (state === "edited-mention") {
           field.setSelectionRange(field.value.length, field.value.length);
           await userEvent.paste(" @Dana Could you check this too?");
-          await scope.findByText("Dana will be told");
+          await scope.findByText("\u2068Dana\u2069 will be told");
           if (host === "result") {
             await open();
             await userEvent.click(field);
@@ -313,7 +313,7 @@ function story(host: CommentHost, state: CommentScenario): Story {
             await userEvent.click(
               within(confirm).getByRole("button", { name: "Remove text" }),
             );
-            await scope.findByText("removed by Dana · Nov 19");
+            await scope.findByText("removed by \u2068Dana\u2069 · Nov 19");
             if (host === "result") await open();
           }
         }

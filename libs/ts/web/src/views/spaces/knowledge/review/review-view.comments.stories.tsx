@@ -80,7 +80,9 @@ const steps = {
       await userEvent.click(
         within(confirm).getByRole("button", { name: "Remove text" }),
       );
-      await inPage(canvasElement).findByText("removed by Dana · Nov 25");
+      await inPage(canvasElement).findByText(
+        "removed by \u2068Dana\u2069 · Nov 25",
+      );
     },
   ],
   failed: [

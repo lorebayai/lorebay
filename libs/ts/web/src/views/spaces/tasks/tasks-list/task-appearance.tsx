@@ -1,3 +1,5 @@
+import type { Translate } from "@lorebay/ui/messages";
+import type { Formats } from "@lorebay/ui/format";
 import {
   ArrowUp,
   Ban,
@@ -99,6 +101,31 @@ export function statusWord(
   return stylesFor[task.status].word;
 }
 
+export function localizedStatus(
+  t: Translate,
+  task: Task,
+  reader?: string,
+  readerId?: string,
+) {
+  if (task.status === "waiting") {
+    if (isWaitingOnReader(task, reader, readerId))
+      return t("web.taskList.appearance.waitingYou");
+    const recipient = task.waiter?.split(" ")[0];
+    return recipient
+      ? t("web.taskList.appearance.waitingFor", {
+          name: `\u2068${recipient}\u2069`,
+        })
+      : t("web.taskList.appearance.waitingSomeone");
+  }
+  return taskStatusLabel(t, task.status);
+}
+
+export function taskStatusLabel(t: Translate, status: TaskStatus) {
+  return t("web.taskList.appearance.status", {
+    state: status === "to review" ? "toReview" : status,
+  });
+}
+
 export function taskTone(task: Task) {
   return task.mayReview && task.status !== "accepted"
     ? "attention"
@@ -146,7 +173,12 @@ export function longAge(age?: string) {
 
 export function oldestWait(
   tasks: readonly Task[],
-  options?: { more?: boolean; readerId?: string },
+  options?: {
+    more?: boolean;
+    readerId?: string;
+    t?: Translate;
+    format?: Formats;
+  },
 ) {
   let oldest: { minutes: number; age: string } | undefined;
   for (const task of tasks) {
@@ -166,6 +198,13 @@ export function oldestWait(
     first?.waiterId && options?.readerId && first.waiterId !== options.readerId,
   );
   const uncertain = Boolean(options?.more && !nonReaderFirst);
+  if (options?.t && options.format) {
+    const { t, format } = options;
+    return t("web.taskList.appearance.oldestWait", {
+      uncertain: uncertain ? "yes" : "no",
+      age: format.age(oldest.minutes, "words"),
+    });
+  }
   const label = `oldest ${String(longAge(oldest.age))}`;
   return uncertain ? `${label} or more` : label;
 }

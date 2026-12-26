@@ -11,6 +11,7 @@ import {
   type TasksListAddress,
   type TasksListViewProps,
 } from "../views/spaces/tasks/tasks-list/tasks-list-view";
+import { englishTranslator } from "./translator";
 import { peopleFind } from "../views/spaces/tasks/tasks-list/people-find";
 
 const pageSize = 20;
@@ -25,7 +26,7 @@ function personField(
     label: "For",
     single: true,
     options: chosen.map((value) => ({ value })),
-    find: peopleFind((query) => {
+    find: peopleFind(englishTranslator, (query) => {
       const words = foldedWords(query);
       const compare = formats("en").compare;
       return Promise.resolve({
