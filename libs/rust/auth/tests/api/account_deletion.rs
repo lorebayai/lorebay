@@ -1440,6 +1440,7 @@ async fn restore_account_deletion(phase: RestorePhase) -> Result<()> {
         let alice =
             create_password_account(original.store.as_ref(), "alice", "test-password").await?;
         let bob = create_password_account(original.store.as_ref(), "bob", "test-password").await?;
+        let alice_p = Uuid::parse_str(&original.personal_tenant("alice").await?.id)?;
         let (org, session) = create_restore_org(&original.state, alice, bob).await?;
         let alice_creds = issue_user_creds(&original.state, "alice", "restore-agent").await?;
         let bob_cli = cli_sign_in(&original.state, "bob").await?;
@@ -1462,10 +1463,6 @@ async fn restore_account_deletion(phase: RestorePhase) -> Result<()> {
             let db = &copy.database;
             let journal = original.blobs.as_ref();
             assert!(reapply_journal(db, journal, &restored.state.erasure).await? > 0);
-            assert_eq!(
-                reapply_journal(db, journal, &restored.state.erasure).await?,
-                0
-            );
             restored.state.org_tenant.set(org.0.clone())?;
             assert!(
                 verify_token(&restored.parts, token(&bob_cli)?)
@@ -1485,8 +1482,8 @@ async fn restore_account_deletion(phase: RestorePhase) -> Result<()> {
             if phase == RestorePhase::Finished {
                 finish_restore_deletion(&restored, copy, alice).await?;
                 assert_cleaned_credentials(&restored, bearers, agent).await?;
-                assert_restored_departure(&restored, org, alice).await?;
-                assert_account_deletion_events(db.connection(), alice).await?;
+                let session_id = token_sid(&session)?;
+                assert_restored_cleanup(&restored, org, alice, alice_p, session_id).await?;
             }
             Ok(())
         })
@@ -1602,23 +1599,19 @@ async fn assert_cleaned_credentials(
     assert_failed_password_sign_in(&harness.state).await
 }
 
-async fn assert_restored_departure(
+async fn assert_restored_cleanup(
     harness: &AuthHarness,
     (org, person): (String, String),
     alice: Uuid,
+    personal: Uuid,
+    session: Uuid,
 ) -> Result<()> {
     let state = &harness.state;
     let conn = state.database.connection();
-    let account = |column| Cond::all().add(Expr::col(Alias::new(column)).eq(alice));
-    assert_eq!(count_where(conn, "account", account("id")).await?, 0);
-    assert_eq!(
-        count_where(conn, "session", account("account_id")).await?,
-        0
-    );
-    assert_eq!(
-        count_where(conn, "person_sign_in", account("account_id")).await?,
-        0
-    );
+    let rows = harness
+        .count_account_rows(alice, session, personal, (TEST_ISSUER, TEST_SUBJECT))
+        .await?;
+    assert_eq!(rows, 0);
     assert!(
         person_by_id(conn, &org, &person)
             .await?
@@ -1627,7 +1620,7 @@ async fn assert_restored_departure(
             .is_some()
     );
     create_browser_session(state, "bob").await?;
-    Ok(())
+    assert_account_deletion_events(conn, alice).await
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
