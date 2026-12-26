@@ -38,7 +38,7 @@ handoffs in spaces the asking agent can still read are included.
 
 `list_people` reads namespace people with name search, role and person-ID
 filters, former people, name or role ordering, cursor paging and totals.
-It returns live sponsored-agent counts and epoch-millisecond join and departure
+It returns live sponsored-agent counts and RFC 3339 join and departure
 times, and never searches by email address. An org admin's agent also gets each
 person's `space_role_cap`, `reach` and `takes_ownerless`. Any other agent gets
 `space_role_cap` alone, and only when it names, in `space_id`, a space it has
@@ -62,8 +62,7 @@ and leave task state alone.
 `list_members` groups people by name with their agents and pending state. It
 accepts `space_id`, `role`, `kind`, `q`, `former`, `limit` and `cursor`, and
 returns whole-space active member counts on every page. The counts and `role`
-filter use the role a person's `space_role_cap` allows. Times are epoch
-milliseconds.
+filter use the role a person's `space_role_cap` allows. Times are RFC 3339.
 
 On protocol versions with an initialization handshake, `initialize.instructions`
 introduces Lorebay and its rules on requests, decisions, writes and Personal

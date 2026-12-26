@@ -1,10 +1,11 @@
+use lorebay_http::ApiTime;
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use crate::helpers::{
     Server, assert_problem, authorize_for, call, call_error, create_space, grant_org_admin,
     join_agent_in_space, list_page, login, namespace_path, namespace_space_path, request, task_key,
-    two_people, upload_ok, with_millis,
+    two_people, upload_ok, without_marks,
 };
 use crate::requests::person_requests::helpers::{proposal_path, requests_path};
 use crate::tasks::helpers::{self as tasks, SPACE, tasks_path};
@@ -13,6 +14,20 @@ use crate::tasks::helpers::{self as tasks, SPACE, tasks_path};
 async fn task_tools_follow_allowed_transitions_and_keep_final_states() {
     let (server, person, agent) = tasks::setup().await;
     let task = tasks::create(&server, &agent, SPACE, "Finish after answer").await;
+    let read = call(
+        &server,
+        &agent,
+        "get_task",
+        json!({"task_id":task["task_id"]}),
+    )
+    .await;
+    for field in [
+        &read["created_at"],
+        &read["started_at"],
+        &read["claim"]["lapses_at"],
+    ] {
+        assert!(serde_json::from_value::<ApiTime>((*field).clone()).is_ok());
+    }
     assert_session_work(&server, &agent, &task).await;
     let waiting = transition(
         &server,
@@ -300,7 +315,7 @@ async fn assert_final_readback(
     final_state: &str,
 ) {
     assert!(changed["holder"].is_null());
-    assert!(changed["ended_at"].is_i64());
+    assert!(serde_json::from_value::<ApiTime>(changed["ended_at"].clone()).is_ok());
     let mut expected = changed.clone();
     let object = expected.as_object_mut().unwrap();
     object.remove("task_title");
@@ -329,7 +344,7 @@ async fn assert_final_readback(
         }
     }
     assert_eq!(
-        with_millis(tasks::read(server, person, changed["key"].as_str().unwrap()).await),
+        without_marks(tasks::read(server, person, changed["key"].as_str().unwrap()).await),
         web_expected
     );
 }
@@ -596,12 +611,7 @@ async fn claim_task_refuses_viewer_and_person_cancels_planned_task() {
 fn assert_attribution(task: &Value, person: &str, agent: Option<&str>) {
     assert_eq!(task["state_changed_by"], person);
     assert_eq!(task["state_changed_agent_name"], json!(agent));
-    assert!(
-        with_millis(task.clone())["state_changed_at"]
-            .as_i64()
-            .unwrap()
-            > 0
-    );
+    assert!(serde_json::from_value::<ApiTime>(task["state_changed_at"].clone()).is_ok());
 }
 
 async fn assert_waiting_request_appends(
@@ -770,7 +780,7 @@ async fn assert_session_work(server: &Server, agent: &Value, task: &Value) {
         json!({"task_id":task["task_id"]}),
     )
     .await;
-    let web = with_millis(
+    let web = without_marks(
         list_page(
             server,
             agent,

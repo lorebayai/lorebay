@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use crate::helpers::named_agent_id;
 use crate::helpers::{
     Server, assert_problem, authorize_for, call, call_error, create_space, list_page,
-    list_response, login, namespace_space_path, task_key, with_millis,
+    list_response, login, namespace_space_path, task_key, without_marks,
 };
 use crate::tasks::helpers::{self as tasks, SPACE, tasks_path};
 
@@ -339,7 +339,7 @@ pub(super) async fn assert_api_page(
         .map(|(key, value)| (key.as_str(), value.as_str()))
         .collect::<Vec<_>>();
     let path = format!("{}/tasks", namespace_space_path(server.space_id()));
-    let web = with_millis(list_page(server, agent, &path, &pairs).await);
+    let web = without_marks(list_page(server, agent, &path, &pairs).await);
     assert_eq!(
         (&page["items"], &page["next_cursor"]),
         (&web["items"], &web["next_cursor"])
@@ -384,7 +384,7 @@ async fn recover_own_task(server: &Server, person: &Value, agent: &Value, task: 
     assert_eq!(checkpoint["checkpoint"]["agent"]["id"], author_id);
     assert_eq!(checkpoint["title"], "Own second");
     assert_eq!(
-        with_millis(tasks::outline(server, person, &task_key(2)).await),
+        without_marks(tasks::outline(server, person, &task_key(2)).await),
         json!([checkpoint["checkpoint"]])
     );
 }

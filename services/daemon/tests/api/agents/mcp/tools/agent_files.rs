@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use crate::helpers::join_agent_in_space;
 use crate::helpers::{
     NEWEST_VERSION, Server, authorize_for, call, call_error, call_version, create_space, file_key,
-    initialize, login, mcp_call, task_key, upload_ok, with_millis,
+    initialize, login, mcp_call, task_key, upload_ok, without_marks,
 };
 use crate::tasks::helpers::{self as tasks, SPACE};
 
@@ -80,7 +80,7 @@ async fn call_upload_agent_file_starts_then_completes_and_lists_agent_file() {
         );
         assert_eq!(store["task_title"], version);
         assert!(store["key"].as_str().unwrap().starts_with("F-"));
-        assert!(store["expires_at"].as_i64().unwrap() > 0);
+        assert!(serde_json::from_value::<ApiTime>(store["expires_at"].clone()).is_ok());
         let before = read_task(&server, &agent, &task).await;
         assert_eq!(before["files"], json!([]));
         upload_ok(&server, &agent, &store, "The file").await;
@@ -98,7 +98,9 @@ async fn call_upload_agent_file_starts_then_completes_and_lists_agent_file() {
         assert_eq!(file["file_name"], "report.txt");
         assert_eq!(file["summary"], "password=[secret removed by Lorebay]");
         assert_eq!(file["size"], 8);
-        assert!(file["completed_at"].as_i64().unwrap() >= file["created_at"].as_i64().unwrap());
+        assert!(serde_json::from_value::<ApiTime>(file["created_at"].clone()).is_ok());
+        assert!(serde_json::from_value::<ApiTime>(file["completed_at"].clone()).is_ok());
+        assert!(file["completed_at"].as_str().unwrap() >= file["created_at"].as_str().unwrap());
         assert_completed(&server, &person, &agent, &task, (&file, true)).await;
         assert_store_id_part5_once(&server, &agent, &store, version).await;
         let inline = call_version(&server, &agent, "upload_file", json!({"task_id":task["task_id"],"name":"inline.txt","description":"password=secret12","text":format!("Bearer {}", "abcdefghijklmnop"),"content":"Clean inline file content","encoding":"utf-8","size":25}), version).await;
@@ -414,7 +416,7 @@ async fn call_get_agent_file_url_returns_address_that_serves_file() {
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(response.bytes().await.unwrap(), "Download bytes\0");
     }
-    let mut expected = with_millis(before.clone());
+    let mut expected = without_marks(before.clone());
     expected["agent_name"] = json!("alice's Research agent");
     expected["holder"] = json!("alice's Research agent");
     expected["state_changed_agent_name"] = json!("alice's Research agent");
@@ -507,7 +509,7 @@ async fn assert_completed(
     expected_obj.remove("task_id");
     expected_obj.remove("task_title");
 
-    assert_eq!(with_millis(fetched)["files"][0], expected);
+    assert_eq!(without_marks(fetched)["files"][0], expected);
     assert_eq!(read_task(server, agent, task).await["files"][0], expected);
 }
 
@@ -940,8 +942,8 @@ async fn assert_get_file_versions(
     assert_eq!(latest["versions"][0]["number"], 2);
     assert_eq!(latest["versions"][1]["number"], 1);
     assert_eq!(latest["versions"][1]["hash"], text_file["hash"]);
-    let created_at = ApiTime::from_millis(latest["completed_at"].as_i64().unwrap());
-    assert_eq!(latest["versions"][0]["created_at"], json!(created_at));
+    assert!(serde_json::from_value::<ApiTime>(latest["completed_at"].clone()).is_ok());
+    assert_eq!(latest["versions"][0]["created_at"], latest["completed_at"]);
     assert_version_downloads(server, viewer, text_file, raw_md).await;
 }
 
