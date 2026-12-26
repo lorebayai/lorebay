@@ -1282,7 +1282,7 @@ function ScopedTaskLive(
         label: t("web.outlines.live.resume"),
         href: undefined,
       }
-    : scene.notice
+    : scene.notice && scene.notice.kind !== "offline"
       ? {
           text: scene.notice.text,
           label:

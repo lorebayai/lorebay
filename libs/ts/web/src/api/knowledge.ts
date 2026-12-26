@@ -65,6 +65,7 @@ const knowledgeEntry = z.object({
   summary: z.string().nullable(),
   content: z.string().nullable(),
   provenance: knowledgeProvenance.nullable(),
+  removed: z.object({ by: named, at: time }).nullable().optional(),
 });
 
 const historyVersion = z.object({

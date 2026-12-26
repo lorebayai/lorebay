@@ -140,6 +140,12 @@ export function useTaskReview(
     if (checkRecovery !== undefined) setCheckRecovery(undefined);
     if (decidedNow) setDecidedNow(false);
     if (verdictState !== undefined) setVerdictState(undefined);
+  } else if (
+    verdictState?.conflict?.kind === "version_changed" &&
+    verdictState.conflict.fromVersion !== undefined &&
+    viewedVersion > verdictState.conflict.fromVersion
+  ) {
+    setVerdictState(undefined);
   }
   const verdictAttempt = useRef<
     { signature: string; key: string; uncertain: boolean } | undefined
@@ -521,7 +527,18 @@ export function useTaskReview(
       );
     },
     clearConflict: () => {
-      setVerdictState(undefined);
+      setVerdictState((prior) =>
+        prior?.conflict?.kind === "version_changed" &&
+        prior.conflict.fromVersion !== undefined &&
+        checkVersion <= prior.conflict.fromVersion
+          ? {
+              taskId: prior.taskId,
+              version: prior.version,
+              reviewRevision: prior.reviewRevision,
+              conflict: prior.conflict,
+            }
+          : undefined,
+      );
     },
   };
 }

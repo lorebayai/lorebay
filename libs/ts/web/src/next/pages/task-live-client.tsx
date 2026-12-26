@@ -348,8 +348,7 @@ export function TaskLiveClient({
           : [],
       )[0]
     : undefined;
-  const settledBy =
-    settled && decided(settled, t("web.tasks.taskPage.liveResolved"), t);
+  const settledBy = settled && decided(settled, t);
   const request =
     current ??
     held ??
@@ -357,7 +356,7 @@ export function TaskLiveClient({
     own[0] ??
     answerable[0];
   const holds = own.flatMap(
-    (entry) => waitingHoldEntry(task, entry, clock) ?? [],
+    (entry) => waitingHoldEntry(t, task, entry, clock) ?? [],
   );
   const decision = useTaskDecision(
     source,
@@ -458,7 +457,7 @@ export function TaskLiveClient({
   const shown = offline
     ? {
         ...live,
-        notice: { kind: "offline" as const, text: "Can’t update this page." },
+        notice: { kind: "offline" as const },
       }
     : live;
 
@@ -529,7 +528,13 @@ export function TaskLiveClient({
             ? {
                 id: request.id,
                 title: requestWording(request, t),
-                asker: requester(t, reader, request, { name: live.agent }).name,
+                asker: requester(
+                  t,
+                  reader,
+                  request,
+                  { name: live.agent },
+                  t("web.tasks.taskPage.formerMember"),
+                ).name,
                 outcome:
                   settledBy &&
                   formats(clock.locale, clock.timeZone).list(

@@ -23,15 +23,13 @@ import css from "./version-switcher.module.css";
 
 export function resultChoices(
   view: TaskView,
-  t?: Translate,
+  t: Translate,
 ): readonly ResultChoice[] {
   return (
     view.resultChoices ??
     view.resultVersions?.map((version) => ({
       key: `saved:${String(version)}`,
-      label: t
-        ? t("web.tasks.taskPage.versionLabel", { version })
-        : `Version ${String(version)}`,
+      label: t("web.tasks.taskPage.versionLabel", { version }),
       version,
       attempt: version,
       kind: "saved" as const,

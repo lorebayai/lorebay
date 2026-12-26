@@ -165,6 +165,7 @@ type EditorSession = {
   version: number;
   base: Draft;
   draft: Draft;
+  replacedRemoved?: { id: string; path?: string };
 };
 
 type BannerReceipt = {
@@ -230,6 +231,43 @@ function resolveFolderSegments(
     };
   }
   return { ok: true, segments };
+}
+
+const maxRecoveryPathAttempts = 10;
+
+function pathConflicts(path: string, taken: ReadonlySet<string>): boolean {
+  const key = path.toLowerCase();
+  if (taken.has(key)) return true;
+  const prefix = `${key}/`;
+  for (const existing of taken) {
+    if (existing.startsWith(prefix)) return true;
+  }
+  return false;
+}
+
+function hasAncestorConflict(
+  path: string,
+  taken: ReadonlySet<string>,
+): boolean {
+  const parts = path.toLowerCase().split("/").slice(0, -1);
+  let prefix = "";
+  for (const part of parts) {
+    prefix = prefix ? `${prefix}/${part}` : part;
+    if (taken.has(prefix)) return true;
+  }
+  return false;
+}
+
+function nextFreeEntryPath(
+  candidate: string,
+  taken: ReadonlySet<string>,
+): string {
+  if (!pathConflicts(candidate, taken)) return candidate;
+  let suffix = 2;
+  while (pathConflicts(`${candidate}-${String(suffix)}`, taken)) {
+    suffix += 1;
+  }
+  return `${candidate}-${String(suffix)}`;
 }
 
 function buildEntryPath(
@@ -421,6 +459,10 @@ function KnowledgeWorkspace({
   const [editor, setEditor] = useState<EditorSession>();
   const [dialog, setDialog] = useState<EntryDialog | undefined>(undefined);
   const [conflict, setConflict] = useState<KnowledgeConflict["conflict"]>();
+  const [removedEntry, setRemovedEntry] = useState<{
+    who?: string;
+    date?: string;
+  }>();
   const [pendingLocation, setPendingLocation] = useState<Location | undefined>(
     undefined,
   );
@@ -492,11 +534,12 @@ function KnowledgeWorkspace({
     }
     setEditor(undefined);
     setConflict(undefined);
+    setRemovedEntry(undefined);
     return false;
   });
 
   const attemptRef = useRef<
-    { marker: string; keys: Map<string, string> } | undefined
+    { marker: string; keys: Map<string, string>; keptPath?: string } | undefined
   >(undefined);
   const latestEditorRef = useRef(editor);
   useEffect(() => {
@@ -557,6 +600,7 @@ function KnowledgeWorkspace({
       rule: false,
     };
     setConflict(undefined);
+    setRemovedEntry(undefined);
     setDialog(undefined);
     setEditor({
       creating: true,
@@ -588,6 +632,7 @@ function KnowledgeWorkspace({
       rule: Boolean(resolved.entry.rule),
     };
     setConflict(undefined);
+    setRemovedEntry(undefined);
     setDialog(undefined);
     setEditor({
       creating: false,
@@ -616,6 +661,7 @@ function KnowledgeWorkspace({
     void leaveBackStep().then(() => {
       setEditor(undefined);
       setConflict(undefined);
+      setRemovedEntry(undefined);
       go();
     });
   }
@@ -655,6 +701,7 @@ function KnowledgeWorkspace({
       if (editor) {
         setEditor(undefined);
         setConflict(undefined);
+        setRemovedEntry(undefined);
         if (next.order !== undefined) setOrder(next.order);
         return;
       }
@@ -748,11 +795,13 @@ function KnowledgeWorkspace({
     contributor,
     restriction: impact.restriction,
     conflict: Boolean(conflict),
+    removed: Boolean(removedEntry),
     onClose: (dirty: boolean) => {
       if (dirty) setDialog("discard");
       else {
         setEditor(undefined);
         setConflict(undefined);
+        setRemovedEntry(undefined);
       }
     },
   };
@@ -944,6 +993,7 @@ function KnowledgeWorkspace({
             setEditor(undefined);
             setDialog(undefined);
             setConflict(undefined);
+            setRemovedEntry(undefined);
             attemptRef.current = undefined;
             if (nextLocation) navigateToLocation(nextLocation);
             return undefined;
@@ -1060,26 +1110,63 @@ function KnowledgeWorkspace({
               !hasDraftChanges(current.draft, expected.draft),
             );
 
+          const changed = draftChanges(submitted.draft, submitted.base);
+          const folderChanged = !submitted.creating && changed.folder;
+
+          const isKeptCreate = Boolean(
+            submitted.creating && submitted.replacedRemoved,
+          );
+          let builtPath = "";
+          let writePath = "";
+          const takenPaths = new Set(
+            isKeptCreate
+              ? allEntries.map((item) =>
+                  [...(item.canonicalPath ?? []), item.slug ?? item.id]
+                    .join("/")
+                    .toLowerCase(),
+                )
+              : [],
+          );
+          if (submitted.replacedRemoved?.path) {
+            takenPaths.add(submitted.replacedRemoved.path.toLowerCase());
+          }
+          if (submitted.creating) {
+            const built = buildEntryPath(t, submitted.draft);
+            if (!built.ok) {
+              return { kind: "refused", message: built.error };
+            }
+            builtPath = built.path;
+          }
+
           const marker = [
-            submitted.creating ? "create" : submitted.recordId,
+            submitted.creating
+              ? isKeptCreate
+                ? `create-kept:${submitted.replacedRemoved?.id ?? ""}`
+                : `create:${builtPath}`
+              : submitted.recordId,
             submitted.version,
             (submitted.draft.folderPath ?? [submitted.draft.folder]).join("/"),
             submitted.draft.name,
             submitted.draft.summary,
             submitted.draft.body,
           ].join("|");
-          const idempotencyKey = idempotencyKeyFor(marker);
-          const changed = draftChanges(submitted.draft, submitted.base);
-          const folderChanged = !submitted.creating && changed.folder;
-
-          let writePath = "";
-          if (submitted.creating) {
-            const built = buildEntryPath(t, submitted.draft);
-            if (!built.ok) {
-              return { kind: "refused", message: built.error };
-            }
-            writePath = built.path;
+          if (attemptRef.current?.marker !== marker) {
+            attemptRef.current = { marker, keys: new Map() };
           }
+          const attempt = attemptRef.current;
+          if (submitted.creating) {
+            if (isKeptCreate) {
+              writePath =
+                attempt.keptPath ?? nextFreeEntryPath(builtPath, takenPaths);
+              attempt.keptPath = writePath;
+            } else {
+              writePath = builtPath;
+            }
+          }
+          const idempotencyKey = idempotencyKeyFor(
+            marker,
+            isKeptCreate ? `path:${writePath}` : "key",
+          );
 
           let moveTo = "";
           if (folderChanged) {
@@ -1114,7 +1201,7 @@ function KnowledgeWorkspace({
             ...(changed.body ? { content: submitted.draft.body } : {}),
           };
 
-          const result = submitted.creating
+          let result = submitted.creating
             ? await writeEntryAction({
                 reader,
                 namespace: scene.namespaceId,
@@ -1149,6 +1236,41 @@ function KnowledgeWorkspace({
                   ...fieldEdits,
                   idempotencyKey,
                 });
+
+          if (
+            isKeptCreate &&
+            !result.ok &&
+            result.code === "knowledge.path_taken" &&
+            !hasAncestorConflict(writePath, takenPaths)
+          ) {
+            const refusedPaths = new Set(takenPaths);
+            for (
+              let tries = 1;
+              tries < maxRecoveryPathAttempts &&
+              !result.ok &&
+              result.code === "knowledge.path_taken";
+              tries += 1
+            ) {
+              if (!isSameSession(latestEditorRef.current, submitted)) {
+                return undefined;
+              }
+              refusedPaths.add(writePath.toLowerCase());
+              const nextPath = nextFreeEntryPath(builtPath, refusedPaths);
+              if (nextPath.toLowerCase() === writePath.toLowerCase()) break;
+              writePath = nextPath;
+              attempt.keptPath = writePath;
+              result = await writeEntryAction({
+                reader,
+                namespace: scene.namespaceId,
+                space: scene.spaceId,
+                path: writePath,
+                name: submitted.draft.name.trim(),
+                summary: submitted.draft.summary.trim(),
+                content: submitted.draft.body,
+                idempotencyKey: idempotencyKeyFor(marker, `path:${writePath}`),
+              });
+            }
+          }
 
           setReceipt((shown) => (shown?.refusal ? undefined : shown));
 
@@ -1202,6 +1324,19 @@ function KnowledgeWorkspace({
             return undefined;
           }
 
+          if (result.value.kind === "removed") {
+            const current = latestEditorRef.current;
+            if (!isSameSession(current, submitted)) return undefined;
+            setDialog(undefined);
+            setConflict(undefined);
+            setRemovedEntry({
+              who: result.value.who,
+              date: result.value.date,
+            });
+            router.refresh();
+            return undefined;
+          }
+
           if (result.value.kind === "conflict") {
             const current = latestEditorRef.current;
             if (!isSameSession(current, submitted)) return undefined;
@@ -1222,6 +1357,7 @@ function KnowledgeWorkspace({
               setEditor(undefined);
               setDialog(undefined);
               setConflict(undefined);
+              setRemovedEntry(undefined);
             }
             applyProposedReceipt(
               result.value,
@@ -1253,6 +1389,7 @@ function KnowledgeWorkspace({
                   : active,
               );
               setConflict(undefined);
+              setRemovedEntry(undefined);
               setReceipt({
                 id: ++receiptSeq,
                 targetPath: receiptPathKey(currentUrlPath),
@@ -1273,6 +1410,7 @@ function KnowledgeWorkspace({
           setEditor(undefined);
           setDialog(undefined);
           setConflict(undefined);
+          setRemovedEntry(undefined);
           navigateToEntryTarget(result.value.path, result.value.removed);
           return undefined;
         }}
@@ -1730,10 +1868,12 @@ function KnowledgeWorkspace({
                 draft={editor.draft}
                 // A stale tree holds this entry at its old folder, taking that path.
                 entries={availableEntries.filter(
-                  ({ id }) => id !== editor.recordId,
+                  ({ id }) =>
+                    id !== editor.recordId && id !== editor.replacedRemoved?.id,
                 )}
                 folders={folderOptions}
                 creating={editor.creating}
+                contributor={contributor}
                 canSetReviewDate={false}
                 canMarkRule={false}
                 impact={impact}
@@ -1761,6 +1901,34 @@ function KnowledgeWorkspace({
                   );
                   setConflict(undefined);
                 }}
+                removed={removedEntry}
+                onKeepAsNew={() => {
+                  setEditor((current) => {
+                    if (!current) return current;
+                    const base: Draft = {
+                      folder: current.draft.folder,
+                      folderPath: current.draft.folderPath,
+                      name: "",
+                      summary: "",
+                      body: "",
+                      rule: false,
+                    };
+                    return {
+                      creating: true,
+                      recordId: "new",
+                      version: 1,
+                      base,
+                      draft: { ...current.draft, rule: false },
+                      replacedRemoved: {
+                        id: current.recordId,
+                        path: current.base.path,
+                      },
+                    };
+                  });
+                  setConflict(undefined);
+                  setRemovedEntry(undefined);
+                  attemptRef.current = undefined;
+                }}
                 onUpdate={(draft) => {
                   setEditor((current) =>
                     current ? { ...current, draft } : current,
@@ -1787,6 +1955,7 @@ function KnowledgeWorkspace({
                   ) {
                     setEditor(undefined);
                     setConflict(undefined);
+                    setRemovedEntry(undefined);
                     return;
                   }
                   setDialog(nextDialog);

@@ -2747,6 +2747,7 @@ function KnowledgeRecordStory({
                     entryHref={entryHref}
                     entryLinks={entryLinks}
                     actions={<EntryEditorActions {...editorActions} />}
+                    contributor={editorActions.contributor}
                     overlay={phone ? confirmationPresence : undefined}
                     onBack={() => {
                       editorActions.onClose(hasDraftChanges(draft, base));

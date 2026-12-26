@@ -841,7 +841,7 @@ export function requester(
     requester_agent_name: name,
   }: Pick<TaskRequestDetail, "asker" | "requester_agent_name">,
   agent: { name: string; bareName?: string; harness?: string },
-  formerMember = "Former member",
+  formerMember: string,
 ): { name: string; bareName?: string; harness?: string } {
   if (asker?.kind === "person") return { name: asker.name ?? formerMember };
   return name
@@ -1010,11 +1010,12 @@ export interface InitialHold {
 }
 
 export function waitingHoldEntry(
+  t: Translate,
   task: TaskDetail,
   request: TaskRequestDetail | undefined,
   clock: TaskClock,
 ): InitialHold | null {
-  const answer = waitingHoldAnswer(task, request, clock);
+  const answer = waitingHoldAnswer(t, task, request, clock);
   if (!answer || !request?.hold || request.hold.kind !== "pick") return null;
   if (request.hold.state !== "held") return null;
   const remainingMs = Math.max(
@@ -1029,6 +1030,7 @@ export function waitingHoldEntry(
 }
 
 export function waitingHoldAnswer(
+  t: Translate,
   task: TaskDetail,
   request: TaskRequestDetail | undefined,
   clock: TaskClock,
@@ -1048,7 +1050,7 @@ export function waitingHoldAnswer(
     words: request.hold.option.label,
     date: day(request.hold.server_time, clock),
     due: clock.now + remaining,
-    channel: "on the web",
+    channel: t("web.tasks.taskPage.onTheWeb"),
   };
 }
 

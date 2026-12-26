@@ -28,6 +28,10 @@ pub struct SetupLinkSpaceOffer {
     #[builder(default = None)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub given_by: Option<Uuid>,
+    /// Caps an Open space's joining role before the person's cap applies. A named giver forbids it.
+    #[builder(default = None)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ceiling: Option<SpaceRole>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, TypedBuilder)]
@@ -69,6 +73,36 @@ pub async fn are_tenant_spaces(
     Ok(offers
         .iter()
         .all(|offer| spaces.contains_key(&offer.space_id)))
+}
+
+/// Keeps offers in their stored order, including archived spaces and former givers.
+/// Deleted tenants have no offers. Deleted or foreign spaces and offers whose giver has no
+/// identity in the tenant are omitted.
+pub async fn stored_setup_link_offers(
+    tx: &DatabaseTransaction,
+    tenant: Uuid,
+    offers: &[SetupLinkSpaceOffer],
+) -> Result<Vec<SetupLinkSpaceOffer>, DbErr> {
+    let spaces = tenant_spaces(tx, tenant, offers).await?;
+    let in_tenant = offers
+        .iter()
+        .filter(|offer| spaces.contains_key(&offer.space_id));
+    let giver_ids: Vec<_> = in_tenant
+        .clone()
+        .filter_map(|offer| offer.given_by.map(|id| id.to_string()))
+        .collect();
+    let givers: HashSet<_> = PersonRepository::builder()
+        .connection(tx)
+        .build()
+        .by_ids(&tenant.to_string(), &giver_ids)
+        .await?
+        .into_iter()
+        .map(|person| person.id)
+        .collect();
+    Ok(in_tenant
+        .filter(|offer| offer.given_by.is_none_or(|giver| givers.contains(&giver)))
+        .copied()
+        .collect())
 }
 
 /// The offered spaces an acceptance would add now, in the link's order.
@@ -304,12 +338,13 @@ impl Offered {
             .lapsed
             .get(&space.id)
             .is_some_and(|row| row.removed_cause.as_deref() == Some("lead_removed"));
-        // A default offer, one with no giver, takes the space's joining role, not the offer's.
         let Some(giver) = offer.given_by else {
             let open =
                 stored_visibility(space.visibility.as_deref())? == Some(SpaceVisibility::Open);
             return Ok((open && !removed_by_lead)
-                .then(|| stored_joining_role(&space.joining_role))
+                .then(|| {
+                    stored_joining_role(&space.joining_role).map(|role| role.capped(offer.ceiling))
+                })
                 .transpose()?);
         };
         let held = self
@@ -364,17 +399,12 @@ async fn tenant_spaces(
     tenant: Uuid,
     offers: &[SetupLinkSpaceOffer],
 ) -> Result<HashMap<Uuid, space::Model>, DbErr> {
-    let ids = space_ids(offers).iter().map(Uuid::to_string).collect();
     let spaces = SpaceRepository::builder()
         .connection(tx)
         .build()
-        .live_by_ids(ids)
+        .live_by_ids_in_tenant(tenant, space_ids(offers))
         .await?;
-    Ok(spaces
-        .into_iter()
-        .filter(|space| space.tenant_id == tenant)
-        .map(|space| (space.id, space))
-        .collect())
+    Ok(spaces.into_iter().map(|space| (space.id, space)).collect())
 }
 
 /// Adds or restores the person's membership, or answers false where the server's entitlements refuse.

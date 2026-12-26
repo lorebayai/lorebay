@@ -1,7 +1,12 @@
 "use client";
 
 import { useTranslations } from "#translator";
+import type { Translate } from "@lorebay/ui/messages";
 import { createContext, useContext, type ReactNode } from "react";
+
+export function settingsFallbackTitle(t: Translate): string {
+  return t("web.shell.pageNames.settings");
+}
 import { isRouteId, matchRoute, routes, type RouteId } from "../routes";
 import { currentSettingsItem } from "../routes/settings";
 import type { NavEntry } from "../slots";
