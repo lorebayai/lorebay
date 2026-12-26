@@ -3,7 +3,7 @@
 import { host } from "@host";
 import { cookies } from "next/headers";
 import { redirect, RedirectType, unstable_rethrow } from "next/navigation";
-import { getTranslations } from "next-intl/server";
+import { getLocale } from "next-intl/server";
 import { z } from "zod";
 
 import { routePath } from "../../routes";
@@ -24,6 +24,7 @@ import {
 import {
   hostedPassword,
   newPasswordInput,
+  validation,
 } from "../../views/account/accounts/sign-up/account-validation";
 import {
   authAccess,
@@ -177,16 +178,18 @@ async function openRecoveryLink(
 }
 
 async function passwordPair(form: FormData, mode: "run" | "hosted") {
-  const t = await getTranslations();
+  const password =
+    mode === "run"
+      ? newPasswordInput
+      : hostedPassword(host.passwordRule?.(await getLocale()));
   return z
     .object({
-      password:
-        mode === "run" ? newPasswordInput : hostedPassword(host.passwordRule),
+      password,
       confirm: z.string(),
     })
     .refine(({ password, confirm }) => password === confirm, {
       path: ["confirm"],
-      error: t("web.account.newPassword.mismatch"),
+      error: validation.passwordMismatch,
     })
     .safeParse({
       password: formText(form, "password") ?? "",
@@ -225,10 +228,10 @@ async function savePassword(
     result.code === "unavailable" ||
     result.code === "idempotency.in_progress"
   ) {
-    const t = await getTranslations();
     return {
       ...result,
-      detail: t("web.account.newPassword.unconfirmed"),
+      detail: undefined,
+      messageKey: "web.account.newPassword.unconfirmed",
       key,
     };
   }

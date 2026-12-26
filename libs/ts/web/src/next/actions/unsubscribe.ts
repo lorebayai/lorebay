@@ -1,20 +1,21 @@
 "use server";
 
 import { isReleased } from "../../capabilities";
+import type { WebMessageKey } from "../../messages";
 import { readReleasedSurfaces } from "../../server/discovery";
 import { unsubscribe, unsubscribeToken } from "../../server/unsubscribe";
 import { WebApiError } from "../../server/caller";
 
 export type UnsubscribeState =
   | { screen: "kept" | "off" | "invalid" }
-  | { screen: "confirm" | "kept"; detail: string };
+  | { screen: "confirm" | "kept"; messageKey: WebMessageKey };
 
 export async function keepEmailSettings(): Promise<UnsubscribeState> {
   return (await canUseUnsubscribe())
     ? { screen: "kept" }
     : {
         screen: "confirm",
-        detail: "Lorebay couldn't load this page. Try again.",
+        messageKey: "web.account.unsubscribe.loadFailed",
       };
 }
 
@@ -22,9 +23,9 @@ export async function unsubscribeAction(
   token: string,
   screen: "confirm" | "kept",
 ): Promise<UnsubscribeState> {
-  const unavailable = {
+  const unavailable: UnsubscribeState = {
     screen,
-    detail: "Lorebay couldn't change your email settings. Try again.",
+    messageKey: "web.account.unsubscribe.changeFailed",
   };
   if (!unsubscribeToken.safeParse(token).success) return { screen: "invalid" };
 

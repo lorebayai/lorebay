@@ -5,6 +5,8 @@ import { host } from "@host";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 
+import { z } from "zod";
+
 import {
   changePassword,
   createConfirmLink,
@@ -19,7 +21,10 @@ import { call, callWithStatus, WebApiError } from "../../server/caller";
 import { readDiscovery, readReleasedSurfaces } from "../../server/discovery";
 import { endSessionOnRefusal, requireViewer } from "../../server/session";
 import { setupLinkOffer } from "../../server/setup-link";
-import { newPasswordInput } from "../../views/account/accounts/sign-up/account-validation";
+import {
+  newPasswordInput,
+  validation,
+} from "../../views/account/accounts/sign-up/account-validation";
 import type { SetupLinkOffer } from "../../views/account/accounts/setup-link/setup-link-view";
 import {
   authAccess,
@@ -39,6 +44,13 @@ import {
 } from "../auth/setup-link-submission";
 import { signOutAction } from "./shell";
 
+const hostedRequiredPassword = z
+  .string()
+  .min(1, validation.passwordMissing)
+  .refine((value) => value.trim() !== "", validation.passwordMissing);
+
+const alreadyInValues = z.object({ name: z.string(), org: z.string() });
+
 export async function setupPasswordAction(
   code: string,
   _previous: AuthState<AuthFlow> | null,
@@ -54,7 +66,7 @@ export async function setupPasswordAction(
   const { capabilities } = discovery;
   const password =
     capabilities.flow_modes.recovery === "hosted"
-      ? opaqueCode
+      ? hostedRequiredPassword
       : newPasswordInput;
   const input = changePassword.input
     .extend({ code: opaqueCode, password })
@@ -91,7 +103,13 @@ export type OfferDraft = {
 };
 
 export type AcceptSetupLinkResult = AuthState<
-  { message: string; organization: string; href: string },
+  {
+    message: string;
+    messageCode?: string;
+    messageValues?: { name: string; org: string };
+    organization: string;
+    href: string;
+  },
   OfferDraft
 > & { attempt?: AcceptAttempt };
 export type AcceptSetupLink = (
@@ -258,7 +276,7 @@ async function acceptSetupLinkAction(
       draft: await continueOffer(context, draft),
     };
   const input = acceptSetupLink.input.safeParse({
-    namespace: link.tenant.slug,
+    namespace: link.tenant.id,
     setup_link: link.id,
     revision,
     code: link.acceptance === "without_code" ? undefined : code,
@@ -290,10 +308,18 @@ async function acceptSetupLinkAction(
     };
   }
   if (result.status === 201) redirect(href);
+  const parsedValues =
+    result.answer.message_code === "person.already_in"
+      ? alreadyInValues.safeParse(result.answer.message_values)
+      : undefined;
   return {
     ok: true,
     value: {
       message: result.answer.message,
+      ...(parsedValues?.success && {
+        messageCode: "person.already_in",
+        messageValues: parsedValues.data,
+      }),
       organization: link.tenant.name,
       href,
     },

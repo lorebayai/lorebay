@@ -19,8 +19,8 @@ import { readAccountDiscovery } from "../../server/discovery";
 import { gate } from "../../server/gate";
 import {
   emailInput,
-  passwordRule,
   signUpInput,
+  validation,
 } from "../../views/account/accounts/sign-up/account-validation";
 import {
   formFields,
@@ -52,20 +52,24 @@ export type SignUpResult = AuthState<AuthFlow | undefined, Draft> & {
 const timeZone = z
   .string()
   .trim()
-  .refine(isTimeZone, "Enter a time zone like Europe/Berlin or UTC.");
+  .refine(isTimeZone, validation.timeZoneInvalid);
 
 const identity = signUpInput.extend({
   password: z.string().superRefine((value, context) => {
     const length = Array.from(value.normalize("NFKC")).length;
     if (length < 12)
-      context.addIssue({ code: "custom", message: passwordRule });
+      context.addIssue({
+        code: "custom",
+        message: validation.passwordRule,
+        params: { isRule: true },
+      });
     if (length > 128)
       context.addIssue({
         code: "custom",
-        message: "Use at most 128 characters.",
+        message: validation.passwordTooLong,
       });
   }),
-  username: z.string().trim().min(1, "Enter a username."),
+  username: z.string().trim().min(1, validation.usernameMissing),
   timeZone,
 });
 
@@ -228,6 +232,7 @@ export async function signUpAction(
       ok: false,
       code: "unavailable",
       detail: unsupportedRefusal.sentence,
+      messageKey: unsupportedRefusal.messageKey,
       ...retry,
     };
 

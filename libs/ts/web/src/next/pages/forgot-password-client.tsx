@@ -18,6 +18,7 @@ import {
   refusalNotice,
   refusalOutdated,
   useEntryDraft,
+  useFieldWords,
 } from "../auth/auth-forms";
 import { BotCheck, type BotCheckConfig } from "../auth/bot-check";
 import type { ChallengeDelivery } from "../auth/challenge-document";
@@ -41,6 +42,7 @@ export function ForgotPasswordClient({
 }) {
   const resendForm = useId();
   const { result, formAction, pending, onSubmit } = useAuthSubmission(action);
+  const errors = useFieldWords(result?.fields);
   const value = result?.ok ? result.value : undefined;
   const [entryEmail, setEntryEmail] = useState<string>();
   const email = result?.draft?.email;
@@ -110,7 +112,8 @@ export function ForgotPasswordClient({
         <ForgotPasswordView
           key={entryEmail}
           entry={{ ...entry, email: email ?? entryEmail }}
-          error={result?.fields?.email}
+          error={errors?.email}
+          focusKey={result}
           busy={pending}
           notice={refusalNotice(result, outdated)}
           signInHref={signInHref}

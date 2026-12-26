@@ -39,6 +39,10 @@ import {
   endSessionOnRefusal,
 } from "../../server/session";
 import type { ActionResult } from "../../shell/action-result";
+import {
+  fieldRefusal,
+  type FieldRefusal,
+} from "../../views/account/accounts/sign-up/account-validation";
 
 export const nonempty = z.string().trim().min(1);
 export const opaqueCode = z
@@ -57,7 +61,7 @@ export type AuthState<
   Draft = undefined,
 > = ActionResult<Value> & {
   draft?: Draft;
-  fields?: Readonly<Record<string, string>>;
+  fields?: Readonly<Record<string, FieldRefusal>>;
   suggestion?: string;
   retryAt?: string;
 };
@@ -106,11 +110,22 @@ export function formFields(form: FormData, names: readonly string[]) {
 }
 
 export function validationFailure(error: z.ZodError): AuthState<never, never> {
-  const fields: Record<string, string> = {};
+  const fields: Record<string, FieldRefusal> = {};
   for (const issue of error.issues) {
     const name = issue.path[0];
-    if (typeof name === "string")
-      fields[name === "time_zone" ? "timeZone" : name] ??= issue.message;
+    if (typeof name === "string") {
+      const isRule =
+        issue.code === "custom" &&
+        "params" in issue &&
+        typeof issue.params === "object" &&
+        issue.params !== null &&
+        "isRule" in issue.params &&
+        issue.params.isRule === true;
+      fields[name === "time_zone" ? "timeZone" : name] ??= fieldRefusal(
+        issue.message,
+        isRule,
+      );
+    }
   }
   return { ok: false, code: "validation.failed", fields };
 }
@@ -372,6 +387,7 @@ export async function resendConfirmationEmail(
           ok: false,
           code: answer.code,
           detail: answer.sentence,
+          ...(answer.messageKey && { messageKey: answer.messageKey }),
           retryAt: answer.retryAt,
         };
   } catch (error) {
@@ -413,10 +429,13 @@ export async function localAuthAction(
         ok: false,
         code: result.code,
         detail: result.sentence,
+        ...(result.messageKey && { messageKey: result.messageKey }),
         fields: result.field
           ? {
               [result.field === "time_zone" ? "timeZone" : result.field]:
-                result.sentence,
+                result.messageKey
+                  ? { messageKey: result.messageKey }
+                  : { detail: result.sentence },
             }
           : undefined,
         suggestion: result.suggestion,

@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   useCallback,
   useEffect,
@@ -318,12 +319,13 @@ export function BotCheck({
           />
         ))}
       <noscript>
-        <AccountAlert
-          notice={{
-            message: "Turn on JavaScript to complete the security check.",
-          }}
-        />
+        <NoScriptCheckAlert />
       </noscript>
     </>
   );
+}
+
+function NoScriptCheckAlert() {
+  const t = useTranslations();
+  return <AccountAlert notice={{ message: t("web.account.botCheck.noScript") }} />;
 }
