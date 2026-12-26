@@ -26,6 +26,7 @@ import { Tile } from "../../../primitives/tile";
 import { cx } from "../../../styles/cx";
 import { HarnessLogo } from "../../agents/harness-logo";
 import type { ActorIdentity } from "../../shared/actor-mark";
+import { personInitials } from "../../shared/person-initials";
 import { StatusLabel } from "../../shared/status-label";
 import styles from "./asked-by-you.module.css";
 
@@ -135,10 +136,6 @@ function firstName(name: string) {
   return name.trim().split(/\s+/u)[0];
 }
 
-function initial(name: string) {
-  return (Array.from(name.trim())[0] ?? "").toUpperCase();
-}
-
 function summarize(records: readonly AskedByYouRecord[], format: Formats) {
   const counts = verbCounts();
   const groups = new Map<string, Recipient>();
@@ -183,7 +180,9 @@ function PersonFace({ person }: { person: Person }) {
       variant={person.state === "removed" ? "pale" : undefined}
     >
       {person.src && !person.state && <AvatarImage src={person.src} alt="" />}
-      <AvatarFallback>{person.initials ?? initial(person.name)}</AvatarFallback>
+      <AvatarFallback>
+        {(person.initials ?? personInitials(person.name, 1)).toUpperCase()}
+      </AvatarFallback>
     </Avatar>
   );
 }
@@ -218,7 +217,7 @@ function RequestRow({ record }: { record: AskedByYouRecord }) {
         <Tile
           aria-hidden="true"
           size="sm"
-          letter={asker.letter ?? initial(asker.name)}
+          letter={asker.letter ?? personInitials(asker.name, 1)}
           tone={asker.tone}
         />
       ) : (

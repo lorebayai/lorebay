@@ -3,6 +3,7 @@ import type { Translate } from "../../../../messages";
 import { useFormats } from "../../../format";
 import { Avatar, AvatarFallback } from "@lorebay/ui/avatar";
 import { HarnessLogo } from "@lorebay/ui/harness-logo";
+import { personInitials } from "@lorebay/ui/person-initials";
 import { Tile } from "@lorebay/ui/tile";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@lorebay/ui/tooltip";
 import {
@@ -95,7 +96,7 @@ function Contributors({ people }: { people: readonly HomeContributor[] }) {
         ) : (
           <Avatar key={name} className={css.contributor} aria-hidden="true">
             <AvatarFallback>
-              {record.initial ?? Array.from(name)[0]}
+              {(record.initial ?? personInitials(name, 1)).toUpperCase()}
             </AvatarFallback>
           </Avatar>
         );

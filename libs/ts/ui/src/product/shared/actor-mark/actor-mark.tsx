@@ -43,10 +43,6 @@ export type ActorMarkProps = SpanProps & {
   viewer?: boolean;
 };
 
-function initial(name: string) {
-  return (Array.from(name.trim())[0] ?? "").toUpperCase();
-}
-
 function PersonFace({
   actor,
   size,
@@ -211,7 +207,7 @@ export function ActorStack({
                 actor.kind === "agent" ? (
                   <Tile
                     key={actor.id}
-                    letter={actor.letter ?? initial(actor.name)}
+                    letter={actor.letter ?? personInitials(actor.name, 1)}
                     tone={actor.tone}
                   />
                 ) : (

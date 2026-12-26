@@ -48,6 +48,7 @@ import { IconButton } from "../../../primitives/icon-button";
 import { Tile, type TileProps } from "../../../primitives/tile";
 import { cx } from "../../../styles/cx";
 import { AgentMark } from "../../shared/agent-mark";
+import { personInitials } from "../../shared/person-initials";
 import styles from "./entity-picker.module.css";
 
 type Option = {
@@ -116,10 +117,6 @@ function renderOnServer() {
   return false;
 }
 
-function initial(name: string) {
-  return (Array.from(name.trim())[0] ?? "").toUpperCase();
-}
-
 function Face({
   option,
   compact = false,
@@ -128,13 +125,19 @@ function Face({
   compact?: boolean;
 }) {
   if (option.kind === "agent") {
-    return <Tile letter={initial(option.name)} tone={option.tone} size="xs" />;
+    return (
+      <Tile
+        letter={personInitials(option.name, 1)}
+        tone={option.tone}
+        size="xs"
+      />
+    );
   }
 
   return (
     <Avatar size={compact ? "xs" : "sm"} aria-hidden="true">
       {option.imageSrc && <AvatarImage src={option.imageSrc} alt="" />}
-      <AvatarFallback>{initial(option.name)}</AvatarFallback>
+      <AvatarFallback>{personInitials(option.name, 1)}</AvatarFallback>
     </Avatar>
   );
 }
