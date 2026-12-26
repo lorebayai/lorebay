@@ -185,6 +185,7 @@ export function useSpaceMenu({
             view={joinView}
             tools={tools}
             tool={tools.find(({ id }) => id === toolId)}
+            connectedToolCode={connected ? "claude-code" : undefined}
             connectedTool={connected ? "Claude Code" : undefined}
             connection={shown ? "shown" : connected ? "connected" : "ready"}
             onTargetChange={() => undefined}

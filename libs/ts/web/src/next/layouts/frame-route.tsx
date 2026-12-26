@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { hasBasePath } from "next/dist/client/has-base-path";
 import { removeBasePath } from "next/dist/client/remove-base-path";
 import {
@@ -264,6 +265,7 @@ export default function FrameRoute({
   children: ReactNode;
   panel?: ReactNode;
 }) {
+  const t = useTranslations();
   const pages = useMemo(
     () => createPageRoutes(frame.hostPages, frame.pageNames),
     [frame.hostPages, frame.pageNames],
@@ -1111,7 +1113,7 @@ export default function FrameRoute({
     pageKey: `${namespaceId}:${path}`,
     filteredPageSearch: targets !== undefined && targets.length > 0,
     searchGroups: targets
-      ? [{ id: "pages", label: "Pages", items: targets }]
+      ? [{ id: "pages", label: t("web.shell.frame.pages"), items: targets }]
       : searchesRecords
         ? []
         : undefined,

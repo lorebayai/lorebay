@@ -1806,30 +1806,41 @@ export function InboxClient({
   const history =
     focusedRow &&
     [
-      ...focusedRow.hand_offs.map((entry) => ({
-        at: entry.at,
-        label:
-          entry.kind === "hand_off"
-            ? t("web.catchUp.inbox.handedOff")
-            : entry.kind === "reassigned"
-              ? t("web.catchUp.inbox.reassigned")
-              : t("web.catchUp.inbox.passedOn"),
-        actor: entry.by?.name,
-        text: [
-          [entry.from?.name, entry.to?.name].filter(Boolean).join(" → "),
+      ...focusedRow.hand_offs.map((entry) => {
+        const reason =
           entry.reason && Object.hasOwn(handOffReasonKeys, entry.reason)
             ? t(
                 handOffReasonKeys[
                   entry.reason as keyof typeof handOffReasonKeys
                 ],
               )
-            : entry.reason,
-        ]
-          .filter(Boolean)
-          .join(" · "),
-        channel: undefined,
-        target: entry.not_me,
-      })),
+            : entry.reason;
+        const from = entry.from?.name;
+        const to = entry.to?.name;
+        const text =
+          from && to && reason
+            ? t("web.catchUp.inbox.handOffChangeReason", { from, to, reason })
+            : from && to
+              ? t("web.catchUp.inbox.handOffChange", { from, to })
+              : from && reason
+                ? t("web.catchUp.inbox.handOffFromReason", { from, reason })
+                : to && reason
+                  ? t("web.catchUp.inbox.handOffToReason", { to, reason })
+                  : ([from, to, reason].find(Boolean) ?? "");
+        return {
+          at: entry.at,
+          label:
+            entry.kind === "hand_off"
+              ? t("web.catchUp.inbox.handedOff")
+              : entry.kind === "reassigned"
+                ? t("web.catchUp.inbox.reassigned")
+                : t("web.catchUp.inbox.passedOn"),
+          actor: entry.by?.name,
+          text,
+          channel: undefined,
+          target: entry.not_me,
+        };
+      }),
       ...(focusedRow.acknowledged
         ? [
             {

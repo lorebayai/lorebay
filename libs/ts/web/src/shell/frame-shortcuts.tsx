@@ -42,13 +42,13 @@ export function FrameShortcuts({
       <DialogBackdrop />
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Help and shortcuts</DialogTitle>
-          <DialogClose aria-label="Close shortcuts" />
+          <DialogTitle>{t("web.shell.account.help")}</DialogTitle>
+          <DialogClose aria-label={t("web.shell.shortcuts.close")} />
         </DialogHeader>
         {onSingleKeys && (
           <>
             <SwitchRow
-              label="Single-key shortcuts"
+              label={t("web.shell.shortcuts.singleKeys")}
               switchProps={{
                 checked: singleKeys,
                 onCheckedChange: onSingleKeys,
@@ -56,7 +56,7 @@ export function FrameShortcuts({
             />
             {refused && (
               <Notice className={css.refused} tone="warning" role="status">
-                Couldn’t save Single-key shortcuts. Try again.
+                {t("web.shell.shortcuts.refused")}
               </Notice>
             )}
           </>

@@ -22,6 +22,7 @@ type FrameSample = Omit<
   Required<Pick<AppFrameProps, "searchGroups">>;
 
 const namespace = {
+  id: "ns-rowanfield",
   name: world.org.name,
   initial: world.org.initial,
   href: routePath("namespace", { namespace: world.org.slug }),
