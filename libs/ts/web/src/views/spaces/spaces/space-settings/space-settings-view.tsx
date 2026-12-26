@@ -576,6 +576,12 @@ function Editor({
   } = edit;
   const busy = pending || locked;
   const [value, setValue] = useState(field.initial);
+  const [dirty, setDirty] = useState(false);
+  const [prevInitial, setPrevInitial] = useState(field.initial);
+  if (field.initial !== prevInitial) {
+    setPrevInitial(field.initial);
+    if (!dirty) setValue(field.initial);
+  }
   const [error, setError] = useState(edit.error);
   const [prevEditError, setPrevEditError] = useState(edit.error);
   if (edit.error !== prevEditError) {
@@ -602,6 +608,7 @@ function Editor({
           disabled={busy}
           onChange={(event) => {
             setValue(event.currentTarget.value);
+            setDirty(true);
             setError(undefined);
           }}
         />
@@ -621,6 +628,7 @@ function Editor({
           disabled={busy}
           onValueChange={(next) => {
             setValue(next ?? "");
+            setDirty(true);
             setError(undefined);
           }}
         >
@@ -746,7 +754,7 @@ function editorKey(id: string, { field }: NonNullable<SpaceSetting["edit"]>) {
             viewStateKey(value, Boolean(disabled)),
           ),
         );
-  return viewStateKey(id, field.kind, field.initial, constraints);
+  return viewStateKey(id, field.kind, constraints);
 }
 
 function Section({

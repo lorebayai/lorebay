@@ -165,6 +165,7 @@ export interface JoinFlowProps extends JoinCardProps {
   onViewChange: (view: "prompt" | "connect") => void;
   server: string;
   ownServer?: boolean;
+  switching?: boolean;
   onServerChange: (server: string) => void;
   onClose: () => void;
   lifecycle?: OverlayLifecycle;
@@ -1290,6 +1291,7 @@ export function JoinFlow(props: JoinFlowProps) {
     lifecycle,
   } = props;
   const connectView = view === "connect";
+  const busy = offline || Boolean(props.switching);
   // A person already connected gets the prompt until they pick a tool.
   const connectedPrompt = !connectView && !tool && props.connected;
   const linked = tools.find(({ label }) => label === props.connectedTool);
@@ -1310,12 +1312,13 @@ export function JoinFlow(props: JoinFlowProps) {
           <>
             <ConnectedBlock
               {...props}
+              offline={busy}
               label={props.connectedTool}
               messageTool={linked?.kind === "message" ? linked.id : undefined}
             />
             <ConnectAnother
               phone={phone}
-              offline={offline}
+              offline={busy}
               onClick={() => {
                 onToolChange();
                 onViewChange("connect");
@@ -1325,8 +1328,10 @@ export function JoinFlow(props: JoinFlowProps) {
         ) : (
           <>
             {!tool && <SpacePicker {...props} />}
-            <ToolList {...props} />
-            {tool && <ToolPanel key={tool.id} {...props} tool={tool} />}
+            <ToolList {...props} offline={busy} />
+            {tool && (
+              <ToolPanel key={tool.id} {...props} offline={busy} tool={tool} />
+            )}
           </>
         )}
         {connectView && (

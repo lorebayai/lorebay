@@ -27,6 +27,7 @@ import LinkNoticePage from "./link-notice";
 import {
   agentsQuery,
   apiInput,
+  defaultJoinSpace,
   toSearch,
   type AgentMemberSpace,
   type AgentsSearch,
@@ -50,15 +51,7 @@ async function readJoinControl(
   memberSpaces: readonly AgentMemberSpace[],
   connectSpaceId: AgentsSearch["connect"],
 ) {
-  const writable = memberSpaces.filter(({ role }) => role !== "viewer");
-  // The API writes every time in one UTC form, so the text sorts by time.
-  const [joinedLast] = writable.toSorted((one, other) =>
-    (other.joined_at ?? "").localeCompare(one.joined_at ?? ""),
-  );
-  const presetSpace =
-    writable.find(({ id }) => id === connectSpaceId) ??
-    joinedLast ??
-    memberSpaces[0];
+  const presetSpace = defaultJoinSpace(memberSpaces, connectSpaceId);
   if (!presetSpace) return undefined;
   return readInitialJoin(address, namespace, presetSpace.id);
 }

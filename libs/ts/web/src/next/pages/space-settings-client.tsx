@@ -402,9 +402,6 @@ export function SpaceSettingsClient({
     latestPromptRef.current = currentPrompt;
   }, [currentPrompt]);
   const connectChoiceSeqRef = useRef(0);
-  useEffect(() => {
-    connectChoiceSeqRef.current += 1;
-  }, [initialJoinPrompt]);
 
   const [edit, setEdit] = useState<string | undefined>();
   const [editError, setEditError] = useState<string | undefined>();
@@ -646,7 +643,6 @@ export function SpaceSettingsClient({
   }
 
   function applyConnectAnswer(next: JoinPromptAnswer) {
-    connectChoiceSeqRef.current += 1;
     latestPromptRef.current = next.prompt;
     setJoinPrompt(
       (current) =>
@@ -698,7 +694,6 @@ export function SpaceSettingsClient({
 
   async function showMessage(tool: MessageToolId) {
     if (inFlightRef.current) return;
-    connectChoiceSeqRef.current += 1;
     inFlightRef.current = true;
     setRefusal(undefined);
     try {

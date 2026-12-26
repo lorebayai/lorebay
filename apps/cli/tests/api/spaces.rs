@@ -59,6 +59,10 @@ async fn member_add_lets_second_person_list_space() {
     );
     let shown = server.run(&["space", "show", &space, "--json"]).await;
     assert_success(&shown);
+    assert_second_person_space_list(&server, &space, &shown).await;
+}
+
+async fn assert_second_person_space_list(server: &Server, space: &str, shown: &Output) {
     for mode in ["human", "json"] {
         let list = server
             .run_as(SECOND_USERNAME, &output_args(mode, &["space", "list"]))
@@ -75,15 +79,16 @@ async fn member_add_lets_second_person_list_space() {
                 joined_at.as_ref().is_some_and(|value| value.is_string()),
                 "{joined_at:?}"
             );
-            let mut expected = body(&shown);
+            let mut expected = body(shown);
             expected["role"] = json!("viewer");
             expected["caller_person"] = json!(SECOND_USERNAME);
             assert_eq!(items, vec![expected]);
         } else {
             let heading = "Slug\tName\tAbout\tRole\tVisibility\tPeople\tAgents\tID";
-            let id = body(&shown)["id"].as_str().unwrap().to_owned();
+            let shown_body = body(shown);
+            let id = shown_body["id"].as_str().unwrap_or_default();
             let expected = format!("{heading}\n{space}\tTeam\t\tviewer\tOpen\t2\t0\t{id}\n");
-            assert_eq!(String::from_utf8(list.stdout).unwrap(), expected);
+            assert_eq!(String::from_utf8(list.stdout), Ok(expected));
         }
     }
 }
