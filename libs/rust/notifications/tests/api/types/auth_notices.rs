@@ -902,7 +902,14 @@ async fn admission_sources(
         Some(&rename_key),
     )
     .await?;
-    assert_eq!(rename_replayed, renamed);
+    assert_eq!(renamed["previous_name"], "Vega");
+    assert!(rename_replayed.get("previous_name").is_none());
+    let mut first = renamed.clone();
+    first
+        .as_object_mut()
+        .context("rename response")?
+        .remove("previous_name");
+    assert_eq!(rename_replayed, first);
     let named = Caller {
         agent: Some(lorebay_core::AgentIdentity {
             id: id.clone(),

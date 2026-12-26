@@ -618,22 +618,9 @@ pub(super) async fn join_and_start(
     input: JoinSpaceInput,
     (keyed, news): (Option<KeyedWrite>, bool),
 ) -> Result<NamedJoin, NamedAgentError> {
-    let JoinSpaceInput {
-        name,
-        join_code,
-        target_space,
-        rename_of,
-        new_agent,
-        session,
-    } = input;
-    validate_session_key(session.as_deref())?;
-    let (mut caller, input, start) = prepare_join_start(
-        state,
-        caller,
-        (name, join_code, target_space, rename_of, new_agent),
-        session.as_deref(),
-    )
-    .await?;
+    validate_session_key(input.session.as_deref())?;
+    let session = input.session.clone();
+    let (mut caller, input, start) = prepare_join_start(state, caller, input).await?;
     let codeless = input.mode == JoinMode::Codeless;
     let (mut answer, org_role, codeless_delivery) =
         join_with_code(state, &caller, (input, start.inferred), keyed)
@@ -667,29 +654,39 @@ pub(super) async fn join_and_start(
     Ok(answer)
 }
 
-#[derive(Default)]
+#[derive(Clone, Debug, Default, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 struct JoinStartContext {
+    #[builder(default = None)]
     inferred: Option<AgentIdentity>,
+    #[builder(default = None)]
     established: Option<AgentIdentity>,
+    #[builder(default = None)]
     notice: Option<lorebay_core::ConsumedDeparture>,
+    #[builder(default = None)]
     suggestion_due: Option<&'static str>,
 }
 
 async fn prepare_join_start(
     state: &AuthState,
     caller: &AgentCaller,
-    (name, join_code, target_space, rename_of, new_agent): (
-        Option<String>,
-        Option<String>,
-        Option<String>,
-        Option<String>,
-        bool,
-    ),
-    session: Option<&str>,
+    input: JoinSpaceInput,
 ) -> Result<(AgentCaller, NamedJoinInput, JoinStartContext), NamedAgentError> {
+    let JoinSpaceInput {
+        name,
+        join_code,
+        target_space,
+        rename_of,
+        new_agent,
+        session,
+    } = input;
     let Some(join_code) = join_code else {
-        let (target, name, code) =
-            resolve_codeless_rename(state, caller, (rename_of.as_deref(), name, session)).await?;
+        let (target, name, code) = resolve_codeless_rename(
+            state,
+            caller,
+            (rename_of.as_deref(), name, session.as_deref()),
+        )
+        .await?;
         let mut codeless_caller = caller.clone();
         codeless_caller.agent = Some(target);
         let input = NamedJoinInput::builder()
@@ -698,7 +695,7 @@ async fn prepare_join_start(
             .target_space(None)
             .rename_of(rename_of)
             .new_agent(false)
-            .session(session.map(str::to_owned))
+            .session(session)
             .mode(JoinMode::Codeless)
             .build();
         return Ok((codeless_caller, input, JoinStartContext::default()));
@@ -709,7 +706,7 @@ async fn prepare_join_start(
         caller,
         &name,
         rename_of.as_deref(),
-        (inferred.as_ref(), session),
+        (inferred.as_ref(), session.as_deref()),
     )
     .await?;
     let input = NamedJoinInput::builder()
@@ -718,16 +715,16 @@ async fn prepare_join_start(
         .target_space(target_space)
         .rename_of(rename_of)
         .new_agent(new_agent)
-        .session(session.map(str::to_owned))
+        .session(session)
         .mode(JoinMode::Coded)
         .build();
     let suggestion_due = plugin_offer::suggestion_due(state, caller).await?;
-    let context = JoinStartContext {
-        inferred,
-        established,
-        notice,
-        suggestion_due,
-    };
+    let context = JoinStartContext::builder()
+        .inferred(inferred)
+        .established(established)
+        .notice(notice)
+        .suggestion_due(suggestion_due)
+        .build();
     Ok((caller.clone(), input, context))
 }
 
@@ -2846,6 +2843,7 @@ enum JoinMode {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 struct CodelessDelivery {
     only: bool,
     shared: bool,
@@ -2860,7 +2858,7 @@ struct NamedJoinInput {
     rename_of: Option<String>,
     new_agent: bool,
     session: Option<String>,
-    #[builder(default)]
+    #[builder(default = JoinMode::Coded)]
     mode: JoinMode,
 }
 
