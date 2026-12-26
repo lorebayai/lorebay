@@ -20,11 +20,11 @@ use crate::domain::task_leases::TASK_FINISHED;
 use crate::domain::task_verdicts::{TASK_ACCEPTED, TASK_DECLINED, TASK_RETURNED};
 use crate::domain::task_verified::TASK_ITEM_VERIFIED;
 use crate::events::{
-    EVENT_RETENTION, Event, FILE_LINKED, FILE_UPLOADED, KNOWLEDGE_APPROVED, KNOWLEDGE_DECLINED,
-    KNOWLEDGE_DISMISSED, KNOWLEDGE_OUT_OF_DATE, KNOWLEDGE_PROPOSED, Position, REQUEST_CREATED,
-    REQUEST_PASSED_ON, REQUEST_RESOLVED, REQUEST_REVISED, REQUEST_STALE, REQUEST_WITHDRAWN,
-    TASK_CANCELED, TASK_CHANGED, TASK_CHECKPOINT_ADDED, TASK_CLAIMED, TASK_PLANNED, TASK_STARTED,
-    TASK_UNCLAIMED, has_uncommitted_space_event, head_event, head_position, outline_event_by_id,
+    Event, FILE_LINKED, FILE_UPLOADED, KNOWLEDGE_APPROVED, KNOWLEDGE_DECLINED, KNOWLEDGE_DISMISSED,
+    KNOWLEDGE_OUT_OF_DATE, KNOWLEDGE_PROPOSED, Position, REQUEST_CREATED, REQUEST_PASSED_ON,
+    REQUEST_RESOLVED, REQUEST_REVISED, REQUEST_STALE, REQUEST_WITHDRAWN, TASK_CANCELED,
+    TASK_CHANGED, TASK_CHECKPOINT_ADDED, TASK_CLAIMED, TASK_PLANNED, TASK_STARTED, TASK_UNCLAIMED,
+    has_uncommitted_space_event, head_event, head_position, outline_event_by_id,
 };
 use crate::repository::{KnowledgeProposalRepository, TaskResultRepository};
 
@@ -129,7 +129,11 @@ async fn read_events_since(
         .state
         .read_time()
         .signed_duration_since(base.occurred_at);
-    if age < TimeDelta::zero() || age.to_std().is_ok_and(|d| d >= EVENT_RETENTION) {
+    if age < TimeDelta::zero()
+        || age
+            .to_std()
+            .is_ok_and(|d| d >= read.state.settings().core.changes_kept)
+    {
         return Err(reset_revision());
     }
     let mut events = load_outline_events(read, base.position, None, "revision").await?;

@@ -11,7 +11,7 @@ use lorebay_auth::{
     AccountInbound, AuthState, ClaimsConfig, Config, FlowMode, OidcProvider, SecondStepPass,
     SessionsEnd, SignInCapabilities, SignInKind, SignInMethod, SignUpMode,
 };
-use lorebay_http::{ApiTime, IdempotencyKey};
+use lorebay_http::{ApiTime, DEFAULT_WRITE_REPLAY, IdempotencyKey};
 use lorebay_testkit::mark_passkey_session;
 use lorebay_types::{Clock, Secret};
 use serde_json::{Value, json};
@@ -336,7 +336,7 @@ async fn end_others_calls_account_store_once_when_request_is_replayed() -> Resul
         let session_id = current_session["session"]["id"]
             .as_str()
             .context("session ID")?;
-        let key = IdempotencyKey::mint();
+        let key = IdempotencyKey::mint(DEFAULT_WRITE_REPLAY);
         let expected = [(session_id.to_owned(), key)];
 
         for _ in 0..2 {

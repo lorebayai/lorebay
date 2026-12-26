@@ -104,7 +104,7 @@ async fn finish_done(
         .unwrap();
 }
 
-async fn work_done(state: &LibraryState, agent: &Caller, key: &str, headline: &str) {
+pub(super) async fn work_done(state: &LibraryState, agent: &Caller, key: &str, headline: &str) {
     claim(state, agent, key).await;
     finish_done(state, agent, key, headline, None).await;
 }

@@ -8,7 +8,8 @@ use lorebay_core::{
     write_once,
 };
 use lorebay_http::{
-    IdempotencyCaller, IdempotencyKey, KeyedWrite, RecordedOutcome, RequestDigest, RouteCall,
+    DEFAULT_WRITE_REPLAY, IdempotencyCaller, IdempotencyKey, KeyedWrite, RecordedOutcome,
+    RequestDigest, RouteCall,
 };
 use lorebay_storage::{
     ErasureCause, ErasureRecord, Scope, ScopeKind, covering_tombstones, reapply_journal,
@@ -216,7 +217,7 @@ fn removal_key(remover: &Caller, expected: &CommentCallIds, id: Uuid) -> KeyedWr
         .build();
     KeyedWrite {
         caller: IdempotencyCaller::Account(uid(remover.person_id())),
-        key: IdempotencyKey::parse(&Uuid::now_v7().to_string()).unwrap(),
+        key: IdempotencyKey::parse(&Uuid::now_v7().to_string(), DEFAULT_WRITE_REPLAY).unwrap(),
         digest: RequestDigest::of(&call, &json!({"confirm":true})).unwrap(),
         call,
         received_at: SystemTime::now(),

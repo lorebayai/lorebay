@@ -24,7 +24,7 @@ export const journeyTimers = {
   "emails.advanced.digest_every": 60_000,
   "timers.sign_in_unused": 300_000,
   "timers.sign_in_disconnect": 600_000,
-  "timers.sign_in_retention": 600_000,
+  "history.advanced.ended_sign_ins": 600_000,
   "timers.oauth_client_unused": 300_000,
 } as const satisfies Record<CoreTimer, number>;
 

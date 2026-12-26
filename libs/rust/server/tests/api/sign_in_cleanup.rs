@@ -21,6 +21,7 @@ use sea_orm::prelude::{DateTimeUtc, DateTimeWithTimeZone};
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use serde_json::{Value, json};
 use tempfile::TempDir;
+use tokio::sync::oneshot;
 use tokio::time::{sleep, timeout};
 use url::{Url, form_urlencoded};
 use uuid::Uuid;
@@ -31,7 +32,8 @@ use crate::auth_boundary::{
     with_mounted_users,
 };
 use crate::helpers::{
-    Fixture, Records, TestUsersFileAccountMap, recording_library, write_users_file,
+    Fixture, Records, TestUsersFileAccountMap, recording_library, users_file_builder,
+    write_users_file,
 };
 
 use crate::helpers::cli_credentials;
@@ -42,7 +44,7 @@ const UNUSED_CLIENT_LIFETIME: Duration = Duration::from_secs(7 * 86_400);
 #[tokio::test]
 async fn deleted_tenant_skips_cleanup_and_keeps_referenced_client() {
     let fixture = Fixture::new().await;
-    with_auth(&fixture, async |mut auth, _| {
+    with_cleanup_auth(&fixture, async |mut auth| {
         let records = Records::default();
         auth.library = recording_library(&fixture, &auth.database, records.clone()).await?;
         let hidden_client = seed_deleted_tenant_rows(&auth).await?;
@@ -92,6 +94,33 @@ async fn deleted_tenant_skips_cleanup_and_keeps_referenced_client() {
     .await
     .unwrap();
     fixture.close().await;
+}
+
+async fn with_cleanup_auth(
+    fixture: &Fixture,
+    run: impl AsyncFnOnce(AuthState) -> Result<()>,
+) -> Result<()> {
+    let mut config = fixture.config.clone();
+    config.users_file = Some(write_users_file(
+        fixture.directory.path(),
+        "users.json",
+        &["alice"],
+    ));
+    let (send, receive) = oneshot::channel();
+    let _router = users_file_builder(config)
+        .on_accounts(|auth| {
+            Box::pin(async move {
+                send.send(auth)
+                    .map_err(|_| anyhow::anyhow!("auth receiver closed"))
+            })
+        })
+        .build()
+        .await?;
+    let auth = receive.await?;
+    let database = auth.database.clone();
+    let result = run(auth).await;
+    database.connection().clone().close().await?;
+    result
 }
 
 async fn run_cleanup(auth: &AuthState) -> Result<lorebay_auth::RemovedCredentials> {
@@ -443,14 +472,14 @@ async fn agent_sign_in_retention_sweeps_children_clients_and_audit() -> Result<(
     fixture.config.identity.agent_sign_in_rate_limit = Some(50);
     let seed = seed_agent_retention_case(&fixture).await?;
 
-    fixture.config.timers.sign_in_retention = Some("1h".into());
+    fixture.config.history.advanced.ended_sign_ins = Some("1h".into());
     fixture.config.timers.oauth_client_unused = Some("7d".into());
     with_auth(&fixture, async |auth, _| {
         verify_after_sweep(&auth, &seed).await
     })
     .await?;
 
-    fixture.config.timers.sign_in_retention = Some("3650d".into());
+    fixture.config.history.advanced.ended_sign_ins = Some("3650d".into());
     with_auth(&fixture, async |auth, _| {
         verify_widened_retention_readback(&auth, &seed).await
     })

@@ -305,7 +305,9 @@ fn account_change_problem(
             .detail(error.message())
             .build()
             .into(),
-        AccountChangeError::KeyExpired => idempotency_problem(IdempotencyError::KeyExpired),
+        AccountChangeError::KeyExpired { kept } => {
+            idempotency_problem(IdempotencyError::KeyExpired(kept))
+        }
         AccountChangeError::KeyReused => idempotency_problem(IdempotencyError::KeyReused),
         AccountChangeError::NotFound => not_found_problem().into(),
         AccountChangeError::PasswordRule { .. }
@@ -662,7 +664,7 @@ pub(crate) fn idempotency_problem(error: IdempotencyError) -> AuthProblem {
     let detail = error.message();
     let code = match error {
         IdempotencyError::InProgress => IDEMPOTENCY_IN_PROGRESS,
-        IdempotencyError::KeyExpired => IDEMPOTENCY_KEY_EXPIRED,
+        IdempotencyError::KeyExpired(_) => IDEMPOTENCY_KEY_EXPIRED,
         IdempotencyError::KeyReused => IDEMPOTENCY_KEY_REUSED,
         error => return internal_problem(&error, "idempotency check failed").into(),
     };

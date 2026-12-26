@@ -3,7 +3,7 @@ use std::hash::Hash;
 use std::sync::Arc;
 use std::time::Duration;
 
-use lorebay_core::{Hint, LiveMessage, Presence, Resync, Scope};
+use lorebay_core::{Hint, LiveMessage, Presence, RESYNC_KIND, Resync, Scope};
 use tokio::time::Instant;
 use uuid::Uuid;
 
@@ -20,13 +20,13 @@ pub(crate) struct Registry {
 }
 
 impl Registry {
-    pub(super) fn new(heard: Heard) -> Self {
+    pub(super) fn new(heard: Heard, viewers: Viewers) -> Self {
         Self {
             by_scope: HashMap::new(),
             by_view: HashMap::new(),
             heard,
             streams: HashMap::new(),
-            viewers: Viewers::default(),
+            viewers,
         }
     }
 
@@ -115,7 +115,16 @@ impl Registry {
     }
 
     fn hint(&self, receivers: BTreeSet<Uuid>, hints: &[Hint]) -> Vec<Arc<Mailbox>> {
-        self.update(receivers, |queue| queue.hints(hints))
+        let everyone = hints
+            .iter()
+            .any(|hint| hint.scope == Scope::All && hint.kinds.contains(RESYNC_KIND));
+        let now = Instant::now();
+        self.update(receivers, |queue| {
+            if everyone {
+                queue.spread(now);
+            }
+            queue.hints(hints);
+        })
     }
 
     fn matching(&self, scopes: impl IntoIterator<Item = Scope>) -> BTreeSet<Uuid> {
@@ -146,7 +155,18 @@ impl Registry {
                 }))
             }
         };
-        self.update(ids, |queue| queue.resync(resync))
+        // One page's own resync goes at once; one that reaches many pages is spread.
+        let many = match resync {
+            Resync::All | Resync::Tenants(_) => true,
+            Resync::Scopes(scopes) => scopes.contains(&Scope::All),
+        };
+        let now = Instant::now();
+        self.update(ids, |queue| {
+            if many {
+                queue.spread(now);
+            }
+            queue.resync(resync);
+        })
     }
 
     fn update(
