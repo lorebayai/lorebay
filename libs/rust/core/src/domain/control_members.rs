@@ -462,8 +462,8 @@ async fn removal_words(
     let [access, work] = preview.departure_lines();
     let mut values = vec![
         value("Person", person_label(person)),
-        value("Access", access),
-        value("Work", work),
+        value("Access", access.english()),
+        value("Work", work.english()),
     ];
     values.extend(effect_values(preview, " leaves"));
     let prompt = format!("Remove {} from {}", person.name, ask.space_name);

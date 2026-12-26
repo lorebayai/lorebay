@@ -48,11 +48,12 @@ const LOREBAY_INTRODUCTION: &str = "In each new chat, even if nobody mentions Lo
 const ARRIVED_HEADER: &str = "Arrived · tell your person in this reply (read a request key with get_request if this chat doesn't know what it asked)";
 
 // Codex and Claude's auto mode leave the IDs to the agent. Only these answers ask: others equal the Web's.
-const CHAT_CALLS: [&str; 5] = [
+const CHAT_CALLS: [&str; 6] = [
     "ask_approval",
     "ask_question",
     "claim_task",
     "get_session_start",
+    "offer_task",
     "start_task",
 ];
 

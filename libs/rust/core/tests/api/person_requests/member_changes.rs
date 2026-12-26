@@ -518,8 +518,8 @@ async fn assert_shows_preview(fixture: &Fixture, id: &str, name: &str) -> anyhow
         .collect();
     let [access, work] = preview.departure_lines();
     let agent = &preview.agents[0];
-    assert_eq!(shown[1], (json!("Access"), json!(access)));
-    assert_eq!(shown[2], (json!("Work"), json!(work)));
+    assert_eq!(shown[1], (json!("Access"), json!(access.english())));
+    assert_eq!(shown[2], (json!("Work"), json!(work.english())));
     let leaves = format!("Agent {} leaves", agent.agent_name);
     let counts = format!(
         "{} goals released, {} tasks canceled, {} planned tasks returned, {} requests withdrawn.",

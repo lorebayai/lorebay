@@ -544,6 +544,7 @@ fn group_sort_key(group: TaskGroup, task: &task::Model, flag: i32, time: Option<
         TaskGroup::Planned => {
             let agent = task
                 .planner_agent_id
+                .or(task.agent_id)
                 .map(|id| id.to_string())
                 .unwrap_or_default();
             format!("{group_word}:{agent}:{number}")

@@ -117,6 +117,7 @@ const AGENT_WRITES: &[&str] = &[
     "add_checkpoint",
     "ask_approval",
     "ask_question",
+    "offer_task",
     "cancel_task",
     "change_task",
     "claim_task",
