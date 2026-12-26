@@ -390,6 +390,10 @@ impl Records {
             .chain(rows.clone().filter_map(|row| {
                 let finding = findings.get(&value_id(row, "finding_id")?)?;
                 Some((row.space_id, finding.agent_id?))
+            }))
+            .chain(rows.clone().filter_map(|row| {
+                let finding = findings.get(&value_id(row, "finding_id")?)?;
+                Some((row.space_id, finding.evidence_agent_id?))
             }));
         let agents = load_agents(access, pairs).await?;
         let people = rows
@@ -707,7 +711,16 @@ impl Records {
             let removed = message!(messages, "core-feed-removed").english();
             (removed.clone(), removed)
         });
-        let state = state_words(finding, wording, (&author, &checker)).ok()?;
+        let evidence_agent = finding
+            .evidence_agent_id
+            .and_then(|id| self.agent_for_reader(row.tenant_id, row.space_id, id));
+        let state = state_words(
+            finding,
+            wording,
+            (&author, &checker),
+            evidence_agent.as_deref(),
+        )
+        .ok()?;
         Some(format!("{key} · {state}"))
     }
 
@@ -749,6 +762,7 @@ impl Records {
                     .values()
                     .map(|member| record_scope(member.account_id)),
             )
+            .chain(self.agents.keys().map(|(_, id)| record_scope(*id)))
             .chain(cards.flat_map(|row| {
                 [
                     Some(tenant_scope(row.tenant_id)),
@@ -1953,15 +1967,21 @@ fn fold_readings(lines: Vec<FeedLine>) -> Vec<FeedLine> {
                 .ok()
                 .map(format_month_day)
                 .unwrap_or_default();
-            let reading = reading
-                .strip_suffix(&format!(" · {day}"))
-                .unwrap_or(reading);
+            let reading = reading.strip_suffix(&format!(" · {day}")).map_or_else(
+                || {
+                    reading.rsplit_once(&format!(" · {day} · ")).map_or_else(
+                        || reading.to_owned(),
+                        |(before, evidence)| format!("{before} · {evidence}"),
+                    )
+                },
+                str::to_owned,
+            );
             let text = message!(
                 messages,
                 "core-feed-readings",
                 check = MessageValue::Text(key),
                 count = MessageValue::Count(lines.len() as i64),
-                reading = MessageValue::Text(reading.into()),
+                reading = MessageValue::Text(reading),
                 day = MessageValue::Text(day)
             )
             .english();

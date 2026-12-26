@@ -76,6 +76,7 @@ pub async fn add_finding(
             check: worded,
             input,
             round_id: None,
+            evidence_agent_id: None,
         }],
     )
     .await
@@ -91,11 +92,13 @@ pub(super) struct FindingInput<'a> {
     pub check: &'a space_goal_term_check::Model,
     pub input: NewFinding,
     pub round_id: Option<Uuid>,
+    pub evidence_agent_id: Option<Uuid>,
 }
 
 struct ValidatedFinding<'a> {
     check: &'a space_goal_term_check::Model,
     round_id: Option<Uuid>,
+    evidence_agent_id: Option<Uuid>,
     verdict: &'static str,
     reading: Option<(f64, String)>,
     evidence_link: Option<String>,
@@ -204,6 +207,7 @@ fn validate_finding<'a>(
     Ok(ValidatedFinding {
         check: item.check,
         round_id: item.round_id,
+        evidence_agent_id: item.evidence_agent_id,
         verdict,
         reading,
         evidence_link,
@@ -318,6 +322,7 @@ fn build_finding_row(
         failures: 0,
         failing_since: None,
         round_id: item.round_id,
+        evidence_agent_id: item.evidence_agent_id,
         created_at: context.now,
     };
     let last = context.latest_by_check.get(&finding.check_id).cloned();
@@ -335,6 +340,30 @@ fn build_finding_row(
 pub(super) async fn record_findings(
     write: &mut Write<'_>,
     (caller, space): (&Caller, &AuthorizedSpace),
+    (row, pursuer, operation): (
+        &space_goal::Model,
+        Option<&space_goal_pursuit::Model>,
+        WriteOperation,
+    ),
+    items: Vec<FindingInput<'_>>,
+) -> Result<Vec<space_goal_finding::Model>, (Option<usize>, GoalError)> {
+    let findings = insert_findings(write, caller, (row, pursuer, operation), items).await?;
+    if !findings.is_empty() {
+        confirmation::sync(
+            write,
+            (caller, space),
+            row,
+            Touched::Finding(row.revision + 1),
+        )
+        .await
+        .map_err(|err| (None, err))?;
+    }
+    Ok(findings)
+}
+
+pub(super) async fn insert_findings(
+    write: &mut Write<'_>,
+    caller: &Caller,
     (row, pursuer, operation): (
         &space_goal::Model,
         Option<&space_goal_pursuit::Model>,
@@ -368,10 +397,6 @@ pub(super) async fn record_findings(
         )
         .await
         .map_err(|err| (None, err.into()))?;
-    let touched = Touched::Finding(row.revision + 1);
-    confirmation::sync(write, (caller, space), row, touched)
-        .await
-        .map_err(|err| (None, err))?;
     for ((finding, item), before) in findings.iter().zip(&validated).zip(&befores) {
         record(write, caller, row, (finding, item.check, before), operation);
         if before != &finding.state

@@ -822,6 +822,7 @@ fn lose_write_reply(state: &ProxyState, headers: &str) -> bool {
             && [
                 ("/knowledge/", LOSE_KNOWLEDGE_WRITE),
                 ("/requests/", LOSE_REQUEST_WRITE),
+                ("/goals/", LOSE_REQUEST_WRITE),
                 ("/personal-context", LOSE_CONTEXT_WRITE),
             ]
             .into_iter()

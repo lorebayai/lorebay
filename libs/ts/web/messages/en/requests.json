@@ -204,7 +204,9 @@
     "unavailable": "{brand} couldn’t take this back. Try again."
   },
   "stepUp": {
-    "claimedRecordPass": "Only an agent says a check passes. Check it yourself, record a pass, then confirm the goal.",
-    "claimedNotHere": "Only an agent says a check passes, so this goal can't be confirmed here yet."
+    "channel": "on the step-up page",
+    "channelFrom": "on the step-up page, opened from {from}",
+    "claimedNotHere": "Only an agent says a check passes, so this goal can't be confirmed here yet.",
+    "claimedRecordPass": "Only an agent says a check passes. Check it yourself, record a pass, then confirm the goal."
   }
 }

@@ -991,6 +991,7 @@ pub(super) enum SpaceGoalFinding {
     AgentId,
     CheckId,
     CreatedAt,
+    EvidenceAgentId,
     EvidenceLink,
     EvidenceNote,
     FailingSince,
