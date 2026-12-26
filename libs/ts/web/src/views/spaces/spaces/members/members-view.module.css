@@ -1,12 +1,15 @@
-.workspaceDock {
-  padding-left: var(
-    --shell-inset-left,
-    calc(var(--space-gutter-phone) + env(safe-area-inset-left))
-  );
-  padding-right: var(
-    --shell-inset-right,
-    calc(var(--space-gutter-phone) + env(safe-area-inset-right))
-  );
+/* Up to 640px the Dock pads itself, and the frame's footer part lays it edge to edge. */
+@media (width > 640px) {
+  .workspaceDock {
+    padding-left: var(
+      --shell-inset-left,
+      calc(var(--space-gutter-phone) + env(safe-area-inset-left))
+    );
+    padding-right: var(
+      --shell-inset-right,
+      calc(var(--space-gutter-phone) + env(safe-area-inset-right))
+    );
+  }
 }
 .rosterFoot {
   display: flex;

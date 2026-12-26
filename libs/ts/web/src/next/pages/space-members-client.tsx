@@ -3,16 +3,10 @@
 import { useTranslations } from "#translator";
 import { Opening } from "../../shell/opening";
 import { useRouter } from "next/navigation";
-import {
-  useContext,
-  useEffect,
-  useEffectEvent,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { useContext, useRef, useState, type ReactNode } from "react";
 
 import { newIdempotencyKey, refusalText } from "../../shell/action-result";
+import { PhoneWorkspaceFooter } from "../../shell/app-frame";
 import { FrameContext } from "../../shell/frame-context";
 import { routePath } from "../../routes";
 import type { RouteNavigation } from "../../shell/route-navigation";
@@ -113,7 +107,6 @@ export function SpaceMembersClient({
   const refresh = useAppRefresh();
   const phone = usePhone();
   const frame = useContext(FrameContext);
-  const setPhoneFooter = frame?.setPhoneWorkspaceFooter;
   const [shownQuery, changeQuery] = useAddressQuery(query, membersSearch);
   const [record, setRecord] = useState<string>();
   const [agentOffsets, setAgentOffsets] =
@@ -131,7 +124,7 @@ export function SpaceMembersClient({
   );
 
   const showPhoneAddDock = Boolean(
-    setPhoneFooter &&
+    frame &&
     phone &&
     !space.held &&
     namespace.kind !== "personal" &&
@@ -140,26 +133,6 @@ export function SpaceMembersClient({
     rows.length > 0 &&
     !record,
   );
-  const openAddDialog = useEffectEvent(() => {
-    handleDialog({ kind: "add" });
-  });
-  useEffect(() => {
-    if (!setPhoneFooter) return;
-    if (!showPhoneAddDock) {
-      setPhoneFooter(undefined);
-      return;
-    }
-    setPhoneFooter(
-      <MembersAddDock
-        onAdd={() => {
-          openAddDialog();
-        }}
-      />,
-    );
-    return () => {
-      setPhoneFooter(undefined);
-    };
-  }, [setPhoneFooter, showPhoneAddDock]);
 
   function clearConfirmationState() {
     confirmKeyRef.current = undefined;
@@ -837,6 +810,15 @@ export function SpaceMembersClient({
         space={space.id}
         object={{ kind: "space", id: space.id }}
       />
+      {showPhoneAddDock && (
+        <PhoneWorkspaceFooter>
+          <MembersAddDock
+            onAdd={() => {
+              handleDialog({ kind: "add" });
+            }}
+          />
+        </PhoneWorkspaceFooter>
+      )}
       {view}
     </>
   );

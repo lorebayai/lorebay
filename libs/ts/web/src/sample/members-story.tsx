@@ -66,7 +66,11 @@ import {
 } from "./settings";
 import { Button } from "@lorebay/ui/button";
 import { SpaceLedger, type DirectorySpace } from "@lorebay/ui/space-card";
-import { AppFrame, FrameWebBase } from "../shell/app-frame";
+import {
+  AppFrame,
+  FrameWebBase,
+  PhoneWorkspaceFooter,
+} from "../shell/app-frame";
 import { mountedStoryFrame, SampleAppFrame } from "./frame-search";
 import { member, person, roleCapExample, world } from "@lorebay/ui/story-data";
 import { useContext, useRef, useState, type ReactNode } from "react";
@@ -1591,7 +1595,6 @@ function MembersScenario({
 
       spacePageLayout
       scrollPhoneWorkspace
-      phoneWorkspaceFooter={phoneAdd}
       onNavigate={personal ? openPersonal : setLocation}
       onSignOut={() => {
         if (personal) openPersonal(routePath("sign_in"));
@@ -1612,6 +1615,7 @@ function MembersScenario({
             </Button>
           )}
           {moved && <SpaceMovedBanner />}
+          {phoneAdd && <PhoneWorkspaceFooter>{phoneAdd}</PhoneWorkspaceFooter>}
           <MembersView
             phone={phone || (personal && compact)}
             workspaceDock={compact && Boolean(phoneAdd)}
