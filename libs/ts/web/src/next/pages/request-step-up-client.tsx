@@ -423,6 +423,9 @@ export function RequestStepUpClient({
       case "changed":
         applyReread(outcome.page, changeId, outcome.detail);
         return;
+      case "redirect":
+        window.location.assign(outcome.href);
+        return;
       case "refused_refresh_failed":
         // Keep decision controls disabled until reload replaces stale evidence.
         updateCard(changeId, (state) => ({
@@ -526,6 +529,9 @@ export function RequestStepUpClient({
               outcome.detail ?? t("web.requests.stepUp.refreshUnavailable"),
           },
         }));
+        return;
+      case "redirect":
+        window.location.assign(outcome.href);
         return;
       case "recorded_refresh_failed":
         setRefreshFailed(true);

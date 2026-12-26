@@ -204,6 +204,18 @@ Stories in Storybook
 - Refresh Failed
 - Refresh Failed Phone
 
+## Rule step-up: card refresh failed
+
+Where a decision was refused or an expired retry could not reread the request,
+the affected card keeps its controls disabled and shows a warning notice with
+a Reload action. The notice takes focus when it appears so the next Tab reaches
+Reload.
+
+Stories in Storybook
+
+- Card Refresh Failed
+- Card Refresh Failed Phone
+
 ## Rule step-up: signed in again, nothing recorded
 
 A person without a password signs in again to approve. Where that clearly

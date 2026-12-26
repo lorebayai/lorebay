@@ -25,6 +25,7 @@ Its states, in [the wireframes](wireframes.md):
 - [Rule step-up: read only](wireframes.md#rule-step-up-read-only)
 - [Rule step-up: no longer a Rule](wireframes.md#rule-step-up-no-longer-a-rule)
 - [Rule step-up: recorded, not refreshed](wireframes.md#rule-step-up-recorded-not-refreshed)
+- [Rule step-up: card refresh failed](wireframes.md#rule-step-up-card-refresh-failed)
 - [Rule step-up: signed in again, nothing recorded](wireframes.md#rule-step-up-signed-in-again-nothing-recorded)
 - [Rule step-up: signed in again, check request](wireframes.md#rule-step-up-signed-in-again-check-request)
 - [Rule step-up: signed in as an account without access](wireframes.md#rule-step-up-signed-in-as-an-account-without-access)

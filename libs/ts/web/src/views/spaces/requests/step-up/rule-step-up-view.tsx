@@ -123,8 +123,8 @@ export function RuleStepUpView({
       const refusalCode = card?.refusal?.code;
       if (
         change.kind === "open" &&
-        refusalCode === "changed" &&
-        previousRefusalCodes.current[change.id] !== "changed"
+        (refusalCode === "changed" || refusalCode === "refresh_failed") &&
+        previousRefusalCodes.current[change.id] !== refusalCode
       ) {
         pendingFocus.current = { changeId: change.id, target: "refusal" };
       }

@@ -1,5 +1,6 @@
 "use server";
 
+import { host } from "@host";
 import { getLocale, getTranslations } from "next-intl/server";
 import { cookies } from "next/headers";
 import { z } from "zod";
@@ -26,7 +27,7 @@ import {
   resolveRuleStepUpLink,
   type RuleStepUpModel,
 } from "../../server/request-step-up";
-import { endSessionOnRefusal, requireViewer } from "../../server/session";
+import { sessionRefusalAddress, requireViewer } from "../../server/session";
 import type { WebMessageKey } from "../../../messages";
 import type { ActionResult } from "../../shell/action-result";
 import { answerAction } from "./answer-action";
@@ -66,6 +67,7 @@ export type RuleStepUpActionOutcome =
   | { kind: "not_recorded" }
   | { kind: "unknown_outcome" }
   | { kind: "refused_refresh_failed"; detail?: string }
+  | { kind: "redirect"; href: string }
   | {
       kind: "refused";
       code: string;
@@ -148,10 +150,12 @@ async function changedOutcome(
   } catch (readError) {
     const cleanReturn = new URL(await requestAddress(), "http://localhost");
     cleanReturn.searchParams.delete("resume");
-    endSessionOnRefusal(
+    const destination = sessionRefusalAddress(
+      host.bases,
       readError,
       `${cleanReturn.pathname}${cleanReturn.search}`,
     );
+    if (destination) return { kind: "redirect", href: destination.href };
     // Keep the write refusal intact when the follow-up read fails.
     return {
       kind: "refused_refresh_failed",

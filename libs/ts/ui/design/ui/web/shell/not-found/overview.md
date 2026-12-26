@@ -15,3 +15,4 @@ Its states, in [the wireframes](wireframes.md):
 - [Server error](wireframes.md#server-error)
 - [Offline](wireframes.md#offline)
 - [Loading](wireframes.md#loading)
+- [Decision link as another account](wireframes.md#decision-link-as-another-account)

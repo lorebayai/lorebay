@@ -24,6 +24,7 @@ const meta = {
     cards: {},
     navigation: sampleNavigation(sharedFrame, fn()),
     onRetryOnline: fn(),
+    onReload: fn(),
     onOpenConfirm: fn(),
     onCloseConfirm: fn(),
     onPasswordChange: fn(),
@@ -226,4 +227,24 @@ export const RefreshFailedPhone: Story = {
     refreshFailed: true,
     phone: true,
   },
+};
+
+const cardRefreshFailedCard: Record<string, RuleStepUpCardState> = {
+  [sampleRuleOpenChange.id]: {
+    ...initialCardState,
+    pending: true,
+    refusal: {
+      code: "refresh_failed",
+      detail:
+        "Couldn’t refresh this request. Reload to check the latest state.",
+    },
+  },
+};
+
+export const CardRefreshFailed: Story = {
+  args: { cards: cardRefreshFailedCard },
+};
+
+export const CardRefreshFailedPhone: Story = {
+  args: { cards: cardRefreshFailedCard, phone: true },
 };
