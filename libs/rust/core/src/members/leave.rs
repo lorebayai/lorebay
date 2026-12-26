@@ -33,9 +33,9 @@ pub struct LeaveRecipients {
     pub requests: Option<String>,
 }
 
-struct ResolvedRecipients {
-    goals: BTreeMap<Uuid, Uuid>,
-    requests: Option<Uuid>,
+pub(crate) struct ResolvedRecipients {
+    pub(crate) goals: BTreeMap<Uuid, Uuid>,
+    pub(crate) requests: Option<Uuid>,
 }
 
 /// Resolves a space by ID or slug in the caller's tenant for keyed self-departure replays.
@@ -97,20 +97,27 @@ pub async fn leave_space_in(
     write
         .begin_operation(caller, WriteOperation::LeaveSpace, CallTarget::Space(space))
         .await??;
+    leave_member(write, caller, space, recipients, confirmation).await
+}
+
+/// Leaves a space in the current write transaction, shared by the own call and its control Approval.
+pub(crate) async fn leave_member(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    space: &str,
+    recipients: &LeaveRecipients,
+    confirmation: RemovalConfirmation,
+) -> Result<(), SpaceMemberError> {
     let (target, account, space_name) = lock_leave_target(write, caller, space).await?;
-    let resolved = resolve_recipients(write.transaction(), caller, &target, recipients).await?;
+    let resolved =
+        resolve_leave_recipients(write.transaction(), caller, &target, recipients).await?;
     if confirmation == RemovalConfirmation::Preview {
-        let preview = removal_preview_with_targets(
+        let preview = leave_preview(
             write,
             caller,
             &target,
             (account.name, space_name),
-            RemovalPreviewPlan {
-                membership: AgentMembershipEffect::Remove,
-                request_target: resolved.requests,
-                goal_default: None,
-                goal_targets: &resolved.goals,
-            },
+            &resolved,
         )
         .await?;
         return Err(SpaceMemberError::ConfirmLeavePreview(Box::new(preview)));
@@ -121,6 +128,28 @@ pub async fn leave_space_in(
         requests: resolved.requests,
     };
     apply_member_removal(write, &caller.tenant_id, target, remover).await
+}
+
+pub(crate) async fn leave_preview(
+    write: &Write<'_>,
+    caller: &Caller,
+    target: &member::Model,
+    names: (String, String),
+    resolved: &ResolvedRecipients,
+) -> Result<super::MemberRemovalPreview, SpaceMemberError> {
+    removal_preview_with_targets(
+        write,
+        caller,
+        target,
+        names,
+        RemovalPreviewPlan {
+            membership: AgentMembershipEffect::Remove,
+            request_target: resolved.requests,
+            goal_default: None,
+            goal_targets: &resolved.goals,
+        },
+    )
+    .await
 }
 
 async fn lock_leave_target(
@@ -165,7 +194,7 @@ fn caller_id(caller: &Caller) -> Result<Option<Uuid>, SpaceMemberError> {
     ))
 }
 
-async fn resolve_recipients(
+pub(crate) async fn resolve_leave_recipients(
     transaction: &DatabaseTransaction,
     caller: &Caller,
     target: &member::Model,

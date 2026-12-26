@@ -454,7 +454,7 @@ pub async fn ask_control_operation(
             Some(unresolved),
         )
         .await??;
-    let authorized = lock_request_space(write, caller, space, WRITE_ROLES).await?;
+    let authorized = lock_request_space(write, caller, space, control.asker_roles()).await?;
     let (row, cleaner) = control_approval(write, caller, (control, &authorized), input).await?;
     persist_ask(write, caller, row, WriteOperation::AskApproval, cleaner).await
 }

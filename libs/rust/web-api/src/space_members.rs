@@ -747,6 +747,7 @@ pub(crate) struct LeaveSpaceRequest {
     request_body = LeaveSpaceRequest,
     responses(
         (status = 200, body = OutcomeResponse),
+        (status = 202, description = "An agent's call raises an Approval for its person", body = WaitingApprovalResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
@@ -758,6 +759,7 @@ pub(crate) struct LeaveSpaceRequest {
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed with leave preview; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json",
             headers(("Retry-After" = u64, description = "Seconds before retrying"))),
     )
@@ -768,7 +770,12 @@ pub(crate) async fn leave<S: WebApiState>(
     ApiPath(path): ApiPath<SpacePath>,
     key: Option<IdempotencyKey>,
     ApiJson(request): ApiJson<LeaveSpaceRequest>,
-) -> Result<Json<OutcomeResponse>, ApiProblem> {
+) -> Result<Response, ApiProblem> {
+    if caller.is_agent() {
+        let route = (path.space.as_str(), key, LEAVE_ROUTE);
+        let arguments = serde_json::to_value(&request).map_err(anyhow::Error::from)?;
+        return ask_for_change(&state, &caller, route, ("leave_space", arguments)).await;
+    }
     let library = state.library();
     let (space, ids) = if key.is_some() {
         let space = resolve_leave_space(library, &caller, &path.space).await?;
@@ -805,7 +812,7 @@ pub(crate) async fn leave<S: WebApiState>(
         ))
     })
     .await?;
-    Ok(Json(OutcomeResponse::done()))
+    Ok(Json(OutcomeResponse::done()).into_response())
 }
 
 pub(crate) fn routes<S: WebApiState>() -> Router<S> {

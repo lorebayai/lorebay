@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 use lorebay_http::present;
@@ -30,12 +32,178 @@ use crate::repository::{
     GoalRepository, MemberRepository, PersonRepository, PersonalContextRepository,
 };
 use crate::{
-    AgentMemberTarget, AgentMembershipEffect, Caller, MemberRemovalPreview, OperationHandle,
-    RemovalConfirmation, SpaceMemberError, TextSanitizer, Write, WriteOperation,
-    active_sponsor_role, add_member, change_agent_role, change_member_role, check_adder,
-    check_agent_role_cap, eligible_addition, find_agent_member, keep_an_owner, may_change_role,
-    removal_preview, remove_member,
+    AgentMemberTarget, AgentMembershipEffect, CallTarget, Caller, LeaveRecipients,
+    MemberRemovalPreview, OperationHandle, RemovalConfirmation, SpaceMemberError, TextSanitizer,
+    Write, WriteOperation, active_sponsor_role, add_member, change_agent_role, change_member_role,
+    check_adder, check_agent_role_cap, eligible_addition, find_agent_member, keep_an_owner,
+    leave_member, leave_preview, may_change_role, removal_preview, remove_member,
+    resolve_leave_recipients,
 };
+
+/// A person's own departure from a space, asked for by their agent.
+pub(super) struct LeaveSpace;
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AskedLeave {
+    #[serde(default)]
+    goals: BTreeMap<String, String>,
+    #[serde(default)]
+    requests: Option<String>,
+}
+
+/// What a `leave_space` request stores: goal and person IDs only.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct StoredLeave {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    goals: BTreeMap<Uuid, Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    requests: Option<Uuid>,
+}
+
+impl ControlOperation for LeaveSpace {
+    fn name(&self) -> &'static str {
+        "leave_space"
+    }
+
+    fn operation(&self) -> WriteOperation {
+        WriteOperation::LeaveSpace
+    }
+
+    fn asker_roles(&self) -> &'static [SpaceRole] {
+        READ_ROLES
+    }
+
+    fn asks(&self, space: &str, _member: &str, _arguments: &Value) -> String {
+        format!("leaving {space}")
+    }
+
+    fn resolve<'a>(
+        &'a self,
+        write: &'a Write<'_>,
+        ask: ResolveAsk<'a>,
+    ) -> BoxFuture<'a, Result<ResolvedAsk, PersonRequestError>> {
+        resolve_leave(write, ask).boxed()
+    }
+
+    fn lock<'a>(
+        &'a self,
+        write: &'a Write<'_>,
+        caller: &'a Caller,
+        observed: &'a space_person_request::Model,
+    ) -> BoxFuture<'a, Result<space_person_request::Model, PersonRequestError>> {
+        lock_leave_change(write, caller, observed).boxed()
+    }
+
+    fn rights<'a>(
+        &'a self,
+        write: &'a Write<'_>,
+        approver: &'a Caller,
+        space: &'a str,
+        _arguments: &'a Value,
+    ) -> BoxFuture<'a, Result<CallTarget<'a>, PersonRequestError>> {
+        async move {
+            check_space_membership(write.access(), approver, space, READ_ROLES, false).await?;
+            Ok(CallTarget::Space(space))
+        }
+        .boxed()
+    }
+
+    fn check<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        row: &'a space_person_request::Model,
+    ) -> BoxFuture<'a, Result<Verdict, PersonRequestError>> {
+        async move {
+            let space = row_space(row)?;
+            let person = row
+                .waits_on
+                .ok_or_else(|| anyhow::anyhow!("Control Approval has no person"))?;
+            if read_member(transaction, space, person).await?.is_some() {
+                return Ok(Verdict::Ready(None));
+            }
+            let name = read_person(transaction, &row.tenant_id.to_string(), person)
+                .await?
+                .name;
+            let space = current_space(transaction, space).await?.0.name;
+            Ok(Verdict::AlreadyHolds(format!(
+                "{name} is no longer a member of {space}."
+            )))
+        }
+        .boxed()
+    }
+
+    fn change<'a>(
+        &'a self,
+        write: &'a mut Write<'_>,
+        approver: &'a Caller,
+        row: &'a space_person_request::Model,
+    ) -> BoxFuture<'a, Result<(), PersonRequestError>> {
+        approve_leave(write, approver, row).boxed()
+    }
+}
+
+async fn resolve_leave(
+    write: &Write<'_>,
+    ask: ResolveAsk<'_>,
+) -> Result<ResolvedAsk, PersonRequestError> {
+    let asked: AskedLeave = parse(ask.arguments)?;
+    let transaction = write.transaction();
+    let tenant = &ask.approver.tenant_id;
+    let person_id = require_stored_id(&ask.approver.person_id)?;
+    let person = read_person(transaction, tenant, person_id).await?;
+    let member = read_member(transaction, ask.space, person_id)
+        .await?
+        .ok_or(SpaceMemberError::NotFound)?;
+    keep_an_owner(transaction, tenant, &member, None).await?;
+    let recipients = LeaveRecipients {
+        goals: asked.goals,
+        requests: asked.requests,
+    };
+    let resolved =
+        resolve_leave_recipients(transaction, ask.approver, &member, &recipients).await?;
+    let names = (person.name.clone(), ask.space_name.to_owned());
+    let preview = leave_preview(write, ask.approver, &member, names, &resolved).await?;
+    let stored = StoredLeave {
+        goals: resolved.goals,
+        requests: resolved.requests,
+    };
+    Ok(ResolvedAsk::builder()
+        .prompt(format!("Leave {}", ask.space_name))
+        .values(departure_values(&person, preview))
+        .subject(None)
+        .arguments(serde_json::to_value(stored).map_err(anyhow::Error::from)?)
+        .removed(TextSanitizer::new())
+        .build())
+}
+
+async fn approve_leave(
+    write: &mut Write<'_>,
+    approver: &Caller,
+    row: &space_person_request::Model,
+) -> Result<(), PersonRequestError> {
+    let stored: StoredLeave = serde_json::from_value(row.arguments.clone().unwrap_or_default())
+        .map_err(anyhow::Error::from)?;
+    let recipients = LeaveRecipients {
+        goals: stored
+            .goals
+            .into_iter()
+            .map(|(goal, person)| (goal.to_string(), person.to_string()))
+            .collect(),
+        requests: stored.requests.map(|person| person.to_string()),
+    };
+    let space = row_space(row)?.to_string();
+    leave_member(
+        write,
+        approver,
+        &space,
+        &recipients,
+        RemovalConfirmation::Confirmed,
+    )
+    .await?;
+    Ok(())
+}
 
 /// The three member changes; they differ only where an arm names one.
 #[derive(Clone, Copy)]
@@ -459,6 +627,15 @@ async fn removal_words(
     let names = (person.name.clone(), ask.space_name.to_owned());
     let membership = (AgentMembershipEffect::Remove, lead);
     let preview = removal_preview(write, ask.approver, &member, names, membership).await?;
+    let values = departure_values(person, preview);
+    let prompt = format!("Remove {} from {}", person.name, ask.space_name);
+    Ok((prompt, values))
+}
+
+fn departure_values(
+    person: &space_person::Model,
+    preview: MemberRemovalPreview,
+) -> Vec<ApprovalValue> {
     let [access, work] = preview.departure_lines();
     let mut values = vec![
         value("Person", person_label(person)),
@@ -466,8 +643,7 @@ async fn removal_words(
         value("Work", work.english()),
     ];
     values.extend(effect_values(preview, " leaves"));
-    let prompt = format!("Remove {} from {}", person.name, ask.space_name);
-    Ok((prompt, values))
+    values
 }
 
 /// Whom the request's change is about; none where its operation names no member.
@@ -498,6 +674,22 @@ pub(super) async fn member_name(
     Ok(agent_name(&names, agent)?)
 }
 
+async fn lock_leave_change(
+    write: &Write<'_>,
+    caller: &Caller,
+    observed: &space_person_request::Model,
+) -> Result<space_person_request::Model, PersonRequestError> {
+    let person = observed
+        .waits_on
+        .ok_or_else(|| anyhow::anyhow!("Control Approval has no person"))?;
+    let stored = StoredMember {
+        person,
+        agent: None,
+        role: None,
+    };
+    lock_member_with(MemberChange::Remove, write, caller, observed, stored).await
+}
+
 /// Locks in the member change's own order, then every request it touches in one ascending pass.
 async fn lock_member_change(
     change: MemberChange,
@@ -505,8 +697,18 @@ async fn lock_member_change(
     caller: &Caller,
     observed: &space_person_request::Model,
 ) -> Result<space_person_request::Model, PersonRequestError> {
-    let space = row_space(observed)?;
     let stored = stored_row(observed)?;
+    lock_member_with(change, write, caller, observed, stored).await
+}
+
+async fn lock_member_with(
+    change: MemberChange,
+    write: &Write<'_>,
+    caller: &Caller,
+    observed: &space_person_request::Model,
+    stored: StoredMember,
+) -> Result<space_person_request::Model, PersonRequestError> {
+    let space = row_space(observed)?;
     lock_control_caller(write, caller).await?;
     let transaction = write.transaction();
     // Finds a person already removed from the organization too.

@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use super::agent_members::renew_join_code;
 use super::agent_only;
-use super::control_members::MemberChange;
+use super::control_members::{LeaveSpace, MemberChange};
 use super::key::{ItemRef, KeyKind};
 use super::person_request_input::PersonRequestError;
 use super::person_request_withdraw::PersonRequestTarget;
@@ -62,6 +62,11 @@ pub(super) trait ControlOperation: Send + Sync {
         observed: &'a space_person_request::Model,
     ) -> BoxFuture<'a, Result<space_person_request::Model, PersonRequestError>> {
         lock_in_space(write, caller, observed).boxed()
+    }
+
+    /// Roles whose members (and their agents) may ask for or approve this operation.
+    fn asker_roles(&self) -> &'static [SpaceRole] {
+        WRITE_ROLES
     }
 
     /// Judges the role rules that need no one looked up, and gives the target the caller policy hears.
@@ -315,12 +320,13 @@ impl ControlOperation for RotateJoinCode {
     }
 }
 
-static OPERATIONS: [&dyn ControlOperation; 5] = [
+static OPERATIONS: [&dyn ControlOperation; 6] = [
     &ChangeSpace,
     &RotateJoinCode,
     &MemberChange::Add,
     &MemberChange::Change,
     &MemberChange::Remove,
+    &LeaveSpace,
 ];
 
 /// The operation an ask names; one only a person makes, or an unknown one, raises nothing.
@@ -404,7 +410,7 @@ pub(super) async fn lock_for_click(
     write.check_planned_space(space)?;
     // A closed request still answers an approver whom its change made a Viewer.
     let allowed = if row.status == "pending" {
-        WRITE_ROLES
+        control.asker_roles()
     } else {
         READ_ROLES
     };

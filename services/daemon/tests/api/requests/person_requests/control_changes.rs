@@ -17,8 +17,10 @@ async fn change_space_raises_approval_when_agent_calls_it() {
     let (server, owner, agent) = setup_member(two_people().await).await;
     let space = namespace_space_path("team");
     let rotate = format!("{space}/rotate-join-code");
+    let leave = format!("{space}/leave");
     let members = format!("{space}/members");
     let bob = format!("{members}/bob");
+    set_role(&server, &owner, &bob, "owner").await;
     let before = list_page(&server, &owner, &members, &[]).await;
     for (operation, (method, path, body), arguments) in [
         (
@@ -46,6 +48,7 @@ async fn change_space_raises_approval_when_agent_calls_it() {
             (Method::DELETE, &bob, json!({})),
             json!({"member":"bob"}),
         ),
+        ("leave_space", (Method::POST, &leave, json!({})), json!({})),
     ] {
         let key = Uuid::now_v7().to_string();
         let call_as_agent = || send(&server, &agent, (method.clone(), path, &key), body.clone());
@@ -69,12 +72,19 @@ async fn change_space_raises_approval_when_agent_calls_it() {
 #[tokio::test]
 async fn remove_member_refuses_confirm_when_agent_sends_it() {
     let (server, _, agent) = setup_member(two_people().await).await;
-    let bob = format!("{}/members/bob", namespace_space_path("team"));
-    for (method, body) in [
-        (Method::DELETE, json!({"confirm":false})),
-        (Method::PATCH, json!({"role":"viewer", "confirm":true})),
+    let space = namespace_space_path("team");
+    let bob = format!("{space}/members/bob");
+    let leave = format!("{space}/leave");
+    for (method, path, body) in [
+        (Method::DELETE, &bob, json!({"confirm":false})),
+        (
+            Method::PATCH,
+            &bob,
+            json!({"role":"viewer", "confirm":true}),
+        ),
+        (Method::POST, &leave, json!({"confirm":true})),
     ] {
-        let answer = request(&server, &agent, method, &bob, body).await;
+        let answer = request(&server, &agent, method, path, body).await;
         assert_problem(
             answer,
             StatusCode::UNPROCESSABLE_ENTITY,
