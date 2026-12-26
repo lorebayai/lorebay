@@ -18,7 +18,6 @@ import { notFound, redirect } from "next/navigation";
 import { getLink } from "../../api/keys";
 import { isReleased } from "../../capabilities";
 import { fileVersionParam, getSpaceFile } from "../../api/files";
-import { getNamespace } from "../../api/namespaces";
 import {
   getFile,
   getGoal,
@@ -188,20 +187,18 @@ async function readRequestForNotice(
   return call(getNamespaceRequest, { namespace, request: reference });
 }
 
+type PageNamespace = Awaited<ReturnType<typeof pageNamespace>>;
+
 async function requestNotice(
-  namespace: string | { id: string; slug: string; person_id?: string },
+  namespace: PageNamespace,
   space: string | undefined,
   reference: string,
 ): Promise<Found> {
-  const resolved =
-    typeof namespace === "string"
-      ? await call(getNamespace, { namespace })
-      : namespace;
-  const request = await readRequestForNotice(resolved.id, space, reference);
+  const request = await readRequestForNotice(namespace.id, space, reference);
   const t = await getTranslations();
   return {
-    ...noticeForRequest(t, request, resolved.person_id),
-    within: { namespace: resolved.slug, space: request.space ?? undefined },
+    ...noticeForRequest(t, request, namespace.person_id),
+    within: { namespace: namespace.slug, space: request.space ?? undefined },
   };
 }
 
@@ -403,6 +400,7 @@ async function readScopedNotice(
   leadRequired: boolean,
   namespace: string,
   read: SpaceRead,
+  current?: PageNamespace,
 ): Promise<Found> {
   const { key, path, check, name } = match.params;
   const scope = { namespace, space: read.slug };
@@ -418,7 +416,7 @@ async function readScopedNotice(
       return readObject("task", scope, read.name, key, query);
     case "request":
       if (!key) notFound();
-      return requestNotice(namespace, read.id, key);
+      return requestNotice(current ?? (await pageNamespace()), read.id, key);
     case "knowledge":
       return path
         ? readObject("knowledge", scope, read.name, path, query)
@@ -448,6 +446,7 @@ async function resolveNotice(
   match: RouteMatch,
   query: URLSearchParams,
   leadRequired: boolean,
+  current?: PageNamespace,
 ): Promise<Found> {
   const { namespace, space, token } = match.params;
   if (token && Object.hasOwn(shortLinks, match.id))
@@ -455,13 +454,18 @@ async function resolveNotice(
 
   if (!namespace || !space) return {};
 
-  const read = await currentSpace(match, { namespace, space }, query);
+  const read = await currentSpace(
+    match,
+    { namespace: current?.id ?? namespace, space },
+    query,
+  );
   const found = await readScopedNotice(
     match,
     query,
     leadRequired,
     namespace,
     read,
+    current,
   );
   const moved = "moved" in read;
   return { within: { namespace, space: read }, ...found, moved };
@@ -681,6 +685,7 @@ export default async function LinkNoticePage() {
               match,
               parsed.searchParams,
               access.kind === "open" && audience === "space_lead",
+              namespace,
             );
     const notice = await finishNotice(found, full.pathname);
     return {

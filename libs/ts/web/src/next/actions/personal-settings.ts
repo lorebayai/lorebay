@@ -235,7 +235,7 @@ export async function updateProfileAction(
     ok: false,
     code: result.code,
     detail: fieldDetail ?? result.detail,
-    messageKey: fieldDetail ? undefined : (result.messageKey ?? refusalKey),
+    messageKey: fieldDetail ? undefined : (refusalKey ?? result.messageKey),
     suggestion,
   };
 }
@@ -328,7 +328,7 @@ export async function deleteSessionAction(raw: {
     ok: false,
     code: result.code,
     detail: fieldDetail ?? result.detail,
-    messageKey: fieldDetail ? undefined : (result.messageKey ?? refusalKey),
+    messageKey: fieldDetail ? undefined : (refusalKey ?? result.messageKey),
   };
 }
 
@@ -418,7 +418,7 @@ export async function changePasswordAction(raw: {
       ok: false,
       code: result.code,
       detail: result.fieldErrors?.[0]?.detail ?? result.detail,
-      messageKey: result.messageKey ?? refusalKey,
+      messageKey: refusalKey ?? result.messageKey,
       ...(errorIsRule && { errorIsRule: true }),
     };
   }
@@ -701,7 +701,7 @@ export async function changeNotificationSettingsAction(
   return {
     ok: false,
     code: result.code,
-    messageKey: fieldDetail ? undefined : (result.messageKey ?? refusalKey),
+    messageKey: fieldDetail ? undefined : (refusalKey ?? result.messageKey),
     detail: fieldDetail ?? result.detail,
   };
 }

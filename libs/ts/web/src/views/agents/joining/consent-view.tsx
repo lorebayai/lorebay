@@ -421,6 +421,7 @@ function PostingOptions({
         {eitherAnswer && (
           <span className={styles.onlyYou}>
             {t("web.accountAccess.consent.prompt.onlyYou")}{" "}
+            {t("web.accountAccess.consent.prompt.othersRead")}{" "}
             <span className={styles.change}>
               {t("web.accountAccess.consent.prompt.changePosting")}
             </span>
@@ -814,7 +815,8 @@ function Prompt({
       <SignInSource tool={tool} request={request} />
       {offline && (
         <Notice variant="tinted" tone="warning" role="alert">
-          {t("web.accountAccess.consent.prompt.offline")}
+          {t("web.accountAccess.consent.prompt.offline")}{" "}
+          {t("web.accountAccess.consent.prompt.offlineRetry")}
         </Notice>
       )}
       {refusal && (
