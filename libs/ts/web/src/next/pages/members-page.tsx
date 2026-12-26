@@ -1,6 +1,6 @@
 import { host } from "@host";
 import { notFound, redirect } from "next/navigation";
-import { getLocale } from "next-intl/server";
+import { getLocale, getTranslations } from "next-intl/server";
 
 import { isReleased } from "../../capabilities";
 import { routePath } from "../../routes";
@@ -109,13 +109,14 @@ export async function MembersPageView({
             resume: resumeParam,
           } as const)
         : ({ kind: "missing" } as const);
-    const renameRedirect = (nextUsername: string) => {
+    const renameRedirect = (nextUsername: string, id: string) => {
       const nextPath = routePath("member", {
         namespace: namespace.slug,
         username: nextUsername,
       });
       const nextUrl = webAddress(host.bases, nextPath);
       const nextSearch = membersSearch(query);
+      nextSearch.set("person", id);
       if (resumeParam !== undefined) nextSearch.set("resume", resumeParam);
       nextUrl.search = nextSearch.toString();
       return { kind: "redirect", href: nextUrl.href } as const;
@@ -127,7 +128,8 @@ export async function MembersPageView({
           roster.items.find((person) => person.id === personId) ??
           (await readMemberById(namespace.slug, personId));
         if (!byId) return missingResult();
-        if (byId.username !== username) return renameRedirect(byId.username);
+        if (byId.username !== username)
+          return renameRedirect(byId.username, byId.id);
         selectedPerson = byId;
       } else {
         selectedPerson =
@@ -141,7 +143,7 @@ export async function MembersPageView({
             },
           );
           if (renamed && renamed.username !== username)
-            return renameRedirect(renamed.username);
+            return renameRedirect(renamed.username, renamed.id);
           return missingResult();
         }
       }
@@ -200,14 +202,16 @@ export async function MembersPageView({
     } as const;
   });
 
-  if (result.kind === "failed")
+  if (result.kind === "failed") {
+    const t = await getTranslations();
     return (
       <SettingsReadFailure
         detail={result.detail}
         retryHref={full.href}
-        sectionTitle="Members"
+        sectionTitle={t("web.people.membersClient.members")}
       />
     );
+  }
   if (result.value.kind === "notice") return <LinkNoticePage />;
   if (result.value.kind === "redirect") redirect(result.value.href);
   if (result.value.kind === "personal" || result.value.kind === "missing")

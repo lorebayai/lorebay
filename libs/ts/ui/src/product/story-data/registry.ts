@@ -25,7 +25,10 @@ type SampleIdentity = Pick<RegistryAgent, "id" | "name" | "harness"> & {
 
 function row(
   { id, name, harness, tint }: SampleIdentity,
-  facts: Pick<RegistryAgent, "sponsor" | "status" | "seen" | "disconnected"> & {
+  facts: Pick<
+    RegistryAgent,
+    "sponsor" | "status" | "state" | "seen" | "disconnected"
+  > & {
     vendor: string;
     visibleSpaces: readonly string[];
     privateSpaces?: number;
@@ -52,6 +55,7 @@ const harborRow = row(harbor, {
   sponsor: harbor.sponsor,
   visibleSpaces: [annualPlans, "Ops"],
   status: "Working",
+  state: "working",
   seen: "now",
 });
 const quillRow = row(quill, {
@@ -59,6 +63,7 @@ const quillRow = row(quill, {
   sponsor: quill.sponsor,
   visibleSpaces: [annualPlans],
   status: "Working",
+  state: "working",
   seen: "2 min ago",
 });
 const larkRow = row(lark, {
@@ -66,6 +71,7 @@ const larkRow = row(lark, {
   sponsor: lark.sponsor,
   visibleSpaces: [annualPlans],
   status: "Idle 3 h",
+  state: "idle",
   seen: "25 min ago",
 });
 const mossRow = row(moss, {
@@ -73,6 +79,7 @@ const mossRow = row(moss, {
   sponsor: ana.name,
   visibleSpaces: [annualPlans, partnerLaunch],
   status: "Waiting on Dana",
+  state: "waiting",
   seen: "1 h ago",
 });
 const ledgerRow = row(
@@ -83,6 +90,7 @@ const ledgerRow = row(
     visibleSpaces: [annualPlans],
     privateSpaces: 1,
     status: "Idle 1 d",
+    state: "idle",
     seen: "yesterday",
   },
 );
@@ -93,6 +101,7 @@ const briarRow = row(
     sponsor: "Priya Shah",
     visibleSpaces: [],
     status: "Disconnected",
+    state: "disconnected",
     seen: "Nov 12",
     disconnected: { by: "Lorebay", on: "Nov 12" },
   },

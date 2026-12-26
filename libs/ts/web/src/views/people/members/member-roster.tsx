@@ -17,7 +17,7 @@ import {
   initials,
   memberDate,
   memberRole,
-  peopleHref,
+  memberHref,
   peopleText,
   type MemberRecord,
   type PeopleNavigation,
@@ -64,7 +64,7 @@ export function MemberRoster({
   namespace,
   roles,
   viewerId,
-  selectedUsername,
+  selectedMemberId,
   phone,
   navigation,
   memberRowEnd,
@@ -73,7 +73,7 @@ export function MemberRoster({
   namespace: string;
   roles: readonly HostRole[];
   viewerId: string;
-  selectedUsername?: string;
+  selectedMemberId?: string;
   phone: boolean;
   navigation: PeopleNavigation;
   memberRowEnd?: Readonly<Record<string, ReactNode>>;
@@ -88,23 +88,19 @@ export function MemberRoster({
         data-phone={phone || undefined}
       >
         {members.map((member) => {
-          const href = peopleHref(
-            "member",
-            { namespace, username: member.username },
-            navigation,
-          );
-          const selected = member.username === selectedUsername;
+          const href = memberHref(namespace, member, navigation);
+          const selected = member.id === selectedMemberId;
           const words = (
             <>
               <span className={styles.rowFace}>
                 <PersonFace
-                  name={peopleText(member.name)}
+                  name={peopleText(t, member.name)}
                   photo={member.photo}
                 />
               </span>
               <span className={styles.rowWords}>
                 <strong>
-                  <bdi>{peopleText(member.name)}</bdi>
+                  <bdi>{peopleText(t, member.name)}</bdi>
                   {member.id === viewerId && (
                     <small className={styles.you}>
                       {t("web.people.memberRoster.you")}
@@ -123,7 +119,7 @@ export function MemberRoster({
               <span className={styles.roleMark}>
                 {member.removed_at
                   ? t("web.people.memberRoster.formerMember")
-                  : peopleText(roleLabel(roles, memberRole(member, roles)))}
+                  : peopleText(t, roleLabel(roles, memberRole(member, roles)))}
               </span>
               {!phone && (
                 <span className={styles.rowFigure}>
@@ -146,6 +142,7 @@ export function MemberRoster({
                   className={styles.row}
                   href={href}
                   data-member={member.username}
+                  data-member-id={member.id}
                   aria-current={selected ? "page" : undefined}
                   onClick={(event) => {
                     followPeopleLink(event, href, navigation.onNavigate);

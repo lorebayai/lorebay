@@ -15,7 +15,11 @@ import { partClassName } from "../../../styles/part-class-name";
 import { AgentMark } from "../../shared/agent-mark";
 import { StatusLabel, type StatusState } from "../../shared/status-label";
 import { HarnessLogo, type HarnessProvenance } from "../harness-logo";
-import { AgentActivity, type AgentActivityHour } from "./agent-activity";
+import {
+  AgentActivity,
+  type AgentActivityHour,
+  type AgentUsagePart,
+} from "./agent-activity";
 import { AgentDecision, type AgentRowDecision } from "./agent-decision";
 import { AgentRowMenu, type AgentRowActions } from "./agent-row-menu";
 import styles from "./agent-row.module.css";
@@ -47,7 +51,7 @@ type AgentRowRosterDetails = {
   activity?: {
     hours: readonly AgentActivityHour[];
     scale: number;
-    usage: string;
+    usage: readonly AgentUsagePart[];
     spaces: number;
     tools: number;
   };

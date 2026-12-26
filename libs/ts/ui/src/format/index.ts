@@ -3,6 +3,7 @@ export {
   endOfDay,
   formats,
   isTimeZone,
+  startOfDay,
   timeZoneNames,
   type Formats,
 } from "./formats";

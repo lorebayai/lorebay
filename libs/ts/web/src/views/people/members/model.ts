@@ -1,3 +1,4 @@
+import type { WebMessageKey } from "../../../../messages";
 import type { Formats } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
 import type { AgentIdentity } from "@lorebay/ui/at-work-now";
@@ -31,7 +32,12 @@ export type MemberTarget = {
   readonly namespaceId: string;
   readonly personId: string;
 };
-export type MemberWrite = { outcome: "done" } | { refusal: string };
+export type MemberMessage = {
+  messageKey?: WebMessageKey;
+  values?: Readonly<Record<string, string>>;
+};
+export type MemberRefusal = MemberMessage & { refusal: string };
+export type MemberWrite = { outcome: "done" } | MemberRefusal;
 export type MembersAvailability = "ready" | "loading" | "failed" | "stale";
 
 export interface PeopleNavigation {
@@ -69,12 +75,19 @@ export function memberDate(value: string, format: Formats) {
     : "—";
 }
 
-export function initials(name: string) {
-  return name
-    .trim()
-    .split(/\s+/u)
-    .slice(0, 2)
-    .map((part) => Array.from(part)[0])
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+export function initials(name: string, limit = 2) {
+  const trimmed = name.trim();
+  const words = /^[\p{Script=Latin}\p{M}\s.’'-]+$/u.test(trimmed)
+    ? trimmed.split(/\s+/u)
+    : [trimmed];
+  return words
+    .slice(0, limit)
+    .map(
+      (word) =>
+        graphemes.segment(word)[Symbol.iterator]().next().value?.segment ?? "",
+    )
     .join("");
 }
 
@@ -97,6 +110,19 @@ export function peopleHref(
   return webBase.replace(/\/+$/u, "") + routePath(route, params);
 }
 
+export function memberHref(
+  namespace: string,
+  member: Pick<MemberRecord, "id" | "username">,
+  navigation: PeopleNavigation,
+) {
+  const href = peopleHref(
+    "member",
+    { namespace, username: member.username },
+    navigation,
+  );
+  return href && `${href}?${new URLSearchParams({ person: member.id })}`;
+}
+
 export function followPeopleLink(
   event: MouseEvent,
   href: string,
@@ -117,32 +143,31 @@ export function followPeopleLink(
 }
 
 export function roleImpact(
-  t: Translate,
   member: MemberRecord,
   change: RoleChange,
 ): RoleChangeImpact {
-  if (!change.preview.length)
-    return { agents: [], passes: t("web.people.roleChange.nothing") };
+  if (!change.preview.length) return { agents: [], passes: "Nothing" };
   const agents = member.sponsoredAgents.map(({ name, harness, tone }) => ({
-    name: peopleText(name),
+    name,
     harness,
     tone,
   }));
   return {
     agents,
     moreAgents: Math.max(0, member.agents - agents.length),
-    passes: t("web.people.roleChange.nothing"),
+    passes: "Nothing",
   };
 }
 
-export function peopleText(value: string) {
+export function peopleText(t: Translate, value: string) {
+  const hidden = t("web.people.roleChange.addressHidden");
   // Address tokens may contain punctuation, including colons and brackets.
   return value.replace(
     /"(?:[^"\\\r\n]|\\[^\r\n])*"@[^\s]+|[^\s@]+@[^\s]+/gu,
     (address) =>
       address.replace(
         /^([(<{“‘]*).+?([)>}”’.,!?;:]*)$/u,
-        "$1[address hidden]$2",
+        (_, before: string, after: string) => before + hidden + after,
       ),
   );
 }

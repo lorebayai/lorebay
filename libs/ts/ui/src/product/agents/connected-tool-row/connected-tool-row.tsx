@@ -109,6 +109,23 @@ function SignInRow({
   actions,
 }: SignInProps) {
   const t = useTranslations();
+  const identity = (
+    <>
+      <b>
+        <bdi>{agent.name}</bdi>
+      </b>
+      {agent.harness && (
+        <>
+          {" "}
+          <HarnessLogo
+            harness={agent.harness}
+            namedBy={agent.name}
+            className={styles.signInHarness}
+          />
+        </>
+      )}
+    </>
+  );
   return (
     <div className={styles.signIn} data-variant="sign-in">
       <Tile
@@ -119,22 +136,13 @@ function SignInRow({
       <div className={styles.main}>
         <div className={styles.signInByline}>
           <span>
-            <b>{agent.name}</b>
-            {agent.harness && (
-              <>
-                {" "}
-                <HarnessLogo
-                  harness={agent.harness}
-                  namedBy={agent.name}
-                  className={styles.signInHarness}
-                />
-              </>
-            )}
-            {agent.sponsorLabel &&
-              t.rich("ui.agents.connectedToolRow.forSponsor", {
-                sponsor: agent.sponsorLabel,
-                name: (chunks) => <bdi>{chunks}</bdi>,
-              })}
+            {agent.sponsorLabel
+              ? t.rich("ui.agents.connectedToolRow.forSponsor", {
+                  identity: () => identity,
+                  sponsor: agent.sponsorLabel,
+                  name: (chunks) => <bdi>{chunks}</bdi>,
+                })
+              : identity}
           </span>
           <span className={styles.signInTool}>{name}</span>
         </div>

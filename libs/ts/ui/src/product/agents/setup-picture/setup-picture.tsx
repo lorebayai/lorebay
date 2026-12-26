@@ -1,6 +1,6 @@
 "use client";
 
-import { useTranslations } from "#translator";
+import { useLocale, useTranslations } from "#translator";
 import {
   Check,
   ChevronDown,
@@ -39,6 +39,7 @@ import { ToolPicker, type ToolId } from "../tool-picker";
 import {
   prefersReducedMotion,
   SetupIllustration,
+  illustrationWords,
   type ConnectorField,
   type ConnectorTyping,
 } from "./setup-illustration";
@@ -175,6 +176,7 @@ export function SetupPicture({
   onJoinPromptCopied,
 }: SetupPictureProps) {
   const t = useTranslations();
+  const locale = useLocale();
   const narrow = useSyncExternalStore(
     subscribeToNarrowScreen,
     isNarrowScreen,
@@ -193,7 +195,6 @@ export function SetupPicture({
   const [manual, setManual] = useState<{
     key: CopyKey;
     attempt: number;
-    label: string;
     value: string;
   }>();
   const [typing, setTyping] = useState<ConnectorTyping>({});
@@ -397,10 +398,6 @@ export function SetupPicture({
         ? {
             key,
             attempt,
-            label:
-              key === "prompt"
-                ? t("ui.agents.setupPicture.manualPrompt")
-                : t("ui.agents.setupPicture.manualText"),
             value,
           }
         : undefined,
@@ -595,7 +592,7 @@ export function SetupPicture({
           <span>
             {t.rich("ui.agents.setupPicture.waiting", {
               status: (chunks) => <b>{chunks}</b>,
-              connect: "Connect",
+              connect: illustrationWords(locale).connect,
               app: toolNames["claude-app"],
             })}
           </span>
@@ -854,7 +851,11 @@ export function SetupPicture({
             <ManualCopy
               key={`${manual.key}:${String(manual.attempt)}`}
               value={manual.value}
-              label={manual.label}
+              label={
+                manual.key === "prompt"
+                  ? t("ui.agents.setupPicture.manualPrompt")
+                  : t("ui.agents.setupPicture.manualText")
+              }
             />
           )}
         </div>

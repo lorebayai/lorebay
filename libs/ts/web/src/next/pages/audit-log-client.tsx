@@ -114,14 +114,9 @@ export function AuditLogClient({
       const body = (await response.json().catch(() => null)) as {
         detail?: unknown;
       } | null;
-      return {
-        refusal:
-          typeof body?.detail === "string" && body.detail
-            ? body.detail
-            : t("web.audit.auditLogClient.exportAdmins", {
-                organization: `\u2068${namespace.name}\u2069`,
-              }),
-      };
+      return typeof body?.detail === "string" && body.detail
+        ? { refusal: body.detail }
+        : { organization: namespace.name };
     }
     if (!response.ok)
       throw new Error(`Audit export failed (${String(response.status)})`);

@@ -1,5 +1,6 @@
 "use client";
 
+import type { Translate } from "@lorebay/ui/messages";
 import { useTranslations } from "#translator";
 import { useFormats } from "@lorebay/ui/format";
 import { AuditActor } from "@lorebay/ui/audit-row";
@@ -23,7 +24,7 @@ import {
 } from "@lorebay/ui/phone-sheet";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
-import { useContext, useId, useRef, useState } from "react";
+import { useContext, useId, useRef, useState, type ReactNode } from "react";
 import { FrameWebBase } from "../../../shell/app-frame";
 import { Choice } from "../../../shell/dialog-parts";
 import {
@@ -41,6 +42,9 @@ import {
 } from "../members/model";
 import {
   auditActor,
+  auditActorText,
+  personName,
+  type AuditActorRecord,
   auditChoices,
   auditDate,
   auditTarget,
@@ -75,15 +79,19 @@ export interface AuditLogViewProps
 }
 
 function filterChoices(
+  t: Translate,
   any: string,
   value: string | undefined,
   choices: readonly AuditFilterChoice[],
 ) {
   return [
     { value: "", label: any },
-    ...choices.map(({ value, label }) => ({ value, label: peopleText(label) })),
+    ...choices.map(({ value, label }) => ({
+      value,
+      label: peopleText(t, label),
+    })),
     ...(value && !choices.some((choice) => choice.value === value)
-      ? [{ value, label: peopleText(value) }]
+      ? [{ value, label: peopleText(t, value) }]
       : []),
   ];
 }
@@ -104,7 +112,7 @@ function EventTarget({
     return target.kind === "object" && target.harness ? (
       <>
         {words}{" "}
-        <HarnessLogo harness={peopleText(target.harness)} namedBy={words} />
+        <HarnessLogo harness={peopleText(t, target.harness)} namedBy={words} />
       </>
     ) : (
       words
@@ -120,6 +128,45 @@ function EventTarget({
     >
       {words}
     </Link>
+  );
+}
+
+function EventActor({
+  actor,
+  children,
+}: {
+  actor: AuditActorRecord;
+  children: ReactNode;
+}) {
+  const t = useTranslations();
+  const identity = auditActor(t, actor);
+  const label =
+    actor.kind === "agent"
+      ? t.rich("web.audit.identity.sponsoredActor", {
+          sponsor: personName(t, actor.agent.sponsor),
+          agent: () => (
+            <>
+              <bdi>{identity.name}</bdi>
+              {identity.harness && (
+                <>
+                  {" "}
+                  <HarnessLogo
+                    harness={identity.harness}
+                    namedBy={identity.name}
+                  />
+                </>
+              )}
+            </>
+          ),
+        })
+      : actor.kind === "token"
+        ? auditActorText(t, actor)
+        : undefined;
+
+  return (
+    <AuditActor actor={identity} label={label}>
+      {children}
+    </AuditActor>
   );
 }
 
@@ -319,6 +366,7 @@ export function AuditLogView({
             search={t("web.audit.auditLogView.findAPerson")}
             value={filters.person ?? ""}
             choices={filterChoices(
+              t,
               t("web.audit.auditLogView.anyone"),
               filters.person,
               who
@@ -338,6 +386,7 @@ export function AuditLogView({
             search={t("web.audit.auditLogView.findAChange")}
             value={filters.kind ?? ""}
             choices={filterChoices(
+              t,
               t("web.audit.auditLogView.anyChange"),
               filters.kind,
               what ?? options.what,
@@ -461,8 +510,8 @@ export function AuditLogView({
               <time dateTime={event.occurred_at}>
                 {auditDate(t, event.occurred_at, today, format)}
               </time>
-              <AuditActor actor={auditActor(t, event.actor)}>
-                {`\u00a0· ${peopleText(event.action)}`}
+              <EventActor actor={event.actor}>
+                {`\u00a0· ${peopleText(t, event.action)}`}
                 {event.target && (
                   <>
                     {"\u00a0· "}
@@ -473,7 +522,7 @@ export function AuditLogView({
                     />
                   </>
                 )}
-              </AuditActor>
+              </EventActor>
             </li>
           ))}
         </ol>

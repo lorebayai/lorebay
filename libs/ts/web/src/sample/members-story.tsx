@@ -2315,7 +2315,7 @@ export function OrgMembersStory({
           }}
           page={{ number: page, size: pageSize, total: visible.length }}
           onPageChange={setPage}
-          selectedUsername={selected}
+          selectedMemberId={current?.id}
           onNavigate={mountedFrame.onNavigate}
           availability={listAvailability}
           onRetry={retry}
@@ -2343,11 +2343,7 @@ export function OrgMembersStory({
                       },
                       option: readerRole,
                       change: readerChange(false),
-                      impact: roleImpact(
-                        englishTranslator,
-                        current,
-                        readerChange(false),
-                      ),
+                      impact: roleImpact(current, readerChange(false)),
                       previewChanged: true,
                       confirm: async () => {
                         const receipt = await hostChangeRole(

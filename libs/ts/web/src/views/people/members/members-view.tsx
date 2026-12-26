@@ -53,7 +53,7 @@ export interface MembersViewProps extends PeopleNavigation {
   );
   /** The caller resolves the page number to a cursor in the current filtered result. */
   onPageChange: (page: number) => void;
-  selectedUsername?: string;
+  selectedMemberId?: string;
   /** The selected record, when this list and the record share a layout. */
   children?: ReactNode;
   availability?: MembersAvailability;
@@ -116,7 +116,7 @@ export function MembersView({
   onFiltersChange,
   page,
   onPageChange,
-  selectedUsername,
+  selectedMemberId,
   children,
   availability = "ready",
   onRetry,
@@ -131,7 +131,7 @@ export function MembersView({
   const content = useRef<HTMLDivElement>(null);
   const roster = useRef<HTMLElement>(null);
   const search = useRef<HTMLInputElement>(null);
-  const previousSelection = useRef(selectedUsername);
+  const previousSelection = useRef(selectedMemberId);
   const focusRecord = useRef(false);
   const query = filters.q ?? "";
   const role = filters.role;
@@ -141,6 +141,7 @@ export function MembersView({
       ? {
           value: `role:${role}`,
           label: peopleText(
+            t,
             roles.find(({ id }) => id === role)?.label ??
               coreRoleList(t).find(({ id }) => id === role)?.label ??
               t("web.people.membersView.currentRole"),
@@ -150,7 +151,7 @@ export function MembersView({
   const roleChoices = [
     ...availableRoles.map(({ id, label }) => ({
       value: `role:${id}`,
-      label: peopleText(label),
+      label: peopleText(t, label),
     })),
     ...(currentRole ? [currentRole] : []),
   ];
@@ -161,12 +162,12 @@ export function MembersView({
 
   useLayoutEffect(() => {
     const previous = previousSelection.current;
-    if (previous !== selectedUsername) {
-      previousSelection.current = selectedUsername;
-      focusRecord.current = !previous && Boolean(selectedUsername);
-      if (previous && !selectedUsername) {
+    if (previous !== selectedMemberId) {
+      previousSelection.current = selectedMemberId;
+      focusRecord.current = !previous && Boolean(selectedMemberId);
+      if (previous && !selectedMemberId) {
         const row = roster.current?.querySelector<HTMLAnchorElement>(
-          `[data-member="${CSS.escape(previous)}"]`,
+          `[data-member-id="${CSS.escape(previous)}"]`,
         );
         (row ?? search.current)?.focus();
       }
@@ -330,7 +331,7 @@ export function MembersView({
                   namespace={namespace.slug}
                   viewerId={viewerId}
                   roles={roles}
-                  selectedUsername={selectedUsername}
+                  selectedMemberId={selectedMemberId}
                   phone={phone}
                   navigation={{ ...navigation, webBase: webBase ?? frameBase }}
                   memberRowEnd={memberRowEnd}

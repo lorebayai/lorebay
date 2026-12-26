@@ -1,6 +1,6 @@
 "use client";
 
-import { useTranslations } from "#translator";
+import { useLocale, useTranslations } from "#translator";
 import { useEffect, useState } from "react";
 import { VendorMark } from "../../../brand/vendor-mark";
 import styles from "./setup-picture.module.css";
@@ -17,7 +17,7 @@ type Typing = {
 export type ConnectorTyping = Partial<Record<ConnectorField, Typing>>;
 
 // The illustration uses the tool's English interface labels when it has no matching locale.
-const toolWords = {
+const english = {
   app: "Claude",
   settings: "Settings",
   connectors: "Connectors",
@@ -30,6 +30,20 @@ const toolWords = {
   connect: "Connect",
   add: "Add",
 } as const;
+
+const wordsByLocale: Readonly<
+  Record<string, Record<keyof typeof english, string>>
+> = {
+  en: english,
+};
+
+export function illustrationWords(locale: string) {
+  return (
+    wordsByLocale[locale] ??
+    wordsByLocale[new Intl.Locale(locale).language] ??
+    english
+  );
+}
 
 const pictures = {
   connectors: {
@@ -148,6 +162,7 @@ export function SetupIllustration({
   step?: number;
 }) {
   const t = useTranslations();
+  const toolWords = illustrationWords(useLocale());
   const guide = pictures[picture];
   const number = step ?? guide.number;
   const words = { ...toolWords, number, brand: t("brand") };

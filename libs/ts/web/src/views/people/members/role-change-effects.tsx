@@ -1,12 +1,13 @@
+import type { Translate } from "@lorebay/ui/messages";
 import { useTranslations } from "#translator";
 import type { RoleChange, RoleChangeEffect } from "../../../host";
 import { spaceRoleName } from "../../spaces/spaces/members/members-model";
 import { peopleText } from "./model";
 import styles from "./members.module.css";
 
-function effectLines(lines: readonly string[]) {
+function effectLines(t: Translate, lines: readonly string[]) {
   return lines.map((line, index) => (
-    <div key={`${String(index)}:${line}`}>{peopleText(line)}</div>
+    <div key={`${String(index)}:${line}`}>{peopleText(t, line)}</div>
   ));
 }
 
@@ -16,22 +17,22 @@ function SpaceEffect({
   effect: Extract<RoleChangeEffect, { kind: "space" }>;
 }) {
   const t = useTranslations();
-  const name = peopleText(space.name);
+  const name = peopleText(t, space.name);
   return (
     <li>
       <div className={styles.roleEffectHeading}>
         <bdi>{name}</bdi>
         {" · "}
         <bdi dir="ltr">
-          <bdi>{peopleText(spaceRoleName(t, from))}</bdi>
+          <bdi>{peopleText(t, spaceRoleName(t, from))}</bdi>
           {" → "}
-          <bdi>{peopleText(spaceRoleName(t, to))}</bdi>
+          <bdi>{peopleText(t, spaceRoleName(t, to))}</bdi>
         </bdi>
       </div>
       {goals.map(({ id, key }) => (
         <div key={id}>
           {t.rich("web.people.roleChange.passes", {
-            key: peopleText(key),
+            key: peopleText(t, key),
             space: name,
             v: (chunks) => <bdi>{chunks}</bdi>,
           })}
@@ -42,7 +43,7 @@ function SpaceEffect({
           {t("web.people.roleChange.openRequests", { count: requests })}
         </div>
       )}
-      {effectLines(lines)}
+      {effectLines(t, lines)}
     </li>
   );
 }
@@ -67,7 +68,7 @@ export function RoleChangeEffects({ change }: { change: RoleChange }) {
             {t("web.people.roleChange.privateRequests", { requests, spaces })}
           </div>
         )}
-        {effectLines(lines)}
+        {effectLines(t, lines)}
       </li>
     );
   });
@@ -76,7 +77,9 @@ export function RoleChangeEffects({ change }: { change: RoleChange }) {
   return (
     <ul className={styles.roleEffects} role="list">
       {groups}
-      {change.hostLines.length > 0 && <li>{effectLines(change.hostLines)}</li>}
+      {change.hostLines.length > 0 && (
+        <li>{effectLines(t, change.hostLines)}</li>
+      )}
     </ul>
   );
 }

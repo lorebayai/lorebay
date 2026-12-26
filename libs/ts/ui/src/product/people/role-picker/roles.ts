@@ -45,12 +45,7 @@ export function matchesRoleChange(
   impactFor: ((roleId: string) => RoleChangeImpact | undefined) | undefined,
 ): boolean {
   const role = roles.find(({ id }) => id === preview.option.id);
-  if (
-    !role ||
-    role.label !== preview.option.label ||
-    role.description !== preview.option.description
-  )
-    return false;
+  if (!role) return false;
 
   const impact = impactFor?.(role.id);
   const previous = preview.impact;
@@ -87,7 +82,10 @@ export function roleLabel(
 }
 
 export function firstName(name: string) {
-  return name.trim().split(/\s+/u)[0] || name;
+  const trimmed = name.trim();
+  return /^[\p{Script=Latin}\p{M}\s.’'-]+$/u.test(trimmed)
+    ? (trimmed.split(/\s+/u)[0] ?? trimmed)
+    : trimmed;
 }
 
 export function roleWithArticle(role: MemberRoleOption) {

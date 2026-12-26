@@ -1,7 +1,7 @@
 "use client";
 
 import { useTranslations } from "#translator";
-import { CircleCheck, CircleHelp, Plug, Terminal } from "lucide-react";
+import { CircleCheck, CircleHelp, Plug } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { VendorMark } from "../../../brand/vendor-mark";
 import type { ToolMark } from "../../../brand/vendor-mark/tool-marks";
@@ -40,7 +40,10 @@ export function harnessNamedBy(
   harness?: string,
 ): boolean {
   if (!visibleName) return false;
-  const shown = visibleName.trim().toLowerCase();
+  const shown = visibleName
+    .replace(/[\u2066-\u2069]/gu, "")
+    .trim()
+    .toLowerCase();
   if (!shown) return false;
   const toolName = resolveHarness(harness).name;
   if (shown === toolName.trim().toLowerCase()) return true;
@@ -117,10 +120,7 @@ export function HarnessLogo({
   const glyph = mark ? (
     <VendorMark vendor={name} kind="tool" className={styles.glyph} />
   ) : (
-    <Icon
-      icon={/terminal|cli/i.test(name) ? Terminal : Plug}
-      className={styles.glyph}
-    />
+    <Icon icon={Plug} className={styles.glyph} />
   );
 
   if (presentation === "named") {

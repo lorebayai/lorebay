@@ -11,7 +11,7 @@
     "whatStays": "What stays",
     "copyFor": "Copy a stop prompt for {names}",
     "sponsorsAgent": "{sponsor}’s {agent}",
-    "count": "{count, number} agents",
+    "count": "{count, plural, one {# agent} other {# agents}}",
     "accessOne": "{names} leaves every space in {organization}. Each sign-in that carries no other agent ends.",
     "accessMany": "{few, select, yes {{names} leave} other {They leave}} every space in {organization}. Each of their sign-ins that carries no other agent ends.",
     "sharedRecords": "Every shared record they wrote, marked with the agent and its sponsor.",
@@ -21,7 +21,9 @@
     "noWork": "No open work"
   },
   "agentRegistry": {
-    "filterByVendor": "Filter by vendor"
+    "filterByVendor": "Filter by vendor",
+    "disconnected": "{hasDate, select, yes {disconnected by {by} · {date}} other {disconnected by {by}}}",
+    "seen": "seen {time}"
   },
   "agentDecision": {
     "copied": "Copied",
@@ -59,8 +61,8 @@
     "disconnectNamed": "Disconnect this {name}?",
     "keep": "Keep it",
     "disconnectTool": "Disconnect this tool",
-    "moreAgents": "and {count, number} more agents",
-    "forSponsor": " for <name>{sponsor}</name>"
+    "moreAgents": "{count, plural, one {and # more agent} other {and # more agents}}",
+    "forSponsor": "<identity></identity> for <name>{sponsor}</name>"
   },
   "connectionNote": {
     "commandToCopyByHand": "Command to copy by hand",
@@ -138,17 +140,17 @@
     "reportedByAgents": "Reported by agents",
     "eachAgentsOwnToolEnforces": "Each agent's own tool enforces its limits.",
     "lastReportedOn": "{agent} last reported on {date}.",
-    "noDailySpend": "{tool, select, named {{agent} uses {vendor} and doesn’t report daily spend.} other {{agent} doesn’t report daily spend.}}",
+    "noDailySpend": "{tool, select, named {{vendor} includes {agent}’s usage, so the agent doesn’t report daily spend.} other {{agent}’s tool includes its usage, so the agent doesn’t report daily spend.}}",
     "itsTool": "its tool",
     "estimated": "{agent} estimates this from its own runs at {tool}.",
     "metered": "{agent} reports what {tool} meters for it.",
     "agentAction": "{action, select, stop {How to stop <name>{first}<end>{last}</end></name>} other {Open <name>{first}<end>{last}</end></name>}}",
     "reportInfo": "How {name}'s spend is reported",
     "stopped": "Reports stopped {age} ago",
-    "chart": "{name}'s spend per day, last {count, number} days",
+    "chart": "{count, plural, one {{name}'s spend per day, last # day} other {{name}'s spend per day, last # days}}",
     "statName": "{period, select, total {{name}'s spend to date} other {{name}'s spend today}}",
     "statAge": "{period, select, total {{total} · {age} ago} other {today · {age} ago}}",
-    "dailySpendUnavailable": "No daily report",
+    "dailySpendUnavailable": "Usage included",
     "lastReported": "Last reported {date}",
     "reportedBy": "Reported by {name}",
     "rowAge": "{period, select, total {{total} · {age} ago} other {{age} ago}}"
@@ -188,12 +190,11 @@
     "acceptedFirstTime": "Accepted first time",
     "first30DaysNothingTo": "First 30 days, nothing to compare yet",
     "few": "{count, plural, one {# result} other {# results}}, too few to rate",
-    "percent": " · {percent}",
     "empty": "No results yet",
-    "line": "{first, number} of {reviewed, number}{percent} first time",
-    "segment": "{accepted, select, yes {Accepted first time} other {Not accepted first time}}, {period}",
+    "line": "{hasPercent, select, yes {{first, number} of {reviewed, number} · {percent} first time} other {{first, number} of {reviewed, number} first time}}",
+    "segment": "{accepted, select, yes {Accepted first time} other {Not accepted first time}}, {period, select, current {last 30 days} previous {30 days before} other {{label}}}",
     "fraction": "{amount, number} of {reviewed, number}",
-    "fractionWithPercent": "<strong>{first, number}</strong> of {reviewed, number}{percent}",
+    "fractionWithPercent": "{hasPercent, select, yes {<strong>{first, number}</strong> of {reviewed, number} · {percent}} other {<strong>{first, number}</strong> of {reviewed, number}}}",
     "before": "{count, number} before",
     "failedTotal": "{count, plural, one {of # task} other {of # tasks}}",
     "reason": "{count, number} {reason}",

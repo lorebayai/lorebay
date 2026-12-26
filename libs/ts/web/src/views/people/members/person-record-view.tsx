@@ -10,6 +10,7 @@ import { HarnessLogo } from "@lorebay/ui/harness-logo";
 import { Icon } from "@lorebay/ui/icon";
 import { Link } from "@lorebay/ui/link";
 import { Notice } from "@lorebay/ui/notice";
+import type { Translate } from "@lorebay/ui/messages";
 import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
 import {
   RoleImpactDialog,
@@ -47,6 +48,8 @@ import {
   roleImpact,
   type CoreOrgRole,
   type MemberRecord,
+  type MemberMessage,
+  type MemberRefusal,
   type MemberTarget,
   type MembersAvailability,
   type MemberWrite,
@@ -59,7 +62,7 @@ import styles from "./members.module.css";
 
 type CoreRoleWrite =
   | { outcome: "done"; person: Pick<MemberRecord, "id" | "role"> }
-  | { refusal: string };
+  | MemberRefusal;
 
 export interface PersonRecordViewProps extends PeopleNavigation {
   namespace: PeopleNamespace;
@@ -77,7 +80,7 @@ export interface PersonRecordViewProps extends PeopleNavigation {
       target: MemberTarget,
       roleId: string,
       confirm: boolean,
-    ) => Promise<RoleChange | { refusal: string }>;
+    ) => Promise<RoleChange | MemberRefusal>;
   };
   removal?: {
     preview: (target: MemberTarget) => Promise<RemovalImpact>;
@@ -91,8 +94,7 @@ export interface PersonRecordViewProps extends PeopleNavigation {
 type RoleIntent = { kind: "role"; from: string; to: string };
 type RemovalIntent = { kind: "removal" };
 type Intent = RoleIntent | RemovalIntent;
-type WriteResult =
-  { role?: string } | { refusal: string } | { preview: RoleChange };
+type WriteResult = { role?: string } | MemberRefusal | { preview: RoleChange };
 type RoleReview = {
   kind: "role";
   intent: RoleIntent;
@@ -107,7 +109,7 @@ type RemovalReview = {
   intent: RemovalIntent;
   impact: RemovalImpact;
   confirm: () => Promise<WriteResult>;
-  outcome?: WriteOutcome;
+  outcome?: MemberOutcome;
 };
 
 /** One change to the person, from the choice to the server's answer. */
@@ -120,7 +122,7 @@ export type MemberOperation = (
   | {
       kind: "outcome";
       intent: Intent;
-      outcome: WriteOutcome;
+      outcome: MemberOutcome;
       sent?: boolean;
       retry?: () => void;
     }
@@ -133,7 +135,19 @@ type RoleReceipt = {
 };
 const agentsShown = 3;
 
-async function answer(run: () => Promise<WriteResult>, noAnswer: string) {
+export type MemberOutcome = WriteOutcome & MemberMessage;
+
+function memberOutcome(t: Translate, outcome: MemberOutcome | undefined) {
+  if (!outcome) return undefined;
+  return {
+    kind: outcome.kind,
+    message: outcome.messageKey
+      ? t(outcome.messageKey, { ...outcome.values, brand: t("brand") })
+      : outcome.message && peopleText(t, outcome.message),
+  };
+}
+
+async function answer(run: () => Promise<WriteResult>) {
   try {
     const result = await run();
     if ("preview" in result) return { preview: result.preview };
@@ -141,13 +155,18 @@ async function answer(run: () => Promise<WriteResult>, noAnswer: string) {
       ? {
           outcome: {
             kind: "refused",
-            message: peopleText(result.refusal),
-          } satisfies WriteOutcome,
+            message: result.refusal,
+            messageKey: result.messageKey,
+            values: result.values,
+          } satisfies MemberOutcome,
         }
       : { role: result.role };
   } catch {
     return {
-      outcome: { kind: "unknown", message: noAnswer } satisfies WriteOutcome,
+      outcome: {
+        kind: "unknown",
+        messageKey: "web.people.personRecordView.noAnswer",
+      } satisfies MemberOutcome,
     };
   }
 }
@@ -156,8 +175,15 @@ function coreRole(id: string): id is CoreOrgRole {
   return id === "admin" || id === "member";
 }
 
-function displayRoleOption({ id, label, description }: MemberRoleOption) {
-  return { id, label: peopleText(label), description: peopleText(description) };
+function displayRoleOption(
+  t: Translate,
+  { id, label, description }: MemberRoleOption,
+) {
+  return {
+    id,
+    label: peopleText(t, label),
+    description: peopleText(t, description),
+  };
 }
 
 export function PersonRecordView(props: PersonRecordViewProps) {
@@ -235,7 +261,7 @@ function SponsoredAgents({
             <li className={styles.identity} key={agent.id}>
               <AgentFace agent={agent} size="compact" />
               <span>
-                <bdi>{peopleText(agent.name)}</bdi>
+                <bdi>{peopleText(t, agent.name)}</bdi>
                 {(agent.harness || agent.vendor) && (
                   <>
                     {" · "}
@@ -244,14 +270,14 @@ function SponsoredAgents({
                         harness={agent.harness}
                         namedBy={
                           agent.vendor
-                            ? peopleText(agent.vendor)
-                            : peopleText(agent.name)
+                            ? peopleText(t, agent.vendor)
+                            : peopleText(t, agent.name)
                         }
                         presentation="nested"
                       />
                     )}
                     {agent.harness && agent.vendor && " "}
-                    {agent.vendor && peopleText(agent.vendor)}
+                    {agent.vendor && peopleText(t, agent.vendor)}
                   </>
                 )}
               </span>
@@ -354,14 +380,9 @@ function Record({
         ({ id }) => id === unsentRole.to,
       )
     : undefined;
-  const snapshot = operation?.option;
   const invalidPreview =
     unsentRole &&
-    (unsentRole.from !== suppliedRole ||
-      !unsentOption ||
-      (snapshot &&
-        (snapshot.label !== unsentOption.label ||
-          snapshot.description !== unsentOption.description)));
+    (unsentRole.from !== suppliedRole || !unsentOption || !canManage);
   // A stale frame can carry the pre-write role even after a ready read catches up.
   const readyRole =
     roleReceipt &&
@@ -383,13 +404,13 @@ function Record({
     coreRole(currentRole) && coreRole(to);
   const person = {
     id: member.id,
-    name: peopleText(member.name),
-    organization: peopleText(namespace.name),
+    name: peopleText(t, member.name),
+    organization: peopleText(t, namespace.name),
     current: currentRole,
     self,
   };
   const roleOptions = releasedRoles(roles, navigation.released)
-    .map(displayRoleOption)
+    .map((option) => displayRoleOption(t, option))
     .filter(
       ({ id }) =>
         id === currentRole ||
@@ -435,7 +456,7 @@ function Record({
     } else {
       replace(current, { ...current, sent: true });
     }
-    const result = await answer(run, noAnswer);
+    const result = await answer(run);
     if (result.preview) {
       const next: RoleChange = result.preview;
       if (current.kind === "role") {
@@ -444,7 +465,7 @@ function Record({
           sent: false,
           previewChanged: true,
           change: next,
-          impact: roleImpact(t, member, next),
+          impact: roleImpact(member, next),
         });
       }
     } else if (result.outcome) {
@@ -485,13 +506,18 @@ function Record({
         const result = await core(target, to);
         if ("refusal" in result)
           return {
-            refusal:
-              result.refusal || t("web.people.personRecordView.roleFailed"),
+            ...result,
+            messageKey:
+              result.messageKey ??
+              (result.refusal
+                ? undefined
+                : "web.people.personRecordView.roleFailed"),
           };
         return result.person.id === target.personId
           ? { role: result.person.role }
           : {
-              refusal: t("web.people.personRecordView.theMembersRoleCouldntBe"),
+              refusal: "",
+              messageKey: "web.people.personRecordView.theMembersRoleCouldntBe",
             };
       });
       return;
@@ -504,7 +530,7 @@ function Record({
       option: loading.option,
       outcome: {
         kind: "failed",
-        message: t("web.people.personRecordView.couldntCheckWhatThisRole"),
+        messageKey: "web.people.personRecordView.couldntCheckWhatThisRole",
       },
     };
     setOperation(loading);
@@ -513,7 +539,12 @@ function Record({
       if ("refusal" in result) {
         replace(loading, {
           ...failed,
-          outcome: { kind: "refused", message: peopleText(result.refusal) },
+          outcome: {
+            kind: "refused",
+            message: result.refusal,
+            messageKey: result.messageKey,
+            values: result.values,
+          },
         });
         return;
       }
@@ -526,7 +557,7 @@ function Record({
         intent,
         option: loading.option,
         change: result,
-        impact: roleImpact(t, member, result),
+        impact: roleImpact(member, result),
         confirm: async () => {
           const receipt = await host(target, to, true);
           if ("refusal" in receipt) return receipt;
@@ -559,7 +590,7 @@ function Record({
         intent,
         impact,
         outcome: impact.refusal
-          ? { kind: "refused", message: peopleText(impact.refusal) }
+          ? { kind: "refused", message: impact.refusal }
           : undefined,
         confirm: async () => {
           const receipt = await confirm(target);
@@ -572,7 +603,7 @@ function Record({
         intent,
         outcome: {
           kind: "failed",
-          message: t("web.people.personRecordView.couldntCheckWhatThisRemoval"),
+          messageKey: "web.people.personRecordView.couldntCheckWhatThisRemoval",
         },
       });
     }
@@ -584,7 +615,7 @@ function Record({
     writing.current = true;
     const { intent } = review;
     replace(review, { ...review, outcome: { kind: "pending" } });
-    const { outcome } = await answer(review.confirm, noAnswer);
+    const { outcome } = await answer(review.confirm);
     if (outcome) {
       replace(review, { ...review, outcome });
     } else {
@@ -599,9 +630,10 @@ function Record({
       ? active
       : undefined;
   const selectedRole = roleReview
-    ? roleReview.sent && snapshot
-      ? displayRoleOption(snapshot)
-      : roleOptions.find(({ id }) => id === roleReview.intent.to)
+    ? (roleOptions.find(({ id }) => id === roleReview.intent.to) ??
+      (roleReview.sent && roleReview.option
+        ? displayRoleOption(t, roleReview.option)
+        : undefined))
     : undefined;
   const removalReview =
     active?.kind === "removal" &&
@@ -624,7 +656,7 @@ function Record({
     outcome?.intent.kind === "removal" ? outcome.outcome : undefined;
   const roleValue = removed
     ? t("web.people.personRecordView.formerMember")
-    : peopleText(roleLabel(roles, currentRole));
+    : peopleText(t, roleLabel(roles, currentRole));
   const roleLabelForPerson = t("web.people.personRecordView.roleFor", {
     self: self ? "yes" : "no",
     name: `\u2068${person.name}\u2069`,
@@ -700,7 +732,7 @@ function Record({
               </span>
             </span>
             <OutcomeLine
-              outcome={roleOutcome?.outcome}
+              outcome={memberOutcome(t, roleOutcome?.outcome)}
               onRetry={canRetryRole ? retryRoleChange : undefined}
               action={
                 canRetryRole &&
@@ -839,7 +871,7 @@ function Record({
             {((canStart && removal) || removalOutcome) && (
               <div className={styles.remove}>
                 <OutcomeLine
-                  outcome={removalOutcome}
+                  outcome={memberOutcome(t, removalOutcome)}
                   onRetry={
                     canStart && removal
                       ? () => {
@@ -888,7 +920,13 @@ function Record({
           open
           presentation={phone ? "full" : "dialog"}
           person={person}
-          impact={roleReview.impact}
+          impact={{
+            ...roleReview.impact,
+            agents: roleReview.impact.agents.map((agent) => ({
+              ...agent,
+              name: peopleText(t, agent.name),
+            })),
+          }}
           passesContent={<RoleChangeEffects change={roleReview.change} />}
           currentLabel={roleValue}
           option={selectedRole}
@@ -916,7 +954,7 @@ function Record({
               ? removalReview.impact
               : { ...removalReview.impact, webhooks: undefined }
           }
-          outcome={removalReview.outcome}
+          outcome={memberOutcome(t, removalReview.outcome)}
           finalFocus={() => remove.current ?? title.current}
           onClose={() => {
             const { intent, outcome } = removalReview;

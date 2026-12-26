@@ -47,7 +47,6 @@ import {
   firstName,
   matchesRoleChange,
   roleLabel,
-  roleWithArticle,
   snapshotRoleChange,
   type MemberRoleOption,
   type RoleChangeImpact,
@@ -406,16 +405,23 @@ function impactActions(
 ) {
   const self = person.self ? "yes" : "no";
   const name = `\u2068${firstName(person.name)}\u2069`;
-  const role = roleWithArticle(option);
+  const role = option.label;
+  const roleId = option.id;
   return {
     keep: person.self
       ? t("ui.people.rolePicker.keepYourRole")
       : t("ui.people.rolePicker.keepNamedRole", {
           name,
-          role: roleWithArticle({ ...option, label: currentLabel }),
+          role: currentLabel,
+          roleId: person.current,
         }),
-    confirm: t("ui.people.rolePicker.makeRole", { self, name, role }),
-    title: t("ui.people.rolePicker.makeRoleTitle", { self, name, role }),
+    confirm: t("ui.people.rolePicker.makeRole", { self, name, role, roleId }),
+    title: t("ui.people.rolePicker.makeRoleTitle", {
+      self,
+      name,
+      role,
+      roleId,
+    }),
     now: t("ui.people.rolePicker.keepReading", {
       self,
       name,

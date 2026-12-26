@@ -28,6 +28,7 @@ export function AgentRowMenu({
   return (
     <Menu>
       <MenuTrigger
+        data-agent-action="more"
         className={styles.more}
         render={
           <IconButton

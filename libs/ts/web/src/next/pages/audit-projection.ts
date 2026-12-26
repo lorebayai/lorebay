@@ -11,7 +11,7 @@ import type {
   AuditPerson,
   AuditTarget,
 } from "../../views/people/audit-log/model";
-import { peopleHref } from "../../views/people/members/model";
+import { memberHref } from "../../views/people/members/model";
 import { auditAction } from "./audit-words";
 
 function namedPerson({
@@ -86,17 +86,11 @@ function projectTarget(
   if (target.kind === "person") {
     const member = people.get(target.id);
     // A removed person's username may belong to another active person now; the member route resolves by username.
-    const memberHref =
+    const address =
       member && !member.removed_at
-        ? peopleHref(
-            "member",
-            { namespace: organization, username: member.username },
-            { ...nav, webBase },
-          )
+        ? memberHref(organization, member, { ...nav, webBase })
         : undefined;
-    const href = memberHref
-      ? allowedRouteHref(webBase, nav, memberHref)
-      : undefined;
+    const href = address ? allowedRouteHref(webBase, nav, address) : undefined;
     return {
       kind: "person",
       person: namedPerson({

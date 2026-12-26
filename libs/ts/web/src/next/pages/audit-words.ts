@@ -68,6 +68,41 @@ const eventKeys = new Map<string, Parameters<Translate>[0]>([
     "person.space_role_cap_changed",
     "web.audit.event.personSpaceRoleCapChanged",
   ],
+  ["account.created", "web.audit.event.accountCreated"],
+  ["account.deleted", "web.audit.event.accountDeleted"],
+  ["account.deletion_started", "web.audit.event.accountDeletionStarted"],
+  ["account.stop_changed", "web.audit.event.accountStopChanged"],
+  ["comment.added", "web.audit.event.commentAdded"],
+  ["comment.deleted", "web.audit.event.commentDeleted"],
+  ["comment.edited", "web.audit.event.commentEdited"],
+  ["comment.removed", "web.audit.event.commentRemoved"],
+  ["file.bytes_freed", "web.audit.event.fileBytesFreed"],
+  ["file_version.preview_changed", "web.audit.event.fileVersionPreviewChanged"],
+  ["finding.added", "web.audit.event.findingAdded"],
+  ["goal.achieved", "web.audit.event.goalAchieved"],
+  ["goal.dropped", "web.audit.event.goalDropped"],
+  ["goal.health_changed", "web.audit.event.goalHealthChanged"],
+  ["goal.not_yet", "web.audit.event.goalNotYet"],
+  ["goal.owner_changed", "web.audit.event.goalOwnerChanged"],
+  ["goal.pursuit_released", "web.audit.event.goalPursuitReleased"],
+  ["goal.pursuit_started", "web.audit.event.goalPursuitStarted"],
+  ["goal.reopened", "web.audit.event.goalReopened"],
+  ["goal.set", "web.audit.event.goalSet"],
+  ["goal.terms_changed", "web.audit.event.goalTermsChanged"],
+  ["goal.verifier_joined", "web.audit.event.goalVerifierJoined"],
+  ["knowledge.dismissed", "web.audit.event.knowledgeDismissed"],
+  ["knowledge.taken_back", "web.audit.event.knowledgeTakenBack"],
+  ["member.left", "web.audit.event.memberLeft"],
+  ["pin.added", "web.audit.event.pinAdded"],
+  ["pin.moved", "web.audit.event.pinMoved"],
+  ["pin.removed", "web.audit.event.pinRemoved"],
+  ["plan.revised", "web.audit.event.planRevised"],
+  ["request.decision_voided", "web.audit.event.requestDecisionVoided"],
+  ["round.added", "web.audit.event.roundAdded"],
+  ["space.archived", "web.audit.event.spaceArchived"],
+  ["space.deleted", "web.audit.event.spaceDeleted"],
+  ["space.hold_changed", "web.audit.event.spaceHoldChanged"],
+  ["space.restored", "web.audit.event.spaceRestored"],
 ]);
 
 /** Known audit event kinds shown in the "What" filter in table order. */
@@ -75,11 +110,9 @@ export function auditKinds(t: Translate): AuditFilterChoice[] {
   return Array.from(eventKeys, ([value, key]) => ({ value, label: t(key) }));
 }
 
-/** Unknown kinds replace dots and underscores with spaces and capitalize the first letter. */
 export function auditAction(t: Translate, kind: string): string {
   const key = eventKeys.get(kind);
-  if (key !== undefined) return t(key);
-  const words = kind.replaceAll(".", " ").replaceAll("_", " ");
-  const [first, ...rest] = Array.from(words);
-  return first ? first.toUpperCase() + rest.join("") : "";
+  return key === undefined
+    ? t("web.audit.event.unknown", { kind: `\u2068${kind}\u2069` })
+    : t(key);
 }

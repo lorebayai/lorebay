@@ -14,7 +14,8 @@ import { peopleText, type RemovalImpact } from "./model";
 import styles from "./members.module.css";
 
 type EffectRow = NonNullable<ConfirmDialogSection["rows"]>[number];
-const isolate = (value: string) => `\u2068${peopleText(value)}\u2069`;
+const isolate = (t: Translate, value: string) =>
+  `\u2068${peopleText(t, value)}\u2069`;
 
 type AgentEffects = NonNullable<RemovalImpact["agents"]>[number];
 
@@ -41,13 +42,13 @@ function stoppedEffects(t: Translate, format: Formats, impact: RemovalImpact) {
         <AgentFace agent={agent} size="compact" />
         <span>
           <strong>
-            <bdi>{peopleText(agent.name)}</bdi>
+            <bdi>{peopleText(t, agent.name)}</bdi>
             {agent.harness && (
               <>
                 {" "}
                 <HarnessLogo
                   harness={agent.harness}
-                  namedBy={peopleText(agent.name)}
+                  namedBy={peopleText(t, agent.name)}
                   presentation="nested"
                 />
               </>
@@ -115,18 +116,21 @@ export function MemberEffects({
 }) {
   const t = useTranslations();
   const format = useFormats();
-  const names = { name: isolate(name), organization: isolate(organization) };
+  const names = {
+    name: isolate(t, name),
+    organization: isolate(t, organization),
+  };
   const access = t("web.people.memberEffects.losesAccess", names);
   const stops = stoppedEffects(t, format, impact);
   const handoffs: EffectRow[] = [
     ...(impact.goals ?? []).map(({ id, name, recipient }): EffectRow => [
-      t("web.people.memberEffects.goal", { name: isolate(name) }),
-      <bdi>{peopleText(recipient)}</bdi>,
+      t("web.people.memberEffects.goal", { name: isolate(t, name) }),
+      <bdi>{peopleText(t, recipient)}</bdi>,
       id,
     ]),
     ...(impact.requests ?? []).map(({ id, name, recipient }): EffectRow => [
-      t("web.people.memberEffects.request", { name: isolate(name) }),
-      <bdi>{peopleText(recipient)}</bdi>,
+      t("web.people.memberEffects.request", { name: isolate(t, name) }),
+      <bdi>{peopleText(t, recipient)}</bdi>,
       id,
     ]),
   ];
@@ -178,7 +182,7 @@ export function MemberEffects({
       contentStyle: "plain",
       content: (
         <p className={styles.effectLines}>
-          {peopleText(impact.hostLines.join("\n"))}
+          {peopleText(t, impact.hostLines.join("\n"))}
         </p>
       ),
     });

@@ -59,9 +59,9 @@ const manyAgents = {
 
 type RegistryStoryRow = (typeof rows)[number];
 
-function stateLabel({ status, disconnected }: RegistryStoryRow) {
+function stateLabel({ status, state, disconnected }: RegistryStoryRow) {
   if (disconnected) return "Disconnected";
-  if (status.startsWith("Idle")) return "Idle";
+  if (state === "idle") return "Idle";
   return status;
 }
 
@@ -373,6 +373,7 @@ function PolicyHistoryExample() {
           ...agent,
           name: world.worstCase.longNonLatinName,
           status: "Approved",
+          state: "approved",
           seen: "just now",
         }}
         view="history"
@@ -397,9 +398,9 @@ export const PaneIdentity: Story = {
         agent={{ letter: "Q", harness: "codex" }}
         variant="pane"
       />
-      <RegistryAgentStatus status="Working" />
-      <RegistryAgentStatus status="Waiting for OK" />
-      <RegistryAgentStatus status="Disconnected" />
+      <RegistryAgentStatus state="working" status="Working" />
+      <RegistryAgentStatus state="waiting" status="Waiting for OK" />
+      <RegistryAgentStatus state="disconnected" status="Disconnected" />
     </main>
   ),
 };

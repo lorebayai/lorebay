@@ -118,7 +118,7 @@ function reportsTable(rows: readonly Example[]): FigureTableData {
           report.kind === "reported"
             ? dollars.format(report.amount)
             : report.kind === "subscription"
-              ? "No daily report"
+              ? "Usage included"
               : "Not reporting",
         reported:
           report.kind === "stopped"
@@ -168,7 +168,7 @@ function SpendList({
             ) : (
               <span className={styles.takeaway}>
                 <span>$38.10 today</span>
-                <span>1 has no daily report</span>
+                <span>1 with usage included</span>
                 <span>1 not reporting</span>
               </span>
             )

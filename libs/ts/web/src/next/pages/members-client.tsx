@@ -15,7 +15,7 @@ import {
 } from "react";
 
 import { releasedRoles, type HostRole, type RoleChange } from "../../host";
-import { newIdempotencyKey, refusalText } from "../../shell/action-result";
+import { newIdempotencyKey } from "../../shell/action-result";
 import { FrameContext, useFrameLeave } from "../../shell/frame-context";
 import { basedRouteHref } from "../../shell/route-navigation";
 import { SettingsSection } from "../../shell/settings-section";
@@ -26,6 +26,7 @@ import {
   roleImpact,
   type CoreOrgRole,
   type MemberRecord,
+  type MemberRefusal,
   type MembersFilters,
   type MemberTarget,
   type MemberWrite,
@@ -34,6 +35,7 @@ import {
 import {
   PersonRecordView,
   type MemberOperation,
+  type MemberOutcome,
 } from "../../views/people/members/person-record-view";
 import {
   changeHostRoleAction,
@@ -58,11 +60,15 @@ import {
 } from "./role-resume";
 import { useAddressQuery } from "./use-address-query";
 
+function resumeRefusalText({ refusal, ...message }: MemberRefusal) {
+  return { message: refusal, ...message };
+}
+
 function isCoreRole(id: string): id is CoreOrgRole {
   return id === "admin" || id === "member";
 }
 
-let pendingMemberFocus: string | undefined;
+let pendingMemberFocus: MemberTarget | undefined;
 
 function isRedirect(error: unknown): boolean {
   return (
@@ -144,11 +150,12 @@ export function MembersClient({
   }, [selectedMember]);
 
   useLayoutEffect(() => {
-    const username = pendingMemberFocus;
-    if (!username) return;
+    const target = pendingMemberFocus;
+    if (!target) return;
     pendingMemberFocus = undefined;
+    if (target.namespaceId !== namespace.id) return;
     const row = document.querySelector<HTMLElement>(
-      `[data-member="${CSS.escape(username)}"]`,
+      `[data-member-id="${CSS.escape(target.personId)}"]`,
     );
     if (row?.checkVisibility()) {
       row.focus();
@@ -160,7 +167,7 @@ export function MembersClient({
       return;
     }
     document.querySelector<HTMLElement>("[data-member-search] input")?.focus();
-  }, [selectedMember?.username]);
+  }, [namespace.id, selectedMember?.id]);
 
   const onNavigate = (href: string) => {
     if (membersHref) {
@@ -172,17 +179,22 @@ export function MembersClient({
           `${membersUrl.pathname}/`,
         );
         if (isList || isRecord) {
-          pendingMemberFocus = isRecord
-            ? decodeURIComponent(
-                targetUrl.pathname.slice(membersUrl.pathname.length + 1),
-              )
-            : selectedMember?.username;
-          if (!targetUrl.search && window.location.search) {
-            const carried = new URLSearchParams(window.location.search);
-            carried.delete("resume");
-            targetUrl.search = carried.toString();
+          const personId = isRecord
+            ? targetUrl.searchParams.get("person")
+            : selectedMember?.id;
+          pendingMemberFocus = personId
+            ? { namespaceId: namespace.id, personId }
+            : undefined;
+          const carried = new URLSearchParams(window.location.search);
+          carried.delete("resume");
+          carried.delete("person");
+          for (const key of new Set(targetUrl.searchParams.keys())) {
+            carried.delete(key);
+            for (const value of targetUrl.searchParams.getAll(key)) {
+              carried.append(key, value);
+            }
           }
-          targetUrl.searchParams.delete("person");
+          targetUrl.search = carried.toString();
           router.push(targetUrl.href, { scroll: false });
           return;
         }
@@ -208,7 +220,7 @@ export function MembersClient({
     personId: string;
     operation: MemberOperation;
   }>();
-  const [resumeNotice, setResumeNotice] = useState<string>();
+  const [resumeNotice, setResumeNotice] = useState<Parameters<typeof t>[0]>();
 
   const releasedSet = new Set(released);
   const filters: MembersFilters = {
@@ -226,26 +238,37 @@ export function MembersClient({
     });
   }
 
+  function noLongerInOrg(): MemberRefusal {
+    return {
+      refusal: "",
+      messageKey: "web.people.membersClient.noLongerInOrg",
+      values: { organization: `\u2068${namespace.name}\u2069` },
+    };
+  }
+
   function roleRefusal(
     result: Extract<RoleActionResult<unknown>, { ok: false }>,
-  ) {
-    const { code } = result;
-    if (code === "viewer.changed") {
-      return { refusal: t("web.people.roleChange.resumeAccountChanged") };
-    }
-    if (code === "session.fresh_sign_in_required") {
+  ): MemberRefusal {
+    if (result.code === "viewer.changed") {
       return {
-        refusal: t("web.people.roleChange.resumeFreshSignInFailed"),
+        refusal: "",
+        messageKey: "web.people.roleChange.resumeAccountChanged",
       };
     }
+    if (result.code === "session.fresh_sign_in_required") {
+      return {
+        refusal: "",
+        messageKey: "web.people.roleChange.resumeFreshSignInFailed",
+      };
+    }
+    if (result.code === "not_found.generic") return noLongerInOrg();
     return {
-      refusal:
-        code === "not_found.generic"
-          ? t("web.people.membersClient.noLongerInOrg", {
-              organization: `\u2068${namespace.name}\u2069`,
-            })
-          : (refusalText(t, result) ??
-            t("web.people.membersClient.roleFailed")),
+      refusal: result.detail ?? "",
+      messageKey:
+        result.messageKey ??
+        (result.detail === undefined
+          ? "web.people.membersClient.roleFailed"
+          : undefined),
     };
   }
 
@@ -393,10 +416,7 @@ export function MembersClient({
     personId: string,
     intent: { kind: "role"; from: string; to: string },
     option: HostRole,
-    outcome:
-      | { kind: "unknown"; message: string }
-      | { kind: "failed"; message: string }
-      | { kind: "refused"; message: string },
+    outcome: MemberOutcome,
     sent?: boolean,
     retry?: () => void,
   ) {
@@ -430,7 +450,7 @@ export function MembersClient({
         intent,
         option,
         change,
-        impact: roleImpact(t, member, change),
+        impact: roleImpact(member, change),
         previewChanged,
         confirm: () => confirmHostRole(target, intent.to),
       },
@@ -453,7 +473,7 @@ export function MembersClient({
         entry.personId,
         intent,
         option,
-        { kind: "unknown", message: t("web.people.roleChange.resumeNoAnswer") },
+        { kind: "unknown", messageKey: "web.people.roleChange.resumeNoAnswer" },
         true,
       );
       return undefined;
@@ -464,7 +484,7 @@ export function MembersClient({
         entry.personId,
         intent,
         option,
-        { kind: "unknown", message: t("web.people.roleChange.resumeNoAnswer") },
+        { kind: "unknown", messageKey: "web.people.roleChange.resumeNoAnswer" },
         true,
       );
       return undefined;
@@ -480,7 +500,7 @@ export function MembersClient({
         option,
         {
           kind: "refused",
-          message: roleRefusal(result).refusal,
+          ...resumeRefusalText(roleRefusal(result)),
         },
         true,
       );
@@ -530,7 +550,7 @@ export function MembersClient({
         option,
         {
           kind: "refused",
-          message: t("web.people.roleChange.resumeUnavailable"),
+          messageKey: "web.people.roleChange.resumeUnavailable",
         },
         true,
       );
@@ -580,7 +600,7 @@ export function MembersClient({
         option,
         {
           kind: "failed",
-          message: t("web.people.roleChange.resumePreviewFailed"),
+          messageKey: "web.people.roleChange.resumePreviewFailed",
         },
         false,
         retryPreview,
@@ -595,7 +615,7 @@ export function MembersClient({
         option,
         {
           kind: "failed",
-          message: t("web.people.roleChange.resumePreviewFailed"),
+          messageKey: "web.people.roleChange.resumePreviewFailed",
         },
         false,
         retryPreview,
@@ -612,9 +632,9 @@ export function MembersClient({
         option,
         {
           kind: "refused",
-          message: !previewResult.ok
-            ? roleRefusal(previewResult).refusal
-            : t("web.people.roleChange.resumeUnavailable"),
+          ...(!previewResult.ok
+            ? resumeRefusalText(roleRefusal(previewResult))
+            : { messageKey: "web.people.roleChange.resumeUnavailable" }),
         },
       );
       return;
@@ -694,7 +714,7 @@ export function MembersClient({
       stripResumeParam();
       return;
     }
-    const finishWithNotice = (text: string) => {
+    const finishWithNotice = (text: Parameters<typeof t>[0]) => {
       dropResume(key);
       stripResumeParam();
       setResumeNotice(text);
@@ -702,24 +722,24 @@ export function MembersClient({
     if (entry.viewerId !== accountId) {
       finishWithNotice(
         entry.sent
-          ? t("web.people.roleChange.resumeCheckMember")
-          : t("web.people.roleChange.resumeAccountChanged"),
+          ? "web.people.roleChange.resumeCheckMember"
+          : "web.people.roleChange.resumeAccountChanged",
       );
       return;
     }
     if (entry.namespaceId !== namespace.id) {
       finishWithNotice(
         entry.sent
-          ? t("web.people.roleChange.resumeCheckMember")
-          : t("web.people.roleChange.resumeNamespaceChanged"),
+          ? "web.people.roleChange.resumeCheckMember"
+          : "web.people.roleChange.resumeNamespaceChanged",
       );
       return;
     }
     if (!selectedMember || selectedMember.id !== entry.personId) {
       finishWithNotice(
         entry.sent
-          ? t("web.people.roleChange.resumeCheckMember")
-          : t("web.people.roleChange.resumeUnavailable"),
+          ? "web.people.roleChange.resumeCheckMember"
+          : "web.people.roleChange.resumeUnavailable",
       );
       return;
     }
@@ -745,20 +765,20 @@ export function MembersClient({
     if (selectedMember.removed_at || !canManage || !option) {
       finishWithNotice(
         entry.sent
-          ? t("web.people.roleChange.resumeCheckMember")
-          : t("web.people.roleChange.resumeUnavailable"),
+          ? "web.people.roleChange.resumeCheckMember"
+          : "web.people.roleChange.resumeUnavailable",
       );
       return;
     }
     if (!entry.sent && currentRole === entry.role) {
-      finishWithNotice(t("web.people.roleChange.resumeAlreadySet"));
+      finishWithNotice("web.people.roleChange.resumeAlreadySet");
       return;
     }
     if (entry.from !== currentRole) {
       finishWithNotice(
         entry.sent
-          ? t("web.people.roleChange.resumeCheckMember")
-          : t("web.people.roleChange.resumeRoleChanged"),
+          ? "web.people.roleChange.resumeCheckMember"
+          : "web.people.roleChange.resumeRoleChanged",
       );
       return;
     }
@@ -770,8 +790,8 @@ export function MembersClient({
       if (!isCoreRole(currentRole) || !isCoreRole(entry.role)) {
         finishWithNotice(
           entry.sent
-            ? t("web.people.roleChange.resumeCheckMember")
-            : t("web.people.roleChange.resumeRoleChanged"),
+            ? "web.people.roleChange.resumeCheckMember"
+            : "web.people.roleChange.resumeRoleChanged",
         );
         return;
       }
@@ -781,8 +801,8 @@ export function MembersClient({
     if (!hostRoleChanges) {
       finishWithNotice(
         entry.sent
-          ? t("web.people.roleChange.resumeCheckMember")
-          : t("web.people.roleChange.resumeUnavailable"),
+          ? "web.people.roleChange.resumeCheckMember"
+          : "web.people.roleChange.resumeUnavailable",
       );
       return;
     }
@@ -808,7 +828,7 @@ export function MembersClient({
     const restore = self ? leaveFrame() : undefined;
     try {
       const result = await removePersonAction({
-        namespace: namespace.id,
+        namespace: target.namespaceId,
         person: target.personId,
         idempotencyKey,
       });
@@ -816,14 +836,14 @@ export function MembersClient({
         restore?.();
         if (result.code === "unavailable") throw new Error("unavailable");
         removeKey.current = undefined;
+        if (result.code === "not_found.generic") return noLongerInOrg();
         return {
-          refusal:
-            result.code === "not_found.generic"
-              ? t("web.people.membersClient.noLongerInOrg", {
-                  organization: `\u2068${namespace.name}\u2069`,
-                })
-              : (refusalText(t, result) ??
-                t("web.people.membersClient.removalFailed")),
+          refusal: result.detail ?? "",
+          messageKey:
+            result.messageKey ??
+            (result.detail === undefined
+              ? "web.people.membersClient.removalFailed"
+              : undefined),
         };
       }
       removeKey.current = undefined;
@@ -843,7 +863,7 @@ export function MembersClient({
     >
       {resumeNotice && (
         <Notice role="status" tone="warning">
-          {resumeNotice}
+          {t(resumeNotice)}
         </Notice>
       )}
       <MembersView
@@ -862,7 +882,7 @@ export function MembersClient({
         onPageChange={(nextPage) => {
           changeQuery({ page: nextPage });
         }}
-        selectedUsername={selectedMember?.username}
+        selectedMemberId={selectedMember?.id}
         membersHeader={membersHeader}
         memberRowEnd={memberRowEnd}
         membersFooter={membersFooter}

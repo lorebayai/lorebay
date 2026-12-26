@@ -25,7 +25,7 @@ export const Members: Story = {
     const row = canvas.getByRole("link", { name: /Miles Carter.*Member/u });
     await expect(row).toHaveAttribute(
       "href",
-      routePath("member", { namespace: world.org.slug, username: "miles" }),
+      `${routePath("member", { namespace: world.org.slug, username: "miles" })}?person=miles`,
     );
     await userEvent.click(row);
     await expect(
@@ -114,12 +114,12 @@ async function openReaderPreview({
   if (args.phone) {
     await userEvent.click(
       await page.findByRole("button", {
-        name: /^Make \u2068Priya\u2069 a reader$/u,
+        name: /^Make \u2068Priya\u2069 a Reader$/u,
       }),
     );
   }
   const dialog = await page.findByRole("alertdialog", {
-    name: "Make \u2068Priya\u2069 a reader?",
+    name: "Make \u2068Priya\u2069 a Reader?",
   });
   await waitFor(async () => {
     await expect(dialog).toBeVisible();
@@ -146,7 +146,9 @@ export const RemoveAMemberOnAPhone: Story = {
   play: async (context) => {
     const dialog = await openRemoval(context);
     await expect(
-      dialog.getByText("Priya Nair loses access to Rowanfield."),
+      dialog.getByText("Priya Nair loses access to Rowanfield.", {
+        normalizer: visibleText,
+      }),
     ).toBeVisible();
     await expect(dialog.getByText("What stops")).toBeVisible();
     await expect(dialog.getByText("Who takes over")).toBeVisible();
@@ -181,13 +183,17 @@ const openRemoval = async ({
   return within(dialog);
 };
 
+const visibleText = (text: string) => text.replace(/[\u2066-\u2069]/gu, "");
+
 export const RemoveMember: Story = {
   name: "Remove a member",
   args: { addressedUsername: "priya" },
   play: async (context) => {
     const dialog = await openRemoval(context);
     await expect(
-      dialog.getByText("Priya Nair loses access to Rowanfield."),
+      dialog.getByText("Priya Nair loses access to Rowanfield.", {
+        normalizer: visibleText,
+      }),
     ).toBeVisible();
     for (const effect of [
       "Quill",
@@ -198,7 +204,9 @@ export const RemoveMember: Story = {
       "1 goal · Launch FAQ",
       "1 request · Crew copy review",
     ]) {
-      await expect(dialog.getByText(effect, { exact: true })).toBeVisible();
+      await expect(
+        dialog.getByText(effect, { normalizer: visibleText }),
+      ).toBeVisible();
     }
     await expect(
       dialog.getAllByText("Jordan Ellis", { exact: true }),
@@ -221,6 +229,7 @@ export const RemoveMemberNoWork: Story = {
     await expect(
       dialog.getByText(
         "Dana Brooks loses access to Rowanfield, and their work stays as a former member’s.",
+        { normalizer: visibleText },
       ),
     ).toBeVisible();
     await expect(dialog.queryByText("What stops")).toBeNull();
@@ -433,7 +442,7 @@ export const RoleResumedChangedPreview: Story = {
   play: async ({ canvas, canvasElement, userEvent }) => {
     const page = within(canvasElement.ownerDocument.body);
     const dialog = await page.findByRole("alertdialog", {
-      name: "Make \u2068Priya\u2069 a reader?",
+      name: "Make \u2068Priya\u2069 a Reader?",
     });
     await waitFor(async () => {
       await expect(dialog).toBeVisible();
@@ -451,7 +460,7 @@ export const RoleResumedChangedPreview: Story = {
       }),
     ).toBeVisible();
     await userEvent.click(
-      inside.getByRole("button", { name: "Make \u2068Priya\u2069 a reader" }),
+      inside.getByRole("button", { name: "Make \u2068Priya\u2069 a Reader" }),
     );
     await expect(await canvas.findByText("Saved")).toBeVisible();
   },
@@ -567,7 +576,7 @@ export const CoreRoleChangesWhenHostListsCoreRoleIds: Story = {
     await expect(page.queryByRole("alertdialog")).toBeNull();
     await pick("Member", /^Reader\b/u);
     const dialog = await page.findByRole("alertdialog", {
-      name: "Make \u2068Priya\u2069 a reader?",
+      name: "Make \u2068Priya\u2069 a Reader?",
     });
     await waitFor(async () => {
       await expect(dialog).toBeVisible();

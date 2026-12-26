@@ -8,6 +8,7 @@ import {
 import styles from "./agent-row.module.css";
 
 export type AgentActivityHour = { time: string; writes: number };
+export type AgentUsagePart = { text: string; value?: string };
 
 function AgentActivityStrip({
   name,
@@ -149,7 +150,7 @@ export function AgentActivity({
   name: string;
   hours: readonly AgentActivityHour[];
   scale: number;
-  usage: string;
+  usage: readonly AgentUsagePart[];
   spaces: number;
   tools: number;
 }) {
@@ -158,17 +159,10 @@ export function AgentActivity({
     <div className={styles.activity}>
       <AgentActivityStrip {...{ name, hours, scale }} />
       <span className={styles.usage}>
-        {usage.split(" · ").map((part, index) => (
+        {usage.map(({ text, value }, index) => (
           <span key={index} className={styles.usagePart}>
-            {part.split(/(\$[\d,.]+|\d+%)/u).map((piece, pieceIndex) =>
-              pieceIndex % 2 ? (
-                <span key={pieceIndex} className={styles.usageNumber}>
-                  {piece}
-                </span>
-              ) : (
-                piece
-              ),
-            )}
+            {value && <span className={styles.usageNumber}>{value}</span>}
+            {text}
           </span>
         ))}
       </span>

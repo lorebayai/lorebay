@@ -27,7 +27,10 @@ function activity(
       writes: value,
     })),
     scale: 7,
-    usage,
+    usage: usage.split(" · ").map((part) => {
+      const match = /^(\$[\d,.]+|\d+%)(.*)$/u.exec(part);
+      return match ? { value: match[1], text: match[2] ?? "" } : { text: part };
+    }),
     spaces,
     tools,
   };

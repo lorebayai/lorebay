@@ -42,12 +42,13 @@ function fewResults(t: Translate, reviewed: number) {
   return t("ui.agents.trackRecord.few", { count: reviewed });
 }
 
-function percentage(t: Translate, window: TrackRecordWindow, format: Formats) {
-  return window.reviewed >= percentFrom
-    ? t("ui.agents.trackRecord.percent", {
-        percent: format.percent(window.firstTime / window.reviewed),
-      })
-    : "";
+function percentValues(
+  { firstTime, reviewed }: TrackRecordWindow,
+  format: Formats,
+) {
+  return reviewed >= percentFrom
+    ? { hasPercent: "yes", percent: format.percent(firstTime / reviewed) }
+    : { hasPercent: "no", percent: "" };
 }
 
 function lineText(t: Translate, format: Formats, window: TrackRecordWindow) {
@@ -56,7 +57,7 @@ function lineText(t: Translate, format: Formats, window: TrackRecordWindow) {
   return t("ui.agents.trackRecord.line", {
     first: window.firstTime,
     reviewed: window.reviewed,
-    percent: percentage(t, window, format),
+    ...percentValues(window, format),
   });
 }
 
@@ -72,7 +73,7 @@ function WindowSegment({
   amount: number;
   reviewed: number;
   period: "current" | "previous";
-  label: string;
+  label?: string;
   bar: boolean;
 }) {
   const t = useTranslations();
@@ -86,7 +87,8 @@ function WindowSegment({
       value={`${period}-${outcome}`}
       label={t("ui.agents.trackRecord.segment", {
         accepted: accepted ? "yes" : "no",
-        period: label.toLowerCase(),
+        period: label === undefined ? period : "custom",
+        label: label ?? "",
       })}
       detail={t("ui.agents.trackRecord.fraction", { amount, reviewed })}
       style={
@@ -110,7 +112,7 @@ function WindowRow({
   columns,
 }: {
   window: TrackRecordWindow;
-  label: string;
+  label?: string;
   period: "current" | "previous";
   columns: number;
 }) {
@@ -152,11 +154,16 @@ function WindowRow({
           {t.rich("ui.agents.trackRecord.fractionWithPercent", {
             first: firstTime,
             reviewed,
-            percent: percentage(t, window, format),
+            ...percentValues(window, format),
             strong: (chunks) => <strong>{chunks}</strong>,
           })}
         </span>
-        <small>{label}</small>
+        <small>
+          {label ??
+            (period === "current"
+              ? t("ui.agents.trackRecord.currentPeriod")
+              : t("ui.agents.trackRecord.previousPeriod"))}
+        </small>
       </p>
     </div>
   );
@@ -258,12 +265,7 @@ export function TrackRecord(props: TrackRecordProps) {
     );
   }
 
-  const {
-    previous,
-    currentLabel = t("ui.agents.trackRecord.currentPeriod"),
-    previousLabel = t("ui.agents.trackRecord.previousPeriod"),
-    full,
-  } = props;
+  const { previous, currentLabel, previousLabel, full } = props;
   const empty = current.reviewed === 0;
   const outcomes =
     full === true &&
@@ -281,7 +283,7 @@ export function TrackRecord(props: TrackRecordProps) {
               ))}
             </div>
             <p className={styles.empty}>
-              {props.currentLabel === undefined
+              {currentLabel === undefined
                 ? t("ui.agents.trackRecord.emptyDefault")
                 : t("ui.agents.trackRecord.emptyPeriod", {
                     period: currentLabel,

@@ -63,22 +63,19 @@ export function auditDate(
   });
 }
 
-const isolate = (value: string) => `\u2068${peopleText(value)}\u2069`;
+const isolate = (t: Translate, value: string) =>
+  `\u2068${peopleText(t, value)}\u2069`;
 
-function personName(t: Translate, { name, former }: AuditPerson) {
+export function personName(t: Translate, { name, former }: AuditPerson) {
   if (!name) return t("web.audit.identity.formerMember");
   return former
-    ? t("web.audit.identity.namedFormerMember", { name: isolate(name) })
-    : isolate(name);
-}
-
-function agentLetter(name: string) {
-  return Array.from(name.trim())[0] ?? "";
+    ? t("web.audit.identity.namedFormerMember", { name: isolate(t, name) })
+    : isolate(t, name);
 }
 
 function agentName(t: Translate, { name, sponsor }: AuditAgent) {
   return t("web.audit.identity.agentFor", {
-    agent: isolate(name),
+    agent: isolate(t, name),
     sponsor: personName(t, sponsor),
   });
 }
@@ -108,25 +105,33 @@ export function auditActor(
       };
     case "agent":
       return {
-        name: isolate(actor.agent.name),
-        initials: agentLetter(actor.agent.name),
+        name: peopleText(t, actor.agent.name),
+        initials: initials(actor.agent.name, 1),
         agent: true,
-        harness: actor.agent.harness && peopleText(actor.agent.harness),
-        actorNote: t("web.audit.identity.sponsor", {
-          sponsor: personName(t, actor.agent.sponsor),
-        }),
+        harness: actor.agent.harness && peopleText(t, actor.agent.harness),
       };
     case "token":
       return {
         name: personName(t, actor.person),
         initials: initials(actor.person.name),
         former: actor.person.former,
-        actorNote: t("web.audit.identity.viaToken", {
-          token: isolate(actor.token.name),
-        }),
       };
     case "lorebay":
       return { name: t("brand"), initials: "L", system: true };
+  }
+}
+
+export function auditActorText(t: Translate, actor: AuditActorRecord) {
+  switch (actor.kind) {
+    case "agent":
+      return agentName(t, actor.agent);
+    case "token":
+      return t("web.audit.identity.tokenActor", {
+        name: personName(t, actor.person),
+        token: isolate(t, actor.token.name),
+      });
+    default:
+      return auditActor(t, actor).name;
   }
 }
 
@@ -137,7 +142,7 @@ export function auditTarget(t: Translate, target: AuditTarget) {
     case "agent":
       return agentName(t, target.agent);
     case "object":
-      return isolate(target.label);
+      return isolate(t, target.label);
   }
 }
 
@@ -152,7 +157,8 @@ export function auditChoices(
     const person = actorPerson(event.actor);
     if (person && !people.has(person.id))
       people.set(person.id, personName(t, person));
-    if (!kinds.has(event.kind)) kinds.set(event.kind, peopleText(event.action));
+    if (!kinds.has(event.kind))
+      kinds.set(event.kind, peopleText(t, event.action));
   }
   const choices = (labels: ReadonlyMap<string, string>) =>
     Array.from(labels, ([value, label]) => ({ value, label })).sort((a, b) =>

@@ -27,7 +27,7 @@ import {
   type AuditLogViewProps,
 } from "./audit-log-view";
 import {
-  auditActor,
+  auditActorText,
   auditTarget,
   auditChoices,
   newestAuditEvents,
@@ -48,10 +48,9 @@ function downloadAuditCsv(records: readonly AuditEvent[]) {
   const csv = [
     csvRow(["Time", "Actor", "Action", "Target"]),
     ...records.map((record) => {
-      const actor = auditActor(englishTranslator, record.actor);
       return csvRow([
         record.occurred_at,
-        actor.name + (actor.actorNote ?? ""),
+        auditActorText(englishTranslator, record.actor),
         record.action,
         record.target ? auditTarget(englishTranslator, record.target) : "",
       ]);

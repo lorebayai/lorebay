@@ -1,4 +1,5 @@
-import { getTranslations } from "next-intl/server";
+import { formats } from "@lorebay/ui/format";
+import { getLocale, getTranslations } from "next-intl/server";
 import type { Translate } from "@lorebay/ui/messages";
 import { host } from "@host";
 import { notFound } from "next/navigation";
@@ -12,6 +13,7 @@ import {
 import type { Person } from "../../api/people";
 import { requestAddress } from "../../server/address";
 import { call } from "../../server/caller";
+import { readFrameTimeZone } from "../../server/frame";
 import { gate } from "../../server/gate";
 import { pageNamespace } from "../../server/namespace";
 import { readNamespaceNavigation } from "../../server/namespace-navigation";
@@ -112,7 +114,8 @@ async function AuditLogPage({
 }) {
   const address = await requestAddress();
   const search = await searchParams;
-  const today = new Date().toISOString().slice(0, 10);
+  const now = new Date();
+  const locale = await getLocale();
 
   const result = await guardedRead(address, async () => {
     const access = await gate("audit_log");
@@ -121,13 +124,15 @@ async function AuditLogPage({
     const namespace = await pageNamespace();
     if (namespace.kind === "personal") return { kind: "personal" } as const;
 
+    const format = formats(locale, await readFrameTimeZone());
+    const today = format.isoDay(now);
     const query: AuditQuery = auditQuery(search);
-    const filter = auditInput(query, today);
+    const filter = auditInput(query, today, format.timeZone);
 
     const [page, { navigation }, people] = await Promise.all([
-      readAuditPage(namespace.slug, filter, query.page),
+      readAuditPage(namespace.id, filter, query.page),
       readNamespaceNavigation(),
-      readAllPeople(namespace.slug).catch((error: unknown) => {
+      readAllPeople(namespace.id).catch((error: unknown) => {
         endSessionOnRefusal(error, address);
         return [] as Person[];
       }),
@@ -149,6 +154,7 @@ async function AuditLogPage({
       namespace,
       navigation,
       query,
+      today,
       events,
       hidden: page.hidden,
       hasNext: page.hasNext,
@@ -157,7 +163,12 @@ async function AuditLogPage({
   });
 
   if (result.kind === "failed") {
-    return <AuditLogFailure query={auditQuery(search)} today={today} />;
+    return (
+      <AuditLogFailure
+        query={auditQuery(search)}
+        today={formats(locale).isoDay(now)}
+      />
+    );
   }
   if (result.value.kind === "notice") return <LinkNoticePage />;
   if (result.value.kind === "personal") notFound();
@@ -186,7 +197,7 @@ async function AuditLogPage({
         query={data.query}
         hasNext={data.hasNext}
         who={data.who}
-        today={today}
+        today={data.today}
       />
     </>
   );
