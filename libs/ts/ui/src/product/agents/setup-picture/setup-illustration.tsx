@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { useEffect, useState } from "react";
 import { VendorMark } from "../../../brand/vendor-mark";
 import styles from "./setup-picture.module.css";
@@ -15,31 +16,43 @@ type Typing = {
 
 export type ConnectorTyping = Partial<Record<ConnectorField, Typing>>;
 
+// The illustration uses the tool's English interface labels when it has no matching locale.
+const toolWords = {
+  app: "Claude",
+  settings: "Settings",
+  connectors: "Connectors",
+  capabilities: "Capabilities",
+  skills: "Skills",
+  upload: "Upload skill",
+  addConnector: "Add custom connector",
+  name: "Name",
+  address: "Remote MCP server URL",
+  connect: "Connect",
+  add: "Add",
+} as const;
+
 const pictures = {
   connectors: {
     number: 1,
-    label: "Claude, Settings, Connectors. Marker 1 is on Add custom connector.",
-    caption: "In Settings › Connectors, choose Add custom connector",
+    label: "ui.agents.setupIllustration.connectorsAlt",
+    caption: "ui.agents.setupIllustration.connectorsCaption",
   },
   add: {
     number: 2,
-    label:
-      "The Add custom connector dialog, with a Name field and a Remote MCP server URL field. Marker 2 is on Add.",
-    caption: "Paste the name and the address, then choose Add",
+    label: "ui.agents.setupIllustration.addAlt",
+    caption: "ui.agents.setupIllustration.addCaption",
   },
   admin: {
     number: 1,
-    label:
-      "Claude, Settings, Connectors, with Lorebay in the list. Marker 1 is on its Connect button.",
-    caption: "In Settings › Connectors, choose Connect beside Lorebay",
+    label: "ui.agents.setupIllustration.adminAlt",
+    caption: "ui.agents.setupIllustration.adminCaption",
   },
   skill: {
     number: 1,
-    label:
-      "Claude, Settings, Capabilities. Marker 1 is on Upload skill under Skills.",
-    caption: "In Settings › Capabilities, choose Upload skill",
+    label: "ui.agents.setupIllustration.skillAlt",
+    caption: "ui.agents.setupIllustration.skillCaption",
   },
-} satisfies Record<Picture, { number: number; caption: string; label: string }>;
+} as const;
 
 function Marker({ number }: { number: number }) {
   return <span className={styles.marker}>{number}</span>;
@@ -134,12 +147,11 @@ export function SetupIllustration({
   inactive?: boolean;
   step?: number;
 }) {
+  const t = useTranslations();
   const guide = pictures[picture];
   const number = step ?? guide.number;
-  const label = guide.label.replace(
-    `Marker ${String(guide.number)}`,
-    `Marker ${String(number)}`,
-  );
+  const words = { ...toolWords, number, brand: t("brand") };
+  const label = t(guide.label, words);
 
   return (
     <div
@@ -156,12 +168,12 @@ export function SetupIllustration({
           </span>
           <span className={styles.windowName}>
             <VendorMark vendor="claude-app" kind="tool" tone="brand" />
-            Claude
+            {toolWords.app}
           </span>
         </span>
         <span className={styles.windowBody}>
           <span className={styles.navigation}>
-            <b>Settings</b>
+            <b>{toolWords.settings}</b>
             <span className={styles.navigationItem}>
               <i />
             </span>
@@ -175,13 +187,13 @@ export function SetupIllustration({
               className={styles.navigationItem}
               data-selected={picture === "skill" || undefined}
             >
-              {picture === "skill" ? "Capabilities" : <i />}
+              {picture === "skill" ? toolWords.capabilities : <i />}
             </span>
             <span
               className={styles.navigationItem}
               data-selected={picture !== "skill" || undefined}
             >
-              {picture === "skill" ? <i /> : "Connectors"}
+              {picture === "skill" ? <i /> : toolWords.connectors}
             </span>
           </span>
           <span className={styles.windowMain}>
@@ -192,9 +204,9 @@ export function SetupIllustration({
                   <Lines first={84} second={62} />
                 </div>
                 <span className={styles.skills}>
-                  <b>Skills</b>
+                  <b>{toolWords.skills}</b>
                   <span className={styles.windowButton} data-target="">
-                    Upload skill
+                    {toolWords.upload}
                     <Marker number={number} />
                   </span>
                 </span>
@@ -205,9 +217,13 @@ export function SetupIllustration({
                 <PlaceholderRow width={58} />
                 <span className={styles.windowRow} data-named="">
                   <i className={styles.square} />
-                  <b className={styles.connectorName}>Lorebay</b>
+                  <b className={styles.connectorName}>
+                    {t("ui.agents.setupIllustration.lorebay", {
+                      brand: t("brand"),
+                    })}
+                  </b>
                   <span className={styles.windowButton} data-target="">
-                    Connect
+                    {toolWords.connect}
                     <Marker number={number} />
                   </span>
                 </span>
@@ -223,7 +239,7 @@ export function SetupIllustration({
                 >
                   {picture === "connectors" ? (
                     <>
-                      Add custom connector
+                      {toolWords.addConnector}
                       <Marker number={number} />
                     </>
                   ) : (
@@ -237,14 +253,14 @@ export function SetupIllustration({
             <>
               <span className={styles.windowScrim} />
               <span className={styles.illustratedDialog}>
-                <b>Add custom connector</b>
-                <span className={styles.fieldLabel}>Name</span>
+                <b>{toolWords.addConnector}</b>
+                <span className={styles.fieldLabel}>{toolWords.name}</span>
                 <IllustratedField
                   key={`name-${name}-${String(typing?.name?.revision ?? 0)}`}
                   value={name}
                   typing={typing?.name}
                 />
-                <span className={styles.fieldLabel}>Remote MCP server URL</span>
+                <span className={styles.fieldLabel}>{toolWords.address}</span>
                 <IllustratedField
                   key={`address-${address}-${String(typing?.address?.revision ?? 0)}`}
                   value={address}
@@ -255,7 +271,7 @@ export function SetupIllustration({
                     <i />
                   </span>
                   <span className={styles.dialogAdd} data-target="">
-                    Add
+                    {toolWords.add}
                     <Marker number={number} />
                   </span>
                 </span>
@@ -268,7 +284,7 @@ export function SetupIllustration({
         <span className={styles.captionNumber} aria-hidden="true">
           {number}
         </span>
-        <span>{guide.caption}</span>
+        <span>{t(guide.caption, words)}</span>
       </p>
     </div>
   );

@@ -1,5 +1,7 @@
 "use client";
 
+import { useFormats } from "@lorebay/ui/format";
+import { useTranslations } from "#translator";
 import { AgentFace } from "@lorebay/ui/at-work-now";
 import { Avatar, AvatarFallback, AvatarImage } from "@lorebay/ui/avatar";
 import { Card } from "@lorebay/ui/card";
@@ -11,9 +13,7 @@ import type { ReactNode } from "react";
 import type { HostRole } from "../../../host";
 import { filled } from "../../../slots";
 import {
-  counted,
   followPeopleLink,
-  formatCount,
   initials,
   memberDate,
   memberRole,
@@ -38,17 +38,21 @@ export function PersonFace({
 
 function AgentTiles({ member }: { member: MemberRecord }) {
   const agents = member.sponsoredAgents.slice(0, 3);
+  const t = useTranslations();
+  const format = useFormats();
   const remaining = member.agents - agents.length;
   if (!agents.length && remaining <= 0) return null;
   return (
     <span className={styles.agentTiles}>
-      <VisuallyHidden>{counted(member.agents, "agent")}</VisuallyHidden>
+      <VisuallyHidden>
+        {t("web.people.memberRoster.agentCount", { count: member.agents })}
+      </VisuallyHidden>
       {agents.map((agent) => (
         <AgentFace agent={agent} size="compact" key={agent.id} />
       ))}
       {remaining > 0 && (
         <span className={styles.agentOverflow} aria-hidden="true">
-          +{formatCount.format(remaining)}
+          +{format.number(remaining)}
         </span>
       )}
     </span>
@@ -74,11 +78,13 @@ export function MemberRoster({
   navigation: PeopleNavigation;
   memberRowEnd?: Readonly<Record<string, ReactNode>>;
 }) {
+  const t = useTranslations();
+  const format = useFormats();
   return (
     <Card className={styles.list}>
       <ul
         className={styles.rows}
-        aria-label="Members"
+        aria-label={t("web.people.memberRoster.members")}
         data-phone={phone || undefined}
       >
         {members.map((member) => {
@@ -100,19 +106,23 @@ export function MemberRoster({
                 <strong>
                   <bdi>{peopleText(member.name)}</bdi>
                   {member.id === viewerId && (
-                    <small className={styles.you}>{"\u00a0·\u00a0You"}</small>
+                    <small className={styles.you}>
+                      {t("web.people.memberRoster.you")}
+                    </small>
                   )}
                 </strong>
                 {member.removed_at && (
                   <span>
-                    {member.left ? "Left" : "Removed"}{" "}
-                    {memberDate(member.removed_at)}
+                    {t("web.people.memberRoster.formerDate", {
+                      left: member.left ? "yes" : "no",
+                      date: memberDate(member.removed_at, format),
+                    })}
                   </span>
                 )}
               </span>
               <span className={styles.roleMark}>
                 {member.removed_at
-                  ? "Former member"
+                  ? t("web.people.memberRoster.formerMember")
                   : peopleText(roleLabel(roles, memberRole(member, roles)))}
               </span>
               {!phone && (

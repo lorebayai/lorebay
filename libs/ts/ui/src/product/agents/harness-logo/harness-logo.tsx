@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { CircleCheck, CircleHelp, Plug, Terminal } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { VendorMark } from "../../../brand/vendor-mark";
@@ -23,16 +24,16 @@ export function resolveHarness(harness?: string) {
 export type HarnessProvenance = "verified" | "declared" | "unknown" | "missing";
 
 const provenanceDetails = {
-  verified: "Verified: Lorebay confirmed this from the tool's own sign-in.",
-  declared: "Self-declared: the agent told Lorebay which tool it runs on.",
-  unknown: "Lorebay can't tell which tool this agent runs on.",
-} satisfies Record<Exclude<HarnessProvenance, "missing">, string>;
+  verified: "ui.agents.harnessLogo.verifiedDetail",
+  declared: "ui.agents.harnessLogo.declaredDetail",
+  unknown: "ui.agents.harnessLogo.unknownDetail",
+} as const satisfies Record<Exclude<HarnessProvenance, "missing">, string>;
 
 const provenanceLabels = {
-  verified: "Verified tool",
-  declared: "Self-declared tool",
-  unknown: "Unknown tool",
-} satisfies Record<Exclude<HarnessProvenance, "missing">, string>;
+  verified: "ui.agents.harnessLogo.verifiedTool",
+  declared: "ui.agents.harnessLogo.declaredTool",
+  unknown: "ui.agents.harnessLogo.unknownTool",
+} as const satisfies Record<Exclude<HarnessProvenance, "missing">, string>;
 
 export function harnessNamedBy(
   visibleName: string | null | undefined,
@@ -81,19 +82,33 @@ export function HarnessLogo({
   presentation = "icon",
   className,
 }: HarnessLogoProps) {
+  const t = useTranslations();
   if (provenance === "missing") {
     return presentation === "named" ? (
-      <span className={cx(styles.strength, className)}>No tool given</span>
+      <span className={cx(styles.strength, className)}>
+        {t("ui.agents.harnessLogo.noToolGiven")}
+      </span>
     ) : null;
   }
   if (provenance === "unknown" && presentation === "named") {
-    return <span className={cx(styles.strength, className)}>Tool unknown</span>;
+    return (
+      <span className={cx(styles.strength, className)}>
+        {t("ui.agents.harnessLogo.toolUnknown")}
+      </span>
+    );
   }
 
-  const { name, mark } = resolveHarness(
+  const { name: resolvedName, mark } = resolveHarness(
     provenance === "unknown" ? "Unknown tool" : harness,
   );
-  const detail = provenance && provenanceDetails[provenance];
+  const name =
+    provenance === "unknown"
+      ? t(provenanceLabels.unknown)
+      : harness?.trim()
+        ? resolvedName
+        : t("ui.agents.harnessLogo.customClient");
+  const detail =
+    provenance && t(provenanceDetails[provenance], { brand: t("brand") });
   const markProps = {
     "data-mark": mark,
     "data-size": size,
@@ -126,14 +141,14 @@ export function HarnessLogo({
             <span aria-hidden="true">·</span>
             <span className={styles.strengthCue}>
               <Icon icon={CircleCheck} className={styles.verifiedIcon} />
-              verified
+              {t("ui.agents.harnessLogo.verified")}
             </span>
           </>
         ) : (
           <>
             <span className={styles.strengthCue}>
               <Icon icon={CircleHelp} />
-              says it's
+              {t("ui.agents.harnessLogo.declared")}
             </span>
             {identity}
           </>
@@ -146,7 +161,7 @@ export function HarnessLogo({
     namedBy,
     provenance === "unknown" ? "Unknown tool" : harness,
   );
-  const label = sameName && provenance ? provenanceLabels[provenance] : name;
+  const label = sameName && provenance ? t(provenanceLabels[provenance]) : name;
   const nested = presentation === "nested";
 
   return (

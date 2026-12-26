@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Bot, ChevronRight, Copy, Ellipsis, Lock, X } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Icon } from "../../../icon";
@@ -20,11 +21,7 @@ import {
   type RoleChangeImpact,
   type RolePickerPerson,
 } from "../role-picker";
-import {
-  memberNumber,
-  type Member,
-  type MemberRosterVariant,
-} from "./member-types";
+import { type Member, type MemberRosterVariant } from "./member-types";
 import styles from "./member-row.module.css";
 
 export type MemberRowProps = {
@@ -58,22 +55,27 @@ export function MemberAvatar({
 }
 
 export function MemberName({ person }: { person: RolePickerPerson }) {
+  const t = useTranslations();
   return (
     <>
-      <span>{person.name}</span>
-      {person.self && <span className={styles.you}>· you</span>}
+      <bdi>{person.name}</bdi>
+      {person.self && (
+        <span className={styles.you}>{t("ui.people.memberRow.you")}</span>
+      )}
     </>
   );
 }
 
 function AgentCount({ count }: { count: number }) {
+  const t = useTranslations();
   return (
     <span className={styles.agents} data-empty={count === 0}>
       <Icon icon={Bot} className={styles.smallIcon} />
-      <span>{memberNumber.format(count)}</span>
-      <span className={styles.agentLabel}>
-        {count === 1 ? "agent" : "agents"}
-      </span>
+      {t.rich("ui.people.memberRow.agentCount", {
+        count,
+        number: (chunks) => <span>{chunks}</span>,
+        label: (chunks) => <span className={styles.agentLabel}>{chunks}</span>,
+      })}
     </span>
   );
 }
@@ -87,6 +89,7 @@ function MoreActions({
   person: RolePickerPerson;
   lockedReason?: string;
 }) {
+  const t = useTranslations();
   const removeAfterClose = useRef<(() => void) | undefined>(undefined);
   const canRemove = !!onRemove && !lockedReason;
 
@@ -99,10 +102,17 @@ function MoreActions({
   );
 
   if (!onCopy && !onRemove) return null;
-  const label = `More for ${person.self ? "you" : person.name}`;
+  const label = t("ui.people.memberRow.moreFor", {
+    self: person.self ? "yes" : "no",
+    name: `\u2068${person.name}\u2069`,
+  });
   const removalLabel = person.self
-    ? `Leave ${person.organization}…`
-    : `Remove from ${person.organization}…`;
+    ? t("ui.people.memberRow.leave", {
+        organization: `\u2068${person.organization}\u2069`,
+      })
+    : t("ui.people.memberRow.remove", {
+        organization: `\u2068${person.organization}\u2069`,
+      });
 
   return (
     <Menu
@@ -127,7 +137,7 @@ function MoreActions({
         {onCopy && (
           <MenuItem onSelect={onCopy}>
             <Icon icon={Copy} />
-            Copy email
+            {t("ui.people.memberRow.copyEmail")}
           </MenuItem>
         )}
         {(onRemove || lockedReason) && (
@@ -182,6 +192,7 @@ function MemberRoleControl({
 
 /** The table form renders a row for the Members table body; the phone form renders a list item. */
 export function MemberRow(props: MemberRowProps) {
+  const t = useTranslations();
   const {
     member,
     organization,
@@ -274,7 +285,9 @@ export function MemberRow(props: MemberRowProps) {
         <AgentCount count={member.agents} />
       </td>
       <td className={styles.joinedCell} role="cell">
-        <span className={styles.joinedLabel}>Joined </span>
+        <span className={styles.joinedLabel}>
+          {t("ui.people.memberRow.joined")}
+        </span>
         {member.joined}
       </td>
       <td className={styles.actionsCell} role="cell">

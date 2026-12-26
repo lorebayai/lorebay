@@ -1,3 +1,4 @@
+import { useTranslations } from "#translator";
 import { ChevronRight } from "lucide-react";
 import type { ComponentProps, CSSProperties, ReactNode } from "react";
 import { Icon } from "../../../icon";
@@ -23,8 +24,13 @@ export function RegistryVendorBar({
   vendors: readonly RegistryVendor[];
   onToggle: (id: string) => void;
 }) {
+  const t = useTranslations();
   return (
-    <div className={css.vendors} role="group" aria-label="Filter by vendor">
+    <div
+      className={css.vendors}
+      role="group"
+      aria-label={t("ui.agents.agentRegistry.filterByVendor")}
+    >
       {vendors.map(({ id, name, count, selected }) => (
         <div
           className={css.vendor}

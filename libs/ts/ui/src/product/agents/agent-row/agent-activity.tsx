@@ -1,3 +1,4 @@
+import { useTranslations } from "#translator";
 import { useState, type CSSProperties, type PointerEvent } from "react";
 import {
   Tooltip,
@@ -8,10 +9,6 @@ import styles from "./agent-row.module.css";
 
 export type AgentActivityHour = { time: string; writes: number };
 
-function count(value: number, noun: string) {
-  return `${value.toLocaleString("en-US")} ${noun}${value === 1 ? "" : "s"}`;
-}
-
 function AgentActivityStrip({
   name,
   hours,
@@ -21,6 +18,7 @@ function AgentActivityStrip({
   hours: readonly AgentActivityHour[];
   scale: number;
 }) {
+  const t = useTranslations();
   const [active, setActive] = useState<{ index: number; offset: number }>();
   const total = hours.reduce((sum, hour) => sum + hour.writes, 0);
   const max = Math.max(...hours.map((hour) => hour.writes));
@@ -29,8 +27,12 @@ function AgentActivityStrip({
   const peakHour = hours[peak];
   const label =
     total && peakHour
-      ? `${name} today: ${count(total, "shared write")}, most at ${peakHour.time}`
-      : `${name} made no shared writes today`;
+      ? t("ui.agents.agentActivity.peak", {
+          name: `\u2068${name}\u2069`,
+          count: total,
+          time: peakHour.time,
+        })
+      : t("ui.agents.agentActivity.empty", { name: `\u2068${name}\u2069` });
 
   if (!hours.length) return null;
 
@@ -125,7 +127,9 @@ function AgentActivityStrip({
       >
         {selected && (
           <>
-            <strong>{count(selected.writes, "shared write")}</strong>
+            <strong>
+              {t("ui.agents.agentActivity.writes", { count: selected.writes })}
+            </strong>
             <span>{selected.time}</span>
           </>
         )}
@@ -149,6 +153,7 @@ export function AgentActivity({
   spaces: number;
   tools: number;
 }) {
+  const t = useTranslations();
   return (
     <div className={styles.activity}>
       <AgentActivityStrip {...{ name, hours, scale }} />
@@ -168,7 +173,7 @@ export function AgentActivity({
         ))}
       </span>
       <span className={styles.activityCounts}>
-        {count(spaces, "space")} · {count(tools, "tool")}
+        {t("ui.agents.agentActivity.coverage", { spaces, tools })}
       </span>
     </div>
   );

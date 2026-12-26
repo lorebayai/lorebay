@@ -387,7 +387,7 @@ export const FullScreenNewRoleChosenOnAPhone: Story = {
       await inside.findByRole("radio", { name: /^Admin\b/u }),
     );
     await expect(
-      inside.getByRole("button", { name: "Make Dana an admin" }),
+      inside.getByRole("button", { name: "Make \u2068Dana\u2069 an admin" }),
     ).toBeEnabled();
   },
 };

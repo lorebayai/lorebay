@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   mergeProps,
   renderElement,
@@ -264,6 +265,7 @@ function RosterRow(
     (AgentRowRosterProps | AgentRowPhoneProps) &
     Omit<PartProps<"div">, "children">,
 ) {
+  const t = useTranslations();
   const {
     name,
     letter,
@@ -317,7 +319,10 @@ function RosterRow(
       tabIndex={-1}
     >
       {answered ? (
-        <Status status={{ state: "working" }} age="now" />
+        <Status
+          status={{ state: "working" }}
+          age={t("ui.agents.agentRow.now")}
+        />
       ) : (
         <Status {...{ status, statusContent, age, connection }} />
       )}
@@ -333,7 +338,11 @@ function RosterRow(
         "data-leaving": leaving || undefined,
         children: (
           <>
-            {sample && <Tag className={styles.sampleTag}>Sample</Tag>}
+            {sample && (
+              <Tag className={styles.sampleTag}>
+                {t("ui.agents.agentRow.sample")}
+              </Tag>
+            )}
             <Tile
               letter={letter ?? Array.from(name.trim())[0] ?? ""}
               tone={tone}
@@ -363,7 +372,10 @@ function RosterRow(
             {phone ? (
               <IconButton
                 icon={ChevronRight}
-                label={openLabel ?? `Open ${name}`}
+                label={
+                  openLabel ??
+                  t("ui.agents.agentRow.open", { name: `\u2068${name}\u2069` })
+                }
                 size="touch"
                 className={styles.open}
                 onClick={onOpen}

@@ -1,3 +1,5 @@
+import type { Formats } from "@lorebay/ui/format";
+import type { Translate } from "@lorebay/ui/messages";
 import type { AgentIdentity } from "@lorebay/ui/at-work-now";
 import type { RoleChangeImpact } from "@lorebay/ui/role-picker";
 import { isReleased } from "../../../capabilities";
@@ -60,25 +62,11 @@ export interface RemovalImpact {
   refusal?: string;
 }
 
-export const formatCount = new Intl.NumberFormat("en-US");
-const date = new Intl.DateTimeFormat("en-US", {
-  month: "short",
-  day: "numeric",
-  year: "numeric",
-  timeZone: "UTC",
-});
-
-export function counted(
-  amount: number,
-  singular: string,
-  plural = `${singular}s`,
-) {
-  return `${formatCount.format(amount)} ${amount === 1 ? singular : plural}`;
-}
-
-export function memberDate(value: string) {
+export function memberDate(value: string, format: Formats) {
   const time = Date.parse(value);
-  return Number.isFinite(time) ? date.format(time) : "—";
+  return Number.isFinite(time)
+    ? format.dateTime(time, { month: "short", day: "numeric", year: "numeric" })
+    : "—";
 }
 
 export function initials(name: string) {
@@ -129,10 +117,12 @@ export function followPeopleLink(
 }
 
 export function roleImpact(
+  t: Translate,
   member: MemberRecord,
   change: RoleChange,
 ): RoleChangeImpact {
-  if (!change.preview.length) return { agents: [], passes: "Nothing" };
+  if (!change.preview.length)
+    return { agents: [], passes: t("web.people.roleChange.nothing") };
   const agents = member.sponsoredAgents.map(({ name, harness, tone }) => ({
     name: peopleText(name),
     harness,
@@ -141,7 +131,7 @@ export function roleImpact(
   return {
     agents,
     moreAgents: Math.max(0, member.agents - agents.length),
-    passes: "Nothing",
+    passes: t("web.people.roleChange.nothing"),
   };
 }
 

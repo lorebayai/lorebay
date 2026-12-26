@@ -1,3 +1,5 @@
+import { getTranslations } from "next-intl/server";
+import type { Translate } from "@lorebay/ui/messages";
 import { host } from "@host";
 import { notFound } from "next/navigation";
 import { pageTitleMetadata } from "../page-metadata";
@@ -75,7 +77,10 @@ async function readAuditPage(
   return { items, hasNext, ...(hidden ? { hidden } : {}) };
 }
 
-function whoChoices(people: readonly Person[]): AuditFilterChoice[] {
+function whoChoices(
+  t: Translate,
+  people: readonly Person[],
+): AuditFilterChoice[] {
   const byUsername = new Map<string, Person>();
   for (const person of people) {
     const existing = byUsername.get(person.username);
@@ -92,7 +97,10 @@ function whoChoices(people: readonly Person[]): AuditFilterChoice[] {
     value: person.username,
     label:
       (nameCounts.get(person.name) ?? 0) > 1
-        ? `${person.name} (${person.username})`
+        ? t("web.audit.page.duplicateName", {
+            name: `\u2068${person.name}\u2069`,
+            username: `\u2068${person.username}\u2069`,
+          })
         : person.name,
   }));
 }
@@ -125,9 +133,10 @@ async function AuditLogPage({
       }),
     ]);
 
+    const t = await getTranslations();
     const peopleMap = new Map(people.map((person) => [person.id, person]));
     const events = page.items.map((item) =>
-      auditEvent(item, {
+      auditEvent(t, item, {
         organization: namespace.slug,
         navigation,
         webBase: host.bases.web,
@@ -143,7 +152,7 @@ async function AuditLogPage({
       events,
       hidden: page.hidden,
       hasNext: page.hasNext,
-      who: whoChoices(people),
+      who: whoChoices(t, people),
     } as const;
   });
 

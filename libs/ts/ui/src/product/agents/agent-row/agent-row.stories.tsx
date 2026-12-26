@@ -193,7 +193,7 @@ function RosterPreview({ example }: { example?: StateName }) {
     if (!focusNext) return;
     const label = focusNext.disconnected
       ? `Bring ${focusNext.name} back`
-      : `More for ${focusNext.name}`;
+      : `More for \u2068${focusNext.name}\u2069`;
     const control = Array.from(
       stage.current?.querySelectorAll("button") ?? [],
     ).find(

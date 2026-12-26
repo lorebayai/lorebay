@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   Check,
   ChevronDown,
@@ -111,8 +112,13 @@ function CopyAction({
   result,
   ...props
 }: ButtonProps & { result?: CopyResult }) {
+  const t = useTranslations();
   return (
-    <Button {...props} successLabel="Copied" successful={result === "copied"}>
+    <Button
+      {...props}
+      successLabel={t("ui.agents.setupPicture.copied")}
+      successful={result === "copied"}
+    >
       {children}
     </Button>
   );
@@ -168,6 +174,7 @@ export function SetupPicture({
   joined = false,
   onJoinPromptCopied,
 }: SetupPictureProps) {
+  const t = useTranslations();
   const narrow = useSyncExternalStore(
     subscribeToNarrowScreen,
     isNarrowScreen,
@@ -230,10 +237,10 @@ export function SetupPicture({
   const ready = path === "connected" || path === "waiting" || Boolean(stepDone);
   const reason =
     path === "code"
-      ? "Copy the message first"
+      ? t("ui.agents.setupPicture.copyMessageFirst")
       : path === "admin"
-        ? "Copy the link for your admin first"
-        : "Copy the name and address first";
+        ? t("ui.agents.setupPicture.copyAdminLinkFirst")
+        : t("ui.agents.setupPicture.copyFieldsFirst");
   const toolName = toolNames[tool];
 
   useEffect(() => {
@@ -392,8 +399,8 @@ export function SetupPicture({
             attempt,
             label:
               key === "prompt"
-                ? "Join prompt to copy by hand"
-                : "Text to copy by hand",
+                ? t("ui.agents.setupPicture.manualPrompt")
+                : t("ui.agents.setupPicture.manualText"),
             value,
           }
         : undefined,
@@ -475,7 +482,7 @@ export function SetupPicture({
         <div className={styles.pager}>
           <IconButton
             icon={ChevronLeft}
-            label="Previous picture"
+            label={t("ui.agents.setupPicture.previousPicture")}
             size="sm"
             disabled={page === 0}
             focusableWhenDisabled
@@ -484,11 +491,13 @@ export function SetupPicture({
             }}
           />
           <span className={styles.count} aria-live="polite">
-            <bdi>{page + 1} of 2</bdi>
+            <bdi>
+              {t("ui.agents.setupPicture.picturePage", { page: page + 1 })}
+            </bdi>
           </span>
           <IconButton
             icon={ChevronRight}
-            label="Next picture"
+            label={t("ui.agents.setupPicture.nextPicture")}
             size="sm"
             disabled={page === 1}
             focusableWhenDisabled
@@ -534,13 +543,13 @@ export function SetupPicture({
           <CopyValue
             ref={firstCopy}
             value={connectorName}
-            label="Copy name"
+            label={t("ui.agents.setupPicture.copyName")}
             result={feedback.name}
             onClick={() => void copyValue("name", connectorName)}
           />
           <CopyValue
             value={connectorAddress}
-            label="Copy address"
+            label={t("ui.agents.setupPicture.copyAddress")}
             result={feedback.address}
             onClick={() => void copyValue("address", connectorAddress)}
           />
@@ -552,20 +561,18 @@ export function SetupPicture({
             resetPath("admin", "copy");
           }}
         >
-          Can&apos;t add connectors? ›
+          {t("ui.agents.setupPicture.cantAddConnectors")}
         </Link>
       </>
     );
   } else if (path === "admin") {
     instructions = (
       <>
-        <p>
-          Your workspace admin adds connectors in Claude. Send them this link.
-        </p>
+        <p>{t("ui.agents.setupPicture.yourWorkspaceAdminAddsConnectors")}</p>
         <CopyValue
           ref={firstCopy}
           value={adminLink}
-          label="Copy link"
+          label={t("ui.agents.setupPicture.copyLink")}
           result={feedback.admin}
           onClick={() => void copyValue("admin", adminLink)}
         />
@@ -576,7 +583,7 @@ export function SetupPicture({
             resetPath("app", "copy");
           }}
         >
-          I can add connectors ›
+          {t("ui.agents.setupPicture.iCanAddConnectors")}
         </Link>
       </>
     );
@@ -586,8 +593,11 @@ export function SetupPicture({
         <p className={styles.wait}>
           <Icon icon={Hourglass} />
           <span>
-            <b>Waiting for your admin</b> · when it&apos;s added, choose Connect
-            in Claude
+            {t.rich("ui.agents.setupPicture.waiting", {
+              status: (chunks) => <b>{chunks}</b>,
+              connect: "Connect",
+              app: toolNames["claude-app"],
+            })}
           </span>
         </p>
         <SetupIllustration picture="admin" />
@@ -599,7 +609,7 @@ export function SetupPicture({
           result={feedback.admin}
           onClick={() => void copyValue("admin", adminLink)}
         >
-          Copy link again
+          {t("ui.agents.setupPicture.copyLinkAgain")}
         </CopyAction>
       </>
     );
@@ -613,10 +623,14 @@ export function SetupPicture({
             result={feedback.message}
             onClick={() => void copyValue("message", message)}
           >
-            Copy the message
+            {t("ui.agents.setupPicture.copyTheMessage")}
           </CopyAction>
         </div>
-        <p className={styles.subtle}>Paste it into {toolName}.</p>
+        <p className={styles.subtle}>
+          {t("ui.agents.setupPicture.paste", {
+            tool: `\u2068${toolName}\u2069`,
+          })}
+        </p>
       </>
     );
   }
@@ -633,7 +647,7 @@ export function SetupPicture({
       result={feedback.prompt}
       onClick={() => void copyValue("prompt", joinPrompt)}
     >
-      Copy the join prompt
+      {t("ui.agents.setupPicture.copyTheJoinPrompt")}
     </CopyAction>
   );
 
@@ -646,7 +660,7 @@ export function SetupPicture({
         className={styles.trigger}
         render={<Button trailingIcon={ChevronDown} />}
       >
-        Copy the join prompt
+        {t("ui.agents.setupPicture.copyTheJoinPrompt")}
       </PopoverTrigger>
       <PopoverContent
         ref={content}
@@ -658,7 +672,7 @@ export function SetupPicture({
       >
         <header className={styles.header}>
           <PopoverTitle className={styles.title}>
-            Copy the join prompt
+            {t("ui.agents.setupPicture.copyTheJoinPrompt")}
           </PopoverTitle>
           <span className={styles.space}>{space}</span>
         </header>
@@ -673,7 +687,11 @@ export function SetupPicture({
                   aria-hidden={joinedThisTime || undefined}
                 >
                   <Icon icon={Check} />
-                  <b>{toolName} is connected</b>
+                  <b>
+                    {t("ui.agents.setupPicture.connected", {
+                      tool: `\u2068${toolName}\u2069`,
+                    })}
+                  </b>
                 </p>
                 <p
                   className={styles.statusLine}
@@ -683,10 +701,15 @@ export function SetupPicture({
                 >
                   <Icon icon={Check} />
                   <span>
-                    <b>
-                      {agent} joined {space}
-                    </b>{" "}
-                    · <Link href={agentsHref}>Open My agents ›</Link>
+                    {t.rich("ui.agents.setupPicture.joinedWithLink", {
+                      agent,
+                      space,
+                      name: (chunks) => <bdi>{chunks}</bdi>,
+                      status: (chunks) => <b>{chunks}</b>,
+                      agents: (chunks) => (
+                        <Link href={agentsHref}>{chunks}</Link>
+                      ),
+                    })}
                   </span>
                 </p>
               </div>
@@ -709,13 +732,15 @@ export function SetupPicture({
                           setSkillOpen(!skillOpen);
                         }}
                       >
-                        Last step: add Lorebay&apos;s skill ›
+                        {t("ui.agents.setupPicture.lastStepAddLorebaysSkill", {
+                          brand: t("brand"),
+                        })}
                       </Link>
                       <IconButton
                         className={styles.dismiss}
                         size="sm"
                         icon={X}
-                        label="Dismiss the last step"
+                        label={t("ui.agents.setupPicture.dismissTheLastStep")}
                         onClick={dismissSkill}
                       />
                     </div>
@@ -731,10 +756,12 @@ export function SetupPicture({
                           <SetupIllustration picture="skill" />
                           <div className={styles.actions}>
                             <Link href={skillHref}>
-                              Get Lorebay&apos;s skill ›
+                              {t("ui.agents.setupPicture.getLorebaysSkill", {
+                                brand: t("brand"),
+                              })}
                             </Link>
                             <Button size="sm" onClick={dismissSkill}>
-                              Done
+                              {t("ui.agents.setupPicture.done")}
                             </Button>
                           </div>
                         </div>
@@ -751,7 +778,7 @@ export function SetupPicture({
                   }
                   onClick={connectAnother}
                 >
-                  Connect another tool ›
+                  {t("ui.agents.setupPicture.connectAnotherTool")}
                 </Link>
               </div>
             </div>
@@ -764,7 +791,9 @@ export function SetupPicture({
                   value={tool}
                   onValueChange={selectTool}
                   connectAction={
-                    <Link href={connectHref}>Connect a tool ›</Link>
+                    <Link href={connectHref}>
+                      {t("ui.agents.setupPicture.connectATool")}
+                    </Link>
                   }
                 />
                 <div className={styles.instructions}>{instructions}</div>
@@ -774,13 +803,19 @@ export function SetupPicture({
                   <span className={styles.stepNumber} aria-hidden="true">
                     2
                   </span>
-                  <p>Copy the join prompt</p>
+                  <p>{t("ui.agents.setupPicture.copyTheJoinPrompt")}</p>
                 </div>
                 <div className={styles.instructions}>
                   <p className={styles.subtle}>
                     {path === "waiting"
-                      ? `Once Lorebay shows Connected, paste this into ${toolName}.`
-                      : `Paste it into ${toolName}. Your agent joins ${space}.`}
+                      ? t("ui.agents.setupPicture.pasteWhenConnected", {
+                          brand: t("brand"),
+                          tool: `\u2068${toolName}\u2069`,
+                        })
+                      : t("ui.agents.setupPicture.pasteToJoin", {
+                          tool: `\u2068${toolName}\u2069`,
+                          space: `\u2068${space}\u2069`,
+                        })}
                   </p>
                   <div className={styles.actions}>
                     {copyPrompt}
@@ -796,18 +831,23 @@ export function SetupPicture({
           )}
           <VisuallyHidden role="status">
             {joinedThisTime && path === "connected"
-              ? `${agent} joined ${space}`
+              ? t("ui.agents.setupPicture.joined", {
+                  agent: `\u2068${agent}\u2069`,
+                  space: `\u2068${space}\u2069`,
+                })
               : path === "connected"
-                ? `${toolName} is connected`
+                ? t("ui.agents.setupPicture.connected", {
+                    tool: `\u2068${toolName}\u2069`,
+                  })
                 : Object.values(feedback).includes("copied")
                   ? stepDone
-                    ? "Copied. Step 1 complete."
-                    : "Copied."
+                    ? t("ui.agents.setupPicture.firstComplete")
+                    : t("ui.agents.setupPicture.copiedAnnouncement")
                   : null}
           </VisuallyHidden>
           {!manual && Object.values(feedback).includes("failed") && (
             <p className={styles.copyError} role="status">
-              Could not copy. Try again.
+              {t("ui.agents.setupPicture.couldNotCopyTryAgain")}
             </p>
           )}
           {manual && (

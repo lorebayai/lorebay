@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Dock } from "@lorebay/ui/dock";
 import { useMedia } from "@lorebay/ui/goal-live-road";
 import { useRouter } from "next/navigation";
@@ -80,6 +81,7 @@ export function AuditLogClient({
   availability?: MembersAvailability;
   onRetry?: () => void;
 }) {
+  const t = useTranslations();
   const router = useRouter();
   const phone = useMedia(settingsCompactViewport);
   const frame = useContext(FrameContext);
@@ -116,7 +118,9 @@ export function AuditLogClient({
         refusal:
           typeof body?.detail === "string" && body.detail
             ? body.detail
-            : `Only admins of ${namespace.name} can export its audit log.`,
+            : t("web.audit.auditLogClient.exportAdmins", {
+                organization: `\u2068${namespace.name}\u2069`,
+              }),
       };
     }
     if (!response.ok)
@@ -146,7 +150,10 @@ export function AuditLogClient({
     }
     setPhoneFooter(
       <div className={styles.workspaceDock}>
-        <Dock variant="workspace" label="Audit log actions">
+        <Dock
+          variant="workspace"
+          label={t("web.audit.auditLogClient.auditLogActions")}
+        >
           {showPager && (
             <AuditLogPager
               page={{ number: shown.page, hasNext }}
@@ -164,7 +171,16 @@ export function AuditLogClient({
         </Dock>
       </div>,
     );
-  }, [setPhoneFooter, phone, ready, shown.page, hasNext, hasEvents, filters]);
+  }, [
+    setPhoneFooter,
+    phone,
+    ready,
+    shown.page,
+    hasNext,
+    hasEvents,
+    filters,
+    t,
+  ]);
 
   // Keep the dock mounted across page and filter changes so its controls keep focus.
   useEffect(() => {
@@ -176,7 +192,7 @@ export function AuditLogClient({
 
   return (
     <SettingsSection
-      title="Audit log"
+      title={t("web.audit.auditLogClient.auditLog")}
       headerAction={({ compact }) =>
         !compact && <AuditLogExport filters={filters} onExport={handleExport} />
       }
@@ -197,7 +213,7 @@ export function AuditLogClient({
         filters={filters}
         onFiltersChange={handleFiltersChange}
         who={who}
-        what={auditKinds}
+        what={auditKinds(t)}
         today={today}
         page={{ number: shown.page, hasNext }}
         onPageChange={(nextPage) => {

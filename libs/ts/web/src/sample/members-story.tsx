@@ -2343,7 +2343,11 @@ export function OrgMembersStory({
                       },
                       option: readerRole,
                       change: readerChange(false),
-                      impact: roleImpact(current, readerChange(false)),
+                      impact: roleImpact(
+                        englishTranslator,
+                        current,
+                        readerChange(false),
+                      ),
                       previewChanged: true,
                       confirm: async () => {
                         const receipt = await hostChangeRole(

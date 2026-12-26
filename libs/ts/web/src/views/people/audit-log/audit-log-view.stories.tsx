@@ -1,3 +1,4 @@
+import { englishTranslator } from "../../../sample/translator";
 import { formats } from "@lorebay/ui/format";
 import { Dock } from "@lorebay/ui/dock";
 import type { WriteOutcome } from "@lorebay/ui/outcome-line";
@@ -35,19 +36,24 @@ import {
 } from "./model";
 
 function csvRow(fields: readonly string[]) {
-  return fields.map((field) => `"${field.replaceAll('"', '""')}"`).join(",");
+  return fields
+    .map(
+      (field) =>
+        `"${field.replace(/[\u2068\u2069]/gu, "").replaceAll('"', '""')}"`,
+    )
+    .join(",");
 }
 
 function downloadAuditCsv(records: readonly AuditEvent[]) {
   const csv = [
     csvRow(["Time", "Actor", "Action", "Target"]),
     ...records.map((record) => {
-      const actor = auditActor(record.actor);
+      const actor = auditActor(englishTranslator, record.actor);
       return csvRow([
         record.occurred_at,
         actor.name + (actor.actorNote ?? ""),
         record.action,
-        record.target ? auditTarget(record.target) : "",
+        record.target ? auditTarget(englishTranslator, record.target) : "",
       ]);
     }),
   ].join("\r\n");
@@ -124,7 +130,11 @@ function AuditStory({
   const [settings, showSettings] = useState(false);
   const [shortcuts, setShortcuts] = useState(false);
   const [records, setRecords] = useState(seed);
-  const choices = auditChoices(records, formats("en").compare);
+  const choices = auditChoices(
+    englishTranslator,
+    records,
+    formats("en").compare,
+  );
   const hidden = withPrivate
     ? privateEvents.filter((event) => matches(event, filters)).length
     : 0;

@@ -244,7 +244,9 @@ export const InfoPopover: Story = {
   render: () => <SpendList infoOpen />,
   play: async ({ canvas, userEvent }) => {
     await userEvent.click(
-      canvas.getByRole("button", { name: "How Scout's spend is reported" }),
+      canvas.getByRole("button", {
+        name: "How \u2068Scout\u2069's spend is reported",
+      }),
     );
   },
 };

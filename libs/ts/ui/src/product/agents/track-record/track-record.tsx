@@ -1,3 +1,6 @@
+import { useTranslations } from "#translator";
+import { useFormats, type Formats } from "../../../format";
+import type { Translate } from "../../../../messages";
 import type { CSSProperties } from "react";
 import { FigureMark, FigureMarks } from "../../../patterns/figure";
 import { cx } from "../../../styles/cx";
@@ -32,32 +35,29 @@ export type TrackRecordProps = {
     }
 );
 
-const count = new Intl.NumberFormat("en-US");
-const percent = new Intl.NumberFormat("en-US", { style: "percent" });
 const rateFrom = 5;
 const percentFrom = 20;
 const maxCells = 40;
-const defaultCurrentLabel = "Last 30 days";
-const defaultPreviousLabel = "30 days before";
-
-function counted(value: number, noun: string) {
-  return `${count.format(value)} ${noun}${value === 1 ? "" : "s"}`;
+function fewResults(t: Translate, reviewed: number) {
+  return t("ui.agents.trackRecord.few", { count: reviewed });
 }
 
-function fewResults(reviewed: number) {
-  return `${counted(reviewed, "result")}, too few to rate`;
-}
-
-function percentage({ firstTime, reviewed }: TrackRecordWindow) {
-  return reviewed >= percentFrom
-    ? ` · ${percent.format(firstTime / reviewed)}`
+function percentage(t: Translate, window: TrackRecordWindow, format: Formats) {
+  return window.reviewed >= percentFrom
+    ? t("ui.agents.trackRecord.percent", {
+        percent: format.percent(window.firstTime / window.reviewed),
+      })
     : "";
 }
 
-function lineText(window: TrackRecordWindow) {
-  if (!window.reviewed) return "No results yet";
-  if (window.reviewed < rateFrom) return fewResults(window.reviewed);
-  return `${count.format(window.firstTime)} of ${count.format(window.reviewed)}${percentage(window)} first time`;
+function lineText(t: Translate, format: Formats, window: TrackRecordWindow) {
+  if (!window.reviewed) return t("ui.agents.trackRecord.empty");
+  if (window.reviewed < rateFrom) return fewResults(t, window.reviewed);
+  return t("ui.agents.trackRecord.line", {
+    first: window.firstTime,
+    reviewed: window.reviewed,
+    percent: percentage(t, window, format),
+  });
 }
 
 function WindowSegment({
@@ -75,20 +75,20 @@ function WindowSegment({
   label: string;
   bar: boolean;
 }) {
+  const t = useTranslations();
   if (!amount) return null;
 
   const outcome = accepted ? "accepted" : "remaining";
-  const description = accepted
-    ? "Accepted first time"
-    : "Not accepted first time";
-
   return (
     <FigureMark
       className={styles.segment}
       data-outcome={outcome}
       value={`${period}-${outcome}`}
-      label={`${description}, ${label.toLowerCase()}`}
-      detail={`${count.format(amount)} of ${count.format(reviewed)}`}
+      label={t("ui.agents.trackRecord.segment", {
+        accepted: accepted ? "yes" : "no",
+        period: label.toLowerCase(),
+      })}
+      detail={t("ui.agents.trackRecord.fraction", { amount, reviewed })}
       style={
         bar ? { flexGrow: amount } : { gridColumn: `span ${String(amount)}` }
       }
@@ -114,6 +114,8 @@ function WindowRow({
   period: "current" | "previous";
   columns: number;
 }) {
+  const t = useTranslations();
+  const format = useFormats();
   const { firstTime, reviewed } = window;
   const bar = columns > maxCells;
   return (
@@ -147,8 +149,12 @@ function WindowRow({
       )}
       <p className={styles.fraction}>
         <span>
-          <strong>{count.format(firstTime)}</strong> of {count.format(reviewed)}
-          {percentage(window)}
+          {t.rich("ui.agents.trackRecord.fractionWithPercent", {
+            first: firstTime,
+            reviewed,
+            percent: percentage(t, window, format),
+            strong: (chunks) => <strong>{chunks}</strong>,
+          })}
         </span>
         <small>{label}</small>
       </p>
@@ -165,14 +171,16 @@ function ReviewLine({
   current: number;
   previous?: number;
 }) {
+  const t = useTranslations();
+  const format = useFormats();
   return (
     <p className={styles.evidence}>
       <StatusLabel object="review" state={state} />
-      <strong>{count.format(current)}</strong>
+      <strong>{format.number(current)}</strong>
       {previous !== undefined && (
         <>
           <span aria-hidden="true">·</span>
-          <span>{count.format(previous)} before</span>
+          <span>{t("ui.agents.trackRecord.before", { count: previous })}</span>
         </>
       )}
     </p>
@@ -188,6 +196,8 @@ function RecordDetails({
   previous?: TrackRecordWindow | null;
   full?: boolean;
 }) {
+  const t = useTranslations();
+  const format = useFormats();
   const canceledByReason = new Map<string, number>();
   if (full && current.canceled) {
     for (const { count: amount, reason } of current.canceled) {
@@ -213,15 +223,22 @@ function RecordDetails({
       {full && current.failed && (
         <p className={styles.evidence}>
           <StatusLabel object="task" state="failed" />
-          <strong>{count.format(current.failed.count)}</strong>
-          <span>of {counted(current.failed.total, "task")}</span>
+          <strong>{format.number(current.failed.count)}</strong>
+          <span>
+            {t("ui.agents.trackRecord.failedTotal", {
+              count: current.failed.total,
+            })}
+          </span>
         </p>
       )}
       {Array.from(canceledByReason, ([reason, amount]) => (
         <p className={styles.evidence} key={reason}>
           <StatusLabel object="task" state="canceled" />
           <span>
-            {count.format(amount)} {reason}
+            {t("ui.agents.trackRecord.reason", {
+              count: amount,
+              reason: `\u2068${reason}\u2069`,
+            })}
           </span>
         </p>
       ))}
@@ -230,19 +247,21 @@ function RecordDetails({
 }
 
 export function TrackRecord(props: TrackRecordProps) {
+  const t = useTranslations();
+  const format = useFormats();
   const { current, className } = props;
   if (props.variant === "line") {
     return (
       <span className={cx(styles.inline, className)} data-variant="line">
-        {lineText(current)}
+        {lineText(t, format, current)}
       </span>
     );
   }
 
   const {
     previous,
-    currentLabel = defaultCurrentLabel,
-    previousLabel = defaultPreviousLabel,
+    currentLabel = t("ui.agents.trackRecord.currentPeriod"),
+    previousLabel = t("ui.agents.trackRecord.previousPeriod"),
     full,
   } = props;
   const empty = current.reviewed === 0;
@@ -262,9 +281,11 @@ export function TrackRecord(props: TrackRecordProps) {
               ))}
             </div>
             <p className={styles.empty}>
-              {currentLabel === defaultCurrentLabel
-                ? "No results in the last 30 days"
-                : `No results · ${currentLabel}`}
+              {props.currentLabel === undefined
+                ? t("ui.agents.trackRecord.emptyDefault")
+                : t("ui.agents.trackRecord.emptyPeriod", {
+                    period: currentLabel,
+                  })}
             </p>
           </div>
         )
@@ -289,11 +310,16 @@ export function TrackRecord(props: TrackRecordProps) {
 
   return (
     <div className={cx(styles.record, className)} data-variant="cells">
-      <p className={styles.heading}>Accepted first time</p>
+      <p className={styles.heading}>
+        {t("ui.agents.trackRecord.acceptedFirstTime")}
+      </p>
       {few ? (
-        <p className={styles.few}>{fewResults(current.reviewed)}</p>
+        <p className={styles.few}>{fewResults(t, current.reviewed)}</p>
       ) : !empty || previous?.reviewed ? (
-        <FigureMarks name="Accepted first time" className={styles.windows}>
+        <FigureMarks
+          name={t("ui.agents.trackRecord.acceptedFirstTime")}
+          className={styles.windows}
+        >
           {windows}
         </FigureMarks>
       ) : (
@@ -303,7 +329,9 @@ export function TrackRecord(props: TrackRecordProps) {
         <RecordDetails {...{ current, previous, full }} />
       )}
       {!empty && !previous && (
-        <p className={styles.note}>First 30 days, nothing to compare yet</p>
+        <p className={styles.note}>
+          {t("ui.agents.trackRecord.first30DaysNothingTo")}
+        </p>
       )}
     </div>
   );

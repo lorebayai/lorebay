@@ -1,5 +1,6 @@
 "use client";
 
+import { useFormats } from "@lorebay/ui/format";
 import { useTranslations } from "#translator";
 import { AgentFace } from "@lorebay/ui/at-work-now";
 import { Button } from "@lorebay/ui/button";
@@ -38,9 +39,7 @@ import { FrameOfflineNotice } from "../../../shell/frame-offline-notice";
 import { MemberEffects } from "./member-effects";
 import { PersonFace } from "./member-roster";
 import {
-  counted,
   followPeopleLink,
-  formatCount,
   memberDate,
   memberRole,
   peopleHref,
@@ -133,9 +132,8 @@ type RoleReceipt = {
   readyRole?: string;
 };
 const agentsShown = 3;
-const noAnswer = "No answer came back. Reload to see if it saved.";
 
-async function answer(run: () => Promise<WriteResult>) {
+async function answer(run: () => Promise<WriteResult>, noAnswer: string) {
   try {
     const result = await run();
     if ("preview" in result) return { preview: result.preview };
@@ -171,10 +169,13 @@ export function PersonRecordView(props: PersonRecordViewProps) {
 }
 
 function RecordLoading() {
+  const t = useTranslations();
   return (
     <div role="status">
       <Delayed>
-        <VisuallyHidden>Loading the person’s record…</VisuallyHidden>
+        <VisuallyHidden>
+          {t("web.people.personRecordView.loadingThePersonsRecord")}
+        </VisuallyHidden>
         <div className={styles.recordLoading} aria-busy="true">
           <div className={styles.identity}>
             <Skeleton shape="circle" className={styles.loadingFace} />
@@ -203,6 +204,7 @@ function SponsoredAgents({
   phone: boolean;
   children?: ReactNode;
 }) {
+  const t = useTranslations();
   const [all, setAll] = useState(false);
   const disclosure = useRef<HTMLButtonElement>(null);
   const agents = member.sponsoredAgents;
@@ -220,8 +222,13 @@ function SponsoredAgents({
     }
   }, [all]);
   return (
-    <section className={styles.memberAgents} aria-label="Sponsored agents">
-      <Count>{counted(member.agents, "agent")}</Count>
+    <section
+      className={styles.memberAgents}
+      aria-label={t("web.people.personRecordView.sponsoredAgents")}
+    >
+      <Count>
+        {t("web.people.personRecordView.agents", { count: member.agents })}
+      </Count>
       {shown.length > 0 && (
         <ul>
           {shown.map((agent) => (
@@ -254,7 +261,7 @@ function SponsoredAgents({
       )}
       {unlisted > 0 && shown.length > 0 && shown.length === agents.length && (
         <p className={styles.unlisted}>
-          and {formatCount.format(unlisted)} more
+          {t("web.people.personRecordView.unlisted", { count: unlisted })}
         </p>
       )}
       {agents.length > agentsShown && (
@@ -270,10 +277,12 @@ function SponsoredAgents({
           }}
         >
           {all
-            ? "Show less"
+            ? t("web.people.personRecordView.showLess")
             : unlisted > 0
-              ? "Show more"
-              : `Show ${formatCount.format(agents.length - agentsShown)} more`}
+              ? t("web.people.personRecordView.showMore")
+              : t("web.people.personRecordView.showCount", {
+                  count: agents.length - agentsShown,
+                })}
         </Button>
       )}
       {children}
@@ -298,6 +307,8 @@ function Record({
   ...suppliedNavigation
 }: PersonRecordViewProps) {
   const t = useTranslations();
+  const format = useFormats();
+  const noAnswer = t("web.people.personRecordView.noAnswer");
   const frameBase = useContext(FrameWebBase);
   const navigation = {
     ...suppliedNavigation,
@@ -424,7 +435,7 @@ function Record({
     } else {
       replace(current, { ...current, sent: true });
     }
-    const result = await answer(run);
+    const result = await answer(run, noAnswer);
     if (result.preview) {
       const next: RoleChange = result.preview;
       if (current.kind === "role") {
@@ -433,7 +444,7 @@ function Record({
           sent: false,
           previewChanged: true,
           change: next,
-          impact: roleImpact(member, next),
+          impact: roleImpact(t, member, next),
         });
       }
     } else if (result.outcome) {
@@ -473,12 +484,14 @@ function Record({
       await changeRole(saving, async () => {
         const result = await core(target, to);
         if ("refusal" in result)
-          return { refusal: result.refusal || "The role couldn’t be changed." };
+          return {
+            refusal:
+              result.refusal || t("web.people.personRecordView.roleFailed"),
+          };
         return result.person.id === target.personId
           ? { role: result.person.role }
           : {
-              refusal:
-                "The member’s role couldn’t be verified. Refresh and try again.",
+              refusal: t("web.people.personRecordView.theMembersRoleCouldntBe"),
             };
       });
       return;
@@ -491,7 +504,7 @@ function Record({
       option: loading.option,
       outcome: {
         kind: "failed",
-        message: "Couldn’t check what this role changes.",
+        message: t("web.people.personRecordView.couldntCheckWhatThisRole"),
       },
     };
     setOperation(loading);
@@ -513,7 +526,7 @@ function Record({
         intent,
         option: loading.option,
         change: result,
-        impact: roleImpact(member, result),
+        impact: roleImpact(t, member, result),
         confirm: async () => {
           const receipt = await host(target, to, true);
           if ("refusal" in receipt) return receipt;
@@ -559,7 +572,7 @@ function Record({
         intent,
         outcome: {
           kind: "failed",
-          message: "Couldn’t check what this removal changes.",
+          message: t("web.people.personRecordView.couldntCheckWhatThisRemoval"),
         },
       });
     }
@@ -571,7 +584,7 @@ function Record({
     writing.current = true;
     const { intent } = review;
     replace(review, { ...review, outcome: { kind: "pending" } });
-    const { outcome } = await answer(review.confirm);
+    const { outcome } = await answer(review.confirm, noAnswer);
     if (outcome) {
       replace(review, { ...review, outcome });
     } else {
@@ -610,11 +623,16 @@ function Record({
   const removalOutcome =
     outcome?.intent.kind === "removal" ? outcome.outcome : undefined;
   const roleValue = removed
-    ? "Former member"
+    ? t("web.people.personRecordView.formerMember")
     : peopleText(roleLabel(roles, currentRole));
+  const roleLabelForPerson = t("web.people.personRecordView.roleFor", {
+    self: self ? "yes" : "no",
+    name: `\u2068${person.name}\u2069`,
+    role: roleValue,
+  });
   const facts = [
     {
-      label: "Role",
+      label: t("web.people.personRecordView.role"),
       value:
         canPick || roleOutcome || done === "role" ? (
           <span className={styles.roleFact}>
@@ -628,7 +646,7 @@ function Record({
                     size="touch"
                     trailingIcon={ChevronRight}
                     loading={roleRunning}
-                    aria-label={`Role for ${self ? "you" : person.name}: ${roleValue}`}
+                    aria-label={roleLabelForPerson}
                     onClick={(event) => {
                       // The shell header and dock sit above the record's stacking context.
                       setPhonePickerRoot(
@@ -651,7 +669,7 @@ function Record({
                               {...props}
                               variant="ghost"
                               size="sm"
-                              aria-label={`Role for ${self ? "you" : person.name}: ${roleValue}`}
+                              aria-label={roleLabelForPerson}
                             >
                               {roleValue}
                             </Button>
@@ -675,7 +693,8 @@ function Record({
                 {done === "role" &&
                   (!roleReceipt || currentRole === roleReceipt.role) && (
                     <span className={styles.saved}>
-                      <Icon icon={Check} /> Saved
+                      <Icon icon={Check} />{" "}
+                      {t("web.people.personRecordView.saved")}
                     </span>
                   )}
               </span>
@@ -688,7 +707,10 @@ function Record({
                 roleOutcome?.option &&
                 !roleOutcome.sent &&
                 roleOutcome.outcome.kind === "refused"
-                  ? { label: "Try again", onClick: retryRoleChange }
+                  ? {
+                      label: t("web.people.personRecordView.tryAgain"),
+                      onClick: retryRoleChange,
+                    }
                   : undefined
               }
             />
@@ -697,12 +719,17 @@ function Record({
           roleValue
         ),
     },
-    { label: "Joined", value: memberDate(member.added_at) },
+    {
+      label: t("web.people.personRecordView.joined"),
+      value: memberDate(member.added_at, format),
+    },
     ...(member.removed_at
       ? [
           {
-            label: member.left ? "Left" : "Removed",
-            value: memberDate(member.removed_at),
+            label: member.left
+              ? t("web.people.personRecordView.left")
+              : t("web.people.personRecordView.removed"),
+            value: memberDate(member.removed_at, format),
           },
         ]
       : []),
@@ -718,7 +745,9 @@ function Record({
       className={styles.pane}
       data-phone={phone || undefined}
       aria-labelledby={showRecord ? titleId : undefined}
-      aria-label={showRecord ? undefined : "Member"}
+      aria-label={
+        showRecord ? undefined : t("web.people.personRecordView.member")
+      }
     >
       <header className={styles.paneTitle}>
         {back && (
@@ -730,7 +759,8 @@ function Record({
               followPeopleLink(event, back, navigation.onNavigate);
             }}
           >
-            <Icon icon={ArrowLeft} /> Back to Members
+            <Icon icon={ArrowLeft} />{" "}
+            {t("web.people.personRecordView.backToMembers")}
           </Link>
         )}
         {showRecord && (
@@ -744,7 +774,7 @@ function Record({
             <PersonFace name={member.name} photo={member.photo} />
             <span>
               <bdi>{person.name}</bdi>
-              {self && <small>{"\u00a0·\u00a0You"}</small>}
+              {self && <small>{t("web.people.personRecordView.you")}</small>}
             </span>
           </Title>
         )}
@@ -756,7 +786,9 @@ function Record({
           <OutcomeLine
             outcome={{
               kind: "failed",
-              message: "Couldn’t load this person’s record.",
+              message: t(
+                "web.people.personRecordView.couldntLoadThisPersonsRecord",
+              ),
             }}
             onRetry={() => {
               (backLink.current ?? section.current)?.focus();
@@ -777,7 +809,10 @@ function Record({
             <div role="status" className={styles.recordNotice}>
               {done === "removal" && (
                 <Notice tone="success">
-                  <bdi>{person.name}</bdi> was removed.
+                  {t.rich("web.people.personRecordView.wasRemoved", {
+                    person: person.name,
+                    name: (chunks) => <bdi>{chunks}</bdi>,
+                  })}
                 </Notice>
               )}
             </div>
@@ -797,7 +832,7 @@ function Record({
                     followPeopleLink(event, registry, navigation.onNavigate);
                   }}
                 >
-                  See agents in the registry
+                  {t("web.people.personRecordView.seeAgentsInTheRegistry")}
                 </Link>
               )}
             </SponsoredAgents>
@@ -823,7 +858,7 @@ function Record({
                     loading={removalChecking}
                     onClick={() => void previewRemoval()}
                   >
-                    Remove
+                    {t("web.people.personRecordView.remove")}
                   </Button>
                 )}
               </div>

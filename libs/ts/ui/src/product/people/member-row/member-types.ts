@@ -70,5 +70,3 @@ export function memberPerson(
     self: member.id === props.viewerId,
   };
 }
-
-export const memberNumber = new Intl.NumberFormat("en-US");

@@ -4,7 +4,7 @@ import { host } from "@host";
 import { cookies } from "next/headers";
 import { redirect, RedirectType } from "next/navigation";
 import { z } from "zod";
-import { getLocale } from "next-intl/server";
+import { getLocale, getTranslations } from "next-intl/server";
 
 import { changePerson, removePerson } from "../../api/people";
 import { isReleased } from "../../capabilities";
@@ -21,8 +21,10 @@ import { endSessionOnRefusal, requireViewer } from "../../server/session";
 import type { ActionResult } from "../../shell/action-result";
 import { answerAction } from "./answer-action";
 
-const unavailableMessage =
-  "Lorebay couldn’t get the result of this change. Try again.";
+const unavailableMessage = {
+  detail: "Lorebay couldn’t get the result of this change. Try again.",
+  messageKey: "web.people.action.unavailable" as const,
+};
 const freshSignIn = "session.fresh_sign_in_required";
 
 export type RoleActionResult<T> = ActionResult<T> & {
@@ -64,7 +66,7 @@ async function answerResumable<T>(
           409,
           "viewer.changed",
           "problem",
-          "Your signed-in account changed. Reload the page to continue.",
+          (await getTranslations())("web.people.action.viewerChanged"),
         );
       }
       try {
@@ -110,7 +112,7 @@ export async function changeRoleAction(
         403,
         "access.denied",
         "problem",
-        "This page is unavailable.",
+        (await getTranslations())("web.people.action.pageUnavailable"),
       );
     }
     const answer = await call(changePerson, body, { idempotencyKey });
@@ -136,7 +138,7 @@ export async function changeHostRoleAction(
         403,
         "access.denied",
         "problem",
-        "This page is unavailable.",
+        (await getTranslations())("web.people.action.pageUnavailable"),
       );
     }
     if (
@@ -148,7 +150,7 @@ export async function changeHostRoleAction(
         422,
         "validation.failed",
         "problem",
-        "This role isn’t available.",
+        (await getTranslations())("web.people.action.roleUnavailable"),
       );
     }
     return adapter.changeRole(namespace, person, role, confirm, idempotencyKey);
@@ -169,7 +171,7 @@ export async function removePersonAction(
         403,
         "access.denied",
         "problem",
-        "This page is unavailable.",
+        (await getTranslations())("web.people.action.pageUnavailable"),
       );
     }
     await call(removePerson, { ...body, confirm: true }, { idempotencyKey });

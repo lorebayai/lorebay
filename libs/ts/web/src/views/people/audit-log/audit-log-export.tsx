@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
 import { Lock } from "lucide-react";
@@ -20,6 +21,7 @@ export function AuditLogExport({
   onExport,
   initialOutcome,
 }: AuditLogExportProps): ReactNode {
+  const t = useTranslations();
   const button = useRef<HTMLButtonElement>(null);
   const outcomeId = useId();
   const [outcome, setOutcome] = useState(initialOutcome);
@@ -37,7 +39,7 @@ export function AuditLogExport({
     } catch {
       setOutcome({
         kind: "failed",
-        message: "Couldn’t export the audit log.",
+        message: t("web.audit.auditLogExport.couldntExportTheAuditLog"),
       });
     }
   }
@@ -65,7 +67,7 @@ export function AuditLogExport({
         leadingIcon={refused ? Lock : undefined}
         onClick={run}
       >
-        Export CSV
+        {t("web.audit.auditLogExport.exportCsv")}
       </Button>
     </div>
   );

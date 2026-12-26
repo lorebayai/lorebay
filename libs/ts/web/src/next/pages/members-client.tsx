@@ -15,7 +15,7 @@ import {
 } from "react";
 
 import { releasedRoles, type HostRole, type RoleChange } from "../../host";
-import { newIdempotencyKey } from "../../shell/action-result";
+import { newIdempotencyKey, refusalText } from "../../shell/action-result";
 import { FrameContext, useFrameLeave } from "../../shell/frame-context";
 import { basedRouteHref } from "../../shell/route-navigation";
 import { SettingsSection } from "../../shell/settings-section";
@@ -159,9 +159,7 @@ export function MembersClient({
       heading.focus();
       return;
     }
-    document
-      .querySelector<HTMLElement>('[aria-label="Find a member by name"]')
-      ?.focus();
+    document.querySelector<HTMLElement>("[data-member-search] input")?.focus();
   }, [selectedMember?.username]);
 
   const onNavigate = (href: string) => {
@@ -228,7 +226,10 @@ export function MembersClient({
     });
   }
 
-  function roleRefusal(code: string, detail?: string) {
+  function roleRefusal(
+    result: Extract<RoleActionResult<unknown>, { ok: false }>,
+  ) {
+    const { code } = result;
     if (code === "viewer.changed") {
       return { refusal: t("web.people.roleChange.resumeAccountChanged") };
     }
@@ -240,8 +241,11 @@ export function MembersClient({
     return {
       refusal:
         code === "not_found.generic"
-          ? `This person is no longer in ${namespace.name}.`
-          : (detail ?? "The role couldn’t be changed."),
+          ? t("web.people.membersClient.noLongerInOrg", {
+              organization: `\u2068${namespace.name}\u2069`,
+            })
+          : (refusalText(t, result) ??
+            t("web.people.membersClient.roleFailed")),
     };
   }
 
@@ -297,7 +301,7 @@ export function MembersClient({
       if (waiting) return waiting;
       if (result.code === "unavailable") throw new Error("unavailable");
       roleKey.current = undefined;
-      return roleRefusal(result.code, result.detail);
+      return roleRefusal(result);
     }
     roleKey.current = undefined;
     router.refresh();
@@ -351,7 +355,7 @@ export function MembersClient({
       if (waiting) return waiting;
       if (result.code === "unavailable") throw new Error("unavailable");
       if (confirm) hostRoleKey.current = undefined;
-      return roleRefusal(result.code, result.detail);
+      return roleRefusal(result);
     }
     if (!confirm) {
       if (!result.value.applied) {
@@ -426,7 +430,7 @@ export function MembersClient({
         intent,
         option,
         change,
-        impact: roleImpact(member, change),
+        impact: roleImpact(t, member, change),
         previewChanged,
         confirm: () => confirmHostRole(target, intent.to),
       },
@@ -476,7 +480,7 @@ export function MembersClient({
         option,
         {
           kind: "refused",
-          message: roleRefusal(result.code, result.detail).refusal,
+          message: roleRefusal(result).refusal,
         },
         true,
       );
@@ -609,7 +613,7 @@ export function MembersClient({
         {
           kind: "refused",
           message: !previewResult.ok
-            ? roleRefusal(previewResult.code, previewResult.detail).refusal
+            ? roleRefusal(previewResult).refusal
             : t("web.people.roleChange.resumeUnavailable"),
         },
       );
@@ -815,8 +819,11 @@ export function MembersClient({
         return {
           refusal:
             result.code === "not_found.generic"
-              ? `This person is no longer in ${namespace.name}.`
-              : (result.detail ?? "The person couldn’t be removed."),
+              ? t("web.people.membersClient.noLongerInOrg", {
+                  organization: `\u2068${namespace.name}\u2069`,
+                })
+              : (refusalText(t, result) ??
+                t("web.people.membersClient.removalFailed")),
         };
       }
       removeKey.current = undefined;
@@ -831,7 +838,7 @@ export function MembersClient({
 
   return (
     <SettingsSection
-      title="Members"
+      title={t("web.people.membersClient.members")}
       hideHeading={phone && Boolean(selectedMember)}
     >
       {resumeNotice && (
