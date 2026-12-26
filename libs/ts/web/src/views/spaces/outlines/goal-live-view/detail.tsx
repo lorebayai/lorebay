@@ -1,5 +1,7 @@
 "use client";
 
+import { outlineWords } from "../outline-words";
+import { useTranslations } from "#translator";
 import { followRouteLink } from "../../../../shell/route-navigation";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import {
@@ -25,7 +27,7 @@ import { useActorDirectory } from "./actors";
 import { openThing } from "./chapter-panel";
 import { StoryTask } from "./now-card";
 import type { Open } from "./address";
-import { count, type Chapter, type Thing } from "./records";
+import { type Chapter, type ScopedChapter, type Thing } from "./records";
 import type { LiveView } from "./view-model";
 
 export const DetailSheet = memo(function DetailSheet({
@@ -36,13 +38,14 @@ export const DetailSheet = memo(function DetailSheet({
   style,
   availableHeight,
 }: {
-  chapter: Chapter;
+  chapter: Omit<Chapter, "events"> & Pick<ScopedChapter, "events">;
   view: LiveView;
   open: (target: Open) => void;
   turn: (chapter: string) => void;
   style: CSSProperties;
   availableHeight: number;
 }) {
+  const t = useTranslations();
   const actorFor = useActorDirectory();
   const at = view.scene.chapters.findIndex(({ id }) => id === chapter.id);
   const before = view.scene.chapters[at - 1];
@@ -129,14 +132,10 @@ export const DetailSheet = memo(function DetailSheet({
       }));
 
   const events = (chapter.events ?? []).flatMap((event): DetailRow[] => {
-    const repeatsHeadline = event.name === chapter.name;
-    const lead = repeatsHeadline
-      ? event.line.match(/^.*?(?:[.!?](?=\s|$)|$)/u)?.[0]
-      : event.name;
-    if (!lead || lead.replace(/[.!?]$/u, "") === chapter.name) return [];
-    const excerpt = repeatsHeadline
-      ? event.line.slice(lead.length).trim()
-      : event.line;
+    const detail = event.detail;
+    if (detail && "repeatsHeadline" in detail) return [];
+    const lead = detail?.lead ?? event.name;
+    const excerpt = detail?.excerpt ?? event.line;
     const id = event.key + ":" + String(event.revision) + ":" + event.kind;
     return [
       {
@@ -188,17 +187,19 @@ export const DetailSheet = memo(function DetailSheet({
   const tasks = direct.filter(({ kind }) =>
     ["working", "waiting", "stopped"].includes(kind),
   );
-  const summary = [
-    chapter.tasksDone
-      ? `${count(chapter.tasksDone, "task")} ${view.standing ? "ended" : "done"}`
-      : "",
-    (chapter.tasksOpen ?? 0) > tasks.length
-      ? count((chapter.tasksOpen ?? 0) - tasks.length, "other open task")
-      : "",
-    chapter.tasksFailed ? count(chapter.tasksFailed, "task") + " failed" : "",
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  const done = chapter.tasksDone;
+  const openTasks = Math.max(0, (chapter.tasksOpen ?? 0) - tasks.length);
+  const failed = chapter.tasksFailed ?? 0;
+  const summary =
+    done || openTasks || failed
+      ? t("web.goalOutlines.chapter.detailTaskSummary", {
+          done,
+          open: openTasks,
+          failed,
+          standing: view.standing ? "yes" : "no",
+          beforeFailed: done || openTasks ? "yes" : "no",
+        })
+      : "";
   const taskLink = view.tasksHref;
   const taskRows: DetailRow[] = tasks.map((thing) => ({
     id: thing.id,
@@ -220,14 +221,16 @@ export const DetailSheet = memo(function DetailSheet({
       ),
     });
 
-  const keyEvents = { title: "Key events", rows: events };
-  const asked = { title: "Asked and decided", rows: decisions };
-  const found = { title: "Checked and found", rows: checks };
+  const keyEvents = { title: outlineWords.keyEvents(t), rows: events };
+  const asked = { title: outlineWords.laneAsked(t), rows: decisions };
+  const found = { title: outlineWords.laneChecked(t), rows: checks };
   const made = {
-    title: chapter.live ? "Results so far" : "Results",
+    title: chapter.live
+      ? t("web.goalOutlines.chapter.resultsSoFar")
+      : t("web.goalOutlines.chapter.results"),
     rows: results,
   };
-  const work = { title: "Tasks", rows: taskRows };
+  const work = { title: t("web.goalOutlines.work.tasks"), rows: taskRows };
   const lanes = [keyEvents, asked, found, made, work];
   const groups =
     compact || layout.narrow
@@ -256,16 +259,18 @@ export const DetailSheet = memo(function DetailSheet({
       columnsRef={body}
       heading={{
         title: chapter.name,
-        context: (
-          <>
-            {chapter.dates}
-            {chapter.ended && " · " + chapter.ended}
-          </>
-        ),
+        context: chapter.ended
+          ? t("web.goalOutlines.chapter.datesEnded", {
+              dates: chapter.dates,
+              ended: chapter.ended,
+            })
+          : chapter.dates,
         actions: (
           <>
             <DetailAction size="sm" variant="secondary" onClick={showRecords}>
-              {remaining > 0 ? String(remaining) + " more" : "Records"}
+              {remaining > 0
+                ? t("web.goalOutlines.chapter.more", { count: remaining })
+                : t("web.goalOutlines.chapter.records")}
             </DetailAction>
             {view.scene.plan && (
               <DetailAction
@@ -275,14 +280,14 @@ export const DetailSheet = memo(function DetailSheet({
                   open({ kind: "plan" });
                 }}
               >
-                Plan
+                {t("web.goalOutlines.plan.title")}
               </DetailAction>
             )}
             <DetailChapterAction
               variant="ghost"
               size="sm"
               icon={ChevronLeft}
-              label="Previous chapter"
+              label={outlineWords.previousChapter(t)}
               disabled={!before}
               onClick={() => {
                 if (before) turn(before.id);
@@ -292,7 +297,7 @@ export const DetailSheet = memo(function DetailSheet({
               variant="ghost"
               size="sm"
               icon={ChevronRight}
-              label="Next chapter"
+              label={outlineWords.nextChapter(t)}
               disabled={!after}
               onClick={() => {
                 if (after) turn(after.id);
@@ -303,7 +308,7 @@ export const DetailSheet = memo(function DetailSheet({
       }}
       columns={{
         single: columns.length < 2,
-        empty: columns.length ? undefined : "No records in this chapter yet.",
+        empty: columns.length ? undefined : t("web.goalOutlines.chapter.empty"),
       }}
     >
       {layout.room > 0 &&

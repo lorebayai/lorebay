@@ -14,44 +14,6 @@ type FixtureGoal = Omit<GoalListGoal, "href" | "agent" | "spaceId"> & {
   agentId?: string;
 };
 
-const worldGoalMeta: Readonly<
-  Record<string, { id: string; ownerId: string; agentId?: string }>
-> = {
-  "crew:G-1": {
-    id: "gid-crew-launch",
-    ownerId: "elena",
-    agentId: "harbor",
-  },
-  "crew:G-4": {
-    id: "gid-crew-pricing-target",
-    ownerId: "miles",
-    agentId: "quill",
-  },
-  "crew:G-5": {
-    id: "gid-crew-webinar",
-    ownerId: "miles",
-    agentId: "harbor",
-  },
-  "ops:G-6": {
-    id: "gid-ops-first",
-    ownerId: "alex",
-    agentId: "scout",
-  },
-  "research:G-2": {
-    id: "gid-research-customer-stories",
-    ownerId: "elena",
-    agentId: "tide",
-  },
-  "research:G-3": {
-    id: "gid-research-done",
-    ownerId: "miles",
-    agentId: "tide",
-  },
-};
-
-function requireWorldGoalMeta(space: string, key: string) {
-  return requiredFixture(worldGoalMeta[`${space}:${key}`], `${space}:${key}`);
-}
 export const notInForceGoal = {
   id: "gid-crew-not-in-force",
   key: "G-7",
@@ -73,12 +35,11 @@ function goalRecord(key: "G-1" | "G-4" | "G-5"): FixtureGoal {
     world.goals.find((goal) => goal.key === key),
     key,
   );
-  const meta = requireWorldGoalMeta("crew", key);
   const pricing = key === "G-4";
   const crew = key === "G-1";
   const scene = goalSample(pricing ? "target" : "default");
   return {
-    id: meta.id,
+    id: record.id,
     key,
     title: record.name,
     health: crew ? "Off track" : pricing ? "At risk" : "On track",
@@ -91,9 +52,9 @@ function goalRecord(key: "G-1" | "G-4" | "G-5"): FixtureGoal {
         ? "48% of budget spent, 35% of time gone"
         : "Speakers confirmed · Nov 12",
     owner: record.owner,
-    ownerId: meta.ownerId,
+    ownerId: record.ownerId,
     agent: record.agent,
-    agentId: meta.agentId,
+    agentId: record.agentId,
     due: record.due,
     spend: record.budget?.used,
     budget: record.budget?.cap,
@@ -456,9 +417,8 @@ function worldGoal(source: (typeof world.goals)[number]): FixtureGoal {
     on: "On track",
     achieved: undefined,
   } as const;
-  const meta = requireWorldGoalMeta(source.space, source.key);
   return {
-    id: meta.id,
+    id: source.id,
     key: source.key,
     title: source.name,
     reason: ("reason" in source ? source.reason : undefined) ?? source.name,
@@ -466,9 +426,9 @@ function worldGoal(source: (typeof world.goals)[number]): FixtureGoal {
     finished: source.state === "achieved" ? "Achieved" : undefined,
     finishedOn: "achievedOn" in source ? source.achievedOn : undefined,
     owner: source.owner,
-    ownerId: meta.ownerId,
+    ownerId: source.ownerId,
     agent: source.agent,
-    agentId: meta.agentId,
+    agentId: source.agentId,
     due: source.due,
     spend: source.budget?.used,
     budget: source.budget?.cap,
@@ -633,7 +593,9 @@ function projectGoalFixture(
       mayDecide:
         canWrite && (!check.decider || check.decider === currentReader),
     })),
-    agent: worker ? { ...worker, sponsor: worker.sponsor } : undefined,
+    agent: worker
+      ? { ...worker, id: goal.agentId, sponsor: worker.sponsor }
+      : undefined,
     mayCheck: canWrite,
     prompt: canWrite ? goal.prompt : undefined,
     request: goal.request && {

@@ -19,6 +19,7 @@ type Agent = {
   vendor: (typeof harnesses)[number]["name"];
   tint: Tint;
   sponsor: string;
+  sponsorId: string;
   space: string;
 };
 
@@ -146,6 +147,7 @@ const tidewaterPayment = { payee: "Tidewater Print", amount: 1240 };
 export const world = {
   today: "Sat Nov 21",
   org: {
+    id: "org-demo-1",
     name: "Rowanfield",
     initial: "R",
     slug: "rowanfield",
@@ -338,6 +340,7 @@ export const world = {
       vendor: "Cursor",
       tint: 2,
       sponsor: "Alex Novak",
+      sponsorId: "alex",
       space: "ops",
     },
     {
@@ -347,6 +350,7 @@ export const world = {
       vendor: "Claude",
       tint: 2,
       sponsor: "Miles Carter",
+      sponsorId: "miles",
       space: "crew",
     },
     {
@@ -356,6 +360,7 @@ export const world = {
       vendor: "Codex",
       tint: 1,
       sponsor: "Priya Nair",
+      sponsorId: "priya",
       space: "crew",
     },
     {
@@ -365,6 +370,7 @@ export const world = {
       vendor: "Claude Code",
       tint: 3,
       sponsor: "Miles Carter",
+      sponsorId: "miles",
       space: "research",
     },
     {
@@ -374,6 +380,7 @@ export const world = {
       vendor: "ChatGPT",
       tint: 1,
       sponsor: "Elena Ortiz",
+      sponsorId: "elena",
       space: "crew",
     },
   ] satisfies Agent[],
@@ -407,11 +414,14 @@ export const world = {
   ] satisfies Space[],
   goals: [
     {
+      id: "gid-crew-launch",
       key: "G-1",
       name: "Crew launch",
       space: "crew",
       owner: "Elena Ortiz",
+      ownerId: "elena",
       agent: "Harbor",
+      agentId: "harbor",
       state: "off" as const,
       passed: 0,
       says: 1,
@@ -445,11 +455,14 @@ export const world = {
       ],
     },
     {
+      id: "gid-ops-first",
       key: "G-6",
       name: "Vendor payments",
       space: "ops",
       owner: "Alex Novak",
+      ownerId: "alex",
       agent: "Scout",
+      agentId: "scout",
       state: "risk" as const,
       passed: 2,
       says: 0,
@@ -496,11 +509,14 @@ export const world = {
       ],
     },
     {
+      id: "gid-crew-pricing-target",
       key: "G-4",
       name: "Crew pricing page",
       space: "crew",
       owner: "Miles Carter",
+      ownerId: "miles",
       agent: "Quill",
+      agentId: "quill",
       state: "risk" as const,
       passed: 2,
       says: 1,
@@ -552,11 +568,14 @@ export const world = {
       ],
     },
     {
+      id: "gid-research-customer-stories",
       key: "G-2",
       name: "Q4 customer stories",
       space: "research",
       owner: "Elena Ortiz",
+      ownerId: "elena",
       agent: "Tide",
+      agentId: "tide",
       state: "on" as const,
       passed: 1,
       says: 1,
@@ -589,11 +608,14 @@ export const world = {
       ],
     },
     {
+      id: "gid-research-done",
       key: "G-3",
       name: "Customer interview round",
       space: "research",
       owner: "Miles Carter",
+      ownerId: "miles",
       agent: "Tide",
+      agentId: "tide",
       state: "achieved" as const,
       achievedOn: "2026-11-19",
       passed: 3,
@@ -628,11 +650,14 @@ export const world = {
       ],
     },
     {
+      id: "gid-crew-webinar",
       key: "G-5",
       name: "Crew launch webinar",
       space: "crew",
       owner: "Miles Carter",
+      ownerId: "miles",
       agent: "Harbor",
+      agentId: "harbor",
       state: "on" as const,
       passed: 2,
       says: 1,
@@ -668,6 +693,7 @@ export const world = {
   ],
   tasks: [
     {
+      id: "task-demo-refund-order",
       key: "T-41",
       title: "Refunds batch 3",
       agent: "Harbor",
@@ -677,6 +703,7 @@ export const world = {
       age: "4 min",
     },
     {
+      id: "task-demo-tidewater-invoice",
       key: "T-38",
       title: "Tidewater invoice",
       agent: "Scout",
@@ -686,6 +713,7 @@ export const world = {
       age: "2 h",
     },
     {
+      id: "task-demo-merge-discount-rules",
       key: "T-44",
       title: "Merge discount rules",
       agent: "Quill",
@@ -695,6 +723,7 @@ export const world = {
       age: "3 h",
     },
     {
+      id: "task-demo-crew-launch-preview",
       key: "T-29",
       title: "Crew launch preview",
       agent: "Harbor",
@@ -704,6 +733,7 @@ export const world = {
       age: "1 d",
     },
     {
+      id: "task-demo-supplier-list",
       key: "T-45",
       title: "Supplier list",
       agent: "Scout",
@@ -713,6 +743,7 @@ export const world = {
       age: "",
     },
     {
+      id: "task-demo-support-macros",
       key: "T-46",
       title: "Support macros",
       agent: "Tide",
@@ -722,6 +753,7 @@ export const world = {
       age: "6 h",
     },
     {
+      id: "task-demo-interview-follow-up",
       key: "T-47",
       title: "Interview follow-up emails",
       agent: "Harbor",
@@ -732,6 +764,7 @@ export const world = {
       goal: "Q4 customer stories",
     },
     {
+      id: "task-demo-story-review-calls",
       key: "T-48",
       title: "Book story review calls",
       agent: "Harbor",
@@ -742,6 +775,7 @@ export const world = {
       goal: "Q4 customer stories",
     },
     {
+      id: "task-demo-crew-faq",
       key: "T-19",
       title: "Crew FAQ and emails",
       agent: "Harbor",
@@ -754,6 +788,7 @@ export const world = {
       goal: "Crew launch",
     },
     {
+      id: "task-demo-launch-week-summary",
       key: "T-51",
       title: "Launch week summary",
       agent: "Lark",
@@ -764,6 +799,7 @@ export const world = {
       goal: "Crew launch",
     },
     {
+      id: "task-demo-crew-rule-support",
       key: "T-89",
       title: "Crew Rule support example",
       agent: "Quill",
@@ -774,6 +810,7 @@ export const world = {
       goal: "Crew launch",
     },
     {
+      id: "task-demo-launch-schedule",
       key: "T-22",
       title: "Launch email schedule",
       agent: "Harbor",
@@ -784,6 +821,7 @@ export const world = {
       goal: "Crew launch",
     },
     {
+      id: "task-demo-help-center-draft",
       key: "T-53",
       title: "Help center page",
       agent: "Harbor",
@@ -1128,6 +1166,8 @@ export const world = {
     },
     {
       id: "o4",
+      recordId: "request-demo-pricing-order",
+      whoId: "priya",
       kind: "Question" as const,
       agent: "Quill",
       who: "Priya Nair",
