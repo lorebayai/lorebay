@@ -1,4 +1,6 @@
-use crate::{LibraryState, ServerWordPlace, ServerWordsInput};
+use lorebay_messages::{Value, message};
+
+use crate::{LibraryState, ServerWordPlace, ServerWordsInput, messages};
 
 pub const JOIN_PROMPT_TOOLS: [&str; 8] = [
     "claude-app",
@@ -224,19 +226,25 @@ pub(crate) fn connect_step(
         }
         "claude-code" => {
             let connection = claude_code_connection(namespace_slug);
-            format!(
-                "This adds Lorebay's address to your Claude Code settings, for all your folders, and leaves other organizations as they are. This step installs no program. Start a new chat, paste this and press Enter:\n```bash\n! {}\n```\nType /reload-plugins, then /mcp. Choose {connection}, then Authenticate, and sign in. Then paste the message above.",
-                add_claude_code(&connection, address)
+            let command = add_claude_code(&connection, address);
+            message!(
+                messages,
+                "join-prompt-connect-step-claude-code",
+                command = Value::Text(command),
+                connection = Value::Text(connection)
             )
+            .english()
         }
         "codex" => format!(
             "This replaces any other organization in Lorebay that Codex is connected to. Run it in a terminal and sign in when your browser opens:\n```bash\n{}\n```\nThen start a new chat in Codex and paste the message above.",
             add_codex(address)
         ),
-        "antigravity" => format!(
-            "This replaces any other organization in Lorebay that agy is connected to. This step installs no program. Run it in a terminal:\n```bash\n{}\n```\nThen start a new conversation in agy and type /mcp. Choose lorebay, then Authenticate, sign in and paste the code back into agy. Then paste the message above.",
-            add_antigravity(address)
-        ),
+        "antigravity" => message!(
+            messages,
+            "join-prompt-connect-step-antigravity",
+            command = Value::Text(add_antigravity(address))
+        )
+        .english(),
         _ => {
             let api = state.settings().authorization_server.trim_end_matches('/');
             format!(

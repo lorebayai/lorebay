@@ -1311,7 +1311,6 @@ fn assert_connect_message(tool: &str, answer: &Value) {
         message.contains("This step installs no program."),
         "{message}"
     );
-    assert!(!message.contains("It installs no program."), "{message}");
     assert!(
         message.contains(
             "If Lorebay's answer has a question for me, ask it; asking installs nothing."
@@ -1319,10 +1318,6 @@ fn assert_connect_message(tool: &str, answer: &Value) {
         "{message}"
     );
     assert!(step.contains(&add), "{step}");
-    if matches!(tool, "claude-code" | "antigravity") {
-        assert!(step.contains("This step installs no program."), "{step}");
-        assert!(!step.contains("It installs no program."), "{step}");
-    }
     // Connecting installs no program and asks for no setting.
     for install in ["plugin install", "plugin add", "plugin marketplace"] {
         assert!(!message.contains(install), "{message}");

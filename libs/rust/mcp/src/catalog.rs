@@ -447,7 +447,7 @@ fn get_task(checkpoint_preview: usize) -> (ToolName, Tool) {
 
 const KEY_DESCRIPTION: &str =
     " Pass a new UUID as idempotency_key: the same call with the same key writes once.";
-const WORK_FILE_NOTE: &str = "A result holds no text of the work: upload what you wrote for your person with upload_file before finishing.";
+pub(crate) const WORK_FILE_NOTE: &str = "A result holds no text of the work: upload standalone written work for your person with upload_file before finishing, not changes to a repository meant to be committed.";
 
 fn list_spaces() -> (ToolName, Tool) {
     tool(
@@ -523,9 +523,7 @@ fn add_checkpoint() -> (ToolName, Tool) {
 fn claim_task() -> (ToolName, Tool) {
     tool(
         ToolName::ClaimTask,
-        format!(
-            "Claim a planned task or take the next attempt on a returned done task for the same sponsor. Repeating your own claim may move the holding session and renew the lease. Claiming a returned task whose agent had another sponsor is refused with task.other_sponsor. Another agent's held task is refused with task.held naming the task, holder and claim time when known, even for the same person — unless it is Working, its claim has lapsed, and you pass take_over: true because your person asked for this very task (the person it was taken from is told). Another agent's live or Waiting task is always refused. A Failed task is refused with task.failed and a Canceled one with task.canceled, saying when and why it ended. Returns state, holder, planner, attempt, and return_reason when returned; a planned task also returns its brief, the Knowledge paths it links, and in blocked_by the tasks it waits for with their states. subtasks lists the tasks already planned under it, with state and agent_name, null while Planned; more_subtasks counts those left out. Before planning or starting a job, read them and offer the sub-task already planned for it. Claiming a blocked task succeeds. {WORK_FILE_NOTE}"
-        ),
+        "Claim a planned task or take the next attempt on a returned done task for the same sponsor. Repeating your own claim may move the holding session and renew the lease. Claiming a returned task whose agent had another sponsor is refused with task.other_sponsor. Another agent's held task is refused with task.held naming the task, holder and claim time when known, even for the same person — unless it is Working, its claim has lapsed, and you pass take_over: true because your person asked for this very task (the person it was taken from is told). Another agent's live or Waiting task is always refused. A Failed task is refused with task.failed and a Canceled one with task.canceled, saying when and why it ended. Returns state, holder, planner, attempt, and return_reason when returned; a planned task also returns its brief, the Knowledge paths it links, and in blocked_by the tasks it waits for with their states. subtasks lists the tasks already planned under it, with state and agent_name, null while Planned; more_subtasks counts those left out. Before planning or starting a job, read them and offer the sub-task already planned for it. Claiming a blocked task succeeds.",
         json!({"task_id":{"type":"string"}, "take_over":{"type":"boolean","default":false}}),
         &["task_id"],
         false,

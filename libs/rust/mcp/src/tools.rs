@@ -18,7 +18,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::arguments::Arguments;
-use super::catalog::ToolName;
+use super::catalog::{ToolName, WORK_FILE_NOTE};
 use super::error::ToolError;
 use super::idempotency::{
     Written, find_repeat, first_id, record_id, recorded, recorded_ids, write_once,
@@ -72,7 +72,7 @@ pub(super) async fn call(
         ToolName::ChangeTask => Box::pin(change(state, streams, caller, &arguments)).await,
         ToolName::FinishTask => Box::pin(finish(state, streams, caller, &arguments)).await,
         ToolName::CancelTask => Box::pin(cancel(state, caller, &arguments)).await,
-        ToolName::ClaimTask => Box::pin(hold(state, caller, &arguments)).await,
+        ToolName::ClaimTask => return Box::pin(hold(state, caller, &arguments)).await,
         ToolName::ReviewTask => Box::pin(review(state, caller, &arguments)).await,
         ToolName::AcceptTask | ToolName::ReturnTask | ToolName::DeclineTask => {
             Box::pin(verdict(state, caller, &arguments, name)).await
@@ -708,7 +708,7 @@ async fn hold(
     state: &LibraryState,
     caller: &Caller,
     arguments: &Arguments,
-) -> Result<Value, ToolError> {
+) -> Result<CallToolResult, ToolError> {
     let take_over = arguments.optional_bool("take_over")?.unwrap_or(false);
     let read = write_task(
         state,
@@ -731,7 +731,9 @@ async fn hold(
         },
     )
     .await?;
-    task_response(read.read)
+    let mut result = CallToolResult::structured(task_response(read.read)?);
+    result.content.push(ContentBlock::text(WORK_FILE_NOTE));
+    Ok(result)
 }
 
 async fn write_task(

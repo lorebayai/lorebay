@@ -51,7 +51,7 @@ pub fn plugin_suggestion(tool: &str, source_ref: &str, space: &str) -> PluginSug
     let (offer, tail) = if tool == "codex" {
         (
             format!(
-                "You're connected to {space}. If you'd like, I can install Lorebay's plugin on your computer: a small program that runs with each message and each tool I use, and reminds me to update your tasks. Where it can read Lorebay's sign-in from Codex (a file or the macOS Keychain), I also hear what's new; elsewhere, news doesn't come automatically. Your chat isn't sent to Lorebay, only what belongs to your work: tasks, results and your own words for a decision. To turn it off, just ask me. Shall I install it?"
+                "You're connected to {space}. If you'd like, I can install Lorebay's plugin on your computer: a small program that runs with each message and tool I use to remind me to update your tasks and hear what's new where it can read Codex's sign-in (a file or the macOS Keychain; elsewhere, news doesn't come automatically); your chat isn't sent to Lorebay, only tasks, results and your own words for a decision. To turn it off, just ask me; shall I install it?"
             ),
             format!(
                 r#"Install only after a clear yes. Run `{command}`, then say: "Added. In your next chat Codex shows the plugin's hooks for you to review. They run only if you trust them. To turn it off, just ask me."
@@ -67,7 +67,7 @@ If Codex refuses the command, don't try again or another way, and say: "Codex re
         };
         (
             format!(
-                "You're connected to {space}. If you'd like, I can install Lorebay's plugin on your computer: a small program that runs with each message and each tool I use, so I hear what's new and remember to update your tasks. It uses Lorebay's sign-in. Your chat isn't sent to Lorebay, only what belongs to your work: tasks, results and your own words for a decision. To turn it off, just ask me. Shall I install it?"
+                "You're connected to {space}. If you'd like, I can install Lorebay's plugin on your computer: a small program that runs with each message and tool I use, using Lorebay's sign-in so I hear what's new and remember to update your tasks; your chat isn't sent to Lorebay, only tasks, results and your own words for a decision. To turn it off, just ask me; shall I install it?"
             ),
             format!(
                 r#"Install only after a clear yes. Run `{command}`, then say: "Added. It starts with your next chat. To turn it off, just ask me."

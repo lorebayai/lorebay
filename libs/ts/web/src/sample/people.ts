@@ -84,8 +84,9 @@ export const firstSpace = {
   message: (label: string) =>
     [
       `Please connect ${label} to Lorebay and make my first space. Lorebay is where my team and our agents share tasks and knowledge. I copied this from my Lorebay page, https://${agentServer}.`,
-      "1. Add the connection.",
+      "1. Add the connection. This step installs no program.",
       `2. When I've signed in, ask me what I want to work on and call create_space. ${keep}`,
+      "Do only these steps. If Lorebay's answer has a question for me, ask it; asking installs nothing.",
     ].join("\n\n"),
 };
 
@@ -121,7 +122,7 @@ function messageTool(
     kind: "message",
     message: [
       `Please connect ${label} to Lorebay and join my space "${crew.id}". Lorebay is where my team and our agents share tasks and knowledge. I copied this from my Lorebay page, ${origin}.`,
-      `1. Add the connection.\n${add}`,
+      `1. Add the connection. This step installs no program.\n${add}`,
       `2. When I've signed in, call join_space with code ${codes.crew}.`,
       "Do only these steps. If Lorebay's answer has a question for me, ask it; asking installs nothing. If one is refused, by me or by a safety check, tell me in one sentence what was refused, don't try it again or another way, and go on with the steps that don't need it. If none are left, stop.",
     ].join("\n\n"),
