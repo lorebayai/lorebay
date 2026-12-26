@@ -1101,15 +1101,10 @@ impl<'a> InboxReader<'a> {
                 .filter(|t| !t.trim().is_empty())
             {
                 if seen.insert(key.to_owned()) {
-                    records.push(InboxRecordResponse {
-                        id: None,
+                    records.push(record_response(InboxRecordFact {
                         key: key.to_owned(),
-                        kind: None,
-                        read_command: None,
-                        short_link: None,
-                        state: None,
-                        title: None,
-                    });
+                        ..InboxRecordFact::default()
+                    }));
                 }
             }
         }
