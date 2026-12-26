@@ -8,6 +8,8 @@ import {
   useSyncExternalStore,
 } from "react";
 import { world } from "@lorebay/ui/story-data";
+import type { InboxOperation } from "../api/requests";
+import type { DecisionDetails } from "../views/spaces/requests/request";
 import type { UserMenuTheme } from "@lorebay/ui/user-menu";
 import type { PageWidget } from "@lorebay/ui/widget-grid";
 import type { HomeLayout } from "../views/home/home-page/model";
@@ -28,6 +30,7 @@ import {
   personalSpaceOwner,
   type PersonalStart,
 } from "./personal-space";
+import { webinarOwnershipRequest } from "./inbox";
 import { defaultOrgId, personalOrgId } from "./goal-findings";
 import { initialMemberState, useMemberSession } from "./space-access";
 import { useRoomFiles } from "./space-file-session";
@@ -37,6 +40,14 @@ import { partnerSpace, useStoryAccount } from "./story-account";
 import { useStoryPins } from "./story-pin-controls";
 
 export type StoryOutcome = Outcome & {
+  actorId?: string;
+  at?: number;
+  reason?: string;
+  details?: DecisionDetails;
+  operation?: InboxOperation;
+  optionId?: string;
+  requestVersion?: number;
+  replacedPick?: boolean;
   confirmation?: {
     revision: number;
     passes: readonly string[];
@@ -236,8 +247,13 @@ function useOwnedSpaceStorySession(
         ? { minutes: 2, label: "2 min", joined: "Nov 25" }
         : undefined;
   const members = useMemberSession(() => {
-    if (!worst) return;
     const state = initialMemberState("default");
+    const { askerId, assignedToId, recordId, target } = webinarOwnershipRequest;
+    const key = target.objectKey;
+    state.pendingGoals = key
+      ? { [key]: { lead: askerId, offeredTo: assignedToId, recordId } }
+      : {};
+    if (!worst) return state;
     return {
       ...state,
       rows: state.rows.map((person) =>

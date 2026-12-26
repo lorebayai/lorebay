@@ -877,12 +877,16 @@ function TaskState({
           verdictChannel: "on the web",
         }
       : showing;
+  const recipientId = currentScene.ask?.answererId ?? record?.task.waiterId;
+  const readerId = record?.workAccess?.id ?? "elena";
   const canAnswer = record
     ? record.canAct &&
       (currentScene.ask?.kind === "verdict"
         ? record.canReview
-        : !currentScene.ask?.answerer ||
-          currentScene.ask.answerer === currentScene.viewer)
+        : recipientId
+          ? recipientId === readerId
+          : !currentScene.ask?.answerer ||
+            currentScene.ask.answerer === currentScene.viewer)
     : sample.canAnswer;
   const scene =
     currentScene.ask && currentScene.ask.kind !== "prompt"
@@ -890,6 +894,11 @@ function TaskState({
           ...currentScene,
           ask: {
             ...currentScene.ask,
+            ...(record &&
+              recipientId &&
+              currentScene.ask.kind !== "verdict" && {
+                forReader: recipientId === readerId,
+              }),
             chatHint:
               availability === "ready" &&
               canAnswer &&
@@ -915,9 +924,14 @@ function TaskState({
                           record.requestMembers ?? record.workSession?.state,
                         )
                       : sampleRequestConnections(currentScene.space),
-                    recipient: currentScene.ask.answerer,
-                    reader: currentScene.viewer,
-                    authoringAgents: [currentScene.agent],
+                    recipientId: recipientId ?? "elena",
+                    readerId,
+                    askerId: currentScene.ask.askerId ?? record?.task.agentId,
+                    authoringAgents: record?.task.agentId
+                      ? [record.task.agentId]
+                      : currentScene.ask.askerId
+                        ? [currentScene.ask.askerId]
+                        : undefined,
                   })
                 : undefined,
           },

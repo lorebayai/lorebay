@@ -2,8 +2,7 @@
 
 The command-line client for people using Lorebay.
 ## Usage
-On Linux, get `lorebay` from a release, as the [root README](../../README.md#getting-started) shows; elsewhere, install it
-with Cargo at the server's release tag:
+On Linux, get `lorebay` from a release, as the [root README](../../README.md#getting-started) shows. Elsewhere, install it with Cargo at the server's release tag.
 ```bash
 cargo install --locked --git https://github.com/lorebayai/lorebay --tag v0.1.4 lorebay-cli
 ```
@@ -32,6 +31,7 @@ cargo run -p lorebay-cli -- export --space acme/team --to ./team.zip
 cargo run -p lorebay-cli -- person list
 cargo run -p lorebay-cli -- person add 'Lee Park' --username lee
 cargo run -p lorebay-cli -- person change <person-id> --role admin # or: person remove 'Ana Ruiz'
+cargo run -p lorebay-cli -- server setup-link <person-id> # confirm in the browser to reset the person's sign-in
 cargo run -p lorebay-cli -- member list --space acme/team
 cargo run -p lorebay-cli -- member add alice --space acme/team # or: member change alice --role contributor --space acme/team
 cargo run -p lorebay-cli -- member remove alice --space acme/team --yes

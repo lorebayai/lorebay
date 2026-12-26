@@ -15,6 +15,7 @@ import {
 } from "../views/spaces/tasks/tasks-list/task-appearance";
 import { orgPath } from "./spaces";
 import type { Task } from "../views/spaces/tasks/tasks-list/tasks-list-model";
+import { storyRequestRecordKey } from "./story-records";
 import { taskAddress } from "./task-address";
 import { launchWeek } from "./task-documents";
 import {
@@ -43,6 +44,9 @@ const ruleQuestionAgent = requiredFixture(
 export const crewRuleSupportTask: Task = {
   id: requiredFixture(ruleQuestion.target.objectKey, "Crew Rule support task"),
   spaceId: "crew",
+  recordId: ruleQuestion.target.objectId,
+  agentId: ruleQuestion.askerId,
+  waiterId: ruleQuestion.assignedToId,
   key: requiredFixture(ruleQuestion.target.objectKey, "Crew Rule support task"),
   title: ruleQuestion.target.title,
   href: ruleQuestion.target.href,
@@ -61,6 +65,8 @@ export const crewRuleSupportTask: Task = {
       ),
       spaceId: ruleQuestion.target.spaceId,
       id: ruleQuestion.id,
+      recordId: ruleQuestion.recordId,
+      answererId: ruleQuestion.assignedToId,
       kind: "answer",
       who: ruleQuestion.asker,
       verb: "asks",
@@ -80,6 +86,8 @@ const webinarAsk: Ask = {
   taskId: "T-61",
   spaceId: "crew",
   id: "T-61-question",
+  recordId: "request-demo-webinar-speakers",
+  answererId: "miles",
   kind: "answer",
   who: "Harbor",
   verb: "asks",
@@ -99,11 +107,14 @@ const webinarAsk: Ask = {
 const crewTasks: Task[] = [
   {
     id: "T-22",
+    recordId: "task-demo-launch-schedule",
+    waiterId: "elena",
     spaceId: "crew",
     key: "T-22",
     title: scenes.waiting.title,
     reason: "Harbor needs a send date",
     agent: "Harbor",
+    agentId: "harbor",
     sponsor: "Miles Carter",
     group: "waiting",
     status: "waiting",
@@ -116,16 +127,19 @@ const crewTasks: Task[] = [
   },
   {
     id: "T-61",
+    recordId: "task-demo-webinar-invite",
     spaceId: "crew",
     key: "T-61",
     title: "Crew webinar invite",
     reason: "Miles needs to choose the speakers",
     agent: "Harbor",
+    agentId: "harbor",
     sponsor: "Miles Carter",
     group: "waiting",
     status: "waiting",
     goal: "G-5",
     waiter: "Miles Carter",
+    waiterId: "miles",
     ask: webinarAsk.title,
     requests: [webinarAsk],
     age: "3 h",
@@ -133,11 +147,13 @@ const crewTasks: Task[] = [
   },
   {
     id: "T-19",
+    recordId: "task-demo-crew-faq",
     spaceId: "crew",
     key: "T-19",
     title: scenes.review.title,
     reason: faqHeadline,
     agent: "Harbor",
+    agentId: "harbor",
     sponsor: "Miles Carter",
     group: "review",
     status: "to review",
@@ -155,6 +171,7 @@ const crewTasks: Task[] = [
     title: "Starter upgrade guide",
     reason: "The Crew user limit is in the guide.",
     agent: "Quill",
+    agentId: "quill",
     sponsor: "Priya Nair",
     group: "review",
     status: "to review",
@@ -171,6 +188,7 @@ const crewTasks: Task[] = [
     title: "Webinar run sheet",
     reason: "The revised running order leaves time for questions.",
     agent: "Harbor",
+    agentId: "harbor",
     sponsor: "Miles Carter",
     group: "review",
     status: "to review",
@@ -187,6 +205,7 @@ const crewTasks: Task[] = [
     title: "Help center introduction",
     reason: "The plan names match the plan sheet.",
     agent: "Lark",
+    agentId: "lark",
     sponsor: viewer,
     group: "review",
     status: "to review",
@@ -198,11 +217,13 @@ const crewTasks: Task[] = [
   },
   {
     id: "T-29",
+    recordId: "task-demo-crew-launch-preview",
     spaceId: "crew",
     key: "T-29",
     title: scenes.failed.title,
     reason: "Can’t open crew-launch-preview.key",
     agent: "Harbor",
+    agentId: "harbor",
     sponsor: "Miles Carter",
     group: "failed",
     status: "failed",
@@ -213,11 +234,13 @@ const crewTasks: Task[] = [
   },
   {
     id: "T-65",
+    recordId: "task-demo-crew-launch-macros",
     spaceId: "crew",
     key: "T-65",
     title: "Crew launch macros",
     reason: "Quiet for 6 h",
     agent: "Lark",
+    agentId: "lark",
     sponsor: viewer,
     group: "failed",
     status: "quiet",
@@ -232,6 +255,7 @@ const crewTasks: Task[] = [
     title: "Webinar follow-up draft",
     reason: "Priya returned v1",
     agent: "Lark",
+    agentId: "lark",
     sponsor: viewer,
     group: "returned",
     status: "returned",
@@ -244,11 +268,13 @@ const crewTasks: Task[] = [
   },
   {
     id: "T-67",
+    recordId: "task-demo-crew-launch-assets",
     spaceId: "crew",
     key: "T-67",
     title: "Check launch assets",
     reason: "Checked 4 of 8 launch assets",
     agent: "Lark",
+    agentId: "lark",
     sponsor: viewer,
     group: "working",
     status: "working",
@@ -259,11 +285,13 @@ const crewTasks: Task[] = [
   },
   {
     id: "T-43",
+    recordId: "task-demo-crew-help-center",
     spaceId: "crew",
     key: "T-43",
     title: "Help center page",
     reason: "Writing how to change plans",
     agent: "Harbor",
+    agentId: "harbor",
     sponsor: "Miles Carter",
     group: "working",
     status: "working",
@@ -280,6 +308,7 @@ const crewTasks: Task[] = [
     reason: "Blocked by T-70",
     blocker: "Blocked by T-70",
     agent: "Quill",
+    agentId: "quill",
     sponsor: "Priya Nair",
     group: "planned",
     status: "planned",
@@ -293,6 +322,7 @@ const crewTasks: Task[] = [
     title: scenes.delivered.title,
     reason: "Delivered to Elena",
     agent: "Lark",
+    agentId: "lark",
     sponsor: viewer,
     group: "done",
     status: "delivered",
@@ -307,6 +337,7 @@ const crewTasks: Task[] = [
     title: "Merge discount rules",
     reason: "Merged into one rule",
     agent: "Quill",
+    agentId: "quill",
     sponsor: "Priya Nair",
     group: "done",
     status: "done",
@@ -321,6 +352,7 @@ const crewTasks: Task[] = [
     title: "Partner one-pager",
     reason: "Canceled by Priya Nair",
     agent: "Quill",
+    agentId: "quill",
     sponsor: "Priya Nair",
     group: "canceled",
     status: "canceled",
@@ -335,6 +367,7 @@ const foldReviewTask: Task = {
   title: "Crew email checklist",
   reason: "The launch emails use the names on the Crew plan sheet.",
   agent: "Harbor",
+  agentId: "harbor",
   sponsor: "Miles Carter",
   group: "review",
   status: "to review",
@@ -357,6 +390,7 @@ const refundQuestion = requiredFixture(
 const otherSpaceTasks = [
   {
     id: refunds.key,
+    recordId: refunds.id,
     spaceId: refunds.space,
     space: refunds.space,
     key: refunds.key,
@@ -374,6 +408,7 @@ const otherSpaceTasks = [
         taskId: refunds.key,
         spaceId: refunds.space,
         id: refundQuestion.id,
+        recordId: "request-demo-refund-order",
         kind: "answer",
         who: refundQuestion.agent,
         verb: "asks",
@@ -396,21 +431,25 @@ const otherSpaceTasks = [
 const searchTaskFixtures = [
   {
     id: world.searchExamples.nonLatinTask.key,
+    recordId: "task-demo-interview-plan",
     spaceId: world.searchExamples.nonLatinTask.space,
     ...world.searchExamples.nonLatinTask,
     reason:
       "Drafting interview questions for the next customer research round.",
     agent: "Tide",
+    agentId: "tide",
     sponsor: "Miles Carter",
     group: "working",
     status: "working",
   },
   {
     id: world.searchExamples.forecastTask.key,
+    recordId: "task-demo-quarterly-forecast",
     spaceId: world.searchExamples.forecastTask.space,
     ...world.searchExamples.forecastTask,
     reason: "Checking the forecast against the latest operating costs.",
     agent: "Scout",
+    agentId: "scout",
     sponsor: "Alex Novak",
     group: "working",
     status: "working",
@@ -601,6 +640,7 @@ function workingTasks(length: number): Task[] {
     const minutes = Math.round(6 + index ** 1.35);
     return {
       id: "T-" + String(760 + index),
+      recordId: `task-demo-generated-work-${String(index + 1)}`,
       spaceId: "crew",
       key: "T-" + String(760 + index),
       title: `${title} for ${audience}${language}`,
@@ -623,6 +663,7 @@ const partnerPricesAsk: Ask = {
   taskId: "T-701",
   spaceId: "crew",
   id: "T-701-question",
+  recordId: "request-demo-partner-prices",
   kind: "answer",
   who: "release-notes-bot",
   verb: "asks",
@@ -636,6 +677,7 @@ const partnerPricesAsk: Ask = {
 const worstCaseTasks: Task[] = [
   {
     id: "T-701",
+    recordId: "task-demo-partner-release-notes",
     spaceId: "crew",
     key: "T-701",
     title: "Crew release notes for partners",
@@ -667,6 +709,7 @@ const worstCaseTasks: Task[] = [
   },
   {
     id: "T-703",
+    recordId: "task-demo-partner-product-update",
     spaceId: "crew",
     key: "T-703",
     title:
@@ -761,6 +804,7 @@ const extraSixReviews: Task[] = [
     title: "Landing page headline comparison",
     reason: "Confirm annual discount copy matches finance approval.",
     agent: "Quill",
+    agentId: "quill",
     sponsor: "Miles Carter",
     group: "review",
     status: "to review",
@@ -776,6 +820,7 @@ const extraSixReviews: Task[] = [
     title: "Partner FAQ redirect list",
     reason: "Check help URLs before publishing the launch index.",
     agent: "Lark",
+    agentId: "lark",
     sponsor: viewer,
     group: "review",
     status: "to review",
@@ -848,6 +893,7 @@ function initialTasks(worst: boolean, state: string): Task[] {
       taskId: "T-22",
       spaceId: "crew",
       id: "T-22-approval-copy",
+      recordId: "request-demo-launch-support-contact",
       kind: "answer",
       who: "Harbor",
       verb: "asks",
@@ -870,6 +916,7 @@ function initialTasks(worst: boolean, state: string): Task[] {
         key: "T-" + String(100 + index),
         title,
         agent: "Quill",
+        agentId: "quill",
         sponsor: "Priya Nair",
         reason: "Planned for the Crew launch",
         group: "planned",
@@ -929,6 +976,7 @@ export const crewAgentNames = world.agents
   .map(({ name }) => name);
 
 export type TaskAuthority = {
+  id?: string;
   name: string;
   role: "Owner" | "Admin" | "Contributor" | "Viewer";
   writable: boolean;
@@ -991,12 +1039,23 @@ export function webTaskVerdict(
   reason?: string,
   details?: DecisionDetails,
 ): TaskResultDecision {
+  const choice = details?.reasonChoice;
+  const normalized =
+    choice === "unneeded"
+      ? "not_needed"
+      : choice === "approach"
+        ? "wrong_approach"
+        : choice;
+  const recordedDetails =
+    details && choice !== normalized
+      ? { ...details, reasonChoice: normalized }
+      : details;
   return {
     verdict,
     actor,
-    reason: reason ?? taskVerdictReason(details),
-    ...(details && { details }),
-    at: "2026-11-25T12:00:00Z",
+    reason: reason ?? taskVerdictReason(recordedDetails),
+    ...(recordedDetails && { details: recordedDetails }),
+    at: new Date().toISOString(),
     ownAgentWork: verdict === "accepted" && actor === sponsor,
   };
 }
@@ -1295,7 +1354,10 @@ export function sponsorTaskQuestion(id: string) {
 
 export function pendingTaskRequests(
   task: Task,
-): readonly Pick<Ask, "id" | "title" | "answerer">[] {
+): readonly Pick<
+  Ask,
+  "id" | "recordId" | "title" | "answerer" | "answererId" | "version"
+>[] {
   if (task.group === "waiting" || task.group === "working")
     return task.requests ?? [];
   const questions =
@@ -1357,7 +1419,10 @@ export function askForTaskReview(
 }
 
 export function taskRequestKey(task: Task, requestId: string) {
-  return `${task.key}:${requestId}`;
+  const recordId = task.requests?.find(({ id }) => id === requestId)?.recordId;
+  return task.recordId && recordId
+    ? storyRequestRecordKey(task.spaceId, task.recordId, recordId)
+    : `${task.key}:${requestId}`;
 }
 
 function taskFixtureDetails(
@@ -1404,6 +1469,7 @@ export function listTaskFixtures(
             const status = states[source.state];
             return {
               id: source.key,
+              recordId: source.id,
               spaceId: source.space,
               key: source.key,
               title: source.title,

@@ -56,8 +56,8 @@ use crate::{
     CallerPolicy, Entitlements, EventKind, EventLog, EventWake, Limit, LimitSubject,
     OperationWriteRecord, OrgRole, PersonAddVia, Preview, RecordRef, Refs, SpaceAccessError,
     SpaceError, SpaceRole, SpaceView, StoreAsk, TargetSpace, TaskKeyword, TenantError, TenantKind,
-    VendorStrength, WriteAsk, WriteOutcome, WriteSubject, append_write_events,
-    lock_tenant_for_person_change, lock_tenant_for_write, require_live_tenant,
+    VendorStrength, WriteAsk, WriteOutcome, WriteSubject, lock_tenant_for_person_change,
+    lock_tenant_for_write, require_live_tenant,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1008,7 +1008,11 @@ impl LibraryState {
                 "personal context erasure journal is not configured"
             ));
         }
-        if let Err(error) = append_write_events(self, &transaction, records).await {
+        if let Err(error) = self
+            .events()
+            .append_write_events(&transaction, records)
+            .await
+        {
             self.abandon_on_error(transaction).await;
             return Err(error);
         }
@@ -1065,7 +1069,9 @@ impl LibraryState {
             )
             .into());
         }
-        append_write_events(self, transaction, &outcome.records).await?;
+        self.events()
+            .append_write_events(transaction, &outcome.records)
+            .await?;
         Ok(outcome.value)
     }
 
@@ -2671,6 +2677,33 @@ impl<'a> Write<'a> {
             WriteOperation::CreateSetupLink,
             tenant,
             vec![object_refs("setup_link", id, None)],
+        );
+        Ok(())
+    }
+
+    /// Records an account setup link under the operation’s org caller.
+    pub fn record_account_setup_link(&mut self, tenant: &str, target: Refs, link: Uuid) {
+        self.record_kind(
+            WriteOperation::CreateSetupLink,
+            crate::PERSON_SETUP_LINK_GIVEN,
+            tenant,
+            vec![target],
+        );
+        if let Some(record) = self.records.last_mut() {
+            record
+                .metadata
+                .insert("setup_link".into(), serde_json::json!(link));
+        }
+    }
+
+    /// Records a self-reset by an account without a person in the server org.
+    pub fn record_self_setup_link(&mut self, account: Uuid) -> InterfaceResult<()> {
+        let operation = WriteOperation::CreateSetupLink;
+        self.begin_server_operation_as(operation)?;
+        self.record_scoped(
+            operation,
+            WriteScope::Account(account.to_string()),
+            vec![object_refs("account", account, None)],
         );
         Ok(())
     }
