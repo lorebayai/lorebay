@@ -239,7 +239,7 @@ export function samplePersonalContext(state: string): PersonalContextProps {
       previewShare: ({ revision, firstLine, lastLine, path, summary }) => {
         if (outdated(revision)) return Promise.resolve(changed);
         const normalizedPath = path.trim();
-        if (normalizedPath.toLowerCase() === "pricing/discounts") {
+        if (normalizedPath.toLowerCase() === "sales/discounts") {
           return Promise.resolve({
             ok: false,
             code: "knowledge.path_taken",
