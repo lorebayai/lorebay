@@ -378,6 +378,7 @@ impl SpaceAccessError {
                 ("not_found.generic", 404, "Not found", 4)
             }
             Self::PermissionRequired
+            | Self::ViewerOnly { .. }
             | Self::LayoutRoleRequired { .. }
             | Self::PinRoleRequired { .. }
             | Self::GoalRoleRequired { .. }

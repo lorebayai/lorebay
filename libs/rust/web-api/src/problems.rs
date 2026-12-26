@@ -731,6 +731,11 @@ impl From<PersonRequestError> for ApiProblem {
             PersonRequestError::Member(error) => error.into(),
             PersonRequestError::InvalidCursor => invalid_cursor().into(),
             PersonRequestError::InvalidPageSize(_) => invalid_limit().into(),
+            PersonRequestError::InvalidOptionLabel { index } => Self::invalid(
+                &format!("options[{index}].label"),
+                "invalid",
+                error.message(),
+            ),
             error @ (PersonRequestError::TooManyCharacters { .. }
             | PersonRequestError::Validation { .. }
             | PersonRequestError::AmbiguousKey

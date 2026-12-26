@@ -173,7 +173,7 @@ fn made_viewer(space: MessageValue, actor: Option<MessageValue>) -> Message {
 }
 
 /// An ID and its current display name.
-pub(crate) type Named<'a> = (Uuid, &'a str);
+pub(crate) type Named = (Uuid, MessageValue);
 
 fn render_goals_received(
     fields: &Fields,
@@ -205,14 +205,11 @@ fn render_goals_received(
 }
 
 /// The space a row names and, where the row has one, the person who acted.
-pub(crate) fn addition<'a>(
-    fields: &Fields,
-    context: &'a RenderContext,
-) -> Option<(Named<'a>, Option<Named<'a>>)> {
+pub(crate) fn addition(fields: &Fields, context: &RenderContext) -> Option<(Named, Option<Named>)> {
     let space = fields.uuid(SPACE_ID)?;
     let actor = fields.optional_uuid(ACTOR_PERSON_ID).flatten();
-    let actor = actor.and_then(|id| Some((id, context.name(Some(id))?)));
-    Some(((space, context.name(Some(space))?), actor))
+    let actor = actor.and_then(|id| Some((id, context.name_value(Some(id))?)));
+    Some(((space, context.name_value(Some(space))?), actor))
 }
 
 /// One sentence for every space the reader was added to.

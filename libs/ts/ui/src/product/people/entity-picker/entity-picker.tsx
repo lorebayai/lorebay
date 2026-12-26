@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   Combobox,
   ComboboxChip,
@@ -97,7 +98,6 @@ export type EntityPickerProps = PickerProps &
       }
   );
 
-const ownerNote = "A person owns each goal; agents work on it.";
 const phoneViewport = "(width < 640px) and (pointer: coarse)";
 
 function subscribeToPhone(onChange: () => void) {
@@ -140,10 +140,13 @@ function Face({
 }
 
 function PersonName({ person }: { person: EntityPickerPerson }) {
+  const t = useTranslations();
   return (
     <>
       {person.name}
-      {person.self && <span className={styles.self}>· you</span>}
+      {person.self && (
+        <span className={styles.self}>{t("ui.people.entityPicker.you")}</span>
+      )}
     </>
   );
 }
@@ -242,7 +245,11 @@ function PickerResults({
   noteId,
   inputRef,
 }: PickerResultsProps) {
-  const placeholder = `Search ${multi ? "people and agents" : "people"} in ${space}`;
+  const t = useTranslations();
+  const placeholder = t("ui.people.entityPicker.search", {
+    multi: multi ? "yes" : "no",
+    space: `\u2068${space}\u2069`,
+  });
   const empty = people.length === 0 && agents.length === 0;
 
   function handleSearchKey(event: KeyboardEvent<HTMLInputElement>) {
@@ -281,8 +288,14 @@ function PickerResults({
       {empty && (
         <p className={styles.empty} role="status">
           {query.trim()
-            ? `No one called “${query.trim()}” in ${space}`
-            : `No ${multi ? "people or agents" : "people"} in ${space}`}
+            ? t("ui.people.entityPicker.noMatch", {
+                query: `\u2068${query.trim()}\u2069`,
+                space: `\u2068${space}\u2069`,
+              })
+            : t("ui.people.entityPicker.empty", {
+                multi: multi ? "yes" : "no",
+                space: `\u2068${space}\u2069`,
+              })}
         </p>
       )}
       <ComboboxList
@@ -293,7 +306,7 @@ function PickerResults({
         {people.length > 0 && (
           <ComboboxGroup className={styles.group}>
             <ComboboxGroupLabel className={styles.groupLabel}>
-              People
+              {t("ui.people.entityPicker.people")}
             </ComboboxGroupLabel>
             {people.map((option) => (
               <Result key={option.id} option={option} multi={multi} />
@@ -303,7 +316,7 @@ function PickerResults({
         {agents.length > 0 && (
           <ComboboxGroup className={styles.group}>
             <ComboboxGroupLabel className={styles.groupLabel}>
-              Agents
+              {t("ui.people.entityPicker.agents")}
             </ComboboxGroupLabel>
             {agents.map((option) => (
               <Result key={option.id} option={option} multi={multi} />
@@ -313,7 +326,7 @@ function PickerResults({
       </ComboboxList>
       {!multi && (
         <p id={noteId} className={styles.footer}>
-          {ownerNote}
+          {t("ui.people.entityPicker.ownerNote")}
         </p>
       )}
     </>
@@ -325,6 +338,7 @@ type ComboChange = NonNullable<
 >;
 
 export function EntityPicker(props: EntityPickerProps) {
+  const t = useTranslations();
   const {
     presentation = "auto",
     className,
@@ -336,7 +350,9 @@ export function EntityPicker(props: EntityPickerProps) {
     space,
   } = props;
   const multi = props.variant === "feed";
-  const label = multi ? "From" : "Goal owner";
+  const label = multi
+    ? t("ui.people.entityPicker.from")
+    : t("ui.people.entityPicker.goalOwner");
   const usePhone = useSyncExternalStore(
     subscribeToPhone,
     isPhoneViewport,
@@ -483,7 +499,9 @@ export function EntityPicker(props: EntityPickerProps) {
                 render={
                   <IconButton
                     icon={X}
-                    label={`Remove ${option.name}`}
+                    label={t("ui.people.entityPicker.remove", {
+                      name: `\u2068${option.name}\u2069`,
+                    })}
                     size="sm"
                     tabIndex={0}
                   />
@@ -505,7 +523,7 @@ export function EntityPicker(props: EntityPickerProps) {
             aria-describedby={hintId}
           >
             <Icon icon={Plus} className={styles.fieldIcon} />
-            <span id={valueId}>Add</span>
+            <span id={valueId}>{t("ui.people.entityPicker.add")}</span>
           </Trigger>
         </ComboboxChips>
       ) : (
@@ -525,7 +543,11 @@ export function EntityPicker(props: EntityPickerProps) {
               className={styles.ownerName}
               data-placeholder={owner ? undefined : ""}
             >
-              {owner ? <PersonName person={owner} /> : "Pick an owner"}
+              {owner ? (
+                <PersonName person={owner} />
+              ) : (
+                t("ui.people.entityPicker.pickOwner")
+              )}
             </span>
             <Icon
               icon={ChevronsUpDown}
@@ -541,8 +563,8 @@ export function EntityPicker(props: EntityPickerProps) {
       )}
       <p id={hintId} className={styles.hint}>
         {multi
-          ? "Show Feed cards from these people and agents."
-          : "One person owns each goal."}
+          ? t("ui.people.entityPicker.feedHint")
+          : t("ui.people.entityPicker.ownerHint")}
       </p>
     </div>
   );

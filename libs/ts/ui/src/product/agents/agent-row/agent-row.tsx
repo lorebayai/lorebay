@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   mergeProps,
   renderElement,
@@ -14,7 +15,11 @@ import { partClassName } from "../../../styles/part-class-name";
 import { AgentMark } from "../../shared/agent-mark";
 import { StatusLabel, type StatusState } from "../../shared/status-label";
 import { HarnessLogo, type HarnessProvenance } from "../harness-logo";
-import { AgentActivity, type AgentActivityHour } from "./agent-activity";
+import {
+  AgentActivity,
+  type AgentActivityHour,
+  type AgentUsagePart,
+} from "./agent-activity";
 import { AgentDecision, type AgentRowDecision } from "./agent-decision";
 import { AgentRowMenu, type AgentRowActions } from "./agent-row-menu";
 import styles from "./agent-row.module.css";
@@ -46,7 +51,7 @@ type AgentRowRosterDetails = {
   activity?: {
     hours: readonly AgentActivityHour[];
     scale: number;
-    usage: string;
+    usage: readonly AgentUsagePart[];
     spaces: number;
     tools: number;
   };
@@ -264,6 +269,7 @@ function RosterRow(
     (AgentRowRosterProps | AgentRowPhoneProps) &
     Omit<PartProps<"div">, "children">,
 ) {
+  const t = useTranslations();
   const {
     name,
     letter,
@@ -317,7 +323,10 @@ function RosterRow(
       tabIndex={-1}
     >
       {answered ? (
-        <Status status={{ state: "working" }} age="now" />
+        <Status
+          status={{ state: "working" }}
+          age={t("ui.agents.agentRow.now")}
+        />
       ) : (
         <Status {...{ status, statusContent, age, connection }} />
       )}
@@ -333,7 +342,11 @@ function RosterRow(
         "data-leaving": leaving || undefined,
         children: (
           <>
-            {sample && <Tag className={styles.sampleTag}>Sample</Tag>}
+            {sample && (
+              <Tag className={styles.sampleTag}>
+                {t("ui.agents.agentRow.sample")}
+              </Tag>
+            )}
             <Tile
               letter={letter ?? Array.from(name.trim())[0] ?? ""}
               tone={tone}
@@ -363,7 +376,10 @@ function RosterRow(
             {phone ? (
               <IconButton
                 icon={ChevronRight}
-                label={openLabel ?? `Open ${name}`}
+                label={
+                  openLabel ??
+                  t("ui.agents.agentRow.open", { name: `\u2068${name}\u2069` })
+                }
                 size="touch"
                 className={styles.open}
                 onClick={onOpen}

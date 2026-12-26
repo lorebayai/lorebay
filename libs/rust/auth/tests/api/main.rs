@@ -20,6 +20,7 @@ mod plugin_offer;
 mod second_step;
 mod setup_link_spaces;
 mod sign_in_attempts;
+mod step_up_sign_in;
 mod tenant_foreign_keys;
 mod tenant_rows;
 mod tokens;

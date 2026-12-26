@@ -1,4 +1,5 @@
-import { formats } from "@lorebay/ui/format";
+import type { Formats } from "@lorebay/ui/format";
+import type { Translate } from "@lorebay/ui/messages";
 import type { AuditIdentity } from "@lorebay/ui/audit-row";
 import type { DateRangeValue } from "@lorebay/ui/date-picker";
 import { initials, peopleText } from "../members/model";
@@ -48,24 +49,35 @@ export type AuditHidden = { events: number; private_spaces: number };
 export type AuditFilterChoice = { value: string; label: string };
 
 /** Names the year when it isn't `today`'s. */
-export function auditDate(at: string, today: string, locale: string) {
+export function auditDate(
+  t: Translate,
+  at: string,
+  today: string,
+  format: Formats,
+) {
   const time = Date.parse(at);
   if (!Number.isFinite(time)) return "—";
-  const format = formats(locale, "UTC");
-  return `${format.date(time, today)}, ${format.time(time)}`;
+  return t("web.audit.identity.dateTime", {
+    date: format.date(time, today),
+    time: format.time(time),
+  });
 }
 
-function personName({ name, former }: AuditPerson) {
-  if (!name) return "Former member";
-  return peopleText(name) + (former ? ", former member" : "");
+const isolate = (t: Translate, value: string) =>
+  `\u2068${peopleText(t, value)}\u2069`;
+
+export function personName(t: Translate, { name, former }: AuditPerson) {
+  if (!name) return t("web.audit.identity.formerMember");
+  return former
+    ? t("web.audit.identity.namedFormerMember", { name: isolate(t, name) })
+    : isolate(t, name);
 }
 
-function agentLetter(name: string) {
-  return Array.from(name.trim())[0] ?? "";
-}
-
-function agentName({ name, sponsor }: AuditAgent) {
-  return `${peopleText(name)} for ${personName(sponsor)}`;
+function agentName(t: Translate, { name, sponsor }: AuditAgent) {
+  return t("web.audit.identity.agentFor", {
+    agent: isolate(t, name),
+    sponsor: personName(t, sponsor),
+  });
 }
 
 function actorPerson(actor: AuditActorRecord) {
@@ -80,46 +92,62 @@ function actorPerson(actor: AuditActorRecord) {
   }
 }
 
-export function auditActor(actor: AuditActorRecord): AuditIdentity {
+export function auditActor(
+  t: Translate,
+  actor: AuditActorRecord,
+): AuditIdentity {
   switch (actor.kind) {
     case "person":
       return {
-        name: personName(actor.person),
+        name: personName(t, actor.person),
         initials: initials(actor.person.name),
         former: actor.person.former,
       };
     case "agent":
       return {
-        name: peopleText(actor.agent.name),
-        initials: agentLetter(actor.agent.name),
+        name: peopleText(t, actor.agent.name),
+        initials: initials(actor.agent.name, 1),
         agent: true,
-        harness: actor.agent.harness && peopleText(actor.agent.harness),
-        actorNote: ` for ${personName(actor.agent.sponsor)}`,
+        harness: actor.agent.harness && peopleText(t, actor.agent.harness),
       };
     case "token":
       return {
-        name: personName(actor.person),
+        name: personName(t, actor.person),
         initials: initials(actor.person.name),
         former: actor.person.former,
-        actorNote: ` via token ${peopleText(actor.token.name)}`,
       };
     case "lorebay":
-      return { name: "Lorebay", initials: "L", system: true };
+      return { name: t("brand"), initials: "L", system: true };
   }
 }
 
-export function auditTarget(target: AuditTarget) {
+export function auditActorText(t: Translate, actor: AuditActorRecord) {
+  switch (actor.kind) {
+    case "agent":
+      return agentName(t, actor.agent);
+    case "token":
+      return t("web.audit.identity.tokenActor", {
+        name: personName(t, actor.person),
+        token: isolate(t, actor.token.name),
+      });
+    default:
+      return auditActor(t, actor).name;
+  }
+}
+
+export function auditTarget(t: Translate, target: AuditTarget) {
   switch (target.kind) {
     case "person":
-      return personName(target.person);
+      return personName(t, target.person);
     case "agent":
-      return agentName(target.agent);
+      return agentName(t, target.agent);
     case "object":
-      return peopleText(target.label);
+      return isolate(t, target.label);
   }
 }
 
 export function auditChoices(
+  t: Translate,
   events: readonly AuditEvent[],
   compare: (a: string, b: string) => number,
 ) {
@@ -128,8 +156,9 @@ export function auditChoices(
   for (const event of events) {
     const person = actorPerson(event.actor);
     if (person && !people.has(person.id))
-      people.set(person.id, personName(person));
-    if (!kinds.has(event.kind)) kinds.set(event.kind, peopleText(event.action));
+      people.set(person.id, personName(t, person));
+    if (!kinds.has(event.kind))
+      kinds.set(event.kind, peopleText(t, event.action));
   }
   const choices = (labels: ReadonlyMap<string, string>) =>
     Array.from(labels, ([value, label]) => ({ value, label })).sort((a, b) =>

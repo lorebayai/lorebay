@@ -1,5 +1,6 @@
 "use client";
 
+import { useFormats } from "../../../format";
 import { useTranslations } from "#translator";
 import type { Translate } from "../../../../messages";
 import {
@@ -57,47 +58,64 @@ export type SpendFigureProps = Omit<PartProps<"div">, "children"> & {
   onHowToStop?: () => void;
 };
 
-const money = new Intl.NumberFormat("en-US", {
-  style: "currency",
-  currency: "USD",
-});
-const subscriptionLabel = "On a subscription";
 export function cumulativeSpendLabel(t: Translate) {
   return t("ui.agents.spend.totalToDate");
 }
 
 function reportingExplanation(
+  t: Translate,
   { name, vendor, harness }: SpendFigureAgent,
   report: SpendReport,
 ) {
   const tool = vendor || harness;
+  const agent = `\u2068${name}\u2069`;
   if (report.kind === "stopped") {
-    return `${name} last reported on ${report.lastReported}.`;
+    return t("ui.agents.spendFigure.lastReportedOn", {
+      agent,
+      date: report.lastReported,
+    });
   }
   if (report.kind === "subscription") {
-    const subscription = tool
-      ? `${/^[aeiou]/i.test(tool) ? "an" : "a"} ${tool}`
-      : "a";
-    return `${name} runs on ${subscription} subscription, so it reports no spend per day.`;
+    return t("ui.agents.spendFigure.noDailySpend", {
+      agent,
+      tool: tool ? "named" : "none",
+      vendor: `\u2068${tool ?? ""}\u2069`,
+    });
   }
   if (report.basis === "estimated") {
-    return `${name} estimates this from its own runs at ${tool || "its tool"}.`;
+    return t("ui.agents.spendFigure.estimated", {
+      agent,
+      tool: tool ? `\u2068${tool}\u2069` : t("ui.agents.spendFigure.itsTool"),
+    });
   }
-  return `${name} reports what ${tool || "its tool"} meters for it.`;
+  return t("ui.agents.spendFigure.metered", {
+    agent,
+    tool: tool ? `\u2068${tool}\u2069` : t("ui.agents.spendFigure.itsTool"),
+  });
 }
 
-function AgentActionLabel({ action, name }: { action: string; name: string }) {
+function AgentActionLabel({
+  intent,
+  name,
+}: {
+  intent: "stop" | "open";
+  name: string;
+}) {
+  const t = useTranslations();
   const label = name.trimEnd();
   const lastWord = label.search(/\S+$/u);
-  return (
-    <>
-      {action} {label.slice(0, lastWord)}
+  return t.rich("ui.agents.spendFigure.agentAction", {
+    action: intent,
+    first: label.slice(0, lastWord),
+    last: label.slice(lastWord),
+    name: (chunks) => <bdi>{chunks}</bdi>,
+    end: (chunks) => (
       <span className={styles.actionEnd}>
-        {label.slice(lastWord)}
+        {chunks}
         <Icon className={styles.chevron} icon={ChevronRight} />
       </span>
-    </>
-  );
+    ),
+  });
 }
 
 function SpendInfo({
@@ -105,13 +123,16 @@ function SpendInfo({
   report,
   onHowToStop,
 }: Pick<SpendFigureProps, "agent" | "report" | "onHowToStop">) {
+  const t = useTranslations();
   return (
     <Popover presentation="popover">
       <PopoverTrigger
         render={
           <IconButton
             icon={Info}
-            label={`How ${agent.name}'s spend is reported`}
+            label={t("ui.agents.spendFigure.reportInfo", {
+              name: `\u2068${agent.name}\u2069`,
+            })}
             size="sm"
             className={styles.trigger}
           />
@@ -124,15 +145,15 @@ function SpendInfo({
         className={styles.popover}
       >
         <PopoverTitle className={styles.popoverTitle}>
-          Reported by agents
+          {t("ui.agents.spendFigure.reportedByAgents")}
         </PopoverTitle>
         <PopoverDescription>
-          {reportingExplanation(agent, report)}
+          {reportingExplanation(t, agent, report)}
         </PopoverDescription>
-        <p>Each agent&apos;s own tool enforces its limits.</p>
+        <p>{t("ui.agents.spendFigure.eachAgentsOwnToolEnforces")}</p>
         {onHowToStop && (
           <PopoverClose className={styles.action} onClick={onHowToStop}>
-            <AgentActionLabel action="How to stop" name={agent.name} />
+            <AgentActionLabel intent="stop" name={agent.name} />
           </PopoverClose>
         )}
       </PopoverContent>
@@ -149,17 +170,18 @@ function ReportsStopped({
   age: string;
   href?: string;
 }) {
+  const t = useTranslations();
   return (
     <p className={styles.stopped}>
       <span className={styles.stoppedAge}>
         <Icon className={styles.clock} icon={Clock} />
-        <span>Reports stopped {age} ago</span>
+        <span>{t("ui.agents.spendFigure.stopped", { age })}</span>
       </span>
       {href && (
         <>
           <span aria-hidden="true">·</span>
           <Link href={href} className={styles.openAgent}>
-            <AgentActionLabel action="Open" name={name} />
+            <AgentActionLabel intent="open" name={name} />
           </Link>
         </>
       )}
@@ -180,16 +202,20 @@ export function SpendFigure({
   ...props
 }: SpendFigureProps) {
   const t = useTranslations();
+  const format = useFormats();
   const { name, vendor, harness, letter, tone, provenance } = agent;
   const harnessName = harness ?? vendor;
   const stat = variant === "stat";
-  const amount = report.kind === "reported" ? money.format(report.amount) : "";
+  const amount = report.kind === "reported" ? format.money(report.amount) : "";
   const cumulative =
     report.kind === "reported" && report.amountPeriod === "cumulative";
   const bars =
     report.kind === "reported" && days?.length ? (
       <BarSeries
-        name={`${name}'s spend per day, last ${String(days.length)} days`}
+        name={t("ui.agents.spendFigure.chart", {
+          name: `\u2068${name}\u2069`,
+          count: days.length,
+        })}
         points={days.map((point, index) =>
           index === days.length - 1
             ? { ...point, incomplete: point.incomplete ?? true }
@@ -206,12 +232,21 @@ export function SpendFigure({
   const statValue =
     report.kind === "reported" ? (
       <StatFigure
-        name={`${name}'s spend ${cumulative ? "to date" : "today"}`}
+        name={t("ui.agents.spendFigure.statName", {
+          period: cumulative ? "total" : "today",
+          name: `\u2068${name}\u2069`,
+        })}
         value={amount}
-        label={`${cumulative ? cumulativeSpendLabel(t) : "today"} · ${report.age} ago`}
+        label={t("ui.agents.spendFigure.statAge", {
+          period: cumulative ? "total" : "today",
+          total: cumulativeSpendLabel(t),
+          age: report.age,
+        })}
       />
     ) : report.kind === "subscription" ? (
-      <p className={styles.subscriptionStat}>{subscriptionLabel}</p>
+      <p className={styles.dailySpendUnavailableStat}>
+        {t("ui.agents.spendFigure.dailySpendUnavailable")}
+      </p>
     ) : (
       <ReportsStopped name={name} age={report.age} />
     );
@@ -233,8 +268,12 @@ export function SpendFigure({
             <p className={styles.footer}>
               <span>
                 {report.kind === "stopped"
-                  ? `Last reported ${report.lastReported}`
-                  : `Reported by ${name}`}
+                  ? t("ui.agents.spendFigure.lastReported", {
+                      date: report.lastReported,
+                    })
+                  : t("ui.agents.spendFigure.reportedBy", {
+                      name: `\u2068${name}\u2069`,
+                    })}
               </span>
               {onHowToStop && (
                 <>
@@ -244,7 +283,7 @@ export function SpendFigure({
                     className={styles.action}
                     onClick={onHowToStop}
                   >
-                    <AgentActionLabel action="How to stop" name={name} />
+                    <AgentActionLabel intent="stop" name={name} />
                   </button>
                 </>
               )}
@@ -281,13 +320,18 @@ export function SpendFigure({
                   <p className={styles.value}>
                     <b>{amount}</b>
                     <small>
-                      {cumulative && `${cumulativeSpendLabel(t)} · `}
-                      {report.age} ago
+                      {t("ui.agents.spendFigure.rowAge", {
+                        period: cumulative ? "total" : "today",
+                        total: cumulativeSpendLabel(t),
+                        age: report.age,
+                      })}
                     </small>
                   </p>
                 )}
                 {report.kind === "subscription" && (
-                  <p className={styles.subscription}>{subscriptionLabel}</p>
+                  <p className={styles.dailySpendUnavailable}>
+                    {t("ui.agents.spendFigure.dailySpendUnavailable")}
+                  </p>
                 )}
                 {info}
               </div>
