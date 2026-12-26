@@ -6,6 +6,7 @@ const eventKeys = new Map<string, Parameters<Translate>[0]>([
   ["person.changed", "web.audit.event.personChanged"],
   ["person.removed", "web.audit.event.personRemoved"],
   ["person.grants_changed", "web.audit.event.personGrantsChanged"],
+  ["person.setup_link_given", "web.audit.event.personSetupLinkGiven"],
   ["member.added", "web.audit.event.memberAdded"],
   ["member.joined", "web.audit.event.memberJoined"],
   ["member.changed", "web.audit.event.memberChanged"],

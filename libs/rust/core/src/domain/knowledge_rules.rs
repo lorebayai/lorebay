@@ -53,6 +53,7 @@ pub struct KnowledgeRuleChange {
 pub struct KnowledgeRuleListItem {
     pub id: String,
     pub key: String,
+    pub short_link: Option<String>,
     pub path: String,
     pub name: String,
     pub share: u64,
@@ -117,7 +118,7 @@ pub async fn list_knowledge_rules(
                     page: Page {
                         items: rows
                             .into_iter()
-                            .map(listed_rule)
+                            .map(|row| listed_rule(row, state.settings()))
                             .collect::<Result<_, _>>()?,
                         next_cursor,
                     },
@@ -312,11 +313,19 @@ const RULES_LIMIT: u64 = 10_000;
 const RULES_PERCENT_CHARACTERS: u64 = RULES_LIMIT / 100;
 const RULES_NOTICE: &str = "Agents read these first. Lorebay can't force an agent to follow them.";
 
-fn listed_rule(row: KnowledgeRuleRow) -> Result<KnowledgeRuleListItem, KnowledgeError> {
+fn listed_rule(
+    row: KnowledgeRuleRow,
+    settings: &crate::LibrarySettings,
+) -> Result<KnowledgeRuleListItem, KnowledgeError> {
     let characters = u64::try_from(row.characters).map_err(anyhow::Error::from)?;
     Ok(KnowledgeRuleListItem {
         id: row.id.to_string(),
         key: format_key(KeyKind::Knowledge, row.number),
+        short_link: super::short_links::short_link(
+            settings,
+            super::short_links::LinkKind::Knowledge,
+            &row.link_token,
+        ),
         name: display_name_or_derived(&row.path, row.display_name.as_deref()),
         path: row.path,
         share: characters.div_ceil(RULES_PERCENT_CHARACTERS),

@@ -10,7 +10,7 @@ use lorebay_core::{
 };
 use lorebay_database::cursor_timestamp;
 use lorebay_http::{IdempotencyError, KeyedWrite, RecordedOutcome};
-use lorebay_messages::Locale;
+use lorebay_messages::{Locale, Value as MessageValue};
 use lorebay_types::{
     CursorBinding, CursorError, KeysetPosition, SortKey, decode_keyset_cursor,
     encode_keyset_cursor, sha256_hex,
@@ -437,7 +437,7 @@ impl InboxDb<'_> {
         directory: &dyn RecipientDirectory,
         reader: &NotificationReader,
         event_ids: &[Uuid],
-    ) -> Result<HashMap<Uuid, BTreeMap<Uuid, String>>> {
+    ) -> Result<HashMap<Uuid, BTreeMap<Uuid, MessageValue>>> {
         match self {
             Self::Pool(conn) => {
                 let _ = conn;
@@ -496,7 +496,7 @@ struct RenderedResolved {
     comment: Option<Box<CommentNoticeFacts>>,
     fields: Fields,
     kind: UpdateKind,
-    names: BTreeMap<Uuid, String>,
+    names: BTreeMap<Uuid, MessageValue>,
     rendered: RenderedText,
     update: StoredUpdate,
 }
@@ -507,7 +507,7 @@ struct Resolved {
     comment: Option<Box<CommentNoticeFacts>>,
     fields: Fields,
     kind: UpdateKind,
-    names: BTreeMap<Uuid, String>,
+    names: BTreeMap<Uuid, MessageValue>,
     update: StoredUpdate,
 }
 
@@ -1061,8 +1061,13 @@ impl<'a> InboxReader<'a> {
                 key: record_key(fields),
                 kind: rec.kind,
             };
-            if let Some(fact) =
-                read_inbox_record(self.state.database.connection(), self.scope, &target).await?
+            if let Some(fact) = read_inbox_record(
+                self.state.database.connection(),
+                self.state.library.settings(),
+                self.scope,
+                &target,
+            )
+            .await?
             {
                 seen.insert(fact.key.clone());
                 records.push(record_response(fact));

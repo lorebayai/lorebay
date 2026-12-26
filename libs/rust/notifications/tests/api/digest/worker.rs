@@ -24,8 +24,8 @@ use uuid::Uuid;
 use super::{add_member, run_digest, seed_schedule, update_zone};
 use crate::delivery::{TEST_ADDRESS, always, delivery_when, queue_mail};
 use crate::helpers::{
-    CapturingNotifier, InboxHarness, TestClock, TestDatabase, released, run_worker, seed_directory,
-    until, with_database, without_bdi, worker_settings,
+    CapturingNotifier, InboxHarness, TestClock, TestDatabase, named, released, run_worker,
+    seed_directory, until, with_database, without_bdi, worker_settings,
 };
 use crate::inbox::inbox_query;
 use crate::new_work::finished_task;
@@ -259,7 +259,7 @@ fn additions_events(
         event.refs.space_id = Some(space);
         event.refs.record = Some(RecordRef::builder().id(person).kind("person").build());
         let facts = NotificationFacts {
-            names: BTreeMap::from([(space, name.into()), (actor, by.into())]),
+            names: BTreeMap::from([(space, named(name)), (actor, named(by))]),
             ..NotificationFacts::default()
         };
         directory
@@ -336,8 +336,8 @@ fn space_moments(directory: &mut Directory, template: &Event, tenant: Uuid) -> V
         directory
             .space_paths
             .insert(space, format!("{tenant}/{space}"));
-        let mut names = BTreeMap::from([(tenant, "Acme".into())]);
-        names.extend(name.map(|name| (space, name.into())));
+        let mut names = BTreeMap::from([(tenant, named("Acme"))]);
+        names.extend(name.map(|name| (space, named(name))));
         let facts = NotificationFacts {
             names,
             ..NotificationFacts::default()
@@ -405,7 +405,7 @@ fn inbox_event(template: &Event, at: DateTime<Utc>) -> Event {
 
 fn current_org(tenant: Uuid, label: &str) -> CurrentNotification {
     CurrentNotification::Ready(NotificationFacts {
-        names: [(tenant, label.into())].into_iter().collect(),
+        names: [(tenant, named(label))].into_iter().collect(),
         ..NotificationFacts::default()
     })
 }
@@ -818,7 +818,7 @@ async fn digest_says_nothing_of_an_erased_proposal() -> Result<()> {
             .metadata
             .insert("decision".into(), decision.to_string().into());
         // Core omits the erased decision's title even when the space and decline words remain.
-        let names = BTreeMap::from([(space, "Team".into()), (proposal, "Needs sources".into())]);
+        let names = BTreeMap::from([(space, named("Team")), (proposal, named("Needs sources"))]);
         let facts = CurrentNotification::Ready(NotificationFacts::builder().names(names).build());
         let added = inbox_event(&template, at);
         directory.current_digest.insert((ACCOUNT, erased.id), facts);
@@ -1008,7 +1008,7 @@ fn addition_by(
         .person_id(actor)
         .channel(ActorChannel::Web);
     event.actor = Some(author.build());
-    let names = BTreeMap::from([(tenant, "Acme".into()), (actor, name.into())]);
+    let names = BTreeMap::from([(tenant, named("Acme")), (actor, named(name))]);
     let facts = CurrentNotification::Ready(NotificationFacts::builder().names(names).build());
     directory.current_digest.insert((ACCOUNT, event.id), facts);
     Ok(event)
@@ -1023,8 +1023,8 @@ async fn digest_names_other_persons_agent_with_its_person() -> Result<()> {
         let mut directory = acme_reader(&harness, event.id);
         let facts = NotificationFacts::builder()
             .names(BTreeMap::from([
-                (harness.tenant, "Acme".into()),
-                (agent.context("finishing agent")?, "Harbor".into()),
+                (harness.tenant, named("Acme")),
+                (agent.context("finishing agent")?, named("Harbor")),
             ]))
             .agent_sponsor(Some((Uuid::now_v7(), "Dana".into())))
             .build();
@@ -1226,8 +1226,8 @@ async fn mention_digest_input(
             CurrentNotification::Ready(
                 NotificationFacts::builder()
                     .names(BTreeMap::from([
-                        (space, "Annual plans".into()),
-                        (actor, "Sam".into()),
+                        (space, named("Annual plans")),
+                        (actor, named("Sam")),
                     ]))
                     .comment(Some(Box::new(comment)))
                     .build(),

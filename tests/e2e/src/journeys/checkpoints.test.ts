@@ -138,9 +138,10 @@ test("core/spaces/tasks: Record progress with checkpoints", async ({
   });
 
   await test.step("the agent picks the work up from its outline", async () => {
-    const { text } = toolRecord<{ text: string }>(
-      await laptop.call("get_task_outline", { task_id }),
-    );
+    const { short_link, text } = toolRecord<{
+      short_link: string | null;
+      text: string;
+    }>(await laptop.call("get_task_outline", { task_id }));
     expect(text).toContain("Moved the reference");
     const printed = await session.cli.runPlain(
       "task",
@@ -150,8 +151,10 @@ test("core/spaces/tasks: Record progress with checkpoints", async ({
       space.slug,
     );
     expect(printed.exitCode).toBe(0);
-    // Only the reading agent's own marks differ between the two readers.
-    expect(printed.stdout.trimEnd()).toBe(text.replaceAll(" (you)", ""));
+    // The CLI prints the short link above the outline; only the reader's marks differ.
+    const header = short_link ? `Short link: ${short_link}\n` : "";
+    const body = text.replaceAll(" (you)", "");
+    expect(printed.stdout.trimEnd()).toBe(`${header}${body}`);
   });
 
   const taskPage = new TaskPage(session.page, org.web ?? discovery.bases.web);

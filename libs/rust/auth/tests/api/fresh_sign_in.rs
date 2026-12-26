@@ -349,7 +349,7 @@ async fn assert_step_issuance_limit(
     Ok(())
 }
 
-async fn start_step(
+pub(super) async fn start_step(
     auth: &AuthState,
     bearer: &str,
     challenge: &str,
@@ -366,7 +366,7 @@ async fn start_step(
     response_json(response, status).await
 }
 
-fn step_paths(answer: &Value) -> Result<(String, String)> {
+pub(super) fn step_paths(answer: &Value) -> Result<(String, String)> {
     let id = answer["id"].as_str().context("missing step ID")?;
     let code = answer["user_code"].as_str().context("missing user code")?;
     Ok((
@@ -375,11 +375,21 @@ fn step_paths(answer: &Value) -> Result<(String, String)> {
     ))
 }
 
-async fn get_step(auth: &AuthState, path: &str, bearer: &str, status: StatusCode) -> Result<Value> {
+pub(super) async fn get_step(
+    auth: &AuthState,
+    path: &str,
+    bearer: &str,
+    status: StatusCode,
+) -> Result<Value> {
     auth_json(auth, (Method::GET, path), Value::Null, Some(bearer), status).await
 }
 
-async fn assert_step_state(auth: &AuthState, path: &str, bearer: &str, state: &str) -> Result<()> {
+pub(super) async fn assert_step_state(
+    auth: &AuthState,
+    path: &str,
+    bearer: &str,
+    state: &str,
+) -> Result<()> {
     assert_eq!(
         poll_step(auth, path, bearer, StatusCode::OK).await?,
         json!({"state":state})
@@ -404,7 +414,7 @@ async fn poll_step(
     response_json(response, status).await
 }
 
-async fn confirm_step(
+pub(super) async fn confirm_step(
     auth: &AuthState,
     path: &str,
     bearer: &str,

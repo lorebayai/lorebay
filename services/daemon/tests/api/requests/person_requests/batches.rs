@@ -1016,7 +1016,7 @@ async fn assert_proposal_list_words(
         assert_eq!(words[0]["id"], first["proposals"][0]["id"]);
         assert_eq!(
             words[0]["target"],
-            json!({"kind": "entry", "id": entry["id"], "key": entry["key"]})
+            json!({"kind": "entry", "id": entry["id"], "key": entry["key"], "short_link": entry["short_link"]})
         );
         let diff = words[0]["difference"].to_string();
         assert!(

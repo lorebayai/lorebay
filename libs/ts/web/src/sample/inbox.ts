@@ -64,6 +64,7 @@ function task(key: string) {
     spaceId: row.space,
     section: "tasks" as const,
     objectKey: row.key,
+    objectId: row.id,
     title: row.title,
     href: routePath("task", {
       namespace: world.org.slug,
@@ -118,6 +119,7 @@ export function goalTarget(item: typeof goal) {
     spaceId: item.space,
     section: "goals" as const,
     objectKey: item.key,
+    objectId: item.id,
     title: item.name,
     href: routePath("goal", {
       namespace: world.org.slug,
@@ -130,6 +132,9 @@ export function goalTarget(item: typeof goal) {
 export const requests = [
   {
     id: "R-31",
+    recordId: "request-demo-crew-rule-support",
+    askerId: "quill",
+    assignedToId: "elena",
     kind: "Question",
     asker: "Quill",
     age: "25 min",
@@ -146,6 +151,9 @@ export const requests = [
   },
   {
     id: "R-32",
+    recordId: "request-demo-launch-send-date",
+    askerId: "harbor",
+    assignedToId: "elena",
     kind: "Question",
     asker: launch.agent,
     age: launch.age,
@@ -159,6 +167,9 @@ export const requests = [
   },
   {
     id: "R-33",
+    recordId: "request-demo-print-order",
+    askerId: "tide",
+    assignedToId: "elena",
     kind: "Approval",
     asker: "Tide",
     age: "2 h",
@@ -173,6 +184,8 @@ export const requests = [
   },
   {
     id: "R-34",
+    askerId: "quill",
+    assignedToId: "elena",
     kind: "Review",
     asker: "Quill",
     age: "3 h",
@@ -213,6 +226,9 @@ export const requests = [
   },
   {
     id: "R-35",
+    recordId: "request-demo-faq-review",
+    askerId: "harbor",
+    assignedToId: "elena",
     kind: "Review",
     submittedVersion: 2,
     asker: "Harbor",
@@ -230,6 +246,9 @@ export const requests = [
   },
   {
     id: "R-36",
+    recordId: "request-demo-interview-topic",
+    askerId: "scout",
+    assignedToId: "miles",
     kind: "Question",
     asker: "Scout",
     age: "2 d",
@@ -243,6 +262,7 @@ export const requests = [
 
 export const relayedRequest: Request = {
   id: "R-29",
+  recordId: "request-demo-launch-help-center",
   kind: "Question",
   asker: "Harbor",
   age: "3 h",
@@ -455,11 +475,14 @@ const storyGoalEvidence = {
 
 export const storyGoalConfirmation = {
   id: "R-41",
+  recordId: "request-demo-research-achievement",
   spaceId: storyGoal.space,
   goalKey: storyGoal.key,
   kind: "confirm",
   asker: "Tide",
+  askerId: "tide",
   decider: storyGoal.owner,
+  deciderId: "elena",
   question: "Can you confirm Q4 customer stories is achieved?",
   age: "20 min",
   minutes: 20,
@@ -481,10 +504,30 @@ export const storyGoalConfirmation = {
   },
 } satisfies GoalListRequest;
 
+export const webinarOwnershipRequest = {
+  ...requests[5],
+  id: "R-42",
+  recordId: "request-demo-webinar-ownership",
+  askerId: "miles",
+  assignedToId: "elena",
+  kind: "Goal decision",
+  asker: webinar.owner,
+  person: true,
+  question: "Miles asks you to own Crew launch webinar",
+  target: goalTarget(webinar),
+  goalAction: "ownership",
+  goalFact: webinar,
+  meanwhile: undefined,
+  options: undefined,
+} satisfies Request;
+
 const goalRequests: readonly Request[] = [
   {
     ...requests[5],
     id: storyGoalConfirmation.id,
+    recordId: storyGoalConfirmation.recordId,
+    askerId: storyGoalConfirmation.askerId,
+    assignedToId: "elena",
     kind: "Goal decision",
     asker: storyGoalConfirmation.asker,
     assignedTo: storyGoalConfirmation.decider,
@@ -498,22 +541,13 @@ const goalRequests: readonly Request[] = [
     meanwhile: undefined,
     options: undefined,
   },
-  {
-    ...requests[5],
-    id: "R-42",
-    kind: "Goal decision",
-    asker: webinar.owner,
-    person: true,
-    question: "Miles asks you to own Crew launch webinar",
-    target: goalTarget(webinar),
-    goalAction: "ownership",
-    goalFact: webinar,
-    meanwhile: undefined,
-    options: undefined,
-  },
+  webinarOwnershipRequest,
   {
     ...requests[5],
     id: "R-44",
+    recordId: "request-demo-stories-release",
+    askerId: "tide",
+    assignedToId: "elena",
     kind: "Question",
     asker: "Tide",
     blocking: true,
@@ -529,6 +563,8 @@ const goalRequests: readonly Request[] = [
 export const alsoRequest: Request = {
   ...requests[2],
   id: "R-43",
+  recordId: "request-demo-november-handouts",
+  assignedToId: "dana",
   asker: "Tide",
   question: "Can we pay Tidewater Print for the November handouts?",
   amount: "$380",
@@ -588,6 +624,7 @@ export function stateRequests(
         return {
           ...example,
           id: `R-B${String(index + 1)}`,
+          recordId: `request-demo-busy-${String(index + 1)}`,
           blocking: index % 8 === 0,
           question: writeSubject?.(subject) ?? subject,
           minutes,
@@ -1832,19 +1869,21 @@ export function decisionActions(request: Request) {
       ? { Approved: "approve_request", Declined: "decline_request" }
       : request.goalAction === "proposal"
         ? { Approved: "approve_goal", Declined: "decline_goal" }
-        : request.kind === "Review" && request.target.section === "tasks"
-          ? {
-              Accepted: "accept_task",
-              "Changes requested": "return_task",
-              Declined: "decline_task",
-            }
-          : request.goalAction === "confirm"
-            ? request.submittedVersion === undefined
-              ? {}
-              : { Confirmed: "confirm_goal", "Not yet": "not_yet_goal" }
-            : request.taskFinished
-              ? { Answered: "answer_request", Dismissed: "decline_request" }
-              : { Answered: "answer_request" };
+        : request.goalAction === "ownership"
+          ? { Accepted: "accept_goal", Declined: "decline_goal" }
+          : request.kind === "Review" && request.target.section === "tasks"
+            ? {
+                Accepted: "accept_task",
+                "Changes requested": "return_task",
+                Declined: "decline_task",
+              }
+            : request.goalAction === "confirm"
+              ? request.submittedVersion === undefined
+                ? {}
+                : { Confirmed: "confirm_goal", "Not yet": "not_yet_goal" }
+              : request.taskFinished
+                ? { Answered: "answer_request", Dismissed: "decline_request" }
+                : { Answered: "answer_request" };
   const version = request.submittedVersion ?? 1;
   const action = (operation: string) => ({
     operation,

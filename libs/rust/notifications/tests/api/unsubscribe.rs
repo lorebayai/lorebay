@@ -23,7 +23,7 @@ use uuid::Uuid;
 use super::delivery::{TEST_ADDRESS, delivery_when, queue_mail};
 use super::digest::{add_member, run_digest, seed_schedule};
 use super::helpers::{
-    CapturingNotifier, TestClock, TestDatabase, run_worker, seed_directory, with_database,
+    CapturingNotifier, TestClock, TestDatabase, named, run_worker, seed_directory, with_database,
     worker_settings,
 };
 use super::pipeline::{Directory, account_event, fan_out};
@@ -353,7 +353,7 @@ async fn prepare_digest(db: &TestDatabase) -> Result<(Arc<TestClock>, Uuid, Dire
         (account, tenant),
         CurrentNotification::Ready(NotificationFacts {
             comment: None,
-            names: [(tenant, "Acme".into())].into_iter().collect(),
+            names: [(tenant, named("Acme"))].into_iter().collect(),
             ..NotificationFacts::default()
         }),
     );

@@ -1,7 +1,7 @@
 use lorebay_types::{LINE_CEILING, LINK_CEILING};
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::schema::{
-    big_integer, big_integer_null, boolean_null, json_binary_null, text, text_null,
+    big_integer, big_integer_null, boolean_null, json_binary_null, text, text_null, text_uniq,
     timestamp_with_time_zone, timestamp_with_time_zone_null, uuid, uuid_null,
 };
 
@@ -68,6 +68,7 @@ fn agent_file() -> TableCreateStatement {
         .col(uuid_null(SpaceAgentFile::AgentId))
         .col(uuid_null(SpaceAgentFile::RecordedForPersonId))
         .col(big_integer(SpaceAgentFile::Number))
+        .col(text_uniq(SpaceAgentFile::LinkToken))
         .col(text_null(SpaceAgentFile::FileName))
         .col(text_null(SpaceAgentFile::Summary))
         .col(text_null(SpaceAgentFile::Role))
@@ -152,6 +153,10 @@ fn agent_file_keys(table: &mut TableCreateStatement) {
 
 fn file_checks(table: &mut TableCreateStatement) {
     table
+        .check((
+            "space_agent_file_link_token_check",
+            length(SpaceAgentFile::LinkToken).eq(8),
+        ))
         .check((
             "space_agent_file_file_name_check",
             Expr::col(SpaceAgentFile::FileName)

@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { ReasonField } from "@lorebay/ui/reason-field";
 import { Cancel, Modal } from "@lorebay/ui/space-list";
@@ -7,6 +8,9 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Request } from "../../requests/request";
 import { keepTogether } from "../../space-words";
 import css from "./goals-list-view.module.css";
+
+const isolate = (value: string) => `\u2068${value}\u2069`;
+const bdi = (chunks: ReactNode) => <bdi>{chunks}</bdi>;
 
 export function PaymentReview({
   request,
@@ -25,6 +29,7 @@ export function PaymentReview({
   onClose: () => void;
   onDecide: (verb: string, reason?: string) => void;
 }) {
+  const t = useTranslations();
   const [declining, setDeclining] = useState(initialDecline);
   const [reason, setReason] = useState("");
   const reasonField = useRef<HTMLDivElement>(null);
@@ -41,7 +46,7 @@ export function PaymentReview({
 
   return (
     <Modal
-      title="Review payment"
+      title={t("web.goalPages.payment.title")}
       phone={phone}
       onClose={onClose}
       scrollBody
@@ -55,7 +60,7 @@ export function PaymentReview({
                 onDecide("Declined", reason.trim());
               }}
             >
-              Decline payment
+              {t("web.goalPages.payment.declinePayment")}
             </Button>
           </>
         ) : (
@@ -66,7 +71,7 @@ export function PaymentReview({
                 setDeclining(true);
               }}
             >
-              Decline…
+              {t("web.goalPages.payment.decline")}
             </Button>
             <Button
               variant="primary"
@@ -74,7 +79,11 @@ export function PaymentReview({
                 onDecide("Approved");
               }}
             >
-              Approve {request.amount} to {request.payee}
+              {t.rich("web.goalPages.payment.approve", {
+                amount: request.amount ?? "",
+                payee: request.payee ?? "",
+                v: bdi,
+              })}
             </Button>
           </>
         )
@@ -83,15 +92,19 @@ export function PaymentReview({
       <div className={css.paymentReview}>
         <div className={css.paymentByline}>
           {byline}
-          <small>{keepTogether(`${request.age} ago`)}</small>
+          <small>
+            {keepTogether(
+              t("web.goalPages.payment.ageAgo", { age: request.age }),
+            )}
+          </small>
         </div>
         <dl className={css.paymentValues}>
           <div>
-            <dt>Amount</dt>
+            <dt>{t("web.goalPages.payment.amount")}</dt>
             <dd>{request.amount}</dd>
           </div>
           <div>
-            <dt>Payee</dt>
+            <dt>{t("web.goalPages.payment.payee")}</dt>
             <dd>{request.payee}</dd>
           </div>
         </dl>
@@ -101,7 +114,12 @@ export function PaymentReview({
           </p>
         )}
         <div className={css.paymentClaim}>
-          <p className={css.paymentRule}>{request.asker}’s claim</p>
+          <p className={css.paymentRule}>
+            {t.rich("web.goalPages.payment.claimBy", {
+              asker: request.asker,
+              v: bdi,
+            })}
+          </p>
           <p>
             <strong>{request.question}</strong>
           </p>
@@ -118,10 +136,12 @@ export function PaymentReview({
             }}
           >
             <ReasonField
-              label="Why decline?"
+              label={t("web.goalPages.payment.whyDecline")}
               size={phone ? "phone" : "default"}
               options={[]}
-              placeholder={`Goes back to ${request.asker}`}
+              placeholder={t("web.goalPages.payment.goesBackTo", {
+                asker: isolate(request.asker),
+              })}
               value={{ selectedId: null, text: reason }}
               onValueChange={({ text }) => {
                 setReason(text);

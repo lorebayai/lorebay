@@ -1,4 +1,4 @@
-import { useLocale } from "#translator";
+import { useLocale, useTranslations } from "#translator";
 import { Icon } from "@lorebay/ui/icon";
 import {
   ProvenanceLine,
@@ -6,7 +6,10 @@ import {
 } from "@lorebay/ui/provenance-line";
 import { formats } from "@lorebay/ui/format";
 import { Check, TriangleAlert, X } from "lucide-react";
+import type { ReactNode } from "react";
 import css from "./goal-tabs.module.css";
+
+const bdi = (chunks: ReactNode) => <bdi>{chunks}</bdi>;
 
 type Update = {
   date: string;
@@ -37,6 +40,7 @@ function UpdateRow({
   reportedHealth,
   next,
 }: Update & { next?: string }) {
+  const t = useTranslations();
   const locale = useLocale();
   return (
     <li>
@@ -49,7 +53,10 @@ function UpdateRow({
           <span>
             {health.label}
             {reportedHealth && ` · ${reportedHealth}`}
-            {next && ` · Next update ${formats(locale, "UTC").monthDay(next)}`}
+            {next &&
+              ` · ${t("web.goalPages.updates.nextUpdate", {
+                date: formats(locale, "UTC").monthDay(next),
+              })}`}
           </span>
         </p>
       </div>
@@ -63,21 +70,30 @@ export function UpdatesTab({
   updates,
   next,
 }: UpdatesTabProps) {
+  const t = useTranslations();
   const ordered = [...updates].sort(
     (a, b) => Date.parse(b.date) - Date.parse(a.date),
   );
   if (!ordered.length && !current)
-    return <p className={css.empty}>No updates yet.</p>;
+    return <p className={css.empty}>{t("web.goalPages.updates.empty")}</p>;
   return (
-    <section className={css.tabBody} aria-label="Updates">
+    <section
+      className={css.tabBody}
+      aria-label={t("web.goalPages.updates.label")}
+    >
       {byline && <ProvenanceLine segments={byline} />}
       <ol className={css.timeline}>
         {current && (
           <li>
-            <strong>Now</strong>
+            <strong>{t("web.goalPages.updates.now")}</strong>
             <div>
               <h2>{current.title}</h2>
-              <p>{current.age} ago</p>
+              <p>
+                {t.rich("web.goalPages.updates.ageAgo", {
+                  age: current.age,
+                  v: bdi,
+                })}
+              </p>
             </div>
           </li>
         )}
