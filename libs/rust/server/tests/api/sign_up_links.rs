@@ -3,9 +3,12 @@ use std::sync::{Arc, OnceLock};
 
 use axum::extract::FromRef;
 use lorebay_auth::{AuthState, NewSetupLink, OrgRole, SignUpMode, create_setup_link};
+use lorebay_database::{Backend, DatabaseOptions};
 use lorebay_server::{Server, ServerConfig, ServerListeners};
 use lorebay_testkit::{MailStub, RecordedMail};
 use reqwest::{Client, Method, RequestBuilder, StatusCode};
+use sea_orm::sea_query::{Alias, Expr, LockType, Query};
+use sea_orm::{ConnectionTrait, SqliteTransactionMode, TransactionOptions, TransactionTrait};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use tokio::sync::Notify;
@@ -455,5 +458,64 @@ async fn unconfirmed_sign_up_cannot_join_an_org_by_username() {
     let code = code(&server.mail(1).await);
     answer(server.confirm(&code), StatusCode::CREATED).await;
     answer(add(), StatusCode::CREATED).await;
+    server.close().await;
+}
+
+#[tokio::test]
+async fn open_sign_up_timeout_keeps_the_username_and_email_allowance() {
+    let server = SignUpServer::start(|config| {
+        config.capacity.advanced.quick_request_timeout = Some("1s".into());
+        config.capacity.advanced.database.write_time = Some("5s".into());
+        config.sign_in.advanced.links.emails_per_address_per_day = Some(2);
+        config.identity.sign_up = SignUpMode::Open;
+    })
+    .await;
+    answer(
+        server.signup(EMAIL, "alice", json!({})),
+        StatusCode::CREATED,
+    )
+    .await;
+    let first = code(&server.mail(1).await);
+    let options =
+        DatabaseOptions::from_url(server.fixture.config.database_url.clone().unwrap()).unwrap();
+    let holder = options.connect_for_migrations().await.unwrap();
+    let tx = match server.auth.database.backend() {
+        Backend::Postgres => {
+            let tx = holder.begin().await.unwrap();
+            tx.query_all(
+                Query::select()
+                    .expr(Expr::val(1))
+                    .from(Alias::new("account"))
+                    .lock(LockType::Update),
+            )
+            .await
+            .unwrap();
+            tx
+        }
+        Backend::Sqlite => holder
+            .begin_with_options(TransactionOptions {
+                sqlite_transaction_mode: Some(SqliteTransactionMode::Immediate),
+                ..Default::default()
+            })
+            .await
+            .unwrap(),
+    };
+    let timed_out = answer(
+        server.signup(EMAIL, "alice-two", json!({})),
+        StatusCode::SERVICE_UNAVAILABLE,
+    )
+    .await;
+    assert_eq!(timed_out["code"], "server.timeout");
+    tx.rollback().await.unwrap();
+    holder.close().await.unwrap();
+    assert_eq!(server.mail.messages().len(), 1);
+    answer(
+        server.signup(EMAIL, "alice-two", json!({})),
+        StatusCode::CREATED,
+    )
+    .await;
+    let second = code(&server.mail(2).await);
+    missing(server.confirm(&first)).await;
+    answer(server.confirm(&second), StatusCode::CREATED).await;
     server.close().await;
 }

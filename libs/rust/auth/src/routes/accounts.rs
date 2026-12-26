@@ -7,7 +7,7 @@ use axum::{Extension, Json};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use lorebay_core::{TenantError, TenantKind, TenantSlug, tenant_slug_availability};
-use lorebay_database::begin_read;
+use lorebay_database::{DatabaseTimeout, begin_read};
 use lorebay_http::{
     ClientIp, RequestLanguage, WriteOutcome, check_idempotency_headers, feature_unsupported,
     malformed, validation_failed,
@@ -18,7 +18,7 @@ use lorebay_types::{Secret, Surface};
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
-use tokio::time::Instant;
+use tokio::time::{Instant, sleep_until, timeout_at};
 use utoipa::ToSchema;
 
 use super::sessions::{CreatedAccountSession, device_headers};
@@ -214,7 +214,7 @@ async fn open_account(
     let task_state = state.clone();
     let username = details.username.clone();
     let receipt = receipt.to_owned();
-    tokio::spawn(async move {
+    let task = tokio::spawn(async move {
         sign_up_email::open(
             &task_state,
             sign_up_email::OpenSignUp {
@@ -227,10 +227,13 @@ async fn open_account(
             deadline,
         )
         .await
-    })
-    .await
-    .map_err(anyhow::Error::from)?
-    .map_err(|error| sign_up_problem(error, state, username.as_str()))
+    });
+    let outcome = timeout_at(deadline, task).await;
+    sleep_until(deadline).await;
+    outcome
+        .map_err(|_| anyhow::Error::from(DatabaseTimeout))?
+        .map_err(anyhow::Error::from)?
+        .map_err(|error| sign_up_problem(error, state, username.as_str()))
 }
 
 async fn read_sign_up_request(

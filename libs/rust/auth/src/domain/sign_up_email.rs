@@ -2,7 +2,7 @@ use chrono::{DateTime, Utc};
 use lorebay_database::DatabaseTimeout;
 use lorebay_http::RateLimitReservation;
 use sea_orm::DatabaseTransaction;
-use tokio::time::{Instant, sleep_until, timeout_at};
+use tokio::time::{Instant, timeout_at};
 
 use super::account::{NewAccountRow, create_database_account};
 use super::account_deletion::account_is_live_in;
@@ -102,48 +102,48 @@ pub(crate) async fn open(
     if Instant::now() >= deadline {
         return Err(SignUpError::Internal(DatabaseTimeout.into()));
     }
-    let outcome = async {
-        sign_up_discard::discard(
-            state,
-            Some(&input.details.email_key),
-            input.replaces,
-            Some(deadline),
-        )
-        .await?;
-        let mut retry = true;
-        loop {
-            let tx = timeout_at(deadline, state.database.begin_write())
-                .await
-                .map_err(|_| SignUpError::Internal(DatabaseTimeout.into()))??;
-            let mut reservations = Vec::new();
-            let result = timeout_at(deadline, open_in(state, &tx, &input, &mut reservations))
-                .await
-                .map_err(|_| SignUpError::Internal(DatabaseTimeout.into()))
-                .and_then(|result| result);
-            let outcome = complete(state, tx, result, reservations).await;
-            match outcome {
-                Err(SignUpError::Account(error))
-                    if super::sign_up::address_conflict(&error) && retry =>
-                {
-                    retry = false;
-                    sign_up_discard::discard(
-                        state,
-                        Some(&input.details.email_key),
-                        input.replaces,
-                        Some(deadline),
-                    )
-                    .await?;
-                }
-                Err(SignUpError::Account(error)) if super::sign_up::address_conflict(&error) => {
-                    return Err(SignUpError::Internal(DatabaseTimeout.into()));
-                }
-                result => return result,
-            }
+    sign_up_discard::discard(
+        state,
+        Some(&input.details.email_key),
+        input.replaces,
+        Some(deadline),
+    )
+    .await?;
+    let mut retry = true;
+    let email = loop {
+        if Instant::now() >= deadline {
+            return Err(SignUpError::Internal(DatabaseTimeout.into()));
         }
-    }
-    .await;
-    sleep_until(deadline).await;
-    send(state, outcome?);
+        let tx = timeout_at(deadline, state.database.begin_write())
+            .await
+            .map_err(|_| SignUpError::Internal(DatabaseTimeout.into()))??;
+        let mut reservations = Vec::new();
+        let result = match timeout_at(deadline, open_in(state, &tx, &input, &mut reservations)).await
+        {
+            Ok(result) if Instant::now() < deadline => result,
+            _ => Err(SignUpError::Internal(DatabaseTimeout.into())),
+        };
+        let outcome = complete(state, tx, result, reservations).await;
+        match outcome {
+            Err(SignUpError::Account(error))
+                if super::sign_up::address_conflict(&error) && retry =>
+            {
+                retry = false;
+                sign_up_discard::discard(
+                    state,
+                    Some(&input.details.email_key),
+                    input.replaces,
+                    Some(deadline),
+                )
+                .await?;
+            }
+            Err(SignUpError::Account(error)) if super::sign_up::address_conflict(&error) => {
+                return Err(SignUpError::Internal(DatabaseTimeout.into()));
+            }
+            result => break result?,
+        }
+    };
+    send(state, email);
     Ok(())
 }
 
