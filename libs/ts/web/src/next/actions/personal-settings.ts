@@ -611,7 +611,7 @@ export async function changeAppearanceAction(
     return {
       ok: false,
       code: "validation.failed",
-      messageKey: "web.account.appearance.saveRefused",
+      messageKey: "web.account.appearance.checkInput",
     };
   }
   const {
@@ -623,6 +623,7 @@ export async function changeAppearanceAction(
     text,
     underline_links,
   } = parsed.data;
+  let refusalKey: WebMessageKey | undefined;
   const result = await answerAction(async () => {
     const viewer = await requireViewer(returnPath);
     if (viewer.userId !== viewerId) {
@@ -637,11 +638,8 @@ export async function changeAppearanceAction(
       access.kind !== "open" ||
       !isReleased("appearance", await readReleasedSurfaces())
     ) {
-      throw appearanceRefusal(
-        501,
-        "server.feature_unsupported",
-        "web.account.appearance.saveRefused",
-      );
+      refusalKey = "web.account.appearance.unavailable";
+      throw new WebApiError(501, "server.feature_unsupported", "problem");
     }
     const patch: z.input<typeof changeAppearance.input> = {};
     if (theme !== undefined) patch.theme = theme;
@@ -652,14 +650,18 @@ export async function changeAppearanceAction(
   }, "");
 
   if (result.ok) return result;
+  const messageKey =
+    result.messageKey ??
+    refusalKey ??
+    (result.code === "unavailable"
+      ? "web.account.appearance.saveRefused"
+      : undefined);
   return {
     ok: false,
     code: result.code,
-    ...(result.messageKey
-      ? { messageKey: result.messageKey }
-      : {
-          detail: result.fieldErrors?.[0]?.detail || result.detail || undefined,
-        }),
+    ...(messageKey
+      ? { messageKey }
+      : { detail: result.fieldErrors?.[0]?.detail ?? result.detail }),
   };
 }
 

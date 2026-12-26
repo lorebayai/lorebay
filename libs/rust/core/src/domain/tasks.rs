@@ -1422,7 +1422,7 @@ pub async fn list_namespace_tasks(
     caller: &Caller,
     options: PageOptions,
 ) -> Result<Page<NamespaceTaskSummary>, TaskError> {
-    options.validate()?;
+    options.validate(state.settings().core.pages.largest)?;
     let binding = cursor_binding(
         format!("namespace-tasks:{}", sha256_hex(&caller.tenant_id)),
         1,
@@ -2922,9 +2922,9 @@ pub(super) async fn checkpoint_page(
     transaction: &DatabaseTransaction,
     caller: &Caller,
     task: &task::Model,
-    options: PageOptions,
+    (options, largest): (PageOptions, u16),
 ) -> Result<Page<Checkpoint>, TaskError> {
-    options.validate()?;
+    options.validate(largest)?;
     let binding = checkpoint_binding(task.space_id, task.number, caller);
     let after = match decode_keyset(
         &binding,
@@ -3036,7 +3036,9 @@ async fn task_with(
     let (mut outline, mut preview, mut results) = (None, None, None);
     match include {
         Some(TaskInclude::Outline(options)) => {
-            outline = Some(checkpoint_page(transaction, caller, &task, options).await?);
+            let largest = state.settings().core.pages.largest;
+            let page = (options, largest);
+            outline = Some(checkpoint_page(transaction, caller, &task, page).await?);
         }
         Some(TaskInclude::Preview(size)) => {
             let limit = state.settings().core.agents.checkpoint_preview;

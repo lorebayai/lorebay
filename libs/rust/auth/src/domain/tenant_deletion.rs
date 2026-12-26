@@ -101,7 +101,8 @@ pub async fn delete_org_tenant(
         .await
         .map(PreparedWrite::from);
     let record = finish_write(&state.library, transaction, result, "org tenant deletion").await?;
-    journal_entry(&state.database, state.blobs.as_ref(), &record)
+    let limit = state.settings.storage_timeout;
+    journal_entry(&state.database, state.blobs.as_ref(), limit, &record)
         .await
         .map_err(|error| TenantDeletionError::Unavailable(error.into()))?;
     Ok(())

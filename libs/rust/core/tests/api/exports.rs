@@ -20,6 +20,7 @@ use lorebay_http::{
 };
 use lorebay_jobs::Job;
 use lorebay_messages::Catalogs;
+use lorebay_storage::Settings as StorageSettings;
 use lorebay_storage::{
     DeletionLate, Erasure, ErasureCause, ErasureParts, ErasureRegistry, PurgeClass, PurgeJob,
     Scope, ScopeChain, ScopeKind, StorageError, erase,
@@ -899,7 +900,7 @@ fn purge_job(store: &StoreFixture, registry: ErasureRegistry) -> Arc<dyn Job> {
         registry,
         Arc::new(SystemClock),
         SdkMeterProvider::default().meter("test"),
-        DeletionLate::default(),
+        (&StorageSettings::default(), DeletionLate::default()),
     ))
 }
 

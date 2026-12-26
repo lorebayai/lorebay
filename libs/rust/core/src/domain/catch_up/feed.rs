@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, SecondsFormat, Utc};
-use lorebay_messages::{Message, message};
+use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_types::{CursorBinding, SortKey, sha256_hex};
 use sea_orm::sea_query::Expr;
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect};
@@ -271,12 +271,20 @@ impl FeedFilters {
 }
 
 impl FeedPosition {
-    pub(super) fn validate_limit(&self, default: usize) -> Result<usize, FeedError> {
-        let limit = self.limit.unwrap_or(default);
-        if !(1..=100).contains(&limit) {
+    pub(super) fn validate_limit(
+        &self,
+        (default, largest): (u16, u16),
+    ) -> Result<usize, FeedError> {
+        let limit = self.limit.unwrap_or(default.into());
+        if !(1..=largest.into()).contains(&limit) {
+            let largest = MessageValue::Count(largest.into());
             return Err(FeedError::Invalid(
                 "limit",
-                message!(messages, "core-validation-failed-feed-limit"),
+                message!(
+                    messages,
+                    "core-validation-failed-feed-limit",
+                    largest = largest
+                ),
             ));
         }
         Ok(limit)
@@ -287,9 +295,9 @@ impl FeedPosition {
         caller: &Caller,
         name: &str,
         filters: &impl Serialize,
-        default: usize,
+        bounds: (u16, u16),
     ) -> Result<FeedPageRequest, FeedError> {
-        let limit = self.validate_limit(default)?;
+        let limit = self.validate_limit(bounds)?;
         let scope =
             serde_json::to_string(&(&caller.tenant_id, filters)).map_err(anyhow::Error::from)?;
         let binding = cursor_binding(format!("{name}:{}", sha256_hex(&scope)), 1, caller);
@@ -370,7 +378,9 @@ pub async fn list_feed(
     position: FeedPosition,
 ) -> Result<FeedPage, FeedError> {
     filters.validate()?;
-    let limit = position.validate_limit(25)?;
+    let pages = state.settings().core.pages;
+    let bounds = (pages.list, pages.largest);
+    position.validate_limit(bounds)?;
     state
         .run_server_read(async |handle| {
             let (mut access, namespace) = feed_access(
@@ -387,7 +397,7 @@ pub async fn list_feed(
             let space = resolved_space.map(|space| space.identity.clone());
             // Bind cursors to resolved IDs and effective audience, never mutable slugs or keys.
             let (list, bound) = cursor_scope(&filters, resolved_space, access.shared_channel);
-            let page = position.page(caller, list, &bound, limit)?;
+            let page = position.page(caller, list, &bound, bounds)?;
             let mut selection = Selection::read(&access, &spaces, &filters, &page).await?;
             let Hydrated { items, words } =
                 hydrate(&access, &mut selection, &spaces, &filters, page.limit).await?;

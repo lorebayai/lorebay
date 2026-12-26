@@ -9,6 +9,7 @@ use lorebay_core::{
 };
 use lorebay_database::{Database as RuntimeDatabase, DatabaseOptions};
 use lorebay_jobs::{InProcessLeases, JobLeases, JobRunner, ProcessRole, RunnerSettings};
+use lorebay_storage::Settings as StorageSettings;
 use lorebay_storage::{
     DeletionLate, Erasure, ErasureCause, ErasureParts, ErasureRegistry, PurgeClass, PurgeJob,
     Scope, ScopeKind, covering_tombstones, erase, journal_entry, reapply_journal,
@@ -115,7 +116,7 @@ impl Snaps {
             self.reg.clone(),
             clk,
             m,
-            DeletionLate::default(),
+            (&StorageSettings::default(), DeletionLate::default()),
         ));
         let ls = Arc::new(InProcessLeases::default()) as Arc<dyn JobLeases>;
         let roles = vec![ProcessRole::Work];
@@ -291,7 +292,9 @@ async fn scenario_idempotent_and_account_tombstone(fix: &Fixture) {
     let rec = erase(&tx, &fix.registry, &[er], &parts).await.unwrap();
     tx.commit().await.unwrap();
     let blobs = snaps.blobs.as_ref();
-    journal_entry(&rt, blobs, &rec).await.unwrap();
+    journal_entry(&rt, blobs, StorageSettings::default().storage_timeout, &rec)
+        .await
+        .unwrap();
     let mut c = p.clone();
     c.account_id = Some(aid.to_string());
     let f = get_personal_context(&st, &c, SPACE);

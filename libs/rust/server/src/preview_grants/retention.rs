@@ -6,8 +6,7 @@ use futures_util::future::BoxFuture;
 use lorebay_auth::live_sessions_in;
 use lorebay_database::Database;
 use lorebay_jobs::{
-    Job, JobContext, LeaseKey, ProcessRole, RETENTION_BATCH, RETENTION_INTERVAL, RunMode,
-    batch_error, every,
+    Job, JobContext, LeaseKey, ProcessRole, RETENTION_BATCH, RunMode, batch_error, every,
 };
 use lorebay_types::Clock;
 use sea_orm::prelude::{DateTimeUtc, DateTimeWithTimeZone};
@@ -53,7 +52,7 @@ impl Job for PreviewGrantRetentionJob {
         let tick = context.clone();
         let clock = self.clock.clone();
         let idle = self.browser_idle;
-        Box::pin(every(context, RETENTION_INTERVAL, async move || {
+        Box::pin(every(context, context.clean_up_every(), async move || {
             sweep(&tick, clock.as_ref(), idle).await
         }))
     }

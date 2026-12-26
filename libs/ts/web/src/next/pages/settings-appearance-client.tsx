@@ -49,11 +49,9 @@ type AppearancePatch = Omit<
 >;
 
 type QueuedPatch = {
+  idempotencyKey: string;
   patch: AppearancePatch;
-  signature: string;
-  previous?: AppearancePreferences;
-  next: AppearancePreferences;
-  isUndo: boolean;
+  undoPatch?: AppearancePatch;
 };
 
 function previewUrl(asset: string | { src: string }): string {
@@ -81,6 +79,13 @@ function buildAppearancePatch(
   return Object.keys(patch).length > 0 ? patch : null;
 }
 
+function applyAppearancePatch(
+  base: AppearancePreferences,
+  patch: AppearancePatch,
+): AppearancePreferences {
+  return appearanceFromApi({ ...appearanceToApi(base), ...patch });
+}
+
 export function SettingsAppearanceClient({
   viewerId,
   title,
@@ -105,25 +110,20 @@ export function SettingsAppearanceClient({
     appearanceFromApi(initialAppearance),
   );
   const [prevInitial, setPrevInitial] = useState(initialAppearance);
-  const [previous, setPrevious] = useState<AppearancePreferences>();
+  const [undoPatch, setUndoPatch] = useState<AppearancePatch>();
   const [saveState, setSaveState] = useState<"saved" | "refused">();
   const [refusal, setRefusal] = useState<{
     result: Extract<AppearanceActionResult, { ok: false }>;
     locale: string;
   }>();
   const [canRetrySave, setCanRetrySave] = useState(true);
-  const [pendingCount, setPendingCount] = useState(0);
+  const [queued, setQueued] = useState(false);
 
-  const pendingRef = useRef(0);
   const optimisticRef = useRef(preferences);
   const confirmedRef = useRef(confirmed);
   const latestInitialRef = useRef(initialAppearance);
   const queueRef = useRef<QueuedPatch[]>([]);
   const drainingRef = useRef(false);
-  const pendingRetryRef = useRef<{ signature: string; key: string } | null>(
-    null,
-  );
-  const failedTargetRef = useRef<AppearancePreferences | null>(null);
 
   useLayoutEffect(() => {
     latestInitialRef.current = initialAppearance;
@@ -134,17 +134,10 @@ export function SettingsAppearanceClient({
     optimisticRef.current = preferences;
   }, [confirmed, preferences]);
 
-  useEffect(() => {
-    if (pendingRef.current === 0 && saveState === undefined) {
-      pendingRetryRef.current = null;
-      failedTargetRef.current = null;
-    }
-  }, [initialAppearance, saveState]);
-
   if (initialAppearance !== prevInitial) {
     setPrevInitial(initialAppearance);
     if (
-      pendingCount === 0 &&
+      (!queued || saveState === "refused") &&
       initialAppearance.revision >= confirmed.revision
     ) {
       const confirmedVisual = appearanceFromApi(confirmed);
@@ -152,13 +145,26 @@ export function SettingsAppearanceClient({
       setConfirmed(initialAppearance);
       if (!sameAppearance(confirmedVisual, nextVisual)) {
         setPreferences(nextVisual);
-        setPrevious(undefined);
-        setSaveState(undefined);
-        setRefusal(undefined);
-        setCanRetrySave(true);
+        if (!queued) {
+          setUndoPatch(undefined);
+          setSaveState(undefined);
+          setRefusal(undefined);
+          setCanRetrySave(true);
+        }
       }
     }
   }
+
+  const latestServer = () =>
+    latestInitialRef.current.revision > confirmedRef.current.revision
+      ? latestInitialRef.current
+      : confirmedRef.current;
+
+  const showPreferences = (next: AppearancePreferences) => {
+    optimisticRef.current = next;
+    setPreferences(next);
+    applyRootAppearance(document.documentElement, appearanceToApi(next));
+  };
 
   const drainQueue = async () => {
     if (drainingRef.current) return;
@@ -166,23 +172,15 @@ export function SettingsAppearanceClient({
     let committedInBatch = false;
     try {
       while (queueRef.current.length > 0) {
-        const item = queueRef.current.shift();
+        const item = queueRef.current[0];
         if (!item) break;
-        const matchedRetry =
-          pendingRetryRef.current?.signature === item.signature
-            ? pendingRetryRef.current.key
-            : undefined;
-        if (!matchedRetry) {
-          pendingRetryRef.current = null;
-        }
-        const idempotencyKey = matchedRetry ?? newIdempotencyKey();
 
         let result: AppearanceActionResult;
         try {
           result = await networkResult(() =>
             changeAppearanceAction({
               viewerId,
-              idempotencyKey,
+              idempotencyKey: item.idempotencyKey,
               returnPath,
               ...item.patch,
             }),
@@ -196,51 +194,39 @@ export function SettingsAppearanceClient({
 
         if (result.ok) {
           committedInBatch = true;
-          pendingRetryRef.current = null;
-          failedTargetRef.current = null;
+          queueRef.current.shift();
           confirmedRef.current = result.value;
           setConfirmed(result.value);
-          pendingRef.current = queueRef.current.length;
-          setPendingCount(pendingRef.current);
           if (queueRef.current.length === 0) {
             const synced = appearanceFromApi(result.value);
             optimisticRef.current = synced;
             setPreferences(synced);
             applyRootAppearance(document.documentElement, result.value);
-            if (item.isUndo) {
-              setPrevious(undefined);
-              setSaveState(undefined);
-            } else {
-              setPrevious(item.previous);
-              setSaveState("saved");
-            }
+            setUndoPatch(item.undoPatch);
+            setSaveState(item.undoPatch ? "saved" : undefined);
             setRefusal(undefined);
             setCanRetrySave(true);
+            setQueued(false);
           }
           continue;
         }
 
-        pendingRetryRef.current =
-          result.code === "unavailable"
-            ? { signature: item.signature, key: idempotencyKey }
-            : null;
-        failedTargetRef.current = optimisticRef.current;
-        queueRef.current = [];
-        pendingRef.current = 0;
-        setPendingCount(0);
-        const latestServer =
-          latestInitialRef.current.revision > confirmedRef.current.revision
-            ? latestInitialRef.current
-            : confirmedRef.current;
-        confirmedRef.current = latestServer;
-        setConfirmed(latestServer);
-        const rollback = appearanceFromApi(latestServer);
-        optimisticRef.current = rollback;
-        setPreferences(rollback);
-        applyRootAppearance(document.documentElement, latestServer);
+        if (result.code === "viewer.changed") {
+          queueRef.current = [];
+        } else if (result.code !== "unavailable") {
+          queueRef.current[0] = {
+            ...item,
+            idempotencyKey: newIdempotencyKey(),
+          };
+        }
+        const server = latestServer();
+        confirmedRef.current = server;
+        setConfirmed(server);
+        showPreferences(appearanceFromApi(server));
         setRefusal({ result, locale });
         setCanRetrySave(result.code !== "viewer.changed");
         setSaveState("refused");
+        setQueued(queueRef.current.length > 0);
         break;
       }
     } finally {
@@ -255,22 +241,49 @@ export function SettingsAppearanceClient({
     const current = optimisticRef.current;
     const patch = buildAppearancePatch(current, next);
     if (!patch) return;
-    const previousChoice = isUndo ? undefined : current;
+    if (!drainingRef.current && queueRef.current.length > 0) {
+      const target = appearanceToApi(next);
+      for (const item of queueRef.current) {
+        if (item.patch.theme !== undefined) patch.theme = target.theme;
+        if (item.patch.motion !== undefined) patch.motion = target.motion;
+        if (item.patch.text !== undefined) patch.text = target.text;
+        if (item.patch.underline_links !== undefined) {
+          patch.underline_links = target.underline_links;
+        }
+      }
+      queueRef.current = [];
+    }
+    const nextUndo = isUndo
+      ? undefined
+      : (buildAppearancePatch(next, current) ?? undefined);
     setSaveState(undefined);
     setRefusal(undefined);
     setCanRetrySave(true);
-    optimisticRef.current = next;
-    setPreferences(next);
-    applyRootAppearance(document.documentElement, appearanceToApi(next));
+    setUndoPatch(undefined);
+    showPreferences(next);
     queueRef.current.push({
+      idempotencyKey: newIdempotencyKey(),
       patch,
-      signature: JSON.stringify(patch),
-      previous: previousChoice,
-      next,
-      isUndo,
+      undoPatch: nextUndo,
     });
-    pendingRef.current += 1;
-    setPendingCount(pendingRef.current);
+    setQueued(true);
+    void drainQueue();
+  };
+
+  const retrySave = () => {
+    if (drainingRef.current || queueRef.current.length === 0) return;
+    const server = latestServer();
+    confirmedRef.current = server;
+    setConfirmed(server);
+    let next = appearanceFromApi(server);
+    for (const item of queueRef.current) {
+      next = applyAppearancePatch(next, item.patch);
+    }
+    setSaveState(undefined);
+    setRefusal(undefined);
+    setCanRetrySave(true);
+    showPreferences(next);
+    setQueued(true);
     void drainQueue();
   };
 
@@ -309,12 +322,14 @@ export function SettingsAppearanceClient({
           onChange={guardChange((next) => {
             enqueueChange(next);
           })}
-          onRetrySave={guardChange(() => {
-            const target = failedTargetRef.current;
-            if (target) enqueueChange(target);
-          })}
+          onRetrySave={guardChange(retrySave)}
           onUndo={guardChange(() => {
-            if (previous) enqueueChange(previous, true);
+            if (undoPatch) {
+              enqueueChange(
+                applyAppearancePatch(optimisticRef.current, undoPatch),
+                true,
+              );
+            }
           })}
           onRetry={refresh}
           onBack={() => {

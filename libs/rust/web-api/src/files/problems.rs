@@ -30,7 +30,9 @@ fn received_count(received: u64) -> Value {
 fn file_problem(error: AgentFileError) -> ApiProblem {
     let (status, exit_code, detail) = match &error {
         AgentFileError::InvalidCursor => return lorebay_http::invalid_cursor().into(),
-        AgentFileError::InvalidPageSize(_) => return lorebay_http::invalid_limit().into(),
+        AgentFileError::InvalidPageSize(error) => {
+            return lorebay_http::invalid_limit(error.largest).into();
+        }
         AgentFileError::InvalidFilter(field) => {
             return ApiProblem::invalid(field, "invalid", error.message());
         }

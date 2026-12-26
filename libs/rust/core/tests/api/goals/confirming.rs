@@ -14,8 +14,8 @@ use lorebay_core::{
     reopen_goal, restore_space, set_goal, withdraw_person_request, write_once,
 };
 use lorebay_http::{
-    DEFAULT_WRITE_REPLAY, IdempotencyCaller, IdempotencyKey, KeyedWrite, RecordedOutcome,
-    RequestDigest, RouteCall,
+    DEFAULT_WRITE_REPLAY, IdempotencyCaller, IdempotencyKey, KeyedWrite, PageSizes,
+    RecordedOutcome, RequestDigest, RouteCall,
 };
 use lorebay_messages::Message;
 use serde_json::{Value, json};
@@ -1781,7 +1781,7 @@ async fn assert_achievement_found(f: &Fixture, t: &Team, keyword: &str, expected
         &t.state,
         &f.person,
         SPACE,
-        PageOptions::new(None, None).unwrap(),
+        PageOptions::new(None, None, PageSizes::default()).unwrap(),
         PersonRequestFilters::new(None, Some(keyword.into())).unwrap(),
     )
     .await

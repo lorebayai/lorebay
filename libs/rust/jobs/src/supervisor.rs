@@ -4,8 +4,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Result;
-use lorebay_database::Database;
-use lorebay_types::Parts;
 use tokio::task::{Id, JoinError, JoinHandle, JoinSet};
 use tokio::time::error::Elapsed;
 use tokio::time::{Instant, Interval, MissedTickBehavior, interval_at, timeout};
@@ -13,12 +11,10 @@ use tokio_util::sync::CancellationToken;
 use tracing::{error, warn};
 
 use crate::runner::{RestartBackoff, RunOutcome, run_job_once};
-use crate::{Job, JobLeases, LeaseKey, LeaseSession, RunnerSettings};
+use crate::{Job, LeaseKey, LeaseSession, RunnerSettings};
 
 pub(crate) struct Supervisor {
-    database: Database,
-    parts: Arc<Parts>,
-    leases: Arc<dyn JobLeases>,
+    settings: RunnerSettings,
     stop: CancellationToken,
     jobs: BTreeMap<LeaseKey, LeasedJob>,
     running: JoinSet<RunOutcome>,
@@ -34,9 +30,7 @@ impl Supervisor {
         jobs: BTreeMap<LeaseKey, Arc<dyn Job>>,
     ) -> Self {
         Self {
-            database: settings.database.clone(),
-            parts: settings.parts.clone(),
-            leases: settings.leases.clone(),
+            settings: settings.clone(),
             stop,
             jobs: jobs
                 .into_iter()
@@ -116,7 +110,7 @@ impl Supervisor {
     }
 
     async fn open(&mut self) -> bool {
-        match timeout(CALL_TIMEOUT, self.leases.open()).await {
+        match timeout(CALL_TIMEOUT, self.settings.leases.open()).await {
             Ok(Ok(session)) => {
                 self.session = Some(session);
                 true
@@ -157,8 +151,7 @@ impl Supervisor {
         let started = Instant::now();
         let task = self.running.spawn(run_job_once(
             leased.job.clone(),
-            self.database.clone(),
-            self.parts.clone(),
+            self.settings.clone(),
             self.stop.clone(),
         ));
         self.runs.insert(task.id(), RunningLease { key, started });

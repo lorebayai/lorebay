@@ -272,6 +272,8 @@
       "system": "Match my device"
     },
     "saveRefused": "Couldn’t save your appearance. Your previous choices still apply.",
+    "checkInput": "Check your changes and try again.",
+    "unavailable": "Appearance settings aren’t available on this web host.",
     "tryAgain": "Try again",
     "theme": "Theme",
     "readingAndMotion": "Reading and motion",
