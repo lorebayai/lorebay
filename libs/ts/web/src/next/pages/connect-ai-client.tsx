@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Spinner } from "@lorebay/ui/spinner";
 import { useEffect, useState, type ReactNode } from "react";
 
@@ -29,11 +30,6 @@ import {
 import type { Connect } from "./connect-ai-data";
 import { joinTool, joinToolCatalog, joinToolLabel } from "./join-tools";
 import { useReadOnReturn } from "./use-read-on-return";
-
-const tools = joinToolCatalog.map(({ code, label }) => ({
-  id: code,
-  label,
-}));
 
 type Read = {
   tool: JoinPromptTool;
@@ -66,6 +62,11 @@ export function ConnectAi({
   secondary,
   onSteps,
 }: ConnectAiProps) {
+  const t = useTranslations();
+  const tools = joinToolCatalog.map(({ code }) => ({
+    id: code,
+    label: joinToolLabel(code, t),
+  }));
   const refresh = useAppRefresh();
   const [chosen, setChosen] = useState<Read>();
   const [admin, setAdmin] = useState(false);
@@ -91,7 +92,7 @@ export function ConnectAi({
     state.kind === "next"
       ? {
           ...state,
-          label: joinToolLabel(state.tool),
+          label: joinToolLabel(state.tool, t),
           phone,
           tools,
           onChoose: choose,
@@ -175,7 +176,8 @@ export function ConnectAi({
       return <ConnectedNextStep {...next} />;
     if (failed)
       return <ConnectAiFailed phone={phone} onRetry={() => void read(tool)} />;
-    if (!answer) return <Spinner size="md" label="Getting the steps…" />;
+    if (!answer)
+      return <Spinner size="md" label={t("web.agents.connectAi.loading")} />;
     const shown = joinTool(tool, answer, {
       namespaceSlug: namespace.slug,
       webBase,
@@ -271,7 +273,7 @@ export function ConnectAi({
       )}
       {chosen && (
         <ConnectAiSteps
-          label={joinToolLabel(chosen.tool)}
+          label={joinToolLabel(chosen.tool, t)}
           phone={phone}
           open
           onClose={close}

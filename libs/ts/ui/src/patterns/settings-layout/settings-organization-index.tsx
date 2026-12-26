@@ -36,7 +36,7 @@ export function SettingsOrganizationIndex({
   return (
     <>
       <Card className={styles.indexCard}>
-        <nav aria-label={label}>
+        <nav aria-label={label} data-settings-org-index="">
           <ul className={styles.indexRows}>
             {sections.map(({ id, label, icon, href }) => (
               <li key={id}>

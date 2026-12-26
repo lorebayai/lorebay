@@ -1,6 +1,7 @@
 "use client";
 
 import { useTranslations } from "#translator";
+import type { Translate } from "@lorebay/ui/messages";
 import {
   useCallback,
   useEffect,
@@ -214,7 +215,7 @@ export function useJoinControl({
   webBase: string;
   flowOpen: boolean;
   check: ConnectCheck;
-  onReceipt: (message: string) => void;
+  onReceipt: (message: (t: Translate) => string) => void;
 }) {
   const t = useTranslations();
   const fallbackSpaceId = defaultJoinSpace(memberSpaces)?.id;
@@ -308,9 +309,10 @@ export function useJoinControl({
           setConnection("connected");
         }
       } else if (req.why === "check" && req.tool !== undefined) {
-        onReceipt(
-          t("web.agents.connectStatus.finishSigningIn", {
-            label: joinToolLabel(req.tool),
+        const tool = req.tool;
+        onReceipt((currentT) =>
+          currentT("web.agents.joinControl.notConnected", {
+            tool: joinToolLabel(tool, currentT),
           }),
         );
       }
@@ -519,7 +521,7 @@ export function useJoinControl({
   };
 
   const readError = failed
-    ? t("web.agents.connectStatus.readError", { brand: t("brand") })
+    ? t("web.agents.joinControl.readError", { brand: t("brand") })
     : undefined;
   const loading = busy && !answerReady;
   const target =
@@ -540,7 +542,8 @@ export function useJoinControl({
     targets,
     target,
     connected: connectedTool !== null,
-    connectedTool: connectedTool ? joinToolLabel(connectedTool) : undefined,
+    connectedToolCode: connectedTool ?? undefined,
+    connectedTool: connectedTool ? joinToolLabel(connectedTool, t) : undefined,
     plugin: offeredUnder(connectedTool),
     loading,
     error: readError,
@@ -557,6 +560,7 @@ export function useJoinControl({
       view,
       tools,
       tool: activeTool,
+      connectedToolCode: connectedTool ?? undefined,
       plugin: offeredUnder(shownTool ?? connectedTool),
       connection,
       ownServer,

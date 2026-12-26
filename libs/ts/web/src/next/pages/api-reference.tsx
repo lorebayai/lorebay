@@ -11,6 +11,7 @@ import { readReleasedSurfaces } from "../../server/discovery";
 import { projectOpenApiDocument } from "../../shell/api-reference/api-reference-projection";
 import { ApiReferenceView } from "../../shell/api-reference/api-reference-view";
 import { LinkNoticeView } from "../../shell/link-notice/link-notice-view";
+import { withAreas } from "../messages";
 import { noticeWayBack } from "./notice-namespace";
 
 export const generateMetadata = pageTitleMetadata("api_reference");
@@ -42,7 +43,7 @@ async function ApiReferenceContent({
     const detail =
       error instanceof WebApiError && error.detail
         ? error.detail
-        : t("web.shell.apiReference.errorDetail");
+        : t("web.apiReference.view.errorDetail");
     return (
       <ApiReferenceView
         state="error"
@@ -64,7 +65,7 @@ async function ApiReferenceContent({
   );
 }
 
-export default async function ApiReferencePage() {
+async function ApiReferencePage() {
   const [address, released] = await Promise.all([
     requestAddress(),
     readReleasedSurfaces(),
@@ -95,3 +96,5 @@ export default async function ApiReferencePage() {
     </Suspense>
   );
 }
+
+export default withAreas(["apiReference"], ApiReferencePage);
