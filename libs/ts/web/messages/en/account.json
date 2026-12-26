@@ -145,7 +145,14 @@
       "description": "Every other browser signed in to your account is signed out. Your tokens, CLI sign-ins and agents stay connected.",
       "setConfirm": "Set password",
       "keepCurrent": "Keep current sign-in",
-      "newPassword": "New password"
+      "newPassword": "New password",
+      "setDone": "Password set. Other browsers are signed out.",
+      "changedDone": "Password changed. Other browsers are signed out.",
+      "failed": "We couldn’t change your password. Try again.",
+      "unconfirmed": "We don’t know yet whether your password was saved. Submit the same password again in a moment.",
+      "checkInput": "Check your password and try again.",
+      "unavailable": "Password changes aren’t available on this web host.",
+      "rule": "Use at least 12 characters."
     },
     "fresh": {
       "title": "Sign in again",
@@ -310,7 +317,18 @@
       "pendingBothCurrent": "We sent links to <current></current> and <next></next>. Waiting for the new address.",
       "pendingBothNew": "We sent links to <current></current> and <next></next>. Waiting for the current address.",
       "pendingBoth": "We sent links to <current></current> and <next></next>. Waiting for both links.",
-      "pendingOne": "We sent a link to <next></next>. Your email changes once you confirm it."
+      "pendingOne": "We sent a link to <next></next>. Your email changes once you confirm it.",
+      "pendingUnknown": "Waiting to confirm <next></next>."
+    },
+    "saved": {
+      "name": "Name saved.",
+      "username": "Username saved.",
+      "zone": "Time zone saved.",
+      "email": "Saved.",
+      "emailLinksSent": "{count, plural, one {Confirmation link sent.} other {Confirmation links sent.}}",
+      "failed": "We couldn’t save your profile. Try again.",
+      "emailUnavailable": "Email changes aren’t available on this server.",
+      "viewerChanged": "Your signed-in account changed. Reload the page to continue."
     },
     "zoneOffer": {
       "title": "Update your time zone?",
@@ -349,10 +367,12 @@
       "usernameDescription": "Old links keep working, and nobody else can take the old username. Your {connections} keep working.",
       "emailDescriptionBoth": "A link goes to both addresses. Your email changes after both are confirmed.",
       "emailDescriptionOne": "A link goes to the new address to confirm.",
+      "emailDescriptionNeutral": "We’ll send a link to confirm the change. Your email stays the same until then.",
       "trySuggestion": "Try <value></value>",
       "saving": "Saving…",
       "sendLinks": "Send confirmation links",
       "sendLink": "Send confirmation link",
+      "sendConfirmation": "Send confirmation",
       "save": "Save",
       "cancel": "Cancel"
     },
