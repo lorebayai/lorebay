@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
 use tokio::time::timeout;
 
+use crate::agent_shell;
 use crate::helpers::{
     SECOND_USERNAME, Server, WAIT, assert_success, assert_write_retries, body, create, create_task,
     list_items, next_command, run_list_hint, space_path, task_context, terminal_answer,
@@ -316,8 +317,8 @@ async fn agent_disconnect_waits_for_person_in_agent_shell() {
     let space = create(&server, "Work").await;
     let scout = server.agent("Scout").await;
     server.agent("Claude Code").await;
-    let id = crate::agent_shell::find_agent_id(&server, "Claude Code").await;
-    let asking = crate::agent_shell::find_agent_id(&server, "Scout").await;
+    let id = agent_shell::find_agent_id(&server, "Claude Code").await;
+    let asking = agent_shell::find_agent_id(&server, "Scout").await;
     let browser = server.web_session(&server.username).await;
     let run = server
         .internal_json(
@@ -328,7 +329,7 @@ async fn agent_disconnect_waits_for_person_in_agent_shell() {
         )
         .await;
     let sign_in = run["sign_in"]["id"].as_str().unwrap();
-    let shell = crate::agent_shell::agent_shell(
+    let shell = agent_shell::agent_shell(
         &server,
         Some(&scout),
         (Some(&asking), Some(&space)),
@@ -340,7 +341,7 @@ async fn agent_disconnect_waits_for_person_in_agent_shell() {
         vec!["agent", "disconnect", &id, "--json"],
         vec!["agent", "disconnect-sign-in", sign_in, "--json"],
     ] {
-        let output = crate::agent_shell::run_shell(&server, &shell, &args).await;
+        let output = agent_shell::run_shell(&server, &shell, &args).await;
         assert_eq!(output.status.code(), Some(5), "{output:?}");
         let answer = body(&output);
         assert_eq!(answer["outcome"], "waiting");

@@ -14,8 +14,8 @@ use super::helpers::{
     AuthHarness, TestDatabase, cli_sign_in, resolve_agent, token, token_sid, with_database,
 };
 use super::named_agents::{
-    agent_org, connection, seed_joined_agent, seed_org_admin, share_connection, team_prompt,
-    verified,
+    agent_org, connection, seed_joined_agent, seed_org_admin, set_org_person_role, share_connection,
+    team_prompt, verified,
 };
 use super::tokens::token_caller;
 
@@ -241,7 +241,7 @@ async fn disconnect_agent_needs_manage_agents_at_ask_and_approval() -> Result<()
         let mut accounts = auth.clone();
         accounts.people_source = lorebay_auth::PeopleSource::Accounts;
         let path = format!("/namespaces/org-a/people/{}", person.person_id);
-        super::named_agents::set_org_person_role(&accounts, token(&bob)?, &path, "member").await?;
+        set_org_person_role(&accounts, token(&bob)?, &path, "member").await?;
         let error = ask(
             &auth,
             &agent,
@@ -257,7 +257,7 @@ async fn disconnect_agent_needs_manage_agents_at_ask_and_approval() -> Result<()
                 .code(),
             "access.role_not_allowed"
         );
-        super::named_agents::set_org_person_role(&accounts, token(&bob)?, &path, "admin").await?;
+        set_org_person_role(&accounts, token(&bob)?, &path, "admin").await?;
         let request = ask(
             &auth,
             &agent,
@@ -265,7 +265,7 @@ async fn disconnect_agent_needs_manage_agents_at_ask_and_approval() -> Result<()
             json!({"agent":id,"sponsor":"bob"}),
         )
         .await?;
-        super::named_agents::set_org_person_role(&accounts, token(&bob)?, &path, "member").await?;
+        set_org_person_role(&accounts, token(&bob)?, &path, "member").await?;
         let error = approve(&auth, &person, &request).await.unwrap_err();
         assert_eq!(
             error

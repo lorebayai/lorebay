@@ -51,7 +51,7 @@ async fn approve_request_disconnects_sign_in_when_agent_asked() {
     .await;
     let sign_in = sign_ins["items"][0]["id"].as_str().unwrap();
     // A tool carrying two agents can be disconnected without the only-sign-in refusal.
-    super::api_helpers::join_agent_in_space(
+    join_agent_in_space(
         &server,
         &person,
         &target,
@@ -302,7 +302,7 @@ async fn ask_approval_without_space_needs_agent_in_a_space() {
     )
     .await;
     create_space(&server, &person, "Team").await;
-    super::api_helpers::join_agent_in_space(
+    join_agent_in_space(
         &server,
         &person,
         &asker.tokens,
