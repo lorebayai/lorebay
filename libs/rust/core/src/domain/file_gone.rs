@@ -1,7 +1,7 @@
 use chrono::{DateTime, FixedOffset, Utc};
 use lorebay_http::ApiTime;
 use lorebay_messages::{Message, TimeStyle, Value, message, stored_unknown};
-use lorebay_storage::ErasureCause;
+use lorebay_storage::{ErasureCause, Scope, Tombstone};
 use serde_json::{Map, Value as JsonValue};
 
 use crate::messages;
@@ -15,6 +15,26 @@ pub(super) fn gone_code(cause: ErasureCause) -> &'static str {
         ErasureCause::Deletion => FILE_GONE_DELETED,
         ErasureCause::Erasure => FILE_GONE_ERASED,
         ErasureCause::Removal => FILE_GONE_REMOVED,
+    }
+}
+
+pub(super) fn pick_tombstone<'a>(
+    scopes: &[Scope],
+    tombstones: &'a [Tombstone],
+) -> Option<&'a Tombstone> {
+    scopes.iter().find_map(|scope| {
+        tombstones
+            .iter()
+            .filter(|tombstone| tombstone.scope == *scope)
+            .min_by_key(|tombstone| tombstone_rank(tombstone.cause))
+    })
+}
+
+pub(super) fn tombstone_rank(cause: ErasureCause) -> u8 {
+    match cause {
+        ErasureCause::Deletion => 0,
+        ErasureCause::Erasure => 1,
+        ErasureCause::Removal => 2,
     }
 }
 

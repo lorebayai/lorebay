@@ -4,7 +4,7 @@ import sys
 if sys.version_info < (3, 11):
     raise SystemExit(0)
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 import base64
 import copy
@@ -96,7 +96,16 @@ SESSION_START_NO_ANSWER_LINE = (
     "Lorebay could not be reached or refused the request, so your Rules, tasks and waiting requests are "
     "missing. Tell your person, work on, and call get_session_start over MCP to try again."
 )
-PAUSED_LINE = "Lorebay's plugin is paused in this chat, because more than one organization is connected."
+ORGANIZATIONS_FILE = "lorebay-organizations.json"
+# run.sh reads this name: it says a second organization is or was connected.
+SEVERAL_ORGANIZATIONS_MARKER = "lorebay-several-organizations"
+NEW_CHAT_SOURCES = frozenset({"startup", "clear"})
+SIGN_IN_TOOLS = frozenset({"authenticate", "complete_authentication"})
+NEW_CHAT_LINE = "Start a new chat to work in Lorebay."
+NO_SERVER_LINE = "No valid Lorebay MCP server is configured."
+SESSION_START_SIGNED_OUT_LINE = "Lorebay sign-in expired or unauthorized; call get_session_start over MCP."
+NO_SIGN_IN_TO_USE_LINE = "Copy the message from that organization's Agents page and paste it here."
+CHECK_FAILED_STATUS = 1
 CONTROL_RUN_RE = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]+")
 # Embeddings, overrides and isolates can reverse the text that follows them.
 TEXT_DIRECTION_RE = re.compile(r"[\u202a-\u202e\u2066-\u2069]")
@@ -108,6 +117,7 @@ STOP_REMINDER_CMD_RE = re.compile(r"^\s*[/$]lorebay:stop-reminder(?:\s+(.*?))?\s
 CHOOSE_CMD_RE = re.compile(r"^\s*[/$]lorebay:choose(?:\s+(.*?))?\s*$", re.IGNORECASE)
 CLEAR_CHOICE_CMD_RE = re.compile(r"^\s*[/$]lorebay:clear-choice(?:\s+(.*?))?\s*$", re.IGNORECASE)
 STATUS_CMD_RE = re.compile(r"^\s*[/$]lorebay:status(?:\s+(.*?))?\s*$", re.IGNORECASE)
+USE_CMD_RE = re.compile(r"^\s*[/$]lorebay:use(?:\s+(.*?))?\s*$", re.IGNORECASE)
 # Any line, or after an editor's note of its open file: a prompt this misses reaches the model with its code.
 UNATTENDED_RUN_CMD_RE = re.compile(
     r"(?:^|</ide_\w+>)\s*[/$]lorebay:unattended-run(.*)", re.IGNORECASE | re.DOTALL | re.MULTILINE
@@ -251,30 +261,23 @@ def _valid_mcp_url(raw_url: Any) -> str | None:
     return url if url and is_allowed_url(url) and extract_namespace(url) else None
 
 
-def read_json(path: Path) -> dict[str, Any]:
+def read_json(path: Path, *, strict: bool = False) -> dict[str, Any]:
+    """`strict` raises for a file that is there and can't be read, which otherwise reads as empty."""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
+        if not isinstance(data, dict):
+            raise ValueError(f"{path} holds no object")
+        return data
+    except FileNotFoundError:
+        return {}
     except (OSError, ValueError):
+        if strict:
+            raise
         return {}
 
 
 def _replace_json_file(path: Path, data: dict[str, Any]) -> None:
-    tmp_fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
-    try:
-        os.chmod(tmp_name, 0o600)
-        with os.fdopen(tmp_fd, "w", encoding="utf-8") as handle:
-            json.dump(data, handle, indent=2)
-            handle.write("\n")
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(tmp_name, path)
-    except Exception:
-        try:
-            os.unlink(tmp_name)
-        except OSError:
-            pass
-        raise
+    _write_atomic_bytes(path, (json.dumps(data, indent=2) + "\n").encode("utf-8"), 0o600)
 
 
 def update_json_file(path: Path, mutator: Callable[[dict[str, Any]], dict[str, Any]]) -> dict[str, Any]:
@@ -308,11 +311,11 @@ def codex_home() -> Path:
     return Path(raw) if raw else Path.home() / ".codex"
 
 
-def _claude_connections() -> dict[str, list[str]]:
+def _claude_connections(*, strict: bool = False) -> dict[str, list[str]]:
     """The names of the user's `lorebay-…` connections by address; a project's entries don't count."""
     folder = os.environ.get("CLAUDE_CONFIG_DIR", "").strip()
     # Claude Code keeps this file beside `~/.claude`, not in it, unless CLAUDE_CONFIG_DIR names a folder.
-    servers = read_json((Path(folder) if folder else Path.home()) / ".claude.json").get("mcpServers")
+    servers = read_json((Path(folder) if folder else Path.home()) / ".claude.json", strict=strict).get("mcpServers")
     found: dict[str, list[str]] = {}
     for name, entry in servers.items() if isinstance(servers, dict) else ():
         url = _valid_mcp_url(entry.get("url")) if isinstance(entry, dict) else None
@@ -321,18 +324,20 @@ def _claude_connections() -> dict[str, list[str]]:
     return found
 
 
-def _read_codex_config() -> dict[str, Any]:
-    path = codex_home() / "config.toml"
+def _read_codex_config(*, strict: bool = False) -> dict[str, Any]:
     try:
-        with path.open("rb") as handle:
-            data = tomllib.load(handle)
-        return data if isinstance(data, dict) else {}
-    except (OSError, tomllib.TOMLDecodeError):
+        with (codex_home() / "config.toml").open("rb") as handle:
+            return tomllib.load(handle)
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError):
+        if strict:
+            raise
         return {}
 
 
-def _read_codex_mcp_url() -> str | None:
-    servers = _read_codex_config().get("mcp_servers")
+def _read_codex_mcp_url(*, strict: bool = False) -> str | None:
+    servers = _read_codex_config(strict=strict).get("mcp_servers")
     if not isinstance(servers, dict):
         return None
     lorebay = servers.get("lorebay")
@@ -420,23 +425,259 @@ def _read_antigravity_mcp_url() -> str | None:
     return _valid_mcp_url(lorebay.get("serverUrl") or lorebay.get("url"))
 
 
-def read_connections(harness: str) -> dict[str, list[str]]:
-    """Connection names by address; two addresses are two organizations."""
+def read_connections(harness: str, *, strict: bool = False) -> dict[str, list[str]]:
+    """Connection names by address."""
     if harness == "claude":
-        return _claude_connections()
-    url = _read_antigravity_mcp_url() if harness == "antigravity" else _read_codex_mcp_url()
+        return _claude_connections(strict=strict)
+    url = _read_antigravity_mcp_url() if harness == "antigravity" else _read_codex_mcp_url(strict=strict)
     return {url: ["lorebay"]} if url else {}
 
 
-def read_connection(harness: str) -> tuple[str, list[str]] | None:
-    """The one organization the hooks act for: none without a connection, or with several."""
-    connections = read_connections(harness)
-    return next(iter(connections.items())) if len(connections) == 1 else None
+def _organization_id(url: Any) -> str | None:
+    url = _normalize_url(url)
+    namespace = extract_namespace(url) if url else None
+    return namespace.id if namespace else None
 
 
-def read_mcp_url(harness: str) -> str | None:
-    connection = read_connection(harness)
-    return connection[0] if connection else None
+def _same_organization(first: Any, second: Any) -> bool:
+    found = _organization_id(first)
+    return found is not None and found == _organization_id(second)
+
+
+def _slug(url: str) -> str:
+    namespace = extract_namespace(url)
+    return namespace.slug if namespace else ""
+
+
+Organizations = dict[str, dict[str, list[str]]]
+
+
+def _organizations(connections: dict[str, list[str]]) -> Organizations:
+    """Connections by the organization ID in their address: two with one ID are one organization."""
+    found: Organizations = {}
+    for url, names in connections.items():
+        found.setdefault(_organization_id(url) or "", {})[url] = names
+    return found
+
+
+def _organization_slug(addresses: dict[str, list[str]]) -> str:
+    return _slug(next(iter(addresses)))
+
+
+def _tool_folder(harness: str) -> Path:
+    return claude_config_dir() if harness == "claude" else codex_home()
+
+
+def _id_list(value: Any) -> list[str]:
+    return [item for item in value if isinstance(item, str)] if isinstance(value, list) else []
+
+
+def _current_of(saved: dict[str, Any]) -> tuple[str, str] | None:
+    current = saved.get("current")
+    if not isinstance(current, dict) or not (found := _nonempty_str(current.get("id"))):
+        return None
+    return found, _nonempty_str(current.get("slug")) or found
+
+
+def _update_organizations(
+    harness: str,
+    organizations: Organizations,
+    change: Callable[[dict[str, Any]], None] | None = None,
+) -> None:
+    """Every hook's part of the saved organizations: each ID ever connected, and no sign-in of a removed one."""
+    folder = _tool_folder(harness)
+    path = folder / ORGANIZATIONS_FILE
+
+    def mutate(doc: dict[str, Any]) -> dict[str, Any]:
+        ever = _id_list(doc.get("ever"))
+        ever += [found for found in organizations if found not in ever]
+        updated = {
+            "current": doc.get("current"),
+            "signed_in": [found for found in _id_list(doc.get("signed_in")) if found in organizations],
+            "ever": ever,
+        }
+        if change:
+            change(updated)
+        # Before the save: run.sh refuses a failed check by this file alone.
+        if len(ever) > 1:
+            (folder / SEVERAL_ORGANIZATIONS_MARKER).touch()
+        return updated
+
+    if organizations or path.exists():
+        update_json_file(path, mutate)
+
+
+def _several_ever(harness: str) -> bool:
+    return (_tool_folder(harness) / SEVERAL_ORGANIZATIONS_MARKER).exists()
+
+
+def _signed_in(harness: str, organizations: Organizations) -> list[str]:
+    return [
+        found
+        for found, addresses in organizations.items()
+        if any(_read_sign_in(harness, url, _extract_token_from_entry) for url in addresses)
+    ]
+
+
+class Chat(NamedTuple):
+    """The organization a chat works in: its address and connection names, or why it has none."""
+
+    url: str = ""
+    names: tuple[str, ...] = ()
+    refusal: str = ""
+    organizations: Organizations = {}
+    # The current organization a new chat found removed.
+    removed: str = ""
+
+
+def _chat_in(organizations: Organizations, found: str, address: str | None = None, removed: str = "") -> Chat:
+    addresses = organizations[found]
+    url = address if address in addresses else next(iter(addresses))
+    names = [name for held in sorted(addresses, key=lambda held: held != url) for name in addresses[held]]
+    return Chat(url, tuple(names), "", organizations, removed)
+
+
+def _other_organization_line(chat_slug: str, other_slug: str) -> str:
+    return (
+        f"This chat works in {chat_slug}. For {other_slug}, "
+        f"your person says 'use {other_slug} next time' and starts a new chat."
+    )
+
+
+def _no_organization_line(organizations: Organizations, removed: str) -> str:
+    if len(organizations) < 2:
+        return NEW_CHAT_LINE
+    slugs = [_organization_slug(addresses) for addresses in organizations.values()]
+    opening = f"{removed} is no longer connected. " if removed else ""
+    return (
+        f"{opening}Several organizations are connected: {', '.join(slugs)}. Ask your person which one to use, "
+        f"have them say 'use {slugs[0]} next time', naming it, then start a new chat."
+    )
+
+
+def _write_chat_record(sessions_path: Path, session_id: str, fields: dict[str, Any]) -> None:
+    def mutate(doc: dict[str, Any]) -> dict[str, Any]:
+        current = doc.get("sessions") if isinstance(doc.get("sessions"), dict) else {}
+        entry = current.get(session_id) if isinstance(current.get(session_id), dict) else {}
+        updated = {key: value for key, value in {**entry, **fields}.items() if value is not None}
+        if updated == entry:
+            return doc
+        current[session_id] = {**updated, "updated_at": time.time()}
+        return _sessions_doc(doc, current)
+
+    update_json_file(sessions_path, mutate)
+
+
+def _choose_for_new_chat(harness: str, organizations: Organizations) -> Chat:
+    """The order a new Claude Code chat takes its organization in."""
+    signed = _signed_in(harness, organizations)
+    chosen: list[str | None] = [None]
+    removed: list[str] = [""]
+
+    def change(doc: dict[str, Any]) -> None:
+        # Decided under the file's lock, so two chats starting together agree.
+        current = _current_of(doc)
+        fresh = [found for found in signed if found not in doc["signed_in"]]
+        if len(fresh) == 1:
+            chosen[0] = fresh[0]
+        elif current and current[0] in organizations:
+            chosen[0] = current[0]
+        else:
+            removed[0] = current[1] if current else ""
+            chosen[0] = next(iter(organizations)) if len(organizations) == 1 else None
+        doc["current"] = (
+            {"id": chosen[0], "slug": _organization_slug(organizations[chosen[0]])} if chosen[0] else None
+        )
+        doc["signed_in"] += [found for found in signed if found not in doc["signed_in"]]
+
+    _update_organizations(harness, organizations, change)
+    if chosen[0]:
+        return _chat_in(organizations, chosen[0], removed=removed[0])
+    return Chat("", (), _no_organization_line(organizations, removed[0]), organizations, removed[0])
+
+
+def _keep_first_organization(harness: str, organizations: Organizations) -> None:
+    if len(organizations) != 1 or (_tool_folder(harness) / ORGANIZATIONS_FILE).exists():
+        return
+    found, addresses = next(iter(organizations.items()))
+    signed = _signed_in(harness, organizations)
+
+    def change(doc: dict[str, Any]) -> None:
+        doc["current"] = {"id": found, "slug": _organization_slug(addresses)}
+        doc["signed_in"] = signed
+
+    _update_organizations(harness, organizations, change)
+
+
+def chat_organization(
+    harness: str,
+    session_id: str | None,
+    source: str | None = None,
+    *,
+    strict: bool = False,
+    read_only: bool = False,
+) -> Chat:
+    """The one place that says which organization a chat works in. `source` is SessionStart's."""
+    if harness == "antigravity":
+        connections = read_connections(harness)
+        organizations = _organizations(connections)
+        url = _read_antigravity_mcp_url()
+        return Chat(url, tuple(connections[url]), "", organizations) if url else Chat()
+    # Strict: an unreadable config taken for no connection would forget each sign-in.
+    organizations = _organizations(read_connections(harness, strict=True))
+    if strict:
+        read_json(_tool_folder(harness) / ORGANIZATIONS_FILE, strict=True)
+    sessions_path = state_paths(harness)["sessions"]
+    sessions = read_json(sessions_path, strict=strict).get("sessions")
+    entry = sessions.get(session_id) if isinstance(sessions, dict) and session_id else None
+    new = source in NEW_CHAT_SOURCES
+    if not read_only:
+        if not new:
+            _keep_first_organization(harness, organizations)
+        _update_organizations(harness, organizations)
+    if not organizations:
+        return Chat()
+
+    if new:
+        if harness == "claude":
+            chat = _choose_for_new_chat(harness, organizations)
+        else:
+            chat = _chat_in(organizations, next(iter(organizations)))
+        if session_id:
+            record = {"server": chat.url, "removed": chat.removed if not chat.url else None, "moved": None}
+            _write_chat_record(sessions_path, session_id, record)
+        return chat
+
+    if not isinstance(entry, dict) or not isinstance(entry.get("server"), str):
+        if _several_ever(harness):
+            return Chat("", (), NEW_CHAT_LINE, organizations)
+        chat = _chat_in(organizations, next(iter(organizations)))
+        if session_id and not read_only:
+            _write_chat_record(sessions_path, session_id, {"server": chat.url})
+        return chat
+
+    address = _normalize_url(entry["server"])
+    found = _organization_id(address)
+    if not address or not found:
+        removed = _nonempty_str(entry.get("removed")) or ""
+        return Chat("", (), _no_organization_line(organizations, removed), organizations)
+    if harness == "claude":
+        if found in organizations:
+            return _chat_in(organizations, found, address)
+        refusal = f"This chat worked in {_slug(address)}, which is no longer connected. Start a new chat."
+        return Chat("", (), refusal, organizations)
+
+    # Codex keeps an open chat on the connection it started with; a resume reconnects to the config's.
+    moved = entry.get("moved") is True
+    if source == "resume":
+        moved = found not in organizations
+        _write_chat_record(sessions_path, session_id or "", {"moved": True if moved else None})
+    if moved:
+        pointed = _organization_slug(next(iter(organizations.values())))
+        return Chat("", (), _other_organization_line(_slug(address), pointed), organizations)
+    if found in organizations:
+        return _chat_in(organizations, found)
+    return Chat(address, ("lorebay",), "", organizations)
 
 
 def _is_tool_of(tool_name: str, names: list[str]) -> bool:
@@ -573,19 +814,23 @@ def read_access_token(harness: str, mcp_url: str) -> str | None:
 
 
 def _read_sign_in(harness: str, mcp_url: str, extract: Callable[[dict[str, Any]], str | None]) -> str | None:
-    """One value of the sign-in Claude Code or Codex holds for its connection."""
-    # Only the one organization's sign-in: a second one stops running shells too.
-    connection = read_connection(harness)
-    if not connection or connection[0] != mcp_url:
+    """One value of the sign-in Claude Code or Codex holds for a connection at this address."""
+    # Codex holds a sign-in for each address `lorebay` has had, so the config needn't point at this one.
+    names = _claude_connections().get(mcp_url) if harness == "claude" else ["lorebay"]
+    if not names:
         return None
-    names = connection[1]
-    cred_path = (claude_config_dir() if harness == "claude" else codex_home()) / ".credentials.json"
-    if cred_path.is_file():
-        value = _find_in_store(read_json(cred_path), harness, mcp_url, names, extract)
-        if value:
+    for store in _sign_in_stores(harness):
+        if value := _find_in_store(store, harness, mcp_url, names, extract):
             return value
+    return None
+
+
+def _sign_in_stores(harness: str) -> Iterator[dict[str, Any]]:
+    cred_path = _tool_folder(harness) / ".credentials.json"
+    if cred_path.is_file():
+        yield read_json(cred_path)
     if sys.platform != "darwin":
-        return None
+        return
     if harness == "claude":
         cfg = os.path.realpath(claude_config_dir())
         default_cfg = os.path.realpath(Path.home() / ".claude")
@@ -596,10 +841,24 @@ def _read_sign_in(harness: str, mcp_url: str, extract: Callable[[dict[str, Any]]
         )
     else:
         if _read_codex_config().get("mcp_oauth_credentials_store") == "file":
-            return None
+            return
         service = "Codex MCP Credentials"
-    store = _read_mac_keychain_json(service)
-    return _find_in_store(store, harness, mcp_url, names, extract) if store else None
+    if store := _read_mac_keychain_json(service):
+        yield store
+
+
+def _codex_sign_in_addresses() -> list[str]:
+    """The addresses Codex holds a `lorebay` sign-in for."""
+    found: list[str] = []
+    for store in _sign_in_stores("codex"):
+        for entry in store.values():
+            if not isinstance(entry, dict) or entry.get("server_name") != "lorebay":
+                continue
+            addresses = (entry.get(field) for field in ("serverUrl", "server_url", "url"))
+            url = _valid_mcp_url(next((address for address in addresses if address), None))
+            if url and url not in found and _extract_token_from_entry(entry):
+                found.append(url)
+    return found
 
 
 def build_ssl_context() -> ssl.SSLContext:
@@ -858,22 +1117,38 @@ def resolve_saved_choice_entry(
         saved_folders = {
             k: v
             for k, v in folders.items()
-            if isinstance(v, dict) and _normalize_url(v.get("server")) and _has_choice_fields(v)
+            if isinstance(v, dict) and _same_organization(v.get("server"), mcp_url) and _has_choice_fields(v)
         }
         matched = longest_folder_match(saved_folders, real_cwd, min_root=worktree_root, require_choice=True)
         if matched is not None:
-            key, entry = matched
-            return ("folders", key, entry) if _normalize_url(entry.get("server")) == mcp_url else None
+            return ("folders", *matched)
     repos = choices.get("repositories")
     if repo_root and isinstance(repos, dict):
         found = _find_repo_entry(repos, repo_root)
         if (
             found is not None
             and _has_choice_fields(found[1])
-            and _normalize_url(found[1].get("server")) == mcp_url
+            and _same_organization(found[1].get("server"), mcp_url)
         ):
             return ("repositories", found[0], found[1])
     return None
+
+
+def _other_organization_choice(entry: Any, mcp_url: str) -> str:
+    """The slug of the organization a saved choice belongs to, where that isn't this address's."""
+    if not isinstance(entry, dict) or not _has_choice_fields(entry):
+        return ""
+    found = _organization_id(entry.get("server"))
+    if not found or found == _organization_id(mcp_url):
+        return ""
+    return _slug(_normalize_url(entry.get("server")) or "")
+
+
+def _kept_choice_line(slug: str, choices_path: Path) -> str:
+    return (
+        f"This folder's saved choice belongs to {slug}, so this chat leaves it as it is. "
+        f"To change it, edit {_format_display_path(str(choices_path))}."
+    )
 
 
 def _snapshot_of(entry: dict[str, Any]) -> dict[str, Any]:
@@ -968,7 +1243,7 @@ def _take_session_agent(paths: dict[str, Path], session_id: str, mcp_url: str) -
         taken.clear()
         current = doc.get("sessions") if isinstance(doc.get("sessions"), dict) else {}
         entry = current.get(session_id)
-        if not isinstance(entry, dict) or _normalize_url(entry.get("server")) != mcp_url:
+        if not isinstance(entry, dict) or not _same_organization(entry.get("server"), mcp_url):
             return doc
         unbound = {k: v for k, v in entry.items() if k != "agent_id" and k not in AGENT_SCOPED_FIELDS}
         if unbound == entry:
@@ -1147,14 +1422,12 @@ def _emit_hook_context(event_name: str, text: str) -> int:
 
 def _session_hook_context(payload: dict[str, Any]) -> tuple[str, str, McpNamespace, str] | None:
     harness = detect_harness()
-    if not harness:
-        return None
-    mcp_url = read_mcp_url(harness)
-    if not mcp_url or not is_allowed_url(mcp_url):
-        return None
-    target = extract_namespace(mcp_url)
     session_id = _nonempty_str(payload.get("session_id") or payload.get("thread_id"))
-    if not target or not session_id:
+    if not harness or not session_id:
+        return None
+    mcp_url = chat_organization(harness, session_id).url
+    target = extract_namespace(mcp_url) if mcp_url else None
+    if not target:
         return None
     return harness, mcp_url, target, session_id
 
@@ -1433,6 +1706,7 @@ def _render_session_start_output(
     data: dict[str, Any],
     namespace: str,
     harness: str,
+    notes: list[str],
     *,
     plugin_offer: str | None = None,
 ) -> str:
@@ -1440,7 +1714,7 @@ def _render_session_start_output(
     named = isinstance(spaces, list) and all(isinstance(item, dict) and _nonempty_str(item.get("name")) for item in spaces)
     readable = [item for item in rules if isinstance(item, dict) and _nonempty_str(item.get("content"))] if isinstance(rules, list) else []
     sections = [
-        f"Lorebay session_id: {session_id}",
+        "\n".join([f"Lorebay session_id: {session_id}", *notes]),
         f"- {notice}" if (notice := _nonempty_str(data.get("notice"))) else "",
         plugin_offer or "",
         _safe_text(_render_part1_agent, data, namespace, harness),
@@ -1461,21 +1735,17 @@ def _format_session_start(
     data: dict[str, Any],
     namespace: str,
     harness: str,
+    notes: list[str],
     *,
     plugin_offer: str | None = None,
 ) -> str:
     codex_cap = CODEX_SESSION_START_TOKEN_CAP * CODEX_APPROX_BYTES_PER_TOKEN
     cap = codex_cap if harness == "codex" else CLAUDE_SESSION_START_UTF16_CAP
     data = _clean_response(data)
-    rendered = _render_session_start_output(session_id, data, namespace, harness, plugin_offer=plugin_offer)
+    rendered = _render_session_start_output(session_id, data, namespace, harness, notes, plugin_offer=plugin_offer)
     if _session_start_units(rendered, harness) > cap and data.get("personal_context"):
-        rendered = _render_session_start_output(
-            session_id,
-            {**data, "personal_context": None},
-            namespace,
-            harness,
-            plugin_offer=plugin_offer,
-        )
+        without = {**data, "personal_context": None}
+        rendered = _render_session_start_output(session_id, without, namespace, harness, notes, plugin_offer=plugin_offer)
     if _session_start_units(rendered, harness) > cap:
         first, _, rest = rendered.partition("\n")
         rendered = f"{first}\n{SESSION_START_TOO_LONG_LINE}\n{rest}"
@@ -1499,15 +1769,22 @@ def _agent_shell_pointer(tool: str, harness: str, env: list[str], mcp_url: str, 
     }
 
 
+def _hook_env(harness: str) -> list[str]:
+    """What a command a hook hands on needs to find the same configuration and state."""
+    if harness == "claude":
+        return [f"{name}={os.environ.get(name, '')}" for name in ("CLAUDE_CONFIG_DIR", "CLAUDE_PLUGIN_DATA")]
+    if harness == "codex":
+        codex = os.environ.get("CODEX_HOME", "").strip()
+        return [f"CODEX_HOME={os.path.abspath(codex) if codex else ''}"]
+    # agy's shells don't get the variable its hooks find their data by.
+    return [f"PLUGIN_DATA={_antigravity_plugin_data()}"]
+
+
 def _write_agent_shell_pointer(mcp_url: str, session_id: str) -> None:
     env_file = _nonempty_str(os.environ.get("CLAUDE_ENV_FILE"))
     if not env_file:
         return
-    env = [
-        f"CLAUDE_CONFIG_DIR={os.environ.get('CLAUDE_CONFIG_DIR', '')}",
-        f"CLAUDE_PLUGIN_DATA={os.environ.get('CLAUDE_PLUGIN_DATA', '')}",
-    ]
-    pointer = _agent_shell_pointer("claude-code", "claude", env, mcp_url, session_id)
+    pointer = _agent_shell_pointer("claude-code", "claude", _hook_env("claude"), mcp_url, session_id)
     line = f"export LOREBAY_AGENT_SHELL={shlex.quote(json.dumps(pointer, separators=(',', ':')))}"
     try:
         with open(env_file, "a+b") as handle:
@@ -1542,13 +1819,7 @@ def _write_agent_shell_file(harness: str, mcp_url: str, session_id: str) -> None
             os.fchmod(fd, 0o700)
         finally:
             os.close(fd)
-        if harness == "codex":
-            codex = os.environ.get("CODEX_HOME", "").strip()
-            env = [f"CODEX_HOME={os.path.abspath(codex) if codex else ''}"]
-        else:
-            # agy's shells don't get the variable its hooks find their data by.
-            env = [f"PLUGIN_DATA={_antigravity_plugin_data()}"]
-        pointer = _agent_shell_pointer(harness, harness, env, mcp_url, session_id)
+        pointer = _agent_shell_pointer(harness, harness, _hook_env(harness), mcp_url, session_id)
         _replace_json_file(shells / f"{session_id}.json", pointer)
     except (OSError, ValueError):
         return
@@ -1572,11 +1843,13 @@ def handle_agent_sign_in(harness: str, server: str, session_id: str) -> int:
     mcp_url = _normalize_url(server)
     if not mcp_url:
         return 0
-    token = read_access_token(harness, mcp_url)
+    # A shell gets a sign-in only of the organization its chat works in.
+    chat = chat_organization(harness, session_id, read_only=True)
+    token = read_access_token(harness, chat.url) if _same_organization(chat.url, mcp_url) else None
     sessions_doc = read_json(state_paths(harness)["sessions"])
     sessions = sessions_doc.get("sessions") if isinstance(sessions_doc.get("sessions"), dict) else {}
     entry = sessions.get(session_id) if isinstance(sessions.get(session_id), dict) else None
-    if entry is not None and _normalize_url(entry.get("server")) == mcp_url:
+    if entry is not None and _same_organization(entry.get("server"), mcp_url):
         agent_id = _nonempty_str(entry.get("agent_id"))
         space = _nonempty_str(entry.get("space_id"))
     else:
@@ -1593,39 +1866,56 @@ def handle_agent_sign_in(harness: str, server: str, session_id: str) -> int:
     return 0
 
 
-def _emit_no_answer(session_id: str) -> int:
-    return _emit_hook_context("SessionStart", f"Lorebay session_id: {session_id}\n{SESSION_START_NO_ANSWER_LINE}")
+def _use_command_line(harness: str, session_id: str, chat: Chat) -> str:
+    """The command that chooses the organization of new chats, where there is another to choose."""
+    if harness == "antigravity" or not (
+        _several_ever(harness)
+        or harness == "codex"
+        and any(_organization_id(url) not in chat.organizations for url in _codex_sign_in_addresses())
+    ):
+        return ""
+    run = str(Path(__file__).resolve().parent / "run.sh")
+    command = shlex.join(["env", *_hook_env(harness), run, "use", harness, session_id])
+    return f"To choose the organization of new chats, run: `{command}` with its name."
 
 
-def _paused_chat(payload: dict[str, Any]) -> tuple[str, str] | None:
-    harness = detect_harness()
-    session_id = _nonempty_str(payload.get("session_id") or payload.get("thread_id"))
-    if not harness or not session_id or len(read_connections(harness)) < 2:
-        return None
-    return harness, session_id
+def _new_chat_line(chat: Chat) -> str:
+    """What a new Claude Code chat tells its person about the organization it took."""
+    if chat.removed:
+        return f"{chat.removed} is no longer connected. This chat uses {_slug(chat.url)}."
+    others = [
+        f"{_organization_slug(addresses)} ({next(iter(addresses.values()))[0]})"
+        for found, addresses in chat.organizations.items()
+        if found != _organization_id(chat.url)
+    ]
+    if not others:
+        return ""
+    return (
+        f"This chat works in {_slug(chat.url)} ({chat.names[0]}). Say so once, in one short sentence. "
+        f"Also connected: {', '.join(others)}."
+    )
 
 
-def _say_paused_once(event_name: str, harness: str, session_id: str) -> int:
-    first: list[bool] = []
-
-    def mutate(doc: dict[str, Any]) -> dict[str, Any]:
-        first.clear()
-        sessions = doc.get("sessions") if isinstance(doc.get("sessions"), dict) else {}
-        entry = sessions.get(session_id) if isinstance(sessions.get(session_id), dict) else {}
-        if entry.get("paused_said"):
-            return doc
-        first.append(True)
-        sessions[session_id] = {**entry, "paused_said": True, "updated_at": time.time()}
-        return _sessions_doc(doc, sessions)
-
-    update_json_file(state_paths(harness)["sessions"], mutate)
-    if not first:
-        return 0
-    return _emit_hook_context(event_name, f'Tell your person once, in one sentence: "{PAUSED_LINE}"')
-
-
-def _no_server_line(harness: str) -> str:
-    return PAUSED_LINE if len(read_connections(harness)) > 1 else "No valid Lorebay MCP server is configured."
+def _unauthorized_line(harness: str, chat: Chat, body: dict[str, Any] | None, otherwise: str) -> str:
+    """The words for a 401: an ended sign-in gives the server's reason, and nothing switches by itself."""
+    ended = isinstance(body, dict) and body.get("code") == "agent_sign_in.ended"
+    words = _problem_detail(401, body) if ended else otherwise
+    # Codex has one connection, so it never has another organization connected.
+    others = [
+        _organization_slug(addresses)
+        for found, addresses in chat.organizations.items()
+        if harness == "claude" and found != _organization_id(chat.url)
+    ]
+    if not others:
+        return words
+    if len(others) == 1:
+        still = f"{others[0]} is still connected. To use it, your person says 'use {others[0]} next time'"
+    else:
+        still = (
+            f"{_and_list(others)} are still connected. To use one, your person says "
+            f"'use {others[0]} next time', naming it,"
+        )
+    return f"{words} {'' if ended else 'If the sign-in fails, '}{still} and starts a new chat."
 
 
 def _write_shell_pointer(harness: str, mcp_url: str, session_id: str) -> None:
@@ -1636,30 +1926,44 @@ def _write_shell_pointer(harness: str, mcp_url: str, session_id: str) -> None:
 
 
 def handle_session_start(payload: dict[str, Any], *, at_prompt: bool = False) -> int:
-    ctx = _session_hook_context(payload)
-    if ctx is None:
-        harness = detect_harness()
-        session_id = _nonempty_str(payload.get("session_id") or payload.get("thread_id"))
-        if harness and session_id:
-            # An empty server makes `lorebay` refuse; with no pointer it would run on the person's own sign-in.
-            _write_shell_pointer(harness, "", session_id)
-        paused = _paused_chat(payload)
-        return _say_paused_once("SessionStart", *paused) if paused else 0
-    harness, mcp_url, target, session_id = ctx
-    _write_shell_pointer(harness, mcp_url, session_id)
+    harness = detect_harness()
+    session_id = _nonempty_str(payload.get("session_id") or payload.get("thread_id"))
+    if not harness or not session_id:
+        return 0
+    source = payload.get("source") if isinstance(payload.get("source"), str) else "startup"
+    paths = state_paths(harness)
+    # Read before the organization is resolved, which records a chat that has none.
+    sessions_doc = read_json(paths["sessions"])
+    sessions = sessions_doc.get("sessions") if isinstance(sessions_doc.get("sessions"), dict) else {}
+    existing = sessions.get(session_id) if isinstance(sessions.get(session_id), dict) else None
+    chat = Chat()
+    try:
+        chat = chat_organization(harness, session_id, source)
+    finally:
+        # An empty server makes `lorebay` refuse; with no pointer it would run on the person's own sign-in.
+        _write_shell_pointer(harness, chat.url, session_id)
+    notes = [_new_chat_line(chat)] if harness == "claude" and source in NEW_CHAT_SOURCES and chat.url else []
+    notes = [note for note in (*notes, _use_command_line(harness, session_id, chat)) if note]
+
+    def say(text: str) -> int:
+        return _emit_hook_context("SessionStart", "\n".join([f"Lorebay session_id: {session_id}", *notes, text]))
+
+    mcp_url = chat.url
+    target = extract_namespace(mcp_url) if mcp_url else None
+    if not target:
+        # A chat that was never recorded, and can't be now, gets no briefing and no sentence.
+        recorded = existing is not None and isinstance(existing.get("server"), str)
+        if not chat.refusal or (not recorded and source not in NEW_CHAT_SOURCES):
+            return 0
+        lines = [f"Lorebay session_id: {session_id}", chat.refusal, *notes]
+        return _emit_hook_context("SessionStart", "\n".join(lines))
     # A conversation with no folder keeps its choice to itself: choices.json is neither read nor written.
     no_folder = payload.get("no_folder") is True
     raw_cwd = payload.get("cwd")
     real_cwd = os.path.realpath(raw_cwd if isinstance(raw_cwd, str) and raw_cwd else os.getcwd())
-    source = payload.get("source") if isinstance(payload.get("source"), str) else "startup"
-    paths = state_paths(harness)
-
     deadline = _PROCESS_START + REQUEST_DEADLINE_SECONDS
-    # Resolve session binding before network checks so PostToolUse always has start_cwd.
+    # Read again: the organization's record is in the file now.
     sessions_doc = read_json(paths["sessions"])
-    sessions = sessions_doc.get("sessions") if isinstance(sessions_doc.get("sessions"), dict) else {}
-    existing = sessions.get(session_id) if isinstance(sessions.get(session_id), dict) else None
-
     found: tuple[str, str, dict[str, Any]] | None = None
     manually_edited = False
     agent_needs_resolve = False
@@ -1668,7 +1972,14 @@ def handle_session_start(payload: dict[str, Any], *, at_prompt: bool = False) ->
     startup_snap: dict[str, Any] | None = None
     repo_root: str | None = None
 
-    if source in {"resume", "compact"} and existing and _normalize_url(existing.get("server")) == mcp_url:
+    # Resolve session binding before network checks so PostToolUse always has start_cwd.
+    # A record of the organization alone was never started, so its chat still takes the folder's choice.
+    if (
+        source in {"resume", "compact"}
+        and existing
+        and existing.keys() - {"server", "removed", "moved", "updated_at"}
+        and _same_organization(existing.get("server"), mcp_url)
+    ):
         raw_start = existing.get("start_cwd")
         start_cwd = os.path.realpath(raw_start) if isinstance(raw_start, str) and raw_start.strip() else real_cwd
         agent_id = _nonempty_str(existing.get("agent_id"))
@@ -1733,7 +2044,7 @@ def handle_session_start(payload: dict[str, Any], *, at_prompt: bool = False) ->
         update_json_file(paths["sessions"], init_session)
 
     if _circuit_open(paths["circuit"], mcp_url):
-        return _emit_no_answer(session_id)
+        return say(SESSION_START_NO_ANSWER_LINE)
 
     token = read_access_token(harness, mcp_url)
     if not token:
@@ -1748,7 +2059,7 @@ def handle_session_start(payload: dict[str, Any], *, at_prompt: bool = False) ->
             if harness == "codex" and not uses_codex_file
             else "Call get_session_start over MCP to sign in or start your Lorebay session."
         )
-        return _emit_hook_context("SessionStart", f"Lorebay session_id: {session_id}\n{note}")
+        return say(note)
 
     if agent_needs_resolve and agent_spec:
         check_params = {"check": "true", "agent_id": agent_spec}
@@ -1763,20 +2074,14 @@ def handle_session_start(payload: dict[str, Any], *, at_prompt: bool = False) ->
             ),
         )
         if check_resp is None:
-            return _emit_no_answer(session_id)
+            return say(SESSION_START_NO_ANSWER_LINE)
         check_status, check_body = check_resp
         if check_status == 401:
-            return _emit_hook_context(
-                "SessionStart",
-                f"Lorebay session_id: {session_id}\nLorebay sign-in expired or unauthorized; call get_session_start over MCP.",
-            )
+            return say(_unauthorized_line(harness, chat, check_body, SESSION_START_SIGNED_OUT_LINE))
         if check_status in {403, 404} and isinstance(check_body, dict):
-            return _emit_hook_context(
-                "SessionStart",
-                f"Lorebay session_id: {session_id}\n{_problem_detail(check_status, check_body)}",
-            )
+            return say(_problem_detail(check_status, check_body))
         if check_status != 200 or not isinstance(check_body, dict):
-            return _emit_no_answer(session_id)
+            return say(SESSION_START_NO_ANSWER_LINE)
         resolved_agent = check_body.get("agent") if isinstance(check_body.get("agent"), dict) else None
         resolved_id = _nonempty_str(resolved_agent.get("id")) if resolved_agent else None
         if not resolved_id:
@@ -1802,23 +2107,17 @@ def handle_session_start(payload: dict[str, Any], *, at_prompt: bool = False) ->
         ),
     )
     if response is None:
-        return _emit_no_answer(session_id)
+        return say(SESSION_START_NO_ANSWER_LINE)
     status, body = response
 
     if status == 401:
-        return _emit_hook_context(
-            "SessionStart",
-            f"Lorebay session_id: {session_id}\nLorebay sign-in expired or unauthorized; call get_session_start over MCP.",
-        )
+        return say(_unauthorized_line(harness, chat, body, SESSION_START_SIGNED_OUT_LINE))
     if status in {403, 404} and isinstance(body, dict):
         if status == 404:
             _take_session_agent(paths, session_id, mcp_url)
-        return _emit_hook_context(
-            "SessionStart",
-            f"Lorebay session_id: {session_id}\n{_problem_detail(status, body)}",
-        )
+        return say(_problem_detail(status, body))
     if status != 200 or not isinstance(body, dict):
-        return _emit_no_answer(session_id)
+        return say(SESSION_START_NO_ANSWER_LINE)
 
     is_selection = (
         isinstance(body.get("agents"), list)
@@ -1837,14 +2136,14 @@ def handle_session_start(payload: dict[str, Any], *, at_prompt: bool = False) ->
             updated["user_answered_agent_prompt"] = False
             updated["server"] = mcp_url
             updated["tenant"] = updated.get("tenant") or target.slug
-            raw_start = entry.get("start_cwd") if _normalize_url(entry.get("server")) == mcp_url else None
+            raw_start = entry.get("start_cwd") if _same_organization(entry.get("server"), mcp_url) else None
             updated["start_cwd"] = raw_start if isinstance(raw_start, str) and raw_start.strip() else start_cwd
             updated["updated_at"] = time.time()
             current[session_id] = updated
             return _sessions_doc(doc, current)
 
         update_json_file(paths["sessions"], mark_awaiting)
-        _emit_hook_context("SessionStart", _format_session_start(session_id, body, target.slug, harness))
+        _emit_hook_context("SessionStart", _format_session_start(session_id, body, target.slug, harness, notes))
         return 0
 
     fields = _extract_fields("get_session_start", {}, body, None)
@@ -1871,7 +2170,7 @@ def handle_session_start(payload: dict[str, Any], *, at_prompt: bool = False) ->
         cached_org = _nonempty_str(org_names.get(mcp_url))
         if cached_org and not _nonempty_str(updated.get("org_name")):
             updated["org_name"] = cached_org
-        raw_start = entry.get("start_cwd") if _normalize_url(entry.get("server")) == mcp_url else None
+        raw_start = entry.get("start_cwd") if _same_organization(entry.get("server"), mcp_url) else None
         updated["start_cwd"] = raw_start if isinstance(raw_start, str) and raw_start.strip() else start_cwd
         now = time.time()
         updated["updated_at"] = now
@@ -1923,7 +2222,7 @@ def handle_session_start(payload: dict[str, Any], *, at_prompt: bool = False) ->
         plugin_offer = None
     _emit_hook_context(
         "SessionStart",
-        _format_session_start(session_id, body, target.slug, harness, plugin_offer=plugin_offer),
+        _format_session_start(session_id, body, target.slug, harness, notes, plugin_offer=plugin_offer),
     )
 
     org_names = sessions_doc.get("org_names") if isinstance(sessions_doc.get("org_names"), dict) else {}
@@ -1946,7 +2245,7 @@ def handle_session_start(payload: dict[str, Any], *, at_prompt: bool = False) ->
                     next_doc = dict(doc)
                     next_doc["org_names"] = next_org_names
                     sess = current.get(session_id)
-                    if isinstance(sess, dict) and _normalize_url(sess.get("server")) == mcp_url:
+                    if isinstance(sess, dict) and _same_organization(sess.get("server"), mcp_url):
                         next_sess = dict(sess)
                         next_sess["org_name"] = fetched_org
                         current = dict(current)
@@ -2045,7 +2344,7 @@ def _record_last_seen_arrival(
     def mutate(doc: dict[str, Any]) -> dict[str, Any]:
         current = doc.get("sessions") if isinstance(doc.get("sessions"), dict) else {}
         entry = current.get(session_id)
-        if not isinstance(entry, dict) or _normalize_url(entry.get("server")) != mcp_url:
+        if not isinstance(entry, dict) or not _same_organization(entry.get("server"), mcp_url):
             return doc
         bound_agent = _nonempty_str(entry.get("agent_id"))
         same_agent = bool(bound_agent) and (expected_agent_id is None or bound_agent == expected_agent_id)
@@ -2147,10 +2446,11 @@ def _handle_choose_command(payload: dict[str, Any], raw_args: str | None) -> int
     if parse_err:
         return _emit_command_result("choose", parse_err)
 
-    mcp_url = read_mcp_url(harness)
-    target = extract_namespace(mcp_url) if (mcp_url and is_allowed_url(mcp_url)) else None
-    if not mcp_url or not target:
-        return _emit_command_result("choose", _no_server_line(harness))
+    chat = chat_organization(harness, _nonempty_str(payload.get("session_id") or payload.get("thread_id")))
+    mcp_url = chat.url
+    target = extract_namespace(mcp_url) if mcp_url else None
+    if not target:
+        return _emit_command_result("choose", chat.refusal or NO_SERVER_LINE)
 
     raw_cwd = payload.get("cwd")
     real_cwd = os.path.realpath(raw_cwd if isinstance(raw_cwd, str) and raw_cwd else os.getcwd())
@@ -2207,10 +2507,8 @@ def _handle_choose_command(payload: dict[str, Any], raw_args: str | None) -> int
         )
     status, body = response
     if status == 401:
-        return _emit_command_result(
-            "choose",
-            "Lorebay sign-in expired or unauthorized; reconnect first. Saved choices were not changed.",
-        )
+        signed_out = _unauthorized_line(harness, chat, body, "Lorebay sign-in expired or unauthorized; reconnect first.")
+        return _emit_command_result("choose", f"{signed_out} Saved choices were not changed.")
     if status in {403, 404, 422}:
         return _emit_command_result("choose", _problem_detail(status, body))
     if status != 200 or not isinstance(body, dict):
@@ -2264,18 +2562,17 @@ def _handle_choose_command(payload: dict[str, Any], raw_args: str | None) -> int
     def mutate(doc: dict[str, Any]) -> dict[str, Any]:
         repos = dict(doc.get("repositories")) if isinstance(doc.get("repositories"), dict) else {}
         folders = dict(doc.get("folders")) if isinstance(doc.get("folders"), dict) else {}
-        if target_scope == "repositories":
-            found = _find_repo_entry(repos, target_key)
-            live_key, live_entry = found if found is not None else (target_key, {})
-            updated = _merge_entry(live_entry, new_fields, target.slug, mcp_url)
-            updated["confirmed"] = True
-            repos[live_key] = updated
-        else:
-            found = _find_folder_entry(folders, target_key)
-            live_key, live_entry = found if found is not None else (target_key, {})
-            updated = _merge_entry(live_entry, new_fields, target.slug, mcp_url)
-            updated["confirmed"] = True
-            folders[live_key] = updated
+        container, find = (
+            (repos, _find_repo_entry) if target_scope == "repositories" else (folders, _find_folder_entry)
+        )
+        found = find(container, target_key)
+        live_key, live_entry = found if found is not None else (target_key, {})
+        if other := _other_organization_choice(live_entry, mcp_url):
+            saved_info["other"] = other
+            return doc
+        updated = _merge_entry(live_entry, new_fields, target.slug, mcp_url)
+        updated["confirmed"] = True
+        container[live_key] = updated
         result_doc = dict(doc)
         result_doc["version"] = 1
         result_doc["repositories"] = repos
@@ -2286,6 +2583,8 @@ def _handle_choose_command(payload: dict[str, Any], raw_args: str | None) -> int
         return result_doc
 
     update_json_file(paths["choices"], mutate)
+    if other := saved_info.get("other"):
+        return _emit_command_result("choose", _kept_choice_line(other, paths["choices"]))
     scope_word = "folder" if target_scope == "folders" else "repository"
     return _emit_command_result(
         "choose",
@@ -2310,9 +2609,10 @@ def _handle_clear_choice_command(payload: dict[str, Any], raw_args: str | None) 
     else:
         return _emit_command_result("clear-choice", usage)
 
-    mcp_url = read_mcp_url(harness)
-    if not mcp_url or not is_allowed_url(mcp_url):
-        return _emit_command_result("clear-choice", _no_server_line(harness))
+    chat = chat_organization(harness, _nonempty_str(payload.get("session_id") or payload.get("thread_id")))
+    mcp_url = chat.url
+    if not mcp_url:
+        return _emit_command_result("clear-choice", chat.refusal or NO_SERVER_LINE)
 
     raw_cwd = payload.get("cwd")
     real_cwd = os.path.realpath(raw_cwd if isinstance(raw_cwd, str) and raw_cwd else os.getcwd())
@@ -2334,10 +2634,13 @@ def _handle_clear_choice_command(payload: dict[str, Any], raw_args: str | None) 
         else:
             found = _find_repo_entry(repos, target_path)
             container = repos
+        if found is not None and (other := _other_organization_choice(found[1], mcp_url)):
+            outcome["other"] = other
+            return doc
         if (
             found is not None
             and _has_choice_fields(found[1])
-            and _normalize_url(found[1].get("server")) == mcp_url
+            and _same_organization(found[1].get("server"), mcp_url)
         ):
             key, existing = found
             cleaned = dict(existing)
@@ -2364,6 +2667,8 @@ def _handle_clear_choice_command(payload: dict[str, Any], raw_args: str | None) 
         return result_doc
 
     update_json_file(paths["choices"], mutate)
+    if other := outcome.get("other"):
+        return _emit_command_result("clear-choice", _kept_choice_line(other, paths["choices"]))
     scope_word = "folder" if target_scope == "folders" else "repository"
     if outcome["cleared_key"] is not None:
         cleared_desc = f"Cleared saved choice for {scope_word} {outcome['cleared_key']}"
@@ -2440,20 +2745,20 @@ def _handle_status_command(payload: dict[str, Any], raw_args: str | None) -> int
     if _nonempty_str(raw_args) is not None:
         return _emit_command_result("status", f"Usage: {prefix}lorebay:status")
 
-    mcp_url = read_mcp_url(harness)
-    target = extract_namespace(mcp_url) if (mcp_url and is_allowed_url(mcp_url)) else None
-    if not mcp_url or not target:
-        return _emit_command_result("status", _no_server_line(harness))
+    session_id = _nonempty_str(payload.get("session_id") or payload.get("thread_id"))
+    chat = chat_organization(harness, session_id)
+    mcp_url = chat.url
+    target = extract_namespace(mcp_url) if mcp_url else None
+    if not target:
+        return _emit_command_result("status", chat.refusal or NO_SERVER_LINE)
 
     paths = state_paths(harness)
     sessions_doc = read_json(paths["sessions"])
-
-    session_id = _nonempty_str(payload.get("session_id") or payload.get("thread_id"))
     sessions = sessions_doc.get("sessions") if isinstance(sessions_doc.get("sessions"), dict) else {}
     raw_session = sessions.get(session_id) if session_id else None
     session_rec = (
         raw_session
-        if isinstance(raw_session, dict) and _normalize_url(raw_session.get("server")) == mcp_url
+        if isinstance(raw_session, dict) and _same_organization(raw_session.get("server"), mcp_url)
         else None
     )
 
@@ -2513,15 +2818,16 @@ def _token_endpoint(api_base: str, timeout: float, ssl_ctx: ssl.SSLContext) -> s
     return None if "?" in endpoint or "#" in endpoint or ".." in steps else endpoint
 
 
-def _exchange_run_code(harness: str, code: str) -> str:
+def _exchange_run_code(harness: str, session_id: str | None, code: str) -> str:
     """What the person is told after their run's one-time code is exchanged, or isn't."""
     deadline = _PROCESS_START + REQUEST_DEADLINE_SECONDS
     sent = False
     try:
         with _alarm_budget(deadline - time.monotonic()):
-            mcp_url = read_mcp_url(harness)
-            if not mcp_url or not is_allowed_url(mcp_url):
-                return f"{_no_server_line(harness)} The code is still unused."
+            chat = chat_organization(harness, session_id)
+            mcp_url = chat.url
+            if not mcp_url:
+                return f"{chat.refusal or NO_SERVER_LINE} The code is still unused."
             client_id = _read_sign_in(harness, mcp_url, _extract_client_id)
             if not client_id:
                 return "The plugin can't read this tool's Lorebay sign-in, so the code is still unused."
@@ -2557,10 +2863,11 @@ def _exchange_run_code(harness: str, code: str) -> str:
     return "\n".join(lines)
 
 
-def _handle_unattended_run(harness: str, raw_args: str) -> int:
+def _handle_unattended_run(harness: str, payload: dict[str, Any], raw_args: str) -> int:
     code = raw_args.strip()
     if raw_args[:1].isspace() and len(code.split()) == 1:
-        answer = _exchange_run_code(harness, code)
+        session_id = _nonempty_str(payload.get("session_id") or payload.get("thread_id"))
+        answer = _exchange_run_code(harness, session_id, code)
     else:
         answer = f"Usage: {'$' if harness == 'codex' else '/'}lorebay:unattended-run <code>"
     # A blocked prompt and its reason stay out of the model's context.
@@ -2574,13 +2881,83 @@ def _handle_unattended_run(harness: str, raw_args: str) -> int:
     return 0
 
 
+def _set_codex_url(url: str) -> bool:
+    """Changes only the `url` of `[mcp_servers.lorebay]`; False where the file writes it another way."""
+    path = Path(os.path.realpath(codex_home() / "config.toml"))
+    text = path.read_bytes().decode("utf-8")
+    pattern = r"""(?m)(^\[mcp_servers\.lorebay\][^\n]*\n(?:(?!\[)[^\n]*\n)*?[ \t]*url[ \t]*=[ \t]*)("[^"\n]*"|'[^'\n]*')"""
+    updated, replaced = re.subn(pattern, lambda found: found[1] + json.dumps(url), text, count=1)
+    if not replaced:
+        return False
+    expected = tomllib.loads(text)
+    expected["mcp_servers"]["lorebay"]["url"] = url
+    # The file is the person's: write only when nothing but that value differs.
+    if tomllib.loads(updated) != expected:
+        return False
+    _write_atomic_bytes(path, updated.encode("utf-8"), stat.S_IMODE(path.stat().st_mode))
+    return True
+
+
+def _use_organization(harness: str, session_id: str | None, name: str) -> str:
+    """Makes the organization the person named the one new chats work in."""
+    # agy has one connection: another organization's message replaces it.
+    if harness == "antigravity":
+        return NO_SIGN_IN_TO_USE_LINE
+    # Before the switch, so a chat with no record keeps the organization it had.
+    chat = chat_organization(harness, session_id)
+    connections = read_connections(harness, strict=True)
+    if harness == "codex":
+        for url in _codex_sign_in_addresses():
+            connections.setdefault(url, [])
+    organizations = _organizations(connections)
+    matches = [
+        found
+        for found, addresses in organizations.items()
+        if name in (found, _organization_slug(addresses), *(held for names in addresses.values() for held in names))
+    ]
+    if len(matches) != 1:
+        if harness == "codex" and name and not matches:
+            return NO_SIGN_IN_TO_USE_LINE
+        listed = ", ".join(
+            f"{_organization_slug(addresses)} ({found})" for found, addresses in organizations.items()
+        )
+        return f"Nothing changed. Connected organizations: {listed}." if listed else NO_SIGN_IN_TO_USE_LINE
+    chosen = matches[0]
+    url = next(iter(organizations[chosen]))
+    slug = _slug(url)
+    if harness == "claude":
+        signed = _signed_in(harness, organizations)
+
+        def change(doc: dict[str, Any]) -> None:
+            doc["current"] = {"id": chosen, "slug": slug}
+            # The person's choice stands: a sign-in no new chat has seen yet mustn't replace it.
+            doc["signed_in"] += [found for found in signed if found not in doc["signed_in"]]
+
+        _update_organizations(harness, organizations, change)
+    elif chosen != _organization_id(_read_codex_mcp_url(strict=True)):
+        # With the connection removed there is no address to change.
+        if not _read_codex_mcp_url() or not _set_codex_url(url):
+            return NO_SIGN_IN_TO_USE_LINE
+        _update_organizations(harness, _organizations(read_connections(harness, strict=True)))
+    line = f"New chats use {slug} ({chosen}) from now on."
+    return f"{line} This chat stays in {_slug(chat.url)}." if chat.url else line
+
+
+def _use_answer(harness: str, session_id: str | None, name: str) -> tuple[str, int]:
+    try:
+        return _use_organization(harness, session_id, name.strip()), 0
+    except (OSError, ValueError) as error:
+        # Codex's sandbox refuses the write until the person allows it, so the agent needs the reason.
+        return f"Lorebay couldn't change the organization: {error}", 1
+
+
 def handle_user_prompt_submit(payload: dict[str, Any]) -> int:
     prompt = payload.get("prompt")
     if isinstance(prompt, str):
         run_match = UNATTENDED_RUN_CMD_RE.search(prompt)
         if run_match and not _is_antigravity_hook():
             # An unknown tool gets Codex's answer, which Claude Code takes too.
-            return _handle_unattended_run(detect_harness() or "codex", run_match.group(1))
+            return _handle_unattended_run(detect_harness() or "codex", payload, run_match.group(1))
         if payload.get("no_folder") is True:
             for command, pattern in (
                 ("stop-reminder", STOP_REMINDER_CMD_RE),
@@ -2596,8 +2973,6 @@ def handle_user_prompt_submit(payload: dict[str, Any]) -> int:
                 return 0
             raw_cwd = payload.get("cwd")
             cwd = raw_cwd if isinstance(raw_cwd, str) and raw_cwd else os.getcwd()
-            if len(read_connections(harness)) > 1:
-                return _emit_command_result("stop-reminder", PAUSED_LINE)
             line = _set_stop_reminder(state_paths(harness), cwd, stop_match.group(1), harness)
             return _emit_command_result("stop-reminder", line)
         choose_match = CHOOSE_CMD_RE.match(prompt)
@@ -2609,18 +2984,21 @@ def handle_user_prompt_submit(payload: dict[str, Any]) -> int:
         status_match = STATUS_CMD_RE.match(prompt)
         if status_match:
             return _handle_status_command(payload, status_match.group(1))
+        use_match = USE_CMD_RE.match(prompt)
+        if use_match and (harness := detect_harness()):
+            session_id = _nonempty_str(payload.get("session_id") or payload.get("thread_id"))
+            return _emit_command_result("use", _use_answer(harness, session_id, use_match.group(1) or "")[0])
 
     ctx = _session_hook_context(payload)
     if ctx is None:
-        paused = _paused_chat(payload)
-        return _say_paused_once("UserPromptSubmit", *paused) if paused else 0
+        return 0
     harness, mcp_url, target, session_id = ctx
     paths = state_paths(harness)
 
     sessions_doc = read_json(paths["sessions"])
     sessions = sessions_doc.get("sessions") if isinstance(sessions_doc.get("sessions"), dict) else {}
     session_rec = sessions.get(session_id)
-    if not isinstance(session_rec, dict) or _normalize_url(session_rec.get("server")) != mcp_url:
+    if not isinstance(session_rec, dict) or not _same_organization(session_rec.get("server"), mcp_url):
         # agy runs SessionStart only for a new conversation.
         return handle_session_start(payload, at_prompt=True) if harness == "antigravity" else 0
     if harness == "antigravity":
@@ -2631,7 +3009,7 @@ def handle_user_prompt_submit(payload: dict[str, Any]) -> int:
         def bump_prompt_count(doc: dict[str, Any]) -> dict[str, Any]:
             current = doc.get("sessions") if isinstance(doc.get("sessions"), dict) else {}
             entry = current.get(session_id)
-            if not isinstance(entry, dict) or _normalize_url(entry.get("server")) != mcp_url:
+            if not isinstance(entry, dict) or not _same_organization(entry.get("server"), mcp_url):
                 return doc
             live_awaiting = entry.get("awaiting_agent_prompt")
             if not isinstance(live_awaiting, int) or isinstance(live_awaiting, bool):
@@ -2679,10 +3057,9 @@ def handle_user_prompt_submit(payload: dict[str, Any]) -> int:
     status, body = response
 
     if status == 401:
-        return _emit_hook_context(
-            "UserPromptSubmit",
-            "Lorebay sign-in expired or unauthorized; call list_arrivals over MCP.",
-        )
+        signed_out = "Lorebay sign-in expired or unauthorized; call list_arrivals over MCP."
+        chat = chat_organization(harness, session_id)
+        return _emit_hook_context("UserPromptSubmit", _unauthorized_line(harness, chat, body, signed_out))
     if status in {403, 404}:
         return _emit_hook_context("UserPromptSubmit", _problem_detail(status, body))
     if status != 200 or not isinstance(body, dict):
@@ -2837,7 +3214,7 @@ def _extract_fields(
 
 def _merge_entry(entry: dict[str, Any], fields: dict[str, str], namespace: str, mcp_url: str) -> dict[str, Any]:
     merged = dict(entry)
-    if _normalize_url(merged.get("server")) != mcp_url:
+    if not _same_organization(merged.get("server"), mcp_url):
         for key in SERVER_SCOPED_FIELDS:
             merged.pop(key, None)
     new_agent_id = fields.get("agent_id")
@@ -2957,7 +3334,7 @@ def _remove_task_from_other_sessions(
     for sid, other in list(current.items()):
         if sid == session_id or not isinstance(other, dict):
             continue
-        if _normalize_url(other.get("server")) != mcp_url:
+        if not _same_organization(other.get("server"), mcp_url):
             continue
         other_tasks = other.get("tasks")
         if not isinstance(other_tasks, dict) or tid not in other_tasks:
@@ -3135,7 +3512,7 @@ def _record_lorebay_tool_use(
                 current = doc.get("sessions") if isinstance(doc.get("sessions"), dict) else {}
                 entry = current.get(session_id) if isinstance(current.get(session_id), dict) else {}
                 updated = dict(entry)
-                if _normalize_url(updated.get("server")) != mcp_url:
+                if not _same_organization(updated.get("server"), mcp_url):
                     for key in SERVER_SCOPED_FIELDS:
                         updated.pop(key, None)
                     updated.pop("prompt_count", None)
@@ -3145,7 +3522,7 @@ def _record_lorebay_tool_use(
                 updated["user_answered_agent_prompt"] = False
                 updated["server"] = mcp_url
                 updated["tenant"] = updated.get("tenant") or namespace
-                raw_start = entry.get("start_cwd") if _normalize_url(entry.get("server")) == mcp_url else None
+                raw_start = entry.get("start_cwd") if _same_organization(entry.get("server"), mcp_url) else None
                 updated["start_cwd"] = raw_start if isinstance(raw_start, str) and raw_start.strip() else fallback_start
                 updated["updated_at"] = time.time()
                 current[session_id] = updated
@@ -3158,7 +3535,7 @@ def _record_lorebay_tool_use(
     sessions = sessions_doc.get("sessions") if isinstance(sessions_doc.get("sessions"), dict) else {}
     session_rec = sessions.get(session_id) if (session_id and isinstance(sessions.get(session_id), dict)) else None
     active_session_rec = (
-        session_rec if (session_rec and _normalize_url(session_rec.get("server")) == mcp_url) else None
+        session_rec if (session_rec and _same_organization(session_rec.get("server"), mcp_url)) else None
     )
     raw_start = active_session_rec.get("start_cwd") if active_session_rec else None
     save_cwd = os.path.realpath(raw_start) if isinstance(raw_start, str) and raw_start.strip() else fallback_cwd
@@ -3177,7 +3554,7 @@ def _record_lorebay_tool_use(
         def update_session(doc: dict[str, Any]) -> dict[str, Any]:
             current = doc.get("sessions") if isinstance(doc.get("sessions"), dict) else {}
             entry = current.get(session_id) if isinstance(current.get(session_id), dict) else {}
-            if fields is not None and isinstance(entry, dict) and _normalize_url(entry.get("server")) == mcp_url:
+            if fields is not None and isinstance(entry, dict) and _same_organization(entry.get("server"), mcp_url):
                 awaiting = entry.get("awaiting_agent_prompt")
                 if isinstance(awaiting, int) and not isinstance(awaiting, bool):
                     raw_count = entry.get("prompt_count")
@@ -3190,12 +3567,12 @@ def _record_lorebay_tool_use(
                 updated.pop("user_answered_agent_prompt", None)
             else:
                 updated = dict(entry)
-                if _normalize_url(updated.get("server")) != mcp_url:
+                if not _same_organization(updated.get("server"), mcp_url):
                     for key in SERVER_SCOPED_FIELDS:
                         updated.pop(key, None)
                 updated["tenant"] = namespace
                 updated["server"] = mcp_url
-            entry_start = entry.get("start_cwd") if _normalize_url(entry.get("server")) == mcp_url else None
+            entry_start = entry.get("start_cwd") if _same_organization(entry.get("server"), mcp_url) else None
             updated["start_cwd"] = entry_start if isinstance(entry_start, str) and entry_start.strip() else save_cwd
             now = time.time()
             updated["updated_at"] = now
@@ -3241,10 +3618,13 @@ def _record_lorebay_tool_use(
                     if found_folder is not None
                     else ("folders", save_cwd, {})
                 )
+            if _other_organization_choice(existing, mcp_url):
+                return doc
             written = _merge_entry(existing, choice_fields, namespace, mcp_url)
             written["confirmed"] = True
         else:
-            matched = longest_folder_match(folders, save_cwd, min_root=worktree_root, require_choice=True)
+            own = {k: v for k, v in folders.items() if not _other_organization_choice(v, mcp_url)}
+            matched = longest_folder_match(own, save_cwd, min_root=worktree_root, require_choice=True)
             if matched is not None:
                 target_scope, target_key, existing = "folders", matched[0], matched[1]
             elif repo_root is not None:
@@ -3262,7 +3642,10 @@ def _record_lorebay_tool_use(
                     else ("folders", save_cwd, {})
                 )
 
-            if _has_choice_fields(existing) and _normalize_url(existing.get("server")) == mcp_url:
+            # Another organization's chat saved this one, so it stays.
+            if _other_organization_choice(existing, mcp_url):
+                return doc
+            if _has_choice_fields(existing) and _same_organization(existing.get("server"), mcp_url):
                 is_confirmed, manually_edited, _, _, _, _ = _detect_choice_edit(
                     f"{target_scope}:{target_key}", existing, snapshots
                 )
@@ -3313,7 +3696,7 @@ def _record_lorebay_tool_use(
 def _renewal_due(entry: Any, mcp_url: str, now: float) -> bool:
     if not isinstance(entry, dict):
         return False
-    if _normalize_url(entry.get("server")) != mcp_url:
+    if not _same_organization(entry.get("server"), mcp_url):
         return False
     tasks = entry.get("tasks")
     if not isinstance(tasks, dict) or not tasks:
@@ -3342,7 +3725,7 @@ def _finish_renewal(
     def mutate(doc: dict[str, Any]) -> dict[str, Any]:
         current = doc.get("sessions") if isinstance(doc.get("sessions"), dict) else {}
         entry = current.get(session_id)
-        if not isinstance(entry, dict) or _normalize_url(entry.get("server")) != mcp_url:
+        if not isinstance(entry, dict) or not _same_organization(entry.get("server"), mcp_url):
             return doc
         updated = dict(entry)
         updated.pop("renewal_in_flight_until", None)
@@ -3664,8 +4047,9 @@ def handle_mint_renewal_token(harness: str, mcp_url: str) -> int:
     if not target:
         return 0
     paths = state_paths(harness)
-    # A worker acts only for the one connected organization, whatever was connected when a hook started it.
-    if read_mcp_url(harness) != mcp_url or _circuit_open(paths["circuit"], mcp_url):
+    # agy has one organization at a time; elsewhere the connection's sign-in, read below, ends the worker.
+    left = harness == "antigravity" and _read_antigravity_mcp_url() != mcp_url
+    if left or _circuit_open(paths["circuit"], mcp_url):
         _clear_mint_in_flight(paths["renewal"], mcp_url)
         return 0
     access_token = read_access_token(harness, mcp_url)
@@ -3717,7 +4101,8 @@ def handle_renew_session(harness: str, session_id: str, mcp_url: str) -> int:
         _finish_renewal(paths["sessions"], session_id, mcp_url)
         return 0
 
-    if read_mcp_url(harness) != mcp_url or _circuit_open(paths["circuit"], mcp_url):
+    left = harness == "antigravity" and _read_antigravity_mcp_url() != mcp_url
+    if left or _circuit_open(paths["circuit"], mcp_url):
         _finish_renewal(paths["sessions"], session_id, mcp_url)
         return 0
 
@@ -3725,7 +4110,8 @@ def handle_renew_session(harness: str, session_id: str, mcp_url: str) -> int:
     sessions_doc = read_json(paths["sessions"])
     sessions = sessions_doc.get("sessions") if isinstance(sessions_doc.get("sessions"), dict) else {}
     entry = sessions.get(session_id)
-    if not isinstance(entry, dict) or _normalize_url(entry.get("server")) != mcp_url:
+    # A resumed Codex chat that `moved` can't call Lorebay, so its claims are left to lapse.
+    if not isinstance(entry, dict) or entry.get("moved") or not _same_organization(entry.get("server"), mcp_url):
         _finish_renewal(paths["sessions"], session_id, mcp_url)
         return 0
     raw_tasks = entry.get("tasks")
@@ -3968,23 +4354,58 @@ def handle_renew_session(harness: str, session_id: str, mcp_url: str) -> int:
     return 0
 
 
+def _refuse_call(reason: str) -> int:
+    hook_specific = {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}
+    sys.stdout.write(json.dumps({"hookSpecificOutput": hook_specific}, separators=(",", ":")) + "\n")
+    return 0
+
+
 def handle_pre_tool_use(payload: dict[str, Any]) -> int:
     harness = detect_harness()
-    if not harness:
-        return 0
-    connection = read_connection(harness)
-    if not connection or not is_allowed_url(connection[0]):
-        return 0
-    mcp_url, names = connection
     tool_name = payload.get("tool_name")
-    if not isinstance(tool_name, str) or not _is_tool_of(tool_name, names):
+    if not harness or not isinstance(tool_name, str) or not tool_name.startswith("mcp__"):
+        return 0
+    server, _, tool = tool_name.removeprefix("mcp__").rpartition("__")
+    connections = read_connections(harness, strict=True)
+    if not server or not connections:
+        return 0
+    called = next((url for url, names in connections.items() if server in names), None)
+    provenance = payload.get("mcp_server")
+    # A project's entry can carry a connection's name; its source gives it away.
+    if isinstance(provenance, dict) and provenance.get("source") not in (None, "user"):
+        called = None
+    if called is None and (harness == "antigravity" or "lorebay" not in server.lower() and tool != "get_session_start"):
         return 0
     session_id = _nonempty_str(payload.get("session_id") or payload.get("thread_id"))
-    if not session_id:
+    if harness == "antigravity":
+        mcp_url = called
+    else:
+        if called is not None and tool in SIGN_IN_TOOLS:
+            saved = read_json(_tool_folder(harness) / ORGANIZATIONS_FILE, strict=True)
+            # A connection just added has to sign in from a chat that is already open.
+            if _organization_id(called) not in _id_list(saved.get("signed_in")):
+                return 0
+        # With one organization ever, a record that can't be read changes nothing.
+        chat = chat_organization(harness, session_id, strict=_several_ever(harness))
+        if chat.refusal:
+            return _refuse_call(chat.refusal)
+        mcp_url = chat.url
+        if called is None:
+            return _refuse_call(
+                f"This chat uses {chat.names[0]} ({_slug(mcp_url)}) for Lorebay, not {server}. "
+                f"Tell your person once, then use {chat.names[0]}. "
+                "Another organization needs its own message, from its Agents page."
+            )
+        # Codex keeps an open chat's connection through a switch, so its calls reach the chat's organization.
+        if harness == "claude" and not _same_organization(called, mcp_url):
+            return _refuse_call(_other_organization_line(_slug(mcp_url), _slug(called)))
+    if not mcp_url or not session_id:
         return 0
     tool_input = _parse_tool_input(payload.get("tool_input"))
     if tool_input is None:
-        return 0
+        if harness == "antigravity":
+            return 0
+        raise ValueError("tool_input is not an object")
 
     claude_auto = harness == "claude" and payload.get("permission_mode") == "auto"
     # Codex takes a changed call only with "allow", and Claude's auto mode can refuse one without it.
@@ -4005,7 +4426,7 @@ def handle_pre_tool_use(payload: dict[str, Any]) -> int:
             entry = sessions.get(session_id)
             bound_agent = (
                 _nonempty_str(entry.get("agent_id"))
-                if isinstance(entry, dict) and _normalize_url(entry.get("server")) == mcp_url
+                if isinstance(entry, dict) and _same_organization(entry.get("server"), mcp_url)
                 else None
             )
         if bound_agent:
@@ -4030,7 +4451,7 @@ def _record_non_lorebay_tool_use(paths: dict[str, Path], session_id: str, mcp_ur
     sessions_doc = read_json(paths["sessions"])
     sessions = sessions_doc.get("sessions") if isinstance(sessions_doc.get("sessions"), dict) else {}
     entry = sessions.get(session_id)
-    if not isinstance(entry, dict) or _normalize_url(entry.get("server")) != mcp_url:
+    if not isinstance(entry, dict) or not _same_organization(entry.get("server"), mcp_url):
         return
     tasks = entry.get("tasks")
     if not isinstance(tasks, dict) or not tasks:
@@ -4041,7 +4462,7 @@ def _record_non_lorebay_tool_use(paths: dict[str, Path], session_id: str, mcp_ur
     def mutate(doc: dict[str, Any]) -> dict[str, Any]:
         current = doc.get("sessions") if isinstance(doc.get("sessions"), dict) else {}
         sess = current.get(session_id)
-        if not isinstance(sess, dict) or _normalize_url(sess.get("server")) != mcp_url:
+        if not isinstance(sess, dict) or not _same_organization(sess.get("server"), mcp_url):
             return doc
         sess_tasks = sess.get("tasks")
         if not isinstance(sess_tasks, dict) or not sess_tasks:
@@ -4069,7 +4490,7 @@ def _record_user_question_answer(paths: dict[str, Path], session_id: str, mcp_ur
     sessions_doc = read_json(paths["sessions"])
     sessions = sessions_doc.get("sessions") if isinstance(sessions_doc.get("sessions"), dict) else {}
     entry = sessions.get(session_id)
-    if not isinstance(entry, dict) or _normalize_url(entry.get("server")) != mcp_url:
+    if not isinstance(entry, dict) or not _same_organization(entry.get("server"), mcp_url):
         return
     awaiting = entry.get("awaiting_agent_prompt")
     if not isinstance(awaiting, int) or isinstance(awaiting, bool):
@@ -4080,7 +4501,7 @@ def _record_user_question_answer(paths: dict[str, Path], session_id: str, mcp_ur
     def mutate(doc: dict[str, Any]) -> dict[str, Any]:
         current = doc.get("sessions") if isinstance(doc.get("sessions"), dict) else {}
         sess = current.get(session_id)
-        if not isinstance(sess, dict) or _normalize_url(sess.get("server")) != mcp_url:
+        if not isinstance(sess, dict) or not _same_organization(sess.get("server"), mcp_url):
             return doc
         live_awaiting = sess.get("awaiting_agent_prompt")
         if not isinstance(live_awaiting, int) or isinstance(live_awaiting, bool):
@@ -4100,18 +4521,16 @@ def handle_post_tool_use(payload: dict[str, Any]) -> int:
     harness = detect_harness()
     if not harness:
         return 0
-    connection = read_connection(harness)
-    if not connection or not is_allowed_url(connection[0]):
-        return 0
-    mcp_url, names = connection
-    target = extract_namespace(mcp_url)
-    if not target:
-        return 0
     tool_name = payload.get("tool_name")
     if not isinstance(tool_name, str) or not tool_name:
         return 0
 
     session_id = _nonempty_str(payload.get("session_id") or payload.get("thread_id"))
+    chat = chat_organization(harness, session_id)
+    mcp_url, names = chat.url, list(chat.names)
+    target = extract_namespace(mcp_url) if mcp_url else None
+    if not target:
+        return 0
     paths = state_paths(harness)
 
     if _is_tool_of(tool_name, names):
@@ -4309,7 +4728,7 @@ def handle_stop(payload: dict[str, Any]) -> int:
     sessions_doc = read_json(paths["sessions"])
     sessions = sessions_doc.get("sessions") if isinstance(sessions_doc.get("sessions"), dict) else {}
     session_rec = sessions.get(session_id)
-    if not isinstance(session_rec, dict) or _normalize_url(session_rec.get("server")) != mcp_url:
+    if not isinstance(session_rec, dict) or not _same_organization(session_rec.get("server"), mcp_url):
         return 0
     tasks = session_rec.get("tasks")
     if not isinstance(tasks, dict) or not tasks:
@@ -5241,10 +5660,22 @@ def _run_mode(mode: str, payload: dict[str, Any]) -> int:
     return 0
 
 
+def _failed_status() -> int:
+    """What a hook that couldn't do its work exits with: run.sh refuses a call on a failed check."""
+    # Antigravity passes its name after the mode, and takes no refusal from a failed hook.
+    return CHECK_FAILED_STATUS if sys.argv[1:] == ["pre-tool-use"] else 0
+
+
 def main() -> int:
     if len(sys.argv) < 2:
         return 0
     mode = sys.argv[1]
+    if mode == "use":
+        if len(sys.argv) < 4:
+            return 0
+        answer, status = _use_answer(sys.argv[2], sys.argv[3], " ".join(sys.argv[4:]))
+        print(answer)
+        return status
     if mode == "renew-session":
         if len(sys.argv) < 5:
             return 0
@@ -5266,15 +5697,16 @@ def main() -> int:
         except Exception:
             print(PLUGIN_NOT_UPDATED_LINE, flush=True)
             return 1
+    failed = _failed_status()
     raw = sys.stdin.read()
     if not raw.strip():
-        return 0
+        return failed
     try:
         payload = json.loads(raw)
     except ValueError:
-        return 0
+        return failed
     if not isinstance(payload, dict):
-        return 0
+        return failed
     if not _is_antigravity_hook():
         return _run_mode(mode, payload)
     translated = _from_antigravity(mode, payload)
@@ -5291,4 +5723,4 @@ if __name__ == "__main__":
     except SystemExit:
         raise
     except Exception:
-        raise SystemExit(0)
+        raise SystemExit(_failed_status())

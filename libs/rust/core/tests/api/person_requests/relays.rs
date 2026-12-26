@@ -8,16 +8,17 @@ use lorebay_core::{
     PersonRequestRejection, PersonRequestSource, PersonRequestStatus, PersonRequestTarget,
     Position, RelaySignIn, RelayVendor, RequestAnswer, SpaceRole, VersionedKnowledgeTarget,
     add_pin, add_space_member, answer_request, answer_request_in_namespace, approve_person_request,
-    delete_knowledge_entry, list_knowledge_proposals, not_me_knowledge, not_me_request,
-    read_events, read_not_me_states, read_person_request, reject_person_request,
+    delete_knowledge_entry, list_knowledge_proposals, list_knowledge_versions, not_me_knowledge,
+    not_me_request, read_events, read_not_me_states, read_person_request, reject_person_request,
     submit_person_request, submit_person_requests, withdraw_person_request,
 };
 use serde_json::json;
 use uuid::Uuid;
 
 use super::super::helpers::{
-    Fixture, Gates, Pause, SPACE, TestCallerResolver, target as task_target,
-    wait_for_database_lock_waiters, wait_for_events, with_postgres, with_sqlite,
+    Fixture, Gates, Pause, SPACE, TestCallerResolver, change_space_member_role, page,
+    target as task_target, wait_for_database_lock_waiters, wait_for_events, with_postgres,
+    with_sqlite,
 };
 use super::{questions, writes};
 
@@ -28,13 +29,17 @@ pub(super) async fn setup(fixture: &Fixture) -> (LibraryState, Caller) {
     relay_state(fixture, Gates::default())
 }
 
-pub(crate) fn relay_state(fixture: &Fixture, mut gates: Gates) -> (LibraryState, Caller) {
+pub(crate) fn relay_state(fixture: &Fixture, gates: Gates) -> (LibraryState, Caller) {
+    relay_state_with(fixture, gates, false)
+}
+
+fn relay_state_with(fixture: &Fixture, mut gates: Gates, posts: bool) -> (LibraryState, Caller) {
     let resolver = Arc::new(TestCallerResolver::default());
     let id = Uuid::now_v7().to_string();
     resolver.set_relay_sign_in(
         &id,
         RelaySignIn {
-            posts: false,
+            posts,
             unattended: false,
             tool_name: "Juno".into(),
             tool_version: None,
@@ -701,8 +706,8 @@ async fn approve_reversal(fixture: &Fixture) {
     writes::member(fixture, "bob", SpaceRole::Contributor)
         .await
         .unwrap();
-    let carol = writes::person(fixture, "carol").await.unwrap();
-    writes::member(fixture, "carol", SpaceRole::Admin)
+    writes::person(fixture, "carol").await.unwrap();
+    writes::member(fixture, "carol", SpaceRole::Owner)
         .await
         .unwrap();
     let new = writes::new_entry("Guide").unwrap();
@@ -726,13 +731,20 @@ async fn approve_reversal(fixture: &Fixture) {
     let request = &reversal.request.details;
     let proposal = &request.proposals[0];
 
-    state
-        .run_write(async |write| {
-            let words = (proposal.hash.clone(), None);
-            lorebay_core::approve_person_request(write, &carol, SPACE, &proposal.id, words).await
-        })
+    change_space_member_role(
+        &state,
+        &fixture.person,
+        SPACE,
+        "alice",
+        SpaceRole::Contributor,
+    )
+    .await
+    .unwrap();
+    let accepted = super::approve(&state, &fixture.person, &proposal.id, proposal.hash.clone())
         .await
         .unwrap();
+    assert!(accepted.details.proposals[0].approval_mark.is_none());
+    assert_reversal_provenance(&state, &fixture.person, &entry).await;
 
     let approved = |event: &Event| {
         event.kind == "knowledge.approved" && event.metadata["request"] == request.id
@@ -742,6 +754,16 @@ async fn approve_reversal(fixture: &Fixture) {
         .unwrap();
     let event = events.iter().find(|event| approved(event)).unwrap();
     assert_eq!(event.recipients, Vec::<Uuid>::new());
+}
+
+async fn assert_reversal_provenance(state: &LibraryState, caller: &Caller, entry: &str) {
+    let target = KnowledgeTarget::from_reference(entry.to_owned()).unwrap();
+    let versions = list_knowledge_versions(state, caller, SPACE, target, page())
+        .await
+        .unwrap();
+    assert_eq!(versions.items[0].version, 4);
+    let provenance = &versions.items[0].provenance;
+    assert!(provenance.written_by.is_none() && provenance.mark.is_none());
 }
 
 async fn change_entry(
@@ -1313,6 +1335,14 @@ async fn latest_relay_taken_back(fixture: &Fixture) {
         reopened.details.proposals[1].status,
         PersonRequestStatus::Approved
     );
+    let err = not_me_latest(&state, &fixture.person, id)
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), "validation.failed");
+    assert!(err.to_string().contains("not_me_knowledge"), "{err}");
+    let (bot_state, bot) = relay_state_with(fixture, Gates::default(), true);
+    let err = not_me_latest(&bot_state, &bot, id).await.unwrap_err();
+    assert_eq!(err.code(), "request.relay_not_allowed");
 }
 
 #[tokio::test]
@@ -1330,4 +1360,11 @@ async fn other_person_refused_latest(fixture: &Fixture) {
     let id = answered_question_id(fixture, &state, &agent).await;
     let err = not_me_latest(&state, &other, &id).await.unwrap_err();
     assert_eq!(err.code(), "person_request.not_found");
+    let outsider = writes::person(fixture, "outsider").await.unwrap();
+    let missing = not_me_latest(&state, &outsider, &Uuid::now_v7().to_string())
+        .await
+        .unwrap_err();
+    let hidden = not_me_latest(&state, &outsider, &id).await.unwrap_err();
+    assert_eq!(hidden.code(), missing.code());
+    assert_eq!(hidden.message(), missing.message());
 }
