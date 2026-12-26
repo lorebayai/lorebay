@@ -13,6 +13,7 @@ import {
 
 import type {
   DownloadRefusal,
+  EmailChange,
   ProfileAccount,
   ProfileField,
   ProfilePanel,
@@ -50,7 +51,7 @@ function supportedTimeZones(): readonly string[] {
   }
 }
 
-function savedMessage(field: ProfileField): string {
+function savedMessage(field: ProfileField, linksSentCount = 0): string {
   switch (field) {
     case "name":
       return "Name saved.";
@@ -59,8 +60,35 @@ function savedMessage(field: ProfileField): string {
     case "zone":
       return "Time zone saved.";
     case "email":
-      return "Saved.";
+      return linksSentCount >= 2
+        ? "Confirmation links sent."
+        : linksSentCount === 1
+          ? "Confirmation link sent."
+          : "Saved.";
   }
+}
+
+function toEmailChange(
+  record: {
+    new_address: string;
+    confirmed: string[];
+    links_sent?: string[];
+  } | null,
+  currentEmail: string | null,
+): EmailChange | undefined {
+  if (!record) return undefined;
+  const normalizedCurrent = currentEmail?.toLowerCase();
+  const normalizedNext = record.new_address.toLowerCase();
+  const confirmed = record.confirmed.map((address) => address.toLowerCase());
+  return {
+    address: record.new_address,
+    state: "pending",
+    currentConfirmed: normalizedCurrent
+      ? confirmed.includes(normalizedCurrent)
+      : undefined,
+    newConfirmed: confirmed.includes(normalizedNext),
+    ...(record.links_sent?.length ? { linksSent: record.links_sent } : {}),
+  };
 }
 
 const downloadNotices = new Map<string, DownloadRefusal>([
@@ -73,15 +101,21 @@ export function SettingsProfileClient({
   viewerId,
   returnPath,
   initialAccount,
+  initialEmailChange,
   initialOfferedZone,
   usernameChange,
+  emailChangeEnabled,
+  confirmBoth,
   exportHref,
 }: {
   viewerId: string;
   returnPath: "/settings" | "/settings/profile";
   initialAccount: ProfileAccount;
+  initialEmailChange?: EmailChange;
   initialOfferedZone: string | null;
   usernameChange: boolean;
+  emailChangeEnabled: boolean;
+  confirmBoth?: boolean;
   exportHref?: string;
 }) {
   const router = useRouter();
@@ -93,6 +127,20 @@ export function SettingsProfileClient({
   if (prevInitial !== initialAccount) {
     setPrevInitial(initialAccount);
     setAccount(initialAccount);
+  }
+  const [emailChange, setEmailChange] = useState(initialEmailChange);
+  const [prevInitialEmailChange, setPrevInitialEmailChange] =
+    useState(initialEmailChange);
+  if (prevInitialEmailChange !== initialEmailChange) {
+    setPrevInitialEmailChange(initialEmailChange);
+    setEmailChange((current) =>
+      initialEmailChange &&
+      !initialEmailChange.linksSent &&
+      current?.linksSent &&
+      current.address.toLowerCase() === initialEmailChange.address.toLowerCase()
+        ? { ...initialEmailChange, linksSent: current.linksSent }
+        : initialEmailChange,
+    );
   }
   const [panel, setPanel] = useState<ProfilePanel | null>(null);
   const [save, setSave] = useState<ProfileSave>();
@@ -157,8 +205,13 @@ export function SettingsProfileClient({
   }, [deviceZoneOffer, recordOfferedZone]);
 
   const editableFields = useMemo<readonly ProfileField[]>(
-    () => (usernameChange ? ["name", "username", "zone"] : ["name", "zone"]),
-    [usernameChange],
+    () => [
+      "name",
+      ...(usernameChange ? (["username"] as const) : []),
+      ...(emailChangeEnabled ? (["email"] as const) : []),
+      "zone",
+    ],
+    [emailChangeEnabled, usernameChange],
   );
   const timeZones = useMemo(() => supportedTimeZones(), []);
 
@@ -195,7 +248,9 @@ export function SettingsProfileClient({
                 ? { name: value }
                 : field === "username"
                   ? { username: value }
-                  : { time_zone: value };
+                  : field === "email"
+                    ? { email: value }
+                    : { time_zone: value };
             const signature = JSON.stringify(patch);
             const idempotencyKey =
               pendingRetry.current?.signature === signature
@@ -223,11 +278,20 @@ export function SettingsProfileClient({
                     zone: result.value.time_zone,
                     photo: undefined,
                   });
+                  setEmailChange(
+                    toEmailChange(
+                      result.value.email_change,
+                      result.value.email,
+                    ),
+                  );
                   setPanel(null);
                   setSave({
                     field,
                     state: "saved",
-                    message: savedMessage(field),
+                    message: savedMessage(
+                      field,
+                      result.value.email_change?.links_sent?.length ?? 0,
+                    ),
                   });
                   if (field === "zone") {
                     const answered = deviceZone || result.value.time_zone;
@@ -290,6 +354,8 @@ export function SettingsProfileClient({
             compact={compact}
             state={offline ? "offline-cached" : "ready"}
             account={account}
+            emailChange={emailChange}
+            confirmBoth={confirmBoth}
             editableFields={editableFields}
             save={save}
             panel={panel}

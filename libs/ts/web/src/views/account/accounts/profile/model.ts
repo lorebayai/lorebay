@@ -22,6 +22,7 @@ export type EmailChange = {
   state: "pending" | "expired";
   currentConfirmed?: boolean;
   newConfirmed?: boolean;
+  linksSent?: readonly string[];
 };
 
 export type ProfileSave =

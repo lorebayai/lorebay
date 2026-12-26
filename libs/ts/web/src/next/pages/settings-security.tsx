@@ -20,6 +20,7 @@ import type {
   BrowserSession,
   SecurityMethod,
 } from "../../views/account/accounts/sign-in-and-security/security-model";
+import { passwordRule as defaultPasswordRule } from "../../views/account/accounts/sign-up/account-validation";
 import { DrawnNamespace } from "../layouts/current-namespace";
 import { withAreas } from "../messages";
 import LinkNoticePage from "./link-notice";
@@ -158,6 +159,7 @@ function mapSignInMethods(
   ways: WaysToSignIn,
   oidcProviders: readonly { id: string; name: string }[],
   timeZone: string,
+  passwordChangeEnabled: boolean,
 ): readonly SecurityMethod[] {
   const providerNames = new Map(
     oidcProviders.map((provider) => [provider.id, provider.name]),
@@ -166,6 +168,11 @@ function mapSignInMethods(
     {
       method: { kind: "password" },
       set: ways.password !== null,
+      change: passwordChangeEnabled
+        ? ways.password !== null
+          ? "change"
+          : "set"
+        : undefined,
       value: ways.password?.set_at
         ? formatDate(locale, ways.password.set_at, timeZone)
         : undefined,
@@ -250,11 +257,20 @@ async function SettingsSecurityPage() {
     result.value;
   const { supported, state } = result.value.twoStep;
   const [locale, t] = await Promise.all([getLocale(), getTranslations()]);
+  const sessionMode = discovery.capabilities.flow_modes.session_token;
+  const passwordChangeEnabled =
+    discovery.capabilities.account.includes("password") &&
+    (sessionMode === "run" || sessionMode === "hosted");
+  const passwordRule =
+    sessionMode === "hosted"
+      ? host.passwordRule?.sentence
+      : defaultPasswordRule;
   const methods = mapSignInMethods(
     locale,
     signInMethods,
     discovery.capabilities.sign_in_methods.oidc,
     timeZone,
+    passwordChangeEnabled,
   );
   const browsers = mapBrowserSessions(locale, devices, timeZone, t);
   const showSecurityEmails =
@@ -270,6 +286,8 @@ async function SettingsSecurityPage() {
         initialBrowsers={browsers}
         showSecurityEmails={showSecurityEmails}
         supportsSecondStep={supported}
+        passwordChangeEnabled={passwordChangeEnabled}
+        passwordRule={passwordRule}
         authenticator={
           state?.onSince
             ? {

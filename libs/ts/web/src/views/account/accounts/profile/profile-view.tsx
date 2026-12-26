@@ -92,33 +92,38 @@ function PendingEmail({
   confirmBoth?: boolean;
 }) {
   const t = useTranslations();
+  const sent = change.linksSent ?? [];
+  const both = confirmBoth || sent.length >= 2;
+  const firstAddress =
+    sent.length >= 2 ? (sent[0] ?? currentAddress) : currentAddress;
+  const nextAddress =
+    sent.length === 1
+      ? (sent[0] ?? change.address)
+      : sent.length >= 2
+        ? (sent[1] ?? change.address)
+        : change.address;
   if (
     change.state === "pending" &&
     change.newConfirmed &&
-    (!confirmBoth || change.currentConfirmed)
+    (!both || change.currentConfirmed)
   )
     return null;
   let message: ReactNode;
   if (change.state === "expired") {
-    const bothOpen =
-      confirmBoth && !change.currentConfirmed && !change.newConfirmed;
+    const bothOpen = both && !change.currentConfirmed && !change.newConfirmed;
     message = bothOpen
       ? t.rich("web.account.profile.pendingEmail.expiredBoth", {
-          current: () => <Address value={currentAddress} />,
-          next: () => <Address value={change.address} />,
+          current: () => <Address value={firstAddress} />,
+          next: () => <Address value={nextAddress} />,
         })
       : t.rich("web.account.profile.pendingEmail.expiredOne", {
           address: () => (
             <Address
-              value={
-                confirmBoth && change.newConfirmed
-                  ? currentAddress
-                  : change.address
-              }
+              value={both && change.newConfirmed ? firstAddress : nextAddress}
             />
           ),
         });
-  } else if (confirmBoth) {
+  } else if (both) {
     message = t.rich(
       change.currentConfirmed
         ? "web.account.profile.pendingEmail.pendingBothCurrent"
@@ -126,13 +131,13 @@ function PendingEmail({
           ? "web.account.profile.pendingEmail.pendingBothNew"
           : "web.account.profile.pendingEmail.pendingBoth",
       {
-        current: () => <Address value={currentAddress} />,
-        next: () => <Address value={change.address} />,
+        current: () => <Address value={firstAddress} />,
+        next: () => <Address value={nextAddress} />,
       },
     );
   } else {
     message = t.rich("web.account.profile.pendingEmail.pendingOne", {
-      next: () => <Address value={change.address} />,
+      next: () => <Address value={nextAddress} />,
     });
   }
 
