@@ -216,11 +216,7 @@ export function useJoinControl({
   const [liveTools, setLiveTools] = useState<readonly string[]>(() =>
     initialJoin?.connectedTool ? [initialJoin.connectedTool] : [],
   );
-  // Fall back to another confirmed live tool if the recent one disconnects.
-  const connectedTool =
-    recentTool !== null && liveTools.includes(recentTool)
-      ? recentTool
-      : (liveTools[0] ?? null);
+  const connectedTool = recentTool;
   const [pluginRequests, setPluginRequests] = useState<
     Partial<Record<PluginTool, string | null>>
   >(() =>
@@ -503,11 +499,14 @@ export function useJoinControl({
             return [nextLive, ...kept];
           });
           if (dropLast) {
-            const key = `${spaceKey}:${parsedLast.data}`;
+            const suffix = `:${parsedLast.data}`;
             setEntries((current) => {
-              if (!(key in current)) return current;
+              if (!Object.keys(current).some((entry) => entry.endsWith(suffix)))
+                return current;
               return Object.fromEntries(
-                Object.entries(current).filter(([entry]) => entry !== key),
+                Object.entries(current).filter(
+                  ([entry]) => !entry.endsWith(suffix),
+                ),
               );
             });
           }
@@ -559,6 +558,9 @@ export function useJoinControl({
       const saveSeq = isKeep ? ++keepChoiceSeq.current : keepChoiceSeq.current;
       const hadInFlight = !isKeep && keepInFlight.current > 0;
       if (isKeep) keepInFlight.current += 1;
+      const stale = () =>
+        seq !== requestSeq.current ||
+        epoch !== (promptEpochsRef.current[space] ?? 0);
       void (async () => {
         const result = await fetchJoinPrompt(
           webBase,
@@ -569,43 +571,82 @@ export function useJoinControl({
         );
         if (isKeep) {
           keepInFlight.current = Math.max(0, keepInFlight.current - 1);
-          const stalePrompt = epoch !== (promptEpochsRef.current[space] ?? 0);
           if (!result.ok) {
-            if (seq === requestSeq.current && !stalePrompt) failed(result);
+            if (!stale()) failed(result);
             return;
           }
           const adoptLastTool = saveSeq === keepChoiceSeq.current;
-          if (seq === requestSeq.current && !stalePrompt) {
-            applyAnswer(space, tool, result.answer, {
-              markRecent,
-              adoptLastTool,
-            });
-            then?.(result.answer);
+          if (!stale()) {
+            const lostDisplayed =
+              tool !== undefined &&
+              tool === connectedTool &&
+              result.answer.connected_tool === null;
+            const fallback = lostDisplayed
+              ? await fetchJoinPrompt(
+                  webBase,
+                  namespace.id,
+                  space,
+                  undefined,
+                  "look",
+                )
+              : undefined;
+            if (!stale()) {
+              applyAnswer(space, tool, result.answer, {
+                markRecent,
+                adoptLastTool,
+              });
+              if (fallback?.ok) {
+                applyAnswer(space, undefined, fallback.answer, {
+                  adoptLastTool: false,
+                  preserveTool: tool,
+                });
+              }
+              then?.(result.answer);
+            } else if (adoptLastTool) {
+              setLastTool(result.answer.last_named_tool);
+            }
           } else if (adoptLastTool) {
             setLastTool(result.answer.last_named_tool);
           }
           return;
         }
-        if (
-          seq !== requestSeq.current ||
-          epoch !== (promptEpochsRef.current[space] ?? 0)
-        )
-          return;
+        if (stale()) return;
         if (!result.ok) {
           failed(result);
           return;
         }
+        const lostDisplayed =
+          tool !== undefined &&
+          tool === connectedTool &&
+          result.answer.connected_tool === null;
+        const fallback = lostDisplayed
+          ? await fetchJoinPrompt(
+              webBase,
+              namespace.id,
+              space,
+              undefined,
+              "look",
+            )
+          : undefined;
+        if (stale()) return;
+        const adoptLastTool =
+          !hadInFlight &&
+          keepInFlight.current === 0 &&
+          saveSeq === keepChoiceSeq.current;
         applyAnswer(space, tool, result.answer, {
           markRecent,
-          adoptLastTool:
-            !hadInFlight &&
-            keepInFlight.current === 0 &&
-            saveSeq === keepChoiceSeq.current,
+          adoptLastTool: fallback?.ok ? false : adoptLastTool,
         });
+        if (fallback?.ok) {
+          applyAnswer(space, undefined, fallback.answer, {
+            adoptLastTool,
+            preserveTool: tool,
+          });
+        }
         then?.(result.answer);
       })();
     },
-    [applyAnswer, failed, namespace.id, webBase],
+    [applyAnswer, connectedTool, failed, namespace.id, webBase],
   );
 
   const pendingPrompt = pendingSpaceId ? prompts[pendingSpaceId] : undefined;
