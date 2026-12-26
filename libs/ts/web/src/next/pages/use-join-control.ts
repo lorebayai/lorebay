@@ -266,7 +266,7 @@ export function useJoinControl({
   const toolOptions = { namespaceSlug: namespace.slug, webBase };
   const tools = joinToolCatalog.flatMap(({ code }) => {
     const answer = answerFor(code);
-    return answer ? [joinTool(code, answer, toolOptions, t)] : [];
+    return answer ? [joinTool(code, answer, toolOptions)] : [];
   });
   const parsedTool = toolId ? joinPromptTool.safeParse(toolId) : undefined;
   const activeTool =
@@ -274,7 +274,7 @@ export function useJoinControl({
       ? (() => {
           const answer = answerFor(parsedTool.data);
           return answer
-            ? joinTool(parsedTool.data, answer, toolOptions, t)
+            ? joinTool(parsedTool.data, answer, toolOptions)
             : undefined;
         })()
       : undefined;

@@ -1499,6 +1499,7 @@ export function useOwnAgentDecisionStory(
     kind: requestedKind,
     requestNamespace: requestedNamespace,
     actorId: personal.personalHolder.id,
+    namespaceId: personal.personalNamespace.id,
     namespace: personal.personalNamespace.slug,
     revision: personal.personalRevision,
   }));

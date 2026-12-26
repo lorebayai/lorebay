@@ -11,9 +11,10 @@ export function personalNamespaceId(ownerId: string): string {
   return `ns-personal-${ownerId}`;
 }
 
-export const defaultPersonalOwnerId =
-  world.people.find(({ email }) => email === world.me.email)?.id ??
-  world.me.personal;
+export const defaultPersonalOwnerId = requiredFixture(
+  world.people.find(({ email }) => email === world.me.email)?.id,
+  "default personal owner",
+);
 
 export const personalSpaceNamespace = {
   id: personalNamespaceId(defaultPersonalOwnerId),

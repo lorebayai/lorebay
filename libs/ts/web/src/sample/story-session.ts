@@ -169,7 +169,7 @@ export function useStandaloneAgentAnswers(mode: string) {
 }
 
 export type PersonalCreateSubject = {
-  namespace: string;
+  namespaceId: string;
   actorId: string;
   revision: number;
 };
@@ -503,7 +503,7 @@ function useOwnedSpaceStorySession(
   ) {
     const current = currentPersonalRecord.current;
     if (
-      accepted.namespace !== namespace ||
+      accepted.namespaceId !== personalNamespace.id ||
       accepted.actorId !== personalHolder.id ||
       accepted.revision !== current.revision ||
       (current.space && !current.space.deleted) ||

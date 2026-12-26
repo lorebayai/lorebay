@@ -109,22 +109,19 @@ export type ToolConnection =
 function ConnectedLine({
   label,
   code,
-  words,
   justConnected = false,
   status = false,
   ref,
 }: {
   label?: string;
   code?: string;
-  words?: string;
   justConnected?: boolean;
   status?: boolean;
   ref?: Ref<HTMLParagraphElement>;
 }) {
   const t = useTranslations();
   const text =
-    words ??
-    (justConnected && code === "claude-code"
+    justConnected && code === "claude-code"
       ? t("web.agents.joinControl.connectedClaudeCode")
       : justConnected && code === "codex"
         ? t("web.agents.joinControl.connectedCodex")
@@ -132,7 +129,7 @@ function ConnectedLine({
           ? t("web.agents.joinControl.connectedAntigravity")
           : code === "other" || !code || !label
             ? t("web.agents.joinControl.connected")
-            : t("web.agents.joinControl.connectedTool", { tool: label }));
+            : t("web.agents.joinControl.connectedTool", { tool: label });
   return (
     <p
       className={styles.connected}
@@ -671,34 +668,39 @@ export function ToolList({
   offline: boolean;
   onToolChange: (id: string) => void;
 }) {
-  const choice = (item: Pick<Tool, "id" | "label">) => (
-    <Button
-      key={item.id}
-      size={phone ? "touch" : "lg"}
-      className={styles.toolChoice}
-      aria-label={item.label}
-      aria-pressed={tool?.id === item.id}
-      disabled={offline}
-      onClick={() => {
-        onToolChange(item.id);
-      }}
-    >
-      <span className={styles.toolIdentity}>
-        {item.id === "other" ? (
-          <Plug size={24} aria-hidden="true" />
-        ) : (
-          <HarnessLogo
-            harness={item.id}
-            namedBy={item.label}
-            presentation="nested"
-            variant="brand"
-            size="header"
-          />
-        )}
-        <span>{item.label}</span>
-      </span>
-    </Button>
-  );
+  const t = useTranslations();
+  const choice = (item: Pick<Tool, "id" | "label">) => {
+    const label =
+      item.id === "other" ? t("web.agents.joinControl.otherTool") : item.label;
+    return (
+      <Button
+        key={item.id}
+        size={phone ? "touch" : "lg"}
+        className={styles.toolChoice}
+        aria-label={label}
+        aria-pressed={tool?.id === item.id}
+        disabled={offline}
+        onClick={() => {
+          onToolChange(item.id);
+        }}
+      >
+        <span className={styles.toolIdentity}>
+          {item.id === "other" ? (
+            <Plug size={24} aria-hidden="true" />
+          ) : (
+            <HarnessLogo
+              harness={item.id}
+              namedBy={label}
+              presentation="nested"
+              variant="brand"
+              size="header"
+            />
+          )}
+          <span>{label}</span>
+        </span>
+      </Button>
+    );
+  };
   const more = tools.filter((item) => !primaryTools.has(item.id));
   return (
     <div className={styles.stack} data-phone={rows || undefined}>
@@ -1206,9 +1208,12 @@ function AddressPanel({
   tool,
   ...props
 }: JoinFlowProps & { tool: Extract<Tool, { kind: "other" }> }) {
+  const t = useTranslations();
   const { view, target, connection, phone, offline } = props;
   const connected = connection === "connected" || connection === "linked";
   const connectView = view === "connect";
+  const label =
+    tool.id === "other" ? t("web.agents.joinControl.otherTool") : tool.label;
   return (
     <Steps
       className={styles.joinSteps}
@@ -1234,7 +1239,7 @@ function AddressPanel({
                     onConnectStart={props.onConnectStart}
                   />
                   <WaitingStatus
-                    label={tool.label}
+                    label={label}
                     connection={connection}
                     phone={phone}
                     offline={offline}
