@@ -398,7 +398,6 @@ async function shortNotice(
       within,
     };
   }
-  if (link.kind !== "goal") notFound();
   // Other explained links may name a version that's gone.
   const read = link.notice ? new URLSearchParams() : query;
   const notice = await readObject(link.kind, scope, space.name, link.key, read);
