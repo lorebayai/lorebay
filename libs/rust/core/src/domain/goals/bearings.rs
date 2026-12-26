@@ -416,7 +416,7 @@ fn done_check(check: &GoalCheck) -> String {
             .map(|d| {
                 d.in_place.as_ref().map_or_else(
                     || format!("{} decides", d.name),
-                    |replacement| format!("{} decides in {}'s place", replacement.name, d.name),
+                    |replacement| format!("{} decides in {}'s place", replacement.by.name, d.name),
                 )
             })
             .unwrap_or_default(),
