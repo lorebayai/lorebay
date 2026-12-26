@@ -33,27 +33,7 @@ pub(super) async fn ask(
     };
     let input = Ask::parse(name, arguments)?;
     let waits = matches!(input, Ask::Control(_));
-    let spaceless = if let Ask::Control(input) = &input {
-        state
-            .settings()
-            .control_operations
-            .get(&input.operation)
-            .is_some_and(|control| !control.in_space())
-    } else {
-        false
-    };
-    if spaceless && arguments.optional_string("space_id").is_some() {
-        return Err(ToolError::validation_field(
-            "space_id",
-            "unexpected",
-            "This operation takes no space.",
-        ));
-    }
-    let space_id = if spaceless {
-        None
-    } else {
-        Some(arguments.space_id()?)
-    };
+    let space_id = ask_space(state, &input, arguments)?;
     let target = space_id
         .as_deref()
         .map_or(CallTarget::None, CallTarget::Space);
@@ -64,26 +44,7 @@ pub(super) async fn ask(
         Ok::<_, ToolError>((asked, recorded(id)))
     })
     .await?;
-    let asked = match written {
-        Written::First(asked) => asked,
-        Written::Repeated(outcome) => {
-            let (request, _) =
-                read_person_request_by_id(state, caller, &first_id(&outcome)?.to_string()).await?;
-            // A control operation's answer words itself in `waiting_body`.
-            let say = if waits {
-                None
-            } else {
-                resent_approval_words(state, caller, &request).await?
-            };
-            AskedRequest {
-                request,
-                say,
-                address: None,
-                inbox: None,
-                removed: Vec::new(),
-            }
-        }
-    };
+    let asked = settle_asked(state, caller, waits, written).await?;
     let space = asked.request.details.space.clone();
     let mut body = if waits {
         waiting_body(state, caller, asked.request).await?
@@ -98,6 +59,62 @@ pub(super) async fn ask(
         body["removed"] = json!(asked.removed);
     }
     request_result(body, space)
+}
+
+fn ask_space(
+    state: &LibraryState,
+    input: &Ask,
+    arguments: &Arguments,
+) -> Result<Option<String>, ToolError> {
+    let spaceless = matches!(
+        input,
+        Ask::Control(control)
+            if state
+                .settings()
+                .control_operations
+                .get(&control.operation)
+                .is_some_and(|op| !op.in_space())
+    );
+    if spaceless && arguments.optional_string("space_id").is_some() {
+        return Err(ToolError::validation_field(
+            "space_id",
+            "unexpected",
+            "This operation takes no space.",
+        ));
+    }
+    if spaceless {
+        Ok(None)
+    } else {
+        Ok(Some(arguments.space_id()?))
+    }
+}
+
+async fn settle_asked(
+    state: &LibraryState,
+    caller: &Caller,
+    waits: bool,
+    written: Written<AskedRequest>,
+) -> Result<AskedRequest, ToolError> {
+    match written {
+        Written::First(asked) => Ok(asked),
+        Written::Repeated(outcome) => {
+            let (request, _) =
+                read_person_request_by_id(state, caller, &first_id(&outcome)?.to_string()).await?;
+            // A control operation's answer words itself in `waiting_body`.
+            let say = if waits {
+                None
+            } else {
+                resent_approval_words(state, caller, &request).await?
+            };
+            Ok(AskedRequest {
+                request,
+                say,
+                address: None,
+                inbox: None,
+                removed: Vec::new(),
+            })
+        }
+    }
 }
 
 pub(super) async fn list(
