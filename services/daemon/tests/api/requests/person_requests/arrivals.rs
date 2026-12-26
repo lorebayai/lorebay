@@ -1607,7 +1607,7 @@ async fn shared_channel_decision_refusals_name_no_request_or_person() {
         args["request_id"] = question["id"].clone();
         if tool != "approve_request" {
             let error = call_error(&server, &shared, tool, args).await;
-            assert_eq!(error["code"], "request.not_decider");
+            assert_eq!(error["code"], "request.relay_not_allowed");
             assert_eq!(
                 error["detail"],
                 "This sign-in cannot relay decisions. Open Lorebay to decide."
@@ -1622,7 +1622,7 @@ async fn shared_channel_decision_refusals_name_no_request_or_person() {
         let error = assert_problem(
             request(&server, &shared, Method::POST, &path, input).await,
             StatusCode::FORBIDDEN,
-            "request.not_decider",
+            "request.relay_not_allowed",
         )
         .await;
         let detail = error["detail"].as_str().unwrap();
