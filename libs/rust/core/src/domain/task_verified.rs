@@ -257,29 +257,38 @@ async fn resolve_item_in_tx(
     if task.result_version == 0 {
         return Err(TaskError::VerifiedItemNotFound);
     }
+    item_id_by_number(tx, task, number, version).await
+}
+
+async fn item_id_by_number(
+    tx: &DatabaseTransaction,
+    task: &task::Model,
+    number: i64,
+    version: Option<i64>,
+) -> Result<Uuid, TaskError> {
     let results = TaskResultRepository::builder().connection(tx).build();
-    let result_row = match version {
-        Some(given) => match results.by_task_version(task.id, given).await? {
-            Some(row) => row,
-            None => results
-                .by_task_version(task.id, task.result_version)
-                .await?
-                .ok_or(TaskError::VerifiedItemNotFound)?,
-        },
-        None => results
-            .by_task_version(task.id, task.result_version)
+    let items = TaskVerifiedItemRepository::builder().connection(tx).build();
+    if let Some(given) = version
+        && given != task.result_version
+        && let Some(row) = results.by_task_version(task.id, given).await?
+        && let Some(found) = items
+            .for_results(from_ref(&row.id))
             .await?
-            .ok_or(TaskError::VerifiedItemNotFound)?,
-    };
-    let items = TaskVerifiedItemRepository::builder()
-        .connection(tx)
-        .build()
-        .for_results(from_ref(&result_row.id))
-        .await?;
+            .into_iter()
+            .find(|item| item.number == number)
+    {
+        return Ok(found.id);
+    }
+    let latest = results
+        .by_task_version(task.id, task.result_version)
+        .await?
+        .ok_or(TaskError::VerifiedItemNotFound)?;
     items
+        .for_results(from_ref(&latest.id))
+        .await?
         .into_iter()
-        .find(|row| row.number == number)
-        .map(|row| row.id)
+        .find(|item| item.number == number)
+        .map(|item| item.id)
         .ok_or(TaskError::VerifiedItemNotFound)
 }
 

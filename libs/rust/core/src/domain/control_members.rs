@@ -360,16 +360,16 @@ pub(super) async fn resolve_member_ids(
     }
     let tx = handle.transaction();
     let tenant = &approver.tenant_id;
-    match operation {
+    let stored = match operation {
         "change_member" => {
             let asked: AskedChange = parse(arguments)?;
-            match &asked.sponsor {
-                None => Ok((
+            let (person, agent) = match &asked.sponsor {
+                None => (
                     find_person(tx, tenant, reference("member", &asked.member)?)
                         .await?
                         .id,
                     None,
-                )),
+                ),
                 Some(sponsor) => {
                     let target = AgentMemberTarget::builder()
                         .agent(reference("member", &asked.member)?)
@@ -377,21 +377,29 @@ pub(super) async fn resolve_member_ids(
                         .build();
                     let sponsor = find_person(tx, tenant, target.sponsor).await?;
                     let member = find_agent_member(tx, space, sponsor.id, target).await?;
-                    Ok((sponsor.id, member.agent_id))
+                    (sponsor.id, member.agent_id)
                 }
+            };
+            StoredMember {
+                person,
+                agent,
+                role: Some(asked.role),
             }
         }
         "remove_member" => {
             let asked: AskedRemoval = parse(arguments)?;
-            Ok((
-                find_person(tx, tenant, reference("member", &asked.member)?)
+            StoredMember {
+                person: find_person(tx, tenant, reference("member", &asked.member)?)
                     .await?
                     .id,
-                None,
-            ))
+                agent: None,
+                role: None,
+            }
         }
-        _ => Err(anyhow::anyhow!("Not a member-change approval: {operation}").into()),
-    }
+        _ => return Err(anyhow::anyhow!("Not a member-change approval: {operation}").into()),
+    };
+    check_over(tx, &found, &stored).await?;
+    Ok((stored.person, stored.agent))
 }
 
 async fn refer_role_change(
@@ -676,8 +684,16 @@ async fn require_over(
     stored: &StoredMember,
 ) -> Result<(), PersonRequestError> {
     let found = require_manager(write, approver, space).await?;
+    check_over(write.transaction(), &found, stored).await
+}
+
+async fn check_over(
+    tx: &DatabaseTransaction,
+    found: &AuthorizedSpace,
+    stored: &StoredMember,
+) -> Result<(), PersonRequestError> {
     let held = match stored.agent {
-        None => read_member(write.transaction(), found.space.id, stored.person)
+        None => read_member(tx, found.space.id, stored.person)
             .await?
             .map(|member| SpaceRole::try_from(member.own_role.as_str()))
             .transpose()
@@ -686,7 +702,7 @@ async fn require_over(
     };
     let wanted = stored.role.filter(|_| stored.agent.is_none());
     if !may_change_role(found.role, held, wanted) {
-        return Err(role_required(SpaceRole::Owner, found.space.name));
+        return Err(role_required(SpaceRole::Owner, found.space.name.clone()));
     }
     Ok(())
 }
