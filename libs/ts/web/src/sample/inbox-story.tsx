@@ -744,8 +744,9 @@ export function InboxStory({
         ? linkedQueue.chatHint(request)
         : sampleRequestChatHint({
             request,
-            recipient,
-            reader,
+            recipientId: request.assignedToId ?? "elena",
+            readerId: linkedFrame?.signedIn?.access.id ?? "elena",
+            askerId: request.askerId,
             connections: sampleRequestConnections(space),
           });
     if (personal || !open) continue;

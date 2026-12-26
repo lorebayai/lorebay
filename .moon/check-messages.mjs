@@ -42,6 +42,7 @@ const owners = [
     "spaceManage",
   ],
   [/^views\/spaces\/spaces\/space-overview\/(?!model\.)/, "spaceOverview"],
+  [/^views\/spaces\/outlines\/goal-live-view\//, "goalOutlines"],
   [
     /^views\/spaces\/goals\/(goal-page|goals-list)\/(?!checks-tab\.)/,
     "goalPages",

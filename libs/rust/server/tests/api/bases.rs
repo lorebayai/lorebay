@@ -508,6 +508,7 @@ fn default_discovery(bases: Value) -> Value {
             "bot_check":null, "notifier_channels":[], "many_orgs":false,
             "create_org":false, "org_join_prompt":false, "limits_shown":false,
             "preview_kinds":[], "search_ranking":false
-        }, "extensions":[], "commands":[], "help_email":null, "default_language":"en"
+        }, "extensions":[], "commands":[{"group":"server","verb":"setup-link","surface":"server_settings"}],
+        "help_email":null, "default_language":"en"
     })
 }

@@ -895,11 +895,7 @@ export function PeopleAgentsStory({
             : undefined,
       };
     } else if (requestSession && reader) {
-      const held = heldSpaceRequest(
-        requestSession,
-        request,
-        reader.viewer.name,
-      );
+      const held = heldSpaceRequest(requestSession, request, reader.access);
       const outcome =
         savedSpaceRequest(requestSession, request) ?? held?.outcome;
       if (!outcome) continue;

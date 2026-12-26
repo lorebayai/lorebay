@@ -12,7 +12,7 @@ use lorebay_types::Secret;
 use reqwest::redirect::Policy;
 use reqwest::retry;
 use reqwest::{Certificate, Client, ClientBuilder, Method, Response, StatusCode};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
 use url::{Host, Url};
@@ -58,6 +58,16 @@ pub(crate) struct Discovery {
     pub surfaces: Vec<String>,
     pub edition: Option<String>,
     pub extensions: Option<Vec<Extension>>,
+    #[serde(default)]
+    #[builder(default = Vec::new())]
+    pub commands: Vec<DiscoveredCommand>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct DiscoveredCommand {
+    pub group: String,
+    pub verb: String,
 }
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]

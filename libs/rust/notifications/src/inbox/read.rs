@@ -1061,8 +1061,13 @@ impl<'a> InboxReader<'a> {
                 key: record_key(fields),
                 kind: rec.kind,
             };
-            if let Some(fact) =
-                read_inbox_record(self.state.database.connection(), self.scope, &target).await?
+            if let Some(fact) = read_inbox_record(
+                self.state.database.connection(),
+                self.state.library.settings(),
+                self.scope,
+                &target,
+            )
+            .await?
             {
                 seen.insert(fact.key.clone());
                 records.push(record_response(fact));

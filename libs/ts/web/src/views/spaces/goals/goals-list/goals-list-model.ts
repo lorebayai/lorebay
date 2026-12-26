@@ -33,6 +33,7 @@ export interface GoalListRequest {
   goalKey: string;
   goalId?: string;
   id: string;
+  recordId?: string;
   kind: "approval" | "proposal" | "change" | "confirm" | "blocked" | "offer";
   asker: string;
   askerId?: string;

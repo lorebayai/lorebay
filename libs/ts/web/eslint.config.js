@@ -13,8 +13,6 @@ const unconverted = [
   "src/next/pages/{task,task-*,tasks,tasks-data,tasks-loading,tasks-people}.ts{,x}",
   //
   //
-  "src/views/spaces/outlines/goal-live-view/**",
-  //
   "src/views/spaces/requests/**",
   //
   "src/next/pages/focused-request*",
