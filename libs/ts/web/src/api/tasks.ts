@@ -408,6 +408,7 @@ const taskDetail = z.object({
   result: taskResult.nullable(),
   result_version: z.number().int(),
   verdicts: z.array(taskVerdict),
+  used_by: z.object({ id: z.string(), name: z.string() }).nullable().optional(),
   hears_next_chat: z.literal(true).optional(),
   return_reason: z.string().nullable(),
   return_tag: z.enum(taskReturnTags).nullable(),

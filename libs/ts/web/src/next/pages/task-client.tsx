@@ -669,6 +669,7 @@ export function TaskClient({
         resultChoices={resultChoices}
         selectedChoice={selectedChoice}
         onSelectChoice={(choiceKey) => {
+          if (choiceKey === selectedChoice) return;
           review.clearCheckRecovery();
           review.clearConflict();
           review.clearDecidedNow();

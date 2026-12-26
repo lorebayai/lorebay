@@ -535,7 +535,12 @@ export function projectCompletedReview(
         kind: "delivered",
         tone: "wait",
         word: t("web.tasks.taskReview.statusNoReviewer"),
-        why: t("web.tasks.taskReview.finishedOn", { date: on }),
+        why: task.used_by
+          ? t("web.tasks.taskReview.finishedOnUsedBy", {
+              date: on,
+              agent: task.used_by.name,
+            })
+          : t("web.tasks.taskReview.finishedOn", { date: on }),
         noReviewerReason:
           reviewReason ??
           t("web.tasks.taskReview.noReviewerReason", {
@@ -550,7 +555,8 @@ export function projectCompletedReview(
     !task.review_request &&
     !task.review_reason &&
     !task.planner &&
-    !task.planner_agent_name;
+    !task.planner_agent_name &&
+    !task.used_by;
   const settledBy = task.state_changed_agent_name
     ? undefined
     : (task.state_changed_by ?? undefined);

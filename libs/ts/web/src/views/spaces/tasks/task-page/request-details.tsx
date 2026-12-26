@@ -83,12 +83,16 @@ export function VerdictName({
   label?: string;
   channel: string;
 }) {
-  if (!channel) return <>{label}</>;
+  if (!channel) return <bdi>{label}</bdi>;
   return (
     <Popover>
-      <PopoverTrigger className={css.requestDisclosure}>{label}</PopoverTrigger>
+      <PopoverTrigger className={css.requestDisclosure}>
+        <bdi>{label}</bdi>
+      </PopoverTrigger>
       <PopoverContent>
-        <PopoverTitle>{name}</PopoverTitle>
+        <PopoverTitle>
+          <bdi>{name}</bdi>
+        </PopoverTitle>
         <PopoverDescription>{channel}</PopoverDescription>
       </PopoverContent>
     </Popover>

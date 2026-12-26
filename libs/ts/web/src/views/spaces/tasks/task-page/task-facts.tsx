@@ -136,11 +136,15 @@ export function Facts({
             ? format.list(structuredAll, "dot")
             : detail;
         const detailParts = fact.keepSub
-          ? structuredAll
-            ? structuredAll
-            : shownDetail?.includes(" · ")
-              ? shownDetail.split(" · ")
+          ? waitRef
+            ? hasStructuredSub
+              ? fact.subParts
               : undefined
+            : structuredAll
+              ? structuredAll
+              : shownDetail?.includes(" · ")
+                ? shownDetail.split(" · ")
+                : undefined
           : undefined;
         const link = fact.href ? (
           <Link

@@ -38,26 +38,21 @@ import css from "./page.module.css";
 function RequestKeyLink({
   ask,
   view,
-  hasTrailing,
 }: {
   ask: { requestKey?: string; requestHref?: string };
   view: TaskView;
-  hasTrailing: boolean;
 }) {
   if (!ask.requestKey || !ask.requestHref) return null;
   const href = ask.requestHref;
   return (
-    <>
-      <Link
-        href={href}
-        onClick={(event) => {
-          followRouteLink(event, href, view.navigate);
-        }}
-      >
-        {ask.requestKey}
-      </Link>
-      {hasTrailing ? " · " : null}
-    </>
+    <Link
+      href={href}
+      onClick={(event) => {
+        followRouteLink(event, href, view.navigate);
+      }}
+    >
+      {ask.requestKey}
+    </Link>
   );
 }
 
@@ -367,7 +362,7 @@ export function readOnlyRequest(
           <Name name={ask.who} label={ask.name} harness={ask.harness} />
         ),
       origin: (chunks) => <small className={css.actionOrigin}>{chunks}</small>,
-      req: () => <RequestKeyLink ask={ask} view={view} hasTrailing={false} />,
+      req: () => <RequestKeyLink ask={ask} view={view} />,
       from: () => null,
       ageTag: (chunks) => <bdi>{chunks}</bdi>,
     }),
@@ -513,7 +508,7 @@ export function currentAction(
           <Name name={ask.who} label={ask.name} harness={ask.harness} />
         ),
       origin: (chunks) => <small className={css.actionOrigin}>{chunks}</small>,
-      req: () => <RequestKeyLink ask={ask} view={view} hasTrailing={false} />,
+      req: () => <RequestKeyLink ask={ask} view={view} />,
       from: () =>
         ask.from ? <Link href={ask.from.href}>{ask.from.title}</Link> : null,
       ageTag: (chunks) => <bdi>{chunks}</bdi>,

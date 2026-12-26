@@ -75,11 +75,16 @@ function isGeneratedOutcome(
   decision: string,
   outcome: string | undefined,
 ): boolean {
-  if (!outcome || decision === "answer_request") return false;
+  if (!outcome || decision === "answer_request" || decision === "answer_goal")
+    return false;
   switch (decision) {
     case "approve_request":
+    case "approve_knowledge":
+    case "approve_goal":
     case "ok_agent":
       return outcome === "Approved";
+    case "dismiss_knowledge":
+      return outcome === "Dismissed";
     case "accept_task":
       return outcome === "Accepted";
     case "confirm_goal":
