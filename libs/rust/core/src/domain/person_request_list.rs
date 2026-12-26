@@ -1,5 +1,3 @@
-use super::space_hold::EffectivePick;
-use sea_orm::{DatabaseTransaction, DbErr, TryIntoModel};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::slice;
 
@@ -7,6 +5,7 @@ use chrono::{DateTime, Utc};
 use lorebay_http::ApiTime;
 use lorebay_messages::{Value as MessageValue, message};
 use lorebay_types::{CursorBinding, SortKey, sha256_hex};
+use sea_orm::{DatabaseTransaction, DbErr, TryIntoModel};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use typed_builder::TypedBuilder;
@@ -31,6 +30,7 @@ use super::request_not_me::{apply_due_void, apply_offer_void_meta, reopened_prop
 use super::request_reads::conceals_request_details;
 use super::short_links::request_short_link;
 use super::space_access::{READ_ROLES, SpaceRole, check_space, readable_space_roles};
+use super::space_hold::EffectivePick;
 use super::spaces::SpaceIdentity;
 use super::task_verdicts::{
     TaskVerdict, VerdictRelayContext, readable_duplicates, verdict_from_row,
@@ -41,6 +41,7 @@ use super::{
     Page, PageOptions, PersonRequestAction, PersonRequestError, PersonRequestFilters,
     PersonRequestStatus, TaskKeyword, agent_only,
 };
+use crate::StoredReason;
 use crate::domain::stored::{stored_id, valid_wire_time, wire_time};
 use crate::entity::{
     space_agent_approval, space_goal, space_goal_pursuit, space_knowledge as entry,
@@ -488,6 +489,8 @@ pub enum RequestAsker {
 pub struct PersonRequestListItem {
     pub cause: Option<String>,
     pub reason: Option<String>,
+    pub reason_code: Option<String>,
+    pub reason_values: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent_join: Option<crate::AgentAdmission>,
     pub decisions: Vec<RequestDecision>,
@@ -1068,11 +1071,13 @@ impl RequestProjection<'_> {
         row: &space_person_request::Model,
     ) -> Result<Option<String>, PersonRequestError> {
         if row.reason.is_some()
+            || row.reason_code.is_some()
             || row.take_option_id.is_none()
             || row.status != "withdrawn"
             || row.cause.as_deref() != Some("not_me")
         {
-            return Ok(row.reason.clone());
+            return Ok(StoredReason::request(row)
+                .map(|reason| reason.message(&self.settings.catalogs).english()));
         }
         let holder = row
             .decided_by
@@ -1100,6 +1105,8 @@ impl RequestProjection<'_> {
         Ok(PersonRequestListItem {
             cause: row.cause.clone(),
             reason: self.effective_reason(row)?,
+            reason_code: row.reason_code.clone(),
+            reason_values: row.reason_values.clone(),
             agent_join: admission,
             decisions: self.parent_decisions(row, may_decide, &proposals),
             words: self.request_words(row)?,

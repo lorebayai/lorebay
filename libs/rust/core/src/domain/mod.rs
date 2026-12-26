@@ -552,3 +552,6 @@ pub use request_not_me::*;
 pub use request_openings::*;
 mod request_relays;
 mod verdict_not_me;
+
+mod stored_reason;
+pub use stored_reason::StoredReason;

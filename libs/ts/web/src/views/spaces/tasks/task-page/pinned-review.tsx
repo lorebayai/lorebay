@@ -1,8 +1,10 @@
+import { useTranslations } from "#translator";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import css from "./decision.module.css";
 
 /** A pinned decision's review: past its height limit it scrolls by itself, between the question and the actions. */
 export function PinnedReview({ children }: { children: ReactNode }) {
+  const t = useTranslations();
   const scroller = useRef<HTMLDivElement>(null);
   const [edges, setEdges] = useState({ before: false, after: false });
   const scrolls = edges.before || edges.after;
@@ -40,7 +42,7 @@ export function PinnedReview({ children }: { children: ReactNode }) {
         onScroll={measure}
         {...(scrolls && {
           role: "group",
-          "aria-label": "Result to review",
+          "aria-label": t("web.tasks.taskReview.resultToReview"),
           tabIndex: 0,
         })}
       >

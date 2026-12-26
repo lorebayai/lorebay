@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashMap};
+use std::iter::from_fn;
 
 use lorebay_storage::{ScopeKind, scope_has_tombstone};
 use sea_orm::sea_query::{CaseStatement, Expr, ExprTrait, IntoColumnRef};
@@ -8,6 +9,7 @@ use sea_orm::{
 };
 use uuid::Uuid;
 
+use crate::StoredReason;
 #[derive(Clone, Copy)]
 pub(crate) enum DepartureSpaces<'a> {
     Selected(&'a [Uuid]),
@@ -28,16 +30,32 @@ impl DepartureSpaces<'_> {
 fn grouped_reason(
     id: impl ColumnTrait,
     reason: impl ColumnTrait,
-    groups: &BTreeMap<&str, Vec<Uuid>>,
+    groups: &BTreeMap<&StoredReason, Vec<Uuid>>,
+    value: impl Fn(&StoredReason) -> sea_orm::Value,
 ) -> Expr {
     if let Some((&reason, _)) = groups.first_key_value().filter(|_| groups.len() == 1) {
-        return Expr::value(reason);
+        return Expr::value(value(reason));
     }
     let mut cases = CaseStatement::new();
     for (&reason, ids) in groups {
-        cases = cases.case(id.is_in(ids.iter().copied()), reason);
+        cases = cases.case(id.is_in(ids.iter().copied()), value(reason));
     }
     cases.finally(Expr::col(reason)).into()
+}
+
+fn reason_batches<'a>(
+    groups: &'a BTreeMap<&'a StoredReason, Vec<Uuid>>,
+) -> impl Iterator<Item = BTreeMap<&'a StoredReason, Vec<Uuid>>> + 'a {
+    let mut rows = groups
+        .iter()
+        .flat_map(|(&reason, ids)| ids.iter().map(move |&id| (reason, id)));
+    from_fn(move || {
+        let mut batch = BTreeMap::<_, Vec<_>>::new();
+        for (reason, id) in rows.by_ref().take(RESULT_BATCH) {
+            batch.entry(reason).or_default().push(id);
+        }
+        (!batch.is_empty()).then_some(batch)
+    })
 }
 
 pub(crate) use agent_activity::AgentActivityRepository;

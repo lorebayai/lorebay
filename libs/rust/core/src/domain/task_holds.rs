@@ -18,6 +18,7 @@ use super::task_leases::{
 };
 use super::task_state::record_state_change;
 use super::tasks::{TaskError, TaskRead, TaskTarget, ToolMarks, full_task};
+use crate::StoredReason;
 use crate::domain::stored::{require_stored_id, stored_time};
 use crate::entity::space_task;
 use crate::events::REQUEST_STALE;
@@ -134,7 +135,7 @@ async fn claim_planned_task(
     }
     record_state_change(task, caller, time)?;
     task.state = "working".to_owned();
-    task.state_reason = None;
+    StoredReason::set_task(None, task);
     task.person_id = require_stored_id(&caller.person_id)?;
     task.started_at = task.started_at.or(Some(stored_time(time)?));
     task.claimed_at = Some(stored_time(time)?);
@@ -351,7 +352,7 @@ async fn claim_returned_task(
     stale_open_result_request(write, caller, task, time).await?;
     record_state_change(task, caller, time)?;
     task.state = "working".to_owned();
-    task.state_reason = None;
+    StoredReason::set_task(None, task);
     task.ended_at = None;
     task.result_headline = None;
     task.result_changed_at = None;

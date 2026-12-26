@@ -434,6 +434,10 @@ pub(crate) struct AgentJoinResponse {
 pub(crate) struct PersonRequestListItemResponse {
     cause: Option<String>,
     reason: Option<String>,
+    #[schema(required = true)]
+    reason_code: Option<String>,
+    #[schema(required = true)]
+    reason_values: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     agent_join: Option<AgentJoinResponse>,
     decisions: Vec<RequestDecision>,
@@ -1003,6 +1007,8 @@ impl TryFrom<PersonRequestListItem> for PersonRequestListItemResponse {
         Ok(Self {
             cause: item.cause,
             reason: item.reason,
+            reason_code: item.reason_code,
+            reason_values: item.reason_values,
             agent_join: item.agent_join.map(agent_join_response),
             decisions: item.decisions,
             words: item.words,
@@ -2138,7 +2144,7 @@ pub(crate) async fn read_namespace<S: WebApiState>(
     read_answer(library, &caller, (request, query.detail_view(), opening)).await
 }
 
-fn is_step_up_channel(headers: &HeaderMap) -> bool {
+pub(crate) fn is_step_up_channel(headers: &HeaderMap) -> bool {
     let mut values = headers.get_all("Lorebay-Channel").iter();
     values
         .next()

@@ -1,3 +1,5 @@
+import { useTranslations } from "#translator";
+import { useFormats } from "@lorebay/ui/format";
 import { Fragment } from "react";
 import { FactList } from "@lorebay/ui/fact-list";
 import { Icon } from "@lorebay/ui/icon";
@@ -10,11 +12,16 @@ import type { TaskView } from "./use-task";
 import css from "./page.module.css";
 
 function FactFigure({ fact, view }: { fact: Fact; view: TaskView }) {
+  const t = useTranslations();
   if (fact.figure === "off" || fact.figure === "on")
     return (
       <span className={css.goalStatus} data-tone={fact.figure}>
         <i aria-hidden="true" />
-        {fact.figure === "on" ? "On track" : "Off track"}
+        {t(
+          fact.figure === "on"
+            ? "web.tasks.taskPage.onTrack"
+            : "web.tasks.taskPage.offTrack",
+        )}
       </span>
     );
   if (fact.who) return <Mark name={fact.who} />;
@@ -32,9 +39,9 @@ function FactFigure({ fact, view }: { fact: Fact; view: TaskView }) {
         )}
         <i
           data-state={
-            view.scene.word === "Returned"
+            view.scene.status === "returned"
               ? "returned"
-              : view.scene.word === "Accepted"
+              : view.scene.status === "accepted"
                 ? "accepted"
                 : "open"
           }
@@ -57,6 +64,8 @@ export function Facts({
   view: TaskView;
   compact?: boolean;
 }) {
+  const t = useTranslations();
+  const format = useFormats();
   const elapsed =
     !compact && view.scene.kind === "now"
       ? view.content.now?.elapsed
@@ -64,7 +73,11 @@ export function Facts({
   const facts: readonly Fact[] = elapsed
     ? [
         ...view.scene.facts,
-        { id: "elapsed", label: "Working for", value: elapsed },
+        {
+          id: "elapsed",
+          label: t("web.tasks.taskPage.workingFor"),
+          value: elapsed,
+        },
       ]
     : view.scene.facts;
   if (!facts.length) return null;
@@ -83,23 +96,56 @@ export function Facts({
           : view.version === 1 || view.stale
             ? undefined
             : view.version === 2 &&
-                view.scene.word === "Returned" &&
+                view.scene.status === "returned" &&
                 view.earlierVerdicts.some(({ version }) => version === 1)
-              ? "Both returned"
+              ? t("web.tasks.taskPage.bothReturned")
               : fact.sub;
+        const hasStructuredRef = Boolean(fact.refParts?.length);
+        const hasStructuredSub = Boolean(fact.subParts?.length);
+        const structuredAll =
+          hasStructuredRef || hasStructuredSub
+            ? [...(fact.refParts ?? []), ...(fact.subParts ?? [])]
+            : undefined;
         const waitParts =
-          fact.id.startsWith("wait-") && fact.href && detail
+          !hasStructuredRef &&
+          fact.id.startsWith("wait-") &&
+          fact.href &&
+          detail
             ? detail.split(" · ")
             : undefined;
         const waitRef =
-          waitParts && waitParts.length >= 2
-            ? waitParts.slice(0, 2).join(" · ")
+          fact.id.startsWith("wait-") && fact.href
+            ? hasStructuredRef
+              ? format.list(fact.refParts ?? [], "dot")
+              : waitParts && waitParts.length >= 2
+                ? waitParts.slice(0, 2).join(" · ")
+                : undefined
             : undefined;
-        const waitTail =
-          waitParts && waitParts.length > 2
-            ? waitParts.slice(2).join(" · ")
-            : undefined;
-        const shownDetail = waitRef ? waitTail : detail;
+        const waitTail = waitRef
+          ? hasStructuredRef
+            ? hasStructuredSub
+              ? format.list(fact.subParts ?? [], "dot")
+              : undefined
+            : waitParts && waitParts.length > 2
+              ? waitParts.slice(2).join(" · ")
+              : undefined
+          : undefined;
+        const shownDetail = waitRef
+          ? waitTail
+          : structuredAll
+            ? format.list(structuredAll, "dot")
+            : detail;
+        const detailParts = fact.keepSub
+          ? waitRef
+            ? hasStructuredSub
+              ? fact.subParts
+              : undefined
+            : structuredAll
+              ? structuredAll
+              : shownDetail?.includes(" · ")
+                ? shownDetail.split(" · ")
+                : undefined
+          : undefined;
         const link = fact.href ? (
           <Link
             className={waitRef ? css.waitLink : undefined}
@@ -110,7 +156,7 @@ export function Facts({
               followRouteLink(event, fact.href, view.navigate);
             }}
           >
-            <span>{fact.value}</span>
+            <span>{fact.who ? <bdi>{fact.value}</bdi> : fact.value}</span>
             {waitRef && <span className={css.waitLinkRef}>{waitRef}</span>}
           </Link>
         ) : undefined;
@@ -157,13 +203,15 @@ export function Facts({
           ),
           detail:
             (version || (waitRef && !view.phone)) && shownDetail
-              ? `· ${shownDetail}`
-              : fact.keepSub && shownDetail?.includes(" · ")
-                ? shownDetail.split(" · ").map((part, index, parts) => (
+              ? t("web.tasks.taskPage.factDetailLead", { detail: shownDetail })
+              : detailParts && detailParts.length > 1
+                ? detailParts.map((part, index, parts) => (
                     <Fragment key={index}>
                       {index > 0 && " "}
                       <span className={css.factSubPart}>
-                        {index < parts.length - 1 ? `${part}\u00a0·` : part}
+                        {index < parts.length - 1
+                          ? format.list([part, ""], "dot").trimEnd()
+                          : part}
                       </span>
                     </Fragment>
                   ))
