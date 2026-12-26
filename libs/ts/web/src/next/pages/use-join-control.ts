@@ -239,8 +239,11 @@ export function useJoinControl({
   }>();
   const requestSeq = useRef(0);
   const keepChoiceSeq = useRef(0);
-  const [promptVersion, setPromptVersion] = useState(0);
-  const promptEpochRef = useRef(0);
+  const keepInFlight = useRef(0);
+  const [promptVersions, setPromptVersions] = useState<Record<string, number>>(
+    {},
+  );
+  const promptEpochsRef = useRef<Record<string, number>>({});
   const [adoptedSeed, setAdoptedSeed] = useState<InitialJoin | undefined>(
     initialJoin,
   );
@@ -249,9 +252,8 @@ export function useJoinControl({
   );
   const fallbackSpaceId = defaultJoinSpace(memberSpaces)?.id;
   useLayoutEffect(() => {
-    promptEpochRef.current = promptVersion;
-    requestSeq.current += 1;
-  }, [promptVersion]);
+    promptEpochsRef.current = promptVersions;
+  }, [promptVersions]);
   if (initialJoin !== adoptedSeed) {
     setAdoptedSeed(initialJoin);
     if (
@@ -272,7 +274,10 @@ export function useJoinControl({
           },
         }));
         if (existing) {
-          setPromptVersion((current) => current + 1);
+          setPromptVersions((current) => ({
+            ...current,
+            [initialJoin.spaceId]: (current[initialJoin.spaceId] ?? 0) + 1,
+          }));
           setEntries((current) =>
             withoutSpaceEntries(current, initialJoin.spaceId),
           );
@@ -349,7 +354,10 @@ export function useJoinControl({
           },
         }));
         if (existing) {
-          setPromptVersion((current) => current + 1);
+          setPromptVersions((current) => ({
+            ...current,
+            [seed.spaceId]: (current[seed.spaceId] ?? 0) + 1,
+          }));
           setEntries((current) => withoutSpaceEntries(current, seed.spaceId));
         }
       }
@@ -458,8 +466,15 @@ export function useJoinControl({
       }));
       if (adoptLastTool) setLastTool(answer.last_named_tool);
       if (!tool) {
-        setConnectedTool(answer.connected_tool);
-        setLiveTools(answer.connected_tool ? [answer.connected_tool] : []);
+        const nextLive = answer.connected_tool;
+        setConnectedTool(nextLive);
+        setLiveTools(nextLive ? [nextLive] : []);
+        if (nextLive === "claude-code" || nextLive === "codex") {
+          setPluginRequests((current) => ({
+            ...current,
+            [nextLive]: answer.plugin_request,
+          }));
+        }
         return;
       }
       setEntries((current) => ({
@@ -502,9 +517,11 @@ export function useJoinControl({
       markRecent = false,
     ) => {
       const seq = ++requestSeq.current;
-      const epoch = promptEpochRef.current;
+      const epoch = promptEpochsRef.current[space] ?? 0;
       const isKeep = use === "keep";
       const saveSeq = isKeep ? ++keepChoiceSeq.current : keepChoiceSeq.current;
+      const hadInFlight = !isKeep && keepInFlight.current > 0;
+      if (isKeep) keepInFlight.current += 1;
       void (async () => {
         const result = await fetchJoinPrompt(
           webBase,
@@ -514,13 +531,14 @@ export function useJoinControl({
           use,
         );
         if (isKeep) {
+          keepInFlight.current = Math.max(0, keepInFlight.current - 1);
+          const stalePrompt = epoch !== (promptEpochsRef.current[space] ?? 0);
           if (!result.ok) {
-            if (seq === requestSeq.current && epoch === promptEpochRef.current)
-              failed(result);
+            if (seq === requestSeq.current && !stalePrompt) failed(result);
             return;
           }
           const adoptLastTool = saveSeq === keepChoiceSeq.current;
-          if (seq === requestSeq.current && epoch === promptEpochRef.current) {
+          if (seq === requestSeq.current && !stalePrompt) {
             applyAnswer(space, tool, result.answer, {
               markRecent,
               adoptLastTool,
@@ -531,7 +549,10 @@ export function useJoinControl({
           }
           return;
         }
-        if (seq !== requestSeq.current || epoch !== promptEpochRef.current)
+        if (
+          seq !== requestSeq.current ||
+          epoch !== (promptEpochsRef.current[space] ?? 0)
+        )
           return;
         if (!result.ok) {
           failed(result);
@@ -539,7 +560,10 @@ export function useJoinControl({
         }
         applyAnswer(space, tool, result.answer, {
           markRecent,
-          adoptLastTool: saveSeq === keepChoiceSeq.current,
+          adoptLastTool:
+            !hadInFlight &&
+            keepInFlight.current === 0 &&
+            saveSeq === keepChoiceSeq.current,
         });
         then?.(result.answer);
       })();
@@ -548,12 +572,17 @@ export function useJoinControl({
   );
 
   const pendingPrompt = pendingSpaceId ? prompts[pendingSpaceId] : undefined;
+  const pendingVersion = pendingSpaceId
+    ? (promptVersions[pendingSpaceId] ?? 0)
+    : 0;
   useEffect(() => {
     if (!pendingSwitch) return;
     let current = true;
-    const epoch = promptEpochRef.current;
+    const epoch = promptEpochsRef.current[pendingSwitch.id] ?? 0;
     const readKeepSeq = keepChoiceSeq.current;
-    const stale = () => !current || epoch !== promptEpochRef.current;
+    const hadInFlight = keepInFlight.current > 0;
+    const stale = () =>
+      !current || epoch !== (promptEpochsRef.current[pendingSwitch.id] ?? 0);
     const load = async () => {
       const result = await fetchJoinPrompt(
         webBase,
@@ -583,9 +612,18 @@ export function useJoinControl({
           )
         : undefined;
       if (stale()) return;
-      const adoptLastTool = readKeepSeq === keepChoiceSeq.current;
+      if (fallback && !fallback.ok) {
+        pendingSpaceIdRef.current = undefined;
+        setPendingSwitch(undefined);
+        failed(fallback);
+        return;
+      }
+      const adoptLastTool =
+        !hadInFlight &&
+        keepInFlight.current === 0 &&
+        readKeepSeq === keepChoiceSeq.current;
       applyAnswer(pendingSwitch.id, pendingSwitch.tool, result.answer, {
-        adoptLastTool: fallback?.ok ? false : adoptLastTool,
+        adoptLastTool: fallback ? false : adoptLastTool,
       });
       if (fallback?.ok) {
         applyAnswer(pendingSwitch.id, undefined, fallback.answer, {
@@ -609,6 +647,7 @@ export function useJoinControl({
     pendingPrompt?.mcpAddress,
     pendingPrompt?.prompt,
     pendingSwitch,
+    pendingVersion,
     webBase,
   ]);
 
@@ -630,11 +669,13 @@ export function useJoinControl({
     (flowOpen && !switching && !choice && ownServer && !presetEntry
       ? preset
       : undefined);
+  const currentVersion = spaceId ? (promptVersions[spaceId] ?? 0) : 0;
   useEffect(() => {
     if (!unread || !spaceId) return;
     let current = true;
-    const epoch = promptEpochRef.current;
+    const epoch = promptEpochsRef.current[spaceId] ?? 0;
     const readKeepSeq = keepChoiceSeq.current;
+    const hadInFlight = keepInFlight.current > 0;
     const load = async () => {
       const result = await fetchJoinPrompt(
         webBase,
@@ -643,10 +684,13 @@ export function useJoinControl({
         unread,
         "look",
       );
-      if (!current || epoch !== promptEpochRef.current) return;
+      if (!current || epoch !== (promptEpochsRef.current[spaceId] ?? 0)) return;
       if (result.ok) {
         applyAnswer(spaceId, unread, result.answer, {
-          adoptLastTool: readKeepSeq === keepChoiceSeq.current,
+          adoptLastTool:
+            !hadInFlight &&
+            keepInFlight.current === 0 &&
+            readKeepSeq === keepChoiceSeq.current,
         });
         if (isReload) setReloadRequest(undefined);
         return;
@@ -665,6 +709,7 @@ export function useJoinControl({
     applyAnswer,
     currentPrompt?.mcpAddress,
     currentPrompt?.prompt,
+    currentVersion,
     failed,
     isReload,
     namespace.id,
@@ -738,14 +783,14 @@ export function useJoinControl({
       if (id === (pendingSpaceIdRef.current ?? spaceId)) return;
       const space = memberSpaces.find((entry) => entry.id === id);
       if (!space) return;
-      const parsed = joinPromptTool.safeParse(toolId ?? connectedTool);
+      const parsed = toolId ? joinPromptTool.safeParse(toolId) : undefined;
       requestSeq.current += 1;
       pendingSpaceIdRef.current = space.id;
-      setPendingSwitch({ id: space.id, tool: parsed.data });
+      setPendingSwitch({ id: space.id, tool: parsed?.data });
       setReloadRequest(undefined);
       setConnection((current) => (current === "shown" ? current : "ready"));
     },
-    [connectedTool, memberSpaces, spaceId, toolId],
+    [memberSpaces, spaceId, toolId],
   );
 
   const onServerChange = useCallback((next: string) => {
@@ -764,16 +809,21 @@ export function useJoinControl({
     // A copy keeps the tool too; a failed save changes nothing on the page.
     if (parsed.success && currentSpace) {
       const seq = ++keepChoiceSeq.current;
+      keepInFlight.current += 1;
       void fetchJoinPrompt(
         webBase,
         namespace.id,
         currentSpace.id,
         parsed.data,
         "keep",
-      ).then((result) => {
-        if (seq !== keepChoiceSeq.current || !result.ok) return;
-        setLastTool(result.answer.last_named_tool);
-      });
+      )
+        .then((result) => {
+          if (seq !== keepChoiceSeq.current || !result.ok) return;
+          setLastTool(result.answer.last_named_tool);
+        })
+        .finally(() => {
+          keepInFlight.current = Math.max(0, keepInFlight.current - 1);
+        });
     }
   }, [currentSpace, namespace.id, toolId, webBase]);
 
@@ -800,8 +850,9 @@ export function useJoinControl({
     check,
     async () => {
       if (!watched || !spaceId) return undefined;
-      const epoch = promptEpochRef.current;
+      const epoch = promptEpochsRef.current[spaceId] ?? 0;
       const readKeepSeq = keepChoiceSeq.current;
+      const hadInFlight = keepInFlight.current > 0;
       const result = await fetchJoinPrompt(
         webBase,
         namespace.id,
@@ -809,12 +860,16 @@ export function useJoinControl({
         watched,
         "look",
       );
-      if (!result.ok || epoch !== promptEpochRef.current) return undefined;
+      if (!result.ok || epoch !== (promptEpochsRef.current[spaceId] ?? 0))
+        return undefined;
       return () => {
-        if (epoch !== promptEpochRef.current) return;
+        if (epoch !== (promptEpochsRef.current[spaceId] ?? 0)) return;
         applyAnswer(spaceId, watched, result.answer, {
           markRecent: true,
-          adoptLastTool: readKeepSeq === keepChoiceSeq.current,
+          adoptLastTool:
+            !hadInFlight &&
+            keepInFlight.current === 0 &&
+            readKeepSeq === keepChoiceSeq.current,
         });
         if (result.answer.connected_tool === watched)
           setConnection("connected");
