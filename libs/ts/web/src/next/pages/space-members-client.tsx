@@ -6,7 +6,10 @@ import { useRouter } from "next/navigation";
 import { useRef, useState, type ReactNode } from "react";
 
 import { newIdempotencyKey, refusalText } from "../../shell/action-result";
-import { PhoneWorkspaceFooter } from "../../shell/app-frame";
+import {
+  PhoneWorkspaceFooter,
+  useAppFrameCompact,
+} from "../../shell/app-frame";
 import { routePath } from "../../routes";
 import type { RouteNavigation } from "../../shell/route-navigation";
 import {
@@ -105,6 +108,7 @@ export function SpaceMembersClient({
   const router = useRouter();
   const refresh = useAppRefresh();
   const phone = usePhone();
+  const compact = useAppFrameCompact();
   const [shownQuery, changeQuery] = useAddressQuery(query, membersSearch);
   const [record, setRecord] = useState<string>();
   const [agentOffsets, setAgentOffsets] =
@@ -122,6 +126,7 @@ export function SpaceMembersClient({
   );
 
   const showPhoneAddDock = Boolean(
+    compact &&
     phone &&
     !space.held &&
     namespace.kind !== "personal" &&

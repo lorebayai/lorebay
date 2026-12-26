@@ -141,6 +141,13 @@ export function useNamespaceMenuButton(): () => HTMLElement | null {
   return useCallback(() => getter?.() ?? null, [getter]);
 }
 
+const FrameCompact = createContext(false);
+
+/** Whether the surrounding `AppFrame` renders in compact layout (with a phone footer). */
+export function useAppFrameCompact(): boolean {
+  return useContext(FrameCompact);
+}
+
 type PhoneFooterSlot = {
   host: HTMLDivElement | null;
   mount: () => () => void;
@@ -1536,20 +1543,22 @@ export function AppFrame({
                   onSelect={onSearchSelect}
                 />
               )}
-              {spacePageLayout && inSpace ? (
-                <div
-                  className={css.spacePage}
-                  data-compact={compact || undefined}
-                >
+              <FrameCompact.Provider value={compact}>
+                {spacePageLayout && inSpace ? (
+                  <div
+                    className={css.spacePage}
+                    data-compact={compact || undefined}
+                  >
+                    <FramePhoneFooter.Provider value={phoneFooterSlot}>
+                      {page}
+                    </FramePhoneFooter.Provider>
+                  </div>
+                ) : (
                   <FramePhoneFooter.Provider value={phoneFooterSlot}>
                     {page}
                   </FramePhoneFooter.Provider>
-                </div>
-              ) : (
-                <FramePhoneFooter.Provider value={phoneFooterSlot}>
-                  {page}
-                </FramePhoneFooter.Provider>
-              )}
+                )}
+              </FrameCompact.Provider>
               {arranging && onSpaceOrderChange && (
                 <ArrangeSpaces
                   spaces={spaces.map(({ id, name, pinned = false }) => ({
