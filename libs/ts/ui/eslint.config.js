@@ -23,9 +23,6 @@ const unconverted = [
   //
   //
   //
-  "src/product/agents/**",
-  //
-  "src/product/people/**",
 ];
 
 // `#translator` picks next-intl or use-intl by where the component renders.

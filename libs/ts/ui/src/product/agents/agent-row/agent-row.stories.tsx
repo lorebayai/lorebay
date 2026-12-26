@@ -191,15 +191,9 @@ function RosterPreview({ example }: { example?: StateName }) {
 
   useEffect(() => {
     if (!focusNext) return;
-    const label = focusNext.disconnected
-      ? `Bring ${focusNext.name} back`
-      : `More for ${focusNext.name}`;
-    const control = Array.from(
-      stage.current?.querySelectorAll("button") ?? [],
-    ).find(
-      (button) =>
-        (button.getAttribute("aria-label") ?? button.textContent.trim()) ===
-        label,
+    const action = focusNext.disconnected ? "restore" : "more";
+    const control = stage.current?.querySelector<HTMLElement>(
+      `[data-agent-row="${CSS.escape(focusNext.name)}"] [data-agent-action="${action}"]`,
     );
     control?.focus({ preventScroll: true });
   }, [focusNext]);
@@ -278,6 +272,7 @@ function RosterPreview({ example }: { example?: StateName }) {
           return (
             <AgentRow
               key={name}
+              data-agent-row={name}
               {...item}
               status={
                 working.includes(name) ? { state: "working" } : item.status
@@ -308,7 +303,11 @@ function RosterPreview({ example }: { example?: StateName }) {
           {items
             .filter((item) => disconnected.includes(item.name))
             .map((item) => (
-              <div className={styles.disconnectedRow} key={item.name}>
+              <div
+                className={styles.disconnectedRow}
+                key={item.name}
+                data-agent-row={item.name}
+              >
                 <AgentMark
                   name={item.name}
                   tone={item.tone}
@@ -317,6 +316,7 @@ function RosterPreview({ example }: { example?: StateName }) {
                 <span>by you · just now</span>
                 <Button
                   size="sm"
+                  data-agent-action="restore"
                   onClick={() => {
                     setDisconnected((current) =>
                       current.filter((name) => name !== item.name),

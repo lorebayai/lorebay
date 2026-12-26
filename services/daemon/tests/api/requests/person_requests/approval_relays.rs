@@ -195,6 +195,29 @@ async fn assert_pending_approval(server: &Server, sam: &Value, pending: &Value) 
 }
 
 #[tokio::test]
+async fn approve_knowledge_tells_viewer_agent_who_can_change_role() {
+    let (server, owner, _) = tasks::setup().await;
+    tasks::space_member(&server, &owner, Method::POST, "contributor").await;
+    let bob = login(&server, "bob").await;
+    let agent = authorize_for(&server, &bob, "Bob helper").await;
+    let pending = submit(&server, &owner, creation("Release guide")).await;
+    tasks::space_member(&server, &owner, Method::PATCH, "viewer").await;
+    let error = call_error(
+        &server,
+        &agent,
+        "approve_knowledge",
+        approval_arguments(&server, &pending),
+    )
+    .await;
+    assert_eq!(error["code"], "access.role_not_allowed");
+    let detail = error["detail"].as_str().unwrap();
+    for expected in ["Viewer", "Team", "Owner", "Admin"] {
+        assert!(detail.contains(expected), "{detail}");
+    }
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn approve_knowledge_records_nothing_when_relay_is_refused() {
     let (server, sam, juno, _, pending) = setup_approval().await;
     let mut args = approval_arguments(&server, &pending);

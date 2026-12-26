@@ -275,6 +275,8 @@ pub enum PersonRequestError {
     InvalidFilter,
     #[error("{}", self.message().english())]
     InvalidHash,
+    #[error("{}", self.message().english())]
+    InvalidOptionLabel { index: usize },
     #[error(transparent)]
     InvalidPageSize(#[from] PageSizeError),
     #[error("{}", self.message().english())]
@@ -354,7 +356,9 @@ impl PersonRequestError {
             Self::NoApprovalPage(_) => "server.feature_unsupported",
             Self::NotDecider(_) => "request.not_decider",
             Self::RelayNotAllowed(_) | Self::RuleStepUpRelay { .. } => "request.relay_not_allowed",
-            Self::TooManyCharacters { .. } | Self::Validation { .. } => "validation.failed",
+            Self::InvalidOptionLabel { .. }
+            | Self::TooManyCharacters { .. }
+            | Self::Validation { .. } => "validation.failed",
             Self::VersionChanged(_) => "request.version_changed",
             Self::InvalidProposal => "validation.failed",
             Self::Withdrawn(_) => "request.already_withdrawn",
@@ -419,6 +423,11 @@ impl PersonRequestError {
             Self::InvalidDuplicateOf => message!(messages, "core-validation-failed-duplicate-of"),
             Self::InvalidFilter => message!(messages, "request-invalid-query-request-filter"),
             Self::InvalidHash => message!(messages, "core-validation-failed-proposal-hash"),
+            Self::InvalidOptionLabel { index } => message!(
+                messages,
+                "core-validation-failed-blank-field",
+                field = Value::Text(format!("options[{index}].label"))
+            ),
             Self::InvalidPageSize(error) => error.message(),
             Self::InvalidProposal => message!(messages, "core-validation-failed-invalid-proposal"),
             Self::InvalidReason => message!(

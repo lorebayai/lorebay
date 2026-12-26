@@ -597,7 +597,7 @@ fn update_best(best: &mut Option<((u8, usize), u16)>, spec: Option<(u8, usize)>,
 pub(crate) fn space_problem(error: SpaceAccessError) -> AuthProblem {
     if let Some(mut problem) = error.problem() {
         return match error {
-            SpaceAccessError::PermissionRequired => {
+            SpaceAccessError::PermissionRequired | SpaceAccessError::ViewerOnly { .. } => {
                 problem.detail = message!(messages, "audit-access-role-not-allowed");
                 problem.members = ProblemMembers::default();
                 problem.into()

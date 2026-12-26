@@ -435,7 +435,9 @@ impl Resolver<'_> {
         .map_err(|error| match error {
             PersonRequestError::NotFound
             | PersonRequestError::Access(
-                SpaceAccessError::NotFound | SpaceAccessError::PermissionRequired,
+                SpaceAccessError::NotFound
+                | SpaceAccessError::PermissionRequired
+                | SpaceAccessError::ViewerOnly { .. },
             )
             | PersonRequestError::Caller(crate::CallerError::Refused(_)) => PinError::NotFound,
             other => PinError::Internal(other.into()),
