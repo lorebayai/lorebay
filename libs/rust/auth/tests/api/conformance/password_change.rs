@@ -1116,7 +1116,7 @@ async fn change_password_from_settings_ends_other_browsers_and_keeps_cli_and_age
         create_org_for_alice(&driver).await?;
         let other = create_browser_session(driver.state(), "alice").await?;
         let (cli, agent) = driver.credentials("alice").await?;
-        let key = IdempotencyKey::mint();
+        let key = new_key();
         let current = fresh_settings_session(&driver, token(&other)?, key, PASSWORD).await?;
         driver.take_events();
 
@@ -1151,7 +1151,7 @@ async fn change_password_from_settings_ends_other_browsers_and_keeps_cli_and_age
         let after_repeat = wait_for_events(database, 1, changed).await?;
         assert_eq!(after_repeat.len(), 1);
         // A different key needs a fresh sign-in again when the window is zero.
-        let next = patch_settings_password(&driver, token(&current)?, body, IdempotencyKey::mint())
+        let next = patch_settings_password(&driver, token(&current)?, body, new_key())
             .await?;
         assert_refused(
             next,
@@ -1169,7 +1169,7 @@ async fn change_password_from_settings_refuses_reused_key_from_other_session() -
     with_database(async |db| {
         let driver = database_driver(db).await?;
         let other = create_browser_session(driver.state(), "alice").await?;
-        let key = IdempotencyKey::mint();
+        let key = new_key();
         let current = fresh_settings_session(&driver, token(&other)?, key, PASSWORD).await?;
         let body = json!({"password": PASSWORD});
         let done = patch_settings_password(&driver, token(&current)?, body.clone(), key).await?;
@@ -1200,7 +1200,7 @@ async fn change_password_from_settings_refuses_invalid_and_unchanged_passwords()
     with_database(async |db| {
         let driver = database_driver(db).await?;
         let other = create_browser_session(driver.state(), "alice").await?;
-        let short_key = IdempotencyKey::mint();
+        let short_key = new_key();
         let fresh = fresh_settings_session(&driver, token(&other)?, short_key, "short").await?;
         let short = patch_settings_password(
             &driver,
@@ -1216,7 +1216,7 @@ async fn change_password_from_settings_refuses_invalid_and_unchanged_passwords()
             "Use at least 12 characters."
         );
 
-        let same_key = IdempotencyKey::mint();
+        let same_key = new_key();
         let fresh =
             fresh_settings_session(&driver, token(&other)?, same_key, "test-password").await?;
         let same = patch_settings_password(
@@ -1267,7 +1267,7 @@ async fn change_password_from_settings_hands_off_to_hosted_store() -> Result<()>
     with_database(async |db| {
         let driver = hosted_driver(db).await?;
         let (other, _, _) = sign_in_hosted(&driver, "alice").await?;
-        let key = IdempotencyKey::mint();
+        let key = new_key();
         let body = json!({"password": PASSWORD});
         let (fresh, mut claims) =
             fresh_hosted_settings_session(&driver, other.expose(), key, PASSWORD).await?;
@@ -1321,7 +1321,7 @@ async fn change_password_from_settings_returns_provider_sign_in_required_when_st
     with_database(async |db| {
         let driver = hosted_driver(db).await?;
         let (initial, _, subject) = sign_in_hosted(&driver, "alice").await?;
-        let key = IdempotencyKey::mint();
+        let key = new_key();
         let body = json!({"password": PASSWORD});
         let (fresh, _) =
             fresh_hosted_settings_session(&driver, initial.expose(), key, PASSWORD).await?;
