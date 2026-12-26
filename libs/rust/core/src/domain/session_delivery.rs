@@ -650,9 +650,13 @@ async fn build_fast_path_start(
         (&person, &human),
     )
     .await?;
-    let part5 =
-        build_space_part5_in_transaction(tx, authorized.identity(tx).await?, personal_context)
-            .await?;
+    let part5 = build_space_part5_in_transaction(
+        tx,
+        state.settings(),
+        authorized.identity(tx).await?,
+        personal_context,
+    )
+    .await?;
     assemble_session_start_in(state, handle, caller, (&agent, &person, posts), part5).await
 }
 
@@ -877,9 +881,13 @@ async fn build_delivery_result(
     )
     .await
     .map_err(map_space_access_error)?;
-    let mut part5 =
-        build_space_part5_in_transaction(tx, authorized.identity(tx).await?, personal_context)
-            .await?;
+    let mut part5 = build_space_part5_in_transaction(
+        tx,
+        state.settings(),
+        authorized.identity(tx).await?,
+        personal_context,
+    )
+    .await?;
     if !deliver_start {
         if !posts {
             add_other_agent_tasks((state, read_handle), caller, (&mut part5, space_id)).await?;

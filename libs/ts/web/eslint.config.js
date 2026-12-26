@@ -4,17 +4,14 @@ import reactHooks from "eslint-plugin-react-hooks";
 import tseslint from "typescript-eslint";
 import { restrictedImports, typescriptConfig } from "../../../eslint.base.js";
 
-// TODO(#1424): each screen conversion deletes its lines; remove this list when empty.
+// TODO(#1423): each screen conversion deletes its lines; remove this list when empty.
 const unconverted = [
   "src/views/spaces/comments/**",
   //
-  "src/views/spaces/tasks/**",
+  "src/views/spaces/tasks/{task-page,tasks-board}/**",
   //
-  "src/next/pages/task*",
+  "src/next/pages/{task,task-*,tasks,tasks-data,tasks-loading,tasks-people}.ts{,x}",
   //
-  "src/views/spaces/goals/{goal-page,goals-list}/**",
-  //
-  "src/views/spaces/outlines/goal-live-view/**",
   //
   "src/views/spaces/requests/**",
   //
@@ -36,14 +33,6 @@ const unconverted = [
   "src/views/agents/{roster-page.tsx,joining/connector-view.tsx}",
   //
   "src/next/pages/{agent,my-agents}*",
-  //
-  "src/shell/**",
-  //
-  "src/next/pages/{connect-ai,overview,use-setup-card}*",
-  //
-  "src/next/layouts/agent-panel.tsx",
-  //
-  "src/server/proxy.ts",
 ];
 
 const serverReadMessage = "Views take plain props; pages read on the server.";

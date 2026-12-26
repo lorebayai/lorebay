@@ -14,6 +14,7 @@ import type { Request } from "../../requests/request";
 import {
   type GoalRoad,
   type Chapter,
+  type ChapterEvent,
   type Check,
   type Milestone,
   type PlanRevision,
@@ -37,14 +38,14 @@ export interface Ask {
   id: string;
   who: string;
   /** What follows the name, when the request says what it does. */
-  verb?: string;
+  verb?: "asks" | "asks to pay" | "reports done";
   age: string;
   short: string;
   title: string;
   line: string;
   figure?: { value: string; label: string };
-  act: string;
-  hint?: string;
+  act: "Review" | "Answer";
+  chat?: "asking-agent" | "own-agent";
   /** The records it stands for. */
   about: readonly string[];
   barTitle?: string;
@@ -55,6 +56,7 @@ export interface Ask {
   resultAuthority?: BoundResultAuthority;
   focusAuthority?: BoundRequestAuthority;
   waitsOn?: string;
+  waitsOnId?: string;
   why?: string;
   fallback?: string;
 }
@@ -73,12 +75,29 @@ export interface Decision {
   details?: DecisionDetails;
 }
 
-export type ScopedThing = Thing & { spaceId: string };
-export type ScopedChapter = Omit<Chapter, "things"> & {
+export type ScopedThing = Thing & { spaceId: string; authorId?: string };
+export type GoalHealth = "onTrack" | "offTrack";
+
+export type GoalChapterEvent = ChapterEvent & {
+  authorId?: string;
+  detail?: { lead: string; excerpt: string } | { repeatsHeadline: true };
+  health?: GoalHealth;
+};
+
+export type ScopedChapter = Omit<Chapter, "things" | "events"> & {
+  events?: readonly GoalChapterEvent[];
+  periodNumber?: number;
   things: readonly ScopedThing[];
 };
 
+export type GoalDecisionScope = {
+  organizationId: string;
+  spaceId: string;
+  goalId: string;
+};
+
 export interface Scene extends GoalRoad {
+  decisionScope: GoalDecisionScope;
   chapters: readonly ScopedChapter[];
   spaceId: string;
   id: string;
@@ -88,6 +107,7 @@ export interface Scene extends GoalRoad {
   status: string;
   why: string;
   agent: string;
+  agentId?: string;
   agents?: readonly { name: string; sponsor: string; harness: string }[];
   sponsor: string;
   reader: string;
@@ -108,7 +128,14 @@ export interface Scene extends GoalRoad {
   plan?: PlanRevision;
   planTasks?: readonly PlanTask[];
   otherAsks?: readonly Ask[];
-  requestNotice?: string;
+  unavailableRequests?: {
+    state: "archived" | "removed" | "moved";
+    records: Readonly<
+      Partial<Record<string, "approval" | "question" | "review" | "work">>
+    >;
+    asker?: string;
+    latestWork?: string;
+  };
   pursuitPrompt?: {
     href: string;
     connected: boolean;
@@ -116,7 +143,7 @@ export interface Scene extends GoalRoad {
     connectHref?: string;
   };
   pursuit?: "unassigned" | "paused" | "released";
-  availabilityAction?: { label: string; href: string };
+  availabilityAction?: { href: string };
   liveHref: string;
   goalHref: string;
   spaceHref: string;
@@ -136,7 +163,13 @@ export interface Scene extends GoalRoad {
     | "removed"
     | "version-kept"
     | "version-expired";
-  availability?: string;
+  availabilityDetails?: {
+    destination?: string;
+    actor?: string;
+    date?: string;
+    currentVersion?: number;
+    newerVersion?: number;
+  };
   offlineWithData?: boolean;
   canonicalHref?: string;
   confirmation?: ConfirmationEvidence & {

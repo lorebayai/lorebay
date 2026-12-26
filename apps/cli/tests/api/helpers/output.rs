@@ -23,11 +23,12 @@ pub fn human_time(value: &Value) -> String {
 }
 
 pub fn human_files(files: &Value) -> String {
-    let mut rows =
-        vec!["\n  Key\tName\tSize\tSummary\tAgent name\tCreated at\tCompleted at".to_owned()];
+    let mut rows = vec![
+        "\n  Key\tName\tSize\tSummary\tAgent name\tCreated at\tCompleted at\tShort link".to_owned(),
+    ];
     for file in files.as_array().unwrap() {
         rows.push(format!(
-            "  {}\t{}\t{} bytes\t{}\t{}\t{}\t{}",
+            "  {}\t{}\t{} bytes\t{}\t{}\t{}\t{}\t{}",
             file["key"].as_str().unwrap(),
             file["file_name"].as_str().unwrap(),
             file["size"],
@@ -35,6 +36,7 @@ pub fn human_files(files: &Value) -> String {
             file["agent_name"].as_str().unwrap(),
             human_time(&file["created_at"]),
             human_time(&file["completed_at"]),
+            file["short_link"].as_str().unwrap_or_default(),
         ));
     }
     rows.join("\n")

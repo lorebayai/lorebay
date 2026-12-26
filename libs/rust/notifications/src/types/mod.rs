@@ -27,12 +27,11 @@ pub(crate) use knowledge::{
 pub use registry::*;
 pub use requests::{QuoteLimits, email_quote};
 pub(crate) use requests::{
-    WAITING_KEY, format_email_quote, is_question, is_request_type, is_waiting_question,
-    stored_kind_word,
+    WAITING_KEY, format_email_quote, is_question, is_request_type, is_waiting_question, stored_kind,
 };
 pub use setup_links::*;
 pub(crate) use spaces::{SPACES_ADDED, SPACES_REMOVED, added_to, addition};
-pub(crate) use tasks::{TASKS_FINISHED, delivered_result};
+pub(crate) use tasks::{TASKS_FINISHED, delivered_result, task_activity};
 pub(crate) use tenancy::REMOVED_FROM_ORG;
 
 /// Releases the account's sign-in and security settings.
@@ -115,7 +114,7 @@ pub enum AddressedSend {
     Owed {
         action: Option<Action>,
         /// Display names the record read found for the IDs in its fields.
-        names: BTreeMap<Uuid, String>,
+        names: BTreeMap<Uuid, MessageValue>,
         /// Of whoever the mail is for or on behalf of; the default picks the server's language.
         language: AccountLanguage,
     },
@@ -238,7 +237,7 @@ pub struct RenderContext {
     /// Display names of the people, agents, spaces, orgs and tokens the fields and request facts name,
     /// by ID; a proposal's notice also finds its entry's title and why it was declined.
     #[builder(default = BTreeMap::new())]
-    pub names: BTreeMap<Uuid, String>,
+    pub names: BTreeMap<Uuid, MessageValue>,
     /// Each space's `namespace/space` web path by space ID; only a digest reads them.
     #[builder(default = BTreeMap::new())]
     pub space_paths: BTreeMap<Uuid, String>,
@@ -352,13 +351,9 @@ impl TaskNames {
 }
 
 impl RenderContext {
-    pub(crate) fn name(&self, id: Option<Uuid>) -> Option<&str> {
-        self.names.get(&id?).map(String::as_str)
-    }
-
     /// The name as a message's value, which mail HTML isolates from the words around it.
     pub(crate) fn name_value(&self, id: Option<Uuid>) -> Option<MessageValue> {
-        self.name(id).map(|name| MessageValue::Text(name.into()))
+        self.names.get(&id?).cloned()
     }
 
     /// The name, or `missing` where it can't be read.
@@ -476,8 +471,8 @@ impl RenderedText {
         match self.lines.split_first() {
             Some((first, rest))
                 if first
-                    .render(locale)
-                    .is_some_and(|first| Some(first) == self.subject.render(locale)) =>
+                    .render_notice(locale)
+                    .is_some_and(|first| Some(first) == self.subject.render_notice(locale)) =>
             {
                 rest
             }
@@ -574,18 +569,24 @@ impl Debug for RenderContext {
     }
 }
 
-/// The label of a button that opens `name`.
-pub(crate) fn open_label(name: MessageValue) -> Message {
-    message!(messages, "notifications-open", name = name)
-}
-
-fn qualified_agent(agent: MessageValue, person: MessageValue) -> Message {
+/// What a reader calls another person's agent, such as "Dana's Harbor".
+pub fn qualified_agent(agent: MessageValue, person: MessageValue) -> Message {
     message!(
         messages,
         "notifications-agent-of",
         agent = agent,
         person = person,
     )
+}
+
+/// What a person's own org is called, such as "Dana Lee's org".
+pub fn personal_org(person: MessageValue) -> Message {
+    message!(messages, "notifications-personal-org", person = person)
+}
+
+/// The label of a button that opens `name`.
+pub(crate) fn open_label(name: MessageValue) -> Message {
+    message!(messages, "notifications-open", name = name)
 }
 
 pub(super) fn activity_policy(update_kind: UpdateKind) -> EventPolicy {
@@ -616,9 +617,9 @@ pub fn core_types() -> Vec<NotificationType> {
 /// The Inbox's reader merges these the same way before it renders.
 pub fn with_moment_facts(
     type_key: &str,
-    mut current: BTreeMap<Uuid, String>,
-    kept: Option<&BTreeMap<Uuid, String>>,
-) -> BTreeMap<Uuid, String> {
+    mut current: BTreeMap<Uuid, MessageValue>,
+    kept: Option<&BTreeMap<Uuid, MessageValue>>,
+) -> BTreeMap<Uuid, MessageValue> {
     for (id, name) in kept.into_iter().flatten() {
         if type_key.starts_with("agents.") {
             current.insert(*id, name.clone());

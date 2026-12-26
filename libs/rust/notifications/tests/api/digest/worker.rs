@@ -8,7 +8,8 @@ use chrono::{DateTime, TimeDelta, Utc};
 use futures_util::future::BoxFuture;
 use jiff::tz::TimeZone;
 use lorebay_core::{
-    Actor, ActorChannel, ActorKind, Event, LogHandler, Position, RecordRef, read_events,
+    Actor, ActorChannel, ActorKind, Event, LogHandler, Position, RecordRef, inbox_records,
+    read_events,
 };
 use lorebay_live::InProcessLiveBus;
 use lorebay_notifications::{
@@ -24,8 +25,8 @@ use uuid::Uuid;
 use super::{add_member, run_digest, seed_schedule, update_zone};
 use crate::delivery::{TEST_ADDRESS, always, delivery_when, queue_mail};
 use crate::helpers::{
-    CapturingNotifier, InboxHarness, TestClock, TestDatabase, released, run_worker, seed_directory,
-    until, with_database, without_bdi, worker_settings,
+    CapturingNotifier, InboxHarness, TestClock, TestDatabase, named, released, run_worker,
+    seed_directory, until, with_database, without_bdi, worker_settings,
 };
 use crate::inbox::inbox_query;
 use crate::new_work::finished_task;
@@ -259,7 +260,7 @@ fn additions_events(
         event.refs.space_id = Some(space);
         event.refs.record = Some(RecordRef::builder().id(person).kind("person").build());
         let facts = NotificationFacts {
-            names: BTreeMap::from([(space, name.into()), (actor, by.into())]),
+            names: BTreeMap::from([(space, named(name)), (actor, named(by))]),
             ..NotificationFacts::default()
         };
         directory
@@ -336,8 +337,8 @@ fn space_moments(directory: &mut Directory, template: &Event, tenant: Uuid) -> V
         directory
             .space_paths
             .insert(space, format!("{tenant}/{space}"));
-        let mut names = BTreeMap::from([(tenant, "Acme".into())]);
-        names.extend(name.map(|name| (space, name.into())));
+        let mut names = BTreeMap::from([(tenant, named("Acme"))]);
+        names.extend(name.map(|name| (space, named(name))));
         let facts = NotificationFacts {
             names,
             ..NotificationFacts::default()
@@ -405,7 +406,7 @@ fn inbox_event(template: &Event, at: DateTime<Utc>) -> Event {
 
 fn current_org(tenant: Uuid, label: &str) -> CurrentNotification {
     CurrentNotification::Ready(NotificationFacts {
-        names: [(tenant, label.into())].into_iter().collect(),
+        names: [(tenant, named(label))].into_iter().collect(),
         ..NotificationFacts::default()
     })
 }
@@ -818,7 +819,7 @@ async fn digest_says_nothing_of_an_erased_proposal() -> Result<()> {
             .metadata
             .insert("decision".into(), decision.to_string().into());
         // Core omits the erased decision's title even when the space and decline words remain.
-        let names = BTreeMap::from([(space, "Team".into()), (proposal, "Needs sources".into())]);
+        let names = BTreeMap::from([(space, named("Team")), (proposal, named("Needs sources"))]);
         let facts = CurrentNotification::Ready(NotificationFacts::builder().names(names).build());
         let added = inbox_event(&template, at);
         directory.current_digest.insert((ACCOUNT, erased.id), facts);
@@ -1008,7 +1009,7 @@ fn addition_by(
         .person_id(actor)
         .channel(ActorChannel::Web);
     event.actor = Some(author.build());
-    let names = BTreeMap::from([(tenant, "Acme".into()), (actor, name.into())]);
+    let names = BTreeMap::from([(tenant, named("Acme")), (actor, named(name))]);
     let facts = CurrentNotification::Ready(NotificationFacts::builder().names(names).build());
     directory.current_digest.insert((ACCOUNT, event.id), facts);
     Ok(event)
@@ -1021,10 +1022,11 @@ async fn digest_names_other_persons_agent_with_its_person() -> Result<()> {
         let event = finished_task_event(db, &harness).await?;
         let agent = event.actor.as_ref().and_then(|actor| actor.agent_id);
         let mut directory = acme_reader(&harness, event.id);
+        allow_finished_task(db, &harness, &mut directory, &event).await?;
         let facts = NotificationFacts::builder()
             .names(BTreeMap::from([
-                (harness.tenant, "Acme".into()),
-                (agent.context("finishing agent")?, "Harbor".into()),
+                (harness.tenant, named("Acme")),
+                (agent.context("finishing agent")?, named("Harbor")),
             ]))
             .agent_sponsor(Some((Uuid::now_v7(), "Dana".into())))
             .build();
@@ -1033,7 +1035,7 @@ async fn digest_names_other_persons_agent_with_its_person() -> Result<()> {
             CurrentNotification::Ready(facts),
         );
 
-        let text = finished_task_digest(db, &harness, directory, event).await?;
+        let text = finished_task_digest(db, &harness, directory, event, QuietDays::Skip).await?;
 
         assert!(
             text.contains("Dana's Harbor delivered a result on Ship it"),
@@ -1050,11 +1052,24 @@ async fn finished_task_digest(
     harness: &InboxHarness,
     directory: Directory,
     event: Event,
+    quiet_days: QuietDays,
 ) -> Result<String> {
     let clock = Arc::new(TestClock::new(event.occurred_at));
     let account = harness.account;
     let timer = DEFAULT_DIGEST_TIMER;
-    seed_schedule(db, &clock, account, (8, "Europe/Berlin"), timer).await?;
+    set_digest_setting(
+        &db.database,
+        &DigestSetting {
+            account_id: account,
+            frequency: DigestFrequency::Daily,
+            hour: 8,
+            quiet_days,
+            zone: TimeZone::get("Europe/Berlin")?,
+        },
+        clock.as_ref(),
+        &EmailSettings::builder().digest_every(timer).build(),
+    )
+    .await?;
     let bus = Arc::new(InProcessLiveBus::default());
     let producer = consumer(core_types(), directory.clone(), bus, 0)?;
     db.register(producer.clone()).await?;
@@ -1092,9 +1107,10 @@ async fn digest_names_finished_task_by_its_title() -> Result<()> {
     with_database(async |db| {
         let harness = InboxHarness::new(db).await?;
         let event = finished_task_event(db, &harness).await?;
-        let directory = acme_reader(&harness, event.id);
+        let mut directory = acme_reader(&harness, event.id);
+        allow_finished_task(db, &harness, &mut directory, &event).await?;
 
-        let text = finished_task_digest(db, &harness, directory, event).await?;
+        let text = finished_task_digest(db, &harness, directory, event, QuietDays::Skip).await?;
 
         assert!(text.contains("delivered a result on Ship it"), "{text}");
         assert!(
@@ -1104,6 +1120,35 @@ async fn digest_names_finished_task_by_its_title() -> Result<()> {
         Ok(())
     })
     .await
+}
+
+#[tokio::test]
+async fn digest_omits_task_when_the_recipient_cannot_read_it() -> Result<()> {
+    with_database(async |db| {
+        let harness = InboxHarness::new(db).await?;
+        let event = finished_task_event(db, &harness).await?;
+        let directory = acme_reader(&harness, event.id);
+        let text = finished_task_digest(db, &harness, directory, event, QuietDays::Send).await?;
+        assert!(!text.contains("Ship it"), "{text}");
+        assert!(!text.contains("delivered a result"), "{text}");
+        Ok(())
+    })
+    .await
+}
+
+async fn allow_finished_task(
+    db: &TestDatabase,
+    harness: &InboxHarness,
+    directory: &mut Directory,
+    event: &Event,
+) -> Result<()> {
+    let id = event.refs.record.as_ref().context("no finished task")?.id;
+    let records = inbox_records(db.database.connection(), harness.person, &[id]).await?;
+    let task = records.tasks.get(&id).context("no stored task")?;
+    directory
+        .digest_tasks
+        .insert((harness.account, id), task.clone());
+    Ok(())
 }
 
 /// Alice's agent finishes "Ship it"; returns the event, addressed to her at the digest floor.
@@ -1226,8 +1271,8 @@ async fn mention_digest_input(
             CurrentNotification::Ready(
                 NotificationFacts::builder()
                     .names(BTreeMap::from([
-                        (space, "Annual plans".into()),
-                        (actor, "Sam".into()),
+                        (space, named("Annual plans")),
+                        (actor, named("Sam")),
                     ]))
                     .comment(Some(Box::new(comment)))
                     .build(),

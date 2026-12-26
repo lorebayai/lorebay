@@ -111,6 +111,7 @@ function projectTarget(
         })
       : (name ??
         key ??
+        (target.kind === "account" ? target.id : undefined) ??
         (target.kind === "agent"
           ? t("web.audit.projection.removedAgent")
           : space?.name || undefined));

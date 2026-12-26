@@ -189,7 +189,7 @@ export function WaitingList({
                 queueRow(
                   request,
                   <AskerLine
-                    name={request.asker}
+                    name={request.askerLabel ?? request.asker}
                     harness={request.askerHarness}
                     after={request.note}
                   />,

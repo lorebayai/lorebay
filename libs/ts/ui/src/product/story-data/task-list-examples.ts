@@ -1,7 +1,7 @@
 import { scenarioAgents } from "./scenario-cast";
 import { world } from "./world";
 
-export type ListTask = Omit<(typeof world.tasks)[number], "state"> & {
+export type ListTask = Omit<(typeof world.tasks)[number], "id" | "state"> & {
   state: (typeof world.tasks)[number]["state"] | "Returned";
 };
 

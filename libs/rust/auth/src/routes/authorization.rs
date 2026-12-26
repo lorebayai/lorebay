@@ -7,14 +7,15 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use lorebay_core::{
     Caller, FoundLink, KnowledgeProposalVendor, LinkReadError, NamespaceIdentity, TenantError,
-    VendorMark, find_link, goal_link_error, goal_link_json, read_goal_link, read_namespace,
-    read_request_link, read_space_link, request_link_json, space_link_json, valid_link_token,
+    VendorMark, find_link, goal_link_error, goal_link_json, read_goal_link, read_item_link,
+    read_namespace, read_request_link, read_space_link, request_link_json, space_link_json,
+    valid_link_token,
 };
 use lorebay_http::WriteOutcome;
 use lorebay_http::{IdempotencyCaller, IdempotencyKey, KeyedWrite, RouteCall};
 use lorebay_messages::message;
 use lorebay_problem::ProblemDocument;
-use lorebay_types::Secret;
+use lorebay_types::{Secret, parse_file_version, positive_link_number};
 use sea_orm::TransactionTrait;
 use serde::{Deserialize, Serialize};
 use std::error::Error as StdError;
@@ -718,11 +719,26 @@ fn hand_off_details(
     }
 }
 
+#[derive(Debug, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub(crate) struct LinkQuery {
+    /// File version number.
+    v: Option<String>,
+    /// Knowledge entry revision number.
+    r: Option<String>,
+    /// Version or revision range (`<a>..<b>`) to compare.
+    compare: Option<String>,
+}
+
 #[utoipa::path(
     get,
     path = "/v1/namespaces/{namespace}/links/{token}",
     operation_id = "get_link",
-    params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("token" = String, Path)),
+    params(
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
+        ("token" = String, Path),
+        LinkQuery,
+    ),
     responses(
         (status = 200, body = Object),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
@@ -732,16 +748,18 @@ pub(crate) async fn get_link(
     State(state): State<AuthState>,
     caller: VerifiedCaller,
     path: Result<Path<(String, String)>, PathRejection>,
+    query: Result<Query<LinkQuery>, QueryRejection>,
 ) -> Result<Response, AuthProblem> {
     let Path((namespace, token)) = path.map_err(|_| not_found_problem())?;
+    let Query(query) = query.map_err(|_| not_found_problem())?;
     if !valid_link_token(&token) {
         return Err(not_found_problem().into());
     }
     let tenant = read_namespace(&state.library, &caller.library_caller(), &namespace).await?;
-    match find_link(state.database.connection(), &token)
+    let found = find_link(state.database.connection(), &token)
         .await
-        .map_err(|error| internal_problem(&error, "short link read"))?
-    {
+        .map_err(|error| internal_problem(&error, "short link read"))?;
+    match found {
         Some(FoundLink::ConsentHandOff) => hand_off_link(&state, &caller, &token, &tenant.id).await,
         Some(FoundLink::Goal { tenant_id, goal_id }) => {
             goal_link(&state, &caller, &token, (&tenant_id, &goal_id)).await
@@ -753,8 +771,62 @@ pub(crate) async fn get_link(
         Some(FoundLink::Space { tenant_id }) => {
             space_link(&state, &caller, &token, &tenant_id).await
         }
+        Some(found) => item_link(&state, &caller, (&token, &found), &query).await,
         None => Err(not_found_problem().into()),
     }
+}
+
+fn valid_compare(raw: &str, parse_number: impl Fn(&str) -> Option<i64>) -> bool {
+    let Some((left, right)) = raw.split_once("..") else {
+        return false;
+    };
+    parse_number(left).is_some() && parse_number(right).is_some()
+}
+
+async fn item_link(
+    state: &AuthState,
+    caller: &VerifiedCaller,
+    (token, found): (&str, &FoundLink),
+    query: &LinkQuery,
+) -> Result<Response, AuthProblem> {
+    let (tenant_id, version) = match found {
+        FoundLink::File { tenant_id, .. } if query.r.is_none() => {
+            let version = match (&query.v, &query.compare) {
+                (None, Some(range)) if valid_compare(range, parse_file_version) => None,
+                (Some(raw), None) => Some(parse_file_version(raw).ok_or_else(not_found_problem)?),
+                (None, None) => None,
+                _ => return Err(not_found_problem().into()),
+            };
+            (tenant_id, version)
+        }
+        FoundLink::Knowledge { tenant_id, .. } if query.v.is_none() => {
+            let version = match (&query.r, &query.compare) {
+                (None, Some(range)) if valid_compare(range, positive_link_number) => None,
+                (Some(raw), None) => Some(positive_link_number(raw).ok_or_else(not_found_problem)?),
+                (None, None) => None,
+                _ => return Err(not_found_problem().into()),
+            };
+            (tenant_id, version)
+        }
+        FoundLink::Task { tenant_id, .. }
+            if query.v.is_none() && query.r.is_none() && query.compare.is_none() =>
+        {
+            (tenant_id, None)
+        }
+        _ => return Err(not_found_problem().into()),
+    };
+    let reader = link_reader(state, caller, tenant_id)
+        .await?
+        .ok_or_else(not_found_problem)?;
+    let body = read_item_link(&state.library, &reader, found, token, version)
+        .await
+        .map_err(|error| match error {
+            LinkReadError::Internal(error) => {
+                AuthProblem::from(internal_problem(error.as_ref(), "short link read"))
+            }
+            LinkReadError::NotFound => not_found_problem().into(),
+        })?;
+    Ok((no_store_headers(), Json(body)).into_response())
 }
 
 async fn hand_off_link(

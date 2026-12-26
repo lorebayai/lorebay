@@ -3,18 +3,19 @@ use futures_util::future::BoxFuture;
 use lorebay_core::{
     ACHIEVEMENT_REQUESTS_SURFACE, Caller, LibraryState, MAX_PAGE_SIZE, PageOptions,
     PersonRequestError, PersonRequestListItem, PersonRequestStatus, RequestAsker, RequestWords,
-    WaitingRequestFilters, list_waiting_requests, namespace_name, notification_names_in,
-    qualified_agent_name, space_address,
+    TenantKind, WaitingRequestFilters, list_waiting_requests, notification_names_in, space_address,
 };
 use lorebay_database::{Database, begin_read};
 use lorebay_http::ApiTime;
+use lorebay_messages::{Message, Value, message};
 use lorebay_notifications::{
     Action, DigestAsk, DigestContributions, DigestRequest, DigestSections, Link, RenderedText,
-    email_quote,
+    email_quote, personal_org, qualified_agent,
 };
 use url::Url;
 use uuid::Uuid;
 
+use crate::messages;
 use crate::notification_directory::recipient_caller;
 
 /// Reads a digest's requests from Core, with the access its recipient has as it is sent.
@@ -49,8 +50,11 @@ impl ServerDigestSections {
         let Some(caller) = caller else {
             return Ok(Vec::new());
         };
-        let name = names.remove(&ask.tenant_id).unwrap_or_default();
-        let namespace = namespace_name(caller.tenant_kind, name).name;
+        let name = Value::Text(names.remove(&ask.tenant_id).unwrap_or_default());
+        let namespace = match caller.tenant_kind {
+            TenantKind::Org => name,
+            TenantKind::Personal => Value::Message(personal_org(name)),
+        };
         let mut waiting = self.waiting(&caller).await?;
         // With the surface off, nobody can answer an Achievement request left open.
         let released = &self.library.settings().released;
@@ -125,39 +129,34 @@ fn request_link(item: &PersonRequestListItem, web_base: &str, namespace_id: Uuid
 
 fn row(
     item: PersonRequestListItem,
-    (person, namespace): (Uuid, &str),
+    (person, namespace): (Uuid, &Value),
     (link, quote_limit): (Option<Url>, usize),
 ) -> DigestRequest {
+    let text = |words: &str| Value::Text(words.into());
     let asker = match &item.asker {
         RequestAsker::Agent { name, sponsor, .. } if sponsor.id != person.to_string() => {
-            qualified_agent_name(name, Some(&sponsor.name))
+            Value::Message(qualified_agent(text(name), text(&sponsor.name)))
         }
-        RequestAsker::Agent { name, .. } | RequestAsker::Person { name, .. } => name.clone(),
+        RequestAsker::Agent { name, .. } | RequestAsker::Person { name, .. } => text(name),
     };
     // A join's target is the agent asking, so its row names the space it asks to work in.
     let target = item.target.as_ref().filter(|_| item.agent_join.is_none());
     let title = match target {
         Some(target) => match &target.key {
-            Some(key) => format!("{key} {}", target.title),
-            None => target.title.clone(),
+            Some(key) if key != &target.title => Value::Message(message!(
+                messages,
+                "server-digest-row-keyed-title",
+                key = text(key),
+                title = text(&target.title),
+            )),
+            _ => text(&target.title),
         },
         None => item
             .space
             .as_ref()
-            .map_or(namespace, |space| &space.name)
-            .to_owned(),
+            .map_or_else(|| namespace.clone(), |space| text(&space.name)),
     };
-    let (verb, words) = asked(&item);
-    let words = words.and_then(|words| email_quote(&words, quote_limit));
-    let line = match &words {
-        Some(words) => format!("{asker} {verb}: \"{words}\""),
-        None => format!("{asker} {verb}"),
-    };
-    let preheader = words.map(|words| match &item.words {
-        // The words are the goal's checks, which the asker didn't write.
-        Some(RequestWords::Achievement(_)) => line.clone(),
-        _ => format!("{asker}: \"{words}\""),
-    });
+    let (line, preheader) = row_words(&item, asker, quote_limit);
     let person = person.to_string();
     let waiting_since = item
         .assignments
@@ -171,15 +170,15 @@ fn row(
     let action = link.map(|url| Action {
         sentence: None,
         link: Some(Link {
-            label: format!("Open {title}").into(),
+            label: message!(messages, "server-digest-row-open", title = title.clone()),
             url,
         }),
     });
     DigestRequest {
         text: RenderedText {
-            subject: title.into(),
-            preheader: preheader.map(Into::into),
-            lines: vec![line.into()],
+            subject: message!(messages, "server-digest-row-title", title = title),
+            preheader,
+            lines: vec![line],
             action,
         },
         blocking: item.blocking,
@@ -187,35 +186,96 @@ fn row(
     }
 }
 
-/// What the asker wants, and their own words for it.
-fn asked(item: &PersonRequestListItem) -> (String, Option<String>) {
+/// The row's line, and the preview it gives a digest where the asker has words.
+fn row_words(
+    item: &PersonRequestListItem,
+    asker: Value,
+    quote_limit: usize,
+) -> (Message, Option<Message>) {
     if item.agent_join.is_some() {
-        return ("asks to join".into(), None);
+        let line = message!(messages, "server-digest-row-join", asker = asker);
+        return (line, None);
     }
-    match &item.words {
-        Some(RequestWords::Achievement(words)) => {
-            ("asks to confirm".into(), Some(words.wordings()))
-        }
-        Some(RequestWords::Approval(words)) => {
-            ("asks to approve".into(), Some(words.action.clone()))
-        }
-        Some(RequestWords::Proposal(_)) => {
-            let why = item
-                .proposals
-                .iter()
-                .filter(|proposal| proposal.status == PersonRequestStatus::Pending)
-                .filter_map(|proposal| proposal.rationale.clone())
-                .find(|why| !why.trim().is_empty());
-            match why {
-                Some(why) => ("proposes".into(), Some(why)),
-                None => ("proposes a change".into(), None),
-            }
-        }
-        Some(RequestWords::Question(words)) => ("asks".into(), Some(words.question.clone())),
-        Some(RequestWords::Result(words)) => (
-            format!("delivered result v{}", words.version),
-            Some(words.headline.clone()),
+    let words = match &item.words {
+        Some(RequestWords::Achievement(words)) => Some(words.wordings()),
+        Some(RequestWords::Approval(words)) => Some(words.action.clone()),
+        Some(RequestWords::Proposal(_)) => rationale(item),
+        Some(RequestWords::Question(words)) => Some(words.question.clone()),
+        Some(RequestWords::Result(words)) => Some(words.headline.clone()),
+        None => None,
+    };
+    let words = words.and_then(|words| email_quote(&words, quote_limit).map(Value::Text));
+    let line = row_line(item.words.as_ref(), asker.clone(), words.clone());
+    let preview = words.map(|words| match &item.words {
+        // The words are the goal's checks, which the asker didn't write.
+        Some(RequestWords::Achievement(_)) => line.clone(),
+        _ => message!(
+            messages,
+            "server-digest-row-preview",
+            asker = asker,
+            words = words,
         ),
-        None => ("asks".into(), None),
+    });
+    (line, preview)
+}
+
+fn row_line(kind: Option<&RequestWords>, asker: Value, words: Option<Value>) -> Message {
+    match (kind, words) {
+        (Some(RequestWords::Achievement(_)), Some(words)) => message!(
+            messages,
+            "server-digest-row-confirm-quoted",
+            asker = asker,
+            words = words,
+        ),
+        (Some(RequestWords::Achievement(_)), None) => {
+            message!(messages, "server-digest-row-confirm", asker = asker)
+        }
+        (Some(RequestWords::Approval(_)), Some(words)) => message!(
+            messages,
+            "server-digest-row-approve-quoted",
+            asker = asker,
+            words = words,
+        ),
+        (Some(RequestWords::Approval(_)), None) => {
+            message!(messages, "server-digest-row-approve", asker = asker)
+        }
+        (Some(RequestWords::Proposal(_)), Some(words)) => message!(
+            messages,
+            "server-digest-row-propose-quoted",
+            asker = asker,
+            words = words,
+        ),
+        (Some(RequestWords::Proposal(_)), None) => {
+            message!(messages, "server-digest-row-propose", asker = asker)
+        }
+        (Some(RequestWords::Result(result)), Some(words)) => message!(
+            messages,
+            "server-digest-row-deliver-quoted",
+            asker = asker,
+            version = Value::Count(result.version),
+            words = words,
+        ),
+        (Some(RequestWords::Result(result)), None) => message!(
+            messages,
+            "server-digest-row-deliver",
+            asker = asker,
+            version = Value::Count(result.version),
+        ),
+        (_, Some(words)) => message!(
+            messages,
+            "server-digest-row-ask-quoted",
+            asker = asker,
+            words = words,
+        ),
+        (_, None) => message!(messages, "server-digest-row-ask", asker = asker),
     }
+}
+
+/// Why the first change still waiting is proposed.
+fn rationale(item: &PersonRequestListItem) -> Option<String> {
+    item.proposals
+        .iter()
+        .filter(|proposal| proposal.status == PersonRequestStatus::Pending)
+        .filter_map(|proposal| proposal.rationale.clone())
+        .find(|why| !why.trim().is_empty())
 }

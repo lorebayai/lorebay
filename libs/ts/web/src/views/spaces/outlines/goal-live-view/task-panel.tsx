@@ -1,5 +1,7 @@
 "use client";
 
+import { outlineWords } from "../outline-words";
+import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { followRouteLink } from "../../../../shell/route-navigation";
@@ -49,6 +51,7 @@ export function TaskLinks({
   view: LiveView;
   open: PanelSelection;
 }) {
+  const t = useTranslations();
   const { previous, next } = taskNeighbors(view.scene, thing);
   const move = (task: TaskDestination) => {
     moveToTaskDestination(task, view, open);
@@ -58,38 +61,43 @@ export function TaskLinks({
       <Button
         size="page-action"
         render={thing.href ? <a href={thing.href} /> : undefined}
+        data-testid="goal-record-open-task"
         disabled={!thing.href}
         onClick={(event) => {
           if (thing.href) followRouteLink(event, thing.href, view.navigate);
         }}
         trailingIcon={ChevronRight}
       >
-        Open task
+        {t("web.goalOutlines.menu.openTask")}
       </Button>
       <div className={css.taskPager} data-phone={view.phone || undefined}>
         <Button
           variant={view.phone ? "secondary" : "ghost"}
           size="page-action"
-          aria-label="Previous task"
+          aria-label={t("web.goalOutlines.menu.previousTask")}
           leadingIcon={ChevronLeft}
           disabled={!previous}
           onClick={() => {
             if (previous) move(previous);
           }}
         >
-          {view.phone ? "Previous" : "Previous task"}
+          {view.phone
+            ? outlineWords.previous(t)
+            : t("web.goalOutlines.menu.previousTask")}
         </Button>
         <Button
           variant={view.phone ? "secondary" : "ghost"}
           size="page-action"
-          aria-label="Next task"
+          aria-label={t("web.goalOutlines.menu.nextTask")}
           trailingIcon={ChevronRight}
           disabled={!next}
           onClick={() => {
             if (next) move(next);
           }}
         >
-          {view.phone ? "Next" : "Next task"}
+          {view.phone
+            ? outlineWords.next(t)
+            : t("web.goalOutlines.menu.nextTask")}
         </Button>
       </div>
     </>

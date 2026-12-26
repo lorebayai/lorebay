@@ -39,7 +39,10 @@ pub(crate) async fn login(
     };
     let http = Http::new()?;
     let Discovery {
-        bases, surfaces, ..
+        bases,
+        surfaces,
+        commands,
+        ..
     } = http.discover(&address).await?;
     if [CLI_SIGN_IN_SURFACE, OAUTH_SURFACE]
         .iter()
@@ -73,6 +76,7 @@ pub(crate) async fn login(
         _ = ctrl_c() => return Err(Failure::local(CLI_CANCELLED, "Sign-in cancelled.")),
     };
     let mut sign_in = sign_in_from_tokens(bases, surfaces, metadata.token_endpoint, tokens)?;
+    sign_in.commands = commands;
     sign_in.device = Some(device_name.unwrap_or_else(|| DEFAULT_DEVICE_NAME.to_owned()));
     save_named(store, &http, sign_in, end_limit).await
 }

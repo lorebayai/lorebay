@@ -261,6 +261,8 @@ pub(crate) struct AgentTaskSpace {
 pub(crate) struct AgentTaskRef {
     pub task_id: String,
     pub key: String,
+    #[schema(required = true)]
+    pub short_link: Option<String>,
     pub space: AgentTaskSpace,
 }
 
@@ -2280,6 +2282,7 @@ fn map_task_ref(task: &AgentTaskFacts) -> AgentTaskRef {
     AgentTaskRef {
         task_id: task.task_id.clone(),
         key: task.key.clone(),
+        short_link: task.short_link.clone(),
         space: AgentTaskSpace {
             id: task.space_id.clone(),
             slug: task.space_slug.clone(),

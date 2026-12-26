@@ -96,8 +96,24 @@ async fn list(
     let listing = Listing::builder()
         .path(space.path(&[FILES])?)
         .command(command)
-        .columns(vec!["Key", "Name", "Kind", "Task", "Version", "State"])
-        .fields(vec!["key", "name", "kind", "task", "version", "state"])
+        .columns(vec![
+            "Key",
+            "Name",
+            "Kind",
+            "Task",
+            "Version",
+            "State",
+            "Short link",
+        ])
+        .fields(vec![
+            "key",
+            "name",
+            "kind",
+            "task",
+            "version",
+            "state",
+            "short_link",
+        ])
         .display_field(listed_field as fn(&Value, &str) -> String)
         .query(query)
         .build();
@@ -319,6 +335,7 @@ fn file_output(body: Value) -> Outcome {
         .into_iter()
         .map(|(label, field)| Field::SingleLine(label, display_field(&body, field)))
         .collect();
+    insert_short_link(&body, &mut values);
     values.push(Field::SingleLine(
         "Task",
         display_value(&body["task"]["key"]),
@@ -334,6 +351,27 @@ fn file_output(body: Value) -> Outcome {
     if body["scanned"] == Value::Bool(false) {
         values.push(Field::SingleLine("Scan", "Not scanned for secrets".into()));
     }
+    push_file_versions(&body, &mut values);
+    if let Some(count) = body["hidden_runs"].as_u64().filter(|count| *count > 0) {
+        values.push(Field::SingleLine(
+            "Hidden text",
+            format!("{count} left out"),
+        ));
+    }
+    if let Some(cut) = body["text_cut"].as_str() {
+        values.push(Field::SingleLine("Text preview", cut.to_owned()));
+    }
+    values.push(Field::Multiline("Text", display_field(&body, "text")));
+    Outcome::new(body, Fields::builder().values(values).build())
+}
+
+fn insert_short_link(body: &Value, values: &mut Vec<Field>) {
+    if let Some(short) = body["short_link"].as_str() {
+        values.insert(1, Field::SingleLine("Short link", short.to_owned()));
+    }
+}
+
+fn push_file_versions(body: &Value, values: &mut Vec<Field>) {
     if let Some(versions) = body["versions"].as_array() {
         let versions = versions
             .iter()
@@ -353,17 +391,6 @@ fn file_output(body: Value) -> Outcome {
             .join("\n");
         values.push(Field::Multiline("Versions", versions));
     }
-    if let Some(count) = body["hidden_runs"].as_u64().filter(|count| *count > 0) {
-        values.push(Field::SingleLine(
-            "Hidden text",
-            format!("{count} left out"),
-        ));
-    }
-    if let Some(cut) = body["text_cut"].as_str() {
-        values.push(Field::SingleLine("Text preview", cut.to_owned()));
-    }
-    values.push(Field::Multiline("Text", display_field(&body, "text")));
-    Outcome::new(body, Fields::builder().values(values).build())
 }
 
 fn link_output(body: Value) -> Outcome {
@@ -372,12 +399,34 @@ fn link_output(body: Value) -> Outcome {
         .into_iter()
         .map(|(label, field)| Field::SingleLine(label, display_field(&body, field)))
         .collect();
+    insert_short_link(&body, &mut values);
     if let Some(state) = body["state"].as_str() {
         values.push(Field::SingleLine("State", state.to_owned()));
     }
     if let Some(summary) = body["summary"].as_str() {
         values.push(Field::SingleLine("Summary", summary.to_owned()));
     }
+    push_link_metadata(link, &mut values);
+    values.push(Field::SingleLine(
+        "Agent name",
+        display_field(&body, "agent_name"),
+    ));
+    values.push(Field::SingleLine(
+        "Task",
+        display_value(&body["task"]["key"]),
+    ));
+    values.push(Field::SingleLine(
+        "Created at",
+        display_time(&body["created_at"]),
+    ));
+    values.push(Field::SingleLine(
+        "Completed at",
+        display_time(&body["completed_at"]),
+    ));
+    Outcome::new(body, Fields::builder().values(values).build())
+}
+
+fn push_link_metadata(link: &Value, values: &mut Vec<Field>) {
     values.push(Field::SingleLine(
         "Address",
         display_value(&link["address"]),
@@ -409,23 +458,6 @@ fn link_output(body: Value) -> Outcome {
         "Recorded for",
         display_value(&link["recorded_for_name"]),
     ));
-    values.push(Field::SingleLine(
-        "Agent name",
-        display_field(&body, "agent_name"),
-    ));
-    values.push(Field::SingleLine(
-        "Task",
-        display_value(&body["task"]["key"]),
-    ));
-    values.push(Field::SingleLine(
-        "Created at",
-        display_time(&body["created_at"]),
-    ));
-    values.push(Field::SingleLine(
-        "Completed at",
-        display_time(&body["completed_at"]),
-    ));
-    Outcome::new(body, Fields::builder().values(values).build())
 }
 
 fn format_audience(audience: &Value) -> String {

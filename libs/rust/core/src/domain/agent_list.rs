@@ -29,6 +29,7 @@ use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use super::task_links::open_blockers;
 use crate::entity::{member, space_person_request, space_task, space_task_blocker};
 use crate::messages;
+use crate::operation::LibrarySettings;
 use crate::repository::{
     MemberRepository, PersonRepository, PersonRequestRepository, SpaceRepository,
     SpaceSlugRepository, TaskRepository, TaskSnapshot, active_space_holds,
@@ -87,6 +88,7 @@ pub struct AgentSpaceMembership {
 pub struct AgentTaskFacts {
     pub task_id: String,
     pub key: String,
+    pub short_link: Option<String>,
     pub space_id: String,
     pub space_slug: String,
     pub space_name: String,
@@ -171,6 +173,8 @@ pub struct ResolvedRequestTarget {
     pub id: String,
     #[schema(required = true)]
     pub key: Option<String>,
+    #[schema(required = true)]
+    pub short_link: Option<String>,
     pub title: String,
     pub version: i64,
 }
@@ -226,6 +230,7 @@ struct SpaceCatalog {
     reader_id: Uuid,
     reader_ids: HashSet<Uuid>,
     findable_ids: HashSet<Uuid>,
+    settings: Option<LibrarySettings>,
 }
 
 /// What the open and ended tasks leave to decide once the reader's access is known.
@@ -279,7 +284,7 @@ pub async fn findable_space_names(
     if ids.is_empty() {
         return Ok(HashMap::new());
     }
-    let mut catalog = load_space_catalog(transaction, tenant, person).await?;
+    let mut catalog = load_space_catalog(transaction, tenant, person, None).await?;
     catalog
         .meta
         .retain(|id, _| ids.contains(id) && catalog.findable_ids.contains(id));
@@ -295,7 +300,13 @@ pub(super) async fn load_facts_in_tx(
     let tx = handle.transaction();
     let db_now = snapshot.1;
     let reader_person_id = require_stored_id(caller.person_id())?;
-    let catalog = load_space_catalog(tx, &caller.tenant_id, reader_person_id).await?;
+    let catalog = load_space_catalog(
+        tx,
+        &caller.tenant_id,
+        reader_person_id,
+        Some(state.settings().clone()),
+    )
+    .await?;
     let resolved_sponsor =
         resolve_sponsor_filter(tx, &caller.tenant_id, request.sponsor_filter.as_deref()).await?;
     let resolved_space_ids = resolve_space_filters(
@@ -306,26 +317,13 @@ pub(super) async fn load_facts_in_tx(
     )
     .await?;
     let sponsors = load_person_names(tx, &caller.tenant_id, &request.sponsor_ids).await?;
-    let agents = if request.agent_ids.is_empty() || catalog.ids.is_empty() {
-        HashMap::new()
-    } else {
-        let (mut facts, waiting_people) = collect_agent_facts(
-            (state, caller),
-            tx,
-            (&catalog, &request.agent_ids),
-            snapshot,
-        )
-        .await?;
-        let person_ids: Vec<Uuid> = waiting_people.values().copied().collect();
-        let names = load_person_names(tx, &caller.tenant_id, &person_ids).await?;
-        for (agent_id, person_id) in waiting_people {
-            if let Some(entry) = facts.get_mut(&agent_id) {
-                entry.waiting_on_id = Some(person_id.to_string());
-                entry.waiting_on_name = names.get(&person_id).cloned();
-            }
-        }
-        facts
-    };
+    let agents = load_named_agent_facts(
+        (state, caller),
+        tx,
+        (&catalog, &request.agent_ids),
+        snapshot,
+    )
+    .await?;
     let resolved_requests = if request.include_resolved_requests {
         Some(
             load_resolved_agent_requests(
@@ -348,10 +346,33 @@ pub(super) async fn load_facts_in_tx(
     })
 }
 
+async fn load_named_agent_facts(
+    (state, caller): (&LibraryState, &Caller),
+    tx: &DatabaseTransaction,
+    (catalog, agent_ids): (&SpaceCatalog, &[Uuid]),
+    snapshot: (DateTime<Utc>, DateTime<Utc>, Duration),
+) -> Result<HashMap<Uuid, AgentListItemFacts>, AgentListError> {
+    if agent_ids.is_empty() || catalog.ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let (mut facts, waiting_people) =
+        collect_agent_facts((state, caller), tx, (catalog, agent_ids), snapshot).await?;
+    let person_ids: Vec<Uuid> = waiting_people.values().copied().collect();
+    let names = load_person_names(tx, &caller.tenant_id, &person_ids).await?;
+    for (agent_id, person_id) in waiting_people {
+        if let Some(entry) = facts.get_mut(&agent_id) {
+            entry.waiting_on_id = Some(person_id.to_string());
+            entry.waiting_on_name = names.get(&person_id).cloned();
+        }
+    }
+    Ok(facts)
+}
+
 async fn load_space_catalog(
     tx: &DatabaseTransaction,
     tenant: &str,
     reader_id: Uuid,
+    settings: Option<LibrarySettings>,
 ) -> Result<SpaceCatalog, DbErr> {
     let spaces = SpaceRepository::builder()
         .connection(tx)
@@ -399,6 +420,7 @@ async fn load_space_catalog(
         reader_id,
         reader_ids,
         findable_ids,
+        settings,
     })
 }
 
@@ -709,6 +731,13 @@ fn task_facts(catalog: &SpaceCatalog, task: &space_task::Model) -> AgentTaskFact
     AgentTaskFacts {
         task_id: encode_task_id(task.random_id),
         key: format_key(KeyKind::Task, task.number),
+        short_link: catalog.settings.as_ref().and_then(|settings| {
+            super::short_links::short_link(
+                settings,
+                super::short_links::LinkKind::Task,
+                &task.link_token,
+            )
+        }),
         space_id: task.space_id.to_string(),
         space_slug: slug,
         space_name: name,
@@ -941,6 +970,7 @@ fn map_resolved_agent_request(
         kind: target.kind,
         id: target.id,
         key: target.key,
+        short_link: target.short_link,
         title: target.title,
         version: target.version.unwrap_or(1),
     });

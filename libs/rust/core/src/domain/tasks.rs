@@ -1,7 +1,7 @@
 use super::request_decide::live_database_now;
 use super::space_hold::HoldEpisodes;
 use super::task_leases::{task_claim, task_episodes, waiting_silent_flag};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use std::collections::{HashMap, HashSet};
 use std::slice::from_ref;
@@ -30,7 +30,7 @@ use super::pagination::{
 };
 use super::people::{people_names, person_by_id, person_by_username};
 use super::record_deletion::{DeletedRecord, RecordDeletion};
-use super::short_links::request_short_link;
+use super::short_links::{LinkKind, request_short_link, reserve_link_token, short_link};
 use super::space_access::{
     AuthorizedSpace, READ_ROLES, SpaceAccessError, WRITE_ROLES, check_active_person, check_space,
 };
@@ -210,6 +210,7 @@ pub struct CreatedTask {
     pub task_title: String,
     pub key: String,
     pub task_id: Secret<String>,
+    pub short_link: Option<String>,
     #[builder(default = Vec::new())]
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub removed: Vec<String>,
@@ -233,13 +234,15 @@ impl CreatedTask {
 pub struct ParentTask {
     pub task_id: Secret<String>,
     pub key: String,
+    pub short_link: Option<String>,
 }
 
-impl From<&task::Model> for ParentTask {
-    fn from(task: &task::Model) -> Self {
+impl ParentTask {
+    pub(super) fn from_model(task: &task::Model, settings: &LibrarySettings) -> Self {
         Self {
             task_id: Secret::from(encode_task_id(task.random_id)),
             key: format_key(KeyKind::Task, task.number),
+            short_link: short_link(settings, LinkKind::Task, &task.link_token),
         }
     }
 }
@@ -290,6 +293,7 @@ pub struct Checkpoint {
 pub struct CheckpointAdded {
     pub task_id: Secret<String>,
     pub key: String,
+    pub short_link: Option<String>,
     pub title: String,
     pub checkpoint: Checkpoint,
     pub lacks: Vec<CheckpointLack>,
@@ -327,6 +331,7 @@ pub struct Task {
     pub holder_id: Option<String>,
     pub key: String,
     pub task_id: Secret<String>,
+    pub short_link: Option<String>,
     pub title: String,
     #[builder(default = None)]
     pub brief: Option<String>,
@@ -502,8 +507,11 @@ impl TaskChanges {
     }
 }
 
-impl From<(task::Model, Option<ParentTask>, Option<TaskGoal>)> for CreatedTask {
-    fn from((task, parent, goal): (task::Model, Option<ParentTask>, Option<TaskGoal>)) -> Self {
+impl CreatedTask {
+    fn from_model(
+        (task, parent, goal): (task::Model, Option<ParentTask>, Option<TaskGoal>),
+        settings: &LibrarySettings,
+    ) -> Self {
         Self {
             parent,
             goal,
@@ -512,6 +520,7 @@ impl From<(task::Model, Option<ParentTask>, Option<TaskGoal>)> for CreatedTask {
                 lapses_at: wire_time(at),
                 lapsed: false,
             }),
+            short_link: short_link(settings, LinkKind::Task, &task.link_token),
             task_title: task.title,
             key: format_key(KeyKind::Task, task.number),
             task_id: Secret::from(encode_task_id(task.random_id)),
@@ -519,18 +528,8 @@ impl From<(task::Model, Option<ParentTask>, Option<TaskGoal>)> for CreatedTask {
     }
 }
 
-impl
-    TryFrom<(
-        task::Model,
-        String,
-        Option<ParentTask>,
-        Option<ParentTask>,
-        Option<TaskGoal>,
-    )> for Task
-{
-    type Error = DbErr;
-
-    fn try_from(
+impl Task {
+    fn from_model(
         (task, person, parent, cancel_of, goal): (
             task::Model,
             String,
@@ -538,7 +537,8 @@ impl
             Option<ParentTask>,
             Option<TaskGoal>,
         ),
-    ) -> Result<Self, Self::Error> {
+        settings: &LibrarySettings,
+    ) -> Result<Self, DbErr> {
         let claim = task.claim_lapses_at.map(|at| super::TaskClaim {
             lapses_at: wire_time(at),
             lapsed: task.claim_lapsed_at.is_some(),
@@ -564,6 +564,7 @@ impl
             .goal(goal)
             .key(format_key(KeyKind::Task, task.number))
             .task_id(Secret::from(encode_task_id(task.random_id)))
+            .short_link(short_link(settings, LinkKind::Task, &task.link_token))
             .title(task.title)
             .brief(task.brief)
             .state(state)
@@ -826,6 +827,7 @@ pub struct TaskSummary {
     pub planner_agent_mark: Option<Box<AgentMark>>,
     pub key: String,
     pub task_id: Secret<String>,
+    pub short_link: Option<String>,
     pub title: String,
     pub state: TaskState,
     pub attempt: i64,
@@ -872,6 +874,7 @@ impl From<Task> for TaskSummary {
             planner_agent_mark: task.planner_agent_mark,
             key: task.key,
             task_id: task.task_id,
+            short_link: task.short_link,
             title: task.title,
             state: task.state,
             attempt: task.attempt,
@@ -909,6 +912,7 @@ impl Serialize for NamespaceTaskSummary {
         row.serialize_entry("planner_agent_name", &task.planner_agent_name)?;
         row.serialize_entry("key", &task.key)?;
         row.serialize_entry("task_id", &task.task_id)?;
+        row.serialize_entry("short_link", &task.short_link)?;
         row.serialize_entry("parent", &task.parent)?;
         row.serialize_entry("goal", &task.goal)?;
         row.serialize_entry("title", &task.title)?;
@@ -1576,7 +1580,7 @@ impl<'a> TaskCreation<'a> {
         self,
         caller: &Caller,
         (space_id, goal_id): (Uuid, Option<Uuid>),
-        (number, title): (i64, TaskTitle),
+        (number, title, link_token): (i64, TaskTitle, String),
         now: i64,
     ) -> Result<task::ActiveModel, TaskError> {
         let planned = self.is_planned();
@@ -1593,6 +1597,7 @@ impl<'a> TaskCreation<'a> {
             tenant_id: Set(require_stored_id(&caller.tenant_id)?),
             space_id: Set(space_id),
             number: Set(number),
+            link_token: Set(link_token),
             random_id: Set(task_id),
             person_id: Set(require_stored_id(&caller.person_id)?),
             agent_id: Set(agent),
@@ -1811,6 +1816,11 @@ pub(in crate::domain) async fn create_goal_planned_tasks(
         return Ok(Vec::new());
     }
     let count = i64::try_from(planned.len()).map_err(anyhow::Error::from)?;
+    // Reserve tokens before take_numbers locks space to keep short_link -> space lock order.
+    let mut tokens = Vec::with_capacity(planned.len());
+    for _ in 0..planned.len() {
+        tokens.push(reserve_link_token(write.transaction(), LinkKind::Task).await?);
+    }
     let first = SpaceRepository::builder()
         .connection(write.transaction())
         .build()
@@ -1823,11 +1833,11 @@ pub(in crate::domain) async fn create_goal_planned_tasks(
     let now = write.now_millis()?;
     let creation = TaskCreation::GoalPlan(goal);
     let mut models = Vec::with_capacity(planned.len());
-    for (number, (title, brief)) in (first..).zip(planned) {
+    for ((number, (title, brief)), token) in (first..).zip(planned).zip(tokens) {
         let content = (title, Some(brief));
         let (title, brief) = clean_text(content, number, &mut TextSanitizer::new())?;
         let ids = (goal.space_id, Some(goal.id));
-        let mut model = creation.model(caller, ids, (number, title), now)?;
+        let mut model = creation.model(caller, ids, (number, title, token), now)?;
         model.brief = Set(brief);
         models.push(model);
     }
@@ -1873,27 +1883,20 @@ async fn create_new_task(
     let reader = (write.state(), caller);
     let links = (&content.blockers[..], &content.knowledge[..]);
     let (blockers, entries) = checked_links(reader, write.transaction(), space_id, links).await?;
-    let number = SpaceRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .take_number(&space_id.to_string(), space::Column::NextTaskNumber)
-        .await?;
+    let link_token = reserve_link_token(write.transaction(), LinkKind::Task).await?;
+    let number = take_task_number(write.transaction(), space_id).await?;
     let mut sanitizer = TextSanitizer::new();
     let (title, brief) = clean_text((content.title, content.brief), number, &mut sanitizer)?;
     let now = write.now_millis()?;
     let mut model = creation.model(
         caller,
         (space_id, goal.map(|row| row.id)),
-        (number, title),
+        (number, title, link_token),
         now,
     )?;
     model.brief = Set(brief);
     if matches!(creation, TaskCreation::Started(_)) {
-        model.claim_lease_started_at = Set(Some(stored_time(now)?));
-        model.claim_lapses_at = Set(Some(stored_time(
-            now + i64::try_from(write.task_settings().claim_lease.as_millis())
-                .map_err(anyhow::Error::from)?,
-        )?));
+        apply_started_lease(&mut model, now, write.task_settings().claim_lease)?;
     }
     let task = TaskRepository::builder()
         .connection(write.transaction())
@@ -1907,9 +1910,35 @@ async fn create_new_task(
         vec![object_refs("task", task.id, Some(space_id))],
     );
     let parent = visible_created_parent(write, caller, creation.parent()).await?;
-    let mut created = CreatedTask::from((task, parent, goal.map(TaskGoal::from)));
+    let mut created = CreatedTask::from_model(
+        (task, parent, goal.map(TaskGoal::from)),
+        write.state().settings(),
+    );
     created.removed = sanitizer.into_removals();
     Ok(created)
+}
+
+async fn take_task_number(
+    transaction: &DatabaseTransaction,
+    space_id: Uuid,
+) -> Result<i64, TaskError> {
+    Ok(SpaceRepository::builder()
+        .connection(transaction)
+        .build()
+        .take_number(&space_id.to_string(), space::Column::NextTaskNumber)
+        .await?)
+}
+
+fn apply_started_lease(
+    model: &mut task::ActiveModel,
+    now: i64,
+    lease: Duration,
+) -> Result<(), TaskError> {
+    model.claim_lease_started_at = Set(Some(stored_time(now)?));
+    model.claim_lapses_at = Set(Some(stored_time(
+        now + i64::try_from(lease.as_millis()).map_err(anyhow::Error::from)?,
+    )?));
+    Ok(())
 }
 
 fn clean_text(
@@ -1933,7 +1962,10 @@ async fn visible_created_parent(
         Some(parent)
             if can_read_live_task(write.state(), write.handle(), caller, parent).await? =>
         {
-            Ok(Some(ParentTask::from(parent)))
+            Ok(Some(ParentTask::from_model(
+                parent,
+                write.state().settings(),
+            )))
         }
         _ => Ok(None),
     }
@@ -2030,7 +2062,7 @@ pub(super) async fn readable_tasks(
     Ok(tasks
         .iter()
         .filter(|task| allowed.contains(&task.id))
-        .map(|task| (task.id, ParentTask::from(task)))
+        .map(|task| (task.id, ParentTask::from_model(task, state.settings())))
         .collect())
 }
 
@@ -2102,7 +2134,7 @@ fn related_goal(
 pub(super) fn named_task(
     task: task::Model,
     names: &HashMap<String, String>,
-    (now, episodes, timers): (i64, &HoldEpisodes, &TaskSettings),
+    (now, episodes, timers, settings): (i64, &HoldEpisodes, &TaskSettings, &LibrarySettings),
     grouped: bool,
     (parents, goals): (&HashMap<Uuid, ParentTask>, &HashMap<Uuid, TaskGoal>),
 ) -> Result<Task, TaskError> {
@@ -2126,7 +2158,7 @@ pub(super) fn named_task(
     let claim = task_claim(&task, now, episodes, timers.lapse)?;
     let task_flags = super::task_leases::flags(&task, (now, timers.stalled_after), episodes, claim);
     let quiet = task.quiet && task.state == "working";
-    let mut result = Task::try_from((task, name, parent, cancel_of, goal))?;
+    let mut result = Task::from_model((task, name, parent, cancel_of, goal), settings)?;
     result.flags = task_flags;
     result.claim = claim.map(|claim| super::TaskClaim {
         lapses_at: claim.lapses_at.timestamp_millis(),
@@ -2219,9 +2251,12 @@ async fn read_full_task(
     let open_result = open_result_for_done(tx, &task).await?;
     let names = full_task_names(caller, handle, &task, &holding, open_result.as_ref()).await?;
     let space = space_identity(handle.transaction(), &task.space_id.to_string()).await?;
-    let files = completed_agent_files(handle.transaction(), caller, &task).await?;
+    let files =
+        completed_agent_files(handle.transaction(), state.settings(), caller, &task).await?;
     let silent_flag = waiting_silent_flag(tx, tenant, &task, (now, timers.stalled_after)).await?;
-    let result = boxed(|| load_single_task_result(handle.transaction(), caller, &task)).await?;
+    let result =
+        boxed(|| load_single_task_result(handle.transaction(), (caller, state.settings()), &task))
+            .await?;
     let task_id = task.id;
     let task_space_id = task.space_id;
     let task_goal_id = task.goal_id;
@@ -2232,7 +2267,7 @@ async fn read_full_task(
     let mut task = named_task(
         task,
         &names,
-        (now, &episodes, timers),
+        (now, &episodes, timers, state.settings()),
         true,
         (&parents, &goals),
     )?;
@@ -2471,7 +2506,7 @@ pub(super) fn waiting_request_record(
 
 async fn load_single_task_result(
     transaction: &DatabaseTransaction,
-    caller: &Caller,
+    (caller, settings): (&Caller, &LibrarySettings),
     task: &task::Model,
 ) -> Result<Option<TaskResult>, TaskError> {
     let row = current_result_row(transaction, task).await?;
@@ -2479,7 +2514,7 @@ async fn load_single_task_result(
         return Ok(None);
     };
     let mut hydrated =
-        hydrate_task_results(transaction, caller, task, from_ref(&row), None).await?;
+        hydrate_task_results(transaction, (caller, settings), task, from_ref(&row), None).await?;
     Ok(hydrated.remove(&row.id))
 }
 
@@ -2601,6 +2636,7 @@ pub(super) async fn task_in_resolved_space(
 
 async fn completed_agent_files(
     transaction: &DatabaseTransaction,
+    settings: &LibrarySettings,
     caller: &Caller,
     task: &task::Model,
 ) -> Result<Vec<AgentFile>, DbErr> {
@@ -2625,7 +2661,7 @@ async fn completed_agent_files(
                 &names,
                 file_agent(version.map_or(row.agent_id, |row| row.agent_id))?,
             )?;
-            let mut file = AgentFile::from_row(row, version, name, &people)?;
+            let mut file = AgentFile::from_row(row, version, name, &people, settings)?;
             turned_down.mark(id, &mut file);
             Ok(file)
         })
@@ -2686,15 +2722,29 @@ async fn checkpoint_added(
     let names = agent_names_for_caller(transaction, from_ref(&task.space_id), caller).await?;
     let cp_id = checkpoint.id;
     let mut checkpoint = named_checkpoint(&names, checkpoint)?;
-    let mut snapshots =
-        checkpoint_results(transaction, caller, task, &[&checkpoint], Some(&names)).await?;
+    let mut snapshots = checkpoint_results(
+        transaction,
+        (caller, state.settings()),
+        task,
+        &[&checkpoint],
+        Some(&names),
+    )
+    .await?;
     checkpoint.result = snapshots.remove(&cp_id);
-    let lacks = checkpoint_lacks(transaction, caller, task, checkpoint.result.as_ref()).await?;
+    let lacks = checkpoint_lacks(
+        transaction,
+        state.settings(),
+        caller,
+        task,
+        checkpoint.result.as_ref(),
+    )
+    .await?;
     let slots = vec![checkpoint_slot(&mut checkpoint)];
     add_agent_marks(state, transaction, &caller.tenant_id, slots).await?;
     Ok(CheckpointAdded {
         task_id: Secret::from(encode_task_id(task.random_id)),
         key: format_key(KeyKind::Task, task.number),
+        short_link: short_link(state.settings(), LinkKind::Task, &task.link_token),
         title: task.title.clone(),
         checkpoint,
         lacks,
@@ -2704,6 +2754,7 @@ async fn checkpoint_added(
 
 async fn checkpoint_lacks(
     transaction: &DatabaseTransaction,
+    settings: &LibrarySettings,
     caller: &Caller,
     task: &task::Model,
     snapshot: Option<&CheckpointResult>,
@@ -2711,10 +2762,10 @@ async fn checkpoint_lacks(
     if let Some(snapshot) = snapshot {
         return Ok(lacks_from_result(&snapshot.result));
     }
-    if let Some(current) = load_single_task_result(transaction, caller, task).await? {
+    if let Some(current) = load_single_task_result(transaction, (caller, settings), task).await? {
         return Ok(lacks_from_result(&current));
     }
-    let has_files = !completed_agent_files(transaction, caller, task)
+    let has_files = !completed_agent_files(transaction, settings, caller, task)
         .await?
         .is_empty();
     Ok(ALL_RESULT_SECTIONS
@@ -3035,8 +3086,13 @@ pub(super) async fn namespace_task_items(
                 .cloned()
                 .ok_or_else(|| anyhow::anyhow!("Space has no current identity"))?;
             let pause = episodes.get(&row.space_id).unwrap_or(&empty);
-            let mut task =
-                named_task(row, &names, (now, pause, timers), false, (&parents, &goals))?;
+            let mut task = named_task(
+                row,
+                &names,
+                (now, pause, timers, state.settings()),
+                false,
+                (&parents, &goals),
+            )?;
             if let Some(request) = waiting_holding.remove(&id) {
                 task.waiting_request =
                     Some(waiting_request_record(request, &names, state.settings())?);

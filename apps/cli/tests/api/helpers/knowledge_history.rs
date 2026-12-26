@@ -412,6 +412,7 @@ async fn assert_deleted_entry_versions(
     assert_eq!(read_entry_version(server, space, key, 3).await, *deleted);
     let mut expected_original = original.clone();
     expected_original["state"] = json!("removed");
+    expected_original["short_link"] = Value::Null;
     expected_original["removed"] = deleted["removed"].clone();
     assert_eq!(
         read_entry_version(server, space, key, 1).await,
