@@ -1,12 +1,17 @@
 use std::collections::BTreeSet;
+use std::io;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
+use futures_util::future::BoxFuture;
+use sea_orm::DatabaseTransaction;
+
 use lorebay_core::{
-    ActorChannel, AgentDepartureKey, AskedRequest, Caller, CreatedTask, GoalChanges, GoalConfirm,
-    GoalDrop, GoalError, GoalGateChanges, GoalVerdict, GoalWrite, LibraryState, NewFinding,
-    NewGoalGate, NewSpace, NewTask, PageOptions, PersonDetails, PersonRequestStatus, PursuitTarget,
-    REQUEST_WITHDRAWN, SpaceRole, TASK_CANCELED, Task, TaskEnding, TaskError, TaskFailureInput,
+    ActorChannel, AgentDepartureKey, AllowAll, Allowance, AskedRequest, CallContext, CallTarget,
+    Caller, CallerPolicy, CreatedTask, GoalChanges, GoalConfirm, GoalDrop, GoalError,
+    GoalGateChanges, GoalVerdict, GoalWrite, LibraryState, NewFinding, NewGoalGate, NewSpace,
+    NewTask, PageOptions, PersonDetails, PersonRequestStatus, PursuitTarget, REQUEST_WITHDRAWN,
+    SpaceRole, TASK_CANCELED, TargetKind, Task, TaskEnding, TaskError, TaskFailureInput,
     TaskFinishInput, TaskFlagKind, TaskGroup, TaskGroupQuery, TaskGroups, TaskReason,
     TaskResultDraft, TaskResultInput, TaskSettings, TaskState, add_finding, answer_request,
     ask_question, change_goal, change_goal_gates, change_lapsed_claims, change_person, claim_task,
@@ -23,6 +28,31 @@ use crate::helpers::{
     wait_for_database_lock_waiters, wait_for_events, with_postgres,
 };
 use crate::task_claims::StepClock;
+
+struct FailingTaskRead;
+
+impl CallerPolicy for FailingTaskRead {
+    fn permissions<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        caller: &'a Caller,
+    ) -> BoxFuture<'a, anyhow::Result<Vec<String>>> {
+        AllowAll.permissions(tx, caller)
+    }
+
+    fn allow<'a>(
+        &'a self,
+        _: &'a DatabaseTransaction,
+        call: &'a CallContext<'a>,
+    ) -> BoxFuture<'a, anyhow::Result<Allowance>> {
+        Box::pin(async move {
+            if matches!(call.target, CallTarget::Object(TargetKind::Task, _)) {
+                return Err(io::Error::other("Host task read failed").into());
+            }
+            Ok(Allowance::Allowed)
+        })
+    }
+}
 
 fn new_task(name: &str, goal: Option<&str>) -> NewTask {
     NewTask::builder()
@@ -1186,4 +1216,31 @@ async fn assert_dropped_planned_requests(
             .questions
             .is_empty()
     );
+}
+
+#[tokio::test]
+async fn get_goal_keeps_task_read_failure_source() {
+    databases(async |f| {
+        f.space().await;
+        let goal = set(f, &f.person, SPACE, input()).await.unwrap();
+        let parent = start(&f.state, &f.agent, SPACE, "Parent", Some(&goal.key)).await;
+        let parent_id = parent.task_id.expose();
+        let child = try_plan(&f.state, (&f.agent, SPACE), parent_id, "Child", None)
+            .await
+            .unwrap();
+        super::plans::work_done(&f.state, &f.agent, child.task_id.expose(), "Done").await;
+        let state = f.state_with(Gates {
+            caller_policy: Some(Arc::new(FailingTaskRead)),
+            ..Gates::default()
+        });
+        let error = get_goal(&state, &f.person, SPACE, &goal.key, None)
+            .await
+            .unwrap_err();
+        let GoalError::Internal(error) = error else {
+            panic!("expected internal error")
+        };
+        let task_error = error.downcast_ref::<TaskError>();
+        assert!(matches!(task_error, Some(TaskError::Internal(cause)) if cause.is::<io::Error>()));
+    })
+    .await;
 }
