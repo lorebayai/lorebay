@@ -112,7 +112,7 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
           </>
         ) : (
           <>
-            <VerdictName name={statusName} channel={scene.verdictChannel} />
+            <VerdictName name={statusName} channel={verdictChannel} />
             {scene.verdictWords || recordedReason !== undefined ? (
               <>
                 {" · "}
