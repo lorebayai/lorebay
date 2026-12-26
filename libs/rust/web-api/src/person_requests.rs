@@ -1330,25 +1330,30 @@ pub(crate) async fn read<S: WebApiState>(
     ApiQuery(query): ApiQuery<OpeningQuery>,
 ) -> Result<Json<RequestRead<ReadRequestResponse>>, ApiProblem> {
     let opening = opening_id(&state, query.opening.as_deref())?;
-    let mut request =
-        read_person_request(state.library(), &caller, &path.space, &path.request).await?;
-    record_pickup_if_needed(state.library(), &caller, &mut request).await?;
-    record_request_opening_if_needed(state.library(), &caller, &request, opening).await?;
-    read_answer(state.library(), &caller, request, query.detail_view()).await
+    let request = read_person_request(state.library(), &caller, &path.space, &path.request).await?;
+    read_answer(
+        state.library(),
+        &caller,
+        request,
+        (query.detail_view(), opening),
+    )
+    .await
 }
 
 async fn read_answer(
     state: &LibraryState,
     caller: &Caller,
     request: PersonRequest,
-    view: RequestDetailView,
+    (view, opening): (RequestDetailView, Option<Uuid>),
 ) -> Result<Json<RequestRead<ReadRequestResponse>>, ApiProblem> {
-    let request = match present_person_request(state, caller, request).await? {
+    let mut request = match present_person_request(state, caller, request).await? {
         RequestRead::Full(request) => request,
         RequestRead::Waiting { say, address } => {
             return Ok(Json(RequestRead::Waiting { say, address }));
         }
     };
+    record_pickup_if_needed(state, caller, &mut request).await?;
+    record_request_opening_if_needed(state, caller, &request, opening).await?;
     let say = approval_words(state, caller, &request)
         .await?
         .or_else(|| rule_words(state.settings(), &request).map(str::to_owned));
@@ -2129,11 +2134,14 @@ pub(crate) async fn read_namespace<S: WebApiState>(
     ApiQuery(query): ApiQuery<OpeningQuery>,
 ) -> Result<Json<RequestRead<ReadRequestResponse>>, ApiProblem> {
     let opening = opening_id(&state, query.opening.as_deref())?;
-    let mut request =
-        read_person_request_in_namespace(state.library(), &caller, &path.request).await?;
-    record_pickup_if_needed(state.library(), &caller, &mut request).await?;
-    record_request_opening_if_needed(state.library(), &caller, &request, opening).await?;
-    read_answer(state.library(), &caller, request, query.detail_view()).await
+    let request = read_person_request_in_namespace(state.library(), &caller, &path.request).await?;
+    read_answer(
+        state.library(),
+        &caller,
+        request,
+        (query.detail_view(), opening),
+    )
+    .await
 }
 
 fn is_step_up_channel(headers: &HeaderMap) -> bool {

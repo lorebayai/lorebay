@@ -1429,3 +1429,27 @@ async fn approve_join(server: &Server, agent: &str, space: &str) {
         .unwrap();
     body(response, StatusCode::OK).await;
 }
+
+#[tokio::test]
+async fn shared_channel_closed_read_does_not_pick_up_own_answer() {
+    let (server, owner, _) = fixture().await;
+    let client = server.register_client("Consent bot").await;
+    let shared = authorize_for_client_with(&server, &client, &owner, REDIRECT_URI, Some(true))
+        .await
+        .tokens;
+    let question = private_question(&server, &shared).await;
+    answer_question(&server, &owner, &question).await;
+    let id = question["id"].as_str().unwrap();
+    let path = format!("{}/{id}", requests_path());
+    for route in [path.clone(), namespace_path(&format!("/requests/{id}"))] {
+        let notice = list_page(&server, &shared, &route, &[]).await;
+        let read = list_page(&server, &owner, &path, &[]).await;
+        assert!(read["receipts"].is_object(), "{read}");
+        assert!(read["receipts"]["picked_up_at"].is_null(), "{read}");
+        assert_waiting_notice(&notice);
+    }
+    assert_waiting_notice(&call(&server, &shared, "get_request", json!({"request_id":id})).await);
+    let read = list_page(&server, &owner, &path, &[]).await;
+    assert!(read["receipts"]["picked_up_at"].is_null(), "{read}");
+    server.stop().await;
+}

@@ -179,13 +179,13 @@ pub(super) async fn person_request(
     caller: &Caller,
     arguments: &Arguments,
 ) -> Result<CallToolResult, ToolError> {
-    let (mut request, space) =
+    let (request, space) =
         read_person_request_by_id(state, caller, &arguments.string("request_id")?).await?;
-    lorebay_core::record_pickup_if_needed(state, caller, &mut request).await?;
-    request = match lorebay_core::present_person_request(state, caller, request).await? {
+    let mut request = match lorebay_core::present_person_request(state, caller, request).await? {
         lorebay_core::RequestRead::Full(request) => request,
         waiting => return Ok(CallToolResult::structured(value(waiting)?)),
     };
+    lorebay_core::record_pickup_if_needed(state, caller, &mut request).await?;
     let worded = approval_words(state, caller, &request)
         .await?
         .or_else(|| rule_words(state.settings(), &request).map(str::to_owned));
