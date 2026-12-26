@@ -225,7 +225,6 @@ async fn member_removal_refusal_follows_request() {
     let member = json!({"person":"bob","role":"contributor"});
     json_call(internal, ("POST", &members), &alice, member, 201).await;
     let path = format!("{members}/bob");
-
     for (language, detail, preview) in [
         (
             "qaa",
@@ -246,15 +245,19 @@ async fn member_removal_refusal_follows_request() {
             headers.as_str(),
             "{}",
         );
-
         let response = mounted_request(internal, target).await;
 
         let refused = mounted_body(&response, 422);
+        assert_eq!(refused["detail"], detail, "{response}");
         assert_eq!(refused["code"], "validation.failed", "{response}");
         assert_eq!(refused["errors"][0]["field"], "confirm", "{response}");
         assert_eq!(refused["errors"][0]["code"], "required", "{response}");
         assert_eq!(refused["errors"][0]["detail"], detail, "{response}");
         assert_eq!(refused["preview"][0], preview, "{response}");
+        assert_eq!(
+            refused["preview"][1], "bob's work stays marked as theirs.",
+            "{response}"
+        );
     }
     serving.abort();
     let _ = serving.await;
