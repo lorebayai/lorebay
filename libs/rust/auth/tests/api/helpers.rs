@@ -51,7 +51,8 @@ use lorebay_http::{
     ProblemSettings, RateLimitStore, apply_problems,
 };
 use lorebay_jobs::{
-    InProcessLeases, JobLeases, JobRunner, PostgresLeases, ProcessRole, RunnerSettings, RunningJobs,
+    InProcessLeases, Job, JobLeases, JobRunner, PostgresLeases, ProcessRole, RunMode,
+    RunnerSettings, RunningJobs,
 };
 use lorebay_messages::Catalogs;
 use lorebay_problem::ExitCodes;
@@ -60,7 +61,7 @@ use lorebay_storage::{
     ErasureRegistry, JournalEntry, JournalPage, KeyProvider, LocalKeyFile, Part, StorageError,
     Upload, default_blob_store, journal_entry, purge_functions,
 };
-use lorebay_testkit::database::{postgres, sqlite};
+use lorebay_testkit::database::{PostgresDatabase, postgres, sqlite};
 use lorebay_types::{Bases, Clock, HashKey, Parts, Released, Secret, Surface};
 use sea_orm::sea_query::{
     Alias, Asterisk, Cond, Expr, ExprTrait, Func, LockBehavior, LockType, Query,
@@ -68,7 +69,7 @@ use sea_orm::sea_query::{
 use sea_orm::{
     AccessMode, ConnectOptions, ConnectionTrait, Database as SeaOrmDatabase, DatabaseConnection,
     DatabaseTransaction, DbBackend, DbErr, IsolationLevel, RuntimeErr, SqliteTransactionMode,
-    TransactionOptions, TransactionTrait, Value as SeaValue,
+    Statement, TransactionOptions, TransactionTrait, Value as SeaValue,
 };
 use sea_orm_migration::{MigrationTrait, MigratorTrait, async_trait};
 use serde_json::{Value, json};
@@ -114,6 +115,8 @@ pub(super) struct JournalingBlobStore {
     fail_journal: Arc<AtomicBool>,
     #[builder(default = Arc::new(Mutex::new(Vec::new())))]
     entries: Arc<Mutex<Vec<JournalEntry>>>,
+    #[builder(default = Arc::new(Mutex::new(Vec::new())))]
+    attempts: Arc<Mutex<Vec<String>>>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -277,6 +280,13 @@ impl JournalingBlobStore {
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
     }
+
+    pub fn journal_attempts(&self) -> Vec<String> {
+        self.attempts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
 }
 
 impl BlobStore for JournalingBlobStore {
@@ -297,15 +307,19 @@ impl BlobStore for JournalingBlobStore {
         entry: Bytes,
     ) -> BoxFuture<'a, Result<(), StorageError>> {
         Box::pin(async move {
+            self.attempts
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(name.to_owned());
             if self.fail_journal.load(Ordering::Acquire) {
                 return Err(StorageError::Other(anyhow::anyhow!(
                     "simulated journal failure"
                 )));
             }
-            self.entries
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .push(JournalEntry::builder().name(name).bytes(entry).build());
+            let mut entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
+            if !entries.iter().any(|entry| entry.name == name) {
+                entries.push(JournalEntry::builder().name(name).bytes(entry).build());
+            }
             Ok(())
         })
     }
@@ -348,9 +362,14 @@ impl BlobStore for JournalingBlobStore {
     fn list_journal<'a>(
         &'a self,
         after: &'a str,
-        cursor: Option<&'a str>,
+        _cursor: Option<&'a str>,
     ) -> BoxFuture<'a, Result<JournalPage, StorageError>> {
-        self.inner.list_journal(after, cursor)
+        Box::pin(async move {
+            let mut entries = self.journal_entries();
+            entries.retain(|entry| entry.name.as_str() > after);
+            entries.sort_by(|left, right| left.name.cmp(&right.name));
+            Ok(JournalPage::builder().entries(entries).cursor(None).build())
+        })
     }
 
     fn put_part<'a>(
@@ -774,6 +793,19 @@ impl AuthHarness {
             .build())
     }
 
+    pub async fn bind_database_accounts(&mut self, store: &DatabaseAccounts) -> Result<()> {
+        let state = &self.state;
+        store
+            .bind(state.database.clone(), &state.config, state.clock.clone())
+            .await?;
+        let library = Arc::new(state.library.clone());
+        store.bind_library(&library)?;
+        Arc::get_mut(&mut self.parts)
+            .context("harness parts already shared")?
+            .insert(library);
+        Ok(())
+    }
+
     fn with_overrides(
         &self,
         state: &AuthState,
@@ -1100,10 +1132,7 @@ impl AuthHarness {
     }
 
     pub async fn start_job(&self, db: &TestDatabase) -> Result<RunningJobs> {
-        let job = jobs(Duration::from_secs(60), Duration::from_secs(60))
-            .into_iter()
-            .find(|job| job.key() == "account_changes")
-            .context("missing account_changes job")?;
+        let job = account_changes_job()?;
         Ok(JobRunner::start(db.runner_settings(self.parts.clone()), vec![job]).await?)
     }
 
@@ -1362,47 +1391,108 @@ impl TestDatabase {
             .roles(vec![ProcessRole::Work])
             .build()
     }
+
+    pub async fn wait_for_account_changes_lease(&self, wait: Duration) -> Result<()> {
+        let RunMode::Leased(key) = account_changes_job()?.mode() else {
+            bail!("account_changes needs a lease");
+        };
+        let mut lease = self.leases.open().await?;
+        let acquired = timeout(wait, async {
+            while lease.try_take(&[key]).await?.is_empty() {
+                yield_now().await;
+            }
+            Result::Ok(())
+        })
+        .await;
+        lease.close().await?;
+        acquired.context("timed out waiting for the account_changes lease")?
+    }
+}
+
+fn account_changes_job() -> Result<Arc<dyn Job>> {
+    jobs(Duration::from_secs(60), Duration::from_secs(60))
+        .into_iter()
+        .find(|job| job.key() == "account_changes")
+        .context("missing account_changes job")
 }
 
 pub(super) async fn with_database(
     scenario: impl AsyncFnOnce(&TestDatabase) -> Result<()>,
 ) -> Result<()> {
-    if env::var("LOREBAY_TEST_DATABASE").as_deref() == Ok("postgres") {
-        let guard = postgres().await?;
-        let url = Secret::from(guard.url());
-        let db = open_database(
-            url.clone(),
-            Arc::new(PostgresLeases::new(url)),
-            ObserverMode::Enabled,
-        )
-        .await?;
-        let outcome = scenario(&db).await;
+    with_database_fixture(None, async |db, _| scenario(db).await).await
+}
+
+pub(super) async fn with_database_fixture(
+    snapshot_of: Option<(&TestDatabase, Option<&PostgresDatabase>)>,
+    scenario: impl AsyncFnOnce(&TestDatabase, Option<&PostgresDatabase>) -> Result<()>,
+) -> Result<()> {
+    let postgres = match snapshot_of {
+        Some((_, Some(source))) => Some(source.snapshot().await?),
+        None if env::var("LOREBAY_TEST_DATABASE").as_deref() == Ok("postgres") => {
+            Some(postgres().await?)
+        }
+        _ => None,
+    };
+    let Some(guard) = postgres else {
+        let file = sqlite()?;
+        if let Some((source, _)) = snapshot_of {
+            sqlite_snapshot(source.database.connection(), file.path()).await?;
+        }
+        let db = open_sqlite_database(file.path(), ObserverMode::Disabled).await?;
+        return scenario(&db, None).await;
+    };
+    let observer = if snapshot_of.is_some() {
+        ObserverMode::Disabled
+    } else {
+        ObserverMode::Enabled
+    };
+    let url = Secret::from(guard.url());
+    let leases = Arc::new(PostgresLeases::new(url.clone()));
+    let result = async {
+        let db = open_database(url, leases, observer).await?;
+        let outcome = scenario(&db, Some(&guard)).await;
         if let Some(observer) = db.observer {
             observer.close().await?;
         }
-        drop(db.database);
-        guard.remove().await?;
         outcome
-    } else {
-        let guard = sqlite()?;
-        let url = Secret::from(format!("sqlite://{}", guard.path().display()));
-        let db = open_database(
-            url,
-            Arc::new(InProcessLeases::default()),
-            ObserverMode::Disabled,
-        )
-        .await?;
-        scenario(&db).await
     }
+    .await;
+    guard.remove().await?;
+    result
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "SeaQuery cannot express SQLite VACUUM INTO"
+)]
+async fn sqlite_snapshot(db: &DatabaseConnection, path: &Path) -> Result<()> {
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        "VACUUM INTO ?",
+        [path.display().to_string().into()],
+    ))
+    .await?;
+    Ok(())
+}
+
+pub(super) async fn create_password_account(
+    store: &dyn AccountStore,
+    name: &str,
+    password: &str,
+) -> Result<Uuid> {
+    let account = NewAccount::builder()
+        .username(name)
+        .email(None)
+        .password(Some(Secret::from(password.to_owned())))
+        .build();
+    Ok(Uuid::parse_str(&store.create(None, account).await?)?)
 }
 
 pub(super) async fn with_observed_sqlite(
     scenario: impl AsyncFnOnce(&TestDatabase) -> Result<()>,
 ) -> Result<()> {
     let guard = sqlite()?;
-    let url = Secret::from(format!("sqlite://{}", guard.path().display()));
-    let leases = Arc::new(InProcessLeases::default());
-    scenario(&open_database(url, leases, ObserverMode::Enabled).await?).await
+    scenario(&open_sqlite_database(guard.path(), ObserverMode::Enabled).await?).await
 }
 
 pub(super) fn past_org_id(index: u64) -> Uuid {
@@ -1758,6 +1848,14 @@ pub(super) fn auth_router(state: &AuthState) -> Router {
 }
 
 pub(super) async fn create_browser_session(state: &AuthState, username: &str) -> Result<Value> {
+    password_sign_in(state, username, StatusCode::CREATED).await
+}
+
+pub(super) async fn password_sign_in(
+    state: &AuthState,
+    username: &str,
+    expected_status: StatusCode,
+) -> Result<Value> {
     let response = auth_request(
         state,
         Method::POST,
@@ -1766,7 +1864,7 @@ pub(super) async fn create_browser_session(state: &AuthState, username: &str) ->
         None,
     )
     .await?;
-    response_json(response, StatusCode::CREATED).await
+    response_json(response, expected_status).await
 }
 
 pub(super) async fn person_id_in(
@@ -2426,6 +2524,11 @@ impl CallerResolver for NoIdentity {
     }
 }
 
+async fn open_sqlite_database(path: &Path, observer: ObserverMode) -> Result<TestDatabase> {
+    let url = Secret::from(format!("sqlite://{}", path.display()));
+    open_database(url, Arc::new(InProcessLeases::default()), observer).await
+}
+
 async fn open_database(
     url: Secret<String>,
     leases: Arc<dyn JobLeases>,
@@ -2619,6 +2722,7 @@ fn auth_personal_context_erasure(parts: &Parts) -> Result<Arc<dyn PersonalContex
 }
 
 fn account_erasure_registry() -> Result<ErasureRegistry> {
+    let events = EventLog::new(Vec::new(), EventWake::default());
     let scoped = [
         lorebay_auth::space_purge_functions(),
         lorebay_core::comment_purge_functions(),
@@ -2645,7 +2749,7 @@ fn account_erasure_registry() -> Result<ErasureRegistry> {
     Ok(ErasureRegistry::new(
         [
             purge_functions(),
-            lorebay_auth::account_purge_functions(),
+            lorebay_auth::account_purge_functions(events),
             lorebay_core::catch_up_purge_functions(),
             lorebay_core::home_purge_functions(lorebay_core::Settings::default().purge_batch_rows),
             lorebay_core::view_choice_purge_functions(),

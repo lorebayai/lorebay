@@ -68,7 +68,7 @@ pub async fn list_pins(
                 let next_cursor = next_cursor(&binding, &mut rows, page.page_size);
                 Ok(PinPage {
                     count,
-                    items: hydrate(tx, caller, &rows).await?,
+                    items: hydrate(tx, state.settings(), caller, &rows).await?,
                     next_cursor,
                 })
             },
@@ -148,11 +148,12 @@ pub(super) async fn pin_places(
 
 pub(super) async fn render_pin(
     tx: &DatabaseTransaction,
+    settings: &crate::LibrarySettings,
     caller: &Caller,
     place: i64,
     row: pin::Model,
 ) -> Result<Pin, PinError> {
-    hydrate(tx, caller, &[(place, row)])
+    hydrate(tx, settings, caller, &[(place, row)])
         .await?
         .pop()
         .ok_or(PinError::NotFound)
@@ -361,6 +362,7 @@ pub(super) fn kind_key(kind: PinTargetKind) -> &'static str {
 
 async fn hydrate(
     tx: &DatabaseTransaction,
+    settings: &crate::LibrarySettings,
     caller: &Caller,
     rows: &[PagePin],
 ) -> Result<Vec<Pin>, PinError> {
@@ -395,7 +397,7 @@ async fn hydrate(
                 .unwrap_or_default();
             Ok(Pin {
                 place: *place,
-                target: render_target(kind, row.target_id, &entries, &files, &tasks)?,
+                target: render_target(kind, row.target_id, settings, (&entries, &files, &tasks))?,
                 version,
                 newer,
                 pinned_by: PersonRef {
@@ -501,13 +503,19 @@ async fn file_targets(
         .collect())
 }
 
+type PinTargetMaps<'a> = (
+    &'a HashMap<Uuid, entry::Model>,
+    &'a HashMap<Uuid, FileTarget>,
+    &'a HashMap<Uuid, task::Model>,
+);
+
 fn render_target(
     kind: PinTargetKind,
     id: Uuid,
-    entries: &HashMap<Uuid, entry::Model>,
-    files: &HashMap<Uuid, FileTarget>,
-    tasks: &HashMap<Uuid, task::Model>,
+    settings: &crate::LibrarySettings,
+    (entries, files, tasks): PinTargetMaps<'_>,
 ) -> Result<PinTarget, PinError> {
+    use crate::domain::short_links::{LinkKind, short_link};
     let missing = || anyhow::anyhow!("Missing pin target");
     if kind == PinTargetKind::LiveView {
         let task = tasks.get(&id).ok_or_else(missing)?;
@@ -516,15 +524,16 @@ fn render_target(
             id: encode_task_id(task.random_id),
             key: format_key(KeyKind::Task, task.number),
             path: None,
-            short_link: None,
+            short_link: short_link(settings, LinkKind::Task, &task.link_token),
             name: task.title.clone(),
         });
     }
-    let (key, path, name) = if kind == PinTargetKind::Entry {
+    let (key, path, link, name) = if kind == PinTargetKind::Entry {
         let entry = entries.get(&id).ok_or_else(missing)?;
         (
             format_key(KeyKind::Knowledge, entry.number),
             Some(entry.path.clone()),
+            short_link(settings, LinkKind::Knowledge, &entry.link_token),
             resolved_display_name(entry),
         )
     } else {
@@ -536,6 +545,7 @@ fn render_target(
         (
             format_key(KeyKind::File, file.number),
             path,
+            short_link(settings, LinkKind::File, &file.link_token),
             file_display_name(file),
         )
     };
@@ -544,8 +554,7 @@ fn render_target(
         id: id.to_string(),
         key,
         path,
-        // TODO(#1181): Read the target's short link.
-        short_link: None,
+        short_link: link,
         name,
     })
 }

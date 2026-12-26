@@ -47,11 +47,15 @@ import { formats } from "@lorebay/ui/format";
 import { Check, Circle, CircleAlert, TriangleAlert, X } from "lucide-react";
 import { useContext, useEffect, useEffectEvent, useState } from "react";
 import { GoalSystemState } from "../views/spaces/goals/goal-page/goal-system-state";
+import { useTranslations } from "#translator";
+import type { Translate } from "@lorebay/ui/messages";
 import {
   goalGates,
+  type GoalGate,
   type GoalListGoal,
 } from "../views/spaces/goals/goals-list/goals-list-model";
-import { goalGateWords } from "../views/spaces/goals/new-goal/goal-setup-view";
+import { gateWords } from "../views/spaces/goals/new-goal/goal-setup-view";
+import { shortName } from "../views/spaces/goals/goals-list/goal-words";
 import { englishTranslator } from "./translator";
 import { GoalPageView } from "../views/spaces/goals/goal-page/goal-page-view";
 import {
@@ -59,7 +63,6 @@ import {
   goalDate,
   money,
   sameCheckReview,
-  standingPeriodWords,
   type GoalCheck,
   type GoalDialog,
   type GoalTab,
@@ -86,8 +89,10 @@ import { sharedFrame } from "./frame";
 import {
   applyCheckFinding,
   approvedProposalChecks,
+  confirmationStatusWords,
   editedGoalChecks,
   GoalTermsOwner,
+  goalStateKey,
   type SavedGoalTerms,
 } from "./goal-findings";
 import { useGoalQueueStory } from "./goal-queue-story";
@@ -100,6 +105,7 @@ import {
   sampleStatus,
   sampleUpdates,
   sampleWork,
+  standingPeriodWords,
 } from "./goal";
 import { rosterFixtures } from "./space-members";
 import {
@@ -224,11 +230,12 @@ function recordedWords(words: RecordedWords) {
 }
 
 function recordedTerms(
+  t: Translate,
   owner: string,
   proposal?: RecordedProposal,
   record?: GoalListGoal,
 ) {
-  const ownership = { label: "Owner", value: owner };
+  const ownership = { id: "owner" as const, label: "Owner", value: owner };
   if (!proposal) {
     if (!record) return [ownership];
     const { budget, checks, due, cadence, outcome, constraints } = record;
@@ -239,7 +246,13 @@ function recordedTerms(
         ? []
         : [{ label: "Budget", value: money("en", budget) }]),
       ...(gates.length
-        ? [{ label: "Ask before", value: gates.join(" · ") }]
+        ? [
+            {
+              id: "ask_before" as const,
+              label: "Ask before",
+              value: gates.map((gate) => gateWords(t, gate)).join(" · "),
+            },
+          ]
         : []),
       ...(checks.length
         ? [
@@ -258,9 +271,17 @@ function recordedTerms(
           ]
         : []),
       ...(due
-        ? [{ label: "Due", value: formats("en", "UTC").monthDay(due) }]
+        ? [
+            {
+              id: "due" as const,
+              label: "Due",
+              value: formats("en", "UTC").monthDay(due),
+            },
+          ]
         : []),
-      ...(cadence ? [{ label: "Check-in", value: cadence }] : []),
+      ...(cadence
+        ? [{ id: "check_in" as const, label: "Check-in", value: cadence }]
+        : []),
       ...(outcome ? [{ label: "Outcome", value: outcome }] : []),
       ...(constraints ? [{ label: "Constraints", value: constraints }] : []),
     ];
@@ -271,7 +292,15 @@ function recordedTerms(
     ...(budget
       ? [{ label: "Budget", value: recordedWords(budget.words) }]
       : []),
-    ...(gate ? [{ label: "Ask before", value: recordedWords(gate) }] : []),
+    ...(gate
+      ? [
+          {
+            id: "ask_before" as const,
+            label: "Ask before",
+            value: recordedWords(gate),
+          },
+        ]
+      : []),
     {
       label: "Checks",
       value: (
@@ -321,6 +350,7 @@ function GoalRecordStory({
   recordFrame,
   commentCount,
 }: GoalStoryProps) {
+  const t = useTranslations();
   const webBase = useContext(FrameWebBase);
   const clipboard = useSampleCopy(phone);
   const sample = goalSample(state);
@@ -364,21 +394,29 @@ function GoalRecordStory({
     due: string;
   }>();
   const [reason, setReason] = useState("");
-  const deferredReason = record?.reason.startsWith("Not yet · ")
-    ? record.reason.slice("Not yet · ".length)
-    : undefined;
+  const deferredReason = record?.deferredReason;
   const [waitingForm, setWaitingForm] = useState<"proposal" | "release">();
   const [offer, setOffer] = useState<string>();
-  const [addedGates, setAddedGates] = useState<readonly string[]>([]);
+  const [addedGates, setAddedGates] = useState<readonly GoalGate[]>([]);
   const addressedRequest = record?.request;
   const addressedQueue = !record
     ? undefined
     : addressedRequest?.mayDecide &&
-        addressedRequest.decider === (recordViewer?.name ?? world.me.name) &&
+        (addressedRequest.deciderId
+          ? addressedRequest.deciderId ===
+            (recordAccess?.id ?? world.me.personal)
+          : addressedRequest.decider ===
+            (recordViewer?.name ?? world.me.name)) &&
         addressedRequest.approval
       ? [
           {
             ...addressedRequest.approval,
+            assignedToId:
+              addressedRequest.deciderId ??
+              addressedRequest.approval.assignedToId,
+            askerId:
+              addressedRequest.askerId ??
+              agent(addressedRequest.approval.asker)?.id,
             question: addressedRequest.question,
             target: {
               ...addressedRequest.approval.target,
@@ -436,12 +474,27 @@ function GoalRecordStory({
     : undefined;
   if (record) {
     const reader = recordViewer?.name ?? world.me.name;
-    const source = record.agent && agent(record.agent.name);
+    const readerId = recordAccess?.id;
+    const source = record.agent
+      ? record.agent.id
+        ? world.agents.find(({ id }) => id === record.agent?.id)
+        : agent(record.agent.name)
+      : undefined;
     const path = record.href.split("/");
+    const canWriteRecord = recordAccess
+      ? contentWritable(recordAccess)
+      : Boolean(record.mayCheck);
+    const isOwner = readerId
+      ? record.ownerId === readerId
+      : record.owner === reader;
     const selectedChecks = record.checks.map((check) => ({
       ...check,
       canCheck: Boolean(
-        record.mayCheck && !record.finished && !proposed && check.canCheck,
+        canWriteRecord &&
+        record.mayCheck &&
+        !record.finished &&
+        !proposed &&
+        check.canCheck,
       ),
     }));
     Object.assign(visible, {
@@ -458,14 +511,17 @@ function GoalRecordStory({
       hasAgent: Boolean(record.agent),
       checks: selectedChecks,
       closed: Boolean(record.finished),
-      canCheck: Boolean(record.mayCheck && !record.finished && !proposed),
+      canCheck: Boolean(
+        canWriteRecord && record.mayCheck && !record.finished && !proposed,
+      ),
       canConfirm: Boolean(
+        canWriteRecord &&
         record.mayCheck &&
-        record.owner === reader &&
+        isOwner &&
         !record.finished &&
         !proposed,
       ),
-      viewOnly: !record.mayCheck,
+      viewOnly: !canWriteRecord || !record.mayCheck,
       spend:
         record.budget == null
           ? undefined
@@ -479,7 +535,9 @@ function GoalRecordStory({
       cadence: record.cadence ?? "Weekly",
       period: record.period,
       gate: record.gate,
-      editorTerms: termsOwner?.terms.get(record.href),
+      editorTerms: termsOwner?.terms.get(
+        goalStateKey(record, termsOwner.orgId),
+      ),
     });
   }
   const canEditTerms = record
@@ -487,7 +545,9 @@ function GoalRecordStory({
         termsOwner &&
         !visible.viewOnly &&
         !visible.closed &&
-        visible.owner === visible.reader,
+        (recordAccess
+          ? record.ownerId === recordAccess.id
+          : visible.owner === visible.reader),
       )
     : visible.canConfirm;
   const dialog =
@@ -596,7 +656,10 @@ function GoalRecordStory({
       : record
         ? {
             word: record.finished ?? record.health ?? "New",
-            reason: record.reason,
+            reason:
+              (!record.finished &&
+                confirmationStatusWords(record, recordAccess?.id)) ||
+              record.reason,
             tone:
               record.health === "Off track"
                 ? ("off" as const)
@@ -692,7 +755,13 @@ function GoalRecordStory({
       document.removeEventListener("click", navigateDecisionLink);
     };
   }, []);
-  const requester = agent(request?.asker ?? visible.agent);
+  const requester = request
+    ? request.askerId
+      ? world.agents.find(({ id }) => id === request.askerId)
+      : agent(request.asker)
+    : record?.agent?.id
+      ? world.agents.find(({ id }) => id === record.agent?.id)
+      : agent(visible.agent);
   const displayBusy =
     currentState === "miles" || (currentState === "split" && !request)
       ? "Miles Carter"
@@ -715,11 +784,14 @@ function GoalRecordStory({
                   requestMembers,
                 )
               : sampleRequestConnections(visible.space),
-          recipient:
-            addressedRequest?.decider ?? request.assignedTo ?? world.me.name,
-          reader: visible.reader,
+          recipientId: request.assignedToId ?? record?.ownerId ?? "elena",
+          readerId:
+            routedPinReader?.access.id ?? recordAccess?.id ?? visible.readerId,
+          askerId: request.askerId,
           stepsUp: request.id === proposedChange.id,
-          authoringAgents: visible.agent ? [visible.agent] : [],
+          authoringAgents: record?.agent?.id
+            ? [record.agent.id]
+            : [visible.agentId],
         })
       : undefined;
   const actor = (name: string, size: "sm" | "md" = "sm") => {
@@ -778,7 +850,7 @@ function GoalRecordStory({
             setWaitingForm(undefined);
             requestAnimationFrame(() => {
               const selector = releasePursuit
-                ? '[aria-label="Goal actions"]'
+                ? "[data-goal-actions]"
                 : "[data-decline-proposal]";
               const opener = document.querySelector<HTMLElement>(selector);
               (
@@ -793,7 +865,7 @@ function GoalRecordStory({
             if (record && (!termsOwner || !visible.canConfirm)) return;
             setWaitingForm(undefined);
             if (releasePursuit && record)
-              termsOwner?.act(record.href, { kind: "release", reason });
+              termsOwner?.act(record.id, { kind: "release", reason });
             else {
               setReason(reason);
               setCurrentState(releasePursuit ? "new" : "dropped");
@@ -816,7 +888,7 @@ function GoalRecordStory({
       request.result ||
       request.id === proposedChange.id,
     );
-    waiting = waitingRequest({
+    waiting = waitingRequest(t, {
       navigation: sampleNavigation(
         { ...sharedFrame, ...recordFrame },
         navigate,
@@ -888,7 +960,7 @@ function GoalRecordStory({
     } else {
       const reporting = !record || record.request?.kind === "confirm";
       const reportingAgent = reporting ? visible.agent : "";
-      waiting = waitingConfirmation({
+      waiting = waitingConfirmation(t, {
         goal: visible.title,
         agent: reportingAgent,
         actor: reportingAgent
@@ -1067,12 +1139,12 @@ function GoalRecordStory({
   );
   if (record) {
     const keepSampleTerms = record.key === "G-1" && !visible.editorTerms;
-    details.terms = details.terms.filter(({ label }) => {
-      if (label === "Due") return !visible.period && Boolean(record.due);
-      if (label === "Ownership offer") return Boolean(ownership);
-      if (label === "Check-in") return keepSampleTerms && !record.cadence;
-      if (label === "Ask before") return false;
-      return keepSampleTerms || label === "Owner" || label === "Key";
+    details.terms = details.terms.filter(({ id }) => {
+      if (id === "due") return !visible.period && Boolean(record.due);
+      if (id === "ownership_offer") return Boolean(ownership);
+      if (id === "check_in") return keepSampleTerms && !record.cadence;
+      if (id === "ask_before") return false;
+      return keepSampleTerms || id === "owner" || id === "key";
     });
     details.terms = [
       ...details.terms,
@@ -1087,7 +1159,15 @@ function GoalRecordStory({
             },
           ]
         : []),
-      ...(record.cadence ? [{ label: "Check-in", value: record.cadence }] : []),
+      ...(record.cadence
+        ? [
+            {
+              id: "check_in" as const,
+              label: "Check-in",
+              value: record.cadence,
+            },
+          ]
+        : []),
       ...(visible.constraints
         ? [{ label: "Constraints", value: visible.constraints }]
         : []),
@@ -1106,7 +1186,7 @@ function GoalRecordStory({
       : (draft?.recordedProposal ?? launchProposal);
     details.recorded = true;
     details.spend = undefined;
-    details.terms = recordedTerms(visible.owner, proposal, record);
+    details.terms = recordedTerms(t, visible.owner, proposal, record);
     if (record && proposal) {
       details.history = [
         {
@@ -1121,25 +1201,28 @@ function GoalRecordStory({
       addedGates: record ? record.addedGates : addedGates,
     });
     const gateTerms =
-      gates.length === 1 ? (
-        gates[0]
+      gates.length === 1 && gates[0] !== undefined ? (
+        gateWords(t, gates[0])
       ) : (
         <ul>
-          {gates.map((gate) => (
-            <li key={gate}>{gate}</li>
-          ))}
+          {gates.map((gate) => {
+            const words = gateWords(t, gate);
+            return <li key={words}>{words}</li>;
+          })}
         </ul>
       );
     const askBefore = gates.length
-      ? [{ label: "Ask before", value: gateTerms }]
+      ? [{ id: "ask_before" as const, label: "Ask before", value: gateTerms }]
       : [];
     details.terms = [
-      ...details.terms.filter(({ label }) => label !== "Ask before"),
+      ...details.terms.filter(({ id }) => id !== "ask_before"),
       ...askBefore,
     ];
     const mayChangeGates =
       online &&
-      visible.owner === visible.reader &&
+      (record && recordAccess
+        ? record.ownerId === recordAccess.id
+        : visible.owner === visible.reader) &&
       !visible.closed &&
       (record ? record.mayCheck && !!termsOwner : !visible.viewOnly);
     if (mayChangeGates) {
@@ -1153,14 +1236,17 @@ function GoalRecordStory({
           ...new Set([visible.owner, ...members.map(({ name }) => name)]),
         ],
         onAdd: (gate) => {
-          const words = goalGateWords(englishTranslator, gate);
-          if (record)
-            termsOwner?.act(record.href, { kind: "add-gate", gate: words });
+          const words = gateWords(englishTranslator, gate);
+          if (record) termsOwner?.act(record.id, { kind: "add-gate", gate });
           else
             setAddedGates((current) =>
-              words === visible.gate || current.includes(words)
+              (visible.gate !== undefined &&
+                words === gateWords(englishTranslator, visible.gate)) ||
+              current.some(
+                (existing) => gateWords(englishTranslator, existing) === words,
+              )
                 ? current
-                : [...current, words],
+                : [...current, gate],
             );
         },
       };
@@ -1213,26 +1299,32 @@ function GoalRecordStory({
       : []),
     ...((
       record
-        ? record.finished && record.mayCheck && visible.owner === visible.reader
+        ? record.finished &&
+          record.mayCheck &&
+          (recordAccess
+            ? record.ownerId === recordAccess.id
+            : visible.owner === visible.reader)
         : currentState === "achieved-owner"
     )
       ? [
           {
             label: "Reopen",
             run: () => {
-              if (record) termsOwner?.act(record.href, { kind: "reopen" });
+              if (record) termsOwner?.act(record.id, { kind: "reopen" });
               else setCurrentState("active");
             },
           },
         ]
       : []),
     {
+      id: "copy_link" as const,
       label: "Copy link",
       run: () => {
         copyGoalText(visible.href, "Link copied");
       },
     },
     {
+      id: "copy_done_condition" as const,
       label: "Copy the done condition",
       run: () => {
         copyGoalText(
@@ -1247,7 +1339,7 @@ function GoalRecordStory({
         setTab("details");
         requestAnimationFrame(() => {
           document
-            .querySelector('[aria-label="Versions and history"]')
+            .querySelector("[data-goal-history]")
             ?.scrollIntoView({ block: "nearest" });
         });
       },
@@ -1287,6 +1379,15 @@ function GoalRecordStory({
       sample={visible}
       proposal={recordedProposal}
       request={request}
+      confirmationRequest={
+        record?.request?.kind === "confirm" && record.request.confirmation
+          ? {
+              id: record.request.id,
+              revision: record.request.confirmation.revision,
+              preview: record.request.confirmation.preview,
+            }
+          : undefined
+      }
       chatHint={chatHint}
       navigation={decisionNavigation}
       onClose={() => {
@@ -1297,7 +1398,7 @@ function GoalRecordStory({
       onSave={(next) => {
         if (record) {
           if (!canEditTerms) return;
-          termsOwner?.save(record.href, next);
+          termsOwner?.save(record.id, next);
         } else
           setDraft((previous) => ({
             ...next,
@@ -1327,7 +1428,17 @@ function GoalRecordStory({
           previous && applyCheckFinding(previous, finding, visible.reader);
         if (!updated) return;
         if (record && onCheckRecorded) onCheckRecorded(updated);
-        else setFindings((old) => ({ ...old, [updated.id]: updated }));
+        else {
+          setFindings((old) => ({ ...old, [updated.id]: updated }));
+          if (
+            updated.state === "passed" &&
+            updated.by !== previous.by &&
+            currentState === "deferred"
+          ) {
+            setCurrentState("ready");
+            setReason("");
+          }
+        }
         setOpenCheck(updated.id);
         setDialog(undefined);
       }}
@@ -1340,7 +1451,7 @@ function GoalRecordStory({
         )
           return;
         if (record) {
-          termsOwner?.act(record.href, {
+          termsOwner?.act(record.id, {
             kind: "achieve",
             checks: reviewedChecks,
             checked,
@@ -1390,7 +1501,7 @@ function GoalRecordStory({
         if (record && (!termsOwner || !visible.canConfirm)) return;
         if (record)
           termsOwner?.act(
-            record.href,
+            record.id,
             action === "drop"
               ? { kind: "drop", reason: words }
               : {
@@ -1410,7 +1521,7 @@ function GoalRecordStory({
         setDialog(undefined);
       }}
       onOffer={(id) => {
-        if (record) termsOwner?.offer(record.href, id);
+        if (record) termsOwner?.offer(record.id, id);
         else
           setOffer(world.people.find((person) => person.id === id)?.name ?? id);
         setDialog(undefined);
@@ -1592,7 +1703,7 @@ function GoalRecordStory({
               ...status,
               icon: goalMarks[status.tone ?? "neutral"],
               word: displayBusy ? (
-                `Waiting on ${displayBusy.split(" ")[0] ?? displayBusy}`
+                `Waiting on ${shortName(displayBusy)}`
               ) : currentState === "reported" ||
                 (visible.isReview && !visible.isReady) ? (
                 <>{requesterName} reports done</>
@@ -1758,7 +1869,7 @@ function GoalRecordStory({
                     ? visible.isReady
                       ? "You to confirm"
                       : "You, when all pass"
-                    : `${visible.owner.split(" ")[0] ?? visible.owner}, when all pass`,
+                    : `${shortName(visible.owner)}, when all pass`,
             }}
             work={goalWork(visible, currentState, record)}
             updates={
@@ -1769,7 +1880,7 @@ function GoalRecordStory({
             details={{
               ...details,
               terms: details.terms.map((term) =>
-                term.label === "Owner"
+                term.id === "owner"
                   ? {
                       ...term,
                       value: (

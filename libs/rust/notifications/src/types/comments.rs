@@ -82,7 +82,7 @@ impl TypeHandler for Mentioned {
         text.lines
             .extend(removal.map(|removal| removal_line(removal, &context.zone)));
         text.lines.extend(facts.quote.as_ref().map(|quote| {
-            let quote = MessageValue::Text(quote.clone());
+            let quote = MessageValue::Quote(quote.clone());
             message!(messages, "notifications-comment-quote", quote = quote)
         }));
         Some(text)

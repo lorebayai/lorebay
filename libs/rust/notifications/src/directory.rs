@@ -5,7 +5,7 @@ use anyhow::Result;
 use chrono::{DateTime, Utc};
 use futures_util::future::{BoxFuture, ready};
 use lorebay_core::{Caller, CommentNoticeRemoval, InboxRecordFact};
-use lorebay_messages::AccountLanguage;
+use lorebay_messages::{AccountLanguage, Value};
 use sea_orm::DatabaseTransaction;
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
@@ -118,8 +118,9 @@ pub trait RecipientDirectory: Send + Sync {
         account_ids: &'a [Uuid],
     ) -> BoxFuture<'a, Result<HashMap<Uuid, Vec<(Uuid, Uuid)>>>>;
 
-    /// Display names by ID of people, agents, spaces, orgs and tokens.
-    fn names<'a>(&'a self, ids: &'a [Uuid]) -> BoxFuture<'a, Result<BTreeMap<Uuid, String>>>;
+    /// Display names by ID of people, agents, spaces, orgs and tokens: each the name itself, or
+    /// a phrase such as `personal_org` builds.
+    fn names<'a>(&'a self, ids: &'a [Uuid]) -> BoxFuture<'a, Result<BTreeMap<Uuid, Value>>>;
 
     /// Each space's `namespace/space` web path, for links to the space and its records.
     /// Asks only for spaces the authorized read just named to the reader.
@@ -148,7 +149,7 @@ pub trait RecipientDirectory: Send + Sync {
         &'a self,
         reader: &'a NotificationReader,
         event_ids: &'a [Uuid],
-    ) -> BoxFuture<'a, Result<HashMap<Uuid, BTreeMap<Uuid, String>>>>;
+    ) -> BoxFuture<'a, Result<HashMap<Uuid, BTreeMap<Uuid, Value>>>>;
 
     /// Reads kept moment names inside an open write transaction.
     fn moment_facts_in<'a>(
@@ -156,7 +157,7 @@ pub trait RecipientDirectory: Send + Sync {
         _tx: &'a DatabaseTransaction,
         reader: &'a NotificationReader,
         event_ids: &'a [Uuid],
-    ) -> BoxFuture<'a, Result<HashMap<Uuid, BTreeMap<Uuid, String>>>> {
+    ) -> BoxFuture<'a, Result<HashMap<Uuid, BTreeMap<Uuid, Value>>>> {
         self.moment_facts(reader, event_ids)
     }
 }
@@ -286,7 +287,7 @@ pub enum CurrentNotification {
 #[builder(field_defaults(setter(into)))]
 pub struct NotificationFacts {
     /// What the fields' IDs are called; a proposal notice's IDs give its entry's title and reason.
-    pub names: BTreeMap<Uuid, String>,
+    pub names: BTreeMap<Uuid, Value>,
     #[builder(default = 0)]
     pub identical_open_requests: u32,
     #[builder(default = None)]
@@ -336,8 +337,8 @@ impl Debug for CommentNoticeFacts {
 #[builder(field_defaults(setter(into)))]
 pub struct RequestFacts {
     pub asker_id: Uuid,
-    /// The asker's provenance line for this reader.
-    pub provenance: String,
+    /// The asker as this reader calls them: a name, or a phrase such as `qualified_agent` builds.
+    pub provenance: Value,
     pub target_key: Option<String>,
     /// None for a request with no target, which is named by its space alone.
     pub target_title: Option<String>,

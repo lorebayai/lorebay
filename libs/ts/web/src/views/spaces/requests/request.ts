@@ -14,6 +14,7 @@ export type Target = {
   title: string;
   href?: string;
   objectKey?: string;
+  objectId?: string;
   /** Set for a Question or an Approval asked with no task or goal; `title` is then its asker's line. */
   spaceOnly?: true;
 };
@@ -75,7 +76,10 @@ export type ResultEvidence = {
 export type Request = {
   id: string;
   targetRequestId?: string;
+  /** Stable record identity when the request ID is a route key. */
+  recordId?: string;
   assignedTo?: string;
+  assignedToId?: string;
   askerSponsor?: string;
   submittedVersion?: number;
   kind: RequestKind;

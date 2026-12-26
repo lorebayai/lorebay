@@ -1,3 +1,4 @@
+import { storyTranslator } from "../../../../../.storybook/translator";
 import { expect, userEvent, waitFor, within } from "storybook/test";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { GoalLiveStory } from "../../../../sample/goal-live-story";
@@ -16,23 +17,31 @@ function addressedRoundTrip(phone = false): Story {
     globals: phone
       ? { viewport: { value: "phone", isRotated: false } }
       : undefined,
-    async play({ canvasElement }) {
+    async play({ canvasElement, globals }) {
+      const t = storyTranslator(globals);
       const page = within(canvasElement.ownerDocument.body);
-      const result = { name: "Plan changed: +2 planned tasks" };
+      const result = "Plan changed: +2 planned tasks";
       async function checkReceipt() {
-        const link = await page.findByRole("link", result);
-        const panel = link.closest<HTMLElement>('article, [role="dialog"]');
-        if (!panel) throw new Error("The result belongs to the open record");
-        const record = within(panel);
+        const record = within(
+          await page.findByTestId("goal-suggestion-receipt"),
+        );
+        await expect(record.getByRole("link")).toHaveAccessibleName(result);
         await expect(
           record.getByText("Elena Ortiz", { exact: true }),
         ).toBeVisible();
         await expect(
-          record.getByText("Check plan limits again · Revision 3", {
-            exact: true,
-          }),
+          record.getByText(
+            t("web.goalOutlines.record.anchorRevision", {
+              anchor: "\u2068Check plan limits again\u2069",
+              revision: 3,
+            }),
+            { exact: true },
+          ),
         ).toBeVisible();
-        const trail = record.getByRole("list", { name: "Suggestion receipts" });
+        const trail = record.getByRole("list");
+        await expect(trail).toHaveAccessibleName(
+          t("ui.requests.receiptRow.trailLabel"),
+        );
         await expect(
           within(trail).getByText(
             "Understood as “I’ll verify the live Plans page against our signed sheet before the send.”",
@@ -51,11 +60,20 @@ function addressedRoundTrip(phone = false): Story {
         ]);
       }
       await checkReceipt();
-      await userEvent.click(await page.findByRole("link", result));
-      await page.findByRole("heading", { name: "Plan" });
       await userEvent.click(
-        await page.findByRole("button", { name: /^Check plan limits again/u }),
+        within(await page.findByTestId("goal-suggestion-receipt")).getByRole(
+          "link",
+        ),
       );
+      const plan = await page.findByTestId("goal-plan-records");
+      await expect(
+        page.getByRole("heading", { name: t("web.goalOutlines.plan.title") }),
+      ).toBeVisible();
+      const step = plan.querySelector<HTMLElement>(
+        '[data-record-id="s-recheck"]',
+      );
+      if (!step) throw new Error("Missing plan step");
+      await userEvent.click(step);
       await checkReceipt();
     },
   };
@@ -67,19 +85,27 @@ function correctedStory(phone = false): Story {
     globals: phone
       ? { viewport: { value: "phone", isRotated: false } }
       : undefined,
-    async play({ canvasElement }) {
+    async play({ canvasElement, globals }) {
+      const t = storyTranslator(globals);
       const page = within(canvasElement.ownerDocument.body);
       const reply =
         "Check the signed sheet first, then compare the public page.";
-      const receipts = { name: "Suggestion receipts" };
       async function checkReceipt() {
-        const trail = await page.findByRole("list", receipts);
-        const panel = trail.closest<HTMLElement>('article, [role="dialog"]');
+        const receipt = await page.findByTestId("goal-suggestion-receipt");
+        const record = within(receipt);
+        const trail = record.getByRole("list");
+        await expect(trail).toHaveAccessibleName(
+          t("ui.requests.receiptRow.trailLabel"),
+        );
+        const panel = receipt.closest<HTMLElement>('article, [role="dialog"]');
         if (!panel) throw new Error("The receipt belongs to the open record");
-        const record = within(panel);
-        await expect(record.getByText("Correction sent")).toBeVisible();
-        await expect(record.getByText("Reply suggestion")).toBeVisible();
-        await expect(record.getByText(reply)).toBeVisible();
+        await expect(
+          record.getByText(t("ui.requests.receiptRow.correctionSent")),
+        ).toBeVisible();
+        await expect(
+          within(panel).getByText(t("web.goalOutlines.record.reply")),
+        ).toBeVisible();
+        await expect(within(panel).getByText(reply)).toBeVisible();
         await expect(
           record.getByText("Elena Ortiz", { exact: true }),
         ).toBeVisible();
@@ -91,9 +117,13 @@ function correctedStory(phone = false): Story {
         await expect(quoted).toBeVisible();
         await expect(quoted.parentElement).toHaveTextContent(`“${asked}”`);
         await expect(
-          record.getByText("Check plan limits again · Revision 3", {
-            exact: true,
-          }),
+          record.getByText(
+            t("web.goalOutlines.record.anchorRevision", {
+              anchor: "\u2068Check plan limits again\u2069",
+              revision: 3,
+            }),
+            { exact: true },
+          ),
         ).toBeVisible();
         await expect(
           within(trail).getByText(
@@ -111,29 +141,28 @@ function correctedStory(phone = false): Story {
           ["2026-11-25T10:03:00", "10:03 AM"],
         ]);
       }
-      await userEvent.click(
-        await page.findByRole("button", { name: "Correct it" }),
-      );
-      const editor = await page.findByRole("textbox", {
-        name: /^Suggest to Harbor/u,
-      });
+      await userEvent.click(await page.findByTestId("receipt-correct"));
+      const editor = await page.findByTestId("goal-suggestion-editor");
       await userEvent.type(editor, reply);
-      await userEvent.click(
-        page.getByRole("button", { name: "Send suggestion" }),
-      );
+      await userEvent.click(page.getByTestId("goal-suggestion-send"));
       await checkReceipt();
-      await userEvent.click(page.getByRole("button", { name: "Close" }));
+      await userEvent.click(page.getByTestId("live-record-close"));
       await waitFor(() =>
-        expect(page.queryByRole("list", receipts)).not.toBeInTheDocument(),
+        expect(
+          page.queryByTestId("goal-suggestion-receipt"),
+        ).not.toBeInTheDocument(),
       );
-      await userEvent.click(await page.findByText("Pursuit and plan"));
-      await userEvent.click(
-        await page.findByRole("button", { name: /^Plan rev 3/u }),
+      await userEvent.click(await page.findByTestId("live-pursuit-plan"));
+      await userEvent.click(await page.findByTestId("live-open-plan"));
+      const plan = await page.findByTestId("goal-plan-records");
+      await expect(
+        page.getByRole("heading", { name: t("web.goalOutlines.plan.title") }),
+      ).toBeVisible();
+      const step = plan.querySelector<HTMLElement>(
+        '[data-record-id="s-recheck"]',
       );
-      await page.findByRole("heading", { name: "Plan" });
-      await userEvent.click(
-        await page.findByRole("button", { name: /^Check plan limits again/u }),
-      );
+      if (!step) throw new Error("Missing plan step");
+      await userEvent.click(step);
       await checkReceipt();
     },
   };

@@ -24,7 +24,7 @@ use super::request_arrivals::ArrivalItem;
 use super::request_ask::{inbox_destination, inbox_with_request};
 use super::request_decide::decision_outcome;
 use super::request_not_me::decision_noun;
-use super::short_links::request_short_link;
+use super::short_links::{LinkKind, request_short_link, short_link};
 use super::spaces::space_address;
 use super::{PersonRequestError, PersonRequestListItem, PersonRequestPerson};
 
@@ -230,6 +230,15 @@ fn person_if_private(
         .transpose()
 }
 
+fn private_task_short_link(
+    lookups: &ArrivalLookups<'_>,
+    task: &space_task::Model,
+) -> Option<String> {
+    (lookups.audience != RequestAudience::SharedChannel)
+        .then(|| short_link(lookups.settings, LinkKind::Task, &task.link_token))
+        .flatten()
+}
+
 fn private_short_link(
     lookups: &ArrivalLookups<'_>,
     request: &space_person_request::Model,
@@ -305,6 +314,7 @@ pub(super) fn format_cancellation(
             .task_id(Some(encode_task_id(task.random_id)))
             .key((!shared).then_some(key))
             .address(Some(address))
+            .short_link(private_task_short_link(lookups, task))
             .words(Some(words))
             .at(ApiTime(row.created_at.with_timezone(&Utc)))
             .build(),
@@ -343,6 +353,7 @@ pub(super) fn format_upstream_canceled(
             .task_id(Some(encode_task_id(task.random_id)))
             .key((!shared).then_some(key))
             .address(Some(address))
+            .short_link(private_task_short_link(lookups, task))
             .words(Some(words))
             .at(ApiTime(row.created_at.with_timezone(&Utc)))
             .build(),
@@ -374,6 +385,7 @@ pub(super) fn format_plan_result(
             .task_id(Some(encode_task_id(task.random_id)))
             .key((!shared).then_some(key))
             .address(Some(address))
+            .short_link(private_task_short_link(lookups, task))
             .words(Some(words))
             .at(ApiTime(row.created_at.with_timezone(&Utc)))
             .build(),
@@ -407,6 +419,7 @@ pub(super) fn format_not_in_plan(
             .task_id(Some(encode_task_id(task.random_id)))
             .key((!shared).then_some(key))
             .address(Some(address))
+            .short_link(private_task_short_link(lookups, task))
             .words(Some(words))
             .at(ApiTime(row.created_at.with_timezone(&Utc)))
             .build(),
@@ -442,6 +455,7 @@ pub(super) fn format_acceptance(
             .task_id(Some(encode_task_id(task.random_id)))
             .key((!shared).then_some(key))
             .address(Some(address))
+            .short_link(private_task_short_link(lookups, task))
             .words(Some(words))
             .at(ApiTime(row.created_at.with_timezone(&Utc)))
             .build(),
@@ -478,6 +492,7 @@ pub(super) fn format_sent_back(
             .task_id(Some(encode_task_id(task.random_id)))
             .key((!shared).then_some(key))
             .address(Some(address))
+            .short_link(private_task_short_link(lookups, task))
             .words(Some(words))
             .at(ApiTime(row.created_at.with_timezone(&Utc)))
             .build(),

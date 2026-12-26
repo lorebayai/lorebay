@@ -551,8 +551,9 @@ function HomeScenario({
                 canDecide(request)
                   ? sampleRequestChatHint({
                       request,
-                      recipient: request.assignedTo ?? world.me.name,
-                      reader,
+                      recipientId: request.assignedToId ?? "elena",
+                      readerId: me.signedIn?.access.id ?? "elena",
+                      askerId: request.askerId,
                       connections: sampleRequestConnections(
                         request.target.spaceId,
                       ),

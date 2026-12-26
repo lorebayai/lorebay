@@ -76,6 +76,7 @@ pub struct NotMeRequest {
 pub struct NotMeEntry {
     pub id: String,
     pub key: String,
+    pub short_link: Option<String>,
 }
 
 /// The tasks and agent memberships that decide whether a request's asker is still there.
@@ -465,10 +466,7 @@ fn not_me_state(
     };
     if approval {
         let entry = entry.ok_or(PersonRequestError::NotFound)?;
-        state.entry = Some(Box::new(NotMeEntry {
-            id: entry.id.to_string(),
-            key: format_key(KeyKind::Knowledge, entry.number),
-        }));
+        state.entry = Some(Box::new(not_me_entry(entry, settings)));
         state.version = relay.version;
     } else {
         state.request = Some(Box::new(NotMeRequest {
@@ -480,19 +478,38 @@ fn not_me_state(
             short_link: request_short_link(settings, &request.link_token),
         }));
         state.decision = Some(relay.id.to_string());
-        state.mode = Some(
-            if matches!(
-                relay.operation.as_str(),
-                "accept_task" | "return_task" | "decline_task" | "confirm_goal"
-            ) {
-                "preview"
-            } else {
-                "hold"
-            }
-            .into(),
-        );
+        state.mode = Some(not_me_mode(&relay.operation).into());
     }
     Ok(state)
+}
+
+fn not_me_entry(entry: &entry::Model, settings: &LibrarySettings) -> NotMeEntry {
+    NotMeEntry {
+        id: entry.id.to_string(),
+        key: format_key(KeyKind::Knowledge, entry.number),
+        short_link: entry
+            .deleted_at
+            .is_none()
+            .then(|| {
+                super::short_links::short_link(
+                    settings,
+                    super::short_links::LinkKind::Knowledge,
+                    &entry.link_token,
+                )
+            })
+            .flatten(),
+    }
+}
+
+fn not_me_mode(operation: &str) -> &'static str {
+    if matches!(
+        operation,
+        "accept_task" | "return_task" | "decline_task" | "confirm_goal"
+    ) {
+        "preview"
+    } else {
+        "hold"
+    }
 }
 
 async fn not_me_entries(

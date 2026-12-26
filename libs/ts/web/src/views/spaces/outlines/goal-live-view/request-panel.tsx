@@ -1,5 +1,20 @@
 "use client";
 
+import {
+  confirmationProofWords,
+  confirmationWords,
+} from "./confirmation-words";
+import {
+  paymentDetails,
+  paymentValues,
+  receiptChannel,
+  receiptText,
+  receiptTime,
+} from "./receipt-text";
+import { useFormats } from "@lorebay/ui/format";
+import { outlineWords } from "../outline-words";
+import { isolateText } from "../task-live-view/model";
+import { useTranslations } from "#translator";
 import { WaitingHint } from "@lorebay/ui/waiting-card";
 import { ReasonForm } from "../../requests/waiting-on-you/decision-reason";
 import { DecisionActions } from "../../requests/waiting-on-you/decision-view";
@@ -48,25 +63,66 @@ import css from "./panel-content.module.css";
 export function PersonLine({
   name,
   actor,
+  words,
   children,
 }: {
   name: string;
   actor?: RoadActor;
+  words?: (person: ReactNode) => ReactNode;
   children?: ReactNode;
 }) {
+  const person = (
+    <>
+      <strong>
+        <bdi>{name}</bdi>
+      </strong>{" "}
+      {actor ? <RecordHarness actor={actor} /> : <AgentHarness name={name} />}
+    </>
+  );
   return (
     <span className={css.person}>
       {actor ? <RecordMark actor={actor} /> : <Mark name={name} />}
       <span>
-        <strong>{name}</strong>{" "}
-        {actor ? <RecordHarness actor={actor} /> : <AgentHarness name={name} />}
+        {words ? words(person) : person}
         {children}
       </span>
     </span>
   );
 }
 
+const fileKindKeys = {
+  Document: "web.goalOutlines.file.document",
+  Email: "web.goalOutlines.file.email",
+  Spreadsheet: "web.goalOutlines.file.spreadsheet",
+} as const;
+
+export function PersonAttribution({
+  name,
+  date,
+  revision,
+}: {
+  name: string;
+  date?: string;
+  revision?: number;
+}) {
+  const t = useTranslations();
+  return (
+    <PersonLine
+      name={name}
+      words={(person) =>
+        t.rich("web.goalOutlines.chapter.attribution", {
+          person: () => person,
+          date: () => <bdi>{date}</bdi>,
+          hasDate: date ? "yes" : "no",
+          revision: revision ?? 0,
+        })
+      }
+    />
+  );
+}
+
 export function FileRecords({ files }: { files: readonly ResultFile[] }) {
+  const t = useTranslations();
   return (
     <ul className={css.fileRecords}>
       {files.map((file) => {
@@ -77,7 +133,7 @@ export function FileRecords({ files }: { files: readonly ResultFile[] }) {
             </span>
             <span>
               <strong>{file.name}</strong>
-              {file.kind && <small>{file.kind}</small>}
+              {file.kind && <small>{t(fileKindKeys[file.kind])}</small>}
             </span>
           </li>
         );
@@ -87,46 +143,67 @@ export function FileRecords({ files }: { files: readonly ResultFile[] }) {
 }
 
 function ApprovalTarget({ view, ask }: { view: LiveView; ask: Ask }) {
+  const t = useTranslations();
   const { request } = ask;
   return (
-    <section className={css.target} aria-label="Payment decision">
-      <p className={css.context}>Payment · {request.target.title}</p>
+    <section
+      className={css.target}
+      aria-label={t("web.goalOutlines.request.paymentDecision")}
+    >
+      <p className={css.context}>
+        {t("web.goalOutlines.request.paymentFor", {
+          title: isolateText(request.target.title),
+        })}
+      </p>
       <strong className={css.amount}>{request.amount}</strong>
       <p className={css.paragraph}>
-        {request.payee}
-        {request.approvalPeriod && ` · ${request.approvalPeriod}`}
+        {request.approvalPeriod
+          ? t("web.goalOutlines.request.payeePeriod", {
+              payee: request.payee ?? "",
+              period: request.approvalPeriod,
+            })
+          : request.payee}
       </p>
       {request.askBefore && (
         <p className={css.paragraph}>
-          <strong>Blocking · Ask before</strong>
+          <strong>{t("web.goalOutlines.request.blocking")}</strong>
           <br />
           {request.askBefore}
         </p>
       )}
       <p className={css.paragraph}>{request.effect}</p>
       {request.target.title !== view.scene.goal && (
-        <p className={css.paragraph}>Goal · {view.scene.goal}</p>
+        <p className={css.paragraph}>
+          {t("web.goalOutlines.request.forGoal", {
+            title: isolateText(view.scene.goal),
+          })}
+        </p>
       )}
     </section>
   );
 }
 
 function ResultTarget({ ask, result }: { ask: Ask; result?: Thing }) {
+  const t = useTranslations();
   const { request } = ask;
   const checks = request.result?.checks;
   return (
-    <section className={css.target} aria-label="Result to review">
-      <p className={css.context}>Result</p>
+    <section
+      className={css.target}
+      aria-label={t("web.goalOutlines.request.reviewResult")}
+    >
+      <p className={css.context}>{t("web.goalOutlines.request.result")}</p>
       <h3>{request.result?.name ?? request.target.title}</h3>
       <p className={css.paragraph}>
-        {result ? `Version ${String(result.revision ?? 2)}` : undefined}
-        {result?.state === "review" && " · To review"}
+        {result &&
+          t("web.goalOutlines.request.resultVersion", {
+            state: result.state ?? "",
+            version: result.revision ?? 2,
+          })}
       </p>
       {checks && (
         <p className={css.resultTrust} data-result-tested="">
-          <span>
-            Tested · {checks.passed} of {checks.total} checked
-          </span>
+          <span>{t("web.goalOutlines.request.tested", checks)}</span>
           {result?.testStates && (
             <CheckPipsTrack
               className={css.resultPips}
@@ -144,6 +221,8 @@ function ResultTarget({ ask, result }: { ask: Ask; result?: Thing }) {
 }
 
 function AnswerReceipt({ view, ask }: { view: LiveView; ask: Ask }) {
+  const t = useTranslations();
+  const formats = useFormats();
   const result = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     result.current?.focus({ preventScroll: true });
@@ -151,42 +230,64 @@ function AnswerReceipt({ view, ask }: { view: LiveView; ask: Ask }) {
   const receipt = view.receiptFor(ask.id);
   if (!receipt) return null;
   const progress =
-    view.receipt?.ask === ask.id ? view.receipt.stage : "Addressed";
-  const addressedHref = allowedRouteHref(
-    view.webBase,
-    view.navigation,
-    receipt.addressedHref,
-    undefined,
-    { spaceId: view.scene.spaceId },
-  );
+    view.receipt?.ask === ask.id ? view.receipt.stage : "addressed";
+  const recordId = receipt.addressedRecordId;
+  const chapter =
+    recordId &&
+    view.scene.chapters.find(({ things }) =>
+      things.some(({ id }) => id === recordId),
+    );
+  const addressedHref =
+    chapter && recordId
+      ? allowedRouteHref(
+          view.webBase,
+          view.navigation,
+          view.scene.liveHref +
+            `?at=${encodeURIComponent(chapter.id)}#${encodeURIComponent(recordId)}`,
+          undefined,
+          { spaceId: view.scene.spaceId },
+        )
+      : undefined;
+  const time = receiptTime(formats, receipt);
   return (
     <div className={css.receipt} role="status" ref={result} tabIndex={-1}>
-      <strong>{receipt.text}</strong>
-      <PersonLine
-        name={receipt.actor}
-      >{` · ${receipt.channel} · ${receipt.time}`}</PersonLine>
-      <ol className={css.receiptSteps} aria-label="Answer receipts">
-        <li>Answered</li>
-        {!ask.request.person && progress !== "Answered" && (
-          <li>Picked up by {ask.who}</li>
+      <strong>{receiptText(t, formats, receipt)}</strong>
+      <PersonLine name={receipt.actor}>
+        {t("web.goalOutlines.request.channelTime", {
+          channel: receiptChannel(t, receipt),
+          time,
+          timed: time ? "yes" : "no",
+        })}
+      </PersonLine>
+      <ol
+        className={css.receiptSteps}
+        aria-label={t("web.goalOutlines.request.answerReceipts")}
+      >
+        <li>{t("web.goalOutlines.request.answered")}</li>
+        {!ask.request.person && progress !== "answered" && (
+          <li>
+            {t.rich("web.goalOutlines.request.pickedUp", {
+              who: ask.who,
+              name: (text) => <bdi>{text}</bdi>,
+            })}
+          </li>
         )}
-        {!ask.request.person &&
-          progress === "Addressed" &&
-          receipt.addressedHref && (
-            <li>
-              Addressed ·{" "}
-              <Link
-                href={addressedHref}
-                render={addressedHref ? undefined : <span />}
-                onClick={(event) => {
-                  if (addressedHref)
+        {!ask.request.person && progress === "addressed" && addressedHref && (
+          <li>
+            {t.rich("web.goalOutlines.request.addressed", {
+              link: () => (
+                <Link
+                  href={addressedHref}
+                  onClick={(event) => {
                     followRouteLink(event, addressedHref, view.navigate);
-                }}
-              >
-                {receipt.addressed}
-              </Link>
-            </li>
-          )}
+                  }}
+                >
+                  {receipt.addressed}
+                </Link>
+              ),
+            })}
+          </li>
+        )}
       </ol>
     </div>
   );
@@ -201,6 +302,8 @@ function HeldAnswer({
   ask: Ask;
   onUndo: (pick: QuestionPick) => void;
 }) {
+  const t = useTranslations();
+  const formats = useFormats();
   const undo = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     undo.current?.focus({ preventScroll: true });
@@ -211,17 +314,26 @@ function HeldAnswer({
   return (
     <div className={css.receipt}>
       <p role="status">
-        <strong>{held.answer.answer}</strong> · Answer held
+        {t.rich("web.goalOutlines.request.answerHeld", {
+          answer: () => (
+            <strong>
+              <bdi>{held.answer.answer}</bdi>
+            </strong>
+          ),
+        })}
       </p>
-      <p className={css.paragraph}>Records in {held.seconds} s</p>
+      <p className={css.paragraph}>
+        {outlineWords.recordsIn(t, { seconds: formats.number(held.seconds) })}
+      </p>
       <Button
         ref={undo}
+        data-testid="goal-answer-undo"
         size="page-action"
         onClick={() => {
           onUndo({ subject, optionId });
         }}
       >
-        Undo
+        {outlineWords.undo(t)}
       </Button>
     </div>
   );
@@ -264,17 +376,13 @@ function QuestionOptions({
         shortcuts={!view.phone && view.shortcuts}
         holdKeyboardPicks
         onDecision={(verb, answer, picked, details) => {
-          view.decide(
-            ask,
-            {
-              verb,
-              answer,
-              picked,
-              optionId: details?.pickedOptionId,
-              question: subject,
-            },
-            `${verb} · ${answer}`,
-          );
+          view.decide(ask, {
+            verb,
+            answer,
+            picked,
+            optionId: details?.pickedOptionId,
+            question: subject,
+          });
         }}
       />
     </div>
@@ -282,6 +390,7 @@ function QuestionOptions({
 }
 
 function QuestionDetails({ ask, view }: { ask: Ask; view: LiveView }) {
+  const t = useTranslations();
   const { target, meanwhile } = ask.request;
   const currentWork = meanwhile ?? ask.line;
   return (
@@ -290,7 +399,7 @@ function QuestionDetails({ ask, view }: { ask: Ask; view: LiveView }) {
       <dl className={css.questionDetails} data-phone={view.phone || undefined}>
         {currentWork && (
           <div>
-            <dt>Meanwhile</dt>
+            <dt>{outlineWords.meanwhile(t)}</dt>
             <dd>
               <q>{currentWork}</q>
             </dd>
@@ -298,14 +407,14 @@ function QuestionDetails({ ask, view }: { ask: Ask; view: LiveView }) {
         )}
         {ask.fallback && (
           <div>
-            <dt>If no answer</dt>
+            <dt>{outlineWords.ifNoAnswer(t)}</dt>
             <dd>
               <q>{ask.fallback}</q>
             </dd>
           </div>
         )}
         <div>
-          <dt>Where</dt>
+          <dt>{outlineWords.where(t)}</dt>
           <dd>
             <RequestTarget target={target} navigation={view.navigation} />
           </dd>
@@ -331,18 +440,25 @@ export function RequestPanel({
     foot?: ReactNode,
   ) => ReactNode;
 }) {
+  const t = useTranslations();
+  const formats = useFormats();
   const [notYet, setNotYet] = useState(false);
   const [restore, setRestore] = useState<QuestionPick>();
   const { request } = ask;
   const question = request.kind === "Question";
   const subject =
     question &&
-    questionBinding(view.namespace, view.scene.spaceId, view.scene.id, {
-      id: request.id,
-      version: request.submittedVersion,
-      wording: request.question,
-      options: request.options,
-    });
+    questionBinding(
+      view.scene.decisionScope.organizationId,
+      view.scene.decisionScope.spaceId,
+      view.scene.decisionScope.goalId,
+      {
+        id: request.recordId ?? request.id,
+        version: request.submittedVersion,
+        wording: request.question,
+        options: request.options,
+      },
+    );
   const confirmation = request.goalAction === "confirm";
   const providing = request.goalAction === "provide";
   const providedEffect = providing ? (request.effect ?? ask.why) : undefined;
@@ -394,7 +510,7 @@ export function RequestPanel({
     );
   const handoff = !!request.stepUpHref && view.canStepUp(ask.id);
   const decisionKey = viewStateKey(
-    ask.id,
+    request.recordId ?? request.id,
     request.kind,
     request.submittedVersion,
     info?.revision,
@@ -405,18 +521,20 @@ export function RequestPanel({
     needsStepUp(request),
   );
   const attempted = useRef<string | undefined>(undefined);
-  const [refusal, setRefusal] = useState<{ key: string; words: string }>();
+  const [refusal, setRefusal] = useState<string>();
+  const confirmPayment =
+    request.kind === "Approval" && Boolean(request.askBefore);
   const title = confirmation
-    ? "Confirm achievement"
-    : request.kind === "Approval" && request.askBefore
-      ? "Confirm payment"
+    ? t("web.goalOutlines.request.confirmation")
+    : confirmPayment
+      ? t("web.goalOutlines.request.confirmPayment")
       : question
-        ? `“${request.question}”`
+        ? outlineWords.titleQuoted(t, { title: isolateText(request.question) })
         : ask.title;
   const detail = (
     <>
       {receipt && view.phone && <AnswerReceipt view={view} ask={ask} />}
-      {title !== ask.title && !confirmation && !question && (
+      {confirmPayment && (
         <p className={css.paragraph}>
           <q>{ask.title}</q>
         </p>
@@ -429,12 +547,16 @@ export function RequestPanel({
         </section>
       )}
       {preview && (
-        <section className={css.confirmation} aria-label="Checks and evidence">
+        <section
+          className={css.confirmation}
+          aria-label={t("web.goalOutlines.request.checksEvidence")}
+        >
           <ul className={css.evidenceList}>
             {preview.checks.map((check) => (
               <ProofCheck
                 key={check.key}
                 check={check}
+                words={confirmationProofWords(t)}
                 base={view.webBase}
                 navigation={view.navigation}
                 spaceId={view.scene.spaceId}
@@ -449,7 +571,7 @@ export function RequestPanel({
             <p key={index}>{effect}</p>
           ))}
           {!!preview.spend.length && (
-            <section aria-label="Reported spend">
+            <section aria-label={t("web.goalOutlines.request.reportedSpend")}>
               {preview.spend.map((line, index) => (
                 <p key={index}>{line}</p>
               ))}
@@ -471,8 +593,8 @@ export function RequestPanel({
       {question && <QuestionDetails ask={ask} view={view} />}
       <OutcomeLine
         outcome={
-          refusal?.key === decisionKey
-            ? { kind: "refused", message: refusal.words }
+          refusal === decisionKey
+            ? { kind: "refused", message: outlineWords.declineRefused(t) }
             : undefined
         }
       />
@@ -488,14 +610,18 @@ export function RequestPanel({
         </div>
       )}
       {!receipt && !canDecide && (ask.waitsOn || confirmation) && (
-        <PersonLine name={ask.waitsOn ?? view.scene.owner ?? view.scene.reader}>
-          {" "}
-          decides
-        </PersonLine>
+        <PersonLine
+          name={ask.waitsOn ?? view.scene.owner ?? view.scene.reader}
+          words={(person) =>
+            t.rich("web.goalOutlines.record.decides", { person: () => person })
+          }
+        />
       )}
     </>
   );
 
+  const payment =
+    request.kind === "Approval" ? paymentDetails(request) : undefined;
   const decision = (
     <DecisionActions
       key={decisionKey}
@@ -503,24 +629,74 @@ export function RequestPanel({
       navigation={view.navigation}
       phone={view.phone}
       presentation={compactFoot ? "compact-record" : "record"}
+      confirmationWords={
+        confirmation ? confirmationWords(t, ask.who) : undefined
+      }
+      handoffLabel={outlineWords.continueToApproval(t)}
+      paymentWords={
+        request.kind === "Approval"
+          ? {
+              approve: payment
+                ? t(
+                    "web.goalOutlines.request.approvePayment",
+                    paymentValues(payment),
+                  )
+                : t("web.goalOutlines.request.approve"),
+              decline: t("web.goalOutlines.request.decline"),
+              reason: {
+                label: t("web.goalOutlines.request.declineReason"),
+                variant: "optional",
+                options: [],
+                placeholder: t("web.goalOutlines.request.goesBackTo", {
+                  agent: isolateText(request.asker),
+                }),
+                submit: t("web.goalOutlines.request.submitDecline", {
+                  kind: request.amount ? "payment" : "approval",
+                }),
+                cancelLabel: t("web.goalOutlines.record.cancel"),
+              },
+            }
+          : undefined
+      }
+      provideWords={{
+        field: t("web.goalOutlines.request.textOrLink"),
+        send: t("web.goalOutlines.request.sendTo", {
+          agent: isolateText(request.asker),
+        }),
+      }}
       stacked={!compactFoot || Boolean(request.stepUpHref)}
-      decide={(verb, answer, _pointer, details) => {
-        if (verb === "Confirmed") {
-          if (!canConfirm || !revision || attempted.current === decisionKey)
-            return;
-          attempted.current = decisionKey;
-          view.onStepUpDecision({
-            requestId: request.id,
-            channel: "on the web",
-            action: "confirm",
-            version: revision,
-            passes: [],
-          });
+      onConfirmGoal={() => {
+        if (
+          !canConfirm ||
+          !revision ||
+          !request.recordId ||
+          attempted.current === decisionKey
+        )
           return;
-        }
-        const text =
-          details?.message ?? (answer ? `${verb} · ${answer}` : verb);
-        view.decide(ask, { verb, answer, reason: details?.reason }, text);
+        attempted.current = decisionKey;
+        view.onStepUpDecision({
+          requestId: request.id,
+          goalBinding: {
+            spaceId: view.scene.decisionScope.spaceId,
+            goalId: view.scene.decisionScope.goalId,
+            requestId: request.recordId,
+          },
+          channel: "on the web",
+          action: "confirm",
+          version: revision,
+          passes: [],
+        });
+      }}
+      decide={(verb, answer, _pointer, details) => {
+        view.decide(ask, {
+          verb,
+          answer,
+          reason: details?.reason,
+          details:
+            confirmation && revision !== undefined
+              ? { ...details, version: revision }
+              : details,
+        });
       }}
     />
   );
@@ -528,7 +704,7 @@ export function RequestPanel({
     view.phone ? undefined : (
       <AnswerReceipt view={view} ask={ask} />
     )
-  ) : !canDecide ? undefined : held ? (
+  ) : held ? (
     <HeldAnswer
       view={view}
       ask={ask}
@@ -537,7 +713,7 @@ export function RequestPanel({
         view.undo(label);
       }}
     />
-  ) : question && handoff ? (
+  ) : !canDecide ? undefined : question && handoff ? (
     decision
   ) : question ? (
     subject &&
@@ -559,6 +735,7 @@ export function RequestPanel({
           phone={view.phone}
           navigation={view.navigation}
           presentation="record"
+          handoffLabel={outlineWords.continueToApproval(t)}
           decide={() => {}}
         />
       )}
@@ -576,7 +753,9 @@ export function RequestPanel({
         actionDensity={view.phone ? undefined : "compact"}
         stickyFooter={compactFoot}
         overlayReasons
-        acceptLabel={`Accept version ${String(full.task.result.version)}`}
+        acceptLabel={outlineWords.acceptVersion(t, {
+          version: formats.number(full.task.result.version),
+        })}
         key={decisionKey}
         editorKeys={{ changes: decisionKey, decline: decisionKey }}
         canAccept={permitsResult("accept_task")}
@@ -602,11 +781,7 @@ export function RequestPanel({
                 )
               : undefined;
           if (decision === "declined" && !decline) {
-            setRefusal({
-              key: decisionKey,
-              words:
-                "Choose a reason and enter another task in this space for a duplicate.",
-            });
+            setRefusal(decisionKey);
             return;
           }
           attempted.current = decisionKey;
@@ -618,20 +793,16 @@ export function RequestPanel({
           }[decision];
           const answer = request.result?.name ?? request.target.title;
           setRefusal(undefined);
-          view.decide(
-            ask,
-            {
-              verb,
-              answer,
-              operation: operation[decision],
-              reason: decision === "declined" ? undefined : reason,
-              details: {
-                ...(decline ?? details),
-                version: full.task.result.version,
-              },
+          view.decide(ask, {
+            verb,
+            answer,
+            operation: operation[decision],
+            reason: decision === "declined" ? undefined : reason,
+            details: {
+              ...(decline ?? details),
+              version: full.task.result.version,
             },
-            `${verb} · ${reason ?? answer}`,
-          );
+          });
         }}
       />
     </div>
@@ -642,6 +813,7 @@ export function RequestPanel({
         phone={view.phone}
         navigation={view.navigation}
         presentation="record"
+        handoffLabel={outlineWords.continueToApproval(t)}
         decide={() => {}}
       />
     )
@@ -650,13 +822,7 @@ export function RequestPanel({
   ) : confirmation && notYet ? (
     <ReasonForm
       key={decisionKey}
-      form={{
-        label: "What remains?",
-        variant: "required",
-        options: [],
-        hint: `${ask.who} gets your words at its next call.`,
-        submit: "Keep goal open",
-      }}
+      form={confirmationWords(t, ask.who).reason}
       phone={view.phone}
       actionSize="page-action"
       actionDensity={view.phone ? undefined : "compact"}
@@ -665,11 +831,13 @@ export function RequestPanel({
       overlay
       send={(reason) => {
         if (reason)
-          view.decide(
-            ask,
-            { verb: "Not yet", answer: reason, reason },
-            `Not yet · ${reason}`,
-          );
+          view.decide(ask, {
+            verb: "Not yet",
+            answer: reason,
+            reason,
+            operation: "not_yet_goal",
+            details: revision === undefined ? undefined : { version: revision },
+          });
       }}
       cancel={() => {
         setNotYet(false);
@@ -682,10 +850,12 @@ export function RequestPanel({
     >
       <p className={css.context} role="status">
         {!preview || !revision
-          ? "Check evidence unavailable"
+          ? t("web.goalOutlines.request.checkUnavailable")
           : claims.length > 0
-            ? `${String(claims.length)} to check on the confirmation page`
-            : "Owner approval required"}
+            ? t("web.goalOutlines.request.checkOnPage", {
+                count: claims.length,
+              })
+            : t("web.goalOutlines.request.ownerApproval")}
       </p>
       <Button
         variant="primary"
@@ -693,7 +863,7 @@ export function RequestPanel({
         density={view.phone ? undefined : "compact"}
         disabled
       >
-        Confirm achieved
+        {t("web.goalOutlines.request.confirmAchieved")}
       </Button>
       <Button
         size="page-action"
@@ -702,7 +872,7 @@ export function RequestPanel({
           setNotYet(true);
         }}
       >
-        Not yet…
+        {t("web.goalOutlines.request.notYet")}
       </Button>
     </div>
   ) : request.kind === "Approval" && !view.phone ? (
@@ -712,15 +882,36 @@ export function RequestPanel({
   );
   return frame(
     title,
-    <PersonLine name={ask.who}>
-      {ask.verb && ` ${ask.verb}`}
-      {ask.age && ` · ${ask.age}`}
-    </PersonLine>,
+    <PersonLine
+      name={ask.who}
+      words={(person) =>
+        t.rich("web.goalOutlines.request.askContext", {
+          person: () => person,
+          verb:
+            ask.verb === "asks to pay"
+              ? "payment"
+              : ask.verb === "reports done"
+                ? "done"
+                : (ask.verb ?? "none"),
+          timed: ask.age ? "yes" : "no",
+          age: ask.age,
+        })
+      }
+    />,
     detail,
     actions && (
       <>
         {actions}
-        {canDecide && !held && <WaitingHint>{ask.hint}</WaitingHint>}
+        {canDecide && !held && ask.chat && (
+          <WaitingHint>
+            {ask.chat === "asking-agent"
+              ? t.rich("web.goalOutlines.request.askingAgentChat", {
+                  agent: request.asker,
+                  name: (text) => <bdi>{text}</bdi>,
+                })
+              : t("web.goalOutlines.request.ownAgentChat")}
+          </WaitingHint>
+        )}
       </>
     ),
   );

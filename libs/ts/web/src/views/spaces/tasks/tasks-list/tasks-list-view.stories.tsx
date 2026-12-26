@@ -1,4 +1,4 @@
-import { expect, userEvent, within } from "storybook/test";
+import { expect, userEvent, waitFor } from "storybook/test";
 import { refuseClipboard } from "../../../../sample/story-clipboard";
 import { SpaceOverviewStory } from "../../../../sample/space-overview-story";
 import type { Meta, StoryObj } from "@storybook/react-vite";
@@ -420,10 +420,8 @@ export const WorstCase: Story = {
   name: "Worst case",
   args: { state: "worst-case" },
   play: async ({ canvas, userEvent }) => {
-    await userEvent.click(await canvas.findByRole("button", { name: "Next" }));
-    await expect(
-      await canvas.findByText("Couldn’t load more tasks."),
-    ).toBeVisible();
+    await userEvent.click(await canvas.findByTestId("task-page-next"));
+    await expect(await canvas.findByTestId("task-page-failed")).toBeVisible();
   },
 };
 
@@ -456,18 +454,21 @@ export const LiveNowTasksPanelPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
-function copyListPrompt(
-  fallback: string,
-  expected: RegExp,
-): NonNullable<Story["play"]> {
+async function copyRefusedPrompt(scope: HTMLElement, expected: RegExp) {
+  const button = scope.querySelector<HTMLElement>('[data-copy-state="idle"]');
+  if (!button) throw new Error("Copy control is missing");
+  await userEvent.click(button);
+  await waitFor(async () => {
+    const fallback = scope.querySelector('pre[role="region"]');
+    await expect(fallback).toHaveTextContent(expected);
+  });
+}
+
+function copyListPrompt(expected: RegExp): NonNullable<Story["play"]> {
   return async ({ canvasElement }) => {
-    const page = within(canvasElement.ownerDocument.body);
-    await userEvent.click(
-      await page.findByRole("button", { name: /Copy a prompt/u }),
-    );
-    await expect(await page.findByLabelText(fallback)).toHaveTextContent(
-      expected,
-    );
+    const list = canvasElement.querySelector<HTMLElement>("[data-task-list]");
+    if (!list) throw new Error("Task list is missing");
+    await copyRefusedPrompt(list, expected);
   };
 }
 
@@ -475,14 +476,14 @@ export const ListPromptCopyRefused: Story = {
   name: "Tasks list prompt copy refused",
   args: { state: "default" },
   beforeEach: refuseClipboard,
-  play: copyListPrompt("Task prompt to copy by hand", /Start a task in crew/u),
+  play: copyListPrompt(/Start a task in crew/u),
 };
 
 export const EmptyListPromptCopyRefused: Story = {
   name: "Empty Tasks list prompt copy refused",
   args: { state: "empty" },
   beforeEach: refuseClipboard,
-  play: copyListPrompt("Task prompt to copy by hand", /Start a task in crew/u),
+  play: copyListPrompt(/Start a task in crew/u),
 };
 
 export const SelectedTaskPromptCopyRefused: Story = {
@@ -490,13 +491,11 @@ export const SelectedTaskPromptCopyRefused: Story = {
   args: { state: "failed-sponsor" },
   beforeEach: refuseClipboard,
   async play({ canvasElement }) {
-    const page = within(canvasElement.ownerDocument.body);
-    await userEvent.click(
-      await page.findByRole("button", { name: "Copy a prompt to retry" }),
+    const record = canvasElement.querySelector<HTMLElement>(
+      "[data-record-pinned]",
     );
-    await expect(
-      await page.findByLabelText("Selected task prompt to copy by hand"),
-    ).toHaveTextContent(/Start a new task linked to/u);
+    if (!record) throw new Error("Pinned task is missing");
+    await copyRefusedPrompt(record, /Start a new task linked to/u);
   },
 };
 

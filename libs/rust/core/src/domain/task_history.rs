@@ -91,7 +91,7 @@ pub async fn read_task_history(
                 None => readable_task(handle, caller, target.task_id).await?,
             };
             let tx = handle.transaction();
-            let mut history = history_page(tx, caller, &task, &page).await?;
+            let mut history = history_page(tx, (caller, state.settings()), &task, &page).await?;
             let slots = history.items.iter_mut().map(checkpoint_slot).collect();
             add_agent_marks(state, tx, &caller.tenant_id, slots).await?;
             Ok(history)
@@ -105,7 +105,7 @@ const CUT_MEMBER: &str = r#","body_cut":"""#;
 
 async fn history_page(
     transaction: &DatabaseTransaction,
-    caller: &Caller,
+    (caller, settings): (&Caller, &crate::LibrarySettings),
     task: &space_task::Model,
     page: &HistoryPageInput,
 ) -> Result<TaskHistory, TaskError> {
@@ -116,7 +116,8 @@ async fn history_page(
     let count = u64::try_from(task.checkpoint_count).map_err(anyhow::Error::from)?;
     let mut page = checkpoint_page(transaction, caller, task, options).await?;
     let refs: Vec<&Checkpoint> = page.items.iter().collect();
-    let mut snapshots = checkpoint_results(transaction, caller, task, &refs, None).await?;
+    let mut snapshots =
+        checkpoint_results(transaction, (caller, settings), task, &refs, None).await?;
     for item in &mut page.items {
         if let Ok(id) = Uuid::parse_str(&item.id) {
             item.result = snapshots.remove(&id);
