@@ -60,7 +60,7 @@ struct StepUpResponse {
     operation_id = "create_step_up",
     params(
         ("namespace" = String, Path, description = "The namespace's slug or ID"),
-        ("Idempotency-Key" = Option<String>, Header, nullable = false, description = "UUIDv7 for retrying the same step-up"),
+        ("Idempotency-Key" = Option<String>, Header, nullable = false, description = "UUIDv7 for retrying the same step-up; required when an account without a password sends no password"),
     ),
     request_body = CreateStepUpRequest,
     responses(
@@ -69,12 +69,12 @@ struct StepUpResponse {
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 403, description = "caller.browser_only; session.fresh_sign_in_required, where an account without a password must sign in again; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.browser_only; session.fresh_sign_in_required, with a challenge bound to this one decision whatever sign_in.fresh_for allows elsewhere; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 409, description = "knowledge.proposal_changed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 422, description = "validation.failed; step_up.password_mismatch; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed (including a missing Idempotency-Key for an account without a password); step_up.password_mismatch; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 429, description = "sign_in.locked. retry_at gives the time verification can be retried.", body = ProblemDocument, content_type = "application/problem+json",
             headers(("Retry-After" = u64, description = "Seconds before retrying"))),
         (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
@@ -83,6 +83,15 @@ struct StepUpResponse {
     ),
     extensions(("x-internal" = json!(true))),
 )]
+/// Records a step-up proof for approving a Rule change.
+///
+/// Accounts without a password must send an `Idempotency-Key` on the first call, or receive
+/// `422 validation.failed` before any challenge. On `403 session.fresh_sign_in_required`, a Host
+/// requests forced reauthentication, registers a new session with `fresh_challenge` on
+/// `POST /v1/me/sessions` (reusing a registered session returns it before binding), maps the
+/// issuer's qualifying interactive first-factor methods in `fresh_methods` (default empty), and
+/// for string-only `amr` lists all methods and enables `fresh_auth_time` (default off). Retry
+/// this route with the original `Idempotency-Key`.
 pub(crate) async fn create(
     State(state): State<AuthState>,
     (account, caller): (SignedInAccount, VerifiedCaller),
