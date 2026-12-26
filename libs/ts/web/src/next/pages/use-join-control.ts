@@ -468,7 +468,11 @@ export function useJoinControl({
       if (!tool) {
         const nextLive = answer.connected_tool;
         setConnectedTool(nextLive);
-        setLiveTools(nextLive ? [nextLive] : []);
+        setLiveTools((current) =>
+          nextLive
+            ? [nextLive, ...current.filter((entry) => entry !== nextLive)]
+            : [],
+        );
         if (nextLive === "claude-code" || nextLive === "codex") {
           setPluginRequests((current) => ({
             ...current,
