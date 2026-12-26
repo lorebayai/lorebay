@@ -8,16 +8,17 @@ use lorebay_core::{
     PersonRequestRejection, PersonRequestSource, PersonRequestStatus, PersonRequestTarget,
     Position, RelaySignIn, RelayVendor, RequestAnswer, SpaceRole, VersionedKnowledgeTarget,
     add_pin, add_space_member, answer_request, answer_request_in_namespace, approve_person_request,
-    delete_knowledge_entry, list_knowledge_proposals, not_me_knowledge, not_me_request,
-    read_events, read_not_me_states, read_person_request, reject_person_request,
+    delete_knowledge_entry, list_knowledge_proposals, list_knowledge_versions, not_me_knowledge,
+    not_me_request, read_events, read_not_me_states, read_person_request, reject_person_request,
     submit_person_request, submit_person_requests, withdraw_person_request,
 };
 use serde_json::json;
 use uuid::Uuid;
 
 use super::super::helpers::{
-    Fixture, Gates, Pause, SPACE, TestCallerResolver, target as task_target,
-    wait_for_database_lock_waiters, wait_for_events, with_postgres, with_sqlite,
+    Fixture, Gates, Pause, SPACE, TestCallerResolver, change_space_member_role, page,
+    target as task_target, wait_for_database_lock_waiters, wait_for_events, with_postgres,
+    with_sqlite,
 };
 use super::{questions, writes};
 
@@ -701,8 +702,8 @@ async fn approve_reversal(fixture: &Fixture) {
     writes::member(fixture, "bob", SpaceRole::Contributor)
         .await
         .unwrap();
-    let carol = writes::person(fixture, "carol").await.unwrap();
-    writes::member(fixture, "carol", SpaceRole::Admin)
+    writes::person(fixture, "carol").await.unwrap();
+    writes::member(fixture, "carol", SpaceRole::Owner)
         .await
         .unwrap();
     let new = writes::new_entry("Guide").unwrap();
@@ -726,13 +727,20 @@ async fn approve_reversal(fixture: &Fixture) {
     let request = &reversal.request.details;
     let proposal = &request.proposals[0];
 
-    state
-        .run_write(async |write| {
-            let words = (proposal.hash.clone(), None);
-            lorebay_core::approve_person_request(write, &carol, SPACE, &proposal.id, words).await
-        })
+    change_space_member_role(
+        &state,
+        &fixture.person,
+        SPACE,
+        "alice",
+        SpaceRole::Contributor,
+    )
+    .await
+    .unwrap();
+    let accepted = super::approve(&state, &fixture.person, &proposal.id, proposal.hash.clone())
         .await
         .unwrap();
+    assert!(accepted.details.proposals[0].approval_mark.is_none());
+    assert_reversal_provenance(&state, &fixture.person, &entry).await;
 
     let approved = |event: &Event| {
         event.kind == "knowledge.approved" && event.metadata["request"] == request.id
@@ -742,6 +750,16 @@ async fn approve_reversal(fixture: &Fixture) {
         .unwrap();
     let event = events.iter().find(|event| approved(event)).unwrap();
     assert_eq!(event.recipients, Vec::<Uuid>::new());
+}
+
+async fn assert_reversal_provenance(state: &LibraryState, caller: &Caller, entry: &str) {
+    let target = KnowledgeTarget::from_reference(entry.to_owned()).unwrap();
+    let versions = list_knowledge_versions(state, caller, SPACE, target, page())
+        .await
+        .unwrap();
+    assert_eq!(versions.items[0].version, 4);
+    let provenance = &versions.items[0].provenance;
+    assert!(provenance.written_by.is_none() && provenance.mark.is_none());
 }
 
 async fn change_entry(

@@ -3,7 +3,7 @@ use super::helpers::*;
 use super::knowledge_proposals::authorize_claude_agent;
 use crate::helpers::{
     Server, TEST_USERNAME, assert_problem, authorize_for, call, call_error, create_space,
-    list_page, login, namespace_path, namespace_space_path, request, two_people,
+    list_page, login, namespace_path, request, two_people,
 };
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
@@ -565,38 +565,6 @@ async fn assert_reversing_refusals(server: &Server, sam: &Value, juno: &Value, r
         "caller.person_only",
     )
     .await;
-}
-
-#[tokio::test]
-async fn contributor_approves_reversing_proposal_without_own_party_mark() {
-    let (server, sam, juno, _, pending) = setup_approval().await;
-    let result = reversal(&server, &sam, &juno, &pending).await;
-    let dana = login(&server, "bob").await;
-    let path = format!("{}/members/alice", namespace_space_path("team"));
-    body(
-        request(
-            &server,
-            &dana,
-            Method::PATCH,
-            &path,
-            json!({"role":"contributor"}),
-        )
-        .await,
-        StatusCode::OK,
-    )
-    .await;
-    let reversing = read(&server, &sam, result["request"]["id"].as_str().unwrap()).await;
-    assert_eq!(reversing["decisions"][0]["operation"], "approve_knowledge");
-    let settled = approve(&server, &sam, reversing["id"].as_str().unwrap()).await;
-    assert!(settled["proposals"][0]["approval_mark"].is_null());
-    let history = versions(&server, &sam, pending["target"]["key"].as_str().unwrap()).await;
-    assert_eq!(history[0]["version"], 4);
-    let provenance = &history[0]["provenance"];
-    assert!(provenance["written_by"].is_null() && provenance["mark"].is_null());
-    assert_eq!(
-        entry(&server, &sam, pending["target"]["key"].as_str().unwrap()).await["content"],
-        "Content"
-    );
 }
 
 async fn pending_change_batch(server: &Server, sam: &Value, harbor: &Value) -> Value {

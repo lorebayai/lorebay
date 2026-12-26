@@ -5,16 +5,18 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use bytes::Bytes;
 use futures_util::future::BoxFuture;
 use lorebay_core::{
-    AgentFileName, AgentFileStore, AgentFileSummary, CreatedTask, FileStreams, NewAgentFile,
-    NewAgentFileStore, NotePassageInput, OpenNoteInput, StoreReport, TaskEnding, TaskFinishInput,
-    TaskResultDraft, TaskResultInput, WriteOperation, finish_task, read_task, report_agent_file,
-    resolve_result_passages, start_agent_file_store,
+    AgentFileName, AgentFileStore, AgentFileSummary, CreatedTask, FileStreams, HistoryPageInput,
+    LibraryState, NewAgentFile, NewAgentFileStore, NewCheckpoint, NotePassageInput, OpenNoteInput,
+    StoreReport, TaskEnding, TaskFinishInput, TaskInclude, TaskResultDraft, TaskResultInput,
+    WriteOperation, add_checkpoint, finish_task, read_task, read_task_history, read_task_results,
+    report_agent_file, resolve_result_passages, start_agent_file_store,
 };
 use lorebay_storage::{
     BlobPage, BlobStore, BlobStoreCapabilities, ByteStream, JournalPage, Part, StorageError, Upload,
 };
 
-use super::helpers::{self, Fixture, SPACE, target, with_sqlite};
+use super::declined_duplicates::RefuseReadTarget;
+use super::helpers::{self, Fixture, Gates, SPACE, page, target, with_sqlite};
 
 #[tokio::test]
 async fn deleted_file_leaves_note_without_passage() {
@@ -334,4 +336,109 @@ async fn upload_content(fixture: &Fixture, task: &CreatedTask, content: &[u8]) -
     .await
     .unwrap();
     file
+}
+
+#[tokio::test]
+async fn task_reads_omit_files_and_passages_refused_by_host() {
+    with_sqlite(async |f, _| {
+        f.space().await;
+        let task = f.task("File visibility").await;
+        let file = upload_markdown(f, &task).await;
+        let result = quote_result(&file.key, &["b".into()], Some(2));
+        let checkpoint = NewCheckpoint {
+            headline: "Evidence".to_owned().try_into().unwrap(),
+            body: None,
+            steps: None,
+            result: Some(result.clone()),
+        };
+        f.state
+            .run_write(async |write| {
+                add_checkpoint(write, &f.agent, target(&task), checkpoint).await
+            })
+            .await
+            .unwrap();
+        let finish = TaskFinishInput::builder()
+            .result(result)
+            .ending(TaskEnding::Done)
+            .build();
+        f.state
+            .run_write(async |write| finish_task(write, &f.agent, target(&task), finish).await)
+            .await
+            .unwrap();
+        let denied = f.state_with(Gates {
+            caller_policy: Some(Arc::new(RefuseReadTarget {
+                operation: "get_file",
+                target: file.file_id.clone(),
+                agent_only: false,
+            })),
+            ..Gates::default()
+        });
+        for (state, visible) in [(&f.state, true), (&denied, false)] {
+            assert_task_file_visibility(f, state, &task, visible).await;
+        }
+        helpers::delete(&f.state, &f.person, target(&task), &file.key)
+            .await
+            .unwrap();
+        let deleted = read_task(&denied, &f.person, SPACE, &task.key, None)
+            .await
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(&deleted.task.result.unwrap().deliverables).unwrap()[0]["name"],
+            "notes.md"
+        );
+    })
+    .await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario assertions require successful task reads"
+)]
+async fn assert_task_file_visibility(
+    f: &Fixture,
+    state: &LibraryState,
+    task: &CreatedTask,
+    visible: bool,
+) {
+    let read = read_task(
+        state,
+        &f.person,
+        SPACE,
+        &task.key,
+        Some(TaskInclude::Results(page())),
+    )
+    .await
+    .unwrap();
+    assert_eq!(!read.files.is_empty(), visible);
+    let versions = read_task_results(state, &f.person, SPACE, &task.key, page())
+        .await
+        .unwrap();
+    let history = read_task_history(
+        state,
+        &f.person,
+        target(task),
+        HistoryPageInput::builder().build(),
+    )
+    .await
+    .unwrap();
+    let snapshots = history.items.iter().filter_map(|cp| cp.result.as_ref());
+    assert!(snapshots.clone().next().is_some());
+    for result in read
+        .task
+        .result
+        .iter()
+        .chain(
+            read.results
+                .as_ref()
+                .unwrap()
+                .items
+                .iter()
+                .map(|v| &v.result),
+        )
+        .chain(versions.items.iter().map(|v| &v.result))
+        .chain(snapshots.map(|snapshot| &snapshot.result))
+    {
+        assert_eq!(!result.deliverables.is_empty(), visible);
+        assert_eq!(result.open[0].passage.is_some(), visible);
+    }
 }

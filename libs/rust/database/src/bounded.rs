@@ -289,7 +289,7 @@ impl Database {
     }
 }
 
-/// Recognizes pool acquisition and backend write timeouts through error sources.
+/// Recognizes unavailable connections and transient backend failures through error sources.
 pub fn is_database_timeout(error: &(dyn Error + 'static)) -> bool {
     successors(Some(error), |&error| error.source()).any(|error| {
         error.is::<DatabaseTimeout>()
@@ -375,19 +375,26 @@ fn is_runtime_timeout(error: &(dyn Error + 'static)) -> bool {
     let sqlx = sqlx.or_else(|| sqlx_runtime_error(error));
     matches!(
         error.downcast_ref::<DbErr>(),
-        Some(DbErr::ConnectionAcquire(ConnAcquireErr::Timeout))
+        Some(DbErr::ConnectionAcquire(
+            ConnAcquireErr::Timeout | ConnAcquireErr::ConnectionClosed
+        ))
     ) || matches!(
         error.downcast_ref::<ConnAcquireErr>(),
-        Some(ConnAcquireErr::Timeout)
-    ) || matches!(sqlx, Some(SqlxError::PoolTimedOut))
-        || matches!(sqlx, Some(SqlxError::Io(error)) if error.get_ref().is_some_and(|source| source.is::<DatabaseTimeout>()))
+        Some(ConnAcquireErr::Timeout | ConnAcquireErr::ConnectionClosed)
+    ) || matches!(
+        sqlx,
+        Some(SqlxError::PoolTimedOut | SqlxError::PoolClosed | SqlxError::Io(_))
+    )
 }
 
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 fn is_write_timeout(error: &dyn DriverError) -> bool {
     #[cfg(feature = "postgres")]
     if let Some(error) = error.try_downcast_ref::<SqlxPostgresError>() {
-        return error.code() == POSTGRES_TRANSACTION_TIMEOUT;
+        return matches!(
+            error.code(),
+            POSTGRES_TRANSACTION_TIMEOUT | "57014" | "55P03" | "40P01"
+        ) || error.code().starts_with("08");
     }
     #[cfg(feature = "sqlite")]
     if let Some(error) = error.try_downcast_ref::<SqlxSqliteError>() {
