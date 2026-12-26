@@ -47,6 +47,12 @@ export async function GET(request: Request): Promise<Response> {
     return Response.json(counts, { headers: privateHeaders });
   } catch (error) {
     if (error instanceof WebApiError && error.kind === "problem") {
+      if (error.code === "caller.account_deleted") {
+        return new Response(null, {
+          status: 401,
+          headers: { ...privateHeaders, "X-Lorebay-Account-Deleted": "1" },
+        });
+      }
       if (refusesSignIn(error) || error.code === "session.second_step_required")
         return emptyResponse(401);
       if (error.status === 402 || error.status === 403)

@@ -251,7 +251,9 @@ export function useSignOutRedirect(
           setSignedOut(true);
         });
         window.location.replace(
-          navigationTarget(base, returnPath, base)?.href ?? signInHref,
+          response.headers.get("X-Lorebay-Account-Deleted") === "1"
+            ? `${base}${routePath("account_deleted")}`
+            : (navigationTarget(base, returnPath, base)?.href ?? signInHref),
         );
         return false;
       }

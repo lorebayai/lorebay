@@ -518,12 +518,22 @@ export const accountDeletionPreviewItem = z.union([
           id: z.string(),
           name: z.string(),
           harness: z.string(),
-          working: z.array(z.string()),
-          goals: z.array(z.object({ id: z.string(), label: z.string() })),
-          planned: z.array(z.object({ id: z.string(), label: z.string() })),
+          tasks_canceled: z.number().int().nonnegative(),
+          planned_tasks_returned: z.number().int().nonnegative(),
+          goals_released: z.number().int().nonnegative(),
           requests: z.number().int().nonnegative(),
         }),
       ),
+      private_work: z
+        .object({
+          tasks_canceled: z.number().int().nonnegative(),
+          planned_tasks_returned: z.number().int().nonnegative(),
+          requests_withdrawn: z.number().int().nonnegative(),
+          goals_released: z.number().int().nonnegative(),
+          spaces: z.number().int().nonnegative(),
+        })
+        .nullable()
+        .optional(),
     })
     .loose(),
   z

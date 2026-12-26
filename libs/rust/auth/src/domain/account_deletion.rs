@@ -575,14 +575,13 @@ fn deletion_started_record(account_id: Uuid) -> OperationWriteRecord {
 pub(crate) async fn check_account_goal_departures_read(
     state: &AuthState,
     transaction: &DatabaseTransaction,
-    live: &[(Uuid, Uuid, Vec<Uuid>)],
+    live: &[(Uuid, Uuid)],
 ) -> Result<(), AccountDeletionError> {
-    for (tenant_id, person_id, spaces) in live {
+    for &(tenant_id, person_id) in live {
         check_person_goal_departure_read(
             &state.library,
             transaction,
             &tenant_id.to_string(),
-            spaces,
             &person_id.to_string(),
         )
         .await?;

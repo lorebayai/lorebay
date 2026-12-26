@@ -4,7 +4,6 @@ import {
   ConfirmDialog,
   type ConfirmDialogSection,
 } from "@lorebay/ui/confirm-dialog";
-import { useFormats, type Formats } from "@lorebay/ui/format";
 import { Link } from "@lorebay/ui/link";
 import type { Translate } from "@lorebay/ui/messages";
 import { Notice } from "@lorebay/ui/notice";
@@ -14,9 +13,49 @@ import { normalizeConfirmationValue, type DeleteAccount } from "./model";
 
 const isolate = (value: string) => `\u2068${value}\u2069`;
 
+function countLines(
+  t: Translate,
+  counts: {
+    tasksCanceled: number;
+    plannedTasksReturned: number;
+    goalsReleased: number;
+    requests: number;
+  },
+): string[] {
+  const lines: string[] = [];
+  if (counts.tasksCanceled > 0) {
+    lines.push(
+      t("web.account.profile.delete.tasksCanceled", {
+        count: counts.tasksCanceled,
+      }),
+    );
+  }
+  if (counts.plannedTasksReturned > 0) {
+    lines.push(
+      t("web.account.profile.delete.plannedTasksReturned", {
+        count: counts.plannedTasksReturned,
+      }),
+    );
+  }
+  if (counts.goalsReleased > 0) {
+    lines.push(
+      t("web.account.profile.delete.goalsReleased", {
+        count: counts.goalsReleased,
+      }),
+    );
+  }
+  if (counts.requests > 0) {
+    lines.push(
+      t("web.account.profile.delete.requestsWithdrawn", {
+        count: counts.requests,
+      }),
+    );
+  }
+  return lines;
+}
+
 function deletionSections(
   t: Translate,
-  format: Formats,
   deletion: DeleteAccount,
   includeWebhooks: boolean,
   exportHref: string | undefined,
@@ -119,66 +158,42 @@ function deletionSections(
               t("web.account.profile.delete.end"),
               "tokens",
             ],
-            ...organization.agents.flatMap((agent) => {
-              const working =
-                agent.working.length > 0
-                  ? format.list(
-                      agent.working.map((name, index) => (
-                        <bdi key={index}>{name}</bdi>
-                      )),
-                      "comma",
-                    )
-                  : undefined;
+            ...organization.agents.map((agent) => {
+              const lines = countLines(t, agent);
               const effects =
-                working !== undefined && agent.requests > 0
-                  ? t.rich("web.account.profile.delete.workingAndRequests", {
-                      working: () => working,
-                      count: agent.requests,
-                    })
-                  : working !== undefined
-                    ? t.rich("web.account.profile.delete.workingCanceled", {
-                        working: () => working,
-                      })
-                    : agent.requests > 0
-                      ? t("web.account.profile.delete.requestsWithdrawn", {
-                          count: agent.requests,
-                        })
-                      : t("web.account.profile.delete.noOpenWork");
+                lines.length > 0
+                  ? lines.map((line, index) => <div key={index}>{line}</div>)
+                  : t("web.account.profile.delete.noOpenWork");
               return [
-                [
-                  <AgentMark
-                    variant="plain"
-                    key={agent.id}
-                    name={agent.name}
-                    harness={agent.harness}
-                    tone={agent.tone}
-                    nested
-                  />,
-                  effects,
-                  `agent:${agent.id}`,
-                ] as const,
-                ...agent.goals.map(
-                  ({ id, label }) =>
-                    [
-                      label,
-                      t("web.account.profile.delete.losesAgent"),
-                      `goal:${agent.id}:${id}`,
-                    ] as const,
-                ),
-                ...agent.planned.map(
-                  ({ id, label }) =>
-                    [
-                      <span>
-                        {t.rich("web.account.profile.delete.plannedTask", {
-                          label: () => <bdi>{label}</bdi>,
-                        })}
-                      </span>,
-                      t("web.account.profile.delete.returnsToPlanned"),
-                      `planned:${agent.id}:${id}`,
-                    ] as const,
-                ),
-              ];
+                <AgentMark
+                  variant="plain"
+                  key={agent.id}
+                  name={agent.name}
+                  harness={agent.harness}
+                  tone={agent.tone}
+                  nested
+                />,
+                effects,
+                `agent:${agent.id}`,
+              ] as const;
             }),
+            ...(organization.privateWork && organization.privateWork.spaces > 0
+              ? [
+                  [
+                    t("web.account.profile.delete.inPrivateSpaces", {
+                      count: organization.privateWork.spaces,
+                    }),
+                    countLines(t, {
+                      tasksCanceled: organization.privateWork.tasksCanceled,
+                      plannedTasksReturned:
+                        organization.privateWork.plannedTasksReturned,
+                      goalsReleased: organization.privateWork.goalsReleased,
+                      requests: organization.privateWork.requestsWithdrawn,
+                    }).map((line, index) => <div key={index}>{line}</div>),
+                    `private-work:${organization.id}`,
+                  ] as const,
+                ]
+              : []),
             ...(organization.withdrawnRequests ?? []).map(
               (group, index) =>
                 [
@@ -272,7 +287,6 @@ export function ProfileDeleteDialog({
   presence: ConfirmationPresence;
 }) {
   const t = useTranslations();
-  const format = useFormats();
   const typedRef = useRef("");
   const byUsername = deletion.by === "username";
   const readOnly = Boolean(refusal);
@@ -287,7 +301,6 @@ export function ProfileDeleteDialog({
       description={t("web.account.profile.delete.description")}
       sections={deletionSections(
         t,
-        format,
         deletion,
         includeWebhooks,
         exportHref,

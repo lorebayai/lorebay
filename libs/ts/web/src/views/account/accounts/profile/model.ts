@@ -108,11 +108,18 @@ export type DeleteAccount = {
       name: string;
       harness: string;
       tone?: "tint-1" | "tint-2" | "tint-3";
-      working: readonly string[];
-      goals: readonly { id: string; label: string }[];
-      planned: readonly { id: string; label: string }[];
+      tasksCanceled: number;
+      plannedTasksReturned: number;
+      goalsReleased: number;
       requests: number;
     }[];
+    privateWork?: {
+      tasksCanceled: number;
+      plannedTasksReturned: number;
+      requestsWithdrawn: number;
+      goalsReleased: number;
+      spaces: number;
+    };
   }[];
   lines?: readonly string[];
 };

@@ -8,9 +8,9 @@ use axum::http::header::CACHE_CONTROL;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use lorebay_core::{
-    AccountCall, ActorChannel, AgentWorkPreview, Caller, CallerError, OrgRole,
-    PersonDeparturePreview, Preview, SpaceAccessError, TenantKind, WriteAsk, WriteOperation,
-    WriteSubject, preview_person_departure_and_spaces, tenant_content_counts_in, tenants_by_id,
+    AccountCall, ActorChannel, Caller, CallerError, OrgRole, PersonDeparturePreview, Preview,
+    SpaceAccessError, TenantKind, WriteAsk, WriteOperation, WriteSubject, preview_person_departure,
+    tenant_content_counts_in, tenants_by_id,
 };
 use lorebay_http::{
     HttpLimits, IdempotencyCaller, IdempotencyKey, KeyedWrite, ProblemResponse, RouteCall,
@@ -268,7 +268,7 @@ async fn build_preview(
 async fn append_host_preview(
     state: &AuthState,
     tx: &DatabaseTransaction,
-    live_orgs: &[(Uuid, Uuid, Vec<Uuid>)],
+    live_orgs: &[(Uuid, Uuid)],
     server: Preview,
     items: &mut Vec<PreviewItem>,
 ) -> Result<(), AuthProblem> {
@@ -341,7 +341,7 @@ async fn org_previews(
     tx: &DatabaseTransaction,
     account_id: Uuid,
     personal: Uuid,
-) -> Result<(Vec<PreviewItem>, Vec<(Uuid, Uuid, Vec<Uuid>)>), AuthProblem> {
+) -> Result<(Vec<PreviewItem>, Vec<(Uuid, Uuid)>), AuthProblem> {
     let mut rows = AccountPersonRepository::builder()
         .connection(tx)
         .build()
@@ -383,10 +383,9 @@ async fn org_previews(
             tool_counts.get(&row.tenant_id).copied().unwrap_or(0),
             cli_counts.get(&row.tenant_id).copied().unwrap_or(0),
         );
-        let (item, spaces) =
-            org_preview_for_row(state, tx, account_id, &row, (&tenant.name, counts)).await?;
+        let item = org_preview_for_row(state, tx, account_id, &row, (&tenant.name, counts)).await?;
         items.push(item);
-        live_orgs.push((row.tenant_id, row.person_id, spaces));
+        live_orgs.push((row.tenant_id, row.person_id));
     }
     Ok((items, live_orgs))
 }
@@ -397,7 +396,7 @@ async fn org_preview_for_row(
     account_id: Uuid,
     row: &AccountPersonRow,
     (org_name, (sign_ins, cli_sign_ins)): (&str, (u64, u64)),
-) -> Result<(PreviewItem, Vec<Uuid>), AuthProblem> {
+) -> Result<PreviewItem, AuthProblem> {
     let org_role = row.role.as_deref().and_then(OrgRole::parse);
     let org_caller = Caller::builder()
         .account_id(Some(account_id.to_string()))
@@ -423,69 +422,61 @@ async fn single_org_preview(
     tx: &DatabaseTransaction,
     (caller, tenant_uuid, person_uuid): (&Caller, Uuid, Uuid),
     (org_name, sign_ins, cli_sign_ins): (&str, u64, u64),
-) -> Result<(PreviewItem, Vec<Uuid>), AuthProblem> {
-    let (mut detail, spaces) =
-        preview_person_departure_and_spaces(&state.library, tx, caller, &caller.person_id)
-            .await
-            .map_err(|error| internal_problem(error.as_ref(), "org departure preview"))?;
-    let harnesses =
-        merge_sponsored_agents(tx, tenant_uuid, person_uuid, &mut detail.departure.agents)
-            .await
-            .map_err(|error| internal_problem(&error, "org sponsored agents"))?;
-    let agents = render_org_agents(&detail.departure, &detail.agent_work, &harnesses);
-    let passing = render_passing_requests(&detail.departure);
-    let withdrawn = render_withdrawn_requests(&detail.departure);
-    Ok((
-        record(
-            "org",
-            [
-                ("namespace_id", json!(tenant_uuid.to_string())),
-                ("name", json!(org_name)),
-                ("sign_ins", json!(sign_ins)),
-                ("cli_sign_ins", json!(cli_sign_ins)),
-                ("tokens", json!(0)),
-                ("stays_as_former_member", json!(true)),
-                ("passing_requests", json!(passing)),
-                ("withdrawn_requests", json!(withdrawn)),
-                ("agents", json!(agents)),
-            ],
-        ),
-        spaces,
+) -> Result<PreviewItem, AuthProblem> {
+    let mut departure = preview_person_departure(&state.library, tx, caller, &caller.person_id)
+        .await
+        .map_err(|error| internal_problem(error.as_ref(), "org departure preview"))?;
+    let harnesses = merge_sponsored_agents(tx, tenant_uuid, person_uuid, &mut departure.agents)
+        .await
+        .map_err(|error| internal_problem(&error, "org sponsored agents"))?;
+    let agents = render_org_agents(&departure, &harnesses);
+    let private_work = departure.private_work.as_ref().map(|work| {
+        json!({
+            "tasks_canceled": work.tasks_canceled,
+            "planned_tasks_returned": work.planned_tasks_returned,
+            "requests_withdrawn": work.requests_withdrawn,
+            "goals_released": work.goals_released,
+            "spaces": work.spaces,
+        })
+    });
+    let passing = render_passing_requests(&departure);
+    let withdrawn = render_withdrawn_requests(&departure);
+    Ok(record(
+        "org",
+        [
+            ("namespace_id", json!(tenant_uuid.to_string())),
+            ("name", json!(org_name)),
+            ("sign_ins", json!(sign_ins)),
+            ("cli_sign_ins", json!(cli_sign_ins)),
+            ("tokens", json!(0)),
+            ("stays_as_former_member", json!(true)),
+            ("passing_requests", json!(passing)),
+            ("withdrawn_requests", json!(withdrawn)),
+            ("agents", json!(agents)),
+            ("private_work", json!(private_work)),
+        ],
     ))
 }
 
 fn render_org_agents(
     departure: &PersonDeparturePreview,
-    agent_work: &BTreeMap<String, AgentWorkPreview>,
     harnesses: &BTreeMap<String, String>,
 ) -> Vec<Value> {
     departure
         .agents
         .iter()
         .map(|agent| {
-            let work = agent_work.get(&agent.agent_id);
             let harness = harnesses
                 .get(&agent.agent_id)
                 .map(String::as_str)
                 .unwrap_or("");
-            let working = work.map_or(&[][..], |item| item.working.as_slice());
-            let goals: Vec<_> = work
-                .map_or(&[][..], |item| item.goals.as_slice())
-                .iter()
-                .map(|goal| json!({ "id": goal.id, "label": goal.label }))
-                .collect();
-            let planned: Vec<_> = work
-                .map_or(&[][..], |item| item.planned.as_slice())
-                .iter()
-                .map(|task| json!({ "id": task.id, "label": task.label }))
-                .collect();
             json!({
                 "id": agent.agent_id,
                 "name": agent.agent_name,
                 "harness": harness,
-                "working": working,
-                "goals": goals,
-                "planned": planned,
+                "tasks_canceled": agent.tasks_canceled,
+                "planned_tasks_returned": agent.planned_tasks_returned,
+                "goals_released": agent.goals_released,
                 "requests": agent.requests_withdrawn,
             })
         })

@@ -4,7 +4,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, Utc};
 use sea_orm::{DatabaseTransaction, Set, prelude::DateTimeWithTimeZone};
-use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::domain::agent_approval_departure::{plan_host_join_withdrawals, withdraw_host_joins};
@@ -13,16 +12,15 @@ use crate::domain::request_routing::{
     preview_departure_handoffs, preview_recipients, previewed_requests,
 };
 use crate::domain::space_state::open_spaces;
-use crate::domain::stored::{require_stored_id, stored_id};
+use crate::domain::stored::require_stored_id;
 use crate::domain::{
-    SponsoredDeparturePreview, is_request_readable, live_database_now,
-    preview_org_sponsored_agent_departures, readable_work_spaces,
+    SponsoredDeparturePreview, live_database_now, preview_org_sponsored_agent_departures,
 };
 use crate::entity::{member, space_person, space_person_request};
 use crate::operation::object_refs;
 use crate::repository::{
     DepartureSpaces, GoalRepository, MemberRepository, OutsideAsker, PersonRepository,
-    PersonRequestRepository, SpaceRepository,
+    PersonRequestRepository, SpaceRepository, TenantRepository,
 };
 use crate::{
     AgentRemovalPreview, Caller, LibraryState, MEMBER_LEFT, MEMBER_REMOVED, PreviewPerson,
@@ -31,72 +29,6 @@ use crate::{
 };
 
 use super::PersonMemberRoles;
-
-#[derive(Clone, Debug, Default, Eq, PartialEq, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-pub struct AgentWorkItem {
-    pub id: String,
-    pub label: String,
-}
-
-#[derive(Clone, Debug, Default, Eq, PartialEq, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-pub struct AgentWorkPreview {
-    #[builder(default = Vec::new())]
-    pub working: Vec<String>,
-    #[builder(default = Vec::new())]
-    pub planned: Vec<AgentWorkItem>,
-    #[builder(default = Vec::new())]
-    pub goals: Vec<AgentWorkItem>,
-}
-
-#[derive(Clone, Debug, Default, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-pub struct DetailedPersonDeparturePreview {
-    pub departure: PersonDeparturePreview,
-    #[builder(default = BTreeMap::new())]
-    pub agent_work: BTreeMap<String, AgentWorkPreview>,
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct PersonDeparturePreview {
-    pub agents: Vec<AgentRemovalPreview>,
-    pub private_work: Option<PrivateAgentWorkPreview>,
-    pub withdrawn_requests: Vec<SpaceWithdrawnRequestsPreview>,
-    pub passing_requests: Vec<SpacePassingRequestsPreview>,
-    pub private_requests: Option<PrivateRequestsPreview>,
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct PrivateAgentWorkPreview {
-    pub tasks_canceled: u64,
-    pub planned_tasks_returned: u64,
-    pub requests_withdrawn: u64,
-    pub goals_released: u64,
-    pub spaces: u64,
-}
-
-#[derive(Clone, Debug)]
-pub struct SpaceWithdrawnRequestsPreview {
-    pub space_id: Option<String>,
-    pub space_name: Option<String>,
-    pub count: u64,
-}
-
-#[derive(Clone, Debug)]
-pub struct SpacePassingRequestsPreview {
-    pub space_id: String,
-    pub space_name: String,
-    pub count: u64,
-    pub recipient: Option<PreviewPerson>,
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct PrivateRequestsPreview {
-    pub count: u64,
-    pub unassigned: u64,
-    pub spaces: u64,
-}
 
 /// Checks goal succession before deferred person removal, holding tenant, person, member and goal locks until commit.
 pub async fn check_person_goal_departure(
@@ -129,136 +61,42 @@ pub async fn check_person_goal_departure(
     Ok(())
 }
 
-/// Checks goal succession from a read-only snapshot using already-resolved affected spaces, without row locks.
+/// Checks goal succession from a read-only snapshot without taking any row locks.
 pub async fn check_person_goal_departure_read(
     state: &LibraryState,
     transaction: &DatabaseTransaction,
     tenant: &str,
-    spaces: &[Uuid],
     person: &str,
 ) -> Result<(), SpaceAccessError> {
-    if spaces.is_empty() {
+    if TenantRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_id(tenant)
+        .await?
+        .is_none()
+    {
         return Ok(());
     }
-    let Some(person_id) = stored_id(person) else {
+    let people = PersonRepository::builder().connection(transaction).build();
+    let Some(departing) = people.by_id(tenant, person).await? else {
         return Ok(());
     };
-    let departing = (Some(person_id), None);
+    if departing.removed_at.is_some() {
+        return Ok(());
+    }
+    let members = MemberRepository::builder().connection(transaction).build();
+    let memberships = members.memberships(person).await?;
+    let spaces = departure_spaces(transaction, tenant, person, &memberships).await?;
+    let departing = (Some(departing.id), None);
     goal_departure_roster_inner(
         state,
         transaction,
-        (tenant, spaces),
+        (tenant, &spaces),
         departing,
         LockMode::ReadOnly,
     )
     .await?;
     Ok(())
-}
-
-/// Projects org departure in an authorized read snapshot without exposing work from spaces outside the caller's memberships.
-pub async fn preview_person_departure(
-    state: &LibraryState,
-    transaction: &DatabaseTransaction,
-    caller: &Caller,
-    person: &str,
-) -> anyhow::Result<PersonDeparturePreview> {
-    Ok(
-        preview_person_departure_detailed(state, transaction, caller, person)
-            .await?
-            .departure,
-    )
-}
-
-/// Projects org departure with per-agent visible task and goal labels for account deletion preview.
-pub async fn preview_person_departure_detailed(
-    state: &LibraryState,
-    transaction: &DatabaseTransaction,
-    caller: &Caller,
-    person: &str,
-) -> anyhow::Result<DetailedPersonDeparturePreview> {
-    Ok(
-        preview_person_departure_and_spaces(state, transaction, caller, person)
-            .await?
-            .0,
-    )
-}
-
-/// Projects org departure and returns the resolved affected spaces so callers can run nonlocking succession checks without repeating reads.
-pub async fn preview_person_departure_and_spaces(
-    state: &LibraryState,
-    transaction: &DatabaseTransaction,
-    caller: &Caller,
-    person: &str,
-) -> anyhow::Result<(DetailedPersonDeparturePreview, Vec<Uuid>)> {
-    let tenant = &caller.tenant_id;
-    let now = live_database_now(transaction).await?;
-    let mut sponsored =
-        preview_org_sponsored_agent_departures(state, transaction, caller, person, now).await?;
-    let mut listed = plan_host_join_withdrawals(
-        transaction,
-        tenant,
-        require_stored_id(person)?,
-        (&sponsored.ended_members, &sponsored.withdrawn),
-    )
-    .await?;
-    sponsored.withdrawn.extend(listed.iter().map(|row| row.id));
-    let asker = OutsideAsker::Person(require_stored_id(person)?);
-    let outside = pending_outside_requests(transaction, tenant, asker, now).await?;
-    listed.extend(
-        outside
-            .into_iter()
-            .filter(|row| sponsored.withdrawn.insert(row.id)),
-    );
-    let (handoffs, departure_spaces) = preview_handoffs(
-        state,
-        transaction,
-        (tenant, person),
-        (&sponsored.withdrawn, now),
-    )
-    .await?;
-    let affected = affected_space_ids(&listed, &handoffs);
-    let visible = departure_space_names(transaction, tenant, caller.person_id(), &affected).await?;
-    let (withdrawn_requests, passing_requests, private_requests) = render_readable_requests(
-        state,
-        transaction,
-        caller,
-        (&mut sponsored, listed, handoffs, &visible),
-    )
-    .await?;
-    sponsored.private_work.spaces = sponsored.private_spaces.len() as u64;
-    let agent_work = sponsored
-        .agent_work
-        .into_iter()
-        .map(|(id, work)| (id.to_string(), work))
-        .collect();
-    let private_work = (sponsored.private_work.spaces > 0).then_some(sponsored.private_work);
-    let departure = PersonDeparturePreview {
-        agents: sponsored.agents,
-        private_work,
-        withdrawn_requests,
-        passing_requests,
-        private_requests,
-    };
-    Ok((
-        DetailedPersonDeparturePreview {
-            departure,
-            agent_work,
-        },
-        departure_spaces,
-    ))
-}
-
-fn affected_space_ids(
-    listed: &[space_person_request::Model],
-    handoffs: &BTreeMap<Uuid, SpacePassingCounts>,
-) -> Vec<Uuid> {
-    listed
-        .iter()
-        .filter_map(|row| row.space_id)
-        .chain(handoffs.keys().copied())
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect()
 }
 
 #[derive(Clone, Copy)]
@@ -441,51 +279,103 @@ pub(super) async fn planned_owner_promotions(
     Ok((promotions, people_by_id))
 }
 
-async fn render_readable_requests(
+#[derive(Debug, Default)]
+pub struct PersonDeparturePreview {
+    pub agents: Vec<AgentRemovalPreview>,
+    pub private_work: Option<PrivateAgentWorkPreview>,
+    pub withdrawn_requests: Vec<SpaceWithdrawnRequestsPreview>,
+    pub passing_requests: Vec<SpacePassingRequestsPreview>,
+    pub private_requests: Option<PrivateRequestsPreview>,
+}
+
+#[derive(Debug, Default)]
+pub struct PrivateAgentWorkPreview {
+    pub tasks_canceled: u64,
+    pub planned_tasks_returned: u64,
+    pub requests_withdrawn: u64,
+    pub goals_released: u64,
+    pub spaces: u64,
+}
+
+#[derive(Debug)]
+pub struct SpaceWithdrawnRequestsPreview {
+    pub space_id: Option<String>,
+    pub space_name: Option<String>,
+    pub count: u64,
+}
+
+#[derive(Debug)]
+pub struct SpacePassingRequestsPreview {
+    pub space_id: String,
+    pub space_name: String,
+    pub count: u64,
+    pub recipient: Option<PreviewPerson>,
+}
+
+#[derive(Debug, Default)]
+pub struct PrivateRequestsPreview {
+    pub count: u64,
+    pub unassigned: u64,
+    pub spaces: u64,
+}
+
+/// Projects org departure in an authorized read snapshot without exposing work from spaces outside the caller's memberships.
+pub async fn preview_person_departure(
     state: &LibraryState,
     transaction: &DatabaseTransaction,
     caller: &Caller,
-    (sponsored, listed, handoffs, visible): (
-        &mut SponsoredDeparturePreview,
-        Vec<space_person_request::Model>,
-        BTreeMap<Uuid, SpacePassingCounts>,
-        &BTreeMap<Uuid, String>,
-    ),
-) -> anyhow::Result<(
-    Vec<SpaceWithdrawnRequestsPreview>,
-    Vec<SpacePassingRequestsPreview>,
-    Option<PrivateRequestsPreview>,
-)> {
-    let visible_ids: Vec<_> = visible.keys().copied().collect();
-    let (_, readable, _) = readable_work_spaces(state, transaction, caller, &visible_ids).await?;
-    let allowed_visible: BTreeMap<_, _> = visible
-        .iter()
-        .filter(|(id, _)| readable.contains(&id.to_string()))
-        .map(|(id, name)| (*id, name.clone()))
-        .collect();
-    let mut allowed_listed = Vec::with_capacity(listed.len());
-    for row in listed {
-        let allowed = match row.space_id {
-            Some(id) => !visible.contains_key(&id) || readable.contains(&id.to_string()),
-            None => is_request_readable(state, transaction, caller, row.id).await?,
-        };
-        if allowed {
-            allowed_listed.push(row);
-        }
-    }
-    let allowed_handoffs: BTreeMap<_, _> = handoffs
-        .into_iter()
-        .filter(|(id, _)| !visible.contains_key(id) || readable.contains(&id.to_string()))
-        .collect();
-    let withdrawn = render_withdrawals(sponsored, &allowed_listed, &allowed_visible);
-    let (passing, private) = render_handoffs(
+    person: &str,
+) -> anyhow::Result<PersonDeparturePreview> {
+    let tenant = &caller.tenant_id;
+    let now = live_database_now(transaction).await?;
+    let mut sponsored = preview_org_sponsored_agent_departures(
+        state,
         transaction,
-        &caller.tenant_id,
-        allowed_handoffs,
-        &allowed_visible,
+        (tenant, person, caller.person_id()),
+        now,
     )
     .await?;
-    Ok((withdrawn, passing, private))
+    let mut listed = plan_host_join_withdrawals(
+        transaction,
+        tenant,
+        require_stored_id(person)?,
+        (&sponsored.ended_members, &sponsored.withdrawn),
+    )
+    .await?;
+    sponsored.withdrawn.extend(listed.iter().map(|row| row.id));
+    let asker = OutsideAsker::Person(require_stored_id(person)?);
+    let outside = pending_outside_requests(transaction, tenant, asker, now).await?;
+    listed.extend(
+        outside
+            .into_iter()
+            .filter(|row| sponsored.withdrawn.insert(row.id)),
+    );
+    let handoffs = preview_handoffs(
+        state,
+        transaction,
+        (tenant, person),
+        (&sponsored.withdrawn, now),
+    )
+    .await?;
+    let affected: Vec<_> = listed
+        .iter()
+        .filter_map(|row| row.space_id)
+        .chain(handoffs.keys().copied())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let visible = departure_space_names(transaction, tenant, caller.person_id(), &affected).await?;
+    let withdrawn_requests = render_withdrawals(&mut sponsored, &listed, &visible);
+    let (passing_requests, private_requests) =
+        render_handoffs(transaction, tenant, handoffs, &visible).await?;
+    sponsored.private_work.spaces = sponsored.private_spaces.len() as u64;
+    Ok(PersonDeparturePreview {
+        agents: sponsored.agents,
+        private_work: (sponsored.private_work.spaces > 0).then_some(sponsored.private_work),
+        withdrawn_requests,
+        passing_requests,
+        private_requests,
+    })
 }
 
 async fn departure_space_names(
@@ -540,7 +430,7 @@ async fn preview_handoffs(
     transaction: &DatabaseTransaction,
     (tenant, person): (&str, &str),
     (withdrawn, now): (&BTreeSet<Uuid>, DateTime<Utc>),
-) -> anyhow::Result<(BTreeMap<Uuid, SpacePassingCounts>, Vec<Uuid>)> {
+) -> anyhow::Result<BTreeMap<Uuid, SpacePassingCounts>> {
     let person_id = require_stored_id(person)?;
     let members = MemberRepository::builder().connection(transaction).build();
     let memberships = members.memberships(person).await?;
@@ -548,7 +438,7 @@ async fn preview_handoffs(
     let departing = (person_id, withdrawn, now);
     let pending = previewed_requests(state, transaction, &affected, departing).await?;
     if pending.is_empty() {
-        return Ok((BTreeMap::new(), affected));
+        return Ok(BTreeMap::new());
     }
     let spaces: Vec<_> = pending
         .iter()
@@ -572,9 +462,7 @@ async fn preview_handoffs(
             .or_default()
             .push((successor, roles.authorized()));
     }
-    let handoffs =
-        preview_departure_handoffs(transaction, &pending, roster, person_id, &new_owners).await?;
-    Ok((handoffs, affected))
+    preview_departure_handoffs(transaction, &pending, roster, person_id, &new_owners).await
 }
 
 async fn render_handoffs(

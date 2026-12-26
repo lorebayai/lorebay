@@ -107,9 +107,9 @@ export function deletionSample(
             name: record.name,
             harness: record.harness,
             tone: record.tone,
-            goals: goalRecords,
-            working,
-            planned: plannedRecords,
+            tasksCanceled: working.length,
+            plannedTasksReturned: plannedRecords.length,
+            goalsReleased: goalRecords.length,
             requests,
           };
         }),

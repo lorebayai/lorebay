@@ -27,6 +27,7 @@ import {
 } from "../../views/account/accounts/profile/model";
 import { ProfileView } from "../../views/account/accounts/profile/profile-view";
 import { sameTimeZone } from "../../views/account/accounts/profile/time-zones";
+import { routePath } from "../../routes";
 import { withPageQuery } from "../../routes/web-address";
 import {
   connectionMissingKey,
@@ -384,7 +385,9 @@ export function SettingsProfileClient({
         .catch((error: unknown) => {
           if (isRedirectError(error)) {
             clearHeldDeletion(idempotencyKey);
-            throw error;
+            const base = basePathRef.current.replace(/\/+$/u, "");
+            window.location.replace(`${base}${routePath("account_deleted")}`);
+            return;
           }
           consumeDeletedAccountOrgs(viewerId);
           pendingDeleteRetry.current = {

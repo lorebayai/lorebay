@@ -89,7 +89,26 @@ function parseDeletionPreview(
           spaceName: group.space_name,
           count: group.count,
         })),
-        agents: entry.agents,
+        agents: entry.agents.map((agent) => ({
+          id: agent.id,
+          name: agent.name,
+          harness: agent.harness,
+          tasksCanceled: agent.tasks_canceled,
+          plannedTasksReturned: agent.planned_tasks_returned,
+          goalsReleased: agent.goals_released,
+          requests: agent.requests,
+        })),
+        ...(entry.private_work
+          ? {
+              privateWork: {
+                tasksCanceled: entry.private_work.tasks_canceled,
+                plannedTasksReturned: entry.private_work.planned_tasks_returned,
+                requestsWithdrawn: entry.private_work.requests_withdrawn,
+                goalsReleased: entry.private_work.goals_released,
+                spaces: entry.private_work.spaces,
+              },
+            }
+          : {}),
       });
     } else if (entry.kind === "host_line") {
       lines.push(entry.line);

@@ -332,9 +332,9 @@ export function ProfileStory({
                         name: agent.name,
                         harness: agent.harness,
                         tone: agent.tone,
-                        working: work.working,
-                        goals: work.goalRecords,
-                        planned: work.plannedRecords,
+                        tasksCanceled: work.working.length,
+                        plannedTasksReturned: work.plannedRecords.length,
+                        goalsReleased: work.goalRecords.length,
                         requests: work.requests,
                       },
                     ];
