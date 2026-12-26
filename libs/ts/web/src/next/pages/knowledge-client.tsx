@@ -30,7 +30,7 @@ import { IconButton } from "@lorebay/ui/icon-button";
 import { Link as UiLink } from "@lorebay/ui/link";
 import { ManualCopy } from "@lorebay/ui/manual-copy";
 import { Notice } from "@lorebay/ui/notice";
-import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
+import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { X } from "lucide-react";
 
 import type { WebMessageKey } from "../../../messages";
@@ -171,8 +171,41 @@ type EditorSession = {
 
 type ReceiptTitle = { key: WebMessageKey; values?: { version: number } };
 
+type ReviewOutcome = {
+  detail?: string;
+  messageKey?: WebMessageKey;
+  scope?: LocaleScope;
+} & (
+  | { kind: "refused"; fallbackKey: WebMessageKey }
+  | { kind: "pending" | "unknown" }
+);
+
+type WriteRefusal = {
+  ok: false;
+  code: string;
+  detail?: string;
+  messageKey?: WebMessageKey;
+};
+
+function reviewOutcomeText(
+  t: Translate,
+  scope: LocaleScope,
+  outcome: ReviewOutcome | undefined,
+): GoalDecisionResult {
+  if (!outcome) return undefined;
+  const message = refusalText(t, {
+    messageKey: outcome.messageKey,
+    detail: outcome.scope === scope ? outcome.detail : undefined,
+  });
+  return outcome.kind === "refused"
+    ? {
+        kind: "refused",
+        message: message ?? t(outcome.fallbackKey, { brand: t("brand") }),
+      }
+    : { kind: outcome.kind, message };
+}
+
 type BannerReceipt = {
-  targetPath: string;
   tone: "success" | "warning" | "info";
   title?: ReceiptTitle;
   detail?: string;
@@ -187,8 +220,8 @@ type BannerReceipt = {
   refusal?: boolean;
 };
 
-// Module state outlives a sign-out, so it names its reader.
-let pendingReceipt: (BannerReceipt & { reader: string }) | undefined;
+// Module state outlives navigation and sign-out, and paths can be reused.
+let pendingReceipt: { target: string; value: BannerReceipt } | undefined;
 
 function receiptPathKey(target: string): string {
   try {
@@ -201,18 +234,17 @@ function receiptPathKey(target: string): string {
 }
 
 function takeMatchingPendingReceipt(
-  currentUrlPath: string,
-  reader: string,
+  target: string,
   scope: LocaleScope,
 ): BannerReceipt | undefined {
-  if (pendingReceipt?.reader !== reader) return undefined;
-  if (pendingReceipt.targetPath !== receiptPathKey(currentUrlPath)) return;
-  if (!pendingReceipt.detail) return pendingReceipt;
-  if (pendingReceipt.detailScope?.locale === scope.locale) {
-    return { ...pendingReceipt, detailScope: scope };
+  if (pendingReceipt?.target !== target) return;
+  const { value } = pendingReceipt;
+  if (!value.detail) return value;
+  if (value.detailScope?.locale === scope.locale) {
+    return { ...value, detailScope: scope };
   }
-  if (pendingReceipt.title) {
-    return { ...pendingReceipt, detail: undefined, detailScope: undefined };
+  if (value.title) {
+    return { ...value, detail: undefined, detailScope: undefined };
   }
 }
 
@@ -279,11 +311,12 @@ export function KnowledgeClient({
   if (!shown) notFound();
   const routeKey = [
     scene.namespace,
+    scene.namespaceId,
     scene.spaceId,
     reviewMode ? "review" : shown.mode,
     shown.path.join("/").toLowerCase(),
     shown.mode === "entry" || shown.mode === "history"
-      ? `${(shown.entry.slug ?? shown.entry.id).toLowerCase()}:${String(
+      ? `${shown.entry.id}:${String(
           shown.mode === "history"
             ? shown.selected
             : (shown.olderVersion?.viewing ?? ""),
@@ -372,6 +405,15 @@ function KnowledgeWorkspace({
     resolved.mode === "history" && entryHref
       ? `${entryHref}/history`
       : (entryHref ?? folderHref);
+  const receiptTarget = (href: string, entryId: string | undefined) =>
+    JSON.stringify([
+      reader,
+      scene.namespaceId,
+      scene.spaceId,
+      entryId,
+      receiptPathKey(href),
+    ]);
+  const currentReceiptTarget = receiptTarget(currentUrlPath, currentEntry?.id);
   const allEntries = useMemo(() => entriesIn(resolved.root), [resolved.root]);
   const availableEntries = useMemo(
     () => allEntries.filter(({ removed }) => !removed),
@@ -435,7 +477,7 @@ function KnowledgeWorkspace({
     undefined,
   );
   const [receipt, setReceipt] = useState<BannerReceipt | undefined>(() =>
-    takeMatchingPendingReceipt(currentUrlPath, reader, scope),
+    takeMatchingPendingReceipt(currentReceiptTarget, scope),
   );
   if (receipt?.detailScope && receipt.detailScope !== scope) {
     setReceipt(
@@ -453,7 +495,8 @@ function KnowledgeWorkspace({
   const [settledProposals, setSettledProposals] = useState<
     Record<string, ReviewProposal>
   >({});
-  const [focusOutcome, setFocusOutcome] = useState<WriteOutcome | undefined>();
+  const [focusResult, setFocusResult] = useState<ReviewOutcome>();
+  const focusOutcome = reviewOutcomeText(t, scope, focusResult);
   const [takenBack, setTakenBack] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
@@ -468,13 +511,10 @@ function KnowledgeWorkspace({
   const [manualCopy, setManualCopy] = useState<string | undefined>(undefined);
 
   useEffect(() => {
-    if (
-      pendingReceipt?.reader === reader &&
-      pendingReceipt.targetPath === receiptPathKey(currentUrlPath)
-    ) {
+    if (pendingReceipt?.target === currentReceiptTarget) {
       pendingReceipt = undefined;
     }
-  }, [currentUrlPath, reader]);
+  }, [currentReceiptTarget]);
 
   // Back during a slow navigation must not leave the old entry behind.
   useEffect(() => {
@@ -828,20 +868,20 @@ function KnowledgeWorkspace({
 
   function showReceipt(
     targetHref: string,
-    next: Omit<BannerReceipt, "targetPath" | "detailScope"> | undefined,
+    next: Omit<BannerReceipt, "detailScope"> | undefined,
+    entryId = currentEntry?.id,
   ) {
     if (!next) {
       pendingReceipt = undefined;
       return;
     }
-    const targetPath = receiptPathKey(targetHref);
     const value: BannerReceipt = {
       ...next,
-      targetPath,
       detailScope: next.detail ? scope : undefined,
     };
-    if (targetPath === receiptPathKey(currentUrlPath)) setReceipt(value);
-    else pendingReceipt = { ...value, reader };
+    const target = receiptTarget(targetHref, entryId);
+    if (target === currentReceiptTarget) setReceipt(value);
+    else pendingReceipt = { target, value };
   }
 
   function applyProposedReceipt(
@@ -871,23 +911,34 @@ function KnowledgeWorkspace({
     router.refresh();
   }
 
-  function finishWriteFailure(
-    result: {
-      ok: false;
-      code: string;
-      detail?: string;
-      messageKey?: Parameters<Translate>[0];
-    },
-    fallback: string,
+  function writeFailure(
+    result: WriteRefusal,
+    fallbackKey: WebMessageKey,
     refreshOnRefusal = false,
-  ): GoalDecisionResult {
-    const message = refusalText(t, result);
+  ): ReviewOutcome {
+    const refusal = {
+      detail: result.detail,
+      messageKey: result.messageKey,
+      scope,
+    };
     if (result.code !== "unavailable") {
       attemptRef.current = undefined;
       if (refreshOnRefusal) router.refresh();
-      return { kind: "refused", message: message ?? fallback };
+      return { kind: "refused", fallbackKey, ...refusal };
     }
-    return { kind: "unknown", message };
+    return { kind: "unknown", ...refusal };
+  }
+
+  function finishWriteFailure(
+    result: WriteRefusal,
+    fallbackKey: WebMessageKey,
+    refreshOnRefusal = false,
+  ): GoalDecisionResult {
+    return reviewOutcomeText(
+      t,
+      scope,
+      writeFailure(result, fallbackKey, refreshOnRefusal),
+    );
   }
 
   const entryRouteHref = (path?: string) =>
@@ -898,8 +949,11 @@ function KnowledgeWorkspace({
     });
 
   function navigateToEntryTarget(
-    path: string,
-    removed: readonly string[],
+    {
+      id,
+      path,
+      removed,
+    }: { id: string; path: string; removed: readonly string[] },
     title?: ReceiptTitle,
   ) {
     const targetHref = entryRouteHref(path);
@@ -908,6 +962,7 @@ function KnowledgeWorkspace({
       removed.length > 0
         ? { tone: "warning", detail: removed.join(" ") }
         : title && { tone: "success", title },
+      id,
     );
     if (receiptPathKey(targetHref) === receiptPathKey(currentUrlPath)) {
       setLeaving("back");
@@ -988,7 +1043,7 @@ function KnowledgeWorkspace({
             if (!result.ok) {
               return finishWriteFailure(
                 result,
-                t("web.library.client.removeFailed", { brand: t("brand") }),
+                "web.library.client.removeFailed",
                 true,
               );
             }
@@ -1036,7 +1091,7 @@ function KnowledgeWorkspace({
             if (!result.ok) {
               return finishWriteFailure(
                 result,
-                t("web.library.client.restoreFailed", { brand: t("brand") }),
+                "web.library.client.restoreFailed",
                 true,
               );
             }
@@ -1050,8 +1105,8 @@ function KnowledgeWorkspace({
               );
               return undefined;
             }
-            if ("path" in result.value) {
-              navigateToEntryTarget(result.value.path, result.value.removed, {
+            if (result.value.kind === "entry") {
+              navigateToEntryTarget(result.value, {
                 key: "web.library.client.restoredFrom",
                 values: { version: from },
               });
@@ -1178,10 +1233,7 @@ function KnowledgeWorkspace({
             if (!isSameSession(latestEditorRef.current, submitted)) {
               return undefined;
             }
-            return finishWriteFailure(
-              result,
-              t("web.library.client.saveFailed", { brand: t("brand") }),
-            );
+            return finishWriteFailure(result, "web.library.client.saveFailed");
           }
 
           attemptRef.current = undefined;
@@ -1208,7 +1260,6 @@ function KnowledgeWorkspace({
             setReceipt(
               errorKey || error
                 ? {
-                    targetPath: receiptPathKey(currentUrlPath),
                     tone: "warning",
                     title: errorKey ? { key: errorKey } : undefined,
                     detail: errorKey ? undefined : error,
@@ -1273,7 +1324,6 @@ function KnowledgeWorkspace({
               );
               setConflict(undefined);
               setReceipt({
-                targetPath: receiptPathKey(currentUrlPath),
                 tone: saved.removed.length > 0 ? "warning" : "success",
                 ...(saved.removed.length > 0
                   ? { detail: saved.removed.join(" "), detailScope: scope }
@@ -1290,7 +1340,7 @@ function KnowledgeWorkspace({
           setEditor(undefined);
           setDialog(undefined);
           setConflict(undefined);
-          navigateToEntryTarget(result.value.path, result.value.removed);
+          navigateToEntryTarget(result.value);
           return undefined;
         }}
       />
@@ -1450,7 +1500,7 @@ function KnowledgeWorkspace({
   async function settleProposal(
     proposal: ReviewProposal,
     results: Decisions,
-  ): Promise<GoalDecisionResult> {
+  ): Promise<ReviewOutcome | undefined> {
     const entries = Object.entries(results).filter(
       (entry): entry is [string, Decision] => entry[1] !== undefined,
     );
@@ -1489,21 +1539,16 @@ function KnowledgeWorkspace({
         } else if (outcome.code === "request.already_withdrawn") {
           router.refresh();
         }
-        return finishWriteFailure(
-          outcome,
-          t("web.library.client.decisionFailed", { brand: t("brand") }),
-          true,
-        );
+        return writeFailure(outcome, "web.library.client.decisionFailed", true);
       }
       attemptRef.current = undefined;
       if (outcome.value.kind === "waiting") {
         router.refresh();
         return {
           kind: "pending",
-          message: refusalText(t, {
-            detail: outcome.value.detail,
-            messageKey: outcome.value.messageKey,
-          }),
+          detail: outcome.value.detail,
+          messageKey: outcome.value.messageKey,
+          scope,
         };
       }
       // The refreshed list carries no bodies; keep the ones loaded before the decision so the settled preview still shows them.
@@ -1524,7 +1569,7 @@ function KnowledgeWorkspace({
   async function takeBack(
     proposal: ReviewProposal,
     changeId: string,
-  ): Promise<GoalDecisionResult> {
+  ): Promise<ReviewOutcome | undefined> {
     const binding = review?.bindings[changeId];
     if (!binding) return undefined;
     const result = await withdrawProposalAction({
@@ -1535,11 +1580,7 @@ function KnowledgeWorkspace({
       idempotencyKey: idempotencyKeyFor(`take-back|${binding.proposalUuid}`),
     });
     if (!result.ok) {
-      return finishWriteFailure(
-        result,
-        t("web.library.client.takeBackFailed", { brand: t("brand") }),
-        true,
-      );
+      return writeFailure(result, "web.library.client.takeBackFailed", true);
     }
     attemptRef.current = undefined;
     setSettledBodies((prev) => rememberBodies(resolved.root, new Map(prev)));
@@ -1585,8 +1626,15 @@ function KnowledgeWorkspace({
         onBack={() => {
           navigate(knowledgeBase);
         }}
-        onSettle={settleProposal}
-        onTakeBack={canWrite ? takeBack : undefined}
+        onSettle={async (proposal, results) =>
+          reviewOutcomeText(t, scope, await settleProposal(proposal, results))
+        }
+        onTakeBack={
+          canWrite
+            ? async (proposal, changeId) =>
+                reviewOutcomeText(t, scope, await takeBack(proposal, changeId))
+            : undefined
+        }
       />
     );
   }
@@ -1623,13 +1671,13 @@ function KnowledgeWorkspace({
         if (decidingRef.current.has(marker)) return;
         decidingRef.current.add(marker);
         void settleProposal(focusedProposal, { [id]: decision })
-          .then(setFocusOutcome, (error: unknown) => {
+          .then(setFocusResult, (error: unknown) => {
             const answer = thrownWrite(error);
-            setFocusOutcome(
+            setFocusResult(
               answer.kind === "refused"
                 ? {
                     kind: "refused",
-                    message: refusalText(t, answer) ?? answer.message,
+                    fallbackKey: answer.messageKey,
                   }
                 : answer,
             );
@@ -1642,10 +1690,12 @@ function KnowledgeWorkspace({
       onTakeBack={
         canWrite
           ? async (proposal, changeId) => {
-              setFocusOutcome(undefined);
+              setFocusResult(undefined);
               const outcome = await takeBack(proposal, changeId);
-              if (outcome?.kind !== "refused") return outcome;
-              setFocusOutcome(outcome);
+              if (outcome?.kind !== "refused") {
+                return reviewOutcomeText(t, scope, outcome);
+              }
+              setFocusResult(outcome);
               return undefined;
             }
           : undefined

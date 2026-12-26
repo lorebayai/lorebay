@@ -4,6 +4,7 @@ import { useTranslations } from "#translator";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
+import type { WebMessageKey } from "../../../messages";
 import { routePath } from "../../routes";
 import { newIdempotencyKey, refusalText } from "../../shell/action-result";
 import { useAppRefresh } from "../../shell/navigation";
@@ -25,7 +26,14 @@ import {
 } from "../actions/personal-settings";
 import { networkResult } from "./network-result";
 import { PersonalSection } from "./personal-section";
+import { useLocaleScope, type LocaleScope } from "./use-locale-scope";
 import { useSecondStepSettings } from "./use-second-step-settings";
+
+type PasswordRefusal = {
+  messageKey?: WebMessageKey;
+  detail?: string;
+  scope?: LocaleScope;
+};
 
 export function SettingsSecurityClient({
   viewerId,
@@ -57,6 +65,7 @@ export function SettingsSecurityClient({
   codeRule?: string;
 }) {
   const t = useTranslations();
+  const scope = useLocaleScope();
   const router = useRouter();
   const refresh = useAppRefresh();
   const [browsers, setBrowsers] = useState(initialBrowsers);
@@ -66,7 +75,8 @@ export function SettingsSecurityClient({
     setBrowsers(initialBrowsers);
   }
   const [dialog, setDialog] = useState<SecurityDialog | undefined>();
-  const [feedback, setFeedback] = useState<string>();
+  const [feedback, setFeedback] = useState<string | { key: WebMessageKey }>();
+  const [passwordRefusal, setPasswordRefusal] = useState<PasswordRefusal>();
   const pendingRetry = useRef<{ target: string; key: string } | null>(null);
   const passwordKeyRef = useRef<string | null>(null);
   const resumedKeyRef = useRef<string | null>(null);
@@ -118,6 +128,7 @@ export function SettingsSecurityClient({
     resumedKeyRef.current = null;
     uncertainPasswordRef.current = null;
     setDialog(undefined);
+    setPasswordRefusal(undefined);
     secondStep.closed();
   };
 
@@ -127,6 +138,7 @@ export function SettingsSecurityClient({
     resumedKeyRef.current = null;
     uncertainPasswordRef.current = null;
     setFeedback(undefined);
+    setPasswordRefusal(undefined);
     if (
       change.kind === "setup" ||
       change.kind === "remove" ||
@@ -165,6 +177,7 @@ export function SettingsSecurityClient({
       resumedKeyRef.current !== null &&
       idempotencyKey === resumedKeyRef.current;
     submittingRef.current = true;
+    setPasswordRefusal(undefined);
     setDialog((current) =>
       current?.kind === "password"
         ? { ...current, busy: true, error: undefined, errorIsRule: undefined }
@@ -186,16 +199,19 @@ export function SettingsSecurityClient({
           uncertainPasswordRef.current = null;
           setDialog(undefined);
           setBrowsers((items) => items.filter((item) => item.current));
-          setFeedback(
-            t(
-              isNew
-                ? "web.account.security.password.setDone"
-                : "web.account.security.password.changedDone",
-            ),
-          );
+          setFeedback({
+            key: isNew
+              ? "web.account.security.password.setDone"
+              : "web.account.security.password.changedDone",
+          });
           router.refresh();
           return;
         }
+        const refusal = {
+          messageKey: result.messageKey,
+          detail: result.detail,
+          scope,
+        };
         if (
           result.code === "session.fresh_sign_in_required" &&
           "held" in result &&
@@ -210,15 +226,10 @@ export function SettingsSecurityClient({
           }
           passwordKeyRef.current = null;
           resumedKeyRef.current = null;
+          setPasswordRefusal(refusal);
           setDialog((current) =>
             current?.kind === "password"
-              ? {
-                  ...current,
-                  busy: false,
-                  error:
-                    refusalText(t, result) ??
-                    t("web.account.security.password.failed"),
-                }
+              ? { ...current, busy: false }
               : current,
           );
           return;
@@ -238,14 +249,12 @@ export function SettingsSecurityClient({
           resumedKeyRef.current = null;
           uncertainPasswordRef.current = null;
         }
+        setPasswordRefusal(refusal);
         setDialog((current) =>
           current?.kind === "password"
             ? {
                 ...current,
                 busy: false,
-                error:
-                  refusalText(t, result) ??
-                  t("web.account.security.password.failed"),
                 errorIsRule:
                   "errorIsRule" in result && Boolean(result.errorIsRule),
               }
@@ -255,14 +264,11 @@ export function SettingsSecurityClient({
       .catch(() => {
         passwordKeyRef.current = null;
         uncertainPasswordRef.current = { password, key: idempotencyKey };
+        setPasswordRefusal({
+          messageKey: "web.account.security.password.unconfirmed",
+        });
         setDialog((current) =>
-          current?.kind === "password"
-            ? {
-                ...current,
-                busy: false,
-                error: t("web.account.security.password.unconfirmed"),
-              }
-            : current,
+          current?.kind === "password" ? { ...current, busy: false } : current,
         );
       })
       .finally(() => {
@@ -391,8 +397,22 @@ export function SettingsSecurityClient({
           requiredBy={requiredBy}
           tokenCount={0}
           showSecurityEmails={showSecurityEmails}
-          dialog={dialog}
-          feedback={feedback}
+          dialog={
+            dialog?.kind === "password" && passwordRefusal
+              ? {
+                  ...dialog,
+                  error:
+                    refusalText(t, {
+                      messageKey: passwordRefusal.messageKey,
+                      detail:
+                        passwordRefusal.scope === scope
+                          ? passwordRefusal.detail
+                          : undefined,
+                    }) ?? t("web.account.security.password.failed"),
+                }
+              : dialog
+          }
+          feedback={typeof feedback === "object" ? t(feedback.key) : feedback}
           onOpen={openChange}
           onClose={closeDialog}
           onQrOpenChange={secondStep.setQrOpen}
