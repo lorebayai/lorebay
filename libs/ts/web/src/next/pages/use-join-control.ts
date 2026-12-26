@@ -209,13 +209,18 @@ export function useJoinControl({
   const [lastTool, setLastTool] = useState(initialJoin?.lastTool ?? null);
   const [connection, setConnection] = useState<ToolConnection>("ready");
   // Most recently used live tool from unnamed reads or a completed connection.
-  const [connectedTool, setConnectedTool] = useState<string | null>(
+  const [recentTool, setRecentTool] = useState<string | null>(
     () => initialJoin?.connectedTool ?? null,
   );
   // Tools known to be live, kept separate from which one was used most recently.
   const [liveTools, setLiveTools] = useState<readonly string[]>(() =>
     initialJoin?.connectedTool ? [initialJoin.connectedTool] : [],
   );
+  // Fall back to another confirmed live tool if the recent one disconnects.
+  const connectedTool =
+    recentTool !== null && liveTools.includes(recentTool)
+      ? recentTool
+      : (liveTools[0] ?? null);
   const [pluginRequests, setPluginRequests] = useState<
     Partial<Record<PluginTool, string | null>>
   >(() =>
@@ -236,10 +241,6 @@ export function useJoinControl({
     tool: JoinPromptTool;
     prompt: string;
     mcpAddress: string;
-  }>();
-  const [needsRecheck, setNeedsRecheck] = useState<{
-    spaceId: string;
-    tool: JoinPromptTool;
   }>();
   const requestSeq = useRef(0);
   const keepChoiceSeq = useRef(0);
@@ -313,7 +314,7 @@ export function useJoinControl({
             ? seedSpaceId
             : fallbackSpaceId,
       );
-      setConnectedTool(seedConnected);
+      setRecentTool(seedConnected);
       setLiveTools(seedConnected ? [seedConnected] : []);
       setLastTool(initialJoin.lastTool);
       if (seedConnected === "claude-code" || seedConnected === "codex") {
@@ -462,7 +463,12 @@ export function useJoinControl({
       {
         markRecent = false,
         adoptLastTool = true,
-      }: { markRecent?: boolean; adoptLastTool?: boolean } = {},
+        preserveTool,
+      }: {
+        markRecent?: boolean;
+        adoptLastTool?: boolean;
+        preserveTool?: JoinPromptTool;
+      } = {},
     ) => {
       setPrompts((current) => ({
         ...current,
@@ -471,12 +477,7 @@ export function useJoinControl({
       if (adoptLastTool) setLastTool(answer.last_named_tool);
       if (!tool) {
         const nextLive = answer.connected_tool;
-        setConnectedTool(nextLive);
-        setLiveTools((current) =>
-          nextLive
-            ? [nextLive, ...current.filter((entry) => entry !== nextLive)]
-            : [],
-        );
+        setRecentTool(nextLive);
         if (nextLive === "claude-code" || nextLive === "codex") {
           setPluginRequests((current) => ({
             ...current,
@@ -486,30 +487,33 @@ export function useJoinControl({
         const parsedLast = joinPromptTool.safeParse(
           adoptLastTool ? answer.last_named_tool : null,
         );
-        if (
+        const dropLast =
           nextLive !== null &&
           parsedLast.success &&
-          parsedLast.data !== nextLive
-        ) {
-          const last = parsedLast.data;
-          setNeedsRecheck({ spaceId: spaceKey, tool: last });
-          setEntries((current) => {
-            const key = `${spaceKey}:${last}`;
-            if (!(key in current)) return current;
-            return Object.fromEntries(
-              Object.entries(current).filter(([entry]) => entry !== key),
-            );
-          });
+          parsedLast.data !== nextLive &&
+          parsedLast.data !== preserveTool;
+        if (nextLive === null) {
+          setLiveTools([]);
         } else {
-          setNeedsRecheck(undefined);
+          setLiveTools((current) => {
+            const kept = current.filter(
+              (entry) =>
+                entry !== nextLive && (!dropLast || entry !== parsedLast.data),
+            );
+            return [nextLive, ...kept];
+          });
+          if (dropLast) {
+            const key = `${spaceKey}:${parsedLast.data}`;
+            setEntries((current) => {
+              if (!(key in current)) return current;
+              return Object.fromEntries(
+                Object.entries(current).filter(([entry]) => entry !== key),
+              );
+            });
+          }
         }
         return;
       }
-      setNeedsRecheck((current) =>
-        current?.spaceId === spaceKey && current.tool === tool
-          ? undefined
-          : current,
-      );
       setEntries((current) => ({
         ...current,
         [`${spaceKey}:${tool}`]: {
@@ -524,11 +528,11 @@ export function useJoinControl({
         return answer.connected_tool === tool ? [tool, ...others] : others;
       });
       if (answer.connected_tool === tool) {
-        setConnectedTool((current) =>
+        setRecentTool((current) =>
           markRecent || current === null ? tool : current,
         );
       } else {
-        setConnectedTool((current) => (current === tool ? null : current));
+        setRecentTool((current) => (current === tool ? null : current));
       }
       // Another tool's answer says nothing about this tool's plugin.
       if (tool === "claude-code" || tool === "codex") {
@@ -661,6 +665,7 @@ export function useJoinControl({
       if (fallback?.ok) {
         applyAnswer(pendingSwitch.id, undefined, fallback.answer, {
           adoptLastTool,
+          preserveTool: pendingSwitch.tool,
         });
       }
       setSpaceId(pendingSwitch.id);
@@ -697,22 +702,8 @@ export function useJoinControl({
       ? reloadRequest.tool
       : undefined;
   const isReload = staleTool !== undefined;
-  const recheckTool =
-    flowOpen &&
-    !switching &&
-    !choice &&
-    ownServer &&
-    (view === "connect" || connectedTool === null) &&
-    needsRecheck &&
-    needsRecheck.spaceId === spaceId &&
-    needsRecheck.tool === lastTool &&
-    liveTools.includes(needsRecheck.tool)
-      ? needsRecheck.tool
-      : undefined;
-  const isRecheck = recheckTool !== undefined;
   const unread =
     staleTool ??
-    recheckTool ??
     (flowOpen && !switching && !choice && ownServer && !presetEntry
       ? preset
       : undefined);
@@ -746,8 +737,6 @@ export function useJoinControl({
         setReloadRequest(undefined);
         setChoice(undefined);
         failed(result);
-      } else if (isRecheck) {
-        setNeedsRecheck(undefined);
       }
     };
     void load();
@@ -760,7 +749,6 @@ export function useJoinControl({
     currentPrompt?.prompt,
     currentVersion,
     failed,
-    isRecheck,
     isReload,
     namespace.id,
     spaceId,
