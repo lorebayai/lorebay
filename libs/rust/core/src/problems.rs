@@ -407,17 +407,17 @@ impl SpaceRoleCapError {
             Self::Access(error) => error.problem(),
             Self::Caller(error) | Self::Tenant(TenantError::Caller(error)) => Some(error.problem()),
             Self::Invalid { field, detail } => {
-                Some(join_validation(field, "invalid", (*detail).to_owned()))
+                Some(join_validation(field, "invalid", detail.clone()))
             }
             Self::NotFound | Self::Tenant(TenantError::NotFound) => Some(refusal(
                 "not_found.generic",
                 404,
                 "Not found",
                 4,
-                self.to_string(),
+                self.message(),
             )),
             Self::Preview(preview) => {
-                let mut problem = join_validation("confirm", "required", self.to_string());
+                let mut problem = join_validation("confirm", "required", self.message());
                 problem.preview = Some(render_space_role_cap_preview(preview));
                 Some(problem)
             }
