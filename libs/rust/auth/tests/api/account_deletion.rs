@@ -2256,7 +2256,8 @@ async fn assert_deleted_credentials(
         match phase {
             DeletionPhase::Started => assert!(matches!(
                 result
-                    .expect_err("expected AccountDeleted refusal")
+                    .err()
+                    .context("expected AccountDeleted refusal")?
                     .downcast_ref::<CallerError>(),
                 Some(CallerError::AccountDeleted)
             )),
