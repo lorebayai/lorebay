@@ -79,7 +79,6 @@ function reportingExplanation(
     return t("ui.agents.spendFigure.noDailySpend", {
       agent,
       tool: tool ? "named" : "none",
-      article: tool && /^[aeiou]/i.test(tool) ? "an" : "a",
       vendor: `\u2068${tool ?? ""}\u2069`,
     });
   }
@@ -245,8 +244,8 @@ export function SpendFigure({
         })}
       />
     ) : report.kind === "subscription" ? (
-      <p className={styles.subscriptionStat}>
-        {t("ui.agents.spendFigure.subscription")}
+      <p className={styles.dailySpendUnavailableStat}>
+        {t("ui.agents.spendFigure.dailySpendUnavailable")}
       </p>
     ) : (
       <ReportsStopped name={name} age={report.age} />
@@ -330,8 +329,8 @@ export function SpendFigure({
                   </p>
                 )}
                 {report.kind === "subscription" && (
-                  <p className={styles.subscription}>
-                    {t("ui.agents.spendFigure.subscription")}
+                  <p className={styles.dailySpendUnavailable}>
+                    {t("ui.agents.spendFigure.dailySpendUnavailable")}
                   </p>
                 )}
                 {info}

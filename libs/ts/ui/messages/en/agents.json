@@ -138,7 +138,7 @@
     "reportedByAgents": "Reported by agents",
     "eachAgentsOwnToolEnforces": "Each agent's own tool enforces its limits.",
     "lastReportedOn": "{agent} last reported on {date}.",
-    "noDailySpend": "{agent} runs on {tool, select, none {a} other {{article} {vendor}}} subscription, so it reports no spend per day.",
+    "noDailySpend": "{tool, select, named {{agent} uses {vendor} and doesn’t report daily spend.} other {{agent} doesn’t report daily spend.}}",
     "itsTool": "its tool",
     "estimated": "{agent} estimates this from its own runs at {tool}.",
     "metered": "{agent} reports what {tool} meters for it.",
@@ -148,7 +148,7 @@
     "chart": "{name}'s spend per day, last {count, number} days",
     "statName": "{period, select, total {{name}'s spend to date} other {{name}'s spend today}}",
     "statAge": "{period, select, total {{total} · {age} ago} other {today · {age} ago}}",
-    "subscription": "On a subscription",
+    "dailySpendUnavailable": "No daily report",
     "lastReported": "Last reported {date}",
     "reportedBy": "Reported by {name}",
     "rowAge": "{period, select, total {{total} · {age} ago} other {{age} ago}}"
