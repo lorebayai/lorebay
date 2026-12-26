@@ -70,52 +70,14 @@ export function waitingItem(request: OutlineRequest) {
   };
 }
 
-const defaultOutcomeDecisions = new Set([
-  "approve_request",
-  "approve_knowledge",
-  "approve_goal",
-  "dismiss_knowledge",
-  "accept_task",
-  "confirm_goal",
-  "ok_agent",
-  "decline_agent",
-]);
-
-function decidedAnswer({
-  kind,
-  resolution,
-  proposals,
-}: OutlineRequest): string | undefined {
-  const decision = resolution?.decision;
-  if (!decision) return undefined;
-  if (decision === "decline_knowledge") {
-    const closing =
-      proposals.find(
-        (proposal) =>
-          proposal.status === "rejected" &&
-          proposal.decided_at === resolution.resolved_at,
-      ) ?? proposals.find((proposal) => proposal.status === "rejected");
-    return closing?.reject_reason ?? undefined;
-  }
-  if (decision === "approve_request" && !resolution.by) {
-    return resolution.outcome || undefined;
-  }
-  if (
-    defaultOutcomeDecisions.has(decision) ||
-    (decision === "decline_request" && kind === "question")
-  ) {
-    return undefined;
-  }
-  return resolution.outcome || undefined;
-}
-
 export function decided(
-  request: OutlineRequest,
+  { kind, resolution, decided_by }: OutlineRequest,
   fallbackMark = "Resolved",
   t?: Translate,
 ) {
-  const { kind, resolution, decided_by } = request;
   const decision = resolution?.decision;
+  const englishMark =
+    (resolution && verbForRequest({ kind }, resolution.decision)) ?? "Resolved";
   const decisionKey =
     kind === "question" && decision === "decline_request"
       ? "decline_request_question"
@@ -127,7 +89,9 @@ export function decided(
   return {
     mark,
     by: resolution?.by?.name ?? decided_by,
-    answer: decidedAnswer(request),
+    // An approval's outcome only repeats its verb, so the action names it.
+    answer:
+      resolution?.outcome === englishMark ? undefined : resolution?.outcome,
   };
 }
 
@@ -250,24 +214,13 @@ function shelfFiles(
     );
 }
 
-export function requestWording(
-  { words, verb, kind }: OutlineRequest,
-  t?: Translate,
-) {
+export function requestWording({ words, verb }: OutlineRequest, t?: Translate) {
   if (words && "question" in words) return words.question;
   if (words && "action" in words) return words.action;
   if (words && "version" in words) {
     return t
       ? t("web.tasks.taskPage.liveReviewVersion", { version: words.version })
       : `Review version ${String(words.version)}`;
-  }
-  if (
-    kind === "proposal" ||
-    (words &&
-      "proposals" in words &&
-      words.proposals.some((item) => "target" in item))
-  ) {
-    return t ? t("web.tasks.taskPage.liveProposalTitle") : "Knowledge change";
   }
   return verb;
 }
