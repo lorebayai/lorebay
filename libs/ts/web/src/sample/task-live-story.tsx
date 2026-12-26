@@ -343,6 +343,7 @@ function StoryView({
       return answer?.status === "recorded"
         ? {
             id: question.id,
+            key: question.id,
             title: answer.text,
             kind: "answer",
             actor: question.answerer,
@@ -353,6 +354,7 @@ function StoryView({
           }
         : {
             id: question.id,
+            key: question.id,
             title: question.short,
             kind: "event",
             actor: question.asker,
@@ -365,6 +367,7 @@ function StoryView({
     if (proposal && initial.proposal)
       records.push({
         id: "P-1",
+        key: "P-1",
         title: initial.proposal.target,
         kind: "proposal",
         revision: 1,
@@ -376,6 +379,7 @@ function StoryView({
     if (verdict)
       records.push({
         id: "E-15",
+        key: "E-15",
         title:
           verdict.outcome === "returned"
             ? "Changes requested · Attempt 3"
@@ -389,6 +393,7 @@ function StoryView({
     if (suggestion && suggestion.status !== "Sent")
       records.push({
         id: "S-1",
+        key: "S-1",
         title: suggestion.text,
         kind: "event",
         actor: initial.agent,

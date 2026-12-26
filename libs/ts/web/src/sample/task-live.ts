@@ -80,7 +80,16 @@ function record(
   actor = "Harbor",
   extras?: Partial<LiveRecord>,
 ): LiveRecord {
-  return { id, revision: 1, title, kind, actor, when: "Nov 24", ...extras };
+  return {
+    id,
+    key: id,
+    revision: 1,
+    title,
+    kind,
+    actor,
+    when: "Nov 24",
+    ...extras,
+  };
 }
 
 function fileRecord(file: LiveFile, version = file.version): LiveRecord {

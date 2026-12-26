@@ -213,6 +213,7 @@ function record(
   agent: Named,
   clock: TaskClock,
   checks: ReadonlyMap<string, string>,
+  resultVersion: number,
 ): TaskLiveRecord | undefined {
   const base = {
     id: recordKey(row),
@@ -226,6 +227,8 @@ function record(
       return {
         ...base,
         kind: "event",
+        key: row.record.key ?? undefined,
+        requestId: row.record.id,
         ...actorOf(requester(row.record, agent)),
         title: requestWording(row.record),
         mark: isReview(row.record)
@@ -242,6 +245,7 @@ function record(
       return {
         ...base,
         kind: "answer",
+        key: row.record.key ?? undefined,
         ...actorOf({ name: by ?? "Former member" }),
         title: answer ?? asked,
         mark,
@@ -255,6 +259,7 @@ function record(
       return {
         ...base,
         kind: "event",
+        key: row.record,
         title: `Sign-in asked in ${row.record}`,
       };
     case "decision":
@@ -276,6 +281,9 @@ function record(
       return {
         ...base,
         kind: "check",
+        key: row.record.key,
+        testId:
+          row.result_version === resultVersion ? row.record.key : undefined,
         title: row.record.what,
         mark: row.record.state_line,
         detail: row.record.evidence ?? undefined,
@@ -286,6 +294,7 @@ function record(
       return {
         ...base,
         kind: "check",
+        key: row.item_key,
         ...actorOf({ name: by.name, harness: by.vendor?.name }),
         title: check ?? note ?? (pass ? "Passed" : "Failed"),
         mark: pass ? "Passed" : "Failed",
@@ -319,6 +328,7 @@ function record(
       return {
         ...base,
         kind: "file",
+        key: row.record.key,
         // A file record opens the version it saved, not the result's.
         revision: row.record.version ?? 1,
         ...actorOf({
@@ -414,7 +424,9 @@ function sceneChapters(
           checkpoint?.kind === "checkpoint"
             ? (checkpoint.record.body ?? undefined)
             : undefined,
-        records: own.flatMap((row) => record(row, agent, clock, checks) ?? []),
+        records: own.flatMap(
+          (row) => record(row, agent, clock, checks, task.result_version) ?? [],
+        ),
         notes: own.flatMap((row) =>
           row.kind === "open_note" ? [row.record.text] : [],
         ),

@@ -135,8 +135,12 @@ export function TaskOutline({
 
   function recordMenu(record: TaskLiveRecord) {
     if (!phone) return undefined;
-    const test = scene.tested.find(({ id }) => id === record.id);
-    const request = scene.requests.find(({ id }) => id === record.id);
+    const test = scene.tested.find(
+      ({ id }) => id === (record.testId ?? record.id),
+    );
+    const request = scene.requests.find(
+      ({ id }) => id === (record.requestId ?? record.id),
+    );
     const related = record.linkTo
       ? latestRecords.get(record.linkTo)
       : undefined;

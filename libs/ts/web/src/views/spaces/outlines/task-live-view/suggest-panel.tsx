@@ -115,10 +115,14 @@ export function SuggestPanel({
       <div className={css.suggestReceipt}>
         <strong>{anchor.title}</strong>
         <span>
-          {t("web.outlines.task.revision", {
-            id: anchor.id,
-            revision: format.number(anchor.revision),
-          })}
+          {anchor.key
+            ? t("web.outlines.task.revision", {
+                id: anchor.key,
+                revision: format.number(anchor.revision),
+              })
+            : t("web.outlines.task.revisionOnly", {
+                revision: format.number(anchor.revision),
+              })}
         </span>
       </div>
       {receipt ? (

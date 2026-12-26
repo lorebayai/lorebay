@@ -20,8 +20,12 @@ export function SelectedRecordPanel({
   const t = useTranslations();
   const format = useFormats();
   const { scene } = view;
-  const request = scene.requests.find(({ id }) => id === record.id);
-  const test = scene.tested.find(({ id }) => id === record.id);
+  const request = scene.requests.find(
+    ({ id }) => id === (record.requestId ?? record.id),
+  );
+  const test = scene.tested.find(
+    ({ id }) => id === (record.testId ?? record.id),
+  );
   const related = record.linkTo ? view.latest.get(record.linkTo) : undefined;
   const files = [...new Set([record.fileId, test?.evidence])].flatMap((id) => {
     const file = id && view.files.get(id);
@@ -74,7 +78,7 @@ export function SelectedRecordPanel({
       }
     >
       {line && <p>{line}</p>}
-      {record.detail && <p>{test?.words ?? record.detail}</p>}
+      {(test?.words ?? record.detail) && <p>{test?.words ?? record.detail}</p>}
       {record.deadEnd && (
         <section className={css.group}>
           <h3>{t("web.outlines.record.deadEnd")}</h3>
@@ -121,6 +125,15 @@ export function SelectedRecordPanel({
         <RecordList>
           <RecordRow
             title={request.title}
+            line={
+              <PersonLine
+                name={request.answerer}
+                actor={view.actor(request.answerer)}
+              >
+                {" "}
+                · {request.age}
+              </PersonLine>
+            }
             onClick={() => {
               view.open({ kind: "request", id: request.id });
             }}
@@ -128,10 +141,14 @@ export function SelectedRecordPanel({
         </RecordList>
       )}
       <p className={css.muted}>
-        {t("web.outlines.task.revision", {
-          id: record.id,
-          revision: format.number(record.revision),
-        })}
+        {record.key
+          ? t("web.outlines.task.revision", {
+              id: record.key,
+              revision: format.number(record.revision),
+            })
+          : t("web.outlines.task.revisionOnly", {
+              revision: format.number(record.revision),
+            })}
       </p>
     </PanelFrame>
   );
