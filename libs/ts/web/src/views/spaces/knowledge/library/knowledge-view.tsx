@@ -169,6 +169,22 @@ function entryScrollTop(row: HTMLElement, scroller: HTMLElement) {
         scroller.clientTop;
 }
 
+function isScrollableY(element: HTMLElement) {
+  return /^(auto|scroll)$/.test(getComputedStyle(element).overflowY);
+}
+
+function trailingInset(element: HTMLElement, scroller: HTMLElement) {
+  let total = 0;
+  for (let node = element.parentElement; node; node = node.parentElement) {
+    if (node === scroller) break;
+    const style = getComputedStyle(node);
+    total += parseFloat(style.paddingBlockEnd) || 0;
+    total += parseFloat(style.borderBlockEndWidth) || 0;
+    total += parseFloat(style.marginBlockEnd) || 0;
+  }
+  return total;
+}
+
 export function KnowledgeView(props: KnowledgeViewProps) {
   const frameBase = useContext(FrameWebBase);
   const { namespace, spaceId, spaceSlug, navigation } = props;
@@ -461,14 +477,14 @@ function KnowledgeLibrary(
     const id = phone ? location.entryId : undefined;
     const trail = trailRef.current;
     if (!id || !trail) {
-      shownEntry.current = id;
+      shownEntry.current = undefined;
       return;
     }
     const row = trail.querySelector<HTMLElement>(
       '[data-trail-row][aria-expanded="true"]',
     );
     if (!row) {
-      shownEntry.current = id;
+      shownEntry.current = undefined;
       return;
     }
     const frame = row.closest<HTMLElement>("[data-scroll-phone-workspace]");
@@ -483,29 +499,33 @@ function KnowledgeLibrary(
       (!compactShell || ((hasEditDock || hasWaitingFooter) && !footerReady))
     )
       return;
-    const main = row.closest<HTMLElement>("main");
-    const scroller =
-      inCompactShell &&
-      main &&
-      /^(auto|scroll)$/.test(getComputedStyle(main).overflowY)
-        ? main
-        : scrollContainer(row);
+    const resolveScroller = () => {
+      const main = row.closest<HTMLElement>("main");
+      if (inCompactShell && main) {
+        if (isScrollableY(main)) return main;
+        const workspace = main.parentElement;
+        if (workspace && isScrollableY(workspace)) return workspace;
+      }
+      return scrollContainer(row);
+    };
+    let scroller = resolveScroller();
     if (!scroller) return;
     let spacer = 0;
+    const setSpacer = (next: number) => {
+      if (Math.abs(next - spacer) <= 1) return;
+      spacer = next;
+      trail.style.paddingBlockEnd = next ? `${String(next)}px` : "";
+    };
     const updateSpacer = () => {
+      if (!scroller) return;
       const isDocument = scroller === document.scrollingElement;
       const available = isDocument ? window.innerHeight : scroller.clientHeight;
-      const scrollOffset = isDocument ? window.scrollY : scroller.scrollTop;
-      const contentHeight = scroller.scrollHeight - spacer;
-      const rowOffset = entryScrollTop(row, scroller) + scrollOffset;
-      const next = Math.max(
-        0,
-        Math.ceil(available - (contentHeight - rowOffset)),
-      );
-      if (Math.abs(next - spacer) > 1) {
-        spacer = next;
-        trail.style.paddingBlockEnd = next ? `${String(next)}px` : "";
-      }
+      const contentBottom =
+        trail.getBoundingClientRect().bottom -
+        spacer +
+        trailingInset(trail, scroller);
+      const remaining = contentBottom - row.getBoundingClientRect().top;
+      setSpacer(Math.max(0, Math.ceil(available - remaining)));
     };
     const isNewEntry = shownEntry.current !== id;
     shownEntry.current = id;
@@ -518,9 +538,18 @@ function KnowledgeLibrary(
         });
     }
     const observer = new ResizeObserver(() => {
-      if (!noticed) updateSpacer();
+      if (noticed) return;
+      const nextScroller = resolveScroller();
+      if (nextScroller !== scroller) {
+        if (scroller) observer.unobserve(scroller);
+        setSpacer(0);
+        scroller = nextScroller;
+        if (scroller) observer.observe(scroller);
+      }
+      updateSpacer();
     });
     observer.observe(trail);
+    observer.observe(document.documentElement);
     observer.observe(scroller);
     return () => {
       observer.disconnect();
