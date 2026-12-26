@@ -387,19 +387,13 @@ async fn load_goals(
     tx: &DatabaseTransaction,
     goal_ids: &[Uuid],
 ) -> Result<HashMap<Uuid, (i64, String)>> {
-    let ids = unique_ids(goal_ids);
-    if ids.is_empty() {
-        return Ok(HashMap::new());
+    let mut out = HashMap::new();
+    let repo = GoalRepository::builder().connection(tx).build();
+    for chunk in unique_ids(goal_ids).chunks(READ_BATCH) {
+        let goals = repo.by_ids(chunk).await?;
+        out.extend(goals.into_iter().map(|row| (row.id, (row.number, row.title))));
     }
-    let goals = GoalRepository::builder()
-        .connection(tx)
-        .build()
-        .by_ids(&ids)
-        .await?;
-    Ok(goals
-        .into_iter()
-        .map(|row| (row.id, (row.number, row.title)))
-        .collect())
+    Ok(out)
 }
 
 async fn load_people(
