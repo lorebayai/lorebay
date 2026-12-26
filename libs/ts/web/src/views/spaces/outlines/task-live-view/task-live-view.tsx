@@ -1110,14 +1110,9 @@ function ScopedTaskLive(
       return;
     }
     if (selection.kind === "request" && props.requestCard) {
-      const fallback = props.requestCard.fallbackHref?.(selection.id);
-      if (fallback) {
-        props.onNavigate(fallback);
-        return;
-      }
       // A sheet already up on a phone gives way to the request's own.
       const covered = phone && !!address.selection;
-      props.requestCard.select(selection.id, phone);
+      props.requestCard.select(selection.id, covered);
       if (covered) close();
       if (phone) return;
     }

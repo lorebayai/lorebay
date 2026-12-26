@@ -56,7 +56,6 @@ import {
   canActInSpace,
   projectTask,
   requester,
-  waitingAsk,
   waitingHoldEntry,
   type TaskClock,
   type TaskSpaceAccess,
@@ -390,8 +389,7 @@ export function TaskLiveClient({
       : undefined;
   const clock = useMinuteClock(
     pageClock,
-    (!detail.ended_at && !index?.header?.ended_at) ||
-      (index?.header?.waits?.length ?? 0) > 0,
+    !detail.ended_at && !index?.header?.ended_at,
   );
   const source = {
     webBase,
@@ -595,36 +593,6 @@ export function TaskLiveClient({
     requestHref: links.request,
     fileHref: links.file,
   });
-  const canShowRequest = (entry: (typeof waits)[number] | undefined) =>
-    Boolean(
-      entry &&
-      entry.words &&
-      ("question" in entry.words || "action" in entry.words),
-    );
-  // Keep an already-open question mounted if the task finishes mid-reply;
-  // fresh opens after Done go to the request page for its reason and Dismiss.
-  const canOpenInCard = (entry: (typeof waits)[number] | undefined) =>
-    canShowRequest(entry) && (task.state !== "done" || held?.id === entry?.id);
-  const completedAsk =
-    task.state === "done" &&
-    asking &&
-    held?.id === request.id &&
-    canShowRequest(request)
-      ? waitingAsk(asking, reader, clock, request, links.request)
-      : undefined;
-  const cardProjected = completedAsk
-    ? {
-        ...projected,
-        canAnswer: canAct,
-        scene: { ...projected.scene, ask: completedAsk },
-      }
-    : projected;
-  const cardRequest =
-    request &&
-    (closed ||
-      (canOpenInCard(request) && cardProjected.scene.ask?.id === request.id))
-      ? request
-      : undefined;
   const close = () => {
     setSheet(undefined);
     setView({ ...view, selection: undefined });
@@ -657,7 +625,7 @@ export function TaskLiveClient({
             : undefined
         }
         {...scene}
-        {...cardProjected}
+        {...projected}
         canAct={canAct}
         webBase={webBase}
         taskId={detail.task_id}
@@ -750,17 +718,11 @@ export function TaskLiveClient({
         }
         requestCard={{
           select: (id, show) => {
-            if (!canOpenInCard(waits.find((entry) => entry.id === id))) return;
             setChosen(id);
             if (show) setSheet(id);
           },
-          fallbackHref: (id) => {
-            const entry = waits.find((item) => item.id === id);
-            if (canOpenInCard(entry)) return undefined;
-            return links.route("request", entry?.key || id);
-          },
-          card: () => (cardRequest ? card("card") : undefined),
-          dock: phone && cardRequest ? card("dock") : undefined,
+          card: () => card("card"),
+          dock: phone && request ? card("dock") : undefined,
         }}
         outlineOrder={order}
         onOutlineOrderChange={(next) => {
@@ -803,7 +765,7 @@ export function TaskLiveClient({
         canDecideProposal={false}
         onAnswer={noop}
         onUndo={(pick) => {
-          const ask = cardProjected.scene.ask;
+          const ask = projected.scene.ask;
           if (ask?.id === pick.subject.requestId && answerRecord)
             void decision.onUndoAnswer(ask, answerRecord);
         }}

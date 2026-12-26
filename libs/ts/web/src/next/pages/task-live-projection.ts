@@ -230,7 +230,6 @@ function record(
         kind: "event",
         key: row.record.key ?? undefined,
         keyHref: row.record.key ? requestHref(row.record.key) : undefined,
-        requestId: row.record.id,
         ...actorOf(requester(row.record, agent)),
         title: requestWording(row.record),
         mark: isReview(row.record)

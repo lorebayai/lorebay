@@ -367,7 +367,6 @@ function StoryView({
             id: `request:${question.id}`,
             key: question.id,
             keyHref,
-            requestId: question.id,
             title: question.short,
             kind: "event",
             actor: question.asker,

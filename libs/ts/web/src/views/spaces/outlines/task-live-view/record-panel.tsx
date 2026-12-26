@@ -4,7 +4,7 @@ import { RecordList, RecordRow } from "@lorebay/ui/goal-live-road";
 import { fileAtVersion, fileDetail } from "./files-panel";
 import { isolateText, laneFor, laneLabel, type TaskLiveRecord } from "./model";
 import type { TaskPanelContext } from "./panel-context";
-import { PanelFrame, RecordRevision } from "./panel-frame";
+import { PageLink, PanelFrame, RecordRevision } from "./panel-frame";
 import { PersonLine } from "../goal-live-view/request-panel";
 import { TaskFileCover } from "./task-now";
 import css from "./task-panel.module.css";
@@ -18,9 +18,7 @@ export function SelectedRecordPanel({
 }) {
   const t = useTranslations();
   const { scene } = view;
-  const request = scene.requests.find(
-    ({ id }) => id === (record.requestId ?? record.id),
-  );
+  const request = scene.requests.find(({ id }) => id === record.id);
   const test = scene.tested.find(
     ({ id }) => id === (record.testId ?? record.id),
   );
@@ -197,20 +195,16 @@ export function SelectedRecordPanel({
         <RecordList>
           <RecordRow
             title={request.title}
-            line={
-              <PersonLine
-                name={request.answerer}
-                actor={view.actor(request.answerer)}
-              >
-                {" "}
-                · {request.age}
-              </PersonLine>
-            }
             onClick={() => {
               view.open({ kind: "request", id: request.id });
             }}
           />
         </RecordList>
+      )}
+      {record.keyHref && (
+        <PageLink href={record.keyHref} navigate={view.onNavigate}>
+          {t("web.outlines.menu.openRequest")}
+        </PageLink>
       )}
       <p className={css.muted}>
         <RecordRevision view={view} record={record} />

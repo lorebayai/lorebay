@@ -45,8 +45,6 @@ export interface TaskLiveRecord {
   key?: string;
   /** Where this record's key links, such as a request's page. */
   keyHref?: string;
-  /** The waiting request this record belongs to, when different from `id`. */
-  requestId?: string;
   /** The tested item this record represents, when different from `id`. */
   testId?: string;
   detail?: string;
@@ -307,8 +305,6 @@ export interface TaskLiveViewProps extends SceneNavigation {
   requestCard?: {
     /** `show` also opens the request's sheet on a phone. */
     select: (id: string, show?: boolean) => void;
-    /** Where to open a request this card cannot display, if known. */
-    fallbackHref?: (id: string) => string | undefined;
     card: (id: string) => ReactNode;
     dock: ReactNode;
   };

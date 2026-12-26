@@ -665,7 +665,7 @@ export function requester(
   return name ? { name, harness: asker?.vendor?.name } : agent;
 }
 
-export function waitingAsk(
+function waitingAsk(
   task: TaskDetail,
   reader: string | undefined,
   clock: TaskClock,
