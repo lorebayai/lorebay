@@ -6,6 +6,7 @@ use std::slice::from_ref;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::task::yield_now;
+use tokio::time::timeout;
 
 use anyhow::{Result, anyhow};
 use chrono::{DateTime, TimeDelta, Timelike, Utc};
@@ -4691,7 +4692,7 @@ async fn feed_spend(f: &Fixture, state: &LibraryState, goal: &str, amount: f64) 
 }
 
 async fn index_spend_feed(f: &Fixture, record_id: Uuid) {
-    let events = tokio::time::timeout(WAIT, async {
+    let result = timeout(WAIT, async {
         loop {
             let events = read_events(&f.database, Position::START, 1_000)
                 .await
@@ -4706,10 +4707,12 @@ async fn index_spend_feed(f: &Fixture, record_id: Uuid) {
             yield_now().await;
         }
     })
-    .await
-    .unwrap_or_else(|_| {
-        panic!("timed out waiting for spend feed event with report_id or round_id {record_id}")
-    });
+    .await;
+    assert!(
+        result.is_ok(),
+        "timed out waiting for spend feed event with report_id or round_id {record_id}"
+    );
+    let events = result.unwrap();
     let consumer = change_index_consumer(Arc::new(Hints::default()), []);
     apply_batch(&f.runtime, consumer.after_commit().unwrap(), &events)
         .await
