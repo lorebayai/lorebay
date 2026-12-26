@@ -16,7 +16,11 @@ import type { WebMessageKey } from "../../../messages";
 import { routePath } from "../../routes";
 import { call, WebApiError } from "../../server/caller";
 import { readDiscovery, readReleasedSurfaces } from "../../server/discovery";
-import { freshChallengeCookie } from "../../server/fresh-challenge";
+import {
+  clearPasswordResume,
+  freshChallengeCookie,
+  passwordResumeCookie,
+} from "../../server/fresh-challenge";
 import { gate } from "../../server/gate";
 import { requireViewer } from "../../server/session";
 import type { ActionResult } from "../../shell/action-result";
@@ -172,6 +176,7 @@ export async function updateProfileAction(
     async () => {
       const viewer = await requireViewer(returnPath);
       if (viewer.userId !== viewerId) {
+        refusalKey = "web.account.profile.saved.viewerChanged";
         throw new WebApiError(
           409,
           "viewer.changed",
@@ -366,6 +371,7 @@ export async function changePasswordAction(raw: {
     > => {
       const viewer = await requireViewer(returnPath);
       if (viewer.userId !== viewerId) {
+        refusalKey = "web.account.profile.saved.viewerChanged";
         throw new WebApiError(
           409,
           "viewer.changed",
@@ -418,7 +424,15 @@ export async function changePasswordAction(raw: {
     },
   );
 
+  const store = await cookies();
   if (!result.ok) {
+    if (
+      result.code !== "validation.failed" &&
+      result.code !== "password.unchanged" &&
+      result.code !== "unavailable"
+    ) {
+      store.set(clearPasswordResume());
+    }
     return {
       ok: false,
       code: result.code,
@@ -426,9 +440,13 @@ export async function changePasswordAction(raw: {
       messageKey: result.messageKey ?? refusalKey,
     };
   }
-  if ("done" in result.value) return { ok: true, value: result.value.done };
+  if ("done" in result.value) {
+    store.set(clearPasswordResume());
+    return { ok: true, value: result.value.done };
+  }
   const challenge = freshChallengeCookie(result.value.refused);
-  if (challenge) (await cookies()).set(challenge);
+  if (challenge) store.set(challenge);
+  store.set(passwordResumeCookie(viewerId, idempotencyKey));
   return {
     ok: false,
     code: "session.fresh_sign_in_required",

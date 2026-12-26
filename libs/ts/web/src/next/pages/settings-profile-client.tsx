@@ -111,20 +111,19 @@ export function SettingsProfileClient({
   const refresh = useAppRefresh();
   const [account, setAccount] = useState(initialAccount);
   const [prevInitial, setPrevInitial] = useState(initialAccount);
-  if (prevInitial !== initialAccount) {
-    setPrevInitial(initialAccount);
-    setAccount(initialAccount);
-  }
   const [emailChange, setEmailChange] = useState(initialEmailChange);
   const [prevInitialEmail, setPrevInitialEmail] = useState({
     viewerId,
     change: initialEmailChange,
   });
   if (
+    prevInitial !== initialAccount ||
     prevInitialEmail.viewerId !== viewerId ||
     prevInitialEmail.change !== initialEmailChange
   ) {
     const sameViewer = prevInitialEmail.viewerId === viewerId;
+    setPrevInitial(initialAccount);
+    setAccount(initialAccount);
     setPrevInitialEmail({ viewerId, change: initialEmailChange });
     setEmailChange((current) =>
       sameViewer

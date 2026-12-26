@@ -1,6 +1,7 @@
 import { presetSignInProvider } from "@lorebay/ui/oauth-buttons";
 import { formats } from "@lorebay/ui/format";
 import { host } from "@host";
+import { cookies } from "next/headers";
 import { getLocale, getTranslations } from "next-intl/server";
 import type { Translate } from "@lorebay/ui/messages";
 import { pageTitleMetadata } from "../page-metadata";
@@ -10,6 +11,7 @@ import { isReleased } from "../../capabilities";
 import { requestAddress } from "../../server/address";
 import { readDiscovery, readReleasedSurfaces } from "../../server/discovery";
 import { readFrameTimeZone } from "../../server/frame";
+import { readPasswordResume } from "../../server/fresh-challenge";
 import { gate } from "../../server/gate";
 import { pageNamespace } from "../../server/namespace";
 import { requireViewer } from "../../server/session";
@@ -20,7 +22,6 @@ import type {
   BrowserSession,
   SecurityMethod,
 } from "../../views/account/accounts/sign-in-and-security/security-model";
-import { passwordRule as defaultPasswordRule } from "../../views/account/accounts/sign-up/account-validation";
 import { DrawnNamespace } from "../layouts/current-namespace";
 import { withAreas } from "../messages";
 import LinkNoticePage from "./link-notice";
@@ -256,7 +257,11 @@ async function SettingsSecurityPage() {
   const { viewerId, namespaceId, discovery, devices, signInMethods, timeZone } =
     result.value;
   const { supported, state } = result.value.twoStep;
-  const [locale, t] = await Promise.all([getLocale(), getTranslations()]);
+  const [locale, t, cookieStore] = await Promise.all([
+    getLocale(),
+    getTranslations(),
+    cookies(),
+  ]);
   const sessionMode = discovery.capabilities.flow_modes.session_token;
   const passwordChangeEnabled =
     discovery.capabilities.account.includes("password") &&
@@ -264,7 +269,22 @@ async function SettingsSecurityPage() {
   const passwordRule =
     sessionMode === "hosted"
       ? host.passwordRule?.sentence
-      : defaultPasswordRule;
+      : t("web.account.security.password.rule");
+  const resumeParam = new URL(address, host.bases.web).searchParams.get(
+    "resume",
+  );
+  const heldResume = readPasswordResume(
+    Object.fromEntries(
+      cookieStore.getAll().map(({ name, value }) => [name, value]),
+    ),
+  );
+  const resumePasswordKey =
+    resumeParam !== null &&
+    heldResume !== undefined &&
+    heldResume.key === resumeParam &&
+    heldResume.viewerId === viewerId
+      ? heldResume.key
+      : undefined;
   const methods = mapSignInMethods(
     locale,
     signInMethods,
@@ -288,6 +308,7 @@ async function SettingsSecurityPage() {
         supportsSecondStep={supported}
         passwordChangeEnabled={passwordChangeEnabled}
         passwordRule={passwordRule}
+        resumePasswordKey={resumePasswordKey}
         authenticator={
           state?.onSince
             ? {

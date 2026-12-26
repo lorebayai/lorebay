@@ -19,7 +19,10 @@ import type {
 } from "../../server/auth";
 import { call, WebApiError } from "../../server/caller";
 import { startDevice } from "../../server/device";
-import { clearFreshChallenge } from "../../server/fresh-challenge";
+import {
+  clearFreshChallenge,
+  readPasswordResume,
+} from "../../server/fresh-challenge";
 import { gate, withEndedNotice } from "../../server/gate";
 import { forgetRecovery } from "../../server/held-recovery";
 import { safeNext } from "../../server/safe-next";
@@ -170,12 +173,23 @@ export async function signedInAddress(
   // A reset sets its password first; saving it then asks for a missing username.
   const reset = webAddress(host.bases, routePath("new_password"));
   if (target.pathname === reset.pathname) return target;
-  const held = new Map(Object.entries(await readCookies()));
+  const heldCookies = await readCookies();
+  const held = new Map(Object.entries(heldCookies));
   for (const { name, value } of written) held.set(name, value);
   const session = await host.session.read(
     Object.fromEntries([...held].filter(([, value]) => value !== "")),
   );
   if (session.kind !== "signed_in") return target;
+  const passwordResume = readPasswordResume(heldCookies);
+  if (
+    passwordResume &&
+    passwordResume.viewerId !== session.userId &&
+    target.pathname ===
+      webAddress(host.bases, routePath("settings_security")).pathname &&
+    target.searchParams.has("resume")
+  ) {
+    target.searchParams.delete("resume");
+  }
   try {
     const profile = await call(getProfile, {}, { token: session.accessToken });
     if (profile.username_confirmed) return afterAuthAddress(target);

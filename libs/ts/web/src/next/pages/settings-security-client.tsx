@@ -38,6 +38,7 @@ export function SettingsSecurityClient({
   supportsSecondStep,
   passwordChangeEnabled,
   passwordRule,
+  resumePasswordKey,
   authenticator,
   requiredBy,
   codeRule,
@@ -49,6 +50,7 @@ export function SettingsSecurityClient({
   supportsSecondStep: boolean;
   passwordChangeEnabled: boolean;
   passwordRule?: string;
+  resumePasswordKey?: string;
   authenticator?: SecurityViewProps["authenticator"];
   requiredBy?: string;
   codeRule?: string;
@@ -66,7 +68,7 @@ export function SettingsSecurityClient({
   const [feedback, setFeedback] = useState<string>();
   const pendingRetry = useRef<{ target: string; key: string } | null>(null);
   const passwordKeyRef = useRef<string | null>(null);
-  const resumedAttemptRef = useRef(false);
+  const resumedKeyRef = useRef<string | null>(null);
   const uncertainPasswordRef = useRef<{ password: string; key: string } | null>(
     null,
   );
@@ -87,14 +89,14 @@ export function SettingsSecurityClient({
   });
 
   useEffect(() => {
-    if (resumedRef.current || !passwordChangeEnabled) return;
+    if (resumedRef.current) return;
     resumedRef.current = true;
     const resumeKey = new URL(window.location.href).searchParams.get("resume");
-    if (!resumeKey) return;
-    stripResumeParam();
-    if (!uuidV7Pattern.test(resumeKey)) return;
-    passwordKeyRef.current = resumeKey;
-    resumedAttemptRef.current = true;
+    if (resumeKey !== null) stripResumeParam();
+    if (!passwordChangeEnabled || !resumePasswordKey) return;
+    if (!uuidV7Pattern.test(resumePasswordKey)) return;
+    passwordKeyRef.current = resumePasswordKey;
+    resumedKeyRef.current = resumePasswordKey;
     let active = true;
     queueMicrotask(() => {
       if (!active) return;
@@ -107,13 +109,13 @@ export function SettingsSecurityClient({
     return () => {
       active = false;
     };
-  }, [passwordChangeEnabled, passwordIsNew, passwordRule]);
+  }, [passwordChangeEnabled, passwordIsNew, passwordRule, resumePasswordKey]);
 
   const closeDialog = () => {
     if (submittingRef.current || secondStep.busy()) return;
     pendingRetry.current = null;
     passwordKeyRef.current = null;
-    resumedAttemptRef.current = false;
+    resumedKeyRef.current = null;
     uncertainPasswordRef.current = null;
     setDialog(undefined);
     secondStep.closed();
@@ -122,7 +124,7 @@ export function SettingsSecurityClient({
   const openChange = (change: SecurityChange) => {
     pendingRetry.current = null;
     passwordKeyRef.current = null;
-    resumedAttemptRef.current = false;
+    resumedKeyRef.current = null;
     uncertainPasswordRef.current = null;
     setFeedback(undefined);
     if (
@@ -148,16 +150,20 @@ export function SettingsSecurityClient({
     if (submittingRef.current || !passwordChangeEnabled) return;
     const isNew = dialog?.kind === "password" ? dialog.isNew : false;
     const uncertain = uncertainPasswordRef.current;
-    const idempotencyKey =
-      uncertain !== null
-        ? uncertain.password === password
-          ? uncertain.key
-          : newIdempotencyKey()
-        : (passwordKeyRef.current ?? newIdempotencyKey());
-    if (uncertain !== null && uncertain.password !== password) {
+    const editedAfterUncertain =
+      uncertain !== null && uncertain.password !== password;
+    if (editedAfterUncertain) {
       uncertainPasswordRef.current = null;
       passwordKeyRef.current = null;
+      resumedKeyRef.current = null;
     }
+    const idempotencyKey =
+      uncertain !== null && !editedAfterUncertain
+        ? uncertain.key
+        : (passwordKeyRef.current ?? newIdempotencyKey());
+    const isResumedKey =
+      resumedKeyRef.current !== null &&
+      idempotencyKey === resumedKeyRef.current;
     submittingRef.current = true;
     setDialog((current) =>
       current?.kind === "password"
@@ -176,7 +182,7 @@ export function SettingsSecurityClient({
         if (result.ok) {
           pendingRetry.current = null;
           passwordKeyRef.current = null;
-          resumedAttemptRef.current = false;
+          resumedKeyRef.current = null;
           uncertainPasswordRef.current = null;
           setDialog(undefined);
           setBrowsers((items) => items.filter((item) => item.current));
@@ -196,14 +202,14 @@ export function SettingsSecurityClient({
           result.held
         ) {
           uncertainPasswordRef.current = null;
-          if (!resumedAttemptRef.current) {
+          if (!isResumedKey) {
             window.location.assign(
               freshSignInUrl(webBase, { resumeKey: result.held.key }),
             );
             return;
           }
           passwordKeyRef.current = null;
-          resumedAttemptRef.current = false;
+          resumedKeyRef.current = null;
           setDialog((current) =>
             current?.kind === "password"
               ? {
@@ -228,7 +234,7 @@ export function SettingsSecurityClient({
           passwordKeyRef.current = idempotencyKey;
         } else {
           passwordKeyRef.current = null;
-          resumedAttemptRef.current = false;
+          resumedKeyRef.current = null;
           uncertainPasswordRef.current = null;
         }
         setDialog((current) =>

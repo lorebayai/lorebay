@@ -150,7 +150,8 @@
       "changedDone": "Password changed. Other browsers are signed out.",
       "failed": "We couldn’t change your password. Try again.",
       "checkInput": "Check your password and try again.",
-      "unavailable": "Password changes aren’t available on this web host."
+      "unavailable": "Password changes aren’t available on this web host.",
+      "rule": "Use at least 12 characters."
     },
     "fresh": {
       "title": "Sign in again",
@@ -325,7 +326,8 @@
       "email": "Saved.",
       "emailLinksSent": "{count, plural, one {Confirmation link sent.} other {Confirmation links sent.}}",
       "failed": "We couldn’t save your profile. Try again.",
-      "emailUnavailable": "Email changes aren’t available on this server."
+      "emailUnavailable": "Email changes aren’t available on this server.",
+      "viewerChanged": "Your signed-in account changed. Reload the page to continue."
     },
     "zoneOffer": {
       "title": "Update your time zone?",
