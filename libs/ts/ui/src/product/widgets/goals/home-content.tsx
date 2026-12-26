@@ -1,4 +1,5 @@
 import { useTranslations } from "#translator";
+import { useFormats } from "@lorebay/ui/format";
 import { Avatar, AvatarFallback } from "@lorebay/ui/avatar";
 import { CheckPipsTrack, type CheckPipState } from "@lorebay/ui/check-pips";
 import { CopyButton } from "@lorebay/ui/copy-button";
@@ -153,6 +154,7 @@ export function HomeGoals({
   variant?: "check-progress";
 }) {
   const t = useTranslations();
+  const format = useFormats();
   const words = healthWords(t);
   if (!goals.length)
     return (
@@ -174,18 +176,19 @@ export function HomeGoals({
       data-variant={variant}
     >
       {visibleGoals.map((goal) => {
-        const word = words[goal.state] ?? words.on;
+        const word = words[goal.state] ?? words.on ?? goal.state;
         const href = `${spaces.find(({ id }) => id === goal.space)?.href ?? "/spaces"}/goals/${goal.key}`;
         const states = checkStates(goal);
         const passed = states.filter((state) => state === "passed").length;
-        const checksLabel = states
-          .map((state, index) =>
+        const checksLabel = format.list(
+          states.map((state, index) =>
             t("ui.homeWidgets.homeGoals.checkState", {
               number: index + 1,
               state: pipWord(t, state),
             }),
-          )
-          .join("; ");
+          ),
+          "comma",
+        );
         const pending = requests.find(
           ({ target }) => target.objectKey === goal.key,
         );
@@ -214,14 +217,7 @@ export function HomeGoals({
                 {variant !== "check-progress" && (
                   <DateLeft due={goal.due} day={day} />
                 )}
-                {detail && goal.reason && (
-                  <span dir="auto">
-                    {goal.reason.replace(
-                      /\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{1,2})\b/gu,
-                      "$1\u00A0$2",
-                    )}
-                  </span>
-                )}
+                {detail && goal.reason && <span dir="auto">{goal.reason}</span>}
               </span>
             </span>
             {(states.length > 0 || weeks?.length) && (
@@ -270,7 +266,7 @@ export function HomeGoals({
                     className={css.goalHistory}
                     role="img"
                     aria-label={t("ui.homeWidgets.homeGoals.goalHealthByWeek", {
-                      history: historyWords.join(". "),
+                      history: format.list(historyWords, "comma"),
                     })}
                   >
                     {weeks.map(({ id, health }) => (
@@ -295,7 +291,12 @@ export function HomeGoals({
             onClick={() => {
               onOpen(
                 goal.name,
-                [word, goal.reason].filter(Boolean).join(" · "),
+                goal.reason
+                  ? t("ui.homeWidgets.homeGoals.openSummary", {
+                      state: word,
+                      reason: goal.reason,
+                    })
+                  : word,
                 href,
               );
             }}
@@ -306,7 +307,7 @@ export function HomeGoals({
           <div className={css.goalRow}>{body}</div>
         );
         return (
-          <li key={goal.key}>
+          <li key={goal.key} data-goal-key={goal.key}>
             {historyWords && onOpen ? (
               <Tooltip>
                 {control}

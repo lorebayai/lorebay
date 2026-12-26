@@ -482,12 +482,12 @@ export function useBoardWidgets(
       "at-work-now": definition(
         "At work now",
         Activity,
-        (_, { frameProps }) => (
+        (item, { frameProps }) => (
           <AtWorkNow
             {...storyAtWorkNowInput}
             {...frameProps}
-            scopeIds={opsScope}
-            seeAll={{ href: `${opsRoot}/tasks` }}
+            scopeIds={home ? item.scope : opsScope}
+            seeAll={{ href: `${prefix}/tasks` }}
           />
         ),
       ),

@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { Calendar, History } from "lucide-react";
+import { Activity, Calendar, History } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import {
   WidgetGrid,
@@ -30,8 +30,6 @@ import {
   storyThisWeekHome,
   storyThisWeekInOps,
 } from "../widgets/this-week/this-week.fixtures";
-import { Deadlines } from "../widgets/deadlines";
-import { storyDeadlinesInput } from "../widgets/deadlines/deadlines.fixtures";
 import styles from "./widget-frame.stories.module.css";
 
 const meta = {
@@ -219,10 +217,12 @@ function HomeBoard() {
 
 export const HomeMenu: Story = {
   render: () => <HomeBoard />,
-  play: async ({ canvas, userEvent }) => {
-    await userEvent.click(
-      canvas.getByRole("button", { name: "Since you looked options" }),
+  play: async ({ canvasElement, userEvent }) => {
+    const trigger = canvasElement.querySelector<HTMLElement>(
+      '[data-grid-item="changes"] [aria-haspopup]',
     );
+    if (!trigger) throw new Error("Expected widget options trigger");
+    await userEvent.click(trigger);
   },
 };
 
@@ -245,21 +245,21 @@ function WidgetToast({
 }
 
 const overview: WidgetGridValue = {
-  items: [{ key: "deadlines", id: "deadlines", size: "S" }],
+  items: [{ key: "agents", id: "at-work-now", size: "S" }],
 };
 
 function OpsBoard() {
   const [addedToHome, setAddedToHome] = useState(false);
   const [toaster] = useState(createToaster);
   const widgets = {
-    deadlines: {
-      title: "Deadlines",
-      icon: Calendar,
+    "at-work-now": {
+      title: "At work now",
+      icon: Activity,
       menu: () => ({
         onAddToHome: () => {
           setAddedToHome(true);
           toaster.dismiss();
-          toaster("Added Deadlines to your Home", {
+          toaster("Added At work now to your Home", {
             duration: 10000,
             action: {
               label: "Undo",
@@ -271,10 +271,10 @@ function OpsBoard() {
         },
       }),
       render: (_item, { frameProps }) => (
-        <Deadlines
+        <AtWorkNow
           {...frameProps}
-          {...storyDeadlinesInput}
-          seeAll={{ href: "/spaces/research/goals?view=timeline" }}
+          {...atWork}
+          seeAll={{ href: "/spaces/research/tasks" }}
         />
       ),
     },
@@ -293,7 +293,7 @@ function OpsBoard() {
         widgets={widgets}
       />
       <VisuallyHidden role="status">
-        {addedToHome ? "Deadlines is on your Home" : ""}
+        {addedToHome ? "At work now is on your Home" : ""}
       </VisuallyHidden>
       <WidgetToast toaster={toaster} />
     </>
@@ -302,10 +302,12 @@ function OpsBoard() {
 
 export const SpaceMenu: Story = {
   render: () => <OpsBoard />,
-  play: async ({ canvas, userEvent }) => {
-    await userEvent.click(
-      canvas.getByRole("button", { name: "Deadlines options" }),
+  play: async ({ canvasElement, userEvent }) => {
+    const trigger = canvasElement.querySelector<HTMLElement>(
+      '[data-grid-item="agents"] [aria-haspopup]',
     );
+    if (!trigger) throw new Error("Expected widget options trigger");
+    await userEvent.click(trigger);
   },
 };
 

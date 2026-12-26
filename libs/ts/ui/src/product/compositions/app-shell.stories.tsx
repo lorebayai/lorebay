@@ -113,19 +113,21 @@ const person = {
 };
 // Goals has no linked-row prop yet, so the story marks the row the link names.
 function MarkLinkedGoal({
-  name,
+  goalKey,
   children,
 }: {
-  name?: string;
+  goalKey?: string;
   children: ReactNode;
 }) {
   const root = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    const rows = [...(root.current?.querySelectorAll("li") ?? [])];
-    const linked = name
-      ? rows.find((row) => row.textContent.includes(name))
-      : undefined;
-    for (const row of rows) row.toggleAttribute("data-linked", row === linked);
+    const rows = [
+      ...(root.current?.querySelectorAll<HTMLElement>("li[data-goal-key]") ??
+        []),
+    ];
+    for (const row of rows) {
+      row.toggleAttribute("data-linked", row.dataset.goalKey === goalKey);
+    }
   });
   return (
     <div ref={root} className={styles.linkedGoal}>
@@ -268,6 +270,7 @@ function ShellSpecimen({
       owner: goal.owner,
       passed: goal.passed,
       total: goal.total,
+      checks: "checks" in goal ? goal.checks : undefined,
       reason: "reason" in goal ? goal.reason : undefined,
     }));
   const requests = ["r1", "r2", "r3"].flatMap((id) =>
@@ -494,7 +497,9 @@ function ShellSpecimen({
             {goalCount} {goalCount === 1 ? "goal" : "goals"} in{" "}
             {currentSpace.name}
           </Header>
-          <MarkLinkedGoal name={route.goal}>
+          <MarkLinkedGoal
+            goalKey={sampleGoals.find(({ name }) => name === route.goal)?.key}
+          >
             <HomeGoals
               variant="check-progress"
               detail
@@ -761,12 +766,12 @@ export const InboxRoute: Story = { args: { initial: { area: "inbox" } } };
 export const Feed: Story = { args: { initial: { area: "feed" } } };
 export const Me: Story = { args: { initial: { area: "me" } } };
 export const NamespaceMenu: Story = {
-  play: async ({ canvas, userEvent }) => {
-    await userEvent.click(
-      canvas.getByRole("button", {
-        name: `${world.org.initial} ${world.org.name} menu`,
-      }),
+  play: async ({ canvasElement, userEvent }) => {
+    const trigger = canvasElement.querySelector<HTMLElement>(
+      "[data-namespace-menu-trigger]",
     );
+    if (!trigger) throw new Error("Expected namespace menu trigger");
+    await userEvent.click(trigger);
   },
 };
 export const Account: Story = { args: { opening: "account" } };
