@@ -12,6 +12,7 @@ use super::{SearchError, SearchGroup, SearchHit, SearchKind, SearchResults, Sear
 use crate::domain::key::{ItemRef, KeyKind, format_key};
 use crate::domain::live::{ReadRecord, readable_records};
 use crate::domain::person_requests::request_in_space;
+use crate::domain::request_reads::conceals_request_details;
 use crate::domain::spaces::person_for;
 use crate::domain::stored::require_stored_id;
 use crate::domain::{
@@ -258,6 +259,11 @@ impl<'a> Search<'a> {
         let Some(kind) = letters.next().and_then(SearchKind::from_letter) else {
             return Ok(());
         };
+        if kind == SearchKind::Request
+            && conceals_request_details(self.state, self.handle.transaction(), self.caller).await?
+        {
+            return Ok(());
+        }
         let rest = letters.as_str();
         let digits = rest.strip_prefix(' ').unwrap_or(rest);
         if !digits.bytes().all(|byte| byte.is_ascii_digit()) {

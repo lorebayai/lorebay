@@ -1349,7 +1349,7 @@ async fn already_answered_still_runs_quote_and_relay_gate() {
         assert_refused(
             res,
             "request.relay_not_allowed",
-            "G-1 isn't confirmed yet. RelayBot posts in a shared channel",
+            "Decide in Lorebay; this sign-in cannot relay.",
         );
     })
     .await;

@@ -649,7 +649,7 @@ pub(crate) async fn space_task_destination(
     space_record_destination(transaction, web_base, tenant_id, space_id, ("tasks", &key)).await
 }
 
-async fn space_record_destination(
+pub(super) async fn space_record_destination(
     transaction: &DatabaseTransaction,
     web_base: &str,
     tenant_id: &str,

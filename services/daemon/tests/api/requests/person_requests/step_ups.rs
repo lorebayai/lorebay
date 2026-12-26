@@ -13,6 +13,7 @@ use crate::helpers::{
 };
 use crate::tasks::helpers as tasks;
 
+use super::arrivals::connect_shared_agent;
 use super::helpers::*;
 use super::knowledge_proposals::authorize_claude_agent;
 
@@ -106,6 +107,48 @@ async fn propose_rule_via_mcp(team: &RuleTeam, title: &str) -> Value {
         }),
     )
     .await
+}
+
+#[tokio::test]
+async fn shared_channel_rule_approval_conceals_entry_with_step_up_on_or_off() {
+    for mode in [RuleMode::Off, RuleMode::StepUp] {
+        let team = RuleTeam::start(mode).await;
+        let pending = propose_rule_via_mcp(&team, "Private guide").await;
+        let shared = connect_shared_agent(&team.server, &team.sam).await;
+        let proposal = &pending["proposals"][0];
+        let args = json!({
+            "proposal_id":proposal["id"], "hash":proposal["hash"], "quote":"Approve"
+        });
+        let error = call_error(&team.server, &shared, "approve_knowledge", args).await;
+        assert_eq!(error["code"], "request.relay_not_allowed");
+        super::arrivals::assert_shared_decision_link(
+            &team.server,
+            &error,
+            pending["id"].as_str().unwrap(),
+        );
+        let error = assert_problem(
+            request(
+                &team.server,
+                &shared,
+                Method::POST,
+                &approve_path(proposal["id"].as_str().unwrap()),
+                json!({"hash":proposal["hash"], "quote":"Approve"}),
+            )
+            .await,
+            StatusCode::FORBIDDEN,
+            "request.relay_not_allowed",
+        )
+        .await;
+        super::arrivals::assert_shared_decision_link(
+            &team.server,
+            &error,
+            pending["id"].as_str().unwrap(),
+        );
+        let current = read(&team.server, &team.sam, pending["id"].as_str().unwrap()).await;
+        assert_eq!(current["status"], "pending");
+        assert!(current["resolution"].is_null());
+        team.server.stop().await;
+    }
 }
 
 async fn propose_two_rules(team: &RuleTeam) -> Value {
