@@ -135,6 +135,8 @@ export type AuthRefusal = {
   field?: string;
   suggestion?: string;
   retryAt?: string;
+  /** The matched sign-in attempt's return path, when the adapter matched one. */
+  next?: string;
   changes?: CookieChanges;
 };
 

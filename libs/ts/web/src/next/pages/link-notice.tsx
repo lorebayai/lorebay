@@ -13,7 +13,7 @@ import {
   redirectWithPageQuery,
   readPageRoutes,
 } from "../../server/page-routes";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 
 import { getLink } from "../../api/keys";
 import { isReleased } from "../../capabilities";
@@ -34,6 +34,7 @@ import {
   routePath,
   type RouteId,
 } from "../../routes";
+import { withPageQuery } from "../../routes/web-address";
 import { requestAddress, webAddress } from "../../server/address";
 import { call, WebApiError } from "../../server/caller";
 import { readReleasedSurfaces } from "../../server/discovery";
@@ -339,7 +340,7 @@ function requestLinkDestination(
     space?: { slug: string } | null;
   },
   query: URLSearchParams,
-): URL {
+): string {
   const scope = link.space && {
     namespace: link.namespace.slug,
     space: link.space.slug,
@@ -355,16 +356,12 @@ function requestLinkDestination(
     target.searchParams.set("namespace", link.namespace.id);
     target.searchParams.set("request", link.id);
   }
-  const copied = new URLSearchParams(query);
-  copied.delete("resume");
-  if (scope) {
-    copied.delete("namespace");
-    copied.delete("request");
-  }
-  for (const [name, value] of copied) {
-    if (!target.searchParams.has(name)) target.searchParams.append(name, value);
-  }
-  return target;
+  return withPageQuery(
+    host.bases.web,
+    target.href,
+    query,
+    scope ? ["namespace", "request", "resume"] : ["resume"],
+  );
 }
 
 async function normalRequestHref(
@@ -374,7 +371,7 @@ async function normalRequestHref(
   const namespace = await pageNamespace();
   const link = await call(getLink, { namespace: namespace.slug, token });
   if (link.kind !== "request") return undefined;
-  return requestLinkDestination(link, query).href;
+  return requestLinkDestination(link, query);
 }
 
 async function shortNotice(
@@ -400,13 +397,7 @@ async function shortNotice(
   };
   // A person decides a request on a page, never from a notice.
   if (link.kind === "request") {
-    const target = requestLinkDestination(link, query);
-    redirectWithPageQuery(
-      host.bases.web,
-      target.href,
-      query,
-      scope ? ["namespace", "request", "resume"] : ["resume"],
-    );
+    redirect(requestLinkDestination(link, query));
   }
   if (!scope) notFound();
   if (link.kind === "space") {
@@ -703,7 +694,7 @@ export default async function LinkNoticePage() {
           }
           throw error;
         }
-        if (ruleStepUp && (resumed || ruleStepUp.changes.length > 0)) {
+        if (ruleStepUp && ruleStepUp.changes.length > 0) {
           const isOpenStepUp =
             ruleStepUp.status === "pending" &&
             ruleStepUp.changes.some((item) => item.kind === "open");

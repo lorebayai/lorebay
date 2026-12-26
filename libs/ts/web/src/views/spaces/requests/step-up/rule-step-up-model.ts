@@ -101,6 +101,8 @@ export type RuleStepUpSignInNotice =
   | "other_account"
   | "cant_approve"
   | "check_request"
+  | "check_request_expired"
+  | "other_account_sent"
   | "missing";
 
 export type RuleStepUpCardState = {

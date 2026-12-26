@@ -240,6 +240,13 @@ Stories in Storybook
 
 Where the person comes back signed in as an account that cannot open the
 request, the unknown-address focused page shows its normal title and adds one
-sentence in its lead slot for a matching unsent wrong-account return (or the
-check-request sentence if the call was already sent). Nothing about the
+sentence in its lead slot for a matching unsent wrong-account return (or asks
+them to check the request if the call was already sent). Nothing about the
 request is revealed.
+
+Stories in Storybook
+
+- Decision link as another account
+- Decision link as another account on a phone
+- Decision link as another account after send
+- Decision link as another account after send on a phone

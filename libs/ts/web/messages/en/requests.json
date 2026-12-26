@@ -121,7 +121,9 @@
     "signInTooLong": "That sign-in took too long, so nothing was recorded.",
     "signInOtherAccount": "You signed in as someone else, so nothing was recorded.",
     "signInCantApprove": "This change can’t be approved this way: {brand} couldn’t confirm that your sign-in was new. Nothing was recorded. You can still decline it.",
-    "signInCheckRequest": "That sign-in took too long. Check this request for your approval.",
+    "signInCheckRequest": "Check this request to see if your approval was recorded.",
+    "signInCheckRequestExpired": "That sign-in took too long. Check this request for your approval.",
+    "signInOtherAccountSent": "You signed in as someone else. Check this request for your approval.",
     "signInMissing": "Couldn’t confirm that sign-in here. Check this request first.",
     "approveUnknown": "{brand} didn’t get an answer. Try again to check if it was recorded."
   }

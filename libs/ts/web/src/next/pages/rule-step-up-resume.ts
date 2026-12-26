@@ -101,16 +101,3 @@ export function takeRuleStepUpResumes(
   });
   return taken;
 }
-
-/** Removes the approvals this tab holds for one link token, and answers them. */
-export function takeRuleStepUpResumesByToken(
-  token: string,
-): RuleStepUpResumeEntry[] {
-  const taken: RuleStepUpResumeEntry[] = [];
-  clearResumesWhere((raw) => {
-    if (!isHeldApproval(raw) || raw.token !== token) return false;
-    taken.push(raw);
-    return true;
-  });
-  return taken;
-}

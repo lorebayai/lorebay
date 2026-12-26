@@ -33,6 +33,7 @@ import { RuleStepUpView } from "../../views/spaces/requests/step-up/rule-step-up
 import {
   approveRuleAction,
   declineRuleAction,
+  rereadRuleStepUpAction,
   type RuleStepUpActionOutcome,
 } from "../actions/request-step-up";
 import { networkResult } from "./network-result";
@@ -54,17 +55,6 @@ function scopeOf(model: RuleStepUpModel): RuleStepUpScope {
   };
 }
 
-function stripSignInParam() {
-  const url = new URL(window.location.href);
-  if (!url.searchParams.has("sign_in")) return;
-  url.searchParams.delete("sign_in");
-  window.history.replaceState(
-    null,
-    "",
-    `${url.pathname}${url.search}${url.hash}`,
-  );
-}
-
 export function RequestStepUpClient({
   initial,
   webBase,
@@ -79,6 +69,7 @@ export function RequestStepUpClient({
   const t = useTranslations();
   const phone = usePhone();
   const [model, setModel] = useState<RuleStepUpModel>(initial);
+  const [ready, setReady] = useState(!normalHref);
   const [notFound, setNotFound] = useState(false);
   const [offline, setOffline] = useState(false);
   const [refreshFailed, setRefreshFailed] = useState(false);
@@ -219,6 +210,25 @@ export function RequestStepUpClient({
       retry.viewerId === viewerId &&
       matchesRuleStepUpScope(retry, scope)
     ) {
+      if (Date.now() - retry.made >= resumeMaxAgeMs) {
+        heldRetries.current.delete(change.id);
+        dropResume(retry.key);
+        stripResumeParam();
+        updateCard(change.id, () => initialCardState);
+        setSignInNotice(retry.sent ? "check_request_expired" : "too_long");
+        void rereadRuleStepUpAction({
+          token: modelRef.current.token,
+          shown: [...retry.shown],
+        }).then((reread) => {
+          if (!reread.ok) return;
+          if (!reread.value) {
+            setNotFound(true);
+            return;
+          }
+          applyReread(reread.value, change.id);
+        });
+        return;
+      }
       setSignInNotice(undefined);
       updateCard(change.id, (state) => ({
         ...state,
@@ -500,35 +510,23 @@ export function RequestStepUpClient({
         .filter((item) => item.kind === "decided")
         .map((item) => item.id),
     );
-    const callbackOutcome = params.get("sign_in");
-    if (callbackOutcome !== null) {
-      stripSignInParam();
-      const left = takeRuleStepUpResumes(scope);
-      if (callbackOutcome === "cant_approve") {
-        setSignInNotice("cant_approve");
-      } else if (callbackOutcome === "unfinished") {
-        setSignInNotice(
-          left.some((entry) => entry.sent && open.has(entry.proposal))
-            ? "check_request"
-            : "unfinished",
-        );
-      }
-      pruneResumes();
-      return;
-    }
-
     const key = params.get("resume");
     if (key === null) {
       const left = takeRuleStepUpResumes(scope).filter((entry) =>
         open.has(entry.proposal),
       );
       if (left.some((entry) => entry.sent)) {
-        setSignInNotice("check_request");
-      } else if (
-        left.some((entry) => Date.now() - entry.made < resumeMaxAgeMs)
-      ) {
+        setSignInNotice(
+          left.some(
+            (entry) => entry.sent && Date.now() - entry.made >= resumeMaxAgeMs,
+          )
+            ? "check_request_expired"
+            : "check_request",
+        );
+      } else if (left.length > 0) {
         setSignInNotice("unfinished");
       }
+      setReady(true);
       pruneResumes();
       return;
     }
@@ -551,9 +549,11 @@ export function RequestStepUpClient({
         }
         setSignInNotice("missing");
       } else if (entry.viewerId !== viewerId) {
-        setSignInNotice(entry.sent ? "check_request" : "other_account");
+        setSignInNotice(entry.sent ? "other_account_sent" : "other_account");
       } else if (entry.sent) {
-        if (!decided.has(entry.proposal)) setSignInNotice("check_request");
+        if (!decided.has(entry.proposal)) {
+          setSignInNotice("check_request_expired");
+        }
       } else {
         setSignInNotice("too_long");
       }
@@ -570,7 +570,7 @@ export function RequestStepUpClient({
       } else if (entry.viewerId !== viewerId) {
         dropResume(entry.key);
         stripResumeParam();
-        setSignInNotice(entry.sent ? "check_request" : "other_account");
+        setSignInNotice(entry.sent ? "other_account_sent" : "other_account");
       } else {
         // Persist `sent` before dispatch so any reload treats the outcome as unknown.
         const sentEntry: RuleStepUpResumeEntry = { ...entry, sent: true };
@@ -584,6 +584,7 @@ export function RequestStepUpClient({
         void sendApproval(sentEntry, { resumed: true });
       }
     }
+    setReady(true);
     pruneResumes();
   });
 
@@ -599,6 +600,8 @@ export function RequestStepUpClient({
   if (notFound) {
     return <AddressStateView state="unknown" outside="decision" />;
   }
+
+  if (!ready) return null;
 
   return (
     <>
@@ -688,7 +691,7 @@ export function RequestStepUpLost({
   viewerId: string;
 }) {
   const t = useTranslations();
-  const [note, setNote] = useState<"other_account" | "check_request">();
+  const [note, setNote] = useState<"other_account" | "other_account_sent">();
   const readHeld = useEffectEvent(() => {
     const key = new URL(window.location.href).searchParams.get("resume");
     if (key === null) return;
@@ -699,7 +702,7 @@ export function RequestStepUpLost({
     if (inspected.kind === "valid") dropResume(key);
     stripResumeParam();
     if (inspected.entry.viewerId !== viewerId) {
-      setNote(inspected.entry.sent ? "check_request" : "other_account");
+      setNote(inspected.entry.sent ? "other_account_sent" : "other_account");
     }
   });
   useEffect(() => {
@@ -718,8 +721,8 @@ export function RequestStepUpLost({
       note={
         note === "other_account"
           ? t("web.requests.stepUp.signInOtherAccount")
-          : note === "check_request"
-            ? t("web.requests.stepUp.signInCheckRequest")
+          : note === "other_account_sent"
+            ? t("web.requests.stepUp.signInOtherAccountSent")
             : undefined
       }
     />

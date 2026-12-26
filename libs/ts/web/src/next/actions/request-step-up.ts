@@ -15,10 +15,7 @@ import { isReleased } from "../../capabilities";
 import { requestAddress } from "../../server/address";
 import { call, WebApiError } from "../../server/caller";
 import { readReleasedSurfaces } from "../../server/discovery";
-import {
-  freshChallengeCookie,
-  freshReturnCookie,
-} from "../../server/fresh-challenge";
+import { freshChallengeCookie } from "../../server/fresh-challenge";
 import { readFrameTimeZone } from "../../server/frame";
 import {
   InvalidDuplicateError,
@@ -44,6 +41,11 @@ const approveSchema = z.strictObject({
   shown: z.array(z.uuidv7()),
   password: z.string().min(1).optional(),
   resumed: z.boolean().optional(),
+});
+
+const rereadSchema = z.strictObject({
+  token: z.string().min(1),
+  shown: z.array(z.uuidv7()),
 });
 
 const declineSchema = z.strictObject({
@@ -93,14 +95,21 @@ async function runStepUpAction(
     if (expectedViewerId && viewer.userId !== expectedViewerId) {
       return { kind: "other_account" };
     }
-    const surfaces = await readReleasedSurfaces();
-    if (
-      !isReleased("step_up", surfaces) ||
-      !isReleased("short_links", surfaces)
-    ) {
-      throw new WebApiError(403, "server.feature_unsupported", "problem");
+    try {
+      const surfaces = await readReleasedSurfaces();
+      if (
+        !isReleased("step_up", surfaces) ||
+        !isReleased("short_links", surfaces)
+      ) {
+        throw new WebApiError(403, "server.feature_unsupported", "problem");
+      }
+      return await run(viewer.userId);
+    } catch (error) {
+      if (error instanceof WebApiError && error.kind === "unreachable") {
+        return { kind: "unknown_outcome" };
+      }
+      throw error;
     }
-    return run(viewer.userId);
   }, unavailable);
   if (result.ok) return result;
   return {
@@ -213,11 +222,8 @@ export async function approveRuleAction(
           return changedOutcome(token, shown, error);
         }
         if (error.code === "session.fresh_sign_in_required") {
-          const store = await cookies();
           const challenge = freshChallengeCookie(error);
-          if (challenge) store.set(challenge);
-          const returnCookie = freshReturnCookie(token);
-          if (returnCookie) store.set(returnCookie);
+          if (challenge) (await cookies()).set(challenge);
           return { kind: "sign_in", viewerId, key: stepUpKey };
         }
         const passwordField = error.fieldErrors?.find(
@@ -290,6 +296,28 @@ export async function approveRuleAction(
     "web.requests.stepUp.approveUnavailable",
     checked.data.viewerId,
   );
+}
+
+export async function rereadRuleStepUpAction(
+  input: z.input<typeof rereadSchema>,
+): Promise<ActionResult<RuleStepUpModel | undefined>> {
+  const checked = rereadSchema.safeParse(input);
+  if (!checked.success) return { ok: false, code: "rejected" };
+  const t = await getTranslations();
+  const unavailable = t("web.requests.stepUp.approveUnavailable", {
+    brand: t("brand"),
+  });
+  return answerAction(async () => {
+    await requireViewer(await requestAddress());
+    const surfaces = await readReleasedSurfaces();
+    if (
+      !isReleased("step_up", surfaces) ||
+      !isReleased("short_links", surfaces)
+    ) {
+      throw new WebApiError(403, "server.feature_unsupported", "problem");
+    }
+    return rereadAfterChange(checked.data.token, checked.data.shown);
+  }, unavailable);
 }
 
 export async function declineRuleAction(

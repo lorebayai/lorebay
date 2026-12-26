@@ -220,6 +220,10 @@ export function RuleStepUpView({
         });
       case "check_request":
         return t("web.requests.stepUp.signInCheckRequest");
+      case "check_request_expired":
+        return t("web.requests.stepUp.signInCheckRequestExpired");
+      case "other_account_sent":
+        return t("web.requests.stepUp.signInOtherAccountSent");
       case "missing":
         return t("web.requests.stepUp.signInMissing");
     }
@@ -283,7 +287,10 @@ export function RuleStepUpView({
         >
           <Notice
             tone={
-              signInNotice === "check_request" || signInNotice === "missing"
+              signInNotice === "check_request" ||
+              signInNotice === "check_request_expired" ||
+              signInNotice === "other_account_sent" ||
+              signInNotice === "missing"
                 ? "warning"
                 : "danger"
             }
