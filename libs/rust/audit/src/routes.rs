@@ -90,7 +90,7 @@ enum AuditActorQuery {
     reason = "Used by utoipa::IntoParams to document supported query parameters"
 )]
 struct AuditEventsQueryParams {
-    /// Filter by username (matches the person's own acts and their sponsored agents).
+    /// Filter by username or ID (matches the person's own acts and their sponsored agents).
     person: Option<String>,
     /// Repeatable event kind filter (OR-matched).
     #[param(value_type = Option<Vec<String>>)]

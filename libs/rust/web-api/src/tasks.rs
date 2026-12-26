@@ -101,7 +101,7 @@ pub(crate) struct CreateTaskRequest {
     /// Keys or IDs, in this space, of the tasks a planned task is blocked by, up to 100 unless the server sets another number. Only with `parent`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     blocked_by: Vec<String>,
-    /// Paths of the Knowledge entries a planned task links, up to 100 unless the server sets another number. Only with `parent`.
+    /// Paths or IDs of the Knowledge entries a planned task links, up to 100 unless the server sets another number. Only with `parent`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     knowledge: Vec<String>,
 }
@@ -130,6 +130,7 @@ pub(crate) struct TaskLinkResponse {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct TaskKnowledgeResponse {
+    id: String,
     path: String,
     #[schema(required = true)]
     short_link: Option<String>,
@@ -816,6 +817,7 @@ pub(crate) struct VerifiedOutcomeResponse {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct VerifiedItemResponse {
+    id: String,
     key: String,
     what: String,
     outcome: ApiVerifiedAgentOutcome,
@@ -1589,6 +1591,7 @@ impl TryFrom<VerifiedItem> for VerifiedItemResponse {
 
     fn try_from(item: VerifiedItem) -> Result<Self, Self::Error> {
         Ok(Self::builder()
+            .id(item.id)
             .key(item.key)
             .what(item.what)
             .outcome(item.outcome)
@@ -2301,6 +2304,7 @@ fn knowledge_responses(links: Vec<TaskKnowledgeLink>) -> Vec<TaskKnowledgeRespon
     links
         .into_iter()
         .map(|link| TaskKnowledgeResponse {
+            id: link.id,
             path: link.path,
             short_link: link.short_link,
             removed: link.removed,
@@ -3972,7 +3976,7 @@ impl TryFrom<ReviewTaskRequest> for ReviewTaskInput {
         ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
         ("task" = String, Path, description = "The task's key or ID"),
-        ("item" = String, Path, description = "The Verified item's key, such as V-1"),
+        ("item" = String, Path, description = "The Verified item's key (such as V-1) or ID"),
     ),
     request_body = VerifyTaskRequest,
     responses(

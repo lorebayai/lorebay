@@ -98,6 +98,7 @@ pub(crate) struct ListMembersQuery {
 pub(crate) struct SpaceMemberResponse {
     #[serde(rename = "type")]
     kind: &'static str,
+    person_id: String,
     username: String,
     /// The person's display name, or the sponsor's for an agent.
     name: String,
@@ -194,6 +195,7 @@ impl From<SpaceMember> for SpaceMemberResponse {
             } else {
                 "human"
             })
+            .person_id(space_member.person_id)
             .username(space_member.username)
             .name(space_member.name)
             .role(space_member.role.as_str())
@@ -451,7 +453,7 @@ async fn add_attempt(
     params(
         ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
-        ("member" = String, Path, description = "The person's username, or the agent's name or ID when a sponsor is supplied"),
+        ("member" = String, Path, description = "The person's username or ID, or the agent's name or ID when a sponsor is supplied"),
     ),
     request_body = RoleRequest,
     responses(
@@ -634,7 +636,7 @@ pub(crate) struct RemoveMemberRequest {
     params(
         ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
-        ("member" = String, Path, description = "The member's username"),
+        ("member" = String, Path, description = "The member's username or ID"),
     ),
     request_body = RemoveMemberRequest,
     responses(

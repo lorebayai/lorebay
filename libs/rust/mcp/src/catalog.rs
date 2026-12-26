@@ -723,7 +723,7 @@ fn create_task(links: usize) -> (ToolName, Tool) {
             "parent":{"type":"string", "description":"Task ID of a Working task you hold in this space."},
             "brief":{"type":"string", "description":"One line saying what the task is for."},
             "blocked_by":{"type":"array", "items":{"type":"string"}, "description":"Task IDs in this space."},
-            "knowledge":{"type":"array", "items":{"type":"string"}, "description":"Knowledge entry paths in this space."}
+            "knowledge":{"type":"array", "items":{"type":"string"}, "description":"Knowledge entry paths or IDs in this space."}
         }),
         &["title", "parent"],
         false,
@@ -733,10 +733,10 @@ fn create_task(links: usize) -> (ToolName, Tool) {
 fn verify_task() -> (ToolName, Tool) {
     tool(
         ToolName::VerifyTask,
-        "Record a pass or failure on one Verified item (such as V-1) of a finished task's latest result using task_id. Every space member except Viewers, and their agents, may verify; agents and failures require an evidence link or a note. Defaults to the latest result version and refuses stale versions with task.result_changed. Returns outcome done, version, verified_count and the updated item.",
+        "Record a pass or failure on one Verified item (key such as V-1, or ID) of a finished task's latest result using task_id. Every space member except Viewers, and their agents, may verify; agents and failures require an evidence link or a note. Defaults to the latest result version and refuses stale versions with task.result_changed. Returns outcome done, version, verified_count and the updated item.",
         json!({
             "task_id":{"type":"string"},
-            "item":{"type":"string", "minLength":1, "description":"Verified item key, such as V-1."},
+            "item":{"type":"string", "minLength":1, "description":"Verified item key (such as V-1) or ID."},
             "pass":{"type":"boolean"},
             "evidence":{"type":"string", "minLength":1, "maxLength":LINK_ADDRESS_MAX_BYTES, "description":"http or https link to verification evidence; required for agents or failures unless note is sent."},
             "note":{"type":"string", "minLength":1, "maxLength":TASK_NOTE_MAX_CHARACTERS},

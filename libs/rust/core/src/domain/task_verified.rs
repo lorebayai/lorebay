@@ -3,7 +3,7 @@ use std::slice::from_ref;
 
 use anyhow::Context;
 use lorebay_messages::message;
-use lorebay_types::Secret;
+use lorebay_types::{Reference, Secret, is_id_shaped};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, Set};
 use serde::{Deserialize, Serialize};
@@ -92,6 +92,7 @@ pub struct VerifiedOutcome {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct VerifiedItem {
+    pub id: String,
     pub key: String,
     pub what: String,
     pub outcome: VerifiedAgentOutcome,
@@ -487,7 +488,7 @@ async fn record_verified_outcome(
         &result_row,
         all_items,
         all_outcomes,
-        (&agents, &people, item_key),
+        (&agents, &people, &item_row.id.to_string()),
     )?;
     record_verified_event(
         write,
@@ -539,7 +540,7 @@ fn find_built_item(
     result_row: &result::Model,
     all_items: Vec<item::Model>,
     all_outcomes: Vec<outcome::Model>,
-    (agents, people, item_key): (&HashMap<Uuid, String>, &HashMap<String, String>, &str),
+    (agents, people, item_id): (&HashMap<Uuid, String>, &HashMap<String, String>, &str),
 ) -> Result<(VerifiedItem, String), TaskError> {
     let built = build_verified_map(
         from_ref(result_row),
@@ -553,7 +554,7 @@ fn find_built_item(
         .context("Missing verified result map entry")?;
     let item = items
         .iter()
-        .find(|entry| entry.key == item_key)
+        .find(|entry| entry.id == item_id)
         .cloned()
         .context("Missing updated verified item")?;
     Ok((
@@ -566,7 +567,7 @@ async fn load_target_item(
     transaction: &DatabaseTransaction,
     task: &task::Model,
     key: &str,
-    item_key: &str,
+    item_ref: &str,
     version: Option<i64>,
 ) -> Result<
     (
@@ -589,8 +590,6 @@ async fn load_target_item(
             given,
         });
     }
-    let number =
-        parse_key(KeyKind::VerifiedItem, item_key).ok_or(TaskError::VerifiedItemNotFound)?;
     let result_row = TaskResultRepository::builder()
         .connection(transaction)
         .build()
@@ -602,11 +601,17 @@ async fn load_target_item(
         .build()
         .for_results(from_ref(&result_row.id))
         .await?;
-    let item_row = all_items
-        .iter()
-        .find(|row| row.number == number)
-        .cloned()
-        .ok_or(TaskError::VerifiedItemNotFound)?;
+    let item_row = match Reference::parse(item_ref) {
+        Reference::Id(id) => all_items.iter().find(|row| row.id == id),
+        Reference::Name(name) if is_id_shaped(name) => None,
+        Reference::Name(name) => {
+            let number =
+                parse_key(KeyKind::VerifiedItem, name).ok_or(TaskError::VerifiedItemNotFound)?;
+            all_items.iter().find(|row| row.number == number)
+        }
+    }
+    .cloned()
+    .ok_or(TaskError::VerifiedItemNotFound)?;
     let item_ids: Vec<Uuid> = all_items.iter().map(|row| row.id).collect();
     let outcomes = TaskVerifiedOutcomeRepository::builder()
         .connection(transaction)
@@ -783,6 +788,7 @@ fn build_verified_map(
             let (state, state_line) = derive_state(agent_outcome, &result_agent_name, &outcomes);
             built.push(
                 VerifiedItem::builder()
+                    .id(row.id.to_string())
                     .key(format_key(KeyKind::VerifiedItem, row.number))
                     .what(row.what)
                     .outcome(agent_outcome)
