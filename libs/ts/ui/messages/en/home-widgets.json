@@ -1,0 +1,26 @@
+{
+  "homeGoals": {
+    "pipPassed": "passed",
+    "pipSays": "claimed pass",
+    "pipFailed": "failed",
+    "pipUnchecked": "not checked",
+    "pipCleared": "cleared",
+    "pipFrozen": "frozen",
+    "pipProposed": "proposed",
+    "dueToday": "Due today",
+    "daysLeft": "{count, plural, one {# day left} other {# days left}}",
+    "daysOverdue": "{count, plural, one {# day overdue} other {# days overdue}}",
+    "copyGoalPrompt": "Copy goal prompt",
+    "goalPromptToCopy": "Goal prompt to copy by hand",
+    "noGoals": "No goals",
+    "nothingNew": "Nothing new since you looked",
+    "ownNoGoals": "You own no goals yet",
+    "checkState": "Check {number, number}: {state}",
+    "checksPassedSummary": "{passed, number} of {total, number} checks passed. {checks}",
+    "checksFraction": "{passed, number} of {total, number}",
+    "checksLabel": "Checks",
+    "noReport": "No report",
+    "historyEntry": "{label}: {health}",
+    "goalHealthByWeek": "Goal health by week. {history}."
+  }
+}

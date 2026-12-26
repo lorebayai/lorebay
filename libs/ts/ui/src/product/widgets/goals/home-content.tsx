@@ -1,16 +1,11 @@
 import { useTranslations } from "#translator";
-import { RequestChip } from "@lorebay/ui/request-chip";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@lorebay/ui/tooltip";
-import { useState, type ReactNode } from "react";
-
-import { CheckPipsTrack, type CheckPipState } from "@lorebay/ui/check-pips";
-import { HealthFigure, type DirectorySpace } from "@lorebay/ui/space-card";
-import { ManualCopy } from "@lorebay/ui/manual-copy";
-import { CopyButton } from "@lorebay/ui/copy-button";
 import { Avatar, AvatarFallback } from "@lorebay/ui/avatar";
-
-import css from "../widget-content/records.module.css";
-
+import { CheckPipsTrack, type CheckPipState } from "@lorebay/ui/check-pips";
+import { CopyButton } from "@lorebay/ui/copy-button";
+import { ManualCopy } from "@lorebay/ui/manual-copy";
+import { RequestChip } from "@lorebay/ui/request-chip";
+import { HealthFigure, type DirectorySpace } from "@lorebay/ui/space-card";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@lorebay/ui/tooltip";
 import {
   healthWords,
   type HomeGoal,
@@ -18,16 +13,40 @@ import {
   type OpenRecord,
   type WidgetRequest,
 } from "@lorebay/ui/widget-content";
-const pipWords = {
-  passed: "passed",
-  says: "claimed pass",
-  failed: "failed",
-  unchecked: "not checked",
-  cleared: "cleared",
-  frozen: "frozen",
-  proposed: "proposed",
-};
+import { useState, type ReactNode } from "react";
+import type { Translate } from "../../../../messages";
+import css from "../widget-content/records.module.css";
+
 type CheckState = CheckPipState;
+
+const pipStates = new Set<string>([
+  "passed",
+  "says",
+  "failed",
+  "unchecked",
+  "cleared",
+  "frozen",
+  "proposed",
+]);
+
+function pipWord(t: Translate, state: CheckState) {
+  switch (state) {
+    case "passed":
+      return t("ui.homeWidgets.homeGoals.pipPassed");
+    case "says":
+      return t("ui.homeWidgets.homeGoals.pipSays");
+    case "failed":
+      return t("ui.homeWidgets.homeGoals.pipFailed");
+    case "unchecked":
+      return t("ui.homeWidgets.homeGoals.pipUnchecked");
+    case "cleared":
+      return t("ui.homeWidgets.homeGoals.pipCleared");
+    case "frozen":
+      return t("ui.homeWidgets.homeGoals.pipFrozen");
+    case "proposed":
+      return t("ui.homeWidgets.homeGoals.pipProposed");
+  }
+}
 
 // A goal with no health yet isn't here, so only the total counts it.
 const healths = new Map<string, DirectorySpace["goals"][number]>([
@@ -40,15 +59,20 @@ const healths = new Map<string, DirectorySpace["goals"][number]>([
 ]);
 
 function DateLeft({ due, day }: { due?: string; day: string }) {
+  const t = useTranslations();
   if (!due) return null;
   const days = Math.round((Date.parse(due) - Date.parse(day)) / 86_400_000);
   if (!Number.isFinite(days)) return <span dir="auto">{due}</span>;
-  if (!days) return <span>Due today</span>;
+  if (!days) return <span>{t("ui.homeWidgets.homeGoals.dueToday")}</span>;
   const absolute = Math.abs(days);
   return (
     <span dir="auto">
-      {absolute} {absolute === 1 ? "day" : "days"}{" "}
-      {days > 0 ? "left" : "overdue"}
+      {t(
+        days > 0
+          ? "ui.homeWidgets.homeGoals.daysLeft"
+          : "ui.homeWidgets.homeGoals.daysOverdue",
+        { count: absolute },
+      )}
     </span>
   );
 }
@@ -65,9 +89,8 @@ function DotWord({ state, children }: { state: string; children: ReactNode }) {
 function checkStates(goal: HomeGoal): readonly CheckState[] {
   return Array.from({ length: goal.total }, (_, index) => {
     const state = goal.checks?.[index]?.state;
-    const value = state;
-    return value && Object.hasOwn(pipWords, value)
-      ? (value as CheckState)
+    return state && pipStates.has(state)
+      ? (state as CheckState)
       : index < goal.passed
         ? "passed"
         : "unchecked";
@@ -75,13 +98,14 @@ function checkStates(goal: HomeGoal): readonly CheckState[] {
 }
 
 function CopyGoalPrompt({ prompt }: { prompt: string }) {
+  const t = useTranslations();
   const [failed, setFailed] = useState(false);
   const [manualAttempt, setManualAttempt] = useState(0);
   return (
     <>
       <CopyButton
         text={prompt}
-        label="Copy goal prompt"
+        label={t("ui.homeWidgets.homeGoals.copyGoalPrompt")}
         persistFailure
         failureAnnouncement=""
         onClick={() => {
@@ -96,7 +120,7 @@ function CopyGoalPrompt({ prompt }: { prompt: string }) {
         <ManualCopy
           key={manualAttempt}
           value={prompt}
-          label="Goal prompt to copy by hand"
+          label={t("ui.homeWidgets.homeGoals.goalPromptToCopy")}
         />
       )}
     </>
@@ -133,11 +157,13 @@ export function HomeGoals({
   if (!goals.length)
     return (
       <p className={css.empty}>
-        {variant === "check-progress"
-          ? "No goals"
-          : current
-            ? "Nothing new since you looked"
-            : "You own no goals yet"}
+        {t(
+          variant === "check-progress"
+            ? "ui.homeWidgets.homeGoals.noGoals"
+            : current
+              ? "ui.homeWidgets.homeGoals.nothingNew"
+              : "ui.homeWidgets.homeGoals.ownNoGoals",
+        )}
       </p>
     );
   const visibleGoals = goals.slice(0, limit);
@@ -148,22 +174,29 @@ export function HomeGoals({
       data-variant={variant}
     >
       {visibleGoals.map((goal) => {
-        const word = words[goal.state] ?? t("ui.widgets.healthWords.onTrack");
+        const word = words[goal.state] ?? words.on;
         const href = `${spaces.find(({ id }) => id === goal.space)?.href ?? "/spaces"}/goals/${goal.key}`;
         const states = checkStates(goal);
         const passed = states.filter((state) => state === "passed").length;
         const checksLabel = states
-          .map(
-            (state, index) => `Check ${String(index + 1)}: ${pipWords[state]}`,
+          .map((state, index) =>
+            t("ui.homeWidgets.homeGoals.checkState", {
+              number: index + 1,
+              state: pipWord(t, state),
+            }),
           )
           .join("; ");
         const pending = requests.find(
           ({ target }) => target.objectKey === goal.key,
         );
         const weeks = !phone && history ? goal.history?.slice(-7) : undefined;
-        const historyWords = weeks?.map(
-          ({ label, health }) =>
-            `${label}: ${(health && (words[health] ?? health)) || "No report"}`,
+        const historyWords = weeks?.map(({ label, health }) =>
+          t("ui.homeWidgets.homeGoals.historyEntry", {
+            label,
+            health:
+              (health && (words[health] ?? health)) ||
+              t("ui.homeWidgets.homeGoals.noReport"),
+          }),
         );
         const body = (
           <>
@@ -200,20 +233,33 @@ export function HomeGoals({
                   <span
                     className={css.checkFigure}
                     role="img"
-                    aria-label={`${String(passed)} of ${String(states.length)} checks passed. ${checksLabel}`}
+                    aria-label={t(
+                      "ui.homeWidgets.homeGoals.checksPassedSummary",
+                      {
+                        passed,
+                        total: states.length,
+                        checks: checksLabel,
+                      },
+                    )}
                     title={checksLabel}
                   >
                     <span>
                       <bdi>
-                        {passed} of {states.length}
+                        {t("ui.homeWidgets.homeGoals.checksFraction", {
+                          passed,
+                          total: states.length,
+                        })}
                       </bdi>
                     </span>
                     <CheckPipsTrack
                       variant="pips"
-                      name="Checks"
+                      name={t("ui.homeWidgets.homeGoals.checksLabel")}
                       items={states.map((state, index) => ({
                         key: String(index + 1),
-                        label: `Check ${String(index + 1)}: ${pipWords[state]}`,
+                        label: t("ui.homeWidgets.homeGoals.checkState", {
+                          number: index + 1,
+                          state: pipWord(t, state),
+                        }),
                         state,
                       }))}
                     />
@@ -223,7 +269,9 @@ export function HomeGoals({
                   <span
                     className={css.goalHistory}
                     role="img"
-                    aria-label={`Goal health by week. ${historyWords.join(". ")}.`}
+                    aria-label={t("ui.homeWidgets.homeGoals.goalHealthByWeek", {
+                      history: historyWords.join(". "),
+                    })}
                   >
                     {weeks.map(({ id, health }) => (
                       <span

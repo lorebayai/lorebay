@@ -1,0 +1,11 @@
+{
+  "requestAges": {
+    "days14OrMore": "14 days or more",
+    "under1Day": "Under 1 day",
+    "daysCount": "{count, plural, one {# day} other {# days}}",
+    "openRequestsByAge": "Open requests by age",
+    "oldestWaited": "The oldest has waited {oldest}.",
+    "daysWaiting": "Days waiting",
+    "openRequests": "Open requests"
+  }
+}

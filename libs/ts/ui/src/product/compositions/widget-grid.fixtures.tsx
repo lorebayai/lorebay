@@ -1,7 +1,6 @@
 import {
   Activity,
   BookOpen,
-  Bot,
   Calendar,
   CheckCheck,
   CircleCheck,
@@ -12,7 +11,6 @@ import {
   HardDrive,
   History,
   Hourglass,
-  Inbox,
   ListChecks,
   Newspaper,
   Pin,
@@ -22,10 +20,8 @@ import {
   Target,
   Undo2,
   Unlink,
-  Users,
 } from "lucide-react";
 import { useState } from "react";
-import { fn } from "storybook/test";
 import {
   WidgetGallery,
   type WidgetGalleryGroup,
@@ -38,6 +34,7 @@ import type {
   WidgetGridProps,
   WidgetGridValue,
 } from "../../patterns/widget-grid";
+import { WidgetFrame } from "../../patterns/widget-frame";
 import { useWidgetGridFeedback } from "../../patterns/widget-grid/widget-grid-feedback";
 import { world } from "../story-data/world";
 import { AgentSpend } from "../widgets/agent-spend";
@@ -77,8 +74,7 @@ import {
   storyGetStartedHome,
   storyGetStartedGallery,
 } from "../widgets/get-started/get-started.fixtures";
-import { Goals } from "../widgets/goals";
-import { storyGoalsInput } from "../widgets/goals/goals.fixtures";
+import { HomeGoals } from "../widgets/goals/home-content";
 import { KnowledgeHealth } from "../widgets/knowledge-health";
 import { storyKnowledgeHealthInput } from "../widgets/knowledge-health/knowledge-health.fixtures";
 import { KnowledgeToReview } from "../widgets/knowledge-to-review";
@@ -93,13 +89,6 @@ import {
 } from "../widgets/latest-results/latest-results.fixtures";
 import { LiveNow } from "../widgets/live-now";
 import { storyLiveNowInput } from "../widgets/live-now/live-now.fixtures";
-import { MyAgents } from "../widgets/my-agents";
-import { storyMyAgentsHome } from "../widgets/my-agents/my-agents.fixtures";
-import { MyGoals } from "../widgets/my-goals";
-import {
-  storyGoals,
-  storyViewerId,
-} from "../widgets/my-goals/my-goals.fixtures";
 import { Pinned } from "../widgets/pinned";
 import { storyPinnedInput } from "../widgets/pinned/pinned.fixtures";
 import { ReturnedAndFailed } from "../widgets/returned-and-failed";
@@ -118,10 +107,6 @@ import { ThisWeek } from "../widgets/this-week";
 import { storyThisWeekHome } from "../widgets/this-week/this-week.fixtures";
 import { ToReview } from "../widgets/to-review";
 import { storyToReviewInOps } from "../widgets/to-review/to-review.fixtures";
-import { WaitingOnPeople } from "../widgets/waiting-on-people";
-import { storyWaitingOnPeopleOverviewInput } from "../widgets/waiting-on-people/waiting-on-people.fixtures";
-import { WaitingOnYou } from "../widgets/waiting-on-you";
-import { storyWaitingOnYouInput } from "../widgets/waiting-on-you/waiting-on-you.fixtures";
 
 type BoardContext = "home" | "overview";
 
@@ -144,8 +129,8 @@ const leadGoals = template(
   "lead-goals",
   "Lead goals",
   "Track goals and budget",
-  ["my-goals", "L"],
-  ["waiting-on-you", "M"],
+  ["goals", "L"],
+  ["asked-by-you", "M"],
   ["since-you-looked", "S"],
   ["agent-spend", "M"],
   ["done-lately", "S"],
@@ -156,7 +141,6 @@ const goalPush = template(
   "Goal push",
   "Goals with deadlines",
   ["goals", "L"],
-  ["waiting-on-people", "M"],
   ["since-you-looked", "S"],
   ["deadlines", "M"],
   ["agent-spend", "S"],
@@ -169,18 +153,17 @@ export const boardTemplates = {
       "balanced",
       "Balanced",
       "A bit of everything",
-      ["waiting-on-you", "M"],
+      ["asked-by-you", "M"],
       ["this-week", "S"],
-      ["my-goals", "M"],
+      ["goals", "M"],
       ["latest-results", "S"],
-      ["my-agents", "M"],
+      ["at-work-now", "M"],
       ["since-you-looked", "S"],
     ),
     template(
       "decide",
       "Decide",
       "Focus on answers",
-      ["waiting-on-you", "L"],
       ["this-week", "M"],
       ["since-you-looked", "S"],
       ["asked-by-you", "M"],
@@ -191,9 +174,8 @@ export const boardTemplates = {
       "run-agents",
       "Run agents",
       "Watch your agents work",
-      ["my-agents", "L"],
+      ["at-work-now", "L"],
       ["live-now", "M"],
-      ["waiting-on-you", "S"],
       ["latest-results", "M"],
       ["agent-spend", "S"],
     ),
@@ -214,7 +196,6 @@ export const boardTemplates = {
       "For any purpose",
       ["goals", "M"],
       ["deadlines", "S"],
-      ["waiting-on-people", "M"],
       ["since-you-looked", "S"],
       ["at-work-now", "M"],
       ["feed", "S"],
@@ -235,7 +216,6 @@ export const boardTemplates = {
       "Knowledge hub",
       "Guidance others rely on",
       ["knowledge-health", "L"],
-      ["waiting-on-people", "M"],
       ["feed", "S"],
       ["pinned", "M"],
       ["latest-results", "S"],
@@ -272,7 +252,6 @@ export const opsLatestLayout = savedLayout(
     ["goals", "L"],
     ["deadlines", "M"],
     ["since-you-looked", "S"],
-    ["waiting-on-people", "M"],
     ["latest-results", "S"],
   ]),
   2,
@@ -287,26 +266,37 @@ if (!ops) throw new Error("The widget gallery requires a sample space.");
 export const opsSpace = ops;
 const opsRoot = `/spaces/${opsSpace.id}`;
 const opsScope = [opsSpace.id];
-const opsRequests = { href: `${opsRoot}/requests` };
-const recordAnswer = fn();
-
-function openRequest(destination: string, id: string) {
-  window.location.assign(`${destination}?request=${encodeURIComponent(id)}`);
-}
+const homeSpaces = world.spaces.map(({ id, name }) => ({
+  id,
+  name,
+  href: `/${world.org.slug}/${id}`,
+}));
+const boardGoals = world.goals
+  .filter((goal) => goal.state !== "achieved")
+  .map((goal) => ({
+    key: goal.key,
+    name: goal.name,
+    space: goal.space,
+    state: goal.state,
+    owner: goal.owner,
+    passed: goal.passed,
+    total: goal.total,
+    reason: "reason" in goal ? goal.reason : undefined,
+  }));
 
 const galleryGroups = [
   {
     id: "attention",
     title: "Attention",
     question: "What is waiting on me?",
-    home: ["waiting-on-you", "asked-by-you", "this-week"],
-    overview: ["waiting-on-people", "deadlines", "to-review"],
+    home: ["asked-by-you", "this-week"],
+    overview: ["deadlines", "to-review"],
   },
   {
     id: "outcomes",
     title: "Outcomes",
     question: "Are my goals getting done?",
-    home: ["my-goals", "done-lately", "latest-results"],
+    home: ["goals", "done-lately", "latest-results"],
     overview: [
       "goals",
       "latest-results",
@@ -318,7 +308,7 @@ const galleryGroups = [
     id: "agents",
     title: "Agents",
     question: "What are my agents doing?",
-    home: ["my-agents", "live-now", "agent-spend"],
+    home: ["at-work-now", "live-now", "agent-spend"],
     overview: ["at-work-now", "live-now", "agent-spend"],
   },
   {
@@ -398,25 +388,6 @@ export function useBoardWidgets(
     const getStarted = preview ? storyGetStartedGallery : storyGetStartedHome;
 
     return {
-      "waiting-on-you": definition(
-        "Waiting on you",
-        Inbox,
-        (item, { frameProps }) => (
-          <WaitingOnYou
-            {...storyWaitingOnYouInput}
-            {...frameProps}
-            scopeIds={item.scope}
-            onAnswer={preview ? undefined : recordAnswer}
-            onOpen={
-              preview
-                ? undefined
-                : ({ id }) => {
-                    openRequest(storyWaitingOnYouInput.seeAll.href, id);
-                  }
-            }
-          />
-        ),
-      ),
       "asked-by-you": definition(
         "Asked by you",
         Send,
@@ -436,31 +407,6 @@ export function useBoardWidgets(
           scopeIds={item.scope}
         />
       )),
-      "waiting-on-people": definition(
-        "Waiting on people",
-        Users,
-        (_, { frameProps }) => (
-          <WaitingOnPeople
-            {...storyWaitingOnPeopleOverviewInput}
-            {...frameProps}
-            seeAll={opsRequests}
-            onAnswer={
-              preview
-                ? undefined
-                : ({ id }) => {
-                    openRequest(opsRequests.href, id);
-                  }
-            }
-            onOpen={
-              preview
-                ? undefined
-                : ({ id }) => {
-                    openRequest(opsRequests.href, id);
-                  }
-            }
-          />
-        ),
-      ),
       deadlines: definition("Deadlines", Hourglass, (_, { frameProps }) => (
         <Deadlines
           {...storyDeadlinesInput}
@@ -471,24 +417,21 @@ export function useBoardWidgets(
       "to-review": definition("To review", Eye, (_, { frameProps }) => (
         <ToReview {...storyToReviewInOps} {...frameProps} />
       )),
-      "my-goals": definition("My goals", Target, (item, { frameProps }) => (
-        <MyGoals
-          {...frameProps}
-          goals={storyGoals.filter(
-            ({ space }) =>
-              !item.scope?.length || (space && item.scope.includes(space.id)),
-          )}
-          ownerId={storyViewerId}
-          seeAll={{ href: "/goals" }}
-        />
-      )),
-      goals: definition("Goals", Target, (_, { frameProps }) => (
-        <Goals
-          {...frameProps}
-          goals={storyGoalsInput}
-          spaceId={opsSpace.id}
-          seeAll={{ href: `${opsRoot}/goals` }}
-        />
+      goals: definition("Goals", Target, (item, { frameProps }) => (
+        <WidgetFrame {...frameProps}>
+          <HomeGoals
+            variant={home ? undefined : "check-progress"}
+            detail={!home}
+            phone={frameProps.size === "phone"}
+            day="2026-11-25"
+            spaces={homeSpaces}
+            goals={boardGoals.filter(({ space }) =>
+              home
+                ? !item.scope?.length || item.scope.includes(space)
+                : space === opsSpace.id,
+            )}
+          />
+        </WidgetFrame>
       )),
       "done-lately": {
         ...definition(
@@ -536,14 +479,6 @@ export function useBoardWidgets(
           <EvidenceForChecks {...storyEvidenceForChecksInOps} {...frameProps} />
         ),
       ),
-      "my-agents": definition("My agents", Bot, (item, { frameProps }) => (
-        <MyAgents
-          {...storyMyAgentsHome}
-          {...frameProps}
-          scopeIds={item.scope}
-          seeAll={{ href: "/agents?view=mine" }}
-        />
-      )),
       "at-work-now": definition(
         "At work now",
         Activity,

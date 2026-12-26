@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { Calendar, History, Target } from "lucide-react";
+import { Calendar, History } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import {
   WidgetGrid,
@@ -16,18 +16,13 @@ import {
 } from "../../primitives/toast";
 import { VisuallyHidden } from "../../primitives/visually-hidden";
 import { PhoneStoryShell } from "../story-data/phone-story-shell";
+import { space } from "../story-data/world";
 import { AgentSpend } from "../widgets/agent-spend";
 import { storyAgentSpendInput } from "../widgets/agent-spend/agent-spend.fixtures";
-import { Goals } from "../widgets/goals";
-import {
-  storyGoalsInput,
-  storyGoalsSpace,
-} from "../widgets/goals/goals.fixtures";
-import { MyGoals } from "../widgets/my-goals";
-import {
-  storyGoals,
-  storyViewerId,
-} from "../widgets/my-goals/my-goals.fixtures";
+import { AskedByYou } from "../widgets/asked-by-you";
+import { storyAskedByYouInput } from "../widgets/asked-by-you/asked-by-you.fixtures";
+import { AtWorkNow } from "../widgets/at-work-now";
+import { storyAtWorkNowInput } from "../widgets/at-work-now/at-work-now.fixtures";
 import { SinceYouLooked } from "../widgets/since-you-looked";
 import { storySinceYouLookedHome } from "../widgets/since-you-looked/since-you-looked.fixtures";
 import { ThisWeek } from "../widgets/this-week";
@@ -35,8 +30,8 @@ import {
   storyThisWeekHome,
   storyThisWeekInOps,
 } from "../widgets/this-week/this-week.fixtures";
-import { WaitingOnYou } from "../widgets/waiting-on-you";
-import { storyWaitingOnYouInput } from "../widgets/waiting-on-you/waiting-on-you.fixtures";
+import { Deadlines } from "../widgets/deadlines";
+import { storyDeadlinesInput } from "../widgets/deadlines/deadlines.fixtures";
 import styles from "./widget-frame.stories.module.css";
 
 const meta = {
@@ -53,10 +48,9 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-const goals = {
-  goals: storyGoals,
-  ownerId: storyViewerId,
-  seeAll: { href: "/goals" },
+const atWork = {
+  ...storyAtWorkNowInput,
+  seeAll: { href: "/agents" },
 };
 const spend = {
   ...storyAgentSpendInput,
@@ -76,13 +70,13 @@ export const Sizes: Story = {
   render: () => (
     <div className={styles.sizes}>
       <Specimen label="S · a third of a row">
-        <MyGoals {...goals} size="S" aria-label="My goals, small" />
+        <AtWorkNow {...atWork} size="S" aria-label="At work now, small" />
       </Specimen>
       <Specimen label="M · two thirds">
-        <MyGoals {...goals} size="M" aria-label="My goals, medium" />
+        <AtWorkNow {...atWork} size="M" aria-label="At work now, medium" />
       </Specimen>
       <Specimen label="L · the full row">
-        <MyGoals {...goals} size="L" aria-label="My goals, large" />
+        <AtWorkNow {...atWork} size="L" aria-label="At work now, large" />
       </Specimen>
     </div>
   ),
@@ -95,7 +89,7 @@ export const Phone: Story = {
     <div className={styles.phone}>
       <PhoneStoryShell>
         <div className={styles.phoneWidget}>
-          <MyGoals {...goals} size="phone" />
+          <AtWorkNow {...atWork} size="phone" />
         </div>
       </PhoneStoryShell>
     </div>
@@ -118,9 +112,9 @@ function RetryRequests() {
   }, [status]);
 
   return (
-    <WaitingOnYou
-      {...storyWaitingOnYouInput}
-      records={status === "ready" ? storyWaitingOnYouInput.records : []}
+    <AskedByYou
+      {...storyAskedByYouInput}
+      records={status === "ready" ? storyAskedByYouInput.records : []}
       size="S"
       state={
         status === "ready"
@@ -175,7 +169,7 @@ export const EmptyBesideReady: Story = {
   render: () => (
     <Specimen label="In a row: an empty widget keeps its one line, a ready one its full height">
       <div className={styles.neighbors}>
-        <MyGoals {...goals} size="M" />
+        <AtWorkNow {...atWork} size="M" />
         <AgentSpend {...spend} records={[]} size="S" />
       </div>
     </Specimen>
@@ -251,21 +245,21 @@ function WidgetToast({
 }
 
 const overview: WidgetGridValue = {
-  items: [{ key: "goals", id: "goals", size: "S" }],
+  items: [{ key: "deadlines", id: "deadlines", size: "S" }],
 };
 
 function OpsBoard() {
   const [addedToHome, setAddedToHome] = useState(false);
   const [toaster] = useState(createToaster);
   const widgets = {
-    goals: {
-      title: "Goals",
-      icon: Target,
+    deadlines: {
+      title: "Deadlines",
+      icon: Calendar,
       menu: () => ({
         onAddToHome: () => {
           setAddedToHome(true);
           toaster.dismiss();
-          toaster("Added Goals to your Home", {
+          toaster("Added Deadlines to your Home", {
             duration: 10000,
             action: {
               label: "Undo",
@@ -277,11 +271,10 @@ function OpsBoard() {
         },
       }),
       render: (_item, { frameProps }) => (
-        <Goals
+        <Deadlines
           {...frameProps}
-          goals={storyGoalsInput}
-          spaceId={storyGoalsSpace?.id}
-          seeAll={{ href: "/spaces/research/goals" }}
+          {...storyDeadlinesInput}
+          seeAll={{ href: "/spaces/research/goals?view=timeline" }}
         />
       ),
     },
@@ -292,7 +285,7 @@ function OpsBoard() {
       <WidgetGrid
         className={styles.single}
         context="overview"
-        spaceName={storyGoalsSpace?.name}
+        spaceName={space("research")?.name}
         showHeader={false}
         compactOnNarrow={false}
         editable={false}
@@ -300,7 +293,7 @@ function OpsBoard() {
         widgets={widgets}
       />
       <VisuallyHidden role="status">
-        {addedToHome ? "Goals is on your Home" : ""}
+        {addedToHome ? "Deadlines is on your Home" : ""}
       </VisuallyHidden>
       <WidgetToast toaster={toaster} />
     </>
@@ -311,7 +304,7 @@ export const SpaceMenu: Story = {
   render: () => <OpsBoard />,
   play: async ({ canvas, userEvent }) => {
     await userEvent.click(
-      canvas.getByRole("button", { name: "Goals options" }),
+      canvas.getByRole("button", { name: "Deadlines options" }),
     );
   },
 };
