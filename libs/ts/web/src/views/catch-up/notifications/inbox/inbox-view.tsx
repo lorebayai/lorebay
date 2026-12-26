@@ -40,9 +40,11 @@ import {
 } from "../../../../shell/route-navigation";
 import {
   AppFrame,
+  FrameInboxKey,
   FrameWebBase,
   type AppFrameProps,
 } from "../../../../shell/app-frame";
+import { listStep } from "../../../../shell/list-keys";
 import { useBackStep } from "../../../../shell/back-step";
 import { HoldMove } from "../../../../shell/hold-move";
 import {
@@ -1037,10 +1039,7 @@ function InboxContent(projection: InboxViewProps) {
         if (!target) return true;
       }
     }
-    const newIndex = Math.min(
-      rowNavigation.length - 1,
-      Math.max(0, index + (key === "j" ? 1 : -1)),
-    );
+    const newIndex = listStep(index, key, rowNavigation.length);
     target ??= rowNavigation[newIndex];
     if (!target) return false;
     setCues(new Set());
@@ -1048,6 +1047,16 @@ function InboxContent(projection: InboxViewProps) {
     focusRow(target.id);
     return true;
   }
+
+  const registerInboxKey = useContext(FrameInboxKey);
+  const latestInboxKey = useRef(onInboxKey);
+  useEffect(() => {
+    latestInboxKey.current = onInboxKey;
+  });
+  useEffect(() => {
+    if (view.frame || !registerInboxKey) return;
+    return registerInboxKey((key) => latestInboxKey.current(key));
+  }, [registerInboxKey, view.frame]);
 
   function closePane(id: string) {
     setOpen(false);
@@ -1336,6 +1345,7 @@ function InboxContent(projection: InboxViewProps) {
         onKeyDown={(event) => {
           if (
             view.frame ||
+            registerInboxKey ||
             phone ||
             !view.shortcutsEnabled ||
             event.defaultPrevented ||

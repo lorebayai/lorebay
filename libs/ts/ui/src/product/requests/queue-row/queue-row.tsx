@@ -173,7 +173,11 @@ export function QueueRow({
                 variant="ghost"
                 className={css.queueUndo}
                 size="sm"
-                aria-label={t("ui.requests.queueRow.undoItem", { id })}
+                aria-label={
+                  words.trim()
+                    ? t("ui.requests.queueRow.undoItem", { item: words })
+                    : t("ui.requests.queueRow.undo")
+                }
                 onClick={onUndo}
               >
                 {t("ui.requests.queueRow.undo")}

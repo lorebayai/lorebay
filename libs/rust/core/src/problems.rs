@@ -806,7 +806,7 @@ impl crate::PersonRequestError {
                 problem.preview = Some(preview.iter().map(preview_line).collect());
                 Some(problem)
             }
-            Self::PreviewChanged { preview, .. } => {
+            Self::LeavePreviewChanged { preview, .. } | Self::PreviewChanged { preview, .. } => {
                 let mut problem = refusal(
                     "request.preview_changed",
                     409,

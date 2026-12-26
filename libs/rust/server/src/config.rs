@@ -23,7 +23,7 @@ use url::Url;
 
 use crate::history::BuiltHistory;
 use crate::preview_grants::{DEFAULT_TAB_RENEWED_EVERY, TAB_RENEWED_EVERY_RANGE, TabRenewedEvery};
-use crate::{Capacity, History, Timers, bases, catalogs};
+use crate::{Agents, Capacity, History, Timers, bases, catalogs};
 
 /// Persistence, public surface bases, upload settings and each crate's config section.
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
@@ -68,6 +68,8 @@ pub struct ServerConfig {
     #[serde(deserialize_with = "release_overrides")]
     pub release: BTreeMap<String, bool>,
     pub identity: lorebay_auth::Config,
+    /// How long people and command lines stay signed in, and the limits on signing in.
+    pub sign_in: lorebay_auth::SignInConfig,
     pub bot_check: lorebay_auth::BotCheckConfig,
     pub core: lorebay_core::Config,
     /// How much the server takes on at once, and how long it gives each thing.
@@ -78,6 +80,8 @@ pub struct ServerConfig {
     pub tasks: lorebay_core::TasksConfig,
     /// How long requests wait, and how many are shown.
     pub requests: lorebay_core::RequestsConfig,
+    /// How fast agents may work, how many tools a person connects, and how much an agent is shown.
+    pub agents: Agents,
     /// How long each record is kept.
     pub history: History,
     pub timers: Timers,
@@ -203,8 +207,15 @@ impl ServerConfig {
         core.write_time = write_time.value;
         core.quick_request_timeout = http.quick_request_timeout;
         self.http.check(&mut group.group("http"));
-        let mut timers = group.group("timers");
-        let agent_timers = self.timers.auth().check(&mut timers, &mut identity);
+        let mut agents = group.group("agents");
+        let (agent_timers, disconnect) =
+            self.agents
+                .auth()
+                .check(&mut agents, &history.ended_sign_ins, &mut identity);
+        core.agents = self.agents.core().check(&mut agents);
+        let sign_in = &mut group.group("sign_in");
+        self.sign_in
+            .check(sign_in, &disconnect, &history.ended_sessions, &mut identity);
         self.telemetry.check(&mut group.group("telemetry"));
         self.check_org(&mut group.group("org"));
         if self.roles.is_empty() {

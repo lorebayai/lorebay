@@ -2983,7 +2983,7 @@ where
             &state.database,
             &state.library,
             state.clock.as_ref(),
-            Duration::from_secs(7 * 86_400),
+            &state.settings,
             &state.agent_timers,
         )
         .await;

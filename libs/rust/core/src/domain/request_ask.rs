@@ -536,6 +536,7 @@ async fn control_approval(
     // Before `resolve` looks anyone up: a person without the right learns nothing of whom they name.
     let approver =
         control_operations::authorize(write, control, &person, (space_id, &asked)).await?;
+    open_space(write, space_id, SpaceEntry::Target(authorized.role)).await?;
     let ask = ResolveAsk::builder()
         .tenant_kind(caller.tenant_kind)
         .space(space_id)
@@ -544,7 +545,6 @@ async fn control_approval(
         .arguments(input.arguments)
         .build();
     let resolved = control.resolve(write, ask).await?;
-    open_space(write, space_id, SpaceEntry::Target(authorized.role)).await?;
     let space = space_id.to_string();
     if resolved.limited {
         let own = resolved.subject.as_ref().map(OwnSubject::subject);

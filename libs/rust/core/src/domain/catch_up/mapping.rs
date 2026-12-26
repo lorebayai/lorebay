@@ -29,17 +29,10 @@ const IGNORED: &[&str] = &[
     "file.uploaded",
     "file.version_deleted",
     "file_version.preview_changed",
-    "finding.added",
-    "goal.achieved",
-    "goal.dropped",
-    "goal.health_changed",
     "goal.not_yet",
-    "goal.reopened",
     "goal.verifier_joined",
     "goal.terms_changed",
     "goal.owner_changed",
-    "goal.pursuit_released",
-    "goal.pursuit_started",
     "goal.set",
     "knowledge.declined",
     "knowledge.dismissed",
@@ -55,7 +48,6 @@ const IGNORED: &[&str] = &[
     "pin.added",
     "pin.moved",
     "pin.removed",
-    "plan.revised",
     "round.added",
     "request.held",
     "request.hold_taken_back",
@@ -84,6 +76,8 @@ const IGNORED: &[&str] = &[
     "tenant.deleted",
 ];
 
+type RequestTargets = BTreeMap<Uuid, (Option<Uuid>, Option<Uuid>)>;
+
 pub(super) fn versions(kind: &str) -> Option<&'static [i16]> {
     // Comment removal v1 has no Feed effect, but later versions still need to park.
     if kind == COMMENT_REMOVED.name || kind_mapping(kind).is_some() {
@@ -97,6 +91,14 @@ pub(super) fn versions(kind: &str) -> Option<&'static [i16]> {
 
 fn kind_mapping(kind: &str) -> Option<(&'static str, &'static str)> {
     Some(match kind {
+        "goal.health_changed" => ("goal_updates", "goal_health_changed"),
+        "goal.achieved" => ("goal_updates", "goal_achieved"),
+        "goal.dropped" => ("goal_updates", "goal_dropped"),
+        "goal.reopened" => ("goal_updates", "goal_reopened"),
+        "plan.revised" => ("goal_updates", "plan_revision"),
+        "finding.added" => ("goal_updates", "check_changed"),
+        "goal.pursuit_started" => ("people_and_live_views", "goal_started"),
+        "goal.pursuit_released" => ("people_and_live_views", "goal_ended"),
         "task.finished" => ("results", "result_delivered"),
         "task.accepted" => ("results", "verdict_accepted"),
         "task.declined" => ("results", "verdict_declined"),
@@ -128,6 +130,12 @@ fn classification(event: &Event) -> Option<(&'static str, &'static str)> {
     let before = states.and_then(|states| states.before.as_deref());
     let after = states.and_then(|states| states.after.as_deref());
     let applies = match event.kind.as_str() {
+        "finding.added" => {
+            if event.metadata.get("kind").and_then(Value::as_str) == Some("target") {
+                return Some((kind, "check_reading"));
+            }
+            event.metadata.get("from") != event.metadata.get("to")
+        }
         "task.finished" if after == Some("failed") => return Some((kind, "task_failed")),
         "task.finished" => after == Some("done"),
         "task.claimed" => matches!(before, Some("planned" | "done")) && after == Some("working"),
@@ -192,30 +200,52 @@ pub(super) async fn map(
         .cloned()
         .collect();
     resolve_approvals(db, &mut events).await?;
-    let request_ids: BTreeSet<_> = events
-        .iter()
-        .filter(|event| !event.metadata.contains_key("task_id"))
-        .filter_map(source_request)
-        .collect();
+    let request_ids: BTreeSet<_> = events.iter().filter_map(source_request).collect();
     let tasks = request_tasks(db, request_ids).await?;
+    let task_ids = events
+        .iter()
+        .filter_map(|event| anchor_task(event, event.refs.record.as_ref()?, &tasks))
+        .collect::<BTreeSet<_>>();
+    let goals = task_goals(db, task_ids).await?;
     let versions = Versions::read(db, &events).await?;
     Ok(events
         .iter()
-        .filter_map(|event| mapped(event, &tasks, &versions))
+        .filter_map(|event| mapped(event, &tasks, &goals, &versions))
         .collect())
 }
 
-async fn request_tasks(
-    db: &impl ConnectionTrait,
-    ids: BTreeSet<Uuid>,
-) -> Result<BTreeMap<Uuid, Option<Uuid>>> {
+async fn request_tasks(db: &impl ConnectionTrait, ids: BTreeSet<Uuid>) -> Result<RequestTargets> {
     if ids.is_empty() {
         return Ok(BTreeMap::new());
     }
     Ok(request::Entity::find()
         .select_only()
-        .columns([request::Column::Id, request::Column::FromTaskId])
+        .columns([
+            request::Column::Id,
+            request::Column::FromTaskId,
+            request::Column::GoalId,
+        ])
         .filter(request::Column::Id.is_in(ids))
+        .into_tuple()
+        .all(db)
+        .await?
+        .into_iter()
+        .map(|(id, task, goal)| (id, (task, goal)))
+        .collect())
+}
+
+async fn task_goals(
+    db: &impl ConnectionTrait,
+    ids: BTreeSet<Uuid>,
+) -> Result<BTreeMap<Uuid, Option<Uuid>>> {
+    use crate::entity::space_task as task;
+    if ids.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    Ok(task::Entity::find()
+        .select_only()
+        .columns([task::Column::Id, task::Column::GoalId])
+        .filter(task::Column::Id.is_in(ids))
         .into_tuple()
         .all(db)
         .await?
@@ -424,31 +454,28 @@ fn versioned(kind: &str, subkind: &str) -> bool {
 
 fn mapped(
     event: &Event,
-    tasks: &BTreeMap<Uuid, Option<Uuid>>,
+    tasks: &RequestTargets,
+    goals: &BTreeMap<Uuid, Option<Uuid>>,
     versions: &Versions,
 ) -> Option<indexed_change::Model> {
     let (kind, subkind) = classification(event)?;
-    let (tenant_id, space_id, record) = (
-        event.tenant_id?,
-        event.refs.space_id?,
-        event.refs.record.as_ref()?,
-    );
+    let tenant_id = event.tenant_id?;
+    let space_id = event.refs.space_id?;
+    let record = event.refs.record.as_ref()?;
     let membership = matches!(subkind, "member_joined" | "member_removed");
-    if (membership && !matches!(record.kind.as_str(), "person" | "agent"))
-        || (!membership && record.kind != event.object())
-    {
+    if !valid_record(event, record, membership) {
         return None;
     }
     let task_id = anchor_task(event, record, tasks);
+    let goal_id = anchor_goal(event, record, tasks, goals);
     let request_id = (kind == "answers").then_some(record.id);
-    let outermost_id = if request_id.is_some()
-        && event.metadata.get("kind").and_then(Value::as_str) == Some("result")
-    {
-        Some(task_id?)
+    let finding = event.kind == "finding.added";
+    let (outermost_kind, outermost_id) = outermost(event, task_id, goal_id)?;
+    let (version_id, version_number) = if finding {
+        (None, Some(event.metadata.get("wording_version")?.as_i64()?))
     } else {
-        None
+        versions.resolve(event, (kind, subkind), record.id)?
     };
-    let (version_id, version_number) = versions.resolve(event, (kind, subkind), record.id)?;
     Some(indexed_change::Model {
         instance_number: LIVE_INSTANCE,
         change_id: event.id,
@@ -458,12 +485,20 @@ fn mapped(
         subkind: subkind.into(),
         values: change_values(event),
         task_id,
-        goal_id: None,
-        record_kind: record.kind.clone(),
-        record_id: record.id,
+        goal_id,
+        record_kind: if finding {
+            "check".into()
+        } else {
+            record.kind.clone()
+        },
+        record_id: if finding {
+            id(event, "check_id")?
+        } else {
+            record.id
+        },
         version_id,
         version_number,
-        outermost_kind: outermost_id.map(|_| "task".into()),
+        outermost_kind,
         outermost_id,
         object_kind: if membership {
             "space".into()
@@ -484,31 +519,95 @@ fn mapped(
     })
 }
 
-fn anchor_task(
+fn valid_record(event: &Event, record: &RecordRef, membership: bool) -> bool {
+    if membership {
+        return matches!(record.kind.as_str(), "person" | "agent");
+    }
+    record.kind == event.object()
+        || (record.kind == "goal"
+            && matches!(event.kind.as_str(), "finding.added" | "plan.revised"))
+}
+
+fn anchor_goal(
     event: &Event,
     record: &RecordRef,
-    tasks: &BTreeMap<Uuid, Option<Uuid>>,
+    tasks: &RequestTargets,
+    goals: &BTreeMap<Uuid, Option<Uuid>>,
 ) -> Option<Uuid> {
+    (record.kind == "goal")
+        .then_some(record.id)
+        .or_else(|| {
+            tasks
+                .get(&source_request(event)?)
+                .and_then(|(_, goal)| *goal)
+        })
+        .or_else(|| {
+            goals
+                .get(&anchor_task(event, record, tasks)?)
+                .copied()
+                .flatten()
+        })
+}
+
+fn outermost(
+    event: &Event,
+    task: Option<Uuid>,
+    goal: Option<Uuid>,
+) -> Option<(Option<String>, Option<Uuid>)> {
+    let request = event.refs.record.as_ref()?.kind == "request";
+    let kind = event.metadata.get("kind").and_then(Value::as_str);
+    Some(
+        if event.kind == "finding.added" || (request && kind == Some("achievement")) {
+            (Some("goal".into()), Some(goal?))
+        } else if request && kind == Some("result") {
+            (Some("task".into()), Some(task?))
+        } else {
+            (None, None)
+        },
+    )
+}
+
+fn anchor_task(event: &Event, record: &RecordRef, tasks: &RequestTargets) -> Option<Uuid> {
     if record.kind == "task" {
         Some(record.id)
     } else if event.metadata.contains_key("task_id") {
         id(event, "task_id")
     } else {
-        tasks.get(&source_request(event)?).copied().flatten()
+        tasks
+            .get(&source_request(event)?)
+            .and_then(|(task, _)| *task)
     }
 }
 
 fn change_values(event: &Event) -> Value {
     Value::Object(
         [
-            "action", "decision", "edited", "kind", "relayed", "request", "verdict", "before",
+            "action",
+            "decision",
+            "edited",
+            "kind",
+            "relayed",
+            "request",
+            "verdict",
+            "before",
             "after",
+            "finding_id",
+            "plan_id",
+            "agent_id",
+            "from",
+            "to",
         ]
         .into_iter()
         .filter_map(|field| {
             let input = event.metadata.get(field)?;
             let value = match field {
-                "decision" | "request" => json!(id(event, field)?),
+                "decision" | "request" | "finding_id" | "plan_id" | "agent_id" => {
+                    json!(id(event, field)?)
+                }
+                "from" | "to" => json!(input.as_str().filter(|value| matches!(
+                    *value,
+                    "at_risk" | "off_track" | "not_checked" | "claimed_pass" | "failed" | "passed"
+                ))?),
                 "edited" | "relayed" => json!(input.as_bool()?),
                 "before" | "after" => json!({"rule": input.get("rule")?.as_bool()?}),
                 "action" => json!(
@@ -518,11 +617,18 @@ fn change_values(event: &Event) -> Value {
                 ),
                 "kind" => json!(input.as_str().filter(|value| matches!(
                     *value,
-                    "achievement" | "approval" | "proposal" | "question" | "result"
+                    "achievement"
+                        | "approval"
+                        | "proposal"
+                        | "question"
+                        | "result"
+                        | "pass_fail"
+                        | "target"
+                        | "judgment"
                 ))?),
                 "verdict" => json!(input.as_str().filter(|value| matches!(
                     *value,
-                    "accepted" | "declined" | "changes_requested"
+                    "accepted" | "declined" | "changes_requested" | "passed" | "failed"
                 ))?),
                 _ => return None,
             };

@@ -138,8 +138,9 @@ async fn change_session_refuses_session_that_is_not_live() -> Result<()> {
         leave_unused(&auth, token_sid(&idle)?).await?;
         let inbound = AccountInbound::new(auth.clone());
         let database = auth.database.connection();
+        let idle_limit = auth.settings.browser_idle;
 
-        assert!(session_is_live_in(database, account, token_sid(&current)?).await?);
+        assert!(session_is_live_in(database, account, token_sid(&current)?, idle_limit).await?);
         for session in [
             Uuid::now_v7(),
             token_sid(&other)?,
@@ -153,7 +154,7 @@ async fn change_session_refuses_session_that_is_not_live() -> Result<()> {
                 matches!(refused, Err(InboundError::NotFound)),
                 "{refused:?}"
             );
-            assert!(!session_is_live_in(database, account, session).await?);
+            assert!(!session_is_live_in(database, account, session, idle_limit).await?);
         }
         delete_account(&harness.state, account).await?;
         let refused = inbound
@@ -163,7 +164,7 @@ async fn change_session_refuses_session_that_is_not_live() -> Result<()> {
             matches!(refused, Err(InboundError::AccountDeleted)),
             "{refused:?}"
         );
-        assert!(!session_is_live_in(database, account, token_sid(&current)?).await?);
+        assert!(!session_is_live_in(database, account, token_sid(&current)?, idle_limit).await?);
         Ok(())
     })
     .await
@@ -193,7 +194,13 @@ async fn live_sessions_in_returns_only_open_and_recently_used_sessions() -> Resu
             token_sid(&idle)?,
         ];
         assert_eq!(
-            live_sessions_in(auth.database.connection(), auth.clock.now(), &ids).await?,
+            live_sessions_in(
+                auth.database.connection(),
+                auth.clock.now(),
+                &ids,
+                auth.settings.browser_idle
+            )
+            .await?,
             HashSet::from([token_sid(&current)?]),
         );
         Ok(())

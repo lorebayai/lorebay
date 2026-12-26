@@ -199,3 +199,23 @@ request-already-decided-goal-unnamed = Nothing new was recorded. { $request } wa
 goal-confirm-step-up-wait = { $statement }, so confirming { $goal } steps up. Review its checks and confirm at { $link }.
 goal-confirm-unclaimed = { $check } can't be passed here. Pass each claimed check once.
 goal-confirm-to-check = { $count } to check
+
+core-feed-removed = Removed
+core-feed-goal-achieved = Achieved
+core-feed-goal-dropped = Dropped
+core-feed-goal-reopened = Reopened
+core-feed-goal-started = Started working on { $goal }
+core-feed-goal-ended = Stopped working on { $goal }
+core-feed-goal-health =
+    { $direction ->
+        [now] Now { $health ->
+            [at_risk] At risk
+           *[off_track] Off track
+        }
+       *[ended] No longer { $health ->
+            [at_risk] At risk
+           *[off_track] Off track
+        }
+    }
+core-feed-plan-changed = Plan changed · { $diff } · "{ $reason }"
+core-feed-readings = { $check } · { $count } readings · latest { $reading } · { $day }
