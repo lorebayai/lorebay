@@ -20,7 +20,7 @@ use http::header::{
     CONNECTION, CONTENT_LENGTH, CONTENT_TYPE, COOKIE, FORWARDED, PROXY_AUTHORIZATION, TE, TRAILER,
     TRANSFER_ENCODING, UPGRADE,
 };
-use http::{Extensions, HeaderMap, HeaderName};
+use http::{Extensions, HeaderMap, HeaderName, HeaderValue, Version};
 use http_body::{Body as HttpBody, Frame};
 use ipnet::IpNet;
 use lorebay_messages::message;
@@ -334,7 +334,7 @@ pub async fn with_request_limits(
     let started = Instant::now();
     let held = limits.resolve(request.extensions());
     if let Err(refusal) = check_body_headers(&request, held.body_limit, &limits.media_types) {
-        return refusal.into_response();
+        return close_connection(refusal.into_response(), request.version());
     }
     within(held, Some(held.body_limit), started, request, handle).await
 }
@@ -377,6 +377,7 @@ async fn within(
         };
     }
 
+    let version = request.version();
     let (closed, observer) = watch::channel(None);
     let whole_by = limits
         .body_whole
@@ -403,8 +404,23 @@ async fn within(
         response = handle(Request::from_parts(parts, body)) => response,
         problem = deadline_problem(observer.clone(), whole_by, limits.timeout) => refusal_response(problem),
     };
-    let refusal = observer.borrow().and_then(|end| end.refusal);
-    refusal.map_or(response, |refusal| refusal_response(refusal.problem()))
+    let end = *observer.borrow();
+    let refusal = end.and_then(|end| end.refusal);
+    let response = refusal.map_or(response, |refusal| refusal_response(refusal.problem()));
+    if end.is_some_and(|end| end.completed) {
+        response
+    } else {
+        close_connection(response, version)
+    }
+}
+
+fn close_connection(mut response: Response, version: Version) -> Response {
+    if version < Version::HTTP_2 {
+        response
+            .headers_mut()
+            .insert(CONNECTION, HeaderValue::from_static("close"));
+    }
+    response
 }
 
 fn check_body_headers(
@@ -493,6 +509,7 @@ impl BodyRefusal {
 struct BodyEnd {
     at: Instant,
     refusal: Option<BodyRefusal>,
+    completed: bool,
 }
 
 struct BodyProgress {
@@ -506,25 +523,30 @@ impl BodyProgress {
         self.whole_by.is_some_and(|deadline| now >= deadline)
     }
 
-    fn finish(&mut self, refusal: Option<BodyRefusal>) {
+    fn finish(&mut self, refusal: Option<BodyRefusal>, completed: bool) {
         if !self.ended {
             self.ended = true;
             let at = Instant::now();
             let refusal =
                 refusal.or_else(|| self.whole_elapsed(at).then_some(BodyRefusal::TimedOut));
-            self.closed.send_replace(Some(BodyEnd { at, refusal }));
+            let completed = completed && refusal.is_none();
+            self.closed.send_replace(Some(BodyEnd {
+                at,
+                refusal,
+                completed,
+            }));
         }
     }
 
     fn fail(&mut self, refusal: BodyRefusal) -> Poll<Option<Result<Frame<Bytes>, Error>>> {
-        self.finish(Some(refusal));
+        self.finish(Some(refusal), false);
         Poll::Ready(Some(Err(Error::new("request body exceeded a route limit"))))
     }
 }
 
 impl Drop for BodyProgress {
     fn drop(&mut self) {
-        self.finish(None);
+        self.finish(None, false);
     }
 }
 
@@ -563,9 +585,16 @@ impl HttpBody for LimitedBody {
             }
             Poll::Pending => return Poll::Pending,
         };
-        let Some(Ok(frame)) = frame else {
-            this.progress.finish(None);
-            return Poll::Ready(frame);
+        let frame = match frame {
+            Some(Ok(frame)) => frame,
+            Some(Err(error)) => {
+                this.progress.finish(None, false);
+                return Poll::Ready(Some(Err(error)));
+            }
+            None => {
+                this.progress.finish(None, true);
+                return Poll::Ready(None);
+            }
         };
         let size = frame.data_ref().map_or(0, Bytes::len);
         *this.received = this.received.saturating_add(size);
@@ -575,7 +604,7 @@ impl HttpBody for LimitedBody {
             return this.progress.fail(BodyRefusal::TooLarge(limit));
         }
         if this.inner.is_end_stream() {
-            this.progress.finish(None);
+            this.progress.finish(None, true);
         } else if size > 0
             && let Some(deadline) = Instant::now().checked_add(*this.idle)
         {

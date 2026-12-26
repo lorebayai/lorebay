@@ -1,5 +1,5 @@
 use axum::extract::rejection::JsonRejection;
-use axum::extract::{DefaultBodyLimit, FromRequest, Request, State};
+use axum::extract::{FromRequest, Request, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
@@ -116,7 +116,7 @@ impl RegistrationRequest {
 pub(super) async fn register(
     State(state): State<AuthState>,
     Extension(ClientIp(address)): Extension<ClientIp>,
-    mut request: Request,
+    request: Request,
 ) -> Result<Response, OAuthError> {
     let key = |prefix| state.identity.address_limit_key(prefix, address);
     let stored = key(REGISTRATION_PREFIX);
@@ -128,7 +128,6 @@ pub(super) async fn register(
     )
     .await
     .map_err(|_| OAuthError::Timeout)??;
-    DefaultBodyLimit::max(state.settings.registration_body_limit_bytes).apply(&mut request);
     let read = match Json::<RegistrationRequest>::from_request(request, &state).await {
         Ok(Json(metadata)) => metadata
             .validate(&RegistrationLimits::from(&state.settings))
@@ -176,7 +175,7 @@ async fn count_refused(state: &AuthState, key: &LimiterKey, refusal: OAuthError)
     let counted = check_rate_limit(
         state.identity.rate_limits.as_ref(),
         key,
-        &state.identity.registration_window,
+        &state.identity.settings.registration_window,
     )
     .await;
     match counted {

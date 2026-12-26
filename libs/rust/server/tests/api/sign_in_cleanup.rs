@@ -39,7 +39,6 @@ use crate::helpers::{
 use crate::helpers::cli_credentials;
 
 const DAY: Duration = Duration::from_secs(86_400);
-const UNUSED_CLIENT_LIFETIME: Duration = Duration::from_secs(7 * 86_400);
 
 #[tokio::test]
 async fn deleted_tenant_skips_cleanup_and_keeps_referenced_client() {
@@ -128,7 +127,7 @@ async fn run_cleanup(auth: &AuthState) -> Result<lorebay_auth::RemovedCredential
         &auth.database,
         &auth.library,
         auth.clock.as_ref(),
-        UNUSED_CLIENT_LIFETIME,
+        &auth.settings,
         &auth.agent_timers,
     )
     .await?)
@@ -469,11 +468,11 @@ struct AgentRetentionSeed {
 async fn agent_sign_in_retention_sweeps_children_clients_and_audit() -> Result<()> {
     let mut fixture = Fixture::new().await;
     fixture.config.audit = true;
-    fixture.config.identity.agent_sign_in_rate_limit = Some(50);
+    fixture.config.agents.advanced.sign_in_starts_per_hour = Some(50);
     let seed = seed_agent_retention_case(&fixture).await?;
 
     fixture.config.history.advanced.ended_sign_ins = Some("1h".into());
-    fixture.config.timers.oauth_client_unused = Some("7d".into());
+    fixture.config.agents.advanced.unused_app_after = Some("7d".into());
     with_auth(&fixture, async |auth, _| {
         verify_after_sweep(&auth, &seed).await
     })
@@ -491,8 +490,8 @@ async fn agent_sign_in_retention_sweeps_children_clients_and_audit() -> Result<(
 #[tokio::test]
 async fn lapsed_run_code_frees_its_place() -> Result<()> {
     let mut fixture = Fixture::new().await;
-    fixture.config.identity.agent_sign_in_limit = Some(2);
-    fixture.config.identity.fresh_sign_in_for = Some("15m".into());
+    fixture.config.agents.sign_ins_per_person = Some(2);
+    fixture.config.sign_in.fresh_for = Some("15m".into());
     with_auth(&fixture, async |auth, _| {
         let bearer = log_in(&auth).await?;
         join_claude_tool(&auth, &bearer, "Moss").await?;
@@ -519,8 +518,8 @@ async fn lapsed_run_code_frees_its_place() -> Result<()> {
 #[tokio::test]
 async fn run_exchanged_after_waiting_outlives_the_next_cleanup() -> Result<()> {
     let mut fixture = Fixture::new().await;
-    fixture.config.identity.fresh_sign_in_for = Some("15m".into());
-    fixture.config.timers.sign_in_disconnect = Some("1h".into());
+    fixture.config.sign_in.fresh_for = Some("15m".into());
+    fixture.config.agents.disconnect_unused_after = Some("1h".into());
     with_auth(&fixture, async |auth, _| {
         let bearer = log_in(&auth).await?;
         let client = join_claude_tool(&auth, &bearer, "Moss").await?;
@@ -554,7 +553,7 @@ async fn run_exchanged_after_waiting_outlives_the_next_cleanup() -> Result<()> {
 #[tokio::test]
 async fn lapsed_run_code_waits_while_account_is_stopped() -> Result<()> {
     let mut fixture = Fixture::new().await;
-    fixture.config.identity.fresh_sign_in_for = Some("15m".into());
+    fixture.config.sign_in.fresh_for = Some("15m".into());
     with_auth(&fixture, async |auth, _| {
         let bearer = log_in(&auth).await?;
         let account: Uuid = insecure_decode_claims::<Value>(&bearer)?["sub"]

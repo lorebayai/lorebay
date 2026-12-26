@@ -195,3 +195,23 @@ request-already-decided-goal-unnamed = Nothing new was recorded. { $request } wa
     [confirmed] confirmed
    *[not_yet] answered Not yet
 } by a person.
+
+core-feed-removed = Removed
+core-feed-goal-achieved = Achieved
+core-feed-goal-dropped = Dropped
+core-feed-goal-reopened = Reopened
+core-feed-goal-started = Started working on { $goal }
+core-feed-goal-ended = Stopped working on { $goal }
+core-feed-goal-health =
+    { $direction ->
+        [now] Now { $health ->
+            [at_risk] At risk
+           *[off_track] Off track
+        }
+       *[ended] No longer { $health ->
+            [at_risk] At risk
+           *[off_track] Off track
+        }
+    }
+core-feed-plan-changed = Plan changed · { $diff } · "{ $reason }"
+core-feed-readings = { $check } · { $count } readings · latest { $reading } · { $day }

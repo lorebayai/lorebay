@@ -496,10 +496,8 @@ def install(args):
                 "users_file": "/run/credentials/lorebay.service/users",
                 "server_admins": [{"name": args.admin, "username": args.admin}],
                 "http": {"trusted_proxies": ["127.0.0.1/32"]},
-                "identity": {
-                    "hash_key": secrets.token_hex(32),
-                    "device_rate_limit": 1000,
-                },
+                "identity": {"hash_key": secrets.token_hex(32)},
+                "sign_in": {"advanced": {"device": {"starts_per_minute": 1000}}},
                 "previews": {"grant_key": secrets.token_hex(32)},
             }
             org = {

@@ -34,13 +34,19 @@ impl<C: ConnectionTrait> AgentSessionRepository<'_, C> {
             .one(self.connection)
             .await
     }
-    pub async fn prune_for_new_binding(&self, tenant: Uuid, connection: Uuid) -> Result<(), DbErr> {
+    /// Deletes the oldest bindings, leaving room for one more among `kept`.
+    pub async fn prune_for_new_binding(
+        &self,
+        tenant: Uuid,
+        connection: Uuid,
+        kept: u64,
+    ) -> Result<(), DbErr> {
         let excess = Entity::find()
             .filter(Column::TenantId.eq(tenant))
             .filter(Column::AgentSignInId.eq(connection))
             .order_by_desc(Column::UpdatedAt)
             .order_by_desc(Column::Id)
-            .offset(127)
+            .offset(kept.saturating_sub(1))
             .limit(u64::from(u32::MAX))
             .all(self.connection)
             .await?;

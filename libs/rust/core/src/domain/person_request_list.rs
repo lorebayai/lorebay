@@ -1,7 +1,7 @@
 use super::space_hold::EffectivePick;
 use crate::StoredReason;
 use sea_orm::{DatabaseTransaction, DbErr, TryIntoModel};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::slice;
 
 use chrono::{DateTime, Utc};
@@ -17,7 +17,7 @@ use uuid::Uuid;
 use super::agent_names::{
     agent_name, agent_names_for_reader, qualified_agent_name, qualifies_for_caller,
 };
-use super::control_members::stored_member;
+use super::control_members::{LeaveProjectionData, load_leave_projection, pending_leave_words};
 use super::decision_channel::DecisionChannel;
 use super::goals::AchievementValues;
 use super::id::encode_task_id;
@@ -163,6 +163,18 @@ impl DecisionRequiredParts {
     }
 }
 
+#[derive(Clone, Debug, Default, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct LeaveHandoffs {
+    #[builder(default = BTreeMap::new())]
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub goals: BTreeMap<String, String>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub requests: Option<String>,
+}
+
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct ApprovalWords {
@@ -170,6 +182,10 @@ pub struct ApprovalWords {
     pub values: Vec<ApprovalValue>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub meanwhile: Option<String>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub leave_handoffs: Option<LeaveHandoffs>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -645,10 +661,8 @@ pub(super) async fn project_requests_at(
     let (spaces, roles, tasks, attached) = projection_context(handle, caller, rows).await?;
     let goals = request_goals(handle, rows).await?;
     let goal_pursuits = request_goal_pursuits(handle, rows, &relays).await?;
-    let agent_counts = request_agent_counts(handle, caller, rows, (mode, now)).await?;
-    let agents = request_agents(handle, tenant, reader, rows).await?;
-    let bare_agents = bare_request_agents(handle, tenant, reader, (&relays, rows, &agents)).await?;
-    let vendor_marks = asker_vendor_marks(handle, state, tenant, rows, now).await?;
+    let ctx = (tenant, caller, reader);
+    let extras = load_request_extras((handle, state), ctx, (rows, &relays), (mode, now)).await?;
     let projection = RequestProjection {
         relays: &relays,
         not_me: &not_me,
@@ -657,9 +671,9 @@ pub(super) async fn project_requests_at(
         picks: &picks,
         now,
         approvals: &approvals,
-        agents: &agents,
-        bare_agents: &bare_agents,
-        vendor_marks: &vendor_marks,
+        agents: &extras.0,
+        bare_agents: &extras.1,
+        vendor_marks: &extras.2,
         children: &children,
         versions: &versions,
         duplicates: &duplicates,
@@ -674,9 +688,10 @@ pub(super) async fn project_requests_at(
         results: &results,
         verdicts: &verdicts,
         decline_tasks: &decline_tasks,
-        agent_counts: &agent_counts,
+        agent_counts: &extras.3,
         caller,
         mode,
+        leave_projection: &extras.4,
     };
     project_parents((handle, state), reader, &projection, rows).await
 }
@@ -723,6 +738,35 @@ type RelayedRequests = (
     HashMap<Uuid, relay::Model>,
     HashMap<super::DecisionTarget, super::NotMeRead>,
 );
+
+type RequestExtras = (
+    HashMap<Uuid, String>,
+    HashMap<Uuid, String>,
+    HashMap<Uuid, AgentVendorMark>,
+    HashMap<(Uuid, Uuid), i64>,
+    LeaveProjectionData,
+);
+
+async fn load_request_extras(
+    (handle, state): (OperationHandle<'_>, &LibraryState),
+    (tenant, caller, reader): (&str, Option<&Caller>, Option<&Caller>),
+    (rows, relays): (&[space_person_request::Model], &HashMap<Uuid, relay::Model>),
+    (mode, now): (RequestProjectionMode<'_>, DateTime<Utc>),
+) -> Result<RequestExtras, PersonRequestError> {
+    let agent_counts = request_agent_counts(handle, caller, rows, (mode, now)).await?;
+    let agents = request_agents(handle, tenant, reader, rows).await?;
+    let bare_agents = bare_request_agents(handle, tenant, reader, (relays, rows, &agents)).await?;
+    let vendor_marks = asker_vendor_marks(handle, state, tenant, rows, now).await?;
+    let leave_projection =
+        load_leave_projection(handle.transaction(), tenant, reader, rows).await?;
+    Ok((
+        agents,
+        bare_agents,
+        vendor_marks,
+        agent_counts,
+        leave_projection,
+    ))
+}
 
 fn extend_projection_people(
     people: &mut Vec<String>,
@@ -897,8 +941,7 @@ fn projection_people(
 ) -> Vec<String> {
     let mut people = Vec::new();
     for row in rows {
-        let member = stored_member(row).map(|member| member.person);
-        people.extend([Some(row.requested_by), row.waits_on, row.decided_by, member]);
+        people.extend([Some(row.requested_by), row.waits_on, row.decided_by]);
     }
     for (child, _) in children {
         people.extend([Some(child.requested_by), child.revised_by, child.decided_by]);
@@ -944,6 +987,7 @@ struct RequestProjection<'a> {
     agent_counts: &'a HashMap<(Uuid, Uuid), i64>,
     caller: Option<&'a Caller>,
     mode: RequestProjectionMode<'a>,
+    leave_projection: &'a LeaveProjectionData,
 }
 
 impl RequestProjection<'_> {
@@ -1339,26 +1383,17 @@ impl RequestProjection<'_> {
 
     // A control Approval's target is the record its change is on.
     fn control_target(&self, row: &space_person_request::Model) -> Option<PersonRequestEntry> {
-        let (kind, id, title) = match stored_member(row) {
-            Some(member) => match member.agent {
-                Some(agent) => ("agent", agent, self.agents.get(&agent).cloned()),
-                None => {
-                    let name = self.names.get(&member.person.to_string()).cloned();
-                    ("person", member.person, name)
-                }
-            },
-            None => {
-                let space = self.spaces.get(&row.space_id?)?;
-                ("space", row.space_id?, Some(space.name.clone()))
-            }
-        };
+        if row.details.is_some() {
+            return None;
+        }
+        let space = self.spaces.get(&row.space_id?)?;
         Some(PersonRequestEntry {
-            kind: kind.into(),
-            id: id.to_string(),
+            kind: "space".into(),
+            id: space.id.clone(),
             key: None,
             short_link: None,
             path: String::new(),
-            title: title.unwrap_or_default(),
+            title: space.name.clone(),
             version: Some(1),
         })
     }
@@ -1992,6 +2027,20 @@ impl RequestProjection<'_> {
         let words = match row.kind.as_str() {
             "agent_join" => self.join_approval_words(row)?,
             "knowledge" => self.proposal_words(row)?,
+            "approval"
+                if row.status == "pending" && row.operation.as_deref() == Some("leave_space") =>
+            {
+                let space_name = row
+                    .space_id
+                    .and_then(|id| self.spaces.get(&id))
+                    .map(|space| space.name.as_str());
+                if let Some(name) = space_name
+                    && let Some(words) = pending_leave_words(row, name, self.leave_projection)?
+                {
+                    return Ok(Some(RequestWords::Approval(words)));
+                }
+                return request_words(row);
+            }
             _ => return request_words(row),
         };
         Ok(Some(words))
@@ -2034,6 +2083,7 @@ impl RequestProjection<'_> {
             action: join_approval_action(&self.join_asker(row, &agent_name)?, space_name),
             values,
             meanwhile: None,
+            leave_handoffs: None,
         }))
     }
 
@@ -2517,8 +2567,9 @@ fn request_words(
         }),
         "approval" => RequestWords::Approval(ApprovalWords {
             action: row.prompt.clone().unwrap_or_default(),
-            values: approval_values(row).map_err(anyhow::Error::from)?,
+            values: approval_values(row.values.as_ref()).map_err(anyhow::Error::from)?,
             meanwhile: row.meanwhile.clone(),
+            leave_handoffs: super::control_members::leave_handoffs(row),
         }),
         "result" => RequestWords::Result(ResultWords {
             version: row.target_version,
@@ -2530,9 +2581,9 @@ fn request_words(
 }
 
 pub(super) fn approval_values(
-    row: &space_person_request::Model,
+    values: Option<&Value>,
 ) -> Result<Vec<ApprovalValue>, serde_json::Error> {
-    serde_json::from_value(row.values.clone().unwrap_or_else(|| json!([])))
+    serde_json::from_value(values.cloned().unwrap_or_else(|| json!([])))
 }
 
 pub(super) async fn effective_requests(

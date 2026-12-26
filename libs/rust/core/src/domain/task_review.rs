@@ -692,7 +692,7 @@ async fn insert_result_request(
     reviewer_id: Uuid,
     now: i64,
 ) -> Result<space_person_request::Model, TaskError> {
-    let row = result_request_row(transaction, caller, task, reviewer_id, now).await?;
+    let row = new_result_request(transaction, caller, task, reviewer_id, now).await?;
     PersonRequestRepository::builder()
         .connection(transaction)
         .build()
@@ -701,7 +701,7 @@ async fn insert_result_request(
     Ok(row)
 }
 
-async fn result_request_row(
+async fn new_result_request(
     transaction: &DatabaseTransaction,
     caller: &Caller,
     task: &space_task::Model,
@@ -744,6 +744,7 @@ async fn result_request_row(
         if_no_answer_at: None,
         options: None,
         values: None,
+        details: None,
         decided_channel: None,
         decided_device: None,
         decided_tool: None,

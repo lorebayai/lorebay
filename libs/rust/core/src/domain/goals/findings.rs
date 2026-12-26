@@ -727,6 +727,7 @@ fn record(
     operation: WriteOperation,
 ) {
     let mut metadata = BTreeMap::from([
+        ("finding_id".into(), json!(finding.id)),
         ("check_id".into(), json!(finding.check_id)),
         ("kind".into(), json!(check.kind)),
         ("wording_version".into(), json!(finding.wording_version)),

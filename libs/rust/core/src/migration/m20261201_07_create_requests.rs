@@ -895,6 +895,7 @@ fn request_columns(table: &mut TableCreateStatement) {
         ))
         .col(json_binary_null(SpacePersonRequest::Options))
         .col(json_binary_null(SpacePersonRequest::Values))
+        .col(json_binary_null(SpacePersonRequest::Details))
         .col(uuid_null(SpacePersonRequest::DecisionId))
         .col(uuid_null(SpacePersonRequest::ResolutionOptionId))
         .col(uuid_null(SpacePersonRequest::TakeOptionId))
@@ -1601,6 +1602,7 @@ fn arrival_ack() -> TableCreateStatement {
         .col(uuid_null(AgentArrivalAck::NewsSpaceId))
         .col(timestamp_with_time_zone(AgentArrivalAck::NewsReadAt))
         .col(timestamp_with_time_zone(AgentArrivalAck::CalledAt))
+        .col(json_binary_null(AgentArrivalAck::StartNamed))
         .col(timestamp_with_time_zone(AgentArrivalAck::UpdatedAt))
         .col(timestamp_with_time_zone(AgentArrivalAck::CreatedAt))
         .check((

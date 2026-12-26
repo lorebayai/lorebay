@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use lorebay_audit::AuditRetention;
-use lorebay_config::{DurationText, Group};
+use lorebay_config::{Checked, DurationText, Group};
 use lorebay_http::check_write_replay;
 use lorebay_notifications::NotificationHistory;
 use lorebay_storage::{DeletionLate, DeletionLateConfig};
@@ -51,6 +51,10 @@ pub(crate) struct BuiltHistory {
     audit: AuditRetention,
     deletion_late: DeletionLate,
     notifications: NotificationHistory,
+    /// Checked, for the `agents` keys that follow it.
+    pub(crate) ended_sign_ins: Checked<Duration>,
+    /// Checked, for the `sign_in` keys that follow it.
+    pub(crate) ended_sessions: Checked<Duration>,
     pub(crate) write_replay: Duration,
 }
 
@@ -66,7 +70,7 @@ impl History {
         let audit = AuditRetention::check(self.audit_log.as_ref(), group);
         core.audit_kept = audit.0;
         let notifications = self.notifications().check(group, &changes);
-        self.auth().check(group, identity);
+        let [ended_sign_ins, ended_sessions] = self.auth().check(group, identity);
         let mut advanced = group.group("advanced");
         let write_replay = check_write_replay(self.advanced.write_replay.as_ref(), &mut advanced);
         core.write_replay = write_replay;
@@ -75,6 +79,8 @@ impl History {
             audit,
             deletion_late,
             notifications,
+            ended_sign_ins,
+            ended_sessions,
             write_replay,
         }
     }

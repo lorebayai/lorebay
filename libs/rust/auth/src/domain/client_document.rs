@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::num::NonZeroU32;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::{Duration, SystemTime};
 
@@ -92,17 +91,15 @@ pub(crate) struct ClientDocumentReads {
     in_flight: Semaphore,
 }
 
-impl Default for ClientDocumentReads {
-    fn default() -> Self {
+impl ClientDocumentReads {
+    pub(crate) fn new(reads_at_once: usize) -> Self {
         Self {
             addresses: Mutex::default(),
             resting: Mutex::default(),
-            in_flight: Semaphore::new(READS_IN_FLIGHT),
+            in_flight: Semaphore::new(reads_at_once),
         }
     }
-}
 
-impl ClientDocumentReads {
     fn address(&self, client_id: &str) -> Arc<AddressTurn> {
         let mut addresses = self
             .addresses
@@ -130,14 +127,14 @@ impl ClientDocumentReads {
         resting.get(client_id).is_some_and(|until| now < *until)
     }
 
-    fn rest(&self, client_id: &str, now: SystemTime) {
+    fn rest(&self, client_id: &str, now: SystemTime, rest_for: Duration) {
         let mut resting = self.resting.lock().unwrap_or_else(PoisonError::into_inner);
         resting.retain(|_, until| now < *until);
-        resting.insert(client_id.to_owned(), now + REST_AFTER_UNREACHABLE);
+        resting.insert(client_id.to_owned(), now + rest_for);
     }
 }
 
-/// Refuses a document app that is switched off, or whose stored document was refused or is a day old.
+/// Refuses a document app that is switched off, or whose stored document was refused or is too old.
 pub(crate) fn require_current_document(
     state: &AuthState,
     client: &Model,
@@ -150,7 +147,7 @@ pub(crate) fn require_current_document(
     }
     if client
         .metadata_fetched_at
-        .is_some_and(|at| age(state, at) < LAST_GOOD_FOR)
+        .is_some_and(|at| age(state, at) < state.settings.app_document.keep_for)
     {
         return Ok(());
     }
@@ -192,11 +189,12 @@ pub(crate) async fn refresh_document_client(
     if !state.config.client_metadata_documents {
         return Err(AuthorizationError::InvalidParameter("client_id"));
     }
-    let url = document_url(client_id, &state.bases)
+    let limits = &state.settings.app_document;
+    let url = document_url(client_id, &state.bases, limits.address_length)
         .map_err(|host| app_refused(AppRefusal::Address, host.as_deref()))?;
     if document_age(state, client_id)
         .await?
-        .is_some_and(|age| age < FRESH_FOR)
+        .is_some_and(|age| age < limits.fresh_for)
     {
         return Ok(());
     }
@@ -204,11 +202,11 @@ pub(crate) async fn refresh_document_client(
     let mut failed = turn.lock().await;
     // The request this one waited for may have stored the document, or failed for both.
     let age = document_age(state, client_id).await?;
-    if age.is_some_and(|age| age < FRESH_FOR) {
+    if age.is_some_and(|age| age < limits.fresh_for) {
         return Ok(());
     }
     // The last good document serves through a limit or a passing failure.
-    let usable = age.is_some_and(|age| age < LAST_GOOD_FOR);
+    let usable = age.is_some_and(|age| age < limits.keep_for);
     let reads = &state.identity.client_document_reads;
     if usable && reads.rests(client_id, state.clock.now()) {
         return Ok(());
@@ -226,19 +224,6 @@ pub(crate) async fn refresh_document_client(
 
 /// One address's turn to read, with the failure the requests waiting for it share.
 type AddressTurn = AsyncMutex<Option<AppRefusal>>;
-
-const ADDRESS_MAX_BYTES: usize = 512;
-const FRESH_FOR: Duration = Duration::from_secs(5 * 60);
-// The longest a stored document serves, to a consent page or a decision.
-const LAST_GOOD_FOR: Duration = Duration::from_secs(24 * 60 * 60);
-const READS_IN_FLIGHT: usize = 8;
-const BUSY_RETRY: Duration = Duration::from_secs(60);
-// How long a good copy serves after a passing failure before the address is read again.
-const REST_AFTER_UNREACHABLE: Duration = Duration::from_secs(60);
-const READ_LIMIT_WINDOW: Duration = Duration::from_secs(60 * 60);
-// An account gets far fewer reads than a host, so one account can't use up a host's.
-const ACCOUNT_READS: u32 = 10;
-const HOST_READS: u32 = 100;
 
 enum Read {
     Limited(Duration),
@@ -311,7 +296,11 @@ fn age(state: &AuthState, fetched_at: DateTimeWithTimeZone) -> Duration {
 }
 
 /// The address a document client ID names, or its host when Lorebay doesn't read that address.
-fn document_url(client_id: &str, bases: &Bases) -> Result<Url, Option<String>> {
+fn document_url(
+    client_id: &str,
+    bases: &Bases,
+    address_length: usize,
+) -> Result<Url, Option<String>> {
     let url = Url::parse(client_id).map_err(|_| None)?;
     let own = [
         Some(&bases.web),
@@ -320,7 +309,7 @@ fn document_url(client_id: &str, bases: &Bases) -> Result<Url, Option<String>> {
         bases.previews.as_ref(),
     ];
     let readable = url.as_str() == client_id
-        && client_id.len() <= ADDRESS_MAX_BYTES
+        && client_id.len() <= address_length
         && matches!(url.host(), Some(Host::Domain(domain)) if !domain.ends_with('.'))
         && own
             .into_iter()
@@ -369,7 +358,8 @@ async fn read_in_turn(
         // Only the request that read forgets, before its turn ends, so a later copy stays.
         forget_document(state, url.as_str(), refusal).await?;
     } else if usable {
-        reads.rest(url.as_str(), state.clock.now());
+        let rest_for = state.settings.app_document.rest_after_failure;
+        reads.rest(url.as_str(), state.clock.now(), rest_for);
     }
     *failed = Some(refusal);
     // Only the requests already waiting share a failure; a later one reads again.
@@ -385,7 +375,7 @@ async fn read_client(
     let host = url.host_str().unwrap_or_default();
     // Taken before the limits, so a busy server spends none of them.
     let Ok(_in_flight) = state.identity.client_document_reads.in_flight.try_acquire() else {
-        return Ok(Read::Limited(BUSY_RETRY));
+        return Ok(Read::Limited(state.settings.app_document.busy_wait));
     };
     if let Some(retry_after) = over_limit(state, account_id, host).await? {
         return Ok(Read::Limited(retry_after));
@@ -400,7 +390,7 @@ async fn read_client(
             ClientDocumentFetchError::Unreachable => AppRefusal::Unreachable,
         })
         .and_then(|bytes| {
-            let name_max_bytes = state.settings.registration_client_name_max_bytes;
+            let name_max_bytes = state.settings.registration.name_length;
             check_document(&bytes, url.as_str(), name_max_bytes)
         });
     match document {
@@ -460,17 +450,15 @@ async fn count_read(
     reservations: &mut Vec<RateLimitReservation>,
 ) -> Result<(), RateLimitError> {
     let identity = &state.identity;
+    let limits = &state.settings.app_document;
     let account = (
         DOCUMENT_ACCOUNT_PREFIX,
         account_id.to_string(),
-        ACCOUNT_READS,
+        limits.reads_per_account,
     );
-    let host = (DOCUMENT_HOST_PREFIX, host.to_owned(), HOST_READS);
+    let host = (DOCUMENT_HOST_PREFIX, host.to_owned(), limits.reads_per_host);
     for (prefix, value, reads) in [account, host] {
-        let window = FixedRateLimit::new(
-            READ_LIMIT_WINDOW,
-            NonZeroU32::new(reads).unwrap_or(NonZeroU32::MIN),
-        );
+        let window = FixedRateLimit::new(limits.reads_within, reads);
         let key = identity.hash_key.limiter_key(prefix, &value);
         let store = identity.rate_limits.as_ref();
         window

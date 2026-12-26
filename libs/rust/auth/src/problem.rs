@@ -363,10 +363,12 @@ impl From<LoginError> for AuthProblem {
                 device,
                 reason,
                 host,
+                idle,
             } => CallerError::CliSignInEnded {
                 device,
                 reason,
                 host,
+                idle,
             }
             .into(),
             LoginError::InvalidTarget => {

@@ -1,6 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::Hash;
 
+use chrono::DateTime;
+use lorebay_messages::{Value as MessageValue, message};
 use sea_orm::{ColumnTrait, DbErr, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
 use uuid::Uuid;
 
@@ -13,9 +15,11 @@ use super::feed_query::{
     live_cards, readable_changes,
 };
 use super::mapping::scopes;
+use crate::domain::goals::{GoalAgent, compute_diff, state_words, summaries};
 use crate::domain::key::{KeyKind, format_key};
 use crate::domain::knowledge::{readable_entries, resolved_display_name};
 use crate::domain::live_database_now;
+use crate::domain::notification_reads::format_month_day;
 use crate::domain::person_request_input::DeclineReason;
 use crate::domain::person_request_list::{
     duplicate_entries, effective_requests, format_decline_reason, join_approval_action,
@@ -28,12 +32,15 @@ use crate::domain::stored::stored_id;
 use crate::encode_task_id;
 use crate::entity::{
     change_card as card, indexed_change as change, member, space_goal as goal,
+    space_goal_check as check, space_goal_finding as finding, space_goal_plan as plan,
+    space_goal_plan_item as plan_item, space_goal_term_check as term_check,
     space_knowledge as knowledge, space_knowledge_proposal as proposal,
     space_knowledge_version as version, space_person as person, space_person_request as request,
     space_request_relay as relay, space_task as task, space_task_result as result,
     space_task_verdict as verdict,
 };
-use crate::repository::{RequestRelayRepository, TaskVerdictRepository};
+use crate::messages;
+use crate::repository::{GoalTermsRepository, RequestRelayRepository, TaskVerdictRepository};
 use crate::{
     AgentVendorMark, KnowledgeProposalVendor, LibrarySettings, LibraryState, NamespaceIdentity,
     qualified_agent_name,
@@ -161,6 +168,12 @@ struct Records {
     requests: HashMap<Uuid, request::Model>,
     request_proposals: HashMap<Uuid, Vec<Uuid>>,
     goals: HashMap<Uuid, goal::Model>,
+    goal_states: HashMap<Uuid, String>,
+    checks: HashMap<Uuid, check::Model>,
+    wordings: HashMap<(Uuid, i64), term_check::Model>,
+    findings: HashMap<Uuid, finding::Model>,
+    plans: HashMap<Uuid, plan::Model>,
+    plan_items: HashMap<Uuid, Vec<plan_item::Model>>,
     spaces: HashMap<Uuid, String>,
     people: HashMap<Uuid, person::Model>,
     agents: HashMap<(Uuid, Uuid), member::Model>,
@@ -286,14 +299,11 @@ impl Records {
                 .map(|card| card.anchor_id),
         );
         let requests = load_requests(access, ids("request")).await?;
-        let agents = load_agents(access, agent_pairs(rows.clone(), &requests).into_iter()).await?;
-        let people = ids("person")
-            .chain(rows.clone().filter_map(|row| row.actor_person_id))
-            .chain(agents.values().map(|member| member.account_id));
+        let mut records = Self::load_people(access, rows.clone(), &requests).await?;
         let delivered = refs("task")
             .filter(|row| row.subkind == "result_delivered")
             .filter_map(|row| row.version_id);
-        let mut records = Self {
+        records = Self {
             tasks: by_id!(load!(tx, tenant, task_ids, task, Id)),
             entries: by_id!(load!(tx, tenant, ids("knowledge"), knowledge, Id)),
             versions: by_id!(load!(
@@ -310,25 +320,365 @@ impl Records {
                 .iter()
                 .map(|space| (space.identity.id, space.identity.name.clone()))
                 .collect(),
-            people: by_id!(load!(tx, tenant, people, person, Id)),
-            agents,
-            vendor_marks: load_vendor_marks(access, rows.clone()).await?,
             verdicts: load_verdicts(access, rows.clone()).await?,
             reader: stored_id(access.caller.person_id()),
             settings: Some(access.state.settings().clone()),
-            ..Self::default()
+            ..records
         };
         records.load_proposals(access, rows.clone()).await?;
         records.load_proposal_entries(access).await?;
-        let goals = records.requests.values().filter_map(|row| row.goal_id);
-        records.goals = by_id!(load!(tx, tenant, goals, goal, Id));
+        records
+            .load_goals(access, rows.clone(), cards.clone())
+            .await?;
         records
             .check_anchors(access, refs("task"), cards.clone())
             .await?;
+        records.load_goal_states(access).await?;
         let mut scopes = records.scopes(rows, cards, explicit_space);
         scopes.push(tenant_scope(tenant));
         records.words = Words::load(access, &scopes).await?;
         Ok(records)
+    }
+
+    async fn load_people<'a>(
+        access: &FeedAccess<'_>,
+        rows: impl Iterator<Item = &'a change::Model> + Clone,
+        requests: &HashMap<Uuid, request::Model>,
+    ) -> Result<Self, FeedError> {
+        let FeedAccess { tx, tenant, .. } = *access;
+        let findings: HashMap<_, _> = by_id!(load!(
+            tx,
+            tenant,
+            rows.clone().filter_map(|row| value_id(row, "finding_id")),
+            finding,
+            Id
+        ));
+        let vendor_marks = load_vendor_marks(
+            access,
+            rows.clone()
+                .filter_map(|row| row.actor_agent_id)
+                .chain(findings.values().filter_map(|finding| finding.agent_id)),
+        )
+        .await?;
+        let pairs = agent_pairs(rows.clone(), requests)
+            .into_iter()
+            .chain(rows.clone().filter_map(|row| {
+                let finding = findings.get(&value_id(row, "finding_id")?)?;
+                Some((row.space_id, finding.agent_id?))
+            }));
+        let agents = load_agents(access, pairs).await?;
+        let people = rows
+            .clone()
+            .filter(|row| row.record_kind == "person")
+            .map(|row| row.record_id)
+            .chain(rows.clone().filter_map(|row| row.actor_person_id))
+            .chain(agents.values().map(|member| member.account_id))
+            .chain(findings.values().map(|finding| finding.person_id))
+            .collect::<BTreeSet<_>>();
+        Ok(Self {
+            people: by_id!(load!(tx, tenant, people, person, Id)),
+            findings,
+            agents,
+            vendor_marks,
+            ..Self::default()
+        })
+    }
+
+    async fn load_goals<'a>(
+        &mut self,
+        access: &FeedAccess<'_>,
+        rows: impl Iterator<Item = &'a change::Model> + Clone,
+        cards: impl Iterator<Item = &'a card::Model>,
+    ) -> Result<(), FeedError> {
+        let ids = rows
+            .clone()
+            .filter_map(|row| row.goal_id)
+            .chain(self.requests.values().filter_map(|row| row.goal_id))
+            .chain(
+                cards
+                    .filter(|card| card.anchor_kind == "goal")
+                    .map(|card| card.anchor_id),
+            );
+        self.goals = by_id!(load!(access.tx, access.tenant, ids, goal, Id));
+        let checks = rows
+            .clone()
+            .filter(|row| row.record_kind == "check")
+            .map(|row| row.record_id);
+        self.checks = by_id!(load!(access.tx, access.tenant, checks, check, Id));
+        let keys = rows
+            .clone()
+            .filter(|row| row.record_kind == "check")
+            .filter_map(|row| Some((row.goal_id?, row.version_number?, row.record_id)))
+            .collect::<BTreeSet<_>>();
+        for chunk in keys.into_iter().collect::<Vec<_>>().chunks(200) {
+            let wordings = term_check::Entity::find()
+                .filter(term_check::Column::TenantId.eq(access.tenant))
+                .filter(term_check::Column::GoalId.is_in(self.goals.keys().copied()))
+                .filter(
+                    Expr::tuple([
+                        Expr::col(term_check::Column::GoalId),
+                        Expr::col(term_check::Column::Version),
+                        Expr::col(term_check::Column::CheckId),
+                    ])
+                    .in_tuples(chunk.iter().copied()),
+                )
+                .all(access.tx)
+                .await?;
+            for wording in wordings {
+                self.wordings
+                    .insert((wording.check_id, wording.wording_version), wording);
+            }
+        }
+        let plans = rows.filter_map(|row| value_id(row, "plan_id"));
+        self.plans = by_id!(load!(access.tx, access.tenant, plans, plan, Id));
+        self.load_plan_bases(access).await?;
+        Ok(())
+    }
+
+    async fn load_plan_bases(&mut self, access: &FeedAccess<'_>) -> Result<(), FeedError> {
+        let keys = self
+            .plans
+            .values()
+            .filter(|row| row.base > 0)
+            .map(|row| (row.goal_id, row.base))
+            .collect::<BTreeSet<_>>();
+        for chunk in keys.into_iter().collect::<Vec<_>>().chunks(200) {
+            let bases = plan::Entity::find()
+                .filter(plan::Column::TenantId.eq(access.tenant))
+                .filter(
+                    Expr::tuple([
+                        Expr::col(plan::Column::GoalId),
+                        Expr::col(plan::Column::Number),
+                    ])
+                    .in_tuples(chunk.iter().copied()),
+                )
+                .all(access.tx)
+                .await?;
+            self.plans
+                .extend(bases.into_iter().map(|row| (row.id, row)));
+        }
+        let items = load!(
+            access.tx,
+            access.tenant,
+            self.plans.keys().copied(),
+            plan_item,
+            PlanId,
+            |query: sea_orm::Select<plan_item::Entity>| query
+                .order_by_asc(plan_item::Column::Position)
+        );
+        for item in items {
+            self.plan_items.entry(item.plan_id).or_default().push(item);
+        }
+        Ok(())
+    }
+
+    async fn load_goal_states(&mut self, access: &FeedAccess<'_>) -> Result<(), FeedError> {
+        if self.goals.is_empty() {
+            return Ok(());
+        }
+        let pairs = self
+            .goals
+            .values()
+            .map(|row| (row.id, row.terms_version))
+            .collect::<Vec<_>>();
+        let terms = GoalTermsRepository::builder()
+            .connection(access.tx)
+            .build()
+            .current_for(&pairs)
+            .await?;
+        let goals = summaries(
+            access.tx,
+            access.state,
+            access.caller,
+            self.goals.values().cloned().collect(),
+            terms,
+        )
+        .await
+        .map_err(anyhow::Error::from)?;
+        self.goal_states = goals
+            .into_iter()
+            .map(|goal| {
+                (
+                    goal.id,
+                    goal.finished
+                        .map_or(goal.health.reason, |finished| finished.words),
+                )
+            })
+            .collect();
+        Ok(())
+    }
+
+    fn goal_anchor(&self, card: &card::Model) -> Option<FeedAnchor> {
+        let goal = self
+            .goals
+            .get(&card.anchor_id)
+            .filter(|goal| card.anchor_kind == "goal" && goal.space_id == card.space_id)?;
+        let cause = self.words.cause([
+            tenant_scope(goal.tenant_id),
+            space_scope(goal.space_id),
+            record_scope(goal.id),
+        ]);
+        if cause.is_some_and(|cause| cause != ErasureCause::Removal) {
+            return None;
+        }
+        Some(FeedAnchor {
+            kind: "goal".into(),
+            id: goal.id.to_string(),
+            key: Some(format_key(KeyKind::Goal, goal.number)),
+            title: if cause.is_some() {
+                message!(messages, "core-feed-removed").english()
+            } else {
+                goal.title.clone()
+            },
+            state: cause
+                .is_none()
+                .then(|| self.goal_states.get(&goal.id).cloned())
+                .flatten(),
+            short_link: cause
+                .is_none()
+                .then_some(self.settings.as_ref())
+                .flatten()
+                .and_then(|settings| short_link(settings, LinkKind::Goal, &goal.link_token)),
+        })
+    }
+
+    fn goal_words(
+        &self,
+        row: &change::Model,
+        record: &mut FeedRecord,
+        removed: bool,
+    ) -> Option<(&'static str, String)> {
+        let goal = self.goals.get(&row.record_id)?;
+        record.key = Some(format_key(KeyKind::Goal, goal.number));
+        record.short_link = (!removed)
+            .then_some(self.settings.as_ref())
+            .flatten()
+            .and_then(|settings| short_link(settings, LinkKind::Goal, &goal.link_token));
+        let kind = match row.subkind.as_str() {
+            "plan_revision" => "plan_revision",
+            "goal_started" | "goal_ended" => "live_view",
+            _ => "goal_state",
+        };
+        let text = if removed {
+            message!(messages, "core-feed-removed").english()
+        } else {
+            self.goal_sentence(row, goal)?
+        };
+        Some((kind, text))
+    }
+
+    fn goal_sentence(&self, row: &change::Model, goal: &goal::Model) -> Option<String> {
+        let key = format_key(KeyKind::Goal, goal.number);
+        Some(match row.subkind.as_str() {
+            "plan_revision" => return self.plan_words(row),
+            "goal_health_changed" => {
+                let to = row.values.get("to").and_then(|value| value.as_str());
+                let health = to.or_else(|| row.values.get("from")?.as_str())?;
+                message!(
+                    messages,
+                    "core-feed-goal-health",
+                    health = MessageValue::Text(health.into()),
+                    direction =
+                        MessageValue::Text(if to.is_some() { "now" } else { "ended" }.into())
+                )
+                .english()
+            }
+            "goal_achieved" => message!(messages, "core-feed-goal-achieved").english(),
+            "goal_dropped" => message!(messages, "core-feed-goal-dropped").english(),
+            "goal_reopened" => message!(messages, "core-feed-goal-reopened").english(),
+            "goal_started" => message!(
+                messages,
+                "core-feed-goal-started",
+                goal = MessageValue::Text(key)
+            )
+            .english(),
+            "goal_ended" => message!(
+                messages,
+                "core-feed-goal-ended",
+                goal = MessageValue::Text(key)
+            )
+            .english(),
+            _ => return None,
+        })
+    }
+
+    fn plan_words(&self, row: &change::Model) -> Option<String> {
+        let plan = self.plans.get(&value_id(row, "plan_id")?)?;
+        if plan.goal_id != row.record_id {
+            return None;
+        }
+        if self.words.cause([record_scope(plan.id)]).is_some() {
+            return Some(message!(messages, "core-feed-removed").english());
+        }
+        let base = self
+            .plans
+            .values()
+            .find(|base| base.goal_id == plan.goal_id && base.number == plan.base);
+        if plan.base > 0 && base.is_none() {
+            return None;
+        }
+        let items = |id| self.plan_items.get(&id).map_or(&[][..], Vec::as_slice);
+        let diff = compute_diff(
+            (plan.base, base.map_or(&[][..], |base| items(base.id))),
+            items(plan.id),
+        );
+        Some(
+            message!(
+                messages,
+                "core-feed-plan-changed",
+                diff = MessageValue::Text(diff.words),
+                reason = MessageValue::Text(plan.reason.clone())
+            )
+            .english(),
+        )
+    }
+
+    fn check_words(
+        &self,
+        row: &change::Model,
+        record: &mut FeedRecord,
+        removed: bool,
+    ) -> Option<String> {
+        let check = self.checks.get(&row.record_id)?;
+        let finding = self.findings.get(&value_id(row, "finding_id")?)?;
+        let wording = self.wordings.get(&(check.id, row.version_number?))?;
+        if Some(check.goal_id) != row.goal_id
+            || finding.check_id != check.id
+            || finding.wording_version != wording.wording_version
+        {
+            return None;
+        }
+        let key = format!("C-{}", check.number);
+        record.key = Some(key.clone());
+        record.version = row.version_number;
+        if removed || self.words.cause([record_scope(finding.id)]).is_some() {
+            return Some(message!(messages, "core-feed-removed").english());
+        }
+        let names = match finding.agent_id {
+            Some(id) => self
+                .agent_for_reader(row.tenant_id, row.space_id, id)
+                .map(|name| {
+                    let checker = GoalAgent {
+                        id,
+                        name: name.clone(),
+                        vendor: self
+                            .vendor_marks
+                            .get(&id)
+                            .map_or_else(String::new, |mark| mark.vendor_name.clone()),
+                    }
+                    .label();
+                    (name, checker)
+                }),
+            None => self
+                .person(finding.person_id)
+                .map(|person| (person.name.clone(), person.name)),
+        };
+        let (author, checker) = names.unwrap_or_else(|| {
+            let removed = message!(messages, "core-feed-removed").english();
+            (removed.clone(), removed)
+        });
+        let state = state_words(finding, wording, (&author, &checker)).ok()?;
+        Some(format!("{key} · {state}"))
     }
 
     async fn load_proposal_entries(&mut self, access: &FeedAccess<'_>) -> Result<(), FeedError> {
@@ -373,11 +723,15 @@ impl Records {
                 [
                     Some(tenant_scope(row.tenant_id)),
                     Some(space_scope(row.space_id)),
-                    (row.anchor_kind == "task").then(|| record_scope(row.anchor_id)),
+                    matches!(row.anchor_kind.as_str(), "task" | "goal")
+                        .then(|| record_scope(row.anchor_id)),
                 ]
                 .into_iter()
                 .flatten()
             }))
+            .chain(self.findings.keys().copied().map(record_scope))
+            .chain(self.plans.keys().copied().map(record_scope))
+            .chain(self.goals.keys().copied().map(record_scope))
             .chain(explicit_space.map(space_scope))
             .chain(
                 self.verdicts
@@ -419,7 +773,12 @@ impl Records {
             .filter_map(|card| self.tasks.get(&card.anchor_id))
             .map(|task| RecordRead::Task(task.random_id))
             .collect::<HashSet<_>>();
-        let allowed = allow_targets(access, anchors).await?;
+        let targets = anchors
+            .into_iter()
+            .chain(self.goals.keys().copied().map(RecordRead::Goal));
+        let allowed = allow_targets(access, targets).await?;
+        self.goals
+            .retain(|id, _| allowed.contains(&RecordRead::Goal(*id)));
         self.tasks.retain(|id, task| {
             readable.contains(id) || allowed.contains(&RecordRead::Task(task.random_id))
         });
@@ -635,6 +994,8 @@ impl Records {
                 "knowledge",
                 self.knowledge_words(row, &mut record, removed)?,
             ),
+            "goal" => self.goal_words(row, &mut record, removed)?,
+            "check" => ("check", self.check_words(row, &mut record, removed)?),
             "request" => self.request_words(row, &mut record, (removed, settings))?,
             "agent" => ("people", self.agent_line(row, removed)?),
             "person" => ("people", self.person_line(row, removed)?),
@@ -862,6 +1223,7 @@ impl Records {
         let goal_title = request
             .goal_id
             .and_then(|id| self.goals.get(&id))
+            .filter(|goal| self.words.cause([record_scope(goal.id)]).is_none())
             .map(|goal| goal.title.as_str());
         match request_wire_kind(request) {
             "result" => format!("Asked for review of v{}{suffix}", request.target_version),
@@ -993,6 +1355,7 @@ impl Records {
                 let goal = request
                     .goal_id
                     .and_then(|id| self.goals.get(&id))
+                    .filter(|goal| self.words.cause([record_scope(goal.id)]).is_none())
                     .map(|goal| goal.title.as_str());
                 match goal.or(prompt) {
                     Some(title) if answer == "Not yet" => format!("Not yet · {title}"),
@@ -1146,7 +1509,8 @@ fn agent_pairs<'a>(
     rows.flat_map(|row| {
         let record = (row.record_kind == "agent").then_some((row.space_id, row.record_id));
         let actor = row.actor_agent_id.map(|id| (row.space_id, id));
-        record.into_iter().chain(actor)
+        let agent = value_id(row, "agent_id").map(|id| (row.space_id, id));
+        record.into_iter().chain(actor).chain(agent)
     })
     .chain(requests.values().filter_map(|row| {
         (row.kind == "agent_join").then_some((row.space_id?, row.requester_agent_id?))
@@ -1184,15 +1548,11 @@ async fn load_agents(
     Ok(agents)
 }
 
-async fn load_vendor_marks<'a>(
+async fn load_vendor_marks(
     access: &FeedAccess<'_>,
-    rows: impl Iterator<Item = &'a change::Model>,
+    ids: impl Iterator<Item = Uuid>,
 ) -> Result<HashMap<Uuid, AgentVendorMark>, FeedError> {
-    let ids = rows
-        .filter_map(|row| row.actor_agent_id)
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect::<Vec<_>>();
+    let ids = ids.collect::<BTreeSet<_>>().into_iter().collect::<Vec<_>>();
     let now = access.state.read_time();
     let mut marks = HashMap::new();
     for batch in ids.chunks(200) {
@@ -1335,19 +1695,22 @@ fn render_card(
 ) -> Option<FeedCard> {
     let scopes = [tenant_scope(card.tenant_id), space_scope(card.space_id)];
     let identity = records.words.identity(space.identity.clone(), scopes);
-    let record = records.task_anchor(card).unwrap_or_else(|| FeedAnchor {
-        kind: "space".into(),
-        id: identity.id.to_string(),
-        key: None,
-        title: identity.name.clone(),
-        state: None,
-        short_link: records
-            .words
-            .cause(scopes)
-            .is_none()
-            .then(|| short_link(state.settings(), LinkKind::Space, &space.token))
-            .flatten(),
-    });
+    let record = records
+        .task_anchor(card)
+        .or_else(|| records.goal_anchor(card))
+        .unwrap_or_else(|| FeedAnchor {
+            kind: "space".into(),
+            id: identity.id.to_string(),
+            key: None,
+            title: identity.name.clone(),
+            state: None,
+            short_link: records
+                .words
+                .cause(scopes)
+                .is_none()
+                .then(|| short_link(state.settings(), LinkKind::Space, &space.token))
+                .flatten(),
+        });
     let pairs = rows
         .iter()
         .filter_map(|row| Some((row, records.line(state.settings(), row)?)))
@@ -1448,9 +1811,13 @@ fn fold(records: &Records, lines: Vec<FeedLine>) -> Vec<FeedLine> {
             vec![combine(lines, text)]
         },
     );
+    let lines = fold_readings(lines);
     group(
         lines,
         |line| {
+            if line.counts.contains_key("check_reading") {
+                return None;
+            }
             line.actor
                 .as_ref()
                 .filter(|actor| actor.kind == "agent")
@@ -1462,6 +1829,42 @@ fn fold(records: &Records, lines: Vec<FeedLine>) -> Vec<FeedLine> {
             });
             let count: usize = lines.iter().map(|line| line.changes.len()).sum();
             let text = format!("{name} · {count} changes");
+            vec![combine(lines, text)]
+        },
+    )
+}
+
+fn fold_readings(lines: Vec<FeedLine>) -> Vec<FeedLine> {
+    group(
+        lines,
+        |line| {
+            line.counts
+                .contains_key("check_reading")
+                .then(|| line.records[0].id.clone())
+        },
+        |lines| {
+            let latest = &lines[0];
+            let key = latest.records[0].key.clone().unwrap_or_default();
+            let reading = latest
+                .text
+                .strip_prefix(&format!("{key} · "))
+                .unwrap_or(&latest.text);
+            let day = DateTime::parse_from_rfc3339(&latest.at)
+                .ok()
+                .map(format_month_day)
+                .unwrap_or_default();
+            let reading = reading
+                .strip_suffix(&format!(" · {day}"))
+                .unwrap_or(reading);
+            let text = message!(
+                messages,
+                "core-feed-readings",
+                check = MessageValue::Text(key),
+                count = MessageValue::Count(lines.len() as i64),
+                reading = MessageValue::Text(reading.into()),
+                day = MessageValue::Text(day)
+            )
+            .english();
             vec![combine(lines, text)]
         },
     )
@@ -1526,4 +1929,8 @@ fn combine(lines: Vec<FeedLine>, text: String) -> FeedLine {
             .collect(),
         folded: lines,
     }
+}
+
+fn value_id(row: &change::Model, field: &str) -> Option<Uuid> {
+    row.values.get(field)?.as_str()?.parse().ok()
 }
