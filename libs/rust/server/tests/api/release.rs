@@ -677,28 +677,36 @@ async fn assert_callback_timeouts(fixture: &Fixture) {
             .body_whole(body_whole)
             .build();
         let (router, calls, checks) = callback_router_with(fixture, limits, false).await;
-        let stalled = Request::builder()
-            .method(Method::POST)
-            .uri("/api/v1/ref/callbacks")
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let serving = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let client = reqwest::Client::builder().http1_only().build().unwrap();
+        let url = format!("http://{address}/api/v1/ref/callbacks");
+        let response = client
+            .post(&url)
             .header("content-type", "application/json")
-            .body(Body::from_stream(stream::pending::<
+            .body(reqwest::Body::wrap_stream(stream::pending::<
                 Result<Bytes, Infallible>,
             >()))
+            .send()
+            .await
             .unwrap();
-        let response = router.clone().oneshot(stalled).await.unwrap();
-        assert_eq!(response.status(), StatusCode::REQUEST_TIMEOUT);
+        assert_eq!(response.status(), reqwest::StatusCode::REQUEST_TIMEOUT);
         assert_eq!(response.headers()["connection"], "close");
-        assert_eq!(response_json(response).await["code"], "request.timeout");
+        let body: serde_json::Value =
+            serde_json::from_slice(&response.bytes().await.unwrap()).unwrap();
+        assert_eq!(body["code"], "request.timeout");
         assert_eq!(checks.load(Ordering::SeqCst), 0);
         assert_eq!(calls.load(Ordering::SeqCst), 0);
-        let next = Request::builder()
-            .method(Method::POST)
-            .uri("/api/v1/ref/callbacks")
+        let next = client
+            .post(&url)
             .header("ref-signature", "signed:")
-            .body(Body::empty())
+            .send()
+            .await
             .unwrap();
-        let next = router.oneshot(next).await.unwrap();
-        assert_eq!(next.status(), StatusCode::OK);
+        assert_eq!(next.status(), reqwest::StatusCode::OK);
+        serving.abort();
+        let _ = serving.await;
     }
     let limits = RouteLimits::builder()
         .body_limit(9_usize)
