@@ -1,7 +1,7 @@
 "use client";
 
 import type { RoleChange } from "../../host";
-import { clearResumesWhere, readResume } from "../../shell/resume";
+import { clearResumesWhere } from "../../shell/resume";
 
 export type RoleResumeEntry = {
   readonly action: "changeRole";
@@ -83,10 +83,6 @@ export function isRoleResumeEntry(
     (entry.sent === undefined || typeof entry.sent === "boolean") &&
     typeof entry.made === "number"
   );
-}
-
-export function readRoleResume(key: string): RoleResumeEntry | null {
-  return readResume(key, isRoleResumeEntry);
 }
 
 export function clearRoleResumes() {

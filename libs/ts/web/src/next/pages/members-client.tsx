@@ -788,7 +788,11 @@ export function MembersClient({
       );
       return;
     }
-    if (!selectedMember || selectedMember.id !== entry.personId) {
+    if (
+      !selectedMember ||
+      selectedMember.id !== entry.personId ||
+      selectedMember.added_at !== entry.addedAt
+    ) {
       finishWithNotice(
         entry.sent
           ? "web.people.removal.resumeCheckMember"
@@ -830,7 +834,14 @@ export function MembersClient({
       operation: { kind: "loading", intent },
     });
     const retryPreview = () => {
-      void runRemovalResume(entry);
+      const latest = readResume(entry.key, isRemovalResumeEntry);
+      if (!latest) {
+        stripResumeParam();
+        setResumed(undefined);
+        setResumeNotice("web.people.removal.resumeUnavailable");
+        return;
+      }
+      void runRemovalResume(latest);
     };
     let previewResult: Awaited<ReturnType<typeof removePersonAction>>;
     try {
@@ -841,21 +852,7 @@ export function MembersClient({
         idempotencyKey: newIdempotencyKey(),
       }).catch(waitForRoleRedirect);
     } catch {
-      setResumed({
-        id: `preview-failed:${entry.key}:${attempt}`,
-        personId: target.personId,
-        operation: {
-          kind: "outcome",
-          intent,
-          outcome: {
-            kind: "failed",
-            messageKey:
-              "web.people.personRecordView.couldntCheckWhatThisRemoval",
-          },
-          retry: retryPreview,
-        },
-      });
-      return;
+      previewResult = undefined;
     }
     if (
       !previewResult ||
@@ -924,13 +921,21 @@ export function MembersClient({
       });
       return;
     }
-    removeKey.current = { personId: entry.personId, key: entry.key };
+    const latest = readResume(entry.key, isRemovalResumeEntry);
+    if (!latest) {
+      removeKey.current = undefined;
+      stripResumeParam();
+      setResumed(undefined);
+      setResumeNotice("web.people.removal.resumeUnavailable");
+      return;
+    }
+    removeKey.current = { personId: latest.personId, key: latest.key };
     removalPreview.current = {
       personId: target.personId,
-      signature: entry.signature,
+      signature: latest.signature,
     };
     setResumed({
-      id: `saving:${entry.key}:${attempt}`,
+      id: `saving:${latest.key}:${attempt}`,
       personId: target.personId,
       operation: {
         kind: "removal",
@@ -940,7 +945,7 @@ export function MembersClient({
         confirm,
       },
     });
-    const sentEntry: RemovalResumeEntry = { ...entry, sent: true };
+    const sentEntry: RemovalResumeEntry = { ...latest, sent: true };
     saveResume(sentEntry);
     const self = target.personId === viewerId;
     const restore = self ? leaveFrame() : undefined;
@@ -951,30 +956,15 @@ export function MembersClient({
         viewerId: accountId,
         person: target.personId,
         confirm: true,
-        idempotencyKey: entry.key,
+        idempotencyKey: latest.key,
       }).catch(waitForRoleRedirect);
     } catch {
-      restore?.();
-      setResumed({
-        id: `unknown:${entry.key}:${attempt}`,
-        personId: target.personId,
-        operation: {
-          kind: "removal",
-          intent,
-          impact,
-          outcome: {
-            kind: "unknown",
-            messageKey: "web.people.removal.resumeNoAnswer",
-          },
-          confirm,
-        },
-      });
-      return;
+      result = undefined;
     }
     if (!result || (!result.ok && result.code === "unavailable")) {
       restore?.();
       setResumed({
-        id: `unknown:${entry.key}:${attempt}`,
+        id: `unknown:${latest.key}:${attempt}`,
         personId: target.personId,
         operation: {
           kind: "removal",
@@ -1262,16 +1252,24 @@ export function MembersClient({
         restore?.();
         if (result.code === "session.fresh_sign_in_required" && result.held) {
           clearRemovalResumes(accountId, namespace.id);
-          const resumeEntry: RemovalResumeEntry = {
-            action: "removePerson",
-            key: result.held.key,
-            viewerId: result.held.person,
-            namespaceId: namespace.id,
-            personId: target.personId,
-            signature: nextSignature,
-            made: Date.now(),
-          };
-          const saved = saveResume(resumeEntry);
+          const addedAt =
+            selectedMember?.id === target.personId
+              ? selectedMember.added_at
+              : undefined;
+          let saved = false;
+          if (addedAt) {
+            const resumeEntry: RemovalResumeEntry = {
+              action: "removePerson",
+              key: result.held.key,
+              viewerId: result.held.person,
+              namespaceId: namespace.id,
+              personId: target.personId,
+              addedAt,
+              signature: nextSignature,
+              made: Date.now(),
+            };
+            saved = saveResume(resumeEntry);
+          }
           window.location.assign(
             freshSignInUrl(
               webBase,

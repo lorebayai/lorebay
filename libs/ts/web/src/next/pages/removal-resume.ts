@@ -8,6 +8,7 @@ export type RemovalResumeEntry = {
   readonly viewerId: string;
   readonly namespaceId: string;
   readonly personId: string;
+  readonly addedAt: string;
   readonly signature: string;
   readonly made: number;
   readonly sent?: boolean;
@@ -28,6 +29,8 @@ export function isRemovalResumeEntry(
     entry.namespaceId.length > 0 &&
     typeof entry.personId === "string" &&
     entry.personId.length > 0 &&
+    typeof entry.addedAt === "string" &&
+    entry.addedAt.length > 0 &&
     typeof entry.signature === "string" &&
     typeof entry.made === "number" &&
     (entry.sent === undefined || typeof entry.sent === "boolean")
