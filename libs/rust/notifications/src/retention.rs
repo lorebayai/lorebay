@@ -9,7 +9,7 @@ use futures_util::future::BoxFuture;
 use lorebay_auth::remove_applied_previous_account_addresses;
 use lorebay_core::{LibraryState, LiveBus};
 use lorebay_database::{RetentionRule, WriteError};
-use lorebay_jobs::{Job, JobContext, LeaseKey, ProcessRole, RETENTION_INTERVAL, RunMode, every};
+use lorebay_jobs::{Job, JobContext, LeaseKey, ProcessRole, RunMode, every};
 use lorebay_types::Clock;
 use sea_orm::{DatabaseTransaction, DbErr};
 use thiserror::Error;
@@ -73,7 +73,7 @@ impl Job for NotificationRetentionJob {
                 Err(anyhow!("notification retention needs NotificationHistory"))
             });
         };
-        Box::pin(every(context, RETENTION_INTERVAL, async move || {
+        Box::pin(every(context, context.clean_up_every(), async move || {
             let tick_context = tick_context.clone();
             let bus = bus.clone();
             let clock = clock.clone();

@@ -505,6 +505,7 @@ export async function changeAppearanceAction(
       ok: false,
       code: "validation.failed",
       detail: "Check your changes and try again.",
+      messageKey: "web.account.appearance.checkInput",
     };
   }
   const {
@@ -516,41 +517,54 @@ export async function changeAppearanceAction(
     text,
     underline_links,
   } = parsed.data;
-  const result = await answerAction(async () => {
-    const viewer = await requireViewer(returnPath);
-    if (viewer.userId !== viewerId) {
-      throw new WebApiError(
-        409,
-        "viewer.changed",
-        "problem",
-        "Your signed-in account changed. Reload the page to continue.",
-      );
-    }
-    const access = await gate("settings_appearance");
-    if (access.kind !== "open") {
-      throw new WebApiError(
-        501,
-        "server.feature_unsupported",
-        "problem",
-        "Appearance settings aren’t available on this web host.",
-      );
-    }
-    const patch: z.input<typeof changeAppearance.input> = {};
-    if (theme !== undefined) patch.theme = theme;
-    if (motion !== undefined) patch.motion = motion;
-    if (text !== undefined) patch.text = text;
-    if (underline_links !== undefined) patch.underline_links = underline_links;
-    return await call(changeAppearance, patch, { idempotencyKey });
-  }, "Couldn’t save your appearance. Your previous choices still apply.");
+  let refusalKey: WebMessageKey | undefined;
+  const result = await answerAction(
+    async () => {
+      const viewer = await requireViewer(returnPath);
+      if (viewer.userId !== viewerId) {
+        refusalKey = "web.account.profile.saved.viewerChanged";
+        throw new WebApiError(
+          409,
+          "viewer.changed",
+          "problem",
+          "Your signed-in account changed. Reload the page to continue.",
+        );
+      }
+      const access = await gate("settings_appearance");
+      if (access.kind !== "open") {
+        refusalKey = "web.account.appearance.unavailable";
+        throw new WebApiError(
+          501,
+          "server.feature_unsupported",
+          "problem",
+          "Appearance settings aren’t available on this web host.",
+        );
+      }
+      const patch: z.input<typeof changeAppearance.input> = {};
+      if (theme !== undefined) patch.theme = theme;
+      if (motion !== undefined) patch.motion = motion;
+      if (text !== undefined) patch.text = text;
+      if (underline_links !== undefined)
+        patch.underline_links = underline_links;
+      return await call(changeAppearance, patch, { idempotencyKey });
+    },
+    {
+      detail:
+        "Couldn’t save your appearance. Your previous choices still apply.",
+      messageKey: "web.account.appearance.saveRefused",
+    },
+  );
 
   if (result.ok) return result;
+  const messageKey = result.messageKey ?? refusalKey;
   return {
     ok: false,
     code: result.code,
     detail:
-      result.code === "unavailable"
+      result.code === "unavailable" && !messageKey
         ? "Couldn’t save your appearance. Your previous choices still apply."
         : (result.fieldErrors?.[0]?.detail ?? result.detail),
+    ...(messageKey && { messageKey }),
   };
 }
 

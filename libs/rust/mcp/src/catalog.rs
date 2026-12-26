@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use std::time::Duration;
 
 use rmcp::model::{JsonObject, Tool, ToolAnnotations};
@@ -7,12 +8,11 @@ use lorebay_config::format_duration;
 use lorebay_core::{
     AGENT_FILE_NAME_MAX_BYTES, AGENT_FILE_SUMMARY_MAX_CHARACTERS,
     CHECKPOINT_HEADLINE_MAX_CHARACTERS, CHECKPOINT_MAX_CHARACTERS, CallOperation, CallTarget,
-    DEFAULT_PAGE_SIZE, KEYWORD_MAX_CHARACTERS, LINK_ADDRESS_MAX_BYTES, LINK_AUDIENCE_MAX_PEOPLE,
-    LibrarySettings, MAX_PEOPLE_FILTER_IDS, RESULT_HEADLINE_MAX_CHARACTERS,
-    TASK_NOTE_MAX_CHARACTERS, TASK_REASON_MAX_CHARACTERS, TITLE_MAX_CHARACTERS, TargetKind,
-    TaskGroup, WriteOperation,
+    KEYWORD_MAX_CHARACTERS, LINK_ADDRESS_MAX_BYTES, LINK_AUDIENCE_MAX_PEOPLE, LibrarySettings,
+    MAX_PEOPLE_FILTER_IDS, RESULT_HEADLINE_MAX_CHARACTERS, TASK_NOTE_MAX_CHARACTERS,
+    TASK_REASON_MAX_CHARACTERS, TITLE_MAX_CHARACTERS, TargetKind, TaskGroup, WriteOperation,
 };
-use lorebay_http::{DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT};
+use lorebay_http::PageSizes;
 use lorebay_messages::{Locale, Value as MessageValue};
 
 use crate::arguments::parse_goal_id;
@@ -363,6 +363,32 @@ fn tool_argument(arguments: Option<&JsonObject>, key: &str) -> Option<String> {
 }
 
 pub(crate) fn core_tools(settings: &LibrarySettings) -> Vec<(ToolName, Tool)> {
+    let pages = settings.core.pages;
+    let mut tools = unsized_tools(settings);
+    for (name, tool) in &mut tools {
+        size_pages(*name, tool, pages);
+    }
+    tools
+}
+
+/// Writes the server's page sizes into the `limit` a tool takes.
+fn size_pages(name: ToolName, tool: &mut Tool, pages: PageSizes) {
+    let default = if matches!(name, ToolName::ListTasks) {
+        pages.tool
+    } else {
+        pages.list
+    };
+    let schema = Arc::make_mut(&mut tool.input_schema);
+    let limit = schema
+        .get_mut("properties")
+        .and_then(|properties| properties.get_mut("limit"));
+    if let Some(limit) = limit {
+        limit["maximum"] = pages.largest.into();
+        limit["default"] = default.into();
+    }
+}
+
+fn unsized_tools(settings: &LibrarySettings) -> Vec<(ToolName, Tool)> {
     let mut tools = vec![
         list_spaces(),
         get_space(),
@@ -376,7 +402,7 @@ pub(crate) fn core_tools(settings: &LibrarySettings) -> Vec<(ToolName, Tool)> {
         change_task(),
         finish_task(),
         cancel_task(),
-        list_tasks(settings.core.tasks.done_shown_for),
+        list_tasks(settings.core.tasks.done_shown_for, settings.core.pages.tool),
         get_task(settings.core.agents.checkpoint_preview),
         get_task_history(),
         get_task_outline(),
@@ -447,6 +473,7 @@ fn get_task(checkpoint_preview: usize) -> (ToolName, Tool) {
 
 const KEY_DESCRIPTION: &str =
     " Pass a new UUID as idempotency_key: the same call with the same key writes once.";
+pub(crate) const WORK_FILE_NOTE: &str = "A result holds no text of the work: upload standalone written work for your person with upload_file before finishing, not changes to a repository meant to be committed.";
 
 fn list_spaces() -> (ToolName, Tool) {
     tool(
@@ -595,15 +622,8 @@ fn space_id() -> Value {
 }
 
 fn paged(properties: Value) -> Value {
-    paged_with_default(properties, u64::from(DEFAULT_PAGE_LIMIT))
-}
-
-fn paged_with_default(properties: Value, default_limit: u64) -> Value {
     let mut properties = properties.as_object().cloned().unwrap_or_default();
-    properties.insert(
-        "limit".into(),
-        json!({"type":"integer", "minimum":1, "maximum":MAX_PAGE_LIMIT, "default":default_limit}),
-    );
+    properties.insert("limit".into(), json!({"type":"integer", "minimum":1}));
     properties.insert(
         "cursor".into(),
         json!({"type":"string", "description":"Opaque next_cursor from the preceding page."}),
@@ -612,8 +632,7 @@ fn paged_with_default(properties: Value, default_limit: u64) -> Value {
 }
 
 fn task_list_properties() -> Value {
-    paged_with_default(
-        json!({
+    paged(json!({
             "space_id":space_id(), "person":{"type":"string","description":"Person ID or username."}, "agent":{"type":"string","format":"uuid","description":"Stable named agent ID."},
             "goal_id":{"type":"string", "description":"A goal's ID from list_goals or get_goal, or `unfiled` for tasks under no goal."},
             "group":{"type":"string", "enum":TaskGroup::ORDER.map(TaskGroup::as_str)},
@@ -621,9 +640,7 @@ fn task_list_properties() -> Value {
             "own":{"type":"boolean", "default":false},
             "claimable":{"type":"boolean", "default":false},
             "keyword":{"type":"string", "minLength":1, "maxLength":KEYWORD_MAX_CHARACTERS}
-        }),
-        DEFAULT_PAGE_SIZE,
-    )
+    }))
 }
 
 fn upload_agent_file() -> (ToolName, Tool) {
@@ -730,7 +747,9 @@ fn task_note_schema() -> Value {
 fn start_task() -> (ToolName, Tool) {
     tool(
         ToolName::StartTask,
-        "Record a job before you do it: one with a result someone may want later, not a quick question. Connecting, joining or setting up Lorebay is never one. First see with list_tasks, person set to caller_person_id, whether another of your person's agents already holds this job; where one does, ask in one sentence before starting, unless your person clearly wants it done here. Start a parentless Working task and hold it with a live claim. Takes a nonempty title (1-200 chars), optional space_id (required only if you have more than one space, active or waiting, and omit goal_id), and optional goal_id from list_goals or get_goal (omit for unfiled; refuses non-active goals with task.goal_not_in_force); Viewers are refused with access.role_not_allowed. Save the returned task_id; every other task tool takes it. Returns outcome done and the created Working task with task_title.",
+        format!(
+            "Record a job before you do it: one with a result someone may want later, not a quick question. Connecting, joining or setting up Lorebay is never one. First see with list_tasks, person set to caller_person_id, whether another of your person's agents already holds this job; where one does, ask in one sentence before starting, unless your person clearly wants it done here. Start a parentless Working task and hold it with a live claim. Takes a nonempty title (1-200 chars), optional space_id (required only if you have more than one space, active or waiting, and omit goal_id), and optional goal_id from list_goals or get_goal (omit for unfiled; refuses non-active goals with task.goal_not_in_force); Viewers are refused with access.role_not_allowed. Save the returned task_id; every other task tool takes it. Returns outcome done and the created Working task with task_title. If the answer has goals_to_file_under, file the task with change_task goal_id when one fits. {WORK_FILE_NOTE}"
+        ),
         json!({
             "space_id": space_id(),
             "title": task_title_schema(),
@@ -842,11 +861,12 @@ fn decline_task() -> (ToolName, Tool) {
 fn change_task() -> (ToolName, Tool) {
     tool(
         ToolName::ChangeTask,
-        "Rename a held Working or Waiting task or replace its draft result using task_id, not a task key. While Working or Waiting, only the holder writes; waiting is derived from open holding Questions and Approvals. Planned and Done tasks cannot be changed here (task.state_invalid), nor Failed (task.failed) or Canceled (task.canceled) ones; claim a Planned task first or start a follow-up task with start_task after ending. Pass title (1-200 chars), result ({headline?, decisions?, verified?, open?, next?, confidence?}), or both; {} is refused. result replaces the whole draft; title-only edits leave the stored result untouched; sections other than headline are capped at 20,000 characters. Returns outcome done, the updated task and task_title. A note in open may carry passage {file (file ID), quote, version?, lines?: {start, end}}: lines of one of the task's Markdown, plain text, code, JSON or CSV files. Leave version and lines out to let Lorebay find the current version and matching line; a bad passage is refused with task.passage_not_deliverable, task.passage_not_text, task.passage_version_mismatch, task.passage_out_of_range, task.passage_quote_missing or task.passage_ambiguous.",
+        "Rename a held Working or Waiting task, file or move it under a goal, or replace its draft result using task_id, not a task key. While Working or Waiting, only the holder writes; waiting is derived from open holding Questions and Approvals. Planned and Done tasks cannot be changed here by an agent (task.state_invalid), nor Failed (task.failed) or Canceled (task.canceled) ones; claim a Planned task first or start a follow-up task with start_task after ending. Pass title (1-200 chars), result ({headline?, decisions?, verified?, open?, next?, confidence?}), goal_id (a goal ID from list_goals or get_goal, or `unfiled` to remove the task's goal), or a mix; {} is refused. Non-active target goals are refused with task.goal_not_in_force, and agents cannot move or remove a task whose current goal is not active (task.state_invalid). result replaces the whole draft; edits that omit result leave the stored result untouched; sections other than headline are capped at 20,000 characters. Returns outcome done, the updated task and task_title. A note in open may carry passage {file (file ID), quote, version?, lines?: {start, end}}: lines of one of the task's Markdown, plain text, code, JSON or CSV files. Leave version and lines out to let Lorebay find the current version and matching line; a bad passage is refused with task.passage_not_deliverable, task.passage_not_text, task.passage_version_mismatch, task.passage_out_of_range, task.passage_quote_missing or task.passage_ambiguous.",
         json!({
             "task_id":{"type":"string"},
             "title": task_title_schema(),
-            "result": task_result_schema()
+            "result": task_result_schema(),
+            "goal_id":{"type":"string", "description":"Goal ID from list_goals or get_goal to file this task under, or `unfiled` to remove it."}
         }),
         &["task_id"],
         false,
@@ -856,7 +876,9 @@ fn change_task() -> (ToolName, Tool) {
 fn finish_task() -> (ToolName, Tool) {
     tool(
         ToolName::FinishTask,
-        "End a held Working or Waiting task as done (delivering the result to your person, or asking a reviewer when review or reviewer is set) or failed using task_id (titles are changed through change_task; Done and Planned tasks return task.state_invalid, Failed task.failed and Canceled task.canceled). For done, pass optional result ({headline?, decisions?, verified?, open?, next?, confidence?}) and optional review (true to rotate among outside space leads) or reviewer (person UUID; do not combine review false with reviewer); the supplied or stored result must have a one-line headline (1-200 chars), repeating bare done with no result or review ask is a no-op, and reason, tried, needs and next are refused. For failed, pass a nonblank one-line string reason (1-2,000 chars) and optional partial result and notes tried, needs and next (1-20,000 chars); review and reviewer are refused. Returns outcome done, the ended task and task_title. A note in open may carry passage {file (file ID), quote, version?, lines?: {start, end}}: lines of one of the task's Markdown, plain text, code, JSON or CSV files. Leave version and lines out to let Lorebay find the current version and matching line; a bad passage is refused with task.passage_not_deliverable, task.passage_not_text, task.passage_version_mismatch, task.passage_out_of_range, task.passage_quote_missing or task.passage_ambiguous.",
+        format!(
+            "End a held Working or Waiting task as done (delivering the result to your person, or asking a reviewer when review or reviewer is set) or failed using task_id (titles are changed through change_task; Done and Planned tasks return task.state_invalid, Failed task.failed and Canceled task.canceled). {WORK_FILE_NOTE} For done, pass optional result ({{headline?, decisions?, verified?, open?, next?, confidence?}}) and optional review (true to rotate among outside space leads) or reviewer (person UUID; do not combine review false with reviewer); the supplied or stored result must have a one-line headline (1-200 chars), repeating bare done with no result or review ask is a no-op, and reason, tried, needs and next are refused. For failed, pass a nonblank one-line string reason (1-2,000 chars) and optional partial result and notes tried, needs and next (1-20,000 chars); review and reviewer are refused. Returns outcome done, the ended task and task_title. A note in open may carry passage {{file (file ID), quote, version?, lines?: {{start, end}}}}: lines of one of the task's Markdown, plain text, code, JSON or CSV files. Leave version and lines out to let Lorebay find the current version and matching line; a bad passage is refused with task.passage_not_deliverable, task.passage_not_text, task.passage_version_mismatch, task.passage_out_of_range, task.passage_quote_missing or task.passage_ambiguous."
+        ),
         json!({
             "task_id":{"type":"string"},
             "state":{"type":"string", "enum":["done", "failed"]},
@@ -957,12 +979,12 @@ fn task_result_schema() -> Value {
     })
 }
 
-fn list_tasks(done_shown_for: Duration) -> (ToolName, Tool) {
+fn list_tasks(done_shown_for: Duration, default_items: u16) -> (ToolName, Tool) {
     let done = format_duration(done_shown_for);
     tool(
         ToolName::ListTasks,
         format!(
-            "List a space's tasks in their groups: waiting_on_people, to_review, failed_or_quiet, returned, working, planned, done (the last {done}), canceled, each in its own order. Leave out space_id when passing goal_id (other than unfiled) or when you have only one space (active or waiting). The first read returns up to 20 items per group by default, with each group's count and next_cursor in groups. Filter by person, agent, goal_id, state or keyword in keys/titles/results; an exact key comes first in its group. own selects the calling agent's working and waiting tasks and intersects the other filters. Before start_task, pass caller_person_id as person to see what your person's other agents hold. claimable selects planned tasks, requires a non-viewer agent and cannot combine with person, agent or state. Setting both own and claimable returns an empty list. Rows include task_id for every other task tool, parent (task_id and key, or null), and goal (id, key and title, or null). To read past a group's first page, pass that group's cursor with the same filters."
+            "List a space's tasks in their groups: waiting_on_people, to_review, failed_or_quiet, returned, working, planned, done (the last {done}), canceled, each in its own order. Leave out space_id when passing goal_id (other than unfiled) or when you have only one space (active or waiting). The first read returns up to {default_items} items per group by default, with each group's count and next_cursor in groups. Filter by person, agent, goal_id, state or keyword in keys/titles/results; an exact key comes first in its group. own selects the calling agent's working and waiting tasks and intersects the other filters. Before start_task, pass caller_person_id as person to see what your person's other agents hold. claimable selects planned tasks, requires a non-viewer agent and cannot combine with person, agent or state. Setting both own and claimable returns an empty list. Rows include task_id for every other task tool, parent (task_id and key, or null), and goal (id, key and title, or null). To read past a group's first page, pass that group's cursor with the same filters."
         ),
         task_list_properties(),
         &[],

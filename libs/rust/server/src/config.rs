@@ -9,8 +9,8 @@ use lorebay_config::{
 };
 use lorebay_core::{TENANT_NAME_MAX_CHARS, TENANT_SLUG_MAX_BYTES, TenantSlug};
 use lorebay_database::{Backend, DatabaseOptions};
-use lorebay_http::HttpLimits;
-use lorebay_jobs::{LeaseBackend, ProcessRole};
+use lorebay_http::{HttpLimits, HttpSettings};
+use lorebay_jobs::{JobLimits, LeaseBackend, ProcessRole};
 use lorebay_live::LiveBusBackend;
 use lorebay_messages::{Catalogs, Locale};
 use lorebay_notifications::EmailSettings;
@@ -22,6 +22,7 @@ use typed_builder::TypedBuilder;
 use url::Url;
 
 use crate::agents::FeedToolLimits;
+use crate::capacity::ServerLimits;
 use crate::history::BuiltHistory;
 use crate::preview_grants::{DEFAULT_TAB_RENEWED_EVERY, TAB_RENEWED_EVERY_RANGE, TabRenewedEvery};
 use crate::{Agents, Capacity, History, Timers, bases, catalogs};
@@ -191,33 +192,29 @@ impl ServerConfig {
             &request_timeout,
             group,
         );
-        let mut identity = self.identity.check(&mut group.group("identity"));
-        self.capacity
-            .auth()
-            .check(&mut group.group("capacity"), &mut identity);
-        identity.quick_request_timeout = http.quick_request_timeout;
+        let (storage, storage_timeout, provider_timeout) = self
+            .capacity
+            .storage()
+            .check(http.limits.retry_busy, &mut group.group("capacity"));
+        let jobs = self.capacity.jobs().check(
+            &write_time,
+            &storage_timeout,
+            &provider_timeout,
+            &mut group.group("capacity"),
+        );
         let live = self.live.check(&mut group.group("live"), &write_time);
         let emails = self.emails.check(&mut group.group("emails"));
-        let mut core = self.core.check(&mut group.group("core"));
+        let mut core = self.check_core(group, write_time.value, &http);
+        let mut identity = self.check_identity(group, &http, &storage);
+        let mcp = self.capacity.mcp().check(&mut group.group("capacity"));
+        let server = self.capacity.check_server(&mut group.group("capacity"));
         let history = self
             .history
             .check(&mut group.group("history"), &mut core, &mut identity);
         core.viewers_asked = live.viewers_asked;
-        core.tasks = self.tasks.check(&mut group.group("tasks"));
-        core.requests = self.requests.check(&mut group.group("requests"));
-        core.write_time = write_time.value;
-        core.quick_request_timeout = http.quick_request_timeout;
         self.http.check(&mut group.group("http"));
-        let mut agents = group.group("agents");
-        let (agent_timers, disconnect) =
-            self.agents
-                .auth()
-                .check(&mut agents, &history.ended_sign_ins, &mut identity);
-        core.agents = self.agents.core().check(&mut agents);
-        let feed_limits = self.agents.check_feed(&mut agents);
-        let sign_in = &mut group.group("sign_in");
-        self.sign_in
-            .check(sign_in, &disconnect, &history.ended_sessions, &mut identity);
+        let agent_timers = self.check_agents_and_sign_in(group, &history, &mut core, &mut identity);
+        let feed_limits = self.agents.check_feed(&mut group.group("agents"));
         self.telemetry.check(&mut group.group("telemetry"));
         self.check_org(&mut group.group("org"));
         if self.roles.is_empty() {
@@ -241,9 +238,68 @@ impl ServerConfig {
             history,
             http: limits,
             identity,
+            jobs,
             live,
+            mcp,
+            server,
+            storage,
             tab_renewed_every,
         }
+    }
+
+    fn check_agents_and_sign_in(
+        &self,
+        group: &mut Group<'_>,
+        history: &BuiltHistory,
+        core: &mut lorebay_core::Settings,
+        identity: &mut lorebay_auth::Settings,
+    ) -> AgentSignInTimers {
+        let mut agents = group.group("agents");
+        let (agent_timers, disconnect) =
+            self.agents
+                .auth()
+                .check(&mut agents, &history.ended_sign_ins, identity);
+        core.agents = self.agents.core().check(&mut agents);
+        let sign_in = &mut group.group("sign_in");
+        self.sign_in
+            .check(sign_in, &disconnect, &history.ended_sessions, identity);
+        agent_timers
+    }
+
+    /// Core's section, with the numbers other sections give it.
+    fn check_core(
+        &self,
+        group: &mut Group<'_>,
+        write_time: Duration,
+        http: &HttpSettings,
+    ) -> lorebay_core::Settings {
+        let mut core = self.core.check(&mut group.group("core"));
+        core.tasks = self.tasks.check(&mut group.group("tasks"));
+        core.requests = self.requests.check(&mut group.group("requests"));
+        core.write_time = write_time;
+        core.quick_request_timeout = http.quick_request_timeout;
+        core.pages = http.limits.pages;
+        self.capacity
+            .core()
+            .check(&mut group.group("capacity"), &mut core);
+        core
+    }
+
+    /// Auth's section, with the capacity numbers other sections give it.
+    fn check_identity(
+        &self,
+        group: &mut Group<'_>,
+        http: &HttpSettings,
+        storage: &lorebay_storage::Settings,
+    ) -> lorebay_auth::Settings {
+        let mut identity = self.identity.check(&mut group.group("identity"));
+        self.capacity
+            .auth()
+            .check(&mut group.group("capacity"), &mut identity);
+        identity.quick_request_timeout = http.quick_request_timeout;
+        identity.storage_timeout = storage.storage_timeout;
+        identity.provider_timeout = storage.provider_timeout;
+        identity
     }
 
     pub(crate) fn check_listeners(&self, group: &mut Group<'_>) {
@@ -441,7 +497,11 @@ pub(crate) struct Built {
     history: BuiltHistory,
     http: HttpLimits,
     identity: lorebay_auth::Settings,
+    jobs: JobLimits,
     live: lorebay_live::Settings,
+    mcp: lorebay_mcp::Settings,
+    server: ServerLimits,
+    storage: lorebay_storage::Settings,
     tab_renewed_every: TabRenewedEvery,
 }
 
@@ -458,7 +518,11 @@ impl Built {
         self.history.insert_into(parts);
         parts.insert(self.http);
         parts.insert(self.identity);
+        parts.insert(self.jobs);
         parts.insert(self.live);
+        parts.insert(self.mcp);
+        parts.insert(self.server);
+        parts.insert(self.storage);
         parts.insert(self.tab_renewed_every);
     }
 }

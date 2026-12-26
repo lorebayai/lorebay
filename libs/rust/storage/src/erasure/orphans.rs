@@ -10,21 +10,21 @@ use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QuerySe
 
 use super::{BYTES, database_error};
 use crate::entity::purge_rows::{Column, Entity};
-use crate::{BlobObject, BlobStore, ErasureRegistry, Root, StorageError};
+use crate::{BlobObject, BlobStore, ErasureRegistry, Root, Settings, StorageError};
 
 /// This scan's lease in the library class, listed at `lorebay_jobs::LeaseKey`.
 pub const ORPHAN_SCAN_LEASE: LeaseKey = LeaseKey::new(2);
 
-const ORPHAN_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
-const ORPHAN_AGE: Duration = Duration::from_secs(24 * 60 * 60);
-
-/// Scans the configured root at startup and daily under its lease, keeping every named location.
+/// Scans the configured root at startup and then every `orphans.scan_every` under its lease,
+/// deleting an unnamed location older than `orphans.delete_after`.
 #[derive(Clone)]
 pub struct OrphanScan {
     store: Arc<dyn BlobStore>,
     registry: ErasureRegistry,
     root: Root,
     clock: Arc<dyn Clock>,
+    scan_every: Duration,
+    delete_after: Duration,
 }
 
 impl OrphanScan {
@@ -34,12 +34,15 @@ impl OrphanScan {
         registry: ErasureRegistry,
         root: Root,
         clock: Arc<dyn Clock>,
+        settings: &Settings,
     ) -> Self {
         Self {
             store,
             registry,
             root,
             clock,
+            scan_every: settings.orphan_scan_every,
+            delete_after: settings.orphan_delete_after,
         }
     }
 }
@@ -61,7 +64,7 @@ impl Job for OrphanScan {
         let job = self.clone();
         let tick_context = context.clone();
         async move {
-            every(context, ORPHAN_INTERVAL, async move || {
+            every(context, job.scan_every, async move || {
                 let context = tick_context.clone();
                 let job = job.clone();
                 job.scan(&context).await.map_err(anyhow::Error::from)
@@ -106,7 +109,7 @@ impl OrphanScan {
                         .now()
                         .duration_since(object.modified_at)
                         .unwrap_or_default()
-                        > ORPHAN_AGE
+                        > self.delete_after
             })
             .map(|object| object.location)
             .collect();

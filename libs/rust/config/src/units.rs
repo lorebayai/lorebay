@@ -120,6 +120,17 @@ impl Group<'_> {
     }
 }
 
+/// Writes a size as configuration does, in the largest unit that keeps it whole.
+pub fn format_size(bytes: u64) -> String {
+    SIZE_UNITS
+        .iter()
+        .find(|(_, size)| bytes != 0 && bytes.is_multiple_of(*size))
+        .map_or_else(
+            || format!("{bytes}B"),
+            |(unit, size)| format!("{}{unit}", bytes / size),
+        )
+}
+
 const DAY_MILLIS: u64 = 86_400_000;
 // Largest first, so formatting picks the largest unit that divides a value.
 const DURATION_UNITS: [(&str, u64); 5] = [
@@ -197,17 +208,6 @@ pub fn format_duration(duration: Duration) -> String {
         .map_or_else(
             || format!("{millis}ms"),
             |(unit, size)| format!("{}{unit}", millis / size),
-        )
-}
-
-/// Writes a size as configuration does, in the largest unit that keeps it whole.
-pub fn format_size(bytes: u64) -> String {
-    SIZE_UNITS
-        .iter()
-        .find(|(_, size)| bytes != 0 && bytes.is_multiple_of(*size))
-        .map_or_else(
-            || format!("{bytes}B"),
-            |(unit, size)| format!("{}{unit}", bytes / size),
         )
 }
 

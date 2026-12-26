@@ -723,7 +723,12 @@ async fn settle_dropped_tasks(
     (dropped_ids, locked): (&[Uuid], &LockedPlanTasks),
     now: DateTime<Utc>,
 ) -> Result<(Vec<GoalPlanTaskRef>, Vec<space_task::Model>), GoalError> {
-    let dropped = || dropped_ids.iter().filter_map(|id| locked.tasks.get(id));
+    let dropped = || {
+        dropped_ids
+            .iter()
+            .filter_map(|id| locked.tasks.get(id))
+            .filter(|task| task.goal_id == Some(row.id))
+    };
     let planned: Vec<_> = dropped()
         .filter(|task| task.state == "planned")
         .cloned()

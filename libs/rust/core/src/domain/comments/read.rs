@@ -27,7 +27,8 @@ pub async fn list_comments(
     page: PageOptions,
 ) -> Result<CommentPage, CommentError> {
     check_comment_caller(state, caller)?;
-    page.validate().map_err(|_| CommentError::InvalidCursor)?;
+    page.validate(state.settings().core.pages.largest)
+        .map_err(|_| CommentError::InvalidCursor)?;
     state
         .run_read(
             caller,

@@ -1,5 +1,6 @@
 //! The job trait, job leases and the jobs this crate runs.
 
+pub use capacity::*;
 pub use config::*;
 pub use in_process::*;
 pub use job::*;
@@ -11,6 +12,7 @@ pub use postgres::*;
 pub use retention::*;
 pub use runner::*;
 
+mod capacity;
 mod config;
 #[expect(
     dead_code,
