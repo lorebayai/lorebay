@@ -347,6 +347,7 @@ function DesktopAppearance({
                 render={
                   <MenuRadioItem
                     value={choice}
+                    data-theme-choice={choice}
                     {...currentThemeActivation(choice, value, onValueChange)}
                     render={<TooltipTrigger aria-label={label} />}
                   />

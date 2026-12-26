@@ -348,7 +348,7 @@ function project(
     const provenance = ["answer", "knowledge", "goal_update"].includes(
       line.kind,
     );
-    // TODO(#1424): feed line schema has no request kind or blocking field yet.
+    // TODO(#1997): feed line schema has no request kind or blocking field yet.
     const requestKind =
       line.kind === "request_opened"
         ? /^Asked for review of\b/u.test(line.text)
@@ -421,7 +421,7 @@ function project(
     const record = records[0];
     if (!record) continue;
     if (counts.result_delivered) {
-      // TODO(#1424): feed line schema has no structured delivered result title yet.
+      // TODO(#1997): feed line schema has no structured delivered result title yet.
       const raw = text.replace(/^Delivered /u, "");
       if (raw !== "a removed result") {
         const title =

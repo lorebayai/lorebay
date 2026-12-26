@@ -1,3 +1,4 @@
+import type { Translate } from "@lorebay/ui/messages";
 import type { PageWidget, WidgetControls } from "@lorebay/ui/widget-grid";
 
 import type { SpaceLayoutWidget } from "../../api/layouts";
@@ -84,14 +85,14 @@ export function mergeLayout(
 
 function template(
   id: string,
-  name: string,
-  description: string,
+  nameKey: Parameters<Translate>[0],
+  descriptionKey: Parameters<Translate>[0],
   ...widgets: [kind: string, size: SpaceLayoutWidget["size"]][]
 ) {
   return {
     id,
-    name,
-    description,
+    nameKey,
+    descriptionKey,
     widgets: widgets.map(([kind, size]) => ({ instance_id: null, kind, size })),
   };
 }
@@ -100,8 +101,8 @@ function template(
 export const overviewTemplates = [
   template(
     "balanced",
-    "Balanced",
-    "For a space with any purpose",
+    "web.spaceOverview.layout.templateBalancedName",
+    "web.spaceOverview.layout.templateBalancedDescription",
     ["goals", "m"],
     ["deadlines", "s"],
     ["waiting_on_people", "m"],
@@ -111,8 +112,8 @@ export const overviewTemplates = [
   ),
   template(
     "operations",
-    "Operations",
-    "Run standing goals",
+    "web.spaceOverview.layout.templateOperationsName",
+    "web.spaceOverview.layout.templateOperationsDescription",
     ["at_work_now", "l"],
     ["goals", "m"],
     ["returned_and_failed", "s"],
@@ -121,8 +122,8 @@ export const overviewTemplates = [
   ),
   template(
     "knowledge_hub",
-    "Knowledge hub",
-    "Curate guidance people rely on",
+    "web.spaceOverview.layout.templateKnowledgeHubName",
+    "web.spaceOverview.layout.templateKnowledgeHubDescription",
     ["knowledge_health", "l"],
     ["waiting_on_people", "m"],
     ["feed", "s"],
@@ -131,8 +132,8 @@ export const overviewTemplates = [
   ),
   template(
     "showcase",
-    "Showcase",
-    "Show what the space delivered",
+    "web.spaceOverview.layout.templateShowcaseName",
+    "web.spaceOverview.layout.templateShowcaseDescription",
     ["latest_results", "l"],
     ["goals", "m"],
     ["deadlines", "s"],
@@ -141,59 +142,113 @@ export const overviewTemplates = [
 ];
 
 // By the view's kind, in the order the gallery lists them.
-const gallery = {
-  waiting: [
-    "Waiting on people",
-    "Attention",
-    "Open requests by the person who can answer.",
+const gallery = [
+  [
+    "waiting",
+    "web.spaceOverview.client.waitingOnPeople",
+    "attention",
+    "web.spaceOverview.layout.galleryWaitingDescription",
   ],
-  agents: ["At work now", "Agents", "What this space’s agents are working on."],
-  results: ["Latest results", "Outcomes", "What this space has delivered."],
-  deadlines: [
-    "Deadlines",
-    "Attention",
-    "Request deadlines in the next four weeks.",
+  [
+    "agents",
+    "web.spaceOverview.client.atWorkNow",
+    "agents",
+    "web.spaceOverview.layout.galleryAgentsDescription",
   ],
-  changes: [
-    "Since you looked",
-    "Catch-up",
-    "Changes you have yet to see in this space.",
+  [
+    "results",
+    "web.spaceOverview.client.latestResults",
+    "outcomes",
+    "web.spaceOverview.layout.galleryResultsDescription",
   ],
-  feed: ["Feed", "Catch-up", "The newest changes in this space."],
-  pinned: ["Pinned", "Shortcuts", "Places the leads want this space to find."],
-} as const;
+  [
+    "deadlines",
+    "web.spaceOverview.client.deadlines",
+    "attention",
+    "web.spaceOverview.layout.galleryDeadlinesDescription",
+  ],
+  [
+    "changes",
+    "web.spaceOverview.client.sinceYouLooked",
+    "catchUp",
+    "web.spaceOverview.layout.galleryChangesDescription",
+  ],
+  [
+    "feed",
+    "web.spaceOverview.client.feed",
+    "catchUp",
+    "web.spaceOverview.layout.galleryFeedDescription",
+  ],
+  [
+    "pinned",
+    "web.spaceOverview.client.pinned",
+    "shortcuts",
+    "web.spaceOverview.layout.galleryPinnedDescription",
+  ],
+] as const;
 
-const questions = {
-  Attention: "What is waiting on me?",
-  Agents: "What are my agents doing?",
-  Outcomes: "Are my goals getting done?",
-  "Catch-up": "What changed while I was away?",
-  Shortcuts: "Where do I go next?",
-};
+const groups = [
+  [
+    "attention",
+    "web.spaceOverview.layout.groupAttentionTitle",
+    "web.spaceOverview.layout.groupAttentionQuestion",
+  ],
+  [
+    "agents",
+    "web.spaceOverview.layout.groupAgentsTitle",
+    "web.spaceOverview.layout.groupAgentsQuestion",
+  ],
+  [
+    "outcomes",
+    "web.spaceOverview.layout.groupOutcomesTitle",
+    "web.spaceOverview.layout.groupOutcomesQuestion",
+  ],
+  [
+    "catchUp",
+    "web.spaceOverview.layout.groupCatchUpTitle",
+    "web.spaceOverview.layout.groupCatchUpQuestion",
+  ],
+  [
+    "shortcuts",
+    "web.spaceOverview.layout.groupShortcutsTitle",
+    "web.spaceOverview.layout.groupShortcutsQuestion",
+  ],
+] as const;
 
 /** What the editor's gallery and templates offer on this server. */
-export function overviewCatalog(released: ReadonlySet<string>) {
-  const offered = Object.entries(gallery).filter(([view]) =>
+export function overviewCatalog(t: Translate, released: ReadonlySet<string>) {
+  const offered = gallery.filter(([view]) =>
     drawnWidget(overviewWidgetCode(view) ?? "", released),
   );
   return {
     widgetOrder: offered.map(([view]) => view),
-    groups: Object.entries(questions).map(([group, question]) => ({
-      id: group,
-      title: group,
-      question,
-      widgets: offered.flatMap(([id, [title, of, description]]) =>
-        of === group
-          ? [{ id, title, description, defaultSize: "S" as const }]
+    groups: groups.map(([id, titleKey, questionKey]) => ({
+      id,
+      title: t(titleKey),
+      question: t(questionKey),
+      widgets: offered.flatMap(([widgetId, title, of, description]) =>
+        of === id
+          ? [
+              {
+                id: widgetId,
+                title: t(title),
+                description: t(description),
+                defaultSize: "S" as const,
+              },
+            ]
           : [],
       ),
     })),
-    templates: overviewTemplates.map(({ widgets, ...shown }) => ({
-      ...shown,
-      items: pageWidgets(widgets, released).map((item) => ({
-        ...item,
-        id: `${shown.id}-${item.id}`,
-      })),
-    })),
+    templates: overviewTemplates.map(
+      ({ id, nameKey, descriptionKey, widgets }) => ({
+        id,
+        name: t(nameKey),
+        description: t(descriptionKey),
+        items: pageWidgets(widgets, released).map((item) => ({
+          ...item,
+          id: `${id}-${item.id}`,
+        })),
+      }),
+    ),
   };
 }

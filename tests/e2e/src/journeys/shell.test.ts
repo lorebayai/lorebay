@@ -210,7 +210,7 @@ test("web/shell/navigation: Reach my account, Help and shortcuts and Sign out fr
   ) {
     await test.step("org settings open Members, and a non-admin member sees no admin controls", async () => {
       const nsMenu = await shell.openNamespaceMenu(org.name);
-      await shell.menuItem(nsMenu, `${org.name} settings`).click();
+      await shell.menuItem(nsMenu, `\u2068${org.name}\u2069 settings`).click();
       const membersUrl = at(web, `${org.slug}/settings/members`);
       await signedIn.waitForURL(membersUrl.href);
       await expect(
@@ -433,7 +433,7 @@ test("web/shell/navigation: Reach my account, Help and shortcuts and Sign out fr
           await shell.openSettingsIndex();
           await expect(
             signedIn.getByRole("navigation", {
-              name: `${org.name} settings`,
+              name: `\u2068${org.name}\u2069 settings`,
               exact: true,
             }),
           ).toBeVisible();
