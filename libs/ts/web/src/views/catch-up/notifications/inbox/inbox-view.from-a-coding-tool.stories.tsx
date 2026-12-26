@@ -415,11 +415,9 @@ export const RecordsDecision: Story = {
     await expect(canvas.getByText("Rowanfield", { exact: true })).toBeVisible();
     await followInbox(context, `${stepUpLinks.inbox}?namespace=rowanfield`);
     await expect(await canvas.findByText(/R-60/)).toBeVisible();
-    await expect(
-      canvas.getByText(
-        /Launch material shared.*Elena Ortiz.*on the step-up page.*Claude Code.*10:42/,
-      ),
-    ).toBeVisible();
+    await expect(canvas.getByRole("status")).toHaveTextContent(
+      /Launch material shared.*Elena Ortiz.*on the step-up page.*Claude Code.*10:42/,
+    );
   },
 };
 
@@ -561,11 +559,9 @@ export const CreatesSpace: Story = {
     ).toBeVisible();
     await followInbox(context, "/rowanfield/inbox?namespace=elena");
     await expect(await canvas.findByText(/R-61/)).toBeVisible();
-    await expect(
-      canvas.getByText(
-        /Launch notes created.*Elena Ortiz.*on the step-up page.*Claude Code.*10:42/,
-      ),
-    ).toBeVisible();
+    await expect(canvas.getByRole("status")).toHaveTextContent(
+      /Launch notes created.*Elena Ortiz.*on the step-up page.*Claude Code.*10:42/,
+    );
     const spaces = canvas.getByRole("link", { name: "Spaces" });
     await expect(spaces).toHaveAttribute("href", "/rowanfield/elena");
     await userEvent.click(spaces);
@@ -582,9 +578,9 @@ export const CreatesSpace: Story = {
     const inbox = canvas.getByRole("link", { name: "Inbox" });
     await userEvent.click(inbox);
     await expect(await canvas.findByText(/R-61/)).toBeVisible();
-    await expect(
-      canvas.getByText(/Launch notes created.*Elena Ortiz/),
-    ).toBeVisible();
+    await expect(canvas.getByRole("status")).toHaveTextContent(
+      /Launch notes created.*Elena Ortiz/,
+    );
   },
 };
 
@@ -877,11 +873,9 @@ export const RefusesMismatchedDecision: Story = {
     await expect(canvas.queryByRole("alert")).not.toBeInTheDocument();
     await followInbox(context, "/inbox?namespace=rowanfield");
     await expect(canvas.getByText(/R-60/)).toBeVisible();
-    await expect(
-      canvas.getByText(
-        /Launch material shared.*Elena Ortiz.*on the step-up page/,
-      ),
-    ).toBeVisible();
+    await expect(canvas.getByRole("status")).toHaveTextContent(
+      /Launch material shared.*Elena Ortiz.*on the step-up page/,
+    );
   },
 };
 
