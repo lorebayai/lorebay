@@ -43,10 +43,10 @@ export type PeopleRequest = {
 };
 
 const verbByKind = {
-  Question: { key: "answer", heading: "To answer" },
-  Approval: { key: "approve", heading: "To approve" },
-  Review: { key: "review", heading: "To review" },
-  "Goal decision": { key: "decide", heading: "To decide" },
+  Question: { key: "answer" },
+  Approval: { key: "approve" },
+  Review: { key: "review" },
+  "Goal decision": { key: "decide" },
 } as const;
 
 export function countPeopleRequestVerbs(requests: readonly Request[]) {
@@ -138,8 +138,11 @@ export function PeoplePanel({
   const inheritedBase = useContext(FrameWebBase);
   const base = webBase ?? inheritedBase;
   const isSpace = mode === "waiting-on-people";
-  const title = isSpace ? "Waiting on people" : "Asked by you";
+  const title = isSpace
+    ? t("web.requests.waitingOnPeople.titleSpace")
+    : t("web.requests.waitingOnPeople.titleAsked");
   const parent = isSpace ? "space" : "home";
+  const noGoalLabel = t("web.requests.waitingOnPeople.noGoal");
   const readable = (id: string) =>
     navigation.spaces?.some(
       (space) =>
@@ -172,22 +175,27 @@ export function PeoplePanel({
         ? [
             {
               id: "goal",
-              label: "Goal",
-              read: (entry: PeopleRequest) => named(entry.goal ?? "No goal"),
+              label: t("web.requests.waitingOnPeople.filterGoal"),
+              read: (entry: PeopleRequest) =>
+                entry.goal
+                  ? named(entry.goal)
+                  : { value: "No goal", label: noGoalLabel },
             },
           ]
         : []
       : [
           {
             id: "space",
-            label: "Space",
-            read: (entry: PeopleRequest) =>
-              named(spaces[entry.request.target.spaceId]?.name ?? ""),
+            label: t("web.requests.waitingOnPeople.filterSpace"),
+            read: (entry: PeopleRequest) => ({
+              value: entry.request.target.spaceId,
+              label: spaces[entry.request.target.spaceId]?.name ?? "",
+            }),
           },
         ]),
     {
       id: "agent",
-      label: "Agent",
+      label: t("web.requests.waitingOnPeople.filterAgent"),
       read: ({
         request: { asker, askerLabel, askerId, person },
       }: PeopleRequest) => {
@@ -199,8 +207,13 @@ export function PeoplePanel({
     },
     {
       id: "kind",
-      label: "Kind",
-      read: (entry: PeopleRequest) => named(entry.request.kind),
+      label: t("web.requests.waitingOnPeople.filterKind"),
+      read: (entry: PeopleRequest) => ({
+        value: entry.request.kind,
+        label: t("web.requests.name.spaceOnlyUnnamed", {
+          kind: entry.request.kind,
+        }),
+      }),
     },
   ];
   const filterFields = fields.map(({ id, label, read }) => {
@@ -247,13 +260,19 @@ export function PeoplePanel({
       yours.push(row);
       continue;
     }
+    const kindKey = verbByKind[row.request.kind].key;
     const name =
       groupBy === "Person"
         ? row.person
         : groupBy === "Goal"
+          ? (row.goal ?? noGoalLabel)
+          : t("web.requests.waitingOnPeople.heading", { kind: kindKey });
+    const key =
+      groupBy === "Person"
+        ? (row.personId ?? row.person)
+        : groupBy === "Goal"
           ? (row.goal ?? "No goal")
-          : verbByKind[row.request.kind].heading;
-    const key = groupBy === "Person" ? (row.personId ?? name) : name;
+          : kindKey;
     const group = groups.get(key);
     if (group) group.items.push(row);
     else groups.set(key, { name, items: [row] });
@@ -266,7 +285,11 @@ export function PeoplePanel({
     sections.sort((a, b) => format.compare(a.name, b.name));
   }
   if (yours.length)
-    sections.unshift({ key: "yours", name: "Yours", items: yours });
+    sections.unshift({
+      key: "yours",
+      name: t("web.requests.waitingOnPeople.yours"),
+      items: yours,
+    });
   const counts = countPeopleRequestVerbs(rows.map(({ request }) => request));
   const blocking = rows.filter(({ request }) => request.blocking).length;
   if (
@@ -296,18 +319,30 @@ export function PeoplePanel({
         <>
           <div className={css.peopleSummary} role="status">
             <span className={css.summary}>
-              {rows.length} waiting
-              {isSpace && ` · ${String(blocking)} blocking`}
-              {oldest && ` · ${ageHistogramLabels(t).oldest(oldest)}`}
+              {format.list(
+                [
+                  t("web.requests.waitingOnPeople.waitingCount", {
+                    countNumber: rows.length,
+                    count: format.number(rows.length, { useGrouping: false }),
+                  }),
+                  isSpace &&
+                    t("web.requests.waitingOnPeople.blockingCount", {
+                      countNumber: blocking,
+                      count: format.number(blocking, { useGrouping: false }),
+                    }),
+                  oldest && ageHistogramLabels(t).oldest(oldest),
+                ].filter((part): part is string => Boolean(part)),
+                "dot",
+              )}
             </span>
             <VerbCounts phone={phone} counts={counts} />
           </div>
           <div className={css.peopleFilters}>
             <div className={css.groupControl}>
-              <span>Group</span>
+              <span>{t("web.requests.waitingOnPeople.group")}</span>
               <SegmentedControl
                 className={css.groupSelect}
-                aria-label="Group"
+                aria-label={t("web.requests.waitingOnPeople.group")}
                 value={groupBy}
                 onValueChange={(value) => {
                   if (typeof value === "string") setGroupBy(value);
@@ -315,7 +350,9 @@ export function PeoplePanel({
               >
                 {groupings.map((value) => (
                   <SegmentedControlItem key={value} value={value}>
-                    {value}
+                    {t("web.requests.waitingOnPeople.groupBy", {
+                      group: value,
+                    })}
                   </SegmentedControlItem>
                 ))}
               </SegmentedControl>
@@ -335,7 +372,7 @@ export function PeoplePanel({
         rows.length === 0 &&
         (source.length ? (
           <NoListMatches
-            message="No requests match these filters."
+            message={t("web.requests.waitingOnPeople.noMatches")}
             onClear={() => {
               setFilters({});
             }}
@@ -343,12 +380,14 @@ export function PeoplePanel({
         ) : (
           <PageListState
             title={
-              isSpace ? "No requests waiting" : "Nothing you asked is waiting"
+              isSpace
+                ? t("web.requests.waitingOnPeople.emptySpaceTitle")
+                : t("web.requests.waitingOnPeople.emptyAskedTitle")
             }
             line={
               isSpace
-                ? "Requests agents send to people in this space show up here."
-                : "Requests you’ve asked of others show up here."
+                ? t("web.requests.waitingOnPeople.emptySpaceLine")
+                : t("web.requests.waitingOnPeople.emptyAskedLine")
             }
           />
         ))}
@@ -362,20 +401,32 @@ export function PeoplePanel({
               : [];
           },
         );
-        const spread = [
-          ageHistogramLabels(t).oldest(items[0]?.request.age ?? ""),
-          ...parts.map(({ tick, count }) => `${tick} ${String(count)}`),
-        ].join(" · ");
+        const spread = format.list(
+          [
+            ageHistogramLabels(t).oldest(items[0]?.request.age ?? ""),
+            ...parts.map(({ tick, count }) =>
+              t("web.requests.waitingOnPeople.bucketCount", {
+                tick,
+                countNumber: count,
+                count: format.number(count, { useGrouping: false }),
+              }),
+            ),
+          ],
+          "dot",
+        );
         return (
           <section key={key}>
             <div className={css.peopleGroupHead}>
               <h3>
-                {name} <span>{items.length}</span>
+                {name}{" "}
+                <span>{format.number(items.length, { useGrouping: false })}</span>
               </h3>
               <div className={css.peopleAges}>
                 {phone && (
                   <StackedBar
-                    name={`${name}, by how long they have waited`}
+                    name={t("web.requests.waitingOnPeople.stackedBarName", {
+                      name,
+                    })}
                     parts={parts}
                     legend={false}
                     cells={false}
@@ -397,13 +448,15 @@ export function PeoplePanel({
                     ? peopleRequestHref(base, navigation, request, href)
                     : undefined;
                 const actor = actors[personId ?? person] ?? { name: person };
-                const words = `“${request.question}”`;
-                const detail = (
-                  <>
-                    Waiting on <bdi>{reader ? "you" : person}</bdi> ·{" "}
-                    <bdi>{request.target.title}</bdi>
-                  </>
-                );
+                const words = t("web.requests.waitingOnPeople.quotedWords", {
+                  question: request.question,
+                });
+                const detail = t.rich("web.requests.waitingOnPeople.detail", {
+                  who: reader ? "you" : "other",
+                  name: person,
+                  target: request.target.title,
+                  bdi: (chunks) => <bdi>{chunks}</bdi>,
+                });
                 const key = `${request.target.spaceId}:${request.id}`;
                 if (!destination)
                   return (
@@ -415,7 +468,9 @@ export function PeoplePanel({
                       />
                       <div className={css.readOnlyCopy}>
                         <span className={css.readOnlyMeta}>
-                          {request.kind}
+                          {t("web.requests.name.spaceOnlyUnnamed", {
+                            kind: request.kind,
+                          })}
                           <bdi>{request.age}</bdi>
                         </span>
                         <strong dir="auto">{isolateValues(words)}</strong>
@@ -435,7 +490,9 @@ export function PeoplePanel({
                     words={words}
                     detail={detail}
                     detailSuffix={
-                      acts && !reader ? "you can also decide" : undefined
+                      acts && !reader
+                        ? t("web.requests.waitingOnPeople.alsoDecide")
+                        : undefined
                     }
                     pressed={false}
                     choose={() => {}}
@@ -460,7 +517,11 @@ export function PeoplePanel({
   return phone && canGoBack ? (
     <PhonePane
       title={title}
-      back={isSpace ? "Back to Overview" : "Back to Home"}
+      back={
+        isSpace
+          ? t("web.requests.waitingOnPeople.backOverview")
+          : t("web.requests.waitingOnPeople.backHome")
+      }
       close={close}
     >
       {content}
