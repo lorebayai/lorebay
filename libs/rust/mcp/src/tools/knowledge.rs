@@ -191,7 +191,7 @@ pub(super) async fn person_request(
         .or_else(|| rule_words(state.settings(), &request).map(str::to_owned));
     let say = match worded {
         Some(say) => Some(say),
-        None => question_words(state, caller, &request).await?,
+        None => question_words(&request),
     };
     request_result(with_say(value(request)?, say.as_deref()), space)
 }
