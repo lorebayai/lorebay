@@ -14,6 +14,7 @@ import { Avatar, AvatarFallback } from "../../../primitives/avatar";
 import { Tag } from "../../../primitives/tag";
 import { Tile, type TileProps } from "../../../primitives/tile";
 import { HarnessLogo } from "../../agents/harness-logo";
+import { personInitials } from "../../shared/person-initials";
 import { StatusLabel } from "../../shared/status-label";
 import { TasksEnded, type AtWorkNowDay } from "./tasks-ended";
 import styles from "./at-work-now.module.css";
@@ -251,7 +252,7 @@ function WorkRow({
                   title={agent.sponsor.name}
                 >
                   <AvatarFallback>
-                    {Array.from(agent.sponsor.name)[0]}
+                    {personInitials(agent.sponsor.name, 1)}
                   </AvatarFallback>
                 </Avatar>
               )}

@@ -734,11 +734,14 @@ function MyAgentsClientInNamespace({
           : undefined
       }
       empty={{
-        createSpaceHref:
-          canCreateSpace || openSpaces
-            ? basedRouteHref(webBase, "namespace", {
-                namespace: namespace.slug,
-              })
+        createSpaceHref: openSpaces
+          ? basedRouteHref(webBase, "namespace", {
+              namespace: namespace.slug,
+            })
+          : undefined,
+        onCreateSpace:
+          !openSpaces && canCreateSpace
+            ? frameContext.frame.onCreateSpace
             : undefined,
         openSpaces: openSpaces ? namespace.name : undefined,
         connect: connect && (

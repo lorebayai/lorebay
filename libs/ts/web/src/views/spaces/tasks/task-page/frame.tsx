@@ -51,7 +51,7 @@ export function Mark({
   size?: "xs" | "sm" | "md" | "lg";
 }) {
   const actor = useTaskActor(name);
-  const initial = Array.from(actor?.initials ?? name)[0] ?? "";
+  const initial = (Array.from(actor?.initials ?? name)[0] ?? "").toUpperCase();
   return actor?.agent ? (
     <Tile
       size={size}

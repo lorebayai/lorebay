@@ -24,6 +24,7 @@ import { flushSync } from "react-dom";
 import type { GoalConfirmation } from "../../api/goal-confirmation";
 import type { InboxAgent } from "../../api/notifications";
 import { LostAccessBanner } from "../../shell/lost-access-banner";
+import { leaveBackStep } from "../../shell/back-step";
 import {
   requiresInboxHandoff,
   type InboxOperation,
@@ -948,21 +949,23 @@ export function InboxClient({
   }, [activeReversal, focusAttempt]);
 
   function changeFilters(next: InboxFilters) {
-    const url = new URL(window.location.href);
-    const keys = {
-      view: next.tab === "all" ? "all" : undefined,
-      sort: next.order === "default" ? undefined : next.order,
-      kind: next.kind,
-      space: next.space,
-    };
-    for (const [key, value] of Object.entries(keys)) {
-      if (value) url.searchParams.set(key, value);
-      else url.searchParams.delete(key);
-    }
-    url.searchParams.delete("request");
-    window.history.replaceState(null, "", url);
-    select(undefined);
-    void refresh(next, true);
+    void leaveBackStep().then(() => {
+      const url = new URL(window.location.href);
+      const keys = {
+        view: next.tab === "all" ? "all" : undefined,
+        sort: next.order === "default" ? undefined : next.order,
+        kind: next.kind,
+        space: next.space,
+      };
+      for (const [key, value] of Object.entries(keys)) {
+        if (value) url.searchParams.set(key, value);
+        else url.searchParams.delete(key);
+      }
+      url.searchParams.delete("request");
+      window.history.replaceState(null, "", url);
+      select(undefined);
+      void refresh(next, true);
+    });
   }
 
   async function loadPage(
@@ -2238,6 +2241,11 @@ export function InboxClient({
       inboxBanner={combinedBanner}
       hasBanner={hasOpenBanner}
       emptyCardIsOffer={offer}
+      emptyCardSaysNothingWaiting={
+        connect !== undefined &&
+        connect.state.kind !== "card" &&
+        connect.state.kind !== "next"
+      }
       emptyCard={
         connect &&
         !(offer && resolvedToday) && (

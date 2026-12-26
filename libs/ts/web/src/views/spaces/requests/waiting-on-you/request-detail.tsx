@@ -624,6 +624,8 @@ export function RequestReference({
   const base = useContext(FrameWebBase);
   const { target } = request;
   const shown = shownTarget(target);
+  const objectKey =
+    target.objectKey === target.title ? undefined : target.objectKey;
   const targetHref = requestTargetHref(base, navigation, target);
   const href =
     targetHref &&
@@ -651,7 +653,7 @@ export function RequestReference({
     return (
       <RequestRef
         space={{ ...space, href: spaceHref }}
-        target={{ ...target, href }}
+        target={{ ...target, href, objectKey }}
         onClick={(event) => {
           const node = event.target;
           const clicked =
@@ -679,9 +681,9 @@ export function RequestReference({
       )}
       {hasTarget && (
         <span>
-          {target.objectKey && (
+          {objectKey && (
             <>
-              <LtrValue>{target.objectKey}</LtrValue>{" "}
+              <LtrValue>{objectKey}</LtrValue>{" "}
             </>
           )}
           {href ? (
