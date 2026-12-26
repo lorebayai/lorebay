@@ -222,10 +222,17 @@ export function useJoinControl({
   const [adoptedJoin, setAdoptedJoin] = useState(initialJoin);
   if (initialJoin !== adoptedJoin) {
     setAdoptedJoin(initialJoin);
-    const next = initialAnswer(namespace.id, memberSpaces, initialJoin);
-    cardReq.replace(next);
-    setCardSpaceId(next ? next.spaceId : fallbackSpaceId);
     setRememberedTool(initialJoin?.lastTool ?? null);
+    const next = initialAnswer(namespace.id, memberSpaces, initialJoin);
+    const keepSpace =
+      cardSpaceId !== undefined &&
+      memberSpaces.some(({ id }) => id === cardSpaceId);
+    if (next && keepSpace && cardSpaceId !== next.spaceId) {
+      cardReq.send(cardSpaceId, undefined, false, "load");
+    } else {
+      cardReq.replace(next);
+      setCardSpaceId(next ? next.spaceId : fallbackSpaceId);
+    }
   }
   const [prevOpen, setPrevOpen] = useState(flowOpen);
   if (flowOpen !== prevOpen) {
