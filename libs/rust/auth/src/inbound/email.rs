@@ -85,13 +85,13 @@ impl AccountInbound {
             .ok_or(InboundError::NotFound)?;
         refuse_inactive_account(transaction, account_id).await?;
 
-        account_link::end_in(transaction, account_id, &[RECOVERY]).await?;
-
         let key = address_key(&self.state.identity.hash_key, &email);
         let same_address = account.email_key.as_deref() == Some(key.as_str());
         if same_address && account.email_verified_at.is_some() {
             return Ok(PreparedWrite::empty(()));
         }
+
+        account_link::end_in(transaction, account_id, &[RECOVERY]).await?;
 
         let previous = account
             .email

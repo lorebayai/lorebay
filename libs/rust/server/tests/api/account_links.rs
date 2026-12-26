@@ -4,7 +4,9 @@ use std::time::Duration;
 use anyhow::Result;
 use axum::extract::FromRef;
 use chrono::{TimeDelta, Utc};
-use lorebay_auth::{AuthState, NewSetupLink, OrgRole, create_setup_link, give_server_admin_link};
+use lorebay_auth::{
+    AccountInbound, AuthState, NewSetupLink, OrgRole, create_setup_link, give_server_admin_link,
+};
 use lorebay_server::{Server, ServerConfig};
 use lorebay_testkit::MailStub;
 use reqwest::{Client, Method, RequestBuilder, StatusCode};
@@ -262,6 +264,37 @@ async fn setup_link_reset_ends_a_waiting_recovery_link() {
     )
     .await
     .unwrap();
+    missing(server.confirm(&code)).await;
+    server.close().await;
+}
+
+#[tokio::test]
+async fn recovery_link_survives_only_an_unchanged_confirmed_address() {
+    let server = RecoveryServer::start(|_| {}).await;
+    let session = server.sign_up().await;
+    let profile = answer(
+        server
+            .request(Method::GET, "/v1/me/profile")
+            .bearer_auth(session["access_token"].as_str().unwrap()),
+        StatusCode::OK,
+    )
+    .await;
+    let account = profile["id"].as_str().unwrap().parse().unwrap();
+    let inbound = AccountInbound::new(server.auth.clone());
+    done(server.recovery(EMAIL)).await;
+    let code = server.code(1).await;
+    inbound
+        .change_account_email(account, EMAIL, Utc::now())
+        .await
+        .unwrap();
+    answer(server.confirm(&code), StatusCode::CREATED).await;
+
+    done(server.recovery(EMAIL)).await;
+    let code = server.code(2).await;
+    inbound
+        .change_account_email(account, "alice-new@example.com", Utc::now())
+        .await
+        .unwrap();
     missing(server.confirm(&code)).await;
     server.close().await;
 }
