@@ -1,3 +1,4 @@
+import { useTranslations } from "#translator";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { AddressStateView } from "../../../../shell/not-found/address-state-view";
@@ -12,10 +13,13 @@ export function GoalSystemState({
   onBack: () => void;
   phone?: boolean;
 }) {
+  const t = useTranslations();
   if (state === "loading")
     return (
       <div role="status" aria-busy="true" className={css.loading}>
-        <VisuallyHidden render={<h1 />}>Loading the goal…</VisuallyHidden>
+        <VisuallyHidden render={<h1 />}>
+          {t("web.goalPages.systemState.loading")}
+        </VisuallyHidden>
         <Skeleton className={css.loadingTitle} />
         <Skeleton className={css.loadingLine} />
         <div aria-hidden="true">
@@ -31,7 +35,7 @@ export function GoalSystemState({
   return (
     <AddressStateView
       state={state === "no-access" ? "no-access" : "unknown"}
-      backLabel="Back to Spaces"
+      backLabel={t("web.goalPages.systemState.backToSpaces")}
       onBack={onBack}
       phone={phone}
     />

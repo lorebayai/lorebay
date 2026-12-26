@@ -31,6 +31,7 @@ import {
   type PersonalStart,
 } from "./personal-space";
 import { webinarOwnershipRequest } from "./inbox";
+import { defaultOrgId, personalOrgId } from "./goal-findings";
 import { initialMemberState, useMemberSession } from "./space-access";
 import { useRoomFiles } from "./space-file-session";
 import type { SpaceOrder } from "./space-order";
@@ -275,7 +276,7 @@ function useOwnedSpaceStorySession(
           : person,
       ),
     };
-  });
+  }, defaultOrgId);
   const partnerMembers = useMemberSession(() => {
     if (!populationScene || worst || populationScene === "goal-achieved")
       return;
@@ -319,12 +320,14 @@ function useOwnedSpaceStorySession(
         },
       ],
     };
-  });
-  const researchMembers = useMemberSession(() =>
-    initialMemberState("default", undefined, "research"),
+  }, defaultOrgId);
+  const researchMembers = useMemberSession(
+    () => initialMemberState("default", undefined, "research"),
+    defaultOrgId,
   );
-  const opsMembers = useMemberSession(() =>
-    initialMemberState("default", undefined, "ops"),
+  const opsMembers = useMemberSession(
+    () => initialMemberState("default", undefined, "ops"),
+    defaultOrgId,
   );
   const [outcomes, setOutcomes] = useState<
     Readonly<Record<string, StoryOutcome | undefined>>
@@ -503,10 +506,12 @@ function useOwnedSpaceStorySession(
     },
     [],
   );
-  const personalMembers = useMemberSession(() =>
-    personalSettings
-      ? personalMemberState(personalSettings, personalHolder)
-      : undefined,
+  const personalMembers = useMemberSession(
+    () =>
+      personalSettings
+        ? personalMemberState(personalSettings, personalHolder)
+        : undefined,
+    personalOrgId(personalHolder.id),
   );
   function createPersonalSpace(
     draft: Pick<SpaceData, "name" | "slug" | "visibility">,

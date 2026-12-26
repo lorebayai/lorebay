@@ -105,6 +105,7 @@ async function Spaces({
       key={viewStateKey(namespace.id)}
       organization={namespace.name}
       namespace={namespace.slug}
+      namespaceId={namespace.id}
       navigation={navigation}
       webBase={host.bases.web}
       spaces={spaces}
@@ -385,9 +386,9 @@ export default withAreas(
     "agents",
     "catchUp",
     "ui.files",
-    "goals",
+    "ui.goals",
     "home",
-    "knowledge",
+    "web.knowledge",
     "requests",
     "spaces",
   ],

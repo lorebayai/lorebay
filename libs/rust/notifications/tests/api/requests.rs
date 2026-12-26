@@ -5,6 +5,7 @@ use std::sync::{Arc, PoisonError};
 use anyhow::{Context, Result};
 use chrono::{DateTime, TimeDelta, Utc};
 use lorebay_core::{Actor, ActorChannel, ActorKind, Event, HandlerFailure, RecordRef, Refs};
+use lorebay_messages::Value as MessageValue;
 use lorebay_notifications::{
     Category, Choice, CurrentNotification, DeliveryIntent, DeliveryState, EmailPace, EmailRule,
     IdenticalAsk, NotificationClass, NotificationFacts, NotificationType, RenderedEmail,
@@ -16,7 +17,7 @@ use uuid::Uuid;
 use crate::delivery::{declaration, delivery_when, queue_mail};
 use crate::helpers::{
     AT, CapturingNotifier, TestClock, TestDatabase, moment, request_facts, run_worker,
-    seed_directory, until, with_database, worker_settings,
+    seed_directory, until, values, with_database, worker_settings,
 };
 use crate::pipeline::Directory;
 use crate::unsubscribe::keys;
@@ -436,32 +437,12 @@ async fn sixth_request_email_in_hour_becomes_batched_summary() -> Result<()> {
         let emails = deliver_all(db, directory, clock).await?;
         let summary = by_subject(&emails, "More from Harbor are waiting")?;
         assert!(
-            summary.text.contains(
-                "Open Waiting on you: https://lorebay.example.com/team/inbox?namespace=acme"
-            ) && summary.html.contains("/team/inbox?namespace=acme"),
+            summary.text.contains(&format!(
+                "Open Waiting on you: https://lorebay.example.com/team/inbox?namespace={TENANT}"
+            )) && summary
+                .html
+                .contains(&format!("/team/inbox?namespace={TENANT}")),
             "the summary links to the Waiting on you page under the web prefix"
-        );
-        Ok(())
-    })
-    .await
-}
-
-#[tokio::test]
-async fn batched_summary_keeps_sentence_when_namespace_slug_is_blank() -> Result<()> {
-    with_database(async |db| {
-        let hours = Hours::new()?;
-        let mut directory = hours.directory()?;
-        seed_directory(db, Some(TENANT), &directory).await?;
-        directory.slugs.insert(TENANT, " ".into());
-        let clock = Arc::new(TestClock::new(AT.parse()?));
-        queue_mail(db, core_types(), &directory, &clock, &hours.harbor[..6]).await?;
-
-        let emails = deliver_all(db, directory, clock).await?;
-        let summary = by_subject(&emails, "More from Harbor are waiting")?;
-        assert!(
-            summary.text.contains("Open Waiting on you to answer them.")
-                && !summary.text.contains("namespace="),
-            "a blank slug names no namespace, so the summary keeps its sentence without a link"
         );
         Ok(())
     })
@@ -1020,7 +1001,11 @@ fn question(words: &str) -> Result<RequestFacts> {
     })
 }
 
-fn names() -> BTreeMap<Uuid, String> {
+fn names() -> BTreeMap<Uuid, MessageValue> {
+    values(stored_names())
+}
+
+fn stored_names() -> BTreeMap<Uuid, String> {
     BTreeMap::from([
         (TENANT, "Acme".into()),
         (SPACE, "Annual plans".into()),
@@ -1036,7 +1021,6 @@ fn names() -> BTreeMap<Uuid, String> {
 fn directory(asks: &[(Event, CurrentNotification)]) -> Directory {
     let directory = Directory {
         accounts: HashMap::from([(LARK, LARK_ACCOUNT)]),
-        slugs: HashMap::from([(TENANT, "acme".into())]),
         addresses: HashMap::from([(LARK_ACCOUNT, "member@example.test".into())]),
         current: asks
             .iter()
@@ -1052,7 +1036,7 @@ fn directory(asks: &[(Event, CurrentNotification)]) -> Directory {
     *directory
         .names
         .write()
-        .unwrap_or_else(PoisonError::into_inner) = names().into_iter().collect();
+        .unwrap_or_else(PoisonError::into_inner) = stored_names().into_iter().collect();
     directory
 }
 

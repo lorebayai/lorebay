@@ -17,8 +17,8 @@ use uuid::Uuid;
 
 use super::delivery::{TEST_ADDRESS, declaration, delivery_when, email_consumer, email_pipeline};
 use super::helpers::{
-    CapturingNotifier, TestClock, append_positioned, run_worker, seed_directory, with_database,
-    worker_settings,
+    CapturingNotifier, TestClock, append_positioned, named, run_worker, seed_directory,
+    with_database, worker_settings,
 };
 use super::pipeline::{Directory, commit_part, fan_out};
 use super::retention::sweep_ages;
@@ -224,7 +224,7 @@ fn make_summary_mailable(
         .write()
         .map_err(|error| anyhow::anyhow!("{error}"))?
         .insert(account, "UTC".into());
-    let names = BTreeMap::from([(agent, "Harbor".into()), (tenant, "Acme".into())]);
+    let names = BTreeMap::from([(agent, named("Harbor")), (tenant, named("Acme"))]);
     let facts = NotificationFacts::builder().names(names).build();
     directory
         .summaries

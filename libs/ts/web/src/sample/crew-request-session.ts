@@ -198,11 +198,7 @@ export function goalWithCrewPayment(
     request: {
       ...goal.request,
       decider: transfer.name,
-      approval: goal.request.approval && {
-        ...goal.request.approval,
-        assignedTo: transfer.name,
-        assignedToId: transfer.id,
-      },
+      deciderId: transfer.id,
       mayDecide: transfer.id === access.id && contentWritable(access),
     },
   };

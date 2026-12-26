@@ -3,6 +3,7 @@
 import type { DecisionDetails } from "../views/spaces/requests/request";
 import { isReleased } from "../capabilities";
 import { everySurface, sampleNavigation } from "./frame";
+import { sampleBases } from "./ways-in";
 import { matchRoute, routePath } from "../routes";
 
 import { withStoryPins } from "./story-pin-controls";
@@ -272,14 +273,14 @@ function TasksListScenario({
   const crewRequests =
     space === "crew" ? session.state?.crewRequests : undefined;
   const savedGoals =
-    linkedFindings.collection(`${orgPath}/${space}`)?.goals ??
+    linkedFindings.collection(space)?.goals ??
     (space === "crew" ? session.state?.goalRecords : undefined) ??
-    listGoalFixtures("default", canAct, space, reader);
+    listGoalFixtures("default", canAct, space, reader, access.id);
   function effectiveGoal(goal: GoalListGoal) {
     const saved = linkedFindings.read(goal) ?? goal;
     return space === "crew"
       ? goalWithCrewPayment(
-          goalAfterMemberChange(saved, session.state, reader),
+          goalAfterMemberChange(saved, session.state, reader, access.id),
           access,
           crewRequests,
         )
@@ -386,14 +387,14 @@ function TasksListScenario({
         query: state === "no-match" ? "budget handoff" : "",
         filters: outcomeStatus
           ? outcomeStatus === "live"
-            ? { group: ["Working", "Waiting on people"] }
+            ? { group: ["working", "waiting"] }
             : outcomeStatus === "returned-and-failed"
-              ? { status: ["Returned", "Failed"] }
-              : { group: ["Returned"] }
+              ? { status: ["returned", "failed"] }
+              : { group: ["returned"] }
           : state === "burst"
-            ? { group: ["Planned"] }
+            ? { group: ["planned"] }
             : state === "one-group" || state === "fold"
-              ? { group: ["To review"] }
+              ? { group: ["review"] }
               : {},
         sort: "priority",
       };
@@ -772,10 +773,21 @@ function TasksListScenario({
       (decision.version === 1
         ? decisionSample?.earlierTested
         : decisionSample?.tested));
+  const addressedRoute = location
+    ? matchRoute(new URL(location, sampleBases.web).pathname)
+    : undefined;
+  const addressedKey =
+    addressedRoute?.id === "goal" &&
+    addressedRoute.params.namespace === world.org.slug &&
+    addressedRoute.params.space === space
+      ? addressedRoute.params.key
+      : undefined;
   const addressed =
     location &&
-    (savedGoals.find(({ href }) => href === location) ??
-      addressedGoal(location, canAct, reader));
+    ((addressedKey
+      ? savedGoals.find(({ key }) => key === addressedKey)
+      : undefined) ??
+      addressedGoal(location, canAct, reader, undefined, access.id));
   const linkedGoal = addressed ? effectiveGoal(addressed) : undefined;
   if (spaceMenu.route) return spaceMenu.route;
   if (location === orgPath)
@@ -848,6 +860,7 @@ function TasksListScenario({
           space === "crew" || memberSession
             ? goalOwnershipCandidates(session, access)
             : [],
+          access.id,
         )}
       >
         <GoalStory
@@ -888,7 +901,7 @@ function TasksListScenario({
               : undefined
           }
           onCheckRecorded={(check) => {
-            linkedFindings.save(linkedGoal.href, check);
+            linkedFindings.save(linkedGoal, check, access.id);
           }}
           onRecordLink={(href) => {
             if (!href.startsWith(orgPath + "/" + space + "/files/"))

@@ -292,12 +292,12 @@ function readFreshResume(
 
 function joinPromptEndpoint(
   webBase: string,
-  namespaceSlug: string,
+  namespaceId: string,
   spaceId: string,
   tool: JoinPromptTool,
 ): string {
   const url = new URL(webBase.replace(/\/+$/u, "") + "/web/join-prompt");
-  url.searchParams.set("namespace", namespaceSlug);
+  url.searchParams.set("namespace", namespaceId);
   // A slug can be renamed and then taken by another space; the ID stays this one.
   url.searchParams.set("space", spaceId);
   url.searchParams.set("tool", tool);
@@ -308,7 +308,7 @@ function joinPromptEndpoint(
 async function fetchJoinPrompt(
   t: Translate,
   webBase: string,
-  namespaceSlug: string,
+  namespaceId: string,
   spaceId: string,
   tool: JoinPromptTool,
 ): Promise<
@@ -320,7 +320,7 @@ async function fetchJoinPrompt(
   });
   try {
     const response = await fetch(
-      joinPromptEndpoint(webBase, namespaceSlug, spaceId, tool),
+      joinPromptEndpoint(webBase, namespaceId, spaceId, tool),
       { cache: "no-store" },
     );
     if (response.status === 401) {
@@ -490,8 +490,8 @@ export function SpaceSettingsClient({
     if (inFlightRef.current) return;
     inFlightRef.current = true;
     const key = keyForWrite(slot, {
-      namespace: namespace.slug,
-      space: space.slug,
+      namespace: namespace.id,
+      space: space.id,
       ...patch,
     });
     setPending({ kind: mode, id: rowId });
@@ -504,8 +504,8 @@ export function SpaceSettingsClient({
     try {
       const result = await networkResult(() =>
         changeSpaceAction({
-          namespace: namespace.slug,
-          space: space.slug,
+          namespace: namespace.id,
+          space: space.id,
           ...patch,
           idempotencyKey: key,
         }),
@@ -596,7 +596,7 @@ export function SpaceSettingsClient({
       const result = await fetchJoinPrompt(
         t,
         webBase,
-        namespace.slug,
+        namespace.id,
         space.id,
         code,
       );
@@ -655,7 +655,7 @@ export function SpaceSettingsClient({
       const result = await fetchJoinPrompt(
         t,
         webBase,
-        namespace.slug,
+        namespace.id,
         space.id,
         tool,
       );
@@ -695,7 +695,7 @@ export function SpaceSettingsClient({
       const result = await fetchJoinPrompt(
         t,
         webBase,
-        namespace.slug,
+        namespace.id,
         space.id,
         confirmation.tool,
       );
@@ -751,8 +751,8 @@ export function SpaceSettingsClient({
     inFlightRef.current = true;
     const slot = "rotate-join-code";
     const key = keyForWrite(slot, {
-      namespace: namespace.slug,
-      space: space.slug,
+      namespace: namespace.id,
+      space: space.id,
     });
     setPending({ kind: "code" });
     setConfirmation((current) =>
@@ -762,8 +762,8 @@ export function SpaceSettingsClient({
     try {
       const result = await networkResult(() =>
         rotateJoinCodeAction({
-          namespace: namespace.slug,
-          space: space.slug,
+          namespace: namespace.id,
+          space: space.id,
           idempotencyKey: key,
         }),
       );
@@ -1012,7 +1012,7 @@ export function SpaceSettingsClient({
       current?.kind === "archive" ? { ...current, error: undefined } : current,
     );
     const payload = {
-      namespace: namespace.slug,
+      namespace: namespace.id,
       space: space.id,
       confirm,
     };
@@ -1080,7 +1080,7 @@ export function SpaceSettingsClient({
     setRefusal(undefined);
     setReceipt(undefined);
     const payload = {
-      namespace: namespace.slug,
+      namespace: namespace.id,
       space: space.id,
     };
     try {
@@ -1130,7 +1130,7 @@ export function SpaceSettingsClient({
       current?.kind === "delete" ? { ...current, error: undefined } : current,
     );
     const payload = {
-      namespace: namespace.slug,
+      namespace: namespace.id,
       space: space.id,
       confirm,
       name: confirmed?.name,

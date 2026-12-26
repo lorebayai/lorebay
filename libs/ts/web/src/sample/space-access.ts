@@ -19,6 +19,7 @@ import { storyRequestRecordKey } from "./story-records";
 import type { CrewRequestState } from "./crew-request-session";
 import { assignmentWords, type RequestAssignment } from "./request-assignment";
 import {
+  defaultOrgId,
   goalRecordChanges,
   useLinkedGoalFindings,
   type SavedGoalTerms,
@@ -235,10 +236,13 @@ export function initialMemberState(
   };
 }
 
-export function useMemberSession(initial?: () => MemberState | undefined) {
+export function useMemberSession(
+  initial?: () => MemberState | undefined,
+  orgId = defaultOrgId,
+) {
   const [state, setState] = useState<MemberState | undefined>(initial);
   const latest = useRef(state);
-  const findings = useLinkedGoalFindings();
+  const findings = useLinkedGoalFindings(orgId);
 
   const read = useCallback(() => latest.current, []);
   const update = useCallback(
@@ -410,10 +414,15 @@ function goalRequestCaption(
   if (request.kind === "confirm") {
     const total = goal.checks.length;
     const passed = goal.checks.filter(({ state }) => state === "passed").length;
+    const claimed = goal.checks.filter(
+      ({ state }) => state === "claimed",
+    ).length;
     const checks =
       passed === total
         ? `All ${String(total)} checks pass`
-        : `${String(passed)} of ${String(total)} checks pass`;
+        : claimed > 0
+          ? `${String(passed)} of ${String(total)} checks pass · ${String(claimed)} to review`
+          : `${String(passed)} of ${String(total)} checks pass`;
     return `${checks} · ${recipient === reader ? "confirm it’s achieved" : `waiting for ${recipient} to confirm`}`;
   }
   return `${label} · waiting on ${recipient}`;
@@ -423,6 +432,7 @@ export function goalAfterMemberChange(
   goal: GoalListGoal,
   state?: MemberState,
   reader?: string,
+  readerId?: string,
 ): GoalListGoal {
   if (!state) return goal;
   const ownership = state.pendingGoals[goal.key];
@@ -464,7 +474,10 @@ export function goalAfterMemberChange(
         request: {
           ...goal.request,
           decider: recipient.name,
-          mayDecide: goal.mayCheck && recipient.name === reader,
+          deciderId: recipient.id,
+          mayDecide:
+            goal.mayCheck &&
+            (readerId ? recipient.id === readerId : recipient.name === reader),
           terms: transfer
             ? [
                 goal.request.terms,
@@ -563,7 +576,7 @@ export function recordGoalMembershipEffects(
     const pending = current.pendingGoals[before.key];
     if (
       !actor ||
-      actor.name !== before.owner ||
+      actor.id !== before.ownerId ||
       (pending && pending.lead !== actor.id)
     )
       return prior;
@@ -617,7 +630,7 @@ export function recordGoalMembershipEffects(
             }
           : current.releasedPursuits,
       goalRecords: current.goalRecords?.map((goal) =>
-        goal.href === before.href ? { ...goal, ...changes } : goal,
+        goal.id === before.id ? { ...goal, ...changes } : goal,
       ),
       pendingGoals:
         closed && pending?.offeredTo

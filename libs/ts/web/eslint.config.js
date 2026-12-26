@@ -8,11 +8,10 @@ import { restrictedImports, typescriptConfig } from "../../../eslint.base.js";
 const unconverted = [
   "src/views/spaces/comments/**",
   //
-  "src/views/spaces/tasks/**",
+  "src/views/spaces/tasks/{task-page,tasks-board}/**",
   //
-  "src/next/pages/task*",
+  "src/next/pages/{task,task-*,tasks,tasks-data,tasks-loading,tasks-people}.ts{,x}",
   //
-  "src/views/spaces/goals/{goal-page,goals-list}/**",
   //
   "src/views/spaces/requests/**",
   //
@@ -33,9 +32,7 @@ const unconverted = [
   //
   "src/views/agents/{roster-page.tsx,joining/connector-view.tsx}",
   //
-  "src/views/people/**",
-  //
-  "src/next/pages/{agent,audit,members,my-agents}*",
+  "src/next/pages/{agent,my-agents}*",
   //
   "src/shell/**",
   //

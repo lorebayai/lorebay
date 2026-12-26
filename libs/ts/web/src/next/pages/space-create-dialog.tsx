@@ -26,6 +26,7 @@ type CreationState = {
 
 export function useCreateSpace({
   namespace,
+  namespaceId,
   organization,
   webBase,
   personal,
@@ -35,6 +36,7 @@ export function useCreateSpace({
   onCreated,
 }: {
   namespace: string;
+  namespaceId: string;
   organization: string;
   webBase: string;
   personal: boolean;
@@ -82,7 +84,7 @@ export function useCreateSpace({
     try {
       const result = await networkResult(() =>
         createSpaceAction({
-          namespace,
+          namespace: namespaceId,
           name: draft.name,
           slug: draft.slug,
           // The server refuses any visibility in a Personal namespace.

@@ -2,6 +2,7 @@ import type { GoalConfirmation } from "../../../../api/goal-confirmation";
 import type { Request } from "../../requests/request";
 import type { GoalCheck } from "../goal-page/goal-model";
 import type { UpdatesTabProps } from "../goal-page/updates-tab";
+import type { GoalGateDraft } from "../new-goal/goal-setup-view";
 
 export const goalGroups = [
   "Waiting on people",
@@ -20,19 +21,24 @@ export const goalHealthOrder = [
   "Proposed",
 ] as const;
 export type GoalHealth = (typeof goalHealthOrder)[number];
+export type GoalGate = string | GoalGateDraft;
 export type GoalListCheck = GoalCheck & {
   targetTerms?: string;
+  /** Suppresses drawing the target summary line when a fixture omits it. */
+  hideTargetTerms?: true;
   mayDecide?: boolean;
 };
 export interface GoalListRequest {
   spaceId: string;
   goalKey: string;
+  goalId?: string;
   id: string;
   recordId?: string;
-  askerId?: string;
   kind: "approval" | "proposal" | "change" | "confirm" | "blocked" | "offer";
   asker: string;
+  askerId?: string;
   decider: string;
+  deciderId?: string;
   question: string;
   age: string;
   minutes: number;
@@ -49,6 +55,7 @@ interface GoalListWork {
 }
 export interface GoalListGoal {
   id: string;
+  orgId?: string;
   spaceId: string;
   key: string;
   href: string;
@@ -59,6 +66,8 @@ export interface GoalListGoal {
   checks: readonly GoalListCheck[];
   health?: GoalHealth;
   healthWithoutFailedChecks?: { health?: GoalHealth; reason: string };
+  deferredReason?: string;
+  settledConfirmationId?: string;
   finished?: "Achieved" | "Dropped";
   finishedOn?: string;
   /** ISO day the goal's work began. */
@@ -94,8 +103,8 @@ export interface GoalListGoal {
   outcome?: string;
   constraints?: string;
   cadence?: string;
-  gate?: string;
-  addedGates?: readonly string[];
+  gate?: GoalGate;
+  addedGates?: readonly GoalGate[];
 }
 
 export function reviewedGoalProposal(goal: GoalListGoal, row: GoalListRequest) {
@@ -157,7 +166,10 @@ export function goalRank(goal: GoalListGoal) {
 }
 
 export function checkTally(checks: readonly GoalListCheck[]) {
-  return `${String(checks.filter(({ state }) => state === "passed").length)} of ${String(checks.length)}`;
+  return {
+    passed: checks.filter(({ state }) => state === "passed").length,
+    total: checks.length,
+  };
 }
 
 export function hasAchievementBasis(goal: GoalListGoal) {
@@ -166,5 +178,17 @@ export function hasAchievementBasis(goal: GoalListGoal) {
     !goal.period &&
     goal.checks.length > 0 &&
     goal.checks.every(({ state }) => state === "passed")
+  );
+}
+
+export function hasReviewBasis(goal: GoalListGoal) {
+  return (
+    !goal.finished &&
+    !goal.period &&
+    goal.checks.length > 0 &&
+    goal.checks.every(
+      ({ state, proof }) =>
+        state === "passed" || (state === "claimed" && Boolean(proof)),
+    )
   );
 }

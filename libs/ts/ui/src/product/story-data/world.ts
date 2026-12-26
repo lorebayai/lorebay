@@ -414,7 +414,7 @@ export const world = {
   ] satisfies Space[],
   goals: [
     {
-      id: "goal-demo-1",
+      id: "gid-crew-launch",
       key: "G-1",
       name: "Crew launch",
       space: "crew",
@@ -455,7 +455,7 @@ export const world = {
       ],
     },
     {
-      id: "goal-demo-ops-payments",
+      id: "gid-ops-first",
       key: "G-6",
       name: "Vendor payments",
       space: "ops",
@@ -509,7 +509,7 @@ export const world = {
       ],
     },
     {
-      id: "goal-demo-crew-offer",
+      id: "gid-crew-pricing-target",
       key: "G-4",
       name: "Crew pricing page",
       space: "crew",
@@ -568,7 +568,7 @@ export const world = {
       ],
     },
     {
-      id: "goal-demo-research-stories",
+      id: "gid-research-customer-stories",
       key: "G-2",
       name: "Q4 customer stories",
       space: "research",
@@ -608,7 +608,7 @@ export const world = {
       ],
     },
     {
-      id: "goal-demo-research-interviews",
+      id: "gid-research-done",
       key: "G-3",
       name: "Customer interview round",
       space: "research",
@@ -650,7 +650,7 @@ export const world = {
       ],
     },
     {
-      id: "goal-demo-crew-webinar",
+      id: "gid-crew-webinar",
       key: "G-5",
       name: "Crew launch webinar",
       space: "crew",

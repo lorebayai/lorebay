@@ -54,6 +54,7 @@ async function readFeedLocation(route: Params, address: string) {
     space: undefined,
     navigation: {
       namespace: namespace.slug,
+      namespaceId: namespace.id,
       permissions: namespace.permissions,
       spaces: frame.spaces,
       released: frame.released,

@@ -5,7 +5,7 @@ use anyhow::Result;
 use jiff::tz::TimeZone;
 use lorebay_core::{InboxRecordFact, InboxRecords, InboxScope, NamespaceIdentity};
 use lorebay_http::ApiTime;
-use lorebay_messages::{Locale, Message};
+use lorebay_messages::{Locale, Message, Value as MessageValue};
 use sea_orm::DatabaseTransaction;
 use serde::Serialize;
 use serde_json::Value;
@@ -167,9 +167,9 @@ pub(crate) struct InboxUpdateResponse {
 pub(crate) struct RenderCandidate<'a> {
     pub(crate) agent_person: Option<String>,
     pub(crate) comment: Option<Box<CommentNoticeFacts>>,
-    pub(crate) current: BTreeMap<Uuid, String>,
+    pub(crate) current: BTreeMap<Uuid, MessageValue>,
     pub(crate) fields: &'a Fields,
-    pub(crate) kept: &'a HashMap<Uuid, BTreeMap<Uuid, String>>,
+    pub(crate) kept: &'a HashMap<Uuid, BTreeMap<Uuid, MessageValue>>,
     pub(crate) update: &'a StoredUpdate,
 }
 
@@ -177,7 +177,7 @@ pub(crate) struct RenderedUpdate<'a> {
     pub(crate) agent_sponsor: Option<&'a (Uuid, String)>,
     pub(crate) fields: &'a Fields,
     pub(crate) kind: &'a UpdateKind,
-    pub(crate) names: &'a BTreeMap<Uuid, String>,
+    pub(crate) names: &'a BTreeMap<Uuid, MessageValue>,
     pub(crate) record_id: Option<String>,
     pub(crate) record_title: Option<String>,
     pub(crate) rendered: &'a RenderedText,
@@ -186,26 +186,23 @@ pub(crate) struct RenderedUpdate<'a> {
 
 pub(crate) async fn render_context_for(
     state: &NotificationsState,
-    scope: &InboxScope,
     account_id: Uuid,
 ) -> Result<RenderContext> {
     let zones = state.directory.time_zones(&[account_id]).await?;
-    Ok(build_render_context(state, scope, account_id, &zones))
+    Ok(build_render_context(state, account_id, &zones))
 }
 
 pub(crate) async fn render_context_in(
     tx: &DatabaseTransaction,
     state: &NotificationsState,
-    scope: &InboxScope,
     account_id: Uuid,
 ) -> Result<RenderContext> {
     let zones = state.directory.time_zones_in(tx, &[account_id]).await?;
-    Ok(build_render_context(state, scope, account_id, &zones))
+    Ok(build_render_context(state, account_id, &zones))
 }
 
 fn build_render_context(
     state: &NotificationsState,
-    scope: &InboxScope,
     account_id: Uuid,
     zones: &HashMap<Uuid, String>,
 ) -> RenderContext {
@@ -226,10 +223,6 @@ fn build_render_context(
                 .channels
                 .contains(&Channel::Email),
         )
-        .slugs(BTreeMap::from([(
-            scope.tenant_id,
-            scope.namespace.slug.clone(),
-        )]))
         .build()
 }
 
@@ -237,7 +230,7 @@ pub(crate) fn render_text(
     state: &NotificationsState,
     base: &RenderContext,
     candidate: RenderCandidate<'_>,
-) -> Option<(BTreeMap<Uuid, String>, RenderedText)> {
+) -> Option<(BTreeMap<Uuid, MessageValue>, RenderedText)> {
     let row = &candidate.update.row;
     let names = with_moment_facts(
         &row.type_key,
@@ -335,7 +328,7 @@ fn body(rendered: &RenderedText, locale: &Locale) -> String {
 
 /// Empty only where the catalog can't word it even in English, which it logs.
 fn worded(message: &Message, locale: &Locale) -> String {
-    message.render(locale).unwrap_or_default()
+    message.render_notice(locale).unwrap_or_default()
 }
 
 pub(crate) fn record_key(fields: &Fields) -> Option<String> {
@@ -395,7 +388,7 @@ fn actors(scope: &InboxScope, item: &RenderedUpdate<'_>) -> Actors {
             .and_then(|id| {
                 item.names.get(&id).map(|name| InboxNamedResponse {
                     id: id.to_string(),
-                    name: name.clone(),
+                    name: english(name),
                 })
             })
     } else {
@@ -410,9 +403,9 @@ fn actors(scope: &InboxScope, item: &RenderedUpdate<'_>) -> Actors {
             slug: s.slug.clone(),
         });
     let agent = row.agent_id.and_then(|id| {
-        item.names.get(&id).map(|n| InboxAgentResponse {
+        item.names.get(&id).map(|name| InboxAgentResponse {
             id: id.to_string(),
-            name: n.clone(),
+            name: english(name),
             sponsor: item.agent_sponsor.map(|(id, name)| InboxNamedResponse {
                 id: id.to_string(),
                 name: name.clone(),
@@ -425,6 +418,11 @@ fn actors(scope: &InboxScope, item: &RenderedUpdate<'_>) -> Actors {
         org,
         space,
     }
+}
+
+/// A name field of an answer, which stays English.
+fn english(name: &MessageValue) -> String {
+    name.render(&Locale::ENGLISH).unwrap_or_default()
 }
 
 fn is_local_action(url: &Url, web_base: Option<&Url>) -> bool {

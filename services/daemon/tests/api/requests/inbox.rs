@@ -1296,7 +1296,15 @@ async fn send_digest_period(
 
 pub(crate) fn mail_contains(mail: &RecordedMail, needle: &str) -> bool {
     mail.text.as_deref().is_some_and(|t| t.contains(needle))
-        && mail.html.as_deref().is_some_and(|h| h.contains(needle))
+        && mail
+            .html
+            .as_deref()
+            .is_some_and(|h| without_bdi(h).contains(needle))
+}
+
+/// HTML isolates each name in `<bdi>`, which splits a sentence that holds one.
+pub(crate) fn without_bdi(html: &str) -> String {
+    html.replace("<bdi>", "").replace("</bdi>", "")
 }
 
 fn assert_digest_mail(mail: &RecordedMail, expected: &str) {

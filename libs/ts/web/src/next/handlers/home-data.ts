@@ -17,7 +17,6 @@ import { browserRead } from "./browser-read";
 import { emptyResponse } from "./response";
 
 const query = z.strictObject({
-  // TODO(#1525): pass the namespace's ID once `?namespace=` takes one.
   namespace: liveSlug,
   source: z.enum(homeSourceNames),
   goals: z.literal("all").optional(),

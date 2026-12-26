@@ -1,5 +1,7 @@
 "use client";
 
+import { useFormats } from "../../../format";
+import { useTranslations } from "#translator";
 import { DialogDescription } from "@ui-sdk/react/dialog";
 import { useEffect, useRef, useState } from "react";
 import { ConfirmDialog } from "../../../patterns/confirm-dialog";
@@ -25,21 +27,25 @@ export type AgentDeparture = {
   stopPrompt?: string;
 };
 
-const agentNames = new Intl.ListFormat("en", { type: "conjunction" });
-const number = new Intl.NumberFormat("en-US");
-
 function StopPrompt({ names, text }: { names: string; text?: string }) {
+  const t = useTranslations();
   const [copyFailed, setCopyFailed] = useState(false);
   const [manualAttempt, setManualAttempt] = useState(0);
   return (
     <div className={css.stopPrompt}>
-      <p>Lorebay can’t stop an agent’s own runtime.</p>
+      <p>
+        {t("ui.agents.agentDepartureDialog.lorebayCantStopAnAgents", {
+          brand: t("brand"),
+        })}
+      </p>
       {text && (
         <>
           <CopyButton
-            label="Copy a stop prompt"
+            label={t("ui.agents.agentDepartureDialog.copyAStopPrompt")}
             hideIcon
-            idleAccessibleLabel={`Copy a stop prompt for ${names}`}
+            idleAccessibleLabel={t("ui.agents.agentDepartureDialog.copyFor", {
+              names,
+            })}
             text={text}
             size="sm"
             variant="secondary"
@@ -54,7 +60,7 @@ function StopPrompt({ names, text }: { names: string; text?: string }) {
             <ManualCopy
               key={manualAttempt}
               value={text}
-              label="Stop prompt to copy by hand"
+              label={t("ui.agents.agentDepartureDialog.stopPromptToCopyBy")}
             />
           )}
         </>
@@ -85,10 +91,17 @@ export function AgentDepartureDialog({
   finalFocus: () => HTMLElement | null;
   presentation?: "dialog" | "full";
 }) {
+  const t = useTranslations();
+  const format = useFormats();
   const { organization, access = [], stopPrompt } = departure;
   const agents = departure.agents.map(({ sponsor, ...agent }) => ({
     ...agent,
-    called: sponsor ? `${sponsor}’s ${agent.name}` : agent.name,
+    called: sponsor
+      ? t("ui.agents.agentDepartureDialog.sponsorsAgent", {
+          sponsor: `\u2068${sponsor}\u2069`,
+          agent: `\u2068${agent.name}\u2069`,
+        })
+      : agent.name,
   }));
   const line = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -96,16 +109,26 @@ export function AgentDepartureDialog({
   }, [outcome]);
   const count = agents.length;
   const few = count <= 2;
-  const total = `${number.format(count)} agents`;
+  const total = t("ui.agents.agentDepartureDialog.count", { count });
   const names = few
-    ? agentNames.format(agents.map(({ called }) => called))
+    ? format.list(
+        agents.map(({ called }) => `\u2068${called}\u2069`),
+        "and",
+      )
     : total;
   const leaves =
     count === 1
-      ? `${names} leaves every space in ${organization}. Each sign-in that carries no other agent ends.`
-      : `${few ? names : "They"} leave every space in ${organization}. Each of their sign-ins that carries no other agent ends.`;
+      ? t("ui.agents.agentDepartureDialog.accessOne", {
+          names,
+          organization: `\u2068${organization}\u2069`,
+        })
+      : t("ui.agents.agentDepartureDialog.accessMany", {
+          few: few ? "yes" : "no",
+          names,
+          organization: `\u2068${organization}\u2069`,
+        });
   const stays = departure.stays ?? [
-    "Every shared record they wrote, marked with the agent and its sponsor.",
+    t("ui.agents.agentDepartureDialog.sharedRecords"),
   ];
   return (
     <ConfirmDialog
@@ -114,9 +137,14 @@ export function AgentDepartureDialog({
       layout="sectioned"
       presentation={presentation}
       tone="danger"
-      title={`Disconnect ${names} from ${organization}?`}
-      cancelLabel={`Keep ${names}`}
-      confirmLabel={`Disconnect ${count === 1 ? names : total}`}
+      title={t("ui.agents.agentDepartureDialog.title", {
+        names,
+        organization: `\u2068${organization}\u2069`,
+      })}
+      cancelLabel={t("ui.agents.agentDepartureDialog.keep", { names })}
+      confirmLabel={t("ui.agents.agentDepartureDialog.confirm", {
+        names: count === 1 ? names : total,
+      })}
       confirmDisabled={disabled}
       // Keeps focus on the button if the list goes offline; the pending action spins it.
       confirmLoading={false}
@@ -131,7 +159,7 @@ export function AgentDepartureDialog({
       }}
       sections={[
         {
-          heading: "Access",
+          heading: t("ui.agents.agentDepartureDialog.access"),
           contentStyle: "plain",
           content: [
             <DialogDescription key="leaves" render={<p />}>
@@ -141,7 +169,7 @@ export function AgentDepartureDialog({
           ],
         },
         {
-          heading: "What stops",
+          heading: t("ui.agents.agentDepartureDialog.whatStops"),
           contentStyle: "plain",
           content: (
             <ul className={css.agents}>
@@ -165,7 +193,7 @@ export function AgentDepartureDialog({
                     <ul>
                       {(agent.stops.length
                         ? agent.stops
-                        : ["No open work"]
+                        : [t("ui.agents.agentDepartureDialog.noWork")]
                       ).map((stop, index) => (
                         <li key={index}>{stop}</li>
                       ))}
@@ -177,7 +205,7 @@ export function AgentDepartureDialog({
           ),
         },
         {
-          heading: "What stays",
+          heading: t("ui.agents.agentDepartureDialog.whatStays"),
           contentStyle: "plain",
           content: stays.map((text, index) => <p key={index}>{text}</p>),
         },

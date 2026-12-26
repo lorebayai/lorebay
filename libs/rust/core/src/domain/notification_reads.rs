@@ -123,7 +123,8 @@ pub struct RelayDecisionRead {
     pub agent_id: Uuid,
     pub lines: Vec<String>,
     pub space_id: Uuid,
-    pub subject: String,
+    /// The decision as recorded; `None` where it has no words.
+    pub subject: Option<String>,
 }
 
 impl InboxScope {
@@ -262,7 +263,7 @@ pub async fn namespace_slugs_in(
         .collect())
 }
 
-/// Reads each space's `namespace/space` web path from the current slugs of both.
+/// Reads each space's `namespace/space` web path from the IDs of both.
 pub async fn space_paths_in(
     c: &impl ConnectionTrait,
     ids: &[Uuid],
@@ -273,18 +274,13 @@ pub async fn space_paths_in(
         spslug,
         ids,
         SpaceId,
-        [SpaceId, TenantId, Slug],
-        (Uuid, Uuid, String),
+        [SpaceId, TenantId],
+        (Uuid, Uuid),
         f
     );
-    let tenants: Vec<_> = spaces.iter().map(|&(_, tenant, _)| tenant).collect();
-    let namespaces = namespace_slugs_in(c, &tenants).await?;
     Ok(spaces
         .into_iter()
-        .filter_map(|(space, tenant, slug)| {
-            let namespace = namespaces.get(&tenant)?;
-            Some((space, format!("{namespace}/{slug}")))
-        })
+        .map(|(space, tenant)| (space, format!("{tenant}/{space}")))
         .collect())
 }
 
@@ -480,8 +476,7 @@ impl BatchState {
             .resolution_decision
             .as_deref()
             .filter(|s| !s.trim().is_empty())
-            .unwrap_or("Decision recorded")
-            .to_owned();
+            .map(str::to_owned);
         let lines: Vec<_> = [r.prompt.as_deref(), r.resolution_text.as_deref()]
             .into_iter()
             .flatten()

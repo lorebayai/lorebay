@@ -24,8 +24,8 @@ use uuid::Uuid;
 use super::{add_member, run_digest, seed_schedule, update_zone};
 use crate::delivery::{TEST_ADDRESS, always, delivery_when, queue_mail};
 use crate::helpers::{
-    CapturingNotifier, InboxHarness, TestClock, TestDatabase, released, run_worker, seed_directory,
-    until, with_database, without_bdi, worker_settings,
+    CapturingNotifier, InboxHarness, TestClock, TestDatabase, named, released, run_worker,
+    seed_directory, until, with_database, without_bdi, worker_settings,
 };
 use crate::inbox::inbox_query;
 use crate::new_work::finished_task;
@@ -100,8 +100,9 @@ async fn digest_retries_frozen_window_and_counts_scoped_unread_updates() -> Resu
         mail.tick(db, &directory, &clock, ("2026-12-05", DeliveryState::Sent))
             .await?;
 
-        assert_windows(&mail.asks(), first, second)?;
-        assert_messages(&mail.notifier.emails())?;
+        let asks = mail.asks();
+        assert_windows(&asks, first, second)?;
+        assert_messages(&mail.notifier.emails(), asks[0].tenant_id)?;
         Ok(())
     })
     .await
@@ -141,7 +142,7 @@ async fn digest_excludes_account_updates_from_every_namespace() -> Result<()> {
             .collect();
         assert_eq!(digests.len(), 1);
         assert_eq!(digests[0].subject, "Acme: 4 updates · Dec 4");
-        assert_space_links(digests[0]);
+        assert_space_links(digests[0], tenant);
         for part in [&digests[0].text, &digests[0].html] {
             let part = without_bdi(part);
             assert!(part.contains("You were added to Acme"));
@@ -153,23 +154,26 @@ async fn digest_excludes_account_updates_from_every_namespace() -> Result<()> {
     .await
 }
 
-fn assert_space_links(email: &RenderedEmail) {
-    let link = "href=\"https://lorebay.example.com/team/acme/";
+fn assert_space_links(email: &RenderedEmail, tenant: Uuid) {
+    let annual = Uuid::from_u128(24);
+    let closed = Uuid::from_u128(25);
+    let private = Uuid::from_u128(26);
+    let link = format!("href=\"https://lorebay.example.com/team/{tenant}/");
     assert!(
-        email.html.contains(&format!("{link}annual\"")),
+        email.html.contains(&format!("{link}{annual}\"")),
         "a space update links the space"
     );
     assert!(
-        !email.html.contains(&format!("{link}closed\"")),
+        !email.html.contains(&format!("{link}{closed}\"")),
         "a removal links no space"
     );
     assert!(
-        !email.html.contains(&format!("{link}private\"")),
+        !email.html.contains(&format!("{link}{private}\"")),
         "a space the reader can't see gets no link"
     );
     assert!(email.text.contains("You were removed from Closed books"));
     assert!(email.text.contains("a space you were in"));
-    let all = "https://lorebay.example.com/team/inbox?namespace=acme&view=all";
+    let all = format!("https://lorebay.example.com/team/inbox?namespace={tenant}&view=all");
     assert!(email.text.contains(&format!("Open your Inbox: {all}")));
 }
 
@@ -239,7 +243,6 @@ fn additions_events(
         .digest_scopes
         .insert((ACCOUNT, tenant), current_org(tenant, "Acme"));
     directory.addresses.insert(ACCOUNT, TEST_ADDRESS.into());
-    directory.slugs.insert(tenant, "acme".into());
     let mut later = 0;
     let additions = added.map(|(id, name, (actor, by))| {
         let (space, actor) = (Uuid::from_u128(id), Uuid::from_u128(actor));
@@ -256,7 +259,7 @@ fn additions_events(
         event.refs.space_id = Some(space);
         event.refs.record = Some(RecordRef::builder().id(person).kind("person").build());
         let facts = NotificationFacts {
-            names: BTreeMap::from([(space, name.into()), (actor, by.into())]),
+            names: BTreeMap::from([(space, named(name)), (actor, named(by))]),
             ..NotificationFacts::default()
         };
         directory
@@ -289,7 +292,6 @@ async fn scoped_digest_inbox(
     directory
         .current_digest
         .insert((ACCOUNT, changed.id), current_org(tenant, "Acme"));
-    directory.slugs.insert(tenant, "acme".into());
     let moments = space_moments(&mut directory, &changed, tenant);
     let security = inbox_event(&account_event(1)?, at);
     let security_id = security.id;
@@ -321,19 +323,21 @@ async fn scoped_digest_inbox(
 fn space_moments(directory: &mut Directory, template: &Event, tenant: Uuid) -> Vec<Event> {
     let person = template.recipients[0];
     let spaces = [
-        (24, "member.added", Some("Annual plans"), "acme/annual"),
-        (25, "member.removed", Some("Closed books"), "acme/closed"),
-        (26, "member.added", None, "acme/private"),
+        (24, "member.added", Some("Annual plans")),
+        (25, "member.removed", Some("Closed books")),
+        (26, "member.added", None),
     ];
-    let moment = |(id, kind, name, path): (u128, &str, Option<&str>, &str)| {
+    let moment = |(id, kind, name): (u128, &str, Option<&str>)| {
         let space = Uuid::from_u128(id);
         let mut event = inbox_event(template, template.occurred_at);
         event.kind = kind.into();
         event.refs.space_id = Some(space);
         event.refs.record = Some(RecordRef::builder().id(person).kind("person").build());
-        directory.space_paths.insert(space, path.into());
-        let mut names = BTreeMap::from([(tenant, "Acme".into())]);
-        names.extend(name.map(|name| (space, name.into())));
+        directory
+            .space_paths
+            .insert(space, format!("{tenant}/{space}"));
+        let mut names = BTreeMap::from([(tenant, named("Acme"))]);
+        names.extend(name.map(|name| (space, named(name))));
         let facts = NotificationFacts {
             names,
             ..NotificationFacts::default()
@@ -362,7 +366,6 @@ async fn digest_inbox(db: &TestDatabase, clock: &Arc<TestClock>) -> Result<Direc
     let person = template.recipients[0];
     add_member(&mut directory, ACCOUNT, tenant, person, "Europe/Berlin");
     directory.addresses.insert(ACCOUNT, TEST_ADDRESS.into());
-    directory.slugs.insert(tenant, "acme".into());
     directory
         .digest_scopes
         .insert((ACCOUNT, tenant), current_org(tenant, "Acme"));
@@ -402,7 +405,7 @@ fn inbox_event(template: &Event, at: DateTime<Utc>) -> Event {
 
 fn current_org(tenant: Uuid, label: &str) -> CurrentNotification {
     CurrentNotification::Ready(NotificationFacts {
-        names: [(tenant, label.into())].into_iter().collect(),
+        names: [(tenant, named(label))].into_iter().collect(),
         ..NotificationFacts::default()
     })
 }
@@ -519,7 +522,7 @@ impl DigestMail {
     }
 }
 
-fn assert_messages(mail: &[RenderedEmail]) -> Result<()> {
+fn assert_messages(mail: &[RenderedEmail], tenant: Uuid) -> Result<()> {
     assert_eq!(mail.len(), 4);
     for email in [&mail[1], &mail[3]] {
         let text = &email.text;
@@ -538,9 +541,9 @@ fn assert_messages(mail: &[RenderedEmail]) -> Result<()> {
             assert!(part.contains("+2 more waiting on you"));
             assert!(!part.contains("Waiting request 6") && !part.contains("Waiting request 7"));
         }
-        assert!(text.contains(
-            "+2 more in your Inbox\nhttps://lorebay.example.com/team/inbox?namespace=acme&view=all"
-        ));
+        assert!(text.contains(&format!(
+            "+2 more in your Inbox\nhttps://lorebay.example.com/team/inbox?namespace={tenant}&view=all"
+        )));
         assert!(!text.contains("Next slot org"));
         assert!(
             email
@@ -553,9 +556,9 @@ fn assert_messages(mail: &[RenderedEmail]) -> Result<()> {
             assert!(!part.contains("to answer them"), "the button says it all");
         }
         assert!(
-            text.contains(
-                "Answer what waits on you: https://lorebay.example.com/team/inbox?namespace=acme"
-            ) && email.html.contains("/team/inbox?namespace=acme"),
+            text.contains(&format!(
+                "Answer what waits on you: https://lorebay.example.com/team/inbox?namespace={tenant}"
+            )) && email.html.contains(&format!("/team/inbox?namespace={tenant}")),
             "the digest's one action opens Waiting on you in its namespace"
         );
         assert!(!text.contains("Open Home"));
@@ -815,7 +818,7 @@ async fn digest_says_nothing_of_an_erased_proposal() -> Result<()> {
             .metadata
             .insert("decision".into(), decision.to_string().into());
         // Core omits the erased decision's title even when the space and decline words remain.
-        let names = BTreeMap::from([(space, "Team".into()), (proposal, "Needs sources".into())]);
+        let names = BTreeMap::from([(space, named("Team")), (proposal, named("Needs sources"))]);
         let facts = CurrentNotification::Ready(NotificationFacts::builder().names(names).build());
         let added = inbox_event(&template, at);
         directory.current_digest.insert((ACCOUNT, erased.id), facts);
@@ -1005,7 +1008,7 @@ fn addition_by(
         .person_id(actor)
         .channel(ActorChannel::Web);
     event.actor = Some(author.build());
-    let names = BTreeMap::from([(tenant, "Acme".into()), (actor, name.into())]);
+    let names = BTreeMap::from([(tenant, named("Acme")), (actor, named(name))]);
     let facts = CurrentNotification::Ready(NotificationFacts::builder().names(names).build());
     directory.current_digest.insert((ACCOUNT, event.id), facts);
     Ok(event)
@@ -1020,8 +1023,8 @@ async fn digest_names_other_persons_agent_with_its_person() -> Result<()> {
         let mut directory = acme_reader(&harness, event.id);
         let facts = NotificationFacts::builder()
             .names(BTreeMap::from([
-                (harness.tenant, "Acme".into()),
-                (agent.context("finishing agent")?, "Harbor".into()),
+                (harness.tenant, named("Acme")),
+                (agent.context("finishing agent")?, named("Harbor")),
             ]))
             .agent_sponsor(Some((Uuid::now_v7(), "Dana".into())))
             .build();
@@ -1223,8 +1226,8 @@ async fn mention_digest_input(
             CurrentNotification::Ready(
                 NotificationFacts::builder()
                     .names(BTreeMap::from([
-                        (space, "Annual plans".into()),
-                        (actor, "Sam".into()),
+                        (space, named("Annual plans")),
+                        (actor, named("Sam")),
                     ]))
                     .comment(Some(Box::new(comment)))
                     .build(),

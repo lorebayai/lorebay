@@ -62,6 +62,8 @@ pub struct ServerWordsInput {
     pub host: String,
     #[builder(default = String::new())]
     pub namespace: String,
+    #[builder(default = String::new())]
+    pub namespace_id: String,
     #[builder(default = false)]
     pub inbox_released: bool,
     /// The kind of the asked request, such as `question` or `approval`.
@@ -107,10 +109,10 @@ impl ServerWords {
             ),
             ServerWordPlace::InboxTail => {
                 if input.inbox_released {
-                    // TODO(#1525): name the namespace by ID once `?namespace=` takes one.
                     format!(
                         "Read them at {}/inbox?namespace={}.",
-                        input.host.trim_end_matches('/'), input.namespace
+                        input.host.trim_end_matches('/'),
+                        input.namespace_id
                     )
                 } else {
                     String::new()

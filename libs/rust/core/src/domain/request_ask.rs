@@ -380,9 +380,9 @@ async fn control_approval(
 }
 
 /// Returns the canonical Inbox destination for a namespace.
-pub(crate) fn inbox_destination(web_base: &str, namespace_slug: &str) -> String {
+pub(crate) fn inbox_destination(web_base: &str, namespace_id: &str) -> String {
     format!(
-        "{}/inbox?namespace={namespace_slug}",
+        "{}/inbox?namespace={namespace_id}",
         web_base.trim_end_matches('/')
     )
 }
@@ -477,14 +477,7 @@ pub(super) async fn approval_page(
     if !pages.inbox {
         return Ok(None);
     }
-    let key = tenant_id.to_owned();
-    let namespace = super::tenants_by_id(transaction, from_ref(&key))
-        .await
-        .map_err(anyhow::Error::from)?
-        .remove(tenant_id)
-        .ok_or(PersonRequestError::NotFound)?;
-    // TODO(#1528): send the namespace's ID here in place of its slug.
-    let inbox = inbox_destination(base, &namespace.slug);
+    let inbox = inbox_destination(base, tenant_id);
     Ok(Some(inbox_with_request(&inbox, row.id)))
 }
 
@@ -957,14 +950,20 @@ fn clean_options(
 ) -> Result<Vec<serde_json::Value>, PersonRequestError> {
     let mut labels = BTreeSet::new();
     let mut recommended = 0;
-    for option in &mut options {
+    for (index, option) in options.iter_mut().enumerate() {
         clean_text(
             cleaner,
             &mut option.label,
             location,
             "options.label",
             TITLE_MAX_CHARACTERS,
-        )?;
+        )
+        .map_err(|error| match error {
+            PersonRequestError::Validation { .. } => {
+                PersonRequestError::InvalidOptionLabel { index }
+            }
+            error => error,
+        })?;
         if !labels.insert(option.label.clone()) {
             return Err(invalid(
                 "options",
@@ -1263,12 +1262,7 @@ async fn persist_ask(
     let ((say, address), inbox) = match row.space_id {
         Some(_) => (ask_words(write, caller, &row).await?, None),
         None => {
-            let namespace = super::tenants_by_id(write.transaction(), from_ref(&caller.tenant_id))
-                .await
-                .map_err(anyhow::Error::from)?
-                .remove(&caller.tenant_id)
-                .ok_or(PersonRequestError::NotFound)?;
-            let inbox = inbox_destination(&write.state().settings().web_base, &namespace.slug);
+            let inbox = inbox_destination(&write.state().settings().web_base, &caller.tenant_id);
             ((None, None), Some(inbox_with_request(&inbox, row.id)))
         }
     };

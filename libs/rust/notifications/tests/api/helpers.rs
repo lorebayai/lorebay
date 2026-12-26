@@ -28,8 +28,8 @@ use lorebay_core::{
     LiveBus, LiveMessage, NewSpace, NewTenant, NotificationObjectKind, NotificationReadCandidate,
     NotificationReadDecision, PersonDetails, TenantDetails, TenantKind, TenantSlug, WriteOperation,
     WriteRecord, WriteScope, add_person, create_space, create_tenant, keep_moment_facts,
-    moment_facts, namespace_slugs_in, notification_names_in, people_in_tenant,
-    read_notifications_in, register_positions, tenants_by_id,
+    moment_facts, notification_names_in, people_in_tenant, read_notifications_in,
+    register_positions, tenants_by_id,
 };
 use lorebay_database::{Database, DatabaseOptions, HostMigrations, begin_read, migrate};
 use lorebay_http::{ListenerKind, default_rate_limit_store};
@@ -37,7 +37,7 @@ use lorebay_jobs::{
     InProcessLeases, JobLeases, JobRunner, PostgresLeases, ProcessRole, RunnerSettings, RunningJobs,
 };
 use lorebay_live::InProcessLiveBus;
-use lorebay_messages::{AccountLanguage, Catalogs};
+use lorebay_messages::{AccountLanguage, Catalogs, Value as MessageValue};
 use lorebay_notifications::{
     AccountEmailRead, AccountEmailState, AccountStop, Action, Channel, CurrentNotification,
     Delivery, DeliverySettings, DeliveryWorker, EmailClass, EmailRule, IdenticalAsk, Link,
@@ -67,6 +67,23 @@ use crate::pipeline::Directory;
 pub(super) const AT: &str = "2026-12-04T09:02:00Z";
 pub(super) const WAIT: Duration = Duration::from_secs(30);
 pub(super) const WEB_BASE: &str = "https://lorebay.example.com";
+
+/// A name as a directory answers it.
+pub(super) fn named(name: impl Into<String>) -> MessageValue {
+    MessageValue::Text(name.into())
+}
+
+pub(super) fn values(names: BTreeMap<Uuid, String>) -> BTreeMap<Uuid, MessageValue> {
+    let value = |(id, name): (Uuid, String)| (id, named(name));
+    names.into_iter().map(value).collect()
+}
+
+pub(super) fn moment_values(
+    facts: HashMap<Uuid, BTreeMap<Uuid, String>>,
+) -> HashMap<Uuid, BTreeMap<Uuid, MessageValue>> {
+    let value = |(event, names)| (event, values(names));
+    facts.into_iter().map(value).collect()
+}
 
 pub(super) struct TestClock(Mutex<SystemTime>);
 
@@ -825,7 +842,7 @@ async fn open(url: Secret<String>, leases: Arc<dyn JobLeases>) -> Result<TestDat
 pub(super) fn request_facts() -> Result<RequestFacts> {
     Ok(RequestFacts::builder()
         .asker_id(Uuid::from_u128(1_902))
-        .provenance("Harbor, working for Ana")
+        .provenance(named("Harbor, working for Ana"))
         .target_key(Some("T-38".to_owned()))
         .target_title(Some("Refunds batch 3".to_owned()))
         .words("Can the refund batch go out today?")
@@ -1182,6 +1199,7 @@ fn map_dir_decisions(
                         names.insert(uid, name.clone());
                     }
                 }
+                let names = values(names);
                 (
                     id,
                     CurrentNotification::Ready(NotificationFacts::builder().names(names).build()),
@@ -1262,14 +1280,11 @@ impl RecipientDirectory for TestNotificationDirectory {
     ) -> BoxFuture<'a, Result<HashMap<Uuid, Vec<(Uuid, Uuid)>>>> {
         Box::pin(ready(Ok(HashMap::new())))
     }
-    fn names<'a>(&'a self, ids: &'a [Uuid]) -> BoxFuture<'a, Result<BTreeMap<Uuid, String>>> {
-        Box::pin(async move { Ok(notification_names_in(self.database.connection(), ids).await?) })
-    }
-    fn namespace_slugs<'a>(
-        &'a self,
-        tids: &'a [Uuid],
-    ) -> BoxFuture<'a, Result<BTreeMap<Uuid, String>>> {
-        Box::pin(async move { Ok(namespace_slugs_in(self.database.connection(), tids).await?) })
+    fn names<'a>(&'a self, ids: &'a [Uuid]) -> BoxFuture<'a, Result<BTreeMap<Uuid, MessageValue>>> {
+        Box::pin(async move {
+            let names = notification_names_in(self.database.connection(), ids).await?;
+            Ok(values(names))
+        })
     }
     fn identical_questions<'a>(
         &'a self,
@@ -1281,9 +1296,10 @@ impl RecipientDirectory for TestNotificationDirectory {
         &'a self,
         reader: &'a NotificationReader,
         event_ids: &'a [Uuid],
-    ) -> BoxFuture<'a, Result<HashMap<Uuid, BTreeMap<Uuid, String>>>> {
+    ) -> BoxFuture<'a, Result<HashMap<Uuid, BTreeMap<Uuid, MessageValue>>>> {
         Box::pin(async move {
-            test_moment_facts_on(self.database.connection(), reader, event_ids).await
+            let facts = test_moment_facts_on(self.database.connection(), reader, event_ids).await?;
+            Ok(moment_values(facts))
         })
     }
     fn moment_facts_in<'a>(
@@ -1291,8 +1307,11 @@ impl RecipientDirectory for TestNotificationDirectory {
         tx: &'a DatabaseTransaction,
         reader: &'a NotificationReader,
         event_ids: &'a [Uuid],
-    ) -> BoxFuture<'a, Result<HashMap<Uuid, BTreeMap<Uuid, String>>>> {
-        Box::pin(async move { test_moment_facts_on(tx, reader, event_ids).await })
+    ) -> BoxFuture<'a, Result<HashMap<Uuid, BTreeMap<Uuid, MessageValue>>>> {
+        Box::pin(async move {
+            let facts = test_moment_facts_on(tx, reader, event_ids).await?;
+            Ok(moment_values(facts))
+        })
     }
 }
 

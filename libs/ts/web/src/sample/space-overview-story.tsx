@@ -317,7 +317,7 @@ function LiveTasksPanel({
     groupBy: "status",
     query: "",
     sort: "priority",
-    filters: { group: ["Working", "Waiting on people"] },
+    filters: { group: ["working", "waiting"] },
   });
   return (
     <TasksListView
@@ -597,7 +597,7 @@ function OverviewStory({
       : heldReceipt;
   const spaceMembers = membersOf(linkSession, spaceId);
   const baseGoals = listGoalFixtures("default", mayAct, spaceId, profile.name);
-  const savedGoals = spaceMembers.findings.collection(href)?.goals;
+  const savedGoals = spaceMembers.findings.collection(spaceId)?.goals;
   const localGoals = (savedGoals ?? baseGoals).map((goal) => {
     const current = goalAfterMemberChange(
       goal,
@@ -1435,7 +1435,7 @@ function OverviewStory({
           roomTasks,
           goalSet,
           baseGoals,
-          spaceMembers.findings.failedChecks(href),
+          spaceMembers.findings.failedChecks(spaceId),
           spaceId === "crew"
             ? crewTaskResultHistory(spaceMembers.state?.results)
             : spaceMembers.state?.results,

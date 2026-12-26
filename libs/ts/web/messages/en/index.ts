@@ -5,6 +5,7 @@ import catchUp from "./catch-up.json";
 import comments from "./comments.json";
 import files from "./files.json";
 import goalOutlines from "./goal-outlines.json";
+import goalPages from "./goal-pages.json";
 import goals from "./goals.json";
 import home from "./home.json";
 import knowledge from "./knowledge.json";
@@ -26,6 +27,7 @@ export default {
   comments,
   files,
   goalOutlines,
+  goalPages,
   goals,
   home,
   knowledge,

@@ -8,14 +8,17 @@ import {
 import type { GoalListGoal } from "../views/spaces/goals/goals-list/goals-list-model";
 import { historyEventId, historySample } from "./spaces-shared";
 import type { RoadActor } from "@lorebay/ui/goal-live-road";
-import { standingPeriodWords } from "../views/spaces/goals/goal-page/goal-model";
 import type {
   GoalLiveViewProps,
   StandingLive,
 } from "../views/spaces/outlines/goal-live-view/view-model";
 import { standingGrid } from "./standing-grid";
 import { requests } from "./inbox";
-import { goalHref as primaryGoalHref, goalSample } from "./goal";
+import {
+  goalHref as primaryGoalHref,
+  goalSample,
+  standingPeriodWords,
+} from "./goal";
 import { wordsOf } from "./goal-words";
 import { requested } from "./task-documents";
 import { tested } from "./task-rows";
@@ -63,10 +66,17 @@ function scopeScene(scene: SampleScene): PublishedScene {
   const match = matchRoute(new URL(scene.goalHref, sampleBases.web).pathname);
   const spaceId = fixture(match?.params.space);
   const id = scene.decisionScope.goalId;
+  const rebind = (ask: Ask): Ask => ({ ...ask, goalId: id });
   return {
     ...scene,
     id,
     spaceId,
+    asks: scene.asks.map(rebind),
+    otherAsks: scene.otherAsks?.map(rebind),
+    confirmation: scene.confirmation && {
+      ...scene.confirmation,
+      request: scene.confirmation.request && rebind(scene.confirmation.request),
+    },
     chapters: scene.chapters.map((chapter) => scopeChapter(chapter, spaceId)),
   };
 }
@@ -754,7 +764,7 @@ const question: Request = {
 };
 
 const payAsk: Ask = {
-  goalId: "goal-demo-1",
+  goalId: "gid-crew-launch",
   id: "payment",
   barTitle: `Pay ${payment.payee ?? "the vendor"}?`,
   who: payment.asker,
@@ -772,7 +782,7 @@ const payAsk: Ask = {
   why: "The printer needs approval before Tide sends the launch card order.",
 };
 const resultAsk: Ask = {
-  goalId: "goal-demo-1",
+  goalId: "gid-crew-launch",
   id: "result",
   who: result.asker,
   age: result.age,
@@ -787,7 +797,7 @@ const resultAsk: Ask = {
   why: "Support will use version 2 to answer questions about plan limits.",
 };
 const questionAsk: Ask = {
-  goalId: "goal-demo-1",
+  goalId: "gid-crew-launch",
   id: "question",
   who: question.asker,
   verb: "asks",
@@ -846,7 +856,7 @@ const confirmation: NonNullable<Scene["confirmation"]> = {
   revision: 1,
 };
 const confirmAsk: Ask = {
-  goalId: "goal-demo-1",
+  goalId: "gid-crew-launch",
   id: "confirm",
   who: "Harbor",
   verb: "reports done",
@@ -948,7 +958,7 @@ const base: Scene = {
   decisionScope: {
     organizationId: world.org.id,
     spaceId: "space-demo-1",
-    goalId: "goal-demo-1",
+    goalId: "gid-crew-launch",
   },
   id: "waiting",
   goal: goalSample("default").title,
@@ -2513,7 +2523,7 @@ const nineAsks: readonly Ask[] = [
       options: ["Crew launch", "Partner operations"],
     },
   ].map(({ who, askerId, topic, short, options }, index): Ask => ({
-    goalId: "goal-demo-1",
+    goalId: "gid-crew-launch",
     id: `demo-question-${String(index + 1)}`,
     who,
     age: `${String(index + 3)} h`,
@@ -3466,7 +3476,8 @@ export function goalConfirmationRecord(goal: GoalListGoal) {
     goal.finished ||
     request?.kind !== "confirm" ||
     request.spaceId !== goal.spaceId ||
-    request.goalKey !== goal.key
+    request.goalKey !== goal.key ||
+    (request.goalId !== undefined && request.goalId !== goal.id)
   )
     return;
   const evidence = request.confirmation;
