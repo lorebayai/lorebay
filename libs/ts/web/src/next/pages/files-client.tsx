@@ -3,6 +3,7 @@
 import { useLocale, useTranslations } from "#translator";
 import type { FilterField, FilterSelections } from "@lorebay/ui/filter-bar";
 import type { LatestResult } from "@lorebay/ui/latest-results";
+import type { PinnedRecord } from "@lorebay/ui/pinned";
 import { Tag } from "@lorebay/ui/tag";
 import { formats, matchesFoldedText, useFormats } from "@lorebay/ui/format";
 import {
@@ -26,6 +27,7 @@ import {
   type FileGroup,
   type SpaceFileSummary,
 } from "../../api/files";
+import { isReleased } from "../../capabilities";
 import {
   sceneRouteHref,
   type RouteNavigation,
@@ -60,11 +62,18 @@ import type { readFiles } from "./files-read";
 import { canActInSpace, type TaskSpaceAccess } from "./task-projection";
 import { useFreshRead } from "./use-fresh-read";
 import { usePhone } from "./use-phone";
+import { useSources } from "./use-sources";
+import type { OverviewAnswers } from "./overview-data";
 
 const noop = () => {};
-const layout: SpaceLayout = {
-  items: [{ id: "latest", kind: "latest", size: "L" }],
-};
+const filesLayout = (pinsReleased: boolean): SpaceLayout => ({
+  items: [
+    { id: "latest", kind: "latest", size: "L" },
+    ...(pinsReleased
+      ? [{ id: "pinned", kind: "pinned", size: "M" as const }]
+      : []),
+  ],
+});
 
 interface FilesWindow {
   readonly source: FilesAnswer;
@@ -193,7 +202,12 @@ export function FilesClient({
   };
   webBase: string;
   reader: string;
-  space: { name: string; role: TaskSpaceAccess["role"] };
+  space: {
+    name: string;
+    role: TaskSpaceAccess["role"];
+    archived: boolean;
+    held: boolean;
+  };
   query: FilesQuery;
   readAt: number;
   timeZone: string;
@@ -203,12 +217,33 @@ export function FilesClient({
   const format = useFormats();
   const router = useRouter();
   const refresh = useAppRefresh();
+  const pinsReleased = isReleased("pins", scene.navigation.released);
   const { panelOpen, activeFileId, activeFilePath } = useSpacePanelKept();
   const openFileRoute = (href: string) => {
     if (panelOpen) router.replace(href, { scroll: false });
     else router.push(href, { scroll: false });
   };
   const phone = usePhone();
+  const pinAddresses = new Map<"pins", string>(
+    !query.all && pinsReleased
+      ? [
+          [
+            "pins",
+            `${webBase.replace(/\/+$/u, "")}/web/files-pins?${new URLSearchParams(
+              {
+                namespace: scene.navigation.namespaceId ?? scene.namespace,
+                space: scene.spaceId,
+              },
+            ).toString()}`,
+          ],
+        ]
+      : [],
+  );
+  const {
+    answers: pinAnswers,
+    unanswered: pinUnanswered,
+    refresh: refreshPins,
+  } = useSources<Pick<OverviewAnswers, "pins">>(pinAddresses, readAt);
   const url = new URL(`${webBase.replace(/\/+$/u, "")}/web/files`);
   url.search = new URLSearchParams({
     namespace: scene.navigation.namespaceId ?? scene.namespace,
@@ -640,6 +675,15 @@ export function FilesClient({
       }
     : undefined;
 
+  const pinnedRecords: PinnedRecord[] = (pinAnswers.pins ?? []).map((pin) => ({
+    ...pin,
+    space: { id: scene.spaceId, name: space.name },
+  }));
+  const isLead =
+    (space.role === "owner" || space.role === "admin") &&
+    !space.archived &&
+    !space.held;
+
   return (
     <FilesPageView
       namespace={scene.namespace}
@@ -653,11 +697,11 @@ export function FilesClient({
       count={count}
       search=""
       onSearch={noop}
-      layout={layout}
+      layout={filesLayout(pinsReleased)}
       widgetData={{
-        isLead: false,
+        isLead,
         prompt,
-        pins: [],
+        pins: pinnedRecords,
         access: [],
         evidence: { goals: [], evidence: [], accessReports: [] },
       }}
@@ -667,6 +711,17 @@ export function FilesClient({
           icon: widgets.latest.icon,
           onOpen: openAllFiles,
         },
+        ...(pinsReleased
+          ? {
+              pinned: {
+                name: widgetName(t, "pinned"),
+                icon: widgets.pinned.icon,
+                loading: pinUnanswered.pins === "loading",
+                onRetry:
+                  pinUnanswered.pins === "failed" ? refreshPins : undefined,
+              },
+            }
+          : {}),
       }}
       latest={
         emptySpace

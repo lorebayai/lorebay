@@ -3,12 +3,15 @@ import { notFound } from "next/navigation";
 import { pageTitleMetadata } from "../page-metadata";
 
 import { fileVersionParam } from "../../api/files";
+import { isReleased } from "../../capabilities";
 import { routePath } from "../../routes";
 import { decodePath } from "../../routes/web-address";
 import { requestAddress, webAddress } from "../../server/address";
 import { redirectWithPageQuery } from "../../server/page-routes";
 import { readFrameTimeZone } from "../../server/frame";
 import { gate } from "../../server/gate";
+import { readRecordPin } from "../../server/record-pin-read";
+import { PinUndoScope } from "../../shell/pin-undo";
 import { readFileView } from "../handlers/file-detail";
 import { DrawnNamespace } from "../layouts/current-namespace";
 import { withAreas } from "../messages";
@@ -48,7 +51,25 @@ async function readFileRoute(
     (detail.file.space.id !== page.space.id || !detail.file.task)
   )
     notFound();
-  return { ...detail, ...page, filePath, v, timeZone, readAt: Date.now() };
+  const pin =
+    detail.kind === "open" && isReleased("pins", page.navigation.released)
+      ? await readRecordPin(
+          page.namespace.id,
+          page.space.id,
+          detail.file.link ? "link" : "file",
+          detail.file.id,
+          page.namespace.person_id ?? page.space.caller_person,
+        )
+      : undefined;
+  return {
+    ...detail,
+    ...page,
+    filePath,
+    v,
+    pin,
+    timeZone,
+    readAt: Date.now(),
+  };
 }
 
 export async function FileRoute({
@@ -107,17 +128,28 @@ export async function FileRoute({
       {layout === "page" && (
         <DrawnNamespace id={namespace.id} address={address} />
       )}
-      <FileClient
-        scene={scene}
-        webBase={host.bases.web}
-        reader={namespace.person_id ?? space.caller_person}
-        path={url.pathname}
-        filePath={filePath}
-        version={v}
-        readAt={readAt}
-        timeZone={timeZone}
-        layout={layout}
-      />
+      <PinUndoScope>
+        <FileClient
+          scene={scene}
+          webBase={host.bases.web}
+          namespaceId={namespace.id}
+          reader={namespace.person_id ?? space.caller_person}
+          space={{
+            name: space.name,
+            role: space.role,
+            archived: space.state === "archived",
+            held: space.held === true,
+          }}
+          fileId={detail.kind === "open" ? detail.file.id : undefined}
+          pin={detail.pin}
+          path={url.pathname}
+          filePath={filePath}
+          version={v}
+          readAt={readAt}
+          timeZone={timeZone}
+          layout={layout}
+        />
+      </PinUndoScope>
     </>
   );
 }
