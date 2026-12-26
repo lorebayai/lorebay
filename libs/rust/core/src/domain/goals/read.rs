@@ -996,6 +996,9 @@ async fn terms_relayer(
     else {
         return Ok(None);
     };
+    if relay.voided_at.is_some() {
+        return Ok(None);
+    }
     let mut agents = super::pursuit::named_agents(
         (tx, state),
         &caller.tenant_id,

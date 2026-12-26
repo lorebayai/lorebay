@@ -207,6 +207,7 @@ async fn not_me_returns_goal_to_proposed_with_its_work() {
             .goal;
         assert_eq!(read.state, GoalState::Proposed);
         assert!(read.pursuer.is_none());
+        assert!(read.terms.made.relayed.is_none());
         assert_eq!(read.terms.version, 1);
         assert_returned_tasks(&r, (&planned.key, &work.key)).await;
         let achievement = read_person_request(&r.state, &r.sam, SPACE, &achievement)
