@@ -3,6 +3,7 @@ import "server-only";
 import { randomBytes } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
 
+import { getAppearance } from "../api/accounts";
 import { getNamespace, listNamespaces } from "../api/namespaces";
 import { isReleased, releasedSurfaces, signUpOffered } from "../capabilities";
 import { checkHost, type Bases, type Host, type HostContext } from "../host";
@@ -29,6 +30,7 @@ import {
   webAddress,
   type InboxDocumentRestriction,
 } from "./address";
+import { appearanceHeader, type AppearanceSnapshot } from "./appearance";
 import {
   readProxyDiscovery,
   readProxySetupLink,
@@ -40,7 +42,7 @@ import { inboxNavigation, isInboxScopeDenial } from "./gate";
 import {
   acceptedLanguages,
   languageCookie,
-  matchLocale,
+  matchedLocale,
   matchSingleLocale,
   offeredLocales,
 } from "./locale";
@@ -214,10 +216,9 @@ async function authDocument(
   query: URLSearchParams,
   request: NextRequest,
   token: string | undefined,
+  discover: () => ReturnType<typeof readProxyDiscovery>,
 ) {
-  const discovery = projectAccountDiscovery(
-    await readProxyDiscovery(request.headers),
-  );
+  const discovery = projectAccountDiscovery(await discover());
   const blocked = { route, discovery, challenge: false };
   if (!routeReleased(route, discovery) || !discovery.capabilities.bot_check)
     return blocked;
@@ -274,11 +275,12 @@ async function preflightInbox(
   address: string,
   requested: string | null,
   token: string,
+  discover: () => ReturnType<typeof readProxyDiscovery>,
 ): Promise<InboxPreflight | undefined> {
   const { bases } = host;
   let context: HostContext;
   try {
-    const discovery = await readProxyDiscovery(request.headers);
+    const discovery = await discover();
     const surfaces = releasedSurfaces(discovery);
     if (!isReleased("inbox", surfaces)) return;
     const proxy = {
@@ -342,6 +344,31 @@ function emptyNotFound(): NextResponse {
 }
 
 /** Applies request context, the document policy and any refresh cookie changes. */
+async function readLocaleAppearance(
+  request: NextRequest,
+  {
+    accessToken,
+    userId: viewerId,
+  }: Extract<SessionState, { kind: "signed_in" }>,
+): Promise<AppearanceSnapshot | undefined> {
+  try {
+    const appearance = await readProxyWithSession(
+      getAppearance,
+      {},
+      {
+        headers: request.headers,
+        device: request.cookies.get(deviceCookie)?.value,
+      },
+      accessToken,
+    );
+    return { viewerId, appearance };
+  } catch (error) {
+    if (!(error instanceof WebApiError)) return undefined;
+    const { status, code, kind } = error;
+    return { viewerId, refusal: { status, code, kind } };
+  }
+}
+
 export function createProxy(
   host: Host,
 ): (request: NextRequest) => Promise<NextResponse> {
@@ -377,18 +404,20 @@ export function createProxy(
     const hintedLocale = langHint
       ? matchSingleLocale(langHint, offered)
       : undefined;
+    const browserLocale = matchedLocale(
+      acceptedLanguages(request.headers.get("accept-language")),
+      offered,
+    );
     const picked = request.cookies.get(languageCookie)?.value;
+    const cookieLocale = picked
+      ? matchSingleLocale(picked, offered)
+      : undefined;
     request.headers.set(
       languageHeader,
-      hintedLocale ??
-        matchLocale(
-          [
-            ...(picked ? [picked] : []),
-            ...acceptedLanguages(request.headers.get("accept-language")),
-          ],
-          offered,
-        ),
+      hintedLocale ?? cookieLocale ?? browserLocale ?? "en",
     );
+    let discovery: ReturnType<typeof readProxyDiscovery> | undefined;
+    const discover = () => (discovery ??= readProxyDiscovery(request.headers));
     const accountRoute = accountDocumentRoute(
       mountedRoute && isRouteId(mountedRoute) ? mountedRoute : undefined,
     );
@@ -421,6 +450,39 @@ export function createProxy(
       if (change.maxAge === 0) request.cookies.delete(change.name);
       else request.cookies.set(change.name, change.value);
     }
+    let appearance: AppearanceSnapshot | undefined;
+    if (offered.length > 1 && !path.startsWith("/_next/")) {
+      const signedIn = verified && mountedRoute !== "second_step";
+      if (signedIn) {
+        request.headers.set(
+          languageHeader,
+          hintedLocale ?? browserLocale ?? "en",
+        );
+        appearance = await readLocaleAppearance(request, verified);
+      }
+      const choice =
+        appearance && "appearance" in appearance
+          ? appearance.appearance.language
+          : null;
+      const chosen =
+        hintedLocale ??
+        (signedIn
+          ? choice && offered.includes(choice)
+            ? choice
+            : undefined
+          : cookieLocale) ??
+        browserLocale;
+      const fallback = chosen
+        ? undefined
+        : await discover().then(
+            (answer) => answer.default_language,
+            () => undefined,
+          );
+      request.headers.set(
+        languageHeader,
+        chosen ?? (fallback && offered.includes(fallback) ? fallback : "en"),
+      );
+    }
     const preflight =
       (request.method === "GET" || request.method === "HEAD") &&
       !request.headers.has("next-action") &&
@@ -432,6 +494,7 @@ export function createProxy(
               address,
               namespace,
               verified.accessToken,
+              discover,
             )
           : verified === null
             ? {
@@ -454,6 +517,7 @@ export function createProxy(
               query,
               request,
               verified?.accessToken,
+              discover,
             ).catch((error: unknown) => {
               if (error instanceof WebApiError) return "unavailable" as const;
               throw error;
@@ -474,6 +538,7 @@ export function createProxy(
       addressHeader,
       signInEndedHeader,
       inboxDocumentHeader,
+      appearanceHeader,
       ...accountDocumentHeaders,
     ]) {
       headers.delete(name);
@@ -481,6 +546,12 @@ export function createProxy(
     // Next intercepts on `Next-Url` alone, so a page asking for its own address would open beside itself.
     const from = headers.get("next-url");
     if (from !== null && samePath(from, path)) headers.delete("next-url");
+    if (appearance && (request.method === "GET" || request.method === "HEAD")) {
+      headers.set(
+        appearanceHeader,
+        encodeURIComponent(JSON.stringify(appearance)),
+      );
+    }
     headers.set(addressHeader, address);
     if (ended) headers.set(signInEndedHeader, "1");
     if (namespace !== null)

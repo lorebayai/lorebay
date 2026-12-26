@@ -1,7 +1,7 @@
 import { expect, personAt, Shell } from "../index";
 import { test } from "./fixture";
 
-test("web/host-pages/language: Draw a page in the request's language, with and without scripts", async ({
+test("web/host-pages/language: Use the document language and ignore signed-out cookies after sign-in", async ({
   browser,
   target,
   discovery,
@@ -37,10 +37,10 @@ test("web/host-pages/language: Draw a page in the request's language, with and w
   // The account menu opens only once scripts run, after which the client draws the heading.
   await new Shell(page, discovery.bases.web).openAccountMenu();
   await page.keyboard.press("Escape");
-  await expect(page.locator("html")).toHaveAttribute("lang", "qaa");
+  await expect(page.locator("html")).toHaveAttribute("lang", "en");
   await expect(
     page.getByRole("heading", {
-      name: "[qaa] This doesn’t exist or you don’t have access",
+      name: "This doesn’t exist or you don’t have access",
       exact: true,
     }),
   ).toBeVisible();

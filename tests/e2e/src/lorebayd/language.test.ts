@@ -1,0 +1,82 @@
+import { devices, type Page } from "@playwright/test";
+
+import { at } from "../address";
+import { expect, test } from "../fixtures";
+import { personAt } from "../flows";
+import { SignInPage } from "../pages/sign-in";
+import { loginOf } from "../target";
+
+async function chooseLanguage(page: Page, choice: "" | "qaa") {
+  const language = page.getByRole("combobox", {
+    name: "Language",
+    exact: true,
+  });
+  await language.selectOption(choice);
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+}
+
+test("web/settings/language: Save from a phone without scripts and use Automatic again", async ({
+  target,
+  discovery,
+  openContext,
+  signIn,
+}) => {
+  const org = await target.makeOrg(1);
+  const person = personAt(org, 0);
+  const web = discovery.bases.web;
+  const settings = at(web, "settings/appearance").href;
+  const { page: desktop } = await signIn(org, person);
+
+  const phone = await openContext(undefined, {
+    ...devices["iPhone 13"],
+    javaScriptEnabled: false,
+    locale: "en-US",
+  });
+  const page = await phone.newPage();
+  await new SignInPage(page, web).signIn(loginOf(person), person.password);
+  await page.goto(settings);
+  await chooseLanguage(page, "qaa");
+  await expect(
+    page.getByRole("heading", { name: "[qaa] Appearance", exact: true }),
+  ).toBeVisible();
+  await expect(page.locator("html")).toHaveAttribute("lang", "qaa");
+
+  await desktop.goto(settings);
+  await expect(desktop.locator("html")).toHaveAttribute("lang", "qaa");
+  await expect(
+    desktop.getByRole("combobox", { name: "Language", exact: true }),
+  ).toHaveValue("qaa");
+
+  await chooseLanguage(page, "");
+  await expect(
+    page.getByRole("heading", { name: "Appearance", exact: true }),
+  ).toBeVisible();
+  await expect(page.locator("html")).toHaveAttribute("lang", "en");
+});
+
+test("web/settings/language: Redraw another tab and keep its Profile draft", async ({
+  target,
+  discovery,
+  signIn,
+}) => {
+  const org = await target.makeOrg(1);
+  const { page } = await signIn(org, personAt(org, 0));
+  const web = discovery.bases.web;
+  const profile = await page.context().newPage();
+  const live = profile.waitForResponse("**/web/live?*");
+  await profile.goto(at(web, "settings/profile").href);
+  await live;
+  await profile.locator('[data-profile-edit="name"]').click();
+  const name = profile.getByRole("textbox", { name: "Name", exact: true });
+  const draft = "A name I am still editing";
+  await name.fill(draft);
+
+  await page.goto(at(web, "settings/appearance").href);
+  await chooseLanguage(page, "qaa");
+  await expect(page.locator("html")).toHaveAttribute("lang", "qaa");
+  await expect(profile.locator("html")).toHaveAttribute("lang", "qaa");
+  await expect(
+    profile.getByRole("heading", { name: "[qaa] Profile", exact: true }),
+  ).toBeVisible();
+  await expect(name).toHaveValue(draft);
+});

@@ -4,7 +4,10 @@ import { webMessages } from "../../../messages";
 import { pageTitleMetadata } from "../page-metadata";
 
 import { requestAddress } from "../../server/address";
-import { readAppearance } from "../../server/frame";
+import { readAppearance } from "../../server/appearance";
+import { configuredLocales } from "../../server/configured-locales";
+import { languageOptions } from "../../language-options";
+import { newIdempotencyKey } from "../../shell/action-result";
 import { gate } from "../../server/gate";
 import { pageNamespace } from "../../server/namespace";
 import { requireViewer } from "../../server/session";
@@ -51,6 +54,8 @@ async function SettingsAppearancePage() {
   }
 
   const { viewerId, namespaceId, appearance } = result.value;
+  const offered = configuredLocales();
+  const languages = offered.length > 1 ? languageOptions(offered) : undefined;
 
   return (
     <>
@@ -60,6 +65,8 @@ async function SettingsAppearancePage() {
         viewerId={viewerId}
         title={title}
         initialAppearance={appearance}
+        languages={languages}
+        languageKey={languages && newIdempotencyKey()}
       />
     </>
   );

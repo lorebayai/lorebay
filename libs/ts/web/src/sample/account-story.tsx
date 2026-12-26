@@ -13,6 +13,8 @@ import {
   storySpaceMemberships,
   type StoryAppearance,
 } from "./story-account";
+import { languageOptions } from "../language-options";
+import { LanguageForm } from "../views/account/accounts/appearance/language-form";
 import { scaleStoryRootText } from "./story-appearance";
 
 import {
@@ -151,6 +153,15 @@ export function AppearanceStory({ state }: Args) {
     clearDestination,
     recordPage,
   } = useAccountStory(state);
+  const languageOnly = state === "language-only";
+  const showLanguage = languageOnly || state === "language";
+  const released = languageOnly
+    ? new Set(
+        [...mountedFrame.released].filter(
+          (surface) => surface !== "appearance",
+        ),
+      )
+    : mountedFrame.released;
   const reader = scope?.signedIn;
   const session = scope?.session;
   const shared = Boolean(reader && session);
@@ -261,6 +272,8 @@ export function AppearanceStory({ state }: Args) {
         guarded
         {...{
           ...mountedFrame,
+          released,
+          multipleLanguages: showLanguage,
           appearance: {
             value: preferences.theme,
             onValueChange: (theme) => {
@@ -278,6 +291,7 @@ export function AppearanceStory({ state }: Args) {
             guardChange={guard}
             frame={{
               ...mountedFrame,
+              released,
               appearance: {
                 value: preferences.theme,
                 onValueChange: (theme) => {
@@ -287,6 +301,15 @@ export function AppearanceStory({ state }: Args) {
             }}
             state={sideState}
             preferences={preferences}
+            languageForm={
+              showLanguage && (
+                <LanguageForm
+                  options={languageOptions(["en", "qaa"])}
+                  selected=""
+                  action={() => {}}
+                />
+              )
+            }
             previews={previews}
             saveState={refused ? "refused" : previous ? "saved" : undefined}
             onRetry={restore}

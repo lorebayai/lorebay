@@ -1,6 +1,6 @@
 "use client";
 
-import { useTranslations } from "#translator";
+import { useLocale, useTranslations } from "#translator";
 import { browserTimeZone, isTimeZone } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -27,7 +27,7 @@ import { ProfileView } from "../../views/account/accounts/profile/profile-view";
 import { sameTimeZone } from "../../views/account/accounts/profile/time-zones";
 import { withPageQuery } from "../../routes/web-address";
 import {
-  connectionMissing,
+  connectionMissingKey,
   newIdempotencyKey,
   refusalText,
 } from "../../shell/action-result";
@@ -35,6 +35,7 @@ import { useAppRefresh } from "../../shell/navigation";
 import {
   recordOfferedTimeZoneAction,
   updateProfileAction,
+  type ProfileActionResult,
 } from "../actions/personal-settings";
 import { networkResult } from "./network-result";
 import { PersonalSection } from "./personal-section";
@@ -77,6 +78,46 @@ function savedMessage(
   }
 }
 
+type ProfileSaveState =
+  | { field: ProfileField; state: "saving" }
+  | { field: ProfileField; state: "saved"; linksSentCount: number }
+  | ({
+      field: ProfileField;
+      state: "error";
+      locale?: string;
+    } & Pick<
+      Extract<ProfileActionResult, { ok: false }>,
+      "messageKey" | "detail"
+    > & {
+        suggestion?: string;
+      });
+
+function profileSaveText(
+  t: Translate,
+  locale: string,
+  save?: ProfileSaveState,
+): ProfileSave | undefined {
+  if (!save || save.state === "saving") return save;
+  if (save.state === "saved") {
+    return {
+      field: save.field,
+      state: save.state,
+      message: savedMessage(t, save.field, save.linksSentCount),
+    };
+  }
+  const current = save.locale === locale;
+  return {
+    field: save.field,
+    state: save.state,
+    message:
+      refusalText(t, {
+        messageKey: save.messageKey,
+        detail: current ? save.detail : undefined,
+      }) ?? t("web.account.profile.saved.failed"),
+    suggestion: current ? save.suggestion : undefined,
+  };
+}
+
 const downloadNotices = new Map<string, DownloadRefusal>([
   ["export.expired", "expired"],
   ["export.refused", "refused"],
@@ -85,6 +126,7 @@ const downloadNotices = new Map<string, DownloadRefusal>([
 
 export function SettingsProfileClient({
   viewerId,
+  title,
   returnPath,
   initialAccount,
   initialEmailChange,
@@ -95,6 +137,7 @@ export function SettingsProfileClient({
   exportHref,
 }: {
   viewerId: string;
+  title: string;
   returnPath: "/settings" | "/settings/profile";
   initialAccount: ProfileAccount;
   initialEmailChange?: EmailChange;
@@ -105,6 +148,7 @@ export function SettingsProfileClient({
   exportHref?: string;
 }) {
   const t = useTranslations();
+  const locale = useLocale();
   const router = useRouter();
   const notice = useSearchParams().get("notice") ?? "";
   const downloadRefusal = downloadNotices.get(notice);
@@ -132,7 +176,7 @@ export function SettingsProfileClient({
     );
   }
   const [panel, setPanel] = useState<ProfilePanel | null>(null);
-  const [save, setSave] = useState<ProfileSave>();
+  const [save, setSave] = useState<ProfileSaveState>();
   const [answeredOverride, setAnsweredOverride] = useState<{
     viewerId: string;
     zone: string;
@@ -205,7 +249,7 @@ export function SettingsProfileClient({
   const timeZones = useMemo(() => supportedTimeZones(), []);
 
   return (
-    <PersonalSection title="Profile">
+    <PersonalSection title={title}>
       {({ compact, offline, frame, guardChange, webBase }) => {
         const handlePanelChange = (next: ProfilePanel | null) => {
           if (offline && next !== null) {
@@ -278,11 +322,8 @@ export function SettingsProfileClient({
                   setSave({
                     field,
                     state: "saved",
-                    message: savedMessage(
-                      t,
-                      field,
+                    linksSentCount:
                       result.value.email_change?.links_sent?.length ?? 0,
-                    ),
                   });
                   if (field === "zone") {
                     const answered = deviceZone || result.value.time_zone;
@@ -317,9 +358,9 @@ export function SettingsProfileClient({
                 setSave({
                   field,
                   state: "error",
-                  message:
-                    refusalText(t, result) ??
-                    t("web.account.profile.saved.failed"),
+                  messageKey: result.messageKey,
+                  detail: result.messageKey ? undefined : result.detail,
+                  locale,
                   suggestion:
                     "suggestion" in result ? result.suggestion : undefined,
                 });
@@ -329,7 +370,7 @@ export function SettingsProfileClient({
                 setSave({
                   field,
                   state: "error",
-                  message: t("web.account.profile.saved.failed"),
+                  messageKey: "web.account.profile.saved.failed",
                 });
               })
               .finally(() => {
@@ -348,7 +389,7 @@ export function SettingsProfileClient({
             emailChange={emailChange}
             confirmBoth={confirmBoth}
             editableFields={editableFields}
-            save={save}
+            save={profileSaveText(t, locale, save)}
             panel={panel}
             onPanelChange={handlePanelChange}
             timeZones={timeZones}
@@ -361,7 +402,11 @@ export function SettingsProfileClient({
             onSaveField={(field, value) => {
               if (!offline) handleSaveField(field, value);
               else
-                setSave({ field, state: "error", message: connectionMissing });
+                setSave({
+                  field,
+                  state: "error",
+                  messageKey: connectionMissingKey,
+                });
             }}
             exportHref={exportHref}
             downloadRefusal={downloadRefusal}

@@ -447,9 +447,7 @@ function KnowledgeWorkspace({
   const [settledBodies, setSettledBodies] = useState<
     ReadonlyMap<string, string>
   >(() => new Map());
-  const [copiedMessage, setCopiedMessage] = useState<string | undefined>(
-    undefined,
-  );
+  const [copiedLink, setCopiedLink] = useState(false);
   const [manualCopy, setManualCopy] = useState<string | undefined>(undefined);
 
   useEffect(() => {
@@ -727,11 +725,11 @@ function KnowledgeWorkspace({
       void copyText(href).then(
         () => {
           setManualCopy(undefined);
-          setCopiedMessage(t("web.library.client.linkCopied"));
+          setCopiedLink(true);
         },
         () => {
           setManualCopy(href);
-          setCopiedMessage(undefined);
+          setCopiedLink(false);
         },
       );
     }
@@ -1293,7 +1291,7 @@ function KnowledgeWorkspace({
   );
 
   const hasPageNotice = Boolean(
-    (olderVersion && entryHref) || receipt || copiedMessage || manualCopy,
+    (olderVersion && entryHref) || receipt || copiedLink || manualCopy,
   );
   const hasBanner = filled(hostBanner) || hasPageNotice;
   const spaceBanner = hasBanner ? (
@@ -1360,9 +1358,9 @@ function KnowledgeWorkspace({
           )}
         </Notice>
       )}
-      {copiedMessage && (
+      {copiedLink && (
         <Notice role="status" tone="success">
-          {copiedMessage}
+          {t("web.library.client.linkCopied")}
         </Notice>
       )}
       {manualCopy && (

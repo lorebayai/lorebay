@@ -59,6 +59,7 @@ export function webEnvironment(at: Addresses) {
     WEB__BASES__MCP: `${at.web}/mcp`,
     WEB__API__URL: `http://${at.internal}`,
     WEB__PROXY__TRUSTED_HOPS: "0",
+    WEB__LOCALE__FIXTURE: process.env.WEB__LOCALE__FIXTURE ?? "false",
   };
 }
 

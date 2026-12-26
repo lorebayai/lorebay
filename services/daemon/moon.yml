@@ -55,6 +55,12 @@ tasks:
       runFromWorkspaceRoot: true
   build:
     outputs: ["/target/debug/lorebayd"]
+  build-journeys:
+    extends: build
+    args: ["--features", "lorebay-messages/fixture-locale"]
+    options:
+      cache: false
+      runInCI: false
   lint:
     inputs:
       - project: "lorebay-core"
