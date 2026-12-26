@@ -740,7 +740,7 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                         {
                             "type": "command",
                             "command": '"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh" user-prompt-submit',
-                            "timeout": 3,
+                            "timeout": 10,
                         }
                     ]
                 }
