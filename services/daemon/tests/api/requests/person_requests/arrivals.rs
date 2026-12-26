@@ -146,26 +146,30 @@ fn assert_waiting_notice(value: &Value) {
 }
 
 #[tokio::test]
-async fn shared_channel_refuses_request_keyword_filter() {
+async fn shared_channel_refuses_request_detail_filters() {
     let (server, owner, agent) = fixture().await;
     private_question(&server, &agent).await;
     let shared = connect_shared_agent(&server, &owner).await;
-    let error = call_error(
-        &server,
-        &shared,
-        "list_requests",
-        json!({"space_id":server.space_id(),"keyword":"Which"}),
-    )
-    .await;
-    assert_eq!(error["code"], "validation.failed");
-    let path = format!("{}?keyword=Which", requests_path());
-    let response = request(&server, &shared, Method::GET, &path, json!({})).await;
-    assert_problem(
-        response,
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "validation.failed",
-    )
-    .await;
+    for (field, value) in [
+        ("keyword", "Which"),
+        ("status", "pending"),
+        ("status", "resolved"),
+        ("status", "withdrawn"),
+        ("status", "stale"),
+    ] {
+        let mut args = json!({"space_id":server.space_id()});
+        args[field] = json!(value);
+        let error = call_error(&server, &shared, "list_requests", args).await;
+        assert_eq!(error["code"], "validation.failed");
+        let path = format!("{}?{field}={value}", requests_path());
+        let response = request(&server, &shared, Method::GET, &path, json!({})).await;
+        assert_problem(
+            response,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        )
+        .await;
+    }
     server.stop().await;
 }
 
@@ -1451,5 +1455,38 @@ async fn shared_channel_closed_read_does_not_pick_up_own_answer() {
     assert_waiting_notice(&call(&server, &shared, "get_request", json!({"request_id":id})).await);
     let read = list_page(&server, &owner, &path, &[]).await;
     assert!(read["receipts"]["picked_up_at"].is_null(), "{read}");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn shared_channel_list_contains_only_pending_requests() {
+    let (server, owner, agent) = fixture().await;
+    let closed = private_question(&server, &agent).await;
+    answer_question(&server, &owner, &closed).await;
+    let withdrawn = private_question(&server, &agent).await;
+    call(
+        &server,
+        &agent,
+        "withdraw_request",
+        json!({"request_id":withdrawn["id"]}),
+    )
+    .await;
+    let waiting = private_question(&server, &agent).await;
+    let shared = connect_shared_agent(&server, &owner).await;
+    let page = call(
+        &server,
+        &shared,
+        "list_requests",
+        json!({"space_id":server.space_id()}),
+    )
+    .await;
+    assert_eq!(page["items"].as_array().unwrap().len(), 1, "{page}");
+    assert_waiting_notice(&page["items"][0]);
+    assert!(
+        page["items"][0]["address"]
+            .as_str()
+            .unwrap()
+            .ends_with(waiting["id"].as_str().unwrap())
+    );
     server.stop().await;
 }

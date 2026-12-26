@@ -537,7 +537,7 @@ pub async fn list_person_requests(
                 let (audience, after) = request_list_position(
                     (handle, state),
                     caller,
-                    (&space.space.id.to_string(), keyword),
+                    (&space.space.id.to_string(), &filters),
                     &binding,
                     options.cursor.as_deref(),
                 )
@@ -549,7 +549,11 @@ pub async fn list_person_requests(
                     .list(PersonRequestListRequest {
                         space: &space.space.id.to_string(),
                         now,
-                        status: filters.status.map(PersonRequestStatus::as_str),
+                        status: if audience == RequestAudience::SharedChannel {
+                            Some("pending")
+                        } else {
+                            filters.status.map(PersonRequestStatus::as_str)
+                        },
                         keyword,
                         after,
                         limit: options.page_size + 1,
@@ -580,7 +584,7 @@ pub async fn list_person_requests(
 async fn request_list_position(
     (handle, state): (OperationHandle<'_>, &LibraryState),
     caller: &Caller,
-    (space, keyword): (&str, Option<&str>),
+    (space, filters): (&str, &PersonRequestFilters),
     binding: &CursorBinding,
     cursor: Option<&str>,
 ) -> Result<(RequestAudience, Option<PersonRequestAfter>), PersonRequestError> {
@@ -589,9 +593,15 @@ async fn request_list_position(
         .request_audience(tx, caller)
         .await
         .map_err(audience_refusal)?;
-    if audience == RequestAudience::SharedChannel && keyword.is_some() {
+    if audience == RequestAudience::SharedChannel
+        && (filters.keyword.is_some() || filters.status.is_some())
+    {
         return Err(PersonRequestError::Validation {
-            field: "keyword",
+            field: if filters.keyword.is_some() {
+                "keyword"
+            } else {
+                "status"
+            },
             detail: agent_only("Shared-channel sign-ins cannot select concealed request details."),
         });
     }
