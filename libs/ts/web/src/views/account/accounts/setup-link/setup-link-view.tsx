@@ -91,6 +91,7 @@ export type SetupLinkViewProps =
       organization: string;
       message: ReactNode;
       href: string;
+      skippedSpaces?: readonly string[];
     }
   | (SetupLinkRefusal & { signInHref?: string })
   | { state: "loading" };
@@ -400,7 +401,7 @@ export function SetupLinkView(props: SetupLinkViewProps) {
               : props.message
           }
           description={
-            props.state === "joined" && (
+            props.skippedSpaces?.length ? (
               <FocusedPageLead>
                 {t("web.account.setupLink.skippedSpaces", {
                   spaces: format.list(
@@ -409,7 +410,7 @@ export function SetupLinkView(props: SetupLinkViewProps) {
                   ),
                 })}
               </FocusedPageLead>
-            )
+            ) : undefined
           }
           trust={<Seal pose="welcome" size="moment" />}
           actionLayout="stack"

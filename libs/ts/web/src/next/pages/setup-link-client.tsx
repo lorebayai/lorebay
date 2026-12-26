@@ -126,7 +126,7 @@ export function SetupLinkClient({
     !offline &&
     join.result?.ok === false &&
     join.result.code === "person.setup_link_changed" &&
-    !join.result.draft?.reloadRequired
+    !join.result.draft?.refresh
       ? join.result
       : null;
 
@@ -160,6 +160,7 @@ export function SetupLinkClient({
           state="already_in"
           organization={organization}
           href={href}
+          skippedSpaces={result.skippedSpaces}
           message={
             messageValues
               ? t.rich("web.account.setupLink.alreadyIn", {
@@ -210,7 +211,7 @@ export function SetupLinkClient({
       );
 
     if (!draft) return initialRefusal && <SetupLinkView {...initialRefusal} />;
-    const { offer, acceptance, reloadRequired } = draft;
+    const { offer, acceptance, refresh } = draft;
     const joinNotice =
       join.result?.ok === false &&
       join.result.code === "person.setup_link_changed"
@@ -252,7 +253,7 @@ export function SetupLinkClient({
         offline={offline}
         notice={joinNotice}
         noticeRef={noticeRef}
-        refresh={reloadRequired}
+        refresh={refresh !== undefined}
         native={!hydrated}
         selected={selected}
         onSelectionChange={(id, checked) => {

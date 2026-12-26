@@ -91,17 +91,26 @@ type AcceptanceContext = SetupLinkViewer & {
   timeZone: string;
 };
 
+type OfferChange = {
+  code: "person.setup_link_changed" | "not_found.generic";
+  detail?: string;
+};
+
 export type OfferDraft = {
   revision: number;
   offer: SetupLinkOffer;
   acceptance: SetupLink["acceptance"];
   selected: string[];
   submit?: AcceptSetupLink;
-  reloadRequired?: boolean;
+  refresh?: OfferChange;
 };
 
-type JoinedResult = { organization: string; href: string } & (
-  | { state: "joined"; skippedSpaces: string[] }
+type JoinedResult = {
+  organization: string;
+  href: string;
+  skippedSpaces: string[];
+} & (
+  | { state: "joined" }
   | {
       state: "already_in";
       message: string;
@@ -185,9 +194,8 @@ export function offerDraft(
 async function refreshOffer(
   context: AcceptanceContext,
   draft: OfferDraft,
-  failure?: { code: string; detail?: string },
+  change: OfferChange,
 ): Promise<AcceptSetupLinkResult> {
-  const missingChoice = failure?.code === "not_found.generic";
   try {
     const updated = await call(getSetupLink, { code: context.code });
     if (updated.id !== context.link.id)
@@ -195,10 +203,11 @@ async function refreshOffer(
     return {
       ok: false,
       code: "person.setup_link_changed",
-      detail: failure?.detail,
-      messageKey: missingChoice
-        ? "web.account.setupLink.openSpacesChanged"
-        : undefined,
+      detail: change.detail,
+      messageKey:
+        change.code === "not_found.generic"
+          ? "web.account.setupLink.openSpacesChanged"
+          : undefined,
       draft: await continueOffer(
         { ...context, link: updated },
         offerDraft(
@@ -213,21 +222,9 @@ async function refreshOffer(
   } catch (error) {
     endSessionOnRefusal(error, context.path);
     if (!(error instanceof WebApiError)) throw error;
-    if (!uncertain(error)) {
-      return {
-        ...refused(error),
-        draft: await continueOffer(context, draft),
-      };
-    }
     return {
-      ...(missingChoice
-        ? refused(error)
-        : {
-            ok: false as const,
-            code: "person.setup_link_changed",
-            detail: failure?.detail,
-          }),
-      draft: await continueOffer(context, { ...draft, reloadRequired: true }),
+      ...refused(error),
+      draft: await continueOffer(context, { ...draft, refresh: change }),
     };
   }
 }
@@ -260,7 +257,7 @@ async function acceptSetupLinkAction(
       attempt?.spaces ?? [],
       context.email,
     ),
-    reloadRequired: previous?.draft?.reloadRequired,
+    refresh: previous?.draft?.refresh,
   };
   if (!(await mayUseSetupLink(context)))
     return {
@@ -269,11 +266,11 @@ async function acceptSetupLinkAction(
       draft: await continueOffer(context, draft),
       attempt: previous?.attempt,
     };
-  if (draft.reloadRequired || formText(form, "refresh") === "yes")
+  if (draft.refresh || formText(form, "refresh") === "yes")
     return refreshOffer(
       context,
       draft,
-      previous?.ok === false ? previous : undefined,
+      draft.refresh ?? { code: "person.setup_link_changed" },
     );
 
   const revision = Number(formText(form, "revision"));
@@ -318,47 +315,43 @@ async function acceptSetupLinkAction(
       (refusal.code === "person.setup_link_changed" ||
         refusal.code === "not_found.generic")
     )
-      return refreshOffer(context, draft, refusal);
+      return refreshOffer(context, draft, {
+        code: refusal.code,
+        detail: refusal.detail,
+      });
     return {
       ...refusal,
       draft: await continueOffer(context, draft),
       attempt: uncertain(error) ? attempt : undefined,
     };
   }
-  if (result.status === 201) {
-    const joined = new Set(result.answer.spaces?.map(({ id }) => id));
-    const skippedSpaces =
-      draft.offer.openSpaces
-        ?.filter(({ id }) => draft.selected.includes(id) && !joined.has(id))
-        .map(({ name }) => name) ?? [];
-    if (!skippedSpaces.length) redirect(href);
+  const joined = new Set(result.answer.spaces?.map(({ id }) => id));
+  const skippedSpaces =
+    draft.offer.openSpaces
+      ?.filter(({ id }) => draft.selected.includes(id) && !joined.has(id))
+      .map(({ name }) => name) ?? [];
+  if (result.status === 201 && !skippedSpaces.length) redirect(href);
 
-    const request = await headers();
-    if (!request.has("next-action")) nativeOffers.set(request, context);
+  const request = await headers();
+  if (!request.has("next-action")) nativeOffers.set(request, context);
+  const outcome = { organization: link.tenant.name, href, skippedSpaces };
+  if (result.status === 201)
     return {
       ok: true,
-      value: {
-        state: "joined",
-        organization: link.tenant.name,
-        href,
-        skippedSpaces,
-      },
+      value: { ...outcome, state: "joined" },
     };
-  }
-  const parsedValues =
+  const messageValues =
     result.answer.message_code === "person.already_in"
-      ? alreadyInValues.safeParse(result.answer.message_values)
+      ? alreadyInValues.safeParse(result.answer.message_values).data
       : undefined;
   return {
     ok: true,
     value: {
+      ...outcome,
       state: "already_in",
       message: result.answer.message,
-      messageValues: parsedValues?.data,
-      organization: parsedValues?.success
-        ? parsedValues.data.org
-        : link.tenant.name,
-      href,
+      messageValues,
+      organization: messageValues?.org ?? outcome.organization,
     },
   };
 }

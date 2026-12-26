@@ -142,14 +142,15 @@ export const OfferChangedPhone: Story = {
   name: "Offer changed on a phone",
   globals: phone,
 };
+const alreadyIn = {
+  state: "already_in",
+  organization: demo.org,
+  message: `${demo.name} is already in ${demo.org}.`,
+  href: orgHref,
+} satisfies SetupLinkViewProps;
 export const AlreadyIn: Story = {
   name: "Already in",
-  args: {
-    state: "already_in",
-    organization: demo.org,
-    message: `${demo.name} is already in ${demo.org}.`,
-    href: orgHref,
-  },
+  args: alreadyIn,
 };
 export const AlreadyInPhone: Story = {
   ...AlreadyIn,
@@ -177,6 +178,17 @@ export const JoinedWithSkippedSpace: Story = {
 export const JoinedWithSkippedSpacePhone: Story = {
   ...JoinedWithSkippedSpace,
   name: "Joined with a skipped space on a phone",
+  globals: phone,
+};
+export const AlreadyInWithSkippedSpace: Story = {
+  ...AlreadyIn,
+  name: "Already in with a skipped space",
+  args: { ...alreadyIn, skippedSpaces: [training.name] },
+  play: JoinedWithSkippedSpace.play,
+};
+export const AlreadyInWithSkippedSpacePhone: Story = {
+  ...AlreadyInWithSkippedSpace,
+  name: "Already in with a skipped space on a phone",
   globals: phone,
 };
 export const AnotherAddress: Story = {
