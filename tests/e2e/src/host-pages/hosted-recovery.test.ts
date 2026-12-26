@@ -7,6 +7,17 @@ const test = base.extend({ variant: "hosted" });
 const address = "elena@rowanfield.example";
 const person = "person@example.com";
 
+function fieldText(page: Page, text: string) {
+  return page.locator("form").getByText(text);
+}
+
+// Next's route announcer is an alert too, and can be empty.
+function recoveryAlert(page: Page, text: string) {
+  return page
+    .locator('[role="alert"]:not(#__next-route-announcer__)')
+    .getByText(text);
+}
+
 async function save(page: Page, password: string, repeated = password) {
   await page.getByLabel("New password", { exact: true }).fill(password);
   await page.getByLabel("Confirm new password", { exact: true }).fill(repeated);
@@ -93,17 +104,17 @@ test("web/account/accounts: Reset a forgotten password through the account store
     },
   ]);
   await page.goto(`${web}/auth/confirm?code=reset&kind=recovery`);
-  await expect(page.getByText("Use at least 8 characters.")).toBeVisible();
+  await expect(fieldText(page, "Use at least 8 characters.")).toBeVisible();
   // 40 characters, and 80 bytes.
   await save(page, "é".repeat(40));
-  await expect(page.getByText("Use a shorter password.")).toBeVisible();
+  await expect(fieldText(page, "Use a shorter password.")).toBeVisible();
   await save(page, "orchard-lantern", "orchard-lanterns");
-  await expect(page.getByText("Passwords don't match.")).toBeVisible();
+  await expect(fieldText(page, "Passwords don't match.")).toBeVisible();
   expect(calls).toHaveLength(before);
 
   await save(page, "used-already");
   await expect(
-    page.getByText("Choose a password you don't use here already."),
+    fieldText(page, "Choose a password you don't use here already."),
   ).toBeVisible();
   await expect(page.getByLabel("New password", { exact: true })).toHaveValue(
     "",
@@ -112,7 +123,7 @@ test("web/account/accounts: Reset a forgotten password through the account store
 
   await save(page, "answer-lost");
   await expect(
-    page.getByText("We don't know yet whether your password was saved."),
+    recoveryAlert(page, "We don't know yet whether your password was saved."),
   ).toBeVisible();
   expect(await signIns(page)).toEqual([]);
 
@@ -161,7 +172,7 @@ test("web/account/accounts: Finish a reset on the new password page after a seco
   await plain.goto(web + "/forgot-password/new-password");
   await save(plain, "answer-lost");
   await expect(
-    plain.getByText("We don't know yet whether your password was saved."),
+    recoveryAlert(plain, "We don't know yet whether your password was saved."),
   ).toBeVisible();
   await save(plain, "answer-lost");
   await expect(
@@ -195,7 +206,7 @@ test("web/account/accounts: Forget a held reset link on sign-out", async ({
   await page.goto(`${web}/auth/confirm?code=reset&kind=recovery`);
   await save(page, "used-already");
   await expect(
-    page.getByText("Choose a password you don't use here already."),
+    fieldText(page, "Choose a password you don't use here already."),
   ).toBeVisible();
   expect(await held(page)).not.toEqual([]);
 
@@ -215,7 +226,7 @@ test("web/account/accounts: End another sign-in before a reset link's next press
   await page.goto(`${web}/auth/confirm?code=reset&kind=recovery`);
   await save(page, "used-already");
   await expect(
-    page.getByText("Choose a password you don't use here already."),
+    fieldText(page, "Choose a password you don't use here already."),
   ).toBeVisible();
 
   await signInElsewhere(browser, page, web);

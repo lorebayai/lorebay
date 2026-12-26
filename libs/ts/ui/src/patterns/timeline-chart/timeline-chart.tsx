@@ -283,7 +283,7 @@ function TimelineLane({
       detail={leading && state ? `${detail} · ${state}` : detail}
       aria-label={
         leading && state
-          ? t("ui.patterns.timelineChart.itemDetail", {
+          ? t("ui.charts.timelineChart.itemDetail", {
               label: tooltipLabel,
               detail,
             })
@@ -409,7 +409,7 @@ function RecurringMark({
       detail={leading && state ? `${detail} · ${state}` : detail}
       aria-label={
         leading && state
-          ? t("ui.patterns.timelineChart.itemDetail", { label, detail })
+          ? t("ui.charts.timelineChart.itemDetail", { label, detail })
           : undefined
       }
       aria-description={
@@ -764,7 +764,7 @@ function TimelineAgenda({
                       </>
                     )}
                     {leading && item.state
-                      ? t.rich("ui.patterns.timelineChart.itemWithState", {
+                      ? t.rich("ui.charts.timelineChart.itemWithState", {
                           label: item.label,
                           state: item.state.label,
                           sr: (chunks) => (

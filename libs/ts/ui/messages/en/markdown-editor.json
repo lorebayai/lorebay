@@ -1,0 +1,22 @@
+{
+  "markdownEditor": {
+    "body": "Body",
+    "hint": "Markdown works here",
+    "mode": "Mode",
+    "write": "Write",
+    "preview": "Preview",
+    "formatting": "Formatting",
+    "heading": "Heading",
+    "boldTitle": "Bold (⌘B)",
+    "bold": "Bold",
+    "list": "List",
+    "linkEntry": "Link to an entry",
+    "linked": "Linked {name}",
+    "emptyPreview": "Nothing to preview yet.",
+    "boldPlaceholder": "bold text",
+    "findEntry": "Find an entry",
+    "noEntryNamed": "No entry named “<v>{query}</v>”",
+    "noEntries": "No entries to link.",
+    "entries": "Entries"
+  }
+}

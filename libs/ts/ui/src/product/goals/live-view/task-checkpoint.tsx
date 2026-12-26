@@ -54,10 +54,10 @@ export function LatestFilesShelf({
     <section
       className={css.shelf}
       data-outline-shelf={outline || undefined}
-      aria-label={t("ui.goals.taskCheckpoint.latestFiles")}
+      aria-label={t("ui.goalLive.taskCheckpoint.latestFiles")}
     >
       <div className={css.head}>
-        <h2>{t("ui.goals.taskCheckpoint.latestFiles")}</h2>
+        <h2>{t("ui.goalLive.taskCheckpoint.latestFiles")}</h2>
         {files.length + supporting > 0 && (
           <Link
             className={css.shelfAction}
@@ -65,7 +65,8 @@ export function LatestFilesShelf({
             render={<button type="button" />}
             onClick={onOpen}
           >
-            {t("ui.goals.taskCheckpoint.allFiles")} <Icon icon={ChevronRight} />
+            {t("ui.goalLive.taskCheckpoint.allFiles")}{" "}
+            <Icon icon={ChevronRight} />
           </Link>
         )}
       </div>
@@ -92,14 +93,14 @@ export function LatestFilesShelf({
                   <span className={css.paperWords}>
                     <strong>{file.title}</strong>
                     {file.draft && (
-                      <span>{t("ui.goals.taskCheckpoint.draft")}</span>
+                      <span>{t("ui.goalLive.taskCheckpoint.draft")}</span>
                     )}
                   </span>
                 ) : (
                   <>
                     <strong>{file.title}</strong>
                     {file.draft && (
-                      <span>{t("ui.goals.taskCheckpoint.draft")}</span>
+                      <span>{t("ui.goalLive.taskCheckpoint.draft")}</span>
                     )}
                   </>
                 )}
@@ -125,7 +126,7 @@ export function LatestFilesShelf({
           render={<button type="button" />}
           onClick={onOpen}
         >
-          {t("ui.goals.taskCheckpoint.supporting", { count: supporting })}{" "}
+          {t("ui.goalLive.taskCheckpoint.supporting", { count: supporting })}{" "}
           <Icon icon={ChevronRight} />
         </Link>
       )}
@@ -180,7 +181,7 @@ export function TaskSteps({ done, total }: { done: number; total: number }) {
           ))}
         </span>
       )}
-      <span>{t("ui.goals.taskCheckpoint.steps", { done, total })}</span>
+      <span>{t("ui.goalLive.taskCheckpoint.steps", { done, total })}</span>
     </span>
   );
 }

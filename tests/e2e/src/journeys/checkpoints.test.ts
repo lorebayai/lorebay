@@ -1,3 +1,5 @@
+import type { Locator, Page } from "@playwright/test";
+
 import { expect, test } from "../fixtures";
 import {
   agentNeeds,
@@ -16,6 +18,17 @@ import {
 } from "../flows";
 import { expectLinkNotice } from "../pages/notices";
 import { TaskPage } from "../pages/tasks";
+
+async function openQuestion(page: Page): Promise<Locator> {
+  const button = page.getByRole("button", { name: "Open question" });
+  const panel = page.locator("[data-canvas-overlay]");
+  await expect(async () => {
+    // Retries clicks lost before hydration without re-clicking once a queued request stays behind.
+    if (!(await panel.isVisible())) await button.click();
+    await expect(panel).toBeVisible({ timeout: 1000 });
+  }).toPass({ timeout: 10_000 });
+  return panel;
+}
 
 interface Shown extends TaskRecord {
   readonly latest_checkpoint: {
@@ -215,13 +228,12 @@ test("core/spaces/tasks: Record progress with checkpoints", async ({
         }),
       );
       await taskPage.openLive(org.slug, space.slug, key);
-      await session.page.getByRole("button", { name: "Open question" }).click();
-      await session.page.getByRole("button", { name: "Move them" }).click();
+      const panel = await openQuestion(session.page);
+      await panel.getByRole("button", { name: "Move them" }).click();
       // The answer is held for undo before it is sent.
-      await expect(session.page.locator("[data-canvas-overlay]")).toContainText(
-        "Answered · you · Move them",
-        { timeout: 30_000 },
-      );
+      await expect(panel).toContainText("Answered · you · Move them", {
+        timeout: 30_000,
+      });
     });
 
     await test.step("a request answered by someone else doesn't turn into the next one", async () => {
@@ -232,11 +244,9 @@ test("core/spaces/tasks: Record progress with checkpoints", async ({
       const elsewhere = await session.page.context().newPage();
       await taskPage.openLive(org.slug, space.slug, key);
       await elsewhere.goto(session.page.url());
-      const open = { name: "Open question" };
-      await session.page.getByRole("button", open).click();
-      await elsewhere.getByRole("button", open).click();
-      await elsewhere.getByRole("button", { name: "Approve" }).click();
-      const panel = session.page.locator("[data-canvas-overlay]");
+      const panel = await openQuestion(session.page);
+      const otherPanel = await openQuestion(elsewhere);
+      await otherPanel.getByRole("button", { name: "Approve" }).click();
       await expect(panel).toContainText("Approved · you");
       await expect(panel).not.toContainText("Publish the reference");
       await elsewhere.close();

@@ -532,6 +532,8 @@ export function PinnedList({
                 until={item.undoUntil}
                 undoRef={button(item.id)}
                 undoPending={item.pending}
+                undoLabel={t("ui.shared.pinnedList.undo")}
+                undoHint={t("ui.shared.pinnedList.undoHint")}
                 silent
                 paused={item.pending || Boolean(item.error)}
                 onUndo={() => {

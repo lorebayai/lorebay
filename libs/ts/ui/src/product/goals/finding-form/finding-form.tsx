@@ -330,17 +330,17 @@ function FindingFormForCheck({
   const evidence = draft.evidence.trim();
   const missingResult = !result;
   const missingResultReason = !target
-    ? t("ui.goals.findingForm.missingResult")
+    ? t("ui.goalCards.findingForm.missingResult")
     : typedReading.otherUnit
-      ? t.rich("ui.goals.findingForm.otherUnit", {
+      ? t.rich("ui.goalCards.findingForm.otherUnit", {
           checkKey: check.checkKey,
           unit: target.unit,
           otherUnit: typedReading.otherUnit,
           v: (chunks) => <bdi>{chunks}</bdi>,
         })
       : valueEmpty && !triedWithoutValue
-        ? t("ui.goals.findingForm.addValue", { unit: target.unit })
-        : t.rich("ui.goals.findingForm.needsValue", {
+        ? t("ui.goalCards.findingForm.addValue", { unit: target.unit })
+        : t.rich("ui.goalCards.findingForm.needsValue", {
             checkKey: check.checkKey,
             unit: target.unit,
             v: (chunks) => <bdi>{chunks}</bdi>,
@@ -432,7 +432,7 @@ function FindingFormForCheck({
     ]
       .filter(Boolean)
       .join(" ") || undefined;
-  const title = t.rich("ui.goals.findingForm.dialogTitle", {
+  const title = t.rich("ui.goalCards.findingForm.dialogTitle", {
     checkKey: check.checkKey,
     goal,
     v: (chunks) => <bdi>{chunks}</bdi>,
@@ -443,16 +443,16 @@ function FindingFormForCheck({
     { submission, receipt }: SavedFinding,
     format: (
       key:
-        | "ui.goals.findingForm.readingSaved"
-        | "ui.goals.findingForm.evidenceOnlySaved"
-        | "ui.goals.findingForm.judgmentSaved"
-        | "ui.goals.findingForm.checkedSaved",
+        | "ui.goalCards.findingForm.readingSaved"
+        | "ui.goalCards.findingForm.evidenceOnlySaved"
+        | "ui.goalCards.findingForm.judgmentSaved"
+        | "ui.goalCards.findingForm.checkedSaved",
       values: Record<string, string>,
     ) => R,
   ) {
     const { reviewer, date } = receipt;
     if (target && submission.reading) {
-      return format("ui.goals.findingForm.readingSaved", {
+      return format("ui.goalCards.findingForm.readingSaved", {
         value: formats.number(submission.reading.value, {
           maximumSignificantDigits: 15,
         }),
@@ -466,19 +466,19 @@ function FindingFormForCheck({
       });
     }
     if (evidenceOnly) {
-      return format("ui.goals.findingForm.evidenceOnlySaved", {
+      return format("ui.goalCards.findingForm.evidenceOnlySaved", {
         reviewer,
         result: submission.result,
       });
     }
     if (judgment) {
-      return format("ui.goals.findingForm.judgmentSaved", {
+      return format("ui.goalCards.findingForm.judgmentSaved", {
         reviewer,
         result: submission.result,
         date,
       });
     }
-    return format("ui.goals.findingForm.checkedSaved", { reviewer, date });
+    return format("ui.goalCards.findingForm.checkedSaved", { reviewer, date });
   }
 
   function findingNode(saved: SavedFinding) {
@@ -541,16 +541,16 @@ function FindingFormForCheck({
     if (evidenceOnly) return check.status;
     if (target || judgment) return findingWords(saved);
     return saved.submission.result === "pass"
-      ? t("ui.goals.findingForm.rowPassed", {
+      ? t("ui.goalCards.findingForm.rowPassed", {
           reviewer: saved.receipt.reviewer,
         })
-      : t("ui.goals.findingForm.rowFailed", {
+      : t("ui.goalCards.findingForm.rowFailed", {
           reviewer: saved.receipt.reviewer,
         });
   }
   const cancelAction = editing && (
     <Button variant="ghost" type="button" onClick={cancel}>
-      {t("ui.goals.findingForm.cancel")}
+      {t("ui.goalCards.findingForm.cancel")}
     </Button>
   );
   const saveAction = (
@@ -566,10 +566,10 @@ function FindingFormForCheck({
       {phase === "saving" ? (
         <span className={styles.saving}>
           <Spinner />
-          {t("ui.goals.findingForm.saving")}
+          {t("ui.goalCards.findingForm.saving")}
         </span>
       ) : (
-        t("ui.goals.findingForm.saveCheck")
+        t("ui.goalCards.findingForm.saveCheck")
       )}
     </Button>
   );
@@ -578,7 +578,7 @@ function FindingFormForCheck({
       {missingResult && <span id={missingResultId}>{missingResultReason}</span>}
       {missingEvidence && (
         <span id={missingEvidenceId}>
-          {t("ui.goals.findingForm.missingEvidence")}
+          {t("ui.goalCards.findingForm.missingEvidence")}
         </span>
       )}
     </p>
@@ -602,13 +602,13 @@ function FindingFormForCheck({
     >
       <VisuallyHidden role="status">
         {phase === "saving"
-          ? t("ui.goals.findingForm.saving")
+          ? t("ui.goalCards.findingForm.saving")
           : phase === "saved"
             ? receiptNode
             : editing && triedWithoutValue && reading === undefined
               ? missingResultReason
               : wordingChange
-                ? t.rich("ui.goals.findingForm.wordingChanged", {
+                ? t.rich("ui.goalCards.findingForm.wordingChanged", {
                     checkKey: check.checkKey,
                     strong: (chunks) => chunks,
                     v: (chunks) => <bdi>{chunks}</bdi>,
@@ -617,7 +617,7 @@ function FindingFormForCheck({
       </VisuallyHidden>
       <div className={styles.context}>
         <p className={styles.proof}>
-          {t.rich("ui.goals.findingForm.proof", {
+          {t.rich("ui.goalCards.findingForm.proof", {
             proof: check.proof,
             strong: (chunks) => <strong>{chunks}</strong>,
             v: (chunks) => <bdi>{chunks}</bdi>,
@@ -651,14 +651,14 @@ function FindingFormForCheck({
       {wordingChange && editing && (
         <div className={styles.changed}>
           <span>
-            {t.rich("ui.goals.findingForm.wordingChanged", {
+            {t.rich("ui.goalCards.findingForm.wordingChanged", {
               checkKey: check.checkKey,
               strong: (chunks) => <strong>{chunks}</strong>,
               v: (chunks) => <bdi>{chunks}</bdi>,
             })}
           </span>
           <span>
-            {t.rich("ui.goals.findingForm.wordingDiff", {
+            {t.rich("ui.goalCards.findingForm.wordingDiff", {
               previous: wordingChange.previous,
               current: check.wording,
               s: (chunks) => <s>{chunks}</s>,
@@ -667,7 +667,7 @@ function FindingFormForCheck({
             })}
           </span>
           <p>
-            {t.rich("ui.goals.findingForm.wordingMeta", {
+            {t.rich("ui.goalCards.findingForm.wordingMeta", {
               author: wordingChange.author,
               against: wordingChange.against,
               rationale: wordingChange.rationale,
@@ -679,7 +679,7 @@ function FindingFormForCheck({
       {target ? (
         <div className={styles.field}>
           <label className={styles.label} htmlFor={valueId}>
-            {t("ui.goals.findingForm.whatDidYouFind")}
+            {t("ui.goalCards.findingForm.whatDidYouFind")}
           </label>
           <span className={styles.reading}>
             <Input
@@ -707,11 +707,11 @@ function FindingFormForCheck({
       ) : (
         <fieldset className={styles.question}>
           <legend className={styles.label} id={resultLabelId}>
-            {t("ui.goals.findingForm.whatDidYouFind")}
+            {t("ui.goalCards.findingForm.whatDidYouFind")}
           </legend>
           {evidenceOnly && (
             <p className={styles.note} id={deciderNoteId}>
-              {t.rich("ui.goals.findingForm.deciderOnlyNote", {
+              {t.rich("ui.goalCards.findingForm.deciderOnlyNote", {
                 decider: judgment.decider,
                 v: (chunks) => <bdi>{chunks}</bdi>,
               })}
@@ -738,18 +738,18 @@ function FindingFormForCheck({
           >
             <Radio ref={firstChoice} value="pass" data-variant="pass">
               <CheckPip state="passed" size="md" aria-hidden="true" />
-              {t("ui.goals.findingForm.itPasses")}
+              {t("ui.goalCards.findingForm.itPasses")}
             </Radio>
             <Radio value="fail" data-variant="fail">
               <CheckPip state="failed" size="md" aria-hidden="true" />
-              {t("ui.goals.findingForm.itFails")}
+              {t("ui.goalCards.findingForm.itFails")}
             </Radio>
           </RadioGroup>
         </fieldset>
       )}
       <div className={styles.field}>
         <label className={styles.label} htmlFor={evidenceId}>
-          {t("ui.goals.findingForm.linkOrNote")}
+          {t("ui.goalCards.findingForm.linkOrNote")}
         </label>
         <Textarea
           id={evidenceId}
@@ -757,7 +757,7 @@ function FindingFormForCheck({
           rows={2}
           dir="auto"
           value={draft.evidence}
-          placeholder={t("ui.goals.findingForm.evidencePlaceholder")}
+          placeholder={t("ui.goalCards.findingForm.evidencePlaceholder")}
           disabled={!editing}
           required
           aria-describedby={
@@ -789,7 +789,7 @@ function FindingFormForCheck({
       )}
       {failed && (
         <p className={styles.error} id={errorId} role="alert">
-          {t("ui.goals.findingForm.saveError")}
+          {t("ui.goalCards.findingForm.saveError")}
         </p>
       )}
       <div
@@ -822,7 +822,7 @@ function FindingFormForCheck({
             });
           }}
         >
-          {t("ui.goals.findingForm.checkAgain")}
+          {t("ui.goalCards.findingForm.checkAgain")}
         </Button>
       </div>
     </form>
@@ -854,7 +854,7 @@ function FindingFormForCheck({
         }
         metadata={
           rowFinding && !evidenceOnly
-            ? t("ui.goals.findingForm.rowMetadata", {
+            ? t("ui.goalCards.findingForm.rowMetadata", {
                 reviewer: rowFinding.receipt.reviewerName,
                 date: rowFinding.receipt.date,
               })

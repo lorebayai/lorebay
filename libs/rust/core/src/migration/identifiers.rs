@@ -303,6 +303,7 @@ pub(super) enum SpacePersonRequest {
     DecidedDevice,
     DecidedTool,
     DecisionId,
+    Details,
     FromTaskDeleted,
     FromTaskId,
     GoalId,

@@ -20,12 +20,12 @@ export function chapterTally(t: Translate, chapter: Chapter) {
   const result = counts.find(({ kind }) => kind === "made");
   const lines = [
     result?.text,
-    dead ? t("ui.goals.liveRoad.deadEnds", { count: dead }) : undefined,
+    dead ? t("ui.goalLive.liveRoad.deadEnds", { count: dead }) : undefined,
     ...counts.filter((item) => item !== result).map(({ text }) => text),
   ].filter(Boolean);
   return (
     lines.slice(0, 2).join(" · ") ||
-    t("ui.goals.liveRoad.notes", { count: chapter.notes })
+    t("ui.goalLive.liveRoad.notes", { count: chapter.notes })
   );
 }
 
@@ -65,8 +65,8 @@ export function periodOverviewLayout(
 export function overviewPeriodLines(t: Translate, chapter: Chapter) {
   return {
     dates: chapter.dates,
-    tally: t("ui.goals.liveRoad.tasksEnded", { count: chapter.tasksDone }),
-    spend: chapter.spend ?? t("ui.goals.liveRoad.spendNotReported"),
+    tally: t("ui.goalLive.liveRoad.tasksEnded", { count: chapter.tasksDone }),
+    spend: chapter.spend ?? t("ui.goalLive.liveRoad.spendNotReported"),
   };
 }
 
@@ -104,7 +104,7 @@ function layoutOverview(
     if (hidden)
       stops.push({
         kind: "earlier",
-        title: t("ui.goals.overviewRoad.earlierCount", { count: hidden }),
+        title: t("ui.goalLive.overviewRoad.earlierCount", { count: hidden }),
       });
     stops.push(...chapters.slice(hidden));
     if (live) stops.push({ kind: "now", title: live.name, chapter: live });
@@ -113,10 +113,10 @@ function layoutOverview(
       stops.push({
         kind: "more",
         title: next
-          ? t("ui.goals.overviewRoad.moreCount", {
+          ? t("ui.goalLive.overviewRoad.moreCount", {
               count: planned.length - next,
             })
-          : t("ui.goals.overviewRoad.stepsCount", { count: planned.length }),
+          : t("ui.goalLive.overviewRoad.stepsCount", { count: planned.length }),
       });
     const boxes: {
       stop: Stop;

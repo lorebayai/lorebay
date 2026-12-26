@@ -73,40 +73,41 @@ export interface PeriodGridLabels {
 export function periodGridLabels(t: Translate): PeriodGridLabels {
   return {
     checks: {
-      passed: t("ui.patterns.periodGrid.checkPassed"),
-      says: t("ui.patterns.periodGrid.checkSays"),
-      failed: t("ui.patterns.periodGrid.checkFailed"),
-      unchecked: t("ui.patterns.periodGrid.checkUnchecked"),
-      missing: t("ui.patterns.periodGrid.checkMissing"),
+      passed: t("ui.goalCharts.periodGrid.checkPassed"),
+      says: t("ui.goalCharts.periodGrid.checkSays"),
+      failed: t("ui.goalCharts.periodGrid.checkFailed"),
+      unchecked: t("ui.goalCharts.periodGrid.checkUnchecked"),
+      missing: t("ui.goalCharts.periodGrid.checkMissing"),
     },
     weeks: {
-      held: t("ui.patterns.periodGrid.weekHeld"),
-      failed: t("ui.patterns.periodGrid.weekFailed"),
-      open: t("ui.patterns.periodGrid.weekOpen"),
-      missing: t("ui.patterns.periodGrid.weekMissing"),
+      held: t("ui.goalCharts.periodGrid.weekHeld"),
+      failed: t("ui.goalCharts.periodGrid.weekFailed"),
+      open: t("ui.goalCharts.periodGrid.weekOpen"),
+      missing: t("ui.goalCharts.periodGrid.weekMissing"),
     },
-    week: (week) => t("ui.patterns.periodGrid.week", { week }),
+    week: (week) => t("ui.goalCharts.periodGrid.week", { week }),
     checkInWeek: (check, week) =>
-      t("ui.patterns.periodGrid.checkInWeek", { check, week }),
+      t("ui.goalCharts.periodGrid.checkInWeek", { check, week }),
     passed: (passed, total, current) =>
       current
-        ? t("ui.patterns.periodGrid.passedSoFar", { passed, total })
-        : t("ui.patterns.periodGrid.passed", { passed, total }),
+        ? t("ui.goalCharts.periodGrid.passedSoFar", { passed, total })
+        : t("ui.goalCharts.periodGrid.passed", { passed, total }),
     noUpdate: (agent) =>
       agent
-        ? t("ui.patterns.periodGrid.noUpdate", {
+        ? t("ui.goalCharts.periodGrid.noUpdate", {
             agent: `\u2068${agent}\u2069`,
           })
-        : t("ui.patterns.periodGrid.noUpdateAgent"),
-    current: t("ui.patterns.periodGrid.current"),
-    showEarlier: (weeks) => t("ui.patterns.periodGrid.showEarlier", { weeks }),
-    hideEarlier: t("ui.patterns.periodGrid.hideEarlier"),
-    caption: t("ui.patterns.periodGrid.caption"),
+        : t("ui.goalCharts.periodGrid.noUpdateAgent"),
+    current: t("ui.goalCharts.periodGrid.current"),
+    showEarlier: (weeks) =>
+      t("ui.goalCharts.periodGrid.showEarlier", { weeks }),
+    hideEarlier: t("ui.goalCharts.periodGrid.hideEarlier"),
+    caption: t("ui.goalCharts.periodGrid.caption"),
     columns: {
-      week: t("ui.patterns.periodGrid.weekColumn"),
-      state: t("ui.patterns.periodGrid.stateColumn"),
+      week: t("ui.goalCharts.periodGrid.weekColumn"),
+      state: t("ui.goalCharts.periodGrid.stateColumn"),
     },
-    empty: t("ui.patterns.periodGrid.empty"),
+    empty: t("ui.goalCharts.periodGrid.empty"),
   };
 }
 
@@ -467,7 +468,7 @@ function WeekList({
               role="img"
               aria-label={list(
                 checks.map(({ id, label }) =>
-                  t("ui.patterns.periodGrid.checkState", {
+                  t("ui.goalCharts.periodGrid.checkState", {
                     label,
                     state: text.checks[statusOf(week, id)],
                   }),
