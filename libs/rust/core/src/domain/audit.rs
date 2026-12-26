@@ -538,6 +538,7 @@ async fn read_knowledge_names(
         Uuid,
         String,
         Option<String>,
+        Option<String>,
         i64,
         Option<chrono::DateTime<chrono::FixedOffset>>,
         String,
@@ -549,6 +550,7 @@ async fn read_knowledge_names(
             space_knowledge::Column::SpaceId,
             space_knowledge::Column::Path,
             space_knowledge::Column::DisplayName,
+            space_knowledge::Column::DerivedDisplayName,
             space_knowledge::Column::Number,
             space_knowledge::Column::DeletedAt,
             space_knowledge::Column::LinkToken,
@@ -559,14 +561,20 @@ async fn read_knowledge_names(
         .into_tuple()
         .all(connection)
         .await?;
-    for (id, space_id, path, display_name, number, deleted_at, link_token) in rows {
+    for (id, space_id, path, display_name, derived_display_name, number, deleted_at, link_token) in
+        rows
+    {
         parents.insert(id, (space_id, None));
         targets.insert(
             id,
             AuditTargetName {
                 public_id: None,
                 key: Some(format_key(KeyKind::Knowledge, number)),
-                name: Some(display_name_or_derived(&path, display_name.as_deref())),
+                name: Some(display_name_or_derived(
+                    &path,
+                    display_name.as_deref(),
+                    derived_display_name.as_deref(),
+                )),
                 token: deleted_at.is_none().then_some(link_token),
             },
         );

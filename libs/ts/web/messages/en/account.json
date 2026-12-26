@@ -260,6 +260,12 @@
     }
   },
   "appearance": {
+    "language": "Language",
+    "automaticLanguage": "Automatic",
+    "saveLanguage": "Save",
+    "languageRefused": "Couldn’t save your language. Try again.",
+    "languageUnavailable": "Language settings aren’t available here.",
+    "languageInvalid": "Choose an available language.",
     "themes": {
       "light": "Light",
       "dark": "Dark",

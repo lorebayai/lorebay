@@ -233,17 +233,7 @@ fn internal_routes(state: &AppState, host_routes: Vec<HostRoute>) -> Router {
         .merge(verified_internal_routes(
             state,
             WEB_API_SURFACE,
-            gate_any(
-                lorebay_auth::appearance_routes(),
-                state,
-                &[
-                    Surface("appearance"),
-                    Surface("single_key_shortcuts"),
-                    Surface("profile"),
-                ],
-                Surface("appearance"),
-                Some(WEB_API_SURFACE),
-            ),
+            lorebay_auth::appearance_routes(),
         ));
     let reference =
         Router::new().route("/openapi.json", openapi_route(state.documents.full.clone()));

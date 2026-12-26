@@ -64,6 +64,7 @@ export function resolvePersonalLinks(
   webBase: string,
   navigation: {
     released: ReadonlySet<string>;
+    multipleLanguages?: boolean;
     restrictedTo?: readonly string[] | null;
   },
   suppliedLinks: Partial<FramePersonalLinks> = {},

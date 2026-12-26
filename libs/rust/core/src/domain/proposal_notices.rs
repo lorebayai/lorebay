@@ -208,25 +208,35 @@ async fn load_entries(
                 entry::Column::Id,
                 entry::Column::Path,
                 entry::Column::DisplayName,
+                entry::Column::DerivedDisplayName,
                 entry::Column::DeletedAt,
             ])
             .filter(entry::Column::Id.is_in(batch.iter().copied()))
-            .into_tuple::<(Uuid, String, Option<String>, Option<DateTimeWithTimeZone>)>()
+            .into_tuple::<(
+                Uuid,
+                String,
+                Option<String>,
+                Option<String>,
+                Option<DateTimeWithTimeZone>,
+            )>()
             .all(connection)
             .await?;
-        entries.extend(
-            rows.into_iter()
-                .map(|(id, path, display_name, deleted_at)| {
-                    let title = display_name_or_derived(&path, display_name.as_deref());
-                    let removed = deleted_at.is_some();
-                    let entry = Entry {
-                        path,
-                        removed,
-                        title,
-                    };
-                    (id, entry)
-                }),
-        );
+        entries.extend(rows.into_iter().map(
+            |(id, path, display_name, derived_display_name, deleted_at)| {
+                let title = display_name_or_derived(
+                    &path,
+                    display_name.as_deref(),
+                    derived_display_name.as_deref(),
+                );
+                let removed = deleted_at.is_some();
+                let entry = Entry {
+                    path,
+                    removed,
+                    title,
+                };
+                (id, entry)
+            },
+        ));
     }
     Ok(entries)
 }

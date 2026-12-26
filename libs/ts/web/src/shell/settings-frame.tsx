@@ -188,7 +188,11 @@ export function SettingsFrame({
     onNavigate,
     onSignOut,
   } = frame;
-  const navigation = { released, restrictedTo };
+  const navigation = {
+    released,
+    restrictedTo,
+    multipleLanguages: frame.multipleLanguages,
+  };
   const activeNamespace = currentSettingsNamespace({
     namespace,
     settingsNamespace,

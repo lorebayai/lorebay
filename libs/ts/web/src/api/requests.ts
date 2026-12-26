@@ -39,6 +39,12 @@ const pickHold = history.safeExtend({
   kind: z.literal("pick"),
   option,
 });
+const decisionChannel = {
+  channel: z.string(),
+  channel_code: z.string().nullish(),
+  channel_values: z.record(z.string(), z.unknown()).optional(),
+};
+
 export const requestHold = z.union([
   notMeHold,
   pickHold.safeExtend({
@@ -47,7 +53,7 @@ export const requestHold = z.union([
   }),
   pickHold.safeExtend({
     state: z.literal("beaten"),
-    beaten_by: z.object({ by: named, channel: z.string(), at: time }),
+    beaten_by: z.object({ by: named, ...decisionChannel, at: time }),
   }),
 ]);
 
@@ -219,9 +225,12 @@ export type RequestRelay = z.output<typeof requestRelay>;
 const resolution = z.object({
   by: named.nullable(),
   resolved_at: time,
-  channel: z.string(),
+  ...decisionChannel,
   decision: z.string(),
   outcome: z.string(),
+  outcome_bare: z.boolean().optional(),
+  outcome_names_take_back: z.boolean().optional(),
+  result_decline_detail: z.string().optional(),
   version: positive,
   bound: z.record(z.string(), z.unknown()),
   relay: requestRelay.nullable(),
@@ -502,17 +511,7 @@ const requestAssignment = z.object({
   cause: z.string(),
   at: time,
 });
-const requestDetailResolution = z.object({
-  by: personRef.nullable(),
-  resolved_at: time,
-  channel: z.string(),
-  decision: z.string(),
-  outcome: z.string(),
-  version: positive,
-  bound: z.record(z.string(), z.unknown()),
-  relay: requestRelay.nullable(),
-  not_me: notMe.nullable(),
-});
+const requestDetailResolution = resolution.extend({ by: personRef.nullable() });
 
 const stepUpOpener = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("cli") }),
@@ -552,6 +551,7 @@ const requestKnowledgeProposal = z.object({
   revised_at: time.nullable(),
   outdated: z.boolean().nullable().optional(),
   new_name: z.string().nullable(),
+  proposed_title: z.string(),
   clear_name: z.boolean(),
   new_path: z.string().nullable(),
   new_summary: z.string().nullable(),

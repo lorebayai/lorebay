@@ -1272,6 +1272,7 @@ export function InboxStory({
                 ? goalOutcome(englishTranslator, "not_yet_goal", {
                     you: true,
                     channel: "web",
+                    channel_code: "web",
                     reason: details?.reason,
                   })
                 : undefined;

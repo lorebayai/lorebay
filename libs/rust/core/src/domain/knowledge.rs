@@ -10,6 +10,7 @@ use crate::repository::PinLockRepository;
 
 use super::id::primary_key;
 use super::key::{KeyKind, format_key};
+use super::knowledge_input::{derive_knowledge_display_name, stored_derived_display_name};
 use super::knowledge_provenance::{ProvenanceSource, read_audience, read_provenance};
 use super::knowledge_rebase::{EntrySnapshot, rebase_open_proposals, stale_open_proposals};
 use super::live::{ReadRecord, readable_records};
@@ -189,21 +190,14 @@ pub async fn change_knowledge_entry(
     check_version(&entry, target.version)?;
     let mut sanitizer = TextSanitizer::new();
     let changes = clean_changes(changes, &mut sanitizer, &entry.path)?;
-    let before = EntrySnapshot::read(write.transaction(), &entry).await?;
-    let entry = apply_changes(write.transaction(), caller, entry, changes, (None, None)).await?;
-    let operation = WriteOperation::ChangeKnowledgeEntry;
-    rebase_open_proposals(write, caller, operation, (&entry, &before), None).await?;
-    let version = latest(write.transaction(), &entry).await?;
-    let mut refs = object_refs("knowledge", entry.id, Some(entry.space_id));
-    refs.version = Some(version.version);
-    let version_id = version.id;
-    let result = named_entry((write.state(), caller), write.handle(), entry, version).await?;
-    write.record_metadata(
+    let result = apply_direct_change(
+        write,
+        caller,
         WriteOperation::ChangeKnowledgeEntry,
-        &caller.tenant_id,
-        vec![refs],
-        [("version_id".into(), serde_json::json!(version_id))].into(),
-    );
+        entry,
+        changes,
+    )
+    .await?;
     Ok(KnowledgeWriteOutcome::Direct(KnowledgeEntryWrite {
         entry: result,
         removed: sanitizer.into_removals(),
@@ -623,7 +617,7 @@ pub(super) async fn insert_entry(
     transaction: &DatabaseTransaction,
     (tenant_id, space_id): (Uuid, &str),
     path: &str,
-    display_name: Option<String>,
+    (display_name, derived_display_name): (Option<String>, Option<String>),
     latest_version: Option<i64>,
 ) -> Result<entry::Model, KnowledgeError> {
     let link_token = reserve_link_token(transaction, LinkKind::Knowledge).await?;
@@ -644,6 +638,7 @@ pub(super) async fn insert_entry(
         link_token,
         path: path.to_owned(),
         display_name,
+        derived_display_name,
         path_key: Some(path.to_lowercase()),
         latest_version,
         rule: false,
@@ -668,13 +663,15 @@ pub(super) async fn apply_changes(
     caller: &Caller,
     entry: entry::Model,
     mut changes: KnowledgeChanges,
-    (person_request_id, takes_back): (Option<&str>, Option<i64>),
+    (person_request_id, takes_back, before_content): (Option<&str>, Option<i64>, Option<&str>),
 ) -> Result<entry::Model, KnowledgeError> {
     let target_rule = changes.rule.unwrap_or(entry.rule);
     let content = changed_content(transaction, &entry, &mut changes).await?;
     if let Some((_, body)) = &content {
         super::knowledge_rules::check_rules_limit(transaction, &entry, target_rule, body).await?;
     }
+    let next_derived =
+        next_derived_display_name(&entry, &changes, content.as_ref(), before_content);
     let mut model = entry.into_active_model();
     if let Some(rule) = changes.rule {
         model.rule = Set(rule);
@@ -687,6 +684,9 @@ pub(super) async fn apply_changes(
         super::DisplayNameChange::Keep => {}
         super::DisplayNameChange::Clear => model.display_name = Set(None),
         super::DisplayNameChange::Set(name) => model.display_name = Set(Some(name)),
+    }
+    if let Some(derived) = next_derived {
+        model.derived_display_name = Set(derived);
     }
     if content.is_some() {
         model.latest_version = Set(Some(next_version(*model.latest_version.as_ref())?));
@@ -789,11 +789,16 @@ async fn create_direct_entry(
     let mut sanitizer = TextSanitizer::new();
     let location = input.path.clone();
     let input = clean_new_entry(input, &mut sanitizer, &location)?;
+    let derived = stored_derived_display_name(
+        &input.path,
+        input.display_name.as_deref(),
+        Some(&input.content),
+    );
     let entry = insert_entry(
         write.transaction(),
         (require_stored_id(&caller.tenant_id)?, space_id),
         &input.path,
-        input.display_name,
+        (input.display_name, derived),
         Some(1),
     )
     .await?;
@@ -902,7 +907,14 @@ async fn apply_direct_change(
     changes: KnowledgeChanges,
 ) -> Result<KnowledgeEntry, KnowledgeError> {
     let before = EntrySnapshot::read(write.transaction(), &entry).await?;
-    let entry = apply_changes(write.transaction(), caller, entry, changes, (None, None)).await?;
+    let entry = apply_changes(
+        write.transaction(),
+        caller,
+        entry,
+        changes,
+        (None, None, before.content.as_deref()),
+    )
+    .await?;
     rebase_open_proposals(write, caller, operation, (&entry, &before), None).await?;
     let version = latest(write.transaction(), &entry).await?;
     let mut refs = object_refs("knowledge", entry.id, Some(entry.space_id));
@@ -1179,14 +1191,48 @@ fn unknown_entry(error: KnowledgeError) -> KnowledgeError {
     }
 }
 
-pub(crate) fn display_name_or_derived(path: &str, display_name: Option<&str>) -> String {
+pub(crate) fn display_name_or_derived(
+    path: &str,
+    display_name: Option<&str>,
+    derived_display_name: Option<&str>,
+) -> String {
     display_name
+        .or(derived_display_name)
         .map(str::to_owned)
-        .unwrap_or_else(|| super::knowledge_input::derive_knowledge_display_name(path))
+        .unwrap_or_else(|| derive_knowledge_display_name(path))
 }
 
 pub(super) fn resolved_display_name(entry: &entry::Model) -> String {
-    display_name_or_derived(&entry.path, entry.display_name.as_deref())
+    display_name_or_derived(
+        &entry.path,
+        entry.display_name.as_deref(),
+        entry.derived_display_name.as_deref(),
+    )
+}
+
+fn next_derived_display_name(
+    entry: &entry::Model,
+    changes: &KnowledgeChanges,
+    content: Option<&(String, String)>,
+    before_content: Option<&str>,
+) -> Option<Option<String>> {
+    if changes.path.is_none()
+        && changes.display_name == DisplayNameChange::Keep
+        && content.is_none()
+    {
+        return None;
+    }
+    let next_name = match &changes.display_name {
+        DisplayNameChange::Keep => entry.display_name.as_deref(),
+        DisplayNameChange::Clear => None,
+        DisplayNameChange::Set(name) => Some(name.as_str()),
+    };
+    if next_name.is_some() {
+        return Some(None);
+    }
+    let next_path = changes.path.as_deref().unwrap_or(&entry.path);
+    let body = content.map(|(_, body)| body.as_str()).or(before_content);
+    Some(stored_derived_display_name(next_path, None, body))
 }
 
 async fn changed_content(
@@ -1303,7 +1349,7 @@ pub(super) async fn restore_version(
     caller: &Caller,
     entry: entry::Model,
     changes: Option<KnowledgeChanges>,
-    takes_back: i64,
+    (takes_back, before_content): (i64, Option<&str>),
 ) -> Result<entry::Model, KnowledgeError> {
     if let Some(changes) = changes {
         return apply_changes(
@@ -1311,7 +1357,7 @@ pub(super) async fn restore_version(
             caller,
             entry,
             changes,
-            (None, Some(takes_back)),
+            (None, Some(takes_back), before_content),
         )
         .await;
     }
