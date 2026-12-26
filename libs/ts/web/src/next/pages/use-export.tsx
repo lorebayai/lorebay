@@ -2,6 +2,7 @@
 
 import { useLocale, useTranslations } from "#translator";
 import { formats } from "@lorebay/ui/format";
+import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type RefObject } from "react";
 
 import type { ExportRecord } from "../../api/exports";
@@ -129,6 +130,7 @@ export function useExport({
 }: UseExportOptions): UseExportResult {
   const t = useTranslations();
   const locale = useLocale();
+  const router = useRouter();
   const [record, setRecord] = useState<ExportRecord | null>(initial);
   const [conflict, setConflict] = useState<string | undefined>();
   const [error, setError] = useState<string | undefined>();
@@ -141,15 +143,9 @@ export function useExport({
   const [unansweredRetry, setUnansweredRetry] = useState(false);
   if (initial !== prevInitial) {
     // Compare against the displayed record so a poll finishing A never dismisses a failed replacement B.
-    const sameShownRecord =
-      initial !== null &&
-      record !== null &&
-      initial.id === record.id &&
-      initial.state === record.state;
     const settled =
       initial?.state === "running" ||
       (initial !== null &&
-        !sameShownRecord &&
         (record === null ||
           initial.id !== record.id ||
           record.state === "running"));
@@ -320,14 +316,17 @@ export function useExport({
 
   async function startExport(resumeArg?: FreshResumeEntry) {
     if (!allowed || inFlightRef.current) return;
-    let attempt = resumeArg
+    const attempt = resumeArg
       ? { key: resumeArg.key, resume: resumeArg }
       : pendingAttemptRef.current;
     if (attempt?.resume && Date.now() - attempt.resume.made >= resumeMaxAgeMs) {
       clearPendingAttempt(attempt.key);
       setUnansweredRetry(false);
-      if (resumeArg) return;
-      attempt = undefined;
+      setError(undefined);
+      setConfirmError(undefined);
+      dismissConfirm();
+      router.refresh();
+      return;
     }
     const key = attempt?.key ?? newIdempotencyKey();
     const resume = attempt?.resume;

@@ -300,6 +300,51 @@ export function exportRow({
     };
   }
 
+  if (expired) {
+    return {
+      id: "export",
+      label,
+      value: t("web.dataExport.export.expired"),
+      hint: hintWithAlert(
+        t,
+        t("web.dataExport.export.expiredHint"),
+        error,
+        conflict,
+      ),
+      action: startAction,
+    };
+  }
+
+  if (record?.state === "failed") {
+    return {
+      id: "export",
+      label,
+      value: t("web.dataExport.export.failed"),
+      hint: hintWithAlert(
+        t,
+        t("web.dataExport.export.failedHint"),
+        error,
+        conflict,
+      ),
+      action: startAction,
+    };
+  }
+
+  if (record?.state === "voided") {
+    return {
+      id: "export",
+      label,
+      value: t("web.dataExport.export.voided"),
+      hint: hintWithAlert(
+        t,
+        t("web.dataExport.export.voidedHint"),
+        error,
+        conflict,
+      ),
+      action: startAction,
+    };
+  }
+
   if (error) {
     return {
       id: "export",
@@ -315,36 +360,6 @@ export function exportRow({
       label,
       value: <bdi>{conflict}</bdi>,
       hint: t("web.dataExport.export.conflictHint"),
-      action: startAction,
-    };
-  }
-
-  if (expired) {
-    return {
-      id: "export",
-      label,
-      value: t("web.dataExport.export.expired"),
-      hint: t("web.dataExport.export.expiredHint"),
-      action: startAction,
-    };
-  }
-
-  if (record?.state === "failed") {
-    return {
-      id: "export",
-      label,
-      value: t("web.dataExport.export.failed"),
-      hint: t("web.dataExport.export.failedHint"),
-      action: startAction,
-    };
-  }
-
-  if (record?.state === "voided") {
-    return {
-      id: "export",
-      label,
-      value: t("web.dataExport.export.voided"),
-      hint: t("web.dataExport.export.voidedHint"),
       action: startAction,
     };
   }
