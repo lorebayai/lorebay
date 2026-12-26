@@ -301,6 +301,8 @@ async fn recovery_link_survives_only_an_unchanged_confirmed_address() {
 async fn recovery_timeout_keeps_the_waiting_link_and_email_allowance() {
     let server = RecoveryServer::start(|config| {
         config.capacity.database_connections = Some(1);
+        config.capacity.advanced.quick_request_timeout = Some("2s".into());
+        config.capacity.advanced.database.write_time = Some("5s".into());
         config.sign_in.advanced.links.emails_per_address_per_day = Some(2);
     })
     .await;
@@ -308,13 +310,9 @@ async fn recovery_timeout_keeps_the_waiting_link_and_email_allowance() {
     done(server.recovery(EMAIL)).await;
     let code = server.code(1).await;
     let tx = server.auth.database.connection().begin().await.unwrap();
-    let result = server
-        .auth
-        .account_store()
-        .start_recovery(None, EMAIL)
-        .await;
+    let result = answer(server.recovery(EMAIL), StatusCode::SERVICE_UNAVAILABLE).await;
+    assert_eq!(result["code"], "server.timeout");
     tx.rollback().await.unwrap();
-    assert!(result.is_err(), "recovery committed after its deadline");
     answer(server.confirm(&code), StatusCode::CREATED).await;
     done(server.recovery(EMAIL)).await;
     let code = server.code(2).await;
