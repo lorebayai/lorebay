@@ -144,6 +144,11 @@ impl JobContext {
         pending().await
     }
 
+    /// The rows one clean-up write may remove.
+    pub fn clean_up_batch(&self) -> u64 {
+        self.limits.clean_up
+    }
+
     pub(crate) fn sqlite_regrow(&self) -> u32 {
         self.limits.sqlite_regrow
     }

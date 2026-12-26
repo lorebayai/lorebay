@@ -1,5 +1,5 @@
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use futures_util::future::BoxFuture;
 use lorebay_jobs::{Job, JobContext, LeaseKey, ProcessRole, RunMode, every};
@@ -11,8 +11,6 @@ use crate::LibraryState;
 
 pub const LAPSED_CLAIMS_LEASE: LeaseKey = LeaseKey::new(14);
 pub const QUIET_FLAGS_LEASE: LeaseKey = LeaseKey::new(15);
-const TASK_TIME_TICK: Duration = Duration::from_secs(15);
-const TASK_TIME_STEP_BUDGET: Duration = Duration::from_secs(20);
 
 #[derive(Clone, Copy, Debug)]
 enum TaskTimeKind {
@@ -51,20 +49,35 @@ impl Job for TaskTimeJob {
         let tick = context.clone();
         let kind = self.kind;
         let mut after = (None, None);
-        Box::pin(every(context, TASK_TIME_TICK, async move || {
-            let state = tick
+        Box::pin(async move {
+            let core = context
                 .parts()
-                .get::<LibraryState>()
-                .ok_or_else(|| anyhow::anyhow!("Core state is missing"))?;
-            let started = Instant::now();
-            while !tick.is_stopping() && started.elapsed() < TASK_TIME_STEP_BUDGET {
-                if !tick.step(task_time_step(&state, kind, &mut after)).await? {
-                    break;
-                }
-            }
-            Ok(())
-        }))
+                .get::<crate::Settings>()
+                .ok_or_else(|| anyhow::anyhow!("missing Core Settings"))?;
+            every(context, core.paces.task_times, async move || {
+                run_task_time_tick(&tick, kind, &mut after).await
+            })
+            .await
+        })
     }
+}
+
+async fn run_task_time_tick(
+    tick: &JobContext,
+    kind: TaskTimeKind,
+    after: &mut (Option<LapseCursor>, Option<Uuid>),
+) -> anyhow::Result<()> {
+    let state = tick
+        .parts()
+        .get::<LibraryState>()
+        .ok_or_else(|| anyhow::anyhow!("Core state is missing"))?;
+    let started = Instant::now();
+    while !tick.is_stopping() && started.elapsed() < state.settings().core.paces.run_budget {
+        if !tick.step(task_time_step(&state, kind, after)).await? {
+            break;
+        }
+    }
+    Ok(())
 }
 
 async fn task_time_step(

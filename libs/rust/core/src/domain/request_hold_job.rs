@@ -1,6 +1,6 @@
 use super::stored::stored_time;
 use std::collections::BTreeSet;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use futures_util::future::BoxFuture;
 use lorebay_jobs::{Job, JobContext, LeaseKey, ProcessRole, RunMode, every};
@@ -15,7 +15,6 @@ use crate::repository::{MemberRepository, PersonRequestRepository, RequestHoldRe
 use crate::{LibraryState, PersonRequestError, Write, WriteOperation};
 
 pub const SETTLE_HELD_DECISIONS_LEASE: LeaseKey = LeaseKey::new(13);
-const HOLD_SETTLE_STEP_BUDGET: Duration = Duration::from_secs(20);
 
 pub struct SettleHeldDecisionsJob;
 
@@ -31,41 +30,52 @@ impl Job for SettleHeldDecisionsJob {
     }
     fn run<'a>(&'a self, context: &'a JobContext) -> BoxFuture<'a, anyhow::Result<()>> {
         let tick = context.clone();
-        Box::pin(every(context, Duration::from_secs(1), async move || {
-            let state = tick
+        Box::pin(async move {
+            let core = context
                 .parts()
-                .get::<LibraryState>()
-                .ok_or_else(|| anyhow::anyhow!("Core state is missing"))?;
-            let started = Instant::now();
-            let mut after = None;
-            while !tick.is_stopping() && started.elapsed() < HOLD_SETTLE_STEP_BUDGET {
-                let candidate = tick
-                    .step(state.run_server_read(async |handle| {
-                        let tx = handle.transaction();
-                        let now = live_database_now(tx).await?;
-                        Ok::<_, anyhow::Error>(
-                            RequestHoldRepository::builder()
-                                .connection(tx)
-                                .build()
-                                .due(now, after)
-                                .await?,
-                        )
-                    }))
-                    .await?;
-                let Some((deadline, hold)) = candidate else {
-                    break;
-                };
-                let position = (deadline, hold.id);
-                if !tick
-                    .step(state.run_write(async |write| settle_next(write, hold).await))
-                    .await?
-                {
-                    after = Some(position);
-                }
-            }
-            Ok(())
-        }))
+                .get::<crate::Settings>()
+                .ok_or_else(|| anyhow::anyhow!("missing Core Settings"))?;
+            every(context, core.paces.held_answers, async move || {
+                run_held_decisions_tick(&tick).await
+            })
+            .await
+        })
     }
+}
+
+async fn run_held_decisions_tick(tick: &JobContext) -> anyhow::Result<()> {
+    let state = tick
+        .parts()
+        .get::<LibraryState>()
+        .ok_or_else(|| anyhow::anyhow!("Core state is missing"))?;
+    let started = Instant::now();
+    let mut after = None;
+    while !tick.is_stopping() && started.elapsed() < state.settings().core.paces.run_budget {
+        let candidate = tick
+            .step(state.run_server_read(async |handle| {
+                let tx = handle.transaction();
+                let now = live_database_now(tx).await?;
+                Ok::<_, anyhow::Error>(
+                    RequestHoldRepository::builder()
+                        .connection(tx)
+                        .build()
+                        .due(now, after)
+                        .await?,
+                )
+            }))
+            .await?;
+        let Some((deadline, hold)) = candidate else {
+            break;
+        };
+        let position = (deadline, hold.id);
+        if !tick
+            .step(state.run_write(async |write| settle_next(write, hold).await))
+            .await?
+        {
+            after = Some(position);
+        }
+    }
+    Ok(())
 }
 
 async fn settle_next(

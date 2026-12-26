@@ -16,6 +16,7 @@ use futures_util::{StreamExt, stream};
 use http_body::Frame;
 use http_body_util::StreamBody;
 use image::load_from_memory;
+use lorebay_http::HttpLimits;
 use lorebay_renderer::{
     Facts, FileKind, HiddenRun, PreviewKind, PreviewRenderer, RenderError, RenderRequest,
     RenderStream, RendererClient, RenditionKind, SIDECAR_KINDS, read_pack,
@@ -225,7 +226,12 @@ async fn render_fails_when_response_ends_without_facts() -> Result<()> {
         }),
     );
     let (stopped, shutdown) = watch::channel(false);
-    let server = tokio::spawn(lorebay_http::serve(listener, app, shutdown));
+    let server = tokio::spawn(lorebay_http::serve(
+        listener,
+        app,
+        shutdown,
+        HttpLimits::default().accept_retry,
+    ));
     assert_incomplete_render(client.render(&request).await?).await;
 
     // An extract needs no trailer, so a body cut by an error must still fail rather than end as complete.

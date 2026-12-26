@@ -988,7 +988,7 @@ async fn auth_parts(
     )?);
     parts.insert(library);
     let storage = StorageConfig::builder().path(path.join("blobs")).build();
-    parts.insert(default_blob_store(&storage, StorageSettings::default().storage_timeout).await?);
+    parts.insert(default_blob_store(&storage, &StorageSettings::default()).await?);
     parts.insert(clock);
     parts.insert(Arc::new(LocalKeyFile::new(Some(path.join("keys")))) as Arc<dyn KeyProvider>);
     parts.insert(bases.clone());

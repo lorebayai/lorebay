@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use lorebay_auth::{AgentSignInTimers, normalized_address};
 use lorebay_config::{
-    Checks, Group, Loaded, SectionSources, SectionsError, comma_list, load_sections,
+    Checked, Checks, Group, Loaded, SectionSources, SectionsError, comma_list, load_sections,
 };
 use lorebay_core::{TENANT_NAME_MAX_CHARS, TENANT_SLUG_MAX_BYTES, TenantSlug};
 use lorebay_database::{Backend, DatabaseOptions};
@@ -202,9 +202,9 @@ impl ServerConfig {
             &provider_timeout,
             &mut group.group("capacity"),
         );
-        let live = self.live.check(&mut group.group("live"), &write_time);
-        let emails = self.emails.check(&mut group.group("emails"));
-        let mut core = self.check_core(group, write_time.value, &http);
+        let (mut core, event_poll) = self.check_core(group, write_time.value, &http);
+        let live = self.check_live(group, &write_time, &event_poll);
+        let emails = self.check_emails(group);
         let mut identity = self.check_identity(group, &http, &storage);
         let mcp = self.capacity.mcp().check(&mut group.group("capacity"));
         let server = self.capacity.check_server(&mut group.group("capacity"));
@@ -247,6 +247,29 @@ impl ServerConfig {
         }
     }
 
+    fn check_live(
+        &self,
+        group: &mut Group<'_>,
+        write_time: &Checked<Duration>,
+        event_poll: &Checked<Duration>,
+    ) -> lorebay_live::Settings {
+        let mut live = self
+            .live
+            .check(&mut group.group("live"), write_time, event_poll);
+        self.capacity
+            .live()
+            .check_paces(&mut group.group("capacity"), &mut live);
+        live
+    }
+
+    fn check_emails(&self, group: &mut Group<'_>) -> EmailSettings {
+        let mut emails = self.emails.check(&mut group.group("emails"));
+        self.capacity
+            .notifications()
+            .check_paces(&mut group.group("capacity"), &mut emails);
+        emails
+    }
+
     fn check_agents_and_sign_in(
         &self,
         group: &mut Group<'_>,
@@ -272,17 +295,18 @@ impl ServerConfig {
         group: &mut Group<'_>,
         write_time: Duration,
         http: &HttpSettings,
-    ) -> lorebay_core::Settings {
+    ) -> (lorebay_core::Settings, Checked<Duration>) {
         let mut core = self.core.check(&mut group.group("core"));
         core.tasks = self.tasks.check(&mut group.group("tasks"));
         core.requests = self.requests.check(&mut group.group("requests"));
         core.write_time = write_time;
         core.quick_request_timeout = http.quick_request_timeout;
         core.pages = http.limits.pages;
-        self.capacity
+        let event_poll = self
+            .capacity
             .core()
             .check(&mut group.group("capacity"), &mut core);
-        core
+        (core, event_poll)
     }
 
     /// Auth's section, with the capacity numbers other sections give it.

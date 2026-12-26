@@ -1,6 +1,5 @@
 use std::fmt::{self, Debug, Formatter};
 use std::sync::Arc;
-use std::time::Duration;
 
 use anyhow::Result;
 use chrono::{DateTime, Utc};
@@ -29,7 +28,6 @@ pub(crate) mod claim;
 mod compose;
 mod read;
 
-pub const CLAIM_EVERY: Duration = Duration::from_secs(1);
 // A wave refills this share of `send_at_once` at a time, so one claim serves several sends.
 const REFILL_SHARE: usize = 4;
 
@@ -89,7 +87,7 @@ impl DeliveryWorker {
                 () = context.stopped() => break,
                 // Ahead of finished sends, so a wave can't hold back the metrics and expiry.
                 () = sleep_until(next) => {
-                    next = Instant::now() + CLAIM_EVERY;
+                    next = Instant::now() + self.settings.emails.email_claim;
                     let full = self.tick(context, &mut in_flight, &metrics).await;
                     more = full.unwrap_or(more);
                 }

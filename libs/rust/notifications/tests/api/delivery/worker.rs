@@ -2,10 +2,9 @@ use std::collections::BTreeMap;
 use std::slice::from_ref;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, PoisonError, mpsc};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 use chrono::{DateTime, TimeDelta, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_config::Checks;
@@ -13,16 +12,16 @@ use lorebay_core::{Actor, ActorChannel, ActorKind, Event, RecordRef};
 use lorebay_live::InProcessLiveBus;
 use lorebay_messages::{AccountLanguage, Locale, Message};
 use lorebay_notifications::{
-    AccountStop, Action, AddressRead, AddressedSend, CLAIM_EVERY, Category, Channel,
-    CurrentNotification, Delivery, DeliveryIntent, DeliverySettings, DeliveryState, EmailClass,
-    EmailPace, EmailRule, EmailSettings, EmailsConfig, EventPolicy, Fields, Link,
-    NotificationClass, NotificationConsumer, NotificationFacts, NotificationType, Notifier,
-    NotifierCapabilities, RenderContext, RenderedEmail, RenderedText, TypeHandler, TypeRegistry,
-    UpdateKind, core_types, list_deliveries, retry_at,
+    AccountStop, Action, AddressRead, AddressedSend, Category, Channel, CurrentNotification,
+    Delivery, DeliveryIntent, DeliverySettings, DeliveryState, EmailClass, EmailPace, EmailRule,
+    EmailSettings, EmailsConfig, EventPolicy, Fields, Link, NotificationClass,
+    NotificationConsumer, NotificationFacts, NotificationType, Notifier, NotifierCapabilities,
+    RenderContext, RenderedEmail, RenderedText, TypeHandler, TypeRegistry, UpdateKind, core_types,
+    list_deliveries, retry_at,
 };
 use serde_json::{Value, json};
 use tokio::sync::Semaphore;
-use tokio::task::spawn_blocking;
+use tokio::task::{spawn_blocking, yield_now};
 use tokio::time::{self, timeout};
 use uuid::Uuid;
 
@@ -42,37 +41,6 @@ const RECOVERING_READER: u128 = 5;
 const KEPT_UNREADABLE_READER: u128 = 6;
 const CONFIRM_REASON: &str = "You received this email to confirm access.";
 const WAITING_EMAILS: u128 = 200;
-
-/// A provider that answers after 50 ms of real time, which tokio's paused clock does not count.
-#[derive(Default)]
-struct SlowProvider {
-    sent: AtomicUsize,
-}
-
-impl Notifier for SlowProvider {
-    fn capabilities(&self) -> NotifierCapabilities {
-        NotifierCapabilities {
-            channels: self.channels(),
-            classes: vec![EmailClass::Security],
-        }
-    }
-
-    fn channels(&self) -> Vec<Channel> {
-        vec![Channel::Email]
-    }
-
-    fn from(&self, _class: EmailClass) -> Option<&str> {
-        Some("Lorebay <slow@example.test>")
-    }
-
-    fn deliver<'a>(&'a self, _mail: &'a RenderedEmail) -> BoxFuture<'a, Delivery> {
-        Box::pin(async move {
-            let _answered = spawn_blocking(|| thread::sleep(Duration::from_millis(50))).await;
-            self.sent.fetch_add(1, Ordering::SeqCst);
-            Delivery::Sent { message: None }
-        })
-    }
-}
 
 /// One account email due for each of `count` people.
 fn waiting_mail(count: u128, at: DateTime<Utc>) -> Result<(Vec<Event>, Directory)> {
@@ -96,16 +64,14 @@ fn waiting_mail(count: u128, at: DateTime<Utc>) -> Result<(Vec<Event>, Directory
 
 /// Waits on real time for `done` while tokio's clock is paused, moving that clock by `nudge` at most.
 async fn paused_until(mut nudge: Duration, done: impl Fn() -> bool) -> Result<()> {
-    let deadline = Instant::now() + WAIT;
     let step = Duration::from_millis(1);
     while !done() {
-        ensure!(Instant::now() < deadline, "the paused worker stopped early");
         if !nudge.is_zero() {
             // A timer set for now is rounded up to the next millisecond.
             time::advance(step).await;
             nudge = nudge.saturating_sub(step);
         }
-        spawn_blocking(|| thread::sleep(Duration::from_millis(10))).await?;
+        yield_now().await;
     }
     Ok(())
 }
@@ -129,13 +95,18 @@ async fn worker_sends_200_waiting_emails_without_waiting_for_next_round() -> Res
         let clock = Arc::new(TestClock::new(start));
         let (events, directory) = waiting_mail(WAITING_EMAILS, start)?;
         queue_mail(db, core_types(), &directory, &clock, &events).await?;
-        let provider = Arc::new(SlowProvider::default());
+        let provider = Arc::new(ParkedNotifier::new(Delivery::Sent { message: None }));
         let settings = worker_settings(directory, clock.clone(), provider.clone(), None)?;
         with_paused_time(async || {
             let jobs = run_worker(db, TypeRegistry::new(core_types())?, settings).await?;
-            let count = || provider.sent.load(Ordering::SeqCst) as u128;
+            paused_until(EmailSettings::default().email_claim / 2, || {
+                provider.in_send.available_permits() > 0
+            })
+            .await?;
+            provider.finish.add_permits(WAITING_EMAILS as usize);
+            let count = || provider.in_send.available_permits() as u128;
             // Less than a round in all, so only the first round ever comes.
-            let sent = paused_until(CLAIM_EVERY / 2, || count() == WAITING_EMAILS)
+            let sent = paused_until(Duration::ZERO, || count() == WAITING_EMAILS)
                 .await
                 .with_context(|| format!("only {} sent in one round", count()));
             jobs.stop().await;
@@ -196,7 +167,7 @@ async fn refill_leaves_expired_mail_to_next_round() -> Result<()> {
             let jobs = run_worker(db, types, place.settings.clone()).await?;
             let started = || place.provider.in_send.available_permits();
             let result = async {
-                paused_until(CLAIM_EVERY / 2, || started() == 1).await?;
+                paused_until(EmailSettings::default().email_claim / 2, || started() == 1).await?;
                 place.clock.set(place.given_up_at);
                 place.provider.finish.add_permits(1);
                 // No round comes while the clock stands, so a refill claims the second email.

@@ -2,7 +2,6 @@ use std::ops::RangeInclusive;
 use std::time::Duration;
 
 use lorebay_config::{Checked, DurationText, Group, format_duration};
-use lorebay_core::POLL_INTERVAL;
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 
@@ -65,10 +64,28 @@ pub struct ReloadConfig {
     pub at_most_every: Option<DurationText>,
 }
 
+/// The pace keys in the server capacity tables.
+#[derive(Clone, Debug, Default, TypedBuilder)]
+#[builder(field_defaults(default = Default::default(), setter(into)))]
+pub struct CapacityConfig {
+    pub outbox_check: Option<DurationText>,
+    pub outbox_drain: Option<DurationText>,
+    pub bus_reconnect: Option<DurationText>,
+    pub local_drain: Option<DurationText>,
+}
+
 /// The `live` section's checked numbers.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct Settings {
+    #[builder(default = Duration::from_secs(1))]
+    pub outbox_check: Duration,
+    #[builder(default = Duration::from_millis(100))]
+    pub outbox_drain: Duration,
+    #[builder(default = Duration::from_secs(1))]
+    pub bus_reconnect: Duration,
+    #[builder(default = Duration::from_millis(20))]
+    pub local_drain: Duration,
     #[builder(default = Replay::default())]
     pub replay: Replay,
     #[builder(default = Duration::from_secs(30))]
@@ -121,14 +138,19 @@ impl Default for Replay {
 impl Config {
     /// Checks the `live` section through `group` and builds the numbers. `write_time` is the
     /// checked time a write's work may take, which `advanced.reload.after` must exceed.
-    pub fn check(&self, group: &mut Group<'_>, write_time: &Checked<Duration>) -> Settings {
+    pub fn check(
+        &self,
+        group: &mut Group<'_>,
+        write_time: &Checked<Duration>,
+        event_poll: &Checked<Duration>,
+    ) -> Settings {
         let mut settings = Settings {
             replay: self.check_replay(group),
             ..Settings::default()
         };
         let mut advanced = group.group("advanced");
         self.advanced
-            .check_times(&mut advanced, write_time, &mut settings);
+            .check_times(&mut advanced, write_time, event_poll, &mut settings);
         self.advanced.check_counts(&mut advanced, &mut settings);
         settings
     }
@@ -171,6 +193,7 @@ impl AdvancedConfig {
         &self,
         group: &mut Group<'_>,
         write_time: &Checked<Duration>,
+        event_poll: &Checked<Duration>,
         settings: &mut Settings,
     ) {
         settings.viewer_shown_for = group
@@ -199,7 +222,7 @@ impl AdvancedConfig {
             .value;
         let mut reload = group.group("reload");
         // A hint waits for its write to commit and then for the next poll.
-        let late = write_time.value + POLL_INTERVAL;
+        let late = write_time.value + event_poll.value;
         let after = reload.duration(
             "after",
             self.reload.after.as_ref(),
@@ -208,7 +231,7 @@ impl AdvancedConfig {
         );
         if after.value <= late {
             let allowed = format!("more than {}", format_duration(late));
-            reload.refuse_number(&after, allowed, &[write_time]);
+            reload.refuse_number(&after, allowed, &[write_time, event_poll]);
         }
         settings.reload_after = after.value;
         settings.reload_at_most_every = reload
@@ -222,7 +245,7 @@ impl AdvancedConfig {
     }
 
     fn check_counts(&self, group: &mut Group<'_>, settings: &mut Settings) {
-        for (key, written, value, allowed) in [
+        group.counts([
             (
                 "spaces_followed",
                 self.spaces_followed,
@@ -241,9 +264,39 @@ impl AdvancedConfig {
                 &mut settings.viewers_asked,
                 VIEWERS_ASKED_RANGE,
             ),
-        ] {
-            *value = group.count(key, written, *value, allowed).value;
-        }
+        ]);
+    }
+}
+
+impl CapacityConfig {
+    /// Checks the pace keys in the server capacity tables.
+    pub fn check_paces(&self, group: &mut Group<'_>, settings: &mut Settings) {
+        group.group("advanced").group("paces").durations([
+            (
+                "outbox_check",
+                self.outbox_check.as_ref(),
+                &mut settings.outbox_check,
+                Duration::from_millis(100)..=Duration::from_secs(2),
+            ),
+            (
+                "outbox_drain",
+                self.outbox_drain.as_ref(),
+                &mut settings.outbox_drain,
+                Duration::from_millis(10)..=Duration::from_secs(1),
+            ),
+            (
+                "bus_reconnect",
+                self.bus_reconnect.as_ref(),
+                &mut settings.bus_reconnect,
+                Duration::from_millis(100)..=Duration::from_secs(30),
+            ),
+            (
+                "local_drain",
+                self.local_drain.as_ref(),
+                &mut settings.local_drain,
+                Duration::from_millis(1)..=Duration::from_secs(1),
+            ),
+        ]);
     }
 }
 

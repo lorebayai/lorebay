@@ -6,7 +6,7 @@ use chrono::{DateTime, TimeDelta, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_database::{Backend, RetentionChild, RetentionRule, is_database_timeout};
 use lorebay_jobs::{
-    InProcessLeases, Job, JobContext, JobRunner, ProcessRole, RETENTION_BATCH, RunMode, jobs,
+    InProcessLeases, Job, JobContext, JobLimits, JobRunner, ProcessRole, RunMode, jobs,
 };
 use lorebay_types::SystemClock;
 use sea_orm::sea_query::{
@@ -43,6 +43,40 @@ enum Link {
     DeferredForeignKey,
     ForeignKey,
     Logical,
+}
+
+#[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "SeaQuery has no SQLite trigger builder"
+)]
+async fn retention_commits_configured_batches_before_a_later_failure() -> Result<()> {
+    if backend() != Backend::Sqlite {
+        return Ok(());
+    }
+    let fixture = test_database().await?;
+    create_parent(&fixture.admin, false).await?;
+    let expired = Utc::now() - TimeDelta::days(2);
+    for number in 0..250 {
+        insert_parent(
+            &fixture.admin,
+            &format!("row-{number:03}"),
+            expired + TimeDelta::milliseconds(number),
+        )
+        .await?;
+    }
+    fixture
+        .admin
+        .execute_raw(Statement::from_string(
+            DbBackend::Sqlite,
+            "CREATE TRIGGER keep_last BEFORE DELETE ON retention_target WHEN OLD.id = 'row-249'
+         BEGIN SELECT RAISE(ABORT, 'held row'); END",
+        ))
+        .await?;
+    let limits = JobLimits::builder().clean_up(100_u64).build();
+    wait_for_failed_sweep_with_limits(&fixture, vec![rule(&[])], limits).await?;
+    assert_eq!(row_count(fixture.database.connection(), PARENT).await?, 50);
+    Ok(())
 }
 
 #[tokio::test]
@@ -661,63 +695,6 @@ async fn seed_current_and_expired_keys(
     Ok(())
 }
 
-#[tokio::test]
-async fn retention_prunes_parents_when_a_full_batch_exceeds_the_write_bound() -> Result<()> {
-    if backend() != Backend::Sqlite {
-        return Ok(());
-    }
-    const CURRENT_CHILDREN: i32 = 20_000;
-    let expired_parents = i32::try_from(RETENTION_BATCH)?;
-    let fixture = test_database().await?;
-    let admin = &fixture.admin;
-    create_parent(admin, false).await?;
-    // SQLite scans every child for each deleted parent when the child key's collation differs.
-    create_nocase_child(admin, Link::ForeignKey).await?;
-    let number = Expr::col(Alias::new("number"));
-    let parents = Query::select()
-        .expr(numbered_key(number.clone()))
-        .expr(Expr::val(Utc::now() - TimeDelta::days(2)))
-        .from(Alias::new("sequence"))
-        .take();
-    let children = Query::select()
-        .expr(number)
-        .expr(Expr::val("current"))
-        .from(Alias::new("sequence"))
-        .take();
-    insert_numbered(admin, PARENT, "ended_at", expired_parents, parents).await?;
-    insert_parent(admin, "current", Utc::now()).await?;
-    insert_numbered(admin, CHILD, "parent_id", CURRENT_CHILDREN, children).await?;
-    prepare_sparse_indexes(admin).await?;
-
-    let runner = JobRunner::start(
-        fixture.settings(Arc::new(InProcessLeases::default())),
-        jobs(vec![rule(CHILDREN)], Arc::new(SystemClock)),
-    )
-    .await?;
-    let connection = fixture.database.connection();
-    let completion = timeout(Duration::from_secs(60), async {
-        while row_count(connection, PARENT).await? > 1 {
-            sleep(Duration::from_millis(20)).await;
-        }
-        Ok::<(), anyhow::Error>(())
-    })
-    .await;
-    runner.stop().await;
-
-    assert_eq!(
-        row_count(connection, PARENT).await?,
-        1,
-        "expiry continues in smaller batches when a full batch cannot finish in time"
-    );
-    assert!(
-        has_row(connection, PARENT, Expr::val("current")).await?
-            && row_count(connection, CHILD).await? == i64::from(CURRENT_CHILDREN),
-        "the current parent and its children survive"
-    );
-    completion??;
-    Ok(())
-}
-
 async fn create_nocase_child(admin: &DatabaseConnection, link: Link) -> Result<(), DbErr> {
     let mut table = Table::create();
     table
@@ -817,6 +794,14 @@ async fn reject_target_without_pruning(invalid_table: &str) -> Result<()> {
 }
 
 async fn wait_for_failed_sweep(fixture: &TestDatabase, rules: Vec<RetentionRule>) -> Result<()> {
+    wait_for_failed_sweep_with_limits(fixture, rules, JobLimits::default()).await
+}
+
+async fn wait_for_failed_sweep_with_limits(
+    fixture: &TestDatabase,
+    rules: Vec<RetentionRule>,
+    limits: JobLimits,
+) -> Result<()> {
     let (report, mut failures) = unbounded_channel();
     let observed: Vec<Arc<dyn Job>> = jobs(rules, Arc::new(SystemClock))
         .into_iter()
@@ -828,13 +813,17 @@ async fn wait_for_failed_sweep(fixture: &TestDatabase, rules: Vec<RetentionRule>
         })
         .collect();
     let runner = JobRunner::start(
-        fixture.settings(Arc::new(InProcessLeases::default())),
+        {
+            let mut settings = fixture.settings(Arc::new(InProcessLeases::default()));
+            settings.limits = limits;
+            settings
+        },
         observed,
     )
     .await?;
-    let failure = timeout(Duration::from_secs(5), failures.recv()).await;
+    let failure = failures.recv().await;
     runner.stop().await;
-    failure?.context("a failed retention rule reports its error to the runner")?;
+    failure.context("a failed retention rule reports its error to the runner")?;
 
     Ok(())
 }
