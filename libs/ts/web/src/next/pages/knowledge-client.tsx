@@ -16,8 +16,10 @@ import {
   useRef,
   useState,
   type ComponentProps,
+  type Dispatch,
   type ReactElement,
   type ReactNode,
+  type SetStateAction,
 } from "react";
 
 import {
@@ -57,6 +59,7 @@ import {
   basedRouteHref,
   connectToolAddress,
   followRouteLink,
+  viewStateKey,
   type RouteNavigation,
 } from "../../shell/route-navigation";
 import type { GoalDecisionResult } from "../../views/spaces/goals/confirm-achieved/confirm-achieved-view";
@@ -294,43 +297,62 @@ function buildEntryPath(
 type WorkspaceProps = Omit<KnowledgeClientProps, "resolved" | "address"> & {
   resolved: ResolvedKnowledge;
   gone: boolean;
+  replaced: boolean;
+  editor?: EditorSession;
+  setEditor: Dispatch<SetStateAction<EditorSession | undefined>>;
   focusStore: KnowledgeFocusStore | undefined;
 };
 
-export function KnowledgeClient({
-  resolved,
-  address,
-  ...props
-}: KnowledgeClientProps) {
+export function KnowledgeClient({ address, ...props }: KnowledgeClientProps) {
   const { scene, reviewMode, focusedRequestKey } = props;
+  return (
+    <KnowledgeAddress
+      key={viewStateKey(
+        scene.namespace,
+        address,
+        reviewMode,
+        focusedRequestKey,
+      )}
+      {...props}
+    />
+  );
+}
+
+function KnowledgeAddress({
+  resolved,
+  ...props
+}: Omit<KnowledgeClientProps, "address">) {
   const { knowledgeFocus } = useSpacePanelKept();
-  const [held, setHeld] = useState(resolved && { resolved, address });
-  if (resolved && held?.resolved !== resolved) setHeld({ resolved, address });
-  const shown =
-    resolved ?? (held?.address === address ? held.resolved : undefined);
+  const [held, setHeld] = useState(resolved);
+  const [editor, setEditor] = useState<EditorSession>();
+  const replaced =
+    editor !== undefined &&
+    held?.mode === "entry" &&
+    resolved !== undefined &&
+    (resolved.mode !== "entry" || resolved.entry.id !== held.entry.id);
+  if (!replaced && resolved && resolved !== held) setHeld(resolved);
+  const shown = replaced ? held : (resolved ?? held);
   if (!shown) notFound();
-  const routeKey = [
-    scene.namespace,
-    scene.namespaceId,
-    scene.spaceId,
-    reviewMode ? "review" : shown.mode,
+  const routeKey = viewStateKey(
+    shown.mode,
     shown.path.join("/").toLowerCase(),
-    shown.mode === "entry" || shown.mode === "history"
-      ? `${shown.entry.id}:${String(
-          shown.mode === "history"
-            ? shown.selected
-            : (shown.olderVersion?.viewing ?? ""),
-        )}`
-      : "",
-    focusedRequestKey ?? "",
-  ].join("|");
+    shown.mode === "entry" || shown.mode === "history" ? shown.entry.id : null,
+    shown.mode === "history"
+      ? shown.selected
+      : shown.mode === "entry"
+        ? shown.olderVersion?.viewing
+        : null,
+  );
 
   return (
     <KnowledgeWorkspace
       key={routeKey}
       {...props}
       resolved={shown}
-      gone={!resolved}
+      gone={!resolved || replaced}
+      replaced={replaced}
+      editor={editor}
+      setEditor={setEditor}
       focusStore={knowledgeFocus}
     />
   );
@@ -355,6 +377,9 @@ function KnowledgeWorkspace({
   viewer,
   resolved,
   gone,
+  replaced,
+  editor,
+  setEditor,
   reader,
   review,
   wayToChange,
@@ -470,7 +495,6 @@ function KnowledgeWorkspace({
   );
   const [query, setQuery] = useState("");
   const [order, setOrder] = useState<KnowledgeOrder>("name");
-  const [editor, setEditor] = useState<EditorSession>();
   const [dialog, setDialog] = useState<EntryDialog | undefined>(undefined);
   const [conflict, setConflict] = useState<KnowledgeConflict["conflict"]>();
   const [pendingLocation, setPendingLocation] = useState<Location | undefined>(
@@ -1464,14 +1488,12 @@ function KnowledgeWorkspace({
   }, [review, revisedProposals, settledProposals, takenBack, viewer.name]);
 
   // Sticky: typing the text back must not drop the page.
-  if (gone && unsaved && !kept) setKept(true);
+  const keepDraft = editor !== undefined && (kept || unsaved || replaced);
+  if (gone && keepDraft && !kept) setKept(true);
   if (kept && !editor) setKept(false);
   if (receipt?.refusal && !editor) setReceipt(undefined);
   if (leaving === "back" && !gone) setLeaving(undefined);
-  const keep =
-    leaving !== undefined ||
-    Boolean(receipt?.keeps) ||
-    (editor !== undefined && (kept || unsaved));
+  const keep = leaving !== undefined || Boolean(receipt?.keeps) || keepDraft;
   if (gone && !keep) notFound();
 
   function buildReviewContext(proposal: ReviewProposal): ReviewContext {
