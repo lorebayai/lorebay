@@ -26,6 +26,7 @@ use lorebay_http::{ProblemSettings, apply_problems};
 use lorebay_messages::message;
 use lorebay_problem::ExitCodes;
 use lorebay_server::{AppState, Server, ServerBuilder};
+use lorebay_storage::Settings as StorageSettings;
 use lorebay_storage::{LocalKeyFile, Root, ScopeKeys, default_blob_store};
 use lorebay_types::{Bases, Parts, Released, SystemClock};
 use lorebay_web_api::{
@@ -1752,13 +1753,20 @@ async fn web_api_internal_failures_return_sanitized_problems_without_committing(
     let database = Database::connect(&options).await.unwrap();
     let mut storage = fixture.config.storage.clone();
     storage.path = Some(fixture.config.data_directory.join("blobs"));
-    let blobs = default_blob_store(&storage).await.unwrap();
+    let blobs = default_blob_store(&storage, StorageSettings::default().storage_timeout)
+        .await
+        .unwrap();
     let keys = Arc::new(LocalKeyFile::new(Some(
         fixture.config.data_directory.join("master.key"),
     )));
     let file_streams = FileStreams::new(
         blobs,
-        ScopeKeys::new(database.clone(), keys, Arc::new(SystemClock)),
+        ScopeKeys::new(
+            database.clone(),
+            keys,
+            Arc::new(SystemClock),
+            &StorageSettings::default(),
+        ),
         Root::new(&fixture.config.storage.root).unwrap(),
     );
     let caller = Caller {

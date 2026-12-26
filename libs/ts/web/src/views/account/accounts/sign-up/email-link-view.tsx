@@ -16,6 +16,7 @@ import {
   AccountForm,
   AccountLink,
   AccountPasswordField,
+  NewAccountNotice,
   useRefusablePassword,
   AccountTextField,
   challengeNotice,
@@ -248,6 +249,7 @@ export type ConfirmEmailLinkViewProps = {
   /** Asks for the name and password of the account the link creates. */
   newAccount?: {
     email: string;
+    notice?: ReactNode;
     rule?: string;
     /** Hides the rule hint when the password error already states the same rule. */
     ruleHidden?: boolean;
@@ -366,6 +368,7 @@ export function ConfirmEmailLinkView({
           />
         </AccountForm>
       )}
+      <NewAccountNotice>{newAccount?.notice}</NewAccountNotice>
     </AccountFocused>
   );
 }

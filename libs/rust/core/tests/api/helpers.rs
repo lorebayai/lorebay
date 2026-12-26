@@ -41,6 +41,7 @@ use lorebay_database::{Database as RuntimeDatabase, DatabaseOptions};
 use lorebay_http::RateLimitStore;
 use lorebay_messages::Catalogs;
 use lorebay_renderer::PreviewKind;
+use lorebay_storage::Settings as StorageSettings;
 use lorebay_storage::{
     BlobPage, BlobStore, BlobStoreCapabilities, ByteStream, ErasureRecord, ErasureRegistry,
     JournalEntry, JournalPage, Part, StorageError, Upload, journal_entry, purge_functions,
@@ -750,7 +751,13 @@ impl PersonalContextJournal for PersonalContextErasure {
         let sink = self.sink.lock().unwrap().clone();
         async move {
             if let Some((database, blobs)) = sink {
-                journal_entry(&database, blobs.as_ref(), record).await?;
+                journal_entry(
+                    &database,
+                    blobs.as_ref(),
+                    StorageSettings::default().storage_timeout,
+                    record,
+                )
+                .await?;
             }
             Ok(())
         }

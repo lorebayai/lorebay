@@ -236,6 +236,7 @@ async function HomePage() {
 
 export default withAreas(
   [
+    "web.agents",
     "ui.charts",
     "web.comments",
     "web.connectAi",

@@ -58,27 +58,30 @@ in `${CLAUDE_PLUGIN_DATA}/choices.json` (fallback
 `$CODEX_HOME/lorebay-choices.json` for Codex; worktrees and subfolders inherit the repo
 entry unless overridden. Use `/lorebay:status`, `/lorebay:choose`, `/lorebay:clear-choice`
 (`$lorebay:…` in Codex; `--folder` for one folder); `choices.json` is editable.
+
+To start one chat as another agent of the sign-in, name it at launch:
+`LOREBAY_AGENT=Tern claude` or `LOREBAY_AGENT=Tern codex --no-daemon`. The saved
+choice stays as it is. Without `--no-daemon`, Codex usually runs the chat in a
+shared background server that is already running, and the name is lost without a
+notice. To check, type `$lorebay:status`: it starts with the agent this chat
+runs as. If that launch started the server, each chat in it says that the server
+was started with the name, and ignores it. Claude Code's background sessions
+ignore the name and say so.
+
 `/lorebay:unattended-run <code>` shows an unattended run's sign-in to you alone.
 Claude Code also saves that message, and a code typed while it is busy, in its
 local session transcript. Both tools keep the typed code in `history.jsonl`.
 
-In Claude Code and Codex the plugin's hooks run one Python script, which also runs `git` and
-background claim renewals; no hook approves a tool call. Your chat isn't sent to Lorebay. Your
-agent saves only what belongs to your work, such as tasks, results and your own words for a
-decision. The hooks take your address from the `lorebay-<slug>` (Codex: `lorebay`) connection
-and its token from `.credentials.json` or the macOS Keychain. A chat keeps one
-organization (`/lorebay:use <slug>` sets that of new chats); with none, shell
-`lorebay` refuses. `SessionStart` (every start and compaction) loads the
-session's context and gives shell `lorebay` the agent's sign-in (in Codex from
-the first prompt). `UserPromptSubmit` adds arrivals (`Arrived`), others' work
-and `/lorebay:` answers. `PreToolUse` refuses other organizations' calls, and
-all if it fails once a second one was connected. It sets `session_id` and bound
-`agent_id`; in Codex and Claude's auto mode the agent passes them. `PostToolUse`
-runs after tool calls: saves choices, notes held tasks need checkpoints, renews
-claims every 5m non-blocking. `Stop` reads transcripts and holds working tasks
-without one (30m/task) unless unreachable (`/lorebay:stop-reminder [on|off]`,
-per repo/non-Git folder). `SessionStart` and Lorebay calls mint a renewal-only
-token beside `choices.json`, so claims outlive the 15-minute token.
+| Hooks in Claude Code and Codex | Behavior |
+| --- | --- |
+| All | Run one Python script, which also runs `git` and background claim renewals; no hook approves a tool call. Your chat isn't sent to Lorebay. Your agent saves only what belongs to your work, such as tasks, results and your own words for a decision. The hooks take your address from the `lorebay-<slug>` (Codex: `lorebay`) connection and its token from `.credentials.json` or the macOS Keychain. |
+| Organization | A chat keeps one organization (`/lorebay:use <slug>` sets that of new chats); with none, shell `lorebay` refuses. |
+| `SessionStart` | Every start and compaction loads the session's context and gives shell `lorebay` the agent's sign-in (in Codex from the first prompt). |
+| `UserPromptSubmit` | Adds arrivals (`Arrived`), others' work and `/lorebay:` answers. |
+| `PreToolUse` | Refuses other organizations' calls, and all if it fails once a second one was connected. It sets `session_id` and bound `agent_id`; in Codex and Claude's auto mode the agent passes them. |
+| `PostToolUse` | Runs after tool calls: saves choices, notes held tasks need checkpoints, renews claims every 5m non-blocking. |
+| `Stop` | Reads transcripts and holds working tasks without one (30m/task) unless unreachable (`/lorebay:stop-reminder [on|off]`, per repo/non-Git folder). |
+| `SessionStart` and Lorebay calls | Mint a renewal-only token beside `choices.json`, so claims outlive the 15-minute token. |
 
 `lorebay agent list` gives stable IDs; `agent disconnect <agent-id>` ends an agent and
 `agent disconnect-sign-in <sign-in-id>` ends a connection. When disconnected or

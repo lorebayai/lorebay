@@ -223,7 +223,7 @@ export default withAreas(
     "ui.diffView",
     "ui.files",
     "ui.homeWidgets",
-    "goals",
+    "ui.goals",
     "web.knowledge",
     "requests",
     "spaceOverview",

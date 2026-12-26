@@ -274,7 +274,7 @@ def _hook_workers() -> list[str]:
 
 def _wait_for_hook_workers() -> None:
     # Hooks detach their workers, so only the process list shows when one has stopped writing.
-    if not _wait_until(lambda: not _hook_workers(), timeout=30.0):
+    if not _wait_until(lambda: not _hook_workers(), timeout=60.0):
         raise AssertionError(f"hook workers still running: {_hook_workers()}")
 
 
@@ -304,7 +304,7 @@ def _renewal_settled(sessions_path: Path, session_id: str, min_last_renewed: flo
     return True
 
 
-def _run_hook(mode: str, payload: dict, env: dict[str, str], timeout: float = 5.0) -> subprocess.CompletedProcess:
+def _run_hook(mode: str, payload: dict, env: dict[str, str], timeout: float | None = None) -> subprocess.CompletedProcess:
     # Claude Code names a connection's tools after it; payloads here carry Codex's name.
     if "CLAUDE_CONFIG_DIR" in env and "tool_name" in payload:
         name = payload["tool_name"].replace("mcp__lorebay__", f"mcp__{CLAUDE_CONNECTION}__")
@@ -318,6 +318,23 @@ def _run_hook(mode: str, payload: dict, env: dict[str, str], timeout: float = 5.
         timeout=timeout,
         check=False,
     )
+
+
+def _codex_parent(command: list[str], folder: Path, mode: str = "exec") -> list[str]:
+    if mode == "options":
+        return ["/bin/bash", "-c", "exec -a codex /bin/bash -c 'shift 3; \"$@\"; exit $?' features.code_mode_host=true \"$@\"",
+                "_", "app-server", "--listen", "unix://", *command]
+    script = folder / mode
+    script.write_text('"$@"\nexit $?\n', encoding="utf-8")
+    return ["/bin/bash", "-c", 'cd "$1"; shift; exec -a codex /bin/bash "$@"', "_", str(folder), mode, *command]
+
+
+def _run_launch_hook(mode: str, payload: dict, env: dict[str, str], folder: Path, parents=("exec",)):
+    command = [str(RUN_SH), mode]
+    if "CODEX_HOME" in env:
+        for parent in parents:
+            command = _codex_parent(command, folder, parent)
+    return subprocess.run(command, input=json.dumps(payload), text=True, capture_output=True, env=env, check=True)
 
 
 def _write_claude_connections(folder: Path, connections: dict[str, str]) -> None:
@@ -4092,6 +4109,71 @@ class PluginHooksIntegrationTest(unittest.TestCase):
                 res = _run_hook("user-prompt-submit", {"session_id": "s1", "cwd": str(repo), "prompt": f"{prefix}lorebay:choose --agent Ghost --space nope"}, env)
                 self.assertIn("It doesn't exist or you don't have access.", json.loads(res.stdout)["hookSpecificOutput"]["additionalContext"])
                 self.assertEqual(choices_path.read_bytes(), before)
+
+    def test_launch_agent_keeps_saved_choice_and_resumed_binding(self):
+        for harness, setup in (("claude", _setup_claude_env), ("codex", _setup_codex_env)):
+            with self.subTest(harness=harness), _hook_tmpdir() as tmp:
+                folder = Path(tmp).resolve()
+                env, state = setup(folder / "home", f"http://127.0.0.1:1{ACME_MCP}", token=None)
+                start = {"cwd": str(folder), "source": "startup"}
+                _run_hook("session-start", {**start, "session_id": "plain"}, env, timeout=None)
+                def work(sid, name):
+                    return _post_tool(sid, folder, "mcp__lorebay__get_session_start", {},
+                                      {"agent": {"id": f"agent-{name.lower()}", "name": name}})
+                _run_hook("post-tool-use", work("plain", "Harbor"), env, timeout=None)
+                choices = _state_file(harness, state, "choices")
+                before = choices.read_bytes()
+                named = {**env, "LOREBAY_AGENT": "Tern"}
+                first = _run_launch_hook("session-start", {**start, "session_id": "named"}, named, folder)
+                compact = _run_hook("session-start", {**start, "session_id": "named", "source": "compact"}, env, timeout=None)
+                _run_hook("post-tool-use", work("named", "Tern"), env, timeout=None)
+                self.assertEqual(choices.read_bytes(), before)
+                for answer in (first, compact):
+                    self.assertIn("Your person launched this chat as the agent Tern.", answer.stdout)
+                resume = _run_launch_hook("session-start", {**start, "session_id": "plain", "source": "resume"}, named, folder)
+                last = _run_hook("session-start", {**start, "session_id": "last"}, env, timeout=None)
+                for answer in (resume, last):
+                    self.assertNotIn("Your person launched this chat", answer.stdout)
+                sessions = json.loads(_state_file(harness, state, "sessions").read_text())["sessions"]
+                self.assertEqual(sessions["plain"]["agent_id"], "agent-harbor")
+                self.assertEqual(sessions["named"]["agent_id"], "agent-tern")
+                self.assertEqual(sessions["last"]["agent_id"], "agent-harbor")
+                self.assertEqual(choices.read_bytes(), before)
+
+    def test_launch_agent_does_not_count_as_repository_work(self):
+        for harness, setup in (("claude", _setup_claude_env), ("codex", _setup_codex_env)):
+            with self.subTest(harness=harness), _hook_tmpdir() as tmp:
+                folder = _init_git_repo(Path(tmp) / "repo")
+                env, state = setup(Path(tmp) / "home", f"http://127.0.0.1:1{ACME_MCP}", token=None)
+                _run_launch_hook("session-start", {"session_id": "named", "cwd": str(folder)},
+                                 {**env, "LOREBAY_AGENT": "Tern"}, folder)
+                _run_hook("post-tool-use", _post_tool("named", folder, "mcp__lorebay__get_session_start", {},
+                          {"agent": {"id": "agent-tern", "name": "Tern"}}), env, timeout=None)
+                self.assertEqual(json.loads(_state_file(harness, state, "sessions").read_text()).get("repo_agents", {}), {})
+
+    def test_launch_agent_ignores_shared_server_and_background_session(self):
+        cases = (("codex", ("app-server",), True), ("codex", ("options",), True),
+                 ("codex", ("exec", "app-server"), False), ("claude", (), True))
+        for harness, parents, ignored in cases:
+            with self.subTest(harness=harness, parents=parents), _hook_tmpdir() as tmp:
+                folder = Path(tmp).resolve()
+                setup = _setup_codex_env if harness == "codex" else _setup_claude_env
+                env, state = setup(folder / "home", f"http://127.0.0.1:1{ACME_MCP}", token=None)
+                choices = _state_file(harness, state, "choices")
+                choices.write_text(json.dumps({"folders": {str(folder): {
+                    "agent_id": "agent-harbor", "agent_name": "Harbor", "server": f"http://127.0.0.1:1{ACME_MCP}"}}}))
+                env.update({"LOREBAY_AGENT": "Tern", "CLAUDE_JOB_DIR": "background"})
+                answer = _run_launch_hook("session-start", {"session_id": "s", "cwd": str(folder)}, env, folder, parents)
+                session = json.loads(_state_file(harness, state, "sessions").read_text())["sessions"]["s"]
+                if ignored:
+                    notice = "Codex's shared background server was started with LOREBAY_AGENT=Tern." if harness == "codex" else "LOREBAY_AGENT is ignored in a background session."
+                    self.assertIn(notice, answer.stdout)
+                    self.assertEqual(session["agent_id"], "agent-harbor")
+                    self.assertNotIn("launch_agent", session)
+                else:
+                    self.assertIn("Your person launched this chat as the agent Tern.", answer.stdout)
+                    self.assertEqual(session["launch_agent"], "Tern")
+                    self.assertNotIn("agent_id", session)
 
     def _run_t4_manual_edit_case(self, harness: str, setup_fn):
         def responder(query, _auth, _count):

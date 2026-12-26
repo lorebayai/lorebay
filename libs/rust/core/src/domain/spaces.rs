@@ -1017,7 +1017,7 @@ pub(super) async fn read_agent_session_start_spaces_in(
     caller: &Caller,
     options: PageOptions,
 ) -> Result<Page<Space>, SpaceError> {
-    options.validate()?;
+    options.validate(state.settings().core.pages.largest)?;
     let call = CallContext {
         caller,
         operation: SESSION_START_OPERATION.into(),
@@ -1056,7 +1056,7 @@ async fn space_page(
     q: Option<&TaskKeyword>,
     (view, operation): (SpaceView, &'static str),
 ) -> Result<Page<Space>, SpaceError> {
-    options.validate()?;
+    options.validate(state.settings().core.pages.largest)?;
     let hash = space_cursor_scope(caller, q, view, None)?;
     let binding = cursor_binding(format!("spaces:{hash}"), CURSOR_VERSION, caller);
     let position = space_position(&binding, &options)?;
@@ -2117,21 +2117,21 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         CreateExport, CreateHomeLayout, CreateKnowledgeEntry, CreateSession, CreateSetupLink,
         CreateSpace, CreateStepUp, CreateTask, CreateTenant, DeclineAgent,
         DeclinePersonalContextProposal, DeclineRequest, DeclineTask, DeleteAccount,
-        DeleteAgentFile, DeleteCliSignIn, DeleteComment, DeleteExpiredAuthorizationCodes,
-        DeleteExpiredConsentHandOffs, DeleteExpiredDeviceSignInRequests, DeleteExpiredSignIns,
-        DeleteKnowledgeEntry, DeletePersonalContext, DeleteReadyExports,
-        DeleteReplacedRefreshTokens, DeleteSession, DeleteSpace, DeleteTask, DeleteTenant,
-        DeleteUnusedClients, DisconnectAgent, DisconnectSignIn, DismissKnowledge, DismissSetupCard,
-        EditComment, EndAbandonedStores, FinishTask, HideHomeSuggestion, HideSetupCard, JoinSpace,
-        JoinSpaceAsOwner, LeaveSpace, LinkFile, MarkInboxRead, MarkRequestOpened, MarkSeen,
-        MarkUnusedAgentSignIn, MovePin, NotMeKnowledge, NotMeRequest, OkAgent, PassPersonRequest,
-        ProposePersonalContext, PursueGoal, RecordRequestPickup, RecordSpaceContextDelivery,
-        RecordStepUpOpener, RefuseAgentFile, RegisterAgentFile, RejectPersonRequest, ReleaseGoal,
-        RemoveAgent, RemoveComment, RemoveMember, RemovePerson, RemovePin, RestoreHomeLayout,
-        RestoreSpace, RestoreSpaceLayout, ReturnTask, ReviewTask, RevisePersonRequest,
-        RevokeExports, RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge, SetGoal,
-        SetPersonalContext, StartTask, SubmitPersonRequest, VerifyTask, WithdrawPersonRequest,
-        WithdrawRequest,
+        DeleteAgentFile, DeleteCliSignIn, DeleteComment, DeleteExpiredAccountLinks,
+        DeleteExpiredAuthorizationCodes, DeleteExpiredConsentHandOffs,
+        DeleteExpiredDeviceSignInRequests, DeleteExpiredSignIns, DeleteKnowledgeEntry,
+        DeletePersonalContext, DeleteReadyExports, DeleteReplacedRefreshTokens, DeleteSession,
+        DeleteSpace, DeleteTask, DeleteTenant, DeleteUnusedClients, DisconnectAgent,
+        DisconnectSignIn, DismissKnowledge, DismissSetupCard, EditComment, EndAbandonedStores,
+        FinishTask, HideHomeSuggestion, HideSetupCard, JoinSpace, JoinSpaceAsOwner, LeaveSpace,
+        LinkFile, MarkInboxRead, MarkRequestOpened, MarkSeen, MarkUnusedAgentSignIn, MovePin,
+        NotMeKnowledge, NotMeRequest, OkAgent, PassPersonRequest, ProposePersonalContext,
+        PursueGoal, RecordRequestPickup, RecordSpaceContextDelivery, RecordStepUpOpener,
+        RefuseAgentFile, RegisterAgentFile, RejectPersonRequest, ReleaseGoal, RemoveAgent,
+        RemoveComment, RemoveMember, RemovePerson, RemovePin, RestoreHomeLayout, RestoreSpace,
+        RestoreSpaceLayout, ReturnTask, ReviewTask, RevisePersonRequest, RevokeExports,
+        RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge, SetGoal, SetPersonalContext,
+        StartTask, SubmitPersonRequest, VerifyTask, WithdrawPersonRequest, WithdrawRequest,
     };
     match operation {
         WriteOperation::ChangeGoal
@@ -2243,6 +2243,7 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         | DeleteAccount
         | DeclineRequest
         | DeleteAgentFile
+        | DeleteExpiredAccountLinks
         | DeleteExpiredAuthorizationCodes
         | DeleteExpiredConsentHandOffs
         | DeleteExpiredDeviceSignInRequests

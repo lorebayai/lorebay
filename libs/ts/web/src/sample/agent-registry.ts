@@ -57,7 +57,7 @@ export const registryItems = world.agents.map((agent): RegistryAgentRecord => {
       agent.id === "tide"
         ? {
             by: null,
-            reason: "disconnected by Lorebay",
+            actor: { kind: "product" },
             at: "2026-11-12T16:10:00Z",
           }
         : null,
@@ -182,7 +182,7 @@ export function registryDisconnectRecords(targets: readonly { id: string }[]) {
     id,
     disconnected: {
       by: registryViewer.id,
-      reason: "Disconnected by its administrator",
+      actor: { kind: "you" as const },
       at: "2026-11-30T10:02:00Z",
     },
   }));

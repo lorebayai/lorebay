@@ -649,7 +649,7 @@ pub(crate) async fn space_task_destination(
     space_record_destination(transaction, web_base, tenant_id, space_id, ("tasks", &key)).await
 }
 
-async fn space_record_destination(
+pub(super) async fn space_record_destination(
     transaction: &DatabaseTransaction,
     web_base: &str,
     tenant_id: &str,
@@ -1217,31 +1217,7 @@ async fn open_ask(
     let space_id = authorized.space.id.to_string();
     let recipient = resolve_recipient(write.transaction(), caller, &space_id, to).await?;
     let (goal, task) = if let Some(task) = task {
-        let task = resolve_task(
-            write.transaction(),
-            caller,
-            Some(&authorized.space),
-            task.expose(),
-        )
-        .await?
-        .filter(|task| task.space_id == authorized.space.id)
-        .ok_or(TaskAccessError::NotFound)?;
-        // Goal before task matches drop_goal's lock order.
-        let goal = if let Some(goal_id) = task.goal_id {
-            GoalRepository::builder()
-                .connection(write.transaction())
-                .build()
-                .share_by_id(goal_id)
-                .await?
-        } else {
-            None
-        };
-        let locked = TaskRepository::builder()
-            .connection(write.transaction())
-            .build()
-            .lock_by_id_with(&task.id.to_string(), LockType::NoKeyUpdate)
-            .await?;
-        (goal, locked)
+        lock_ask_task_and_goal(write, caller, &authorized.space, task).await?
     } else {
         (None, None)
     };
@@ -1252,6 +1228,40 @@ async fn open_ask(
     )
     .await?;
     Ok((authorized, recipient, goal, task))
+}
+
+async fn lock_ask_task_and_goal(
+    write: &Write<'_>,
+    caller: &Caller,
+    space: &space::Model,
+    task: &Secret<String>,
+) -> Result<(Option<space_goal::Model>, Option<space_task::Model>), PersonRequestError> {
+    let tx = write.transaction();
+    let observed = resolve_task(tx, caller, Some(space), task.expose())
+        .await?
+        .filter(|task| task.space_id == space.id)
+        .ok_or(TaskAccessError::NotFound)?;
+    // Goal before task matches drop_goal's lock order.
+    let goal = if let Some(goal_id) = observed.goal_id {
+        GoalRepository::builder()
+            .connection(tx)
+            .build()
+            .share_by_id(goal_id)
+            .await?
+    } else {
+        None
+    };
+    let locked = TaskRepository::builder()
+        .connection(tx)
+        .build()
+        .lock_by_id_with(&observed.id.to_string(), LockType::NoKeyUpdate)
+        .await?
+        .ok_or(TaskAccessError::NotFound)?;
+    if locked.goal_id != observed.goal_id {
+        write.mark_stale_plan();
+        return Err(PersonRequestError::StalePlan);
+    }
+    Ok((goal, Some(locked)))
 }
 
 async fn opening(

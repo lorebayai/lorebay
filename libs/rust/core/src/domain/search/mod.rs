@@ -8,15 +8,17 @@ use lorebay_problem::Problem;
 use sea_orm::DbErr;
 use serde::Serialize;
 use thiserror::Error;
+use tokio::sync::OwnedSemaphorePermit;
 use tokio::task::spawn_blocking;
 use tokio::time::timeout;
 use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 
-use read::{Found, Search};
+use read::{Candidate, Found, Search};
 
 use crate::messages;
 use crate::problems::search_problem;
+use crate::repository::SearchRow;
 use crate::search_text::fold;
 use crate::{
     CallTarget, Caller, CallerError, LibraryState, SEARCH_BY_KEY_SURFACE, SEARCH_BY_NAME_SURFACE,
@@ -186,9 +188,9 @@ pub async fn search_records(
         .map_err(|_| SearchError::Busy)?
         .map_err(anyhow::Error::from)?;
     let space = query.space.as_deref();
-    let (mut found, names, current) = state
+    let (mut found, names, current, sees_open) = state
         .run_read(caller, "search_records", CallTarget::None, async |handle| {
-            let mut search = Search::open(state, handle, caller, None).await?;
+            let (mut search, sees_open) = Search::open(state, handle, caller, None, None).await?;
             let current = match space {
                 Some(space) => Some(search.enter(space).await?),
                 None => None,
@@ -206,21 +208,34 @@ pub async fn search_records(
             } else {
                 None
             };
-            Ok::<_, SearchError>((found, names, current))
+            Ok::<_, SearchError>((found, names, current, sees_open))
         })
         .await?;
     if let Some(names) = names {
-        let owned = words.iter().map(ToString::to_string).collect::<Vec<_>>();
-        // The slot goes with the work, so a dropped request can't free it while it still runs.
-        let (_slot, close) = spawn_blocking(move || (slot, typos::closest(&owned, names)))
-            .await
-            .map_err(anyhow::Error::from)?;
-        state
-            .run_read(caller, "search_records", CallTarget::None, async |handle| {
-                let search = Search::open(state, handle, caller, current).await?;
-                search.by_misspelled_name(&words, close, &mut found).await
-            })
-            .await?;
+        let (_slot, close) = closest_names(slot, &words, names).await?;
+        if !close.is_empty() {
+            state
+                .run_read(caller, "search_records", CallTarget::None, async |handle| {
+                    let (search, _) =
+                        Search::open(state, handle, caller, current, sees_open).await?;
+                    search.by_misspelled_name(&words, close, &mut found).await
+                })
+                .await?;
+        }
     }
     Ok(found.into_results())
+}
+
+async fn closest_names(
+    slot: OwnedSemaphorePermit,
+    words: &[&str],
+    names: Vec<SearchRow>,
+) -> Result<(OwnedSemaphorePermit, Vec<(SearchKind, Vec<Candidate>)>), SearchError> {
+    let owned = words.iter().map(ToString::to_string).collect::<Vec<_>>();
+    // The slot goes with the work, so a dropped request can't free it while it still runs.
+    Ok(
+        spawn_blocking(move || (slot, typos::closest(&owned, names)))
+            .await
+            .map_err(anyhow::Error::from)?,
+    )
 }

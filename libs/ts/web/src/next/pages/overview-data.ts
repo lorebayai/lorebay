@@ -53,7 +53,11 @@ export type OverviewContext = {
 };
 
 function page(
-  { namespace, space, webBase }: OverviewContext,
+  {
+    namespace,
+    space,
+    webBase,
+  }: Pick<OverviewContext, "namespace" | "space" | "webBase">,
   route: RouteId,
   params?: { key: string } | { path: string },
 ) {
@@ -147,7 +151,15 @@ async function readWaiting(context: OverviewContext) {
     }),
   );
   return rows.map((row) => {
-    const view = requestView(t, context.locale, row, scope, context.nowMs);
+    const view = requestView(
+      t,
+      context.locale,
+      row,
+      scope,
+      context.nowMs,
+      undefined,
+      context.personId,
+    );
     // A row names its target beside these words, so they must not repeat it.
     const question =
       view.question && view.question !== view.target.title
@@ -386,8 +398,14 @@ async function readActivity(context: OverviewContext) {
   });
 }
 
-async function readPins(context: OverviewContext) {
-  const items = await walk((cursor) =>
+export async function readPins(
+  context: Pick<
+    OverviewContext,
+    "namespace" | "namespaceId" | "space" | "webBase" | "t"
+  >,
+  kinds?: readonly string[],
+) {
+  const allItems = await walk((cursor) =>
     call(listSpacePins, {
       namespace: context.namespaceId,
       space: context.space.id,
@@ -395,6 +413,9 @@ async function readPins(context: OverviewContext) {
       cursor,
     }),
   );
+  const items = kinds
+    ? allItems.filter(({ target }) => kinds.includes(target.kind))
+    : allItems;
   const liveTargets = items.filter(({ target }) => target.kind === "live_view");
   const liveViews = new Map<string, TaskDetail>();
   // Bound concurrent reads so one large space doesn't flood task endpoints.

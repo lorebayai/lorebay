@@ -15,6 +15,7 @@ import {
   type FileVersion,
   type SpaceFileSummary,
 } from "../../api/files";
+import type { RecordPinState } from "../../server/record-pin-read";
 import {
   sceneRouteHref,
   type RouteNavigation,
@@ -49,6 +50,7 @@ import FilePanelLoading from "./file-panel-loading";
 import type { readFileView } from "../handlers/file-detail";
 import { useFreshRead } from "./use-fresh-read";
 import { usePhone } from "./use-phone";
+import { useRecordPin, type RecordPinSpace } from "./use-record-pin";
 
 type FileScene = {
   namespace: string;
@@ -179,15 +181,20 @@ export function FileUnavailable({
 export function FileClient({
   path,
   filePath,
+  fileId,
   version,
   ...props
 }: {
   path: string;
   filePath: string;
+  fileId?: string;
   version?: string;
   scene: FileScene;
   webBase: string;
+  namespaceId: string;
   reader: string;
+  space: RecordPinSpace;
+  pin?: RecordPinState;
   readAt: number;
   timeZone: string;
   layout: "page" | "panel";
@@ -203,7 +210,7 @@ export function FileClient({
   url.search = new URLSearchParams({
     namespace: scene.navigation.namespaceId ?? scene.namespace,
     space: scene.spaceId,
-    file: filePath,
+    file: fileId ?? filePath,
     ...(version && { v: version }),
   }).toString();
   const detail = useFreshRead(
@@ -229,15 +236,25 @@ export function FileClient({
       />
     );
   }
+  const matchedPin =
+    fileId && detail.file.id === fileId ? props.pin : undefined;
   return (
-    <FileDetailView {...props} file={detail.file} siblings={detail.siblings} />
+    <FileDetailView
+      {...props}
+      pin={matchedPin}
+      file={detail.file}
+      siblings={detail.siblings}
+    />
   );
 }
 
 function FileDetailView({
   scene,
   webBase,
+  namespaceId,
   reader,
+  space,
+  pin,
   file,
   siblings,
   readAt,
@@ -246,7 +263,10 @@ function FileDetailView({
 }: {
   scene: FileScene;
   webBase: string;
+  namespaceId: string;
   reader: string;
+  space: RecordPinSpace;
+  pin?: RecordPinState;
   file: FileDetail;
   siblings?: readonly SpaceFileSummary[];
   readAt: number;
@@ -258,6 +278,17 @@ function FileDetailView({
   const format = useFormats();
   const router = useRouter();
   const refresh = useAppRefresh();
+  const recordPin = useRecordPin({
+    namespaceId,
+    spaceId: scene.spaceId,
+    space,
+    record: {
+      id: file.id,
+      objectName: file.title,
+      version: file.link ? undefined : file.version,
+    },
+    pin,
+  });
   const { panelOpen, reportActiveFileId } = useSpacePanelKept();
   useEffect(() => {
     if (layout === "panel") reportActiveFileId(file.id);
@@ -317,6 +348,19 @@ function FileDetailView({
     text: file.link ? undefined : file.text,
     hiddenRuns: file.hidden_runs,
     textCut: file.text_cut,
+    pins:
+      !file.link &&
+      recordPin.pin?.pinned &&
+      recordPin.pin.by !== undefined &&
+      recordPin.pin.version !== undefined
+        ? [
+            {
+              version: recordPin.pin.version,
+              place: space.name ?? "",
+              by: recordPin.pin.by,
+            },
+          ]
+        : undefined,
     versions: file.link
       ? [
           {
@@ -414,67 +458,80 @@ function FileDetailView({
   );
 
   return (
-    <FileView
-      namespace={scene.namespace}
-      spaceId={scene.spaceId}
-      spaceSlug={scene.spaceSlug}
-      navigation={scene.navigation}
-      webBase={webBase}
-      phone={phone}
-      panel={inPanel}
-      headingLevel={inPanel && !phone ? 2 : 1}
-      paneHeader={false}
-      hideBack={inPanel}
-      state="ready"
-      address={{ record: file.id, version: file.version }}
-      files={fileRecords}
-      permissions={{}}
-      link={linkCard}
-      mayReportLink={false}
-      showVersions={!file.link}
-      canCompare={false}
-      viewer={reader}
-      allFilesHref={inPanel ? undefined : allFilesHref}
-      tasksHref={inPanel ? undefined : tasksHref}
-      onNavigate={(href) => {
-        if (
-          (inPanel || panelOpen) &&
-          isSameSpacePanelHref(webBase, scene, href)
-        ) {
-          router.replace(href, { scroll: false });
-        } else {
-          router.push(href, { scroll: false });
-        }
-      }}
-      onAddress={(next) => {
-        if (next.record === file.id) {
-          const target = record.versions.find(
-            ({ number }) => number === next.version,
-          )?.href;
-          if (!target || next.version === file.version) return;
+    <>
+      <FileView
+        namespace={scene.namespace}
+        spaceId={scene.spaceId}
+        spaceSlug={scene.spaceSlug}
+        navigation={scene.navigation}
+        webBase={webBase}
+        phone={phone}
+        panel={inPanel}
+        headingLevel={inPanel && !phone ? 2 : 1}
+        paneHeader={false}
+        hideBack={inPanel}
+        state="ready"
+        address={{ record: file.id, version: file.version }}
+        files={fileRecords}
+        permissions={{}}
+        link={linkCard}
+        mayReportLink={false}
+        showVersions={!file.link}
+        canCompare={false}
+        viewer={reader}
+        allFilesHref={inPanel ? undefined : allFilesHref}
+        tasksHref={inPanel ? undefined : tasksHref}
+        pinFor={(target) => {
+          if (!recordPin.controls) return undefined;
+          if (target.kind === "link") {
+            return target.link.id === file.id ? recordPin.controls : undefined;
+          }
+          return target.file.id === file.id &&
+            target.copy.number === file.version
+            ? recordPin.controls
+            : undefined;
+        }}
+        onNavigate={(href) => {
+          if (
+            (inPanel || panelOpen) &&
+            isSameSpacePanelHref(webBase, scene, href)
+          ) {
+            router.replace(href, { scroll: false });
+          } else {
+            router.push(href, { scroll: false });
+          }
+        }}
+        onAddress={(next) => {
+          if (next.record === file.id) {
+            const target = record.versions.find(
+              ({ number }) => number === next.version,
+            )?.href;
+            if (!target || next.version === file.version) return;
+            if (inPanel) router.replace(target, { scroll: false });
+            else window.location.assign(target);
+            return;
+          }
+          const target = hrefById.get(next.record);
+          if (!target) return;
           if (inPanel) router.replace(target, { scroll: false });
           else window.location.assign(target);
-          return;
+        }}
+        onDialog={noop}
+        onRetry={refresh}
+        onBack={() => {
+          router.back();
+        }}
+        onDownload={
+          file.link
+            ? undefined
+            : () => {
+                window.location.assign(downloadHref);
+              }
         }
-        const target = hrefById.get(next.record);
-        if (!target) return;
-        if (inPanel) router.replace(target, { scroll: false });
-        else window.location.assign(target);
-      }}
-      onDialog={noop}
-      onRetry={refresh}
-      onBack={() => {
-        router.back();
-      }}
-      onDownload={
-        file.link
-          ? undefined
-          : () => {
-              window.location.assign(downloadHref);
-            }
-      }
-      onAction={() => refusedAction(t)}
-      onReportLink={() => refusedAction(t)}
-    />
+        onAction={() => refusedAction(t)}
+        onReportLink={() => refusedAction(t)}
+      />
+      {recordPin.toaster}
+    </>
   );
 }

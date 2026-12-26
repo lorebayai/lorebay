@@ -818,6 +818,7 @@ macro_rules! __archived_write_cases {
             DeleteAccount => Unscoped("operates outside a single space"),
             DeleteAgentFile => Allowed(Library("agent_file_stores archive scenario")),
             DeleteComment => Refused(Case("archived_DeleteComment")),
+            DeleteExpiredAccountLinks => Unscoped("operates outside a single space"),
             DeleteExpiredAuthorizationCodes => Unscoped("operates outside a single space"),
             DeleteExpiredConsentHandOffs => Unscoped("operates outside a single space"),
             DeleteExpiredDeviceSignInRequests => Unscoped("operates outside a single space"),

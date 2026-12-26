@@ -1,6 +1,3 @@
-use crate::agent_file_stores::support::FixedClock;
-use crate::space_hold::hold_for_review;
-use crate::task_claims::StepClock;
 use anyhow::Context;
 use std::sync::Arc;
 use std::time::Duration as StdDuration;
@@ -20,6 +17,7 @@ use lorebay_core::{
     read_task_outline, record_pickup_if_needed, record_request_pickup, remove_agent,
     withdraw_person_request,
 };
+use lorebay_http::PageSizes;
 use lorebay_jobs::{
     InProcessLeases, JobLeases, JobRunner, ProcessRole, RunnerSettings, RunningJobs,
 };
@@ -37,6 +35,10 @@ use super::super::helpers::{
     wait_for_events, with_postgres, with_sqlite,
 };
 use super::writes::{member, person, proposal};
+use crate::agent_file_stores::support::FixedClock;
+use crate::request_reads::RequestReadExt;
+use crate::space_hold::hold_for_review;
+use crate::task_claims::StepClock;
 
 #[tokio::test]
 async fn identical_questions_and_request_notifications_report_counts_and_closed() {
@@ -445,7 +447,7 @@ async fn ending_task(fixture: &Fixture) -> anyhow::Result<()> {
         let waiting = list_waiting_requests(
             &fixture.state,
             &fixture.person,
-            PageOptions::new(None, None)?,
+            PageOptions::new(None, None, PageSizes::default())?,
             WaitingRequestFilters::default(),
             None,
         )
@@ -491,9 +493,17 @@ async fn asking(fixture: &Fixture) -> anyhow::Result<()> {
     assert_eq!(waiting.task.state.as_str(), "waiting");
     assert!(waiting.task.state_reason.is_none());
     assert_eq!(waiting.waiting_requests.len(), 1);
-    assert_eq!(waiting.waiting_requests[0].id, asked.request.details.id);
     assert_eq!(
-        waiting.waiting_requests[0].waits_on.as_ref().unwrap().name,
+        waiting.waiting_requests[0].expect_full().id,
+        asked.request.details.id
+    );
+    assert_eq!(
+        waiting.waiting_requests[0]
+            .expect_full()
+            .waits_on
+            .as_ref()
+            .unwrap()
+            .name,
         "bob"
     );
     assert!(
@@ -513,7 +523,7 @@ async fn asking(fixture: &Fixture) -> anyhow::Result<()> {
         waiting
             .waiting_requests
             .iter()
-            .map(|request| request.id.as_str())
+            .map(|request| request.expect_full().id.as_str())
             .collect::<Vec<_>>(),
         [
             asked.request.details.id.as_str(),
@@ -712,7 +722,10 @@ async fn decisions_and_stale(fixture: &Fixture) -> anyhow::Result<()> {
     let first = answer(fixture, &bob, &id, picked.clone()).await?;
     let waiting = fixture.read(&task).await;
     assert_eq!(waiting.task.state.as_str(), "waiting");
-    assert_eq!(waiting.waiting_requests[0].id, approval.request.details.id);
+    assert_eq!(
+        waiting.waiting_requests[0].expect_full().id,
+        approval.request.details.id
+    );
     fixture
         .state
         .run_write(async |write| {
@@ -1148,7 +1161,7 @@ async fn held_picks(fixture: &Fixture) -> anyhow::Result<()> {
     let waiting = list_agent_waiting_requests(
         &fixture.state,
         &fixture.agent,
-        PageOptions::new(None, None)?,
+        PageOptions::new(None, None, PageSizes::default())?,
         WaitingRequestFilters::default(),
     )
     .await?;
@@ -1409,7 +1422,7 @@ async fn expired_waiting_band(
     let waiting = list_waiting_requests(
         &fixture.state,
         holder,
-        PageOptions::new(None, None)?,
+        PageOptions::new(None, None, PageSizes::default())?,
         WaitingRequestFilters::default(),
         Some("UTC"),
     )
@@ -1419,7 +1432,7 @@ async fn expired_waiting_band(
     let agent = list_agent_waiting_requests(
         &fixture.state,
         &fixture.agent,
-        PageOptions::new(None, None)?,
+        PageOptions::new(None, None, PageSizes::default())?,
         WaitingRequestFilters::default(),
     )
     .await?;
@@ -1467,7 +1480,7 @@ async fn expired_request_pages(
         &fixture.state,
         holder,
         SPACE,
-        PageOptions::new(Some(1), None)?,
+        PageOptions::new(Some(1), None, PageSizes::default())?,
         PersonRequestFilters::new(Some(PersonRequestStatus::Pending), None)?,
     )
     .await?;
@@ -1480,7 +1493,7 @@ async fn expired_request_pages(
         &fixture.state,
         holder,
         SPACE,
-        PageOptions::new(Some(1), None)?,
+        PageOptions::new(Some(1), None, PageSizes::default())?,
         filters.clone(),
     )
     .await?;
@@ -1491,7 +1504,11 @@ async fn expired_request_pages(
         &fixture.state,
         holder,
         SPACE,
-        PageOptions::new(Some(1), Some(resolved.next_cursor.unwrap()))?,
+        PageOptions::new(
+            Some(1),
+            Some(resolved.next_cursor.unwrap()),
+            PageSizes::default(),
+        )?,
         filters,
     )
     .await?;
@@ -1875,6 +1892,7 @@ pub(super) async fn change_result(
                 .next(Some(text.to_owned()))
                 .build(),
         )?),
+        goal: None,
     };
     let changed = fixture
         .state
@@ -2374,7 +2392,8 @@ async fn assert_done_task_requests(
             .read
             .waiting_requests
             .iter()
-            .all(|request| !request.blocking && request.id != approval.request.details.id)
+            .all(|request| !request.expect_full().blocking
+                && request.expect_full().id != approval.request.details.id)
     );
     for id in [&q.request.details.id, &linked.request.details.id] {
         let read = read_person_request(&fixture.state, &fixture.person, SPACE, id).await?;
@@ -2410,7 +2429,7 @@ async fn assert_done_task_requests(
     let waiting = list_waiting_requests(
         &fixture.state,
         &fixture.person,
-        PageOptions::new(None, None)?,
+        PageOptions::new(None, None, PageSizes::default())?,
         WaitingRequestFilters::default(),
         None,
     )
@@ -2444,15 +2463,24 @@ async fn task_read_order(fixture: &Fixture) -> anyhow::Result<()> {
     let working = fixture.read(&task).await;
     assert_eq!(working.task.state, lorebay_core::TaskState::Working);
     assert_eq!(working.waiting_requests.len(), 1);
-    assert_eq!(working.waiting_requests[0].id, q.request.details.id);
-    assert!(!working.waiting_requests[0].blocking);
+    assert_eq!(
+        working.waiting_requests[0].expect_full().id,
+        q.request.details.id
+    );
+    assert!(!working.waiting_requests[0].expect_full().blocking);
     let app = approval(fixture, &fixture.agent, &fixture.person, Some(&task)).await?;
     let waiting = fixture.read(&task).await;
     assert_eq!(waiting.task.state, lorebay_core::TaskState::Waiting);
-    assert_eq!(waiting.waiting_requests[0].id, app.request.details.id);
-    assert!(waiting.waiting_requests[0].blocking);
-    assert_eq!(waiting.waiting_requests[1].id, q.request.details.id);
-    assert!(!waiting.waiting_requests[1].blocking);
+    assert_eq!(
+        waiting.waiting_requests[0].expect_full().id,
+        app.request.details.id
+    );
+    assert!(waiting.waiting_requests[0].expect_full().blocking);
+    assert_eq!(
+        waiting.waiting_requests[1].expect_full().id,
+        q.request.details.id
+    );
+    assert!(!waiting.waiting_requests[1].expect_full().blocking);
     Ok(())
 }
 
@@ -2499,6 +2527,7 @@ async fn draft_and_ask_questions(
         title: None,
         state: None,
         result: Some(draft),
+        goal: None,
     };
     fixture
         .state
@@ -2599,7 +2628,7 @@ async fn assert_finished_arrivals(fixture: &Fixture) -> anyhow::Result<()> {
     let inbox = list_waiting_requests(
         &fixture.state,
         &fixture.person,
-        PageOptions::new(None, None)?,
+        PageOptions::new(None, None, PageSizes::default())?,
         WaitingRequestFilters::default(),
         None,
     )

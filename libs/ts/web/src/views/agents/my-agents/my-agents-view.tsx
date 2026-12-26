@@ -1,6 +1,7 @@
 "use client";
 
-import { useFormats } from "@lorebay/ui/format";
+import type { Translate } from "@lorebay/ui/messages";
+import { useFormats, type Formats } from "@lorebay/ui/format";
 import {
   NamedOrderMotion,
   useNamedOrderMotion,
@@ -198,20 +199,32 @@ export interface MyAgentsViewProps {
   setupCardLine?: ReactNode;
 }
 
-function rowMeta(record: AgentRecord): string | undefined {
+function rowMeta(
+  t: Translate,
+  format: Formats,
+  record: AgentRecord,
+): string | undefined {
   const parts: string[] = [];
   if (record.spaces.length) {
     parts.push(
-      record.spaces.map(({ name, role }) => `${name} (${role})`).join(", "),
+      format.list(
+        record.spaces.map(({ name, role }) =>
+          t("web.agents.myAgents.spaceWithRole", {
+            name: `\u2068${name}\u2069`,
+            role,
+          }),
+        ),
+        "comma",
+      ),
     );
   }
   if (record.privateSpaces) {
     parts.push(
-      `${String(record.privateSpaces)} ${record.privateSpaces === 1 ? "private space" : "private spaces"}`,
+      t("web.agents.myAgents.privateSpaces", { count: record.privateSpaces }),
     );
   }
   if (record.connectionLabel) parts.push(record.connectionLabel);
-  return parts.length ? parts.join("\u00a0· ") : undefined;
+  return parts.length ? format.list(parts, "dot") : undefined;
 }
 
 function RosterRow({
@@ -235,12 +248,14 @@ function RosterRow({
   onOpen?: () => void;
   onDetails?: (trigger: HTMLElement) => void;
 }) {
+  const t = useTranslations();
+  const format = useFormats();
   const readOnly = record.connection === "read-only";
   const line =
     readOnly && !directReadOnlyLine
       ? record.line
-        ? `Last read\u00a0· ${record.line}`
-        : "Nothing read yet"
+        ? t("web.agents.myAgents.lastRead", { line: record.line })
+        : t("web.agents.myAgents.nothingReadYet")
       : expandedRequest
         ? (record.task?.title ?? record.line)
         : record.line;
@@ -254,7 +269,7 @@ function RosterRow({
         tone: statusTones[record.status],
       }}
       line={line}
-      meta={rowMeta(record)}
+      meta={rowMeta(t, format, record)}
       sponsor={record.sponsor}
       activity={!readOnly ? record.activity : undefined}
       phone={phone}
@@ -295,6 +310,7 @@ function AgentSetup({
   setupLine?: ReactNode;
   setupCardLine?: ReactNode;
 }) {
+  const t = useTranslations();
   const section = useRef<HTMLElement>(null);
   const createSpace = empty?.createSpaceHref && !offline && (
     <Link
@@ -305,24 +321,31 @@ function AgentSetup({
       }}
     >
       {empty.openSpaces
-        ? `${empty.connect ? "or browse" : "Browse"} ${empty.openSpaces}’s spaces`
-        : join || empty.connect
-          ? "or create a space yourself"
-          : "Create a space"}
+        ? t("web.agents.myAgents.browseSpaces", {
+            hasConnect: empty.connect ? "yes" : "no",
+            name: `\u2068${empty.openSpaces}\u2069`,
+          })
+        : t("web.agents.myAgents.createSpace", {
+            hasAction: join || empty.connect ? "yes" : "no",
+          })}
     </Link>
   );
   const lined = filled(setupLine);
   if (!lined && viewerOnly && hasSpaces)
     return (
       <Card className={styles.setupCard}>
-        <h2>No agents yet</h2>
-        <p>Your agents can only read in {namespace}.</p>
+        <h2>{t("web.agents.myAgents.noAgentsYet")}</h2>
+        <p>
+          {t("web.agents.myAgents.viewerOnlyLine", {
+            namespace: `\u2068${namespace}\u2069`,
+          })}
+        </p>
       </Card>
     );
   return (
     <section
       className={styles.setup}
-      aria-label="Set up your agent"
+      aria-label={t("web.agents.myAgents.setUpAgent")}
       ref={section}
       tabIndex={-1}
     >
@@ -337,9 +360,9 @@ function AgentSetup({
           <SetupCard
             step={join.connected ? "join" : "connect"}
             data={{
-              tool: "your tool",
+              tool: t("web.agents.myAgents.setupYourTool"),
               space: join.target.name,
-              agent: "Your agent",
+              agent: t("web.agents.myAgents.setupYourAgent"),
             }}
             joinPrompt={join.target.prompt}
             loading={join.loading}
@@ -367,9 +390,9 @@ function AgentSetup({
             plain
             step="connect"
             data={{
-              tool: "your tool",
+              tool: t("web.agents.myAgents.setupYourTool"),
               space: setupSpace ?? namespace,
-              agent: "Your agent",
+              agent: t("web.agents.myAgents.setupYourAgent"),
             }}
             setupCardLine={setupCardLine}
           />
@@ -383,10 +406,10 @@ function AgentSetup({
         <Card className={styles.setupCard}>
           <h2>
             {!empty?.openSpaces && (join || empty?.createSpaceHref)
-              ? "Create your first space"
-              : "No agents yet"}
+              ? t("web.agents.myAgents.createFirstSpace")
+              : t("web.agents.myAgents.noAgentsYet")}
           </h2>
-          <p>Your agent can join once you have a space.</p>
+          <p>{t("web.agents.myAgents.firstSpaceLine")}</p>
           <div className={styles.setupActions}>
             {join && (
               <Button
@@ -395,7 +418,7 @@ function AgentSetup({
                 disabled={offline}
                 onClick={onJoin}
               >
-                Set up with your agent
+                {t("web.agents.myAgents.setUpWithAgent")}
               </Button>
             )}
             {createSpace}
@@ -417,6 +440,7 @@ function AgentRequest({
   phone: boolean;
   navigation: RouteNavigation;
 }) {
+  const t = useTranslations();
   if (!phone)
     return (
       <p className={styles.inlineQuestion} dir="auto">
@@ -428,15 +452,22 @@ function AgentRequest({
   return (
     <div className={styles.request}>
       <p className={styles.requestByline}>
-        <strong dir="auto">{record.name}</strong>
-        {record.harness && (
-          <HarnessLogo
-            harness={record.harness}
-            namedBy={record.name}
-            presentation="nested"
-          />
-        )}{" "}
-        asks{"\u00a0"}· {request.age}
+        {t.rich("web.agents.myAgents.agentAsksAge", {
+          name: record.name,
+          age: request.age,
+          v: (chunks) => (
+            <>
+              <strong dir="auto">{chunks}</strong>
+              {record.harness && (
+                <HarnessLogo
+                  harness={record.harness}
+                  namedBy={record.name}
+                  presentation="nested"
+                />
+              )}
+            </>
+          ),
+        })}
       </p>
       {(space || shown) && (
         <p className={styles.requestTarget}>
@@ -458,7 +489,10 @@ function AgentRequest({
       </DialogTitle>
       {request.meanwhile && (
         <p className={styles.meanwhile}>
-          Meanwhile{"\u00a0"}· “<bdi>{request.meanwhile}</bdi>”
+          {t.rich("web.agents.myAgents.meanwhileQuote", {
+            text: request.meanwhile,
+            v: (chunks) => <bdi>{chunks}</bdi>,
+          })}
         </p>
       )}
     </div>
@@ -482,6 +516,7 @@ function RosterDecision({
   onDecision?: MyAgentsViewProps["onDecision"];
   navigation: RouteNavigation;
 }) {
+  const t = useTranslations();
   const region = useRef<HTMLDivElement>(null);
   const request = record.request;
   const onUndo =
@@ -513,9 +548,16 @@ function RosterDecision({
           <OutcomeLine
             className={styles.outcomeLine}
             words={
-              outcome.message ?? `${outcome.verb}\u00a0· ${outcome.answer}`
+              outcome.message ??
+              t("web.agents.myAgents.outcomeDot", {
+                verb: outcome.verb.replaceAll(" ", "_"),
+                fallback: outcome.verb,
+                answer: outcome.answer,
+              })
             }
-            action={onUndo && { label: "Undo", run: onUndo }}
+            action={
+              onUndo && { label: t("web.agents.myAgents.undo"), run: onUndo }
+            }
           />
         </div>
       ) : inline ? (
@@ -534,8 +576,8 @@ function RosterDecision({
             offline || !canAnswer || !onDecision ? (
               <p>
                 {offline
-                  ? "Reconnect to answer."
-                  : "You can read this request."}
+                  ? t("web.agents.myAgents.reconnectToAnswer")
+                  : t("web.agents.myAgents.canReadRequest")}
               </p>
             ) : undefined
           }
@@ -672,10 +714,10 @@ export function MyAgentsView({
         className={styles.workspace}
         data-phone={phone || undefined}
         aria-busy="true"
-        aria-label="Loading My agents"
+        aria-label={t("web.agents.myAgents.loading")}
       >
         <header className={styles.header}>
-          <h1>My agents</h1>
+          <h1>{t("web.agents.myAgents.title")}</h1>
         </header>
         <Delayed className={styles.loading}>
           <Card className={styles.loadingRows}>
@@ -799,27 +841,56 @@ export function MyAgentsView({
     setDetailFocus(undefined);
     onSelection(null);
   };
+  const groupLabel = (key: string) =>
+    t("web.agents.myAgents.statusGroup", {
+      group:
+        key === "Waiting on you"
+          ? "waiting"
+          : key === "Failed or quiet"
+            ? "attention"
+            : key === "Working"
+              ? "working"
+              : "idle",
+    });
+  const statusCountCode = (value: string) =>
+    value === "Waiting on you"
+      ? "waitingGroup"
+      : value === "Failed or quiet"
+        ? "attentionGroup"
+        : value === "Working"
+          ? "working"
+          : value === "Idle"
+            ? "idle"
+            : value;
   const blocks = page
     ? []
     : [
         {
           id: "status",
-          label: "Status",
-          options: groups.map(({ key }) => ({ value: key, label: key })),
+          label: t("web.agents.myAgents.statusFilter"),
+          options: groups.map(({ key }) => ({
+            value: key,
+            label: groupLabel(key),
+          })),
         },
         {
           id: "space",
-          label: "Space",
+          label: t("web.agents.myAgents.spaceFilter"),
           options: [
             ...spaces.map(({ id, name }) => ({ value: id, label: name })),
             ...(records.some(({ spaces }) => !spaces.length)
-              ? [{ value: "unassigned", label: "No space yet" }]
+              ? [
+                  {
+                    value: "unassigned",
+                    label: t("web.agents.myAgents.noSpaceYet"),
+                  },
+                ]
               : []),
           ],
         },
         {
           id: "tool",
-          label: "Tool",
+          label: t("web.agents.myAgents.toolFilter"),
           options: [
             ...new Map(
               records.map((record) => [
@@ -831,12 +902,23 @@ export function MyAgentsView({
         },
         {
           id: "connection",
-          label: "Connection",
+          label: t("web.agents.myAgents.connectionFilter"),
           options: [
-            { value: "live", label: "Connected" },
-            { value: "expired", label: "Needs sign-in" },
+            {
+              value: "live",
+              label: t("web.agents.myAgents.connectionConnected"),
+            },
+            {
+              value: "expired",
+              label: t("web.agents.myAgents.needsSignIn"),
+            },
             ...(records.some((record) => connectionFor(record) === "read-only")
-              ? [{ value: "read-only", label: "Reads only" }]
+              ? [
+                  {
+                    value: "read-only",
+                    label: t("web.agents.myAgents.readsOnly"),
+                  },
+                ]
               : []),
           ],
         },
@@ -947,14 +1029,19 @@ export function MyAgentsView({
                     <IconButton
                       className={styles.rowMenu}
                       icon={Ellipsis}
-                      label={`More actions for ${record.name}`}
+                      label={t("web.agents.myAgents.moreActionsFor", {
+                        name: `\u2068${record.name}\u2069`,
+                      })}
                       disabled={offline}
                     />
                   }
                 />
                 <MenuContent align="end">
                   <MenuItem disabled={offline} onSelect={disconnectAction}>
-                    Disconnect {record.name}…
+                    {t.rich("web.agents.myAgents.disconnectAction", {
+                      name: record.name,
+                      v: (chunks) => <bdi>{chunks}</bdi>,
+                    })}
                   </MenuItem>
                 </MenuContent>
               </Menu>
@@ -1007,7 +1094,7 @@ export function MyAgentsView({
             return rows;
           return [
             <li key={`group:${record.id}`} className={styles.groupHeading}>
-              <h3>{group.key}</h3>
+              <h3>{groupLabel(group.key)}</h3>
             </li>,
             ...rows,
           ];
@@ -1021,7 +1108,7 @@ export function MyAgentsView({
               ? [
                   <li key={`group:${key}`} className={styles.groupHeading}>
                     <h3>
-                      {key}
+                      {groupLabel(key)}
                       <small>{items.length}</small>
                     </h3>
                   </li>,
@@ -1041,8 +1128,8 @@ export function MyAgentsView({
   const searchControl = (
     <SearchField
       data-section-search=""
-      label="Search agents"
-      placeholder="Search agents"
+      label={t("web.agents.myAgents.searchAgents")}
+      placeholder={t("web.agents.myAgents.searchAgents")}
       value={search}
       inputRef={searchInput}
       onValueChange={onSearch}
@@ -1057,8 +1144,8 @@ export function MyAgentsView({
     <SortControl
       value={order}
       options={[
-        { value: "attention", label: "Attention first" },
-        { value: "name", label: "A to Z" },
+        { value: "attention", label: t("web.agents.myAgents.sortAttention") },
+        { value: "name", label: t("web.agents.myAgents.sortName") },
       ]}
       onValueChange={(value) => {
         if (value === "attention" || value === "name") {
@@ -1081,7 +1168,7 @@ export function MyAgentsView({
           matchingAgents(records, draft, search).length,
     labels: {
       results: (count: number) =>
-        `${String(count)} ${count === 1 ? "agent" : "agents"}`,
+        t("web.agents.myAgents.agentCount", { count }),
     },
   };
 
@@ -1136,7 +1223,11 @@ export function MyAgentsView({
       actions={decisionFor(answer)}
     >
       <p className={styles.requestTarget}>
-        {answer.name} asks{"\u00a0"}· {answer.request.age}
+        {t.rich("web.agents.myAgents.agentAsksAge", {
+          name: answer.name,
+          age: answer.request.age,
+          v: (chunks) => <bdi>{chunks}</bdi>,
+        })}
         {shownTarget(answer.request.target) && (
           <>
             {"\u00a0· "}
@@ -1153,7 +1244,10 @@ export function MyAgentsView({
       </p>
       {answer.request.meanwhile && (
         <p className={styles.meanwhile}>
-          Meanwhile{"\u00a0"}· “<bdi>{answer.request.meanwhile}</bdi>”
+          {t.rich("web.agents.myAgents.meanwhileQuote", {
+            text: answer.request.meanwhile,
+            v: (chunks) => <bdi>{chunks}</bdi>,
+          })}
         </p>
       )}
     </AgentPane>
@@ -1169,7 +1263,9 @@ export function MyAgentsView({
           variant="compact"
           action={{
             id: waiting?.request?.id ?? "join",
-            title: waiting?.request?.question ?? "Join from chat",
+            title:
+              waiting?.request?.question ??
+              t("web.agents.myAgents.joinFromChat"),
             actor: waiting && <AgentFace agent={waiting} size="compact" />,
             short: waiting ? (
               <span>
@@ -1183,11 +1279,15 @@ export function MyAgentsView({
                 )}
               </span>
             ) : (
-              "Join from chat"
+              t("web.agents.myAgents.joinFromChat")
             ),
-            heading: waiting ? "Waiting on you" : "Join from chat",
-            subtitle: waiting ? "Waiting on you" : "",
-            openLabel: waiting ? "Review" : "Copy the join prompt",
+            heading: waiting
+              ? t("web.agents.myAgents.waitingOnYou")
+              : t("web.agents.myAgents.joinFromChat"),
+            subtitle: waiting ? t("web.agents.myAgents.waitingOnYou") : "",
+            openLabel: waiting
+              ? t("web.agents.myAgents.review")
+              : t("web.agents.myAgents.copyJoinPrompt"),
             openDirect: () => {
               if (waiting?.request)
                 onSelection({ kind: "request", id: waiting.request.id });
@@ -1203,9 +1303,15 @@ export function MyAgentsView({
   const viewerOnly =
     Boolean(viewerNote) ||
     (spaces.length > 0 &&
-      spaces.every(({ role }) => role.toLowerCase() === "viewer"));
-  const setupSpace = spaces.find(
-    ({ role }) => role.toLowerCase() !== "viewer",
+      spaces.every((space) =>
+        space.roleCode
+          ? space.roleCode === "viewer"
+          : space.role.toLowerCase() === "viewer",
+      ));
+  const setupSpace = spaces.find((space) =>
+    space.roleCode
+      ? space.roleCode !== "viewer"
+      : space.role.toLowerCase() !== "viewer",
   )?.name;
 
   return inFrame(
@@ -1215,22 +1321,20 @@ export function MyAgentsView({
       data-single={!hasAside || undefined}
       data-phone={phone || undefined}
       data-grouped-roster={showGroups || undefined}
-      aria-label="My agents"
+      aria-label={t("web.agents.myAgents.title")}
     >
       <header className={styles.header}>
         <div className={styles.titleLine}>
-          <h1 tabIndex={-1}>My agents</h1>
+          <h1 tabIndex={-1}>{t("web.agents.myAgents.title")}</h1>
           {total > 0 && (
-            <span>
-              {total} {total === 1 ? "agent" : "agents"}
-            </span>
+            <span>{t("web.agents.myAgents.agentCount", { count: total })}</span>
           )}
         </div>
         <div className={styles.headerActions}>
           {showRosterControls && phone && (
             <IconButton
               data-section-search=""
-              label="Search agents"
+              label={t("web.agents.myAgents.searchAgents")}
               icon={Search}
               aria-expanded={showSearch}
               onClick={() => {
@@ -1241,7 +1345,7 @@ export function MyAgentsView({
           )}
           {hasMore && (
             <IconButton
-              label="More agent actions"
+              label={t("web.agents.myAgents.moreAgentActions")}
               icon={Ellipsis}
               aria-expanded={more}
               onClick={() => {
@@ -1270,7 +1374,7 @@ export function MyAgentsView({
                   openJoin(() => trigger);
                 }}
               >
-                Copy the join prompt
+                {t("web.agents.myAgents.copyJoinPrompt")}
               </Button>
             )}
             {onDisconnectAll && (
@@ -1283,7 +1387,10 @@ export function MyAgentsView({
                   onDisconnectAll();
                 }}
               >
-                Disconnect all in {namespace}…
+                {t.rich("web.agents.myAgents.disconnectAllIn", {
+                  namespace,
+                  v: (chunks) => <bdi>{chunks}</bdi>,
+                })}
               </Button>
             )}
           </div>
@@ -1302,8 +1409,11 @@ export function MyAgentsView({
                   followRouteLink(event, href, frame.onNavigate);
                 }}
               >
-                {count} more {count === 1 ? "agent" : "agents"} in{" "}
-                <bdi>{name}</bdi>
+                {t.rich("web.agents.myAgents.moreAgentsIn", {
+                  count,
+                  name,
+                  v: (chunks) => <bdi>{chunks}</bdi>,
+                })}
                 {" "}
                 <span aria-hidden="true">›</span>
               </Link>
@@ -1312,14 +1422,17 @@ export function MyAgentsView({
         })}
         {noAgents && frame.counts.waiting > 0 && inboxHref && (
           <p>
-            {frame.counts.waiting} waiting on you{"\u00a0· "}
+            {t("web.agents.myAgents.waitingCount", {
+              count: frame.counts.waiting,
+            })}
+            {"\u00a0· "}
             <Link
               href={inboxHref}
               onClick={(event) => {
                 followRouteLink(event, inboxHref, frame.onNavigate);
               }}
             >
-              Open
+              {t("web.agents.myAgents.open")}
             </Link>
           </p>
         )}
@@ -1388,7 +1501,7 @@ export function MyAgentsView({
                 {!!statusOptions?.length && (
                   <div
                     className={styles.counts}
-                    aria-label="Agent counts by status"
+                    aria-label={t("web.agents.myAgents.agentCountsByStatus")}
                   >
                     {statusOptions.map(
                       ({ value, label = value, count, filterValues }) => {
@@ -1396,6 +1509,10 @@ export function MyAgentsView({
                           (key) => filters.status?.includes(key) ?? false,
                         );
                         if (count === 0 && !selected) return null;
+                        const statusLabel = t(
+                          "web.agents.myAgents.statusCountLabel",
+                          { status: statusCountCode(value) },
+                        );
                         return (
                           <Button
                             key={value}
@@ -1421,7 +1538,10 @@ export function MyAgentsView({
                             >
                               {count === undefined
                                 ? label
-                                : `${String(count)} ${label.toLocaleLowerCase()}`}
+                                : t("web.agents.myAgents.statusChipCount", {
+                                    count,
+                                    label: statusLabel,
+                                  })}
                             </span>
                           </Button>
                         );
@@ -1434,7 +1554,14 @@ export function MyAgentsView({
             <Tray aria-labelledby={rosterHeading} className={styles.roster}>
               <TrayHeader
                 icon={Bot}
-                heading={<h2 id={rosterHeading}>Agents in {namespace}</h2>}
+                heading={
+                  <h2 id={rosterHeading}>
+                    {t.rich("web.agents.myAgents.agentsIn", {
+                      namespace,
+                      v: (chunks) => <bdi>{chunks}</bdi>,
+                    })}
+                  </h2>
+                }
               />
               <NamedOrderMotion
                 list={orderList}
@@ -1448,10 +1575,12 @@ export function MyAgentsView({
                   {!visible.length ? (
                     <div className={styles.rosterNote}>
                       {page && page.continuation.kind !== "end" ? (
-                        <p role="status">None so far.</p>
+                        <p role="status">
+                          {t("web.agents.myAgents.noneSoFar")}
+                        </p>
                       ) : narrowed ? (
                         <NoListMatches
-                          message="No match"
+                          message={t("web.agents.myAgents.noMatch")}
                           onClear={() => {
                             focusControls();
                             onSearch("");
@@ -1459,7 +1588,9 @@ export function MyAgentsView({
                           }}
                         />
                       ) : (
-                        <p role="status">No current agents</p>
+                        <p role="status">
+                          {t("web.agents.myAgents.noCurrentAgents")}
+                        </p>
                       )}
                     </div>
                   ) : (
@@ -1475,8 +1606,11 @@ export function MyAgentsView({
         {recent.length > 0 && (
           <details className={styles.history} open={historyOpen || undefined}>
             <summary>
-              Disconnected in the last 30 days
-              {!page && `\u00a0· ${String(recent.length)}`}
+              {page
+                ? t("web.agents.myAgents.disconnectedLast30Days")
+                : t("web.agents.myAgents.disconnectedLast30DaysCount", {
+                    count: recent.length,
+                  })}
             </summary>
             <Card className={styles.rosterSheet}>
               <ul className={styles.list}>
@@ -1486,7 +1620,7 @@ export function MyAgentsView({
                       variant="roster"
                       agent={record}
                       line={record.historyLine}
-                      meta={page ? undefined : rowMeta(record)}
+                      meta={page ? undefined : rowMeta(t, format, record)}
                       phone={phone}
                       onOpen={
                         !record.bringBack && canOpenAgent && onOpenHistory
@@ -1502,7 +1636,10 @@ export function MyAgentsView({
                             disabled={offline}
                             onClick={record.bringBack}
                           >
-                            Bring {record.name} back
+                            {t.rich("web.agents.myAgents.bringBack", {
+                              name: record.name,
+                              v: (chunks) => <bdi>{chunks}</bdi>,
+                            })}
                           </Button>
                         )
                       }
@@ -1528,10 +1665,10 @@ export function MyAgentsView({
           className={styles.aside}
           aria-label={
             shown
-              ? "Agent details"
+              ? t("web.agents.myAgents.agentDetails")
               : pane && answer
-                ? "Agent request"
-                : "Join from chat"
+                ? t("web.agents.myAgents.agentRequest")
+                : t("web.agents.myAgents.joinFromChat")
           }
         >
           {pane ?? (joinCard && <JoinCard {...joinCard} primary={!waiting} />)}
@@ -1588,12 +1725,12 @@ export function MyAgentsView({
         toaster={toaster}
         variant={phone ? "phone" : undefined}
         className={styles.toastRegion}
-        aria-label="Agent updates"
+        aria-label={t("web.agents.myAgents.agentUpdates")}
       >
         {() => (
           <Toast>
             <ToastTitle />
-            <ToastClose aria-label="Dismiss" />
+            <ToastClose aria-label={t("web.agents.myAgents.dismiss")} />
             <ToastProgress />
           </Toast>
         )}

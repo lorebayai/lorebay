@@ -88,7 +88,7 @@ pub enum AgentPromptError {
 pub async fn read_agent_transaction<T, E>(
     state: &LibraryState,
     caller: &Caller,
-    prepare: impl AsyncFnOnce(&DatabaseTransaction) -> Result<(T, Uuid, Uuid), E>,
+    prepare: impl AsyncFnOnce(&DatabaseTransaction, bool) -> Result<(T, Uuid, Uuid), E>,
 ) -> Result<(T, AgentDetailFacts), E>
 where
     E: From<AgentListError> + From<CallerError> + From<anyhow::Error>,
@@ -104,7 +104,7 @@ where
 pub async fn read_agent_after_write<T, E>(
     state: &LibraryState,
     caller: &Caller,
-    prepare: impl AsyncFnOnce(&DatabaseTransaction) -> Result<(T, Uuid, Uuid), E>,
+    prepare: impl AsyncFnOnce(&DatabaseTransaction, bool) -> Result<(T, Uuid, Uuid), E>,
 ) -> Result<(T, AgentDetailFacts), E>
 where
     E: From<AgentListError> + From<CallerError> + From<anyhow::Error>,
@@ -146,7 +146,7 @@ where
 async fn load_agent_detail<T, E>(
     (handle, state): (OperationHandle<'_>, &LibraryState),
     caller: &Caller,
-    prepare: impl AsyncFnOnce(&DatabaseTransaction) -> Result<(T, Uuid, Uuid), E>,
+    prepare: impl AsyncFnOnce(&DatabaseTransaction, bool) -> Result<(T, Uuid, Uuid), E>,
 ) -> Result<(T, AgentDetailFacts), E>
 where
     E: From<AgentListError> + From<CallerError> + From<anyhow::Error>,
@@ -158,10 +158,14 @@ where
         .await
         .map_err(AgentListError::from)?;
     let tx = handle.transaction();
+    let sees_open = state
+        .sees_open_spaces(tx, caller)
+        .await
+        .map_err(AgentListError::from)?;
     let now = stored_time(now_ms)
         .map_err(AgentListError::from)?
         .with_timezone(&Utc);
-    let (prepared, agent_id, sponsor_id) = prepare(tx).await?;
+    let (prepared, agent_id, sponsor_id) = prepare(tx, sees_open).await?;
     let request = AgentListFactsRequest {
         agent_ids: vec![agent_id],
         ..Default::default()
@@ -169,8 +173,14 @@ where
     let db_now = super::live_database_now(tx)
         .await
         .map_err(AgentListError::from)?;
-    let list_facts =
-        load_facts_in_tx((handle, state), caller, request, (now, db_now, claim_lease)).await?;
+    let list_facts = load_facts_in_tx(
+        (handle, state),
+        caller,
+        request,
+        (now, db_now, claim_lease),
+        sees_open,
+    )
+    .await?;
     let agent = list_facts
         .agents
         .get(&agent_id)
@@ -350,8 +360,10 @@ async fn build_rename_prompt(
     let space = MemberRepository::builder()
         .connection(tx)
         .build()
-        .latest_agent_space(tenant, sponsor, input.agent_id)
-        .await?;
+        .latest_agent_spaces(tenant, sponsor, input.agent_id, 1)
+        .await?
+        .into_iter()
+        .next();
     let Some(space) = space else {
         return Err(AgentPromptError::Validation {
             field: "agent",

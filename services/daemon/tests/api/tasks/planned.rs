@@ -319,7 +319,17 @@ async fn assert_held_child_cascade_boundary(
             .await
             .is_empty()
     );
-    assert!(arrived(server, pursuer, parent).await.is_empty());
+    let pursuer_told = arrived(server, pursuer, parent).await;
+    assert_eq!(pursuer_told.len(), 1, "{pursuer_told:?}");
+    assert_eq!(pursuer_told[0]["kind"], "upstream_canceled");
+    assert_eq!(pursuer_told[0]["key"], working_child["key"]);
+    assert!(
+        pursuer_told[0]["words"]
+            .as_str()
+            .unwrap()
+            .contains("needs a new plan"),
+        "{pursuer_told:?}"
+    );
 
     let moved = call(
         server,

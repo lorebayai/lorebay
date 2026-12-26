@@ -46,7 +46,7 @@ import { joinTool } from "./join-tools";
 import { TextLines } from "../../views/agents/join-prompt/connect-steps";
 import {
   ConnectMessage,
-  messageWords,
+  showMessageLabel,
   type MessageToolId,
 } from "../../views/agents/join-prompt/connect-message";
 import {
@@ -1162,7 +1162,7 @@ export function SpaceSettingsClient({
                 void showMessage(connectedMessageTool);
               }}
             >
-              {messageWords[connectedMessageTool].showMessage}
+              {showMessageLabel(t, connectedMessageTool)}
             </Button>
           )}
         </>

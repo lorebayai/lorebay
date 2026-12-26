@@ -23,6 +23,7 @@ use lorebay_core::{
     read_person_request_by_id, read_task_by_id, record_agent_call, remove_agent,
     withdraw_host_request, withdraw_person_request,
 };
+use lorebay_http::PageSizes;
 use lorebay_messages::message;
 use sea_orm::sea_query::{Alias, Query};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend, TransactionTrait};
@@ -38,6 +39,7 @@ use super::super::helpers::{
 use super::super::task_claims::StepClock;
 use super::questions::{approval, backdate, change_result, request_events, settlement_job_with};
 use super::writes::{member, person};
+use crate::request_reads::RequestReadExt;
 
 #[derive(Default)]
 pub(super) struct Counts {
@@ -322,7 +324,7 @@ async fn refuses_ask(fixture: &Fixture) -> anyhow::Result<()> {
             &state,
             &fixture.person,
             SPACE,
-            PageOptions::new(None, None)?,
+            PageOptions::new(None, None, PageSizes::default())?,
             PersonRequestFilters::new(None, None)?
         )
         .await?
@@ -572,7 +574,7 @@ async fn assert_resolved_agent_target_filtering(
             .await
         })
         .await?;
-    let (_, facts) = load_agent_list_facts(state, &fixture.person, async |_| {
+    let (_, facts) = load_agent_list_facts(state, &fixture.person, async |_, _| {
         Ok::<_, lorebay_core::AgentListError>((
             (),
             AgentListFactsRequest::builder()
@@ -817,7 +819,7 @@ async fn settles(fixture: &Fixture) -> anyhow::Result<()> {
     let waiting = list_waiting_requests(
         &state,
         &caller,
-        PageOptions::new(None, None)?,
+        PageOptions::new(None, None, PageSizes::default())?,
         WaitingRequestFilters::default(),
         None,
     )
@@ -950,12 +952,16 @@ async fn waiting_task_order(
     let read = read_task_by_id(state, caller, task.task_id.expose(), None).await?;
     assert_eq!(read.task.state, TaskState::Waiting);
     assert!(read.task.claim.is_none());
-    assert!(read.waiting_requests.iter().any(|request| request.id == id));
+    assert!(
+        read.waiting_requests
+            .iter()
+            .any(|request| request.expect_full().id == id)
+    );
     let waiting = list_task_groups(
         state,
         caller,
         SPACE,
-        PageOptions::new(None, None)?,
+        PageOptions::new(None, None, PageSizes::default())?,
         TaskGroupQuery {
             filters: filters(None),
             group: Some(TaskGroup::WaitingOnPeople),
@@ -1238,7 +1244,7 @@ async fn shows_details(fixture: &Fixture) -> anyhow::Result<()> {
     assert_eq!(shown(&state, &fixture.person, &id).await?, (2, false));
     assert_eq!(shown(&state, &fixture.agent, &id).await?, (1, false));
     assert_eq!(shown(&state, &carol, &id).await?, (0, false));
-    let page = PageOptions::new(None, None)?;
+    let page = PageOptions::new(None, None, PageSizes::default())?;
     let filters = WaitingRequestFilters::default();
     let listed = list_waiting_requests(&state, &bob, page, filters, None).await?;
     assert_eq!(rows_and_sentence(&listed.items[0])?, (0, false));

@@ -1761,7 +1761,7 @@ async fn assert_proposal_text_successes(server: &Server, owner: &Value) {
 }
 
 mod actions;
-mod arrivals;
+pub(crate) mod arrivals;
 async fn assert_proposal_rationale_refusals(server: &Server, owner: &Value, agent: &Value) {
     for value in [
         None,

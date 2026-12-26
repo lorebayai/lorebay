@@ -241,11 +241,19 @@
     "pinned": "Pinned \u2068{title}\u2069",
     "regionLabel": "Pin notifications"
   },
+  "recordPin": {
+    "pinned": "Pinned \u2068{name}\u2069 to \u2068{space}\u2069",
+    "unpinned": "Unpinned \u2068{name}\u2069 from \u2068{space}\u2069",
+    "updateFailed": "Couldn’t update this pin. Try again."
+  },
   "settingsFrame": {
     "org": "Org"
   },
   "agentPanel": {
     "title": "Agent",
     "close": "Close agent"
+  },
+  "agentPanelError": {
+    "title": "This agent didn’t load"
   }
 }
