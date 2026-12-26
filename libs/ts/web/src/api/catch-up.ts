@@ -78,6 +78,11 @@ const feedLine = z.object({
   records: z.array(feedRecord),
   counts: z.record(z.string(), count),
   changes: z.array(uuid),
+  request: z.object({ kind: z.string(), blocking: z.boolean() }).optional(),
+  result: z
+    .object({ headline: z.string().nullable(), removed: z.boolean() })
+    .optional(),
+  label_count: count.optional(),
   get folded(): z.ZodArray<typeof feedLine> {
     return z.array(feedLine);
   },
@@ -101,6 +106,21 @@ const feedCard = z.object({
 });
 
 export type FeedCard = z.output<typeof feedCard>;
+
+const requestChips = new Map([
+  ["question", "Question"],
+  ["approval", "Approval"],
+  ["proposal", "Review"],
+  ["result", "Review"],
+  ["achievement", "Goal decision"],
+] as const);
+
+export function feedRequestKind(request: FeedCard["lines"][number]["request"]) {
+  if (!request) return undefined;
+  for (const [kind, chip] of requestChips) {
+    if (kind === request.kind) return chip;
+  }
+}
 
 export const listFeed = endpoint({
   method: "GET",

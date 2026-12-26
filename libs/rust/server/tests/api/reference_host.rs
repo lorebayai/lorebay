@@ -958,18 +958,7 @@ async fn frozen_space(server: &RunningServer, owner: &PersonHandle, org: &OrgHan
     let entry_key = knowledge_before_freezing(server, owner, &space_path).await?;
     let (task_key, agent) = result_before_freezing(server, owner, org, &space_path, &space).await?;
     let before = read(server, &space_path, &owner.browser).await?;
-    let prompt = read(
-        server,
-        &format!("{space_path}/join-prompt?tool=claude-app"),
-        &owner.browser,
-    )
-    .await?;
-    let connect = text(&prompt, "connect_step")?;
-    ensure!(
-        connect.contains("Claude connects from its vendor's network."),
-        "{prompt}"
-    );
-    ensure!(connect.contains("public HTTPS"), "{prompt}");
+    assert_join_notes(server, owner, org, &space_path).await?;
 
     let response = server
         .request(Method::PATCH, &space_path, Some(&owner.browser))
@@ -1003,6 +992,34 @@ async fn frozen_space(server: &RunningServer, owner: &PersonHandle, org: &OrgHan
         problem(response, StatusCode::FORBIDDEN, "ref.space_frozen").await?;
     }
 
+    Ok(())
+}
+
+async fn assert_join_notes(
+    server: &RunningServer,
+    owner: &PersonHandle,
+    org: &OrgHandle,
+    space_path: &str,
+) -> Result<()> {
+    let cli = server
+        .host
+        .mint_token(owner, org, AuthKind::CliDevice)
+        .await?;
+    for path in [
+        format!("/v1/namespaces/{}", org.slug),
+        space_path.to_owned(),
+    ] {
+        let path = format!("{path}/join-prompt?tool=claude-app&connect_step=true");
+        let prompt = read(server, &path, &owner.browser).await?;
+        let note = text(&prompt, "connect_note")?;
+        ensure!(note.contains("Claude connects from its vendor's network."));
+        ensure!(note.contains("public HTTPS"));
+        let step = text(&prompt, "connect_step")?;
+        ensure!(step.ends_with(&format!("\n\n{note}")));
+        let cli_prompt = read(server, &path, &cli).await?;
+        ensure!(cli_prompt.get("connect_note").is_none());
+        ensure!(text(&cli_prompt, "connect_step")? == step);
+    }
     Ok(())
 }
 

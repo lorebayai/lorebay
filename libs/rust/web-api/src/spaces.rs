@@ -508,6 +508,11 @@ pub(crate) struct JoinPromptResponse {
     /// The message to paste into Claude Code, Codex or Antigravity; null for every other tool.
     connect_message: Option<String>,
     connect_step: Option<String>,
+    /// The server's connection note, when available for the web session.
+    #[builder(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    connect_note: Option<String>,
     connected_tool: Option<String>,
     /// The tool the person last named here.
     last_named_tool: Option<String>,
@@ -533,6 +538,7 @@ impl From<lorebay_core::SpaceJoinPrompt> for JoinPromptResponse {
             prompt: prompt.prompt,
             connect_message: prompt.connect_message,
             connect_step: prompt.connect_step,
+            connect_note: prompt.connect_note,
             connected_tool: prompt.connected_tool,
             last_named_tool: prompt.last_named_tool,
             connected_tools: None,
@@ -607,6 +613,11 @@ pub(crate) struct AccountJoinPromptResponse {
     /// The same as a message for Claude Code, Codex or Antigravity; null for every other tool.
     connect_message: Option<String>,
     connect_step: Option<String>,
+    /// The server's connection note, when available for the web session.
+    #[builder(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    connect_note: Option<String>,
     connected_tool: Option<String>,
     /// The tool the person last named here.
     last_named_tool: Option<String>,
@@ -632,6 +643,7 @@ impl From<lorebay_core::AccountJoinPrompt> for AccountJoinPromptResponse {
             prompt: prompt.prompt,
             connect_message: prompt.connect_message,
             connect_step: prompt.connect_step,
+            connect_note: prompt.connect_note,
             connected_tool: prompt.connected_tool,
             last_named_tool: prompt.last_named_tool,
             connected_tools: None,

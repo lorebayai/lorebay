@@ -72,11 +72,7 @@ function taskRequestParts(t: Translate, item: Activity, actor: string) {
     actor,
     text,
   });
-  const answer = verdict
-    ? verdict.reason
-    : text.trim().toLowerCase() === verb.toLowerCase()
-      ? undefined
-      : text;
+  const answer = verdict ? verdict.reason : text;
   const decision =
     verdict?.decision ??
     (actor

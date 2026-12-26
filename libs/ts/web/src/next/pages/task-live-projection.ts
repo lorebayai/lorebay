@@ -76,8 +76,7 @@ export function decided({ kind, resolution, decided_by }: OutlineRequest) {
   return {
     mark,
     by: resolution?.by?.name ?? decided_by,
-    // An approval's outcome only repeats its verb, so the action names it.
-    answer: resolution?.outcome === mark ? undefined : resolution?.outcome,
+    answer: resolution?.outcome_bare ? undefined : resolution?.outcome,
   };
 }
 
