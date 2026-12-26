@@ -36,7 +36,7 @@ use crate::entity::{
     space_task_result_open_note, space_task_verified_item,
 };
 use crate::repository::{
-    CheckpointRepository, PersonRequestRepository, RequestRelayRepository,
+    CheckpointRepository, PersonRequestRepository, RESULT_BATCH, RequestRelayRepository,
     TaskResultDecisionRepository, TaskResultDeliverableRepository, TaskResultOpenNoteRepository,
     TaskResultRepository, TaskVerdictRepository, TaskVerifiedItemRepository,
     TaskVerifiedOutcomeRepository,
@@ -112,12 +112,8 @@ pub(super) async fn filter_task_files<'a>(
             ResultDeliverable::File(file) => Some(file.file.id.clone()),
             ResultDeliverable::Tombstone(_) => None,
         }));
-        ids.extend(
-            result
-                .open
-                .iter()
-                .filter_map(|note| note.passage.as_ref().map(|passage| passage.file.id.clone())),
-        );
+        let passages = result.open.iter().filter_map(|note| note.passage.as_ref());
+        ids.extend(passages.map(|passage| passage.file.id.clone()));
     }
     if ids.is_empty() {
         return Ok(());
@@ -137,9 +133,11 @@ pub(super) async fn filter_task_files<'a>(
                 .build()
         })
         .collect::<Vec<_>>();
-    let answers = state
-        .allow_caller_policy_batch(handle.transaction(), &calls)
-        .await?;
+    let tx = handle.transaction();
+    let mut answers = Vec::with_capacity(calls.len());
+    for batch in calls.chunks(RESULT_BATCH) {
+        answers.extend(state.allow_caller_policy_batch(tx, batch).await?);
+    }
     let space_allowed = matches!(answers.first(), Some(Allowance::Allowed));
     let allowed = ids
         .into_iter()
