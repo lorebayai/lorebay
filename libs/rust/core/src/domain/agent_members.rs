@@ -224,7 +224,7 @@ pub struct SpaceJoinPrompt {
     /// The message a person pastes into Claude Code, Codex or Antigravity to connect, sign in and join.
     pub connect_message: Option<String>,
     pub connect_step: Option<String>,
-    #[builder(default)]
+    #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub connect_note: Option<String>,
     pub connected_tool: Option<String>,

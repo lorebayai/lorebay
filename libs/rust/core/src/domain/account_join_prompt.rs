@@ -22,7 +22,7 @@ pub struct AccountJoinPrompt {
     /// The same for Claude Code, Codex and Antigravity, from before they are connected.
     pub connect_message: Option<String>,
     pub connect_step: Option<String>,
-    #[builder(default)]
+    #[builder(default = None)]
     pub connect_note: Option<String>,
     pub connected_tool: Option<String>,
     /// The tool the person last named here.

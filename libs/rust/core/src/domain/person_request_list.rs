@@ -230,17 +230,17 @@ pub struct RequestResolution {
     pub decision: String,
     pub outcome: String,
     /// The outcome only names the decision.
-    #[builder(default)]
+    #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub outcome_bare: Option<bool>,
     /// The outcome already says who took the decision back.
-    #[builder(default)]
+    #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub outcome_names_take_back: Option<bool>,
     /// The visible detail that follows a result decline in the receipt.
-    #[builder(default)]
+    #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub result_decline_detail: Option<String>,

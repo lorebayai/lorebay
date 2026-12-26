@@ -509,7 +509,7 @@ pub(crate) struct JoinPromptResponse {
     connect_message: Option<String>,
     connect_step: Option<String>,
     /// The server's connection note, when available for the web session.
-    #[builder(default)]
+    #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     connect_note: Option<String>,
@@ -614,7 +614,7 @@ pub(crate) struct AccountJoinPromptResponse {
     connect_message: Option<String>,
     connect_step: Option<String>,
     /// The server's connection note, when available for the web session.
-    #[builder(default)]
+    #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     connect_note: Option<String>,

@@ -1,3 +1,4 @@
+import type { RequestKind } from "@lorebay/ui/request-chip";
 import { z } from "zod";
 
 import { liveSlug } from "../live/scope";
@@ -107,19 +108,16 @@ const feedCard = z.object({
 
 export type FeedCard = z.output<typeof feedCard>;
 
-const requestChips = new Map([
+const requestChips: ReadonlyMap<string, RequestKind> = new Map([
   ["question", "Question"],
   ["approval", "Approval"],
   ["proposal", "Review"],
   ["result", "Review"],
   ["achievement", "Goal decision"],
-] as const);
+]);
 
 export function feedRequestKind(request: FeedCard["lines"][number]["request"]) {
-  if (!request) return undefined;
-  for (const [kind, chip] of requestChips) {
-    if (kind === request.kind) return chip;
-  }
+  return request && requestChips.get(request.kind);
 }
 
 export const listFeed = endpoint({
