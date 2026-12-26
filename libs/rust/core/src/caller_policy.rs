@@ -74,6 +74,17 @@ pub trait CallerPolicy: Send + Sync {
     ) -> BoxFuture<'a, Result<bool>> {
         ready(Ok(true)).boxed()
     }
+
+    /// Whether this removal, leaving included, needs a fresh sign-in; default none.
+    /// Asked after the other caller checks, on the removal's transaction, with no extra locks or writes.
+    fn removal_needs_fresh_sign_in<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        _caller: &'a Caller,
+        _person_id: &'a str,
+    ) -> BoxFuture<'a, Result<bool>> {
+        ready(Ok(false)).boxed()
+    }
 }
 
 /// A person's account read or write, with no org or space scope.
