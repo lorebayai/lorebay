@@ -87,13 +87,14 @@ export function ProfilePhotoEditor({
     [t],
   );
   const [selected, setSelected] = useState<FileInputImage | null>(
-    photo
-      ? {
-          src: photo,
-          name: t("web.account.profile.photo.profilePhoto"),
-          size: 0,
-        }
-      : null,
+    photo ? { src: photo, name: "", size: 0 } : null,
+  );
+  const displayedSelected = useMemo(
+    () =>
+      selected && selected.name === ""
+        ? { ...selected, name: t("web.account.profile.photo.profilePhoto") }
+        : selected,
+    [selected, t],
   );
   const [crop, setCrop] = useState<{ src: string; objectUrl: boolean }>();
   const [cropFrame, setCropFrame] = useState<ImageCropperFrame>();
@@ -175,7 +176,7 @@ export function ProfilePhotoEditor({
               label={name}
               labels={photoLabels}
               fallbackAppearance="filled"
-              value={selected}
+              value={displayedSelected}
               disabled={saving}
               size={compact ? "phone" : "desktop"}
               error={message}
