@@ -10,8 +10,8 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::super::helpers::{
-    TestDatabase, auth_json, auth_request_with_headers, create_browser_session, response_json,
-    token, with_database,
+    TestDatabase, auth_json, auth_request_with_headers, create_browser_session, new_key,
+    response_json, token, with_database,
 };
 use super::driver::IdentityDriver;
 
@@ -146,7 +146,7 @@ async fn change_profile_hands_email_to_store_when_store_offers_email_change() ->
             .as_str()
             .context("id")?
             .to_owned();
-        let key1 = IdempotencyKey::mint();
+        let key1 = new_key();
         let first = response_json(
             patch_email(&driver, bearer.expose(), json!({"email": " First@EXAMPLE.com "}), key1).await?,
             StatusCode::OK,
@@ -174,7 +174,7 @@ async fn change_profile_hands_email_to_store_when_store_offers_email_change() ->
         assert_eq!(replay1["email_change"], first["email_change"]);
         assert_eq!(driver.recording_store().email_changes().len(), 1);
         let second = response_json(
-            patch_email(&driver, bearer.expose(), json!({"email": "second@example.com"}), IdempotencyKey::mint()).await?,
+            patch_email(&driver, bearer.expose(), json!({"email": "second@example.com"}), new_key()).await?,
             StatusCode::OK,
         )
         .await?;
@@ -210,7 +210,7 @@ async fn change_profile_returns_validation_failed_when_email_comes_with_other_fi
             ),
         ] {
             let refused = response_json(
-                patch_email(&driver, bearer.expose(), body, IdempotencyKey::mint()).await?,
+                patch_email(&driver, bearer.expose(), body, new_key()).await?,
                 StatusCode::UNPROCESSABLE_ENTITY,
             )
             .await?;
@@ -237,7 +237,7 @@ async fn change_profile_returns_email_unavailable_when_another_account_holds_it(
                 &driver,
                 bearer.expose(),
                 json!({"email": "bob@example.com"}),
-                IdempotencyKey::mint(),
+                new_key(),
             )
             .await?,
             StatusCode::CONFLICT,
@@ -269,7 +269,7 @@ async fn change_profile_returns_provider_sign_in_required_when_store_asks() -> R
                 &driver,
                 bearer.expose(),
                 json!({"email": "new@example.com"}),
-                IdempotencyKey::mint(),
+                new_key(),
             )
             .await?,
             StatusCode::FORBIDDEN,
@@ -304,7 +304,7 @@ async fn change_profile_keeps_address_until_store_reports_both_confirmations() -
                 &driver,
                 bearer.expose(),
                 json!({"email": "new@example.com"}),
-                IdempotencyKey::mint(),
+                new_key(),
             )
             .await?,
             StatusCode::OK,
@@ -340,7 +340,7 @@ async fn change_profile_returns_feature_unsupported_when_store_offers_no_email_c
                 &driver,
                 token(&session)?,
                 json!({"email": "new@example.com"}),
-                IdempotencyKey::mint(),
+                new_key(),
             )
             .await?,
             StatusCode::NOT_IMPLEMENTED,
@@ -363,7 +363,7 @@ async fn change_profile_returns_browser_only_when_cli_sign_in_changes_hosted_ema
                 &driver,
                 &cli,
                 json!({"email": "new@example.com"}),
-                IdempotencyKey::mint(),
+                new_key(),
             )
             .await?,
             StatusCode::FORBIDDEN,
@@ -388,7 +388,7 @@ async fn change_profile_accepts_cli_sign_in_when_email_change_is_run() -> Result
         let (browser, _, _) = sign_in_hosted(&driver, "alice").await?;
         let cli = cli_bearer(&driver, browser.expose()).await?;
         let changed = response_json(
-            patch_email(&driver, &cli, json!({"email": "new@example.com"}), IdempotencyKey::mint()).await?,
+            patch_email(&driver, &cli, json!({"email": "new@example.com"}), new_key()).await?,
             StatusCode::OK,
         )
         .await?;
@@ -412,7 +412,7 @@ async fn change_profile_returns_in_progress_until_store_settles() -> Result<()> 
         driver
             .provider_request("refuse_next", json!({"subject": subject, "refusal": "lost_answer"}))
             .await?;
-        let key = IdempotencyKey::mint();
+        let key = new_key();
         let first = patch_email(&driver, bearer.expose(), json!({"email": "new@example.com"}), key).await?;
         assert_eq!(first.headers()["retry-after"], "1");
         let refused = response_json(first, StatusCode::SERVICE_UNAVAILABLE).await?;
@@ -441,7 +441,7 @@ async fn change_profile_returns_in_progress_when_another_change_is_running() -> 
             &driver,
             bearer.expose(),
             json!({"email": "one@example.com"}),
-            IdempotencyKey::mint(),
+            new_key(),
         );
         let second = async {
             entered.await?;
@@ -449,7 +449,7 @@ async fn change_profile_returns_in_progress_when_another_change_is_running() -> 
                 &driver,
                 bearer.expose(),
                 json!({"email": "two@example.com"}),
-                IdempotencyKey::mint(),
+                new_key(),
             )
             .await?;
             assert_eq!(resp.headers()["retry-after"], "1");
@@ -474,7 +474,7 @@ async fn change_profile_expires_pending_email_change_after_24_hours() -> Result<
     with_database(async |db| {
         let driver = hosted_driver(db).await?;
         let (bearer, _, _) = sign_in_hosted(&driver, "alice").await?;
-        let key = IdempotencyKey::mint();
+        let key = new_key();
         let first = response_json(
             patch_email(
                 &driver,
@@ -537,7 +537,7 @@ async fn change_profile_returns_in_progress_when_call_loses_its_claim() -> Resul
             &driver,
             bearer.expose(),
             json!({"email": "one@example.com"}),
-            IdempotencyKey::mint(),
+            new_key(),
         );
         let second = async {
             entered.await?;
@@ -547,7 +547,7 @@ async fn change_profile_returns_in_progress_when_call_loses_its_claim() -> Resul
                     &driver,
                     bearer.expose(),
                     json!({"email": "two@example.com"}),
-                    IdempotencyKey::mint(),
+                    new_key(),
                 )
                 .await?,
                 StatusCode::OK,
@@ -588,7 +588,7 @@ async fn change_profile_skips_waiting_row_when_retry_follows_confirmation() -> R
                 json!({"subject": subject, "refusal": "lost_answer"}),
             )
             .await?;
-        let key = IdempotencyKey::mint();
+        let key = new_key();
         let first = patch_email(
             &driver,
             bearer.expose(),
@@ -640,8 +640,7 @@ async fn change_account_email_clears_waiting_change_when_store_time_is_not_later
         let behind = requested - Duration::from_secs(1);
         let ask = async |address: &str| {
             let body = json!({"email": address});
-            let answer =
-                patch_email(&driver, bearer.expose(), body, IdempotencyKey::mint()).await?;
+            let answer = patch_email(&driver, bearer.expose(), body, new_key()).await?;
             response_json(answer, StatusCode::OK).await
         };
         ask("one@example.com").await?;

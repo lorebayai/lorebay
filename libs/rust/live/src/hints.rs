@@ -22,13 +22,11 @@ use uuid::Uuid;
 pub const LIVE_HINTS_CONSUMER: &str = "live_hints";
 pub const LIVE_HINTS_HANDLER_VERSION: i32 = 3;
 pub const LIVE_HINTS_LEASE: LeaseKey = LeaseKey::new(5);
-/// A holder further behind than this skips to the head and resyncs every stream.
-pub const LIVE_HINTS_SKIP_AFTER: Duration = Duration::from_secs(1);
-
 /// Hints the pages that read Core: each event's space, live view, tenant or account scope, by the object's kind.
 pub struct LiveHintConsumer {
     bus: Arc<dyn LiveBus>,
     kinds: BTreeMap<String, Vec<i16>>,
+    reload_after: Duration,
 }
 
 impl fmt::Debug for LiveHintConsumer {
@@ -41,8 +39,17 @@ impl fmt::Debug for LiveHintConsumer {
 
 impl LiveHintConsumer {
     /// `kinds` maps each event kind to the schema versions it reads during ordinary apply.
-    pub fn new(bus: Arc<dyn LiveBus>, kinds: BTreeMap<String, Vec<i16>>) -> Self {
-        Self { bus, kinds }
+    /// A holder further behind than `reload_after` skips to the head and resyncs every stream.
+    pub fn new(
+        bus: Arc<dyn LiveBus>,
+        kinds: BTreeMap<String, Vec<i16>>,
+        reload_after: Duration,
+    ) -> Self {
+        Self {
+            bus,
+            kinds,
+            reload_after,
+        }
     }
 }
 
@@ -152,7 +159,7 @@ impl LogHandler for LiveHintConsumer {
     }
 
     fn skip_after(&self) -> Option<Duration> {
-        Some(LIVE_HINTS_SKIP_AFTER)
+        Some(self.reload_after)
     }
 
     fn skipped<'a>(

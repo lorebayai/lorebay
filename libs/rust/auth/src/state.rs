@@ -9,6 +9,7 @@ use lorebay_storage::{BlobStore, ErasureRegistry};
 use lorebay_types::{Bases, Clock, Parts, retention_cutoff_millis};
 use typed_builder::TypedBuilder;
 
+use crate::config::DEFAULT_ENDED_SIGN_INS;
 use crate::{
     AccountStore, BotCheck, ClientDocumentSource, Config, Identity, NoBotCheck, Settings,
     SignInMethod, SignUpPolicy, TokenVerifier, default_client_document_source,
@@ -43,14 +44,12 @@ pub enum PeopleSource {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ConfirmLinkEmail(pub bool);
 
-pub(crate) const DEFAULT_SIGN_IN_RETENTION: Duration = Duration::from_secs(30 * 86_400);
-
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct AgentSignInTimers {
     pub unused: Duration,
     pub disconnect: Duration,
-    #[builder(default = DEFAULT_SIGN_IN_RETENTION)]
+    #[builder(default = DEFAULT_ENDED_SIGN_INS)]
     pub retention: Duration,
 }
 

@@ -9,7 +9,10 @@ use tracing::error;
 use typed_builder::TypedBuilder;
 use url::Url;
 
-use crate::{Config, EmailSettings, Notifier, RecipientDirectory, TypeRegistry, UnsubscribeKeys};
+use crate::{
+    Config, EmailSettings, NotificationHistory, Notifier, RecipientDirectory, TypeRegistry,
+    UnsubscribeKeys,
+};
 
 /// What the Inbox, notification settings, and unsubscribe routes share.
 #[derive(Clone, TypedBuilder)]
@@ -18,6 +21,8 @@ pub struct NotificationsState {
     pub bus: Arc<dyn LiveBus>,
     pub clock: Arc<dyn Clock>,
     pub database: Database,
+    #[builder(default = NotificationHistory::default())]
+    pub history: NotificationHistory,
     pub directory: Arc<dyn RecipientDirectory>,
     #[builder(default = EmailSettings::default())]
     pub emails: EmailSettings,
@@ -64,6 +69,11 @@ pub fn state(parts: &Parts) -> Result<NotificationsState> {
         .bus(parts.get::<Arc<dyn LiveBus>>().context("missing LiveBus")?)
         .clock(parts.get::<Arc<dyn Clock>>().context("missing Clock")?)
         .database(parts.get::<Database>().context("missing Database")?)
+        .history(
+            parts
+                .get::<NotificationHistory>()
+                .context("missing NotificationHistory")?,
+        )
         .directory(
             parts
                 .get::<Arc<dyn RecipientDirectory>>()

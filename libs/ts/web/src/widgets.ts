@@ -52,6 +52,7 @@ export interface HomeWidgetDefinition {
 }
 
 export const overviewSourceNames = [
+  "goals",
   "waiting",
   "tasks",
   "members",
@@ -78,6 +79,12 @@ const everySize = ["s", "m", "l"] as const;
 export const overviewWidgets: Readonly<
   Record<string, OverviewWidgetDefinition>
 > = {
+  goals: {
+    view: "goals",
+    surface: "space_pages",
+    sources: ["goals"],
+    sizes: everySize,
+  },
   waiting_on_people: {
     view: "waiting",
     surface: "space_pages",

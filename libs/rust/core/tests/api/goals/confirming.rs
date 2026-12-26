@@ -14,7 +14,8 @@ use lorebay_core::{
     write_once,
 };
 use lorebay_http::{
-    IdempotencyCaller, IdempotencyKey, KeyedWrite, RecordedOutcome, RequestDigest, RouteCall,
+    DEFAULT_WRITE_REPLAY, IdempotencyCaller, IdempotencyKey, KeyedWrite, RecordedOutcome,
+    RequestDigest, RouteCall,
 };
 use lorebay_messages::Message;
 use serde_json::{Value, json};
@@ -759,7 +760,7 @@ fn decision_key(agent: &Caller, route: &str, goal_id: &str, body: Value) -> Keye
         .build();
     KeyedWrite::builder()
         .caller(IdempotencyCaller::Agent(agent.agent_id().unwrap()))
-        .key(IdempotencyKey::parse(&Uuid::now_v7().to_string()).unwrap())
+        .key(IdempotencyKey::parse(&Uuid::now_v7().to_string(), DEFAULT_WRITE_REPLAY).unwrap())
         .digest(RequestDigest::of(&call, &body).unwrap())
         .call(call)
         .received_at(SystemTime::now())
