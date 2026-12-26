@@ -486,6 +486,7 @@ fn web_api_routes(state: &AppState, listener: Listener) -> Router<AppState> {
         .merge(document_routes(state, listener))
         .merge(gate_feed(lorebay_web_api::feed_routes(), state))
         .merge(cli_step_routes(state))
+        .merge(server_account_routes(state))
         .merge(search_routes(state))
         .merge(gate(
             lorebay_web_api::figure_routes(),
@@ -607,6 +608,15 @@ fn cli_step_routes(state: &AppState) -> Router<AppState> {
         lorebay_auth::cli_step_routes(),
         state,
         Surface("cli_sign_in"),
+        Some(WEB_API_SURFACE),
+    )
+}
+
+fn server_account_routes(state: &AppState) -> Router<AppState> {
+    gate(
+        lorebay_auth::server_account_routes(),
+        state,
+        Surface("server_settings"),
         Some(WEB_API_SURFACE),
     )
 }

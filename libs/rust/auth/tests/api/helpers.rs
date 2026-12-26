@@ -1732,6 +1732,7 @@ pub(super) fn auth_router(state: &AuthState) -> Router {
             )
             .merge(cli_sign_in_routes())
             .merge(lorebay_auth::cli_step_routes())
+            .merge(lorebay_auth::server_account_routes())
             .merge(profile_routes())
             .merge(lorebay_auth::appearance_routes())
             .merge(
