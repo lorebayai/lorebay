@@ -812,7 +812,7 @@ async fn assert_agent_waiting_cursor_after_rename(fixture: &Fixture) -> anyhow::
         Ok(list_agent_waiting_requests(
             &fixture.state,
             &fixture.agent,
-            PageOptions::new(Some(1), cursor)?,
+            PageOptions::new(Some(1), cursor, PageSizes::default())?,
             WaitingRequestFilters {
                 space: Some(space.to_owned()),
                 ..WaitingRequestFilters::default()
@@ -862,7 +862,7 @@ async fn assert_noncanonical_agent_waiting_space(fixture: &Fixture) -> anyhow::R
         Ok(list_agent_waiting_requests(
             &fixture.state,
             &fixture.agent,
-            PageOptions::new(None, None)?,
+            PageOptions::new(None, None, PageSizes::default())?,
             WaitingRequestFilters {
                 space: Some(space),
                 ..Default::default()
@@ -891,7 +891,7 @@ async fn assert_noncanonical_waiting_space(fixture: &Fixture) -> anyhow::Result<
     let response = list_waiting_requests(
         &fixture.state,
         &fixture.person,
-        PageOptions::new(None, None)?,
+        PageOptions::new(None, None, PageSizes::default())?,
         WaitingRequestFilters {
             space: Some(id.replace('-', "")),
             ..Default::default()
