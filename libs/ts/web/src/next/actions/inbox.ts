@@ -441,6 +441,7 @@ export async function focusInbox(scope: InboxScope, focus: InboxFocus) {
             { id: scope.namespaceId, slug: access.namespace.slug },
             row,
             access.namespace.person_id,
+            navigation,
           ).then(
             (value) => ({ value }),
             async (error: unknown) => {

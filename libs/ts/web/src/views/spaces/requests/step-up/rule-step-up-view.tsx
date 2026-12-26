@@ -238,6 +238,7 @@ export function RuleStepUpView({
                 <FrameWebBase.Provider value={webBase}>
                   <KnowledgeProposal
                     proposal={change.proposal}
+                    entries={model.knowledgeEntries}
                     phone={phone}
                     headingLevel={3}
                     canDecline={change.canDecline && !change.isReversal}

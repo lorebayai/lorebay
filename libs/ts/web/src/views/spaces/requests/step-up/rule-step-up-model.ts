@@ -90,6 +90,9 @@ export type StepUpShared = {
 
 export type RuleStepUpModel = StepUpShared & {
   kind: "rule";
+  knowledgeEntries?: Readonly<
+    Record<string, { readonly href: string; readonly title: string }>
+  >;
   changes: RuleStepUpChange[];
 };
 export type GoalStepUpModel = StepUpShared & {

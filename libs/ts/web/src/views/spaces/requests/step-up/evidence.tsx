@@ -454,6 +454,7 @@ export function Evidence({
               spaceId={spaceId}
               phone={phone}
               proposal={current.proposal}
+              entries={current.knowledge.review.entries}
               around={{ why: request.claim }}
               headingLevel={2}
             />

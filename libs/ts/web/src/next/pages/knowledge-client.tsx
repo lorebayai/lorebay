@@ -89,6 +89,7 @@ import {
   folderPathLabel,
   knowledgeFolderOptions,
   knowledgeHref,
+  knowledgeLinks,
   levelsAt,
   type Folder,
   type KnowledgeOrder,
@@ -389,6 +390,14 @@ function KnowledgeWorkspace({
         ]),
       ),
     [allEntries, knowledgeBase, resolved.root],
+  );
+  const entryLinks = useMemo(
+    () =>
+      knowledgeLinks(resolved.root, knowledgeBase, availableEntries, {
+        base: webBase,
+        navigation: scene.navigation,
+      }).markdown,
+    [resolved.root, knowledgeBase, availableEntries, webBase, scene.navigation],
   );
 
   const contextSource = useMemo(
@@ -709,6 +718,7 @@ function KnowledgeWorkspace({
   const editorActionsProps = editor && {
     phone,
     formId,
+    spaceName,
     base: editor.base,
     draft: editor.draft,
     contributor,
@@ -794,10 +804,15 @@ function KnowledgeWorkspace({
     }: { removed: readonly string[]; requestKey: string | null },
     backHref?: string,
     backLabel?: string,
+    creating = false,
   ) {
     showReceipt(currentUrlPath, {
       tone: removed.length > 0 ? "warning" : "success",
-      title: t("web.library.client.sentForApproval"),
+      title: t(
+        creating
+          ? "web.library.client.sentForApprovalNew"
+          : "web.library.client.sentForApproval",
+      ),
       detail: removed.join(" ") || undefined,
       backHref,
       backLabel,
@@ -877,6 +892,9 @@ function KnowledgeWorkspace({
           1
         }
         dialog={dialog}
+        spaceName={spaceName}
+        creating={editor?.creating}
+        entryLinks={entryLinks}
         name={
           editor?.draft.name ||
           confirmationBaseDraft.name ||
@@ -1190,6 +1208,7 @@ function KnowledgeWorkspace({
               submitted.creating
                 ? t("web.library.client.backToFolder")
                 : t("web.library.client.backToEntry"),
+              submitted.creating,
             );
             return undefined;
           }
@@ -1724,6 +1743,7 @@ function KnowledgeWorkspace({
                 }}
                 folderOf={(id) => folderByEntryId.get(id) ?? rootName}
                 entryHref={(id) => entryUrlById.get(id)}
+                entryLinks={entryLinks}
                 actions={
                   editorActionsProps && (
                     <EntryEditorActions {...editorActionsProps} />
@@ -1766,6 +1786,7 @@ function KnowledgeWorkspace({
                 canErase={false}
                 canVoid={() => false}
                 disabled={!canWrite || inlineConfirmation}
+                entryLinks={entryLinks}
                 onSelect={(version) => {
                   const base = `${entryHref}/history`;
                   navigate(

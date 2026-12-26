@@ -101,7 +101,9 @@ pub struct LinksConfig {
     pub confirm: Option<DurationText>,
     /// How long an email-change link works, `5m` to `7d`; `24h` by default.
     pub email_change: Option<DurationText>,
-    /// Sign-ups with a setup link per client address, and confirm-link requests per account and per link, in an hour, 1 to 10,000; 10 by default.
+    /// How long a recovery link works, `5m` to `24h`; `1h` by default.
+    pub recovery: Option<DurationText>,
+    /// Sign-ups and recovery requests per client address, and confirm-link requests per account and per link, in an hour, 1 to 10,000; 10 by default.
     pub tries_per_hour: Option<i64>,
     /// Emails sent in a day to one address someone typed, 1 to 10,000; 10 by default.
     pub emails_per_address_per_day: Option<i64>,
@@ -228,6 +230,7 @@ pub struct LinkSettings {
     pub setup_spaces: usize,
     pub confirm: Duration,
     pub email_change: Duration,
+    pub recovery: Duration,
 }
 
 #[derive(Clone, Debug)]
@@ -311,6 +314,7 @@ impl Default for LinkSettings {
             setup_spaces: 20,
             confirm: hours(24),
             email_change: hours(24),
+            recovery: hours(1),
         }
     }
 }
@@ -651,6 +655,14 @@ impl LinksConfig {
                 self.email_change.as_ref(),
                 links.email_change,
                 minutes(5)..=days(7),
+            )
+            .value;
+        links.recovery = group
+            .duration(
+                "recovery",
+                self.recovery.as_ref(),
+                links.recovery,
+                minutes(5)..=hours(24),
             )
             .value;
         let tries = group.count(
