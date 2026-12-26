@@ -1388,3 +1388,44 @@ async fn bearings_cut_fixture() -> (Server, Value) {
     .await;
     (server, person)
 }
+
+#[tokio::test]
+async fn goal_binding_fits_dense_dead_end_history() {
+    let (server, person, agent) = setup().await;
+    let goal: Value = request(&server, &person, Method::POST, GOALS, input())
+        .await
+        .json()
+        .await
+        .unwrap();
+    call(
+        &server,
+        &agent,
+        "pursue_goal",
+        json!({"goal_id": goal["id"]}),
+    )
+    .await;
+    call(
+        &server,
+        &agent,
+        "add_round",
+        json!({"goal_id": goal["id"], "headline": "Rule out launch paths",
+            "decisions": [{"choice": "Use the staged launch", "dead_ends": "x\n".repeat(9_000)}]}),
+    )
+    .await;
+    let response = request(
+        &server,
+        &agent,
+        Method::POST,
+        &format!("{GOALS}/G-1/bind"),
+        json!({"goal_mode": "Complete the staged launch"}),
+    )
+    .await;
+    let status = response.status();
+    let bound: Value = response.json().await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{bound}");
+    let text = bound["bearings"]["text"].as_str().unwrap();
+    assert!(text.chars().count() <= 4_000, "{text}");
+    assert!(text.contains("D-1 Use the staged launch"), "{text}");
+    assert!(text.contains("more dead ends"), "{text}");
+    server.stop().await;
+}

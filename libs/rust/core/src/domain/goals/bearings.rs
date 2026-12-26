@@ -243,29 +243,30 @@ fn fit_bearings(
     checks: Vec<String>,
 ) -> Result<GoalBearings, GoalError> {
     let header = format!("{} · terms v{} ·", goal.key, goal.terms.version);
-    let head = format!(
+    let head_chars = format!(
         "{header} {}\n{}",
         plain(&goal.terms.outcome),
         checks.join("\n")
-    );
+    )
+    .trim_end()
+    .chars()
+    .count();
+    let mut history_chars = decisions
+        .iter()
+        .chain(&ends)
+        .map(|line| line.chars().count() + 1)
+        .sum::<usize>();
     let mut earlier = 0;
     let mut more = 0;
     loop {
-        let suffix = context_tail(goal, (&decisions, earlier), (&ends, more), &requests);
-        let text = format!("{head}\n{suffix}").trim_end().to_owned();
-        if text.chars().count() <= CONTEXT_CAP {
-            return Ok(context(goal, text));
-        }
-        if requests != compact {
-            requests = compact.clone();
-        } else if decisions.len() > 1 {
-            decisions.pop();
-            earlier += 1;
-        } else if !ends.is_empty() {
-            ends.pop();
-            more += 1;
-        } else {
-            let budget = CONTEXT_CAP.saturating_sub(suffix.chars().count() + 1);
+        let notice = context_tail(goal, (&[], earlier), (&[], more), &requests);
+        let total =
+            head_chars + history_chars + notice.chars().count() + usize::from(!notice.is_empty());
+        if total <= CONTEXT_CAP || (requests == compact && decisions.len() <= 1 && ends.is_empty())
+        {
+            let suffix = context_tail(goal, (&decisions, earlier), (&ends, more), &requests);
+            let budget = CONTEXT_CAP
+                .saturating_sub(suffix.chars().count() + usize::from(!suffix.is_empty()));
             let text = format!(
                 "{}\n{suffix}",
                 fit_checks(goal, &header, &checks, budget, None)
@@ -276,8 +277,20 @@ fn fit_bearings(
                 return Ok(context(goal, text));
             }
             if let Some(line) = decisions.first_mut() {
+                history_chars -= line.chars().count();
                 shorten_decision(line, &goal.key, text.chars().count() - CONTEXT_CAP)?;
+                history_chars += line.chars().count();
             }
+        } else if requests != compact {
+            requests = compact.clone();
+        } else if decisions.len() > 1
+            && let Some(line) = decisions.pop()
+        {
+            history_chars -= line.chars().count() + 1;
+            earlier += 1;
+        } else if let Some(line) = ends.pop() {
+            history_chars -= line.chars().count() + 1;
+            more += 1;
         }
     }
 }
