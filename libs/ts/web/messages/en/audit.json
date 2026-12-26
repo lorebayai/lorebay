@@ -160,8 +160,6 @@
     "dateTime": "{date}, {time}",
     "formerMember": "Former member",
     "namedFormerMember": "{name}, former member",
-    "agentFor": "{agent} for {sponsor}",
-    "sponsoredActor": "<agent></agent> for {sponsor}",
     "tokenActor": "{name} via token {token}"
   }
 }

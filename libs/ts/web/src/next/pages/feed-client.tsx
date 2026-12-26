@@ -1,5 +1,6 @@
 "use client";
 
+import { agentName } from "../../agent-name";
 import { useLocale, useTranslations } from "#translator";
 import { formats } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
@@ -7,7 +8,6 @@ import { AgentMark } from "@lorebay/ui/agent-mark";
 import { useSidePanelPhone } from "@lorebay/ui/side-panel";
 import type { FileStatusTone } from "@lorebay/ui/file-list-row";
 import { FileShelf } from "@lorebay/ui/file-shelf";
-import { ProvenanceLine } from "@lorebay/ui/provenance-line";
 import { RequestChip } from "@lorebay/ui/request-chip";
 import { StateChip } from "@lorebay/ui/state-chip";
 import { Link } from "@lorebay/ui/link";
@@ -22,7 +22,11 @@ import {
   type ReactNode,
 } from "react";
 
-import { feedRequestKind, type FeedCard } from "../../api/catch-up";
+import {
+  feedRequestKind,
+  feedSentenceNamesActor,
+  type FeedCard,
+} from "../../api/catch-up";
 import { isReleased } from "../../capabilities";
 import {
   allowedRouteHref,
@@ -230,6 +234,7 @@ function actorOptions(
   compare: (a: string, b: string) => number,
   source: ActorSource,
   kind: "person" | "agent",
+  reader?: string,
   spaceId?: string,
   keep?: string,
 ) {
@@ -244,8 +249,10 @@ function actorOptions(
       if (actor.kind === kind)
         add(
           actor.id,
-          actor.name,
-          kind === "agent" ? actor.sponsor?.name : actor.username,
+          kind === "agent"
+            ? agentName(t, actor.name, actor.sponsor, reader)
+            : actor.name,
+          kind === "person" ? actor.username : undefined,
         );
       if (kind === "person" && actor.sponsor)
         add(actor.sponsor.id, actor.sponsor.name);
@@ -298,6 +305,7 @@ function project(
   base: string,
   navigation: RouteNavigation,
   timeZone: string,
+  reader?: string,
 ) {
   const scope = {
     namespace: navigation.namespace ?? "",
@@ -345,30 +353,22 @@ function project(
       ? undefined
       : line.records.map(link).find(Boolean);
     const actor = line.actor;
-    const provenance = ["answer", "knowledge", "goal_update"].includes(
-      line.kind,
-    );
     const requestKind = feedRequestKind(line.request);
     return {
       id: line.changes.join(","),
       byline:
-        actor &&
-        (actor.kind === "agent" && (provenance || actor.sponsor) ? (
-          <ProvenanceLine
-            segments={[
-              {
-                kind: "agent",
-                name: actor.name,
-                harness: actor.vendor && { harness: actor.vendor.name },
-                forName: actor.sponsor?.name,
-              },
-            ]}
-          />
-        ) : actor.kind === "agent" ? (
-          <AgentMark name={actor.name} harness={actor.vendor?.name} nested />
+        actor?.kind === "agent" ? (
+          feedSentenceNamesActor(line) ? undefined : (
+            <AgentMark
+              name={agentName(t, actor.name, actor.sponsor, reader)}
+              bareName={actor.name}
+              harness={actor.vendor?.name}
+              nested
+            />
+          )
         ) : (
-          actor.name
-        )),
+          actor?.name
+        ),
       sentence: href ? (
         <Link
           href={href}
@@ -548,6 +548,7 @@ export function FeedClient({
   webBase,
   timeZone,
   viewerId,
+  reader,
 }: {
   data: FeedData;
   scope: FeedScope;
@@ -558,6 +559,7 @@ export function FeedClient({
   webBase: string;
   timeZone: string;
   viewerId: string;
+  reader?: string;
 }) {
   const t = useTranslations();
   const locale = useLocale();
@@ -1193,7 +1195,16 @@ export function FeedClient({
   };
   const unread = new Set(shown.filter(unseen).map(({ card }) => card.id));
   const item = (card: FeedCard) =>
-    project(t, locale, card, unread.has(card.id), webBase, nav, timeZone);
+    project(
+      t,
+      locale,
+      card,
+      unread.has(card.id),
+      webBase,
+      nav,
+      timeZone,
+      reader,
+    );
   const selected = [...shown.map(({ card }) => card), ...history].find(
     ({ id }) => id === selectedId,
   );
@@ -1255,6 +1266,7 @@ export function FeedClient({
       compare,
       allActors,
       id,
+      reader,
       spaceId(query.space),
       query[id],
     ),
@@ -1266,6 +1278,7 @@ export function FeedClient({
             compare,
             allActors,
             id,
+            reader,
             spaceId(value.space?.[0]),
             value[id]?.[0],
           ),
@@ -1325,6 +1338,7 @@ export function FeedClient({
               compare,
               allActors,
               "agent",
+              reader,
               spaceId(nextSpace),
             ).some((option) => option.value === agent)
               ? agent

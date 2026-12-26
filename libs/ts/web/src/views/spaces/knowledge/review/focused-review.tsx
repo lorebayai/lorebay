@@ -928,14 +928,21 @@ export function FocusedReview({
           {reversing ? (
             t("web.knowledge.focusedReview.brandByRule", { brand: t("brand") })
           ) : (
-            <AgentMark name={proposal.agent} harness={proposal.harness} />
-          )}{" "}
-          <span>
-            {t.rich("web.knowledge.focusedReview.forSponsor", {
-              sponsor: proposal.sponsor,
-              person: (name) => <bdi>{name}</bdi>,
-            })}
-          </span>
+            <AgentMark
+              name={proposal.agent}
+              bareName={proposal.bareAgentName}
+              harness={proposal.harness}
+            />
+          )}
+          {reversing && (
+            <>
+              {" "}
+              {t.rich("web.knowledge.focusedReview.forSponsor", {
+                sponsor: proposal.sponsor,
+                person: (name) => <bdi>{name}</bdi>,
+              })}
+            </>
+          )}
         </>
       )}
     </span>

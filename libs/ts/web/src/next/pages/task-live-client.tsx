@@ -529,7 +529,7 @@ export function TaskLiveClient({
             ? {
                 id: request.id,
                 title: requestWording(request, t),
-                asker: requester(request, { name: live.agent }).name,
+                asker: requester(t, reader, request, { name: live.agent }).name,
                 outcome:
                   settledBy &&
                   formats(clock.locale, clock.timeZone).list(
@@ -605,12 +605,7 @@ export function TaskLiveClient({
         phone={phone}
         pin={pinControls}
         shortcuts
-        actors={Object.fromEntries(
-          namedAgents(task, index, opened).map((name) => [
-            name,
-            { name, tint: 1 },
-          ]),
-        )}
+        actors={namedAgents(t, reader, task, index, opened)}
         availability={
           at !== undefined &&
           (number === undefined ||

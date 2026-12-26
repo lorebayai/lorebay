@@ -1375,20 +1375,20 @@ function ScopedTaskLive(
       </div>
     )
   );
+  const taskAgent = (
+    <PersonLine name={scene.agent} actor={actor(scene.agent, scene.harness)} />
+  );
   const taskDetail = (
     <>
       <p>
-        {t.rich("web.outlines.live.agentForSponsor", {
-          agent: () => (
-            <PersonLine
-              name={scene.agent}
-              actor={actor(scene.agent, scene.harness)}
-            />
-          ),
-          sponsor: () => (
-            <PersonLine name={scene.sponsor} actor={actor(scene.sponsor)} />
-          ),
-        })}
+        {scene.personIsAgentSponsor
+          ? taskAgent
+          : t.rich("web.outlines.live.agentForSponsor", {
+              agent: () => taskAgent,
+              sponsor: () => (
+                <PersonLine name={scene.sponsor} actor={actor(scene.sponsor)} />
+              ),
+            })}
       </p>
       <p>
         <PageLink href={scene.href} navigate={props.onNavigate}>

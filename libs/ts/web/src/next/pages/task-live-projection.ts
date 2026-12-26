@@ -1,3 +1,4 @@
+import { agentName } from "../../agent-name";
 import type { AvatarStackPerson } from "@lorebay/ui/avatar";
 import { formats as readerFormats } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
@@ -227,13 +228,16 @@ interface Named {
   harness?: string;
 }
 
-function liveAgent(task: TaskSummary): Named {
-  const { name, harness } = taskAgent(task);
-  return name ? { name, harness } : { name: task.person };
+function liveAgent(t: Translate, task: TaskSummary, reader: string): Named {
+  const { name, harness, sponsor } = taskAgent(task);
+  return name
+    ? { name: agentName(t, name, sponsor, reader), harness }
+    : { name: task.person };
 }
 
 function record(
   t: Translate,
+  reader: string,
   row: OutlineObject,
   agent: Named,
   clock: TaskClock,
@@ -256,7 +260,7 @@ function record(
         kind: "event",
         key: row.record.key ?? undefined,
         keyHref: row.record.key ? requestHref(row.record.key) : undefined,
-        ...actorOf(requester(row.record, agent)),
+        ...actorOf(requester(t, reader, row.record, agent)),
         title: requestWording(row.record, t),
         mark: t("web.tasks.taskPage.liveRequestMark", {
           kind: isReview(row.record)
@@ -340,7 +344,13 @@ function record(
         ...base,
         kind: "check",
         key: row.item_key,
-        ...actorOf({ name: by.name, harness: by.vendor?.name }),
+        ...actorOf({
+          name:
+            by.kind === "agent"
+              ? agentName(t, by.name, by.sponsor, reader)
+              : by.name,
+          harness: by.vendor?.name,
+        }),
         title: check ?? note ?? mark,
         mark,
         detail: detailParts.length ? fmt.list(detailParts, "dot") : undefined,
@@ -351,7 +361,12 @@ function record(
         ...base,
         kind: "event",
         ...actorOf({
-          name: row.record.agent_name,
+          name: agentName(
+            t,
+            row.record.agent_name,
+            row.record.agent_sponsor,
+            reader,
+          ),
           harness: row.record.agent_vendor?.name,
         }),
         title:
@@ -380,7 +395,12 @@ function record(
         // A file record opens the version it saved, not the result's.
         revision: row.record.version ?? 1,
         ...actorOf({
-          name: row.record.agent_name,
+          name: agentName(
+            t,
+            row.record.agent_name,
+            row.record.agent_sponsor,
+            reader,
+          ),
           harness: row.record.agent_vendor?.name,
         }),
         title: row.record.title,
@@ -441,6 +461,7 @@ export interface OpenChapter {
 
 function sceneChapters(
   t: Translate,
+  reader: string,
   index: Outline | null,
   open: OpenChapter,
   agent: Named,
@@ -485,8 +506,16 @@ function sceneChapters(
             : undefined,
         records: own.flatMap(
           (row) =>
-            record(t, row, agent, clock, checks, testedVersion, requestHref) ??
-            [],
+            record(
+              t,
+              reader,
+              row,
+              agent,
+              clock,
+              checks,
+              testedVersion,
+              requestHref,
+            ) ?? [],
         ),
         notes: own.flatMap((row) =>
           row.kind === "open_note" ? [row.record.text] : [],
@@ -514,6 +543,7 @@ function sceneChapters(
 
 function questions(
   t: Translate,
+  reader: string,
   task: TaskDetail,
   requests: readonly OutlineRequest[],
   agent: Named,
@@ -521,7 +551,7 @@ function questions(
   taskHref: string,
 ): TaskLiveQuestion[] {
   return requests.map((request) => {
-    const asker = requester(request, agent);
+    const asker = requester(t, reader, request, agent);
     const words = request.words;
     const title = requestWording(request, t);
     return {
@@ -550,19 +580,51 @@ function questions(
 
 /** The agents the page names; the view draws each as a tile, anyone else as a person. */
 export function namedAgents(
+  t: Translate,
+  reader: string,
   task: TaskDetail,
   index: Outline | null,
   body: Outline | null,
 ) {
   const tasks = [task, ...(index?.header?.children ?? [])];
   const rows = [index, body].flatMap((outline) => outline?.objects ?? []);
-  return [
-    ...tasks.map((each) => taskAgent(each).name),
-    ...(index?.header?.waits ?? []).map((wait) => wait.requester_agent_name),
-    ...rows.map((row) =>
-      row.kind === "request" ? row.record.requester_agent_name : null,
-    ),
-  ].flatMap((name) => name ?? []);
+  const asks = [
+    ...(index?.header?.waits ?? []),
+    ...rows.flatMap((row) => (row.kind === "request" ? [row.record] : [])),
+  ];
+  type Agent = ReturnType<typeof taskAgent>;
+  const agents = [
+    ...tasks.map(taskAgent),
+    ...asks.flatMap(({ asker }) => (asker?.kind === "agent" ? [asker] : [])),
+    ...rows.flatMap<Pick<Agent, "name" | "sponsor">>((row) => {
+      switch (row.kind) {
+        case "result":
+        case "file":
+        case "link_status":
+          return [
+            { name: row.record.agent_name, sponsor: row.record.agent_sponsor },
+          ];
+        case "verification_outcome": {
+          const { kind, name, sponsor } = row.record.by;
+          return kind === "agent" ? [{ name, sponsor }] : [];
+        }
+        default:
+          return [];
+      }
+    }),
+  ];
+  return Object.fromEntries(
+    agents.flatMap(({ name, sponsor }) => {
+      if (!name) return [];
+      const label = agentName(t, name, sponsor, reader);
+      return [
+        [
+          label,
+          { name: label, initials: Array.from(name)[0], tint: 1 as const },
+        ],
+      ];
+    }),
+  );
 }
 
 /** A result's review is decided on the task, not in the live view. */
@@ -576,6 +638,8 @@ export function boundVersion({ decisions }: OutlineRequest) {
 }
 
 function children(
+  t: Translate,
+  reader: string,
   task: TaskDetail,
   index: Outline | null,
   open: OpenChapter,
@@ -603,7 +667,7 @@ function children(
                 ? "Done"
                 : "Working",
     chapter: String(planned.get(child.task_id) ?? ""),
-    ...actorOf(liveAgent(child)),
+    ...actorOf(liveAgent(t, child, reader)),
     waitingOn: child.waiting_request?.waits_on?.name,
     href: taskHref(child.key),
   }));
@@ -705,9 +769,10 @@ export function projectLiveScene({
         detail.state === task.state &&
         index?.header?.draft === null));
   const testedVersion = confirmedPublished ? detail.result_version : undefined;
-  const agent = liveAgent(task);
+  const agent = liveAgent(t, task, reader);
   const chapters = sceneChapters(
     t,
+    reader,
     index,
     open,
     agent,
@@ -746,6 +811,7 @@ export function projectLiveScene({
     agent: agent.name,
     harness: agent.harness,
     sponsor: task.person,
+    personIsAgentSponsor: taskAgent(task).sponsor?.id === task.person_id,
     viewer: task.person_id === reader ? task.person : "",
     goal: task.goal
       ? `${task.goal.key} · ${task.goal.title}`
@@ -764,7 +830,14 @@ export function projectLiveScene({
     version: task.result_version || undefined,
     steps: steps ? { done: steps.done, total: steps.of } : undefined,
     tested: task.result
-      ? projectTested(task.result.verified, agent.name, clock, agent.harness)
+      ? projectTested(
+          t,
+          reader,
+          task.result.verified,
+          agent.name,
+          clock,
+          agent.harness,
+        )
       : [],
     chapters,
     files: shelfFiles(
@@ -772,8 +845,8 @@ export function projectLiveScene({
       [...(index?.objects ?? []), ...(open.body?.objects ?? [])],
       { task, clock, download, fileHref },
     ),
-    requests: questions(t, task, waits, agent, clock, taskHref),
-    children: children(task, index, open, childHref),
+    requests: questions(t, reader, task, waits, agent, clock, taskHref),
+    children: children(t, reader, task, index, open, childHref),
     canSuggest: false,
     canReview: false,
     proposal: proposal(t, task, index, knowledgeHref, requestHref),

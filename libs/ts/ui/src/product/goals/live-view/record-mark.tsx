@@ -32,7 +32,7 @@ export function RecordMark({
     <Tile
       className={styles.tile}
       size={size}
-      letter={Array.from(actor.name)[0] ?? ""}
+      letter={Array.from(initials ?? "")[0] ?? ""}
       tone={tileTones[actor.tint ?? 1]}
     />
   ) : (

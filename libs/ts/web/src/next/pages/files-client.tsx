@@ -1,5 +1,6 @@
 "use client";
 
+import { agentName } from "../../agent-name";
 import { useLocale, useTranslations } from "#translator";
 import type { FilterField, FilterSelections } from "@lorebay/ui/filter-bar";
 import type { LatestResult } from "@lorebay/ui/latest-results";
@@ -350,7 +351,10 @@ export function FilesClient({
       0,
       Math.floor((current.now - Date.parse(result.delivered_at)) / 60_000),
     );
-    const actor = spaceActor(result.agent.name);
+    const actor = {
+      ...spaceActor(result.agent.name),
+      name: agentName(t, result.agent.name, result.agent.sponsor, reader),
+    };
     const kindLabel = fileKindLabel(t, chosen.kind);
     const facts = chosen.size !== undefined ? format.size(chosen.size) : "";
     const isImage =

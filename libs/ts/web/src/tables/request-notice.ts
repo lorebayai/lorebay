@@ -20,13 +20,17 @@ export function isKnowledgeProposal(read: {
   return read.kind === "proposal" && read.target?.kind !== "goal";
 }
 
-function requestTitle(t: Translate, read: RequestRead): string {
-  if (isKnowledgeProposal(read)) return knowledgeProposalName(t, read);
+function requestTitle(
+  t: Translate,
+  read: RequestRead,
+  reader?: string,
+): string {
+  if (isKnowledgeProposal(read)) return knowledgeProposalName(t, read, reader);
   if (isAgentJoinRequest(read))
-    return read.words?.action ?? agentJoinName(t, read);
+    return read.words?.action ?? agentJoinName(t, read, reader);
   return (
     read.target?.title ??
-    askedName(t, read) ??
+    askedName(t, read, reader) ??
     read.key ??
     t("web.requests.name.request")
   );
@@ -42,7 +46,7 @@ export function requestNotice(
     object: {
       kind: "request",
       key: read.key ?? undefined,
-      title: requestTitle(t, read),
+      title: requestTitle(t, read, readerPersonId),
       space: read.space?.name,
       waitsOn:
         read.status === "pending" && read.waits_on

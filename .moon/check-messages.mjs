@@ -39,6 +39,7 @@ const owners = [
   [/^product\/agents\/harness-logo\//, "shared"],
   [/^product\/agents\/spend-figure\/cumulative-label\./, "shared"],
   [/^product\/agents\/spend-figure\//, "agentWidgets"],
+  [/^product\/goals\/check-pips\//, ["goals", "shared"]],
   [/^product\/goals\/live-view\//, "goalLive"],
   [/^product\/goals\/(check-row|target-readings)\//, "goalChecks"],
   [

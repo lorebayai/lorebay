@@ -164,6 +164,7 @@ export interface TestedOutcome {
 }
 
 export interface Tested {
+  whoKind?: "agent" | "person";
   id: string;
   title: string;
   state: CheckState;
@@ -265,6 +266,7 @@ export interface Scene {
   agent: string;
   harness?: string;
   sponsor: string;
+  personIsAgentSponsor?: boolean;
   role?: "owner" | "admin" | "contributor" | "viewer";
   abandonable?: boolean;
   claimLapsed?: boolean;

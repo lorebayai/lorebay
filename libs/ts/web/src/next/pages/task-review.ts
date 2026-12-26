@@ -1,3 +1,4 @@
+import { agentName } from "../../agent-name";
 import { formats } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
 import type {
@@ -69,11 +70,13 @@ export function latestAgent(task: TaskSummary) {
     ? {
         id: task.planner_agent_id,
         name: task.planner_agent_name,
+        sponsor: task.planner_agent_sponsor,
         harness: task.planner_agent_vendor?.name,
       }
     : {
         id: task.agent_id,
         name: task.agent_name,
+        sponsor: task.agent_sponsor,
         harness: task.agent_vendor?.name,
       };
 }
@@ -310,7 +313,9 @@ export function projectCompletedReview(
   const version = selected ? selected.version : task.result_version;
   const attempt = selected ? selected.version : task.attempt;
   const latest = latestAgent(task);
-  const maker = selected ? selected.agent_name : (latest.name ?? task.person);
+  const name = selected ? selected.agent_name : latest.name;
+  const sponsor = selected ? selected.agent_sponsor : latest.sponsor;
+  const maker = name ? agentName(t, name, sponsor, reader) : task.person;
   const makerHarness = selected ? selected.agent_vendor?.name : latest.harness;
   const result = selected ? selected.result : task.result;
   const review = selected ? selected.review : task.review;
@@ -541,7 +546,12 @@ export function projectCompletedReview(
         why: task.used_by
           ? t("web.tasks.taskReview.finishedOnUsedBy", {
               date: on,
-              agent: task.used_by.name,
+              agent: agentName(
+                t,
+                task.used_by.name,
+                task.used_by.sponsor,
+                reader,
+              ),
             })
           : t("web.tasks.taskReview.finishedOn", { date: on }),
         noReviewerReason:
@@ -582,7 +592,12 @@ export function projectCompletedReview(
           : directUsedBy
             ? t("web.tasks.taskReview.finishedOnUsedBy", {
                 date: on,
-                agent: directUsedBy.name,
+                agent: agentName(
+                  t,
+                  directUsedBy.name,
+                  directUsedBy.sponsor,
+                  reader,
+                ),
               })
             : settledBy
               ? t("web.tasks.taskReview.finishedByOn", {

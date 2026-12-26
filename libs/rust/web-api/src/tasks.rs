@@ -1206,7 +1206,7 @@ pub(crate) struct TaskResponse {
     result_version: i64,
     verdicts: Vec<TaskVerdictResponse>,
     #[schema(required = true)]
-    used_by: Option<AgentIdentityResponse>,
+    used_by: Option<TaskConsumerResponse>,
     #[schema(required = true)]
     return_reason: Option<String>,
     #[schema(required = true)]
@@ -2407,6 +2407,15 @@ fn knowledge_responses(links: Vec<TaskKnowledgeLink>) -> Vec<TaskKnowledgeRespon
         .collect()
 }
 
+#[derive(Clone, Debug, Serialize, ToSchema)]
+struct TaskConsumerResponse {
+    id: String,
+    name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    sponsor: Option<PersonRef>,
+}
+
 impl TryFrom<TaskRead> for TaskResponse {
     type Error = ApiProblem;
 
@@ -2437,7 +2446,11 @@ impl TryFrom<TaskRead> for TaskResponse {
             )
             .result_version(task.result_version)
             .verdicts(api_items(task.verdicts)?)
-            .used_by(task.used_by.map(agent_identity))
+            .used_by(task.used_by.map(|agent| TaskConsumerResponse {
+                id: agent.id,
+                name: agent.name,
+                sponsor: task.used_by_mark.map(|mark| mark.sponsor),
+            }))
             .return_reason(task.return_reason)
             .return_tag(task.return_tag.map(Into::into))
             .failure(task.failure.clone().map(TaskFailureResponse::from))

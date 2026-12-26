@@ -1,5 +1,6 @@
 "use client";
 
+import { agentName } from "../../agent-name";
 import { useLocale, useTranslations } from "#translator";
 import type { FilterSelections } from "@lorebay/ui/filter-bar";
 import type { KindActor } from "@lorebay/ui/kind-mark";
@@ -1730,6 +1731,7 @@ export function InboxClient({
             : show.navigation,
         },
         t,
+        reader,
       ),
       show?.update.not_me,
       Boolean(show && canReverseUpdate(show)),
@@ -1810,11 +1812,16 @@ export function InboxClient({
       ? [
           {
             kind: "agent",
-            name: focusedRow.asker.name,
+            name: agentName(
+              t,
+              focusedRow.asker.name,
+              focusedRow.asker.sponsor,
+              reader,
+            ),
+            bareName: focusedRow.asker.name,
             harness: focusedRow.asker.vendor
               ? { harness: focusedRow.asker.vendor.name }
               : undefined,
-            forName: focusedRow.asker.sponsor.name,
           },
         ]
       : [{ kind: "text", text: focusedRow.asker.name ?? "" }]

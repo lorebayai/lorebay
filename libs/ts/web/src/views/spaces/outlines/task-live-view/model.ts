@@ -217,6 +217,7 @@ export interface TaskLiveScene {
   agent: string;
   harness?: string;
   sponsor: string;
+  personIsAgentSponsor?: boolean;
   viewer: string;
   viewerId?: string;
   goal: string;

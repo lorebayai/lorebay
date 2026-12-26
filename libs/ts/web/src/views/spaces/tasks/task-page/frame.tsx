@@ -75,6 +75,7 @@ export function Name({
   label?: string;
   harness?: string;
 }) {
+  const actor = useTaskActor(name);
   if (!harness) return <bdi>{label}</bdi>;
   return (
     <bdi className={css.name}>
@@ -82,7 +83,11 @@ export function Name({
       <span className={css.tool}>
         {/* A word joiner keeps the logo off a line of its own. */}
         {"\u2060"}
-        <HarnessLogo harness={harness} namedBy={label} presentation="nested" />
+        <HarnessLogo
+          harness={harness}
+          namedBy={actor?.initials ?? label}
+          presentation="nested"
+        />
       </span>
     </bdi>
   );

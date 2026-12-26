@@ -297,7 +297,11 @@ export function RequestDetail({
                   ? [...(request.options ?? [])]
                   : [...(request.options ?? []), ownAnswer]
               }
-              asker={{ name: actor.name, tint: actor.tint }}
+              asker={{
+                name: request.askerLabel ?? actor.name,
+                bareName: request.asker,
+                tint: actor.tint,
+              }}
               className={css.answerOptions}
               disabled={actionsSuspended}
               shortcuts={shortcuts}
@@ -523,7 +527,7 @@ export function RequestDetail({
             changes={changes}
             entries={request.knowledgeEntries}
             targetTitle={request.target.title}
-            asker={actor.name}
+            asker={request.askerLabel ?? actor.name}
             phone={phone}
             openChange={openChange}
             setOpenChange={setOpenChange}
@@ -559,7 +563,7 @@ export function RequestDetail({
               <strong>{t("web.requests.requestDetail.pickedUp")}</strong>
               <span>
                 {t.rich("web.requests.requestDetail.pickedUpDetail", {
-                  asker: request.asker,
+                  asker: request.askerLabel ?? request.asker,
                   when: receipt.trail.pickedUp,
                   who: (chunks) => <bdi>{chunks}</bdi>,
                 })}
