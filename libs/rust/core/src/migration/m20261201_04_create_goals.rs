@@ -350,6 +350,8 @@ fn pursuit() -> TableCreateStatement {
         .col(timestamp_with_time_zone(StartedAt))
         .col(timestamp_with_time_zone_null(EndedAt))
         .col(text_null(EndReason))
+        .col(text_null(GoalMode))
+        .col(timestamp_with_time_zone_null(GoalModeBoundAt))
         .col(timestamp_with_time_zone(CreatedAt))
         .col(timestamp_with_time_zone(UpdatedAt))
         .to_owned();
@@ -360,6 +362,16 @@ fn pursuit() -> TableCreateStatement {
 fn pursuit_constraints(table: &mut TableCreateStatement) {
     use SpaceGoalPursuit::*;
     table
+        .check((
+            "space_goal_pursuit_goal_mode_bound_at_check",
+            Expr::col(GoalMode)
+                .is_null()
+                .eq(Expr::col(GoalModeBoundAt).is_null()),
+        ))
+        .check((
+            "space_goal_pursuit_goal_mode_check",
+            length(GoalMode).between(1, TEXT_CEILING),
+        ))
         .index(
             Index::create()
                 .name("space_goal_pursuit_tenant_id_id_key")
@@ -512,15 +524,35 @@ fn round() -> TableCreateStatement {
 
 fn round_decision() -> TableCreateStatement {
     use SpaceGoalRoundDecision::*;
-    TableBuilder::create()
+    let mut table = TableBuilder::create()
         .table(Table)
         .col(uuid(RoundId))
         .col(integer(Position))
         .col(uuid(TenantId))
+        .col(uuid(SpaceId))
+        .col(big_integer(Number))
         .col(text(Choice))
         .col(text_null(Reason))
         .col(text_null(AlternativesRuledOut))
         .col(text_null(DeadEnds))
+        .index(
+            Index::create()
+                .name("space_goal_round_decision_space_id_number_key")
+                .unique()
+                .col(SpaceId)
+                .col(Number),
+        )
+        .foreign_key(&mut composite_fk(
+            "space_goal_round_decision_tenant_id_space_id_fkey",
+            SpaceGoalRoundDecision::Table,
+            (TenantId, SpaceId),
+            Space::Table,
+            (Space::TenantId, Space::Id),
+        ))
+        .check((
+            "space_goal_round_decision_number_check",
+            Expr::col(Number).gte(1),
+        ))
         .primary_key(
             Index::create()
                 .name("space_goal_round_decision_pkey")
@@ -538,6 +570,14 @@ fn round_decision() -> TableCreateStatement {
             "space_goal_round_decision_position_check",
             Expr::col(Position).gte(0),
         ))
+        .to_owned();
+    round_decision_checks(&mut table);
+    table
+}
+
+fn round_decision_checks(table: &mut TableCreateStatement) {
+    use SpaceGoalRoundDecision::*;
+    table
         .check((
             "space_goal_round_decision_choice_check",
             length(Choice).between(1, TEXT_CEILING),
@@ -553,8 +593,7 @@ fn round_decision() -> TableCreateStatement {
         .check((
             "space_goal_round_decision_dead_ends_check",
             length(DeadEnds).between(1, TEXT_CEILING),
-        ))
-        .to_owned()
+        ));
 }
 
 fn round_found() -> TableCreateStatement {

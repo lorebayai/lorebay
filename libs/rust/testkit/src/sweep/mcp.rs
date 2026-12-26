@@ -33,6 +33,9 @@ pub const TOOLS: &[&str] = &[
     "get_file",
     "get_file_url",
     "get_goal",
+    "get_goal_bearings",
+    "get_goal_dead_ends",
+    "get_goal_done_condition",
     "get_knowledge",
     "get_link",
     "get_personal_context",
@@ -58,6 +61,7 @@ pub const TOOLS: &[&str] = &[
     "not_yet_goal",
     "pursue_goal",
     "release_goal",
+    "bind_goal",
     "return_task",
     "review_task",
     "revise_plan",
@@ -213,9 +217,16 @@ pub(super) fn arguments(name: &str, target: &Target) -> Value {
         "add_checkpoint" => {
             json!({"task_id":target.task["task_id"], "headline":"foreign checkpoint","body":"foreign details"})
         }
-        "get_goal" | "join_goal" | "pursue_goal" | "confirm_goal" => {
+        "get_goal"
+        | "get_goal_bearings"
+        | "get_goal_dead_ends"
+        | "get_goal_done_condition"
+        | "join_goal"
+        | "pursue_goal"
+        | "confirm_goal" => {
             json!({"goal_id":target.goal["id"]})
         }
+        "bind_goal" => json!({"goal_id":target.goal["id"], "goal_mode":"Work until done"}),
         "release_goal" => json!({"goal_id":target.goal["id"], "reason":"foreign release"}),
         "not_yet_goal" => json!({"goal_id":target.goal["id"], "reason":"foreign not yet"}),
         "add_finding" => json!({"goal_id":target.goal["id"],
