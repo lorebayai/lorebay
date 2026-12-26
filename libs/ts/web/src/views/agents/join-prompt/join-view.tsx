@@ -60,7 +60,7 @@ import {
 import { AgentPane } from "../my-agents/agent-pane";
 import {
   ConnectMessage,
-  messageWords,
+  showMessageLabel,
   type MessageToolId,
 } from "./connect-message";
 import { CopyValue } from "./copy-value";
@@ -196,10 +196,11 @@ function SpacePicker({
   onTargetChange,
   phone,
 }: JoinCardProps) {
+  const t = useTranslations();
   const label = useId();
   return (
     <div className={styles.field} data-phone={phone || undefined}>
-      <span id={label}>Space</span>
+      <span id={label}>{t("web.agents.join.space")}</span>
       {targets.length > 1 ? (
         <Select
           value={target.id}
@@ -211,7 +212,7 @@ function SpacePicker({
           <SelectTrigger className={styles.picker} aria-labelledby={label}>
             <SelectValue>{target.name}</SelectValue>
           </SelectTrigger>
-          <SelectContent sheetTitle="Space">
+          <SelectContent sheetTitle={t("web.agents.join.space")}>
             <SelectList>
               {targets.map(({ id, name }) => (
                 <SelectItem key={id} value={id}>
@@ -243,20 +244,22 @@ function PluginSuggestion({
   notNow: ReactNode;
   children?: ReactNode;
 }) {
+  const t = useTranslations();
+  const brand = t("brand");
   const codex = tool === "codex";
   return (
     <div className={styles.plugin}>
       <p>
-        <strong>Suggested: add the plugin.</strong>{" "}
-        {codex
-          ? "Codex can hear what’s new with every message and be reminded to keep your tasks up to date."
-          : "Claude Code hears what’s new with every message and is reminded to keep your tasks up to date."}
+        {t.rich("web.agents.join.pluginSuggestionBody", {
+          tool: codex ? "codex" : "claudeCode",
+          strong: (chunks) => <strong>{chunks}</strong>,
+        })}
       </p>
       <div className={styles.pluginActions} data-phone={phone || undefined}>
         <div className={styles.pluginCopy}>
           <AgentPromptCopy
             text={request}
-            label="Copy the request"
+            label={t("web.agents.join.copyRequest")}
             variant="secondary"
             size={phone ? "touch" : "lg"}
             disabled={offline}
@@ -266,8 +269,8 @@ function PluginSuggestion({
       </div>
       <p className={styles.hint}>
         {codex
-          ? "It’s a small program on your computer that runs during your chats, with each message and each tool Codex uses. It reads Lorebay’s sign-in, which Codex keeps, from a file or the macOS Keychain; elsewhere (such as a Linux keyring) news, arrivals and claim renewals don’t run automatically. Your chat isn’t sent to Lorebay. Your agent saves only what belongs to your work, such as tasks, results and your own words for a decision. In your next chat Codex shows the plugin’s hooks for you to review; they run only if you trust them. Ask Codex to remove it to turn it off."
-          : "It’s a small program on your computer that runs during your chats, with each message and each tool Claude Code uses. It uses Lorebay’s sign-in. Your chat isn’t sent to Lorebay. Your agent saves only what belongs to your work, such as tasks, results and your own words for a decision. Turn it off under /plugin, Installed."}
+          ? t("web.agents.join.pluginHintCodex", { brand })
+          : t("web.agents.join.pluginHintClaudeCode", { brand })}
       </p>
       {children}
     </div>
@@ -286,6 +289,7 @@ export function OfferedPlugin({
   offline: boolean;
   returnFocus: RefObject<HTMLElement | null>;
 }) {
+  const t = useTranslations();
   return (
     <PluginSuggestion
       request={plugin.request}
@@ -301,7 +305,7 @@ export function OfferedPlugin({
             plugin.onDismiss();
           }}
         >
-          Not now
+          {t("web.agents.join.notNow")}
         </Button>
       }
     />
@@ -320,16 +324,19 @@ export function PluginHint({
   phone: boolean;
   offline?: boolean;
 }) {
+  const t = useTranslations();
+  const brand = t("brand");
   const size = phone ? "touch" : "sm";
+  const suggested = t("web.agents.join.pluginSuggested");
   return (
     <Popover presentation={phone ? "sheet" : "popover"}>
       <PopoverTrigger
         render={<Button variant="ghost" size={size} />}
         className={styles.pluginTrigger}
       >
-        Suggested: add the plugin
+        {suggested}
       </PopoverTrigger>
-      <PopoverContent aria-label="Suggested: add the plugin">
+      <PopoverContent aria-label={suggested}>
         <PluginSuggestion
           request={request}
           tool={tool}
@@ -339,14 +346,14 @@ export function PluginHint({
             <PopoverClose
               render={<Button size={phone ? "touch" : "lg"} variant="ghost" />}
             >
-              Not now
+              {t("web.agents.join.notNow")}
             </PopoverClose>
           }
         >
           <p className={styles.hint}>
             {tool === "codex"
-              ? "Added it already? Start a new chat. If Codex keeps Lorebay’s sign-in outside a file or the macOS Keychain, this suggestion stays because Lorebay hasn’t heard from the plugin."
-              : "Added it already? Start a new chat."}
+              ? t("web.agents.join.pluginAlreadyAddedCodex", { brand })
+              : t("web.agents.join.pluginAlreadyAddedClaudeCode")}
           </p>
         </PluginSuggestion>
       </PopoverContent>
@@ -367,6 +374,7 @@ function JoinPrompt({
   offline: boolean;
   plugin?: PluginOffer;
 }) {
+  const t = useTranslations();
   const label = useId();
   const field = useRef<HTMLQuoteElement>(null);
   const [feedback, setFeedback] = useState<CopyButtonState>("idle");
@@ -374,7 +382,7 @@ function JoinPrompt({
   return (
     <div className={styles.promptStack}>
       <div className={styles.field}>
-        <span id={label}>Prompt</span>
+        <span id={label}>{t("web.agents.join.prompt")}</span>
         <JoinPromptPreview previewRef={field} labelledBy={label}>
           {text}
         </JoinPromptPreview>
@@ -382,7 +390,7 @@ function JoinPrompt({
       <CopyButton
         selectionRef={field}
         text={text}
-        label="Copy a prompt for your agent"
+        label={t("web.agents.join.copyPromptForAgent")}
         size={phone ? "touch" : "lg"}
         variant={primary ? "primary" : "secondary"}
         disabled={offline || !text}
@@ -391,10 +399,10 @@ function JoinPrompt({
       />
       <p className={styles.hint} role="status">
         {feedback === "failed"
-          ? "Copy the selected prompt, then paste it into a new chat in your tool."
+          ? t("web.agents.join.promptCopyFailed")
           : feedback === "copied"
-            ? "Copied. Paste it into a new chat in your tool."
-            : "Paste it into a new chat in your tool."}
+            ? t("web.agents.join.promptCopied")
+            : t("web.agents.join.promptPasteHint")}
       </p>
       {plugin && (
         <OfferedPlugin
@@ -443,6 +451,7 @@ function ConnectAnother({
   phone: boolean;
   buttonRef?: Ref<HTMLButtonElement>;
 }) {
+  const t = useTranslations();
   return (
     <Button
       className={styles.quiet}
@@ -452,13 +461,14 @@ function ConnectAnother({
       ref={buttonRef}
       onClick={onClick}
     >
-      Connect another tool
+      {t("web.agents.join.connectAnotherTool")}
       <Icon icon={ChevronRight} className={styles.quietChevron} />
     </Button>
   );
 }
 
 export function JoinCard(props: JoinCardProps) {
+  const t = useTranslations();
   const {
     target,
     connected,
@@ -478,7 +488,8 @@ export function JoinCard(props: JoinCardProps) {
       aria-labelledby={heading}
     >
       <h2 className={styles.heading} id={heading}>
-        <Link2 size={18} aria-hidden="true" /> Join from chat
+        <Link2 size={18} aria-hidden="true" />{" "}
+        {t("web.agents.join.joinFromChat")}
       </h2>
       <SpacePicker {...props} />
       <Steps
@@ -487,7 +498,7 @@ export function JoinCard(props: JoinCardProps) {
           {
             id: "connect",
             state: connected ? "done" : "current",
-            title: "Connect your tool",
+            title: t("web.agents.join.connectYourTool"),
             children: connected ? (
               <ConnectedLine label={connectedTool} code={connectedToolCode} />
             ) : (
@@ -509,7 +520,7 @@ export function JoinCard(props: JoinCardProps) {
                   ref={connectButton}
                   onClick={onConnect}
                 >
-                  Connect a tool
+                  {t("web.agents.join.connectTool")}
                 </Button>
               </div>
             ),
@@ -517,7 +528,7 @@ export function JoinCard(props: JoinCardProps) {
           {
             id: "join",
             state: connected ? "current" : "pending",
-            title: "Paste the join prompt",
+            title: t("web.agents.join.pasteJoinPrompt"),
             children: connected ? (
               <>
                 {props.error ? (
@@ -557,6 +568,7 @@ export function JoinCard(props: JoinCardProps) {
 export function AgentPromptCopy(
   props: Omit<Extract<CopyButtonProps, { iconOnly?: false }>, "onResult">,
 ) {
+  const t = useTranslations();
   const [failedText, setFailedText] = useState<string>();
   const [manualAttempt, setManualAttempt] = useState(0);
   return (
@@ -573,7 +585,7 @@ export function AgentPromptCopy(
         <ManualCopy
           key={manualAttempt}
           value={props.text}
-          label="Text to copy by hand"
+          label={t("web.agents.join.textToCopyByHand")}
         />
       )}
     </>
@@ -593,6 +605,7 @@ function ConnectionCopy({
   offline: boolean;
   onCopied: () => void;
 }) {
+  const t = useTranslations();
   const [state, setState] = useState<CopyButtonState>("idle");
   const [manualAttempt, setManualAttempt] = useState(0);
   const pending = useRef(false);
@@ -645,9 +658,9 @@ function ConnectionCopy({
         onClick={() => void copy()}
       >
         {state === "copied"
-          ? "Copied"
+          ? t("web.agents.join.copied")
           : state === "failed"
-            ? "Try again"
+            ? t("web.agents.connectStatus.tryAgain")
             : label}
       </Button>
       {state === "failed" && (
@@ -664,17 +677,20 @@ function ConnectionCopy({
           <ManualCopy
             key={manualAttempt}
             value={value}
-            label="Text to copy by hand"
+            label={t("web.agents.join.textToCopyByHand")}
           />
           <Button size={size} variant="ghost" onClick={accept}>
-            I copied it
+            {t("web.agents.join.iCopiedIt")}
           </Button>
         </div>
       )}
       <OutcomeLine
         outcome={
           refusal
-            ? { kind: "refused", message: "Couldn’t save the connection step." }
+            ? {
+                kind: "refused",
+                message: t("web.agents.join.saveConnectionStepFailed"),
+              }
             : undefined
         }
       />
@@ -700,6 +716,7 @@ export function ToolList({
   offline: boolean;
   onToolChange: (id: string) => void;
 }) {
+  const t = useTranslations();
   const choice = (item: Pick<Tool, "id" | "label">) => {
     const label = item.label;
     return (
@@ -750,7 +767,9 @@ export function ToolList({
       </div>
       {more.length > 0 && (
         <Disclosure open={moreOpen} onOpenChange={setMoreOpen}>
-          <DisclosureTrigger variant="inline">More</DisclosureTrigger>
+          <DisclosureTrigger variant="inline">
+            {t("web.agents.join.more")}
+          </DisclosureTrigger>
           <DisclosurePanel>
             <div className={styles.toolOptions}>{more.map(choice)}</div>
           </DisclosurePanel>
@@ -817,6 +836,8 @@ function ClaudeSteps({
   onConnectStart: () => void;
   onAdmin: () => void;
 }) {
+  const t = useTranslations();
+  const brand = t("brand");
   const [managed, setManaged] = useState(false);
   const size = phone ? "touch" : "lg";
   const promptLabel = useId();
@@ -832,45 +853,46 @@ function ClaudeSteps({
   );
   return (
     <section className={styles.stack}>
-      {phone && (
-        <p>
-          Set this up on a computer. After that it works in Claude on your phone
-          too.
-        </p>
-      )}
+      {phone && <p>{t("web.agents.join.claudePhoneHint")}</p>}
       <ol className={styles.instructions}>
         {managed ? (
           <>
             <li>
-              Ask an owner of your Claude organization to add this address at
-              claude.ai/admin-settings/connectors.
-              {copy(tool.address, "Copy address")}
+              {t("web.agents.join.claudeManagedStep1")}
+              {copy(tool.address, t("web.agents.join.copyAddress"))}
             </li>
             <li>
-              Then open{" "}
-              <VendorLink href="https://claude.ai/customize/connectors/yours" />
-              , find Lorebay and choose Connect.
+              {t.rich("web.agents.join.claudeManagedStep2", {
+                brand,
+                link: (chunks) => (
+                  <VendorLink href="https://claude.ai/customize/connectors/yours">
+                    {chunks}
+                  </VendorLink>
+                ),
+              })}
             </li>
           </>
         ) : (
           <>
             <li>
-              On a computer, open{" "}
-              <VendorLink href="https://claude.ai/customize/connectors" />.
-              Choose Add, then Add custom connector.
+              {t.rich("web.agents.join.claudeSelfStep1", {
+                link: (chunks) => (
+                  <VendorLink href="https://claude.ai/customize/connectors">
+                    {chunks}
+                  </VendorLink>
+                ),
+              })}
             </li>
             <li>
-              Paste this name and address and choose Add. Then choose Connect
-              and sign in.
-              {copy(tool.name, "Copy name")}
-              {copy(tool.address, "Copy address")}
+              {t("web.agents.join.claudeSelfStep2")}
+              {copy(tool.name, t("web.agents.join.copyName"))}
+              {copy(tool.address, t("web.agents.join.copyAddress"))}
             </li>
           </>
         )}
         <li>
           <span id={promptLabel}>
-            Start a new chat, turn Lorebay on under + and Connectors, and paste
-            this prompt.
+            {t("web.agents.join.claudeStep3", { brand })}
           </span>
           <JoinPromptPreview previewRef={promptText} labelledBy={promptLabel}>
             {prompt}
@@ -880,7 +902,7 @@ function ClaudeSteps({
             text={prompt}
             selectionRef={promptText}
             persistFailure
-            label="Copy the prompt"
+            label={t("web.agents.join.copyPrompt")}
             variant="primary"
             size={size}
             disabled={offline || !prompt}
@@ -898,14 +920,16 @@ function ClaudeSteps({
           setManaged(!managed);
         }}
       >
-        {managed ? "I add connectors myself" : "My company manages Claude"}
+        {managed
+          ? t("web.agents.join.manageSelf")
+          : t("web.agents.join.manageCompany")}
       </Button>
       {managed && isReleased("admin_links", released) && (
         <>
           <ConnectionCopy
             key={adminAddress ?? tool.adminHref}
             value={adminAddress ?? tool.adminHref}
-            label="Copy admin link"
+            label={t("web.agents.join.copyAdminLink")}
             size={size}
             offline={offline}
             onCopied={onAdmin}
@@ -917,7 +941,7 @@ function ClaudeSteps({
                 followRouteLink(event, adminHref, navigation.onNavigate);
               }}
             >
-              Open the admin instructions
+              {t("web.agents.join.openAdminInstructions")}
             </Link>
           )}
         </>
@@ -927,10 +951,16 @@ function ClaudeSteps({
   );
 }
 
-function VendorLink({ href }: { href: string }) {
+function VendorLink({
+  href,
+  children,
+}: {
+  href: string;
+  children?: ReactNode;
+}) {
   return (
     <Link href={href} target="_blank" rel="noreferrer">
-      {href.replace("https://", "")}
+      {children ?? href.replace("https://", "")}
     </Link>
   );
 }
@@ -948,26 +978,29 @@ export function AddressStep({
   navigation: RouteNavigation;
   onConnectStart: () => void;
 }) {
+  const t = useTranslations();
+  const { skillHref } = tool;
   return (
     <section className={styles.stack}>
-      <p>
-        Add this address in your tool’s settings, where it adds connections.
-      </p>
+      <p>{t("web.agents.join.addressStepHint")}</p>
       <CopyValue
         value={tool.address}
-        label="Copy address"
+        label={t("web.agents.join.copyAddress")}
         phone={phone}
         offline={offline}
         onCopied={onConnectStart}
       />
-      <p>When your browser opens, sign in and press Connect.</p>
-      {tool.skillHref && isReleased("web", navigation.released) && (
+      <p>{t("web.agents.join.addressStepBrowser")}</p>
+      {skillHref && isReleased("web", navigation.released) && (
         <p>
-          If your tool can use skills, also add{" "}
-          <JoinSkillLink href={tool.skillHref} navigation={navigation}>
-            Lorebay’s skill
-          </JoinSkillLink>
-          .
+          {t.rich("web.agents.join.addressStepSkill", {
+            brand: t("brand"),
+            link: (chunks) => (
+              <JoinSkillLink href={skillHref} navigation={navigation}>
+                {chunks}
+              </JoinSkillLink>
+            ),
+          })}
         </p>
       )}
     </section>
@@ -1023,6 +1056,7 @@ function ConnectedBlock({
   code?: string;
   messageTool?: MessageToolId;
 }) {
+  const t = useTranslations();
   const { target, phone, offline, onShowMessage } = props;
   return (
     <div className={styles.stack}>
@@ -1046,7 +1080,7 @@ function ConnectedBlock({
             onShowMessage(messageTool);
           }}
         >
-          {messageWords[messageTool].showMessage}
+          {showMessageLabel(t, messageTool)}
         </Button>
       )}
     </div>
@@ -1147,6 +1181,7 @@ export function ClaudeConnect({
   onAdmin: () => void;
   onCheck: () => void;
 }) {
+  const t = useTranslations();
   const base = useContext(FrameWebBase);
   const { released } = navigation;
   const options = {
@@ -1178,16 +1213,15 @@ export function ClaudeConnect({
     return (
       <section className={styles.stack}>
         <p role="status">
-          Waiting for your admin · when it’s added, choose Connect in{" "}
-          {tool.label}.
+          {t("web.agents.join.waitingForAdmin", { label: tool.label })}
         </p>
         <Button size={size} disabled={offline} onClick={onCheck}>
-          Check connection
+          {t("web.agents.connectStatus.checkConnection")}
         </Button>
         <AgentPromptCopy
           text={address ?? tool.adminHref}
-          label="Copy link again"
-          failedLabel="Try again"
+          label={t("web.agents.join.copyLinkAgain")}
+          failedLabel={t("web.agents.connectStatus.tryAgain")}
           size={size}
           disabled={offline}
         />
@@ -1255,6 +1289,7 @@ function AddressPanel({
   tool,
   ...props
 }: JoinFlowProps & { tool: Extract<Tool, { kind: "other" }> }) {
+  const t = useTranslations();
   const { view, target, connection, phone, offline } = props;
   const connected = connection === "connected" || connection === "linked";
   const connectView = view === "connect";
@@ -1266,7 +1301,7 @@ function AddressPanel({
         {
           id: "connect",
           state: connected ? "done" : "current",
-          title: "Connect your tool",
+          title: t("web.agents.join.connectYourTool"),
           children: (
             <div className={styles.stack}>
               {connected ? (
@@ -1302,7 +1337,7 @@ function AddressPanel({
                     props.onViewChange("prompt");
                   }}
                 >
-                  Continue to the join prompt
+                  {t("web.agents.join.continueToJoinPrompt")}
                 </Button>
               )}
             </div>
@@ -1311,7 +1346,7 @@ function AddressPanel({
         {
           id: "join",
           state: connected ? "current" : "pending",
-          title: "Paste the join prompt",
+          title: t("web.agents.join.pasteJoinPrompt"),
           children: !connectView && (
             <div className={styles.stack}>
               <SpacePicker {...props} />
@@ -1331,9 +1366,10 @@ function AddressPanel({
 }
 
 function ToolPanel({ tool, ...props }: JoinFlowProps & { tool: Tool }) {
+  const t = useTranslations();
   // The code and address on this page belong to this server alone.
   if (!(props.ownServer ?? true))
-    return <p>Copy the address from that server’s own page.</p>;
+    return <p>{t("web.agents.join.otherServerHint")}</p>;
   if (tool.kind === "message") return <MessagePanel {...props} tool={tool} />;
   if (tool.kind === "chat") return <ChatPanel {...props} tool={tool} />;
   return <AddressPanel {...props} tool={tool} />;
@@ -1378,6 +1414,7 @@ function JoinReadError({
 }
 
 export function JoinFlow(props: JoinFlowProps) {
+  const t = useTranslations();
   const {
     view,
     namespace,
@@ -1398,7 +1435,11 @@ export function JoinFlow(props: JoinFlowProps) {
   return (
     <AgentPane
       title={
-        connectView ? `Connect a tool to ${namespace}` : "Copy the join prompt"
+        connectView
+          ? t("web.agents.join.connectTitle", {
+              namespace: `\u2068${namespace}\u2069`,
+            })
+          : t("web.agents.join.copyJoinPrompt")
       }
       variant={connectView ? "connect" : "join"}
       phone={phone}
@@ -1480,9 +1521,9 @@ export function JoinFlow(props: JoinFlowProps) {
         )}
         {connectView && (
           <details className={styles.advanced}>
-            <summary>Use another server</summary>
+            <summary>{t("web.agents.join.useAnotherServer")}</summary>
             <label className={styles.field}>
-              Server address
+              {t("web.agents.join.serverAddress")}
               <Input
                 value={props.server}
                 onChange={(event) => {

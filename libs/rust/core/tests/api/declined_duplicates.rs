@@ -1,3 +1,4 @@
+use crate::request_reads::RequestReadExt;
 use std::future::ready;
 use std::sync::Arc;
 
@@ -313,7 +314,9 @@ async fn setup_declined_duplicate(fixture: &Fixture) -> (Caller, Task, CreatedTa
         .task
         .review_request
         .unwrap()
-        .key;
+        .expect_full()
+        .key
+        .clone();
     let declined = decline(&fixture.state, &bob, &t2.key, &t1.key).await;
     let verdict_id = Uuid::parse_str(&declined.verdict.id).unwrap();
     (bob, t1, t2, req_key, verdict_id)

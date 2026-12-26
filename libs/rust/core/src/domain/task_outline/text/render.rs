@@ -645,6 +645,7 @@ fn format_waiting_or_failed_child(child: &TaskSummary, agents: AgentForms<'_>) -
     let detail = child
         .waiting_request
         .as_ref()
+        .and_then(crate::RequestRead::full)
         .and_then(|req| {
             req.waits_on
                 .as_ref()

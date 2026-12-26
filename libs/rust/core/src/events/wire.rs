@@ -691,6 +691,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::DeleteAccount => "DeleteAccount",
         WriteOperation::DeleteAgentFile => "DeleteAgentFile",
         WriteOperation::DeleteComment => "DeleteComment",
+        WriteOperation::DeleteExpiredAccountLinks => "DeleteExpiredAccountLinks",
         WriteOperation::DeleteExpiredAuthorizationCodes => "DeleteExpiredAuthorizationCodes",
         WriteOperation::DeleteExpiredConsentHandOffs => "DeleteExpiredConsentHandOffs",
         WriteOperation::DeleteExpiredDeviceSignInRequests => "DeleteExpiredDeviceSignInRequests",
@@ -836,6 +837,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::DeleteAccount => None,
         WriteOperation::DeleteAgentFile => Some(FILE_VERSION_DELETED),
         WriteOperation::DeleteComment => Some(COMMENT_DELETED),
+        WriteOperation::DeleteExpiredAccountLinks => None,
         WriteOperation::DeleteExpiredAuthorizationCodes => None,
         WriteOperation::DeleteExpiredConsentHandOffs => None,
         WriteOperation::DeleteExpiredDeviceSignInRequests => None,
@@ -1093,6 +1095,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::DeleteAccount
         | WriteOperation::DeleteAgentFile
         | WriteOperation::DeleteComment
+        | WriteOperation::DeleteExpiredAccountLinks
         | WriteOperation::DeleteExpiredAuthorizationCodes
         | WriteOperation::DeleteExpiredConsentHandOffs
         | WriteOperation::DeleteExpiredDeviceSignInRequests

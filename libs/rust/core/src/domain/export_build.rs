@@ -46,6 +46,7 @@ use super::exports::{READY_LIFETIME, READY_RETENTION, export_scopes, tenant_scop
 use super::key::{KeyKind, format_key};
 use super::person_request_list::approval_values;
 use super::request_decide::{database_now, live_database_now};
+use crate::StoredReason;
 use crate::entity::{
     event, export, space, space_agent_file as file, space_agent_file_version as version,
     space_knowledge as knowledge, space_person_request as request, space_task as task,
@@ -1285,9 +1286,11 @@ async fn read_batch(
         }
         Contents::Requests => {
             let query = request::Entity::find().filter(request::Column::SpaceId.eq(scope));
-            read_requests(tx, query, after).await
+            read_requests((tx, handle.catalogs()), query, after).await
         }
-        Contents::NamespaceRequests => read_requests(tx, namespace_requests(scope), after).await,
+        Contents::NamespaceRequests => {
+            read_requests((tx, handle.catalogs()), namespace_requests(scope), after).await
+        }
         Contents::Files => read_files(tx, scope, after).await,
     }
 }
@@ -1299,7 +1302,7 @@ fn namespace_requests(tenant: Uuid) -> Select<request::Entity> {
 }
 
 async fn read_requests(
-    tx: &DatabaseTransaction,
+    (tx, catalogs): (&DatabaseTransaction, &lorebay_messages::Catalogs),
     query: Select<request::Entity>,
     after: Option<Uuid>,
 ) -> Result<(Vec<Entry>, Option<Uuid>)> {
@@ -1318,7 +1321,7 @@ async fn read_requests(
     let goals = goal_names(tx, &rows).await?;
     let entries = rows
         .into_iter()
-        .map(|row| request_entry(row, &task_keys, &goals))
+        .map(|row| request_entry(row, &task_keys, &goals, catalogs))
         .collect::<Result<_>>()?;
     Ok((entries, next))
 }
@@ -1530,6 +1533,20 @@ fn strip_short_links(value: &mut serde_json::Value) {
     }
 }
 
+fn strip_task_reason_codes(task: &mut serde_json::Value) {
+    if let Some(task) = task.as_object_mut() {
+        task.remove("state_reason_code");
+        task.remove("state_reason_values");
+        if let Some(failure) = task
+            .get_mut("failure")
+            .and_then(serde_json::Value::as_object_mut)
+        {
+            failure.remove("reason_code");
+            failure.remove("reason_values");
+        }
+    }
+}
+
 fn task_entry(
     ExportTask {
         db_id,
@@ -1548,6 +1565,7 @@ fn task_entry(
         "results": results,
     });
     strip_short_links(&mut exported);
+    strip_task_reason_codes(&mut exported["task"]);
     let data = serde_json::to_vec_pretty(&exported)?;
     let parts = vec!["tasks".to_owned(), task.key.clone()];
     let item = manifest_item(id, task.key, task.title);
@@ -1646,6 +1664,7 @@ fn request_entry(
     row: request::Model,
     task_keys: &HashMap<Uuid, String>,
     goals: &HashMap<Uuid, String>,
+    catalogs: &lorebay_messages::Catalogs,
 ) -> Result<Entry> {
     let values = (row.kind == "approval")
         .then(|| approval_values(row.values.as_ref()))
@@ -1687,7 +1706,7 @@ fn request_entry(
             .map_or_else(|| "the server".to_owned(), |id| id.to_string());
         writeln!(markdown, "Decided by {by} at {at}.")?;
     }
-    let data = request_data(&row, (&key, &title), values.as_deref(), task_key);
+    let data = request_data(&row, (&key, &title), values.as_deref(), task_key, catalogs);
     let parts = vec!["requests".to_owned(), row.id.to_string()];
     Ok(Entry::Text(Box::new(TextEntry {
         scopes: once((ScopeKind::Record, row.id))
@@ -1711,6 +1730,7 @@ fn request_data(
     (key, title): (&str, &str),
     values: Option<&[ApprovalValue]>,
     task_key: Option<&str>,
+    catalogs: &lorebay_messages::Catalogs,
 ) -> serde_json::Value {
     let mut data = json!({
         "id": row.id,
@@ -1721,7 +1741,7 @@ fn request_data(
         "requested_by": row.requested_by,
         "requester_agent_id": row.requester_agent_id,
         "created_at": row.created_at,
-        "reason": row.reason,
+        "reason": StoredReason::request(row).map(|reason| reason.message(catalogs).english()),
         "options": row.options,
         "why": row.why,
         "meanwhile": row.meanwhile,

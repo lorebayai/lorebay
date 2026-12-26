@@ -8,6 +8,9 @@ use crate::helpers::{
     call_error, create_space, join_agent_in_space, list_page, login, mcp_call, request,
 };
 use crate::idempotency::send;
+use crate::requests::person_requests::arrivals::{
+    assert_shared_decision_link, connect_shared_agent,
+};
 use crate::tasks::helpers::{create, setup, setup_on, space_member};
 
 const GOALS: &str = "/v1/namespaces/team/spaces/team/goals";
@@ -1228,6 +1231,55 @@ async fn assert_mcp_plan_and_takeover(
 }
 
 #[tokio::test]
+async fn shared_channel_goal_decision_refusals_link_request() {
+    let (server, person, agent) = setup().await;
+    let (findings, pass) = claim_pass(&server, &person, &agent).await;
+    request(&server, &person, Method::POST, &findings, pass)
+        .await
+        .error_for_status()
+        .unwrap();
+    let goal = list_page(&server, &person, &format!("{GOALS}/G-1"), &[]).await;
+    let id = goal["waiting"][0]["request"]["id"].as_str().unwrap();
+    let shared = connect_shared_agent(&server, &person).await;
+    for (tool, action, input) in [
+        (
+            "confirm_goal",
+            "confirm",
+            json!({"request":id,"revision":goal["revision"],"confirm":true,"quote":"Confirm"}),
+        ),
+        (
+            "not_yet_goal",
+            "not-yet",
+            json!({"request":id,"reason":"Needs work","quote":"Not yet"}),
+        ),
+    ] {
+        let error = assert_problem(
+            request(
+                &server,
+                &shared,
+                Method::POST,
+                &format!("{GOALS}/G-1/{action}"),
+                input.clone(),
+            )
+            .await,
+            StatusCode::FORBIDDEN,
+            "request.relay_not_allowed",
+        )
+        .await;
+        assert_shared_decision_link(&server, &error, id);
+        let mut args = input;
+        args.as_object_mut().unwrap().remove("confirm");
+        args["goal_id"] = goal["id"].clone();
+        let error = call_error(&server, &shared, tool, args).await;
+        assert_shared_decision_link(&server, &error, id);
+    }
+    let current = list_page(&server, &person, &format!("{GOALS}/G-1"), &[]).await;
+    assert_eq!(current["state"], goal["state"]);
+    assert_eq!(current["waiting"], goal["waiting"]);
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn goal_context_and_binding_answer_through_web_api_and_mcp() {
     let (server, person, agent) = setup().await;
     let goal: Value = request(&server, &person, Method::POST, GOALS, input())
@@ -1560,4 +1612,31 @@ fn done_condition_checks(evidence: &str, wording: &str) -> Value {
         {"wording": "No requirement"},
         {"wording": "Blank requirement", "evidence_needed": " \n "}
     ])
+}
+
+#[tokio::test]
+async fn released_pursuit_returns_catalog_reason_after_sponsor_becomes_viewer() {
+    let (server, person, _) = setup().await;
+    space_member(&server, &person, Method::POST, "contributor").await;
+    let bob = login(&server, "bob").await;
+    let agent = authorize_for(&server, &bob, "Bob agent").await;
+    let response = request(&server, &person, Method::POST, GOALS, input()).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let goal: Value = response.json().await.unwrap();
+    call(
+        &server,
+        &agent,
+        "pursue_goal",
+        json!({"goal_id":goal["id"]}),
+    )
+    .await;
+    space_member(&server, &person, Method::PATCH, "viewer").await;
+    let read = list_page(&server, &person, &format!("{GOALS}/G-1"), &[]).await;
+    assert_eq!(read["released"]["reason"], "bob became a Viewer of Team");
+    assert_eq!(read["released"]["reason_code"], "work_end.became_viewer");
+    assert_eq!(
+        read["released"]["reason_values"],
+        json!({"name":"bob","space":"Team"})
+    );
+    server.stop().await;
 }

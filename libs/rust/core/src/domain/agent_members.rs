@@ -3,7 +3,7 @@ use std::slice::{from_mut, from_ref};
 
 use lorebay_messages::{Catalogs, Message, Value, message};
 use sea_orm::prelude::DateTimeWithTimeZone;
-use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, Set};
+use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use serde::Serialize;
 use serde_json::Value as JsonValue;
 use thiserror::Error;
@@ -141,6 +141,43 @@ pub struct AgentAdmission {
     #[builder(default = None)]
     #[serde(skip)]
     pub sponsor_added: Option<String>,
+}
+
+/// The target space for an agent's self-rename without a supplied join code.
+#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct AgentRenameSpace {
+    pub join_code: String,
+    pub only: bool,
+}
+
+/// The existing refusal message for an agent that belongs to no active space.
+pub fn agent_no_space_message(agent_name: &str) -> Message {
+    message!(
+        messages,
+        "core-validation-failed-agent-prompt-no-space",
+        agent = Value::Text(agent_name.to_owned())
+    )
+}
+
+/// Finds the agent's latest active addressable space and whether it is the only one.
+pub async fn agent_rename_space<C: ConnectionTrait>(
+    connection: &C,
+    (tenant, sponsor): (Uuid, Uuid),
+    agent: Uuid,
+) -> Result<Option<AgentRenameSpace>, DbErr> {
+    let spaces = MemberRepository::builder()
+        .connection(connection)
+        .build()
+        .latest_agent_spaces(tenant, sponsor, agent, 2)
+        .await?;
+    let Some(first) = spaces.first() else {
+        return Ok(None);
+    };
+    Ok(Some(AgentRenameSpace {
+        join_code: first.join_code.clone(),
+        only: spaces.len() == 1,
+    }))
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -1999,6 +2036,8 @@ fn build_host_request_model(
         kind: "approval".into(),
         cause: None,
         reason: None,
+        reason_code: None,
+        reason_values: None,
         decided_by: None,
         decided_at: None,
         created_at: time,
@@ -2185,6 +2224,8 @@ fn join_request_model(
         kind: "agent_join".into(),
         cause: None,
         reason: None,
+        reason_code: None,
+        reason_values: None,
         decided_by: None,
         decided_at: None,
         created_at,

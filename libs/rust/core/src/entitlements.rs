@@ -546,6 +546,7 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::DeclinePersonalContextProposal
         | WriteOperation::DeleteAccount
         | WriteOperation::DeleteAgentFile
+        | WriteOperation::DeleteExpiredAccountLinks
         | WriteOperation::DeleteExpiredAuthorizationCodes
         | WriteOperation::DeleteExpiredDeviceSignInRequests
         | WriteOperation::DeleteExpiredSignIns
