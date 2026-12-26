@@ -143,20 +143,23 @@ async fn get_task_preserves_writer_after_refused_takeover_and_person_cancel() {
     assert_eq!(canceled["state_changed_at"], canceled["ended_at"]);
     let canceled_at = canceled["state_changed_at"].as_str().unwrap();
     assert!(canceled_at >= changed["state_changed_at"].as_str().unwrap());
-    let mut fetched = call(
-        &server,
-        &peer,
-        "get_task",
-        json!({"task_id":task["task_id"]}),
-    )
-    .await;
-    fetched.as_object_mut().unwrap().remove("news");
-    assert_eq!(fetched, without_marks(canceled.clone()));
+    assert_peer_reads_canceled_task(&server, &peer, &task, &canceled).await;
     assert_eq!(
         super::helpers::without_next_chat_hint(read(&server, &person, &task_key(1)).await),
         canceled
     );
     server.stop().await;
+}
+
+async fn assert_peer_reads_canceled_task(
+    server: &Server,
+    peer: &Value,
+    task: &Value,
+    canceled: &Value,
+) {
+    let mut fetched = call(server, peer, "get_task", json!({"task_id":task["task_id"]})).await;
+    fetched.as_object_mut().unwrap().remove("news");
+    assert_eq!(fetched, without_marks(canceled.clone()));
 }
 
 fn assert_latest_report(task: &Value, file_id: &Value) {
