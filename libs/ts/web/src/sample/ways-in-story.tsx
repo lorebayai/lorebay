@@ -1087,6 +1087,7 @@ function WaysInScenario({
             start === "sign-up:setup" ? { addressFor: cast.email } : undefined
           }
           passwordRule={passwordRule}
+          passwordHintHidden={errors.password === passwordRule}
           initialDraft={{
             name: filled ? cast.name : name,
             email:

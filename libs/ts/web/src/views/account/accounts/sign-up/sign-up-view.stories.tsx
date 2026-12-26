@@ -365,6 +365,7 @@ export const ConfirmAccountRefused: Story = {
       newAccount={{
         email: longAccountEmail,
         rule: passwordRule,
+        ruleHidden: true,
         errors: {
           name: "Enter your name.",
           password: passwordRule,

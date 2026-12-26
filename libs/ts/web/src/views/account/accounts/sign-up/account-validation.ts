@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import type { PasswordRule } from "../../../../host";
-import type { WebMessageKey } from "../../../../messages";
+import type { WebMessageKey } from "../../../../../messages";
 
 /** Kept for story fixtures only; pages word the rule from the catalog or `Host.passwordRule`. */
 export const passwordRule = "Use at least 12 characters.";
@@ -31,11 +31,13 @@ export type FieldRefusal = {
   isRule?: boolean;
 };
 
-const validationKeys = new Set<string>(Object.values(validation));
+const validationKeys = new Map<string, WebMessageKey>(
+  Object.values(validation).map((key) => [key, key]),
+);
 
 export function fieldRefusal(message: string, isRule = false): FieldRefusal {
-  if (validationKeys.has(message)) {
-    const messageKey = message as WebMessageKey;
+  const messageKey = validationKeys.get(message);
+  if (messageKey) {
     return {
       messageKey,
       ...(isRule || messageKey === validation.passwordRule

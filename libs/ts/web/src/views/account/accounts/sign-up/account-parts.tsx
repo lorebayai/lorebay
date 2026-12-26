@@ -169,9 +169,7 @@ function ChallengeNoticeContent({
   next: string;
 }) {
   const t = useTranslations();
-  const detail = offline
-    ? t("web.account.entry.offline")
-    : refusal?.message;
+  const detail = offline ? t("web.account.entry.offline") : refusal?.message;
   return (
     <>
       <span>{t(validation.securityCheck)}</span>
@@ -739,7 +737,9 @@ export function AccountAuthPanel({
             type="submit"
             form={id}
             loading={checking || busy === "submit" || busy === submitIntent}
-            loadingLabel={checking ? t("web.account.entry.checking") : loadingLabel}
+            loadingLabel={
+              checking ? t("web.account.entry.checking") : loadingLabel
+            }
             disabled={disabled}
           >
             {submitLabel}

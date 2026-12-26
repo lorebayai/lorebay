@@ -10,7 +10,7 @@ import { useTranslations } from "#translator";
 import { useId, type ReactNode, type Ref } from "react";
 
 import type { SpaceMemberRole } from "../../../../api/space-members";
-import type { WebMessageKey } from "../../../../messages";
+import type { WebMessageKey } from "../../../../../messages";
 import { EmailAddress } from "../../../../shell/dialog-parts";
 import {
   AccountAlert,

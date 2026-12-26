@@ -50,11 +50,7 @@ export function UsernameView({
   const t = useTranslations();
   const id = useId();
   const [username, setUsername] = useState(suggestion);
-  const timeZone = useSyncExternalStore(
-    unchanging,
-    browserTimeZone,
-    () => "",
-  );
+  const timeZone = useSyncExternalStore(unchanging, browserTimeZone, () => "");
   const nextSuggestion = refusal?.suggestion;
   const disabled = busy || offline;
   const canSubmit = !disabled && username.trim().length > 0;

@@ -114,13 +114,7 @@ export function validationFailure(error: z.ZodError): AuthState<never, never> {
   for (const issue of error.issues) {
     const name = issue.path[0];
     if (typeof name === "string") {
-      const isRule =
-        issue.code === "custom" &&
-        "params" in issue &&
-        typeof issue.params === "object" &&
-        issue.params !== null &&
-        "isRule" in issue.params &&
-        issue.params.isRule === true;
+      const isRule = issue.code === "custom" && issue.params?.isRule === true;
       fields[name === "time_zone" ? "timeZone" : name] ??= fieldRefusal(
         issue.message,
         isRule,

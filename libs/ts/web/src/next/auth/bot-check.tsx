@@ -327,5 +327,7 @@ export function BotCheck({
 
 function NoScriptCheckAlert() {
   const t = useTranslations();
-  return <AccountAlert notice={{ message: t("web.account.botCheck.noScript") }} />;
+  return (
+    <AccountAlert notice={{ message: t("web.account.botCheck.noScript") }} />
+  );
 }

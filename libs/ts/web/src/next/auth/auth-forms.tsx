@@ -12,7 +12,7 @@ import {
   type SubmitEvent,
 } from "react";
 
-import type { WebMessageKey } from "../../messages";
+import type { WebMessageKey } from "../../../messages";
 import { refusalText } from "../../shell/action-result";
 import {
   DownloadStartedView,
@@ -48,9 +48,7 @@ export function DocumentContinuation({
   return href ? (
     <noscript>
       <meta httpEquiv="refresh" content={`0; url=${href}`} />
-      {showFallback && (
-        <a href={href}>{t("web.account.entry.continueLink")}</a>
-      )}
+      {showFallback && <a href={href}>{t("web.account.entry.continueLink")}</a>}
     </noscript>
   ) : null;
 }

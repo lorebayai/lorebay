@@ -101,9 +101,7 @@ export function DeletedAccountView(props: DeletedAccountViewProps) {
     <AccountFocused
       appearance="outcome"
       title={t(
-        other
-          ? "web.account.deleted.otherTitle"
-          : "web.account.deleted.title",
+        other ? "web.account.deleted.otherTitle" : "web.account.deleted.title",
       )}
       trust={<Seal pose="approved" size="moment" />}
       actionLayout="stack"

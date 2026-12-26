@@ -59,11 +59,7 @@ function validate(
   if (field === "email" && (!value || invalidEmail)) return "email";
 }
 
-function validationText(
-  t: Translate,
-  reason: ValidationReason,
-  value: string,
-) {
+function validationText(t: Translate, reason: ValidationReason, value: string) {
   switch (reason) {
     case "name":
       return t("web.account.profile.editor.invalidName");

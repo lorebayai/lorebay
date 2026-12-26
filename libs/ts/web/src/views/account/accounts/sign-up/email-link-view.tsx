@@ -8,7 +8,7 @@ import { Seal } from "@lorebay/ui/seal";
 import { useTranslations } from "#translator";
 import { Check } from "lucide-react";
 import { useId, useState, type ReactNode } from "react";
-import type { WebMessageKey } from "../../../../messages";
+import type { WebMessageKey } from "../../../../../messages";
 import { EmailAddress } from "../../../../shell/dialog-parts";
 import {
   AccountAlert,
@@ -236,7 +236,10 @@ const confirmationKeys = {
     title: "web.account.emailLink.confirmEmailChangeTitle",
     lead: "web.account.emailLink.confirmEmailChangeLead",
   },
-} as const satisfies Record<string, { title: WebMessageKey; lead: WebMessageKey }>;
+} as const satisfies Record<
+  string,
+  { title: WebMessageKey; lead: WebMessageKey }
+>;
 
 type NewAccountDraft = { name: string; password: string };
 

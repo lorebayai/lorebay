@@ -175,8 +175,7 @@ function signInTitle(
   if (forExport === "download")
     return t("web.account.signIn.titleExportDownload");
   if (fresh) return t("web.account.signIn.titleFresh");
-  if (ended)
-    return t("web.account.signIn.titleDefault", { brand: t("brand") });
+  if (ended) return t("web.account.signIn.titleDefault", { brand: t("brand") });
   return entry?.returnTo
     ? t("web.account.signIn.titleReturnTo")
     : t("web.account.signIn.titleDefault", { brand: t("brand") });

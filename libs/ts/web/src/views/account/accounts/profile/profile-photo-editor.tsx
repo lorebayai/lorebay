@@ -91,8 +91,12 @@ export function ProfilePhotoEditor({
   );
   const displayedSelected = useMemo(
     () =>
-      selected && selected.name === ""
-        ? { ...selected, name: t("web.account.profile.photo.profilePhoto") }
+      selected && !(selected instanceof File) && selected.name === ""
+        ? {
+            src: selected.src,
+            name: t("web.account.profile.photo.profilePhoto"),
+            size: selected.size,
+          }
         : selected,
     [selected, t],
   );

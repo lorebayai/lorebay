@@ -1,7 +1,7 @@
 "use server";
 
 import { isReleased } from "../../capabilities";
-import type { WebMessageKey } from "../../messages";
+import type { WebMessageKey } from "../../../messages";
 import { readReleasedSurfaces } from "../../server/discovery";
 import { unsubscribe, unsubscribeToken } from "../../server/unsubscribe";
 import { WebApiError } from "../../server/caller";

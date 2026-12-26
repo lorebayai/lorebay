@@ -40,7 +40,8 @@ export function SignInUsernameClient({
           result?.ok === false
             ? {
                 sentence:
-                  refusalText(t, result) ?? t("web.account.username.saveFailed"),
+                  refusalText(t, result) ??
+                  t("web.account.username.saveFailed"),
                 suggestion: result.suggestion,
               }
             : undefined
