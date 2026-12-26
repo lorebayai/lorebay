@@ -15,6 +15,7 @@ import { emailOffered, isReleased } from "../../capabilities";
 import type { WebMessageKey } from "../../../messages";
 import { routePath } from "../../routes";
 import { call, WebApiError } from "../../server/caller";
+import { getConfig } from "../../server/config";
 import { readDiscovery, readReleasedSurfaces } from "../../server/discovery";
 import {
   clearPasswordResume,
@@ -44,7 +45,7 @@ export type DeleteSessionActionResult = ActionResult<
 export type ChangePasswordActionResult = ActionResult<
   z.output<typeof changePassword.answer>
 > & {
-  held?: { key: string; person: string };
+  held?: { key: string };
 };
 
 export type AppearanceActionResult = ActionResult<
@@ -407,7 +408,7 @@ export async function changePasswordAction(raw: {
         const done = await call(
           changePassword,
           { password },
-          { idempotencyKey },
+          { idempotencyKey, timeoutMs: getConfig().api.passwordTimeoutMs },
         );
         return { done };
       } catch (error) {
@@ -421,8 +422,9 @@ export async function changePasswordAction(raw: {
       }
     },
     {
-      detail: "We couldn’t change your password. Try again.",
-      messageKey: "web.account.security.password.failed",
+      detail:
+        "We don’t know yet whether your password was saved. Submit the same password again in a moment.",
+      messageKey: "web.account.security.password.unconfirmed",
     },
   );
 
@@ -457,7 +459,7 @@ export async function changePasswordAction(raw: {
     ok: false,
     code: "session.fresh_sign_in_required",
     detail: result.value.refused.detail,
-    held: { key: idempotencyKey, person: viewerId },
+    held: { key: idempotencyKey },
   };
 }
 

@@ -64,6 +64,10 @@ export async function renderProfileSettingsPage(
     discovery.capabilities.account.includes("username_change");
   const emailChangeEnabled =
     discovery.capabilities.account.includes("email_change");
+  const confirmBoth =
+    discovery.capabilities.flow_modes.email_change === "run"
+      ? false
+      : undefined;
   const initialEmailChange = toEmailChange(profile.email_change, profile.email);
 
   return (
@@ -83,6 +87,7 @@ export async function renderProfileSettingsPage(
         initialEmailChange={initialEmailChange}
         usernameChange={usernameChange}
         emailChangeEnabled={emailChangeEnabled}
+        confirmBoth={confirmBoth}
         initialOfferedZone={offeredZone}
         exportHref={routePath("settings_export")}
       />

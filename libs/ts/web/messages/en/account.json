@@ -149,6 +149,7 @@
       "setDone": "Password set. Other browsers are signed out.",
       "changedDone": "Password changed. Other browsers are signed out.",
       "failed": "We couldn’t change your password. Try again.",
+      "unconfirmed": "We don’t know yet whether your password was saved. Submit the same password again in a moment.",
       "checkInput": "Check your password and try again.",
       "unavailable": "Password changes aren’t available on this web host.",
       "rule": "Use at least 12 characters."
@@ -366,7 +367,7 @@
       "usernameDescription": "Old links keep working, and nobody else can take the old username. Your {connections} keep working.",
       "emailDescriptionBoth": "A link goes to both addresses. Your email changes after both are confirmed.",
       "emailDescriptionOne": "A link goes to the new address to confirm.",
-      "emailDescriptionNeutral": "A confirmation link goes to the address your account store asks to verify. Your email stays the same until it completes.",
+      "emailDescriptionNeutral": "We’ll send a link to confirm the change. Your email stays the same until then.",
       "trySuggestion": "Try <value></value>",
       "saving": "Saving…",
       "sendLinks": "Send confirmation links",

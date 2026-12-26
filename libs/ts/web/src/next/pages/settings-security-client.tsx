@@ -27,9 +27,6 @@ import { networkResult } from "./network-result";
 import { PersonalSection } from "./personal-section";
 import { useSecondStepSettings } from "./use-second-step-settings";
 
-const uuidV7Pattern =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
-
 export function SettingsSecurityClient({
   viewerId,
   initialMethods,
@@ -95,7 +92,6 @@ export function SettingsSecurityClient({
     const resumeKey = new URL(window.location.href).searchParams.get("resume");
     if (resumeKey !== null) stripResumeParam();
     if (!passwordChangeEnabled || !resumePasswordKey) return;
-    if (!uuidV7Pattern.test(resumePasswordKey)) return;
     let active = true;
     queueMicrotask(() => {
       if (!active || resumedRef.current) return;
@@ -260,7 +256,7 @@ export function SettingsSecurityClient({
             ? {
                 ...current,
                 busy: false,
-                error: t("web.account.security.password.failed"),
+                error: t("web.account.security.password.unconfirmed"),
               }
             : current,
         );
