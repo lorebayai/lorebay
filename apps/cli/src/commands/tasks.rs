@@ -638,7 +638,18 @@ async fn outline(
         .as_str()
         .ok_or_else(http::invalid_response)?
         .to_owned();
-    Ok(Outcome::text(body, text))
+    let human = match body["short_link"].as_str() {
+        Some(link) => format_outline_with_link(text, link),
+        None => text,
+    };
+    Ok(Outcome::text(body, human))
+}
+
+fn format_outline_with_link(text: String, link: &str) -> String {
+    match text.split_once('\n') {
+        Some((head, rest)) => format!("{head}\nShort link: {link}\n{rest}"),
+        None => format!("{text}\nShort link: {link}"),
+    }
 }
 
 fn checkpoints(space: &Space, task: &str) -> Result<Listing> {

@@ -527,6 +527,18 @@ async fn task_outline_prints_the_text_and_refuses_what_it_does_not_hold() {
     let record = server.run(&output_args("json", &outline)).await;
     assert_success(&record);
     let record = body(&record);
+    let short_link = record["short_link"].as_str().unwrap_or_default();
+    assert!(!short_link.is_empty(), "{record}");
+    assert!(
+        text.contains(&format!("\nShort link: {short_link}\n")),
+        "{text}"
+    );
+    assert!(
+        !record["text"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Short link:")
+    );
     assert_eq!(record["part"], 1);
     let started = record["chapters"][0]["name"].as_str().unwrap();
     assert!(started.contains("M UTC"), "{started}");
