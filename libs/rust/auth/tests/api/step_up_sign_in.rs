@@ -59,7 +59,15 @@ impl Passwordless {
     }
 }
 
-async fn passwordless(db: &TestDatabase) -> Result<Passwordless> {
+async fn start_hosted(
+    db: &TestDatabase,
+) -> Result<(
+    AuthHarness,
+    FakeIssuer,
+    IssuerGuard,
+    TestSigningKey,
+    Arc<FakeHostedStore>,
+)> {
     let mut harness = AuthHarness::new(db).await?;
     let (issuer, guard) = FakeIssuer::start().await?;
     let key = TestSigningKey::new("step-up")?;
@@ -70,19 +78,16 @@ async fn passwordless(db: &TestDatabase) -> Result<Passwordless> {
     Arc::get_mut(&mut harness.parts)
         .context("harness parts already shared")?
         .insert(methods);
+    let claims = ClaimsConfig::builder()
+        .fresh_methods(vec!["social".to_owned()])
+        .fresh_auth_time(true)
+        .build();
     harness
         .configure(
             Config::builder()
                 .hash_key(Secret::from("0".repeat(64)))
                 .sign_up(SignUpMode::Open)
-                .issuers(vec![
-                    issuer.config(
-                        ClaimsConfig::builder()
-                            .fresh_methods(vec!["social".to_owned()])
-                            .fresh_auth_time(true)
-                            .build(),
-                    ),
-                ])
+                .issuers(vec![issuer.config(claims)])
                 .build(),
             harness.store.clone(),
             vec![],
@@ -90,6 +95,10 @@ async fn passwordless(db: &TestDatabase) -> Result<Passwordless> {
         .await?;
     store.bind(AccountInbound::new(harness.state.clone()))?;
     store.use_clock(harness.clock.clone());
+    Ok((harness, issuer, guard, key, store))
+}
+
+async fn create_passwordless_identity(store: &FakeHostedStore) -> Result<String> {
     let account_id = store
         .create(
             None,
@@ -100,13 +109,7 @@ async fn passwordless(db: &TestDatabase) -> Result<Passwordless> {
                 .build(),
         )
         .await?;
-    let accounts = store.request("list", json!({})).await?;
-    let subject = accounts["accounts"]
-        .as_array()
-        .and_then(|items| items.iter().find(|item| item["username"] == "carol"))
-        .and_then(|item| item["subject"].as_str())
-        .context("missing hosted subject for carol")?
-        .to_owned();
+    let subject = store.subject_of(&account_id)?;
     store
         .request(
             "link_identity",
@@ -117,7 +120,12 @@ async fn passwordless(db: &TestDatabase) -> Result<Passwordless> {
     assert!(ways.password.is_none());
     assert_eq!(ways.identities.len(), 1);
     assert_eq!(ways.identities[0].provider, "google");
+    Ok(subject)
+}
 
+async fn passwordless(db: &TestDatabase) -> Result<Passwordless> {
+    let (harness, issuer, guard, key, store) = start_hosted(db).await?;
+    let subject = create_passwordless_identity(&store).await?;
     let signed_in_at = harness.clock.now().duration_since(UNIX_EPOCH)?.as_secs();
     harness
         .clock

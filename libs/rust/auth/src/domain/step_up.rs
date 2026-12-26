@@ -236,16 +236,10 @@ enum StepUpResult {
     Replay(Uuid),
 }
 
-/// Bound digest for a new provider sign-in; route-only digest for password and legacy replays.
-struct StepUpKeys {
-    bound: Option<KeyedWrite>,
-    legacy: KeyedWrite,
-}
-
 enum PreparedStepUpCall {
     Proceed {
         request_id: Uuid,
-        keys: Option<StepUpKeys>,
+        keyed: Option<KeyedWrite>,
     },
     Replay(StepUp),
 }
@@ -258,9 +252,9 @@ pub(crate) async fn create_step_up(
 ) -> Result<StepUp, StepUpError> {
     validate_fields(&input)?;
     let lib_caller = caller.library_caller();
-    let (request_id, keys) =
+    let (request_id, keyed) =
         match prepare_step_up_call(state, account.account_id, &lib_caller, &input).await? {
-            PreparedStepUpCall::Proceed { request_id, keys } => (request_id, keys),
+            PreparedStepUpCall::Proceed { request_id, keyed } => (request_id, keyed),
             PreparedStepUpCall::Replay(step_up) => return Ok(step_up),
         };
     let password_check = match input.password.as_ref() {
@@ -269,19 +263,16 @@ pub(crate) async fn create_step_up(
         }
         None => None,
     };
-    let (proof, claim_key) = match password_check.as_ref() {
-        Some((_, id, age)) => (
-            Proof::Password(CheckedPassword { id: *id, age: *age }),
-            keys.as_ref().map(|keys| &keys.legacy),
-        ),
-        None => passwordless_proof(state, account.account_id, keys.as_ref()).await?,
+    let proof = match password_check.as_ref() {
+        Some((_, id, age)) => Proof::Password(CheckedPassword { id: *id, age: *age }),
+        None => passwordless_proof(state, account.account_id, keyed.as_ref()).await?,
     };
     let transaction = state.database.begin_write().await?;
     let outcome = write_step_up_in(
         state,
         &transaction,
         (account, &lib_caller, request_id),
-        (&input, claim_key, proof),
+        (&input, keyed.as_ref(), proof),
     )
     .await;
     let prepared = prepare_step_up_write(outcome);
@@ -310,12 +301,12 @@ async fn prepare_step_up_call(
     let request_id = Uuid::parse_str(&resolved.details.id).map_err(anyhow::Error::from)?;
     let proposal_id =
         Uuid::parse_str(&input.proposal).map_err(|_| PersonRequestError::InvalidProposal)?;
-    let keys = input
+    let keyed = input
         .key
-        .map(|key| step_up_keys(state, account_id, (input, request_id, proposal_id), key))
+        .map(|key| keyed_step_up(state, account_id, (input, request_id, proposal_id), key))
         .transpose()?;
-    if let Some(keys) = keys.as_ref()
-        && let Some(outcome) = find_step_up_outcome(state, keys).await?
+    if let Some(keyed) = keyed.as_ref()
+        && let Some(outcome) = find_outcome(state.database.connection(), keyed).await?
     {
         let step_up =
             read_step_up_by_id(&state.library, lib_caller, recorded_step_up_id(&outcome)?)
@@ -329,24 +320,7 @@ async fn prepare_step_up_call(
         proposal_id,
         &input.hash,
     )?;
-    Ok(PreparedStepUpCall::Proceed { request_id, keys })
-}
-
-/// Checks the bound digest first, then route-only so pre-upgrade link replays still match.
-async fn find_step_up_outcome(
-    state: &AuthState,
-    keys: &StepUpKeys,
-) -> Result<Option<RecordedOutcome>, StepUpError> {
-    let Some(bound) = keys.bound.as_ref() else {
-        return Ok(find_outcome(state.database.connection(), &keys.legacy).await?);
-    };
-    match find_outcome(state.database.connection(), bound).await {
-        Ok(found) => Ok(found),
-        Err(IdempotencyError::KeyReused) => find_outcome(state.database.connection(), &keys.legacy)
-            .await
-            .map_err(Into::into),
-        Err(error) => Err(error.into()),
-    }
+    Ok(PreparedStepUpCall::Proceed { request_id, keyed })
 }
 
 fn prepare_step_up_write(
@@ -548,8 +522,8 @@ fn validate_fields(input: &StepUpInput) -> Result<(), StepUpError> {
 async fn passwordless_proof<'a>(
     state: &AuthState,
     account_id: Uuid,
-    keys: Option<&'a StepUpKeys>,
-) -> Result<(Proof<'a>, Option<&'a KeyedWrite>), StepUpError> {
+    keyed: Option<&'a KeyedWrite>,
+) -> Result<Proof<'a>, StepUpError> {
     // Read outside the write transaction: a hosted account store asks its platform.
     let ways = state
         .identity
@@ -558,12 +532,9 @@ async fn passwordless_proof<'a>(
         .await
         .map_err(anyhow::Error::from)?;
     if ways.password.is_some() {
-        return Ok((Proof::LinkSignIn, keys.map(|keys| &keys.legacy)));
+        return Ok(Proof::LinkSignIn);
     }
-    let bound = keys
-        .and_then(|keys| keys.bound.as_ref())
-        .ok_or(StepUpError::MissingKey)?;
-    Ok((Proof::FreshSignIn(bound), Some(bound)))
+    keyed.map(Proof::FreshSignIn).ok_or(StepUpError::MissingKey)
 }
 
 async fn verify_password(
@@ -622,28 +593,11 @@ fn map_step_up_attempt_error(state: &AuthState, error: PasswordAttemptError) -> 
     }
 }
 
-fn step_up_keys(
-    state: &AuthState,
-    account_id: Uuid,
-    ids: (&StepUpInput, Uuid, Uuid),
-    key: IdempotencyKey,
-) -> Result<StepUpKeys, StepUpError> {
-    let legacy = keyed_step_up(state, account_id, ids, key, false)?;
-    let bound = ids
-        .0
-        .password
-        .is_none()
-        .then(|| keyed_step_up(state, account_id, ids, key, true))
-        .transpose()?;
-    Ok(StepUpKeys { bound, legacy })
-}
-
 fn keyed_step_up(
     state: &AuthState,
     account_id: Uuid,
     (input, request_id, proposal_id): (&StepUpInput, Uuid, Uuid),
     key: IdempotencyKey,
-    bind_body: bool,
 ) -> Result<KeyedWrite, StepUpError> {
     let call = RouteCall::builder()
         .method(Method::POST.as_str())
@@ -651,8 +605,8 @@ fn keyed_step_up(
         .tenant_id(Some(input.tenant_id))
         .object_ids(vec![request_id, proposal_id])
         .build();
-    // Without a password the body holds no secret, so a new sign-in is bound to the version read.
-    let digest = if bind_body {
+    // Without a password the body holds no secret, so the key binds the version read.
+    let digest = if input.password.is_none() {
         let body = json!({"decision": &input.decision, "hash": &input.hash});
         RequestDigest::of(&call, &body)
     } else {
