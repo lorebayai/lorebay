@@ -1,3 +1,4 @@
+import { useTranslations } from "#translator";
 import { Delayed } from "../../../primitives/delayed";
 import { Skeleton } from "../../../primitives/skeleton";
 import { VisuallyHidden } from "../../../primitives/visually-hidden";
@@ -5,13 +6,20 @@ import { SpaceLedger } from "../space-card";
 import { Header } from "./rows";
 import css from "./loading.module.css";
 
-const heading: Record<string, string> = {
-  goals: "Goals",
-  tasks: "Tasks",
-  members: "Members",
-  "org-spaces": "All spaces",
-  "knowledge-entry": "Knowledge",
-};
+const headingKeys = {
+  goals: "ui.spaces.loading.goals",
+  tasks: "ui.spaces.loading.tasks",
+  members: "ui.spaces.loading.members",
+  "org-spaces": "ui.spaces.loading.orgSpaces",
+  "knowledge-entry": "ui.spaces.loading.knowledgeEntry",
+} as const;
+const loadingKeys = {
+  goals: "ui.spaces.loading.loadingGoals",
+  tasks: "ui.spaces.loading.loadingTasks",
+  members: "ui.spaces.loading.loadingMembers",
+  "org-spaces": "ui.spaces.loading.loadingOrgSpaces",
+  "knowledge-entry": "ui.spaces.loading.loadingKnowledgeEntry",
+} as const;
 const rows = [1, 2, 3];
 
 function RowSkeletons({
@@ -68,7 +76,14 @@ export function SpacePageLoading({
   showTitle?: boolean;
   headingLevel?: 1 | 2;
 }) {
-  const knownTitle = heading[page];
+  const t = useTranslations();
+  const knownHeadingKey = Object.hasOwn(headingKeys, page)
+    ? headingKeys[page as keyof typeof headingKeys]
+    : undefined;
+  const knownLoadingKey = Object.hasOwn(loadingKeys, page)
+    ? loadingKeys[page as keyof typeof loadingKeys]
+    : undefined;
+  const knownTitle = knownHeadingKey ? t(knownHeadingKey) : undefined;
   return (
     <div
       className={css.loading}
@@ -89,9 +104,9 @@ export function SpacePageLoading({
           ) : undefined
         }
       >
-        {knownTitle
-          ? `Loading ${knownTitle.toLowerCase()}…`
-          : "Loading the file…"}
+        {knownLoadingKey
+          ? t(knownLoadingKey)
+          : t("ui.spaces.loading.loadingFile")}
       </VisuallyHidden>
       {!showTitle ? null : knownTitle ? (
         <Header
@@ -148,7 +163,7 @@ export function SpacePageLoading({
           showFilters={false}
           showPeopleFaces={false}
           showGoals={false}
-          title="Your spaces"
+          title={t("ui.spaces.loading.yourSpaces")}
           onOpen={() => {}}
         />
       ) : page === "goals" || page === "tasks" ? (

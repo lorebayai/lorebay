@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import {
   mergeProps,
   renderElement,
@@ -71,10 +72,15 @@ export type GroupedFeedCardProps = DivProps &
 export type FeedCardProps = CompactFeedCardProps | GroupedFeedCardProps;
 
 function UnseenDot({ compact = false }: { compact?: boolean }) {
+  const t = useTranslations();
   return (
     <span
       role="img"
-      aria-label={compact ? "Not seen yet" : "New"}
+      aria-label={
+        compact
+          ? t("ui.spaces.feedCard.unseenCompact")
+          : t("ui.spaces.feedCard.unseen")
+      }
       className={styles.unseen}
     />
   );
@@ -203,6 +209,7 @@ function CardActions({
   GroupedFeedCardProps,
   "title" | "seen" | "onMarkSeen" | "onMute" | "muteActor"
 > & { headingRef: RefObject<HTMLHeadingElement | null> }) {
+  const t = useTranslations();
   const markSeen = !seen && onMarkSeen;
   const canMute = onMute && muteActor;
 
@@ -224,20 +231,31 @@ function CardActions({
     <Menu>
       <MenuTrigger
         render={
-          <IconButton icon={Ellipsis} label={`More for ${title}`} size="sm" />
+          <IconButton
+            icon={Ellipsis}
+            label={t("ui.spaces.feedCard.moreFor", {
+              title: `\u2068${title}\u2069`,
+            })}
+            size="sm"
+          />
         }
       />
       <MenuContent align="end" className={styles.menu}>
         {markSeen && (
           <MenuItem onSelect={markCardSeen}>
             <Icon icon={Check} />
-            <span>Mark this card seen</span>
+            <span>{t("ui.spaces.feedCard.markSeen")}</span>
           </MenuItem>
         )}
         {canMute && (
           <MenuItem onSelect={onMute}>
             <Icon icon={BellOff} />
-            <span>Mute {muteActor}</span>
+            <span>
+              {t.rich("ui.spaces.feedCard.mute", {
+                actor: muteActor,
+                bdi: (chunks) => <bdi>{chunks}</bdi>,
+              })}
+            </span>
           </MenuItem>
         )}
       </MenuContent>

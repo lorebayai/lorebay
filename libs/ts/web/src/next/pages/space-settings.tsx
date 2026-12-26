@@ -172,4 +172,7 @@ async function SpaceSettingsPage({
   );
 }
 
-export default withAreas(["agents", "spaces"], SpaceSettingsPage);
+export default withAreas(
+  ["agents", "spaceManage", "spaces"],
+  SpaceSettingsPage,
+);

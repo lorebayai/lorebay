@@ -20,7 +20,7 @@ use lorebay_live::InProcessLiveBus;
 use lorebay_messages::AccountLanguage;
 use lorebay_notifications::{
     Action, AddressRead, AddressedSend, Channel, CurrentNotification, DeliveryIntent,
-    DeliveryState, EmailClass, EmailPace, EmailRule, Fields, Link, MailgunNotifier,
+    DeliveryState, EmailClass, EmailPace, EmailRule, EmailSettings, Fields, Link, MailgunNotifier,
     NOTIFICATIONS_CONSUMER, NotificationClass, NotificationConsumer, NotificationFacts,
     NotificationType, NotifierAdapter, NotifierCapabilities, NotifierConfig, PipelineSettings,
     RecipientDirectory, RenderContext, RenderedText, TypeHandler, TypeRegistry, core_types,
@@ -405,17 +405,26 @@ pub(super) fn email_consumer(
 ) -> Result<NotificationConsumer> {
     Ok(NotificationConsumer::new(
         Arc::new(TypeRegistry::new(types)?),
-        PipelineSettings::builder()
-            .directory(Arc::new(directory) as Arc<dyn RecipientDirectory>)
-            .bus(bus)
-            .clock(clock as Arc<dyn lorebay_types::Clock>)
-            .notifier(NotifierCapabilities {
-                channels: vec![Channel::Email],
-                classes,
-            })
-            .released(released(&[]))
-            .build(),
+        email_pipeline(directory, bus, clock, classes),
     ))
+}
+
+pub(super) fn email_pipeline(
+    directory: Directory,
+    bus: Arc<dyn LiveBus>,
+    clock: Arc<TestClock>,
+    classes: Vec<EmailClass>,
+) -> PipelineSettings {
+    PipelineSettings::builder()
+        .directory(Arc::new(directory) as Arc<dyn RecipientDirectory>)
+        .bus(bus)
+        .clock(clock as Arc<dyn lorebay_types::Clock>)
+        .notifier(NotifierCapabilities {
+            channels: vec![Channel::Email],
+            classes,
+        })
+        .released(released(&[]))
+        .build()
 }
 
 pub(super) fn declaration(
@@ -551,13 +560,14 @@ async fn mailgun_retry_honors_retry_after() -> Result<()> {
         queue_mail(db, core_types(), &directory, &clock, from_ref(&event)).await?;
         let server = MockServer::start().await;
         mount_retry_responses(&server).await;
-        let notifier = Arc::new(MailgunNotifier::new(&NotifierConfig {
+        let config = NotifierConfig {
             adapter: NotifierAdapter::Mailgun,
             security_from: Some("security@lorebay.example.com".into()),
             security_key: Some("test-key".to_owned().into()),
             mailgun_api_url: Some(server.uri().parse()?),
             ..NotifierConfig::default()
-        })?);
+        };
+        let notifier = Arc::new(MailgunNotifier::new(&config, &EmailSettings::default())?);
         let settings = worker_settings(directory, clock.clone(), notifier, None)?;
         let jobs = run_worker(db, TypeRegistry::new(core_types())?, settings).await?;
         let outcome = async {
@@ -670,10 +680,18 @@ pub(super) async fn queue_mail(
             EmailClass::Transactional,
         ],
     )?;
+    queue_through(db, &producer, events).await
+}
+
+pub(super) async fn queue_through(
+    db: &TestDatabase,
+    producer: &NotificationConsumer,
+    events: &[Event],
+) -> Result<()> {
     let events = append_positioned(&db.database, events).await?;
     let read = producer.read(&db.database, &events).await?;
     for event in &events {
-        commit_part(&db.database, &producer, event, &read, None).await?;
+        commit_part(&db.database, producer, event, &read, None).await?;
     }
     Ok(())
 }

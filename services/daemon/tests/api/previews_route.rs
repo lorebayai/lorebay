@@ -334,7 +334,10 @@ async fn serve_throttled(
             .serve(listeners, async move { stopped.await.unwrap() }),
     );
     let ready = async {
-        while readiness(addresses[0]).await.is_err() {
+        while readiness(addresses[0], Duration::from_secs(3))
+            .await
+            .is_err()
+        {
             sleep(Duration::from_millis(10)).await;
         }
     };

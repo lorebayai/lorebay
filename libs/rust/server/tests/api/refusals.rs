@@ -949,15 +949,15 @@ async fn load_reports_a_wrong_number_of_three_crates_in_one_error() {
         .env_prefix("LOREBAY")
         .json_file(Some(file))
         .environment(BTreeMap::from([(
-            "LOREBAY__TELEMETRY__EXPORT_INTERVAL_MS".to_owned(),
-            "0".to_owned(),
+            "LOREBAY__TELEMETRY__EXPORT_EVERY".to_owned(),
+            "0s".to_owned(),
         )]))
         .build();
     let message = ServerConfig::load(&sources).unwrap_err().to_string();
     for line in [
         "identity.device_poll_interval_seconds is 900. Allowed: 1 to 599, because identity.device_request_lifetime_seconds is 600.",
         "live.replay_seconds is 0. Allowed: 1 or more.",
-        "telemetry.export_interval_ms is 0. Allowed: 1 or more.",
+        "telemetry.export_every is \"0s\". Allowed: 1s to 3650d.",
     ] {
         assert!(message.contains(line), "{message}");
     }
@@ -969,9 +969,44 @@ async fn load_reports_a_wrong_number_of_three_crates_in_one_error() {
     for line in [
         "server.identity.device_poll_interval_seconds is 900. Allowed: 1 to 599, because server.identity.device_request_lifetime_seconds is 600.",
         "server.live.replay_seconds is 0. Allowed: 1 or more.",
-        "server.telemetry.export_interval_ms is 0. Allowed: 1 or more.",
+        "server.telemetry.export_every is \"0s\". Allowed: 1s to 3650d.",
     ] {
         assert!(prefixed.contains(line), "{prefixed}");
+    }
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn load_refuses_wrong_capacity_numbers() {
+    let fixture = Fixture::new().await;
+    let file = fixture.directory.path().join("config.json");
+    let database = fixture.directory.path().join("capacity.sqlite3");
+    fs::write(
+        &file,
+        json!({
+            "database_url": format!("sqlite://{}", database.display()),
+            "identity": {"hash_key": TEST_HASH_KEY},
+            "capacity": {
+                "database_connections": 2,
+                "advanced": {"database": {"write_time": "30s"}, "ipv6_group": 128},
+            },
+            "telemetry": {"export_interval_ms": 1000},
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let sources = SectionSources::builder()
+        .env_prefix("LOREBAY")
+        .json_file(Some(file))
+        .build();
+    let message = ServerConfig::load(&sources).unwrap_err().to_string();
+    for line in [
+        "capacity.database_connections is 2. Allowed: 1 on SQLite.",
+        "capacity.advanced.database.write_time is \"30s\". Allowed: 100ms to 5s.",
+        "capacity.advanced.ipv6_group is 128. Allowed: 48 to 64.",
+        "telemetry.export_interval_ms isn't a setting.",
+    ] {
+        assert!(message.contains(line), "{message}");
     }
     fixture.close().await;
 }
@@ -1035,6 +1070,36 @@ async fn load_refuses_wrong_task_times_beside_an_old_timer_name() {
         "tasks.claim_lease is \"48h\". Allowed: 24h or less, because tasks.lapse is 24h.",
         "tasks.advanced.quiet_factor is -1. Allowed: 1 to 20.",
         "timers.lapse isn't a setting.",
+    ] {
+        assert!(message.contains(line), "{message}");
+    }
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn load_refuses_long_retry_wait_beside_old_digest_timer() {
+    let fixture = Fixture::new().await;
+    let file = fixture.directory.path().join("config.json");
+    let database_url = fixture.config.database_url.as_ref().unwrap().expose();
+    fs::write(
+        &file,
+        json!({
+            "database_url": database_url,
+            "identity": {"hash_key": TEST_HASH_KEY},
+            "emails": {"keep_trying_for": "1h", "advanced": {"retry": {"longest": "2h"}}},
+            "timers": {"digest": "24h"},
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let sources = SectionSources::builder()
+        .env_prefix("LOREBAY")
+        .json_file(Some(file))
+        .build();
+    let message = ServerConfig::load(&sources).unwrap_err().to_string();
+    for line in [
+        "emails.advanced.retry.longest is \"2h\". Allowed: less than 1h, because emails.keep_trying_for is 1h.",
+        "timers.digest isn't a setting.",
     ] {
         assert!(message.contains(line), "{message}");
     }

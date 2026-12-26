@@ -18,24 +18,28 @@ use crate::{AuthState, Settings};
 
 pub use error::no_store_headers;
 
-pub fn oauth_routes<S>() -> Router<S>
+pub fn oauth_routes<S>(state: &S) -> Router<S>
 where
     AuthState: FromRef<S>,
     S: Clone + Send + Sync + 'static,
 {
+    let quick = AuthState::from_ref(state).settings.quick_request_timeout;
     let token = post_route(
+        quick,
         TOKEN_PATH,
         post(token::token),
         FORM_MEDIA_TYPE,
         OAuthError::InvalidTokenRequest,
     );
     let device = post_route(
+        quick,
         DEVICE_AUTHORIZATION_PATH,
         post(device::request),
         FORM_MEDIA_TYPE,
         OAuthError::InvalidDeviceRequest,
     );
     let registration = post_route(
+        quick,
         REGISTRATION_PATH,
         post(register::register),
         JSON_MEDIA_TYPE,
@@ -65,8 +69,6 @@ const REFRESH_TOKEN_GRANT: &str = "refresh_token";
 const RUN_CODE_GRANT: &str = "urn:lorebay:params:oauth:grant-type:run-code";
 const PKCE_METHOD: &str = "S256";
 const FORM_MEDIA_TYPE: &str = "application/x-www-form-urlencoded";
-const OAUTH_BODY_LIMIT: usize = 64_000;
-const OAUTH_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -87,6 +89,7 @@ impl From<&Settings> for RegistrationLimits {
 }
 
 fn post_route<S: Clone + Send + Sync + 'static>(
+    timeout: Duration,
     path: &str,
     route: MethodRouter<S>,
     media_type: &'static str,
@@ -95,8 +98,7 @@ fn post_route<S: Clone + Send + Sync + 'static>(
     apply_limits(
         Router::new().route(path, route.fallback(method_not_allowed)),
         RouteLimits::builder()
-            .body_limit(OAUTH_BODY_LIMIT)
-            .timeout(OAUTH_TIMEOUT)
+            .timeout(timeout)
             .media_types(vec![media_type])
             .build(),
     )

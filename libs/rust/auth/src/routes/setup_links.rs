@@ -17,7 +17,7 @@ use lorebay_core::{
 use lorebay_database::begin_read;
 use lorebay_http::WriteOutcome;
 use lorebay_http::{
-    ApiTime, DEFAULT_BODY_LIMIT, IdempotencyError, IdempotencyKey, ProblemResponse, RouteLimits,
+    ApiTime, HttpLimits, IdempotencyError, IdempotencyKey, ProblemResponse, RouteLimits,
     feature_unsupported, malformed, method_not_allowed as method_problem, payload_too_large,
     validation_failed, with_request_limits,
 };
@@ -113,7 +113,8 @@ pub(super) async fn accept(
         .map_err(IntoResponse::into_response)?;
     let Path(namespace) = path.map_err(|_| not_found().into_response())?;
     let mut limited = Request::new(body);
-    DefaultBodyLimit::max(DEFAULT_BODY_LIMIT).apply(&mut limited);
+    let limit = HttpLimits::of(&parts.extensions).body_limit;
+    DefaultBodyLimit::max(limit).apply(&mut limited);
     let body_bytes = Bytes::from_request(limited, &state).await;
     if let Ok(bytes) = &body_bytes
         && is_json_content_type(&parts.headers)
@@ -125,7 +126,7 @@ pub(super) async fn accept(
         .map_err(IntoResponse::into_response)?;
     let bytes = body_bytes.map_err(|rejection| {
         if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE {
-            AuthProblem::from(payload_too_large(DEFAULT_BODY_LIMIT)).into_response()
+            AuthProblem::from(payload_too_large(limit)).into_response()
         } else {
             AuthProblem::from(malformed()).into_response()
         }
@@ -399,7 +400,10 @@ async fn setup_link_org(state: &AuthState) -> Result<Option<String>, SetupLinkEr
 
 async fn read_confirm_request(request: Request, state: &AuthState) -> Result<(), AuthProblem> {
     let (parts, body) = request.into_parts();
-    let bytes = Bytes::from_request(Request::new(body), state)
+    let mut unread = Request::new(body);
+    // `with_request_limits` already holds the body to `body.limit`.
+    DefaultBodyLimit::disable().apply(&mut unread);
+    let bytes = Bytes::from_request(unread, state)
         .await
         .map_err(|_| AuthProblem::from(malformed()))?;
     if !bytes.is_empty() {

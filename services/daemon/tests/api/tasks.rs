@@ -786,6 +786,45 @@ pub(crate) fn outline_files<'a>(
 }
 
 #[tokio::test]
+async fn read_outline_text_matches_mcp_and_refuses_arguments_by_name() {
+    let (server, _person, agent) = setup().await;
+    let task = create(&server, &agent, SPACE, "Outline over the Web API").await;
+    let outline = format!("{}/{}/outline", tasks_path(), task_key(1));
+    let mut web = list_page(&server, &agent, &outline, &[("text", "true")]).await;
+    let arguments = json!({"task_id": task["task_id"]});
+    let mut mcp = call_tool(&server, &agent, "get_task_outline", arguments).await;
+    // A revision holds where the erasure window starts, which moves while nothing is written.
+    for answer in [&mut web, &mut mcp] {
+        let revision = answer.as_object_mut().unwrap().remove("revision");
+        assert!(revision.is_some_and(|value| value.is_string()));
+    }
+    assert_eq!(web, mcp);
+    let typed = list_page(&server, &agent, &outline, &[("text", "false")]).await;
+    assert!(typed["objects"].is_array() && typed.get("text").is_none());
+
+    for (query, field) in [
+        ("text=yes", "text"),
+        ("text=true&text=true", "text"),
+        ("text=true&since=abc", "since"),
+        ("text=true&limit=5", "limit"),
+        ("text=true&cursor=abc", "cursor"),
+        ("part=1", "part"),
+        ("text=false&revision=abc", "revision"),
+    ] {
+        let path = format!("{outline}?{query}");
+        let response = request(&server, &agent, Method::GET, &path, Value::Null).await;
+        let refused = assert_problem(
+            response,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        )
+        .await;
+        assert_eq!(refused["errors"][0]["field"], field, "{query}");
+    }
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn read_task_fails_when_task_is_in_another_space() {
     let (server, person, agent) = setup().await;
     let task = create(&server, &agent, SPACE, "Original").await;
@@ -801,6 +840,8 @@ async fn read_task_fails_when_task_is_in_another_space() {
             "/outline",
             "/outline?chapter=0&order=bad&cursor=invalid",
             "/outline?since=&since=invalid",
+            "/outline?text=bad",
+            "/outline?text=true&part=0",
             "/history",
             "/history?limit=0&limit=1&cursor=invalid",
         ] {

@@ -2,14 +2,16 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use lorebay_core::{Event, TaskReviewState};
+use lorebay_messages::{Message, Value as MessageValue, message};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::moments::{ACTOR_PERSON_ID, AGENT_ID, SPACE_ID};
 use super::{
     Action, EmailRule, EventPolicy, Fields, NotificationClass, NotificationType, RenderContext,
-    RenderedText, TypeHandler, UpdateKind, moments,
+    RenderedText, TypeHandler, UpdateKind, moments, open_label,
 };
+use crate::messages;
 
 pub(crate) const TASKS_FINISHED: &str = "tasks.finished";
 
@@ -110,35 +112,48 @@ impl TypeHandler for TaskNotice {
     fn render(&self, fields: &Fields, context: &RenderContext) -> Option<RenderedText> {
         let task = fields.text(TASK_KEY)?;
         let space_id = fields.uuid(SPACE_ID)?;
-        let space = context
-            .name(Some(space_id))
-            .unwrap_or("a space you were in");
+        let space = context.space_name(Some(space_id));
         let agent = context.agent_name(fields.uuid(AGENT_ID)?);
-        let named = context.task_names.name(task)?;
+        let named = MessageValue::Text(context.task_names.name(task)?.into());
         let words = match self {
             Self::Finished => match fields.text(STATE)? {
-                moments::DONE => format!("{agent} delivered a result on {named} · {space}"),
-                moments::FAILED => format!("{agent}'s {named} failed · {space}"),
+                moments::DONE => message!(
+                    messages,
+                    "notifications-task-delivered",
+                    agent = agent,
+                    task = named,
+                    space = space,
+                ),
+                moments::FAILED => message!(
+                    messages,
+                    "notifications-task-failed",
+                    agent = agent,
+                    task = named,
+                    space = space,
+                ),
                 _ => return None,
             },
             Self::Canceled => {
-                let actor = context
-                    .name(fields.optional_uuid(ACTOR_PERSON_ID)?)
-                    .unwrap_or("someone");
-                format!("{actor} canceled {agent}'s {named} · {space}")
-            }
-            Self::Verdict => {
-                format!(
-                    "{} · {space}",
-                    verdict_words(fields, context, &agent, named)?
+                let actor = context.name_or(
+                    fields.optional_uuid(ACTOR_PERSON_ID)?,
+                    message!(messages, "notifications-someone"),
+                );
+                message!(
+                    messages,
+                    "notifications-task-canceled",
+                    actor = actor,
+                    agent = agent,
+                    task = named,
+                    space = space,
                 )
             }
+            Self::Verdict => verdict_words(fields, context, [agent, named, space])?,
         };
-        let action = Action {
-            sentence: Some(format!("Open {task} in Lorebay.").into()),
-            link: context.space_page(space_id, &format!("/tasks/{task}"), format!("Open {task}")),
-        };
-        Some(RenderedText::sentence(words.into(), Some(action)))
+        let key = MessageValue::Text(task.into());
+        let label = open_label(key.clone());
+        let link = context.space_page(space_id, &format!("/tasks/{task}"), label);
+        let action = Action::open_in_lorebay(key, link);
+        Some(RenderedText::sentence(words, Some(action)))
     }
 }
 
@@ -160,28 +175,53 @@ fn verdict_fields(event: &Event) -> Option<[(String, Value); 3]> {
 fn verdict_words(
     fields: &Fields,
     context: &RenderContext,
-    agent: &str,
-    task: &str,
-) -> Option<String> {
+    [agent, task, space]: [MessageValue; 3],
+) -> Option<Message> {
     let version = fields.0.get(VERSION)?.as_i64().filter(|v| *v >= 1)?;
-    let decider = context
-        .name(fields.optional_uuid(ACTOR_PERSON_ID)?)
-        .unwrap_or("Someone");
+    let version = MessageValue::Count(version);
+    let decider = context.name_or(
+        fields.optional_uuid(ACTOR_PERSON_ID)?,
+        message!(messages, "notifications-someone-first"),
+    );
     let own_party = fields.0.get(OWN_PARTY).and_then(Value::as_bool) == Some(true);
     Some(
         match TaskReviewState::try_from(fields.text(VERDICT)?).ok()? {
-            TaskReviewState::Accepted if own_party => format!(
-                "{decider} accepted {agent}'s result v{version} on {task} · {decider}'s own agent's work"
+            TaskReviewState::Accepted if own_party => message!(
+                messages,
+                "notifications-result-accepted-own",
+                decider = decider,
+                agent = agent,
+                version = version,
+                task = task,
+                space = space,
             ),
-            TaskReviewState::Accepted => {
-                format!("{decider} accepted {agent}'s result v{version} on {task}")
-            }
-            TaskReviewState::ChangesRequested => {
-                format!("{decider} requested changes on {agent}'s result v{version} on {task}")
-            }
-            TaskReviewState::Declined => {
-                format!("{decider} declined {agent}'s result v{version} on {task}")
-            }
+            TaskReviewState::Accepted => message!(
+                messages,
+                "notifications-result-accepted",
+                decider = decider,
+                agent = agent,
+                version = version,
+                task = task,
+                space = space,
+            ),
+            TaskReviewState::ChangesRequested => message!(
+                messages,
+                "notifications-result-changes-requested",
+                decider = decider,
+                agent = agent,
+                version = version,
+                task = task,
+                space = space,
+            ),
+            TaskReviewState::Declined => message!(
+                messages,
+                "notifications-result-declined",
+                decider = decider,
+                agent = agent,
+                version = version,
+                task = task,
+                space = space,
+            ),
             TaskReviewState::Unreviewed => return None,
         },
     )

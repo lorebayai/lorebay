@@ -16,7 +16,6 @@ use tokio::time::timeout;
 #[cfg(feature = "sqlite")]
 const DATABASE_MODE: u32 = 0o600;
 const DATABASE_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
-pub(crate) const DATABASE_ACQUIRE_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub(crate) async fn connect_with_timeout(
     connect: impl Future<Output = Result<DatabaseConnection, DbErr>>,

@@ -1,6 +1,5 @@
 use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
-use std::time::Duration;
 
 use anyhow::Result as AnyResult;
 use chrono::{DateTime, Utc};
@@ -17,18 +16,18 @@ use serde_json::{Value, from_value};
 use uuid::Uuid;
 
 use super::{DigestProgress, DigestSchedule};
-use crate::DigestFrequency;
 use crate::entity::digest_setting::ActiveModel;
 use crate::erasure::{RowScopes, deleted_scopes, is_deleted};
 use crate::repository::digest_setting::DigestSettingRows;
 use crate::repository::notification_delivery::DeliveryRows;
+use crate::{DigestFrequency, EmailSettings};
 
 /// Ensures missing digest defaults exist for eligible live accounts in `tx`, returning inserted row count.
 pub async fn ensure_digest_settings_in(
     tx: &DatabaseTransaction,
     account_ids: &[Uuid],
     clock: &dyn Clock,
-    timer: Duration,
+    emails: &EmailSettings,
 ) -> Result<u64, DbErr> {
     let ids: Vec<Uuid> = account_ids
         .iter()
@@ -42,7 +41,7 @@ pub async fn ensure_digest_settings_in(
     let now = DateTime::<Utc>::from(clock.now());
     let mut inserted = 0_u64;
     for batch in ids.chunks(DEFAULT_BATCH) {
-        inserted += ensure_batch_in(tx, batch, now, timer).await?;
+        inserted += ensure_batch_in(tx, batch, now, emails).await?;
     }
     Ok(inserted)
 }
@@ -51,7 +50,7 @@ pub async fn ensure_digest_settings_in(
 pub async fn backfill_digest_settings(
     database: &Database,
     clock: &dyn Clock,
-    timer: Duration,
+    emails: &EmailSettings,
 ) -> Result<u64, WriteError<DbErr>> {
     let mut after = None;
     let mut inserted = 0_u64;
@@ -71,7 +70,7 @@ pub async fn backfill_digest_settings(
             .collect();
         if !missing.is_empty() {
             inserted += database
-                .write(async |tx| ensure_digest_settings_in(tx, &missing, clock, timer).await)
+                .write(async |tx| ensure_digest_settings_in(tx, &missing, clock, emails).await)
                 .await?;
         }
         if !full_page {
@@ -82,19 +81,21 @@ pub async fn backfill_digest_settings(
 }
 
 /// Returns an in-write change consumer that initializes digest defaults for new Personal accounts.
-pub fn digest_defaults_consumer(clock: Arc<dyn Clock>, timer: Duration) -> Arc<dyn ChangeConsumer> {
-    Arc::new(DigestDefaultsConsumer { clock, timer })
+pub fn digest_defaults_consumer(
+    clock: Arc<dyn Clock>,
+    emails: EmailSettings,
+) -> Arc<dyn ChangeConsumer> {
+    Arc::new(DigestDefaultsConsumer { clock, emails })
 }
 
 const CONSUMER_NAME: &str = "notifications.digest_defaults";
 // Fits one digest_setting bulk insert under SQLite's parameter cap and keeps pages within the write bound.
 const DEFAULT_BATCH: usize = 100;
-const DEFAULT_DIGEST_HOUR: u8 = 8;
 const PERSONAL_TENANT: &str = "personal";
 
 struct DigestDefaultsConsumer {
     clock: Arc<dyn Clock>,
-    timer: Duration,
+    emails: EmailSettings,
 }
 
 impl ChangeConsumer for DigestDefaultsConsumer {
@@ -110,7 +111,8 @@ impl ChangeConsumer for DigestDefaultsConsumer {
         Box::pin(async move {
             let accounts = personal_accounts(events)?;
             if !accounts.is_empty() {
-                ensure_digest_settings_in(transaction, &accounts, &*self.clock, self.timer).await?;
+                ensure_digest_settings_in(transaction, &accounts, &*self.clock, &self.emails)
+                    .await?;
             }
             Ok(())
         })
@@ -125,7 +127,7 @@ async fn ensure_batch_in(
     tx: &DatabaseTransaction,
     batch: &[Uuid],
     now: DateTime<Utc>,
-    timer: Duration,
+    emails: &EmailSettings,
 ) -> Result<u64, DbErr> {
     // Lock account rows FOR KEY SHARE before reading deletion state to match Auth's lock order.
     let live = lock_live_accounts_key_share_in(tx, batch).await?;
@@ -171,7 +173,7 @@ async fn ensure_batch_in(
             &zone,
             sources.get(&account_id),
             now,
-            timer,
+            emails,
         )?);
     }
     rows.insert_missing_many(&models).await
@@ -182,14 +184,14 @@ fn default_model(
     zone: &TimeZone,
     issued_sources: Option<&HashSet<String>>,
     now: DateTime<Utc>,
-    timer: Duration,
+    emails: &EmailSettings,
 ) -> Result<ActiveModel, DbErr> {
     let mut progress = DigestProgress::default();
     let schedule = DigestSchedule {
         frequency: DigestFrequency::Daily,
-        hour: DEFAULT_DIGEST_HOUR,
+        hour: emails.digest_hour,
         zone,
-        timer,
+        emails,
     };
     let next = schedule.next_unissued_for_sources(issued_sources, now, &progress)?;
     let next_slot_at = progress.replace_next(next);
@@ -197,7 +199,7 @@ fn default_model(
     Ok(ActiveModel {
         account_id: Set(account_id),
         frequency: Set(DigestFrequency::Daily.to_value()),
-        hour: Set(i16::from(DEFAULT_DIGEST_HOUR)),
+        hour: Set(i16::from(emails.digest_hour)),
         skip_quiet: Set(true),
         next_slot_at: Set(next_slot_at),
         fanout: Set(None),

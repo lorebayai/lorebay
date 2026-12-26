@@ -25,9 +25,6 @@ use crate::{ProblemResponse, messages, server_internal, validation_failed};
 pub const KEY_LIFETIME: Duration = Duration::from_secs(30 * 86_400);
 /// Time an expired key's records remain before retention can remove them.
 pub const RECORD_MARGIN: Duration = Duration::from_secs(3_600);
-/// Maximum time a Postgres claim waits for a concurrent write.
-pub const CLAIM_WAIT: Duration = Duration::from_millis(900);
-
 /// The key names a different request for this caller.
 pub const IDEMPOTENCY_KEY_REUSED: ErrorCode = ErrorCode {
     code: "idempotency.key_reused",
@@ -244,7 +241,8 @@ impl From<IdempotencyError> for ProblemResponse {
     }
 }
 
-/// Claims the key as the write's first statement, waiting up to `CLAIM_WAIT` on a first call still running.
+/// Claims the key as the write's first statement. On Postgres it waits up to 90% of the
+/// transaction's timeout on a first call still running, or 900 ms without one.
 pub async fn claim_write(
     transaction: &DatabaseTransaction,
     write: &KeyedWrite,
@@ -317,6 +315,9 @@ const LOCK_TIMEOUT: &str = "lock_timeout";
 const LOCK_NOT_AVAILABLE: &str = "55P03";
 const RETRY_DELAY: Duration = Duration::from_secs(1);
 const RUN_CLAIM_ATTEMPTS: usize = 2;
+// The claim has to give up before the transaction times out, so it follows that timeout.
+const CLAIM_WAIT_SHARE: f64 = 0.9;
+const UNBOUNDED_CLAIM_WAIT: Duration = Duration::from_millis(900);
 
 #[derive(Clone, Debug, PartialEq, EnumIter, DeriveActiveEnum)]
 #[sea_orm(rs_type = "String", db_type = "Text")]
@@ -481,14 +482,8 @@ pub(super) async fn with_claim_wait<T>(
     if transaction.get_database_backend() != DbBackend::Postgres {
         return Ok(statement.await?);
     }
-    let current_setting = Func::cust(Alias::new("current_setting")).arg(LOCK_TIMEOUT);
-    let prior: String = transaction
-        .query_one(&Query::select().expr(current_setting).to_owned())
-        .await?
-        .ok_or_else(|| DbErr::Custom("could not read lock_timeout".into()))?
-        .try_get_by_index(0)?;
-    let timeout = format!("{}ms", CLAIM_WAIT.as_millis());
-    set_lock_timeout(transaction, &timeout).await?;
+    let (prior, wait) = lock_waits(transaction).await?;
+    set_lock_timeout(transaction, &format!("{}ms", wait.as_millis())).await?;
     // A failed Postgres statement aborts the transaction, whose rollback resets the setting.
     let result = statement.await.map_err(|error| {
         if lock_not_available(&error) {
@@ -499,6 +494,33 @@ pub(super) async fn with_claim_wait<T>(
     })?;
     set_lock_timeout(transaction, &prior).await?;
     Ok(result)
+}
+
+/// The transaction's `lock_timeout`, and the wait that leaves a claim time to answer before the
+/// transaction times out.
+async fn lock_waits(transaction: &DatabaseTransaction) -> Result<(String, Duration), DbErr> {
+    let setting = |name: &str| Func::cust(Alias::new("current_setting")).arg(name);
+    let interval = Func::cast_as(setting("transaction_timeout"), Alias::new("interval"));
+    let seconds = Func::cust(Alias::new("date_part"))
+        .arg("epoch")
+        .arg(interval);
+    let row = transaction
+        .query_one(
+            &Query::select()
+                .expr(setting(LOCK_TIMEOUT))
+                .expr(seconds)
+                .to_owned(),
+        )
+        .await?
+        .ok_or_else(|| DbErr::Custom("could not read lock_timeout".into()))?;
+    let prior = row.try_get_by_index(0)?;
+    let seconds: f64 = row.try_get_by_index(1)?;
+    let wait = if seconds > 0.0 {
+        Duration::from_secs_f64(seconds * CLAIM_WAIT_SHARE).max(Duration::from_millis(1))
+    } else {
+        UNBOUNDED_CLAIM_WAIT
+    };
+    Ok((prior, wait))
 }
 
 async fn set_lock_timeout(transaction: &DatabaseTransaction, value: &str) -> Result<(), DbErr> {

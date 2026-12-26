@@ -1,6 +1,7 @@
 use lorebay_core::{
     TaskOutline, TaskOutlineChapter, TaskOutlineChapterState, TaskOutlineContent,
-    TaskOutlineHeader, TaskOutlineHeaderField as Field, TaskOutlineObject,
+    TaskOutlineHeader, TaskOutlineHeaderField as Field, TaskOutlineObject, TaskOutlineText,
+    TaskOutlineTextChapter,
 };
 use lorebay_http::ApiTime;
 use serde::Serialize;
@@ -46,6 +47,62 @@ pub(crate) struct TaskOutlineResponse {
 #[serde(rename_all = "snake_case")]
 enum OutlineKind {
     Task,
+}
+
+/// The typed records, or with `text=true` the text an agent reads.
+#[derive(Clone, Debug, Serialize, ToSchema)]
+#[serde(untagged)]
+pub(crate) enum TaskOutlineAnswer {
+    Records(Box<TaskOutlineResponse>),
+    Text(TaskOutlineTextResponse),
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct TaskOutlineTextResponse {
+    kind: OutlineKind,
+    task_id: String,
+    key: String,
+    /// Send it with `part` to read that part. It isn't a `since` value.
+    revision: String,
+    part: usize,
+    parts: usize,
+    text: String,
+    chapters: Vec<OutlineTextChapter>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct OutlineTextChapter {
+    number: i64,
+    /// As the text names it, with its counts.
+    name: String,
+    state: OutlineChapterState,
+}
+
+impl From<TaskOutlineText> for TaskOutlineTextResponse {
+    fn from(outline: TaskOutlineText) -> Self {
+        Self {
+            kind: OutlineKind::Task,
+            task_id: outline.task_id,
+            key: outline.key,
+            revision: outline.revision,
+            part: outline.part,
+            parts: outline.parts,
+            text: outline.text,
+            chapters: outline.chapters.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+impl From<TaskOutlineTextChapter> for OutlineTextChapter {
+    fn from(chapter: TaskOutlineTextChapter) -> Self {
+        Self {
+            number: chapter.number,
+            name: chapter.name,
+            state: chapter.state.into(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -195,12 +252,18 @@ impl TryFrom<TaskOutlineChapter> for OutlineChapter {
             headline: chapter.headline,
             at: api_time(chapter.at)?,
             closed_at: optional_time(chapter.closed_at)?,
-            state: match chapter.state {
-                TaskOutlineChapterState::Live => OutlineChapterState::Live,
-                TaskOutlineChapterState::Closed => OutlineChapterState::Closed,
-            },
+            state: chapter.state.into(),
             count: chapter.count,
         })
+    }
+}
+
+impl From<TaskOutlineChapterState> for OutlineChapterState {
+    fn from(state: TaskOutlineChapterState) -> Self {
+        match state {
+            TaskOutlineChapterState::Live => Self::Live,
+            TaskOutlineChapterState::Closed => Self::Closed,
+        }
     }
 }
 

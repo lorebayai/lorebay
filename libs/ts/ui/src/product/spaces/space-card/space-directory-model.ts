@@ -7,23 +7,12 @@ export const healthOrder = [
   "proposed",
 ] as const;
 export type Health = (typeof healthOrder)[number];
-export const healthWords: Record<Health, string> = {
-  "off-track": "Off track",
-  blocked: "Blocked",
-  "at-risk": "At risk",
-  "update-missing": "Update missing",
-  "on-track": "On track",
-  proposed: "Proposed",
-};
 export const attention: readonly Health[] = [
   "off-track",
   "blocked",
   "at-risk",
   "update-missing",
 ];
-export const number = new Intl.NumberFormat("en-US");
-export const count = (value: number, one: string, many = one + "s") =>
-  `${number.format(value)} ${value === 1 ? one : many}`;
 
 export interface DirectorySpace {
   id: string;

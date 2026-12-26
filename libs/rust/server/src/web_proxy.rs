@@ -17,9 +17,7 @@ use http_body::{Body as HttpBody, Frame, SizeHint};
 use hyper_rustls::{HttpsConnectorBuilder, MaybeHttpsStream};
 use hyper_util::client::legacy::Client;
 use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
-use lorebay_http::{
-    BODY_IDLE_LIMIT, Config, ProblemResponse, ROUTE_TIMEOUT, public_client_address, server_internal,
-};
+use lorebay_http::{Config, HttpLimits, ProblemResponse, public_client_address, server_internal};
 use lorebay_types::Bases;
 use rustls::crypto::aws_lc_rs;
 use tokio::net::TcpStream;
@@ -41,12 +39,13 @@ pub(crate) struct WebProxy {
     web_path: String,
     native_paths: Vec<String>,
     http: Config,
+    limits: HttpLimits,
 }
 
 type WebConnector = BoxCloneSyncService<Uri, MaybeHttpsStream<TokioIo<TcpStream>>, BoxError>;
 
 impl WebProxy {
-    pub fn new(config: &ServerConfig, bases: &Bases) -> Result<Option<Self>> {
+    pub fn new(config: &ServerConfig, bases: &Bases, limits: HttpLimits) -> Result<Option<Self>> {
         let Some(upstream) = config.web_process_origin()? else {
             return Ok(None);
         };
@@ -63,7 +62,7 @@ impl WebProxy {
                 .pool_max_idle_per_host(8)
                 .build(BoxCloneSyncService::new(Timeout::new(
                     connector,
-                    ROUTE_TIMEOUT,
+                    limits.request_timeout,
                 ))),
             upstream: upstream.origin().ascii_serialization().parse::<Uri>()?,
             authority: bases.web[Position::BeforeHost..Position::AfterPort].parse()?,
@@ -81,6 +80,7 @@ impl WebProxy {
                 )
                 .collect(),
             http: config.http.clone(),
+            limits,
         }))
     }
 
@@ -98,10 +98,12 @@ impl WebProxy {
                 .insert("x-forwarded-for", client.to_string().parse()?);
         }
         parts.headers.insert(HOST, self.authority.clone());
-        let (progress, deadline) = watch::channel(Instant::now() + BODY_IDLE_LIMIT);
+        let idle = self.limits.body_idle;
+        let (progress, deadline) = watch::channel(Instant::now() + idle);
         let body = Body::new(Upload {
             inner: body,
             progress,
+            idle,
         });
         if !body.is_end_stream()
             && body.size_hint().exact().is_none()
@@ -117,7 +119,9 @@ impl WebProxy {
         tokio::pin!(sending);
         let upstream = tokio::select! {
             response = &mut sending => response?,
-            _ = upload_timeout(deadline) => bail!("web upstream upload or headers stalled"),
+            _ = upload_timeout(deadline, self.limits.request_timeout) => {
+                bail!("web upstream upload or headers stalled")
+            }
         };
         let (mut parts, body) = upstream.into_parts();
         strip_headers(&mut parts.headers);
@@ -201,6 +205,7 @@ fn strip_headers(headers: &mut HeaderMap) {
 struct Upload {
     inner: Body,
     progress: watch::Sender<Instant>,
+    idle: Duration,
 }
 
 impl HttpBody for Upload {
@@ -214,7 +219,7 @@ impl HttpBody for Upload {
         let this = self.get_mut();
         let frame = Pin::new(&mut this.inner).poll_frame(cx);
         if frame.is_ready() {
-            this.progress.send_replace(Instant::now() + BODY_IDLE_LIMIT);
+            this.progress.send_replace(Instant::now() + this.idle);
         }
         frame
     }
@@ -227,12 +232,12 @@ impl HttpBody for Upload {
     }
 }
 
-async fn upload_timeout(mut deadline: watch::Receiver<Instant>) {
+async fn upload_timeout(mut deadline: watch::Receiver<Instant>, after_upload: Duration) {
     loop {
         let expires = *deadline.borrow_and_update();
         tokio::select! {
             _ = sleep_until(expires) => return,
-            changed = deadline.changed() => if changed.is_err() { sleep(ROUTE_TIMEOUT).await; return; },
+            changed = deadline.changed() => if changed.is_err() { sleep(after_upload).await; return; },
         }
     }
 }

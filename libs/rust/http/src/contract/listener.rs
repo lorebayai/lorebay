@@ -20,7 +20,7 @@ use http::header::{
     CONNECTION, CONTENT_LENGTH, CONTENT_TYPE, COOKIE, FORWARDED, PROXY_AUTHORIZATION, TE, TRAILER,
     TRANSFER_ENCODING, UPGRADE,
 };
-use http::{HeaderMap, HeaderName};
+use http::{Extensions, HeaderMap, HeaderName};
 use http_body::{Body as HttpBody, Frame};
 use ipnet::IpNet;
 use lorebay_messages::message;
@@ -35,16 +35,8 @@ use super::{
     NOT_FOUND_GENERIC, ProblemResponse, method_not_allowed, missing_content_type,
     payload_too_large, request_timeout, server_internal, server_timeout, unsupported_media_type,
 };
-use crate::messages;
+use crate::{HttpLimits, messages};
 
-/// Maximum request body size, in bytes, unless a route sets its own limit.
-pub const DEFAULT_BODY_LIMIT: usize = 1_048_576;
-/// Longest wait for the next body frame by default.
-pub const BODY_IDLE_LIMIT: Duration = Duration::from_secs(30);
-/// Longest time to read the entire request body by default.
-pub const BODY_WHOLE_LIMIT: Duration = Duration::from_secs(120);
-/// Longest time to answer after the request body ends by default.
-pub const ROUTE_TIMEOUT: Duration = Duration::from_secs(30);
 /// Media type accepted by default for requests with bodies.
 pub const JSON_MEDIA_TYPE: &str = "application/json";
 /// Internal listeners accept the client address from this header.
@@ -69,21 +61,67 @@ pub struct TargetNamespace(pub String);
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ClientIp(pub IpAddr);
 
-/// A route group's limits, constants per router.
+/// A route group's limits; a number left unset is the server's.
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct RouteLimits {
-    #[builder(default = DEFAULT_BODY_LIMIT)]
-    pub body_limit: usize,
-    #[builder(default = BODY_IDLE_LIMIT)]
-    pub body_idle: Duration,
-    /// Time to finish reading the body from request start, or `None` for uploads.
-    #[builder(default = Some(BODY_WHOLE_LIMIT))]
-    pub body_whole: Option<Duration>,
-    #[builder(default = ROUTE_TIMEOUT)]
-    pub timeout: Duration,
+    #[builder(default = None)]
+    pub body_limit: Option<usize>,
+    #[builder(default = None)]
+    pub body_idle: Option<Duration>,
+    /// Time to finish reading the body from request start.
+    #[builder(default = BodyWhole::Server)]
+    pub body_whole: BodyWhole,
+    /// Time to answer after the request body ends.
+    #[builder(default = None)]
+    pub timeout: Option<Duration>,
     #[builder(default = vec![JSON_MEDIA_TYPE])]
     pub media_types: Vec<&'static str>,
+}
+
+/// How long a route group's whole body may take to arrive.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum BodyWhole {
+    /// The server's `body.time`.
+    #[default]
+    Server,
+    Set(Duration),
+    /// No bound, as for uploads; the idle time still applies.
+    Unbounded,
+}
+
+/// The numbers one request to a route group is held to.
+#[derive(Clone, Copy, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[non_exhaustive]
+pub struct RequestLimits {
+    pub body_limit: usize,
+    pub body_idle: Duration,
+    pub body_whole: Option<Duration>,
+    pub timeout: Duration,
+}
+
+impl From<Duration> for BodyWhole {
+    fn from(limit: Duration) -> Self {
+        Self::Set(limit)
+    }
+}
+
+impl RouteLimits {
+    /// Fills each unset number with the server's, from the request's extensions.
+    pub fn resolve(&self, extensions: &Extensions) -> RequestLimits {
+        let server = HttpLimits::of(extensions);
+        RequestLimits::builder()
+            .body_limit(self.body_limit.unwrap_or(server.body_limit))
+            .body_idle(self.body_idle.unwrap_or(server.body_idle))
+            .body_whole(match self.body_whole {
+                BodyWhole::Server => Some(server.body_time),
+                BodyWhole::Set(limit) => Some(limit),
+                BodyWhole::Unbounded => None,
+            })
+            .timeout(self.timeout.unwrap_or(server.request_timeout))
+            .build()
+    }
 }
 
 impl<S: Send + Sync> FromRequestParts<S> for ClientIp {
@@ -294,9 +332,43 @@ pub async fn with_request_limits(
     handle: impl AsyncFnOnce(Request) -> Response,
 ) -> Response {
     let started = Instant::now();
-    if let Err(refusal) = check_body_headers(&request, limits) {
+    let held = limits.resolve(request.extensions());
+    if let Err(refusal) = check_body_headers(&request, held.body_limit, &limits.media_types) {
         return refusal.into_response();
     }
+    within(held, Some(held.body_limit), started, request, handle).await
+}
+
+/// Bounds the body times and answer time of `router`'s routes by the server's numbers. Size and
+/// media type are each route's own; one that sets no body limit takes the server's `body.limit`.
+/// Apply before `apply_problems` to render refusals.
+pub fn apply_deadlines<S: Clone + Send + Sync + 'static>(router: Router<S>) -> Router<S> {
+    router.layer(from_fn(bound_request))
+}
+
+/// Runs `handle` within the server's body times and answer time.
+pub async fn with_deadlines(
+    request: Request,
+    handle: impl AsyncFnOnce(Request) -> Response,
+) -> Response {
+    let held = RouteLimits::builder().build().resolve(request.extensions());
+    within(held, None, Instant::now(), request, handle).await
+}
+
+async fn bound_request(mut request: Request, next: Next) -> Response {
+    let server = HttpLimits::of(request.extensions());
+    DefaultBodyLimit::max(server.body_limit).apply(&mut request);
+    with_deadlines(request, |request| next.run(request)).await
+}
+
+/// `allowed` is the most bytes the body may hold, `None` where the route reads under its own limit.
+async fn within(
+    limits: RequestLimits,
+    allowed: Option<usize>,
+    started: Instant,
+    request: Request,
+    handle: impl AsyncFnOnce(Request) -> Response,
+) -> Response {
     if request.body().is_end_stream() {
         let remaining = limits.timeout.saturating_sub(started.elapsed());
         return match timeout(remaining, handle(request)).await {
@@ -320,7 +392,8 @@ pub async fn with_request_limits(
             whole_by,
             ended: false,
         },
-        remaining: limits.body_limit,
+        allowed,
+        received: 0,
         idle: limits.body_idle,
         idle_timer,
     });
@@ -331,12 +404,14 @@ pub async fn with_request_limits(
         problem = deadline_problem(observer.clone(), whole_by, limits.timeout) => refusal_response(problem),
     };
     let refusal = observer.borrow().and_then(|end| end.refusal);
-    refusal.map_or(response, |refusal| {
-        refusal_response(refusal.problem(limits.body_limit))
-    })
+    refusal.map_or(response, |refusal| refusal_response(refusal.problem()))
 }
 
-fn check_body_headers(request: &Request, limits: &RouteLimits) -> Result<(), ProblemResponse> {
+fn check_body_headers(
+    request: &Request,
+    body_limit: usize,
+    media_types: &[&str],
+) -> Result<(), ProblemResponse> {
     let headers = request.headers();
     let declared = headers
         .get(CONTENT_LENGTH)
@@ -360,16 +435,15 @@ fn check_body_headers(request: &Request, limits: &RouteLimits) -> Result<(), Pro
             .unwrap_or_default()
             .trim()
             .to_ascii_lowercase();
-        if !limits
-            .media_types
+        if !media_types
             .iter()
             .any(|configured| configured.eq_ignore_ascii_case(&essence))
         {
             return Err(unsupported_media_type(&essence).into());
         }
     }
-    if declared.is_some_and(|length| length.ok().is_none_or(|length| length > limits.body_limit)) {
-        return Err(payload_too_large(limits.body_limit).into());
+    if declared.is_some_and(|length| length.ok().is_none_or(|length| length > body_limit)) {
+        return Err(payload_too_large(body_limit).into());
     }
     Ok(())
 }
@@ -403,14 +477,14 @@ fn refusal_response(problem: Problem) -> Response {
 #[derive(Clone, Copy)]
 enum BodyRefusal {
     TimedOut,
-    TooLarge,
+    TooLarge(usize),
 }
 
 impl BodyRefusal {
-    fn problem(self, limit: usize) -> Problem {
+    fn problem(self) -> Problem {
         match self {
             Self::TimedOut => request_timeout(),
-            Self::TooLarge => payload_too_large(limit),
+            Self::TooLarge(limit) => payload_too_large(limit),
         }
     }
 }
@@ -458,7 +532,8 @@ pin_project! {
     struct LimitedBody {
         inner: Body,
         progress: BodyProgress,
-        remaining: usize,
+        allowed: Option<usize>,
+        received: usize,
         idle: Duration,
         #[pin]
         idle_timer: Sleep,
@@ -493,10 +568,12 @@ impl HttpBody for LimitedBody {
             return Poll::Ready(frame);
         };
         let size = frame.data_ref().map_or(0, Bytes::len);
-        let Some(remaining) = this.remaining.checked_sub(size) else {
-            return this.progress.fail(BodyRefusal::TooLarge);
-        };
-        *this.remaining = remaining;
+        *this.received = this.received.saturating_add(size);
+        if let Some(limit) = *this.allowed
+            && *this.received > limit
+        {
+            return this.progress.fail(BodyRefusal::TooLarge(limit));
+        }
         if this.inner.is_end_stream() {
             this.progress.finish(None);
         } else if size > 0

@@ -81,6 +81,7 @@ import {
   FrameWebBase,
   type SpaceSection,
 } from "../../shell/app-frame";
+import { applyRootAppearance } from "../../shell/appearance";
 import {
   AppNavigateScope,
   AppRefreshScope,
@@ -383,6 +384,20 @@ export default function FrameRoute({
   const currentUpdates =
     updates && updates.initial === frame.counts ? updates : undefined;
   const counts = currentUpdates?.counts ?? frame.counts;
+  const hasRootAppearance = frame.rootAppearance !== undefined;
+  const rootTheme = frame.rootAppearance?.theme;
+  const rootMotion = frame.rootAppearance?.motion;
+  const rootText = frame.rootAppearance?.text;
+  const rootUnderlineLinks = frame.rootAppearance?.underline_links;
+  useLayoutEffect(() => {
+    if (!hasRootAppearance) return;
+    applyRootAppearance(document.documentElement, {
+      theme: rootTheme,
+      motion: rootMotion,
+      text: rootText,
+      underline_links: rootUnderlineLinks,
+    });
+  }, [hasRootAppearance, rootTheme, rootMotion, rootText, rootUnderlineLinks]);
   const [singleKeyShortcuts, showSingleKeyShortcuts] = useOptimistic(
     frame.singleKeyShortcuts,
   );

@@ -10,6 +10,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 #[cfg(feature = "sqlite")]
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 #[cfg(feature = "sqlite")]
 use std::time::Instant;
 
@@ -19,7 +20,7 @@ use fluent_uri::Uri;
 use fluent_uri::pct_enc::EStr;
 #[cfg(feature = "sqlite")]
 use fluent_uri::pct_enc::encoder::Query;
-use lorebay_config::Group;
+use lorebay_config::{Checked, Group};
 use lorebay_types::Secret;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 use sea_orm::ConnectOptions;
@@ -41,12 +42,12 @@ use tracing::Dispatch;
 use tracing::instrument::WithSubscriber;
 use url::Url;
 
-#[cfg(feature = "sqlite")]
-use crate::WRITE_BOUND;
+use crate::CapacityConfig;
+use crate::capacity::PoolLimits;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+use crate::connect::connect_with_timeout;
 #[cfg(feature = "sqlite")]
 use crate::connect::create_database;
-#[cfg(any(feature = "postgres", feature = "sqlite"))]
-use crate::connect::{DATABASE_ACQUIRE_TIMEOUT, connect_with_timeout};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Backend {
@@ -60,6 +61,7 @@ pub struct DatabaseOptions {
     #[cfg(any(feature = "postgres", feature = "sqlite"))]
     url: Secret<String>,
     backend: Backend,
+    limits: PoolLimits,
 }
 
 #[derive(Debug, Error)]
@@ -97,19 +99,39 @@ impl DatabaseOptions {
             #[cfg(any(feature = "postgres", feature = "sqlite"))]
             url,
             backend,
+            limits: PoolLimits::default(),
         })
     }
 
-    /// Checks `database_url` through `group` without exposing the URL value.
-    pub fn check(url: Option<&Secret<String>>, group: &mut Group<'_>) -> Option<Self> {
-        let Some(url) = url.filter(|url| !url.expose().is_empty()) else {
+    /// Checks `database_url` and the database's `capacity` keys through the root `group`, without
+    /// exposing the URL. Gives the options, `None` without a usable URL, and
+    /// `database.write_time`, which other numbers follow.
+    pub fn check(
+        url: Option<&Secret<String>>,
+        capacity: &CapacityConfig,
+        request_timeout: &Checked<Duration>,
+        group: &mut Group<'_>,
+    ) -> (Option<Self>, Checked<Duration>) {
+        let url = url.filter(|url| !url.expose().is_empty());
+        let parsed = url.map(|url| Self::from_url(url.clone()));
+        let backend = match &parsed {
+            Some(Ok(options)) => Some(options.backend),
+            _ => None,
+        };
+        let (limits, write_time) = capacity.check(backend, request_timeout, group);
+        let options = Self::usable(parsed, group).map(|options| Self { limits, ..options });
+        (options, write_time)
+    }
+
+    fn usable(parsed: Option<Result<Self, DatabaseError>>, group: &mut Group<'_>) -> Option<Self> {
+        let Some(parsed) = parsed else {
             group.refuse(
                 "database_url",
                 "a persistent sqlite: or postgres:// connection URL",
             );
             return None;
         };
-        let Ok(options) = Self::from_url(url.clone()) else {
+        let Ok(options) = parsed else {
             group.refuse(
                 "database_url",
                 "a sqlite: or postgres:// connection URL with a host or Unix socket",
@@ -134,6 +156,10 @@ impl DatabaseOptions {
 
     pub fn backend(&self) -> Backend {
         self.backend
+    }
+
+    pub(crate) fn write_time(&self) -> Duration {
+        self.limits.write_time
     }
 
     /// Whether SQLite stores this database only in memory or a scratch file.
@@ -170,11 +196,11 @@ impl DatabaseOptions {
                 let mut options = self.connect_options();
                 let max_connections = match mode {
                     PoolMode::Migrations => 1,
-                    PoolMode::Runtime(..) => POSTGRES_MAX_CONNECTIONS,
+                    PoolMode::Runtime(..) => self.limits.connections,
                 };
                 options
                     .max_connections(max_connections)
-                    .acquire_timeout(DATABASE_ACQUIRE_TIMEOUT);
+                    .acquire_timeout(self.limits.wait);
                 if let PoolMode::Runtime(..) = mode {
                     options.map_sqlx_postgres_opts(|options| {
                         options.options([("default_transaction_read_only", "on")])
@@ -190,16 +216,14 @@ impl DatabaseOptions {
                 let (filename, writable) = prepare_sqlite_file(self.url.expose())
                     .await
                     .map_err(|error| DbErr::Conn(RuntimeErr::SqlxError(error.into())))?;
-                // A rollback journal's per-write file syncs stall past `WRITE_BOUND` on a busy disk.
+                // A rollback journal's per-write file syncs stall past the write time on a busy disk.
                 let write_ahead =
                     matches!(mode, PoolMode::Runtime(..)) && writable && !self.is_transient()?;
                 let mut options = self.connect_options();
-                options
-                    .max_connections(1)
-                    .acquire_timeout(DATABASE_ACQUIRE_TIMEOUT);
-                configure_sqlite_open(&mut options, filename, write_ahead);
+                options.max_connections(1).acquire_timeout(self.limits.wait);
+                configure_sqlite_open(&mut options, filename, write_ahead, self.limits.write_time);
                 if let PoolMode::Runtime(deadline) = mode {
-                    configure_sqlite_deadline(&mut options, deadline);
+                    configure_sqlite_deadline(&mut options, deadline, self.limits.check_every);
                 }
                 Ok(connect_with_timeout(
                     SqlxSqliteConnector::connect(options).with_subscriber(Dispatch::none()),
@@ -241,10 +265,6 @@ impl SqliteWriteDeadline {
     }
 }
 
-#[cfg(feature = "postgres")]
-const POSTGRES_MAX_CONNECTIONS: u32 = 10;
-#[cfg(feature = "sqlite")]
-const SQLITE_PROGRESS_OPS: i32 = 1_000;
 #[cfg(feature = "sqlite")]
 const SQLITE_UNIX_SYMLINK_LIMIT: usize = 201;
 
@@ -590,6 +610,7 @@ fn configure_sqlite_open(
     options: &mut ConnectOptions,
     filename: Option<String>,
     write_ahead: bool,
+    busy_timeout: Duration,
 ) {
     options.map_sqlx_sqlite_opts(move |options| {
         let options = if let Some(filename) = &filename {
@@ -600,7 +621,7 @@ fn configure_sqlite_open(
         let options = options
             .create_if_missing(false)
             .foreign_keys(true)
-            .busy_timeout(WRITE_BOUND);
+            .busy_timeout(busy_timeout);
         if write_ahead {
             options
                 .journal_mode(SqliteJournalMode::Wal)
@@ -612,7 +633,11 @@ fn configure_sqlite_open(
 }
 
 #[cfg(feature = "sqlite")]
-fn configure_sqlite_deadline(options: &mut ConnectOptions, deadline: SqliteWriteDeadline) {
+fn configure_sqlite_deadline(
+    options: &mut ConnectOptions,
+    deadline: SqliteWriteDeadline,
+    check_every: i32,
+) {
     options.map_sqlx_sqlite_pool_opts(move |options| {
         let on_connect = deadline.clone();
         let on_release = deadline.clone();
@@ -622,7 +647,7 @@ fn configure_sqlite_deadline(options: &mut ConnectOptions, deadline: SqliteWrite
                 Box::pin(async move {
                     let mut handle = connection.lock_handle().await?;
                     deadline.set(None);
-                    handle.set_progress_handler(SQLITE_PROGRESS_OPS, move || {
+                    handle.set_progress_handler(check_every, move || {
                         deadline
                             .lock()
                             .is_none_or(|deadline| Instant::now() < deadline)

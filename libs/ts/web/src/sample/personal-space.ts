@@ -57,7 +57,7 @@ export function personalSpaceData(
     personRole: "Contributor",
     invites: "Owners and admins",
     agentRole: "Contributor",
-    approval: "Joins at once",
+    approval: "join",
     tool: connected.length ? "Claude Code" : "",
     code: 0,
     archived: false,

@@ -1,5 +1,4 @@
 use std::sync::Arc;
-use std::time::Duration;
 
 use lorebay_core::LiveBus;
 use lorebay_jobs::Job;
@@ -14,22 +13,23 @@ pub fn jobs(
     registry: Arc<TypeRegistry>,
     settings: DeliverySettings,
     bus: Arc<dyn LiveBus>,
-    digest_timer: Duration,
 ) -> Vec<Arc<dyn Job>> {
     let capabilities = settings.notifier.capabilities();
     let directory = settings.directory.clone();
     let clock = settings.clock.clone();
+    let emails = settings.emails;
     vec![
         Arc::new(DeliveryWorker::new(registry, settings)),
         Arc::new(RelayCopyJob::new(
             directory.clone(),
             clock.clone(),
+            emails,
             capabilities.clone(),
         )),
         Arc::new(DigestJob::new(
             directory,
             clock.clone(),
-            digest_timer,
+            emails,
             capabilities,
         )),
         Arc::new(NotificationRetentionJob::new(bus, clock)),

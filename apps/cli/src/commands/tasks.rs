@@ -2,9 +2,12 @@ use reqwest::Method;
 use serde_json::{Value, json};
 use std::io::{IsTerminal, stdin};
 use typed_builder::TypedBuilder;
+use url::form_urlencoded;
 
 use crate::addressing::Space;
-use crate::args::{CheckpointOptions, ContentOptions, OutputMode, Page, TaskCommand, TaskFilters};
+use crate::args::{
+    CheckpointOptions, ContentOptions, OutlineOptions, OutputMode, Page, TaskCommand, TaskFilters,
+};
 use crate::constants::{CLI_CONNECTION, CLI_USAGE, TASK_GROUP};
 use crate::credentials::Store;
 use crate::error::{Failure, Result};
@@ -14,8 +17,8 @@ use crate::output::{self, Field, Fields, Outcome, Render, Table};
 use super::pages::Paging;
 use super::records::{self, RecordKind};
 use super::{
-    Listing, content, display_field, display_time, display_value, list_page, list_page_with_total,
-    next_page, page_outcome, read_page, shown_of_total,
+    Listing, content, display_field, display_time, display_value, list_page_with_total, next_page,
+    page_outcome, read_page, shown_of_total,
 };
 
 pub(super) async fn run(command: TaskCommand, store: &Store, mode: OutputMode) -> Result<Outcome> {
@@ -45,10 +48,11 @@ pub(super) async fn run(command: TaskCommand, store: &Store, mode: OutputMode) -
             let space = Space::required(store, space.as_deref(), TASK_GROUP).await?;
             list(&space, page, filters, mode).await
         }
-        TaskCommand::Outline { space, task, page } => {
-            let (space, task) = task_named(store, space.as_deref(), &task).await?;
-            list_page(&space.session, page, checkpoints(&space, &task, OUTLINE)?).await
-        }
+        TaskCommand::Outline {
+            space,
+            task,
+            options,
+        } => outline(store, space.as_deref(), &task, options).await,
         TaskCommand::Review {
             space,
             task,
@@ -359,7 +363,6 @@ pub(super) async fn read(space: &Space, task: &str) -> Result<Outcome> {
 
 const HISTORY: &str = "history";
 const OWN: &str = "own";
-const OUTLINE: &str = "outline";
 const TASKS: &str = "tasks";
 
 async fn cancel(space: &Space, task_id: &str, reason: &str, yes: bool) -> Result<Outcome> {
@@ -518,7 +521,7 @@ fn task_field(item: &Value, field: &str) -> String {
 }
 
 async fn history(space: &Space, task: &str, page: Page) -> Result<Outcome> {
-    let listing = checkpoints(space, task, HISTORY)?;
+    let listing = checkpoints(space, task)?;
     let body = read_page(&space.session, &page, &listing).await?;
     let mut outcome = page_outcome(&listing, &body)?;
     let count = body["count"].as_u64().ok_or_else(http::invalid_response)?;
@@ -600,11 +603,49 @@ fn version_fields(version: &Value) -> (String, Fields) {
     (head, Fields::builder().values(fields).build())
 }
 
-fn checkpoints(space: &Space, task: &str, view: &str) -> Result<Listing> {
+async fn outline(
+    store: &Store,
+    space: Option<&str>,
+    task: &str,
+    options: OutlineOptions,
+) -> Result<Outcome> {
+    let (space, task) = task_named(store, space, task).await?;
+    let mut query = form_urlencoded::Serializer::new(String::new());
+    query.append_pair("text", "true");
+    for (name, value) in [
+        ("chapter", options.chapter.map(|number| number.to_string())),
+        ("part", options.part.map(|number| number.to_string())),
+        ("revision", options.revision),
+        (
+            "order",
+            options.order.map(|order| order.as_str().to_owned()),
+        ),
+    ] {
+        if let Some(value) = value {
+            query.append_pair(name, &value);
+        }
+    }
+    let path = space.path(&[TASKS, &task, "outline"])?;
+    let body = Http::new()?
+        .authorized(
+            &space.session,
+            Method::GET,
+            &format!("{path}?{}", query.finish()),
+            None,
+        )
+        .await?;
+    let text = body["text"]
+        .as_str()
+        .ok_or_else(http::invalid_response)?
+        .to_owned();
+    Ok(Outcome::text(body, text))
+}
+
+fn checkpoints(space: &Space, task: &str) -> Result<Listing> {
     Ok(Listing::builder()
         .path(space.path(&[TASKS, task, HISTORY])?)
         .command(format!(
-            "task {view} {} --space {}",
+            "task {HISTORY} {} --space {}",
             output::shell_word(task),
             space.argument()
         ))
@@ -618,11 +659,11 @@ fn checkpoints(space: &Space, task: &str, view: &str) -> Result<Listing> {
         ])
         .fields(vec!["chapter", "at", "agent", "headline", "steps", "body"])
         .multiline_columns(vec![5])
-        .display_field(outline_field as fn(&Value, &str) -> String)
+        .display_field(checkpoint_field as fn(&Value, &str) -> String)
         .build())
 }
 
-fn outline_field(item: &Value, field: &str) -> String {
+fn checkpoint_field(item: &Value, field: &str) -> String {
     match field {
         "agent" => display_value(&item["agent"]["name"]),
         "steps" if item["steps"].is_null() => String::new(),

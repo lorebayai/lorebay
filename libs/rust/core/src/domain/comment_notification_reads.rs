@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::slice::from_ref;
 
 use anyhow::Result;
-use chrono::{DateTime, FixedOffset};
+use chrono::{DateTime, FixedOffset, Utc};
 use lorebay_storage::{
     ErasureCause, Scope,
     ScopeKind::{File, Record, Space, Tenant, Version},
@@ -10,6 +10,7 @@ use lorebay_storage::{
 };
 use sea_orm::{ColumnTrait, DatabaseTransaction, EntityTrait, ExprTrait, QueryFilter, QuerySelect};
 use serde::Deserialize;
+use typed_builder::TypedBuilder;
 use url::Url;
 use uuid::Uuid;
 
@@ -43,9 +44,18 @@ pub struct CommentNotificationRead {
     pub names: BTreeMap<Uuid, String>,
     pub quote: Option<String>,
     pub erased: bool,
-    pub removal_tombstone: Option<String>,
+    pub removal: Option<CommentNoticeRemoval>,
     pub link: Option<Url>,
     pub records: Vec<InboxRecordFact>,
+}
+
+/// Who removed a comment or the record it is on, and when, as far as both are kept.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct CommentNoticeRemoval {
+    /// The remover's current name; only a removal with a time names one.
+    pub by: Option<String>,
+    pub at: Option<DateTime<Utc>>,
 }
 
 #[derive(Clone, Copy, Deserialize, PartialEq)]
@@ -81,7 +91,7 @@ struct Open<'a> {
     source: &'a Source,
     place: &'a InboxSpace,
     erased: bool,
-    removal: Option<String>,
+    removal: Option<CommentNoticeRemoval>,
     route: Option<RecordRoute<'a>>,
     records: Vec<InboxRecordFact>,
 }
@@ -322,7 +332,7 @@ struct Records {
     results: Versions,
     tasks: HashMap<Uuid, task::Model>,
     versions: Versions,
-    removals: RemovalTitles,
+    removals: CommentRemovals,
     tenant: Uuid,
     link_base: Option<String>,
 }
@@ -415,15 +425,14 @@ impl Records {
             self.removals
                 .get(&source.outer)
                 .cloned()
-                .unwrap_or_else(|| {
-                    deleted_at.map_or_else(
-                        || "Removed".into(),
-                        |at| format!("Removed · {}", format_month_day(at)),
-                    )
+                .unwrap_or_else(|| CommentNoticeRemoval {
+                    by: None,
+                    at: deleted_at.map(|at| at.to_utc()),
                 })
         });
-        if let Some(title) = &removal {
-            records[0] = removed_fact(source.kind(), source.key().to_owned(), title.clone());
+        if let Some(removal) = &removal {
+            let title = removal_title(removal);
+            records[0] = removed_fact(source.kind(), source.key().to_owned(), title);
         }
         Some(Open {
             source,
@@ -583,7 +592,7 @@ type Proposals = HashMap<Uuid, ProposalTarget>;
 type Requests = HashMap<Uuid, (Uuid, i64, String, Option<String>)>;
 type Versions = HashMap<Uuid, (Uuid, i64)>;
 type People = HashMap<Uuid, space_person::Model>;
-type RemovalTitles = HashMap<Uuid, String>;
+type CommentRemovals = HashMap<Uuid, CommentNoticeRemoval>;
 
 async fn proposal_targets(
     tx: &DatabaseTransaction,
@@ -711,12 +720,21 @@ fn version_map(rows: Vec<(Uuid, Uuid, i64)>) -> Versions {
         .collect()
 }
 
+fn removal_title(removal: &CommentNoticeRemoval) -> String {
+    let date = removal.at.map(|at| format_month_day(at.fixed_offset()));
+    match (&removal.by, date) {
+        (Some(name), Some(date)) => format!("Removed by {name} · {date}"),
+        (None, Some(date)) => format!("Removed · {date}"),
+        (_, None) => "Removed".into(),
+    }
+}
+
 async fn people_and_removals(
     tx: &DatabaseTransaction,
     tenant: Uuid,
     sources: &HashMap<Uuid, Source>,
     entries: &HashMap<Uuid, entry::Model>,
-) -> Result<(People, RemovalTitles)> {
+) -> Result<(People, CommentRemovals)> {
     let deletions = load_removals(tx, tenant, entries).await?;
     let ids = ids(sources
         .values()
@@ -730,18 +748,15 @@ async fn people_and_removals(
     let removals = deletions
         .into_iter()
         .map(|(id, (by, date))| {
-            let date = format_month_day(date);
             let name = people
                 .get(&by)
-                .map(|p| p.name.as_str())
+                .map(|p| p.name.clone())
                 .filter(|name| !name.trim().is_empty());
-            (
-                id,
-                name.map_or_else(
-                    || format!("Removed · {date}"),
-                    |name| format!("Removed by {name} · {date}"),
-                ),
-            )
+            let removal = CommentNoticeRemoval {
+                by: name,
+                at: Some(date.to_utc()),
+            };
+            (id, removal)
         })
         .collect();
     Ok((people, removals))
@@ -908,7 +923,7 @@ async fn finish(
                 names,
                 quote,
                 erased: open.erased,
-                removal_tombstone: removals.get(&s.comment).cloned().or(open.removal),
+                removal: removals.get(&s.comment).cloned().or(open.removal),
                 link,
                 records: open.records,
             },
@@ -921,7 +936,7 @@ async fn comment_removals(
     tx: &DatabaseTransaction,
     tenant: Uuid,
     comments: &HashMap<Uuid, comment::Model>,
-) -> Result<RemovalTitles> {
+) -> Result<CommentRemovals> {
     let ids = ids(comments.values().filter_map(|row| row.removed_by));
     let names: HashMap<_, _> = people_by_ids(tx, tenant, &ids)
         .await?
@@ -931,13 +946,9 @@ async fn comment_removals(
     Ok(comments
         .values()
         .filter_map(|row| {
-            let date = format_month_day(row.removed_at?);
-            let name = row.removed_by.and_then(|id| names.get(&id));
-            let title = name.map_or_else(
-                || format!("Removed · {date}"),
-                |name| format!("Removed by {name} · {date}"),
-            );
-            Some((row.id, title))
+            let at = row.removed_at?.to_utc();
+            let by = row.removed_by.and_then(|id| names.get(&id)).cloned();
+            Some((row.id, CommentNoticeRemoval { by, at: Some(at) }))
         })
         .collect())
 }

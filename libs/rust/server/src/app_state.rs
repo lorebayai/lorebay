@@ -4,7 +4,7 @@ use anyhow::{Context, Result};
 use axum::body::Bytes;
 use axum::extract::FromRef;
 use lorebay_auth::AuthState;
-use lorebay_http::ProblemSettings;
+use lorebay_http::{HttpLimits, ProblemSettings};
 use lorebay_live::LiveState;
 use lorebay_mcp::McpState;
 use lorebay_messages::Catalogs;
@@ -33,10 +33,12 @@ pub struct AppState {
     discovery: Bytes,
     catalogs: Arc<Catalogs>,
     accept_language_entries: usize,
+    limits: HttpLimits,
 }
 
 impl AppState {
     pub(crate) fn new(parts: &Parts, config: &ServerConfig) -> Result<Self> {
+        let limits = parts.get::<HttpLimits>().context("missing HttpLimits")?;
         Ok(Self {
             documents: parts
                 .get::<Arc<Documents>>()
@@ -44,7 +46,11 @@ impl AppState {
             discovery: parts.get::<Bytes>().context("missing discovery")?,
             bases: parts.get::<Bases>().context("missing Bases")?,
             web_api: WebApiParts::new(parts)?,
-            web_proxy: WebProxy::new(config, &parts.get::<Bases>().context("missing Bases")?)?,
+            web_proxy: WebProxy::new(
+                config,
+                &parts.get::<Bases>().context("missing Bases")?,
+                limits,
+            )?,
             auth: lorebay_auth::state(parts)?,
             live: lorebay_live::state(parts)?,
             mcp: lorebay_mcp::state(parts)?,
@@ -54,6 +60,7 @@ impl AppState {
                 .get::<Arc<Catalogs>>()
                 .context("missing message catalogs")?,
             accept_language_entries: config.http.accept_language_entries(),
+            limits,
         })
     }
 
@@ -63,6 +70,7 @@ impl AppState {
             .host(self.library().settings().server_name.clone())
             .catalogs(self.catalogs.clone())
             .accept_language_entries(self.accept_language_entries)
+            .limits(self.limits)
             .build()
     }
 }
