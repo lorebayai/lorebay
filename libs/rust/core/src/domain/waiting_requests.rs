@@ -2,7 +2,7 @@ use chrono::{DateTime, Utc};
 use std::collections::BTreeMap;
 
 use jiff::{Timestamp, tz::TimeZone};
-use lorebay_types::{CursorBinding, SortKey, sha256_hex};
+use lorebay_types::{CursorBinding, Reference, SortKey, is_id_shaped, sha256_hex};
 use sea_orm::{DatabaseTransaction, DbErr};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
@@ -186,15 +186,16 @@ pub(super) async fn resolve_request_space(
         return Ok(None);
     };
     let tx = handle.transaction();
-    let space = match Uuid::parse_str(value) {
-        Ok(id) => SpaceRepository::builder()
+    let space = match Reference::parse(value) {
+        Reference::Id(_) => SpaceRepository::builder()
             .connection(tx)
             .build()
-            .live_by_id(&id.to_string())
+            .live_by_id(value)
             .await?
             .filter(|space| space.tenant_id.to_string() == caller.tenant_id)
             .ok_or(PersonRequestError::NotFound)?,
-        Err(_) => match tenant_space(tx, caller, value).await {
+        Reference::Name(name) if is_id_shaped(name) => return Err(PersonRequestError::NotFound),
+        Reference::Name(name) => match tenant_space(tx, caller, name).await {
             Ok((space, _)) => space,
             Err(SpaceAccessError::NotFound) => return Err(PersonRequestError::NotFound),
             Err(error) => return Err(error.into()),

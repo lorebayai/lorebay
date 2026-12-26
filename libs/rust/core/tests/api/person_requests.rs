@@ -17,7 +17,7 @@ use lorebay_core::{
     create_knowledge_entry, create_space_as_owner, list_agent_waiting_requests,
     list_knowledge_versions, list_person_requests, list_waiting_requests, read_knowledge_entry,
     read_person_request, read_person_request_by_proposal_id, read_person_request_in_namespace,
-    revise_person_request, submit_person_request,
+    read_space, revise_person_request, submit_person_request,
 };
 use tokio::sync::{Barrier, mpsc};
 
@@ -834,6 +834,71 @@ async fn assert_agent_waiting_cursor_after_rename(fixture: &Fixture) -> anyhow::
         assert_ne!(next.items[0].request_id, first.items[0].request_id);
         assert!(next.next_cursor.is_none());
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn list_agent_waiting_requests_returns_empty_when_space_id_is_noncanonical() {
+    with_postgres(async |fixture| {
+        assert_noncanonical_agent_waiting_space(fixture)
+            .await
+            .unwrap()
+    })
+    .await;
+    with_sqlite(async |fixture, _| {
+        assert_noncanonical_agent_waiting_space(fixture)
+            .await
+            .unwrap();
+    })
+    .await;
+}
+
+async fn assert_noncanonical_agent_waiting_space(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    submit(&fixture.state, &fixture.agent, "Guide").await?;
+    let id = read_space(&fixture.state, &fixture.person, SPACE).await?.id;
+    let list = async |space: String| -> anyhow::Result<_> {
+        Ok(list_agent_waiting_requests(
+            &fixture.state,
+            &fixture.agent,
+            PageOptions::new(None, None)?,
+            WaitingRequestFilters {
+                space: Some(space),
+                ..Default::default()
+            },
+        )
+        .await?)
+    };
+    let canonical = list(id.clone()).await?;
+    assert_eq!(canonical.items.len(), 1);
+    let compact = list(id.replace('-', "")).await?;
+    assert!(compact.items.is_empty());
+    assert!(compact.next_cursor.is_none());
+    assert_eq!(compact.elsewhere, canonical.elsewhere);
+    Ok(())
+}
+
+#[tokio::test]
+async fn list_waiting_requests_returns_not_found_when_space_id_is_noncanonical() {
+    with_postgres(async |fixture| assert_noncanonical_waiting_space(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| assert_noncanonical_waiting_space(fixture).await.unwrap()).await;
+}
+
+async fn assert_noncanonical_waiting_space(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let id = read_space(&fixture.state, &fixture.person, SPACE).await?.id;
+    let response = list_waiting_requests(
+        &fixture.state,
+        &fixture.person,
+        PageOptions::new(None, None)?,
+        WaitingRequestFilters {
+            space: Some(id.replace('-', "")),
+            ..Default::default()
+        },
+        None,
+    )
+    .await;
+    assert!(matches!(response, Err(PersonRequestError::NotFound)));
     Ok(())
 }
 

@@ -1,4 +1,4 @@
-use lorebay_types::{CursorBinding, SortKey, sha256_hex};
+use lorebay_types::{CursorBinding, Reference, SortKey, is_id_shaped, sha256_hex};
 use sea_orm::DatabaseTransaction;
 use serde::Serialize;
 use typed_builder::TypedBuilder;
@@ -163,12 +163,13 @@ async fn agent_waiting_scope(
     allowed: &[Uuid],
 ) -> Result<(Option<WaitingSpace>, CursorBinding), PersonRequestError> {
     let space = if let Some(reference) = filters.space.as_deref() {
-        let id = match Uuid::parse_str(reference) {
-            Ok(id) => Some(id),
-            Err(_) => SpaceSlugRepository::builder()
+        let id = match Reference::parse(reference) {
+            Reference::Id(id) => Some(id),
+            Reference::Name(name) if is_id_shaped(name) => None,
+            Reference::Name(name) => SpaceSlugRepository::builder()
                 .connection(tx)
                 .build()
-                .by_slug(&caller.tenant_id, reference)
+                .by_slug(&caller.tenant_id, name)
                 .await?
                 .filter(|row| row.retained_at.is_none())
                 .map(|row| row.space_id),
