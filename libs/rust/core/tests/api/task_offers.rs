@@ -7,8 +7,8 @@ use lorebay_core::{
     NewCheckpoint, NewKnowledgeEntry, NotMeRequestInput, OfferTask, PersonRequestContent,
     PersonRequestSource, PersonRequestStatus, PersonRequestTarget, RelaySignIn, RelayVendor,
     RequestAnswer, RequestWords, SpaceRole, TaskEnding, TaskFailureInput, TaskFinishInput,
-    TaskReason, TaskSettings, TaskState, add_checkpoint, add_space_member, answer_request,
-    ask_question, claim_task, delete_task, finish_task, not_me_request, offer_task,
+    TaskOffering, TaskReason, TaskSettings, TaskState, add_checkpoint, add_space_member,
+    answer_request, ask_question, claim_task, delete_task, finish_task, not_me_request, offer_task,
     read_person_request, read_task_by_id, remove_agent, submit_person_request, take_over_task,
 };
 use lorebay_types::Secret;
@@ -115,6 +115,7 @@ async fn holder_offer_puts_task_down_and_yes_waits_for_claim() {
         assert_eq!(unread_task.details.target.unwrap().title, task.key);
         let after_offer = read_task(&fixture.state, &sam, &task).await;
         assert_eq!(after_offer.task.state, TaskState::Planned);
+        assert_eq!(after_offer.offering, Some(TaskOffering::ByHand));
         assert!(after_offer.task.holder.is_none());
         assert!(!after_offer.offer.as_ref().unwrap().expect_full().taken);
         assert_eq!(
@@ -170,6 +171,12 @@ async fn put_down_checks_holder_and_lapse_before_allowing_sponsor_by_hand() {
         let other_agent = fixture.agent_named(&fixture.person, "Second agent").await;
         let task = new_task(&state, &fixture.agent, "Draft").await;
 
+        assert_eq!(
+            read_task(&state, &fixture.person, &task).await.offering,
+            Some(TaskOffering::ByAgent)
+        );
+        assert_eq!(read_task(&state, &sam, &task).await.offering, None);
+
         let by_other_agent = state
             .run_write(async |w| {
                 offer_task(w, &other_agent, SPACE, offer_input(&task, &sam_id, None)).await
@@ -201,6 +208,10 @@ async fn put_down_checks_holder_and_lapse_before_allowing_sponsor_by_hand() {
         assert_eq!(before_lapse.code(), "task.not_holder");
 
         clock.advance(15);
+        assert_eq!(
+            read_task(&state, &fixture.person, &task).await.offering,
+            Some(TaskOffering::ByHand)
+        );
         offer_as(&state, &fixture.person, &task, &sam_id).await;
         assert_eq!(
             read_task(&state, &fixture.person, &task).await.task.state,

@@ -459,11 +459,19 @@ pub struct TaskOffer {
     pub taken: bool,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TaskOffering {
+    ByAgent,
+    ByHand,
+}
+
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct TaskRead {
     pub waiting_requests: Vec<RequestRead<TaskWaitingRequest>>,
     pub offer: Option<RequestRead<TaskOffer>>,
+    #[builder(default = None)]
+    pub offering: Option<TaskOffering>,
     pub space: SpaceIdentity,
     pub task: Task,
     pub outline: Option<Page<Checkpoint>>,
@@ -2396,20 +2404,28 @@ pub(super) async fn goals_for(
     handle: OperationHandle<'_>,
     tasks: &[task::Model],
 ) -> Result<HashMap<Uuid, TaskGoal>, DbErr> {
+    Ok(goal_rows_for(handle, tasks)
+        .await?
+        .iter()
+        .map(|goal| (goal.id, TaskGoal::from(goal)))
+        .collect())
+}
+
+async fn goal_rows_for(
+    handle: OperationHandle<'_>,
+    tasks: &[task::Model],
+) -> Result<Vec<space_goal::Model>, DbErr> {
     let mut ids = tasks
         .iter()
         .filter_map(|task| task.goal_id)
         .collect::<Vec<_>>();
     ids.sort_unstable();
     ids.dedup();
-    Ok(GoalRepository::builder()
+    GoalRepository::builder()
         .connection(handle.transaction())
         .build()
         .by_ids(&ids)
-        .await?
-        .into_iter()
-        .map(|goal| (goal.id, TaskGoal::from(&goal)))
-        .collect())
+        .await
 }
 
 fn related_goal(
@@ -2528,7 +2544,11 @@ async fn read_full_task(
     let tx = handle.transaction();
     let task = load_snapshot_task(tx, task.id, db_now, timers.claim_lease).await?;
     let parents = parents_for((state, Some(caller)), handle, from_ref(&task)).await?;
-    let goals = goals_for(handle, from_ref(&task)).await?;
+    let goal_rows = goal_rows_for(handle, from_ref(&task)).await?;
+    let goals = goal_rows
+        .iter()
+        .map(|goal| (goal.id, TaskGoal::from(goal)))
+        .collect();
     let holding = PersonRequestRepository::builder()
         .connection(tx)
         .build()
@@ -2581,8 +2601,35 @@ async fn read_full_task(
         .await?;
     let mut read = task_record(task, &names, space, checkpoints, files)?;
     read.offer = build_task_offer(latest_offer, &names)?.map(RequestRead::Full);
+    read.offering = task_offering(caller, &read, goal_rows.first());
     complete_read((state, caller, marks), tx, &mut read, (holding, &names)).await?;
     Ok(read)
+}
+
+fn task_offering(
+    caller: &Caller,
+    read: &TaskRead,
+    goal: Option<&space_goal::Model>,
+) -> Option<TaskOffering> {
+    if caller.is_agent()
+        || read.space.state != "active"
+        || read.space.hold.is_some()
+        || goal.is_some_and(|goal| goal.state != "active")
+    {
+        return None;
+    }
+    let task = &read.task;
+    match task.state {
+        TaskState::Planned => Some(TaskOffering::ByHand),
+        TaskState::Working if task.person_id == caller.person_id() => {
+            if task.claim.as_ref().is_some_and(|claim| claim.lapsed) {
+                Some(TaskOffering::ByHand)
+            } else {
+                task.holder_id.as_ref().map(|_| TaskOffering::ByAgent)
+            }
+        }
+        _ => None,
+    }
 }
 
 async fn load_snapshot_task(
@@ -2988,6 +3035,7 @@ fn task_record(
     Ok(TaskRead {
         waiting_requests: Vec::new(),
         offer: None,
+        offering: None,
         space,
         task,
         outline: checkpoints,
