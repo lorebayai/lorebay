@@ -14,6 +14,7 @@ const profile = z.object({
     .object({
       new_address: z.string(),
       confirmed: z.array(z.string()),
+      links_sent: z.array(z.string()).optional(),
     })
     .nullable(),
   time_zone: z.string(),
@@ -81,11 +82,14 @@ export const getProfile = {
 export const changeProfile = {
   method: "PATCH",
   path: "/v1/me/profile",
-  input: z.object({
-    name: z.string().optional(),
-    username: z.string().optional(),
-    time_zone: z.string().optional(),
-  }),
+  input: z.union([
+    z.strictObject({ email: z.string() }),
+    z.strictObject({
+      name: z.string().optional(),
+      username: z.string().optional(),
+      time_zone: z.string().optional(),
+    }),
+  ]),
   answer: profile.extend({ outcome: done }),
   surface: "profile",
   caller: "web_session",

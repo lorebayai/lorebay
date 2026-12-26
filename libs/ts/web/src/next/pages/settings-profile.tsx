@@ -15,6 +15,7 @@ import { DrawnNamespace } from "../layouts/current-namespace";
 import { withAreas } from "../messages";
 import LinkNoticePage from "./link-notice";
 import { guardedRead } from "./read-guard";
+import { toEmailChange } from "../../views/account/accounts/profile/model";
 import { SettingsProfileClient } from "./settings-profile-client";
 
 export const generateMetadata = pageTitleMetadata("settings_profile");
@@ -61,6 +62,13 @@ export async function renderProfileSettingsPage(
     result.value;
   const usernameChange =
     discovery.capabilities.account.includes("username_change");
+  const emailChangeEnabled =
+    discovery.capabilities.account.includes("email_change");
+  const confirmBoth =
+    discovery.capabilities.flow_modes.email_change === "run"
+      ? false
+      : undefined;
+  const initialEmailChange = toEmailChange(profile.email_change, profile.email);
 
   return (
     <>
@@ -76,7 +84,10 @@ export async function renderProfileSettingsPage(
           zone: profile.time_zone,
           photo: undefined,
         }}
+        initialEmailChange={initialEmailChange}
         usernameChange={usernameChange}
+        emailChangeEnabled={emailChangeEnabled}
+        confirmBoth={confirmBoth}
         initialOfferedZone={offeredZone}
         exportHref={routePath("settings_export")}
       />

@@ -490,8 +490,14 @@ function PasswordDialog({
         onSubmit={(event) => {
           event.preventDefault();
           if (!dialog.busy) {
+            const livePassword = new FormData(event.currentTarget).get(
+              "password",
+            );
+            const value =
+              typeof livePassword === "string" ? livePassword : password;
+            setPassword(value);
             setEdited(false);
-            onSubmit({ kind: "password", password });
+            onSubmit({ kind: "password", password: value });
           }
         }}
       >

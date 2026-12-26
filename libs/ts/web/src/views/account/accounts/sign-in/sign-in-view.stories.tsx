@@ -508,7 +508,7 @@ export const FreshAdminGrantAccepted: Story = {
     });
     await expect(priya).toHaveAttribute(
       "href",
-      routePath("member", { namespace: world.org.slug, username: "priya" }),
+      `${routePath("member", { namespace: world.org.slug, username: "priya" })}?person=priya`,
     );
     await userEvent.click(priya);
     await expect(

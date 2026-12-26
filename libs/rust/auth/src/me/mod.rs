@@ -42,7 +42,7 @@ pub(crate) mod password;
 pub(crate) mod profile;
 pub(crate) mod sessions;
 
-/// Sets a forgotten password from a recovery session, behind `recovery`.
+/// Changes a password from a setup code, a recovery session or Sign-in & security.
 pub fn password_route<S>() -> MethodRouter<S>
 where
     AuthState: FromRef<S>,

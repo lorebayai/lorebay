@@ -645,8 +645,6 @@ async fn identities(
             Method::DELETE,
             "/v1/me/identities/00000000-0000-7000-8000-000000000001",
         ),
-        // Nothing marks Bob's session as recovered, so no branch of the route takes it.
-        (Method::PATCH, "/v1/me/password"),
     ] {
         let response = server
             .request(method.clone(), path, Some(&fixture.bob.browser))
@@ -666,5 +664,22 @@ async fn identities(
         };
         record(ledger, method.as_str(), recorded);
     }
+    // A missing key confirms the Settings branch rejects the call without changing Bob's password.
+    let response = server
+        .request(Method::PATCH, "/v1/me/password", Some(&fixture.bob.browser))
+        .json(&json!({"password": "sweep-new-password"}))
+        .send()
+        .await?;
+    let body = problem(
+        response,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await?;
+    ensure!(
+        body["errors"][0]["field"] == "Idempotency-Key",
+        "expected Idempotency-Key error, got {body}"
+    );
+    record(ledger, "PATCH", "/v1/me/password");
     Ok(())
 }

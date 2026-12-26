@@ -1,10 +1,12 @@
 "use server";
 
 import { getLocale } from "next-intl/server";
+import { cookies } from "next/headers";
 import { z } from "zod";
 
 import {
   changeAppearance,
+  changePassword,
   changeProfile,
   deleteSession,
 } from "../../api/accounts";
@@ -13,7 +15,13 @@ import { emailOffered, isReleased } from "../../capabilities";
 import type { WebMessageKey } from "../../../messages";
 import { routePath } from "../../routes";
 import { call, WebApiError } from "../../server/caller";
+import { getConfig } from "../../server/config";
 import { readDiscovery, readReleasedSurfaces } from "../../server/discovery";
+import {
+  clearPasswordResume,
+  freshChallengeCookie,
+  passwordResumeCookie,
+} from "../../server/fresh-challenge";
 import { gate } from "../../server/gate";
 import { requireViewer } from "../../server/session";
 import type { ActionResult } from "../../shell/action-result";
@@ -34,6 +42,12 @@ export type DeleteSessionActionResult = ActionResult<
   z.output<typeof deleteSession.answer>
 >;
 
+export type ChangePasswordActionResult = ActionResult<
+  z.output<typeof changePassword.answer>
+> & {
+  held?: { key: string };
+};
+
 export type AppearanceActionResult = ActionResult<
   z.output<typeof changeAppearance.answer>
 >;
@@ -42,21 +56,33 @@ export type NotificationSettingsActionResult = ActionResult<
   z.output<typeof changeNotificationSettings.answer>
 >;
 
-const updateProfileInput = z
-  .object({
-    viewerId: z.string().min(1),
-    idempotencyKey: z.uuidv7(),
-    returnPath: z.enum([routePath("settings"), routePath("settings_profile")]),
-    name: z.string().optional(),
-    username: z.string().optional(),
-    time_zone: z.string().optional(),
-  })
-  .strict()
-  .refine(
-    ({ name, username, time_zone }) =>
-      name !== undefined || username !== undefined || time_zone !== undefined,
-    { error: "No profile changes were provided." },
-  );
+const updateProfileMeta = {
+  viewerId: z.string().min(1),
+  idempotencyKey: z.uuidv7(),
+  returnPath: z.enum([routePath("settings"), routePath("settings_profile")]),
+};
+
+const updateProfileInput = z.union([
+  z
+    .object({
+      ...updateProfileMeta,
+      email: z.string().trim().min(1),
+    })
+    .strict(),
+  z
+    .object({
+      ...updateProfileMeta,
+      name: z.string().optional(),
+      username: z.string().optional(),
+      time_zone: z.string().optional(),
+    })
+    .strict()
+    .refine(
+      ({ name, username, time_zone }) =>
+        name !== undefined || username !== undefined || time_zone !== undefined,
+      { error: "No profile changes were provided." },
+    ),
+]);
 
 const recordOfferedTimeZoneInput = z
   .object({
@@ -73,6 +99,15 @@ const deleteSessionInput = z
     idempotencyKey: z.uuidv7(),
     returnPath: z.literal(routePath("settings_security")),
     target: z.union([z.literal("others"), z.uuid()]),
+  })
+  .strict();
+
+const changePasswordInput = z
+  .object({
+    viewerId: z.string().min(1),
+    idempotencyKey: z.uuidv7(),
+    returnPath: z.literal(routePath("settings_security")),
+    password: z.string(),
   })
   .strict();
 
@@ -127,65 +162,93 @@ export async function updateProfileAction(
       detail: "Check your changes and try again.",
     };
   }
-  const { viewerId, idempotencyKey, returnPath, name, username, time_zone } =
-    parsed.data;
+  const { viewerId, idempotencyKey, returnPath } = parsed.data;
+  const email = "email" in parsed.data ? parsed.data.email : undefined;
+  const name = "name" in parsed.data ? parsed.data.name : undefined;
+  const username = "username" in parsed.data ? parsed.data.username : undefined;
+  const time_zone =
+    "time_zone" in parsed.data ? parsed.data.time_zone : undefined;
   const route =
     returnPath === routePath("settings") ? "settings" : "settings_profile";
 
   let suggestion: string | undefined;
-  const result = await answerAction(async () => {
-    const viewer = await requireViewer(returnPath);
-    if (viewer.userId !== viewerId) {
-      throw new WebApiError(
-        409,
-        "viewer.changed",
-        "problem",
-        "Your signed-in account changed. Reload the page to continue.",
-      );
-    }
-    const [access, discovery] = await Promise.all([
-      gate(route),
-      readDiscovery(),
-    ]);
-    if (access.kind !== "open") {
-      throw new WebApiError(
-        501,
-        "server.feature_unsupported",
-        "problem",
-        "Profile changes aren’t available on this web host.",
-      );
-    }
-    if (
-      username !== undefined &&
-      !discovery.capabilities.account.includes("username_change")
-    ) {
-      throw new WebApiError(
-        409,
-        "profile.username_fixed",
-        "problem",
-        "Usernames can't be changed on this server.",
-      );
-    }
-    const patch: z.input<typeof changeProfile.input> = {};
-    if (name !== undefined) patch.name = name;
-    if (username !== undefined) patch.username = username;
-    if (time_zone !== undefined) patch.time_zone = time_zone;
-    try {
-      return await call(changeProfile, patch, { idempotencyKey });
-    } catch (error) {
-      if (error instanceof WebApiError) {
-        suggestion = error.suggestion;
+  let refusalKey: WebMessageKey | undefined;
+  const result = await answerAction(
+    async () => {
+      const viewer = await requireViewer(returnPath);
+      if (viewer.userId !== viewerId) {
+        refusalKey = "web.account.profile.saved.viewerChanged";
+        throw new WebApiError(
+          409,
+          "viewer.changed",
+          "problem",
+          "Your signed-in account changed. Reload the page to continue.",
+        );
       }
-      throw error;
-    }
-  }, "We couldn’t save your profile. Try again.");
+      const [access, discovery] = await Promise.all([
+        gate(route),
+        readDiscovery(),
+      ]);
+      if (access.kind !== "open") {
+        throw new WebApiError(
+          501,
+          "server.feature_unsupported",
+          "problem",
+          "Profile changes aren’t available on this web host.",
+        );
+      }
+      if (
+        email !== undefined &&
+        !discovery.capabilities.account.includes("email_change")
+      ) {
+        refusalKey = "web.account.profile.saved.emailUnavailable";
+        throw new WebApiError(
+          501,
+          "server.feature_unsupported",
+          "problem",
+          "Email changes aren’t available on this server.",
+        );
+      }
+      if (
+        username !== undefined &&
+        !discovery.capabilities.account.includes("username_change")
+      ) {
+        throw new WebApiError(
+          409,
+          "profile.username_fixed",
+          "problem",
+          "Usernames can't be changed on this server.",
+        );
+      }
+      const patch: z.input<typeof changeProfile.input> =
+        email !== undefined
+          ? { email }
+          : {
+              ...(name !== undefined ? { name } : {}),
+              ...(username !== undefined ? { username } : {}),
+              ...(time_zone !== undefined ? { time_zone } : {}),
+            };
+      try {
+        return await call(changeProfile, patch, { idempotencyKey });
+      } catch (error) {
+        if (error instanceof WebApiError) {
+          suggestion = error.suggestion;
+        }
+        throw error;
+      }
+    },
+    {
+      detail: "We couldn’t save your profile. Try again.",
+      messageKey: "web.account.profile.saved.failed",
+    },
+  );
 
   if (result.ok) return result;
   return {
     ok: false,
     code: result.code,
     detail: result.fieldErrors?.[0]?.detail ?? result.detail,
-    messageKey: result.messageKey,
+    messageKey: result.messageKey ?? refusalKey,
     suggestion,
   };
 }
@@ -282,6 +345,121 @@ export async function deleteSessionAction(raw: {
     code: result.code,
     detail: result.fieldErrors?.[0]?.detail ?? result.detail,
     messageKey: result.messageKey,
+  };
+}
+
+export async function changePasswordAction(raw: {
+  viewerId: string;
+  idempotencyKey: string;
+  returnPath: string;
+  password: string;
+}): Promise<ChangePasswordActionResult> {
+  const parsed = changePasswordInput.safeParse(raw);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      code: "validation.failed",
+      detail: "Check your password and try again.",
+      messageKey: "web.account.security.password.checkInput",
+    };
+  }
+  const { viewerId, idempotencyKey, returnPath, password } = parsed.data;
+  let refusalKey: WebMessageKey | undefined;
+  const storeMode = { hosted: false };
+  const result = await answerAction(
+    async (): Promise<
+      | { done: z.output<typeof changePassword.answer> }
+      | { refused: WebApiError }
+    > => {
+      const viewer = await requireViewer(returnPath);
+      if (viewer.userId !== viewerId) {
+        refusalKey = "web.account.profile.saved.viewerChanged";
+        throw new WebApiError(
+          409,
+          "viewer.changed",
+          "problem",
+          "Your signed-in account changed. Reload the page to continue.",
+        );
+      }
+      const [access, discovery, released] = await Promise.all([
+        gate("settings_security"),
+        readDiscovery(),
+        readReleasedSurfaces(),
+      ]);
+      const sessionMode = discovery.capabilities.flow_modes.session_token;
+      storeMode.hosted = sessionMode === "hosted";
+      const supported =
+        discovery.capabilities.account.includes("password") &&
+        (sessionMode === "run" || sessionMode === "hosted");
+      if (
+        access.kind !== "open" ||
+        !isReleased("sign_in_security", released) ||
+        !supported
+      ) {
+        refusalKey = "web.account.security.password.unavailable";
+        throw new WebApiError(
+          501,
+          "server.feature_unsupported",
+          "problem",
+          "Password changes aren’t available on this web host.",
+        );
+      }
+      try {
+        const done = await call(
+          changePassword,
+          { password },
+          { idempotencyKey, timeoutMs: getConfig().api.passwordTimeoutMs },
+        );
+        return { done };
+      } catch (error) {
+        if (
+          error instanceof WebApiError &&
+          error.code === "session.fresh_sign_in_required"
+        ) {
+          return { refused: error };
+        }
+        throw error;
+      }
+    },
+    {
+      detail:
+        "We don’t know yet whether your password was saved. Submit the same password again in a moment.",
+      messageKey: "web.account.security.password.unconfirmed",
+    },
+  );
+
+  const store = await cookies();
+  const clearResume = () => {
+    const cleared = clearPasswordResume(idempotencyKey);
+    if (cleared) store.set(cleared);
+  };
+  if (!result.ok) {
+    const keepForRetry =
+      result.code === "unavailable" ||
+      (!storeMode.hosted &&
+        (result.code === "validation.failed" ||
+          result.code === "password.unchanged"));
+    if (!keepForRetry) clearResume();
+    return {
+      ok: false,
+      code: result.code,
+      detail: result.fieldErrors?.[0]?.detail ?? result.detail,
+      messageKey: result.messageKey ?? refusalKey,
+    };
+  }
+  if ("done" in result.value) {
+    clearResume();
+    return { ok: true, value: result.value.done };
+  }
+  const challenge = freshChallengeCookie(result.value.refused);
+  if (challenge) store.set(challenge);
+  const resume = passwordResumeCookie(viewerId, idempotencyKey);
+  if (resume) store.set(resume);
+  return {
+    ok: false,
+    code: "session.fresh_sign_in_required",
+    detail: result.value.refused.detail,
+    held: { key: idempotencyKey },
   };
 }
 

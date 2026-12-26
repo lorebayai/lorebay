@@ -1,6 +1,8 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { browserTimeZone, isTimeZone } from "@lorebay/ui/format";
+import type { Translate } from "@lorebay/ui/messages";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   useCallback,
@@ -11,12 +13,15 @@ import {
   useSyncExternalStore,
 } from "react";
 
-import type {
-  DownloadRefusal,
-  ProfileAccount,
-  ProfileField,
-  ProfilePanel,
-  ProfileSave,
+import {
+  mergeEmailChange,
+  toEmailChange,
+  type DownloadRefusal,
+  type EmailChange,
+  type ProfileAccount,
+  type ProfileField,
+  type ProfilePanel,
+  type ProfileSave,
 } from "../../views/account/accounts/profile/model";
 import { ProfileView } from "../../views/account/accounts/profile/profile-view";
 import { sameTimeZone } from "../../views/account/accounts/profile/time-zones";
@@ -24,6 +29,7 @@ import { withPageQuery } from "../../routes/web-address";
 import {
   connectionMissing,
   newIdempotencyKey,
+  refusalText,
 } from "../../shell/action-result";
 import { useAppRefresh } from "../../shell/navigation";
 import {
@@ -50,16 +56,24 @@ function supportedTimeZones(): readonly string[] {
   }
 }
 
-function savedMessage(field: ProfileField): string {
+function savedMessage(
+  t: Translate,
+  field: ProfileField,
+  linksSentCount = 0,
+): string {
   switch (field) {
     case "name":
-      return "Name saved.";
+      return t("web.account.profile.saved.name");
     case "username":
-      return "Username saved.";
+      return t("web.account.profile.saved.username");
     case "zone":
-      return "Time zone saved.";
+      return t("web.account.profile.saved.zone");
     case "email":
-      return "Saved.";
+      return linksSentCount > 0
+        ? t("web.account.profile.saved.emailLinksSent", {
+            count: linksSentCount,
+          })
+        : t("web.account.profile.saved.email");
   }
 }
 
@@ -73,26 +87,49 @@ export function SettingsProfileClient({
   viewerId,
   returnPath,
   initialAccount,
+  initialEmailChange,
   initialOfferedZone,
   usernameChange,
+  emailChangeEnabled,
+  confirmBoth,
   exportHref,
 }: {
   viewerId: string;
   returnPath: "/settings" | "/settings/profile";
   initialAccount: ProfileAccount;
+  initialEmailChange?: EmailChange;
   initialOfferedZone: string | null;
   usernameChange: boolean;
+  emailChangeEnabled: boolean;
+  confirmBoth?: boolean;
   exportHref?: string;
 }) {
+  const t = useTranslations();
   const router = useRouter();
   const notice = useSearchParams().get("notice") ?? "";
   const downloadRefusal = downloadNotices.get(notice);
   const refresh = useAppRefresh();
   const [account, setAccount] = useState(initialAccount);
   const [prevInitial, setPrevInitial] = useState(initialAccount);
-  if (prevInitial !== initialAccount) {
+  const [emailChange, setEmailChange] = useState(initialEmailChange);
+  const [prevInitialEmail, setPrevInitialEmail] = useState({
+    viewerId,
+    change: initialEmailChange,
+  });
+  if (
+    prevInitial !== initialAccount ||
+    prevInitialEmail.viewerId !== viewerId ||
+    prevInitialEmail.change !== initialEmailChange
+  ) {
+    const sameViewer = prevInitialEmail.viewerId === viewerId;
     setPrevInitial(initialAccount);
     setAccount(initialAccount);
+    setPrevInitialEmail({ viewerId, change: initialEmailChange });
+    setEmailChange((current) =>
+      sameViewer
+        ? mergeEmailChange(current, initialEmailChange)
+        : initialEmailChange,
+    );
   }
   const [panel, setPanel] = useState<ProfilePanel | null>(null);
   const [save, setSave] = useState<ProfileSave>();
@@ -157,8 +194,13 @@ export function SettingsProfileClient({
   }, [deviceZoneOffer, recordOfferedZone]);
 
   const editableFields = useMemo<readonly ProfileField[]>(
-    () => (usernameChange ? ["name", "username", "zone"] : ["name", "zone"]),
-    [usernameChange],
+    () => [
+      "name",
+      ...(usernameChange ? (["username"] as const) : []),
+      ...(emailChangeEnabled ? (["email"] as const) : []),
+      "zone",
+    ],
+    [emailChangeEnabled, usernameChange],
   );
   const timeZones = useMemo(() => supportedTimeZones(), []);
 
@@ -195,7 +237,9 @@ export function SettingsProfileClient({
                 ? { name: value }
                 : field === "username"
                   ? { username: value }
-                  : { time_zone: value };
+                  : field === "email"
+                    ? { email: value }
+                    : { time_zone: value };
             const signature = JSON.stringify(patch);
             const idempotencyKey =
               pendingRetry.current?.signature === signature
@@ -223,11 +267,22 @@ export function SettingsProfileClient({
                     zone: result.value.time_zone,
                     photo: undefined,
                   });
+                  const nextEmailChange = toEmailChange(
+                    result.value.email_change,
+                    result.value.email,
+                  );
+                  setEmailChange((current) =>
+                    mergeEmailChange(current, nextEmailChange),
+                  );
                   setPanel(null);
                   setSave({
                     field,
                     state: "saved",
-                    message: savedMessage(field),
+                    message: savedMessage(
+                      t,
+                      field,
+                      result.value.email_change?.links_sent?.length ?? 0,
+                    ),
                   });
                   if (field === "zone") {
                     const answered = deviceZone || result.value.time_zone;
@@ -263,8 +318,8 @@ export function SettingsProfileClient({
                   field,
                   state: "error",
                   message:
-                    result.detail ??
-                    "We couldn’t save your profile. Try again.",
+                    refusalText(t, result) ??
+                    t("web.account.profile.saved.failed"),
                   suggestion:
                     "suggestion" in result ? result.suggestion : undefined,
                 });
@@ -274,7 +329,7 @@ export function SettingsProfileClient({
                 setSave({
                   field,
                   state: "error",
-                  message: "We couldn’t save your profile. Try again.",
+                  message: t("web.account.profile.saved.failed"),
                 });
               })
               .finally(() => {
@@ -290,6 +345,8 @@ export function SettingsProfileClient({
             compact={compact}
             state={offline ? "offline-cached" : "ready"}
             account={account}
+            emailChange={emailChange}
+            confirmBoth={confirmBoth}
             editableFields={editableFields}
             save={save}
             panel={panel}

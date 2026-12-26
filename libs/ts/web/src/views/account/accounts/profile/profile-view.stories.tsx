@@ -126,6 +126,14 @@ export const EmailChangePendingPhone: Story = {
   ...story("email-pending", true),
   name: "Email change pending on a phone",
 };
+export const EmailLinksSent: Story = {
+  ...story("email-links-sent"),
+  name: "Email change links sent",
+};
+export const EmailLinksSentPhone: Story = {
+  ...story("email-links-sent", true),
+  name: "Email change links sent on a phone",
+};
 export const OneEmailConfirmed: Story = {
   ...story("one-link"),
   name: "One email confirmed",
