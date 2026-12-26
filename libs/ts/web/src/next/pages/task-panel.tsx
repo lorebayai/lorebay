@@ -23,7 +23,7 @@ export default withAreas(
     "knowledge",
     "requests",
     "spaces",
-    "web.tasks",
+    "tasks",
   ],
   TaskPanelPage,
 );

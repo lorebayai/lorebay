@@ -1,1 +1,53 @@
-{}
+{
+  "chapterSpine": {
+    "mark": "{state, select, closed {Closed} live {Live} failed {Stopped} other {Ended}}",
+    "now": "Now",
+    "showEarlier": "{count, plural, one {+ # earlier} other {+ # earlier}}",
+    "hideEarlier": "{count, plural, one {Hide # earlier} other {Hide # earlier}}",
+    "closedCount": "{count, plural, one {# closed} other {# closed}}",
+    "stoppedCount": "{count, plural, one {# stopped} other {# stopped}}",
+    "chaptersLabel": "Chapters",
+    "earlierLabel": "Earlier chapters",
+    "clock": "{minutes, plural, =0 {Started {started} · last change just now} one {Started {started} · last change # min ago} other {Started {started} · last change # min ago}}",
+    "checksCount": "{count, plural, one {<b>#</b> check} other {<b>#</b> checks}}",
+    "filesCount": "{count, plural, one {<b>#</b> file} other {<b>#</b> files}}",
+    "notesCount": "{count, plural, one {<b>#</b> note} other {<b>#</b> notes}}",
+    "sentenceLive": "{headline}, now"
+  },
+  "nowLine": {
+    "elapsed": "{minutes, plural, =0 {just now} one {# min ago} other {# min ago}}",
+    "clock": "Started {started} · last change {lastChange}",
+    "step": "Step {step, number} of {total, number}",
+    "now": "Now",
+    "stateHeading": "State",
+    "startedHeading": "Started",
+    "timeHeading": "Time",
+    "lastChangeHeading": "Last change"
+  },
+  "resultPaper": {
+    "tableScroll": "Table, scrolls sideways",
+    "olderTableScroll": "Older version table, scrolls sideways",
+    "newerTableScroll": "Newer version table, scrolls sideways",
+    "sameAsBefore": "Same as before",
+    "answerSame": "Answer {first, number}, same as before",
+    "answersSame": "Answers {first, number} to {last, number}, same as before",
+    "folio": "{page, number} of {total, number}"
+  },
+  "resultReader": {
+    "asksYou": "<v>{author}</v> asks you:",
+    "regionLabel": "Result",
+    "noFiles": "No files",
+    "fileUnavailable": "File unavailable",
+    "readingMode": "Reading mode",
+    "changes": "Changes",
+    "wholeFile": "Whole file",
+    "unchanged": "Nothing changed from version {version, number}",
+    "readFromStart": "Read from the start",
+    "whenAppeared": "When did this appear?"
+  },
+  "taskStrip": {
+    "legend": "{state, select, working {Running} planned {Planned} other {Waits on a person}}",
+    "dayRange": "{first} to {last}",
+    "today": "Today"
+  }
+}

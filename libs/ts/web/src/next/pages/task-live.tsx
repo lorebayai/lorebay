@@ -216,7 +216,7 @@ export default withAreas(
     "web.outlines",
     "requests",
     "spaces",
-    "web.tasks",
+    "tasks",
   ],
   TaskLivePage,
 );
