@@ -10,8 +10,11 @@ use super::confirmation;
 use super::read::render;
 use super::{GoalError, GoalRequest, GoalWaiting};
 use crate::domain::key::{KeyKind, format_key};
+use crate::domain::person_request_events::request_event_metadata;
+use crate::domain::request_arrivals::NewArrival;
 use crate::domain::space_access::AuthorizedSpace;
 use crate::entity::{space_goal, space_person_request};
+use crate::operation::object_refs;
 use crate::repository::PersonRequestRepository;
 use crate::{Caller, LibraryState, REQUEST_CREATED, Write};
 
@@ -42,7 +45,28 @@ pub(super) async fn open(
         .build()
         .insert_many(vec![row.clone().into_active_model()])
         .await?;
-    confirmation::save(write, caller, &row, REQUEST_CREATED).await?;
+    write.queue_arrival(
+        row.tenant_id,
+        NewArrival::request(
+            row.space_id,
+            goal.owner_person_id,
+            row.id,
+            None,
+            row.created_at,
+        ),
+    );
+    let operation = write
+        .current_operation()
+        .ok_or_else(|| anyhow::anyhow!("Missing goal operation"))?;
+    write.record_kind_metadata(
+        operation,
+        REQUEST_CREATED,
+        &caller.tenant_id,
+        (
+            vec![object_refs("request", row.id, row.space_id)],
+            request_event_metadata(&row, REQUEST_CREATED, false),
+        ),
+    );
     Ok(row)
 }
 

@@ -42,6 +42,7 @@ async fn approve(
 async fn agent_proposes_goal_and_owner_approves_it() {
     databases(async |f| {
         f.space().await;
+        deliver_ordinary_arrivals(&f.state, &f.agent).await.unwrap();
         let goal = propose(&f.state, &f.agent).await;
         let proposed = goal.proposed.as_ref().unwrap();
         let read = read_person_request(&f.state, &f.person, SPACE, &proposed.request.key)
@@ -56,6 +57,14 @@ async fn agent_proposes_goal_and_owner_approves_it() {
         assert_eq!(
             serde_json::to_value(&goal).unwrap()["terms"]["outcome"]["parts"][1]["inferred"],
             " for the team"
+        );
+        let arrivals = deliver_ordinary_arrivals(&f.state, &f.agent).await.unwrap();
+        assert!(
+            arrivals
+                .items
+                .iter()
+                .any(|arrival| arrival.kind == "request"
+                    && arrival.request_id.as_deref() == Some(&proposed.request.id.to_string()))
         );
         let active = approve(&f.state, &f.person, &goal, None, 1).await.unwrap();
         assert_eq!(active.state, GoalState::Active);
