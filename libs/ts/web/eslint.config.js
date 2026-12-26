@@ -22,11 +22,10 @@ const unconverted = [
   //
   //
   //
-  "src/views/account/accounts/{sign-in,sign-up,setup-link}/**",
+  "src/views/account/accounts/sign-in/cli-sign-in-view.tsx",
   //
-  "src/next/pages/{auth-confirm,cli-code,consent,settings}*",
+  "src/next/pages/{cli-code,consent,settings}*",
   //
-  "src/next/auth/**",
   //
   "src/views/agents/{agent-view,agents-registry,connect-ai,disconnect,join-prompt,my-agents}/**",
   //

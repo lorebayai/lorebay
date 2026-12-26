@@ -1,4 +1,5 @@
 import { host } from "@host";
+import { getLocale } from "next-intl/server";
 
 import { releasedSurfaces, signUpOffered } from "../../capabilities";
 import { readAccountDiscovery } from "../../server/discovery";
@@ -46,11 +47,12 @@ const Page = withAuthPageRetry(async function AuthConfirmPage() {
   if (
     kind.data === "recovery" &&
     discovery.capabilities.flow_modes.recovery === "hosted"
-  )
+  ) {
+    const locale = await getLocale();
     return (
       <NewPasswordClient
         action={recoveryLinkAction.bind(null, code.data)}
-        passwordRule={host.passwordRule?.sentence}
+        passwordRule={host.passwordRule?.(locale).sentence}
         recovery={{
           forgotPasswordHref: entryAddress("forgot_password"),
           newerEmail: true,
@@ -59,6 +61,7 @@ const Page = withAuthPageRetry(async function AuthConfirmPage() {
         }}
       />
     );
+  }
   if (!hostedSignUpLink(kind.data, discovery))
     return (
       <AuthConfirmClient
@@ -77,6 +80,7 @@ const Page = withAuthPageRetry(async function AuthConfirmPage() {
     signUpOffered(discovery, false) && emailSignUpOffered(discovery)
       ? releasedEntryAddress("sign_up", released)
       : undefined;
+  const locale = await getLocale();
   return (
     <AuthConfirmClient
       action={confirmAuthAction.bind(null, { ...link, email: email.data })}
@@ -84,7 +88,7 @@ const Page = withAuthPageRetry(async function AuthConfirmPage() {
       newLinkHref={signUpAgain}
       newAccount={{
         email: email.data,
-        rule: host.passwordRule?.sentence,
+        rule: host.passwordRule?.(locale).sentence,
         continueHref: entryAddress("start"),
         signInHref: releasedEntryAddress("sign_in", released),
         forgotPasswordHref: forgotPassword,

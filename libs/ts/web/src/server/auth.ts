@@ -10,6 +10,7 @@ import {
 } from "../api/accounts";
 import type { Endpoint } from "../api/endpoint";
 import { routePath } from "../routes";
+import type { WebMessageKey } from "../../messages";
 import { webAddress } from "./address";
 import { call, newIdempotencyKey, WebApiError, writeProxy } from "./caller";
 import { getConfig } from "./config";
@@ -132,6 +133,7 @@ export type AuthRefusal = {
   kind: "refused";
   code: string;
   sentence: string;
+  messageKey?: WebMessageKey;
   field?: string;
   suggestion?: string;
   retryAt?: string;
@@ -262,6 +264,7 @@ export const unsupportedRefusal = {
   kind: "refused",
   code: "server.feature_unsupported",
   sentence: "This Lorebay server doesn't support this.",
+  messageKey: "web.account.refusal.serverUnsupported",
 } as const;
 
 const refuseUnsupported = () => Promise.resolve(unsupportedRefusal);
@@ -285,10 +288,14 @@ function passwordRefusal(error: unknown): AuthRefusal {
   // A server failure can follow the save; a capability it doesn't offer cannot.
   const unsure =
     error.status >= 500 && error.code !== "server.feature_unsupported";
+  const detail = rule?.detail ?? error.detail;
   return {
     kind: "refused",
     code: unsure ? "unavailable" : error.code,
-    sentence: rule?.detail ?? error.detail ?? "Your password wasn't saved.",
+    sentence: detail ?? "Your password wasn't saved.",
+    ...(detail === undefined && {
+      messageKey: "web.account.refusal.passwordNotSaved" as const,
+    }),
     field: rule || error.code === "password.unchanged" ? "password" : undefined,
   };
 }
@@ -342,6 +349,9 @@ export const ossAuth: WebAuth = {
             kind: "refused" as const,
             code: error.code,
             sentence: error.detail ?? "Sign-in failed.",
+            ...(error.detail === undefined && {
+              messageKey: "web.account.refusal.signInFailed" as const,
+            }),
             suggestion: error.suggestion,
             retryAt: error.retryAt,
           };
@@ -391,10 +401,14 @@ export const ossAuth: WebAuth = {
       if (!(error instanceof WebApiError) || error.kind !== "problem")
         throw error;
       const field = error.fieldErrors?.[0];
+      const detail = field?.detail ?? error.detail;
       return {
         kind: "refused",
         code: error.code,
-        sentence: field?.detail ?? error.detail ?? "Sign-up failed.",
+        sentence: detail ?? "Sign-up failed.",
+        ...(detail === undefined && {
+          messageKey: "web.account.refusal.signUpFailed" as const,
+        }),
         field: field?.field ?? (error.suggestion ? "username" : undefined),
         suggestion: error.suggestion,
         retryAt: error.retryAt,
@@ -416,6 +430,9 @@ export const ossAuth: WebAuth = {
         kind: "refused",
         code: error.code,
         sentence: error.detail ?? "Try again in a minute.",
+        ...(error.detail === undefined && {
+          messageKey: "web.account.validation.retry" as const,
+        }),
         suggestion: error.suggestion,
       };
     }
