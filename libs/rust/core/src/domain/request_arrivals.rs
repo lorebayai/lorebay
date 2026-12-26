@@ -47,7 +47,7 @@ use super::request_arrivals_format::{
     format_upstream_canceled, format_withdrawal,
 };
 use super::request_decide::live_database_now;
-use super::request_not_me::apply_due_void;
+use super::request_not_me::{apply_due_void, apply_offer_void_meta};
 use super::space_news::{NewsMark, NewsMoment, answer_space_news};
 use super::{PersonRequestError, PersonRequestListItem, PersonRequestPerson, SpaceNews};
 
@@ -1317,6 +1317,9 @@ async fn apply_due_holds(
             picked.insert(pick.hold.request_id);
         } else if let Some(row) = requests.get_mut(&pick.hold.request_id) {
             apply_due_void(row, pick.hold.holder_person_id);
+            if let Some(deadline) = pick.effective.expired_at() {
+                apply_offer_void_meta(row, deadline, None);
+            }
             void_proposals(proposals, &pick.hold);
         }
     }
