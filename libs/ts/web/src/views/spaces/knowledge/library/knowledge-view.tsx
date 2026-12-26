@@ -10,7 +10,10 @@ import { routePath } from "../../../../routes";
 import {
   FrameWebBase,
   PhoneWorkspaceFooter,
+  useAppFrameCompact,
+  usePhoneWorkspaceFooterReady,
 } from "../../../../shell/app-frame";
+import { scrollContainer } from "../../../../shell/list-motion";
 import {
   allowedRouteHref,
   followRouteLink,
@@ -156,6 +159,30 @@ function ownSentence(
 
 function retryKnowledge() {
   window.location.reload();
+}
+
+function entryScrollTop(row: HTMLElement, scroller: HTMLElement) {
+  return scroller === document.scrollingElement
+    ? row.getBoundingClientRect().top
+    : row.getBoundingClientRect().top -
+        scroller.getBoundingClientRect().top -
+        scroller.clientTop;
+}
+
+function isScrollableY(element: HTMLElement) {
+  return /^(auto|scroll)$/.test(getComputedStyle(element).overflowY);
+}
+
+function trailingInset(element: HTMLElement, scroller: HTMLElement) {
+  let total = 0;
+  for (let node = element.parentElement; node; node = node.parentElement) {
+    if (node === scroller) break;
+    const style = getComputedStyle(node);
+    total += parseFloat(style.paddingBlockEnd) || 0;
+    total += parseFloat(style.borderBlockEndWidth) || 0;
+    total += parseFloat(style.marginBlockEnd) || 0;
+  }
+  return total;
 }
 
 export function KnowledgeView(props: KnowledgeViewProps) {
@@ -434,19 +461,109 @@ function KnowledgeLibrary(
     syncFocus();
   }, [pathKey, location.entryId, searching, spaceId, hasWidth]);
 
+  const compactShell = useAppFrameCompact();
+  const footerReady = usePhoneWorkspaceFooterReady();
+  const hasEditDock =
+    !listBlocked &&
+    phone &&
+    Boolean(
+      entry && !entry.removed && canEdit && canWrite && props.entryEditDock,
+    );
+  const hasWaitingFooter = phone && Boolean(pendingReview);
   const shownEntry = useRef<string>(undefined);
   const noticed = props.pageNotice ?? Boolean(props.spaceBanner);
   // On a phone an entry opens inside the list, often below the screen.
   useLayoutEffect(() => {
     const id = phone ? location.entryId : undefined;
-    if (shownEntry.current === id) return;
+    const trail = trailRef.current;
+    if (!id || !trail) {
+      shownEntry.current = undefined;
+      return;
+    }
+    const row = trail.querySelector<HTMLElement>(
+      '[data-trail-row][aria-expanded="true"]',
+    );
+    if (!row) {
+      shownEntry.current = undefined;
+      return;
+    }
+    const frame = row.closest<HTMLElement>("[data-scroll-phone-workspace]");
+    const inCompactShell =
+      compactShell ||
+      (frame !== null &&
+        getComputedStyle(frame)
+          .getPropertyValue("--app-shell-compact")
+          .trim() === "1");
+    if (
+      inCompactShell &&
+      (!compactShell || ((hasEditDock || hasWaitingFooter) && !footerReady))
+    )
+      return;
+    const resolveScroller = () => {
+      const main = row.closest<HTMLElement>("main");
+      if (inCompactShell && main) {
+        if (isScrollableY(main)) return main;
+        const workspace = main.parentElement;
+        if (workspace && isScrollableY(workspace)) return workspace;
+      }
+      return scrollContainer(row);
+    };
+    let scroller = resolveScroller();
+    if (!scroller) return;
+    let spacer = 0;
+    const setSpacer = (next: number) => {
+      if (Math.abs(next - spacer) <= 1) return;
+      spacer = next;
+      trail.style.paddingBlockEnd = next ? `${String(next)}px` : "";
+    };
+    const updateSpacer = () => {
+      if (!scroller) return;
+      const isDocument = scroller === document.scrollingElement;
+      const available = isDocument ? window.innerHeight : scroller.clientHeight;
+      const contentBottom =
+        trail.getBoundingClientRect().bottom -
+        spacer +
+        trailingInset(trail, scroller);
+      const remaining = contentBottom - row.getBoundingClientRect().top;
+      setSpacer(Math.max(0, Math.ceil(available - remaining)));
+    };
+    const isNewEntry = shownEntry.current !== id;
     shownEntry.current = id;
-    // A page notice, such as a sent change's, stays on screen instead.
-    if (id && !noticed)
-      trailRef.current
-        ?.querySelector('[data-trail-row][aria-expanded="true"]')
-        ?.scrollIntoView({ block: "start" });
-  }, [phone, location.entryId, noticed]);
+    if (!noticed) {
+      updateSpacer();
+      if (isNewEntry)
+        scroller.scrollBy({
+          top: entryScrollTop(row, scroller),
+          behavior: "instant",
+        });
+    }
+    const observer = new ResizeObserver(() => {
+      if (noticed) return;
+      const nextScroller = resolveScroller();
+      if (nextScroller !== scroller) {
+        if (scroller) observer.unobserve(scroller);
+        setSpacer(0);
+        scroller = nextScroller;
+        if (scroller) observer.observe(scroller);
+      }
+      updateSpacer();
+    });
+    observer.observe(trail);
+    observer.observe(document.documentElement);
+    observer.observe(scroller);
+    return () => {
+      observer.disconnect();
+      trail.style.paddingBlockEnd = "";
+    };
+  }, [
+    phone,
+    location.entryId,
+    noticed,
+    compactShell,
+    hasEditDock,
+    hasWaitingFooter,
+    footerReady,
+  ]);
 
   const availableEntries = new Set(
     all
@@ -901,6 +1018,7 @@ function KnowledgeLibrary(
       ref={pageRef}
       className={styles.page}
       data-phone={phone || undefined}
+      data-phone-content-scroll={phone || undefined}
       data-knowledge-view=""
       data-space-page={props.spacePageLayout || undefined}
       data-entry-workflow={
@@ -1228,28 +1346,22 @@ function KnowledgeLibrary(
           )}
         </div>
       )}
-      {!listBlocked &&
-        phone &&
-        entry &&
-        !entry.removed &&
-        canEdit &&
-        canWrite &&
-        props.entryEditDock && (
-          <PhoneWorkspaceFooter>
-            <Dock>
-              <Button
-                size="touch"
-                variant="primary"
-                onClick={() => {
-                  onAction("/edit");
-                }}
-              >
-                {t("web.library.view.edit")}
-              </Button>
-            </Dock>
-          </PhoneWorkspaceFooter>
-        )}
-      {phone && pendingReview && (
+      {hasEditDock && (
+        <PhoneWorkspaceFooter>
+          <Dock>
+            <Button
+              size="touch"
+              variant="primary"
+              onClick={() => {
+                onAction("/edit");
+              }}
+            >
+              {t("web.library.view.edit")}
+            </Button>
+          </Dock>
+        </PhoneWorkspaceFooter>
+      )}
+      {hasWaitingFooter && pendingReview && (
         <PhoneWorkspaceFooter>
           <KnowledgeWaiting
             waiting={pendingReview}
