@@ -205,12 +205,7 @@ pub(super) async fn insert_terms(
             cadence: Set(input.cadence.clone().unwrap_or_else(|| "weekly".into())),
             budget_amount: Set(budget.map(|b| b.amount)),
             budget_unit: Set(budget.map(|b| b.unit.clone())),
-            budget_words: Set(budget.and_then(|b| b.words.as_deref()).map(|text| {
-                proposed
-                    .and_then(|p| p.budget.as_ref())
-                    .and_then(|b| b.words.as_ref())
-                    .map_or_else(|| quoted(text, caller), |t| t.marked(caller))
-            })),
+            budget_words: Set(budget_words(input, proposed, caller)),
             gates: Set(gates),
             reopened_from_achieved: Set(false),
             made_by_person_id: Set(require_stored_id(caller.person_id())?),
@@ -313,4 +308,25 @@ fn check_wording(
             |text| text.marked(caller),
         ),
     })
+}
+
+fn budget_words(
+    input: &NewGoal,
+    proposed: Option<&ProposedGoal>,
+    caller: &Caller,
+) -> Option<Value> {
+    let words = input.budget.as_ref()?.words.as_deref()?;
+    Some(proposed.map_or_else(
+        || quoted(words, caller),
+        |proposal| {
+            proposal
+                .budget
+                .as_ref()
+                .and_then(|b| b.words.as_ref())
+                .map_or_else(
+                    || json!({"parts":[{"inferred":words}]}),
+                    |text| text.marked(caller),
+                )
+        },
+    ))
 }

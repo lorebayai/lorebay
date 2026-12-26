@@ -1232,7 +1232,7 @@ async fn agent_proposes_goal_and_owner_approves_it() {
     let (server, person, agent) = setup().await;
     let proposed = json!({
         "title":"Launch plan", "outcome":{"parts":[{"quoted":"Ship the release"},{"inferred":" for the team"}]},
-        "checks":[{"wording":{"parts":[{"inferred":"The release is usable"}]}}], "due":"2099-12-31"
+        "checks":[{"wording":{"parts":[{"inferred":"The release is usable"}]}}], "due":"2099-12-31", "budget":{"amount":400,"unit":"usd"}
     });
     let response = request(
         &server,
@@ -1249,6 +1249,10 @@ async fn agent_proposes_goal_and_owner_approves_it() {
     assert_eq!(
         goal["terms"]["outcome"]["parts"][1]["inferred"],
         " for the team"
+    );
+    assert_eq!(
+        goal["terms"]["budget"]["words"]["parts"][0]["inferred"],
+        "400 usd"
     );
     let request_id = &goal["proposed"]["request"]["id"];
     let approved = request(
