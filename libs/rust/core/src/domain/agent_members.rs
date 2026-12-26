@@ -1960,6 +1960,7 @@ fn build_host_request_model(
     link_token: String,
 ) -> Result<space_person_request::Model, AgentMembershipError> {
     Ok(space_person_request::Model {
+        text_folded: String::new(),
         id: Uuid::now_v7(),
         tenant_id: require_stored_id(&caller.tenant_id)?,
         space_id: None,
@@ -2143,6 +2144,7 @@ fn join_request_model(
     link_token: String,
 ) -> space_person_request::Model {
     space_person_request::Model {
+        text_folded: String::new(),
         id,
         tenant_id,
         space_id: Some(membership.space_id),

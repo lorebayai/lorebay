@@ -326,6 +326,7 @@ pub(super) enum SpacePersonRequest {
     Table,
     TargetVersion,
     TenantId,
+    TextFolded,
     Values,
     WaitsOn,
     Why,

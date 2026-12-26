@@ -346,7 +346,7 @@ shares saved lines directly. When you have learned something later sessions can
 use that belongs in Knowledge (practice 8), propose it after the result is
 written. Before you say
 anything to the person about a request, or submit one they asked for by name,
-look for a `pending` or `resolved` request about the same thing with
+look for a `pending` or `resolved` proposal about the same thing with
 `list_requests` by keyword, and read a likely match with `get_request`. For a
 `pending` match, tell the person it already waits for a review and offer nothing
 unless they ask to revise it. Revise only your own pending proposals with
