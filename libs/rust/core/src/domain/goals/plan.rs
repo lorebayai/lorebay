@@ -13,7 +13,7 @@ use super::health;
 use super::input::invalid;
 use super::plan_input::{BlockerRef, CleanedItem, CleanedPlanRevision, clean_plan_input};
 use super::pursuit::{Pursuit, PursuitTarget, enter, named_agents_and_sponsors, update_goal};
-use super::rounds::require_pursuer;
+use super::rounds::{PursuerAction, require_pursuer};
 use super::{
     GoalAgent, GoalError, GoalPlan, GoalPlanCheckRef, GoalPlanItem, GoalPlanMilestone,
     GoalPlanTaskRef, NewPlanRevision, PlanRevisionDiff, RecordedPlanRevision,
@@ -62,7 +62,7 @@ pub async fn revise_plan(
 ) -> Result<(Uuid, Uuid), GoalError> {
     let (_, row) = enter(write, caller, target, WriteOperation::RevisePlan).await?;
     require_state(write, &row).await?;
-    let pursuit = require_pursuer(write, caller, (&row, "revises its plan")).await?;
+    let pursuit = require_pursuer(write, caller, (&row, PursuerAction::Plan)).await?;
     let base_plan = load_checked_base_plan(write.transaction(), &row, input.base).await?;
     let current_rev = input_base(base_plan.as_ref());
     let cleaned = prepare_cleaned_input(write, caller, &row, input).await?;

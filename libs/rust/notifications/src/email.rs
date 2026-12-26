@@ -18,6 +18,8 @@ pub(crate) struct DigestBody {
     pub(crate) sections: Vec<DigestSection>,
     /// When the digest comes and why, for the footer.
     pub(crate) schedule: Message,
+    /// `emails.advanced.quote.line`, applied after wording the preheader in the reader's language.
+    pub(crate) preheader_chars: usize,
 }
 
 pub(crate) struct DigestSection {
@@ -200,7 +202,7 @@ fn preheader(
     };
     let words = preheader.render(locale).ok_or(Error::ValueMissing)?;
     Ok(Some(match context.digest {
-        Some(_) => format_email_quote(&words, DIGEST_PREHEADER_CHARS),
+        Some(digest) => format_email_quote(&words, digest.preheader_chars),
         None => words,
     }))
 }
@@ -231,8 +233,6 @@ pub(crate) fn valid_email_url_base(base: &Url) -> bool {
         && base.query().is_none()
         && base.fragment().is_none()
 }
-
-const DIGEST_PREHEADER_CHARS: usize = 80;
 
 #[derive(Template)]
 #[template(path = "email/layout.html")]

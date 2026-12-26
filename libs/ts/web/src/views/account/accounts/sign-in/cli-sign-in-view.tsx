@@ -30,8 +30,17 @@ function computerWords(device: string) {
 export type CliNamespace = {
   id: string;
   name: string;
+  address?: string;
   disabled?: boolean;
 };
+
+function namespaceDescription(address?: string) {
+  return address ? (
+    <bdi dir="ltr" className={styles.address}>
+      {address}
+    </bdi>
+  ) : undefined;
+}
 
 export type CliStep = { label: string };
 
@@ -167,6 +176,7 @@ export function CliSignInView({
               options={available.map((option) => ({
                 value: option.id,
                 label: option.name,
+                description: namespaceDescription(option.address),
               }))}
               defaultValue={selected}
               onPicked={onNamespaceChange}
@@ -189,6 +199,7 @@ export function CliSignInView({
                   key={option.id}
                   value={option.id}
                   label={option.name}
+                  description={namespaceDescription(option.address)}
                 />
               ))}
             </RadioGroup>

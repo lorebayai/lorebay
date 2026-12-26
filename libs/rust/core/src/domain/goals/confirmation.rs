@@ -182,19 +182,19 @@ impl StandingCheck {
     }
 }
 
-/// Who claims passes, with the verb, such as `Quill and Harbor report`.
-pub(super) fn claimants(checks: &[StandingCheck]) -> String {
+/// The deduplicated names of agents claiming passes.
+pub(super) fn claimants(checks: &[StandingCheck]) -> Vec<String> {
     let items = checks
         .iter()
         .filter_map(|check| check.claimant().map(|(id, name)| (id, name.to_owned())));
-    format_claimants(items)
+    unique_claimant_names(items)
 }
 
 fn stored_claimants(checks: &[StandingCheck]) -> String {
     format_claimants(checks.iter().filter_map(StandingCheck::claimant_source))
 }
 
-fn format_claimants(items: impl IntoIterator<Item = (Uuid, String)>) -> String {
+fn unique_claimant_names(items: impl IntoIterator<Item = (Uuid, String)>) -> Vec<String> {
     let mut ids = Vec::new();
     let mut names = Vec::new();
     for (id, name) in items {
@@ -203,6 +203,11 @@ fn format_claimants(items: impl IntoIterator<Item = (Uuid, String)>) -> String {
             names.push(name);
         }
     }
+    names
+}
+
+fn format_claimants(items: impl IntoIterator<Item = (Uuid, String)>) -> String {
+    let names = unique_claimant_names(items);
     match names.len() {
         1 => format!("{} says", names[0]),
         2 => format!("{} report", and_list(&names)),

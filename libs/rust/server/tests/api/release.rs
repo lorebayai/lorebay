@@ -16,7 +16,7 @@ use axum::{Json, Router};
 use futures_util::stream;
 use lorebay_config::{SectionSources, SectionsError};
 use lorebay_http::RouteLimits;
-use lorebay_notifications::{EmailClass, default_notifier};
+use lorebay_notifications::{EmailClass, EmailSettings, default_notifier};
 use lorebay_problem::{ErrorCode, Problem};
 use lorebay_server::{HostRoute, Listener, MethodSurface, Server, ServerConfig, SignatureCheck};
 use lorebay_types::{Released, Surface};
@@ -166,7 +166,7 @@ async fn assert_host_route_documents(config: ServerConfig, host: &'static [Surfa
         config.release.insert("host_surface".into(), whole);
         config.release.insert("another_host_surface".into(), method);
         let (routes, document) = documented_host_routes();
-        let activity_email = default_notifier(&config.notifier)
+        let activity_email = default_notifier(&config.notifier, &EmailSettings::default())
             .capabilities()
             .offers_email(EmailClass::Activity);
         let builder = Server::builder(config)

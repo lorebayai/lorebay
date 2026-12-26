@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use crate::helpers::{
     DEVICE_A, Server, assert_problem, authorize_for, call, call_error, create_password_session_ok,
     knowledge_key, list_page, login, millis, named_agent_id, namespace_path, namespace_space_path,
-    request, request_key, with_millis,
+    request, request_key, without_marks,
 };
 use crate::tasks::helpers::{create as create_task, space_member};
 
@@ -146,7 +146,7 @@ async fn assert_kept_revisions(server: &Server, person: &Value, third: &Value) -
     assert_eq!(items[0]["agent"]["name"], "Submitting agent");
     assert!(third["short_link"].is_string());
     assert_eq!(items[0]["short_link"], third["short_link"]);
-    assert_eq!(millis(&items[0]["at"]), third["proposals"][0]["revised_at"]);
+    assert_eq!(items[0]["at"], third["proposals"][0]["revised_at"]);
     assert_eq!(items[2]["content"], "[secret removed by Lorebay]");
 
     let outsider = login(server, "bob").await;
@@ -784,7 +784,7 @@ fn assert_mcp_revision_record(
     was_outdated: bool,
     from_task_id: &Value,
 ) {
-    let mut expected = with_millis(web_record.clone());
+    let mut expected = without_marks(web_record.clone());
     expected["space"] = json!({
         "id": server.space_id(), "slug": "team", "name": "Team",
         "state": "active", "archived_by": null, "archived_at": null, "hold": null,

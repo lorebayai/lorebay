@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use lorebay_messages::{Message, Value as MessageValue, message};
 use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use serde_json::json;
 
@@ -22,7 +23,14 @@ use crate::domain::task_state::{TaskState, change_state};
 use crate::entity::{space_goal, space_goal_pursuit, space_task};
 use crate::operation::object_refs;
 use crate::repository::{GoalFindingRepository, GoalRepository, TaskRepository};
-use crate::{Caller, TASK_CANCELED, TextSanitizer, Write, WriteOperation};
+use crate::{Caller, TASK_CANCELED, TextSanitizer, Write, WriteOperation, messages};
+
+/// Whether ending preview lines join into one sentence or stand on their own.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum PreviewCase {
+    Joined,
+    Separate,
+}
 
 /// How an active goal ends.
 #[derive(Clone, Debug)]
@@ -75,8 +83,12 @@ pub async fn drop_goal(
         lock_owned_goal(write, caller, space, goal, WriteOperation::DropGoal).await?;
     require_state(write, &row).await?;
     TextSanitizer::new().clean(&mut input.reason, "reason");
-    validate_one_line(&input.reason, TASK_REASON_MAX_CHARACTERS)
-        .map_err(|_| invalid("reason", "Give a one-line reason."))?;
+    validate_one_line(&input.reason, TASK_REASON_MAX_CHARACTERS).map_err(|_| {
+        invalid(
+            "reason",
+            message!(messages, "core-validation-failed-goal-reason-line"),
+        )
+    })?;
     if !input.confirm {
         let pursuer = pursuer_name(write, caller, row.id).await?;
         let open = TaskRepository::builder()
@@ -86,7 +98,7 @@ pub async fn drop_goal(
             .await?;
         return Err(GoalError::DropPreview {
             goal: goal_key(&row),
-            preview: ending_preview_lines(&row, pursuer.as_ref(), &open),
+            preview: ending_preview_lines(&row, pursuer.as_ref(), &open, PreviewCase::Separate),
         });
     }
     let open = TaskRepository::builder()
@@ -112,7 +124,8 @@ pub(super) fn ending_preview_lines(
     goal: &space_goal::Model,
     pursuer: Option<&(String, space_goal_pursuit::Model)>,
     open: &[space_task::Model],
-) -> Vec<String> {
+    case: PreviewCase,
+) -> Vec<Message> {
     let mut planned = 0_usize;
     let mut held = Vec::new();
     for task in open {
@@ -122,22 +135,45 @@ pub(super) fn ending_preview_lines(
             held.push(task);
         }
     }
+    let place = |first: bool| {
+        let kind = if first || case == PreviewCase::Separate {
+            "first"
+        } else {
+            "next"
+        };
+        MessageValue::Text(kind.to_owned())
+    };
     let mut preview = Vec::new();
     if let Some((agent, _)) = pursuer {
-        preview.push(format!("Takes {agent} off {}", goal_key(goal)));
+        preview.push(message!(
+            messages,
+            "goal-drop-preview-release",
+            agent = MessageValue::Text(agent.clone()),
+            goal = MessageValue::Text(goal_key(goal)),
+        ));
     }
-    if planned == 1 {
-        preview.push("Cancels 1 planned task".into());
-    } else if planned > 1 {
-        preview.push(format!("Cancels {planned} planned tasks"));
+    if planned > 0 {
+        preview.push(message!(
+            messages,
+            "goal-drop-preview-cancel",
+            place = place(preview.is_empty()),
+            count = MessageValue::Count(i64::try_from(planned).unwrap_or(i64::MAX)),
+        ));
     }
     if held.len() == 1 {
-        preview.push(format!(
-            "Tells {}'s agent",
-            format_key(KeyKind::Task, held[0].number)
+        preview.push(message!(
+            messages,
+            "goal-drop-preview-tell-one",
+            place = place(preview.is_empty()),
+            task = MessageValue::Text(format_key(KeyKind::Task, held[0].number)),
         ));
     } else if held.len() > 1 {
-        preview.push(format!("Tells {} working tasks' agents", held.len()));
+        preview.push(message!(
+            messages,
+            "goal-drop-preview-tell-many",
+            place = place(preview.is_empty()),
+            count = MessageValue::Count(i64::try_from(held.len()).unwrap_or(i64::MAX)),
+        ));
     }
     preview
 }
@@ -217,7 +253,7 @@ async fn ending_reason(
     .await?;
     let dropper = names
         .get(caller.person_id())
-        .map_or("Someone", String::as_str);
+        .map_or("a former member", String::as_str);
     Ok(goal_dropped_reason(&goal_key(goal), dropper))
 }
 

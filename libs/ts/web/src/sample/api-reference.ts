@@ -13,6 +13,35 @@ export const sampleOpenApiDocument: OpenApiDocument = {
       "An unsupported method on a recognized path returns 405 `validation.method_not_allowed`. An unknown path normally returns 404 `not_found.generic`.\n\nWrite requests accept optional `Idempotency-Key` (a UUIDv7).",
   },
   paths: {
+    "/v1/namespaces/{namespace}/agents/{agent}/arrivals": {
+      get: {
+        operationId: "list_arrivals",
+        summary: "List arrivals for an agent.",
+        responses: { "200": { description: "Agent arrivals" } },
+      },
+    },
+    "/v1/namespaces/{namespace}/agents/{agent}/prompt": {
+      get: {
+        operationId: "get_agent_prompt",
+        summary:
+          "Read a stop, follow-up, retry, or rename prompt for an agent.",
+        responses: { "200": { description: "Agent prompt" } },
+      },
+    },
+    "/v1/namespaces/{namespace}/agents/{agent}/session-start": {
+      get: {
+        operationId: "get_agent_session_start",
+        summary: "Read an agent's session start payload.",
+        responses: { "200": { description: "Session start payload" } },
+      },
+    },
+    "/v1/namespaces/{namespace}/spaces/{space}/agents/{agent}": {
+      delete: {
+        operationId: "remove_agent",
+        summary: "Remove an agent from a space.",
+        responses: { "200": { description: "Agent removed" } },
+      },
+    },
     "/v1/discovery": {
       get: {
         tags: ["crate::discovery::get_discovery"],

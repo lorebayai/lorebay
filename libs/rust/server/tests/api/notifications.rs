@@ -26,10 +26,10 @@ use lorebay_database::Database;
 use lorebay_http::{ListenerKind, TargetNamespace};
 use lorebay_jobs::ProcessRole;
 use lorebay_notifications::{
-    Action, DeliveryIntent, DeliveryState, DigestFrequency, DigestSetting, EmailRule, Fields,
-    HostKind, InboxQuery, KindGroup, NotificationClass, NotificationType, NotifierAdapter,
-    QuietDays, RenderContext, RenderedText, TypeHandler, UpdateKind, list_deliveries, list_inbox,
-    notification_instances, set_digest_setting,
+    Action, DeliveryIntent, DeliveryState, DigestFrequency, DigestSetting, EmailRule,
+    EmailSettings, Fields, HostKind, InboxQuery, KindGroup, NotificationClass, NotificationType,
+    NotifierAdapter, QuietDays, RenderContext, RenderedText, TypeHandler, UpdateKind,
+    list_deliveries, list_inbox, notification_instances, set_digest_setting,
 };
 use lorebay_server::{AppState, Server, ServerBuilder, ServerConfig};
 use lorebay_storage::{
@@ -477,6 +477,22 @@ async fn erase_record(auth: &AuthState, id: Uuid) -> Result<()> {
     Ok(())
 }
 
+async fn namespace_id(internal: SocketAddr, token: &str, slug: &str) -> Result<String> {
+    let path = format!("/v1/namespaces/{slug}");
+    json_call(internal, ("GET", &path), token, Value::Null, 200).await["id"]
+        .as_str()
+        .context("missing namespace ID")
+        .map(str::to_owned)
+}
+
+async fn wait_for_digest(stub: &MailStub, heading: &str) -> Result<String> {
+    wait_for(|| async {
+        let digest = stub.messages().into_iter().filter_map(|mail| mail.text);
+        Ok(digest.into_iter().find(|text| text.contains(heading)))
+    })
+    .await
+}
+
 #[tokio::test]
 async fn digest_lists_requests_waiting_on_recipient_with_blocking_first() -> Result<()> {
     let stub = MailStub::start().await?;
@@ -492,6 +508,7 @@ async fn digest_lists_requests_waiting_on_recipient_with_blocking_first() -> Res
     let (public, auth) = (public.context("no public listener")?, received.recv()?);
     let alice = browser_session(internal, "alice").await;
     let bob = browser_session(internal, "bob").await;
+    let team_id = namespace_id(internal, &alice, "team").await?;
     let path = "/v1/namespaces/team/people";
     let people = json_call(internal, ("GET", path), &alice, Value::Null, 200).await;
     let [alice_id, bob_id] = ["alice", "bob"].map(|name| {
@@ -516,18 +533,14 @@ async fn digest_lists_requests_waiting_on_recipient_with_blocking_first() -> Res
     tool(public, &other, "ask_question", question).await?;
     send_digests_to(&auth, "alice", (8, Duration::from_secs(1))).await?;
 
-    let mail = wait_for(|| async {
-        let digest = stub.messages().into_iter().filter_map(|mail| mail.text);
-        Ok(digest
-            .into_iter()
-            .find(|text| text.contains("Waiting on you (3)")))
-    })
-    .await?;
+    let mail = wait_for_digest(&stub, "Waiting on you (3)").await?;
     let blocking =
         mail.find("[Blocking] T-1 Refunds batch 3 · 1 min\nPlanner asks: \"Refund in full?\"");
     let other = mail.find("Team · 1 min\nPlanner asks: \"Which color?\"");
     ensure!(blocking.is_some() && blocking < other, "{mail}");
-    let linked = mail.matches("/team/team/requests/R-").count();
+    let linked = mail
+        .matches(&format!("/{team_id}/{space}/requests/R-"))
+        .count();
     ensure!(linked == 3, "each request links its own page: {mail}");
     ensure!(!mail.contains("delivered a result"), "said once: {mail}");
     ensure!(
@@ -687,7 +700,7 @@ fn configure_digest_email(cfg: &mut ServerConfig) {
     cfg.notifier.activity_key = Some(Secret::from("act-key".to_owned()));
     let unsubscribe = Secret::from("BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc".to_owned());
     cfg.notifications.unsubscribe_keys = BTreeMap::from([(1_u8, unsubscribe)]);
-    cfg.timers.digest = Some("1s".into());
+    cfg.emails.advanced.digest_every = Some("1s".into());
 }
 
 /// Bob, a Contributor in Alice's Team space, proposes an entry under each path.
@@ -790,7 +803,8 @@ async fn send_digests_to(
         .quiet_days(QuietDays::Send)
         .zone(TimeZone::UTC)
         .build();
-    set_digest_setting(&auth.database, &setting, auth.clock.as_ref(), timer).await?;
+    let emails = EmailSettings::builder().digest_every(timer).build();
+    set_digest_setting(&auth.database, &setting, auth.clock.as_ref(), &emails).await?;
     Ok(())
 }
 
@@ -858,7 +872,9 @@ async fn create_export_emails_download_link_to_person_who_started_it_on_web() ->
     assert_eq!(subject, Some("Your export of Cartography is ready"));
     let text = mails[0].text.as_deref().context("the mail has no text")?;
     let export = started["id"].as_str().context("the export has no ID")?;
-    let link = format!("http://localhost:8080/web/exports/{export}?namespace=team");
+    let alice = browser_session(internal, "alice").await;
+    let team_id = namespace_id(internal, &alice, "team").await?;
+    let link = format!("http://localhost:8080/web/exports/{export}?namespace={team_id}");
     assert!(text.contains(&link), "{text}");
     assert!(text.contains("Lorebay keeps it until "), "{text}");
     serving.abort();
@@ -1096,7 +1112,7 @@ async fn verify_berlin_slot_and_mixed_batch(
     cfg.notifier.activity_key = Some(Secret::from("act-key".to_owned()));
     let uk = Secret::from("BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc".to_owned());
     cfg.notifications.unsubscribe_keys = BTreeMap::from([(1_u8, uk)]);
-    cfg.timers.digest = Some("3s".into());
+    cfg.emails.advanced.digest_every = Some("3s".into());
     let request_id = seed_short_digest_and_mixed_batch(&cfg, account).await?;
     sleep(Duration::from_millis(3100)).await;
 
@@ -1181,8 +1197,10 @@ async fn seed_short_digest_and_mixed_batch(cfg: &ServerConfig, account: Uuid) ->
         .quiet_days(QuietDays::Send)
         .zone(TimeZone::get("Europe/Berlin")?)
         .build();
-    let digest = Duration::from_secs(3);
-    set_digest_setting(&auth.database, &ds, auth.clock.as_ref(), digest).await?;
+    let emails = EmailSettings::builder()
+        .digest_every(Duration::from_secs(3))
+        .build();
+    set_digest_setting(&auth.database, &ds, auth.clock.as_ref(), &emails).await?;
     AccountInbound::new(auth.clone())
         .change_account_email(account, "alice-d@example.com", Utc::now())
         .await?;

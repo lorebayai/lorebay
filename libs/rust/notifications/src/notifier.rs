@@ -9,7 +9,7 @@ use tracing::error;
 use typed_builder::TypedBuilder;
 use url::Url;
 
-use crate::{MailgunNotifier, NotifierAdapter, NotifierConfig};
+use crate::{EmailSettings, MailgunNotifier, NotifierAdapter, NotifierConfig};
 
 /// Sends rendered email through the server's one configured notifier.
 pub trait Notifier: Send + Sync {
@@ -133,10 +133,10 @@ impl Notifier for NoNotifier {
 }
 
 /// Builds the configured email notifier, falling back to `NoNotifier` on client build errors.
-pub fn default_notifier(config: &NotifierConfig) -> Arc<dyn Notifier> {
+pub fn default_notifier(config: &NotifierConfig, emails: &EmailSettings) -> Arc<dyn Notifier> {
     match config.adapter {
         NotifierAdapter::None => Arc::new(NoNotifier),
-        NotifierAdapter::Mailgun => match MailgunNotifier::new(config) {
+        NotifierAdapter::Mailgun => match MailgunNotifier::new(config, emails) {
             Ok(notifier) => Arc::new(notifier),
             Err(error) => {
                 error!(%error, "could not build Mailgun notifier; email delivery is disabled");

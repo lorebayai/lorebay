@@ -16,7 +16,11 @@ document's version, the public API base address in monospace with copy, and a
 single link back to the start page. Below the header, an index column stays in
 view on wide screens with a search field (matching route path, method, summary,
 operation ID or problem code) and route groups ordered by their first resource
-segment.
+segment. When a group holds two or more distinct paths that share a leading
+start, the index shows that shared start once above the group's entries and
+lists each entry's remaining path, wrapping at a slash when it is still too
+long. Each link keeps the full method and path in its accessible name and on the
+route card itself, so no two different paths look the same without hovering.
 
 The main column opens with the document's description when present, followed by
 grouped route sections. Each route is a sheet with a colored method chip (`GET`,
@@ -41,28 +45,27 @@ disclosure that opens:
 ├─────────────────────────┬────────────────────────────────────────────────┤
 │ [Search routes…      ]  │ An unsupported method returns 405…             │
 │                         │                                                │
-│ DISCOVERY               │ DISCOVERY                                      │
-│   GET /v1/discovery     │ ┌────────────────────────────────────────────┐ │
-│   GET /v1/openapi.json  │ │ GET  /v1/discovery            No sign-in › │ │
-│                         │ │ Public server capabilities and bases       │ │
-│ NAMESPACES              │ └────────────────────────────────────────────┘ │
-│   GET /v1/namespaces    │                                                │
-│   GET /v1/namespaces/…  │ NAMESPACES                                     │
-│                         │ ┌────────────────────────────────────────────┐ │
-│                         │ │ GET  /v1/namespaces         Bearer token ⌄ │ │
-│                         │ │ List namespaces for the caller             │ │
-│                         │ │                                            │ │
-│                         │ │ ARGUMENTS                                  │ │
-│                         │ │ limit   query   integer   Page size        │ │
-│                         │ │ cursor  query   string    Pagination token │ │
-│                         │ │                                            │ │
-│                         │ │ ANSWERS                                    │ │
-│                         │ │ 200  application/json  { items, next_cur…} │ │
-│                         │ │                                            │ │
+│ AGENTS                  │ AGENTS                                         │
+│ /v1/namespaces          │ ┌────────────────────────────────────────────┐ │
+│ /{namespace}            │ │ GET  /v1/namespaces/{namespace}/agents/… ⌄ │ │
+│   GET  /agents/{agent}  │ │ List arrivals for an agent                 │ │
+│        /arrivals        │ │                                            │ │
+│   GET  /agents/{agent}  │ │ ARGUMENTS                                  │ │
+│        /prompt          │ │ agent   path    string    Agent ID or name │ │
+│   GET  /agents/{agent}  │ │                                            │ │
+│        /session-start   │ │ ANSWERS                                    │ │
+│   DELETE /spaces/{space}│ │ 200  application/json  { items, next_cur…} │ │
+│          /agents/{agent}│ │                                            │ │
 │                         │ │ PROBLEM CODES                              │ │
-│                         │ │ 401  auth.unauthorized                     │ │
-│                         │ │ 401  session.ended                         │ │
-│                         │ │ 500  server.internal                       │ │
+│ DISCOVERY               │ │ 401  auth.unauthorized                     │ │
+│   GET /v1/discovery     │ │ 403  agent.declined                        │ │
+│                         │ │ 404  not_found.generic                     │ │
+│                         │ └────────────────────────────────────────────┘ │
+│                         │                                                │
+│                         │ DISCOVERY                                      │
+│                         │ ┌────────────────────────────────────────────┐ │
+│                         │ │ GET  /v1/discovery            No sign-in › │ │
+│                         │ │ Public server capabilities and bases       │ │
 │                         │ └────────────────────────────────────────────┘ │
 └─────────────────────────┴────────────────────────────────────────────────┘
 ```

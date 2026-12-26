@@ -25,7 +25,7 @@ pub(crate) use knowledge::{
     KNOWLEDGE_DECLINED, PROPOSAL_ID, PROPOSAL_KEY, is_erased, readable_fields,
 };
 pub use registry::*;
-pub use requests::email_quote;
+pub use requests::{QuoteLimits, email_quote};
 pub(crate) use requests::{
     WAITING_KEY, format_email_quote, is_question, is_request_type, is_waiting_question,
     stored_kind_word,
@@ -239,9 +239,6 @@ pub struct RenderContext {
     /// by ID; a proposal's notice also finds its entry's title and why it was declined.
     #[builder(default = BTreeMap::new())]
     pub names: BTreeMap<Uuid, String>,
-    /// Each namespace's current slug by tenant ID, for web addresses.
-    #[builder(default = BTreeMap::new())]
-    pub slugs: BTreeMap<Uuid, String>,
     /// Each space's `namespace/space` web path by space ID; only a digest reads them.
     #[builder(default = BTreeMap::new())]
     pub space_paths: BTreeMap<Uuid, String>,
@@ -256,6 +253,9 @@ pub struct RenderContext {
     /// The name of the person of the update's agent, set only where the reader is someone else.
     #[builder(default = None)]
     pub agent_person: Option<String>,
+    /// How much of someone's words a notice quotes.
+    #[builder(default = QuoteLimits::default())]
+    pub quote: QuoteLimits,
 }
 
 /// What rendered words call a task.
@@ -389,19 +389,16 @@ impl RenderContext {
         })
     }
 
-    /// A web link to a path in the tenant's namespace; absent without a web base or a non-blank slug.
+    /// A web link to a path in the tenant's namespace; absent without a web base.
     pub(crate) fn namespace_link(
         &self,
         tenant: Uuid,
         path: &str,
         label: impl Into<Message>,
     ) -> Option<Link> {
-        let slug = self
-            .slugs
-            .get(&tenant)
-            .filter(|slug| !slug.trim().is_empty())?;
         let mut url = action_url(self.web_base.as_ref()?, path)?;
-        url.query_pairs_mut().append_pair("namespace", slug);
+        url.query_pairs_mut()
+            .append_pair("namespace", &tenant.to_string());
         Some(Link {
             label: label.into(),
             url,
@@ -422,11 +419,7 @@ impl RenderContext {
     }
 
     pub(crate) fn namespace_page(&self, tenant: Uuid, label: impl Into<Message>) -> Option<Link> {
-        let slug = self
-            .slugs
-            .get(&tenant)
-            .filter(|slug| !slug.trim().is_empty())?;
-        self.page_link(slug, label)
+        self.page_link(&tenant.to_string(), label)
     }
 
     /// A web link to a page under the space, such as `/tasks/T-4`, or to the space itself.

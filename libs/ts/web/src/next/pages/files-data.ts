@@ -173,13 +173,14 @@ export function linkAudienceText(
 
 export function spaceFileDownloadHref(
   base: string,
-  scene: Pick<SceneNavigation, "namespace" | "spaceSlug">,
+  scene: Pick<SceneNavigation, "namespace" | "spaceSlug"> &
+    Partial<Pick<SceneNavigation, "spaceId" | "navigation">>,
   fileId: string,
   version?: number,
 ): string {
   const params = new URLSearchParams({
-    namespace: scene.namespace,
-    space: scene.spaceSlug,
+    namespace: scene.navigation?.namespaceId ?? scene.namespace,
+    space: scene.spaceId ?? scene.spaceSlug,
   });
   if (version !== undefined) params.set("v", String(version));
   return `${base.replace(/\/+$/u, "")}/web/downloads/${encodeURIComponent(fileId)}?${params.toString()}`;
