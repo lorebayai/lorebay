@@ -31,10 +31,8 @@ pub(super) async fn run(command: TaskCommand, store: &Store, mode: OutputMode) -
             task_id,
             reason,
             yes,
-        } => {
-            let (space, task) = task_named(store, space.as_deref(), &task_id).await?;
-            cancel(&space, &task, &reason, yes).await
-        }
+        } => run_cancel(store, space, task_id, reason, yes).await,
+        TaskCommand::Change { space, task, goal } => run_change(store, space, task, goal).await,
         TaskCommand::Checkpoint(options) => checkpoint(store, options).await,
         TaskCommand::History { space, task, page } => {
             let (space, task) = task_named(store, space.as_deref(), &task).await?;
@@ -57,10 +55,7 @@ pub(super) async fn run(command: TaskCommand, store: &Store, mode: OutputMode) -
             space,
             task,
             reviewer,
-        } => {
-            let (space, task) = task_named(store, space.as_deref(), &task).await?;
-            review(&space, &task, reviewer.as_deref()).await
-        }
+        } => run_review(store, space, task, reviewer).await,
         TaskCommand::Show {
             space,
             task,
@@ -78,6 +73,37 @@ pub(super) async fn run(command: TaskCommand, store: &Store, mode: OutputMode) -
             ..
         } => run_verify(space, task, (item, pass, evidence, note, version), store).await,
     }
+}
+
+async fn run_cancel(
+    store: &Store,
+    space: Option<String>,
+    task_id: String,
+    reason: String,
+    yes: bool,
+) -> Result<Outcome> {
+    let (space, task) = task_named(store, space.as_deref(), &task_id).await?;
+    cancel(&space, &task, &reason, yes).await
+}
+
+async fn run_change(
+    store: &Store,
+    space: Option<String>,
+    task: String,
+    goal: String,
+) -> Result<Outcome> {
+    let (space, task) = task_named(store, space.as_deref(), &task).await?;
+    change(&space, &task, &goal).await
+}
+
+async fn run_review(
+    store: &Store,
+    space: Option<String>,
+    task: String,
+    reviewer: Option<String>,
+) -> Result<Outcome> {
+    let (space, task) = task_named(store, space.as_deref(), &task).await?;
+    review(&space, &task, reviewer.as_deref()).await
 }
 
 async fn show(
@@ -365,6 +391,18 @@ const HISTORY: &str = "history";
 const OWN: &str = "own";
 const TASKS: &str = "tasks";
 
+async fn change(space: &Space, task_id: &str, goal: &str) -> Result<Outcome> {
+    let body = Http::new()?
+        .authorized(
+            &space.session,
+            Method::PATCH,
+            &space.path(&[TASKS, task_id])?,
+            Some(&json!({ "goal": goal })),
+        )
+        .await?;
+    Ok(task_output(body))
+}
+
 async fn cancel(space: &Space, task_id: &str, reason: &str, yes: bool) -> Result<Outcome> {
     let http = Http::new()?;
     let path = space.path(&[TASKS, task_id, "cancel"])?;
@@ -509,8 +547,10 @@ fn task_field(item: &Value, field: &str) -> String {
     } else if field == "parent" {
         display_value(&item["parent"]["key"])
     } else if field == "state_reason" {
-        item["review_reason"]
+        item["waiting_request"]["say"]
             .as_str()
+            .or_else(|| item["review_request"]["say"].as_str())
+            .or_else(|| item["review_reason"].as_str())
             .map(str::to_owned)
             .unwrap_or_else(|| display_field(item, field))
     } else if field.ends_with("_at") {
@@ -721,6 +761,9 @@ fn task_output(body: Value) -> Outcome {
         ("Flags", "flags"),
     ] {
         push_standard_field(&body, &mut fields, label, field);
+    }
+    if let Some(say) = body["offer"]["say"].as_str() {
+        fields.push(Field::SingleLine("Offer", say.to_owned()));
     }
     push_plan_fields(&body, &mut fields);
     push_reason_fields(&body, &mut fields);
@@ -1154,6 +1197,11 @@ fn task_waiting_requests(requests: &Value) -> String {
 }
 
 fn format_waiting_request(request: &Value) -> String {
+    if request.get("id").is_none()
+        && let Some(say) = request["say"].as_str()
+    {
+        return say.to_owned();
+    }
     let base = format!(
         "{} ({})",
         display_field(request, "key"),

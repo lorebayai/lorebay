@@ -100,8 +100,15 @@ export const taskVerdict = z.object({
 
 export type TaskVerdictResponse = z.output<typeof taskVerdict>;
 
+const taskGoal = z.object({
+  id: z.string(),
+  key: z.string(),
+  title: z.string(),
+});
+
 const taskSummaryFields = {
   parent: parentTask.nullable().optional(),
+  goal: taskGoal.nullable().optional(),
   task_id: z.string(),
   key: z.string(),
   title: z.string(),
@@ -120,6 +127,7 @@ const taskSummaryFields = {
   holder_id: z.string().nullable().optional(),
   agent_name: z.string().nullable(),
   agent_vendor: vendor.optional(),
+  agent_sponsor: z.object({ id: z.string(), name: z.string() }).optional(),
   holder: z.string().nullable().optional(),
   planner: z.string().nullable(),
   planner_agent_id: z.string().nullable().optional(),
@@ -492,6 +500,18 @@ export const getTaskRequest = {
 
 export type TaskRequestDetail = PersonRequestDetail;
 export type { RequestWriteResult };
+
+export const fileTask = {
+  method: "PATCH",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}",
+  input: taskPath.extend({ goal: z.string().min(1) }).strict(),
+  answer: taskDetail.extend({
+    outcome: z.enum(["done", "partly_done", "waiting"]),
+    removed: z.array(z.string()).optional(),
+  }),
+  surface: "web_api",
+  caller: "web_session",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
 
 export const cancelTask = {
   method: "POST",

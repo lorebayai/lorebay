@@ -79,7 +79,8 @@ pub async fn delete_account(
     if started {
         state.identity.account_changes.notify_one();
     }
-    journal_entry(&state.database, state.blobs.as_ref(), &record)
+    let limit = state.settings.storage_timeout;
+    journal_entry(&state.database, state.blobs.as_ref(), limit, &record)
         .await
         .map_err(|error| AccountDeletionError::Unavailable(error.into()))?;
     Ok(())
@@ -240,7 +241,8 @@ pub(super) async fn run_deletion_step(
     else {
         return Ok(false);
     };
-    journal_entry(&state.database, state.blobs.as_ref(), &record).await?;
+    let limit = state.settings.storage_timeout;
+    journal_entry(&state.database, state.blobs.as_ref(), limit, &record).await?;
     context
         .step(save_personal_progress(
             state,
@@ -560,7 +562,8 @@ async fn finalize_account_deletion(
     else {
         return Ok(());
     };
-    journal_entry(&state.database, state.blobs.as_ref(), &record).await?;
+    let limit = state.settings.storage_timeout;
+    journal_entry(&state.database, state.blobs.as_ref(), limit, &record).await?;
     Ok(())
 }
 

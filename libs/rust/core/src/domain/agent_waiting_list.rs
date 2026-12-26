@@ -39,7 +39,7 @@ pub async fn list_agent_waiting_requests(
     options: PageOptions,
     filters: WaitingRequestFilters,
 ) -> Result<AgentWaitingRequestsPage, PersonRequestError> {
-    options.validate()?;
+    options.validate(state.settings().core.pages.largest)?;
     filters.validate()?;
     state
         .run_read(caller, "list_requests", CallTarget::None, async |handle| {

@@ -37,8 +37,10 @@ pub async fn agent_has_space<C: ConnectionTrait>(
     agent: Uuid,
 ) -> Result<bool, DbErr> {
     let members = MemberRepository::builder().connection(connection).build();
-    let space = members.latest_agent_space(tenant, sponsor, agent).await?;
-    Ok(space.is_some())
+    let spaces = members
+        .latest_agent_spaces(tenant, sponsor, agent, 1)
+        .await?;
+    Ok(!spaces.is_empty())
 }
 
 /// The ID and name of each active space the sponsor's agent is an active member of.

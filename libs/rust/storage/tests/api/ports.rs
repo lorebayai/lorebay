@@ -10,6 +10,7 @@ use anyhow::Result;
 #[cfg(target_os = "linux")]
 use anyhow::ensure;
 use bytes::Bytes;
+use lorebay_storage::Settings as StorageSettings;
 use lorebay_storage::{
     BlobPage, BlobStore, KeyProvider, LocalKeyFile, S3BlobStore, S3Config, StorageError,
 };
@@ -51,7 +52,7 @@ async fn s3_blob_store() -> Result<(Arc<dyn BlobStore>, TestObjectStore)> {
         .access_key_id(service.access_key_id().to_owned())
         .secret_access_key(service.secret_access_key().to_owned())
         .build();
-    let store = S3BlobStore::connect(&config).await?;
+    let store = S3BlobStore::connect(&config, StorageSettings::default().storage_timeout).await?;
     Ok((Arc::new(store), service))
 }
 

@@ -188,10 +188,13 @@ export function PeoplePanel({
     {
       id: "agent",
       label: "Agent",
-      read: ({ request: { asker, askerId, person } }: PeopleRequest) => {
+      read: ({
+        request: { asker, askerLabel, askerId, person },
+      }: PeopleRequest) => {
         if (person) return;
-        if (askerId) return { value: askerId, label: asker };
-        return byId ? undefined : named(asker);
+        const label = askerLabel ?? asker;
+        if (askerId) return { value: askerId, label };
+        return byId ? undefined : named(label);
       },
     },
     {

@@ -13,7 +13,9 @@ const unconverted = [
   "src/next/pages/{task,task-*,tasks,tasks-data,tasks-loading,tasks-people}.ts{,x}",
   //
   //
-  "src/views/spaces/requests/**",
+  "src/views/spaces/requests/*.{ts,tsx}",
+  "src/views/spaces/requests/{focused-request,hand-off,own-agent-approval,step-up,waiting-on-people}/**",
+  "src/views/spaces/requests/waiting-on-you/review-evidence.tsx",
   //
   "src/next/pages/focused-request*",
   //
@@ -27,11 +29,8 @@ const unconverted = [
   "src/next/pages/{cli-code,consent,settings}*",
   //
   //
-  "src/views/agents/{agent-view,agents-registry,connect-ai,disconnect,join-prompt,my-agents}/**",
   //
-  "src/views/agents/{roster-page.tsx,joining/connector-view.tsx}",
   //
-  "src/next/pages/{agent,my-agents}*",
 ];
 
 const serverReadMessage = "Views take plain props; pages read on the server.";

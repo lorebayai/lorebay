@@ -25,6 +25,7 @@ pub(crate) mod helpers;
 
 mod attribution;
 mod change;
+mod filing;
 mod filters;
 mod offers;
 mod passages;

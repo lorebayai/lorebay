@@ -1307,6 +1307,16 @@ fn assert_connect_message(tool: &str, answer: &Value) {
     }
     assert!(message.contains(&add), "{message}");
     assert!(message.contains(&join), "{message}");
+    assert!(
+        message.contains("This step installs no program."),
+        "{message}"
+    );
+    assert!(
+        message.contains(
+            "If Lorebay's answer has a question for me, ask it; asking installs nothing."
+        ),
+        "{message}"
+    );
     assert!(step.contains(&add), "{step}");
     // Connecting installs no program and asks for no setting.
     for install in ["plugin install", "plugin add", "plugin marketplace"] {

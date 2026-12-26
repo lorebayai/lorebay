@@ -1,4 +1,5 @@
 import { host } from "@host";
+import { getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";
 
 import { liveSlug } from "../../live/scope";
@@ -27,7 +28,7 @@ const Page = withAuthPageRetry(async function ConnectorPage({
   if (access.kind === "notice") return <AuthLinkNotice access={access} />;
 
   const { tool } = await params;
-  const copy = readConnectorCopy(tool);
+  const copy = readConnectorCopy(tool, await getTranslations());
   if (!copy) notFound();
 
   const { url } = await authRequest();

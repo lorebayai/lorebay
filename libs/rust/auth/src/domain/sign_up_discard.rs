@@ -95,7 +95,13 @@ pub(crate) async fn discard(
         if let Some(record) =
             finish_optional_write(&state.library, tx, result, "sign-up discard").await?
         {
-            journal_entry(&state.database, state.blobs.as_ref(), &record).await?;
+            journal_entry(
+                &state.database,
+                state.blobs.as_ref(),
+                state.settings.storage_timeout,
+                &record,
+            )
+            .await?;
         }
     }
     Ok(())

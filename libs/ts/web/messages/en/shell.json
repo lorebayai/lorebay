@@ -252,5 +252,8 @@
   "agentPanel": {
     "title": "Agent",
     "close": "Close agent"
+  },
+  "agentPanelError": {
+    "title": "This agent didn’t load"
   }
 }

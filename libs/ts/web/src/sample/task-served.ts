@@ -35,7 +35,10 @@ const doneScene: Scene = {
   title: "Plan changes for the launch brief",
   why: "Finished on Nov 25",
   headline: undefined,
-  facts: [agentFact("Lark")],
+  facts: [
+    { id: "goal", label: "Goal", value: "G-1 · Launch plan" },
+    agentFact("Lark"),
+  ],
 };
 
 const workingScene: Scene = {

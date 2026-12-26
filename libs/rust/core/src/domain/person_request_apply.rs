@@ -112,12 +112,13 @@ pub async fn approve_person_request(
         (WriteOperation::ApprovePersonRequest, None, quote),
     )
     .await?;
-    let (entry, spent_step_up) =
+    let (entry, spent_step_up, before_rule) =
         match apply_bound_proposal(write, caller, (&parent, &model), entry, &hash).await? {
             BoundProposalApply::Applied {
                 entry,
                 spent_step_up,
-            } => (entry, spent_step_up),
+                before_rule,
+            } => (entry, spent_step_up, before_rule),
             BoundProposalApply::Waiting(wait) => {
                 return Ok(ApprovePersonRequestOutcome::Waiting(wait));
             }
@@ -126,7 +127,7 @@ pub async fn approve_person_request(
         write,
         caller,
         (&parent, model),
-        &entry,
+        (&entry, before_rule),
         (relay.as_ref(), spent_step_up),
     )
     .await?;
@@ -148,7 +149,7 @@ fn record_approval(
     write: &mut Write<'_>,
     caller: &Caller,
     parent: &person_request::Model,
-    (entry, version_id): (&entry::Model, Uuid),
+    (entry, version_id, before_rule): (&entry::Model, Uuid, bool),
     (decision, action, removed, relayed, proposer): (Uuid, String, bool, bool, Uuid),
 ) {
     let mut refs = object_refs("knowledge", entry.id, Some(entry.space_id));
@@ -173,6 +174,10 @@ fn record_approval(
             &caller.tenant_id,
             (vec![refs.clone()], metadata.clone()),
         );
+    }
+    if action == "change" {
+        metadata.insert("before".into(), json!({"rule": before_rule}));
+        metadata.insert("after".into(), json!({"rule": entry.rule}));
     }
     name_proposer(&mut metadata, caller, (proposer, parent));
     write.record_kind_metadata(
@@ -1116,6 +1121,7 @@ enum BoundProposalApply {
     Applied {
         entry: entry::Model,
         spent_step_up: bool,
+        before_rule: bool,
     },
     Waiting(StepUpWait),
 }
@@ -1196,6 +1202,7 @@ async fn apply_bound_proposal(
     Ok(BoundProposalApply::Applied {
         entry,
         spent_step_up,
+        before_rule,
     })
 }
 
@@ -1471,7 +1478,7 @@ async fn persist_approval(
     write: &mut Write<'_>,
     caller: &Caller,
     (parent, model): (&person_request::Model, proposal::Model),
-    entry: &entry::Model,
+    (entry, before_rule): (&entry::Model, bool),
     (relay, spent_step_up): (Option<&RelayContext>, bool),
 ) -> Result<((Uuid, DateTimeWithTimeZone), Vec<String>), PersonRequestError> {
     let version = latest(write.transaction(), entry).await?;
@@ -1509,7 +1516,7 @@ async fn persist_approval(
         write,
         caller,
         parent,
-        (entry, version.id),
+        (entry, version.id, before_rule),
         (decision.0, action, removed, relay.is_some(), proposer),
     );
     Ok((decision, removed_words))
@@ -1522,6 +1529,20 @@ async fn decision_relay(
     operation: WriteOperation,
     quote: Option<String>,
 ) -> Result<Option<RelayContext>, PersonRequestError> {
+    let act = if operation == WriteOperation::ApprovePersonRequest {
+        RelayAct::Approve
+    } else {
+        RelayAct::Decline
+    };
+    let target = RelayTarget::Entry(&locked.parent, &locked.entry);
+    let sign_in = if matches!(
+        operation,
+        WriteOperation::RejectPersonRequest | WriteOperation::ApprovePersonRequest
+    ) {
+        super::request_relays::relay_gate(write, caller, target, (quote.is_some(), act)).await?
+    } else {
+        None
+    };
     // Relay refusals say where the person approves, and this server serves no step-up page.
     if caller.is_agent()
         && operation == WriteOperation::ApprovePersonRequest
@@ -1535,26 +1556,5 @@ async fn decision_relay(
             super::knowledge_rules::RULE_STEP_UP_UNAVAILABLE_DETAIL
         ))));
     }
-    let relay = if matches!(
-        operation,
-        WriteOperation::RejectPersonRequest | WriteOperation::ApprovePersonRequest
-    ) {
-        super::request_relays::relay_context(
-            write,
-            caller,
-            RelayTarget::Entry(&locked.parent, &locked.entry),
-            (
-                quote,
-                if operation == WriteOperation::ApprovePersonRequest {
-                    RelayAct::Approve
-                } else {
-                    RelayAct::Decline
-                },
-            ),
-        )
-        .await?
-    } else {
-        None
-    };
-    Ok(relay)
+    super::request_relays::relay_words(write, caller, target, (sign_in, quote, act)).await
 }

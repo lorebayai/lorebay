@@ -18,9 +18,9 @@ use crate::helpers::{
 };
 use crate::idempotency::send;
 use crate::requests::inbox::get_inbox;
-use crate::requests::person_requests::helpers::{creation, submit};
+use crate::requests::person_requests::helpers::{approve, creation, submit};
 use crate::space_members::person_id;
-use crate::tasks::helpers::{create, space_member};
+use crate::tasks::helpers::{create as create_task, space_member};
 
 const RUN_CODE_GRANT: &str = "urn:lorebay:params:oauth:grant-type:run-code";
 
@@ -147,7 +147,7 @@ async fn hears_next_chat_is_omitted_with_an_unattended_run() {
     let server = &sponsor.server;
     let run = add_run(&sponsor).await;
     let tokens = exchanged(server, &sponsor.client, &run).await;
-    let task = create(server, &tokens, "team", "Prepare a report").await;
+    let task = create_task(server, &tokens, "team", "Prepare a report").await;
     let key = task["key"].as_str().unwrap();
     let path = format!("{}/tasks/{key}", namespace_space_path("team"));
     let read = web_page(server, &sponsor.browser, &path, &[]).await;
@@ -663,4 +663,356 @@ async fn add_run_stops_with_account_and_returns() {
     let team_after = fixture.post_run("team", &team_cli).await;
     assert_problem(team_after, StatusCode::UNAUTHORIZED, "cli_sign_in.ended").await;
     fixture.server.stop().await;
+}
+
+async fn run_question(server: &Server, tokens: &Value, task: Option<&Value>) -> Value {
+    let to = person_id(server, tokens, TEST_USERNAME).await;
+    let mut args = json!({"space_id":server.space_id(),"to":to,
+        "question":"Which lane?","wait":task.is_some()});
+    if let Some(task) = task {
+        args["task_id"] = task["task_id"].clone();
+    }
+    call(server, tokens, "ask_question", args).await
+}
+
+#[tokio::test]
+async fn unattended_request_reads_keep_own_question_and_answer() {
+    let sponsor = sponsor().await;
+    let server = &sponsor.server;
+    let tokens = exchanged(server, &sponsor.client, &add_run(&sponsor).await).await;
+    let question = run_question(server, &tokens, None).await;
+    let id = question["id"].as_str().unwrap();
+    let path = format!("{}/requests/{id}", namespace_space_path("team"));
+    let args = json!({"space_id":server.space_id()});
+    let listed = call(server, &tokens, "list_requests", args.clone()).await;
+    assert_eq!(listed["items"][0]["key"], question["key"]);
+    assert_eq!(listed["items"][0]["words"]["question"], "Which lane?");
+    let web = list_page(server, &tokens, &namespace_space_path("team/requests"), &[]).await;
+    assert_eq!(web["items"], listed["items"]);
+    let read = call(server, &tokens, "get_request", json!({"request_id":id})).await;
+    assert_eq!(read["words"]["question"], "Which lane?");
+    assert_eq!(
+        list_page(server, &tokens, &path, &[]).await["key"],
+        question["key"]
+    );
+    let answered = request(
+        server,
+        &sponsor.alice,
+        Method::POST,
+        &format!("{path}/answer"),
+        json!({"text":"Use north lane"}),
+    )
+    .await;
+    assert_eq!(answered.status(), StatusCode::OK);
+    for route in [path, namespace_path(&format!("/requests/{id}"))] {
+        let answer = list_page(server, &tokens, &route, &[]).await;
+        assert_eq!(answer["words"]["question"], "Which lane?");
+        assert!(answer.to_string().contains("Use north lane"), "{answer}");
+        assert!(answer["receipts"]["picked_up_at"].is_string(), "{answer}");
+    }
+    let answer = call(server, &tokens, "get_request", json!({"request_id":id})).await;
+    assert!(answer.to_string().contains("Use north lane"), "{answer}");
+    let mut args = args;
+    args["status"] = json!("resolved");
+    let answered = call(server, &tokens, "list_requests", args).await;
+    assert_eq!(answered["items"][0]["id"], question["id"]);
+    assert!(
+        answered.to_string().contains("Use north lane"),
+        "{answered}"
+    );
+    sponsor.server.stop().await;
+}
+
+#[tokio::test]
+async fn unattended_task_reads_keep_own_waiting_request() {
+    let sponsor = sponsor().await;
+    let server = &sponsor.server;
+    let tokens = exchanged(server, &sponsor.client, &add_run(&sponsor).await).await;
+    let task = create_task(server, &tokens, "team", "Route planning").await;
+    let question = run_question(server, &tokens, Some(&task)).await;
+    let args = json!({"task_id":task["task_id"]});
+    let read = call(server, &tokens, "get_task", args).await;
+    assert_eq!(read["waiting_requests"][0]["key"], question["key"]);
+    let path = format!(
+        "{}/{}",
+        namespace_space_path("team/tasks"),
+        task["task_id"].as_str().unwrap()
+    );
+    let web = list_page(server, &tokens, &path, &[]).await;
+    assert_eq!(web["waiting_requests"], read["waiting_requests"]);
+    let listed = call(
+        server,
+        &tokens,
+        "list_tasks",
+        json!({"space_id":server.space_id()}),
+    )
+    .await;
+    assert_eq!(
+        listed["items"][0]["waiting_request"]["key"],
+        question["key"]
+    );
+    for path in [namespace_space_path("team/tasks"), namespace_path("/tasks")] {
+        let listed = list_page(server, &tokens, &path, &[]).await;
+        assert_eq!(
+            listed["items"][0]["waiting_request"]["key"],
+            question["key"]
+        );
+    }
+    sponsor.server.stop().await;
+}
+
+#[tokio::test]
+async fn unattended_search_finds_own_request() {
+    let sponsor = sponsor().await;
+    let server = &sponsor.server;
+    let tokens = exchanged(server, &sponsor.client, &add_run(&sponsor).await).await;
+    let question = run_question(server, &tokens, None).await;
+    let q = question["key"].as_str().unwrap();
+    let found = list_page(server, &tokens, &namespace_path("/search"), &[("q", q)]).await;
+    assert_eq!(found["groups"][0]["items"][0]["id"], question["id"]);
+    sponsor.server.stop().await;
+}
+
+async fn audience_run() -> (Sponsor, Value) {
+    let sponsor = sponsor().await;
+    let tokens = exchanged(&sponsor.server, &sponsor.client, &add_run(&sponsor).await).await;
+    (sponsor, tokens)
+}
+
+async fn audience_proposal(sponsor: &Sponsor, tokens: &Value) -> Value {
+    let mut proposal = creation("Private guide");
+    proposal["rationale"] = json!("Private rationale");
+    submit(&sponsor.server, tokens, proposal).await
+}
+
+async fn approved_audience_proposal(sponsor: &Sponsor, tokens: &Value) -> Value {
+    let proposal = audience_proposal(sponsor, tokens).await;
+    approve(
+        &sponsor.server,
+        &sponsor.alice,
+        proposal["key"].as_str().unwrap(),
+    )
+    .await;
+    proposal
+}
+
+#[tokio::test]
+async fn unattended_audience_waiting_list_conceals_sponsors_requests() {
+    let (sponsor, tokens) = audience_run().await;
+    audience_proposal(&sponsor, &tokens).await;
+    let path = namespace_path("/requests");
+    let listed = list_page(&sponsor.server, &tokens, &path, &[]).await;
+    assert!(!listed.to_string().contains("Private guide"), "{listed}");
+    assert!(
+        listed["text"]
+            .as_str()
+            .unwrap()
+            .contains("A request is waiting"),
+        "{listed}"
+    );
+    let filtered = request(
+        &sponsor.server,
+        &tokens,
+        Method::GET,
+        &format!("{path}?kind=proposal"),
+        Value::Null,
+    )
+    .await;
+    assert_problem(
+        filtered,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    sponsor.server.stop().await;
+}
+
+#[tokio::test]
+async fn unattended_audience_arrivals_conceal_request_details() {
+    let (sponsor, tokens) = audience_run().await;
+    call(
+        &sponsor.server,
+        &tokens,
+        "list_arrivals",
+        json!({"session_id":"run"}),
+    )
+    .await;
+    let other = authorize_for(&sponsor.server, &sponsor.alice, "Other helper").await;
+    audience_proposal(&sponsor, &other).await;
+    let arrived = call(
+        &sponsor.server,
+        &tokens,
+        "list_arrivals",
+        json!({"session_id":"run"}),
+    )
+    .await;
+    let item = &arrived["items"][0];
+    assert!(
+        item["words"]
+            .as_str()
+            .unwrap()
+            .starts_with("A request is waiting"),
+        "{arrived}"
+    );
+    for field in ["key", "title", "request_kind", "waits_on", "short_link"] {
+        assert!(item.get(field).is_none(), "{arrived}");
+    }
+    sponsor.server.stop().await;
+}
+
+#[tokio::test]
+async fn unattended_audience_space_news_stays_unavailable() {
+    let (sponsor, tokens) = audience_run().await;
+    let server = &sponsor.server;
+    let writer = authorize_for(server, &sponsor.alice, "Writer").await;
+    let task = create_task(server, &writer, "team", "Book the van").await;
+    call(
+        server,
+        &writer,
+        "add_checkpoint",
+        json!({"task_id":task["task_id"],"headline":"Van booked"}),
+    )
+    .await;
+    let args = json!({"space_id":server.space_id(),"session_id":"run"});
+    let ordinary = call(
+        server,
+        &writer,
+        "get_session_start",
+        json!({"space_id":server.space_id(),"session_id":"another"}),
+    )
+    .await;
+    assert_eq!(
+        ordinary["news"]["items"][0]["task_id"], task["task_id"],
+        "{ordinary}"
+    );
+    let started = call(server, &tokens, "get_session_start", args).await;
+    assert!(started.get("news").is_none(), "{started}");
+    sponsor.server.stop().await;
+}
+
+#[tokio::test]
+async fn unattended_audience_knowledge_provenance_hides_approval_channel() {
+    let (sponsor, tokens) = audience_run().await;
+    approved_audience_proposal(&sponsor, &tokens).await;
+    let path = namespace_space_path("team/knowledge/K-1");
+    let ordinary = list_page(&sponsor.server, &sponsor.alice, &path, &[]).await;
+    assert!(ordinary["provenance"]["channel"].is_string(), "{ordinary}");
+    let read = list_page(&sponsor.server, &tokens, &path, &[]).await;
+    assert!(read["provenance"]["channel"].is_null(), "{read}");
+    assert!(read["provenance"]["channel_code"].is_null(), "{read}");
+    assert_eq!(read["provenance"]["channel_values"], json!({}), "{read}");
+    sponsor.server.stop().await;
+}
+
+#[tokio::test]
+async fn unattended_audience_knowledge_history_hides_request_key() {
+    let (sponsor, tokens) = audience_run().await;
+    let proposal = approved_audience_proposal(&sponsor, &tokens).await;
+    let path = namespace_space_path("team/knowledge/K-1/history");
+    let ordinary = list_page(&sponsor.server, &sponsor.alice, &path, &[]).await;
+    assert_eq!(
+        ordinary["items"][0]["request_key"], proposal["key"],
+        "{ordinary}"
+    );
+    let read = list_page(&sponsor.server, &tokens, &path, &[]).await;
+    assert!(read["items"][0]["request_key"].is_null(), "{read}");
+    sponsor.server.stop().await;
+}
+
+#[tokio::test]
+async fn unattended_audience_request_revisions_stay_not_found() {
+    let (sponsor, tokens) = audience_run().await;
+    let proposal = audience_proposal(&sponsor, &tokens).await;
+    let path = format!(
+        "{}/requests/{}/revisions",
+        namespace_space_path("team"),
+        proposal["id"].as_str().unwrap()
+    );
+    let path = format!(
+        "{path}?proposal_id={}",
+        proposal["proposals"][0]["id"].as_str().unwrap()
+    );
+    let ordinary = list_page(&sponsor.server, &sponsor.alice, &path, &[]).await;
+    assert!(
+        !ordinary["items"].as_array().unwrap().is_empty(),
+        "{ordinary}"
+    );
+    let read = request(&sponsor.server, &tokens, Method::GET, &path, Value::Null).await;
+    assert_problem(read, StatusCode::NOT_FOUND, "not_found.generic").await;
+    sponsor.server.stop().await;
+}
+
+#[tokio::test]
+async fn unattended_audience_ask_words_stay_concealed() {
+    let (sponsor, tokens) = audience_run().await;
+    let args = json!({"space_id":sponsor.server.space_id(),"action":"Proceed with delivery"});
+    let question = call(&sponsor.server, &tokens, "ask_approval", args).await;
+    assert!(question.get("say").is_none(), "{question}");
+    assert!(question.get("address").is_none(), "{question}");
+    sponsor.server.stop().await;
+}
+
+#[tokio::test]
+async fn unattended_audience_waiting_approval_words_stay_concealed() {
+    let (sponsor, tokens) = audience_run().await;
+    let args = json!({"space_id":sponsor.server.space_id(),"to":person_id(&sponsor.server, &tokens, TEST_USERNAME).await,
+        "action":"Proceed with delivery"});
+    let asked = call(&sponsor.server, &tokens, "ask_approval", args).await;
+    let read = call(
+        &sponsor.server,
+        &tokens,
+        "get_request",
+        json!({"request_id":asked["id"]}),
+    )
+    .await;
+    assert_eq!(read["kind"], "approval", "{read}");
+    assert!(read.get("say").is_none(), "{read}");
+    sponsor.server.stop().await;
+}
+
+#[tokio::test]
+async fn unattended_audience_control_wait_names_no_person_or_request() {
+    let (sponsor, tokens) = audience_run().await;
+    let args = json!({"space_id":sponsor.server.space_id(),"operation":"change_space","arguments":{"name":"Crew"}});
+    let asked = call(&sponsor.server, &tokens, "ask_approval", args).await;
+    assert_eq!(asked["outcome"], "waiting", "{asked}");
+    let say = asked["say"].as_str().unwrap();
+    for hidden in ["alice", "R-1", "http"] {
+        assert!(!say.contains(hidden), "{asked}");
+    }
+    sponsor.server.stop().await;
+}
+
+#[tokio::test]
+async fn unattended_audience_task_outline_conceals_waiting_words() {
+    let (sponsor, tokens) = audience_run().await;
+    let task = create_task(&sponsor.server, &tokens, "team", "Route planning").await;
+    run_question(&sponsor.server, &tokens, Some(&task)).await;
+    let outline = call(
+        &sponsor.server,
+        &tokens,
+        "get_task_outline",
+        json!({"task_id":task["task_id"]}),
+    )
+    .await;
+    let text = outline["text"].as_str().unwrap();
+    assert!(text.contains("A request is waiting"), "{text}");
+    assert!(!text.contains("Which lane?"), "{text}");
+    sponsor.server.stop().await;
+}
+
+#[tokio::test]
+async fn unattended_audience_question_words_stay_concealed_on_full_read() {
+    let (sponsor, tokens) = audience_run().await;
+    let question = run_question(&sponsor.server, &tokens, None).await;
+    let read = call(
+        &sponsor.server,
+        &tokens,
+        "get_request",
+        json!({"request_id":question["id"]}),
+    )
+    .await;
+    assert_eq!(read["words"]["question"], "Which lane?", "{read}");
+    assert!(read.get("say").is_none(), "{read}");
+    sponsor.server.stop().await;
 }

@@ -1090,19 +1090,21 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
         .await
     }
 
-    pub async fn latest_agent_space(
+    pub async fn latest_agent_spaces(
         &self,
         tenant: Uuid,
         sponsor: Uuid,
         agent: Uuid,
-    ) -> Result<Option<space::Model>, DbErr> {
+        limit: u64,
+    ) -> Result<Vec<space::Model>, DbErr> {
         let spaces = space::Entity::find()
             .select_only()
             .column(space::Column::Id)
             .filter(space::Column::TenantId.eq(tenant))
             .filter(addressable_space((space::Entity, space::Column::Id)))
             .into_query();
-        let row = Entity::find()
+        let rows = Entity::find()
+            .filter(Column::TenantId.eq(tenant))
             .filter(Column::AccountId.eq(sponsor))
             .filter(Column::AgentId.eq(agent))
             .filter(Column::State.eq("active"))
@@ -1117,10 +1119,10 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
             )
             .order_by_desc(Column::SpaceId)
             .find_also_related(space::Entity)
-            .limit(1)
-            .one(self.connection)
+            .limit(limit)
+            .all(self.connection)
             .await?;
-        Ok(row.and_then(|(_, space)| space))
+        Ok(rows.into_iter().filter_map(|(_, space)| space).collect())
     }
     async fn remove_people(
         &self,
@@ -1155,11 +1157,13 @@ pub(crate) fn reader_active_spaces(person: Uuid) -> SelectStatement {
         .to_owned()
 }
 
-pub(crate) fn agent_active_spaces(agent: Uuid) -> SelectStatement {
+pub(crate) fn agent_active_spaces(tenant: Uuid, sponsor: Uuid, agent: Uuid) -> SelectStatement {
     Query::select()
         .column(Column::SpaceId)
         .from(Entity)
-        .and_where(Expr::col(Column::AgentId).eq(agent))
+        .and_where(Column::TenantId.eq(tenant))
+        .and_where(Column::AccountId.eq(sponsor))
+        .and_where(Column::AgentId.eq(agent))
         .and_where(Column::State.eq("active"))
         .to_owned()
 }
