@@ -585,13 +585,11 @@ export function buildLeaveData(
   };
 }
 
-// Core words every plain role refusal this way; any other detail names its own reason.
-const genericRoleRefusal = "The space role does not allow this operation";
+const generalRoleRefusalCode = "access.role_not_allowed.general";
 
 export function memberActionRefusal(
   t: Translate,
-  code: string,
-  detail: string | undefined,
+  answer: { code: string; detail?: string; messageCode?: string },
   fallback: string,
   context:
     | { action: "leave"; spaceName: string }
@@ -603,11 +601,12 @@ export function memberActionRefusal(
         agent?: boolean;
       },
 ): string {
-  if (code === "access.role_not_allowed") {
-    // TODO(#1777): Core has no structured mark for the generic role refusal yet; drop this comparison once it does.
-    if (detail && detail !== genericRoleRefusal) return detail;
+  if (answer.code === "access.role_not_allowed") {
+    if (answer.detail && answer.messageCode !== generalRoleRefusalCode) {
+      return answer.detail;
+    }
     if (context.action === "leave") {
-      return detail ?? fallback;
+      return answer.detail ?? fallback;
     }
     const space = `\u2068${context.spaceName}\u2069`;
     const target = `\u2068${context.targetName}\u2069`;
@@ -627,13 +626,13 @@ export function memberActionRefusal(
     }
     return t("web.spaceManage.membersData.refuseAdd", { target, space });
   }
-  if (code === "space.last_owner") {
+  if (answer.code === "space.last_owner") {
     return t("web.spaceManage.membersData.lastOwner", {
       space: `\u2068${context.spaceName}\u2069`,
     });
   }
-  if (code === "unavailable") {
+  if (answer.code === "unavailable") {
     return t("web.spaceManage.membersData.unavailable", { brand: t("brand") });
   }
-  return detail ?? fallback;
+  return answer.detail ?? fallback;
 }

@@ -38,6 +38,13 @@ impl fmt::Debug for Redacted {
     }
 }
 
+/// One or more preview sentences in a record, worded per language.
+#[derive(Clone, Debug)]
+pub enum PreviewWords {
+    Line(Message),
+    Lines(Vec<Message>),
+}
+
 /// One confirmation preview item before a language words it.
 #[derive(Clone, Debug)]
 pub enum PreviewItem {
@@ -46,7 +53,7 @@ pub enum PreviewItem {
     /// A record whose `words` join it as members of their names.
     Worded {
         record: BTreeMap<String, Value>,
-        words: BTreeMap<&'static str, Message>,
+        words: BTreeMap<&'static str, PreviewWords>,
     },
 }
 
@@ -266,8 +273,17 @@ impl PreviewItem {
             Self::Record(record) => PreviewDocumentItem::Record(record.clone()),
             Self::Worded { record, words } => {
                 let mut record = record.clone();
-                for (name, message) in words {
-                    record.insert((*name).to_owned(), Value::String(render(message)));
+                for (name, value) in words {
+                    let rendered = match value {
+                        PreviewWords::Line(message) => Value::String(render(message)),
+                        PreviewWords::Lines(lines) => Value::Array(
+                            lines
+                                .iter()
+                                .map(|line| Value::String(render(line)))
+                                .collect(),
+                        ),
+                    };
+                    record.insert((*name).to_owned(), rendered);
                 }
                 PreviewDocumentItem::Record(record)
             }

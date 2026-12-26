@@ -204,8 +204,7 @@ export function SpaceMembersClient({
           goals: [],
           refusal: memberActionRefusal(
             t,
-            answer.code,
-            answer.detail,
+            answer,
             t("web.spaceManage.leave.loadError", { brand: t("brand") }),
             {
               action: "leave",
@@ -271,8 +270,7 @@ export function SpaceMembersClient({
           goals: [],
           refusal: memberActionRefusal(
             t,
-            answer.code,
-            answer.detail,
+            answer,
             t("web.spaceManage.membersClient.removeLoadError", {
               brand: t("brand"),
             }),
@@ -341,8 +339,7 @@ export function SpaceMembersClient({
           goals: [],
           refusal: memberActionRefusal(
             t,
-            answer.code,
-            answer.detail,
+            answer,
             t("web.spaceManage.membersClient.changeLoadError", {
               brand: t("brand"),
             }),
@@ -426,8 +423,7 @@ export function SpaceMembersClient({
         setRefusal(
           memberActionRefusal(
             t,
-            answer.code,
-            answer.detail,
+            answer,
             t("web.spaceManage.membersClient.addError", { brand: t("brand") }),
             {
               action: "add",
@@ -517,8 +513,7 @@ export function SpaceMembersClient({
         setRefusal(
           memberActionRefusal(
             t,
-            answer.code,
-            answer.detail,
+            answer,
             t("web.spaceManage.membersClient.changeRoleError", {
               brand: t("brand"),
             }),
@@ -612,8 +607,7 @@ export function SpaceMembersClient({
             : {}),
           refusal: memberActionRefusal(
             t,
-            answer.code,
-            answer.detail,
+            answer,
             t("web.spaceManage.leave.confirmError", { brand: t("brand") }),
             {
               action: "leave",
@@ -684,8 +678,7 @@ export function SpaceMembersClient({
           goals: [],
           refusal: memberActionRefusal(
             t,
-            answer.code,
-            answer.detail,
+            answer,
             t("web.spaceManage.membersClient.changeRoleError", {
               brand: t("brand"),
             }),
@@ -741,8 +734,7 @@ export function SpaceMembersClient({
           : {}),
         refusal: memberActionRefusal(
           t,
-          answer.code,
-          answer.detail,
+          answer,
           t("web.spaceManage.membersClient.removeError", { brand: t("brand") }),
           {
             action: "remove",
