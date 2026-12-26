@@ -8,4 +8,4 @@ function SettingsPage() {
   return renderProfileSettingsPage("settings");
 }
 
-export default withAreas(["account", "agents"], SettingsPage);
+export default withAreas(["account"], SettingsPage);

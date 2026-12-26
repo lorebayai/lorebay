@@ -216,7 +216,7 @@ export function DetailColumn({
                 move(starts.slice(0, -1));
               }}
             >
-              {t("ui.goals.detailColumn.back")}
+              {t("ui.goalLive.detailColumn.back")}
             </Button>
           )}
           {(remaining > 0 || !back) && (
@@ -229,7 +229,7 @@ export function DetailColumn({
                 else all();
               }}
             >
-              {t("ui.goals.detailColumn.more", {
+              {t("ui.goalLive.detailColumn.more", {
                 count: Math.max(1, remaining),
               })}
             </Button>

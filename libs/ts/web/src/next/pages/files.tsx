@@ -82,14 +82,15 @@ async function FilesPage({
 
 export default withAreas(
   [
-    "comments",
+    "web.comments",
     "files",
     "ui.goals",
     "ui.knowledge",
     "requests",
     "spaces",
-    "tasks",
-    "widgets",
+    "web.tasks",
+    "ui.widgetPatterns",
+    "ui.widgets",
   ],
   FilesPage,
 );

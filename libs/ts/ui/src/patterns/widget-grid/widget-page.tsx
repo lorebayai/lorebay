@@ -258,7 +258,7 @@ function Columns({
       />
       {edit && (
         <VisuallyHidden id={instructions}>
-          {t("ui.patterns.widgetGrid.columnInstructions")}
+          {t("ui.widgetPatterns.widgetGrid.columnInstructions")}
         </VisuallyHidden>
       )}
       <VisuallyHidden role="status">{announcement}</VisuallyHidden>
@@ -293,13 +293,13 @@ export function WidgetPage({
     ? {
         ...gallery,
         title: labels.gallery,
-        close: t("ui.patterns.widgetGrid.closeGallery"),
+        close: t("ui.widgetPatterns.widgetGrid.closeGallery"),
       }
     : templates?.open
       ? {
           ...templates,
-          title: t("ui.patterns.widgetGrid.templates"),
-          close: t("ui.patterns.widgetGrid.closeTemplates"),
+          title: t("ui.widgetPatterns.widgetGrid.templates"),
+          close: t("ui.widgetPatterns.widgetGrid.closeTemplates"),
         }
       : undefined;
   const saving = useRef(false);
@@ -351,7 +351,7 @@ export function WidgetPage({
                   templates.onOpenChange(true);
                 }}
               >
-                {t("ui.patterns.widgetGrid.templates")}
+                {t("ui.widgetPatterns.widgetGrid.templates")}
               </Button>
             )}
             {editing.onReset && (
@@ -427,9 +427,9 @@ export function WidgetPage({
         {editing && !phone && (
           <aside
             className={css.phoneOrder}
-            aria-label={t("ui.patterns.widgetGrid.phoneOrder")}
+            aria-label={t("ui.widgetPatterns.widgetGrid.phoneOrder")}
           >
-            <h3>{t("ui.patterns.widgetGrid.onAPhone")}</h3>
+            <h3>{t("ui.widgetPatterns.widgetGrid.onAPhone")}</h3>
             <ol>
               {current.map((item) => (
                 <li key={item.id}>{name(item.kind)}</li>
@@ -464,7 +464,7 @@ export function WidgetPage({
                     templates.onOpenChange(true);
                   }}
                 >
-                  {t("ui.patterns.widgetGrid.templates")}
+                  {t("ui.widgetPatterns.widgetGrid.templates")}
                 </Button>
               )}
               {editing.onReset && (
@@ -522,7 +522,7 @@ export function WidgetPage({
             <div className={css.chooserBody}>
               <div className={css.chooserScroll}>{chooser.content}</div>
               <PhoneSheetAction variant="primary">
-                {t("ui.patterns.widgetGrid.done")}
+                {t("ui.widgetPatterns.widgetGrid.done")}
               </PhoneSheetAction>
             </div>
           </PhoneSheetContent>
@@ -565,7 +565,7 @@ export function WidgetPage({
               <DialogTitle>{conflict.title}</DialogTitle>
               <DialogClose disabled={editing.saving} />
               <DialogDescription>
-                {t("ui.patterns.widgetGrid.conflictDescription")}
+                {t("ui.widgetPatterns.widgetGrid.conflictDescription")}
               </DialogDescription>
             </DialogHeader>
             <DialogFooter>
@@ -577,7 +577,7 @@ export function WidgetPage({
                   returnFocus();
                 }}
               >
-                {t("ui.patterns.widgetGrid.seeTheirs")}
+                {t("ui.widgetPatterns.widgetGrid.seeTheirs")}
               </Button>
               <Button
                 size="page-action"

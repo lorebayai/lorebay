@@ -15,7 +15,7 @@ export function TaskBody({ thing, actor }: { thing: Thing; actor: RoadActor }) {
     <div className={css.panelBody} data-bare>
       {steps && (
         <div className={css.panelFigure}>
-          {t.rich("ui.goals.taskBody.steps", {
+          {t.rich("ui.goalLive.taskBody.steps", {
             done: steps[0],
             total: steps[1],
             figure: (chunks) => <strong>{chunks}</strong>,
@@ -52,7 +52,7 @@ export function TaskBody({ thing, actor }: { thing: Thing; actor: RoadActor }) {
         ))}
       </ol>
       {thing.outside && (
-        <p className={css.outside}>{t("ui.goals.taskBody.notInPlan")}</p>
+        <p className={css.outside}>{t("ui.goalLive.taskBody.notInPlan")}</p>
       )}
       {thing.repair && <p className={css.outside}>{thing.repair}</p>}
     </div>

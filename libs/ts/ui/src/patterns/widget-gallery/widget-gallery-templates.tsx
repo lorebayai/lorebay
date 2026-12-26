@@ -32,12 +32,12 @@ export function widgetGalleryTemplatesLabels(
   t: Translate,
 ): WidgetGalleryTemplatesLabels {
   return {
-    inUse: t("ui.patterns.widgetGallery.inUse"),
-    reset: t("ui.patterns.widgetGallery.reset"),
-    switch: t("ui.patterns.widgetGallery.switch"),
-    cancel: t("ui.patterns.widgetGallery.cancel"),
+    inUse: t("ui.widgetPatterns.widgetGallery.inUse"),
+    reset: t("ui.widgetPatterns.widgetGallery.reset"),
+    switch: t("ui.widgetPatterns.widgetGallery.switch"),
+    cancel: t("ui.widgetPatterns.widgetGallery.cancel"),
     confirmDescription: (changes) =>
-      t("ui.patterns.widgetGallery.confirmDescription", { changes }),
+      t("ui.widgetPatterns.widgetGallery.confirmDescription", { changes }),
   };
 }
 
@@ -84,7 +84,7 @@ function TemplateChoices({
   return (
     <section className={styles.templates} aria-labelledby={id}>
       <Heading id={id}>
-        {heading ?? t("ui.patterns.widgetGallery.templates")}
+        {heading ?? t("ui.widgetPatterns.widgetGallery.templates")}
       </Heading>
       <div className={styles.templateList}>
         {templates.map((template) => {
@@ -152,7 +152,7 @@ function TemplateChoices({
                   >
                     <div>
                       <PopoverTitle render={<strong />}>
-                        {t("ui.patterns.widgetGallery.confirmTitle", {
+                        {t("ui.widgetPatterns.widgetGallery.confirmTitle", {
                           action: current ? "reset" : "switch",
                           context: replace.context,
                           template: template.name,

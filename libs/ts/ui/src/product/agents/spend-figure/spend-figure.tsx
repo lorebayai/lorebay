@@ -70,27 +70,31 @@ function reportingExplanation(
   const tool = vendor || harness;
   const agent = `\u2068${name}\u2069`;
   if (report.kind === "stopped") {
-    return t("ui.agents.spendFigure.lastReportedOn", {
+    return t("ui.agentWidgets.spendFigure.lastReportedOn", {
       agent,
       date: report.lastReported,
     });
   }
   if (report.kind === "subscription") {
-    return t("ui.agents.spendFigure.noDailySpend", {
+    return t("ui.agentWidgets.spendFigure.noDailySpend", {
       agent,
       tool: tool ? "named" : "none",
       vendor: `\u2068${tool ?? ""}\u2069`,
     });
   }
   if (report.basis === "estimated") {
-    return t("ui.agents.spendFigure.estimated", {
+    return t("ui.agentWidgets.spendFigure.estimated", {
       agent,
-      tool: tool ? `\u2068${tool}\u2069` : t("ui.agents.spendFigure.itsTool"),
+      tool: tool
+        ? `\u2068${tool}\u2069`
+        : t("ui.agentWidgets.spendFigure.itsTool"),
     });
   }
-  return t("ui.agents.spendFigure.metered", {
+  return t("ui.agentWidgets.spendFigure.metered", {
     agent,
-    tool: tool ? `\u2068${tool}\u2069` : t("ui.agents.spendFigure.itsTool"),
+    tool: tool
+      ? `\u2068${tool}\u2069`
+      : t("ui.agentWidgets.spendFigure.itsTool"),
   });
 }
 
@@ -104,7 +108,7 @@ function AgentActionLabel({
   const t = useTranslations();
   const label = name.trimEnd();
   const lastWord = label.search(/\S+$/u);
-  return t.rich("ui.agents.spendFigure.agentAction", {
+  return t.rich("ui.agentWidgets.spendFigure.agentAction", {
     action: intent,
     first: label.slice(0, lastWord),
     last: label.slice(lastWord),
@@ -130,7 +134,7 @@ function SpendInfo({
         render={
           <IconButton
             icon={Info}
-            label={t("ui.agents.spendFigure.reportInfo", {
+            label={t("ui.agentWidgets.spendFigure.reportInfo", {
               name: `\u2068${agent.name}\u2069`,
             })}
             size="sm"
@@ -145,12 +149,12 @@ function SpendInfo({
         className={styles.popover}
       >
         <PopoverTitle className={styles.popoverTitle}>
-          {t("ui.agents.spendFigure.reportedByAgents")}
+          {t("ui.agentWidgets.spendFigure.reportedByAgents")}
         </PopoverTitle>
         <PopoverDescription>
           {reportingExplanation(t, agent, report)}
         </PopoverDescription>
-        <p>{t("ui.agents.spendFigure.eachAgentsOwnToolEnforces")}</p>
+        <p>{t("ui.agentWidgets.spendFigure.eachAgentsOwnToolEnforces")}</p>
         {onHowToStop && (
           <PopoverClose className={styles.action} onClick={onHowToStop}>
             <AgentActionLabel intent="stop" name={agent.name} />
@@ -175,7 +179,7 @@ function ReportsStopped({
     <p className={styles.stopped}>
       <span className={styles.stoppedAge}>
         <Icon className={styles.clock} icon={Clock} />
-        <span>{t("ui.agents.spendFigure.stopped", { age })}</span>
+        <span>{t("ui.agentWidgets.spendFigure.stopped", { age })}</span>
       </span>
       {href && (
         <>
@@ -212,7 +216,7 @@ export function SpendFigure({
   const bars =
     report.kind === "reported" && days?.length ? (
       <BarSeries
-        name={t("ui.agents.spendFigure.chart", {
+        name={t("ui.agentWidgets.spendFigure.chart", {
           name: `\u2068${name}\u2069`,
           count: days.length,
         })}
@@ -232,12 +236,12 @@ export function SpendFigure({
   const statValue =
     report.kind === "reported" ? (
       <StatFigure
-        name={t("ui.agents.spendFigure.statName", {
+        name={t("ui.agentWidgets.spendFigure.statName", {
           period: cumulative ? "total" : "today",
           name: `\u2068${name}\u2069`,
         })}
         value={amount}
-        label={t("ui.agents.spendFigure.statAge", {
+        label={t("ui.agentWidgets.spendFigure.statAge", {
           period: cumulative ? "total" : "today",
           total: cumulativeSpendLabel(t),
           age: report.age,
@@ -245,7 +249,7 @@ export function SpendFigure({
       />
     ) : report.kind === "subscription" ? (
       <p className={styles.dailySpendUnavailableStat}>
-        {t("ui.agents.spendFigure.dailySpendUnavailable")}
+        {t("ui.agentWidgets.spendFigure.dailySpendUnavailable")}
       </p>
     ) : (
       <ReportsStopped name={name} age={report.age} />
@@ -268,10 +272,10 @@ export function SpendFigure({
             <p className={styles.footer}>
               <span>
                 {report.kind === "stopped"
-                  ? t("ui.agents.spendFigure.lastReported", {
+                  ? t("ui.agentWidgets.spendFigure.lastReported", {
                       date: report.lastReported,
                     })
-                  : t("ui.agents.spendFigure.reportedBy", {
+                  : t("ui.agentWidgets.spendFigure.reportedBy", {
                       name: `\u2068${name}\u2069`,
                     })}
               </span>
@@ -320,7 +324,7 @@ export function SpendFigure({
                   <p className={styles.value}>
                     <b>{amount}</b>
                     <small>
-                      {t("ui.agents.spendFigure.rowAge", {
+                      {t("ui.agentWidgets.spendFigure.rowAge", {
                         period: cumulative ? "total" : "today",
                         total: cumulativeSpendLabel(t),
                         age: report.age,
@@ -330,7 +334,7 @@ export function SpendFigure({
                 )}
                 {report.kind === "subscription" && (
                   <p className={styles.dailySpendUnavailable}>
-                    {t("ui.agents.spendFigure.dailySpendUnavailable")}
+                    {t("ui.agentWidgets.spendFigure.dailySpendUnavailable")}
                   </p>
                 )}
                 {info}

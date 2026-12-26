@@ -37,4 +37,4 @@ export async function ScopedSettingsLayout({
   );
 }
 
-export default withAreas(["account", "agents", "catchUp"], SettingsLayout);
+export default withAreas(["account"], SettingsLayout);

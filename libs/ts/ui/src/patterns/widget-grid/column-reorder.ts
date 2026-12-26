@@ -152,7 +152,7 @@ export function useColumnWidgetReorder<T extends { id: string; kind: string }>({
     const item = items.find(({ id }) => id === current.id);
     if (item)
       say(
-        t("ui.patterns.widgetGrid.columnPosition", {
+        t("ui.widgetPatterns.widgetGrid.columnPosition", {
           widget: title(item.kind, item.id),
           position: number(current.index + 1, { useGrouping: false }),
           count: number(items.length, { useGrouping: false }),
@@ -194,7 +194,7 @@ export function useColumnWidgetReorder<T extends { id: string; kind: string }>({
     if (!item) return;
     if (!commit) {
       say(
-        t("ui.patterns.widgetGrid.columnCanceled", {
+        t("ui.widgetPatterns.widgetGrid.columnCanceled", {
           widget: title(item.kind, item.id),
         }),
       );
@@ -211,7 +211,7 @@ export function useColumnWidgetReorder<T extends { id: string; kind: string }>({
       setItems(next);
     }
     say(
-      t("ui.patterns.widgetGrid.columnMovedTo", {
+      t("ui.widgetPatterns.widgetGrid.columnMovedTo", {
         widget: title(item.kind, item.id),
         position: number(current.index + 1, { useGrouping: false }),
         count: number(items.length, { useGrouping: false }),
@@ -516,7 +516,7 @@ export function useColumnWidgetReorder<T extends { id: string; kind: string }>({
         };
         changeLift(next);
         say(
-          t("ui.patterns.widgetGrid.columnLifted", {
+          t("ui.widgetPatterns.widgetGrid.columnLifted", {
             widget: title(item.kind, item.id),
             position: number(next.index + 1, { useGrouping: false }),
             count: number(items.length, { useGrouping: false }),

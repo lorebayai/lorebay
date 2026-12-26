@@ -99,4 +99,4 @@ function SettingsProfilePage() {
   return renderProfileSettingsPage("settings_profile");
 }
 
-export default withAreas(["account", "agents"], SettingsProfilePage);
+export default withAreas(["account"], SettingsProfilePage);

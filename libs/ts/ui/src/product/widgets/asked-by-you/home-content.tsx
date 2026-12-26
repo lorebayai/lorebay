@@ -43,13 +43,13 @@ const requestKinds: readonly WidgetRequest["kind"][] = [
 function homeKindLabel(t: Translate, kind: WidgetRequest["kind"]) {
   switch (kind) {
     case "Question":
-      return t("ui.widgets.askedByYou.kindQuestion");
+      return t("ui.agentWidgets.askedByYou.kindQuestion");
     case "Approval":
-      return t("ui.widgets.askedByYou.kindApproval");
+      return t("ui.agentWidgets.askedByYou.kindApproval");
     case "Review":
-      return t("ui.widgets.askedByYou.kindReview");
+      return t("ui.agentWidgets.askedByYou.kindReview");
     case "Goal decision":
-      return t("ui.widgets.askedByYou.kindGoalDecision");
+      return t("ui.agentWidgets.askedByYou.kindGoalDecision");
   }
 }
 
@@ -60,13 +60,13 @@ function homeKindCount(
 ) {
   switch (kind) {
     case "Question":
-      return t("ui.widgets.askedByYou.countQuestions", { count });
+      return t("ui.agentWidgets.askedByYou.countQuestions", { count });
     case "Approval":
-      return t("ui.widgets.askedByYou.countApprovals", { count });
+      return t("ui.agentWidgets.askedByYou.countApprovals", { count });
     case "Review":
-      return t("ui.widgets.askedByYou.countReviews", { count });
+      return t("ui.agentWidgets.askedByYou.countReviews", { count });
     case "Goal decision":
-      return t("ui.widgets.askedByYou.countGoalDecisions", { count });
+      return t("ui.agentWidgets.askedByYou.countGoalDecisions", { count });
   }
 }
 
@@ -84,8 +84,8 @@ export function HomeAskedByYou({
   if (!records.length)
     return (
       <Empty
-        name={t("ui.widgets.askedByYou.title")}
-        message={t("ui.widgets.askedByYou.homeEmpty")}
+        name={t("ui.agentWidgets.askedByYou.title")}
+        message={t("ui.agentWidgets.askedByYou.homeEmpty")}
       />
     );
 
@@ -98,7 +98,7 @@ export function HomeAskedByYou({
       id,
       title,
       note: <Person name={recipient} contributors={contributors} />,
-      mark: t("ui.widgets.askedByYou.kindAge", {
+      mark: t("ui.agentWidgets.askedByYou.kindAge", {
         kind: homeKindLabel(t, kind),
         age,
       }),
@@ -153,7 +153,7 @@ export function HomeAskedByYou({
         </figure>
       )}
       <p className={css.caption}>
-        {t.rich("ui.widgets.askedByYou.waitingOldest", {
+        {t.rich("ui.agentWidgets.askedByYou.waitingOldest", {
           number: records.length,
           count: format.number(records.length),
           oldest,

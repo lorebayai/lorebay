@@ -1,0 +1,25 @@
+{
+  "checkRow": {
+    "decider": "<v>{decider}</v> decides",
+    "deciderInPlace": "<v>{decider}</v> decides in <v>{name}</v>'s place · <v>{reason}</v>",
+    "checkThis": "Check this",
+    "demoCopy": "Demo copy",
+    "target": "Target",
+    "proof": "<strong>Proof to look for:</strong> <v>{proof}</v>",
+    "noFinding": "No finding yet."
+  },
+  "targetReadings": {
+    "name": "Readings",
+    "measure": "{value} ⁨{unit}⁩",
+    "target": "{direction, select, at_most {at most {value}} other {at least {value}}}",
+    "baseline": "baseline {value}",
+    "checked": "{amount} · ⁨{source}⁩ checked this",
+    "reports": "⁨{source}⁩ reports {amount}",
+    "checkedDated": "{amount} · ⁨{source}⁩ checked this · {date}",
+    "reportsDated": "⁨{source}⁩ reports {amount} · {date}",
+    "stateChecked": "{amount} · {target} · ⁨{source}⁩ checked this · {date}",
+    "stateReports": "⁨{source}⁩ reports {amount} · {target}",
+    "leftOut": "and {count, plural, one {# earlier reading} other {# earlier readings}}",
+    "version": "Version {version}"
+  }
+}

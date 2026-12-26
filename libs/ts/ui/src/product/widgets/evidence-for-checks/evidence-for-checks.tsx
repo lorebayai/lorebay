@@ -129,13 +129,13 @@ function evidenceWords(
       const ask = access?.ask;
       return [
         access
-          ? t.rich("ui.widgets.cantOpen.personCantOpen", {
+          ? t.rich("ui.fileWidgets.cantOpen.personCantOpen", {
               person: () => <bdi>{firstName(access.reporter.name)}</bdi>,
             })
-          : t("ui.widgets.cantOpen.someoneCantOpen"),
+          : t("ui.fileWidgets.cantOpen.someoneCantOpen"),
         ...(ask
           ? [
-              t.rich("ui.widgets.cantOpen.askPerson", {
+              t.rich("ui.fileWidgets.cantOpen.askPerson", {
                 person: () => <bdi>{firstName(ask.name)}</bdi>,
               }),
             ]
@@ -143,19 +143,21 @@ function evidenceWords(
       ];
     }
     case "inaccessible":
-      return [t("ui.widgets.evidenceForChecks.nobodyCanOpen")];
+      return [t("ui.fileWidgets.evidenceForChecks.nobodyCanOpen")];
     case "unknown":
-      return [t("ui.widgets.cantOpen.accessUnknownSentence")];
+      return [t("ui.fileWidgets.cantOpen.accessUnknownSentence")];
     case "newer":
       return [
-        t("ui.widgets.evidenceForChecks.verifiedVersion", {
+        t("ui.fileWidgets.evidenceForChecks.verifiedVersion", {
           version: evidence.verifiedVersion,
         }),
-        t("ui.widgets.versionIsNewer", { version: evidence.newerVersion }),
+        t("ui.fileWidgets.evidenceForChecks.versionIsNewer", {
+          version: evidence.newerVersion,
+        }),
       ];
     case "copy":
       return [
-        t("ui.widgets.evidenceForChecks.copyAsOf", {
+        t("ui.fileWidgets.evidenceForChecks.copyAsOf", {
           date: evidence.copiedAsOf,
         }),
       ];
@@ -163,12 +165,12 @@ function evidenceWords(
       return [
         evidence.showVerified === false
           ? evidence.version
-          : t("ui.widgets.evidenceForChecks.verifiedVersion", {
+          : t("ui.fileWidgets.evidenceForChecks.verifiedVersion", {
               version: evidence.version,
             }),
       ];
     default:
-      return [t("ui.widgets.evidenceForChecks.noEvidenceLinked")];
+      return [t("ui.fileWidgets.evidenceForChecks.noEvidenceLinked")];
   }
 }
 
@@ -228,9 +230,12 @@ function EvidenceRow({
               <span
                 className={styles.goalPips}
                 role="group"
-                aria-label={t("ui.widgets.evidenceForChecks.goalChecksLabel", {
-                  goal: isolate(goal.name),
-                })}
+                aria-label={t(
+                  "ui.fileWidgets.evidenceForChecks.goalChecksLabel",
+                  {
+                    goal: isolate(goal.name),
+                  },
+                )}
               >
                 {goal.checks.map((item) => (
                   <CheckPip
@@ -238,7 +243,7 @@ function EvidenceRow({
                     size="sm"
                     state={item.state}
                     aria-label={t(
-                      "ui.widgets.evidenceForChecks.checkPipLabel",
+                      "ui.fileWidgets.evidenceForChecks.checkPipLabel",
                       {
                         key: item.key,
                         text: isolate(item.text),
@@ -284,32 +289,32 @@ function EvidenceSummary({ rows }: { rows: readonly Row[] }) {
   const unknown = rows.filter(({ state }) => state === "unknown").length;
   return (
     <CountStrip
-      name={t("ui.widgets.evidenceForChecks.summaryName")}
+      name={t("ui.fileWidgets.evidenceForChecks.summaryName")}
       by="state"
       cap={Number.POSITIVE_INFINITY}
       items={[
         {
           id: "inaccessible",
-          label: t("ui.widgets.evidenceForChecks.countInaccessible"),
+          label: t("ui.fileWidgets.evidenceForChecks.countInaccessible"),
           count: inaccessible,
           tone: "danger",
           loud: true,
         },
         {
           id: "missing",
-          label: t("ui.widgets.evidenceForChecks.countMissing"),
+          label: t("ui.fileWidgets.evidenceForChecks.countMissing"),
           count: missing,
           tone: "neutral",
         },
         {
           id: "unknown",
-          label: t("ui.widgets.cantOpen.accessUnknown"),
+          label: t("ui.fileWidgets.cantOpen.accessUnknown"),
           count: unknown,
           tone: "neutral",
         },
         {
           id: "covered",
-          label: t("ui.widgets.evidenceForChecks.countCovered"),
+          label: t("ui.fileWidgets.evidenceForChecks.countCovered"),
           count: rows.filter(hasCoveredEvidence).length,
           tone: "success",
         },
@@ -339,15 +344,15 @@ export function EvidenceForChecks({
   const orders = [
     {
       value: orderValues[0],
-      label: t("ui.widgets.evidenceForChecks.orderLackingFirst"),
+      label: t("ui.fileWidgets.evidenceForChecks.orderLackingFirst"),
     },
     {
       value: orderValues[1],
-      label: t("ui.widgets.evidenceForChecks.orderByGoal"),
+      label: t("ui.fileWidgets.evidenceForChecks.orderByGoal"),
     },
     {
       value: orderValues[2],
-      label: t("ui.widgets.evidenceForChecks.orderNearestDeadline"),
+      label: t("ui.fileWidgets.evidenceForChecks.orderNearestDeadline"),
     },
   ] as const;
   const [localOrder, setLocalOrder] = useState(defaultOrder);
@@ -386,8 +391,8 @@ export function EvidenceForChecks({
   const covered = rows.length > 0 && rows.every(hasCoveredEvidence);
   const staleCovered = state?.kind === "stale" && covered;
   const emptyMessage = covered
-    ? t("ui.widgets.evidenceForChecks.allCovered")
-    : t("ui.widgets.evidenceForChecks.empty");
+    ? t("ui.fileWidgets.evidenceForChecks.allCovered")
+    : t("ui.fileWidgets.evidenceForChecks.empty");
   const message =
     state?.kind === "empty" ? (state.message ?? emptyMessage) : emptyMessage;
   const empty = {
@@ -424,13 +429,16 @@ export function EvidenceForChecks({
       {...frameProps}
       className={cx(styles.frame, className)}
       cardClassName={cx(styles.card, cardClassName)}
-      title={t("ui.widgets.evidenceForChecks.title")}
+      title={t("ui.fileWidgets.evidenceForChecks.title")}
       icon={CircleCheck}
       size={size}
       state={frameState}
       seeAll={
         showRows && seeAll
-          ? { ...seeAll, label: t("ui.widgets.seeAllInFiles") }
+          ? {
+              ...seeAll,
+              label: t("ui.fileWidgets.evidenceForChecks.seeAllInFiles"),
+            }
           : undefined
       }
       menu={{
@@ -455,7 +463,7 @@ export function EvidenceForChecks({
           <ul
             className={styles.rows}
             role="list"
-            aria-label={t("ui.widgets.evidenceForChecks.rowsLabel")}
+            aria-label={t("ui.fileWidgets.evidenceForChecks.rowsLabel")}
             data-size={size}
           >
             {rows.slice(0, rowLimit[size]).map((row) => (

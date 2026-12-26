@@ -220,22 +220,22 @@ export function tallies(
   if (chapter.tasksDone)
     list.push({
       kind: "done",
-      text: t("ui.goals.liveRoad.tasksDone", { count: chapter.tasksDone }),
+      text: t("ui.goalLive.liveRoad.tasksDone", { count: chapter.tasksDone }),
     });
   if (made)
     list.push({
       kind: "made",
-      text: t("ui.goals.liveRoad.results", { count: made }),
+      text: t("ui.goalLive.liveRoad.results", { count: made }),
     });
   if (stopped)
     list.push({
       kind: "stopped",
-      text: t("ui.goals.liveRoad.tasksFailed", { count: stopped }),
+      text: t("ui.goalLive.liveRoad.tasksFailed", { count: stopped }),
     });
   if (decided)
     list.push({
       kind: "decided",
-      text: t("ui.goals.liveRoad.decisions", { count: decided }),
+      text: t("ui.goalLive.liveRoad.decisions", { count: decided }),
     });
   return list.slice(0, max);
 }

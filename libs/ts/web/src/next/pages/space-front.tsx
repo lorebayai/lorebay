@@ -218,7 +218,9 @@ async function SpaceFrontPage({
 export default withAreas(
   [
     "web.agents",
+    "ui.charts",
     "web.connectAi",
+    "ui.diffView",
     "ui.files",
     "ui.homeWidgets",
     "goals",
@@ -226,7 +228,8 @@ export default withAreas(
     "requests",
     "spaceOverview",
     "spaces",
-    "widgets",
+    "ui.widgetPatterns",
+    "ui.widgets",
   ],
   SpaceFrontPage,
 );

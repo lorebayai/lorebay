@@ -62,9 +62,9 @@ function changeCount(
     if (row.kind !== "unchanged") counts[row.kind]++;
   }
   const messages = {
-    changed: "ui.patterns.diffView.changed",
-    added: "ui.patterns.diffView.added",
-    removed: "ui.patterns.diffView.removed",
+    changed: "ui.diffView.diffView.changed",
+    added: "ui.diffView.diffView.added",
+    removed: "ui.diffView.diffView.removed",
   } as const;
   return (Object.keys(counts) as (keyof typeof counts)[])
     .filter((kind) => counts[kind] > 0)
@@ -87,7 +87,7 @@ function FieldValue({ before, after, ltr }: FieldRevision) {
   const value = (text: string) => <bdi dir={ltr ? "ltr" : "auto"}>{text}</bdi>;
   if (!before) return <DiffMark kind="addition">{value(after)}</DiffMark>;
   if (!after) return <DiffMark kind="removal">{value(before)}</DiffMark>;
-  return t.rich("ui.patterns.diffView.becomes", {
+  return t.rich("ui.diffView.diffView.becomes", {
     before: () => value(before),
     arrow: (chunks) => (
       <span className={styles.arrow} aria-hidden="true">
@@ -124,9 +124,9 @@ function Fields({
       ))}
       {showBodyState && (
         <>
-          <dt>{t("ui.patterns.diffView.body")}</dt>
+          <dt>{t("ui.diffView.diffView.body")}</dt>
           <dd className={styles.unchanged}>
-            {t("ui.patterns.diffView.unchanged")}
+            {t("ui.diffView.diffView.unchanged")}
           </dd>
         </>
       )}
@@ -174,18 +174,18 @@ export function DiffView({
   const fields = [
     ...(change.fields ?? []),
     ...(summary
-      ? [{ label: t("ui.patterns.diffView.summary"), ...summary }]
+      ? [{ label: t("ui.diffView.diffView.summary"), ...summary }]
       : []),
   ].filter((field) => field.before !== field.after);
   const count =
     [
       ...fields.map(({ label }) =>
-        t("ui.patterns.diffView.fieldChanged", { label }),
+        t("ui.diffView.diffView.fieldChanged", { label }),
       ),
       changeCount(rows, t, number),
     ]
       .filter(Boolean)
-      .join(" · ") || t("ui.patterns.diffView.noChanges");
+      .join(" · ") || t("ui.diffView.diffView.noChanges");
   const Heading = headings[headingLevel - 1] ?? "h1";
 
   useLayoutEffect(() => {
@@ -203,11 +203,11 @@ export function DiffView({
       pendingFocus.current = "earlier";
     setAnnouncement(
       target.version
-        ? t("ui.patterns.diffView.versionStep", {
+        ? t("ui.diffView.diffView.versionStep", {
             before: target.version.before,
             after: target.version.after,
           })
-        : t("ui.patterns.diffView.changeStep", {
+        : t("ui.diffView.diffView.changeStep", {
             position: number(next + 1, { useGrouping: false }),
             total: number(changes.length, { useGrouping: false }),
           }),
@@ -224,10 +224,10 @@ export function DiffView({
           {header === "full" && <p className={styles.path}>{path}</p>}
           <span className={styles.legend} aria-hidden="true">
             <span className={styles.addition}>
-              {t("ui.patterns.diffView.addedLabel")}
+              {t("ui.diffView.diffView.addedLabel")}
             </span>
             <span className={styles.removal}>
-              {t("ui.patterns.diffView.removedLabel")}
+              {t("ui.diffView.diffView.removedLabel")}
             </span>
           </span>
         </div>
@@ -243,14 +243,14 @@ export function DiffView({
                 <div
                   className={styles.stepper}
                   role="group"
-                  aria-label={t("ui.patterns.diffView.versions")}
+                  aria-label={t("ui.diffView.diffView.versions")}
                 >
                   <IconButton
                     ref={earlier}
                     className={styles.step}
                     size="sm"
                     icon={ChevronLeft}
-                    label={t("ui.patterns.diffView.earlierChange")}
+                    label={t("ui.diffView.diffView.earlierChange")}
                     disabled={!canStepEarlier}
                     onClick={() => {
                       step(-1);
@@ -266,7 +266,7 @@ export function DiffView({
                     className={styles.step}
                     size="sm"
                     icon={ChevronRight}
-                    label={t("ui.patterns.diffView.laterChange")}
+                    label={t("ui.diffView.diffView.laterChange")}
                     disabled={!canStepLater}
                     onClick={() => {
                       step(1);
