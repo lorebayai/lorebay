@@ -650,7 +650,8 @@ export function useSpaceStorySession(
   return parent &&
     (!personalReader ||
       (parent.personalHolder.id === personalReader.access.id &&
-        parent.personalNamespace.slug === personalReader.personal))
+        parent.personalNamespace.id ===
+          personalNamespaceId(personalReader.access.id)))
     ? parent
     : owned;
 }

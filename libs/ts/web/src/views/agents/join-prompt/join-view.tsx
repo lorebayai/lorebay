@@ -110,23 +110,25 @@ function ConnectedLine({
   label,
   code,
   words,
+  justConnected = false,
   status = false,
   ref,
 }: {
   label?: string;
   code?: string;
   words?: string;
+  justConnected?: boolean;
   status?: boolean;
   ref?: Ref<HTMLParagraphElement>;
 }) {
   const t = useTranslations();
   const text =
     words ??
-    (code === "claude-code"
+    (justConnected && code === "claude-code"
       ? t("web.agents.joinControl.connectedClaudeCode")
-      : code === "codex"
+      : justConnected && code === "codex"
         ? t("web.agents.joinControl.connectedCodex")
-        : code === "antigravity"
+        : justConnected && code === "antigravity"
           ? t("web.agents.joinControl.connectedAntigravity")
           : code === "other" || !code || !label
             ? t("web.agents.joinControl.connected")
@@ -1044,6 +1046,7 @@ function MessagePanel({
             <>
               <ConnectedLine
                 status
+                justConnected
                 code={tool.id}
                 label={tool.label}
                 ref={connectedLine}

@@ -97,7 +97,7 @@ export function personalSpaceJoinPrompt(
 }
 
 export const personalSpaceHolder: RosterPerson = {
-  id: world.me.personal,
+  id: defaultPersonalOwnerId,
   name: world.me.name,
   role: "Owner",
   joined: "Nov 25",

@@ -102,6 +102,7 @@
   },
   "setupCard": {
     "undo": "Undo",
+    "dismiss": "Dismiss",
     "showFailed": "Couldn't show Get started. Try again.",
     "hideFailed": "Couldn't hide Get started. Try again.",
     "dismissed": "Get started is gone for everyone in <v>{space}</v>.",

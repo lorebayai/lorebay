@@ -1,6 +1,7 @@
 "use client";
 
 import { useTranslations } from "#translator";
+import type { Translate } from "@lorebay/ui/messages";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
@@ -106,6 +107,7 @@ export function useJoinControl({
   flowOpen,
   check,
   onReceipt,
+  onLiveReceipt,
 }: {
   namespace: { id: string; slug: string; name: string };
   memberSpaces: readonly AgentMemberSpace[];
@@ -115,6 +117,7 @@ export function useJoinControl({
   flowOpen: boolean;
   check: ConnectCheck;
   onReceipt: (message: string) => void;
+  onLiveReceipt?: (message: (t: Translate) => string) => void;
 }) {
   const t = useTranslations();
   const [spaceId, setSpaceId] = useState<string | undefined>(
@@ -280,13 +283,19 @@ export function useJoinControl({
     (result: FetchResult) => {
       if (!result.ok) {
         if (result.reload) window.location.reload();
+        else if (onLiveReceipt)
+          onLiveReceipt((currentT) =>
+            currentT("web.agents.joinControl.readError", {
+              brand: currentT("brand"),
+            }),
+          );
         else
           onReceipt(
             t("web.agents.joinControl.readError", { brand: t("brand") }),
           );
       }
     },
-    [onReceipt, t],
+    [onLiveReceipt, onReceipt, t],
   );
 
   const applyAnswer = useCallback(
@@ -383,9 +392,15 @@ export function useJoinControl({
     const label = joinToolLabel(parsed.data, t);
     read(currentSpace.id, parsed.data, (answer) => {
       if (answer.connected_tool === parsed.data) setConnection("connected");
+      else if (onLiveReceipt)
+        onLiveReceipt((currentT) =>
+          currentT("web.agents.joinControl.notConnected", {
+            tool: joinToolLabel(parsed.data, currentT),
+          }),
+        );
       else onReceipt(t("web.agents.joinControl.notConnected", { tool: label }));
     });
-  }, [currentSpace, onReceipt, ownServer, read, t, toolId]);
+  }, [currentSpace, onLiveReceipt, onReceipt, ownServer, read, t, toolId]);
 
   const onTargetChange = useCallback(
     (id: string) => {

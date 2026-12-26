@@ -198,6 +198,7 @@ export function useSetupCard(
     flowOpen: stepsOpen,
     check: connectCheck,
     onReceipt: say,
+    onLiveReceipt: say,
   });
 
   // A failed join read leaves no steps to offer, so no card either.
@@ -286,7 +287,11 @@ export function useSetupCard(
             {item.action && (
               <ToastAction>{t("web.spaceOverview.setupCard.undo")}</ToastAction>
             )}
-            {item.dismissible !== false && <ToastClose />}
+            {item.dismissible !== false && (
+              <ToastClose
+                aria-label={t("web.spaceOverview.setupCard.dismiss")}
+              />
+            )}
             <ToastProgress />
           </Toast>
         )}

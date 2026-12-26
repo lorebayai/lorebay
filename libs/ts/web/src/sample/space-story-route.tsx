@@ -3544,7 +3544,7 @@ function SpaceStoryRouteBody({
     view = <SettingsStoryDestination href={href} onBack={back} />;
   } else if (
     hasPersonalLanding &&
-    session.personalNamespace.slug === personalId
+    session.personalNamespace.id === ownerNamespaceId
   ) {
     view = (
       <PersonalNamespace phone={phone} session={session} navigate={navigate} />
@@ -3553,7 +3553,7 @@ function SpaceStoryRouteBody({
     org === personalId &&
     slug &&
     slug !== "settings" &&
-    session.personalNamespace.slug === personalId
+    session.personalNamespace.id === ownerNamespaceId
   ) {
     view = (
       <PersonalDestination
