@@ -411,7 +411,10 @@ impl<C: ConnectionTrait> AgentArrivalRepository<'_, C> {
                 .add(Column::TaskId.eq(task_id))
                 .add(Column::RequestId.is_in(ids))
         };
-        self.lock_matching(tenant_id, scope).await
+        let scope = Condition::all()
+            .add(Column::TenantId.eq(tenant_id))
+            .add(scope);
+        self.lock_matching(scope).await
     }
 
     pub async fn clear_or_delete_for_task(
@@ -419,8 +422,10 @@ impl<C: ConnectionTrait> AgentArrivalRepository<'_, C> {
         tenant_id: Uuid,
         task_id: Uuid,
     ) -> Result<(), DbErr> {
-        self.lock_matching(tenant_id, Condition::all().add(Column::TaskId.eq(task_id)))
-            .await?;
+        let scope = Condition::all()
+            .add(Column::TenantId.eq(tenant_id))
+            .add(Column::TaskId.eq(task_id));
+        self.lock_matching(scope).await?;
         Entity::delete_many()
             .filter(Column::TenantId.eq(tenant_id))
             .filter(Column::TaskId.eq(task_id))
@@ -450,11 +455,10 @@ impl<C: ConnectionTrait> AgentArrivalRepository<'_, C> {
         if ids.is_empty() {
             return Ok(());
         }
-        self.lock_matching(
-            tenant_id,
-            Condition::all().add(Column::RequestId.is_in(ids.clone())),
-        )
-        .await?;
+        let scope = Condition::all()
+            .add(Column::TenantId.eq(tenant_id))
+            .add(Column::RequestId.is_in(ids.clone()));
+        self.lock_matching(scope).await?;
         for chunk in ids.chunks(500) {
             Entity::delete_many()
                 .filter(Column::TenantId.eq(tenant_id))
@@ -465,14 +469,13 @@ impl<C: ConnectionTrait> AgentArrivalRepository<'_, C> {
         Ok(())
     }
 
-    async fn lock_matching(&self, tenant_id: Uuid, scope: Condition) -> Result<(), DbErr> {
+    async fn lock_matching(&self, scope: Condition) -> Result<(), DbErr> {
         if self.connection.get_database_backend() != DbBackend::Postgres {
             return Ok(());
         }
         Entity::find()
             .select_only()
             .column(Column::Id)
-            .filter(Column::TenantId.eq(tenant_id))
             .filter(scope)
             .order_by_asc(Column::Seq)
             .lock(LockType::Update)
@@ -483,8 +486,11 @@ impl<C: ConnectionTrait> AgentArrivalRepository<'_, C> {
     }
 
     pub async fn delete_for_space(&self, id: Uuid) -> Result<(), DbErr> {
+        let scope = Condition::all().add(Column::SpaceId.eq(id));
+        // Delivery can lock the same arrivals and always takes them in sequence order.
+        self.lock_matching(scope.clone()).await?;
         Entity::delete_many()
-            .filter(Column::SpaceId.eq(id))
+            .filter(scope)
             .exec(self.connection)
             .await?;
         Ok(())

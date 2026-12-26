@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use sea_orm::{DatabaseTransaction, Set};
+use sea_orm::{DatabaseTransaction, DbErr, Set};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
@@ -35,64 +35,51 @@ impl ConsumedDeparture {
     }
 }
 
-/// Commits the once-only departure sentence before a subsequent operation can fail or roll back.
-pub async fn consume_departure_notice(
+/// Reads the last-space departure reason without clearing it.
+pub async fn read_departure_notice(
     state: &LibraryState,
     caller: &Caller,
 ) -> anyhow::Result<Option<ConsumedDeparture>> {
     if caller.agent.is_none() {
         return Ok(None);
     }
-    state.take_agent_departure(caller).await
+    state
+        .run_server_read(async |handle| departure_in(handle.transaction(), caller).await)
+        .await
 }
 
-pub(crate) async fn take_departure(
+/// Compatibility name for reading a departure notice.
+pub use read_departure_notice as consume_departure_notice;
+
+async fn departure_in(
     transaction: &DatabaseTransaction,
     caller: &Caller,
 ) -> anyhow::Result<Option<ConsumedDeparture>> {
-    if TenantRepository::builder()
-        .connection(transaction)
-        .build()
-        .lock_for_write(&caller.tenant_id)
-        .await?
-        .is_none()
-    {
-        return Ok(None);
-    }
-    let spaces = SpaceRepository::builder()
-        .connection(transaction)
-        .build()
-        .in_tenant(&caller.tenant_id)
-        .await?;
-    let mut ids = spaces.into_iter().map(|space| space.id).collect::<Vec<_>>();
-    ids.sort_unstable();
-    ids.dedup();
-    MemberRepository::builder()
-        .connection(transaction)
-        .build()
-        .lock_spaces(&ids)
-        .await?;
-    SpaceRepository::builder()
-        .connection(transaction)
-        .build()
-        .lock_by_ids(&ids)
-        .await?;
-    if agent_memberships(transaction, caller)
-        .await?
-        .iter()
-        .any(|row| row.state == "active")
-    {
-        return Ok(None);
-    }
     let row = AgentDepartureNoticeRepository::builder()
         .connection(transaction)
         .build()
-        .take_locked(
+        .by_agent(
             require_stored_id(caller.agent()?)?,
             require_stored_id(&caller.tenant_id)?,
         )
         .await?;
-    Ok(row.map(|row| ConsumedDeparture {
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    if TenantRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_id(&caller.tenant_id)
+        .await?
+        .is_none()
+        || agent_memberships(transaction, caller)
+            .await?
+            .iter()
+            .any(|row| row.state == "active")
+    {
+        return Ok(None);
+    }
+    Ok(Some(ConsumedDeparture {
         code: if row.cause == "agent_removed" {
             "agent.disconnected"
         } else {
@@ -101,6 +88,17 @@ pub(crate) async fn take_departure(
         sentence: departure_sentence(&row),
         space_id: row.space_id.to_string(),
     }))
+}
+
+pub(super) async fn clear_departure(
+    transaction: &DatabaseTransaction,
+    agent: Uuid,
+) -> Result<(), DbErr> {
+    AgentDepartureNoticeRepository::builder()
+        .connection(transaction)
+        .build()
+        .delete_by_agent(agent)
+        .await
 }
 
 pub(crate) async fn remember_departures(

@@ -4,6 +4,7 @@ use reqwest::Method;
 use serde_json::{Value, json};
 
 use crate::agent_shell::{agent_shell, find_agent_id, run_shell};
+use crate::cli_sign_in::logout_detail;
 use crate::helpers::{
     CREDENTIALS_FILE, SECOND_USERNAME, Server, api, ask_question_request, assert_json_error,
     assert_success, body, create, create_task, how_to_choose, list_items,
@@ -74,12 +75,17 @@ async fn logout_names_the_next_current_only_when_it_changes() {
     assert_success(&signed_out);
     assert_eq!(
         String::from_utf8_lossy(&signed_out.stdout),
-        format!("Signed out. Commands on this device now act in {personal}.\n")
+        format!(
+            "{} Commands on this device now act in {personal}.\n",
+            logout_detail(&server)
+        )
     );
     server.login_in("team").await;
-    let other = server.run(&["logout", "--namespace", &personal]).await;
+    let other = server
+        .run(&["logout", "--namespace", &personal, "--json"])
+        .await;
     assert_success(&other);
-    assert_eq!(String::from_utf8_lossy(&other.stdout), "Signed out.\n");
+    assert_eq!(body(&other), json!({"detail": logout_detail(&server)}));
     assert_eq!(current(&server).await, "team");
 }
 

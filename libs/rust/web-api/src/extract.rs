@@ -156,7 +156,7 @@ async fn require_namespace<S: WebApiState>(
     read_namespace(state.library(), caller, slug)
         .await
         .map_err(|error| ApiProblem::from(error).into_response())?;
-    if let Some(notice) = lorebay_core::consume_departure_notice(state.library(), caller)
+    if let Some(notice) = lorebay_core::read_departure_notice(state.library(), caller)
         .await
         .map_err(|error| ApiProblem::internal(error.as_ref()).into_response())?
     {

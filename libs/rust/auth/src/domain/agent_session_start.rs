@@ -167,8 +167,7 @@ async fn start_session(
         if agent.is_none() {
             lorebay_core::record_agent_call(&state.library, &selected_caller).await?;
         }
-        let notice =
-            lorebay_core::consume_departure_notice(&state.library, &selected_caller).await?;
+        let notice = lorebay_core::read_departure_notice(&state.library, &selected_caller).await?;
         let mut answer = named_start(
             state,
             &connection,

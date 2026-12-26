@@ -1706,7 +1706,10 @@ async fn create_space_as_named_answers_departure_notice_after_refusing_other_cas
             lorebay_auth::create_space_as_named(&auth, &unnamed, "helper", other, None).await;
         assert!(refused.is_err());
         let (_, _, notice) = create_named(&auth, &unnamed, input, None).await?;
-        assert!(notice.is_some());
+        let notice = notice.context("create notice")?;
+        assert!(notice.contains("disconnected Helper"), "{notice}");
+        let after = start(&auth, token(&tool)?, "").await?;
+        assert!(after.get("notice").is_none());
         Ok(())
     })
     .await
@@ -3089,7 +3092,13 @@ async fn removed_sponsor_cannot_join_or_confirm_before_host_check() -> Result<()
         assert_eq!(detail.matches("eve was removed from Team.").count(), 1);
         assert!(detail.contains("can add eve back."));
         assert_eq!(calls.load(Ordering::SeqCst), 0);
-        assert_eq!(start(&auth, token(&tool)?, "").await?["agent"]["id"], agent);
+        let bearer = token(&tool)?;
+        let first = start(&auth, bearer, "").await?;
+        let repeated = start(&auth, bearer, "").await?;
+        assert_eq!(first["agent"]["id"], agent);
+        let notice = first["notice"].as_str().context("departure notice")?;
+        assert!(notice.starts_with("eve was removed from Team."), "{notice}");
+        assert_eq!(repeated["notice"], notice);
         Ok(())
     })
     .await
@@ -3940,8 +3949,15 @@ async fn agent_join_adds_sponsor_who_left_open_space() -> Result<()> {
             RemovalConfirmation::Confirmed,
         )
         .await?;
-        let rejoined = join(&auth, token(&tool)?, target, "Eve's agent", StatusCode::OK).await?;
-        assert_eq!(rejoined["notice"], "eve was added to Team as Contributor.");
+        let bearer = token(&tool)?;
+        let first = start(&auth, bearer, "").await?;
+        let repeated = start(&auth, bearer, "").await?;
+        let rejoined = join(&auth, bearer, target, "Eve's agent", StatusCode::OK).await?;
+        let notice = rejoined["notice"].as_str().context("rejoin notice")?;
+        assert_eq!(repeated["notice"], first["notice"]);
+        assert!(notice.starts_with("eve left Team."));
+        assert!(notice.ends_with("eve was added to Team as Contributor."));
+        assert!(start(&auth, bearer, "").await?.get("notice").is_none());
         assert_eq!(rejoined["agent"], joined["agent"]);
         assert_eq!(
             read_space(&auth.library, &sponsor, target.0).await?.role,
@@ -8818,9 +8834,15 @@ async fn check_session_start_refuses_unknown_agent_or_non_member_space() -> Resu
             assert_eq!(err["code"], "not_found.generic");
         }
 
-        let real = start(&auth, token(&conn)?, &format!("/agents/{tern_id}")).await?;
+        let path = format!("/namespaces/org-a/session-start?check=true&agent_id={tern_id}");
+        let checked = session_start_get(&auth, &conn, &path).await?;
+        assert!(checked.get("notice").is_none());
+        let target = format!("/agents/{tern_id}");
+        let real = start(&auth, token(&conn)?, &target).await?;
         assert_eq!(real["agent"]["id"], tern_id);
-        assert!(real["notice"].as_str().is_some_and(|n| !n.is_empty()));
+        assert!(real["notice"].is_string());
+        let repeated = start(&auth, token(&conn)?, &target).await?;
+        assert_eq!(repeated["notice"], real["notice"]);
         Ok(())
     })
     .await

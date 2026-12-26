@@ -761,13 +761,6 @@ fn join_notice(
     departure: Option<lorebay_core::ConsumedDeparture>,
 ) -> Option<String> {
     let sponsor_added = answer.notice.take();
-    let departure = departure.filter(|departure| {
-        sponsor_added.is_none()
-            || !answer
-                .admission
-                .as_ref()
-                .is_some_and(|admission| admission.space_id == departure.space_id)
-    });
     match (departure, sponsor_added) {
         (Some(departure), Some(added)) => Some(format!("{} {added}", departure.sentence)),
         (Some(departure), None) => Some(departure.sentence),
@@ -1258,15 +1251,14 @@ pub async fn create_space_without_agent_name(
 ) -> Result<CreateSpaceOutcome, NamedAgentError> {
     check_create_target(state, caller, &input)?;
     let (_, connection) = discover_agent_caller(state, caller).await?;
-    create_for_sign_in(state, (caller, connection, None), input, keyed).await
+    create_with_departure(state, (caller, connection, None), input, keyed).await
 }
 
 /// Creates a space for a sign-in that names its agent.
 ///
 /// A sign-in with no agent is named `agent_name`, and the space created and joined, in one write.
 /// When the name belongs to another sign-in of the same tool, creates nothing and returns a
-/// consent link to continue as that agent. With no agent selected, also answers the named agent's
-/// departure notice, which a refusal carries instead; a selected agent's went with its selection.
+/// consent link to continue as that agent. Carries the creator's departure notice on a success or refusal.
 pub async fn create_space_as_named(
     state: &AuthState,
     caller: &Caller,
@@ -1278,9 +1270,17 @@ pub async fn create_space_as_named(
     validate_agent_name(agent_name)
         .map_err(|error| NamedAgentError::InvalidName(agent_only(error.to_string())))?;
     let (_, connection) = discover_agent_caller(state, caller).await?;
-    let notice = take_named_departure(state, (caller, &connection), agent_name).await?;
-    let who = (caller, connection, Some(agent_name));
-    let outcome = create_for_sign_in(state, who, input, keyed)
+    create_with_departure(state, (caller, connection, Some(agent_name)), input, keyed).await
+}
+
+async fn create_with_departure(
+    state: &AuthState,
+    (caller, connection, name): (&Caller, AgentCaller, Option<&str>),
+    input: NewSpace,
+    keyed: Option<KeyedWrite>,
+) -> Result<CreateSpaceOutcome, NamedAgentError> {
+    let notice = read_creator_departure(state, (caller, &connection), name).await?;
+    let outcome = create_for_sign_in(state, (caller, connection, name), input, keyed)
         .await
         .map_err(|error| departure_error(error, notice.as_ref()))?;
     Ok(match outcome {
@@ -1293,24 +1293,31 @@ pub async fn create_space_as_named(
     })
 }
 
-/// Takes the notice of the carried agent `name` is, exactly, before the write, so neither a refusal
-/// nor the new membership loses it.
-async fn take_named_departure(
+/// Reads the creator's notice before admitting it clears the notice.
+async fn read_creator_departure(
     state: &AuthState,
     (caller, connection): (&Caller, &AgentCaller),
-    name: &str,
+    name: Option<&str>,
 ) -> Result<Option<lorebay_core::ConsumedDeparture>, NamedAgentError> {
-    // A call refused over another name than the selected one must not take that agent's notice.
-    if caller.agent.is_some() {
-        return Ok(None);
-    }
+    let selected_id = caller
+        .agent
+        .as_ref()
+        .map(|selected| require_stored_id(&selected.id))
+        .transpose()?;
     let carried = read_carried_agents(state, connection).await?;
-    if carried_creator(&carried, Some(name)).is_none() {
+    let creator = match (name, selected_id) {
+        (None, Some(id)) => carried.iter().find(|row| row.id == id),
+        _ => carried_creator(&carried, name),
+    };
+    let Some(creator) = creator.filter(|row| selected_id.is_none_or(|id| id == row.id)) else {
         return Ok(None);
+    };
+    let mut selected = caller.clone();
+    selected.agent = Some(identity(creator));
+    if name.is_some() && selected_id.is_none() {
+        lorebay_core::record_agent_call(&state.library, &selected).await?;
     }
-    let session = caller.agent_session_key.as_deref();
-    let (notice, _) = departure_for_join(state, connection, name, None, (None, session)).await?;
-    Ok(notice)
+    Ok(lorebay_core::read_departure_notice(&state.library, &selected).await?)
 }
 
 async fn read_carried_agents(
@@ -5093,7 +5100,7 @@ async fn departure_for_join(
     };
     library_caller.agent_session_key = session.map(str::to_owned);
     lorebay_core::record_agent_call(&state.library, &library_caller).await?;
-    let notice = lorebay_core::consume_departure_notice(&state.library, &library_caller).await?;
+    let notice = lorebay_core::read_departure_notice(&state.library, &library_caller).await?;
     Ok((notice, library_caller.agent))
 }
 

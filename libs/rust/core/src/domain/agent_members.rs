@@ -10,6 +10,7 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use super::agent_departure_notice::clear_departure;
 use super::agent_names::{
     agent_name, agent_names_for, agent_names_for_caller, matches_agent_query,
 };
@@ -617,6 +618,7 @@ async fn finish_existing_admission(
     )
     .await?;
     let agent = require_stored_id(&input.agent.id)?;
+    clear_departure(write.transaction(), agent).await?;
     if input.graph_changed {
         write.record_agent(
             (None, None),
@@ -1863,13 +1865,7 @@ async fn admit_membership(
     };
     let member =
         save_agent_membership(write, caller, (&space, role, existing, state), &input).await?;
-    if state == "active" {
-        crate::repository::AgentDepartureNoticeRepository::builder()
-            .connection(write.transaction())
-            .build()
-            .delete_by_agent(agent)
-            .await?;
-    }
+    clear_departure(write.transaction(), agent).await?;
     open_pending_join_requests(
         write,
         caller,

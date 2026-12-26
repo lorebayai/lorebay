@@ -1319,7 +1319,7 @@ async fn remove_space_member_blocks_person_and_their_agent() {
                 )
                 .await,
                 StatusCode::FORBIDDEN,
-                "agent.no_space",
+                "space.sponsor_removed",
             )
             .await;
         } else {
@@ -1872,12 +1872,7 @@ async fn assert_hidden_space(server: &Server, tokens: &Value) {
             let removed_agent =
                 decode_claims(tokens["access_token"].as_str().unwrap())["kind"] == "agent_sign_in";
             let (status, code) = if removed_agent {
-                let code = if key == "team" && suffix.is_empty() {
-                    "space.sponsor_removed"
-                } else {
-                    "agent.no_space"
-                };
-                (StatusCode::FORBIDDEN, code)
+                (StatusCode::FORBIDDEN, "space.sponsor_removed")
             } else {
                 (StatusCode::NOT_FOUND, "not_found.generic")
             };
@@ -1889,7 +1884,6 @@ async fn assert_hidden_space(server: &Server, tokens: &Value) {
             .await;
             if code == "space.sponsor_removed" {
                 assert!(problem["detail"].as_str().unwrap().contains("Team"));
-                continue;
             }
             if let Some(expected) = &expected {
                 assert_eq!(&problem, expected);
