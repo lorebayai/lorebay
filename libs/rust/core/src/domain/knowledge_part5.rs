@@ -160,7 +160,11 @@ async fn read_part5_rules_and_map(
                 super::short_links::LinkKind::Knowledge,
                 &row.link_token,
             ),
-            name: display_name_or_derived(&row.path, row.display_name.as_deref()),
+            name: display_name_or_derived(
+                &row.path,
+                row.display_name.as_deref(),
+                row.derived_display_name.as_deref(),
+            ),
             path: row.path,
             summary: row.summary,
             content: row.content,
@@ -172,6 +176,7 @@ async fn read_part5_rules_and_map(
         .map(|row| MapEntryInput {
             path: row.path,
             display_name: row.display_name,
+            derived_display_name: row.derived_display_name,
             summary: row.summary,
             rule: row.rule,
         })
@@ -186,6 +191,7 @@ const RULE_AGENT_ENDING: &str = "Follow this Rule. When it conflicts with what a
 struct MapEntryInput {
     path: String,
     display_name: Option<String>,
+    derived_display_name: Option<String>,
     summary: String,
     rule: bool,
 }
@@ -395,7 +401,11 @@ fn render_top_level_items(tree: &BTreeMap<String, TopNode<'_>>) -> Vec<Knowledge
 fn entry_item(entry: &MapEntryInput) -> KnowledgeMapItem {
     KnowledgeMapItem::Entry {
         path: entry.path.clone(),
-        name: display_name_or_derived(&entry.path, entry.display_name.as_deref()),
+        name: display_name_or_derived(
+            &entry.path,
+            entry.display_name.as_deref(),
+            entry.derived_display_name.as_deref(),
+        ),
         summary: entry.summary.clone(),
         rule: entry.rule,
     }
@@ -470,6 +480,7 @@ mod tests {
         MapEntryInput {
             path: path.to_owned(),
             display_name: None,
+            derived_display_name: None,
             summary: summary.to_owned(),
             rule: false,
         }

@@ -552,6 +552,7 @@ const requestKnowledgeProposal = z.object({
   revised_at: time.nullable(),
   outdated: z.boolean().nullable().optional(),
   new_name: z.string().nullable(),
+  proposed_title: z.string(),
   clear_name: z.boolean(),
   new_path: z.string().nullable(),
   new_summary: z.string().nullable(),

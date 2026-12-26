@@ -3,7 +3,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::knowledge::display_name_or_derived;
-use super::knowledge_input::KNOWLEDGE_CONTENT_MAX_CHARACTERS;
+use super::knowledge_input::{KNOWLEDGE_CONTENT_MAX_CHARACTERS, derive_knowledge_title};
 use super::knowledge_rebase::{matching_lines, myers_trace};
 use crate::entity::{
     space_knowledge as entry, space_knowledge_proposal as proposal,
@@ -82,7 +82,7 @@ pub(super) fn proposal_before(
     }
     let old = change_baseline(child, entry, versions);
     Some(KnowledgeProposalBefore {
-        name: display_name_or_derived(old.path, old.display_name),
+        name: display_name_or_derived(old.path, old.display_name, old.derived_display_name),
         path: old.path.to_owned(),
         summary: old.summary.to_owned(),
         rule: old.rule,
@@ -113,7 +113,7 @@ fn create_difference<'a>(
     let body = child.new_content.as_deref().unwrap_or_default();
     let mut rows = vec![format!("Creates {}", escape_marks(new_path))];
     if child.new_display_name.is_some() && !child.clear_display_name {
-        let name = display_name_or_derived(new_path, child.new_display_name.as_deref());
+        let name = display_name_or_derived(new_path, child.new_display_name.as_deref(), None);
         rows.push(format!("Name: {}", escape_marks(&name)));
     }
     if new_rule {
@@ -143,6 +143,7 @@ fn delete_difference<'a>(
 struct ChangeBaseline<'a> {
     path: &'a str,
     display_name: Option<&'a str>,
+    derived_display_name: Option<&'a str>,
     rule: bool,
     summary: &'a str,
     body: &'a str,
@@ -174,6 +175,11 @@ fn change_baseline<'a>(
         } else {
             child.base_display_name.as_deref()
         },
+        derived_display_name: if pending {
+            entry.derived_display_name.as_deref()
+        } else {
+            None
+        },
         rule: if pending {
             entry.rule
         } else {
@@ -200,10 +206,16 @@ fn change_difference<'a>(
     } else {
         child.new_display_name.as_deref().or(old.display_name)
     };
-    let old_name = display_name_or_derived(old.path, old.display_name);
-    let new_name = display_name_or_derived(new_path, new_display_name);
+    let old_name = display_name_or_derived(old.path, old.display_name, old.derived_display_name);
     let new_summary = child.new_summary.as_deref().unwrap_or(old.summary);
     let new_body = child.new_content.as_deref().unwrap_or(old.body);
+    let new_name = new_display_name.map(str::to_owned).unwrap_or_else(|| {
+        if child.status == "pending" {
+            derive_knowledge_title(new_path, Some(new_body))
+        } else {
+            display_name_or_derived(new_path, None, None)
+        }
+    });
     let new_rule = child.new_rule.unwrap_or(old.rule);
     let rule_change = old.rule || new_rule;
 

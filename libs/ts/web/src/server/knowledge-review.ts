@@ -135,7 +135,9 @@ export function namesOf(
     | "base_name_explicit"
     | "new_path"
     | "new_name"
+    | "proposed_title"
     | "clear_name"
+    | "status"
     | "target"
   >,
   baseEntry?: KnowledgeEntry,
@@ -148,7 +150,9 @@ export function namesOf(
     item.clear_name === true ||
     (!item.new_name && proposedPath !== basePath && !item.base_name_explicit);
   const newName =
-    item.new_name ?? (nameFollowsPath ? derivedNameOf(proposedPath) : baseName);
+    (item.status === "pending" ? item.proposed_title : undefined) ||
+    item.new_name ||
+    (nameFollowsPath ? derivedNameOf(proposedPath) : baseName);
   return { basePath, baseName, proposedPath, newName };
 }
 
@@ -313,6 +317,9 @@ function proposalTitle(t: Translate, req: SpaceRequest): string {
     return t("web.knowledge.proposedChanges", { count: req.proposals.length });
   const first = req.proposals[0];
   return (
+    (first?.action === "create" && first.status === "pending"
+      ? first.proposed_title
+      : undefined) ??
     req.target?.title ??
     first?.new_name ??
     first?.base_name ??
