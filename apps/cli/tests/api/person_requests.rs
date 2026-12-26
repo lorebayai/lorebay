@@ -2326,3 +2326,41 @@ async fn request_rationale_creates_changes_and_deletes_as_agent() {
     ];
     run_rationale_step(&server, &env, delete_base, "Retire guide").await;
 }
+
+#[tokio::test]
+async fn shared_channel_request_output_contains_only_notice_and_link() {
+    let (server, space) = knowledge_context().await;
+    let tokens = server.posting_agent("Shared bot").await;
+    let id = find_agent_id(&server, "Shared bot").await;
+    let question = ask_request(
+        &server,
+        &space,
+        &tokens,
+        (
+            "ask",
+            json!({"question":"Which lane?","options":[{"label":"North"}],"why":"Delivery route"}),
+        ),
+    )
+    .await;
+    let env = agent_shell(
+        &server,
+        Some(&tokens),
+        (Some(&id), Some(&space)),
+        "shared-read",
+    )
+    .await;
+    let request_id = question["id"].as_str().unwrap();
+    let notice = format!(
+        "A request is waiting · open in Lorebay: {}/team/{space}/requests/{request_id}\n",
+        server.url
+    );
+    for args in [
+        vec!["request", "list", "--space", &space],
+        vec!["request", "show", request_id, "--space", &space],
+        vec!["request", "show", request_id],
+    ] {
+        let output = run_shell(&server, &env, &args).await;
+        assert_success(&output);
+        assert_eq!(String::from_utf8(output.stdout).unwrap(), notice);
+    }
+}
