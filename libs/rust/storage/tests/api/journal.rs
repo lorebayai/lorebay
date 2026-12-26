@@ -1024,6 +1024,7 @@ async fn assert_lock_check_timeout() -> anyhow::Result<()> {
     tokio::select! {
         _ = stalled.notified() => {},
         result = &mut connecting => bail!("connect finished before the held call: {:?}", result.err()),
+        _ = sleep(Duration::from_secs(60)) => bail!("lock check did not arrive"),
     }
     let error = connecting.await.err().unwrap();
     let expected = "Object Lock check timed out";
