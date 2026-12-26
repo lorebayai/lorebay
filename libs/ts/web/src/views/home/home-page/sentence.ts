@@ -1,3 +1,5 @@
+import type { Translate } from "@lorebay/ui/messages";
+
 type Reading<T> =
   { state: "ready"; value: T } | { state: "loading" | "stale" | "failed" };
 
@@ -9,9 +11,23 @@ type Goal = {
   href?: string;
 };
 
-type Clause =
-  | { kind: "waiting" | "changes" | "goals"; text: string; href?: string }
-  | { kind: "goal"; goal: Goal; status: string; text: string; href?: string };
+export type GoalHealth = "off" | "risk" | "on";
+
+export type SentenceClause =
+  | { kind: "waiting" | "changes"; count: number; href?: string }
+  | { kind: "goals"; status: GoalHealth; count: number; href?: string }
+  | {
+      kind: "goal";
+      goal: Goal;
+      status: GoalHealth;
+      text: string;
+      href?: string;
+    };
+
+export type HomeSentence = {
+  greeting: { kind: "noSpace" } | { kind: "hello"; name: string };
+  clauses: SentenceClause[];
+};
 
 type HomeReading = {
   name: string;
@@ -24,63 +40,32 @@ type HomeReading = {
   links: Partial<Record<"waiting" | "changes" | "goals", string>>;
 };
 
-const numbers = [
-  "zero",
-  "one",
-  "two",
-  "three",
-  "four",
-  "five",
-  "six",
-  "seven",
-  "eight",
-  "nine",
-];
-
-function countWord(count: number) {
-  return numbers[count] ?? String(count);
-}
-
-function shortName(name: string) {
+function shortName(t: Translate, name: string) {
   const limit = 26;
   const characters = Array.from(name);
   if (characters.length <= limit) return name;
   const prefix = characters.slice(0, limit + 1).join("");
   const boundary = prefix.search(/\s+\S*$/u);
-  return boundary > 0 ? `${prefix.slice(0, boundary)}…` : "This goal";
+  return boundary > 0
+    ? `${prefix.slice(0, boundary)}…`
+    : t("web.home.sentence.thisGoal");
 }
 
-export function homeSentence({
-  name,
-  loading,
-  noSpace,
-  attention,
-  goals,
-  links,
-}: HomeReading) {
-  if (noSpace) return { greeting: "You’re in no spaces yet", clauses: [] };
-  const greeting = `Hello, ${name}.`;
-  const clauses: Clause[] = [];
+export function homeSentence(
+  t: Translate,
+  { name, loading, noSpace, attention, goals, links }: HomeReading,
+): HomeSentence {
+  if (noSpace) return { greeting: { kind: "noSpace" }, clauses: [] };
+  const greeting = { kind: "hello" as const, name };
+  const clauses: SentenceClause[] = [];
   if (loading) return { greeting, clauses };
 
   if (attention.count.state === "ready") {
     const count = attention.count.value;
     if (attention.kind === "changes" && count > 0) {
-      clauses.push({
-        kind: "changes",
-        href: links.changes,
-        text: `${String(count)} ${count === 1 ? "change" : "changes"} since you looked`,
-      });
+      clauses.push({ kind: "changes", href: links.changes, count });
     } else if (attention.kind === "waiting") {
-      const amount = countWord(count);
-      clauses.push({
-        kind: "waiting",
-        href: links.waiting,
-        text:
-          count === 0
-            ? "Nothing needs you"
-            : `${amount.charAt(0).toUpperCase()}${amount.slice(1)} ${count === 1 ? "thing needs" : "things need"} you`,
-      });
+      clauses.push({ kind: "waiting", href: links.waiting, count });
     }
   }
 
@@ -89,30 +74,23 @@ export function homeSentence({
     const risk = goals.value.filter(({ state }) => state === "risk");
     const on = goals.value.filter(({ state }) => state === "on");
     const affected = off.length ? off : risk.length ? risk : on;
-    const status = off.length
-      ? "off track"
-      : risk.length
-        ? "at risk"
-        : "on track";
-    if (status !== "on track" || on.length === goals.value.length) {
+    const status: GoalHealth = off.length ? "off" : risk.length ? "risk" : "on";
+    if (status !== "on" || on.length === goals.value.length) {
       const [goal] = affected;
       if (affected.length === 1 && goal) {
-        const name = shortName(goal.name);
         clauses.push({
           kind: "goal",
           goal,
           status,
-          text: name,
+          text: shortName(t, goal.name),
           href: goal.href,
         });
       } else {
         clauses.push({
           kind: "goals",
           href: links.goals,
-          text:
-            status === "on track"
-              ? "your goals are on track"
-              : `${countWord(affected.length)} goals are ${status}`,
+          status,
+          count: affected.length,
         });
       }
     }

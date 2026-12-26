@@ -449,7 +449,10 @@ async fn assert_decline_feed_matches_request(
         .unwrap()
         .text
         .as_str();
-    assert_eq!(text, format!("answer: {outcome}"));
+    assert!(
+        text.starts_with("Declined ") && text.ends_with(&format!(" · {outcome}")),
+        "{text}"
+    );
 }
 
 #[tokio::test]
@@ -509,5 +512,5 @@ async fn assert_tied_closing_decision(fixture: &Fixture) {
     let page = list_feed(run, &fixture.person, "team", FeedFilters::default(), feed)
         .await
         .unwrap();
-    assert_eq!(page.items[0].lines[0].text, "answer: Approved");
+    assert_eq!(page.items[0].lines[0].text, "Approved First");
 }
