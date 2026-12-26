@@ -753,26 +753,6 @@ async fn keyword_keys(fixture: &Fixture, keyword: &str) -> Vec<String> {
     keys
 }
 
-#[tokio::test]
-async fn create_entry_keeps_heading_capitals_in_title() {
-    with_sqlite(async |fixture, _| assert_heading_title(fixture).await).await;
-    with_postgres(assert_heading_title).await;
-}
-
-async fn assert_heading_title(fixture: &Fixture) {
-    fixture.space().await;
-    let entry = create(
-        &fixture.state,
-        &fixture.person,
-        "prices-include-vat",
-        "Prices include tax.",
-        "\n# Prices include VAT\n\nSee the price list.",
-    )
-    .await
-    .unwrap();
-    assert_eq!(entry.name, "Prices include VAT");
-}
-
 pub(super) async fn create(
     state: &LibraryState,
     caller: &Caller,

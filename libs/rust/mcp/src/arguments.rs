@@ -524,20 +524,26 @@ impl Arguments {
             .values
             .get("person_id")
             .map(|value| {
-                let invalid = || {
+                let invalid = |field: &str| {
                     ToolError::validation_field(
-                        "person_id",
+                        field,
                         "invalid",
                         "Send 1 to 100 canonical lowercase hyphenated person UUIDs.",
                     )
                 };
-                let values = value.as_array().ok_or_else(invalid)?;
+                let values = value.as_array().ok_or_else(|| invalid("person_id"))?;
                 if values.is_empty() || values.len() > MAX_PEOPLE_FILTER_IDS {
-                    return Err(invalid());
+                    return Err(invalid("person_id"));
                 }
                 values
                     .iter()
-                    .map(|value| value.as_str().and_then(canonical_uuid).ok_or_else(invalid))
+                    .enumerate()
+                    .map(|(index, value)| {
+                        value
+                            .as_str()
+                            .and_then(canonical_uuid)
+                            .ok_or_else(|| invalid(&format!("person_id[{index}]")))
+                    })
                     .collect::<Result<BTreeSet<_>, _>>()
             })
             .transpose()?;

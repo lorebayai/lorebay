@@ -15,7 +15,6 @@ use super::key::{ItemRef, KeyKind, format_key};
 use super::knowledge::{
     check_version, clean_changes, clean_new_entry, ensure_path_available, insert_entry,
 };
-use super::knowledge_input::heading_title;
 use super::person_request_events::request_event_metadata;
 use super::person_request_input::{PersonRequestStatus, clean_rationale};
 use super::person_request_list::{
@@ -1298,10 +1297,7 @@ async fn proposal_content(
                 transaction,
                 (parent.tenant_id, &space_id.to_string()),
                 &input.path,
-                input
-                    .display_name
-                    .clone()
-                    .or_else(|| heading_title(&input.path, &input.content).map(str::to_owned)),
+                input.display_name.clone(),
                 None,
             )
             .await?;

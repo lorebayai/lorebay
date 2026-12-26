@@ -9,7 +9,8 @@ use super::key::{ItemRef, KeyKind, format_key};
 use super::live::readable_live_tasks;
 use super::people::people_names;
 use super::space_access::{
-    SpaceAccessError, SpaceRole, role_in_space, share_agent_membership, tenant_space,
+    SpaceAccessError, SpaceRole, local_viewer_refusal, role_in_space, share_agent_membership,
+    tenant_space,
 };
 use crate::domain::stored::stored_id;
 use crate::entity::space;
@@ -281,7 +282,9 @@ async fn check_named_party(
             .live_by_id(&task.space_id.to_string())
             .await?
             .ok_or(TaskAccessError::NotFound)?;
-        return Err(SpaceAccessError::ViewerOnly { space: space.name }.into());
+        if let Some(refusal) = local_viewer_refusal(connection, caller, &space).await? {
+            return Err(refusal.into());
+        }
     }
     match check_party(task, caller, role, action) {
         Ok(()) => Ok(()),

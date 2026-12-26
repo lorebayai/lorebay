@@ -3079,22 +3079,21 @@ fn assert_archive_moments(
 }
 
 #[tokio::test]
-async fn task_canceled_by_removal_names_no_canceler() {
-    with_sqlite(async |fixture, _| assert_unattributed_cancellation(fixture).await).await;
-    with_postgres(assert_unattributed_cancellation).await;
+async fn task_canceled_by_space_archive_names_no_canceler() {
+    with_sqlite(async |fixture, _| assert_unattributed_cancellation(fixture).await.unwrap()).await;
+    with_postgres(async |fixture| assert_unattributed_cancellation(fixture).await.unwrap()).await;
 }
 
-async fn assert_unattributed_cancellation(fixture: &Fixture) {
+async fn assert_unattributed_cancellation(fixture: &Fixture) -> anyhow::Result<()> {
     use lorebay_core::TaskState;
 
     fixture.space().await;
     let task = fixture.task("Work in archived space").await;
-    archive_space(&fixture.state, &fixture.person, SPACE, true)
-        .await
-        .unwrap();
+    archive_space(&fixture.state, &fixture.person, SPACE, true).await?;
     let task = fixture.read(&task).await.task;
     assert_eq!(task.state, TaskState::Canceled);
     assert_eq!(task.state_changed_by, None);
+    Ok(())
 }
 
 async fn check_archived_listing(fixture: &Fixture) -> anyhow::Result<()> {

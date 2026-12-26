@@ -1,5 +1,6 @@
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
+use uuid::Uuid;
 
 use crate::helpers::{
     ACCEPT_TYPES, NEWEST_VERSION, Server, VERSION_HEADER, assert_problem, authorize_for,
@@ -27,6 +28,34 @@ async fn ask_question_names_wrong_option() {
             "field":"options[1].label", "code":"required", "detail":"`options[1].label` is required."
         }])
     );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn ask_question_names_blank_option() {
+    let (server, _, agent) = setup().await;
+    let error = call_error(
+        &server,
+        &agent,
+        "ask_question",
+        json!({"question":"When?", "options":[{"label":"Today"}, {"label":"<!-- no label -->"}]}),
+    )
+    .await;
+    assert_eq!(error["errors"][0]["field"], "options[1].label");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn list_people_names_invalid_person_id_item() {
+    let (server, _, agent) = setup().await;
+    let error = call_error(
+        &server,
+        &agent,
+        "list_people",
+        json!({"person_id":[Uuid::now_v7(), "not-a-uuid"]}),
+    )
+    .await;
+    assert_eq!(error["errors"][0]["field"], "person_id[1]");
     server.stop().await;
 }
 

@@ -31,7 +31,8 @@ use crate::domain::request_relays::{
 };
 use crate::domain::short_links::request_short_link;
 use crate::domain::space_access::{
-    AuthorizedSpace, READ_ROLES, SpaceRole, check_space, check_space_membership, tenant_space,
+    AuthorizedSpace, READ_ROLES, SpaceRole, check_space, check_space_membership,
+    local_viewer_refusal, tenant_space,
 };
 use crate::domain::space_state::{SpaceEntry, open_space};
 use crate::domain::stored::{require_stored_id, stored_id, stored_time};
@@ -423,9 +424,10 @@ async fn require_decider(
 ) -> Result<(), SpaceAccessError> {
     if Some(row.owner_person_id) == stored_id(caller.person_id()) {
         if caller.is_agent() && authorized.role == SpaceRole::Viewer {
-            return Err(SpaceAccessError::ViewerOnly {
-                space: authorized.space.name.clone(),
-            });
+            let refusal = local_viewer_refusal(handle.transaction(), caller, &authorized.space)
+                .await?
+                .unwrap_or(SpaceAccessError::PermissionRequired);
+            return Err(refusal);
         }
         return Ok(());
     }

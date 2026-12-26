@@ -27,7 +27,7 @@ use crate::domain::notification_reads::format_month_day;
 use crate::domain::people::people_names;
 use crate::domain::request_arrivals::NewArrival;
 use crate::domain::space_access::{
-    AuthorizedSpace, READ_ROLES, WRITE_ROLES, check_space_membership,
+    AuthorizedSpace, READ_ROLES, WRITE_ROLES, check_space_membership, local_viewer_refusal,
 };
 use crate::domain::stored::{require_stored_id, stored_id, stored_time};
 use crate::domain::task_input::{TASK_REASON_MAX_CHARACTERS, validate_one_line};
@@ -470,13 +470,10 @@ pub(super) async fn enter(
         .ok_or(GoalError::NotFound)?;
     require_agent(caller, operation, &row)?;
     if !WRITE_ROLES.contains(&authorized.role) {
-        if caller.is_agent() && authorized.role == SpaceRole::Viewer {
-            return Err(SpaceAccessError::ViewerOnly {
-                space: authorized.space.name,
-            }
-            .into());
-        }
-        return Err(SpaceAccessError::PermissionRequired.into());
+        let refusal = local_viewer_refusal(write.transaction(), caller, &authorized.space)
+            .await?
+            .unwrap_or(SpaceAccessError::PermissionRequired);
+        return Err(refusal.into());
     }
     authorized.space = open_space(
         write,
