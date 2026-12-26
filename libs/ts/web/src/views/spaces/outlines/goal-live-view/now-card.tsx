@@ -1,5 +1,7 @@
 "use client";
 
+import { outlineWords } from "../outline-words";
+import { useTranslations } from "#translator";
 import {
   NowChapterCard,
   TaskRow,
@@ -38,6 +40,7 @@ export function StoryTask({
   canvas?: NowCanvasLayout;
   onSuggest?: OpenGoalSuggest;
 }) {
+  const t = useTranslations();
   const other = view.scene.otherAsks?.find((ask) => about(ask, thing));
   const actor = useActor(other?.waitsOn ?? "");
   const approver =
@@ -47,7 +50,9 @@ export function StoryTask({
   const requestId = linked?.id ?? thing.requestId;
   const held = view.heldFor(requestId);
   const receipt = requestId ? view.receiptFor(requestId) : undefined;
-  const figure = held ? held.answer.answer + " · Pending" : receipt?.answer;
+  const figure = held
+    ? t("web.goalOutlines.request.pending", { answer: held.answer.answer })
+    : receipt?.answer;
   const row = (
     <TaskRow
       thing={thing}
@@ -99,6 +104,7 @@ export function NowCard({
   canvas?: NowCanvasLayout;
   onSuggest?: OpenGoalSuggest;
 }) {
+  const t = useTranslations();
   const things = chapter.things.filter((item) =>
     ["working", "waiting", "stopped"].includes(item.kind),
   );
@@ -141,7 +147,9 @@ export function NowCard({
     const other = Boolean(otherAsk && !ownAsk);
     const title =
       view.scene.requestNotice ??
-      (other ? "Waiting on someone else" : "Waiting on you");
+      (other
+        ? t("web.goalOutlines.now.waitingOnOther")
+        : outlineWords.waitingOnYou(t));
     const group = ownerGroups.get(title);
     if (group) group.push(thing);
     else ownerGroups.set(title, [thing]);
@@ -163,10 +171,15 @@ export function NowCard({
     rows: rows.map(row),
   }));
   if (answered.length)
-    groups.push({ title: "Answered", rows: answered.map(row) });
+    groups.push({
+      title: t("web.goalOutlines.request.answered"),
+      rows: answered.map(row),
+    });
   if (working.length)
     groups.push({
-      title: view.scene.requestNotice ? "Last work" : "Under way",
+      title: view.scene.requestNotice
+        ? t("web.goalOutlines.now.lastWork")
+        : t("web.goalOutlines.now.underWay"),
       rows: working.map(row),
     });
   return (
@@ -190,7 +203,9 @@ export function NowCard({
           : undefined
       }
     >
-      {view.standing && <p>{chapter.spend ?? "Spend not reported"}</p>}
+      {view.standing && (
+        <p>{chapter.spend ?? t("web.goalOutlines.history.spendMissing")}</p>
+      )}
     </NowChapterCard>
   );
 }

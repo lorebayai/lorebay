@@ -4,10 +4,6 @@ import type {
 } from "../views/spaces/outlines/goal-live-view/records";
 import type { GoalLiveViewProps } from "../views/spaces/outlines/goal-live-view/view-model";
 
-function tally(label: string, count: number) {
-  return `${String(count)} ${label}${count === 1 ? "" : "s"}`;
-}
-
 function chapterChanges(
   chapter: Chapter,
   seen: Chapter | undefined,
@@ -132,25 +128,23 @@ export function goalCatchUp(
   const latest =
     newUpdate?.updates.at(-1) ??
     previouslySeenUpdate?.events?.findLast(({ kind }) => kind === "update");
-  const counts = [
-    tally("update", total.updates),
-    tally("plan revision", total.plan),
-    ...(!recent || total.checks ? [tally("check change", total.checks)] : []),
-    tally("result", total.results),
-    recent ? tally("failure", total.failed) : `${String(total.failed)} failed`,
-    ...(total.answered ? [tally("answer", total.answered)] : []),
-    ...(total.decisions ? [tally("decision", total.decisions)] : []),
-    ...(recent && newRequests.length
-      ? [tally("new request", newRequests.length)]
-      : []),
-  ];
 
   return {
     lastSeenAt: {
       label: noUpdateSinceLook ? "Nov 25" : "Nov 20",
       dateTime: noUpdateSinceLook ? "2026-11-25" : "2026-11-20",
       age: noUpdateSinceLook ? "2 min ago" : "5 d ago",
-      counts: counts.join(" · "),
+      counts: {
+        updates: total.updates,
+        plan: total.plan,
+        results: total.results,
+        checks: !recent || total.checks ? total.checks : undefined,
+        failed: recent ? undefined : total.failed,
+        failures: recent ? total.failed : undefined,
+        answered: total.answered,
+        decisions: total.decisions,
+        requests: recent ? newRequests.length : undefined,
+      },
       allSeen: marked && !changed.length && !newRequests.length,
     },
     latestUpdate:
@@ -175,23 +169,18 @@ export function goalCatchUp(
         answered,
       }) => ({
         id: chapter.id,
-        facts: [
-          { name: "Checks", value: tally("check flip", checks) },
-          { name: "Plan", value: tally("revision", plan) },
-          {
-            name: "Tasks",
-            value: `${String(ended)} ended · ${String(failed)} failed`,
-          },
-          {
-            name: "Results",
-            value: `${String(results)} delivered · ${String(returned)} returned`,
-          },
-          { name: "Questions", value: `${String(answered)} answered` },
-          {
-            name: "Spend",
-            value: `${chapter.spend ?? "No spend recorded"} · 0 budget crossings`,
-          },
-        ],
+        facts: {
+          kind: "changed",
+          checks,
+          plan,
+          ended,
+          failed,
+          results,
+          returned,
+          answered,
+          spend: chapter.spend,
+          budgetCrossings: 0,
+        },
       }),
     ),
     exceptions: !latest
@@ -199,19 +188,26 @@ export function goalCatchUp(
       : [
           ...scene.checks.flatMap(({ id, name, state }) =>
             state === "failed"
-              ? [{ id: `check:${id}`, text: `${name} · Failed check` }]
+              ? [
+                  {
+                    id: `check:${id}`,
+                    text: name,
+                    kind: "failedCheck" as const,
+                  },
+                ]
               : [],
           ),
           ...(current?.things ?? []).flatMap(({ id, title, kind, outside }) => {
-            const label = outside
-              ? "Outside the plan"
-              : kind === "stopped"
-                ? "Failed"
-                : kind === "waiting"
-                  ? "Waiting"
-                  : undefined;
-            return label
-              ? [{ id: `task:${id}`, text: `${title} · ${label}` }]
+            const outcome: "outside" | "failed" | "waiting" | undefined =
+              outside
+                ? "outside"
+                : kind === "stopped"
+                  ? "failed"
+                  : kind === "waiting"
+                    ? "waiting"
+                    : undefined;
+            return outcome
+              ? [{ id: `task:${id}`, text: title, kind: outcome }]
               : [];
           }),
         ],

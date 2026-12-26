@@ -1,5 +1,9 @@
 "use client";
 
+import { useFormats } from "@lorebay/ui/format";
+import { outlineWords } from "../outline-words";
+import { isolateText } from "../task-live-view/model";
+import { useTranslations } from "#translator";
 import { RecordList } from "@lorebay/ui/goal-live-road";
 import { Button } from "@lorebay/ui/button";
 import { Link } from "@lorebay/ui/link";
@@ -82,11 +86,12 @@ function Related({
   links?: readonly string[];
   open: PanelSelection;
 }) {
+  const t = useTranslations();
   const records = relatedWork(view, links);
   if (!records.length) return null;
   return (
     <section className={css.group}>
-      <h3>Related work</h3>
+      <h3>{t("web.goalOutlines.record.relatedWork")}</h3>
       <RecordList>
         {records.map((item) => (
           <Row
@@ -138,6 +143,8 @@ export function SuggestionEditor({
   who: string;
   open: PanelSelection;
 }) {
+  const formats = useFormats();
+  const t = useTranslations();
   const [writing, setWriting] = useState<
     { kind: "suggest" } | { kind: "correct"; key: string } | null
   >(view.initialSuggestion ? { kind: "suggest" } : null);
@@ -165,7 +172,9 @@ export function SuggestionEditor({
         ));
   const omittedReadBack = receipt?.stage === "addressed" && !receipt.readBack;
   const recipient = useActor(who);
-  const missingRestatement = `${recipient.name} didn't restate it first`;
+  const missingRestatement = t("web.goalOutlines.record.missingRestatement", {
+    name: recipient.name,
+  });
   const author = useActor(suggestion?.author ?? "");
   const key = correctionKey(suggestion, who);
   const reply = suggestion?.reply;
@@ -190,14 +199,21 @@ export function SuggestionEditor({
     <>
       {suggestion && receipt && (
         <div className={css.suggestionReceipt}>
-          {outdated && <p className={css.context}>Outdated</p>}
+          {outdated && (
+            <p className={css.context}>
+              {t("web.goalOutlines.record.outdated")}
+            </p>
+          )}
           {receipt.stage === "addressed" && !resultHref ? (
             <div>
               <p>
                 <PersonLine name={author.name} /> · <q>{suggestion.text}</q>
               </p>
               <p>
-                Addressed · {receipt.time.label} · {receipt.result.label}
+                {t("web.goalOutlines.record.addressed", {
+                  time: receipt.time.label,
+                  result: receipt.result.label,
+                })}
               </p>
               {receipt.note && <p dir="auto">{receipt.note}</p>}
             </div>
@@ -215,7 +231,10 @@ export function SuggestionEditor({
                 harness: recipient.harness,
               }}
               suggestion={suggestion.text}
-              anchor={`${anchor} · Revision ${String(suggestion.revision)}`}
+              anchor={t("web.goalOutlines.record.anchorRevision", {
+                anchor: isolateText(anchor),
+                revision: suggestion.revision,
+              })}
               variant="trail"
               expectsReadBack={!omittedReadBack}
               receipt={
@@ -223,13 +242,14 @@ export function SuggestionEditor({
                   ? {
                       ...receipt,
                       result: { ...receipt.result, href: resultHref },
-                      note:
-                        omittedReadBack &&
-                        !receipt.note?.includes(missingRestatement)
-                          ? [missingRestatement, receipt.note]
-                              .filter(Boolean)
-                              .join(" · ")
-                          : receipt.note,
+                      note: omittedReadBack
+                        ? receipt.note
+                          ? t("web.goalOutlines.record.readBackNote", {
+                              missing: missingRestatement,
+                              note: receipt.note,
+                            })
+                          : missingRestatement
+                        : receipt.note,
                     }
                   : receipt.stage === "read-back"
                     ? { ...receipt, corrected: Boolean(reply) }
@@ -260,7 +280,8 @@ export function SuggestionEditor({
           )}
           {reply && (
             <p className={css.paragraph}>
-              <strong>Reply suggestion</strong> <q>{reply}</q>
+              <strong>{t("web.goalOutlines.record.reply")}</strong>{" "}
+              <q>{reply}</q>
             </p>
           )}
         </div>
@@ -288,8 +309,11 @@ export function SuggestionEditor({
             }}
           >
             <label>
-              Suggest to {who} · {anchor} revision{" "}
-              {revision}
+              {t("web.goalOutlines.record.suggestOn", {
+                agent: isolateText(who),
+                anchor: isolateText(anchor),
+                revision,
+              })}
               <Textarea
                 size="lg"
                 required
@@ -309,12 +333,11 @@ export function SuggestionEditor({
             </label>
             {rejected && (
               <p id={refusal} className={css.refusal} role="alert">
-                Suggestions hold up to 2,000 characters. Put longer text in a
-                Knowledge entry and link it.
+                {outlineWords.tooLong(t, { limit: formats.number(2_000) })}
               </p>
             )}
             <Button type="submit" size="page-action" variant="primary">
-              Send suggestion
+              {t("web.goalOutlines.record.send")}
             </Button>
             <Button
               type="button"
@@ -322,7 +345,7 @@ export function SuggestionEditor({
               variant="ghost"
               onClick={closeEditor}
             >
-              Cancel
+              {t("web.goalOutlines.record.cancel")}
             </Button>
           </form>
         ) : (
@@ -332,7 +355,9 @@ export function SuggestionEditor({
               setWriting({ kind: "suggest" });
             }}
           >
-            {suggestion ? "Suggest again" : `Suggest to ${who}`}
+            {suggestion
+              ? t("web.goalOutlines.record.suggestAgain")
+              : outlineWords.suggestTo(t, { agent: isolateText(who) })}
           </Button>
         ))}
     </>
@@ -348,6 +373,7 @@ export function CheckDetails({
   view: LiveView;
   open: PanelSelection;
 }) {
+  const t = useTranslations();
   const records = allThings(view.scene).filter(
     (thing) => thing.check === check.id,
   );
@@ -364,15 +390,27 @@ export function CheckDetails({
         <Pip state={check.state} size={20} /> {check.words}
       </p>
       {check.claimedBy && (
-        <PersonLine name={check.claimedBy}> reports a pass</PersonLine>
+        <PersonLine
+          name={check.claimedBy}
+          words={(person) =>
+            t.rich("web.goalOutlines.record.reportsPass", {
+              person: () => person,
+            })
+          }
+        />
       )}
       {check.decidedBy && (
-        <PersonLine name={check.decidedBy}> decides</PersonLine>
+        <PersonLine
+          name={check.decidedBy}
+          words={(person) =>
+            t.rich("web.goalOutlines.record.decides", { person: () => person })
+          }
+        />
       )}
       {check.reset && <p className={css.paragraph}>{check.reset}</p>}
       {check.evidence && (
         <section className={css.group}>
-          <h3>Evidence</h3>
+          <h3>{outlineWords.evidence(t)}</h3>
           <p className={css.paragraph}>
             <Link
               href={check.evidence.href}
@@ -392,7 +430,7 @@ export function CheckDetails({
         key={check.id}
         view={view}
         id={check.id}
-        anchor="Plan"
+        anchor={t("web.goalOutlines.plan.title")}
         revision={view.scene.plan?.number ?? 1}
         who={view.scene.agent}
         open={open}
@@ -412,12 +450,17 @@ export function RecordBody({
   open: PanelSelection;
   summary?: boolean;
 }) {
+  const t = useTranslations();
   const check = checkOf(view.scene, thing.check);
   return (
     <div className={css.records}>
       {summary && <p className={css.paragraph}>{thing.line}</p>}
       {thing.supersededBy && (
-        <p className={css.paragraph}>Superseded by {thing.supersededBy}</p>
+        <p className={css.paragraph}>
+          {t("web.goalOutlines.record.superseded", {
+            record: thing.supersededBy,
+          })}
+        </p>
       )}
       {thing.quote && (
         <p className={css.paragraph}>
@@ -426,14 +469,23 @@ export function RecordBody({
       )}
       {thing.evidence && <p className={css.paragraph}>{thing.evidence}</p>}
       {thing.usedBy && (
-        <PersonLine name={thing.usedBy}> used this result</PersonLine>
+        <PersonLine
+          name={thing.usedBy}
+          words={(person) =>
+            t.rich("web.goalOutlines.record.usedResult", {
+              person: () => person,
+            })
+          }
+        />
       )}
       {thing.files && <FileRecords files={thing.files} />}
       {check && (
         <RecordList>
           <Row
             title={check.name}
-            line={"Current check · " + check.words}
+            line={t("web.goalOutlines.record.currentCheck", {
+              check: check.words,
+            })}
             mark={<Pip state={check.state} size={20} />}
             onClick={() => {
               open({ kind: "check", id: check.id });
@@ -455,6 +507,8 @@ export function StepBody({
   view: LiveView;
   open: PanelSelection;
 }) {
+  const formats = useFormats();
+  const t = useTranslations();
   const verified = view.scene.checks.find(({ key }) => key === step.verifies);
   const check = verified ?? checkOf(view.scene, step.check);
   const blockedBy = step.blockedBy?.flatMap((reference) => {
@@ -465,27 +519,47 @@ export function StepBody({
     <div className={css.records}>
       <p className={css.paragraph}>{step.line}</p>
       {Boolean(blockedBy?.length) && (
-        <p className={css.paragraph}>Waits for {blockedBy?.join(", ")}</p>
+        <p className={css.paragraph}>
+          {t("web.goalOutlines.record.waitsFor", {
+            tasks: formats.list(blockedBy ?? [], "comma"),
+          })}
+        </p>
       )}
       {step.needs && (
-        <PersonLine name={step.needs}> needed for this step</PersonLine>
+        <PersonLine
+          name={step.needs}
+          words={(person) =>
+            t.rich("web.goalOutlines.record.neededForStep", {
+              person: () => person,
+            })
+          }
+        />
       )}
       {step.proposed && (
         <div className={css.target}>
-          <strong>Proposed repair</strong>
+          <strong>{t("web.goalOutlines.record.repair")}</strong>
           {step.repairDescription ? (
             <p className={css.paragraph}>{step.repairDescription}</p>
           ) : step.repairOf ? (
-            <p className={css.paragraph}>Replaces {step.repairOf}.</p>
+            <p className={css.paragraph}>
+              {t("web.goalOutlines.record.replaces", { step: step.repairOf })}
+            </p>
           ) : null}
           {step.decider && (
-            <PersonLine name={step.decider}> decides</PersonLine>
+            <PersonLine
+              name={step.decider}
+              words={(person) =>
+                t.rich("web.goalOutlines.record.decides", {
+                  person: () => person,
+                })
+              }
+            />
           )}
         </div>
       )}
       {check && (
         <section className={css.group}>
-          {verified && <h3>Verifies</h3>}
+          {verified && <h3>{t("web.goalOutlines.record.verifies")}</h3>}
           <RecordList>
             <Row
               title={check.name}

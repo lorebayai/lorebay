@@ -1,5 +1,8 @@
 "use client";
 
+import { outlineWords } from "../outline-words";
+import { isolateText } from "../task-live-view/model";
+import { useTranslations } from "#translator";
 import type { OverlayLifecycle } from "../../../../shell/overlay-presence";
 import { RecordList } from "@lorebay/ui/goal-live-road";
 import { CopyButton } from "@lorebay/ui/copy-button";
@@ -17,7 +20,8 @@ import {
   StepBody,
   SuggestionEditor,
 } from "./record-panel";
-import { checkOf, count, findThing } from "./records";
+import { checkOf, findThing } from "./records";
+import { requestAction } from "./request-bar";
 import { PersonLine, RequestPanel } from "./request-panel";
 import { TaskLinks } from "./task-panel";
 import { WaitingRequestRow, Work } from "./work-panel";
@@ -34,6 +38,7 @@ function StandingSheetBody({
   title: string;
   children: ReactNode;
 }) {
+  const t = useTranslations();
   const body = useRef<HTMLElement>(null);
   const previous = useRef(addressKey);
   useLayoutEffect(() => {
@@ -43,7 +48,13 @@ function StandingSheetBody({
     }
   }, [addressKey]);
   return (
-    <section ref={body} tabIndex={-1} aria-label={`${title} details`}>
+    <section
+      ref={body}
+      tabIndex={-1}
+      aria-label={t("web.goalOutlines.panel.details", {
+        title: isolateText(title),
+      })}
+    >
       {children}
     </section>
   );
@@ -66,13 +77,14 @@ export function Opened({
   returnFocus: () => HTMLElement | null;
   lifecycle?: OverlayLifecycle;
 }) {
+  const t = useTranslations();
   const stopPrompt = useRef<HTMLQuoteElement>(null);
   const openAsk = target.kind === "request" ? view.openRequest : undefined;
   const request = openAsk?.request;
   const { scene } = view;
   const backToLive = view.standing && (
     <Button size="page-action" variant="secondary" onClick={close}>
-      Back to live view
+      {t("web.goalOutlines.panel.backToLive")}
     </Button>
   );
   const actorByName = useActorDirectory();
@@ -132,10 +144,14 @@ export function Opened({
   }
 
   if (target.kind === "plan")
-    return frame("Plan", scene.goal, <PlanRecords view={view} open={open} />);
+    return frame(
+      t("web.goalOutlines.plan.title"),
+      scene.goal,
+      <PlanRecords view={view} open={open} />,
+    );
   if (target.kind === "history")
     return frame(
-      "History",
+      outlineWords.historyTitle(t),
       view.standing ? undefined : scene.goal,
       <History
         view={view}
@@ -146,14 +162,14 @@ export function Opened({
     );
   if (target.kind === "work")
     return frame(
-      "Work",
+      t("web.goalOutlines.work.title"),
       scene.goal,
       <Work view={view} open={open} onSuggest={onSuggest} />,
     );
   if (target.kind === "checks")
     return frame(
-      "Finish",
-      scene.ended ?? `Due ${scene.due}`,
+      t("web.goalOutlines.panel.finish"),
+      scene.ended ?? t("web.goalOutlines.panel.due", { date: scene.due }),
       <CheckRows view={view} open={open} />,
     );
   if (target.kind === "stop") {
@@ -165,25 +181,33 @@ export function Opened({
       "claude-code": "Claude Code",
       chatgpt: "ChatGPT",
     };
-    const tool = tools[pursuer.harness ?? ""] ?? "the agent’s tool";
-    const prompt = `Stop work on ${scene.goal} after your current action. Report what is finished and what remains.`;
+    const tool =
+      tools[pursuer.harness ?? ""] ?? t("web.goalOutlines.panel.agentTool");
+    const prompt = t("web.goalOutlines.panel.stopPrompt", { goal: scene.goal });
     return frame(
-      `How to stop ${scene.agent}`,
+      t("web.goalOutlines.panel.stop", { agent: isolateText(scene.agent) }),
       <PersonLine name={scene.sponsor} />,
       <>
         <p className={css.paragraph}>
-          Each agent’s own tool enforces its limits.
+          {t("web.goalOutlines.panel.toolLimits")}
         </p>
         {own ? (
           <>
             <p className={css.paragraph}>
-              Stopping happens in {scene.agent}’s own chat, in {tool}.
+              {t("web.goalOutlines.panel.stopOwn", {
+                agent: scene.agent,
+                tool,
+              })}
             </p>
             <blockquote ref={stopPrompt}>{prompt}</blockquote>
           </>
         ) : (
           <p className={css.paragraph}>
-            {scene.sponsor} stops {scene.agent} in its own chat, in {tool}.
+            {t("web.goalOutlines.panel.stopBySponsor", {
+              sponsor: scene.sponsor,
+              agent: scene.agent,
+              tool,
+            })}
           </p>
         )}
       </>,
@@ -192,7 +216,7 @@ export function Opened({
           <CopyButton
             size="page-action"
             text={prompt}
-            label="Copy stop prompt"
+            label={t("web.goalOutlines.panel.copyStop")}
             selectionRef={stopPrompt}
           />
         ) : (
@@ -203,7 +227,9 @@ export function Opened({
                 if (scene.stopHref) view.navigate(scene.stopHref);
               }}
             >
-              Ask {scene.sponsor} to stop
+              {t("web.goalOutlines.panel.askToStop", {
+                sponsor: scene.sponsor,
+              })}
             </Button>
           )
         )),
@@ -216,13 +242,15 @@ export function Opened({
     if (!chapter) return null;
     if (target.kind === "notes")
       return frame(
-        count(chapter.notes, "note"),
+        outlineWords.notes(t, { count: chapter.notes }),
         chapter.name,
         <Notes chapter={chapter} view={view} />,
       );
     if (view.standing)
       return frame(
-        chapter.dates.split(" · ", 1)[0] ?? chapter.dates,
+        chapter.periodNumber === undefined
+          ? chapter.dates
+          : t("web.goalOutlines.period.week", { number: chapter.periodNumber }),
         chapter.dates,
         <ChapterRecords
           chapter={chapter}
@@ -236,7 +264,9 @@ export function Opened({
     const who = chapter.by ?? scene.agent;
     return frame(
       chapter.name,
-      <PersonLine name={who}>{` · ${chapter.dates}`}</PersonLine>,
+      <PersonLine name={who}>
+        {t("web.goalOutlines.chapter.dateSuffix", { date: chapter.dates })}
+      </PersonLine>,
       <ChapterRecords
         chapter={chapter}
         view={view}
@@ -251,7 +281,7 @@ export function Opened({
     return check
       ? frame(
           check.name,
-          "Finish check",
+          t("web.goalOutlines.panel.finishCheck"),
           <CheckDetails check={check} view={view} open={open} />,
         )
       : null;
@@ -261,14 +291,10 @@ export function Opened({
     return step
       ? frame(
           step.title,
-          [
-            step.proposed ? "Proposed" : "Next in the plan",
-            step.revision && step.revision > 1
-              ? `revision ${String(step.revision)}`
-              : undefined,
-          ]
-            .filter(Boolean)
-            .join(" · "),
+          t("web.goalOutlines.plan.stepStatus", {
+            state: step.proposed ? "proposed" : "next",
+            revision: step.revision ?? 1,
+          }),
           <StepBody step={step} view={view} open={open} />,
         )
       : null;
@@ -278,9 +304,12 @@ export function Opened({
   if (!thing) return null;
   const context = thing.who ? (
     <PersonLine name={thing.who}>
-      {thing.date && ` · ${thing.date}`}
+      {thing.date &&
+        t("web.goalOutlines.chapter.dateSuffix", { date: thing.date })}
       {target.kind === "task" && thing.revision && thing.revision > 1
-        ? ` · revision ${String(thing.revision)}`
+        ? t("web.goalOutlines.chapter.revisionSuffix", {
+            revision: thing.revision,
+          })
         : undefined}
     </PersonLine>
   ) : undefined;
@@ -323,7 +352,7 @@ export function Opened({
             open({ kind: "request", id: ask.id });
           }}
         >
-          {ask.act}
+          {requestAction(t, ask.act)}
         </Button>
       )}
       <TaskLinks thing={thing} view={view} open={open} />

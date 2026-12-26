@@ -1,12 +1,6 @@
 import { world } from "@lorebay/ui/story-data";
 import type { Request } from "../views/spaces/requests/request";
 
-function requestChatHint(asker: string, chat?: "asking-agent" | "own-agent") {
-  if (chat === "asking-agent") return `or reply to ${asker} in your chat`;
-  if (chat === "own-agent") return "or in your own agent's chat";
-  return undefined;
-}
-
 export type RequestChatConnection = {
   name: string;
   sponsor: string;
@@ -17,7 +11,7 @@ export function sampleRequestConnections(space: string) {
   return world.agents.filter((agent) => agent.space === space);
 }
 
-export function sampleRequestChatHint({
+export function sampleRequestChat({
   request,
   recipient,
   reader,
@@ -40,7 +34,7 @@ export function sampleRequestChatHint({
   connections: readonly RequestChatConnection[];
   stepsUp?: boolean;
   authoringAgents?: readonly string[];
-}) {
+}): "asking-agent" | "own-agent" | undefined {
   if (
     recipient !== reader ||
     stepsUp ||
@@ -64,12 +58,16 @@ export function sampleRequestChatHint({
       (!restricted ||
         (agent.name !== asker && !authoringAgents.includes(agent.name))),
   );
-  return requestChatHint(
-    asker,
-    chats.some(({ name }) => name === asker)
-      ? "asking-agent"
-      : chats.length > 0
-        ? "own-agent"
-        : undefined,
-  );
+  if (chats.some(({ name }) => name === asker)) return "asking-agent";
+  return chats.length > 0 ? "own-agent" : undefined;
+}
+
+export function sampleRequestChatHint(
+  options: Parameters<typeof sampleRequestChat>[0],
+) {
+  const chat = sampleRequestChat(options);
+  if (chat === "asking-agent")
+    return `or reply to ${options.request.asker} in your chat`;
+  if (chat === "own-agent") return "or in your own agent's chat";
+  return undefined;
 }

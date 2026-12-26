@@ -29,7 +29,7 @@ export const OutlineChapterMenuPhone: Story = {
   async play({ canvasElement }) {
     const page = within(canvasElement.ownerDocument.body);
     const trigger = await page.findByRole("button", {
-      name: "Actions for Checking launch copy against the plan sheet",
+      name: "Actions for \u2068Checking launch copy against the plan sheet\u2069",
     });
     await expect(trigger.getBoundingClientRect().height).toBeGreaterThanOrEqual(
       44,
@@ -63,7 +63,7 @@ export const OutlineObjectMenuPhone: Story = {
   async play({ canvasElement }) {
     const page = within(canvasElement.ownerDocument.body);
     const trigger = await page.findByRole("button", {
-      name: "Actions for Help center page",
+      name: "Actions for \u2068Help center page\u2069",
     });
     await expect(trigger.getBoundingClientRect().height).toBeGreaterThanOrEqual(
       44,
@@ -82,7 +82,7 @@ export const OutlineObjectMenuPhone: Story = {
       sheet.getByRole("button", { name: "Open task" }),
     ).toBeVisible();
     await expect(
-      sheet.getByRole("button", { name: "Suggest to Harbor" }),
+      sheet.getByRole("button", { name: "Suggest to \u2068Harbor\u2069" }),
     ).toBeVisible();
   },
 };
@@ -94,14 +94,14 @@ export const OutlineWaitingTaskMenuPhone: Story = {
   async play({ canvasElement }) {
     const page = within(canvasElement.ownerDocument.body);
     const trigger = await page.findByRole("button", {
-      name: "Actions for Launch card print",
+      name: "Actions for \u2068Launch card print\u2069",
     });
     await userEvent.click(trigger);
     const sheet = within(
       await page.findByRole("dialog", { name: "Launch card print" }),
     );
     await expect(
-      sheet.getByRole("button", { name: "Suggest to Tide" }),
+      sheet.getByRole("button", { name: "Suggest to \u2068Tide\u2069" }),
     ).toBeVisible();
     const openDetails = sheet.getByRole("button", { name: "Open details" });
     await expect(

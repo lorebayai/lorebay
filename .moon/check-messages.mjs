@@ -41,6 +41,7 @@ const owners = [
     "spaceManage",
   ],
   [/^views\/spaces\/spaces\/space-overview\/(?!model\.)/, "spaceOverview"],
+  [/^views\/spaces\/outlines\/goal-live-view\//, "goalOutlines"],
   [/^views\/spaces\/([a-z]+)\//],
   [/^(views\/spaces\/|widgets\.|next\/layouts\/space)/, "spaces"],
   [/^core-roles\./, "people"],

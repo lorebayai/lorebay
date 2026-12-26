@@ -472,6 +472,7 @@ export function DecisionActions({
   stacked,
   presentation,
   decide,
+  onConfirmGoal,
   navigation,
   isDecisionAllowed = () => true,
   editorKeys,
@@ -486,6 +487,7 @@ export function DecisionActions({
   stacked?: boolean;
   presentation?: "record" | "compact-record" | "proposal";
   decide: (...details: Parameters<Decide>) => void;
+  onConfirmGoal?: () => void;
   navigation: RouteNavigation;
   isDecisionAllowed?: (verb: string) => boolean;
   editorKeys?: Readonly<Record<string, string>>;
@@ -724,7 +726,9 @@ export function DecisionActions({
           size={size}
           density={density}
           onClick={(event) => {
-            decide(verb, answer, event.detail > 0);
+            if (request.goalAction === "confirm" && onConfirmGoal)
+              onConfirmGoal();
+            else decide(verb, answer, event.detail > 0);
           }}
         >
           {yes}

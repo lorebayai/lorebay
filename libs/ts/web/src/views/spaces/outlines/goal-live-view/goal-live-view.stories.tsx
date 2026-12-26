@@ -34,16 +34,10 @@ function catchUpBrief(state: string, step: number, phone = false): Story {
       : undefined,
     async play({ canvasElement }) {
       const page = within(canvasElement.ownerDocument.body);
-      await userEvent.click(
-        await page.findByRole("button", { name: "Step through" }),
-      );
+      await userEvent.click(await page.findByTestId("catch-up-start"));
       for (let index = 0; index < step; index++) {
-        const brief = within(
-          await page.findByRole("dialog", { name: /^Catching up/u }),
-        );
-        await userEvent.click(
-          await brief.findByRole("button", { name: "Next" }),
-        );
+        const tour = within(await page.findByTestId("catch-up-tour"));
+        await userEvent.click(await tour.findByTestId("catch-up-next"));
       }
     },
   };

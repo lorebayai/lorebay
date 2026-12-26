@@ -1,5 +1,9 @@
 "use client";
 
+import { outlineWords } from "../outline-words";
+import { useFormats, type Formats } from "@lorebay/ui/format";
+import type { Translate } from "@lorebay/ui/messages";
+import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import {
   Dialog,
@@ -26,6 +30,74 @@ import css from "./catch-up.module.css";
 
 type CatchUpData = NonNullable<GoalLiveViewProps["catchUp"]>;
 
+function chapterFacts(
+  t: Translate,
+  formats: Formats,
+  facts: CatchUpData["chapterDigests"][number]["facts"],
+) {
+  const results = t("web.goalOutlines.chapter.results");
+  const spend = t("web.goalOutlines.history.spend");
+  if (facts.kind === "standing")
+    return [
+      [results, formats.number(facts.results)],
+      ...(facts.missing === undefined
+        ? []
+        : [
+            [
+              t("web.goalOutlines.catchUp.updateHeading"),
+              t("web.goalOutlines.catchUp.missingUpdate", {
+                reason: facts.missing,
+              }),
+            ],
+          ]),
+      ...(facts.plan > 0
+        ? [
+            [
+              t("web.goalOutlines.catchUp.planRevisions"),
+              formats.number(facts.plan),
+            ],
+          ]
+        : []),
+      [spend, facts.spend ?? t("web.goalOutlines.history.spendMissing")],
+    ];
+
+  return [
+    [
+      t("web.goalOutlines.catchUp.checks"),
+      t("web.goalOutlines.catchUp.checkFlips", { count: facts.checks }),
+    ],
+    [
+      t("web.goalOutlines.plan.title"),
+      t("web.goalOutlines.catchUp.revisions", { count: facts.plan }),
+    ],
+    [
+      t("web.goalOutlines.work.tasks"),
+      t("web.goalOutlines.catchUp.endedFailed", {
+        ended: facts.ended,
+        failed: facts.failed,
+      }),
+    ],
+    [
+      results,
+      t("web.goalOutlines.catchUp.deliveredReturned", {
+        delivered: facts.results,
+        returned: facts.returned,
+      }),
+    ],
+    [
+      t("web.goalOutlines.catchUp.questions"),
+      t("web.goalOutlines.catchUp.answeredCount", { count: facts.answered }),
+    ],
+    [
+      spend,
+      t("web.goalOutlines.catchUp.spendCrossings", {
+        spend: facts.spend ?? t("web.goalOutlines.catchUp.noSpend"),
+        count: facts.budgetCrossings,
+      }),
+    ],
+  ];
+}
+
 export function CatchUp({
   data,
   scene,
@@ -39,6 +111,8 @@ export function CatchUp({
   openRecord: (target: Open, origin?: HTMLElement) => void;
   onNavigate: (href: string) => void;
 }) {
+  const t = useTranslations();
+  const formats = useFormats();
   const {
     lastSeenAt,
     latestUpdate,
@@ -47,6 +121,24 @@ export function CatchUp({
     onMarkAllSeen,
   } = data;
   const healthHref = latestUpdate?.healthHref;
+  const counts = lastSeenAt.counts;
+  const countSummary = t("web.goalOutlines.catchUp.summary", {
+    ...counts,
+    checks: counts.checks ?? 0,
+    showChecks: counts.checks === undefined ? "no" : "yes",
+    failed: counts.failed ?? 0,
+    failures: counts.failures ?? 0,
+    failureStyle:
+      counts.failed !== undefined
+        ? "failed"
+        : counts.failures !== undefined
+          ? "failures"
+          : "none",
+    answered: counts.answered ?? 0,
+    decisions: counts.decisions ?? 0,
+    requests: counts.requests ?? 0,
+    missedWeek: counts.missedWeek ?? 0,
+  });
   const steps = [
     ...scene.asks
       .filter(({ waitsOn }) => waitsOn === scene.reader)
@@ -61,10 +153,12 @@ export function CatchUp({
         ? [{ kind: "chapter" as const, key: `chapter:${id}`, chapter, facts }]
         : [];
     }),
-    ...exceptions.map(({ id, text }) => ({
+    ...exceptions.map(({ id, text, kind, week }) => ({
       kind: "exception" as const,
       key: `exception:${id}`,
       text,
+      reason: kind,
+      week,
     })),
   ];
   const [expanded, setExpanded] = useState(false);
@@ -95,19 +189,22 @@ export function CatchUp({
         turn(-1);
       }}
     >
-      Previous
+      {outlineWords.previous(t)}
     </Button>
   );
   const next = (
     <Button
       variant="primary"
+      data-testid="catch-up-next"
       size="page-action"
       onClick={() => {
         if (position < steps.length - 1) turn(1);
         else setExpanded(false);
       }}
     >
-      {position < steps.length - 1 ? "Next" : "Done"}
+      {position < steps.length - 1
+        ? outlineWords.next(t)
+        : outlineWords.liveDone(t)}
     </Button>
   );
 
@@ -125,13 +222,18 @@ export function CatchUp({
       }}
       presentation={phone ? "sheet" : "auto"}
     >
-      <section className={css.summary} aria-label="Since you looked">
+      <section
+        className={css.summary}
+        aria-label={outlineWords.sinceYouLooked(t)}
+      >
         <p ref={summary} tabIndex={-1}>
-          <strong>Since you looked</strong>{" "}
+          <strong>{outlineWords.sinceYouLooked(t)}</strong>{" "}
           <time dateTime={lastSeenAt.dateTime}>{lastSeenAt.age}</time>
           {" · "}
           <span role="status">
-            {lastSeenAt.allSeen ? "All seen" : lastSeenAt.counts}
+            {lastSeenAt.allSeen
+              ? t("web.goalOutlines.catchUp.allSeen")
+              : countSummary}
           </span>
         </p>
         {!lastSeenAt.allSeen && (
@@ -145,47 +247,55 @@ export function CatchUp({
                   onMarkAllSeen();
                 }}
               >
-                Mark all seen
+                {outlineWords.markAllSeen(t)}
               </Button>
             )}
             <DialogTrigger
               render={
                 <Button
                   ref={trigger}
+                  data-testid="catch-up-start"
                   variant="secondary"
                   size="page-action"
                   trailingIcon={ChevronRight}
                 />
               }
             >
-              Step through
+              {outlineWords.stepThrough(t)}
             </DialogTrigger>
           </div>
         )}
       </section>
       <DialogBackdrop />
-      <DialogContent layout="divided">
+      <DialogContent layout="divided" data-testid="catch-up-tour">
         <DialogHeader>
           <DialogTitle aria-live="polite">
             {!latestUpdate || noSteps
-              ? "Since you looked"
-              : `Catching up · ${String(position + 1)} of ${String(steps.length)}`}
+              ? outlineWords.sinceYouLooked(t)
+              : t("web.goalOutlines.catchUp.progress", {
+                  current: position + 1,
+                  total: steps.length,
+                })}
           </DialogTitle>
-          <DialogClose aria-label="Close catch-up" />
+          <DialogClose aria-label={t("web.goalOutlines.catchUp.close")} />
         </DialogHeader>
         <DialogBody ref={body} className={css.body}>
           {!latestUpdate ? (
             <>
               <p>
-                <strong>No goal update since {lastSeenAt.label}</strong>
+                <strong>
+                  {t("web.goalOutlines.catchUp.noUpdate", {
+                    date: lastSeenAt.label,
+                  })}
+                </strong>
               </p>
-              <p>{lastSeenAt.counts}</p>
+              <p>{countSummary}</p>
             </>
           ) : (
             <>
               {step?.kind === "request" && (
                 <>
-                  <h2>Waiting on you</h2>
+                  <h2>{outlineWords.waitingOnYou(t)}</h2>
                   <p>{step.request.title}</p>
                   <Button
                     variant="secondary"
@@ -194,7 +304,7 @@ export function CatchUp({
                       go({ kind: "request", id: step.request.id });
                     }}
                   >
-                    Open request
+                    {outlineWords.openRequest(t)}
                   </Button>
                 </>
               )}
@@ -214,21 +324,22 @@ export function CatchUp({
                         <>
                           {" · "}
                           <PersonLine name={step.chapter.by}>
-                            {" "}
-                            · Update
+                            {t("web.goalOutlines.catchUp.update")}
                           </PersonLine>
                         </>
                       ) : step.chapter.live ? (
-                        " · Current chapter"
+                        t("web.goalOutlines.catchUp.currentChapter")
                       ) : null)}
                   </p>
                   <dl className={css.facts}>
-                    {step.facts.map(({ name, value }) => (
-                      <div key={name}>
-                        <dt>{name}</dt>
-                        <dd>{value}</dd>
-                      </div>
-                    ))}
+                    {chapterFacts(t, formats, step.facts).map(
+                      ([name, value]) => (
+                        <div key={name}>
+                          <dt>{name}</dt>
+                          <dd>{value}</dd>
+                        </div>
+                      ),
+                    )}
                   </dl>
                   <Button
                     variant="secondary"
@@ -237,14 +348,20 @@ export function CatchUp({
                       go({ kind: "chapter", id: step.chapter.id });
                     }}
                   >
-                    Open chapter
+                    {t("web.goalOutlines.catchUp.openChapter")}
                   </Button>
                 </>
               )}
               {step?.kind === "exception" && (
                 <>
-                  <h2>Exception</h2>
-                  <p dir="auto">{step.text}</p>
+                  <h2>{t("web.goalOutlines.catchUp.exception")}</h2>
+                  <p dir="auto">
+                    {t("web.goalOutlines.catchUp.exceptionDetail", {
+                      kind: step.reason,
+                      text: step.text,
+                      week: step.week ?? 0,
+                    })}
+                  </p>
                 </>
               )}
               <p>
@@ -254,10 +371,16 @@ export function CatchUp({
                     {" · "}
                   </>
                 )}
-                <PersonLine name={latestUpdate.author}>
-                  {" "}
-                  reported {latestUpdate.statedHealth}.
-                </PersonLine>
+                <PersonLine
+                  name={latestUpdate.author}
+                  words={(person) =>
+                    t.rich("web.goalOutlines.catchUp.reported", {
+                      person: () => person,
+                      health: (text) => <bdi>{text}</bdi>,
+                      healthText: latestUpdate.statedHealth,
+                    })
+                  }
+                />
                 {healthHref && (
                   <>
                     {" "}
@@ -268,7 +391,7 @@ export function CatchUp({
                         followRouteLink(event, healthHref, onNavigate);
                       }}
                     >
-                      See goal health
+                      {t("web.goalOutlines.catchUp.health")}
                     </Link>
                   </>
                 )}

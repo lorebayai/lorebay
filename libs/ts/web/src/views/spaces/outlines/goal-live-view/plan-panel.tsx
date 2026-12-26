@@ -1,5 +1,9 @@
 "use client";
 
+import type { Translate } from "@lorebay/ui/messages";
+import { useFormats } from "@lorebay/ui/format";
+import { outlineWords } from "../outline-words";
+import { useTranslations } from "#translator";
 import { RecordList } from "@lorebay/ui/goal-live-road";
 import { Link } from "@lorebay/ui/link";
 import { Pip, Share, StationGlyph } from "@lorebay/ui/goal-live-road";
@@ -33,11 +37,11 @@ function StepRow({ step, open }: { step: Step; open: PanelSelection }) {
 }
 
 const taskStates = {
-  done: "Done",
-  live: "Under way",
-  planned: "Planned",
-  failed: "Failed",
-  canceled: "Canceled",
+  done: (t: Translate) => outlineWords.statusDone(t),
+  live: (t: Translate) => t("web.goalOutlines.now.underWay"),
+  planned: (t: Translate) => outlineWords.statusPlanned(t),
+  failed: (t: Translate) => outlineWords.statusFailed(t),
+  canceled: (t: Translate) => outlineWords.statusCanceled(t),
 };
 
 function PlanTaskRow({
@@ -49,11 +53,12 @@ function PlanTaskRow({
   view: LiveView;
   open: PanelSelection;
 }) {
+  const t = useTranslations();
   const destination = planTaskDestination(view.scene, task);
   return (
     <Row
       title={task.title}
-      line={task.line ?? taskStates[task.state]}
+      line={task.line ?? taskStates[task.state](t)}
       onClick={
         destination
           ? () => {
@@ -74,6 +79,8 @@ export function PlanRecords({
   open: PanelSelection;
   brief?: boolean;
 }) {
+  const formats = useFormats();
+  const t = useTranslations();
   const { scene } = view;
   const outside = view.live?.things.filter((thing) => thing.outside) ?? [];
   const tracks = [
@@ -88,8 +95,8 @@ export function PlanRecords({
     return (
       <p className={css.paragraph}>
         {scene.ended
-          ? "No work left in the plan."
-          : "The first plan isn’t in yet."}
+          ? t("web.goalOutlines.plan.noneLeft")
+          : t("web.goalOutlines.plan.firstMissing")}
       </p>
     );
 
@@ -98,14 +105,17 @@ export function PlanRecords({
       {scene.plan && (
         <section className={css.group}>
           <h3>
-            Plan revision{" "}
-            {scene.plan.number}
+            {t("web.goalOutlines.plan.revision", {
+              revision: scene.plan.number,
+            })}
           </h3>
           <p className={css.paragraph}>
-            {scene.plan.done} of {scene.plan.total} items done ·{" "}
-            {scene.plan.discovered} discovered
-            {scene.plan.discoveredSince &&
-              ` since revision ${String(scene.plan.discoveredSince)}`}
+            {t("web.goalOutlines.plan.progress", {
+              done: scene.plan.done,
+              total: scene.plan.total,
+              discovered: scene.plan.discovered,
+              since: scene.plan.discoveredSince ?? 0,
+            })}
           </p>
           {!brief && (
             <>
@@ -113,12 +123,16 @@ export function PlanRecords({
               <p className={css.paragraph}>{scene.plan.difference}</p>
               {Boolean(scene.plan.canceled?.length) && (
                 <p className={css.paragraph}>
-                  Canceled · {scene.plan.canceled?.join(", ")}
+                  {t("web.goalOutlines.plan.canceled", {
+                    items: formats.list(scene.plan.canceled ?? [], "comma"),
+                  })}
                 </p>
               )}
               {Boolean(scene.plan.leftOut?.length) && (
                 <p className={css.paragraph}>
-                  Left out · {scene.plan.leftOut?.join(", ")}
+                  {t("web.goalOutlines.plan.leftOut", {
+                    items: formats.list(scene.plan.leftOut ?? [], "comma"),
+                  })}
                 </p>
               )}
             </>
@@ -127,10 +141,15 @@ export function PlanRecords({
       )}
       {!brief && scene.milestones.length > 0 && (
         <section className={css.group}>
-          <h3>Milestones</h3>
+          <h3>{t("web.goalOutlines.plan.milestones")}</h3>
           <RecordList>
             {scene.milestones.map((milestone) => {
-              const words = `${String(milestone.done)} done · ${String(milestone.live)} under way · ${String(milestone.planned)} planned${milestone.failed ? ` · ${String(milestone.failed)} failed` : ""}`;
+              const words = t("web.goalOutlines.plan.milestoneProgress", {
+                done: milestone.done,
+                live: milestone.live,
+                planned: milestone.planned,
+                failed: milestone.failed ?? 0,
+              });
               const tasks = scene.planTasks?.filter(
                 (task) =>
                   task.milestone === milestone.id &&
@@ -139,8 +158,12 @@ export function PlanRecords({
               );
               const served = checkOf(scene, milestone.check);
               const filters = [
-                ["done", milestone.done, "settled"],
-                ["planned", milestone.planned, "planned"],
+                ["done", milestone.done, "web.goalOutlines.plan.settledTasks"],
+                [
+                  "planned",
+                  milestone.planned,
+                  "web.goalOutlines.plan.plannedTasks",
+                ],
               ] as const;
               return (
                 <li key={milestone.id} className={css.milestone}>
@@ -185,7 +208,7 @@ export function PlanRecords({
                                   );
                               }}
                             >
-                              {total} {label} tasks
+                              {t(label, { count: total })}
                             </Link>
                           ))}
                       </div>
@@ -201,7 +224,7 @@ export function PlanRecords({
         const check = checkOf(scene, id);
         return (
           <section className={css.group} key={id ?? "other"}>
-            <h3>{check?.name ?? "Other work"}</h3>
+            <h3>{check?.name ?? t("web.goalOutlines.plan.otherWork")}</h3>
             <RecordList>
               {scene.steps
                 .filter((item) => !item.proposed && item.check === id)
@@ -217,7 +240,7 @@ export function PlanRecords({
           scene.planTasks?.some((task) => !task.milestone && !task.outside),
         ) && (
           <section className={css.group}>
-            <h3>Tasks in the plan</h3>
+            <h3>{t("web.goalOutlines.plan.tasksInPlan")}</h3>
             <RecordList>
               {scene.planTasks
                 ?.filter((task) => !task.milestone && !task.outside)
@@ -234,7 +257,7 @@ export function PlanRecords({
         )}
       {outside.length > 0 && (
         <section className={css.group}>
-          <h3>Not in the plan</h3>
+          <h3>{t("web.goalOutlines.plan.outside")}</h3>
           <RecordList>
             {outside.map((thing) => (
               <Row
@@ -251,7 +274,7 @@ export function PlanRecords({
       )}
       {proposals.length > 0 && (
         <section className={css.group}>
-          <h3>Proposed</h3>
+          <h3>{t("web.goalOutlines.plan.proposed")}</h3>
           <RecordList>
             {proposals.map((step) => (
               <StepRow key={step.id} step={step} open={open} />

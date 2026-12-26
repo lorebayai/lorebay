@@ -14,8 +14,6 @@ const unconverted = [
   //
   "src/views/spaces/goals/{goal-page,goals-list}/**",
   //
-  "src/views/spaces/outlines/goal-live-view/**",
-  //
   "src/views/spaces/requests/**",
   //
   "src/next/pages/focused-request*",

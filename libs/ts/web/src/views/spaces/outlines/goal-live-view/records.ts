@@ -37,14 +37,14 @@ export interface Ask {
   id: string;
   who: string;
   /** What follows the name, when the request says what it does. */
-  verb?: string;
+  verb?: "asks" | "asks to pay" | "reports done";
   age: string;
   short: string;
   title: string;
   line: string;
   figure?: { value: string; label: string };
-  act: string;
-  hint?: string;
+  act: "Review" | "Answer";
+  chat?: "asking-agent" | "own-agent";
   /** The records it stands for. */
   about: readonly string[];
   barTitle?: string;
@@ -75,6 +75,7 @@ export interface Decision {
 
 export type ScopedThing = Thing & { spaceId: string };
 export type ScopedChapter = Omit<Chapter, "things"> & {
+  periodNumber?: number;
   things: readonly ScopedThing[];
 };
 

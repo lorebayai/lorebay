@@ -146,12 +146,23 @@ export interface GoalLiveViewProps extends SceneNavigation {
   onWithdrawSuggestion: () => void;
   answers?: readonly Answer[];
   heldAnswers?: readonly HeldAnswer[];
-  receipt?: Answer & { stage: "Answered" | "Picked up" | "Addressed" };
+  receipt?: Answer & { stage: "answered" | "picked-up" | "addressed" };
   suggestion?: Suggestion;
   catchUp?: {
     lastSeenAt: ReceiptTime & {
       age: string;
-      counts: string;
+      counts: {
+        updates: number;
+        plan: number;
+        results: number;
+        checks?: number;
+        failed?: number;
+        failures?: number;
+        answered?: number;
+        decisions?: number;
+        requests?: number;
+        missedWeek?: number;
+      };
       allSeen?: boolean;
     };
     latestUpdate?: {
@@ -163,9 +174,29 @@ export interface GoalLiveViewProps extends SceneNavigation {
     };
     chapterDigests: readonly {
       id: string;
-      facts: readonly { name: string; value: string }[];
+      facts: {
+        results: number;
+        spend?: string;
+      } & (
+        | { kind: "standing"; plan: number; missing?: string }
+        | {
+            kind: "changed";
+            checks: number;
+            plan: number;
+            ended: number;
+            failed: number;
+            returned: number;
+            budgetCrossings: number;
+            answered: number;
+          }
+      );
     }[];
-    exceptions: readonly { id: string; text: string }[];
+    exceptions: readonly {
+      id: string;
+      text: string;
+      kind: "failedCheck" | "outside" | "failed" | "waiting" | "missed";
+      week?: number;
+    }[];
     onMarkAllSeen: (() => void) | undefined;
   };
   initialSuggestion?: boolean;

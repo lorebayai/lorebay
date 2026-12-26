@@ -1,5 +1,8 @@
 "use client";
 
+import { outlineWords } from "../outline-words";
+import { isolateText } from "../task-live-view/model";
+import { useTranslations } from "#translator";
 import { WaitingHint } from "@lorebay/ui/waiting-card";
 import { ReasonForm } from "../../requests/waiting-on-you/decision-reason";
 import { DecisionActions } from "../../requests/waiting-on-you/decision-view";
@@ -48,18 +51,27 @@ import css from "./panel-content.module.css";
 export function PersonLine({
   name,
   actor,
+  words,
   children,
 }: {
   name: string;
   actor?: RoadActor;
+  words?: (person: ReactNode) => ReactNode;
   children?: ReactNode;
 }) {
+  const person = (
+    <>
+      <strong>
+        <bdi>{name}</bdi>
+      </strong>{" "}
+      {actor ? <RecordHarness actor={actor} /> : <AgentHarness name={name} />}
+    </>
+  );
   return (
     <span className={css.person}>
       {actor ? <RecordMark actor={actor} /> : <Mark name={name} />}
       <span>
-        <strong>{name}</strong>{" "}
-        {actor ? <RecordHarness actor={actor} /> : <AgentHarness name={name} />}
+        {words ? words(person) : person}
         {children}
       </span>
     </span>
@@ -87,46 +99,67 @@ export function FileRecords({ files }: { files: readonly ResultFile[] }) {
 }
 
 function ApprovalTarget({ view, ask }: { view: LiveView; ask: Ask }) {
+  const t = useTranslations();
   const { request } = ask;
   return (
-    <section className={css.target} aria-label="Payment decision">
-      <p className={css.context}>Payment · {request.target.title}</p>
+    <section
+      className={css.target}
+      aria-label={t("web.goalOutlines.request.paymentDecision")}
+    >
+      <p className={css.context}>
+        {t("web.goalOutlines.request.paymentFor", {
+          title: isolateText(request.target.title),
+        })}
+      </p>
       <strong className={css.amount}>{request.amount}</strong>
       <p className={css.paragraph}>
-        {request.payee}
-        {request.approvalPeriod && ` · ${request.approvalPeriod}`}
+        {request.approvalPeriod
+          ? t("web.goalOutlines.request.payeePeriod", {
+              payee: request.payee ?? "",
+              period: request.approvalPeriod,
+            })
+          : request.payee}
       </p>
       {request.askBefore && (
         <p className={css.paragraph}>
-          <strong>Blocking · Ask before</strong>
+          <strong>{t("web.goalOutlines.request.blocking")}</strong>
           <br />
           {request.askBefore}
         </p>
       )}
       <p className={css.paragraph}>{request.effect}</p>
       {request.target.title !== view.scene.goal && (
-        <p className={css.paragraph}>Goal · {view.scene.goal}</p>
+        <p className={css.paragraph}>
+          {t("web.goalOutlines.request.forGoal", {
+            title: isolateText(view.scene.goal),
+          })}
+        </p>
       )}
     </section>
   );
 }
 
 function ResultTarget({ ask, result }: { ask: Ask; result?: Thing }) {
+  const t = useTranslations();
   const { request } = ask;
   const checks = request.result?.checks;
   return (
-    <section className={css.target} aria-label="Result to review">
-      <p className={css.context}>Result</p>
+    <section
+      className={css.target}
+      aria-label={t("web.goalOutlines.request.reviewResult")}
+    >
+      <p className={css.context}>{t("web.goalOutlines.request.result")}</p>
       <h3>{request.result?.name ?? request.target.title}</h3>
       <p className={css.paragraph}>
-        {result ? `Version ${String(result.revision ?? 2)}` : undefined}
-        {result?.state === "review" && " · To review"}
+        {result &&
+          t("web.goalOutlines.request.resultVersion", {
+            state: result.state ?? "",
+            version: result.revision ?? 2,
+          })}
       </p>
       {checks && (
         <p className={css.resultTrust} data-result-tested="">
-          <span>
-            Tested · {checks.passed} of {checks.total} checked
-          </span>
+          <span>{t("web.goalOutlines.request.tested", checks)}</span>
           {result?.testStates && (
             <CheckPipsTrack
               className={css.resultPips}
@@ -144,6 +177,7 @@ function ResultTarget({ ask, result }: { ask: Ask; result?: Thing }) {
 }
 
 function AnswerReceipt({ view, ask }: { view: LiveView; ask: Ask }) {
+  const t = useTranslations();
   const result = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     result.current?.focus({ preventScroll: true });
@@ -151,7 +185,7 @@ function AnswerReceipt({ view, ask }: { view: LiveView; ask: Ask }) {
   const receipt = view.receiptFor(ask.id);
   if (!receipt) return null;
   const progress =
-    view.receipt?.ask === ask.id ? view.receipt.stage : "Addressed";
+    view.receipt?.ask === ask.id ? view.receipt.stage : "addressed";
   const addressedHref = allowedRouteHref(
     view.webBase,
     view.navigation,
@@ -162,29 +196,43 @@ function AnswerReceipt({ view, ask }: { view: LiveView; ask: Ask }) {
   return (
     <div className={css.receipt} role="status" ref={result} tabIndex={-1}>
       <strong>{receipt.text}</strong>
-      <PersonLine
-        name={receipt.actor}
-      >{` · ${receipt.channel} · ${receipt.time}`}</PersonLine>
-      <ol className={css.receiptSteps} aria-label="Answer receipts">
-        <li>Answered</li>
-        {!ask.request.person && progress !== "Answered" && (
-          <li>Picked up by {ask.who}</li>
+      <PersonLine name={receipt.actor}>
+        {t("web.goalOutlines.request.channelTime", {
+          channel: receipt.channel,
+          time: receipt.time,
+        })}
+      </PersonLine>
+      <ol
+        className={css.receiptSteps}
+        aria-label={t("web.goalOutlines.request.answerReceipts")}
+      >
+        <li>{t("web.goalOutlines.request.answered")}</li>
+        {!ask.request.person && progress !== "answered" && (
+          <li>
+            {t.rich("web.goalOutlines.request.pickedUp", {
+              who: ask.who,
+              name: (text) => <bdi>{text}</bdi>,
+            })}
+          </li>
         )}
         {!ask.request.person &&
-          progress === "Addressed" &&
+          progress === "addressed" &&
           receipt.addressedHref && (
             <li>
-              Addressed ·{" "}
-              <Link
-                href={addressedHref}
-                render={addressedHref ? undefined : <span />}
-                onClick={(event) => {
-                  if (addressedHref)
-                    followRouteLink(event, addressedHref, view.navigate);
-                }}
-              >
-                {receipt.addressed}
-              </Link>
+              {t.rich("web.goalOutlines.request.addressed", {
+                link: () => (
+                  <Link
+                    href={addressedHref}
+                    render={addressedHref ? undefined : <span />}
+                    onClick={(event) => {
+                      if (addressedHref)
+                        followRouteLink(event, addressedHref, view.navigate);
+                    }}
+                  >
+                    {receipt.addressed}
+                  </Link>
+                ),
+              })}
             </li>
           )}
       </ol>
@@ -201,6 +249,7 @@ function HeldAnswer({
   ask: Ask;
   onUndo: (pick: QuestionPick) => void;
 }) {
+  const t = useTranslations();
   const undo = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     undo.current?.focus({ preventScroll: true });
@@ -211,9 +260,17 @@ function HeldAnswer({
   return (
     <div className={css.receipt}>
       <p role="status">
-        <strong>{held.answer.answer}</strong> · Answer held
+        {t.rich("web.goalOutlines.request.answerHeld", {
+          answer: () => (
+            <strong>
+              <bdi>{held.answer.answer}</bdi>
+            </strong>
+          ),
+        })}
       </p>
-      <p className={css.paragraph}>Records in {held.seconds} s</p>
+      <p className={css.paragraph}>
+        {outlineWords.recordsIn(t, { seconds: held.seconds })}
+      </p>
       <Button
         ref={undo}
         size="page-action"
@@ -221,7 +278,7 @@ function HeldAnswer({
           onUndo({ subject, optionId });
         }}
       >
-        Undo
+        {outlineWords.undo(t)}
       </Button>
     </div>
   );
@@ -282,6 +339,7 @@ function QuestionOptions({
 }
 
 function QuestionDetails({ ask, view }: { ask: Ask; view: LiveView }) {
+  const t = useTranslations();
   const { target, meanwhile } = ask.request;
   const currentWork = meanwhile ?? ask.line;
   return (
@@ -290,7 +348,7 @@ function QuestionDetails({ ask, view }: { ask: Ask; view: LiveView }) {
       <dl className={css.questionDetails} data-phone={view.phone || undefined}>
         {currentWork && (
           <div>
-            <dt>Meanwhile</dt>
+            <dt>{outlineWords.meanwhile(t)}</dt>
             <dd>
               <q>{currentWork}</q>
             </dd>
@@ -298,14 +356,14 @@ function QuestionDetails({ ask, view }: { ask: Ask; view: LiveView }) {
         )}
         {ask.fallback && (
           <div>
-            <dt>If no answer</dt>
+            <dt>{outlineWords.ifNoAnswer(t)}</dt>
             <dd>
               <q>{ask.fallback}</q>
             </dd>
           </div>
         )}
         <div>
-          <dt>Where</dt>
+          <dt>{outlineWords.where(t)}</dt>
           <dd>
             <RequestTarget target={target} navigation={view.navigation} />
           </dd>
@@ -331,6 +389,7 @@ export function RequestPanel({
     foot?: ReactNode,
   ) => ReactNode;
 }) {
+  const t = useTranslations();
   const [notYet, setNotYet] = useState(false);
   const [restore, setRestore] = useState<QuestionPick>();
   const { request } = ask;
@@ -406,17 +465,19 @@ export function RequestPanel({
   );
   const attempted = useRef<string | undefined>(undefined);
   const [refusal, setRefusal] = useState<{ key: string; words: string }>();
+  const confirmPayment =
+    request.kind === "Approval" && Boolean(request.askBefore);
   const title = confirmation
-    ? "Confirm achievement"
-    : request.kind === "Approval" && request.askBefore
-      ? "Confirm payment"
+    ? t("web.goalOutlines.request.confirmation")
+    : confirmPayment
+      ? t("web.goalOutlines.request.confirmPayment")
       : question
-        ? `“${request.question}”`
+        ? outlineWords.titleQuoted(t, { title: isolateText(request.question) })
         : ask.title;
   const detail = (
     <>
       {receipt && view.phone && <AnswerReceipt view={view} ask={ask} />}
-      {title !== ask.title && !confirmation && !question && (
+      {confirmPayment && (
         <p className={css.paragraph}>
           <q>{ask.title}</q>
         </p>
@@ -429,7 +490,10 @@ export function RequestPanel({
         </section>
       )}
       {preview && (
-        <section className={css.confirmation} aria-label="Checks and evidence">
+        <section
+          className={css.confirmation}
+          aria-label={t("web.goalOutlines.request.checksEvidence")}
+        >
           <ul className={css.evidenceList}>
             {preview.checks.map((check) => (
               <ProofCheck
@@ -449,7 +513,7 @@ export function RequestPanel({
             <p key={index}>{effect}</p>
           ))}
           {!!preview.spend.length && (
-            <section aria-label="Reported spend">
+            <section aria-label={t("web.goalOutlines.request.reportedSpend")}>
               {preview.spend.map((line, index) => (
                 <p key={index}>{line}</p>
               ))}
@@ -488,10 +552,12 @@ export function RequestPanel({
         </div>
       )}
       {!receipt && !canDecide && (ask.waitsOn || confirmation) && (
-        <PersonLine name={ask.waitsOn ?? view.scene.owner ?? view.scene.reader}>
-          {" "}
-          decides
-        </PersonLine>
+        <PersonLine
+          name={ask.waitsOn ?? view.scene.owner ?? view.scene.reader}
+          words={(person) =>
+            t.rich("web.goalOutlines.record.decides", { person: () => person })
+          }
+        />
       )}
     </>
   );
@@ -504,20 +570,19 @@ export function RequestPanel({
       phone={view.phone}
       presentation={compactFoot ? "compact-record" : "record"}
       stacked={!compactFoot || Boolean(request.stepUpHref)}
-      decide={(verb, answer, _pointer, details) => {
-        if (verb === "Confirmed") {
-          if (!canConfirm || !revision || attempted.current === decisionKey)
-            return;
-          attempted.current = decisionKey;
-          view.onStepUpDecision({
-            requestId: request.id,
-            channel: "on the web",
-            action: "confirm",
-            version: revision,
-            passes: [],
-          });
+      onConfirmGoal={() => {
+        if (!canConfirm || !revision || attempted.current === decisionKey)
           return;
-        }
+        attempted.current = decisionKey;
+        view.onStepUpDecision({
+          requestId: request.id,
+          channel: "on the web",
+          action: "confirm",
+          version: revision,
+          passes: [],
+        });
+      }}
+      decide={(verb, answer, _pointer, details) => {
         const text =
           details?.message ?? (answer ? `${verb} · ${answer}` : verb);
         view.decide(ask, { verb, answer, reason: details?.reason }, text);
@@ -576,7 +641,9 @@ export function RequestPanel({
         actionDensity={view.phone ? undefined : "compact"}
         stickyFooter={compactFoot}
         overlayReasons
-        acceptLabel={`Accept version ${String(full.task.result.version)}`}
+        acceptLabel={outlineWords.acceptVersion(t, {
+          version: full.task.result.version,
+        })}
         key={decisionKey}
         editorKeys={{ changes: decisionKey, decline: decisionKey }}
         canAccept={permitsResult("accept_task")}
@@ -604,8 +671,7 @@ export function RequestPanel({
           if (decision === "declined" && !decline) {
             setRefusal({
               key: decisionKey,
-              words:
-                "Choose a reason and enter another task in this space for a duplicate.",
+              words: outlineWords.declineRefused(t),
             });
             return;
           }
@@ -651,11 +717,13 @@ export function RequestPanel({
     <ReasonForm
       key={decisionKey}
       form={{
-        label: "What remains?",
+        label: t("web.goalOutlines.request.remaining"),
         variant: "required",
         options: [],
-        hint: `${ask.who} gets your words at its next call.`,
-        submit: "Keep goal open",
+        hint: t("web.goalOutlines.request.nextCall", {
+          agent: isolateText(ask.who),
+        }),
+        submit: t("web.goalOutlines.request.keepOpen"),
       }}
       phone={view.phone}
       actionSize="page-action"
@@ -682,10 +750,12 @@ export function RequestPanel({
     >
       <p className={css.context} role="status">
         {!preview || !revision
-          ? "Check evidence unavailable"
+          ? t("web.goalOutlines.request.checkUnavailable")
           : claims.length > 0
-            ? `${String(claims.length)} to check on the confirmation page`
-            : "Owner approval required"}
+            ? t("web.goalOutlines.request.checkOnPage", {
+                count: claims.length,
+              })
+            : t("web.goalOutlines.request.ownerApproval")}
       </p>
       <Button
         variant="primary"
@@ -693,7 +763,7 @@ export function RequestPanel({
         density={view.phone ? undefined : "compact"}
         disabled
       >
-        Confirm achieved
+        {t("web.goalOutlines.request.confirmAchieved")}
       </Button>
       <Button
         size="page-action"
@@ -702,7 +772,7 @@ export function RequestPanel({
           setNotYet(true);
         }}
       >
-        Not yet…
+        {t("web.goalOutlines.request.notYet")}
       </Button>
     </div>
   ) : request.kind === "Approval" && !view.phone ? (
@@ -712,15 +782,36 @@ export function RequestPanel({
   );
   return frame(
     title,
-    <PersonLine name={ask.who}>
-      {ask.verb && ` ${ask.verb}`}
-      {ask.age && ` · ${ask.age}`}
-    </PersonLine>,
+    <PersonLine
+      name={ask.who}
+      words={(person) =>
+        t.rich("web.goalOutlines.request.askContext", {
+          person: () => person,
+          verb:
+            ask.verb === "asks to pay"
+              ? "payment"
+              : ask.verb === "reports done"
+                ? "done"
+                : (ask.verb ?? "none"),
+          timed: ask.age ? "yes" : "no",
+          age: ask.age,
+        })
+      }
+    />,
     detail,
     actions && (
       <>
         {actions}
-        {canDecide && !held && <WaitingHint>{ask.hint}</WaitingHint>}
+        {canDecide && !held && ask.chat && (
+          <WaitingHint>
+            {ask.chat === "asking-agent"
+              ? t.rich("web.goalOutlines.request.askingAgentChat", {
+                  agent: request.asker,
+                  name: (text) => <bdi>{text}</bdi>,
+                })
+              : t("web.goalOutlines.request.ownAgentChat")}
+          </WaitingHint>
+        )}
       </>
     ),
   );

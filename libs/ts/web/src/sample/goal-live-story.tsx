@@ -907,10 +907,10 @@ function GoalOutlineStory({
         ...presentAnswer(last),
         stage:
           clock < last.at + pickedUpTime
-            ? ("Answered" as const)
+            ? ("answered" as const)
             : clock < last.at + addressedTime
-              ? ("Picked up" as const)
-              : ("Addressed" as const),
+              ? ("picked-up" as const)
+              : ("addressed" as const),
       }
     : undefined;
 

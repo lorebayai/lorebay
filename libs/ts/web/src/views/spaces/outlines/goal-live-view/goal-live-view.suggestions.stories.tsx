@@ -28,7 +28,7 @@ function addressedRoundTrip(phone = false): Story {
           record.getByText("Elena Ortiz", { exact: true }),
         ).toBeVisible();
         await expect(
-          record.getByText("Check plan limits again · Revision 3", {
+          record.getByText("\u2068Check plan limits again\u2069 · Revision 3", {
             exact: true,
           }),
         ).toBeVisible();
@@ -91,7 +91,7 @@ function correctedStory(phone = false): Story {
         await expect(quoted).toBeVisible();
         await expect(quoted.parentElement).toHaveTextContent(`“${asked}”`);
         await expect(
-          record.getByText("Check plan limits again · Revision 3", {
+          record.getByText("\u2068Check plan limits again\u2069 · Revision 3", {
             exact: true,
           }),
         ).toBeVisible();
@@ -115,7 +115,7 @@ function correctedStory(phone = false): Story {
         await page.findByRole("button", { name: "Correct it" }),
       );
       const editor = await page.findByRole("textbox", {
-        name: /^Suggest to Harbor/u,
+        name: /^Suggest to \u2068Harbor\u2069/u,
       });
       await userEvent.type(editor, reply);
       await userEvent.click(

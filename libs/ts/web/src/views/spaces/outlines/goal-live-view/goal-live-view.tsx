@@ -1,9 +1,10 @@
 "use client";
 
+import { outlineWords } from "../outline-words";
+import { useTranslations } from "#translator";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { Button } from "@lorebay/ui/button";
 import {
-  count,
   GoalAvailability,
   GoalOutline,
   GoalViewSurface,
@@ -760,6 +761,7 @@ function LiveSurface({
     standing?: StandingLive,
   ) => ProjectedStandingLive | undefined;
 }) {
+  const t = useTranslations();
   const copy = useLiveLinkCopy(incoming.liveHref, onCopyLink);
   const [manualStandalone, setManualStandalone] = useState<string>();
   const [standaloneCopyAttempt, setStandaloneCopyAttempt] = useState(0);
@@ -1064,7 +1066,7 @@ function LiveSurface({
       <AddressStateView
         state="unknown"
         phone={phone}
-        backLabel="Back to Spaces"
+        backLabel={outlineWords.backToSpaces(t)}
         onBack={onBack}
       />
     );
@@ -1073,7 +1075,7 @@ function LiveSurface({
     return (
       <AddressStateView
         state="offline"
-        detail="Connect again to see the live view."
+        detail={outlineWords.offlineDetail(t)}
         phone={phone}
         onRetry={
           onRetry ??
@@ -1183,13 +1185,16 @@ function LiveSurface({
         <PageHeader
           className={local.standaloneHeader}
           title={scene.goal}
-          description={scene.status + " · " + scene.why}
+          description={t("web.goalOutlines.live.headerSummary", {
+            status: scene.status,
+            reason: scene.why,
+          })}
           actions={
             !loading && (
               <>
                 <CopyButton
                   text={scene.liveHref}
-                  label="Copy link"
+                  label={outlineWords.copyLink(t)}
                   failureAnnouncement=""
                   onResult={(result) => {
                     if (result === "failed")
@@ -1209,14 +1214,16 @@ function LiveSurface({
                     setMode(outlined ? "canvas" : "outline");
                   }}
                 >
-                  {outlined ? "Canvas" : "Outline"}
+                  {outlined
+                    ? t("web.goalOutlines.live.canvas")
+                    : t("web.goalOutlines.live.outline")}
                 </Button>
                 <Button
                   onClick={() => {
                     open({ kind: "history" });
                   }}
                 >
-                  History
+                  {outlineWords.historyTitle(t)}
                 </Button>
               </>
             )
@@ -1233,7 +1240,7 @@ function LiveSurface({
         <div className={local.copyFallback}>
           <ManualCopy
             key={standaloneCopyAttempt}
-            label="Live view link to copy by hand"
+            label={outlineWords.liveViewLinkManual(t)}
             value={manualStandalone}
           />
         </div>
@@ -1262,7 +1269,9 @@ function LiveSurface({
       ) : (
         <>
           {!paused && arrivals > 0 && (
-            <GoalAvailability>{arrivals} new while paused</GoalAvailability>
+            <GoalAvailability>
+              {outlineWords.newWhilePaused(t, { count: arrivals })}
+            </GoalAvailability>
           )}
           {scene.confirmation?.reason && (
             <GoalAvailability>{scene.confirmation.reason}</GoalAvailability>
@@ -1275,7 +1284,11 @@ function LiveSurface({
                 prompt={{
                   ...handoff,
                   words:
-                    handoff.words ?? `Work on ${scene.goal}: ${handoff.href}`,
+                    handoff.words ??
+                    t("web.goalOutlines.live.pursuitPrompt", {
+                      goal: scene.goal,
+                      href: handoff.href,
+                    }),
                 }}
                 onNavigate={onNavigate}
               />
@@ -1433,8 +1446,9 @@ function LiveSurface({
                     open({ kind: "history" });
                   }}
                 >
-                  History ·{" "}
-                  {count(standing.earlierPeriods.length, "earlier period")}
+                  {t("web.goalOutlines.history.earlierPeriods", {
+                    count: standing.earlierPeriods.length,
+                  })}
                 </Button>
               </div>
             )}

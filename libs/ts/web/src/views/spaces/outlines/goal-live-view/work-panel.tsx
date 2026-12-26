@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { RecordList } from "@lorebay/ui/goal-live-road";
 import { AgentHarness, Mark } from "./actors";
 import { RecordRow as Row } from "@lorebay/ui/goal-live-road";
@@ -22,16 +23,24 @@ export function WaitingRequestRow({
   view: LiveView;
   open: PanelSelection;
 }) {
+  const t = useTranslations();
   const approver = ask.waitsOn ?? view.scene.owner ?? view.scene.reader;
   return (
     <Row
       title={ask.title}
-      description={`${approver} decides`}
+      description={t("web.goalOutlines.request.decides", { name: approver })}
       line={
         <span className={css.workByline} title={approver}>
           <Mark name={approver} />
           <span>
-            {approver.split(" ")[0]} <AgentHarness name={approver} /> decides
+            {t.rich("web.goalOutlines.request.personDecides", {
+              person: () => (
+                <>
+                  <bdi>{approver.split(" ")[0]}</bdi>{" "}
+                  <AgentHarness name={approver} />
+                </>
+              ),
+            })}
           </span>
           {ask.age && <span>· {ask.age}</span>}
         </span>
@@ -53,6 +62,7 @@ export function Work({
   open: OpenGoalPanel;
   onSuggest?: OpenGoalSuggest;
 }) {
+  const t = useTranslations();
   const tasks = allThings(view.scene).filter((thing) =>
     ["waiting", "working", "stopped"].includes(thing.kind),
   );
@@ -60,7 +70,7 @@ export function Work({
     <div className={css.records}>
       {Boolean(view.scene.otherAsks?.length) && (
         <section className={css.group}>
-          <h3>Waiting on others</h3>
+          <h3>{t("web.goalOutlines.work.waitingOnOthers")}</h3>
           <RecordList>
             {view.scene.otherAsks?.map((ask) => (
               <WaitingRequestRow
@@ -74,7 +84,7 @@ export function Work({
         </section>
       )}
       <section className={css.group}>
-        <h3>Tasks</h3>
+        <h3>{t("web.goalOutlines.work.tasks")}</h3>
         <RecordList>
           {tasks.map((thing) => (
             <Row

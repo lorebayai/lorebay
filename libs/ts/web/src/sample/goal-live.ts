@@ -1,13 +1,13 @@
 import { sampleBases } from "./ways-in";
 import { matchRoute, routePath } from "../routes";
 import {
-  sampleRequestChatHint,
+  sampleRequestChat,
   sampleRequestConnections,
   type RequestChatConnection,
 } from "./request-chat";
 import type { GoalListGoal } from "../views/spaces/goals/goals-list/goals-list-model";
 import { historyEventId, historySample } from "./spaces-shared";
-import { count, type RoadActor } from "@lorebay/ui/goal-live-road";
+import type { RoadActor } from "@lorebay/ui/goal-live-road";
 import { standingPeriodWords } from "../views/spaces/goals/goal-page/goal-model";
 import type {
   GoalLiveViewProps,
@@ -36,11 +36,12 @@ import type {
   Thing,
 } from "../views/spaces/outlines/goal-live-view/records";
 
+type SampleChapter = Chapter & Pick<ScopedChapter, "periodNumber">;
 type Scene = Omit<GoalScene, "chapters" | "spaceId" | "readerId"> & {
-  chapters: readonly Chapter[];
+  chapters: readonly SampleChapter[];
 };
 
-function scopeChapter(chapter: Chapter, spaceId: string): ScopedChapter {
+function scopeChapter(chapter: SampleChapter, spaceId: string): ScopedChapter {
   return {
     ...chapter,
     things: chapter.things.map((thing) => ({
@@ -2316,7 +2317,7 @@ const blockedAsk: Ask = {
   act: "Answer",
   line: blockedRequest.meanwhile,
   why: "I can’t verify the regional limits without the approved sheet.",
-  hint: undefined,
+  chat: undefined,
   fallback: undefined,
   request: blockedRequest,
 };
@@ -2853,13 +2854,13 @@ export function goalLiveAsksWithChat(
   pursuingAgent: string,
   connectionsFor: (request: Request) => readonly RequestChatConnection[],
   recipientFor?: (request: Request) => string,
-) {
+): Ask[] {
   return asks.map((ask) => {
     const recipient = recipientFor?.(ask.request) ?? ask.waitsOn;
     return {
       ...ask,
       waitsOn: recipient,
-      hint: sampleRequestChatHint({
+      chat: sampleRequestChat({
         request: ask.request,
         recipient,
         reader,
@@ -3059,9 +3060,10 @@ function standingGoalSample(state: string): SampleScene {
               },
             ]
           : undefined;
-    const chapter: Chapter = {
+    const chapter: SampleChapter = {
       id,
       href: `${liveHref}?at=${String(week)}`,
+      periodNumber: week,
       name,
       dates: `Week ${String(week)}${live ? ` · ${period.since}` : ""}`,
       tasksDone,
@@ -3122,24 +3124,18 @@ function standingGoalSample(state: string): SampleScene {
             dateTime: "2026-11-10T12:00:00Z",
             age: "13 days ago",
             label: "Nov 10",
-            counts: [
-              count(
-                changes.reduce(
-                  (total, { updates }) => total + updates.length,
-                  0,
-                ),
-                "update",
+            counts: {
+              updates: changes.reduce(
+                (total, { updates }) => total + updates.length,
+                0,
               ),
-              count(
-                changes.reduce((total, { plan }) => total + plan, 0),
-                "plan revision",
+              plan: changes.reduce((total, { plan }) => total + plan, 0),
+              results: changes.reduce(
+                (total, { results }) => total + results,
+                0,
               ),
-              count(
-                changes.reduce((total, { results }) => total + results, 0),
-                "result",
-              ),
-              `wk ${String(missing.week)} missed`,
-            ].join(" · "),
+              missedWeek: missing.week,
+            },
           },
           latestUpdate: {
             chapterId: latest.chapter.id,
@@ -3151,22 +3147,22 @@ function standingGoalSample(state: string): SampleScene {
           chapterDigests: changes.map(
             ({ chapter, outcome, detail, results, plan }) => ({
               id: chapter.id,
-              facts: [
-                { name: "Results", value: String(results) },
-                ...(outcome === "update-missing"
-                  ? [{ name: "Update", value: `Missing · ${detail ?? ""}` }]
-                  : []),
-                ...(plan > 0
-                  ? [{ name: "Plan revisions", value: String(plan) }]
-                  : []),
-                { name: "Spend", value: chapter.spend ?? "Spend not reported" },
-              ],
+              facts: {
+                kind: "standing",
+                results,
+                plan,
+                missing:
+                  outcome === "update-missing" ? (detail ?? "") : undefined,
+                spend: chapter.spend,
+              },
             }),
           ),
           exceptions: [
             {
               id: missing.chapter.id,
-              text: `${missing.chapter.dates} update missing, ${missing.detail ?? ""}`,
+              text: missing.detail ?? "",
+              kind: "missed",
+              week: missing.week,
             },
           ],
           onMarkAllSeen: undefined,
