@@ -2128,7 +2128,8 @@ pub(crate) async fn read_namespace<S: WebApiState>(
     ApiQuery(query): ApiQuery<OpeningQuery>,
 ) -> Result<Json<RequestRead<ReadRequestResponse>>, ApiProblem> {
     let opening = opening_id(&state, query.opening.as_deref())?;
-    let request = read_person_request_in_namespace(state.library(), &caller, &path.request).await?;
+    let library = state.library();
+    let request = read_person_request_in_namespace(library, &caller, &path.request).await?;
     read_answer(library, &caller, (request, query.detail_view(), opening)).await
 }
 
