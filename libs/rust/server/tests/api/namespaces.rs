@@ -978,18 +978,8 @@ async fn check_member_writes_by_id(internal: SocketAddr, alice: &str) {
     assert_eq!(added["person_id"], bob_id);
     let path = format!("{members}/{bob_id}");
     for keyed in [false, true] {
-        let base_headers =
-            format!("Authorization: Bearer {alice}\r\nContent-Type: application/json\r\n");
-        let patch_headers = if keyed {
-            format!("{base_headers}Idempotency-Key: {}\r\n", Uuid::now_v7())
-        } else {
-            base_headers.clone()
-        };
-        let delete_headers = if keyed {
-            format!("{base_headers}Idempotency-Key: {}\r\n", Uuid::now_v7())
-        } else {
-            base_headers
-        };
+        let patch_headers = member_headers(alice, keyed);
+        let delete_headers = member_headers(alice, keyed);
         let body = json!({"role":"viewer","confirm":true}).to_string();
         let patched = request_headers(internal, "PATCH", &path, &body, &patch_headers).await;
         assert!(patched.starts_with("HTTP/1.1 200"), "{patched}");
@@ -1014,6 +1004,15 @@ async fn check_member_writes_by_id(internal: SocketAddr, alice: &str) {
             .await;
             assert_eq!(readded["person_id"], bob_id);
         }
+    }
+}
+
+fn member_headers(alice: &str, keyed: bool) -> String {
+    let base = format!("Authorization: Bearer {alice}\r\nContent-Type: application/json\r\n");
+    if keyed {
+        format!("{base}Idempotency-Key: {}\r\n", Uuid::now_v7())
+    } else {
+        base
     }
 }
 
