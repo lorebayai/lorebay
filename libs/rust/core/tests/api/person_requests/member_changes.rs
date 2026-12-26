@@ -2,12 +2,12 @@ use std::sync::Arc;
 
 use lorebay_core::{
     ApproveRequestOutcome, AskQuestion, Caller, Event, PageOptions, PersonDetails,
-    PersonRequestFilters, PersonRequestStatus, RemovalConfirmation, RequestDecline, SpaceChanges,
-    SpaceHoldScope, SpaceMemberError, SpaceMemberFilters, SpaceRole, WriteOperation,
-    add_space_member, ask_question, change_agent_member_role, change_person, change_space,
-    decline_request, get_goal, list_arrivals, list_person_requests, list_space_members,
-    read_person_request, read_person_request_by_id, read_space, read_space_agent_member,
-    read_space_member, remove_agent, remove_space_member, resolve_tenant_person_id, set_goal,
+    PersonRequestFilters, PersonRequestStatus, RemovalConfirmation, SpaceChanges, SpaceHoldScope,
+    SpaceMemberError, SpaceMemberFilters, SpaceRole, WriteOperation, add_space_member,
+    ask_question, change_agent_member_role, change_person, change_space, get_goal, list_arrivals,
+    list_person_requests, list_space_members, read_person_request, read_person_request_by_id,
+    read_space, read_space_agent_member, read_space_member, remove_agent, remove_space_member,
+    resolve_tenant_person_id, set_goal,
 };
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -488,7 +488,6 @@ async fn leaves(fixture: &Fixture) -> anyhow::Result<()> {
     assert!(role_of(fixture, "bob").await?.is_some());
 
     assert_renamed_recipient(fixture, (&carol, &bob, &bob_agent), &id).await?;
-    list_arrivals(state, &bob_agent, None).await?;
     let approved = approve(state, &browser(&bob), &id).await?;
     assert_resolved(&approved);
     let ApproveRequestOutcome::Done(decided) = approved else {
@@ -579,72 +578,6 @@ async fn assert_leave_effects(
     )
     .await?;
     assert!(missed.items.iter().all(|item| item.id != id), "{missed:?}");
-    assert_leave_receipt(state, &browser(&fixture.person), bob_agent, id).await
-}
-
-async fn assert_leave_receipt(
-    state: &lorebay_core::LibraryState,
-    owner: &Caller,
-    bob_agent: &Caller,
-    id: &str,
-) -> anyhow::Result<()> {
-    let renamed = SpaceChanges::with_access(
-        None,
-        None,
-        Some("renamed-team".into()),
-        (None, None),
-        (None, None, None),
-    )?;
-    state
-        .run_write(async |w| change_space(w, owner, SPACE, renamed).await)
-        .await?;
-    let arrivals = list_arrivals(state, bob_agent, None).await?;
-    let receipt = arrivals
-        .items
-        .iter()
-        .find(|item| item.kind == "answer" && item.request_id.as_deref() == Some(id))
-        .unwrap_or_else(|| panic!("missing leave receipt in {arrivals:?}"));
-    assert_eq!(receipt.address, None);
-    assert_eq!(receipt.short_link, None);
-    assert_eq!(receipt.key, None);
-    assert_eq!(
-        receipt.words.as_deref(),
-        Some("Your request to leave the space was approved.")
-    );
-    assert!(!format!("{receipt:?}").contains("renamed-team"));
-    Ok(())
-}
-
-#[tokio::test]
-async fn declined_leave_answer_is_hidden_after_removal() {
-    with_postgres(async |fixture| declined_leave_hidden(fixture).await.unwrap()).await;
-    with_sqlite(async |fixture, _| declined_leave_hidden(fixture).await.unwrap()).await;
-}
-
-async fn declined_leave_hidden(fixture: &Fixture) -> anyhow::Result<()> {
-    fixture.space().await;
-    let (bob, bob_agent) = lead_with_agent(fixture, "bob").await?;
-    let state = &fixture.state;
-    let asked = ask_on(state, &bob_agent, SPACE, ("leave_space", json!({}))).await?;
-    let id = asked.request.details.id;
-    list_arrivals(state, &bob_agent, None).await?;
-    let decline = RequestDecline::builder()
-        .reason(Some("stay for handoff".into()))
-        .build();
-    state
-        .run_write(async |w| decline_request(w, &browser(&bob), SPACE, &id, decline).await)
-        .await?;
-    let confirmed = RemovalConfirmation::Confirmed;
-    remove_space_member(state, &fixture.person, SPACE, "bob", confirmed).await?;
-    let arrivals = list_arrivals(state, &bob_agent, None).await?;
-    assert!(
-        arrivals
-            .items
-            .iter()
-            .all(|item| item.request_id.as_deref() != Some(id.as_str())),
-        "{arrivals:?}"
-    );
-    assert!(!format!("{arrivals:?}").contains("stay for handoff"));
     Ok(())
 }
 

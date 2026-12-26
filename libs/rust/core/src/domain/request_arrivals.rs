@@ -41,10 +41,10 @@ use super::people::people_names;
 use super::person_request_list::{RequestProjectionMode, project_requests_at};
 use super::request_arrivals_format::{
     ArrivalLookups, FlippedCheck, format_acceptance, format_answer, format_cancellation,
-    format_check_flipped, format_departed_leave_receipt, format_goal_achieved, format_goal_changed,
-    format_goal_dropped, format_goal_not_yet, format_handoff, format_not_in_plan,
-    format_plan_result, format_pursuit_released, format_readable_request, format_sent_back,
-    format_taken_back, format_unreadable_request, format_upstream_canceled, format_withdrawal,
+    format_check_flipped, format_goal_achieved, format_goal_changed, format_goal_dropped,
+    format_goal_not_yet, format_handoff, format_not_in_plan, format_plan_result,
+    format_pursuit_released, format_readable_request, format_sent_back, format_taken_back,
+    format_unreadable_request, format_upstream_canceled, format_withdrawal,
 };
 use super::request_decide::live_database_now;
 use super::request_not_me::{apply_due_void, apply_offer_void_meta};
@@ -970,7 +970,7 @@ async fn load_lookups(
     let plan_spaces: Vec<_> = plans.values().map(|plan| plan.space_id).collect();
     let plan_agents = agent_names_for_caller(tx, &unique_uuids(&plan_spaces), caller).await?;
     let pending_approvals = load_pending_approvals(tx, context.person_id, rows, &requests).await?;
-    let space_slugs = load_space_slugs(tx, context, rows, &requests, &tasks).await?;
+    let space_slugs = load_space_slugs(tx, rows, &requests, &tasks).await?;
     let names = load_people_names(
         tx,
         &caller.tenant_id,
@@ -1476,26 +1476,14 @@ async fn load_pending_approvals(
 
 async fn load_space_slugs(
     tx: &DatabaseTransaction,
-    context: &ArrivalContext,
     rows: &[agent_arrival::Model],
     requests: &HashMap<Uuid, space_person_request::Model>,
     tasks: &HashMap<Uuid, space_task::Model>,
 ) -> Result<HashMap<Uuid, String>, DbErr> {
-    let is_departed = |row: &agent_arrival::Model| {
-        row.request_id
-            .and_then(|id| requests.get(&id))
-            .is_some_and(|req| is_departed_leave_receipt(context, row, req))
-    };
     let ids: Vec<Uuid> = rows
         .iter()
-        .filter(|row| !is_departed(row))
         .filter_map(|row| row.space_id)
-        .chain(
-            requests
-                .values()
-                .filter(|req| !is_departed_leave_request(context, req))
-                .filter_map(|req| req.space_id),
-        )
+        .chain(requests.values().filter_map(|req| req.space_id))
         .chain(tasks.values().map(|task| task.space_id))
         .collect::<BTreeSet<_>>()
         .into_iter()
@@ -1660,27 +1648,6 @@ fn upstream_canceled_reaches_caller(lookups: &LoadedLookups, row: &agent_arrival
     reads_task(lookups, row.task_id) && reads_task(lookups, row.source_id) && open
 }
 
-fn is_departed_leave_request(context: &ArrivalContext, req: &space_person_request::Model) -> bool {
-    req.operation.as_deref() == Some("leave_space")
-        && req.requester_agent_id == Some(context.agent_id)
-        && req.resolution_decision.as_deref() == Some("approve_request")
-        && req.space_id.is_some_and(|space| {
-            !context.allowed_agent_spaces.contains(&space)
-                && context.withdrawal_spaces.contains(&space)
-        })
-}
-
-fn is_departed_leave_receipt(
-    context: &ArrivalContext,
-    row: &agent_arrival::Model,
-    req: &space_person_request::Model,
-) -> bool {
-    row.kind == "answer"
-        && row.agent_id == Some(context.agent_id)
-        && row.space_id == req.space_id
-        && is_departed_leave_request(context, req)
-}
-
 fn space_reaches_non_request(
     context: &ArrivalContext,
     lookups: &LoadedLookups,
@@ -1700,10 +1667,8 @@ fn space_reaches_non_request(
         && row
             .request_id
             .and_then(|id| lookups.requests.get(&id))
-            .is_some_and(|req| {
-                (req.kind == "agent_join" && context.join_answer_spaces.contains(&space))
-                    || is_departed_leave_receipt(context, row, req)
-            })
+            .is_some_and(|req| req.kind == "agent_join")
+        && context.join_answer_spaces.contains(&space)
 }
 
 fn handoff_reaches_caller(lookups: &LoadedLookups, row: &agent_arrival::Model) -> bool {
@@ -1801,7 +1766,7 @@ fn assemble_items(
             }
             continue;
         }
-        if let Some(item) = render_agent_row(&row, context, &format_lookups)? {
+        if let Some(item) = render_agent_row(&row, &format_lookups)? {
             if row.route == "session" {
                 session_row_ids.push(row.id);
             }
@@ -1847,19 +1812,8 @@ fn render_request_row(
 
 fn render_agent_row(
     row: &agent_arrival::Model,
-    context: &ArrivalContext,
     lookups: &ArrivalLookups<'_>,
 ) -> Result<Option<ArrivalItem>, PersonRequestError> {
-    if row.kind == "answer"
-        && let Some(request) = row.request_id.and_then(|id| lookups.requests.get(&id))
-        && is_departed_leave_receipt(context, row, request)
-    {
-        return Ok(Some(format_departed_leave_receipt(
-            row,
-            request,
-            context.audience,
-        )));
-    }
     match row.kind.as_str() {
         "handoff" => format_handoff(row, lookups),
         "answer" => Ok(format_answer(row, lookups)),

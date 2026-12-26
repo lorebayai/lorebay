@@ -467,7 +467,7 @@ them the link from `say`. If they say yes in chat, thank them and give the link
 again; don't act, don't ask a second time, and don't try the CLI or the API.
 When they say they clicked, read it once with `get_request`, and act only if it
 reads approved; after `leave_space` is approved you lose access to the space, so
-learn the outcome from your arrival receipt or your person instead. If they say
+your person tells you the outcome. If they say
 no, record it with `decline_request` in their words; a no to a space's settings,
 join code, members or leaving is theirs to record, at that link. A Question or a review of your work is different: their words in chat
 count, and you record them, word for word, never from your own judgment, a
