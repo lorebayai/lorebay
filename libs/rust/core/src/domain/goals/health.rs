@@ -202,11 +202,13 @@ pub(super) fn record_change(
         ("from".into(), json!(before.health)),
         ("to".into(), json!(derived.health())),
     ]);
-    // Ending or reopening a goal clears or initializes health without a health update.
-    if !matches!(
-        operation,
-        WriteOperation::ConfirmGoal | WriteOperation::DropGoal | WriteOperation::ReopenGoal
-    ) {
+    // Only active goals notify health changes; ending or activating/reactivating one does not.
+    if before.state == "active"
+        && !matches!(
+            operation,
+            WriteOperation::ConfirmGoal | WriteOperation::DropGoal
+        )
+    {
         metadata.insert("recipients".into(), json!([before.owner_person_id]));
     }
     write.record_kind_metadata(

@@ -1694,32 +1694,34 @@ async fn relayed_confirm_on_off_track_goal_writes_no_health_update() -> Result<(
     let body = json!({"title":"Launch plan","outcome":"Ship it","checks":[{"wording":"Ready"}],"due":"2099-12-31"});
     let g1 = post_ok(&server, &alice, &goals, body.clone()).await?;
     post_ok(&server, &alice, &goals, body).await?;
-    mark_goal_off_track(
-        &server.directory,
-        Uuid::parse_str(g1["id"].as_str().context("g1 id")?)?,
-    )
-    .await?;
+    let g1_id = Uuid::parse_str(g1["id"].as_str().context("g1 id")?)?;
+    mark_goal_off_track(&server.directory, g1_id).await?;
     let pass = json!({"verdict":"pass","evidence":"https://ci.example.com/1","wording_version":1});
-    post_ok(
-        &server,
-        &bob,
-        &format!("{goals}/G-1/checks/C-1/findings"),
-        pass,
-    )
-    .await?;
-    let rev = list_page(&server, &alice, &format!("{goals}/G-1"), &[]).await["revision"]
-        .as_i64()
-        .context("g1 revision")?;
+    let c1_g1 = format!("{goals}/G-1/checks/C-1/findings");
+    post_ok(&server, &bob, &c1_g1, pass).await?;
+    let g1_page = list_page(&server, &alice, &format!("{goals}/G-1"), &[]).await;
+    let rev = g1_page["revision"].as_i64().context("g1 revision")?;
+    let req_id = g1_page["waiting"][0]["request"]["id"]
+        .as_str()
+        .context("g1 request id")?;
     let confirm = json!({"revision": rev, "confirm": true, "quote": "Ship G-1"});
     post_ok(&server, &juno, &format!("{goals}/G-1/confirm"), confirm).await?;
-    let fail = json!({"verdict":"fail","note":"Blocked","wording_version":1});
-    post_ok(
+    let not_me = format!("/v1/namespaces/team/spaces/{slug}/requests/{req_id}/not-me");
+    let preview: Value = request(
         &server,
-        &bob,
-        &format!("{goals}/G-2/checks/C-1/findings"),
-        fail,
+        &juno,
+        Method::POST,
+        &not_me,
+        json!({"quote": "Not me"}),
     )
+    .await
+    .json()
     .await?;
+    let take_back = json!({"quote": "Not me", "confirm": true, "preview": preview["preview"]});
+    post_ok(&server, &juno, &not_me, take_back).await?;
+    let fail = json!({"verdict":"fail","note":"Blocked","wording_version":1});
+    let c1_g2 = format!("{goals}/G-2/checks/C-1/findings");
+    post_ok(&server, &bob, &c1_g2, fail).await?;
     let token = alice["access_token"].as_str().context("alice token")?;
     let inbox = "/v1/namespaces/team/inbox?kind=goals";
     let page = wait_for_inbox_update(&server, token, inbox, |i| i["record_key"] == "G-2")
