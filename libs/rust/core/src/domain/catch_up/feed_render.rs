@@ -7,8 +7,8 @@ use sea_orm::{ColumnTrait, DbErr, EntityTrait, QueryFilter, QueryOrder, QuerySel
 use uuid::Uuid;
 
 use super::feed::{
-    FeedActor, FeedAnchor, FeedCard, FeedError, FeedFilters, FeedIdentity, FeedKey, FeedLine,
-    FeedPerson, FeedRecord, wire_time,
+    FeedActor, FeedAnchor, FeedAsk, FeedCard, FeedError, FeedFilters, FeedIdentity, FeedKey,
+    FeedLine, FeedPerson, FeedRecord, FeedResult, wire_time,
 };
 use super::feed_query::{
     ChangeAccess, FeedAccess, FeedSpace, RecordRead, Selection, allow_targets, allowed_records,
@@ -42,8 +42,8 @@ use crate::entity::{
 use crate::messages;
 use crate::repository::{GoalTermsRepository, RequestRelayRepository, TaskVerdictRepository};
 use crate::{
-    AgentVendorMark, KnowledgeProposalVendor, LibrarySettings, LibraryState, NamespaceIdentity,
-    qualified_agent_name,
+    ActorChannel, AgentVendorMark, KnowledgeProposalVendor, LibrarySettings, LibraryState,
+    NamespaceIdentity, qualified_agent_name,
 };
 use lorebay_storage::{ErasureCause, Scope, ScopeKind, covering_tombstones};
 use sea_orm::sea_query::{Expr, ExprTrait};
@@ -207,6 +207,7 @@ struct Records {
     /// The reading person, whose own agents lines name alone.
     reader: Option<Uuid>,
     reader_kind: ReaderKind,
+    web: bool,
     settings: Option<crate::LibrarySettings>,
     words: Words,
 }
@@ -347,6 +348,8 @@ impl Records {
             verdicts,
             reader: stored_id(access.caller.person_id()),
             reader_kind,
+            web: reader_kind == ReaderKind::Person
+                && access.caller.channel == Some(ActorChannel::Web),
             settings: Some(access.state.settings().clone()),
             ..records
         };
@@ -390,6 +393,10 @@ impl Records {
             .chain(rows.clone().filter_map(|row| {
                 let finding = findings.get(&value_id(row, "finding_id")?)?;
                 Some((row.space_id, finding.agent_id?))
+            }))
+            .chain(rows.clone().filter_map(|row| {
+                let finding = findings.get(&value_id(row, "finding_id")?)?;
+                Some((row.space_id, finding.evidence_agent_id?))
             }));
         let agents = load_agents(access, pairs).await?;
         let people = rows
@@ -707,7 +714,16 @@ impl Records {
             let removed = message!(messages, "core-feed-removed").english();
             (removed.clone(), removed)
         });
-        let state = state_words(finding, wording, (&author, &checker)).ok()?;
+        let evidence_agent = finding
+            .evidence_agent_id
+            .and_then(|id| self.agent_for_reader(row.tenant_id, row.space_id, id));
+        let state = state_words(
+            finding,
+            wording,
+            (&author, &checker),
+            evidence_agent.as_deref(),
+        )
+        .ok()?;
         Some(format!("{key} · {state}"))
     }
 
@@ -749,6 +765,7 @@ impl Records {
                     .values()
                     .map(|member| record_scope(member.account_id)),
             )
+            .chain(self.agents.keys().map(|(_, id)| record_scope(*id)))
             .chain(cards.flat_map(|row| {
                 [
                     Some(tenant_scope(row.tenant_id)),
@@ -1040,7 +1057,43 @@ impl Records {
             counts: BTreeMap::from([(row.subkind.clone(), 1)]),
             changes: vec![row.change_id],
             folded: Vec::new(),
+            request: self.feed_ask(row, kind, removed),
+            result: self.feed_result(row, removed),
+            label_count: None,
         })
+    }
+
+    fn feed_ask(&self, row: &change::Model, kind: &str, removed: bool) -> Option<FeedAsk> {
+        if !self.web || removed || kind != "request_opened" {
+            return None;
+        }
+        let request = self.requests.get(&row.record_id)?;
+        Some(FeedAsk {
+            kind: request_wire_kind(request).into(),
+            blocking: request_blocking(request),
+        })
+    }
+
+    fn feed_result(&self, row: &change::Model, removed: bool) -> Option<FeedResult> {
+        if !self.web || row.record_kind != "task" {
+            return None;
+        }
+        let delivery = row.subkind == "result_delivered";
+        (delivery || verdict_kind(row).is_some()).then(|| FeedResult {
+            headline: row
+                .version_id
+                .filter(|_| delivery && !removed)
+                .and_then(|id| self.result_headline(id))
+                .map(str::to_owned),
+            removed,
+        })
+    }
+
+    fn result_headline(&self, id: Uuid) -> Option<&str> {
+        self.results
+            .get(&id)
+            .and_then(|result| result.headline.as_deref())
+            .filter(|headline| !headline.trim().is_empty())
     }
 
     fn agent_line(&self, row: &change::Model, removed: bool) -> Option<String> {
@@ -1103,15 +1156,10 @@ impl Records {
                     |reason| format!("{verb} v{version} · {reason}"),
                 );
             }
-            return self
-                .results
-                .get(&id)
-                .and_then(|result| result.headline.as_deref())
-                .filter(|headline| !headline.trim().is_empty())
-                .map_or_else(
-                    || "Delivered a result".into(),
-                    |headline| format!("Delivered {headline}"),
-                );
+            return self.result_headline(id).map_or_else(
+                || "Delivered a result".into(),
+                |headline| format!("Delivered {headline}"),
+            );
         }
         match row.subkind.as_str() {
             "task_started" => "Started working".into(),
@@ -1900,15 +1948,16 @@ fn fold(records: &Records, lines: Vec<FeedLine>) -> Vec<FeedLine> {
                 return lines;
             }
             let text = format!("{} · replaced an earlier version", latest.text);
-            vec![combine(lines, text)]
+            vec![combine(lines, text, None)]
         },
     );
     let lines = group(
         lines,
         |line| records.identical_question(line),
         |lines| {
-            let text = format!("{} identical questions", lines.len());
-            vec![combine(lines, text)]
+            let count = lines.len();
+            let text = format!("{count} identical questions");
+            vec![combine(lines, text, records.web.then_some(count))]
         },
     );
     let lines = fold_readings(lines);
@@ -1929,7 +1978,7 @@ fn fold(records: &Records, lines: Vec<FeedLine>) -> Vec<FeedLine> {
             });
             let count: usize = lines.iter().map(|line| line.changes.len()).sum();
             let text = format!("{name} · {count} changes");
-            vec![combine(lines, text)]
+            vec![combine(lines, text, records.web.then_some(count))]
         },
     )
 }
@@ -1953,19 +2002,25 @@ fn fold_readings(lines: Vec<FeedLine>) -> Vec<FeedLine> {
                 .ok()
                 .map(format_month_day)
                 .unwrap_or_default();
-            let reading = reading
-                .strip_suffix(&format!(" · {day}"))
-                .unwrap_or(reading);
+            let reading = reading.strip_suffix(&format!(" · {day}")).map_or_else(
+                || {
+                    reading.rsplit_once(&format!(" · {day} · ")).map_or_else(
+                        || reading.to_owned(),
+                        |(before, evidence)| format!("{before} · {evidence}"),
+                    )
+                },
+                str::to_owned,
+            );
             let text = message!(
                 messages,
                 "core-feed-readings",
                 check = MessageValue::Text(key),
                 count = MessageValue::Count(lines.len() as i64),
-                reading = MessageValue::Text(reading.into()),
+                reading = MessageValue::Text(reading),
                 day = MessageValue::Text(day)
             )
             .english();
-            vec![combine(lines, text)]
+            vec![combine(lines, text, None)]
         },
     )
 }
@@ -1992,7 +2047,7 @@ fn group<K: Eq + Hash>(
         .collect()
 }
 
-fn combine(lines: Vec<FeedLine>, text: String) -> FeedLine {
+fn combine(lines: Vec<FeedLine>, text: String, label_count: Option<usize>) -> FeedLine {
     let mut counts = BTreeMap::new();
     let mut records = Vec::new();
     let mut named = HashSet::new();
@@ -2028,6 +2083,9 @@ fn combine(lines: Vec<FeedLine>, text: String) -> FeedLine {
             .flat_map(|line| line.changes.iter().copied())
             .collect(),
         folded: lines,
+        request: None,
+        result: None,
+        label_count,
     }
 }
 

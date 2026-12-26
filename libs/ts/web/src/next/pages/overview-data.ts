@@ -151,7 +151,15 @@ async function readWaiting(context: OverviewContext) {
     }),
   );
   return rows.map((row) => {
-    const view = requestView(t, context.locale, row, scope, context.nowMs);
+    const view = requestView(
+      t,
+      context.locale,
+      row,
+      scope,
+      context.nowMs,
+      undefined,
+      context.personId,
+    );
     // A row names its target beside these words, so they must not repeat it.
     const question =
       view.question && view.question !== view.target.title

@@ -31,6 +31,7 @@ const appearanceChanges = z.object({
 });
 const appearance = appearanceChanges.extend({
   single_key_shortcuts: z.boolean(),
+  language: z.string().nullable(),
   revision: z.number().int().nonnegative(),
 });
 const done = z.literal("done");
@@ -100,16 +101,19 @@ export const getAppearance = {
   path: "/v1/me/appearance",
   input: z.object({}),
   answer: appearance,
-  surface: "appearance",
+  surface: "web_api",
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
 
 export const changeAppearance = {
   method: "PATCH",
   path: "/v1/me/appearance",
-  input: appearanceChanges,
+  input: appearanceChanges.extend({
+    language: z.string().nullable().optional(),
+    language_detected: z.string().optional(),
+  }),
   answer: appearance.extend({ outcome: done }),
-  surface: "appearance",
+  surface: "web_api",
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
 

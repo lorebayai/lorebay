@@ -240,10 +240,21 @@ fn named_revision(
             })
         })
         .transpose()?;
-    let base_name = row
-        .base_path
-        .as_ref()
-        .map(|path| display_name_or_derived(path, row.base_display_name.as_deref()));
+    let base_name = if current {
+        request
+            .details
+            .proposals
+            .iter()
+            .find(|child| child.id == row.proposal_id.to_string())
+            .and_then(|child| child.base_name.clone())
+    } else {
+        None
+    }
+    .or_else(|| {
+        row.base_path
+            .as_ref()
+            .map(|path| display_name_or_derived(path, row.base_display_name.as_deref(), None))
+    });
     Ok(RequestRevision {
         request_id: request.details.id.clone(),
         short_link: request.details.short_link.clone(),

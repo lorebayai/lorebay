@@ -798,6 +798,7 @@ function claimedGoal(
         achievementChecks: claimedChecks,
         requiresStepUp: true,
         stepUpScope: { spaceId: "research" },
+        stepUpHref: routePath("request_link", { token: "R-41" }),
       },
     },
     decorators: [
@@ -807,33 +808,18 @@ function claimedGoal(
         </SampleRouteScope.Provider>
       ),
     ],
-    play: async ({ canvas, userEvent }) => {
+    play: async ({ canvas }) => {
       await expect(
         canvas.queryByRole("button", { name: "Confirm achieved" }),
       ).toBeNull();
-      await expect(
-        canvas.getByText(
-          checkForms ? /record a pass/ : /can't be confirmed here yet/,
-        ),
-      ).toBeVisible();
-      await userEvent.click(canvas.getByRole("button", { name: "Not yet…" }));
-      await userEvent.type(
-        canvas.getByRole("textbox", { name: "What remains?" }),
-        "Two commands have no page yet.",
+      const handoff = canvas.getByRole("link", {
+        name: "Continue to approval",
+      });
+      await expect(handoff).toBeVisible();
+      await expect(handoff).toHaveAttribute(
+        "href",
+        routePath("request_link", { token: "R-41" }),
       );
-      await userEvent.click(
-        canvas.getByRole("button", { name: "Keep goal open" }),
-      );
-      await expect(
-        await canvas.findAllByText(
-          sentence(
-            "You said not yet: “Two commands have no page yet.” · on the web",
-          ),
-        ),
-      ).not.toHaveLength(0);
-      await expect(
-        canvas.queryByRole("button", { name: "Not yet…" }),
-      ).toBeNull();
     },
   };
 }

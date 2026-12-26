@@ -301,6 +301,7 @@ export const scenes = {
     agent: "Harbor",
     sponsor: "Miles Carter",
     tone: "live",
+    status: "working",
     word: "Working",
     why: "Updated 20 min ago",
     facts: [stories, harbor],

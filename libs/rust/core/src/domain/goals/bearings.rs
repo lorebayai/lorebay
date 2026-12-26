@@ -413,14 +413,11 @@ fn plain(text: &GoalText) -> String {
 }
 
 fn bearing_check(check: &GoalCheck, day: Option<String>) -> String {
-    let mut line = format!(
-        "{} {} · {}",
-        check.key,
-        plain(&check.wording),
-        one_line(&check.state_line)
-    );
+    let state = one_line(&check.state_line);
+    let mut line = format!("{} {} · {state}", check.key, plain(&check.wording));
     if let Some(day) = day
-        && !line.ends_with(&day)
+        && !state.ends_with(&format!(" · {day}"))
+        && !state.contains(&format!(" · {day} · "))
     {
         line.push_str(&format!(" · {day}"));
     }

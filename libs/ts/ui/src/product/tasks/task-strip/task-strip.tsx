@@ -1,9 +1,11 @@
+import { useTranslations } from "#translator";
 import {
   mergeProps,
   renderElement,
   type PartProps,
 } from "@ui-sdk/react/primitive";
 import type { CSSProperties, ReactNode } from "react";
+import { useFormats } from "../../../format";
 import { Avatar, AvatarFallback } from "../../../primitives/avatar";
 import { Card } from "../../../primitives/card";
 import { VisuallyHidden } from "../../../primitives/visually-hidden";
@@ -217,11 +219,7 @@ export type TaskTimelineProps = Omit<PartProps<"div">, "children"> & {
   legend?: boolean;
 };
 
-const legendItems = [
-  { state: "working", label: "Running" },
-  { state: "planned", label: "Planned" },
-  { state: "waiting", label: "Waits on a person" },
-] as const;
+const legendStates = ["working", "planned", "waiting"] as const;
 
 function percentage(days: readonly string[], offset: number) {
   return `${String(days.length ? (offset / days.length) * 100 : 0)}%`;
@@ -234,6 +232,7 @@ function TimelineRow({
   item: TaskTimelineItem;
   days: readonly string[];
 }) {
+  const t = useTranslations();
   const { task, start, end } = item;
   const age = item.figureAge ?? task.age;
   const firstDay = days[Math.max(0, Math.floor(start))];
@@ -252,7 +251,12 @@ function TimelineRow({
       <TaskTitle task={task} />
       {firstDay && lastDay && (
         <VisuallyHidden>
-          {firstDay === lastDay ? firstDay : `${firstDay} to ${lastDay}`}
+          {firstDay === lastDay
+            ? firstDay
+            : t("ui.tasks.taskStrip.dayRange", {
+                first: firstDay,
+                last: lastDay,
+              })}
         </VisuallyHidden>
       )}
       <div className={styles.track}>
@@ -289,6 +293,7 @@ function TimelineContent({
   label,
   legend,
 }: Pick<TaskTimelineProps, "days" | "today" | "items" | "label" | "legend">) {
+  const t = useTranslations();
   const position = { "--task-today": percentage(days, today) } as CSSProperties;
 
   return (
@@ -310,7 +315,7 @@ function TimelineContent({
                   {day}
                 </span>
               ))}
-              <strong>Today</strong>
+              <strong>{t("ui.tasks.taskStrip.today")}</strong>
             </div>
           </div>
           <ul className={styles.figureList} role="list">
@@ -327,14 +332,14 @@ function TimelineContent({
       </TaskStripList>
       {legend && (
         <p className={styles.legend}>
-          {legendItems.map(({ state, label }) => (
+          {legendStates.map((state) => (
             <span key={state}>
               <span
                 className={styles.legendMark}
                 data-state={state}
                 aria-hidden="true"
               />
-              {label}
+              {t("ui.tasks.taskStrip.legend", { state })}
             </span>
           ))}
         </p>
@@ -391,6 +396,7 @@ export function TaskStatusBoard({
   render,
   ...props
 }: TaskStatusBoardProps) {
+  const format = useFormats();
   return renderElement(
     "div",
     mergeProps(
@@ -407,7 +413,9 @@ export function TaskStatusBoard({
                 object="task"
                 state={state}
               />
-              <span className={styles.columnCount}>{tasks.length}</span>
+              <span className={styles.columnCount}>
+                {format.number(tasks.length)}
+              </span>
             </h2>
             <ul className={styles.cards} role="list">
               {tasks.map((task) => (

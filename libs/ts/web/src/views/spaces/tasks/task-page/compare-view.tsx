@@ -1,3 +1,5 @@
+import { useTranslations } from "#translator";
+import type { Translate } from "@lorebay/ui/messages";
 import { Button } from "@lorebay/ui/button";
 import { Icon } from "@lorebay/ui/icon";
 import { IconButton } from "@lorebay/ui/icon-button";
@@ -29,15 +31,17 @@ interface PickerVersion {
   reason?: string;
 }
 
-function foldWords(blocks: readonly Block[]) {
+function foldWords(t: Translate, blocks: readonly Block[]) {
   const numbers = blocks.flatMap((block) =>
     block.kind === "answer" ? [block.n] : [],
   );
   const first = numbers[0];
   const last = numbers.at(-1);
-  if (first === undefined || last === undefined) return "Same as before";
-  if (numbers.length === 1) return `Answer ${String(first)}, same as before`;
-  return `Answers ${String(first)} to ${String(last)}, same as before`;
+  if (first === undefined || last === undefined)
+    return t("web.tasks.taskPage.sameAsBefore");
+  if (numbers.length === 1)
+    return t("web.tasks.taskPage.answerSame", { first });
+  return t("web.tasks.taskPage.answersSame", { first, last });
 }
 
 function normalPair(pair: Pair): Pair {
@@ -91,6 +95,8 @@ function VersionPicker({
   versions: readonly PickerVersion[];
   onPick: (version: number) => void;
 }) {
+  const t = useTranslations();
+  const versionText = t("web.tasks.taskPage.versionLabel", { version: value });
   return (
     <Menu presentation="popover">
       <MenuTrigger
@@ -98,9 +104,12 @@ function VersionPicker({
           <Button
             variant="ghost"
             trailingIcon={ChevronDown}
-            aria-label={`${label}: Version ${String(value)}`}
+            aria-label={t("web.tasks.taskPage.versionPickerAria", {
+              label,
+              version: value,
+            })}
           >
-            Version {String(value)}
+            {versionText}
           </Button>
         }
       />
@@ -115,7 +124,7 @@ function VersionPicker({
           >
             <span className={css.pickerItem}>
               <span className={css.pickerWords}>
-                <span>Version {String(version)}</span>
+                <span>{t("web.tasks.taskPage.versionLabel", { version })}</span>
                 {reason && <span className={css.pickerReason}>{reason}</span>}
               </span>
               {version === value && <Icon icon={Check} />}
@@ -182,6 +191,7 @@ function UnchangedRun({
   older: number;
   newer: number;
 }) {
+  const t = useTranslations();
   const [open, setOpen] = useState(false);
   if (!blocks.some(({ kind }) => kind !== "title" && kind !== "lead"))
     return (
@@ -207,7 +217,7 @@ function UnchangedRun({
             setOpen(!open);
           }}
         >
-          {foldWords(blocks)}
+          {foldWords(t, blocks)}
         </Fold>
       </div>
       {open &&
@@ -233,6 +243,7 @@ export function CompareView({
   docs: readonly Doc[];
   onDone: () => void;
 }) {
+  const t = useTranslations();
   const latest = view.latestVersion ?? view.version;
   const available = docs.flatMap((doc) =>
     doc.pair ? [{ doc, pair: normalPair(doc.pair) }] : [],
@@ -240,7 +251,7 @@ export function CompareView({
   const [pair, setPair] = useState<Pair>(() => initialPair(available, latest));
   const [older, newer] = pair;
   const root = useRef<HTMLDivElement>(null);
-  const choices = resultChoices(view);
+  const choices = resultChoices(view, t);
   const versions = [
     ...new Set([
       ...(choices.length
@@ -254,7 +265,9 @@ export function CompareView({
   );
   const pickerVersions = versions.map((version) => ({
     version,
-    reason: pairVersions.has(version) ? undefined : "No text to compare",
+    reason: pairVersions.has(version)
+      ? undefined
+      : t("web.tasks.taskPage.noTextToCompare"),
   }));
 
   function findMatch(olderVersion: number, newerVersion: number) {
@@ -338,11 +351,15 @@ export function CompareView({
   }
 
   return (
-    <section ref={root} className={css.compare} aria-label="Compare versions">
+    <section
+      ref={root}
+      className={css.compare}
+      aria-label={t("web.tasks.taskPage.compareVersionsLabel")}
+    >
       <div className={css.toolbar}>
         <div className={css.pair}>
           <VersionPicker
-            label="Older version"
+            label={t("web.tasks.taskPage.olderVersionLabel")}
             value={older}
             versions={pickerVersions}
             onPick={(version) => {
@@ -350,7 +367,7 @@ export function CompareView({
             }}
           />
           <IconButton
-            label="Swap versions"
+            label={t("web.tasks.taskPage.swapVersions")}
             icon={ArrowLeftRight}
             size={view.phone ? "touch" : "md"}
             onClick={() => {
@@ -358,7 +375,7 @@ export function CompareView({
             }}
           />
           <VersionPicker
-            label="Newer version"
+            label={t("web.tasks.taskPage.newerVersionLabel")}
             value={newer}
             versions={pickerVersions}
             onPick={(version) => {
@@ -367,7 +384,7 @@ export function CompareView({
           />
         </div>
         <span className={css.count} aria-live="polite">
-          {changes === 1 ? "1 change" : `${String(changes)} changes`}
+          {t("web.tasks.taskPage.changesCount", { count: changes })}
         </span>
         <div className={css.actions}>
           <Button
@@ -378,7 +395,7 @@ export function CompareView({
               go(-1);
             }}
           >
-            Previous
+            {t("web.tasks.taskPage.previousAction")}
           </Button>
           <Button
             variant="ghost"
@@ -388,14 +405,14 @@ export function CompareView({
               go(1);
             }}
           >
-            Next
+            {t("web.tasks.taskPage.nextAction")}
           </Button>
           <Button
             variant="ghost"
             size={view.phone ? "touch" : "md"}
             onClick={onDone}
           >
-            Done
+            {t("web.tasks.taskPage.doneAction")}
           </Button>
         </div>
       </div>
@@ -422,7 +439,7 @@ export function CompareView({
         </div>
       ) : (
         <p className={css.empty}>
-          This version pair has no rendered comparison.
+          {t("web.tasks.taskPage.noComparisonForPair")}
         </p>
       )}
     </section>

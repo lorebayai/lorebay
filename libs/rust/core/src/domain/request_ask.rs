@@ -1528,6 +1528,8 @@ fn new_request(
         kind: kind.into(),
         cause: None,
         reason: None,
+        reason_code: None,
+        reason_values: None,
         decided_by: None,
         decided_at: None,
         created_at: now.fixed_offset(),

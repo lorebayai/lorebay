@@ -409,20 +409,18 @@ export function resolutionOutcome(
 ): Outcome | undefined {
   const resolution = row.resolution;
   if (!resolution) return;
-  const { decision, by, channel, outcome } = resolution;
+  const { decision, by, outcome } = resolution;
   if (decision === "confirm_goal" || decision === "not_yet_goal")
     return goalOutcome(t, decision, {
+      ...resolution,
       you: Boolean(reader) && by?.id === reader,
       name: by?.name,
-      channel,
       reason: outcome,
     });
   const verb = verbForRequest(row, resolution.decision) ?? "Resolved";
-  const answer =
-    resolution.by &&
-    resolution.outcome.trim().toLowerCase() === verb.toLowerCase()
-      ? ""
-      : resolution.outcome;
+  const answer = resolution.outcome_bare
+    ? ""
+    : (resolution.result_decline_detail ?? outcome);
   return {
     verb,
     actor: resolution.by?.name,
@@ -499,11 +497,6 @@ function receiptReversal(target: NotMe | null | undefined) {
   };
 }
 
-/** Whether a server-formatted outcome already records who took it back. */
-export function hasTakenBackText(outcome: string, name: string): boolean {
-  return outcome.toLowerCase().includes(`taken back by ${name.toLowerCase()}`);
-}
-
 function inboxAgentLabel(t: Translate, agent: InboxAgent, reader?: string) {
   const sponsor = agent.sponsor;
   return sponsor?.name && sponsor.id !== reader
@@ -549,11 +542,8 @@ export function requestRowActivity(
     return item;
   }
   const target = row.resolution.not_me;
-  const alreadyTakenBack =
-    target?.state === "voided" &&
-    hasTakenBackText(row.resolution.outcome, target.voided_by.name);
   const taken =
-    target?.state === "voided" && !alreadyTakenBack
+    target?.state === "voided" && !row.resolution.outcome_names_take_back
       ? t("web.catchUp.inbox.takenBackBy", {
           name: `\u2068${target.voided_by.name}\u2069`,
         })

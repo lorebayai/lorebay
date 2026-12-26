@@ -1,6 +1,7 @@
 "use client";
 
 import { useTranslations } from "#translator";
+import { Card } from "@lorebay/ui/card";
 import { Button } from "@lorebay/ui/button";
 import { Notice } from "@lorebay/ui/notice";
 import { RadioGroup, RadioOption } from "@lorebay/ui/radio-group";
@@ -12,7 +13,7 @@ import { SettingsRow } from "@lorebay/ui/settings-row";
 import { SwitchRow } from "@lorebay/ui/switch";
 import { SettingsTray } from "@lorebay/ui/tray";
 import { Palette } from "lucide-react";
-import { useId, useSyncExternalStore } from "react";
+import { useId, useSyncExternalStore, type ReactNode } from "react";
 import { isReleased } from "../../../../capabilities";
 import { AccountPage, type AccountPageProps } from "../account-page";
 import styles from "./appearance-view.module.css";
@@ -38,6 +39,7 @@ export type AppearancePreferences = {
 
 export type AppearanceViewProps = AccountPageProps & {
   preferences: AppearancePreferences;
+  languageForm?: ReactNode;
   previews: { light: string; dark: string };
   saveState?: "saved" | "refused";
   refusalMessage?: string;
@@ -54,6 +56,7 @@ function PreviewImage({ src, className }: { src: string; className?: string }) {
 export function AppearanceView({
   preferences,
   previews,
+  languageForm,
   saveState,
   refusalMessage,
   canRetrySave = true,
@@ -92,24 +95,25 @@ export function AppearanceView({
             target.closest('[data-slot="radio"][aria-checked="true"]') !== null
           );
         }
-        return (
+        const shortcuts = isReleased(
+          "single_key_shortcuts",
+          page.frame.released,
+        ) && (
+          <SwitchRow
+            label={t("web.account.appearance.singleKeyShortcuts")}
+            variant={compact ? "phone" : undefined}
+            switchProps={{
+              checked: page.frame.singleKeyShortcuts,
+              disabled: !page.frame.onSingleKeyShortcutsChange,
+              onCheckedChange: guardChange((checked) => {
+                page.frame.onSingleKeyShortcutsChange?.(checked);
+              }),
+            }}
+          />
+        );
+        const themeReleased = isReleased("appearance", page.frame.released);
+        const themeAndReading = (
           <>
-            {saveState === "refused" && (
-              <div className={styles.feedback}>
-                <Notice tone="warning" role="status">
-                  {refusalMessage ?? t("web.account.appearance.saveRefused")}
-                </Notice>
-                {canRetrySave && (
-                  <Button
-                    variant="ghost"
-                    size="page-action"
-                    onClick={guardChange(onRetrySave)}
-                  >
-                    {t("web.account.appearance.tryAgain")}
-                  </Button>
-                )}
-              </div>
-            )}
             <section className={styles.theme} aria-labelledby={titleId}>
               <h2 id={titleId}>{t("web.account.appearance.theme")}</h2>
               <RadioGroup
@@ -216,20 +220,32 @@ export function AppearanceView({
                   },
                 }}
               />
-              {isReleased("single_key_shortcuts", page.frame.released) && (
-                <SwitchRow
-                  label={t("web.account.appearance.singleKeyShortcuts")}
-                  variant={compact ? "phone" : undefined}
-                  switchProps={{
-                    checked: page.frame.singleKeyShortcuts,
-                    disabled: !page.frame.onSingleKeyShortcutsChange,
-                    onCheckedChange: guardChange((checked) => {
-                      page.frame.onSingleKeyShortcutsChange?.(checked);
-                    }),
-                  }}
-                />
-              )}
+              {shortcuts}
             </SettingsTray>
+          </>
+        );
+        return (
+          <>
+            {languageForm}
+            {saveState === "refused" && (
+              <div className={styles.feedback}>
+                <Notice tone="warning" role="status">
+                  {refusalMessage ?? t("web.account.appearance.saveRefused")}
+                </Notice>
+                {canRetrySave && (
+                  <Button
+                    variant="ghost"
+                    size="page-action"
+                    onClick={guardChange(onRetrySave)}
+                  >
+                    {t("web.account.appearance.tryAgain")}
+                  </Button>
+                )}
+              </div>
+            )}
+            {themeReleased
+              ? themeAndReading
+              : shortcuts && <Card size="tight">{shortcuts}</Card>}
             {isReleased("single_key_shortcuts", page.frame.released) &&
               page.frame.singleKeyShortcutsRefused && (
                 <div className={styles.feedback}>
