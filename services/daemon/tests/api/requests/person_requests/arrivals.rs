@@ -1610,7 +1610,7 @@ async fn shared_channel_decision_refusals_name_no_request_or_person() {
             assert_eq!(error["code"], "request.relay_not_allowed");
             assert_eq!(
                 error["detail"],
-                "This sign-in cannot relay decisions. Open Lorebay to decide."
+                "Decide in Lorebay; this sign-in cannot relay."
             );
         }
         let path = format!(
@@ -1626,10 +1626,7 @@ async fn shared_channel_decision_refusals_name_no_request_or_person() {
         )
         .await;
         let detail = error["detail"].as_str().unwrap();
-        assert_eq!(
-            detail,
-            "This sign-in cannot relay decisions. Open Lorebay to decide."
-        );
+        assert_eq!(detail, "Decide in Lorebay; this sign-in cannot relay.");
     }
     let read = list_page(
         &server,

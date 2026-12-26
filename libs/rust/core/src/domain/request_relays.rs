@@ -231,9 +231,7 @@ pub(super) async fn relay_gate_at(
 }
 
 pub(super) fn shared_relay_refusal() -> PersonRequestError {
-    PersonRequestError::RelayNotAllowed(agent_only(
-        "This sign-in cannot relay decisions. Open Lorebay to decide.",
-    ))
+    PersonRequestError::RelayNotAllowed(agent_only("Decide in Lorebay; this sign-in cannot relay."))
 }
 
 pub(super) async fn relay_words(

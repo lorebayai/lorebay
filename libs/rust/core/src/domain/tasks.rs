@@ -1,8 +1,9 @@
+use super::agent_waiting::waiting_words_input;
 use super::request_decide::{end_offers, live_database_now, replay_end_offers};
-use super::request_reads::{shared_request_words, waiting_notice};
+use super::request_reads::waiting_notice;
 use super::space_hold::HoldEpisodes;
 use super::task_leases::{task_claim, task_episodes, waiting_silent_flag};
-use crate::{RequestRead, ServerWordsInput};
+use crate::{RequestAudience, RequestRead, ServerWordsInput};
 use std::time::{Duration, SystemTime};
 
 use std::collections::{HashMap, HashSet};
@@ -2359,7 +2360,7 @@ async fn complete_read(
     (holding, names): (Vec<space_person_request::Model>, &HashMap<String, String>),
 ) -> Result<(), TaskError> {
     read.waiting_requests = waiting_request_records(holding, names, state.settings())?;
-    if let Some(words) = task_request_words(state, caller).await? {
+    if let Some(words) = task_request_words((state, tx), caller).await? {
         let slug = &read.space.slug;
         for request in read
             .waiting_requests
@@ -2607,12 +2608,17 @@ async fn full_task_names(
 }
 
 pub(super) async fn task_request_words(
-    state: &LibraryState,
+    (state, tx): (&LibraryState, &DatabaseTransaction),
     caller: &Caller,
 ) -> Result<Option<ServerWordsInput>, TaskError> {
-    Ok(shared_request_words(state, caller)
-        .await
-        .map_err(anyhow::Error::from)?)
+    if state.request_audience(tx, caller).await? != RequestAudience::SharedChannel {
+        return Ok(None);
+    }
+    Ok(Some(
+        waiting_words_input(state.settings(), tx, caller, "")
+            .await
+            .map_err(anyhow::Error::from)?,
+    ))
 }
 
 pub(super) fn conceal_task_request(
@@ -3214,7 +3220,7 @@ pub(super) async fn namespace_task_items(
         .build()
         .identities(&caller.tenant_id, &ids)
         .await?;
-    let words = task_request_words(state, caller).await?;
+    let words = task_request_words((state, handle.transaction()), caller).await?;
     let parents = parents_for((state, Some(caller)), handle, &records).await?;
     let goals = goals_for(handle, &records).await?;
     let mut waiting_holding = waiting_holding_for(handle, &records, db_now).await?;

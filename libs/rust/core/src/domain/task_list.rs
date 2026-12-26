@@ -21,7 +21,8 @@ use super::stored::{require_stored_id, stored_micros, stored_time, valid_wire_ti
 use super::task_review::{TaskReviewContext, apply_task_review, used_by_name};
 use super::tasks::{
     LIST_TASKS, conceal_task_request, filter_goal, filter_person_id, goals_for, listing_filter,
-    listing_space, named_task, names_for, parents_for, waiting_holding_for, waiting_request_record,
+    listing_space, named_task, names_for, parents_for, task_request_words, waiting_holding_for,
+    waiting_request_record,
 };
 use super::{Page, PageOptions, TaskError, TaskFilters, TaskGroup, TaskSummary};
 use crate::entity::{
@@ -396,10 +397,8 @@ async fn conceal_summaries(
     space: Option<Uuid>,
     tasks: &mut [TaskSummary],
 ) -> Result<(), TaskError> {
-    if let (Some(space), Some(words)) = (
-        space,
-        super::tasks::task_request_words(state, caller).await?,
-    ) {
+    let words = super::tasks::task_request_words((state, handle.transaction()), caller).await?;
+    if let (Some(space), Some(words)) = (space, words) {
         let slug = space_identity(handle.transaction(), &space.to_string())
             .await?
             .slug;

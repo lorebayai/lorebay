@@ -2400,7 +2400,7 @@ async fn shared_channel_request_decisions_return_generic_refusals() {
         let error = assert_json_error(&output, 1, "request.relay_not_allowed");
         assert_eq!(
             error["detail"],
-            "This sign-in cannot relay decisions. Open Lorebay to decide."
+            "Decide in Lorebay; this sign-in cannot relay."
         );
     }
 }

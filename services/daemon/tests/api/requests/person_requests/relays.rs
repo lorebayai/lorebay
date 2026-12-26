@@ -476,7 +476,7 @@ async fn assert_generic_shared_channel_refusal(server: &Server, sam: &Value, pen
     assert_eq!(error["code"], "request.relay_not_allowed");
     assert_eq!(
         error["detail"],
-        "This sign-in cannot relay decisions. Open Lorebay to decide."
+        "Decide in Lorebay; this sign-in cannot relay."
     );
     let path = format!(
         "{}/decline",

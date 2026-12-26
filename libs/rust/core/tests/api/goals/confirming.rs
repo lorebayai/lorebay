@@ -1342,7 +1342,7 @@ async fn already_answered_still_runs_quote_and_relay_gate() {
         assert_refused(
             res,
             "request.relay_not_allowed",
-            "This sign-in cannot relay decisions. Open Lorebay to decide.",
+            "Decide in Lorebay; this sign-in cannot relay.",
         );
     })
     .await;
@@ -1364,7 +1364,7 @@ async fn unattended_run_cannot_confirm_or_defer_goal() {
         assert_refused(
             res,
             "request.relay_not_allowed",
-            "This sign-in cannot relay decisions. Open Lorebay to decide.",
+            "Decide in Lorebay; this sign-in cannot relay.",
         );
         let rev = relay_preview_rev(&r.state, &r.juno).await;
         let confirm = GoalConfirm {
@@ -1378,7 +1378,7 @@ async fn unattended_run_cannot_confirm_or_defer_goal() {
         assert_refused(
             res,
             "request.relay_not_allowed",
-            "This sign-in cannot relay decisions. Open Lorebay to decide.",
+            "Decide in Lorebay; this sign-in cannot relay.",
         );
         let ny = GoalNotYetAnswer {
             request: None,
@@ -1392,7 +1392,7 @@ async fn unattended_run_cannot_confirm_or_defer_goal() {
         assert_refused(
             res,
             "request.relay_not_allowed",
-            "This sign-in cannot relay decisions. Open Lorebay to decide.",
+            "Decide in Lorebay; this sign-in cannot relay.",
         );
     })
     .await;
