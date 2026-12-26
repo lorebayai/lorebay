@@ -1347,10 +1347,16 @@ async fn confirm_abandoned(
         let task = Value::Text(format_key(KeyKind::Task, row.number));
         return Err(if !abandoned {
             TaskError::NotAbandoned(message!(messages, "task-not-abandoned", task = task))
-        } else {
+        } else if stored_id(caller.person_id()) == Some(row.person_id) {
             TaskError::CancelPreview(message!(
                 messages,
                 "core-validation-failed-cancel-preview",
+                task = task
+            ))
+        } else {
+            TaskError::CancelPreview(message!(
+                messages,
+                "core-validation-failed-cancel-preview-notify",
                 task = task
             ))
         });

@@ -23,6 +23,39 @@ async fn work_by_bobs_agent() -> (Server, Value, Value) {
 }
 
 #[tokio::test]
+async fn hears_next_chat_is_given_to_the_sponsor() {
+    let (server, _, _) = work_by_bobs_agent().await;
+    let web = create_password_session_for(&server, "bob", DEVICE_A).await;
+    let task = web_page(
+        &server,
+        &web,
+        &format!("{}/{}", tasks_path(), task_key(1)),
+        &[],
+    )
+    .await;
+    let id = task["task_id"].as_str().unwrap();
+    let by_id = web_page(&server, &web, &namespace_path(&format!("/tasks/{id}")), &[]).await;
+    assert_eq!(task["hears_next_chat"], true, "{task}");
+    assert_eq!(by_id["hears_next_chat"], true, "{by_id}");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn hears_next_chat_is_omitted_for_another_person() {
+    let (server, _, _) = work_by_bobs_agent().await;
+    let web = create_password_session_for(&server, TEST_USERNAME, DEVICE_A).await;
+    let task = web_page(
+        &server,
+        &web,
+        &format!("{}/{}", tasks_path(), task_key(1)),
+        &[],
+    )
+    .await;
+    assert!(task.get("hears_next_chat").is_none(), "{task}");
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn task_answers_give_agent_person_beside_bare_name() {
     let (server, _, sponsor) = work_by_bobs_agent().await;
     let path = format!("{}/{}", tasks_path(), task_key(1));
@@ -110,17 +143,23 @@ async fn get_task_preserves_writer_after_refused_takeover_and_person_cancel() {
     assert_eq!(canceled["state_changed_at"], canceled["ended_at"]);
     let canceled_at = canceled["state_changed_at"].as_str().unwrap();
     assert!(canceled_at >= changed["state_changed_at"].as_str().unwrap());
-    let mut fetched = call(
-        &server,
-        &peer,
-        "get_task",
-        json!({"task_id":task["task_id"]}),
-    )
-    .await;
+    assert_peer_reads_canceled_task(&server, &peer, &task, &canceled).await;
+    assert_eq!(
+        super::helpers::without_next_chat_hint(read(&server, &person, &task_key(1)).await),
+        canceled
+    );
+    server.stop().await;
+}
+
+async fn assert_peer_reads_canceled_task(
+    server: &Server,
+    peer: &Value,
+    task: &Value,
+    canceled: &Value,
+) {
+    let mut fetched = call(server, peer, "get_task", json!({"task_id":task["task_id"]})).await;
     fetched.as_object_mut().unwrap().remove("news");
     assert_eq!(fetched, without_marks(canceled.clone()));
-    assert_eq!(read(&server, &person, &task_key(1)).await, canceled);
-    server.stop().await;
 }
 
 fn assert_latest_report(task: &Value, file_id: &Value) {

@@ -22,6 +22,19 @@ pub enum Capability {
     ManyOrgs,
 }
 
+/// An extension a host registers for discovery and the rendered agent skill.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct HostExtension {
+    /// Snake-case extension code matching its surface name.
+    pub name: String,
+    /// The words the rendered skill names this extension by.
+    pub description: String,
+    /// The surface whose release lists the extension; `None` for an extension no surface gates.
+    #[builder(default = None)]
+    pub surface: Option<Surface>,
+}
+
 /// The listener that serves a host route.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Listener {

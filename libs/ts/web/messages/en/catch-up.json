@@ -215,7 +215,7 @@
     "resolvedToday": "{count} today",
     "takenBack": "Taken back",
     "undo": "Undo",
-    "undoItem": "Undo {id}",
+    "undoItem": "Undo \u2068{item}\u2069",
     "notMe": "Not me",
     "said": "{name} said “{reply}”",
     "answeredElsewhere": "This request was answered elsewhere",

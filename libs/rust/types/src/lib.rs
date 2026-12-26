@@ -23,7 +23,7 @@ use std::time::Duration;
 pub const DEFAULT_RETRY_BUSY: Duration = Duration::from_secs(1);
 
 /// Disclosure shown when reading or saving Personal context.
-pub const PERSONAL_CONTEXT_DISCLOSURE: &str = "Tools that post only to you in this space receive this text automatically, including tools already connected. Review or disconnect them in My agents. Each tool's own data terms apply. Anyone with database access can read the stored text.";
+pub const PERSONAL_CONTEXT_DISCLOSURE: &str = "Tools that post only to you in this space receive this text automatically, including tools already connected. Review or disconnect them in My agents. Each tool's own data terms apply.";
 
 mod bases;
 mod clock;

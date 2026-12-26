@@ -785,7 +785,8 @@ pub(crate) struct LeaveSpaceRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub requests: Option<String>,
-    /// True confirms leaving the space. Without it, the answer previews what changes.
+    /// True confirms leaving the space. Without it, a person gets a preview of what changes.
+    /// An agent leaves it out to raise an Approval; sending either boolean fails with 422 and no preview.
     #[builder(default = None)]
     #[serde(
         default,
@@ -807,17 +808,21 @@ pub(crate) struct LeaveSpaceRequest {
     request_body = LeaveSpaceRequest,
     responses(
         (status = 200, body = OutcomeResponse),
+        (status = 202, description = "An agent's call raises an Approval for its person", body = WaitingApprovalResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 403, description = "caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 409, description = "space.last_owner; goal.owner_required; space.archived; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 422, description = "validation.failed with leave preview; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed (with leave preview for people only; no preview for agent calls); idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 429, description = "agent.too_many_writes", body = ProblemDocument, content_type = "application/problem+json",
+            headers(("Retry-After" = u64, description = "Seconds before retrying"))),
         (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json",
             headers(("Retry-After" = u64, description = "Seconds before retrying"))),
     )
@@ -828,7 +833,12 @@ pub(crate) async fn leave<S: WebApiState>(
     ApiPath(path): ApiPath<SpacePath>,
     key: Option<IdempotencyKey>,
     ApiJson(request): ApiJson<LeaveSpaceRequest>,
-) -> Result<Json<OutcomeResponse>, ApiProblem> {
+) -> Result<Response, ApiProblem> {
+    if caller.is_agent() {
+        let route = (path.space.as_str(), key, LEAVE_ROUTE);
+        let arguments = serde_json::to_value(&request).map_err(anyhow::Error::from)?;
+        return ask_for_change(&state, &caller, route, ("leave_space", arguments)).await;
+    }
     let library = state.library();
     let (space, ids) = if key.is_some() {
         let space = resolve_leave_space(library, &caller, &path.space).await?;
@@ -865,7 +875,7 @@ pub(crate) async fn leave<S: WebApiState>(
         ))
     })
     .await?;
-    Ok(Json(OutcomeResponse::done()))
+    Ok(Json(OutcomeResponse::done()).into_response())
 }
 
 pub(crate) fn routes<S: WebApiState>() -> Router<S> {

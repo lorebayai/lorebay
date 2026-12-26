@@ -65,16 +65,6 @@
   text-wrap: pretty;
 }
 
-.personName {
-  display: inline-block;
-  max-inline-size: 100%;
-  overflow-wrap: anywhere;
-}
-
-.preview:focus {
-  outline: none;
-}
-
 .description.description {
   margin: 0;
   overflow: visible;

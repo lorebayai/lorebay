@@ -377,7 +377,9 @@ export function quietOutcome(t: Translate, outcome: Outcome) {
 }
 
 export function lowerInitial(words: string) {
-  return words.charAt(0).toLowerCase() + words.slice(1);
+  return /^\p{Lu}\p{Lu}/u.test(words)
+    ? words
+    : words.charAt(0).toLowerCase() + words.slice(1);
 }
 
 export const kindMessageKeys = {

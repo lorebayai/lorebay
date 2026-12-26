@@ -69,7 +69,9 @@ export class PersonalContextPage {
   }
 
   async startEdit(): Promise<void> {
-    await this.press("Edit");
+    await this.panel()
+      .getByRole("button", { name: /^(Edit|Add Personal context)$/u })
+      .click();
     await expect(this.panel().getByRole("textbox")).toBeVisible();
   }
 
@@ -122,7 +124,9 @@ export class PersonalContextPage {
   }): Promise<void> {
     await this.press("Propose to Knowledge");
     await this.chooseLines(first, last);
-    await this.panel().getByLabel("Path", { exact: true }).fill(path);
+    await this.panel()
+      .getByLabel("Folder and page name", { exact: true })
+      .fill(path);
     await this.panel().getByLabel("Summary", { exact: true }).fill(summary);
     await this.press("Preview");
     await this.expectText("Review before sending");

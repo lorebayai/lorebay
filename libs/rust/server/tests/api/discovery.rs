@@ -1,5 +1,6 @@
 use lorebay_core::StorageOrigin;
 use std::mem::take;
+use std::str::from_utf8;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
@@ -20,7 +21,8 @@ use lorebay_core::{
     WriteSubject, count_private_spaces,
 };
 use lorebay_http::IdempotencyKey;
-use lorebay_server::{Capability, HostRoute, Listener, Server};
+use lorebay_mcp::McpTool;
+use lorebay_server::{Capability, HostExtension, HostRoute, Listener, Server};
 use lorebay_types::{Secret, Surface, Unsupported};
 use sea_orm::prelude::DateTimeUtc;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
@@ -91,6 +93,124 @@ async fn get_discovery_publishes_the_wired_adapters_capabilities() {
         );
         fixture.close().await;
     }
+}
+
+#[tokio::test]
+async fn get_skill_lists_only_released_extensions_and_mcp_tools() {
+    for mcp_on in [true, false] {
+        let mut fixture = Fixture::new().await;
+        fixture.config.release.insert("host_open".into(), true);
+        fixture.config.release.insert("host_closed".into(), false);
+        fixture.config.release.insert("mcp".into(), mcp_on);
+        let router = Server::builder(fixture.config.clone())
+            .release(&[Surface("host_open"), Surface("host_closed")])
+            .extensions(skill_extensions())
+            .mcp_tools(skill_tools())
+            .build()
+            .await
+            .unwrap();
+        let discovery = get_json(&router, "/api/v1/discovery").await;
+        let expected_tools = if mcp_on {
+            json!([{"name": "acme_list_reviews", "description": "List open release reviews."}])
+        } else {
+            json!([])
+        };
+        assert_eq!(
+            discovery["extensions"],
+            json!([{
+                "name": "host_open",
+                "description": "Manages release review sign-offs.",
+                "surface": "host_open",
+                "tools": expected_tools,
+                "commands": [],
+            }])
+        );
+        let response = router
+            .oneshot(Request::get("/api/v1/skill").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200);
+        assert_eq!(
+            response.headers()["content-type"],
+            "text/markdown; charset=utf-8"
+        );
+        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let text = from_utf8(&body).unwrap();
+        assert!(text.contains("Manages release review sign-offs."));
+        assert!(!text.contains("Hidden extension."));
+        assert_eq!(
+            text.contains("`acme_list_reviews`: List open release reviews."),
+            mcp_on
+        );
+        assert!(!text.contains("acme_hidden_reviews"));
+        fixture.close().await;
+    }
+}
+
+async fn get_json(router: &Router, path: &str) -> Value {
+    let request = Request::get(path).body(Body::empty()).unwrap();
+    let response = router.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), 200);
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    serde_json::from_slice(&body).unwrap()
+}
+
+#[tokio::test]
+async fn get_openapi_keeps_skill_when_web_api_is_off() {
+    let mut fixture = Fixture::new().await;
+    fixture.config.release.insert("web_api".into(), false);
+    fixture.config.release.insert("api_reference".into(), true);
+    let router = Server::builder(fixture.config.clone())
+        .build()
+        .await
+        .unwrap();
+    let response = router
+        .oneshot(
+            Request::get("/api/v1/openapi.json")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let document = serde_json::from_slice::<Value>(&body).unwrap();
+    assert!(document["paths"].get("/v1/skill").is_some());
+    fixture.close().await;
+}
+
+fn skill_extensions() -> Vec<HostExtension> {
+    vec![
+        HostExtension::builder()
+            .name("host_open")
+            .description("Manages release review sign-offs.")
+            .surface(Some(Surface("host_open")))
+            .build(),
+        HostExtension::builder()
+            .name("host_closed")
+            .description("Hidden extension.")
+            .surface(Some(Surface("host_closed")))
+            .build(),
+    ]
+}
+
+fn skill_tools() -> Vec<McpTool> {
+    vec![
+        McpTool::builder()
+            .name("acme_list_reviews")
+            .description("List open release reviews.")
+            .input_schema(serde_json::Map::new())
+            .surface(Some(Surface("host_open")))
+            .handler(Arc::new(|_, _| Box::pin(ready(Ok(json!({}))))))
+            .build(),
+        McpTool::builder()
+            .name("acme_hidden_reviews")
+            .description("Should stay omitted.")
+            .input_schema(serde_json::Map::new())
+            .surface(Some(Surface("host_closed")))
+            .handler(Arc::new(|_, _| Box::pin(ready(Ok(json!({}))))))
+            .build(),
+    ]
 }
 
 /// Holds the sign-up flow's mode, or none for a store that doesn't offer it.

@@ -161,14 +161,14 @@ struct DaemonHost {
     issuer: TestIssuer,
 }
 
-lorebay_testkit::__fixture_space_hold!();
+lorebay_testkit::__fixture_space_hold!(lorebay_testkit::hold_messages);
 
 impl Server {
     pub async fn set_test_space_hold(
         &self,
         tenant_id: &str,
         space_id: Option<Uuid>,
-        hold: Option<(&str, &str)>,
+        hold: Option<&str>,
     ) -> Result<()> {
         set_fixture_hold(
             self.directory.database_url().unwrap_or_else(|| {
@@ -190,7 +190,7 @@ impl FixtureHost for DaemonHost {
         &'a self,
         tenant_id: &'a str,
         space_id: Option<Uuid>,
-        hold: Option<(&'a str, &'a str)>,
+        hold: Option<&'a str>,
     ) -> LocalBoxFuture<'a, Result<()>> {
         Box::pin(self.server.set_test_space_hold(tenant_id, space_id, hold))
     }

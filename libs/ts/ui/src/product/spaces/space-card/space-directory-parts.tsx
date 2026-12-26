@@ -379,7 +379,10 @@ export function PortfolioFigure({ spaces }: { spaces: readonly Space[] }) {
       aria-label={t("ui.spaces.directory.portfolioLabel")}
     >
       <div>
-        <p className={css.takeaway}>
+        <p
+          className={css.takeaway}
+          data-quiet={(!total && spaces.length > 0) || undefined}
+        >
           {spaces.length === 0
             ? t("ui.spaces.directory.noSpacesJoined")
             : !total

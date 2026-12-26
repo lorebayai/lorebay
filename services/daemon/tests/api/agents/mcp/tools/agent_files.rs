@@ -416,7 +416,7 @@ async fn call_get_agent_file_url_returns_address_that_serves_file() {
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(response.bytes().await.unwrap(), "Download bytes\0");
     }
-    let mut expected = without_marks(before.clone());
+    let mut expected = without_marks(tasks::without_next_chat_hint(before.clone()));
     expected["agent_name"] = json!("alice's Research agent");
     expected["holder"] = json!("alice's Research agent");
     expected["state_changed_agent_name"] = json!("alice's Research agent");

@@ -197,7 +197,7 @@ fn invalid(field: &str) -> ApiProblem {
     params(
         ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = Option<String>, Query, description = "Read one space's Activity"),
-        ("goal" = Option<String>, Query, description = "Goal key within the space"),
+        ("goal" = Option<String>, Query, description = "Goal key or ID within the required space; includes changes of its tasks"),
         ("agent" = Option<String>, Query),
         ("person" = Option<String>, Query),
         ("kind" = Option<Vec<String>>, Query, style = Form, explode),

@@ -462,7 +462,7 @@ async fn assert_proposal_and_error_contracts(h: &Harness) {
         "This private proposal doesn't exist or you don't have access."
     );
     let held_problem = PersonalContextError::Held {
-        detail: "Space is held.".to_owned(),
+        detail: "Space is held.".into(),
         reason: "quota".to_owned(),
     }
     .problem()

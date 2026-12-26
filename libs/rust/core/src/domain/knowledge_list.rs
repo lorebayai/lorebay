@@ -92,7 +92,7 @@ pub async fn list_knowledge(
                     .prefix
                     .as_ref()
                     .map_or(0, |prefix| prefix.split('/').count());
-                let identity = space.identity(handle.transaction()).await?;
+                let identity = space.identity(handle).await?;
                 Ok(Page {
                     items: rows
                         .into_iter()

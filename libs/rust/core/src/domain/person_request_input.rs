@@ -285,6 +285,11 @@ pub enum PersonRequestError {
     InvalidReason,
     #[error(transparent)]
     Knowledge(KnowledgeError),
+    #[error("{}", self.message().english())]
+    LeavePreviewChanged {
+        detail: Message,
+        preview: Vec<Message>,
+    },
     /// A member change's own refusal, at the ask or at the approval.
     #[error(transparent)]
     Member(SpaceMemberError),
@@ -349,7 +354,9 @@ impl PersonRequestError {
     pub const fn code(&self) -> &'static str {
         match self {
             Self::ConfirmRequired { .. } => "validation.failed",
-            Self::PreviewChanged { .. } => "request.preview_changed",
+            Self::LeavePreviewChanged { .. } | Self::PreviewChanged { .. } => {
+                "request.preview_changed"
+            }
             Self::AlreadyDecided(_) => "request.already_decided",
             Self::AlreadyStale(_) => "request.already_stale",
             Self::BrowserOnly | Self::NeedsClick(_) => "caller.browser_only",
@@ -458,6 +465,7 @@ impl PersonRequestError {
             Self::OwnParty {
                 agent_proposed: true,
             } => message!(messages, "core-access-role-not-allowed-own-proposal-agent"),
+            Self::LeavePreviewChanged { detail, .. } => detail.clone(),
             Self::PreviewChanged { noun, .. } => message!(
                 messages,
                 "request-preview-changed",

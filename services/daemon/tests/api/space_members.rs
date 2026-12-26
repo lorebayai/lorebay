@@ -66,7 +66,7 @@ async fn joining_a_private_space_is_refused() {
                 .set_test_space_hold(
                     space["namespace"]["id"].as_str().unwrap(),
                     Some(id),
-                    Some(("review_required", "Space under review.")),
+                    Some("review_required"),
                 )
                 .await
                 .unwrap();

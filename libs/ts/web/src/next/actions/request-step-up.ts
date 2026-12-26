@@ -87,8 +87,8 @@ export type RuleStepUpActionOutcome =
 async function runStepUpAction(
   run: (viewerId: string) => Promise<RuleStepUpActionOutcome>,
   unavailableKey:
-    | "web.requests.stepUp.approveUnavailable"
-    | "web.requests.stepUp.declineUnavailable",
+    | "web.requestStepUp.dialog.approveUnavailable"
+    | "web.requestStepUp.dialog.declineUnavailable",
   expectedViewerId?: string,
 ): Promise<ActionResult<RuleStepUpActionOutcome>> {
   const t = await getTranslations();
@@ -328,7 +328,7 @@ export async function approveRuleAction(
 
       return rereadAfterDecision(token, shown);
     },
-    "web.requests.stepUp.approveUnavailable",
+    "web.requestStepUp.dialog.approveUnavailable",
     checked.data.viewerId,
   );
 }
@@ -339,7 +339,7 @@ export async function rereadRuleStepUpAction(
   const checked = rereadSchema.safeParse(input);
   if (!checked.success) return { ok: false, code: "rejected" };
   const t = await getTranslations();
-  const unavailable = t("web.requests.stepUp.refreshUnavailable");
+  const unavailable = t("web.requestStepUp.dialog.refreshUnavailable");
   return answerAction(async () => {
     await requireViewer(await requestAddress());
     await requireStepUpSurfaces();
@@ -420,5 +420,5 @@ export async function declineRuleAction(
     }
 
     return rereadAfterDecision(token, shown);
-  }, "web.requests.stepUp.declineUnavailable");
+  }, "web.requestStepUp.dialog.declineUnavailable");
 }

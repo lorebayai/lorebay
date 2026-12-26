@@ -4,6 +4,7 @@ use std::slice::from_ref;
 use lorebay_messages::message;
 use lorebay_types::{Reference, is_id_shaped};
 use sea_orm::DatabaseTransaction;
+use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
@@ -25,18 +26,29 @@ use crate::{
 };
 
 /// Optional recipients for a leaving person's goals and open requests.
-#[derive(Clone, Debug, Default, TypedBuilder)]
+#[derive(Clone, Debug, Default, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
 pub struct LeaveRecipients {
     #[builder(default = BTreeMap::new())]
+    #[serde(default)]
     pub goals: BTreeMap<String, String>,
     #[builder(default = None)]
+    #[serde(default)]
     pub requests: Option<String>,
 }
 
-struct ResolvedRecipients {
-    goals: BTreeMap<Uuid, Uuid>,
-    requests: Option<Uuid>,
+/// Resolved goal and recipient IDs for leaving a space.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ResolvedRecipients {
+    #[builder(default = BTreeMap::new())]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) goals: BTreeMap<Uuid, Uuid>,
+    #[builder(default = None)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) requests: Option<Uuid>,
 }
 
 /// Resolves a space by ID or slug in the caller's tenant for keyed self-departure replays.
@@ -98,30 +110,97 @@ pub async fn leave_space_in(
     write
         .begin_operation(caller, WriteOperation::LeaveSpace, CallTarget::Space(space))
         .await??;
+    leave_member(write, caller, space, recipients, confirmation).await
+}
+
+async fn leave_member(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    space: &str,
+    recipients: &LeaveRecipients,
+    confirmation: RemovalConfirmation,
+) -> Result<(), SpaceMemberError> {
     let (target, account, space_name) = lock_leave_target(write, caller, space).await?;
-    let resolved = resolve_recipients(write.transaction(), caller, &target, recipients).await?;
-    if confirmation == RemovalConfirmation::Preview {
-        let preview = removal_preview_with_targets(
-            write,
-            caller,
-            &target,
-            (account.name, space_name),
-            RemovalPreviewPlan {
-                membership: AgentMembershipEffect::Remove,
-                request_target: resolved.requests,
-                goal_default: None,
-                goal_targets: &resolved.goals,
-            },
-        )
-        .await?;
-        return Err(SpaceMemberError::ConfirmLeavePreview(Box::new(preview)));
-    }
+    let resolved =
+        resolve_leave_recipients(write.transaction(), caller, &target, recipients).await?;
+    finish_leave(
+        write,
+        caller,
+        (target, account, space_name),
+        resolved,
+        confirmation,
+    )
+    .await
+}
+
+/// Locks the departing member and checks space access, holds, ownership, and resolved recipients.
+pub(crate) async fn lock_and_validate_leave(
+    write: &Write<'_>,
+    caller: &Caller,
+    space: &str,
+    resolved: &ResolvedRecipients,
+) -> Result<(member::Model, space_person::Model, String), SpaceMemberError> {
+    let target = lock_leave_target(write, caller, space).await?;
+    validate_leave_recipients(write.transaction(), caller, &target.0, resolved).await?;
+    Ok(target)
+}
+
+/// Applies departure for an already-locked and validated member target.
+pub(crate) async fn apply_leave_member(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    target: member::Model,
+    resolved: ResolvedRecipients,
+) -> Result<(), SpaceMemberError> {
     let remover = Remover::Themself {
         operation: WriteOperation::LeaveSpace,
         goals: resolved.goals,
         requests: resolved.requests,
     };
     apply_member_removal(write, &caller.tenant_id, target, remover).await
+}
+
+async fn finish_leave(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (target, account, space_name): (member::Model, space_person::Model, String),
+    resolved: ResolvedRecipients,
+    confirmation: RemovalConfirmation,
+) -> Result<(), SpaceMemberError> {
+    if confirmation == RemovalConfirmation::Preview {
+        let preview = leave_preview(
+            write,
+            caller,
+            &target,
+            (account.name, space_name),
+            &resolved,
+        )
+        .await?;
+        return Err(SpaceMemberError::ConfirmLeavePreview(Box::new(preview)));
+    }
+    apply_leave_member(write, caller, target, resolved).await
+}
+
+pub(crate) async fn leave_preview(
+    write: &Write<'_>,
+    caller: &Caller,
+    target: &member::Model,
+    names: (String, String),
+    resolved: &ResolvedRecipients,
+) -> Result<super::MemberRemovalPreview, SpaceMemberError> {
+    removal_preview_with_targets(
+        write,
+        caller,
+        target,
+        names,
+        RemovalPreviewPlan {
+            membership: AgentMembershipEffect::Remove,
+            request_target: resolved.requests,
+            goal_default: None,
+            goal_targets: &resolved.goals,
+        },
+    )
+    .await
 }
 
 async fn lock_leave_target(
@@ -154,7 +233,7 @@ async fn lock_leave_target(
         .ok_or(SpaceAccessError::NotFound)?;
     let space = open_space(write, target.space_id, SpaceEntry::Target(authorized.role)).await?;
     if let Some(hold) = space_hold_at(transaction, &space).await? {
-        return Err(hold.refusal().into());
+        return Err(hold.refusal(&write.state().settings().catalogs).into());
     }
     super::keep_an_owner(transaction, &caller.tenant_id, &target, None).await?;
     Ok((target, account, space_name))
@@ -166,7 +245,7 @@ fn caller_id(caller: &Caller) -> Result<Option<Uuid>, SpaceMemberError> {
     ))
 }
 
-async fn resolve_recipients(
+pub(crate) async fn resolve_leave_recipients(
     transaction: &DatabaseTransaction,
     caller: &Caller,
     target: &member::Model,
@@ -231,6 +310,49 @@ async fn eligible_recipients(
             username: person.username,
         })
         .collect())
+}
+
+pub(crate) async fn validate_leave_recipients(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    target: &member::Model,
+    resolved: &ResolvedRecipients,
+) -> Result<(), SpaceMemberError> {
+    if resolved.goals.is_empty() && resolved.requests.is_none() {
+        return Ok(());
+    }
+    let roster = MemberRepository::builder()
+        .connection(transaction)
+        .build()
+        .active_in_space(&caller.tenant_id, &target.space_id.to_string())
+        .await?;
+    let eligible = eligible_recipients(transaction, &caller.tenant_id, &roster, target).await?;
+    if let Some(person_id) = resolved.requests
+        && !eligible.iter().any(|person| person.id == person_id)
+    {
+        return Err(invalid_recipient("requests"));
+    }
+    if resolved.goals.is_empty() {
+        return Ok(());
+    }
+    let goals = GoalRepository::builder()
+        .connection(transaction)
+        .build()
+        .owned_in_spaces(&[target.space_id], from_ref(&target.account_id))
+        .await?;
+    for (goal_id, person_id) in &resolved.goals {
+        if !goals.iter().any(|goal| goal.id == *goal_id) {
+            return Err(SpaceMemberError::InvalidInput {
+                field: "goals",
+                code: "invalid",
+                detail: message!(messages, "core-validation-failed-member-goal"),
+            });
+        }
+        if !eligible.iter().any(|person| person.id == *person_id) {
+            return Err(invalid_recipient("goals"));
+        }
+    }
+    Ok(())
 }
 
 fn find_recipient(

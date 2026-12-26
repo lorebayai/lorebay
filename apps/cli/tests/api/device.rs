@@ -8,7 +8,7 @@ use tokio::time::timeout;
 use crate::helpers::{
     CREDENTIALS_FILE, DeviceSigningIn, Server, WAIT, add_namespace, assert_json_error,
     assert_namespace_refusals, assert_private_credentials, assert_success, assert_usage,
-    assert_usage_lines, body, list_items, reject_device_login,
+    assert_usage_lines, body, list_items, output_args, reject_device_login,
 };
 
 #[tokio::test]
@@ -279,12 +279,15 @@ async fn help_and_usage_use_documented_exit_codes() {
 
 async fn assert_records_need_sign_in(server: &Server) {
     for arguments in [
-        &["knowledge", "show", "K-1", "--json"][..],
-        &["request", "show", "R-1", "--json"],
-        &["file", "download", "F-1", "--json"],
-        &["open", "T-1", "--json"],
+        &["knowledge", "show", "K-1"][..],
+        &["request", "show", "R-1"],
+        &["file", "download", "F-1"],
+        &["open", "T-1"],
+        &["task", "outline", "T-1", "--revision", "-m-revision"],
+        &["task", "list", "--after", "-cursor"],
+        &["task", "show", "T-1", "--results", "--after", "--c"],
     ] {
-        let output = server.run(arguments).await;
+        let output = server.run(&output_args("json", arguments)).await;
         assert_json_error(&output, 3, "cli.login_required");
     }
 }
