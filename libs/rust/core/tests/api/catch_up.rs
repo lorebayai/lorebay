@@ -4378,10 +4378,12 @@ async fn feed_goal_finding_names_verifier_agent_and_removed_agent() {
             .unwrap()
         };
         let page = read().await;
-        let line = flat_lines(&page.items[0].lines)
+        let lines = flat_lines(&page.items[0].lines)
             .into_iter()
-            .find(|line| line.counts.contains_key("check_changed"))
-            .unwrap();
+            .filter(|line| line.counts.contains_key("check_changed"))
+            .collect::<Vec<_>>();
+        assert_eq!(lines.len(), 1);
+        let line = lines[0];
         assert!(
             line.text.contains("bob's Scout (Codex) checked this"),
             "{line:?}"
