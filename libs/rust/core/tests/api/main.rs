@@ -91,6 +91,7 @@ mod goals;
     reason = "this integration target uses fixture assertions that must fail the scenario"
 )]
 mod helpers;
+mod host_checks;
 #[expect(
     clippy::unwrap_used,
     reason = "isolation assertions fail the API scenario"

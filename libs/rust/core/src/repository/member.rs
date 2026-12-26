@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use lorebay_storage::{ScopeKind, scope_has_tombstone};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{
     Alias, CaseStatement, Cond, Expr, ExprTrait, Func, IntoIden, JoinType, LockType, NullOrdering,
@@ -19,7 +20,7 @@ use super::knowledge::{collated, folded_words_condition};
 use super::space::{addressable_space, space_page_query};
 use crate::domain::stored::{stored_id, stored_time};
 use crate::entity::member::{ActiveModel, Column, Entity, Model, Relation};
-use crate::entity::{space, space_person};
+use crate::entity::{space, space_person, space_tenant};
 use crate::members::PersonMemberRoles;
 use crate::{
     MembershipPage, SpaceMemberFilters, SpaceMemberKind, SpaceMemberPreview, SpaceRole,
@@ -882,6 +883,32 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
             .filter(Column::AccountId.eq(stored_id(account_id)))
             .filter(Column::AgentId.is_null())
             .filter(Column::State.eq("active"))
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn active_roles_in_spaces(
+        &self,
+        tenant: Uuid,
+        person: Uuid,
+        spaces: Vec<Uuid>,
+    ) -> Result<Vec<(Uuid, String)>, DbErr> {
+        Entity::find()
+            .select_only()
+            .columns([Column::SpaceId, Column::Role])
+            .join(JoinType::InnerJoin, Relation::Space.def())
+            .join(JoinType::InnerJoin, space::Relation::SpaceTenant.def())
+            .join(JoinType::InnerJoin, Relation::SpacePerson.def())
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::AccountId.eq(person))
+            .filter(Column::SpaceId.is_in(spaces))
+            .filter(Column::AgentId.is_null())
+            .filter(Column::State.eq("active"))
+            .filter(space_person::Column::RemovedAt.is_null())
+            .filter(space_tenant::Column::DeletedAt.is_null())
+            .filter(scope_has_tombstone(ScopeKind::Tenant, Expr::val(tenant)).not())
+            .filter(addressable_space((Entity, Column::SpaceId)))
+            .into_tuple()
             .all(self.connection)
             .await
     }

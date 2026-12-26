@@ -1,0 +1,87 @@
+use std::collections::HashMap;
+
+use sea_orm::DatabaseTransaction;
+use uuid::Uuid;
+
+use super::{check_space_member_add_role, parse_role};
+use crate::domain::space_state::space_hold_at;
+use crate::domain::stored_adders;
+use crate::repository::{MemberRepository, PersonRepository, SpaceRepository};
+use crate::{
+    LibraryState, SpaceAccessError, SpaceRole, TenantError, lock_tenant_for_person_change,
+};
+
+/// Checks a person's right to add someone at `role`, with the tenant and membership locked through
+/// commit. Call in a write transaction before child locks. The Host authorizes the caller and
+/// checks entitlements. Use a membership write operation to change the row, since upgrading its
+/// shared lock can deadlock.
+/// A missing tenant, person, space or membership returns `NotFound`. Lock failures are database
+/// errors, wrapped in `Tenant` when the tenant lock fails.
+pub async fn check_may_add_to_space(
+    state: &LibraryState,
+    tx: &DatabaseTransaction,
+    tenant: Uuid,
+    (person, space): (Uuid, Uuid),
+    role: SpaceRole,
+) -> Result<(), SpaceAccessError> {
+    let tenant_id = tenant.to_string();
+    let person = person.to_string();
+    // Setup link issuance also takes this tenant lock, before any member lock.
+    lock_tenant_for_person_change(tx, &tenant_id)
+        .await
+        .map_err(|error| match error {
+            TenantError::NotFound => SpaceAccessError::NotFound,
+            error => error.into(),
+        })?;
+    PersonRepository::builder()
+        .connection(tx)
+        .build()
+        .by_id(&tenant_id, &person)
+        .await?
+        .filter(|person| person.removed_at.is_none())
+        .ok_or(SpaceAccessError::NotFound)?;
+    let space = SpaceRepository::builder()
+        .connection(tx)
+        .build()
+        .live_by_id(&space.to_string())
+        .await?
+        .filter(|space| space.tenant_id == tenant)
+        .ok_or(SpaceAccessError::NotFound)?;
+    let held = MemberRepository::builder()
+        .connection(tx)
+        .build()
+        .share_person(space.id, &person)
+        .await?
+        .ok_or(SpaceAccessError::NotFound)?;
+    if space.state == "archived" {
+        return Err(SpaceAccessError::Archived { space: space.name });
+    }
+    if let Some(hold) = space_hold_at(tx, &space).await? {
+        return Err(hold.refusal(&state.settings().catalogs));
+    }
+    check_space_member_add_role(parse_role(&held.role)?, stored_adders(&space.adders)?, role)
+}
+
+/// Reads active roles in the requested spaces of this live tenant, including archived spaces.
+/// Deleted spaces, inaccessible tenants, and spaces without a membership are absent.
+pub async fn read_roles_in_spaces(
+    tx: &DatabaseTransaction,
+    tenant: Uuid,
+    person: Uuid,
+    spaces: &[Uuid],
+) -> Result<HashMap<Uuid, SpaceRole>, SpaceAccessError> {
+    if spaces.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let mut spaces = spaces.to_vec();
+    spaces.sort_unstable();
+    spaces.dedup();
+    MemberRepository::builder()
+        .connection(tx)
+        .build()
+        .active_roles_in_spaces(tenant, person, spaces)
+        .await?
+        .into_iter()
+        .map(|(space, role)| Ok((space, parse_role(&role)?)))
+        .collect()
+}

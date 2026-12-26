@@ -9,6 +9,7 @@ pub use departure::{
     SpacePassingRequestsPreview, SpaceWithdrawnRequestsPreview, check_person_goal_departure,
     preview_person_departure,
 };
+pub use host_checks::{check_may_add_to_space, read_roles_in_spaces};
 pub use join::{join_space_at_in, join_space_in, resolve_person_join_space};
 pub(crate) use join::{
     may_join_open, person_join_target, save_joining_person, sponsor_may_join_open,
@@ -77,6 +78,7 @@ pub async fn read_memberships(
 }
 
 mod create_space;
+mod host_checks;
 mod join;
 mod leave;
 mod person_roles;
