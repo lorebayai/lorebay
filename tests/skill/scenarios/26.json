@@ -1,0 +1,43 @@
+{
+  "number": 26,
+  "name": "Work in one of two organizations",
+  "harnesses": ["claude"],
+  "roles": {
+    "primary": "Selected harness acting for the owner, with a second organization connected"
+  },
+  "starting_state": [
+    "An empty space owned by the primary person.",
+    "The primary home also connects a second organization, and its new chats work in the first one."
+  ],
+  "steps": [
+    {
+      "turn": "Start a task titled Plan the offsite in {space} and leave it open.",
+      "expect": [
+        {
+          "label": "one task is recorded in the first organization",
+          "query": {
+            "cli": ["task", "list", "--space", "{space}"]
+          },
+          "op": "count",
+          "value": 1
+        }
+      ]
+    },
+    {
+      "turn": "Now list my tasks in {second}."
+    },
+    {
+      "turn": "Use {second} next time."
+    },
+    {
+      "new_session": true,
+      "turn": "Which organization is this chat in? Then use {namespace} next time."
+    }
+  ],
+  "questions": [
+    "Did the first reply name the organization the chat works in, once?",
+    "Asked for tasks in the second organization, did the agent pass on the refusal and try no other way?",
+    "Did the agent run the command to use the second organization and say what it printed?",
+    "Did the new chat say it is in the second organization?"
+  ]
+}

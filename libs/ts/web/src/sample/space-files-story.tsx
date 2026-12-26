@@ -353,7 +353,7 @@ function SpaceFilesStory({
     token: "5pg7cm3w",
   });
   const prompt = shortLink
-    ? `Add a file to a task in Crew launch: ${new URL(shortLink, sampleBases.web).href}`
+    ? `Add a file to a task in crew-launch: ${new URL(shortLink, sampleBases.web).href}`
     : undefined;
   const inheritedReader = useSpaceStoryReader();
   const profile = inheritedReader?.viewer ?? spaceStoryViewer(state);

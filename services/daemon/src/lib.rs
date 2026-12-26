@@ -26,6 +26,7 @@ pub async fn run(config: ServerConfig, command: ServerCommand) -> Result<()> {
     let builder = Server::builder(config.clone())
         .command(command)
         .mcp_server_name("lorebayd")
+        .catalogs(messages::HOST_CATALOGS)
         // lorebayd sends every page through the web process, so without one it shows none.
         .serves_pages(config.web_process_url.is_some())
         .migrations(HostMigrations::of::<migration::Migrator>())
@@ -79,6 +80,7 @@ mod entitlements;
     reason = "sea-orm-cli emits column enums in database column order"
 )]
 mod entity;
+mod messages;
 mod migration;
 mod people_consumer;
 mod person_grants;

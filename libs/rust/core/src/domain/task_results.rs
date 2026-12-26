@@ -1,4 +1,5 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::iter::once;
 use std::slice::from_ref;
 
 use lorebay_types::{SortKey, sha256_hex};
@@ -16,10 +17,10 @@ use super::people::people_names;
 use super::task_marks::{add_agent_marks, result_slots};
 use super::task_passages::ResolvedPassage;
 use super::task_result_sections::{
-    ConfidenceLevel, PreparedResultSections, ResultConfidence, insert_decisions, insert_open_notes,
-    load_decisions_for_results, load_deliverables_for_results, load_open_notes_for_results,
-    place_passages, resolve_decision_checkpoints, resolve_open_note_checkpoints,
-    resolve_verified_checkpoints, snapshot_deliverables,
+    ConfidenceLevel, PreparedResultSections, ResultConfidence, empty_sections_for,
+    insert_decisions, insert_open_notes, load_decisions_for_results, load_deliverables_for_results,
+    load_open_notes_for_results, place_passages, resolve_decision_checkpoints,
+    resolve_open_note_checkpoints, resolve_verified_checkpoints, snapshot_deliverables,
 };
 use super::task_review::{TaskReviewState, append_used_by, unreviewed_to_review_words};
 use super::task_verdicts::{TaskVerdict, VerdictResultMeta, build_verdicts_by_result};
@@ -35,13 +36,16 @@ use crate::entity::{
     space_task_result_open_note, space_task_verified_item,
 };
 use crate::repository::{
-    CheckpointRepository, PersonRequestRepository, RequestRelayRepository,
+    CheckpointRepository, PersonRequestRepository, RESULT_BATCH, RequestRelayRepository,
     TaskResultDecisionRepository, TaskResultDeliverableRepository, TaskResultOpenNoteRepository,
     TaskResultRepository, TaskVerdictRepository, TaskVerifiedItemRepository,
     TaskVerifiedOutcomeRepository,
 };
 use crate::search_text::folded_text;
-use crate::{AgentIdentity, CallTarget, Caller, LibraryState, OperationHandle, fold_letters};
+use crate::{
+    AgentFile, AgentIdentity, Allowance, CallContext, CallOperation, CallTarget, Caller,
+    LibraryState, OperationHandle, ResultDeliverable, TargetKind, fold_letters,
+};
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -78,12 +82,84 @@ pub async fn read_task_results(
             async |handle| {
                 let task = task_in_space(handle, caller, space, key).await?;
                 let mut page = result_page(handle, (state, caller), &task, options).await?;
+                filter_task_files(
+                    (state, caller),
+                    handle,
+                    &task.space_id.to_string(),
+                    &mut Vec::new(),
+                    page.items.iter_mut().map(|version| &mut version.result),
+                )
+                .await?;
                 let slots = page.items.iter_mut().flat_map(result_slots).collect();
                 add_agent_marks(state, handle.transaction(), &caller.tenant_id, slots).await?;
                 Ok(page)
             },
         )
         .await
+}
+
+pub(super) async fn filter_task_files<'a>(
+    (state, caller): (&LibraryState, &Caller),
+    handle: OperationHandle<'_>,
+    space: &str,
+    files: &mut Vec<AgentFile>,
+    results: impl Iterator<Item = &'a mut TaskResult>,
+) -> Result<(), TaskError> {
+    let mut results = results.collect::<Vec<_>>();
+    let mut ids: HashSet<_> = files.iter().map(|file| file.id.clone()).collect();
+    for result in &results {
+        ids.extend(result.deliverables.iter().filter_map(|entry| match entry {
+            ResultDeliverable::File(file) => Some(file.file.id.clone()),
+            ResultDeliverable::Tombstone(_) => None,
+        }));
+        let passages = result.open.iter().filter_map(|note| note.passage.as_ref());
+        ids.extend(passages.map(|passage| passage.file.id.clone()));
+    }
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let ids = ids.into_iter().collect::<Vec<_>>();
+    let calls = once(CallTarget::Space(space))
+        .chain(
+            ids.iter()
+                .map(|id| CallTarget::Object(TargetKind::File, id)),
+        )
+        .map(|target| {
+            CallContext::builder()
+                .caller(caller)
+                .operation(CallOperation::Read("get_file"))
+                .target(target)
+                .build()
+        })
+        .collect::<Vec<_>>();
+    let tx = handle.transaction();
+    let mut answers = Vec::with_capacity(calls.len());
+    for batch in calls.chunks(RESULT_BATCH) {
+        answers.extend(state.allow_caller_policy_batch(tx, batch).await?);
+    }
+    let space_allowed = matches!(answers.first(), Some(Allowance::Allowed));
+    let allowed = ids
+        .into_iter()
+        .zip(answers.into_iter().skip(1))
+        .filter_map(|(id, answer)| {
+            (space_allowed && matches!(answer, Allowance::Allowed)).then_some(id)
+        })
+        .collect::<HashSet<_>>();
+    files.retain(|file| allowed.contains(&file.id));
+    for result in &mut results {
+        result.deliverables.retain(|entry| match entry {
+            ResultDeliverable::File(file) => allowed.contains(&file.file.id),
+            ResultDeliverable::Tombstone(_) => true,
+        });
+        result.empty_sections = empty_sections_for(result);
+        for note in &mut result.open {
+            note.passage = note
+                .passage
+                .take()
+                .filter(|passage| allowed.contains(&passage.file.id));
+        }
+    }
+    Ok(())
 }
 
 pub(super) async fn upsert_draft_result(

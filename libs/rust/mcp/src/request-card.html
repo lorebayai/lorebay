@@ -302,11 +302,16 @@
                 aria-hidden="true"
               ></span>
               <bdi id="actor-name"></bdi> </span
-            ><span> · Proposal</span><span class="wait" id="wait"></span
+            ><span> · </span><span id="kind-label">Proposal</span
+            ><span class="wait" id="wait"></span
             ><span class="request-key" id="request-key"></span>
           </p>
         </header>
         <p class="rows" id="changes" data-card-part="rows" hidden></p>
+        <p class="rows" id="held" data-card-part="held" hidden></p>
+        <p class="rows" id="open-link-row" data-card-part="open-link" hidden>
+          <a id="open-link" target="_blank" rel="noopener noreferrer"></a>
+        </p>
         <div class="receipt" id="receipt" data-card-part="receipt" hidden>
           <span class="receipt-mark" aria-hidden="true">✓</span>
           <p>
@@ -357,6 +362,12 @@
 
       const root = document.documentElement;
       const productName = document.body.dataset.productName;
+      const proposalLabel = document.body.dataset.proposalLabel ?? "Proposal";
+      const offerLabel = document.body.dataset.offerLabel ?? "Offer";
+      const offerWaitingLabel = document.body.dataset.offerWaiting ?? "";
+      const offerOpenLabel = document.body.dataset.offerOpen ?? "";
+      const offerAnsweredLabel = document.body.dataset.offerAnswered ?? "";
+      const offerWithdrawnLabel = document.body.dataset.offerWithdrawn ?? "";
       const unreachableMessage = productName
         ? `Can’t reach ${productName}.`
         : "Can’t reach the server.";
@@ -432,6 +443,20 @@
       }
 
       /** @param {unknown} value */
+      function safeLink(value) {
+        const raw = text(value);
+        if (!raw) return;
+        try {
+          const parsed = new URL(raw);
+          return parsed.protocol === "https:" || parsed.protocol === "http:"
+            ? parsed.href
+            : undefined;
+        } catch {
+          return undefined;
+        }
+      }
+
+      /** @param {unknown} value */
       function requestSnapshot(value) {
         const result = object(value);
         if (result?.isError) return;
@@ -441,11 +466,6 @@
         const requestId = text(data.id);
         const spaceName = text(object(data.space)?.name);
         const key = text(data.key);
-        const proposals = Array.isArray(data.proposals)
-          ? data.proposals
-              .map(proposalSnapshot)
-              .filter((proposal) => proposal !== undefined)
-          : [];
         const requester =
           text(data.requester_agent_name) ?? text(data.requested_by);
         const { status } = data;
@@ -454,10 +474,27 @@
           !spaceName ||
           !key ||
           !requester ||
-          (status !== "pending" && status !== "resolved")
+          (status !== "pending" &&
+            status !== "resolved" &&
+            status !== "withdrawn")
         )
           return;
         const pending = status === "pending";
+        const offer = offerSnapshot(data, {
+          requestId,
+          spaceName,
+          key,
+          requester,
+          status,
+          pending,
+        });
+        if (offer) return offer;
+        if (status === "withdrawn") return;
+        const proposals = Array.isArray(data.proposals)
+          ? data.proposals
+              .map(proposalSnapshot)
+              .filter((proposal) => proposal !== undefined)
+          : [];
         // A withdrawal records its own person and time, which aren't the decision's.
         const decided = proposals.filter(({ decision }) => decision);
         const open = proposals.filter((item) => item.status === "pending");
@@ -470,6 +507,7 @@
         return {
           lookup: { request_id: requestId },
           key,
+          kindLabel: proposalLabel,
           spaceName,
           requester,
           pending,
@@ -479,6 +517,8 @@
             ? `${String(subjects.length)} Knowledge changes`
             : first.summary,
           changes: several ? `${String(subjects.length)} changes` : first.row,
+          held: text(data.held_space_detail) ?? "",
+          openLink: /** @type {string | undefined} */ (undefined),
           createdAt: timestamp(data.created_at),
           outcome: outcome(proposals, decided, text(data.decided_by)),
           decidedAt:
@@ -488,6 +528,78 @@
               .filter((at) => at !== undefined)
               .sort((a, b) => b - a)[0],
           reason: proposals.length === 1 ? first.reason : undefined,
+        };
+      }
+
+      /**
+       * @param {Record<string, unknown>} data
+       * @param {{
+       *   requestId: string;
+       *   spaceName: string;
+       *   key: string;
+       *   requester: string;
+       *   status: "pending" | "resolved" | "withdrawn";
+       *   pending: boolean;
+       * }} base
+       */
+      function offerSnapshot(data, base) {
+        const words = object(data.words);
+        const takeOptionId = text(words?.take_option_id);
+        const question = text(words?.question);
+        const options = Array.isArray(words?.options)
+          ? words.options
+              .map((item) => {
+                const option = object(item);
+                const id = text(option?.id);
+                const label = text(option?.label);
+                return id && label ? { id, label } : undefined;
+              })
+              .filter((item) => item !== undefined)
+          : [];
+        if (!takeOptionId || !question || options.length < 2) return;
+        const canAnswer =
+          Array.isArray(data.decisions) &&
+          data.decisions.some(
+            (item) => object(item)?.operation === "answer_request",
+          );
+        const task = object(data.task);
+        const taskKey = text(task?.key) ?? "";
+        const target = object(data.target);
+        const targetTitle = text(target?.title);
+        const entry =
+          taskKey && targetTitle && targetTitle !== taskKey
+            ? `${taskKey} · ${targetTitle}`
+            : taskKey;
+        const resolution = object(data.resolution);
+        const heldText = text(data.held_space_detail) ?? "";
+        const withdrawn = base.status === "withdrawn";
+        const optionLine = options.map(({ label }) => label).join(" · ");
+        return {
+          lookup: { request_id: base.requestId },
+          key: base.key,
+          kindLabel: offerLabel,
+          spaceName: base.spaceName,
+          requester: base.requester,
+          pending: base.pending,
+          entry,
+          more: "",
+          summary: question,
+          changes: canAnswer
+            ? optionLine
+            : offerWaitingLabel
+              ? `${optionLine} · ${offerWaitingLabel}`
+              : optionLine,
+          held: heldText,
+          openLink:
+            base.pending && !canAnswer ? safeLink(data.short_link) : undefined,
+          createdAt: timestamp(data.created_at),
+          outcome: withdrawn
+            ? offerWithdrawnLabel
+            : (text(resolution?.outcome) ?? offerAnsweredLabel),
+          decidedAt: timestamp(
+            resolution?.resolved_at ?? data.decided_at ?? undefined,
+          ),
+          reason: withdrawn ? text(data.reason) : undefined,
         };
       }
 
@@ -611,14 +723,30 @@
         const [initial] = new Intl.Segmenter().segment(data.requester);
         element("actor-tile").textContent = initial?.segment ?? "";
         element("actor-name").textContent = data.requester;
+        element("kind-label").textContent = data.kindLabel;
         element("wait").textContent =
           pending && data.createdAt !== undefined
             ? ` · ${wait(data.createdAt)}`
             : "";
         element("request-key").textContent = ` · ${data.key}`;
         const changes = element("changes");
-        changes.hidden = !pending;
+        changes.hidden = !pending || Boolean(data.held);
         changes.textContent = data.changes;
+        const held = element("held");
+        held.hidden = !pending || !data.held;
+        held.textContent = data.held;
+        const openRow = element("open-link-row");
+        const openLink = /** @type {HTMLAnchorElement} */ (
+          element("open-link")
+        );
+        openRow.hidden =
+          Boolean(data.held) || !data.openLink || !offerOpenLabel;
+        if (data.openLink && offerOpenLabel) {
+          openLink.href = data.openLink;
+          openLink.textContent = offerOpenLabel;
+        } else {
+          openLink.removeAttribute("href");
+        }
         const receipt = element("receipt");
         receipt.hidden = pending;
         if (!pending) renderReceipt(data);

@@ -54,7 +54,7 @@ use lorebay_jobs::{
     InProcessLeases, Job, JobLeases, JobRunner, PostgresLeases, ProcessRole, RunMode,
     RunnerSettings, RunningJobs,
 };
-use lorebay_messages::Catalogs;
+use lorebay_messages::{Catalogs, Locale, Value as MessageValue};
 use lorebay_problem::ExitCodes;
 use lorebay_storage::{
     BlobPage, BlobStore, BlobStoreCapabilities, ByteStream, Config as StorageConfig, ErasureRecord,
@@ -140,7 +140,8 @@ pub mod messages {
         "test-join-hold = { $line }\n\
          test-approve = Approve\n\
          test-decline = Decline\n\
-         test-invite = Invite\n",
+         test-invite = Invite\n\
+         test-join-limit = This Host limits joining.\n",
     )];
     pub static MESSAGES: Catalog = Catalog::new(FILES);
 }
@@ -694,6 +695,7 @@ fn settings_with(config: &Config, sign_in: &SignInConfig) -> Result<Settings> {
 fn insert_config(parts: &mut Parts, config: &Config, sign_in: &SignInConfig) -> Result<()> {
     parts.insert(config.clone());
     parts.insert(settings_with(config, sign_in)?);
+    parts.insert(test_catalogs());
     Ok(())
 }
 
@@ -1077,6 +1079,7 @@ impl AuthHarness {
         org_tenant.set(org_id.to_string())?;
         let mut parts = Parts::default();
         parts.insert(self.state.config.clone());
+        parts.insert(self.state.library.settings().catalogs.clone());
         parts.insert(self.state.settings.clone());
         parts.insert(self.state.agent_timers.clone());
         parts.insert(org_tenant.clone());
@@ -2399,10 +2402,24 @@ pub async fn assert_cli_ended_http(
     assert_eq!(body["code"], "cli_sign_in.ended");
     assert_eq!(body["exit_code"], 3);
     let detail = body["detail"].as_str().context("missing detail")?;
+    let idle = MessageValue::Duration(state.settings.cli_idle)
+        .render(&Locale::ENGLISH)
+        .context("CLI idle duration")?;
+    let unused = format!("ended after {idle} unused");
     assert!(
         detail.contains(&format!(
             "Command line on an unnamed computer {}",
-            expected.clause(state.settings.cli_idle)
+            match expected {
+                CliSignInEndReason::Expired => "ended because its refresh token expired",
+                CliSignInEndReason::Recovered =>
+                    "ended because your password was reset from a recovery link",
+                CliSignInEndReason::RefreshReused => "ended because its refresh token was reused",
+                CliSignInEndReason::Removed => "ended because you were removed from this org",
+                CliSignInEndReason::Reset => "ended because your sign-in was reset",
+                CliSignInEndReason::SignedOut => "was signed out",
+                CliSignInEndReason::SignedOutElsewhere => "was signed out everywhere else",
+                CliSignInEndReason::Unused => &unused,
+            }
         )),
         "{body}"
     );
@@ -2608,6 +2625,16 @@ impl Debug for LibraryOverrides {
     }
 }
 
+fn test_catalogs() -> Arc<Catalogs> {
+    Arc::new(Catalogs::new(&[
+        &lorebay_auth::MESSAGES,
+        &lorebay_problem::MESSAGES,
+        &lorebay_http::MESSAGES,
+        &lorebay_core::MESSAGES,
+        &messages::MESSAGES,
+    ]))
+}
+
 fn build_library_state_with_consumers(
     database: Database,
     records: Records,
@@ -2688,12 +2715,7 @@ fn build_library_state_with(
         .server_version("0")
         .authorization_server("http://127.0.0.1:8080/api")
         .request_kinds(request_kinds.unwrap_or_default())
-        .catalogs(Arc::new(Catalogs::new(&[
-            &lorebay_problem::MESSAGES,
-            &lorebay_http::MESSAGES,
-            &lorebay_core::MESSAGES,
-            &messages::MESSAGES,
-        ])))
+        .catalogs(test_catalogs())
         .build();
     let mut surfaces = HashSet::from([
         SHORT_LINKS_SURFACE,

@@ -157,7 +157,7 @@ fn create_failure(state: &AuthState, error: NamedAgentError) -> anyhow::Error {
             validation_failure(vec![invalid_field(
                 input_error.field(),
                 input_error.field_code(),
-                input_error.to_string(),
+                input_error.message(),
             )])
         }
         NamedAgentError::InvalidName(detail) => {

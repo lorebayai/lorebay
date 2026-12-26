@@ -15,7 +15,7 @@ use lorebay_config::SectionsError;
 use lorebay_core::{
     CallTarget, Caller, CallerError, CliSignInEndReason, OrgRole, Person, RecordRef, Refs,
     SpaceError, TenantError, TenantKind, Write, WriteOperation, authorize_repeat,
-    format_cli_sign_in_ended, require_live_tenant,
+    cli_sign_in_ended, require_live_tenant,
 };
 use lorebay_database::{Database, DatabaseTimeout, WriteError, begin_read, rolled_back_code};
 use lorebay_http::{RateLimitStore, address_key};
@@ -89,7 +89,7 @@ pub(crate) enum LoginError {
     AgentSignInEnded { reason: String, sentence: String },
     #[error("{0}")]
     AgentSponsorDeparted(String),
-    #[error("{}", format_cli_sign_in_ended(device, *reason, host, *idle))]
+    #[error("{}", cli_sign_in_ended(device, *reason, host, *idle).english())]
     CliSignInEnded {
         device: String,
         reason: CliSignInEndReason,

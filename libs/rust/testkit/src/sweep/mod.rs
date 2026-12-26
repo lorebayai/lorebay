@@ -342,6 +342,7 @@ macro_rules! isolation_sweep {
             AddHomeOpen => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/home/opens"),
             ChangeHomeLayout => $crate::IsolationWriteDriver::Http("PATCH", "/v1/namespaces/{namespace}/home/layout"),
             ChangeViewChoice => $crate::IsolationWriteDriver::Http("PATCH", "/v1/namespaces/{namespace}/views/{view}"),
+            ChangeConnectTool => $crate::IsolationWriteDriver::Library("services/daemon/tests/api"),
             ChangeHomePins => $crate::IsolationWriteDriver::Http("PATCH", "/v1/namespaces/{namespace}/home/pins"),
             ChangeHomeTemplate => $crate::IsolationWriteDriver::Http("PATCH", "/v1/namespaces/{namespace}/home/template"),
             CreateHomeLayout => $crate::IsolationWriteDriver::Http("POST", "/v1/namespaces/{namespace}/home/layout"),

@@ -8,10 +8,12 @@ use lorebay_core::{
     Preview, Refusal, RefusalKind, RoleChange, StoreAsk, Unlimited, WriteAsk, WriteOperation,
     WriteSubject, person_by_id,
 };
+use lorebay_messages::{Value, message};
 use lorebay_server::ServerAdmin;
 use sea_orm::{ConnectionTrait, DatabaseExecutor, DatabaseTransaction};
 use uuid::Uuid;
 
+use crate::messages;
 use crate::repository::users_file_account::UsersFileAccountRepository;
 
 /// `Unlimited`, which also keeps a configured Server admin in the org and in the role.
@@ -91,14 +93,16 @@ async fn ended_account<C: ConnectionTrait>(
 }
 
 fn refusal(name: &str, operation: WriteOperation) -> Refusal {
-    let end = if operation == WriteOperation::DeleteAccount {
-        ", then delete the account."
+    let name = Value::Text(name.to_owned());
+    let sentence = if operation == WriteOperation::DeleteAccount {
+        message!(
+            messages,
+            "server-configured-admin-delete-account",
+            name = name
+        )
     } else {
-        "."
+        message!(messages, "server-configured-admin", name = name)
     };
-    let sentence = format!(
-        "{name} is named a Server admin in this server's configuration; take {name} out of it first{end}"
-    );
     Refusal::builder()
         .kind(RefusalKind::Conflict)
         .code("server.configured_admin")
@@ -191,11 +195,13 @@ impl Entitlements for DaemonEntitlements {
                 if let Some(person) = person_by_id(connection, &caller.tenant_id, id).await?
                     && person.removed_at.is_none()
                 {
-                    let line = format!(
-                        "{}'s account {} stops: its password and any setup link stop working.",
-                        person.name, person.username
+                    let line = message!(
+                        messages,
+                        "server-account-stops-preview",
+                        name = Value::Text(person.name),
+                        username = Value::Text(person.username)
                     );
-                    preview.lines.push(line.into());
+                    preview.lines.push(line);
                 }
             }
             Ok(preview)

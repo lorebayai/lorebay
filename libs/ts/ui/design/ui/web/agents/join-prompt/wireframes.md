@@ -61,8 +61,9 @@ Opened from "Connect a tool ›" and "Connect another tool ›". The tools
 stand in one row, Claude, Claude Code and Codex first, and More holds the
 rest: Cursor, Copilot CLI, Gemini CLI, Antigravity (with the generic plug
 mark) and Other compatible tool. More starts open while any of those is
-picked. Nothing is picked on a first visit. A tool that is already connected
-goes straight to the prompt to paste.
+picked. Nothing is picked on a first visit; later the tool the person last
+picked, or whose message they last copied, starts picked. A tool that is
+already connected goes straight to the prompt to paste.
 
 Claude Code, Codex and Antigravity get one sentence, the message's first
 paragraph in a box with "Show the whole message ›", Copy the message, which

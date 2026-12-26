@@ -27,6 +27,7 @@ import LinkNoticePage from "./link-notice";
 import {
   agentsQuery,
   apiInput,
+  defaultJoinSpace,
   toSearch,
   type AgentMemberSpace,
   type AgentsSearch,
@@ -50,11 +51,7 @@ async function readJoinControl(
   memberSpaces: readonly AgentMemberSpace[],
   connectSpaceId: AgentsSearch["connect"],
 ) {
-  const writable = memberSpaces.filter(({ role }) => role !== "viewer");
-  const presetSpace =
-    writable.find(({ id }) => id === connectSpaceId) ??
-    writable[0] ??
-    memberSpaces[0];
+  const presetSpace = defaultJoinSpace(memberSpaces, connectSpaceId);
   if (!presetSpace) return undefined;
   return readInitialJoin(address, namespace, presetSpace.id);
 }
@@ -80,14 +77,14 @@ async function readMyAgents(
 
   const memberSpaces =
     !projection.spacesComplete || projection.frame.spaces.length > 0
-      ? await readAllSpaces(namespace.slug)
+      ? await readAllSpaces(namespace.id)
       : [];
   const query = agentsQuery(search, memberSpaces);
 
   const siblings = namespaces.filter((entry) => entry.id !== namespace.id);
   const joinControl = readJoinControl(
     address,
-    namespace.slug,
+    namespace.id,
     memberSpaces,
     search.connect,
   );
@@ -270,6 +267,14 @@ async function MyAgentsPage({
 }
 
 export default withAreas(
-  ["agents", "ui.files", "goals", "requests", "spaces", "widgets"],
+  [
+    "agents",
+    "web.connectAi",
+    "ui.files",
+    "goals",
+    "requests",
+    "spaces",
+    "widgets",
+  ],
   MyAgentsPage,
 );

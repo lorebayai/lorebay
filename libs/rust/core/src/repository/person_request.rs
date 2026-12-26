@@ -275,12 +275,7 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
     }
 
     pub async fn clear_task_references(&self, tenant_id: Uuid, task_id: Uuid) -> Result<(), DbErr> {
-        Entity::update_many()
-            .col_expr(Column::OpenTaskId, Expr::value(Option::<Uuid>::None))
-            .filter(Column::TenantId.eq(tenant_id))
-            .filter(Column::OpenTaskId.eq(task_id))
-            .exec(self.connection)
-            .await?;
+        self.close_batch(task_id).await?;
         Entity::update_many()
             .col_expr(Column::FromTaskId, Expr::value(Option::<Uuid>::None))
             .col_expr(Column::FromTaskDeleted, Expr::value(true))
@@ -290,6 +285,32 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .exec(self.connection)
             .await?;
         Ok(())
+    }
+
+    pub async fn close_batch(&self, task_id: Uuid) -> Result<(), DbErr> {
+        Entity::update_many()
+            .col_expr(Column::OpenTaskId, Expr::value(Option::<Uuid>::None))
+            .filter(Column::OpenTaskId.eq(task_id))
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn latest_offer_for_task(
+        &self,
+        tenant_id: Uuid,
+        task_id: Uuid,
+        since: DateTimeWithTimeZone,
+    ) -> Result<Option<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::TenantId.eq(tenant_id))
+            .filter(Column::FromTaskId.eq(task_id))
+            .filter(Column::TakeOptionId.is_not_null())
+            .filter(Column::CreatedAt.gte(since))
+            .order_by_desc(Column::CreatedAt)
+            .order_by_desc(Column::Id)
+            .one(self.connection)
+            .await
     }
 
     pub async fn clear_blocking(&self, ids: &[Uuid]) -> Result<(), DbErr> {

@@ -1,15 +1,18 @@
+use std::io;
 use std::time::Duration;
 
 use anyhow::Context;
 use lorebay_database::is_database_timeout;
 use sea_orm::sea_query::{Alias, Expr, Func, Query};
 use sea_orm::{
-    ActiveValue::Set, ConnectionTrait, DatabaseTransaction, DbErr, EntityTrait,
+    ActiveValue::Set, ConnectionTrait, DatabaseTransaction, DbErr, EntityTrait, RuntimeErr,
     SqliteTransactionMode, TransactionOptions, TransactionTrait,
 };
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
+#[cfg(feature = "postgres")]
+use crate::helpers::backend;
 use crate::helpers::{Backend, parent, test_database};
 
 #[tokio::test]
@@ -119,4 +122,43 @@ async fn set_short_postgres_bound(transaction: &DatabaseTransaction) -> Result<(
         )
         .await?;
     Ok(())
+}
+
+#[test]
+fn database_connection_failures_keep_retryable_classification_through_context() {
+    for failure in [
+        sqlx::Error::PoolClosed,
+        sqlx::Error::Io(io::Error::from(io::ErrorKind::ConnectionReset)),
+        sqlx::Error::Io(io::Error::from(io::ErrorKind::BrokenPipe)),
+    ] {
+        let error = DbErr::Query(RuntimeErr::SqlxError(failure.into()));
+        let error = anyhow::Error::new(error).context("database operation interrupted");
+        assert!(is_database_timeout(error.as_ref()), "{error:#}");
+    }
+}
+
+#[cfg(feature = "postgres")]
+#[tokio::test]
+async fn postgres_transient_failure_codes_remain_retryable_through_context() {
+    if backend() != Backend::Postgres {
+        return;
+    }
+    let test = test_database().await;
+    for statement in [
+        "DO $$ BEGIN RAISE EXCEPTION USING ERRCODE = '57014'; END; $$",
+        "DO $$ BEGIN RAISE EXCEPTION USING ERRCODE = '55P03'; END; $$",
+        "DO $$ BEGIN RAISE EXCEPTION USING ERRCODE = '40P01'; END; $$",
+        "DO $$ BEGIN RAISE EXCEPTION USING ERRCODE = '08006'; END; $$",
+        "DO $$ BEGIN RAISE EXCEPTION USING ERRCODE = '57P01'; END; $$",
+        "DO $$ BEGIN RAISE EXCEPTION USING ERRCODE = '57P02'; END; $$",
+        "DO $$ BEGIN RAISE EXCEPTION USING ERRCODE = '57P03'; END; $$",
+    ] {
+        let error = sqlx::query(statement)
+            .execute(test.admin.get_postgres_connection_pool())
+            .await
+            .unwrap_err();
+        let error = anyhow::Error::new(DbErr::Exec(RuntimeErr::SqlxError(error.into())))
+            .context("backend interrupted the operation");
+        assert!(is_database_timeout(error.as_ref()), "{error:#}");
+    }
 }

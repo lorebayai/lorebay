@@ -54,6 +54,7 @@ export type AgentMemberSpace = {
   slug: string;
   name: string;
   role: "owner" | "admin" | "contributor" | "viewer";
+  joined_at?: string | null;
 };
 
 export type AgentsQuery = {
@@ -1113,4 +1114,23 @@ export function agentDetail(
   };
 
   return { record, isSponsor };
+}
+
+/** The space the join control presets: the writable space joined last, else the first member space. */
+export function defaultJoinSpace(
+  memberSpaces: readonly AgentMemberSpace[],
+  connectSpaceId?: AgentsSearch["connect"],
+): AgentMemberSpace | undefined {
+  const writable = memberSpaces.filter(({ role }) => role !== "viewer");
+  // The API writes every time in one UTC form, so the text sorts by time.
+  const [joinedLast] = writable.toSorted((one, other) =>
+    (other.joined_at ?? "").localeCompare(one.joined_at ?? ""),
+  );
+  return (
+    (connectSpaceId
+      ? writable.find(({ id }) => id === connectSpaceId)
+      : undefined) ??
+    joinedLast ??
+    memberSpaces[0]
+  );
 }

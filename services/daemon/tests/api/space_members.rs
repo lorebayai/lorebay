@@ -1046,10 +1046,8 @@ async fn change_space_member_role_makes_admin_when_caller_is_owner() {
     );
     assert_eq!(space, expected);
     assert_role(&server, &bob, "admin").await;
-    assert_eq!(
-        list(&server, &bob, &namespace_path("/spaces")).await,
-        json!([space])
-    );
+    let listed = list(&server, &bob, &namespace_path("/spaces")).await;
+    assert_eq!(api_helpers::without_join_times(&listed), json!([space]));
     assert_admin_carol_management(&server, &owner, &bob).await;
     let task = tasks::create(&server, &agent, "team", "Viewer work").await;
     change(&server, &owner, "bob", "viewer").await;

@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::slice::from_ref;
 
 use chrono::{DateTime, Utc};
 use lorebay_http::ApiTime;
@@ -9,6 +10,9 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::key::{KeyKind, format_key};
+use super::people::people_names;
+use super::person_requests::unknown_request;
+use super::request_arrivals::queue_withdrawal;
 use super::request_decide::{
     HoldAction, HoldKind, insert_hold, lock_decision_target, named_request,
     settle_or_take_back_hold,
@@ -78,6 +82,8 @@ pub struct NotMeEntry {
     pub short_link: Option<String>,
 }
 
+const APPROVE_KNOWLEDGE: &str = "approve_knowledge";
+
 /// The tasks and agent memberships that decide whether a request's asker is still there.
 struct Askers {
     tasks: HashMap<Uuid, space_task::Model>,
@@ -87,6 +93,10 @@ struct Askers {
 impl Askers {
     /// A task must still wait on this result; without a task, the asking agent must still be in the space.
     fn gone(&self, row: &request::Model) -> bool {
+        // Offers close on Not me instead of reopening, so the answer can always be struck.
+        if row.take_option_id.is_some() {
+            return false;
+        }
         // Only a Question or Approval waits on its asker; `askers` loads nothing for other kinds.
         if !matches!(row.kind.as_str(), "question" | "approval") {
             return false;
@@ -394,7 +404,7 @@ impl NotMeReadContext {
             }
         };
         if relay.person_id != self.reader.id
-            || (relay.operation != "approve_knowledge"
+            || (relay.operation != APPROVE_KNOWLEDGE
                 && relay.voided_at.is_none()
                 && (!matches!(request.status.as_str(), "pending" | "resolved")
                     || self.askers.gone(request)))
@@ -438,7 +448,7 @@ fn not_me_state(
     entry: Option<&entry::Model>,
     (reader, settings): (&space_person::Model, &LibrarySettings),
 ) -> Result<NotMe, PersonRequestError> {
-    let approval = relay.operation == "approve_knowledge";
+    let approval = relay.operation == APPROVE_KNOWLEDGE;
     let mut state = NotMe {
         state: if relay.voided_at.is_some() {
             "voided"
@@ -668,6 +678,19 @@ async fn not_me_proposal(
         return judge_undo(write, caller, &locked.parent, (hold, recorded)).await;
     }
     let relay = locked_relay(write, caller, locked.parent.id, recorded).await?;
+    if relay.operation == APPROVE_KNOWLEDGE {
+        relay_gate(
+            write,
+            caller,
+            RelayTarget::Entry(&locked.parent, &locked.entry),
+            (quote.is_some(), RelayAct::TakeBack),
+        )
+        .await?;
+        return Err(super::request_ask::invalid(
+            "decision",
+            message!(messages, "core-validation-failed-not-me-knowledge"),
+        ));
+    }
     if locked.proposal.status != "rejected"
         || locked.proposal.decision_id != Some(relay.id)
         || !matches!(locked.parent.status.as_str(), "pending" | "resolved")
@@ -870,10 +893,11 @@ async fn not_me_decision(
         ))
         .await?
     } else {
-        reopen_request(write, row, relay.person_id).await?
+        reopen_request(write, row, relay.person_id, at).await?
     };
     super::goals::refresh_if_reopened(write, &before.status, &parent).await?;
     record_void(write, caller, (&before, &parent), (relay, at)).await?;
+    queue_offer_void_withdrawal(write, &parent, at)?;
     // After the record, which gives the task's waiting entry its actor.
     reconcile_request_at(write, &parent, at, DueVoids::Settle).await?;
     not_me_result(write, caller, &parent, removed).await
@@ -1052,7 +1076,7 @@ pub(super) async fn settle_void(
         ))
         .await?
     } else {
-        reopen_request(write, before.clone(), relay.person_id).await?
+        reopen_request(write, before.clone(), relay.person_id, at).await?
     };
     RequestRelayRepository::builder()
         .connection(write.transaction())
@@ -1065,6 +1089,7 @@ pub(super) async fn settle_void(
         deadline,
         void_fact(&before, &parent, decision),
     );
+    queue_offer_void_withdrawal(write, &parent, at)?;
     // A Knowledge batch blocks no task.
     if !knowledge {
         reconcile_request_at(write, &parent, at, DueVoids::Leave).await?;
@@ -1178,10 +1203,11 @@ async fn latest_relay_for_void(
     observed: &request::Model,
 ) -> Result<relay::Model, PersonRequestError> {
     let person = stored_id(caller.person_id()).ok_or(PersonRequestError::NotFound)?;
+    let fallback = (observed.kind == "knowledge").then_some(APPROVE_KNOWLEDGE);
     if let Some(relay) = RequestRelayRepository::builder()
         .connection(write.transaction())
         .build()
-        .latest_for_person(observed.id, person)
+        .latest_for_person((observed.tenant_id, observed.id), person, fallback)
         .await?
     {
         return Ok(relay);
@@ -1273,7 +1299,12 @@ async fn not_me_parent(
             super::key::ItemRef::parse(KeyKind::Request, request),
         ),
     };
-    let space = not_me_space(write, caller, &space).await?;
+    let space = match target {
+        super::PersonRequestTarget::Id(_) => not_me_space(write, caller, &space)
+            .await
+            .map_err(unknown_request)?,
+        super::PersonRequestTarget::Space { .. } => not_me_space(write, caller, &space).await?,
+    };
     repository
         .read(&space.space.id.to_string(), item)
         .await?
@@ -1382,22 +1413,37 @@ pub(super) async fn reopen_parent(
     apply_due_void(&mut reopened, person);
     if original.status == "resolved"
         && let Some(task) = original.from_task_id
+        && requests.open_task(task).await?.is_none()
     {
-        reopened.open_task_id = requests.open_task(task).await?.is_none().then_some(task);
+        reopened.open_task_id = Some(task);
     }
     Ok(requests
         .update(reopened.into_active_model().reset_all())
         .await?)
 }
 
-/// Puts a Question or plain Approval back to its decider. No `open_task_id`: only a Knowledge
-/// batch takes the task's later proposals.
+/// Puts a Question or plain Approval back to its decider, or closes an offer with `not_me`.
+/// No `open_task_id`: only a Knowledge batch takes the task's later proposals.
 async fn reopen_request(
     write: &crate::Write<'_>,
     mut row: request::Model,
     person: Uuid,
+    at: i64,
 ) -> Result<request::Model, PersonRequestError> {
     apply_due_void(&mut row, person);
+    if row.take_option_id.is_some() {
+        let holder = row.decided_by.unwrap_or(person);
+        let id = holder.to_string();
+        let name = people_names(
+            write.transaction(),
+            &row.tenant_id.to_string(),
+            from_ref(&id),
+        )
+        .await?
+        .remove(&id)
+        .ok_or_else(|| anyhow::anyhow!("Offer holder name is missing"))?;
+        apply_offer_void_meta(&mut row, stored_time(at)?.to_utc(), Some(&name));
+    }
     if row.kind == "question" && row.blocking {
         let finished = row.from_task_deleted
             || match row.from_task_id {
@@ -1420,17 +1466,34 @@ async fn reopen_request(
         .await?)
 }
 
-/// The row as a Not me by `holder` leaves it: a decided one waits on them again, and an open
-/// batch that waits on no one comes to them.
+fn queue_offer_void_withdrawal(
+    write: &mut crate::Write<'_>,
+    parent: &request::Model,
+    at: i64,
+) -> Result<(), PersonRequestError> {
+    if parent.take_option_id.is_some() && parent.status == "withdrawn" {
+        queue_withdrawal(write, parent, stored_time(at)?);
+    }
+    Ok(())
+}
+
+/// The row as a Not me by `holder` leaves it: a decided one waits on them again, an offer closes
+/// withdrawn with `not_me`, and an open batch that waits on no one comes to them.
 pub(super) fn apply_due_void(row: &mut request::Model, holder: Uuid) {
     if row.status != "resolved" {
         row.waits_on = row.waits_on.or(Some(holder));
         return;
     }
-    row.status = "pending".into();
-    row.waits_on = Some(holder);
-    row.decided_by = None;
-    row.decided_at = None;
+    if row.take_option_id.is_some() {
+        row.status = "withdrawn".into();
+        row.cause = Some("not_me".into());
+        row.decided_by = Some(holder);
+    } else {
+        row.status = "pending".into();
+        row.waits_on = Some(holder);
+        row.decided_by = None;
+        row.decided_at = None;
+    }
     row.decided_channel = None;
     row.decided_device = None;
     row.decided_tool = None;
@@ -1439,6 +1502,29 @@ pub(super) fn apply_due_void(row: &mut request::Model, holder: Uuid) {
     row.resolution_option_id = None;
     row.resolution_text = None;
     row.picked_up_at = None;
+}
+
+pub(super) fn apply_offer_void_meta(
+    row: &mut request::Model,
+    at: DateTime<Utc>,
+    holder_name: Option<&str>,
+) {
+    if row.take_option_id.is_some()
+        && row.status == "withdrawn"
+        && row.cause.as_deref() == Some("not_me")
+    {
+        row.decided_at = Some(at.fixed_offset());
+        if let Some(name) = holder_name {
+            row.reason = Some(
+                message!(
+                    messages,
+                    "core-offer-reason-not-me",
+                    name = Value::Text(name.to_owned())
+                )
+                .english(),
+            );
+        }
+    }
 }
 
 async fn restore_create(

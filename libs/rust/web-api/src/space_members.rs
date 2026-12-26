@@ -20,6 +20,7 @@ use lorebay_http::OutcomeResponse;
 use lorebay_http::WriteResult;
 use lorebay_http::{ApiTime, PageQuery, present};
 use lorebay_http::{IdempotencyKey, RecordedOutcome};
+use lorebay_messages::message;
 use lorebay_problem::ProblemDocument;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -30,6 +31,7 @@ use uuid::Uuid;
 use crate::WebApiState;
 use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller};
 use crate::idempotency::{keyed_write, resolve_write_space};
+use crate::messages;
 use crate::pagination::page_options;
 use crate::person_requests::WaitingApprovalResponse;
 use crate::person_requests_actions::ask_for_change;
@@ -244,7 +246,7 @@ pub(crate) async fn list<S: WebApiState>(
             return Err(ApiProblem::invalid(
                 "kind",
                 "invalid",
-                "Send `person` or `agent`.",
+                message!(messages, "web-api-validation-failed-member-kind"),
             ));
         }
         None => None,
@@ -256,7 +258,7 @@ pub(crate) async fn list<S: WebApiState>(
             return Err(ApiProblem::invalid(
                 "former",
                 "invalid",
-                "Send `true` or `false`.",
+                message!(messages, "web-api-validation-failed-member-former"),
             ));
         }
     };
@@ -827,7 +829,7 @@ fn parse_role(role: &str) -> Result<SpaceRole, ApiProblem> {
         ApiProblem::invalid(
             "role",
             "invalid",
-            "Send `owner`, `admin`, `contributor` or `viewer`.",
+            message!(messages, "web-api-validation-failed-member-role"),
         )
     })
 }

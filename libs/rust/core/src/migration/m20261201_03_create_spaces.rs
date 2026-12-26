@@ -22,6 +22,8 @@ const MEMBER_REMOVED_CAUSES: [&str; 6] = [
     "lead_removed",
     "join_withdrawn",
 ];
+// A stored format: the code defines every tool code, all of them short.
+const TOOL_CODE_CEILING: u32 = 32;
 
 #[derive(DeriveMigrationName)]
 pub(crate) struct Migration;
@@ -62,6 +64,7 @@ impl MigrationTrait for Migration {
             .await?;
         manager.create_table(space_slug()).await?;
         manager.create_table(agent_departure_notice()).await?;
+        create_space_connect_tool(manager).await?;
         manager
             .create_index(index(
                 "space_slug_space_id_idx",
@@ -462,4 +465,55 @@ fn agent_departure_notice() -> TableCreateStatement {
                 .on_delete(ForeignKeyAction::NoAction),
         )
         .to_owned()
+}
+
+async fn create_space_connect_tool(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    use SpaceConnectTool as Named;
+
+    let table = Table::create()
+        .table(Named::Table)
+        .col(uuid(Named::Id).primary_key())
+        .col(uuid(Named::TenantId))
+        .col(uuid(Named::PersonId))
+        .col(uuid(Named::AccountId))
+        .col(text(Named::Tool))
+        .check((
+            "space_connect_tool_tool_check",
+            length(Named::Tool)
+                .between(1, TOOL_CODE_CEILING)
+                .and(Expr::col(Named::Tool).eq(Func::lower(Expr::col(Named::Tool)))),
+        ))
+        .col(timestamp_with_time_zone(Named::CreatedAt))
+        .col(timestamp_with_time_zone(Named::UpdatedAt))
+        .index(
+            Index::create()
+                .unique()
+                .name("space_connect_tool_tenant_id_person_id_tool_key")
+                .col(Named::TenantId)
+                .col(Named::PersonId)
+                .col(Named::Tool),
+        )
+        .foreign_key(
+            ForeignKey::create()
+                .name("space_connect_tool_tenant_id_fkey")
+                .from(Named::Table, Named::TenantId)
+                .to(SpaceTenant::Table, SpaceTenant::Id)
+                .on_delete(ForeignKeyAction::NoAction),
+        )
+        .foreign_key(&mut composite_fk(
+            "space_connect_tool_tenant_id_person_id_fkey",
+            Named::Table,
+            (Named::TenantId, Named::PersonId),
+            SpacePerson::Table,
+            (SpacePerson::TenantId, SpacePerson::Id),
+        ))
+        .to_owned();
+    manager.create_table(table).await?;
+    manager
+        .create_index(index(
+            "space_connect_tool_account_id_idx",
+            Named::Table,
+            [Named::AccountId],
+        ))
+        .await
 }

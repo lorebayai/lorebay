@@ -11,6 +11,7 @@
     "./skills/choose",
     "./skills/clear-choice",
     "./skills/status",
-    "./skills/unattended-run"
+    "./skills/unattended-run",
+    "./skills/use"
   ]
 }

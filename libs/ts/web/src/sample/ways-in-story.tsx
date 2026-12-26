@@ -1267,7 +1267,9 @@ function WaysInScenario({
 
 function WaysInCliStep({ device, email }: { device: string; email: string }) {
   const [decision, setDecision] = useState<"confirm" | "decline">();
-  const step = { label: "starting an export of Quarterly planning" };
+  const step = {
+    question: `Confirm starting an export of Quarterly planning from the Lorebay CLI on ${device}? Code ${waysInCliCode}`,
+  };
   if (decision === "confirm")
     return <CliSignedInView device={device} freshSignIn />;
   if (decision === "decline") return <CliNotSignedInView step={step} />;

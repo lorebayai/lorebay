@@ -44,7 +44,7 @@ pub enum SpaceAccessError {
     Archived { space: String },
     #[error(transparent)]
     Caller(#[from] crate::CallerError),
-    #[error("Only an Owner of {space} can remove a comment's text.")]
+    #[error("{}", self.message().english())]
     CommentRemovalRoleRequired { space: String },
     #[error(transparent)]
     Database(#[from] DbErr),
@@ -62,7 +62,7 @@ pub enum SpaceAccessError {
     Held { reason: String, sentence: String },
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
-    #[error("Only Owners and Admins of {space} can change this.")]
+    #[error("{}", self.message().english())]
     LayoutRoleRequired { space: String },
     /// An agent's person may not make this member change; `role` is the lowest that may.
     #[error("{}", self.message().english())]
@@ -71,7 +71,7 @@ pub enum SpaceAccessError {
     NotFound,
     #[error("{}", self.message().english())]
     PermissionRequired,
-    #[error("Only Owners and Admins of {space} can pin.")]
+    #[error("{}", self.message().english())]
     PinRoleRequired { space: String },
     #[error("{0}")]
     RelayNotAllowed(String),
@@ -128,24 +128,8 @@ impl SpaceAccessError {
             Self::AgentJoinWithdrawn {
                 agent,
                 space,
-                reason: Some(reason),
-            } => message!(
-                messages,
-                "agent-declined-withdrawn-reason",
-                agent = text(agent),
-                space = text(space),
-                reason = text(reason)
-            ),
-            Self::AgentJoinWithdrawn {
-                agent,
-                space,
-                reason: None,
-            } => message!(
-                messages,
-                "agent-declined-withdrawn",
-                agent = text(agent),
-                space = text(space)
-            ),
+                reason,
+            } => agent_join_withdrawn_words(text(agent), text(space), reason.as_deref()),
             Self::AgentDisconnected { agent, space } => message!(
                 messages,
                 "agent-disconnected",
@@ -156,6 +140,21 @@ impl SpaceAccessError {
             Self::Caller(error) => error.message(),
             Self::Database(_) | Self::Internal(_) => Message::default(),
             Self::MemberRoleRequired { role, space } => member_role_required(*role, text(space)),
+            Self::CommentRemovalRoleRequired { space } => message!(
+                messages,
+                "core-access-role-not-allowed-comment-removal",
+                space = text(space)
+            ),
+            Self::LayoutRoleRequired { space } => message!(
+                messages,
+                "core-access-role-not-allowed-layout",
+                space = text(space)
+            ),
+            Self::PinRoleRequired { space } => message!(
+                messages,
+                "core-access-role-not-allowed-pin",
+                space = text(space)
+            ),
             Self::NotFound => message!(messages, "space-not-found"),
             Self::PermissionRequired => message!(messages, "core-access-role-not-allowed"),
             Self::ViewerOnly { space } => viewer_only_words(text(space)),
@@ -167,12 +166,9 @@ impl SpaceAccessError {
             | Self::GoalPersonRequired { goal, owner } => goal_edit_owner(goal, owner),
             Self::GoalOwnerRequired => message!(messages, "goal-owner-required"),
             Self::GoalRoleRequired { space } => goal_role_required(text(space)),
-            Self::CommentRemovalRoleRequired { .. }
-            | Self::Held { .. }
-            | Self::LayoutRoleRequired { .. }
-            | Self::PinRoleRequired { .. }
-            | Self::RelayNotAllowed(_)
-            | Self::SponsorRemoved(_) => self.to_string().into(),
+            Self::Held { .. } | Self::RelayNotAllowed(_) | Self::SponsorRemoved(_) => {
+                self.to_string().into()
+            }
         }
     }
 }
@@ -310,6 +306,24 @@ fn goal_edit_owner(goal: &str, owner: &str) -> Message {
         goal = Value::Text(goal.to_owned()),
         owner = Value::Text(owner.to_owned())
     )
+}
+
+fn agent_join_withdrawn_words(agent: Value, space: Value, reason: Option<&str>) -> Message {
+    match reason {
+        Some(reason) => message!(
+            messages,
+            "agent-declined-withdrawn-reason",
+            agent = agent,
+            space = space,
+            reason = Value::Text(reason.to_owned())
+        ),
+        None => message!(
+            messages,
+            "agent-declined-withdrawn",
+            agent = agent,
+            space = space
+        ),
+    }
 }
 
 fn goal_role_required(space: Value) -> Message {

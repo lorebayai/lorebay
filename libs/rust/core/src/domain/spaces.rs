@@ -519,6 +519,11 @@ pub struct Space {
     #[builder(default = Vec::new())]
     pub member_preview: Vec<SpaceMemberPreview>,
     pub created_at: i64,
+    /// When the caller joined, filled by the space list alone.
+    // Skipped so that agents' answers stay as short as they were.
+    #[serde(skip_serializing)]
+    #[builder(default = None)]
+    pub joined_at: Option<i64>,
     #[builder(default = "active".into())]
     pub state: String,
     #[builder(default = None)]
@@ -606,6 +611,7 @@ async fn build_spaces(
                 counts: counts.get(&space_id).cloned().unwrap_or_default(),
                 member_preview: previews.remove(&space_id).unwrap_or_default(),
                 created_at: wire_time(authorized.space.created_at),
+                joined_at: None,
                 state: identity.state.clone(),
                 archived_by: identity.archived_by.clone(),
                 archived_at: identity.archived_at,
@@ -1099,12 +1105,18 @@ async fn space_page_in(
         view,
         visibility,
     };
+    let mut joined = HashMap::new();
     let (spaces, has_more) = if operation == SESSION_START_OPERATION {
         session_space_page(state, handle, caller, request).await?
     } else {
         let mut memberships = caller_memberships(handle, caller, request).await?;
         let has_more = memberships.len() as u64 > options.page_size;
         memberships.truncate(options.page_size as usize);
+        joined.extend(
+            memberships
+                .iter()
+                .map(|membership| (membership.space_id.clone(), membership.joined_at)),
+        );
         (
             membership_spaces(handle, caller, memberships).await?,
             has_more,
@@ -1114,7 +1126,7 @@ async fn space_page_in(
         let name = SortKey::Text(row.space.name_folded.clone());
         encode_keyset(binding, name, row.space.id)
     });
-    let items = build_spaces(
+    let mut items = build_spaces(
         handle.transaction(),
         state.settings(),
         &caller.tenant_id,
@@ -1122,6 +1134,9 @@ async fn space_page_in(
         &caller_person,
     )
     .await?;
+    for item in &mut items {
+        item.joined_at = joined.get(&item.id).copied();
+    }
     Ok(Page { items, next_cursor })
 }
 
@@ -2095,7 +2110,7 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
         AddMember, AddPerson, AddPin, AddRenditions, AddRequestReminders, AddRun, AnswerRequest,
         ApprovePersonRequest, ApprovePersonalContextProposal, ApproveRequest, ArchiveSpace,
         AskApproval, AskQuestion, BindAgentSession, CancelTask, ChangeAccountStop,
-        ChangeAppearance, ChangeHomeLayout, ChangeHomePins, ChangeHomeTemplate,
+        ChangeAppearance, ChangeConnectTool, ChangeHomeLayout, ChangeHomePins, ChangeHomeTemplate,
         ChangeKnowledgeEntry, ChangeLapsedClaims, ChangeMember, ChangeNotificationSettings,
         ChangePassword, ChangePerson, ChangePersonGrants, ChangeProfile, ChangeQuietFlags,
         ChangeSession, ChangeSpace, ChangeSpaceHold, ChangeSpaceLayout, ChangeSpaceRoleCap,
@@ -2169,9 +2184,9 @@ fn repeat_roles(caller: &Caller, operation: WriteOperation) -> Result<RepeatAcce
             Ok(RepeatAccess::Roles(WRITE_ROLES))
         }
         MarkInboxRead | MarkSeen | RemoveComment | SetGoal | AddHomeOpen | ChangeHomeLayout
-        | ChangeHomePins | ChangeHomeTemplate | ChangeViewChoice | CreateHomeLayout
-        | HideHomeSuggestion | RestoreHomeLayout | ChangeSpaceLayout | ChangeSpaceTemplate
-        | RestoreSpaceLayout | HideSetupCard | DismissSetupCard => {
+        | ChangeHomePins | ChangeHomeTemplate | ChangeViewChoice | ChangeConnectTool
+        | CreateHomeLayout | HideHomeSuggestion | RestoreHomeLayout | ChangeSpaceLayout
+        | ChangeSpaceTemplate | RestoreSpaceLayout | HideSetupCard | DismissSetupCard => {
             caller.person()?;
             Ok(RepeatAccess::Roles(READ_ROLES))
         }

@@ -1436,29 +1436,34 @@ fn flagged_time_order(
 }
 
 fn planned_order(mut query: Select<Entity>, after: Option<&GroupPosition>) -> Select<Entity> {
+    let owner_agent: Expr = Func::coalesce([
+        Expr::col(Column::PlannerAgentId),
+        Expr::col(Column::AgentId),
+    ])
+    .into();
     if let Some(after) = after {
         let condition = match after.agent {
             Some(agent) => Condition::any()
-                .add(Column::PlannerAgentId.is_null())
-                .add(Column::PlannerAgentId.gt(agent))
+                .add(owner_agent.clone().is_null())
+                .add(owner_agent.clone().gt(agent))
                 .add(
                     Condition::all()
-                        .add(Column::PlannerAgentId.eq(agent))
+                        .add(owner_agent.clone().eq(agent))
                         .add(Column::Number.gt(after.number)),
                 ),
             None => Condition::all()
-                .add(Column::PlannerAgentId.is_null())
+                .add(owner_agent.clone().is_null())
                 .add(Column::Number.gt(after.number)),
         };
         query = query.filter(condition);
     }
     let unplanned: Expr = CaseStatement::new()
-        .case(Column::PlannerAgentId.is_null(), 1)
+        .case(owner_agent.clone().is_null(), 1)
         .finally(0)
         .into();
     query
         .order_by_asc(unplanned)
-        .order_by_asc(Column::PlannerAgentId)
+        .order_by_asc(owner_agent)
         .order_by_asc(Column::Number)
 }
 

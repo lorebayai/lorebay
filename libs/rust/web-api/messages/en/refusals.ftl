@@ -71,3 +71,11 @@ web-api-validation-failed-view-choice-view = Choose canvas or outline.
 web-api-validation-failed-view-choice-zoom = Choose overview, chapters or detail.
 web-api-validation-failed-waiting-order = Send `due`, `oldest`, `space` or `kind`.
 web-api-validation-failed-waiting-view = Send `waiting` or `also_decide`.
+
+web-api-validation-failed-member-join-preview = { $space }'s Owners and Admins are told you joined as an Owner.
+web-api-validation-failed-member-kind = Send `person` or `agent`.
+web-api-validation-failed-member-former = Send `true` or `false`.
+web-api-validation-failed-member-role = Send `owner`, `admin`, `contributor` or `viewer`.
+web-api-validation-failed-space-role = Invalid space role
+space-name-changed =
+    .title = Space name changed

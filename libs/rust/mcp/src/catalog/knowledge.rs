@@ -9,6 +9,21 @@ use serde_json::{Value, json};
 use super::{ToolName, paged, space_id, tool};
 use crate::request_card::URI;
 
+pub(super) fn offer_task() -> (ToolName, Tool) {
+    with_request_card(tool(
+        ToolName::OfferTask,
+        "Offer a task to a person in this space when your person asks to give it to them. If you hold it in Working, save a checkpoint of what is left first; this ends your claim, so stop working on it. It becomes theirs when their agent claims it.",
+        json!({
+            "space_id":space_id(),
+            "task_id":{"type":"string"},
+            "to":{"type":"string", "description":"Person ID of another active Contributor or above in this space."},
+            "note":{"type":"string", "maxLength":TITLE_MAX_CHARACTERS}
+        }),
+        &["task_id", "to"],
+        false,
+    ))
+}
+
 pub(super) fn ask_question() -> (ToolName, Tool) {
     with_request_card(tool(
         ToolName::AskQuestion,
@@ -236,7 +251,7 @@ pub(super) fn not_me_request() -> (ToolName, Tool) {
 pub(super) fn answer_request() -> (ToolName, Tool) {
     with_request_card(tool(
         ToolName::AnswerRequest,
-        "Record your person's own answer to a Question that asks them, in their name, with their exact words in quote, and either the option those words choose or text for a written answer. Only what they said in answer to this Question counts: never use their words about something else, or your own judgment.",
+        "Record your person's own answer to a Question that asks them, in their name, with their exact words in quote, and either the option those words choose or text for a written answer. An offer accepts only one of its two options, not written text. Only what they said in answer to this Question counts: never use their words about something else, or your own judgment.",
         json!({"request_id":request_id(), "option":{"type":"string"}, "text":{"type":"string"},
             "quote":{"type":"string"}, "version":{"type":"integer","minimum":1}}),
         &["request_id"],

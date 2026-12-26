@@ -644,7 +644,7 @@ impl<'a> View<'a> {
             lines.push(self.quoted_words());
         }
         if self.kind == QUESTION {
-            lines.extend(options_line(&request.options));
+            lines.extend(options_line(&request.options, request.offer));
         }
         if let Some(since) = request.blocking_since {
             let since = zoned_time(since, &context.zone);
@@ -685,7 +685,7 @@ impl Headline {
 }
 
 /// The options a question offers, as one line; `None` where it offers none.
-fn options_line(options: &[String]) -> Option<Message> {
+fn options_line(options: &[String], offer: bool) -> Option<Message> {
     let options = options
         .iter()
         .map(|option| MessageValue::Text(option.clone()))
@@ -697,11 +697,19 @@ fn options_line(options: &[String]) -> Option<Message> {
                 next = next,
             ))
         })?;
-    Some(message!(
-        messages,
-        "notifications-request-options",
-        options = options
-    ))
+    if offer {
+        Some(message!(
+            messages,
+            "notifications-offer-options",
+            options = options
+        ))
+    } else {
+        Some(message!(
+            messages,
+            "notifications-request-options",
+            options = options
+        ))
+    }
 }
 
 fn someone() -> Message {

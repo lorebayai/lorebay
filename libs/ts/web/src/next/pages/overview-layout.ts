@@ -97,7 +97,6 @@ function template(
   };
 }
 
-// The server's templates, whole, so a save keeps the widgets this page doesn't draw.
 export const overviewTemplates = [
   template(
     "balanced",
@@ -116,15 +115,12 @@ export const overviewTemplates = [
     "web.spaceOverview.layout.templateOperationsDescription",
     ["at_work_now", "l"],
     ["goals", "m"],
-    ["returned_and_failed", "s"],
-    ["agent_spend", "m"],
     ["latest_results", "s"],
   ),
   template(
     "knowledge_hub",
     "web.spaceOverview.layout.templateKnowledgeHubName",
     "web.spaceOverview.layout.templateKnowledgeHubDescription",
-    ["knowledge_health", "l"],
     ["waiting_on_people", "m"],
     ["feed", "s"],
     ["pinned", "m"],
@@ -143,6 +139,12 @@ export const overviewTemplates = [
 
 // By the view's kind, in the order the gallery lists them.
 const gallery = [
+  [
+    "goals",
+    "web.spaceOverview.client.goals",
+    "outcomes",
+    "web.spaceOverview.layout.galleryGoalsDescription",
+  ],
   [
     "waiting",
     "web.spaceOverview.client.waitingOnPeople",

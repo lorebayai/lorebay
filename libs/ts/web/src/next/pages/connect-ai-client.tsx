@@ -128,6 +128,7 @@ export function ConnectAi({
     if (space) url.searchParams.set("space", space.id);
     url.searchParams.set("tool", tool);
     url.searchParams.set("connect_step", "true");
+    url.searchParams.set("keep", "true");
     try {
       const response = await fetch(url, { cache: "no-store" });
       if (response.status === 401) {
@@ -176,10 +177,11 @@ export function ConnectAi({
     if (failed)
       return <ConnectAiFailed phone={phone} onRetry={() => void read(tool)} />;
     if (!answer)
-      return <Spinner size="md" label={t("web.agents.connectAi.loading")} />;
+      return <Spinner size="md" label={t("web.connectAi.loading")} />;
     const shown = joinTool(tool, answer, {
       namespaceSlug: namespace.slug,
       webBase,
+      t,
     });
     if (shown.kind === "message")
       return (

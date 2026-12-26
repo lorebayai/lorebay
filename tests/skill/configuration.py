@@ -7,7 +7,9 @@ from pathlib import Path
 DIRECTORY = Path(__file__).resolve().parent
 WORKSPACE = DIRECTORY.parents[1]
 OPERATORS = {"equals", "contains", "at_least", "nonempty", "count", "absent", "matches", "after"}
-SCENARIOS = range(1, 26)
+SCENARIOS = range(1, 27)
+TWO_ORGANIZATIONS = 26
+SLUG = r"[a-z0-9]([a-z0-9-]*[a-z0-9])?"
 
 
 class RunInterrupted(Exception):
@@ -129,15 +131,18 @@ def validate_configuration(config):
     required = {"origin", "namespace", "authority", "people", "script_agents", "homes", "cli", "output", "scenarios",
                 "harnesses"}
     require(required <= set(config), "Missing configuration keys")
-    require(set(config) <= required | {"timeout"}, "Unknown configuration key")
+    require(set(config) <= required | {"timeout", "second"}, "Unknown configuration key")
     origin = urllib.parse.urlsplit(config["origin"])
     require(origin.scheme in {"http", "https"} and origin.netloc and not origin.username and not origin.password
             and origin.path in {"", "/"} and not origin.query and not origin.fragment, "Invalid origin")
     require(config["authority"] or origin.scheme == "http", "HTTPS requires an authority")
-    require(isinstance(config["namespace"], str)
-            and re.fullmatch(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?", config["namespace"]), "Invalid namespace")
+    require(isinstance(config["namespace"], str) and re.fullmatch(SLUG, config["namespace"]), "Invalid namespace")
     config["output"] = str(outside(config["output"]))
     require(config["scenarios"] and set(config["scenarios"]) <= set(SCENARIOS), "Invalid scenario selection")
+    if "second" in config or TWO_ORGANIZATIONS in config["scenarios"]:
+        second = config.get("second")
+        require(isinstance(second, str) and re.fullmatch(SLUG, second) and second != config["namespace"],
+                f"Scenario {TWO_ORGANIZATIONS} needs second, the slug of another organization than namespace")
     require(config["harnesses"] and set(config["harnesses"]) <= {"claude", "codex"}, "Invalid harness selection")
     require(set(config["people"]) == {"owner", "other", "admin"}, "Configure three CLI people")
     for person in config["people"].values():

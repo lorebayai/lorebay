@@ -57,3 +57,58 @@ export const SpaceOverviewOnPhone: Story = {
   render: () => <OverviewGoals phone />,
   globals: { viewport: { value: "phone", isRotated: false } },
 };
+
+function OverviewGoalsAggregate({
+  detail = true,
+  phone = false,
+}: {
+  detail?: boolean;
+  phone?: boolean;
+}) {
+  const rows = world.goals.filter(
+    (goal) => goal.space === crewSpace?.id && goal.state !== "achieved",
+  );
+  return (
+    <main>
+      <h1>Goals</h1>
+      <HomeGoals
+        variant="check-progress"
+        detail={detail && !phone}
+        phone={phone}
+        limit={phone ? 1 : detail ? 5 : 3}
+        day="2026-11-25"
+        spaces={world.spaces.map(({ id, name }) => ({
+          id,
+          name,
+          href: `/${world.org.slug}/${id}`,
+        }))}
+        goals={rows.map((goal) => ({
+          id: goal.id,
+          key: goal.key,
+          name: goal.name,
+          space: goal.space,
+          state: goal.state,
+          owner: goal.owner,
+          ownerId: goal.ownerId,
+          passed: goal.passed,
+          total: goal.total,
+          reason: "reason" in goal ? goal.reason : undefined,
+        }))}
+      />
+    </main>
+  );
+}
+
+export const AggregateChecks: Story = {
+  render: () => <OverviewGoalsAggregate />,
+  tags: ["rtl"],
+};
+export const AggregateChecksSmall: Story = {
+  render: () => <OverviewGoalsAggregate detail={false} />,
+  tags: ["rtl"],
+};
+export const AggregateChecksOnPhone: Story = {
+  render: () => <OverviewGoalsAggregate phone />,
+  tags: ["rtl"],
+  globals: { viewport: { value: "phone", isRotated: false } },
+};

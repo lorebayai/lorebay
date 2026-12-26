@@ -497,11 +497,7 @@ async fn assert_audit_resync_failure(
         )),
         "the connection failure remains identifiable as an outage"
     );
-    assert_eq!(
-        is_database_timeout(error.as_ref()),
-        cause == ConnAcquireErr::Timeout,
-        "the pool timeout remains distinguishable from a closed connection"
-    );
+    assert!(is_database_timeout(error.as_ref()), "{error:#}");
     assert!(
         recording.pending(database).await?.is_empty(),
         "the failed recovery transaction exposes no partial hints"

@@ -603,6 +603,15 @@ pub async fn list(server: &Server, tokens: &Value, path: &str) -> Value {
         .unwrap()
 }
 
+/// Listed spaces give the caller's join time, which no other answer does.
+pub fn without_join_times(items: &Value) -> Value {
+    let mut items = items.clone();
+    for item in items.as_array_mut().into_iter().flatten() {
+        item.as_object_mut().map(|item| item.remove("joined_at"));
+    }
+    items
+}
+
 pub async fn walk(
     server: &Server,
     tokens: &Value,

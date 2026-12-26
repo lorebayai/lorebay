@@ -318,6 +318,8 @@ export function requestView(
     taskFinished: row.task?.state === "done" || undefined,
     meanwhile: words.meanwhile,
     options: "options" in words ? words.options : undefined,
+    optionOnly:
+      ("take_option_id" in words && Boolean(words.take_option_id)) || undefined,
     why: "why" in words ? words.why : undefined,
     ifNoAnswer: "if_no_answer" in words ? words.if_no_answer?.text : undefined,
     approval:

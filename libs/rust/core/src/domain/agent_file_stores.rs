@@ -32,7 +32,7 @@ use super::agent_files::{SCAN_UNFINISHED_CODE, SECRET_FOUND_CODE};
 use super::agent_files::{
     agent_file_refs, completed, insert_registration, path_file, record_file_work, replayed,
 };
-use super::file_gone::{erased_values, gone_code, gone_line};
+use super::file_gone::{erased_values, gone_code, gone_line, pick_tombstone};
 use super::file_scan::{self, PlainTextBuffer};
 use super::id::encode_task_id;
 use super::key::{ItemRef, KeyKind, format_key};
@@ -926,10 +926,9 @@ pub(super) async fn resolve_file_version(
     if selected.is_some_and(|number| number <= 0 || Some(number) > parent.latest_version) {
         return Err(AgentFileError::NotFound);
     }
-    if let Some(tombstone) = covering_tombstones(tx, &file_scopes(parent.tenant_id, parent))
-        .await?
-        .first()
-    {
+    let scopes = file_scopes(parent.tenant_id, parent);
+    let tombstones = covering_tombstones(tx, &scopes).await?;
+    if let Some(tombstone) = pick_tombstone(&scopes, &tombstones) {
         return Err(AgentFileError::VersionDeleted {
             tombstone: gone_line(gone_code(tombstone.cause), &Map::new()),
         });
@@ -978,15 +977,16 @@ async fn version_erasure(
 ) -> Result<Option<(String, Option<DateTime<FixedOffset>>)>, StorageError> {
     Ok(match &row.tombstone_code {
         Some(code) => Some((code.clone(), row.erased_at)),
-        None => covering_tombstones(db, &version_scopes(row))
-            .await?
-            .first()
-            .map(|tombstone| {
+        None => {
+            let scopes = version_scopes(row);
+            let tombstones = covering_tombstones(db, &scopes).await?;
+            pick_tombstone(&scopes, &tombstones).map(|tombstone| {
                 (
                     gone_code(tombstone.cause).to_owned(),
                     Some(tombstone.created_at),
                 )
-            }),
+            })
+        }
     })
 }
 

@@ -4,12 +4,13 @@ import { getLocale } from "next-intl/server";
 import { pageTitleMetadata } from "../page-metadata";
 
 import { getExportByScope, type ExportRecord } from "../../api/exports";
+import { getJoinPrompt } from "../../api/space-settings";
 import { requestAddress } from "../../server/address";
 import { call, WebApiError } from "../../server/caller";
+import { getConfig } from "../../server/config";
 import { readDiscovery } from "../../server/discovery";
 import { readFrameTimeZone } from "../../server/frame";
 import { gate } from "../../server/gate";
-import { readJoinPrompt } from "../../server/join-prompt";
 import { endSessionOnRefusal } from "../../server/session";
 import { viewStateKey } from "../../shell/route-navigation";
 import { slotContext } from "../../slots";
@@ -54,7 +55,10 @@ async function readSettings(
   const [joinPrompt, discovery, timeZone, initialExport] = await Promise.all([
     page.space.state === "archived"
       ? null
-      : readJoinPrompt(page.namespace.slug, page.space.id),
+      : call(getJoinPrompt, {
+          namespace: page.namespace.slug,
+          space: page.space.id,
+        }),
     readDiscovery(),
     readFrameTimeZone(),
     page.space.role === "owner"
@@ -163,6 +167,7 @@ async function SpaceSettingsPage({
         webBase={host.bases.web}
         timeZone={timeZone}
         readAt={readAt}
+        connectCheck={getConfig().connect}
         personal={namespace.kind === "personal"}
         spaceBanner={host.slots.spaceBanner?.(ctx)}
         visibilityConfirmNotice={host.slots.visibilityConfirmNotice?.(ctx)}
@@ -173,6 +178,6 @@ async function SpaceSettingsPage({
 }
 
 export default withAreas(
-  ["agents", "spaceManage", "spaces"],
+  ["agents", "web.connectAi", "spaceManage", "spaces"],
   SpaceSettingsPage,
 );

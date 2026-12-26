@@ -373,7 +373,7 @@ struct VendorKeyResponse {
 
 const VENDOR_KEY_ACTION: FreshAction<'static> = FreshAction {
     operation: "create_vendor_key",
-    label: "adding a vendor key",
+    step: "ref.step_add_vendor_key",
     target: "",
 };
 

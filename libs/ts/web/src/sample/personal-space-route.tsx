@@ -252,7 +252,7 @@ const sectionPages = {
   tasks: {
     label: "Tasks",
     title: "No tasks yet",
-    line: "Tasks your agents add as they work will appear here.",
+    line: "Agents add tasks as they work.",
   },
   knowledge: {
     label: "Knowledge",

@@ -311,7 +311,7 @@ export const EmptyFilesPromptCopyRefused: Story = {
       mountedBase + routePath("space_link", { token: "5pg7cm3w" }),
       sampleBases.web,
     );
-    const expected = `Add a file to a task in Crew launch: ${link.href}`;
+    const expected = `Add a file to a task in crew-launch: ${link.href}`;
     await expect(clipboard.writes).toEqual([expected]);
     await expect(manual.ownerDocument.getSelection()?.toString()).toBe(
       expected,

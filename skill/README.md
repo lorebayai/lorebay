@@ -66,13 +66,14 @@ In Claude Code and Codex the plugin's hooks run one Python script, which also ru
 background claim renewals; no hook approves a tool call. Your chat isn't sent to Lorebay. Your
 agent saves only what belongs to your work, such as tasks, results and your own words for a
 decision. The hooks take your address from the `lorebay-<slug>` (Codex: `lorebay`) connection
-and its token from `.credentials.json` or the macOS Keychain. With two organizations they pause;
-with two or none, shell `lorebay` refuses. `SessionStart` (start, resume, clear, compact and
-fork) loads the session's context and hands the CLI in its shells the agent's sign-in to run as
-the agent (in Codex from the first prompt). `UserPromptSubmit` (every prompt) adds arrivals
-(`Arrived`), others' work in the space, and `/lorebay:` answers. `PreToolUse`
-puts `session_id` and bound `agent_id` on Lorebay calls, except in Codex or
-Claude Code's auto mode, where the skill has the agent pass them. `PostToolUse`
+and its token from `.credentials.json` or the macOS Keychain. A chat keeps one
+organization (`/lorebay:use <slug>` sets that of new chats); with none, shell
+`lorebay` refuses. `SessionStart` (every start and compaction) loads the
+session's context and gives shell `lorebay` the agent's sign-in (in Codex from
+the first prompt). `UserPromptSubmit` adds arrivals (`Arrived`), others' work
+and `/lorebay:` answers. `PreToolUse` refuses other organizations' calls, and
+all if it fails once a second one was connected. It sets `session_id` and bound
+`agent_id`; in Codex and Claude's auto mode the agent passes them. `PostToolUse`
 runs after tool calls: saves choices, notes held tasks need checkpoints, renews
 claims every 5m non-blocking. `Stop` reads transcripts and holds working tasks
 without one (30m/task) unless unreachable (`/lorebay:stop-reminder [on|off]`,

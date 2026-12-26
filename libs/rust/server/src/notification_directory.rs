@@ -749,6 +749,7 @@ fn map_request_current(
         link,
         has_chat: facts.relayable && facts.space_id.is_some_and(|id| relay_spaces.contains(&id)),
         passed_from: facts.passed_from,
+        offer: facts.offer,
     };
     Some(CurrentNotification::Ready(
         NotificationFacts::builder()

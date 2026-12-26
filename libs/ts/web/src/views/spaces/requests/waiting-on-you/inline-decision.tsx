@@ -106,14 +106,18 @@ function RequestDecision({
         variant="stacked"
         layout={answerLayout}
         shortcuts={shortcuts}
-        options={[...request.options, ownAnswer]}
+        options={
+          request.optionOnly
+            ? [...request.options]
+            : [...request.options, ownAnswer]
+        }
         disabled={sending}
         asker={{ name: request.who ?? request.asker, tint: askerTint }}
-        draft={draft}
-        onDraftChange={setDraft}
+        draft={request.optionOnly ? undefined : draft}
+        onDraftChange={request.optionOnly ? undefined : setDraft}
         keepOpenOnPick
         initialState={
-          draft || initialWrite
+          !request.optionOnly && (draft || initialWrite)
             ? { kind: "editor", option: ownAnswer }
             : undefined
         }

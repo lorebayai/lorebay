@@ -405,7 +405,7 @@ async fn check_freshness(
         need: FreshNeed::Write(&input.write),
         action: FreshAction {
             operation: "change_password",
-            label: "changing your password",
+            step: "step.change_password",
             target: "",
         },
     };

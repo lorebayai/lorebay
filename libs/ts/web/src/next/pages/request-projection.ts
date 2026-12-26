@@ -489,6 +489,9 @@ export function projectFocusedRequest(
           recommended: option.recommended || undefined,
         }))
       : undefined;
+  const optionOnly =
+    (words && "take_option_id" in words && Boolean(words.take_option_id)) ||
+    undefined;
 
   const why = words && "why" in words ? (words.why ?? undefined) : undefined;
   const ifNoAnswer =
@@ -638,6 +641,7 @@ export function projectFocusedRequest(
     target,
     question: questionText,
     options,
+    optionOnly,
     why,
     meanwhile: words?.meanwhile ?? undefined,
     alreadyHolds: req.already_holds ?? undefined,

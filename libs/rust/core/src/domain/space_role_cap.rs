@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use lorebay_messages::Message;
+use lorebay_messages::{Message, message};
 use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use serde::Serialize;
 use serde_json::json;
@@ -14,6 +14,7 @@ use super::space_state::{SpaceEntry, open_locked_space};
 use super::stored::stored_time;
 use crate::entity::{member, space, space_person};
 use crate::members::{PersonMemberRoles, assign_owners, parse_role, successor_people};
+use crate::messages;
 use crate::operation::object_refs;
 use crate::repository::active_space_holds;
 use crate::repository::{MemberRepository, PersonRepository, SpaceRepository};
@@ -58,7 +59,7 @@ impl SpaceRoleCapInput {
         if !(1..=100).contains(&set_by.chars().count()) || set_by.chars().any(char::is_control) {
             return Err(SpaceRoleCapError::Invalid {
                 field: "set_by",
-                detail: "Use 1 to 100 characters without control characters for the setter.",
+                detail: message!(messages, "core-validation-failed-space-role-cap-setter"),
             });
         }
         Ok(Self {
@@ -112,17 +113,32 @@ pub enum SpaceRoleCapError {
     Database(#[from] DbErr),
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
-    #[error("{detail}")]
+    #[error("{}", detail.english())]
     Invalid {
         field: &'static str,
-        detail: &'static str,
+        detail: Message,
     },
-    #[error("Person not found")]
+    #[error("{}", self.message().english())]
     NotFound,
-    #[error("Confirm this Space-role cap change.")]
+    #[error("{}", self.message().english())]
     Preview(Box<SpaceRoleCapPreview>),
     #[error(transparent)]
     Tenant(#[from] TenantError),
+}
+
+impl SpaceRoleCapError {
+    /// The refusal's words; none for a failure that answers as a server error.
+    pub fn message(&self) -> Message {
+        match self {
+            Self::Access(error) => error.message(),
+            Self::Caller(error) => error.message(),
+            Self::Database(_) | Self::Internal(_) => Message::default(),
+            Self::Invalid { detail, .. } => detail.clone(),
+            Self::NotFound => message!(messages, "person-not-found"),
+            Self::Preview(_) => message!(messages, "core-validation-failed-space-role-cap-confirm"),
+            Self::Tenant(error) => error.message(),
+        }
+    }
 }
 
 /// Sets or lifts an org person's cap, with confirmation before any membership changes.
@@ -142,7 +158,7 @@ pub async fn change_space_role_cap(
     if kind == TenantKind::Personal {
         return Err(SpaceRoleCapError::Invalid {
             field: "person",
-            detail: "A Space-role cap requires an org person.",
+            detail: message!(messages, "core-validation-failed-space-role-cap-person"),
         });
     }
     let input = SpaceRoleCapInput::new(input.cap, input.set_by)?;

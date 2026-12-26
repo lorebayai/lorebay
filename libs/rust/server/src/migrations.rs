@@ -92,6 +92,7 @@ pub const OSS_TABLES: &[&str] = &[
     "space_agent_file_version",
     "space_comment",
     "space_comment_target",
+    "space_connect_tool",
     "space_checkpoint",
     "space_hold",
     "space_goal",

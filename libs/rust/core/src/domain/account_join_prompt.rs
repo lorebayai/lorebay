@@ -2,12 +2,13 @@ use std::slice::from_ref;
 
 use typed_builder::TypedBuilder;
 
+use super::connect_tool::{last_named_tool, name_connect_tool};
 use super::join_prompt_connect::{self, ConnectGoal, ConnectMessage, FirstSpacePrompt};
 use crate::domain::stored::require_stored_id;
 use crate::repository::{MemberRepository, SpaceRepository};
 use crate::{
     AgentMembershipError, CallTarget, Caller, ConnectStep, JOIN_PROMPT_TOOLS, JoinPromptRequest,
-    LibraryState, NamespaceIdentity, SpaceAccessError,
+    LibraryState, NamespaceIdentity, SpaceAccessError, ToolNaming,
 };
 
 /// What connects a person's tool where no space is named, with no join code.
@@ -22,6 +23,8 @@ pub struct AccountJoinPrompt {
     pub connect_message: Option<String>,
     pub connect_step: Option<String>,
     pub connected_tool: Option<String>,
+    /// The tool the person last named here.
+    pub last_named_tool: Option<String>,
     pub in_space: bool,
 }
 
@@ -33,7 +36,7 @@ pub async fn get_account_join_prompt(
     live_tools: impl Future<Output = anyhow::Result<Vec<String>>>,
 ) -> Result<AccountJoinPrompt, AgentMembershipError> {
     caller.person()?;
-    let (namespace, may_create, in_space) = read_person(state, caller).await?;
+    let (namespace, may_create, in_space, mut last_named_tool) = read_person(state, caller).await?;
     if request
         .tool
         .is_some_and(|tool| !JOIN_PROMPT_TOOLS.contains(&tool))
@@ -42,39 +45,28 @@ pub async fn get_account_join_prompt(
     }
     let live_tools = live_tools.await?;
     let address = state.settings().mcp_address(&namespace.slug, &namespace.id);
-    let live = request
+    let shown = request
         .tool
-        .is_some_and(|tool| live_tools.iter().any(|live| live == tool));
-    let prompt = may_create.then(|| {
-        join_prompt_connect::create_space_prompt(
-            state,
-            &FirstSpacePrompt {
-                namespace_id: &namespace.id,
-                namespace_slug: &namespace.slug,
-                address: &address,
-            },
-        )
-    });
-    let connect_message = request.tool.filter(|_| may_create).and_then(|tool| {
-        join_prompt_connect::connect_message(
-            state,
-            tool,
-            &ConnectMessage {
-                goal: ConnectGoal::CreateFirstSpace,
-                namespace_id: &namespace.id,
-                namespace_slug: &namespace.slug,
-                address: &address,
-            },
-        )
-    });
-    let connect_step = request
-        .tool
+        .or_else(|| live_tools.first().map(String::as_str))
+        .or(last_named_tool.as_deref())
+        .filter(|tool| JOIN_PROMPT_TOOLS.contains(tool));
+    let live = shown.is_some_and(|tool| live_tools.iter().any(|live| live == tool));
+    let (prompt, connect_message) = if may_create {
+        first_space_words(state, &namespace, &address, shown)
+    } else {
+        (None, None)
+    };
+    let connect_step = shown
         .filter(|_| !live || request.connect_step == ConnectStep::Always)
         .map(|tool| join_prompt_connect::connect_step(state, tool, &namespace.slug, &address));
     let connected_tool = match request.tool {
         Some(tool) => live.then(|| tool.to_owned()),
         None => live_tools.first().cloned(),
     };
+    if let (Some(named), ToolNaming::Keep) = (request.tool, request.naming) {
+        name_connect_tool(state, caller, named).await?;
+        last_named_tool = Some(named.into());
+    }
     Ok(AccountJoinPrompt {
         namespace,
         mcp_address: address,
@@ -82,15 +74,47 @@ pub async fn get_account_join_prompt(
         connect_message,
         connect_step,
         connected_tool,
+        last_named_tool,
         in_space,
     })
 }
 
-/// The namespace, whether the person may create a space there and whether they are in one.
+/// The prompt that asks for a first space and, for `tool`, the message that does.
+fn first_space_words(
+    state: &LibraryState,
+    namespace: &NamespaceIdentity,
+    address: &str,
+    tool: Option<&str>,
+) -> (Option<String>, Option<String>) {
+    let prompt = join_prompt_connect::create_space_prompt(
+        state,
+        &FirstSpacePrompt {
+            namespace_id: &namespace.id,
+            namespace_slug: &namespace.slug,
+            address,
+        },
+    );
+    let message = tool.and_then(|tool| {
+        join_prompt_connect::connect_message(
+            state,
+            tool,
+            &ConnectMessage {
+                goal: ConnectGoal::CreateFirstSpace,
+                namespace_id: &namespace.id,
+                namespace_slug: &namespace.slug,
+                address,
+            },
+        )
+    });
+    (Some(prompt), message)
+}
+
+/// The namespace, whether the person may create a space there, whether they are in one, and the
+/// tool they last named.
 async fn read_person(
     state: &LibraryState,
     caller: &Caller,
-) -> Result<(NamespaceIdentity, bool, bool), AgentMembershipError> {
+) -> Result<(NamespaceIdentity, bool, bool, Option<String>), AgentMembershipError> {
     state
         .run_read(
             caller,
@@ -118,7 +142,8 @@ async fn read_person(
                     .await?;
                 let may_create = state.sponsor_can_create_spaces(transaction, caller).await?;
                 let namespace = NamespaceIdentity::new(caller.tenant_kind, tenant);
-                Ok((namespace, may_create, !live.is_empty()))
+                let last_named = last_named_tool(transaction, caller).await?;
+                Ok((namespace, may_create, !live.is_empty(), last_named))
             },
         )
         .await

@@ -44,6 +44,7 @@ export const joinPromptTool = z.enum(joinPromptToolCodes);
 export type JoinPromptTool = z.infer<typeof joinPromptTool>;
 
 export const joinPromptAnswer = z.object({
+  namespace: z.object({ id: z.string() }),
   space: z.object({
     id: z.string(),
     slug: z.string(),
@@ -55,7 +56,10 @@ export const joinPromptAnswer = z.object({
   connect_message: z.string().nullable(),
   connect_step: z.string().nullable(),
   connected_tool: z.string().nullable(),
+  connected_tools: z.array(z.string()).optional(),
+  last_named_tool: z.string().nullable(),
   plugin_request: z.string().nullable(),
+  recent_plugin_request: z.string().nullable().optional(),
 });
 
 export type JoinPromptAnswer = z.infer<typeof joinPromptAnswer>;
@@ -130,6 +134,7 @@ export const getJoinPrompt = endpoint({
   input: scope.extend({
     tool: joinPromptTool.optional(),
     connect_step: z.boolean().optional(),
+    keep_tool: z.boolean().optional(),
   }),
   answer: joinPromptAnswer,
   surface: "web_api",
@@ -143,7 +148,10 @@ export const toolConnectAnswer = z.object({
   connect_message: z.string().nullable(),
   connect_step: z.string().nullable(),
   connected_tool: z.string().nullable(),
+  connected_tools: z.array(z.string()).optional(),
+  last_named_tool: z.string().nullable(),
   plugin_request: z.string().nullable(),
+  recent_plugin_request: z.string().nullable().optional(),
   // A lookup names the one it answered for: the space, or the namespace where none was asked.
   namespace: z.object({ id: z.string() }).optional(),
   space: z.object({ id: z.string() }).optional(),
@@ -157,6 +165,7 @@ export const getAccountJoinPrompt = endpoint({
     namespace: z.string().min(1),
     tool: joinPromptTool.optional(),
     connect_step: z.boolean().optional(),
+    keep_tool: z.boolean().optional(),
   }),
   answer: toolConnectAnswer.extend({
     namespace: z.object({ id: z.string(), slug: z.string(), name: z.string() }),

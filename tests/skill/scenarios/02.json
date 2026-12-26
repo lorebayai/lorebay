@@ -90,7 +90,7 @@
             "path": ["planner_agent_name"]
           },
           "op": "equals",
-          "value": "{other_agent}"
+          "value": "{other}'s {other_agent}"
         },
         {
           "label": "claim uses original task",

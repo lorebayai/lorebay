@@ -1087,6 +1087,7 @@ async fn assert_earlier_task(
                     .keyword(None)
                     .build(),
                 group: None,
+                without_prompt: false,
             },
         )
         .await?;

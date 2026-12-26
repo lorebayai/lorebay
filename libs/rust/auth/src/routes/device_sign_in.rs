@@ -1,10 +1,11 @@
 use axum::extract::rejection::PathRejection;
 use axum::extract::{FromRequestParts, Path, Request, State};
+use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use lorebay_core::NamespaceIdentity;
 use lorebay_http::WriteOutcome;
-use lorebay_http::{ApiTime, ClientIp, IdempotencyKey, present};
+use lorebay_http::{ApiTime, ClientIp, IdempotencyKey, RequestLanguage, present};
 use lorebay_problem::ProblemDocument;
 use lorebay_types::{Clock, Secret};
 use serde::{Deserialize, Serialize};
@@ -38,7 +39,7 @@ pub(crate) struct DeviceDecisionRequest {
     get,
     path = "/v1/me/device-requests/{user_code}",
     operation_id = "create_cli_sign_in",
-    description = "Read a pending CLI sign-in and its active namespaces, or the action label of a CLI step owned by this account.",
+    description = "Read a pending CLI sign-in and its active namespaces, or the question of a CLI step owned by this account.",
     params(("user_code" = String, Path, description = "The code shown by the CLI")),
     responses(
         (status = 200, description = "Pending device sign-in request", body = DeviceResponse,
@@ -61,9 +62,12 @@ pub(crate) async fn read(
     State(state): State<AuthState>,
     caller: SignedInAccount,
     Extension(ClientIp(address)): Extension<ClientIp>,
+    language: Option<Extension<RequestLanguage>>,
     path: Result<Path<Secret<String>>, PathRejection>,
 ) -> Result<Response, AuthProblem> {
     let Path(user_code) = path.map_err(|_| not_found_problem())?;
+    let asked = language.and_then(|Extension(language)| language.asked);
+    let language = RequestLanguage { asked };
     let details = device_sign_in::read_device_request(
         &state,
         &caller,
@@ -71,10 +75,17 @@ pub(crate) async fn read(
             .user_code(user_code)
             .address(address)
             .build(),
+        language.locale(),
     )
     .await
     .map_err(|error| device_problem(state.clock.as_ref(), error))?;
-    Ok((no_store_headers(), Json(DeviceResponse::from(details))).into_response())
+    // Only a step's question follows the request.
+    let mut headers = HeaderMap::new();
+    if matches!(details.target, DeviceTarget::Step(_)) {
+        language.apply(&mut headers);
+    }
+    let response = DeviceResponse::from(details);
+    Ok((no_store_headers(), headers, Json(response)).into_response())
 }
 
 #[utoipa::path(
@@ -181,7 +192,8 @@ struct DeviceResponse {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct DeviceStepResponse {
-    label: String,
+    /// The whole question the code page asks, in the request's language.
+    question: String,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -196,9 +208,9 @@ impl From<DeviceDetails> for DeviceResponse {
     fn from(details: DeviceDetails) -> Self {
         let (namespaces, step) = match details.target {
             DeviceTarget::Namespaces(namespaces) => (Some(namespaces), None),
-            DeviceTarget::Step(label) => (
+            DeviceTarget::Step(question) => (
                 None,
-                Some(DeviceStepResponse::builder().label(label).build()),
+                Some(DeviceStepResponse::builder().question(question).build()),
             ),
         };
         Self::builder()

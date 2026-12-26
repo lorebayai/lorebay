@@ -435,17 +435,21 @@ async fn require_fresh(
     keyed: &KeyedWrite,
     authorized: &Authorized,
 ) -> Result<(), AccountLinkError> {
-    let label = if authorized.own {
-        "making a setup link for your account"
+    let step = if authorized.own {
+        "step.create_own_setup_link"
     } else {
-        "making a setup link for {target}"
+        "step.create_setup_link"
     };
     let ask = FreshAsk {
         need: FreshNeed::Write(keyed),
         action: FreshAction {
             operation: "create_setup_link",
-            label,
-            target: &authorized.target.name,
+            step,
+            target: if authorized.own {
+                ""
+            } else {
+                &authorized.target.name
+            },
         },
     };
     state

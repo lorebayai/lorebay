@@ -14,6 +14,7 @@ use super::agent_names::{
     agent_name, agent_names_for, agent_names_for_caller, matches_agent_query,
 };
 use super::agent_only;
+use super::connect_tool::{last_named_tool, name_connect_tool};
 use super::join_prompt_connect::{self, ConnectGoal, ConnectMessage};
 use super::key::{KeyKind, format_key};
 use super::people::people_names;
@@ -186,6 +187,8 @@ pub struct SpaceJoinPrompt {
     pub connect_message: Option<String>,
     pub connect_step: Option<String>,
     pub connected_tool: Option<String>,
+    /// The tool the person last named here.
+    pub last_named_tool: Option<String>,
 }
 
 pub async fn space_for_join(
@@ -259,14 +262,22 @@ pub enum ConnectStep {
     UnlessLive,
 }
 
-#[derive(Clone, Copy, Debug, TypedBuilder)]
-pub struct JoinPromptRequest<'a> {
-    /// The caller's most recently used live tool when absent.
-    pub tool: Option<&'a str>,
-    pub connect_step: ConnectStep,
+/// Whether a named tool is kept as the one the person last named.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ToolNaming {
+    Keep,
+    Look,
 }
 
-/// Adds a stateless connect step and message, preferring the caller's most recently used live tool.
+#[derive(Clone, Copy, Debug, TypedBuilder)]
+pub struct JoinPromptRequest<'a> {
+    /// The caller's most recently used live tool when absent, else the one last named.
+    pub tool: Option<&'a str>,
+    pub connect_step: ConnectStep,
+    pub naming: ToolNaming,
+}
+
+/// Adds a connect step and message, preferring the caller's most recently used live tool.
 pub async fn get_space_join_prompt_for_tool(
     state: &LibraryState,
     caller: &Caller,
@@ -278,8 +289,11 @@ pub async fn get_space_join_prompt_for_tool(
     let tool = request
         .tool
         .or_else(|| live_tools.first().map(String::as_str))
+        .or(prompt.last_named_tool.as_deref())
         .filter(|tool| crate::JOIN_PROMPT_TOOLS.contains(tool))
-        .ok_or(AgentMembershipError::InvalidTool)?;
+        .ok_or(AgentMembershipError::InvalidTool)?
+        .to_owned();
+    let tool = tool.as_str();
 
     let live = live_tools.iter().any(|live| live == tool);
     if live {
@@ -306,6 +320,10 @@ pub async fn get_space_join_prompt_for_tool(
             &prompt.namespace.slug,
             &prompt.mcp_address,
         ));
+    }
+    if let (Some(named), ToolNaming::Keep) = (request.tool, request.naming) {
+        name_connect_tool(state, caller, named).await?;
+        prompt.last_named_tool = Some(named.into());
     }
     Ok(prompt)
 }
@@ -354,6 +372,7 @@ async fn join_prompt_in_namespace(
                     connect_message: None,
                     connect_step: None,
                     connected_tool: None,
+                    last_named_tool: last_named_tool(handle.transaction(), caller).await?,
                 };
                 Ok(answer)
             },
@@ -1995,6 +2014,7 @@ fn build_host_request_model(
         values: None,
         decision_id: None,
         resolution_option_id: None,
+        take_option_id: None,
         from_task_deleted: false,
         picked_up_at: None,
         reminded_at: None,
@@ -2178,6 +2198,7 @@ fn join_request_model(
         values: None,
         decision_id: None,
         resolution_option_id: None,
+        take_option_id: None,
         from_task_deleted: false,
         picked_up_at: None,
         reminded_at: None,

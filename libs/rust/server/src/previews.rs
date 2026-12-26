@@ -12,8 +12,10 @@ use axum::routing::get;
 use lorebay_auth::bearer;
 use lorebay_core::{PREVIEWS_SURFACE, RICH_PREVIEWS_SURFACE, read_render_source};
 use lorebay_http::{
-    ProblemResponse, RouteLimits, apply_limits, apply_problems, method_not_allowed, server_internal,
+    ProblemResponse, RouteLimits, VALIDATION_METHOD_NOT_ALLOWED, apply_limits, apply_problems,
+    server_internal,
 };
+use lorebay_messages::{Value, message};
 use lorebay_problem::{ErrorCode, ExitCodes, Problem};
 use lorebay_types::Surface;
 use lorebay_web_api::{
@@ -22,8 +24,8 @@ use lorebay_web_api::{
 };
 use uuid::Uuid;
 
-use crate::AppState;
 use crate::release_gate::gate;
+use crate::{AppState, messages};
 
 pub(crate) fn routes(state: &AppState) -> Router<AppState> {
     let routes = Router::new()
@@ -92,7 +94,7 @@ async fn render_source(
     let refused = || {
         let problem = Problem::builder()
             .code(GRANT_REFUSED)
-            .detail("This render attempt can't read its source.");
+            .detail(message!(messages, "render-grant-refused"));
         ProblemResponse::from(problem.build())
     };
     let (Ok(Path(attempt)), Some(grant)) = (attempt, bearer(&headers)) else {
@@ -115,7 +117,16 @@ async fn render_source(
 
 async fn method_refused(method: Method) -> ProblemResponse {
     // The path holds the token, so the sentence names no path.
-    method_not_allowed("This preview", &method).into()
+    let method = Value::Text(method.to_string());
+    let detail = message!(
+        messages,
+        "server-validation-method-not-allowed-preview",
+        method = method
+    );
+    let problem = Problem::builder()
+        .code(VALIDATION_METHOD_NOT_ALLOWED)
+        .detail(detail);
+    ProblemResponse::from(problem.build())
 }
 
 fn with_preview_headers(routes: Router<AppState>, state: &AppState) -> Router<AppState> {

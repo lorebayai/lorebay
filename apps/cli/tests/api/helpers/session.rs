@@ -48,7 +48,10 @@ impl Server {
             let step = self
                 .internal_json(Method::GET, &path, Value::Null, Some(&browser))
                 .await;
-            assert_eq!(step["step"]["label"], *action);
+            let question = format!(
+                "Confirm {action} from the Lorebay CLI on an unnamed computer? Code {code}"
+            );
+            assert_eq!(step["step"]["question"], question);
             self.internal_json(
                 Method::POST,
                 &path,

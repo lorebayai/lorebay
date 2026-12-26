@@ -14,6 +14,7 @@ import {
   Newspaper,
   Pin,
   Tag,
+  Target,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useContext, useEffect, useState, type ReactNode } from "react";
@@ -37,7 +38,7 @@ import {
   type OverviewWidget,
   type SpaceOverviewViewProps,
 } from "../../views/spaces/spaces/space-overview/space-overview-view";
-import { overviewWidgets, type OverviewSource } from "../../widgets";
+import { overviewWidgetCode, type OverviewSource } from "../../widgets";
 import { spaceActor } from "./files-data";
 import type { OverviewAnswers } from "./overview-data";
 import { drawnWidget, overviewControls, pageWidgets } from "./overview-layout";
@@ -293,12 +294,14 @@ export function OverviewClient(props: OverviewClientProps) {
     () => (editingLayout ? holdMove() : undefined),
     [editingLayout, holdMove],
   );
-  // The editor offers every widget, so its gallery and added ones need their sources.
+  // In Edit layout, fetch only what the current draft draws, not absent gallery entries.
   const read = editor.editing
-    ? Object.keys(overviewWidgets)
+    ? editor.draftKinds.flatMap((view) => overviewWidgetCode(view) ?? [])
     : editor.saved.widgets.map(({ kind }) => kind);
   // The card's waiting line and its panel need requests, whatever the layout holds.
   if (getStarted.setup || panel === "waiting") read.push("waiting_on_people");
+  // The editor's Unpin list needs pins, whatever the draft layout holds.
+  if (editor.editing && navigation.released.has("pins")) read.push("pinned");
   const readAt = new URL(
     "web/overview-data",
     new URL(webBase.replace(/\/?$/u, "/")),
@@ -325,7 +328,11 @@ export function OverviewClient(props: OverviewClientProps) {
     const { panel: opens, ...shown } = ready;
     if (sources.some((source) => unanswered[source] === "failed"))
       return { ...shown, empty: true, retry: refresh };
-    if (sources.some((source) => unanswered[source] === "loading"))
+    if (
+      sources.some(
+        (source) => !addresses.has(source) || unanswered[source] === "loading",
+      )
+    )
       return { ...shown, empty: true, loading: true };
     return {
       ...shown,
@@ -338,6 +345,7 @@ export function OverviewClient(props: OverviewClientProps) {
     };
   }
 
+  const goals = answers.goals ?? [];
   const waiting = answers.waiting ?? [];
   const own = waiting.filter(({ waitsOnId }) => waitsOnId === viewer.id);
   const only = own.length === 1 ? own[0] : undefined;
@@ -364,6 +372,18 @@ export function OverviewClient(props: OverviewClientProps) {
     )?.size ?? "M";
   const seeFeed = { href: routePath("space_feed", params) };
   const widgets: Record<string, OverviewWidget> = {
+    goals: widget(["goals"], {
+      title: t("web.spaceOverview.client.goals"),
+      icon: Target,
+      content: {
+        type: "goals",
+        goals,
+        day: today,
+        spaces: [{ id: space.id, name: space.name, href: "" }],
+        create: routePath("goals", params),
+      },
+      empty: !goals.length,
+    }),
     waiting: widget(["waiting"], {
       title: t("web.spaceOverview.client.waitingOnPeople"),
       icon: Hand,

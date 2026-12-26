@@ -381,7 +381,10 @@ async fn shared_plan_request(
             .await?;
         ids.push(request.person_request.details.id);
     }
-    assert_eq!(ids[0], ids[1]);
+    assert_ne!(
+        ids[0], ids[1],
+        "a new claim opens its own batch so the earlier requester cannot withdraw it"
+    );
     Ok((planned, ids.remove(0)))
 }
 

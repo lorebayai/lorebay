@@ -365,6 +365,9 @@ pub struct RequestFacts {
     pub has_chat: bool,
     /// For a request passed on, the person it waited on before.
     pub passed_from: Option<Uuid>,
+    /// True for a task offer, which accepts only one of its two options and no written answer.
+    #[builder(default = false)]
+    pub offer: bool,
 }
 
 /// Facts for one authorized relay entry, with names supplied in `NotificationFacts::names`.

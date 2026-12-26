@@ -13,7 +13,7 @@ use lorebay_core::{
 };
 use lorebay_database::{Database, begin_read};
 use lorebay_http::ApiTime;
-use lorebay_messages::{Message, message};
+use lorebay_messages::{Locale, Message, message};
 use lorebay_types::{Secret, sha256_hex, unix_millis};
 use sea_orm::{DatabaseTransaction, DbErr, Set, SqlErr, TransactionTrait};
 use thiserror::Error;
@@ -26,7 +26,7 @@ use super::access::{
 };
 use super::account_deletion::refuse_inactive_account;
 use super::authorization::CLI_CLIENT_ID;
-use super::cli_step::{decide_step, step_label};
+use super::cli_step::{decide_step, step_question};
 use super::person_sign_in::{LoginError, Tokens, create_sign_in, new_refresh_token};
 use super::write::{PreparedWrite, finish_write};
 use super::{CLI_CODE_PATH, primary_key};
@@ -281,13 +281,14 @@ pub(crate) async fn read_device_request(
     state: &AuthState,
     caller: &SignedInAccount,
     input: DeviceVerification,
+    locale: Locale,
 ) -> Result<DeviceDetails, DeviceError> {
     let key = state
         .identity
         .address_limit_key(DEVICE_VERIFICATION_PREFIX, input.address);
     precheck_rate_limit(state.identity.rate_limits.as_ref(), &key).await?;
     let normalized = normalize_user_code(&input.user_code);
-    let result = read_device_target(state, caller, &normalized).await;
+    let result = read_device_target(state, caller, &normalized, locale).await;
     count_wrong_code(state, input.address, &result).await?;
     let (row, target) = result?;
     Ok(DeviceDetails::builder()
@@ -302,6 +303,7 @@ async fn read_device_target(
     state: &AuthState,
     caller: &SignedInAccount,
     normalized: &Secret<String>,
+    locale: Locale,
 ) -> Result<(Model, DeviceTarget), DeviceError> {
     let database = state.database.connection();
     let row = DeviceSignInRequestRepository::builder()
@@ -313,8 +315,9 @@ async fn read_device_target(
         if row.status != DeviceStatus::Pending.as_str() {
             return Err(DeviceError::InvalidUserCode);
         }
-        let label = step_label(state, row, caller.account_id)?;
-        return Ok((row.clone(), DeviceTarget::Step(label)));
+        let code = display_user_code(normalized);
+        let question = step_question(state, row, caller.account_id, &code, locale)?;
+        return Ok((row.clone(), DeviceTarget::Step(question)));
     }
     if !FreshCaller::from(caller)
         .is_fresh_for_cli_code(state, None)
@@ -661,7 +664,7 @@ pub(crate) async fn delete_approved_device_requests(
         .await
 }
 
-const CLI_DEVICE_NAME: &str = "Command line on an unnamed computer";
+pub(super) const CLI_DEVICE_NAME: &str = "Command line on an unnamed computer";
 const CODE_ALLOCATION_ATTEMPTS: usize = 5;
 const DEVICE_NAME_MAX_CHARS: usize = 100;
 const MILLIS_PER_SECOND: i64 = 1000;

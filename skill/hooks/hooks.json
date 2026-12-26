@@ -25,12 +25,12 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "mcp__.*lorebay.*__.*",
+        "matcher": "mcp__.*[lL][oO][rR][eE][bB][aA][yY].*__.*|mcp__.*__get_session_start",
         "hooks": [
           {
             "type": "command",
             "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" pre-tool-use",
-            "timeout": 3
+            "timeout": 10
           }
         ]
       }

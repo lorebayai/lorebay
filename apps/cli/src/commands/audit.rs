@@ -17,7 +17,9 @@ use crate::error::{Failure, Result};
 use crate::http::{self, Http};
 use crate::output::{self, Outcome};
 
-use super::{Listing, api_path, display_field, display_value, page_outcome, read_page};
+use super::{
+    Listing, api_path, display_field, display_time, display_value, page_outcome, read_page,
+};
 
 pub(super) async fn run(command: AuditCommand, store: &Store, json: bool) -> Result<Outcome> {
     let AuditCommand::List {
@@ -275,6 +277,7 @@ fn audit_field(item: &Value, field: &str) -> String {
             };
             marked(target, label)
         }
+        "occurred_at" => display_time(&item[field]),
         "target" => String::new(),
         _ => display_field(item, field),
     }
