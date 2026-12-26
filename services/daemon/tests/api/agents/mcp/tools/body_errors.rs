@@ -48,14 +48,19 @@ async fn ask_question_names_blank_option() {
 #[tokio::test]
 async fn list_people_names_invalid_person_id_item() {
     let (server, _, agent) = setup().await;
-    let error = call_error(
-        &server,
-        &agent,
-        "list_people",
-        json!({"person_id":[Uuid::now_v7(), "not-a-uuid"]}),
-    )
-    .await;
-    assert_eq!(error["errors"][0]["field"], "person_id[1]");
+    for (ids, field) in [
+        (json!(["not-a-uuid"]), "person_id[0]"),
+        (
+            json!(["00000000-0000-0000-0000-00000000000A"]),
+            "person_id[0]",
+        ),
+        (json!([Uuid::now_v7(), "not-a-uuid"]), "person_id[1]"),
+    ] {
+        let error = call_error(&server, &agent, "list_people", json!({"person_id":ids})).await;
+        assert_eq!(error["code"], "validation.failed");
+        assert_eq!(error["errors"][0]["field"], field);
+        assert_eq!(error["errors"][0]["code"], "invalid");
+    }
     server.stop().await;
 }
 

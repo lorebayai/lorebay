@@ -177,14 +177,6 @@ impl SpaceAccessError {
     }
 }
 
-fn viewer_only_words(space: Value) -> Message {
-    message!(
-        messages,
-        "core-access-role-not-allowed-viewer",
-        space = space
-    )
-}
-
 /// The caller's own namespace, by its current slug.
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -937,4 +929,12 @@ pub(crate) async fn require_active_person(
         .filter(|person| person.removed_at.is_none())
         .ok_or(TenantError::NotFound)?;
     Ok(())
+}
+
+fn viewer_only_words(space: Value) -> Message {
+    message!(
+        messages,
+        "core-access-role-not-allowed-viewer",
+        space = space
+    )
 }
