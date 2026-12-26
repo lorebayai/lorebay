@@ -22,9 +22,11 @@ import type { SignedInStoryReader } from "./space-story-route";
 import type { AgentStoryRecord } from "./agent-view-story";
 import { crewAgentMembers, rosterSample, stressAgents } from "./people";
 import {
+  defaultPersonalOwnerId,
   fieldNotesSpace,
   firstPersonalSpaceName,
   personalMemberState,
+  personalNamespaceId,
   personalSpaceData,
   personalSpaceHolder,
   personalSpaceOwner,
@@ -179,7 +181,7 @@ export function useStandaloneAgentAnswers(mode: string) {
 }
 
 export type PersonalCreateSubject = {
-  namespace: string;
+  namespaceId: string;
   actorId: string;
   revision: number;
 };
@@ -482,6 +484,9 @@ function useOwnedSpaceStorySession(
   );
   const viewerName = personalIdentity?.viewer.name ?? world.me.name;
   const personalNamespace = {
+    id: personalNamespaceId(
+      personalIdentity?.access.id ?? defaultPersonalOwnerId,
+    ),
     slug: namespace,
     name: `${viewerName}'s org`,
     person: viewerName,
@@ -519,7 +524,7 @@ function useOwnedSpaceStorySession(
   ) {
     const current = currentPersonalRecord.current;
     if (
-      accepted.namespace !== namespace ||
+      accepted.namespaceId !== personalNamespace.id ||
       accepted.actorId !== personalHolder.id ||
       accepted.revision !== current.revision ||
       (current.space && !current.space.deleted) ||
@@ -666,7 +671,8 @@ export function useSpaceStorySession(
   return parent &&
     (!personalReader ||
       (parent.personalHolder.id === personalReader.access.id &&
-        parent.personalNamespace.slug === personalReader.personal))
+        parent.personalNamespace.id ===
+          personalNamespaceId(personalReader.access.id)))
     ? parent
     : owned;
 }

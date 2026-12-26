@@ -143,13 +143,13 @@ fn row(
     let target = item.target.as_ref().filter(|_| item.agent_join.is_none());
     let title = match target {
         Some(target) => match &target.key {
-            Some(key) => Value::Message(message!(
+            Some(key) if key != &target.title => Value::Message(message!(
                 messages,
                 "server-digest-row-keyed-title",
                 key = text(key),
                 title = text(&target.title),
             )),
-            None => text(&target.title),
+            _ => text(&target.title),
         },
         None => item
             .space

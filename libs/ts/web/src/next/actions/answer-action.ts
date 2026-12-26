@@ -53,6 +53,7 @@ export async function answerAction<T, K extends string = never>(
       code: error.code,
       detail: error.detail,
       fieldErrors: error.fieldErrors,
+      ...(error.messageKey !== undefined && { messageKey: error.messageKey }),
       ...(messageCode !== undefined && { messageCode }),
       ...(error.suggestion !== undefined && { suggestion: error.suggestion }),
     };

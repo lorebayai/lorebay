@@ -9,6 +9,7 @@ use lorebay_storage::{
     ScopeKind::{self, File, Record, Space, Tenant},
     covering_tombstones,
 };
+use lorebay_types::{Reference, is_id_shaped};
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DatabaseTransaction, DbErr, EntityTrait, JoinType,
     QueryFilter, QueryOrder, QuerySelect, RelationTrait,
@@ -19,6 +20,7 @@ use uuid::Uuid;
 
 use self::NotificationObjectKind::RelayDecision;
 use self::NotificationReadDecision::{Denied, Ready};
+use super::InboxRecords;
 use super::id::encode_task_id;
 use super::key::{KeyKind, format_key};
 use super::knowledge::display_name_or_derived;
@@ -130,16 +132,16 @@ pub struct RelayDecisionRead {
 impl InboxScope {
     /// Matches a space reference by ID, current slug, or retained slug inside openable spaces.
     pub fn resolve_space(&self, reference: &str) -> Option<Uuid> {
-        if let Ok(id) = Uuid::parse_str(reference)
-            && self.spaces.contains_key(&id)
-        {
-            return Some(id);
-        }
-        if let Some(space) = self.spaces.values().find(|space| space.slug == reference) {
+        let name = match Reference::parse(reference) {
+            Reference::Id(id) => return self.spaces.contains_key(&id).then_some(id),
+            Reference::Name(name) if is_id_shaped(name) => return None,
+            Reference::Name(name) => name,
+        };
+        if let Some(space) = self.spaces.values().find(|space| space.slug == name) {
             return Some(space.id);
         }
         self.retained_slugs
-            .get(reference)
+            .get(name)
             .copied()
             .filter(|id| self.spaces.contains_key(id))
     }
@@ -212,16 +214,40 @@ pub async fn inbox_scope_in(
     })
 }
 
-/// Reads current record facts for Inbox detail, distinguishing removed records from lost access.
+/// Reads current record facts without an authorized task title batch.
 pub async fn read_inbox_record(
     connection: &impl ConnectionTrait,
     settings: &crate::LibrarySettings,
     scope: &InboxScope,
     target: &InboxRecordRef,
 ) -> Result<Option<InboxRecordFact>, DbErr> {
+    read_authorized_inbox_record(
+        connection,
+        settings,
+        scope,
+        target,
+        &InboxRecords::default(),
+    )
+    .await
+}
+
+/// Reads Inbox detail using titles from the same reader's authorized record batch.
+pub async fn read_authorized_inbox_record(
+    connection: &impl ConnectionTrait,
+    settings: &crate::LibrarySettings,
+    scope: &InboxScope,
+    target: &InboxRecordRef,
+    records: &InboxRecords,
+) -> Result<Option<InboxRecordFact>, DbErr> {
     match target.kind.as_str() {
         "knowledge" => read_inbox_knowledge(connection, settings, scope, target).await,
-        "task" => read_inbox_task(connection, settings, scope, target).await,
+        "task" => {
+            let title = records
+                .tasks
+                .get(&target.id)
+                .map(|task| task.title.as_str());
+            read_inbox_task(connection, settings, scope, target, title).await
+        }
         _ => Ok(target.key.clone().map(key_only_fact)),
     }
 }
@@ -697,23 +723,22 @@ async fn read_inbox_task(
     settings: &crate::LibrarySettings,
     scope: &InboxScope,
     target: &InboxRecordRef,
+    title: Option<&str>,
 ) -> Result<Option<InboxRecordFact>, DbErr> {
-    let row: Option<(Uuid, Uuid, Uuid, String, i64, String, String)> =
-        stask::Entity::find_by_id(target.id)
-            .select_only()
-            .columns([
-                stask::Column::TenantId,
-                stask::Column::SpaceId,
-                stask::Column::RandomId,
-                stask::Column::Title,
-                stask::Column::Number,
-                stask::Column::State,
-                stask::Column::LinkToken,
-            ])
-            .into_tuple()
-            .one(c)
-            .await?;
-    let Some((tenant_id, space_id, random_id, title, number, state, token)) = row else {
+    let row: Option<(Uuid, Uuid, Uuid, i64, String, String)> = stask::Entity::find_by_id(target.id)
+        .select_only()
+        .columns([
+            stask::Column::TenantId,
+            stask::Column::SpaceId,
+            stask::Column::RandomId,
+            stask::Column::Number,
+            stask::Column::State,
+            stask::Column::LinkToken,
+        ])
+        .into_tuple()
+        .one(c)
+        .await?;
+    let Some((tenant_id, space_id, random_id, number, state, token)) = row else {
         return missing_record_fact(c, "task", target).await;
     };
     let Some(space) = visible_space(scope, tenant_id, space_id) else {
@@ -727,6 +752,9 @@ async fn read_inbox_task(
             removed_fact("task", key, "Removed".into())
         }));
     }
+    let Some(title) = title else {
+        return Ok(Some(key_only_fact(key)));
+    };
     Ok(Some(InboxRecordFact {
         short_link: super::short_links::short_link(
             settings,
@@ -742,7 +770,7 @@ async fn read_inbox_task(
             &space.slug,
         )),
         state: Some(inbox_task_state(&state)),
-        title: Some(title),
+        title: Some(title.into()),
         key,
     }))
 }

@@ -2681,6 +2681,33 @@ impl<'a> Write<'a> {
         Ok(())
     }
 
+    /// Records an account setup link under the operation’s org caller.
+    pub fn record_account_setup_link(&mut self, tenant: &str, target: Refs, link: Uuid) {
+        self.record_kind(
+            WriteOperation::CreateSetupLink,
+            crate::PERSON_SETUP_LINK_GIVEN,
+            tenant,
+            vec![target],
+        );
+        if let Some(record) = self.records.last_mut() {
+            record
+                .metadata
+                .insert("setup_link".into(), serde_json::json!(link));
+        }
+    }
+
+    /// Records a self-reset by an account without a person in the server org.
+    pub fn record_self_setup_link(&mut self, account: Uuid) -> InterfaceResult<()> {
+        let operation = WriteOperation::CreateSetupLink;
+        self.begin_server_operation_as(operation)?;
+        self.record_scoped(
+            operation,
+            WriteScope::Account(account.to_string()),
+            vec![object_refs("account", account, None)],
+        );
+        Ok(())
+    }
+
     pub fn record(&mut self, operation: WriteOperation, tenant: &str, refs: Vec<Refs>) {
         self.record_scoped(operation, WriteScope::Tenant(tenant.to_owned()), refs);
     }

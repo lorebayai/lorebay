@@ -1,5 +1,6 @@
 import account from "./account.json";
 import agents from "./agents.json";
+import apiReference from "./api-reference.json";
 import audit from "./audit.json";
 import catchUp from "./catch-up.json";
 import comments from "./comments.json";
@@ -22,6 +23,7 @@ import tasks from "./tasks.json";
 export default {
   account,
   agents,
+  apiReference,
   audit,
   catchUp,
   comments,

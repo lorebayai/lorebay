@@ -14,7 +14,7 @@ time and ID, with Core waiting counts) and `POST /namespaces/{namespace}/people`
 (direct add, or `setup_link`+`revision`, `spaces`). `session_routes()` serves
 Internal refresh, username acceptance and sign-in attempts, which require a key.
 `setup_link_routes(state)` serves Internal reads and confirm requests under `sign_in`. Original codes read signed out.
-Confirm codes work once for that account within 24h while the setup link lives. `create_session_route()` serves Internal `POST /me/sessions` for `password`/`hosted`.
+Confirm codes work once for that account within 24h while the setup link lives. `server_account_routes()` serves `POST /server/accounts/{account}/setup-links`, which resets a sign-in; a Host gates it by `server_settings`. `create_session_route()` serves Internal `POST /me/sessions` for `password`/`hosted`.
 `create_account_route()` serves Internal `POST /me/account`, which creates a database account and session from a live setup link. `BotCheckConfig` selects Turnstile or hCaptcha. `bot_check_route()` verifies tokens for hosted flows.
 Hosted sign-in reuses a live session or records an outside bearer. First use needs timed `amr` or `auth_time` within 24h past or 60s ahead. Under `recovery`, a first use with `recovery_expires_at` records a recovery, whose reference `password_route()` (Internal `PATCH /me/password`) takes.
 Session verification exposes the immutable `Verified.qualifying_sign_in` recorded at password sign-in or mapped from the issuer's first-use claims. Session and identity routes mount on both listeners (`/me/sessions`, `/me/identities`).

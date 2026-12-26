@@ -53,8 +53,7 @@ pub(crate) async fn run(
 ) -> Result<Outcome> {
     let agent = agent_shell::from_environment().await?;
     let mut store = Store::from_environment()?;
-    store.namespace = namespace;
-    store.agent = agent;
+    (store.namespace, store.agent) = (namespace, agent);
     let mode = if json {
         OutputMode::Json
     } else {
@@ -87,6 +86,7 @@ pub(crate) async fn run(
         Command::Pin { command } => pins::run(command, &store, mode).await,
         Command::Profile { command } => profile::run(command, &store).await,
         Command::Search { words, space } => search::run(&store, &words, space.as_deref()).await,
+        Command::Server { command } => users::server(command, &store).await,
         Command::Space { command } => spaces::run(command, &store, mode).await,
         Command::Status => status::run(&store).await,
         Command::Task { command } => tasks::run(command, &store, mode).await,

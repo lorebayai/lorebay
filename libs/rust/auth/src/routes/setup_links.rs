@@ -829,7 +829,7 @@ fn acceptance_problem(error: SetupLinkError) -> Response {
     with_bearer_challenge(setup_link_problem(error))
 }
 
-fn setup_link_problem(error: SetupLinkError) -> ProblemResponse {
+pub(super) fn setup_link_problem(error: SetupLinkError) -> ProblemResponse {
     let code = match error {
         SetupLinkError::AccountDeleted => return account_deleted().into(),
         SetupLinkError::AccountStopped => return account_stopped().into(),
