@@ -42,33 +42,41 @@ function ActorMark({
 function ActorName({
   actor,
   nested,
+  label,
 }: {
   actor: AuditIdentity;
   nested?: boolean;
+  label?: ReactNode;
 }) {
   return (
     <strong className={styles.actorName}>
-      {actor.name}
-      {actor.harness && (
+      {label ?? (
         <>
-          {" "}
-          <HarnessLogo
-            harness={actor.harness}
-            namedBy={actor.name}
-            presentation={nested ? "nested" : "icon"}
-          />
+          <bdi>{actor.name}</bdi>
+          {actor.harness && (
+            <>
+              {" "}
+              <HarnessLogo
+                harness={actor.harness}
+                namedBy={actor.name}
+                presentation={nested ? "nested" : "icon"}
+              />
+            </>
+          )}
+          {actor.actorNote}
         </>
       )}
-      {actor.actorNote}
     </strong>
   );
 }
 
 export function AuditActor({
   actor,
+  label,
   children,
 }: {
   actor: AuditIdentity;
+  label?: ReactNode;
   /** Words that follow the name and wrap under it. */
   children?: ReactNode;
 }) {
@@ -78,11 +86,8 @@ export function AuditActor({
         <ActorMark actor={actor} size="sm" />
       </span>
       <span className={styles.actorWords}>
-        {/* The sentence is English regardless of the script its names use. */}
-        <bdi dir="ltr">
-          <ActorName actor={actor} />
-          {children}
-        </bdi>
+        <ActorName actor={actor} label={label} />
+        {children}
       </span>
     </span>
   );

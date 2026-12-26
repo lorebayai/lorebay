@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { ChevronRight, Inbox, Search, Users } from "lucide-react";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { matchesFoldedText } from "../../../format/search-text";
@@ -9,18 +10,16 @@ import { Input } from "../../../primitives/input";
 import { Link } from "../../../primitives/link";
 import { createToaster, ToastRegion } from "../../../primitives/toast";
 import { Tray, TrayHeader } from "../../../primitives/tray";
+import { RoleImpactDialog, roleLabel } from "../role-picker";
 import {
-  RoleImpactDialog,
-  roleLabel,
-  type MemberRoleOption,
-  type RoleChangeImpact,
-} from "../role-picker";
-import { matchesRoleChange, snapshotRoleChange } from "../role-picker/roles";
+  currentRoleChange,
+  snapshotRoleChange,
+  type RoleChangePreview,
+} from "../role-picker/roles";
 import { MemberDetailsSheet, RemovalDialog } from "./member-dialogs";
 import { MemberRow } from "./member-row";
 import {
   mayManage,
-  memberNumber,
   memberPerson,
   resolveMember,
   type Member,
@@ -36,17 +35,20 @@ type PhoneSelection = { member: Member; closing?: true; intent?: MemberIntent };
 type Confirmation = {
   member: Member;
   closing?: true;
-} & (
-  | { kind: MemberRemoval }
-  | { kind: "role"; option: MemberRoleOption; impact: RoleChangeImpact }
-);
+} & ({ kind: MemberRemoval } | ({ kind: "role" } & RoleChangePreview));
 type RemovalPreview = {
   member: Member;
   organization: string;
   kind: MemberRemoval;
 };
 
-const columns = ["Person", "Role", "Agents", "Joined", "Actions"];
+const columns = {
+  person: "ui.people.memberRoster.personColumn",
+  role: "ui.people.memberRoster.roleColumn",
+  agents: "ui.people.memberRoster.agentsColumn",
+  joined: "ui.people.memberRoster.joinedColumn",
+  actions: "ui.people.memberRoster.actionsColumn",
+} as const;
 
 function matchesRemovalImpact(
   previous: MemberRemovalImpact,
@@ -54,8 +56,7 @@ function matchesRemovalImpact(
   kind: MemberRemoval,
 ) {
   return (
-    (kind === "leave" ||
-      (current.possessive ?? "Their") === (previous.possessive ?? "Their")) &&
+    (kind === "leave" || current.possessive === previous.possessive) &&
     current.passes === previous.passes &&
     (current.moreAgents ?? 0) === (previous.moreAgents ?? 0) &&
     current.agents.length === previous.agents.length &&
@@ -108,6 +109,7 @@ export function MemberRoster(props: MemberRosterProps) {
 }
 
 function Roster(props: MemberRosterProps) {
+  const t = useTranslations();
   const {
     organization,
     members,
@@ -265,10 +267,14 @@ function Roster(props: MemberRosterProps) {
     const current = isAllowed(member, confirmationIntent(confirmation));
     if (!current) return;
     if (kind === "role") {
-      if (!matchesRoleChange(confirmation, current.roles, current.impactFor))
-        return;
+      const roleChange = currentRoleChange(
+        confirmation,
+        current.roles,
+        current.impactFor,
+      );
+      if (!roleChange) return;
       confirmationUsed.current = confirmation;
-      current.onRoleChange?.(member.id, confirmation.option.id);
+      current.onRoleChange?.(member.id, roleChange.option.id);
     } else if (removalPreview && approvedRemoval(removalPreview)) {
       confirmationUsed.current = confirmation;
       pendingRemoval.current = removalPreview;
@@ -323,9 +329,14 @@ function Roster(props: MemberRosterProps) {
       return;
     try {
       await navigator.clipboard.writeText(live.email);
-      if (latest.current) toaster.success(`Copied ${live.email}`);
+      if (latest.current)
+        toaster.success(
+          t("ui.people.memberRoster.copied", {
+            email: `\u2068${live.email}\u2069`,
+          }),
+        );
     } catch {
-      if (latest.current) toaster.error("Couldn't copy email");
+      if (latest.current) toaster.error(t("ui.people.memberRoster.copyFailed"));
     }
   }
 
@@ -387,12 +398,15 @@ function Roster(props: MemberRosterProps) {
     !!props.onRoleChange;
   const activeConfirmation =
     confirmation && resolveMember(props, confirmation.member);
+  const roleConfirmation =
+    confirmation?.kind === "role"
+      ? currentRoleChange(confirmation, roles, impactFor)
+      : undefined;
   const confirmationOpen =
     !!activeConfirmation &&
     !confirmation.closing &&
     allows(props, activeConfirmation, confirmationIntent(confirmation)) &&
-    (confirmation.kind !== "role" ||
-      matchesRoleChange(confirmation, roles, impactFor));
+    (confirmation.kind !== "role" || !!roleConfirmation);
   const confirmationMember = activeConfirmation || confirmation?.member;
   // The dialog and its confirmation must use the same rendered effects,
   // even when a caller mutates its records before React renders again.
@@ -426,16 +440,35 @@ function Roster(props: MemberRosterProps) {
         <header className={styles.top}>
           <div className={styles.crumb}>
             {settingsHref ? (
-              <Link href={settingsHref}>{organization} settings</Link>
+              <Link href={settingsHref}>
+                {t.rich("ui.people.memberRoster.settings", {
+                  organization,
+                  name: (chunks) => <bdi>{chunks}</bdi>,
+                })}
+              </Link>
             ) : (
-              <span>{organization} settings</span>
+              <span>
+                {t.rich("ui.people.memberRoster.settings", {
+                  organization,
+                  name: (chunks) => <bdi>{chunks}</bdi>,
+                })}
+              </span>
             )}
             <Icon icon={ChevronRight} className={styles.smallIcon} />
-            <h1 className={styles.crumbTitle}>Members</h1>
+            <h1 className={styles.crumbTitle}>
+              {t("ui.people.memberRoster.members")}
+            </h1>
           </div>
         </header>
       )}
-      {phone && <h1 className={styles.phoneTitle}>{organization} settings</h1>}
+      {phone && (
+        <h1 className={styles.phoneTitle}>
+          {t.rich("ui.people.memberRoster.settings", {
+            organization,
+            name: (chunks) => <bdi>{chunks}</bdi>,
+          })}
+        </h1>
+      )}
       <div className={styles.body}>
         <Tray aria-labelledby={headingId}>
           <TrayHeader
@@ -443,7 +476,7 @@ function Roster(props: MemberRosterProps) {
             icon={Users}
             heading={
               <h2 ref={heading} id={headingId} tabIndex={-1}>
-                Members · {memberNumber.format(total)}
+                {t("ui.people.memberRoster.total", { total })}
               </h2>
             }
             actions={
@@ -454,8 +487,8 @@ function Roster(props: MemberRosterProps) {
                     ref={searchInput}
                     type="search"
                     size="sm"
-                    aria-label="Search members"
-                    placeholder="Search"
+                    aria-label={t("ui.people.memberRoster.searchMembers")}
+                    placeholder={t("ui.people.memberRoster.search")}
                     autoComplete="off"
                     spellCheck={false}
                     className={styles.searchField}
@@ -476,18 +509,18 @@ function Roster(props: MemberRosterProps) {
                   <table
                     role="table"
                     className={styles.table}
-                    aria-label="Members"
+                    aria-label={t("ui.people.memberRoster.members")}
                   >
                     <thead role="rowgroup" className={styles.tableHeader}>
                       <tr role="row">
-                        {columns.map((column) => (
+                        {Object.entries(columns).map(([column, key]) => (
                           <th scope="col" role="columnheader" key={column}>
-                            {column === "Actions" ? (
+                            {column === "actions" ? (
                               <span className={styles.visuallyHidden}>
-                                {column}
+                                {t(key)}
                               </span>
                             ) : (
-                              column
+                              t(key)
                             )}
                           </th>
                         ))}
@@ -498,13 +531,14 @@ function Roster(props: MemberRosterProps) {
                 ) : (
                   <div className={styles.noMatch}>
                     <p role="status">
-                      {search.trim() ? (
-                        <>
-                          No one called “{search.trim()}” in {organization}
-                        </>
-                      ) : (
-                        `No members in ${organization}`
-                      )}
+                      {search.trim()
+                        ? t("ui.people.memberRoster.noMatch", {
+                            query: `\u2068${search.trim()}\u2069`,
+                            organization: `\u2068${organization}\u2069`,
+                          })
+                        : t("ui.people.memberRoster.empty", {
+                            organization: `\u2068${organization}\u2069`,
+                          })}
                     </p>
                     {search.trim() && (
                       <Link
@@ -515,20 +549,23 @@ function Roster(props: MemberRosterProps) {
                           searchInput.current?.focus();
                         }}
                       >
-                        Clear search
+                        {t("ui.people.memberRoster.clearSearch")}
                       </Link>
                     )}
                   </div>
                 )
               ) : (
-                <ul className={styles.list} aria-label="Members">
+                <ul
+                  className={styles.list}
+                  aria-label={t("ui.people.memberRoster.members")}
+                >
                   {rows}
                 </ul>
               )}
               {(!table || shown.length > 0) && (
                 <div className={styles.footer}>
                   <Link href={allMembersHref}>
-                    See all {memberNumber.format(total)}
+                    {t("ui.people.memberRoster.seeAll", { total })}
                     <Icon
                       icon={ChevronRight}
                       className={styles.footerChevron}
@@ -548,9 +585,9 @@ function Roster(props: MemberRosterProps) {
               <Link href={phoneLinks.inboxHref} className={styles.phoneLink}>
                 <Icon icon={Inbox} className={styles.linkIcon} />
                 <span>
-                  {phoneLinks.requests === 0
-                    ? "Inbox"
-                    : `${memberNumber.format(phoneLinks.requests)} ${phoneLinks.requests === 1 ? "request" : "requests"} in your Inbox`}
+                  {t("ui.people.memberRoster.inbox", {
+                    count: phoneLinks.requests,
+                  })}
                 </span>
                 <Icon icon={ChevronRight} className={styles.rowChevron} />
               </Link>
@@ -593,8 +630,8 @@ function Roster(props: MemberRosterProps) {
           <RoleImpactDialog
             person={memberPerson(props, confirmationMember)}
             currentLabel={roleLabel(roles, confirmationMember.role)}
-            option={confirmation.option}
-            impact={confirmation.impact}
+            option={roleConfirmation?.option ?? confirmation.option}
+            impact={roleConfirmation?.impact ?? confirmation.impact}
             open={confirmationOpen}
             onOpenChange={(next) => {
               if (!next) closeConfirmation();

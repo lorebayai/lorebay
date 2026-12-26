@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { ChevronRight, Info, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { Icon } from "../../../icon";
@@ -107,6 +108,24 @@ function SignInRow({
   timing,
   actions,
 }: SignInProps) {
+  const t = useTranslations();
+  const identity = (
+    <>
+      <b>
+        <bdi>{agent.name}</bdi>
+      </b>
+      {agent.harness && (
+        <>
+          {" "}
+          <HarnessLogo
+            harness={agent.harness}
+            namedBy={agent.name}
+            className={styles.signInHarness}
+          />
+        </>
+      )}
+    </>
+  );
   return (
     <div className={styles.signIn} data-variant="sign-in">
       <Tile
@@ -117,18 +136,13 @@ function SignInRow({
       <div className={styles.main}>
         <div className={styles.signInByline}>
           <span>
-            <b>{agent.name}</b>
-            {agent.harness && (
-              <>
-                {" "}
-                <HarnessLogo
-                  harness={agent.harness}
-                  namedBy={agent.name}
-                  className={styles.signInHarness}
-                />
-              </>
-            )}
-            {agent.sponsorLabel && <> for {agent.sponsorLabel}</>}
+            {agent.sponsorLabel
+              ? t.rich("ui.agents.connectedToolRow.forSponsor", {
+                  identity: () => identity,
+                  sponsor: agent.sponsorLabel,
+                  name: (chunks) => <bdi>{chunks}</bdi>,
+                })
+              : identity}
           </span>
           <span className={styles.signInTool}>{name}</span>
         </div>
@@ -164,6 +178,7 @@ function ByToolRow({
   lastUsed,
   note,
 }: ByToolProps) {
+  const t = useTranslations();
   return (
     <div className={styles.row} data-variant="by-tool">
       <ToolMark name={name} harness={harness} />
@@ -192,7 +207,9 @@ function ByToolRow({
             ))}
           </div>
         ) : (
-          <span className={styles.noAgent}>No agent yet</span>
+          <span className={styles.noAgent}>
+            {t("ui.agents.connectedToolRow.noAgentYet")}
+          </span>
         )}
         <span className={styles.meta}>{lastUsed}</span>
       </div>
@@ -215,6 +232,7 @@ function ByAgentRow({
   disabled,
   note,
 }: ByAgentProps) {
+  const t = useTranslations();
   const [panel, setPanel] = useState<"shared" | "phone" | "confirm" | null>(
     null,
   );
@@ -228,6 +246,11 @@ function ByAgentRow({
   const available = !disabled && !disconnected;
   const canDisconnect = available && Boolean(onDisconnect);
   const returnFocus = phone ? phoneTrigger : root;
+  const machineLabel =
+    machine &&
+    t("ui.agents.connectedToolRow.onMachine", {
+      machine: `\u2068${machine}\u2069`,
+    });
   const mark = <ToolMark name={name} harness={harness} />;
 
   useEffect(() => {
@@ -305,7 +328,7 @@ function ByAgentRow({
                 <span>{disconnected}</span>
               ) : (
                 <>
-                  {machine && <span>on {machine}</span>}
+                  {machine && <span>{machineLabel}</span>}
                   <span>
                     {lastUsed}
                     {shared && <> · {shared.label}</>}
@@ -322,22 +345,22 @@ function ByAgentRow({
                 <span>{name}</span>
               </>
             }
-            context={machine ? `on ${machine}` : undefined}
+            context={machine ? machineLabel : undefined}
             className={styles.sheet}
             initialFocus="content"
           >
             <dl className={styles.details}>
               <div>
-                <dt>Since</dt>
+                <dt>{t("ui.agents.connectedToolRow.since")}</dt>
                 <dd>{since}</dd>
               </div>
               <div>
-                <dt>Last used</dt>
+                <dt>{t("ui.agents.connectedToolRow.lastUsed")}</dt>
                 <dd>{lastUsedDetail ?? lastUsed}</dd>
               </div>
               {shared && (
                 <div>
-                  <dt>Carries</dt>
+                  <dt>{t("ui.agents.connectedToolRow.carries")}</dt>
                   <dd>
                     {shared.agents.map((agent) => (
                       <AgentMark
@@ -361,7 +384,9 @@ function ByAgentRow({
                 disabled={!canDisconnect}
                 onClick={shared ? openConfirmationAfterClose : disconnect}
               >
-                {shared ? "Disconnect this tool…" : "Disconnect"}
+                {shared
+                  ? t("ui.agents.connectedToolRow.disconnectToolPending")
+                  : t("ui.agents.connectedToolRow.disconnect")}
               </PhoneSheetAction>
             )}
           </PhoneSheetContent>
@@ -373,20 +398,25 @@ function ByAgentRow({
             <div className={styles.nameLine}>
               <b>{name}</b>
               {machine && (
-                <span className={styles.secondary}>on {machine}</span>
+                <span className={styles.secondary}>{machineLabel}</span>
               )}
               {unverified && !disconnected && (
                 <span className={styles.flag}>
-                  unverified
+                  {t("ui.agents.connectedToolRow.unverified")}
                   <Popover presentation="popover">
-                    <InfoTrigger label="About unverified" />
+                    <InfoTrigger
+                      label={t("ui.agents.connectedToolRow.aboutUnverified")}
+                    />
                     <PopoverContent
                       className={styles.popover}
-                      aria-label="About unverified"
+                      aria-label={t(
+                        "ui.agents.connectedToolRow.aboutUnverified",
+                      )}
                     >
                       <PopoverDescription className={styles.popoverText}>
-                        Declared by the tool, not verified. Lorebay shows the
-                        name and version the tool sends.
+                        {t("ui.agents.connectedToolRow.declaredByTheToolNot", {
+                          brand: t("brand"),
+                        })}
                       </PopoverDescription>
                     </PopoverContent>
                   </Popover>
@@ -397,7 +427,9 @@ function ByAgentRow({
               <p className={styles.meta}>{disconnected}</p>
             ) : (
               <div className={cx(styles.facts, styles.meta)}>
-                <span>since {since}</span>
+                <span>
+                  {t("ui.agents.connectedToolRow.sinceDate", { date: since })}
+                </span>
                 <span>{lastUsed}</span>
                 {shared && (
                   <span className={styles.flag}>
@@ -411,13 +443,17 @@ function ByAgentRow({
                       onOpenChangeComplete={finishPanelClose}
                     >
                       <InfoTrigger
-                        label="About this shared tool"
+                        label={t(
+                          "ui.agents.connectedToolRow.aboutThisSharedTool",
+                        )}
                         buttonRef={sharedTrigger}
                         disabled={!available}
                       />
                       <PopoverContent
                         className={styles.popover}
-                        aria-label="About this shared tool"
+                        aria-label={t(
+                          "ui.agents.connectedToolRow.aboutThisSharedTool",
+                        )}
                       >
                         <PopoverDescription className={styles.popoverText}>
                           {shared.description}
@@ -428,7 +464,7 @@ function ByAgentRow({
                             disabled={!canDisconnect}
                             onClick={openConfirmationAfterClose}
                           >
-                            Disconnect this tool…
+                            {t("ui.agents.connectedToolRow.disconnectThisTool")}
                           </PopoverClose>
                         )}
                       </PopoverContent>
@@ -445,7 +481,7 @@ function ByAgentRow({
               disabled={!canDisconnect}
               onClick={disconnect}
             >
-              Disconnect
+              {t("ui.agents.connectedToolRow.disconnect")}
             </Button>
           )}
         </>
@@ -458,7 +494,9 @@ function ByAgentRow({
           }}
           onOpenChangeComplete={finishConfirmation}
           presentation="dialog"
-          title={`Disconnect this ${name}?`}
+          title={t("ui.agents.connectedToolRow.disconnectNamed", {
+            name: `\u2068${name}\u2069`,
+          })}
           description={shared.consequences}
           consequences={
             <ul className={styles.peers}>
@@ -468,11 +506,17 @@ function ByAgentRow({
                   {consequence && <span>{consequence}</span>}
                 </li>
               ))}
-              {shared.more ? <li>and {shared.more} more agents</li> : null}
+              {shared.more ? (
+                <li>
+                  {t("ui.agents.connectedToolRow.moreAgents", {
+                    count: shared.more,
+                  })}
+                </li>
+              ) : null}
             </ul>
           }
-          cancelLabel="Keep it"
-          confirmLabel="Disconnect this tool"
+          cancelLabel={t("ui.agents.connectedToolRow.keep")}
+          confirmLabel={t("ui.agents.connectedToolRow.disconnectTool")}
           tone="danger"
           onConfirm={() => {
             if (!canDisconnect) return;
