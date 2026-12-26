@@ -229,7 +229,11 @@ pub(crate) async fn show_inbox_update(
         .await?
         .ok_or_else(|| InboxReadError::NotFound(raw_code.to_owned()))?;
     let stored = resolved.update.row.record_id;
-    let named = reader.inbox_records(stored.as_slice()).await?;
+    let referenced = parse_refs(&resolved.update.row.object_refs)
+        .and_then(|refs| refs.record)
+        .map(|record| record.id);
+    let ids: Vec<_> = [stored, referenced].into_iter().flatten().collect();
+    let named = reader.inbox_records(&ids).await?;
     let record_id = record_id(
         &resolved.fields,
         stored,
