@@ -178,6 +178,7 @@ const relayedTakenBackVerdict = {
     channel: `in chat, relayed by ${agent.name} (Claude)`,
     decision: "accept_task",
     outcome: `accepted v1 by ${reader.name} · taken back by ${reader.name} (Not me)`,
+    outcome_names_take_back: true,
     version: 1,
     bound: { task: voidedTask.task_id, version: 1 },
     relay: {
@@ -277,6 +278,7 @@ export function taskRequestActivities() {
         resolved_at: "2026-11-25T14:53:00.000Z",
         decision: "approve_request",
         outcome: "Approved",
+        outcome_bare: true,
         relay: null,
         not_me: null,
       },
@@ -300,6 +302,7 @@ export function taskRequestActivities() {
         ...relayedTakenBackVerdict.resolution,
         decision: "decline_task",
         outcome: `declined: wrong approach · taken back by ${reader.name} (Not me)`,
+        result_decline_detail: `wrong approach · taken back by ${reader.name} (Not me)`,
         relay: {
           ...relayedTakenBackVerdict.resolution.relay,
           quote: "This approach will not work.",

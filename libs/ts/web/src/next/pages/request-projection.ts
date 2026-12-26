@@ -28,11 +28,7 @@ import {
   type Target,
 } from "../../views/spaces/requests/request";
 import { decisionChannel } from "../../views/spaces/requests/goal-outcome";
-import {
-  activityTime,
-  hasTakenBackText,
-  verbForRequest,
-} from "./inbox-projection";
+import { activityTime, verbForRequest } from "./inbox-projection";
 
 const minute = 60_000;
 
@@ -238,13 +234,7 @@ function buildStaleDecisionText(
       ? t("web.requests.stale.answeredByYou", answered)
       : t("web.requests.stale.answeredBy", answered);
   }
-  const hasReason =
-    Boolean(res.outcome) &&
-    res.outcome !== "Declined" &&
-    res.outcome !== "Dismissed" &&
-    res.outcome !== "Approved" &&
-    res.outcome !== "Accepted" &&
-    res.outcome !== "Returned";
+  const hasReason = Boolean(res.outcome) && !res.outcome_bare;
   const verb = verbForRequest(req, res.decision) ?? "Resolved";
   const decided = {
     ...values,
@@ -276,7 +266,7 @@ function buildResolvedState(
   const outcome: Outcome = {
     verb,
     actor: isReader ? undefined : res.by?.name,
-    answer: res.outcome,
+    answer: res.outcome_bare ? "" : res.outcome,
     channel: res.channel,
     message: res.by ? undefined : res.outcome,
   };
@@ -284,7 +274,7 @@ function buildResolvedState(
   // The server decided, so no person or channel can be named: its words are the receipt.
   if (!res.by) return { outcome, receipt: { words: res.outcome, when } };
 
-  const where = decisionChannel(res.channel);
+  const where = decisionChannel(res);
   const said: Said = {
     ...where,
     actor: isReader ? "you" : "named",
@@ -301,7 +291,7 @@ function buildResolvedState(
     words = t("web.requests.resolved.answered", values);
   } else if (req.kind !== "question" && res.decision === "decline_request") {
     words =
-      res.outcome && res.outcome !== "Declined"
+      res.outcome && !res.outcome_bare
         ? t("web.requests.resolved.declinedWith", values)
         : t("web.requests.resolved.declined", values);
   } else {
@@ -310,19 +300,16 @@ function buildResolvedState(
       decision: decisionCodes[verb],
     };
     words =
-      res.outcome && res.outcome !== verb && res.outcome !== "Returned"
+      res.outcome && !res.outcome_bare
         ? t("web.requests.resolved.decidedWith", decided)
         : t("web.requests.resolved.decided", decided);
   }
 
   const target = res.not_me;
-  const alreadyTakenBack =
-    target?.state === "voided" &&
-    hasTakenBackText(res.outcome, target.voided_by.name);
   const detail = [
     t("web.requests.channel.words", where),
     target?.state === "voided" &&
-      !alreadyTakenBack &&
+      !res.outcome_names_take_back &&
       t("web.requests.notMe.takenBackBy", {
         name: `\u2068${target.voided_by.name}\u2069`,
       }),
@@ -596,7 +583,7 @@ export function projectFocusedRequest(
             }),
         detail: t(
           "web.requests.channel.words",
-          decisionChannel(req.hold.beaten_by.channel),
+          decisionChannel(req.hold.beaten_by),
         ),
         when: clockAt(req.hold.beaten_by.at, ctx),
       };

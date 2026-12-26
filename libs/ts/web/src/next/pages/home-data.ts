@@ -8,10 +8,13 @@ import { unstable_rethrow } from "next/navigation";
 
 import type { ListedAgent } from "../../api/agents";
 import { listAgents } from "../../api/agents";
-import type { FeedCard } from "../../api/catch-up";
 import { getDoneLately, type DoneLatelyFigure } from "../../api/figures";
 import { listNamespaceResults, type LatestResultAnswer } from "../../api/files";
-import { getUnseenCounts } from "../../api/catch-up";
+import {
+  feedRequestKind,
+  getUnseenCounts,
+  type FeedCard,
+} from "../../api/catch-up";
 import { listInbox } from "../../api/notifications";
 import { listWaitingFirst, type InboxRequest } from "../../api/requests";
 import { isReleased } from "../../capabilities";
@@ -243,20 +246,6 @@ const feedKinds: Partial<Record<string, Pick<Activity, "group" | "kind">>> = {
   agent: { group: "People and spaces" },
 };
 
-// A request card names its kind only in the line that opened it.
-function requestKind(card: FeedCard): Activity["kind"] | undefined {
-  for (const { kind, text } of card.lines) {
-    if (kind !== "request_opened") continue;
-    if (/^Asked for review of\b/u.test(text)) return "Review";
-    if (/^Asked to approve\b|^Asked for approval\b/u.test(text))
-      return "Approval";
-    if (/^Asked to confirm\b/u.test(text)) return "Goal decision";
-    if (/^Proposed\b/u.test(text)) return "Review";
-    if (/^Asked\b/u.test(text)) return "Question";
-  }
-  return undefined;
-}
-
 function feedRow(
   card: FeedCard,
   unread: boolean,
@@ -287,7 +276,7 @@ function feedRow(
     note: line?.text ?? "",
     kind:
       card.record.kind === "request"
-        ? requestKind(card)
+        ? feedRequestKind(card.lines.find((line) => line.request)?.request)
         : feedKinds[card.record.kind]?.kind,
     group: feedKinds[card.record.kind]?.group,
     space: card.space.id,
