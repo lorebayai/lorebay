@@ -15,6 +15,9 @@ pub(crate) struct Migration;
 impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         manager.create_table(account()).await?;
+        manager
+            .create_index(index("account_email_idx", Account::Table, [Account::Email]))
+            .await?;
         manager.create_table(account_password()).await?;
         create_account_link_table(manager).await?;
         create_previous_email_table(manager).await?;
@@ -688,6 +691,7 @@ async fn create_account_link_table(manager: &SchemaManager<'_>) -> Result<(), Db
                 .col(uuid(AccountLink::AccountId))
                 .col(text(AccountLink::Purpose))
                 .col(text_uniq(AccountLink::CodeHash))
+                .col(text_null(AccountLink::SignUpHash))
                 .col(timestamp_with_time_zone(AccountLink::ExpiresAt))
                 .col(timestamp_with_time_zone(AccountLink::CreatedAt))
                 .col(timestamp_with_time_zone(AccountLink::UpdatedAt))
@@ -699,8 +703,20 @@ async fn create_account_link_table(manager: &SchemaManager<'_>) -> Result<(), Db
                 )
                 .check((
                     "account_link_purpose_check",
-                    Expr::col(AccountLink::Purpose).is_in(["recovery"]),
+                    Expr::col(AccountLink::Purpose).is_in(["recovery", "sign_up"]),
                 ))
+                .check((
+                    "account_link_sign_up_hash_check",
+                    Expr::col(AccountLink::SignUpHash)
+                        .is_null()
+                        .or(Expr::col(AccountLink::Purpose).eq("sign_up")),
+                ))
+                .index(
+                    Index::create()
+                        .name("account_link_sign_up_hash_key")
+                        .col(AccountLink::SignUpHash)
+                        .unique(),
+                )
                 .foreign_key(
                     ForeignKey::create()
                         .name("account_link_account_id_fkey")

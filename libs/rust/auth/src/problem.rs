@@ -482,6 +482,11 @@ impl From<SessionError> for AuthProblem {
             SessionError::NotFound => not_found_problem().into(),
             SessionError::OnlyBrowser => Self::only_browser(),
             SessionError::Failed => Self::sign_in_failed(),
+            SessionError::EmailUnconfirmed => Problem::builder()
+                .code(SIGN_IN_EMAIL_UNCONFIRMED)
+                .detail(message!(messages, "sign-in-email-unconfirmed"))
+                .build()
+                .into(),
             SessionError::Locked {
                 retry_after,
                 retry_at,
@@ -890,6 +895,12 @@ const SIGN_IN_APP_REFUSED: ErrorCode = ErrorCode {
     status: 422,
     title: "App can't connect",
     exit_code: 2,
+};
+const SIGN_IN_EMAIL_UNCONFIRMED: ErrorCode = ErrorCode {
+    code: "sign_in.email_unconfirmed",
+    status: 403,
+    title: "Email unconfirmed",
+    exit_code: 1,
 };
 const SIGN_IN_FAILED: ErrorCode = ErrorCode {
     code: "sign_in.failed",

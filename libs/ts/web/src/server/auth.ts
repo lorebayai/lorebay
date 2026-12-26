@@ -397,7 +397,7 @@ export const ossAuth: WebAuth = {
           { token: null, idempotencyKey: newIdempotencyKey() },
         ),
       );
-      if (result.email_confirmation === "link_sent") {
+      if (result.email_confirmation === "link_sent" && !result.session) {
         const address = webAddress(
           getConfig().bases,
           routePath(setup ? "setup_link" : "sign_up"),
@@ -448,6 +448,7 @@ export const ossAuth: WebAuth = {
           messageKey: "web.account.validation.retry" as const,
         }),
         suggestion: error.suggestion,
+        retryAt: error.retryAt,
       };
     }
   },
@@ -466,6 +467,20 @@ export const ossAuth: WebAuth = {
           address: webAddress(getConfig().bases, routePath("forgot_password"))
             .href,
         };
+      } catch (error) {
+        return recoveryRefusal(error);
+      }
+    }
+    if (form.step === "confirm_link" && form.kind === "sign_up") {
+      try {
+        const { result, change } = await startDevice(() =>
+          call(
+            createSession,
+            { method: "email_link", code: form.code },
+            { token: null, idempotencyKey: newIdempotencyKey() },
+          ),
+        );
+        return signedIn(result, change, undefined);
       } catch (error) {
         return recoveryRefusal(error);
       }

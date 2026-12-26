@@ -124,7 +124,7 @@ impl From<SessionError> for StepUpError {
             SessionError::AccountStopped => Self::AccountStopped,
             SessionError::Caller(error) => Self::Caller(error),
             SessionError::Database(error) => Self::Database(error),
-            SessionError::Failed => Self::PasswordMismatch,
+            SessionError::Failed | SessionError::EmailUnconfirmed => Self::PasswordMismatch,
             SessionError::Idempotency(error) => Self::Idempotency(error),
             SessionError::Inbound(error) => Self::Inbound(error),
             SessionError::Internal(error) => Self::Internal(error),

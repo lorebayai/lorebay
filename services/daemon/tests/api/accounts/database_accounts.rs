@@ -262,16 +262,12 @@ async fn recovery_needs_an_email_notifier() {
             .send()
             .await
             .unwrap();
-        if path == "/v1/me/recovery-links" {
-            assert_problem(
-                response,
-                StatusCode::NOT_IMPLEMENTED,
-                "server.feature_unsupported",
-            )
-            .await;
-        } else {
-            assert_problem(response, StatusCode::NOT_FOUND, "not_found.generic").await;
-        }
+        assert_problem(
+            response,
+            StatusCode::NOT_IMPLEMENTED,
+            "server.feature_unsupported",
+        )
+        .await;
     }
     server.stop().await;
 }

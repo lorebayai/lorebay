@@ -18,6 +18,8 @@ use crate::repository::account_link::AccountLinkRepository;
 use crate::{AccountEmail, account_language_in};
 
 pub(crate) const RECOVERY: &str = "recovery";
+pub(crate) const SIGN_UP: &str = "sign_up";
+pub(crate) const SIGN_UP_LABEL: &str = "account-link.sign_up";
 // Codes need 256 random bits of entropy.
 const CODE_BYTES: usize = 32;
 const RECOVERY_LABEL: &str = "account-link.recovery";
@@ -26,6 +28,10 @@ const RECOVERY_LABEL: &str = "account-link.recovery";
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct IssueLink<'a> {
     pub account: &'a account::Model,
+    #[builder(default = RECOVERY)]
+    pub purpose: &'a str,
+    #[builder(default = None)]
+    pub sign_up_hash: Option<String>,
     pub address_key: &'a str,
     pub hash_key: &'a HashKey,
     pub expires_at: DateTime<Utc>,
@@ -59,8 +65,11 @@ pub(crate) async fn issue_in(
     AccountLinkRepository { connection: tx }
         .replace(account_link::Model {
             account_id: input.account.id,
-            purpose: RECOVERY.into(),
-            code_hash: input.hash_key.keyed_hash(RECOVERY_LABEL, code.expose()),
+            purpose: input.purpose.into(),
+            code_hash: input
+                .hash_key
+                .keyed_hash(label(input.purpose), code.expose()),
+            sign_up_hash: input.sign_up_hash,
             expires_at: input.expires_at.fixed_offset(),
             created_at: input.now.fixed_offset(),
             updated_at: input.now.fixed_offset(),
@@ -68,6 +77,11 @@ pub(crate) async fn issue_in(
         .await?;
     Ok(Some(
         AccountEmail::builder()
+            .kind(if input.purpose == SIGN_UP {
+                crate::AccountEmailKind::SignUp
+            } else {
+                crate::AccountEmailKind::Recovery
+            })
             .address(address.clone())
             .code(code)
             .expires_at(input.expires_at)
@@ -81,11 +95,12 @@ pub(crate) async fn take_in(
     tx: &DatabaseTransaction,
     key: &HashKey,
     code: &Secret<String>,
+    purpose: &str,
     now: DateTime<Utc>,
 ) -> anyhow::Result<Option<account_link::Model>> {
     let links = AccountLinkRepository { connection: tx };
-    let hash = key.keyed_hash(RECOVERY_LABEL, code.expose());
-    let Some(link) = links.by_hash(RECOVERY, &hash).await? else {
+    let hash = key.keyed_hash(label(purpose), code.expose());
+    let Some(link) = links.by_hash(purpose, &hash).await? else {
         return Ok(None);
     };
     let Some(account) = (AccountRepository { connection: tx })
@@ -125,5 +140,13 @@ impl Debug for IssueLink<'_> {
         f.debug_struct("IssueLink")
             .field("expires_at", &self.expires_at)
             .finish_non_exhaustive()
+    }
+}
+
+fn label(purpose: &str) -> &'static str {
+    if purpose == SIGN_UP {
+        SIGN_UP_LABEL
+    } else {
+        RECOVERY_LABEL
     }
 }

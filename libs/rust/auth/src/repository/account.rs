@@ -49,9 +49,9 @@ impl<C: ConnectionTrait> AccountRepository<'_, C> {
         hash_key: &HashKey,
     ) -> Result<Option<LoginRow>, DbErr> {
         let filter = match login {
-            Login::Address(address) => Expr::col((Entity, Column::EmailKey))
-                .eq(address_key(hash_key, address))
-                .and(Expr::col((Entity, Column::EmailVerifiedAt)).is_not_null()),
+            Login::Address(address) => {
+                Expr::col((Entity, Column::EmailKey)).eq(address_key(hash_key, address))
+            }
             Login::Username(username) => {
                 Expr::col((SpaceTenant::Table, SpaceTenant::Slug)).eq(username.as_str())
             }
@@ -132,6 +132,22 @@ impl<C: ConnectionTrait> AccountRepository<'_, C> {
             .column(Column::NamespaceTenantId)
             .filter(Column::NamespaceTenantId.is_in(tenant_ids.iter().copied()))
             .into_tuple::<Uuid>()
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn by_email_key(&self, key: &str) -> Result<Option<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::EmailKey.eq(key))
+            .one(self.connection)
+            .await
+    }
+
+    pub async fn unverified_by_email(&self, email: &str) -> Result<Vec<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::Email.eq(email))
+            .filter(Column::EmailVerifiedAt.is_null())
+            .order_by_asc(Column::Id)
             .all(self.connection)
             .await
     }

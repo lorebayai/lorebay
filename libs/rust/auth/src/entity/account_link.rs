@@ -11,6 +11,8 @@ pub struct Model {
     pub purpose: String,
     #[sea_orm(column_type = "Text", unique)]
     pub code_hash: String,
+    #[sea_orm(column_type = "Text", nullable, unique)]
+    pub sign_up_hash: Option<String>,
     pub expires_at: DateTimeWithTimeZone,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,

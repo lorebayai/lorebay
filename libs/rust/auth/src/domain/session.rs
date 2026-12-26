@@ -63,6 +63,8 @@ pub(crate) enum SessionError {
     Caller(#[from] CallerError),
     #[error(transparent)]
     Database(#[from] DbErr),
+    #[error("Confirm your email first.")]
+    EmailUnconfirmed,
     #[error("Sign-in failed")]
     Failed,
     #[error(transparent)]
@@ -215,18 +217,28 @@ pub(crate) async fn create_password_session(
         .build();
     let outcome = match require_same_password(state, &transaction, account_id, checked).await {
         Ok(()) => {
-            let challenge = input.fresh_challenge.as_ref();
-            write_session_and_device(
-                state,
-                &transaction,
-                account_id,
-                &device,
-                SessionStart::builder()
-                    .challenge(challenge)
-                    .request_link(input.request_link)
-                    .build(),
-            )
-            .await
+            let account = AccountRepository {
+                connection: &transaction,
+            }
+            .by_id(account_id)
+            .await?
+            .ok_or(SessionError::Failed)?;
+            if super::sign_up::unconfirmed(&account) {
+                Err(SessionError::EmailUnconfirmed)
+            } else {
+                let challenge = input.fresh_challenge.as_ref();
+                write_session_and_device(
+                    state,
+                    &transaction,
+                    account_id,
+                    &device,
+                    SessionStart::builder()
+                        .challenge(challenge)
+                        .request_link(input.request_link)
+                        .build(),
+                )
+                .await
+            }
         }
         Err(error) => Err(error),
     }
@@ -263,9 +275,15 @@ async fn recovery_in(
     device: &DeviceHeaders<'_>,
 ) -> Result<PreparedWrite<SessionCreated>, SessionError> {
     let now = DateTime::<Utc>::from(state.clock.now());
-    let link = account_link::take_in(tx, &state.identity.hash_key, code, now)
-        .await?
-        .ok_or(SessionError::NotFound)?;
+    let link = account_link::take_in(
+        tx,
+        &state.identity.hash_key,
+        code,
+        account_link::RECOVERY,
+        now,
+    )
+    .await?
+    .ok_or(SessionError::NotFound)?;
     let proof = recovery_proof::mint(&state.identity.hash_key, link.expires_at.to_utc())
         .map_err(anyhow::Error::from)?;
     let start = SessionStart::builder()

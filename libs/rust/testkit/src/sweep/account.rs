@@ -114,6 +114,8 @@ async fn signed_out_routes(
     }
     recovery_link(server, advertised).await?;
     record(ledger, "POST", "/v1/me/recovery-links");
+    confirmation_link(server).await?;
+    record(ledger, "POST", "/v1/me/account/confirmation-links");
     sign_in_attempts(server, ledger, advertised).await?;
     let response = server
         .request(Method::GET, "/v1/me/setup-links/by-code?code=unknown", None)
@@ -122,6 +124,21 @@ async fn signed_out_routes(
     let (status, code) = server.host.setup_links().refusal();
     problem(response, status, code).await?;
     record(ledger, "GET", "/v1/me/setup-links/by-code");
+    Ok(())
+}
+
+async fn confirmation_link(server: &RunningServer) -> Result<()> {
+    let response = server
+        .request(Method::POST, "/v1/me/account/confirmation-links", None)
+        .json(&json!({}))
+        .send()
+        .await?;
+    let (status, code) = if response.status() == StatusCode::NOT_IMPLEMENTED {
+        (StatusCode::NOT_IMPLEMENTED, "server.feature_unsupported")
+    } else {
+        (StatusCode::BAD_REQUEST, "validation.malformed")
+    };
+    problem(response, status, code).await?;
     Ok(())
 }
 

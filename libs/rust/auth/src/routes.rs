@@ -264,6 +264,7 @@ mod agents;
 mod authorization;
 mod bot_checks;
 mod cli_steps;
+mod confirmation_links;
 mod device_sign_in;
 mod openapi;
 mod people;
@@ -311,4 +312,13 @@ where
     S: Clone + Send + Sync + 'static,
 {
     post(recovery_links::create)
+}
+
+/// Internal requests for a new sign-up confirmation link.
+pub fn confirmation_link_route<S>() -> MethodRouter<S>
+where
+    AuthState: FromRef<S>,
+    S: Clone + Send + Sync + 'static,
+{
+    post(confirmation_links::create)
 }

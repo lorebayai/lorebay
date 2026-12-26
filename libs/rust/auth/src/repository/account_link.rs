@@ -6,7 +6,6 @@ use sea_orm::{
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use crate::domain::account_link::RECOVERY;
 use crate::domain::stored::stored_time;
 use crate::entity::account_link::{Column, Entity, Model};
 
@@ -27,6 +26,19 @@ impl<C: ConnectionTrait> AccountLinkRepository<'_, C> {
             .await
     }
 
+    pub async fn by_sign_up_hash(&self, hash: &str) -> Result<Option<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::SignUpHash.eq(hash))
+            .one(self.connection)
+            .await
+    }
+
+    pub async fn by_account(&self, account: Uuid, purpose: &str) -> Result<Option<Model>, DbErr> {
+        Entity::find_by_id((account, purpose.to_owned()))
+            .one(self.connection)
+            .await
+    }
+
     pub async fn expired_page(
         &self,
         now: i64,
@@ -36,9 +48,7 @@ impl<C: ConnectionTrait> AccountLinkRepository<'_, C> {
         expired_owner_page::<Entity, Uuid>(
             self.connection,
             (Column::AccountId, Column::AccountId),
-            Condition::all()
-                .add(Column::Purpose.eq(RECOVERY))
-                .add(Column::ExpiresAt.lte(stored_time(now)?)),
+            Condition::all().add(Column::ExpiresAt.lte(stored_time(now)?)),
             after,
             limit,
         )
@@ -50,9 +60,7 @@ impl<C: ConnectionTrait> AccountLinkRepository<'_, C> {
             self.connection,
             Column::AccountId,
             &[account],
-            Condition::all()
-                .add(Column::Purpose.eq(RECOVERY))
-                .add(Column::ExpiresAt.lte(stored_time(now)?)),
+            Condition::all().add(Column::ExpiresAt.lte(stored_time(now)?)),
             |row| row.account_id,
         )
         .await

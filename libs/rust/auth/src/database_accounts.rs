@@ -140,7 +140,11 @@ impl DatabaseAccounts {
             .map_err(|_| anyhow!("database accounts are already bound"))
     }
 
-    /// Enables emailed recovery before discovery reads the store's capabilities.
+    pub(crate) fn account_mail(&self) -> Option<Arc<dyn AccountMail>> {
+        self.mail.get().cloned()
+    }
+
+    /// Enables emailed account links before discovery reads the store's capabilities.
     pub fn bind_mail(&self, mail: Arc<dyn AccountMail>) -> Result<()> {
         self.mail
             .set(mail)
@@ -343,7 +347,7 @@ impl AccountStore for DatabaseAccounts {
         }
         AccountStoreCapabilities::builder()
             .features(features)
-            .confirmation_link(false)
+            .confirmation_link(self.mail.get().is_some())
             .build()
     }
 

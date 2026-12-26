@@ -1,0 +1,277 @@
+use chrono::{DateTime, Utc};
+use lorebay_database::DatabaseTimeout;
+use lorebay_http::RateLimitReservation;
+use sea_orm::DatabaseTransaction;
+use tokio::time::{Instant, sleep_until, timeout_at};
+
+use super::account::{NewAccountRow, create_database_account};
+use super::account_deletion::account_is_live_in;
+use super::account_link::{self, IssueLink, SIGN_UP};
+use super::sign_up::{SignUpDetails, SignUpError, unconfirmed};
+use super::sign_up_discard;
+use super::write::{PreparedWrite, finish_write};
+use crate::database_accounts::PreparedPassword;
+use crate::entity::account;
+use crate::rate_limit::reserve_address_email;
+use crate::repository::account::AccountRepository;
+use crate::repository::account_link::AccountLinkRepository;
+use crate::sign_up_policy::address::address_key;
+use crate::{AccountEmail, AccountEmailKind, AuthState, account_language_in};
+
+pub(crate) async fn issue(
+    state: &AuthState,
+    tx: &DatabaseTransaction,
+    account: &account::Model,
+    receipt: Option<String>,
+    reservations: &mut Vec<RateLimitReservation>,
+) -> anyhow::Result<Option<AccountEmail>> {
+    let now = DateTime::<Utc>::from(state.clock.now());
+    let address = account
+        .email
+        .as_deref()
+        .ok_or_else(|| anyhow::anyhow!("account has no address"))?;
+    let key = address_key(&state.identity.hash_key, address);
+    account_link::issue_in(
+        tx,
+        IssueLink::builder()
+            .account(account)
+            .address_key(key.as_str())
+            .purpose(SIGN_UP)
+            .sign_up_hash(receipt)
+            .hash_key(&state.identity.hash_key)
+            .expires_at(now + state.settings.links.confirm)
+            .now(now)
+            .limiter(state.identity.rate_limits.as_ref())
+            .window(&state.settings.email_address_window)
+            .build(),
+        reservations,
+    )
+    .await
+}
+
+pub(crate) async fn complete<T, E: From<anyhow::Error>>(
+    state: &AuthState,
+    tx: DatabaseTransaction,
+    result: Result<PreparedWrite<T>, E>,
+    reservations: Vec<RateLimitReservation>,
+) -> Result<T, E> {
+    let outcome = finish_write(&state.library, tx, result, "sign-up email").await;
+    if outcome.is_err() {
+        for reservation in reservations {
+            if state
+                .identity
+                .rate_limits
+                .release_reservation(reservation)
+                .await
+                .is_err()
+            {
+                tracing::warn!("could not release account link attempt");
+            }
+        }
+    }
+    outcome
+}
+
+pub(crate) fn send(state: &AuthState, email: Option<AccountEmail>) {
+    if let Some(email) = email
+        && let Some(mail) = state
+            .identity
+            .database_accounts
+            .as_ref()
+            .and_then(|store| store.account_mail())
+    {
+        tokio::spawn(async move {
+            mail.send(email).await;
+        });
+    }
+}
+
+pub(crate) struct OpenSignUp<'a> {
+    pub details: &'a SignUpDetails,
+    pub password: &'a PreparedPassword,
+    pub receipt: &'a str,
+    pub replaces: Option<&'a lorebay_types::Secret<String>>,
+    pub language: Option<lorebay_messages::Locale>,
+}
+
+pub(crate) async fn open(state: &AuthState, input: OpenSignUp<'_>) -> Result<(), SignUpError> {
+    let deadline = Instant::now()
+        + state
+            .database
+            .write_time()
+            .min(state.settings.quick_request_timeout / 2);
+    let outcome = async {
+        sign_up_discard::discard(state, Some(&input.details.email_key), input.replaces).await?;
+        let mut retry = true;
+        loop {
+            let tx = state
+                .database
+                .begin_write()
+                .await
+                .map_err(anyhow::Error::from)?;
+            let mut reservations = Vec::new();
+            let result = timeout_at(deadline, open_in(state, &tx, &input, &mut reservations))
+                .await
+                .map_err(|_| SignUpError::Internal(DatabaseTimeout.into()))
+                .and_then(|result| result);
+            let outcome = complete(state, tx, result, reservations).await;
+            match outcome {
+                Err(SignUpError::Account(error))
+                    if super::sign_up::address_conflict(&error) && retry =>
+                {
+                    retry = false;
+                    sign_up_discard::discard(state, Some(&input.details.email_key), input.replaces)
+                        .await?;
+                }
+                Err(SignUpError::Account(error)) if super::sign_up::address_conflict(&error) => {
+                    return Err(SignUpError::Internal(DatabaseTimeout.into()));
+                }
+                result => return result,
+            }
+        }
+    }
+    .await;
+    sleep_until(deadline).await;
+    send(state, outcome?);
+    Ok(())
+}
+
+async fn open_in(
+    state: &AuthState,
+    tx: &DatabaseTransaction,
+    input: &OpenSignUp<'_>,
+    reservations: &mut Vec<RateLimitReservation>,
+) -> Result<PreparedWrite<Option<AccountEmail>>, SignUpError> {
+    let details = input.details;
+    super::sign_up::policy(state, tx, &details.email, None).await?;
+    let accounts = AccountRepository { connection: tx };
+    if let Some(account) = accounts
+        .by_email_key(&details.email_key)
+        .await?
+        .filter(|account| !unconfirmed(account))
+    {
+        let email = existing(state, tx, &account, reservations).await?;
+        return Ok(PreparedWrite::empty(email));
+    }
+    let now = DateTime::<Utc>::from(state.clock.now()).fixed_offset();
+    let row = NewAccountRow::builder()
+        .name(details.name.clone())
+        .email(Some(details.email.clone()))
+        .email_key(Some(details.email_key.clone()))
+        .username_confirmed(true)
+        .time_zone(details.time_zone.clone())
+        .language_detected(input.language)
+        .created_at(now)
+        .build();
+    let created = create_database_account(
+        &state.library,
+        tx,
+        &details.username,
+        row,
+        Some(input.password),
+    )
+    .await
+    .map_err(SignUpError::Account)?;
+    let account = accounts
+        .by_id(created.value)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("new account disappeared"))?;
+    let hash = state
+        .identity
+        .hash_key
+        .keyed_hash(sign_up_discard::RECEIPT_LABEL, input.receipt);
+    let email = issue(state, tx, &account, Some(hash), reservations).await?;
+    Ok(created.with_value(email))
+}
+
+async fn existing(
+    state: &AuthState,
+    tx: &DatabaseTransaction,
+    account: &account::Model,
+    reservations: &mut Vec<RateLimitReservation>,
+) -> anyhow::Result<Option<AccountEmail>> {
+    let Some(locked) = (AccountRepository { connection: tx })
+        .lock_for_no_key_update(account.id)
+        .await?
+    else {
+        return Ok(None);
+    };
+    if locked.email_key != account.email_key
+        || unconfirmed(&locked)
+        || locked.stopped_at.is_some()
+        || !account_is_live_in(tx, locked.id).await?
+    {
+        return Ok(None);
+    }
+    let account = &locked;
+    let Some(address) = account.email.as_ref() else {
+        return Ok(None);
+    };
+    let key = address_key(&state.identity.hash_key, address);
+    if !reserve_address_email(
+        tx,
+        &state.identity.hash_key,
+        state.identity.rate_limits.as_ref(),
+        &state.settings.email_address_window,
+        (&key, reservations),
+    )
+    .await?
+    {
+        return Ok(None);
+    }
+    Ok(Some(
+        AccountEmail::builder()
+            .kind(AccountEmailKind::ExistingAccount)
+            .address(address.clone())
+            .code(lorebay_types::Secret::from(String::new()))
+            .expires_at(DateTime::<Utc>::from(state.clock.now()))
+            .language(account_language_in(tx, account.id).await?)
+            .time_zone(account.time_zone.clone())
+            .build(),
+    ))
+}
+
+pub(crate) async fn resend(state: &AuthState, email: &str) -> anyhow::Result<()> {
+    let deadline = Instant::now() + state.database.write_time();
+    let tx = timeout_at(deadline, state.database.begin_write())
+        .await
+        .map_err(|_| DatabaseTimeout)??;
+    let mut reservations = Vec::new();
+    let result = match timeout_at(deadline, resend_in(state, &tx, email, &mut reservations)).await {
+        Ok(result) if Instant::now() < deadline => result.map(PreparedWrite::empty),
+        _ => Err(DatabaseTimeout.into()),
+    };
+    let emails = complete::<_, anyhow::Error>(state, tx, result, reservations).await?;
+    for email in emails {
+        send(state, email);
+    }
+    Ok(())
+}
+
+async fn resend_in(
+    state: &AuthState,
+    tx: &DatabaseTransaction,
+    email: &str,
+    reservations: &mut Vec<RateLimitReservation>,
+) -> anyhow::Result<Vec<Option<AccountEmail>>> {
+    let accounts = AccountRepository { connection: tx };
+    let mut mails = Vec::new();
+    for candidate in accounts.unverified_by_email(email).await? {
+        let Some(account) = accounts.lock_for_no_key_update(candidate.id).await? else {
+            continue;
+        };
+        if account.email.as_deref() != Some(email)
+            || account.email_verified_at.is_some()
+            || account.stopped_at.is_some()
+            || !account_is_live_in(tx, account.id).await?
+        {
+            continue;
+        }
+        let receipt = (AccountLinkRepository { connection: tx })
+            .by_account(account.id, SIGN_UP)
+            .await?
+            .and_then(|link| link.sign_up_hash);
+        mails.push(issue(state, tx, &account, receipt, reservations).await?);
+    }
+    Ok(mails)
+}

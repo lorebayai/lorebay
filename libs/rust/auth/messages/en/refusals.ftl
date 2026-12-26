@@ -142,3 +142,5 @@ step-create-setup-link = Confirm making a setup link for { $target } from the Lo
 step-unnamed-computer = an unnamed computer
 step-up-password-mismatch = That password doesn't match. Nothing was recorded.
     .title = Password mismatch
+
+sign-in-email-unconfirmed = Confirm your email first.
