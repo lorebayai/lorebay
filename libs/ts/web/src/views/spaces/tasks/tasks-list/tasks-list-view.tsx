@@ -77,10 +77,8 @@ import type { ShelfGoalRecord } from "../tasks-board/shelves";
 import { TasksBoardView } from "../tasks-board/tasks-board-view";
 import {
   isWaitingOnReader,
-  isTaskStatus,
   oldestWait,
   singleQueueReviews,
-  statusWord,
   localizedStatus,
   TaskAgent,
   TaskMark,
@@ -93,7 +91,6 @@ import {
 import { localizedPeopleFind } from "./people-find";
 import { ReviewTaskFold, TaskFold } from "./task-fold";
 import {
-  groupCode,
   groupLabel,
   order,
   subtaskRows,
@@ -399,182 +396,14 @@ export function taskFilterLabel(t: Translate, key: FilterKey) {
   return t(filterNames[key]);
 }
 
-const waiterIdPrefix = "waiting:";
-const waitRequestPrefix = "waiting-request:";
-
-type Wait = {
-  task: Task;
-  pair: string;
-  recipient?: string;
-  revision: number;
-  value: string;
-};
-
-type WaitingFilters = {
-  tasks: readonly Task[];
-  readerId?: string;
-  requests: ReadonlyMap<string, Wait>;
-  byTask: ReadonlyMap<string, string>;
-  active: ReadonlySet<string>;
-  labels: ReadonlyMap<string, string>;
-  aliases: ReadonlyMap<string, string>;
-  recipients: ReadonlyMap<string, string>;
-};
-
-function waitingFilters(
-  tasks: readonly Task[],
-  readerId?: string,
-  previous?: WaitingFilters,
-): WaitingFilters {
-  const groups = new Map<string, Wait[]>();
-  const introductions = new Map<string, Set<string>>();
-  for (const task of tasks) {
-    if (task.status !== "waiting") continue;
-    const request = task.requests?.find(({ blocking }) => blocking !== false);
-    const pair = viewStateKey(task.id, request?.id);
-    const prior =
-      previous?.readerId === readerId
-        ? previous?.requests.get(pair)
-        : undefined;
-    const confirmed =
-      task.waiterId ??
-      (request?.forReader && !task.requestAssignment && !task.passedOn
-        ? readerId
-        : undefined);
-    const same =
-      prior &&
-      prior.task.requestAssignment === task.requestAssignment &&
-      prior.task.passedOn === task.passedOn &&
-      ((confirmed && confirmed === prior.recipient) ||
-        (task.waiter === prior.task.waiter &&
-          (!confirmed || !prior.recipient) &&
-          !(
-            request?.forReader === false &&
-            readerId &&
-            prior.recipient === readerId
-          )));
-    const recipient =
-      confirmed ?? (same && request ? prior.recipient : undefined);
-    if (!recipient && !task.waiter) continue;
-    const continuous = same && (!prior.recipient || recipient);
-    const group = recipient
-      ? waiterIdPrefix + recipient
-      : viewStateKey(task.waiter);
-    const revision = prior ? prior.revision + Number(!continuous) : 0;
-    const value = continuous
-      ? prior.value
-      : waitRequestPrefix + viewStateKey(pair, revision);
-    const members = groups.get(group) ?? [];
-    members.push({ task, pair, recipient, revision, value });
-    groups.set(group, members);
-    const destinations = introductions.get(value) ?? new Set<string>();
-    destinations.add(group);
-    introductions.set(value, destinations);
-  }
-  const requests = new Map<string, Wait>();
-  const byTask = new Map<string, string>();
-  const labels = new Map<string, string>();
-  const aliases = new Map<string, string>();
-  const recipients = new Map<string, string>();
-  for (const [group, members] of groups) {
-    const compatible = members.filter(
-      ({ value }) => introductions.get(value)?.size === 1,
-    );
-    const confirmedGroup = group.startsWith(waiterIdPrefix);
-    const established = confirmedGroup
-      ? previous?.aliases.get(group)
-      : undefined;
-    const surviving = compatible.filter(
-      (member) => previous?.requests.get(member.pair)?.value === member.value,
-    );
-    // A request-backed option keeps its checkbox when that request gains a recipient ID.
-    const requestOptions = surviving.filter((member) =>
-      member.value.startsWith(waitRequestPrefix),
-    );
-    const value =
-      requestOptions.find(({ value }) => value === established)?.value ??
-      requestOptions[0]?.value ??
-      surviving[0]?.value ??
-      (confirmedGroup
-        ? group
-        : waitRequestPrefix +
-          viewStateKey(
-            ...members
-              .map(({ pair, revision }) => viewStateKey(pair, revision))
-              .sort(),
-          ));
-    if (confirmedGroup) {
-      aliases.set(group, value);
-      recipients.set(value, group);
-    }
-    for (const member of compatible) aliases.set(member.value, value);
-    for (const member of members) {
-      requests.set(member.pair, { ...member, value });
-      byTask.set(member.task.id, value);
-      if (member.task.waiter) labels.set(value, member.task.waiter);
-    }
-  }
-  return {
-    tasks,
-    readerId,
-    requests,
-    byTask,
-    active: new Set(byTask.values()),
-    labels,
-    aliases,
-    recipients,
-  };
-}
-
-function waitingAddress(filters: FilterSelections, waiting: WaitingFilters) {
-  return filters.status
-    ? {
-        ...filters,
-        status: [
-          ...new Set(
-            filters.status.map(
-              (value) => waiting.recipients.get(value) ?? value,
-            ),
-          ),
-        ],
-      }
-    : filters;
-}
-
-function reconcileWaitingFilters(
-  filters: FilterSelections,
-  waiting: WaitingFilters,
-  restore = false,
-) {
-  const { status } = filters;
-  if (!status?.length) return filters;
-  const current = [
-    ...new Set(
-      status.flatMap((value) => {
-        if (waiting.active.has(value)) return [value];
-        if (
-          value.startsWith(waiterIdPrefix) ||
-          value.startsWith(waitRequestPrefix)
-        )
-          return (restore ? waiting.aliases.get(value) : undefined) ?? [];
-        return value;
-      }),
-    ),
-  ];
-  return current.length === status.length &&
-    current.every((value, index) => value === status[index])
-    ? filters
-    : { ...filters, status: current };
-}
-
-function filterValue(task: Task, key: FilterKey, waiting?: WaitingFilters) {
+function filterValue(task: Task, key: FilterKey) {
   switch (key) {
     case "agent":
       return task.agent;
     case "sponsor":
       return task.sponsor;
     case "goal":
-      return task.goal ?? task.goalLabel ?? "Unfiled";
+      return task.goal ?? task.goalLabel ?? "unfiled";
     case "review":
       return ["to review", "returned", "accepted", "declined"].includes(
         task.status,
@@ -583,21 +412,22 @@ function filterValue(task: Task, key: FilterKey, waiting?: WaitingFilters) {
         : undefined;
     case "group":
       return task.group;
-    case "status":
-      return (
-        waiting?.byTask.get(task.id) ??
-        (task.status === "delivered" ? "done" : task.status)
-      );
+    case "status": {
+      const recipient = task.waiterId ?? task.waiter;
+      return task.status === "waiting" && recipient
+        ? `waiting:${recipient}`
+        : task.status;
+    }
     case "vendor":
       return task.agentInfo?.harness;
     case "origin":
       return task.origin;
     case "quiet":
-      return task.status === "quiet" ? "Quiet" : undefined;
+      return task.status === "quiet" ? "quiet" : undefined;
     case "blocked":
-      return task.blocker ? "Blocked by a task" : undefined;
+      return task.blocker ? "blocked" : undefined;
     case "incomplete":
-      return task.incomplete ? "Record incomplete" : undefined;
+      return task.incomplete ? "incomplete" : undefined;
     case "age":
       return task.age;
   }
@@ -607,7 +437,7 @@ function filterOptionLabel(t: Translate, key: FilterKey, task: Task) {
     case "goal":
       return (
         task.goalLabel ??
-        (filterValue(task, key) === "Unfiled"
+        (filterValue(task, key) === "unfiled"
           ? t("web.tasks.list.unfiled")
           : undefined)
       );
@@ -631,14 +461,10 @@ function filterOptionLabel(t: Translate, key: FilterKey, task: Task) {
   }
 }
 
-function filterExamples(
-  tasks: readonly Task[],
-  key: FilterKey,
-  waiting: WaitingFilters,
-) {
+function filterExamples(tasks: readonly Task[], key: FilterKey) {
   const examples = new Map<string, Task>();
   for (const task of tasks) {
-    const value = filterValue(task, key, waiting);
+    const value = filterValue(task, key);
     const previous = value ? examples.get(value) : undefined;
     if (
       value &&
@@ -654,48 +480,11 @@ function filterExamples(
 }
 
 function goalFilterKey({ goal, goalLabel }: Task) {
-  return goal ?? (goalLabel ? undefined : "Unfiled");
+  return goal ?? (goalLabel ? undefined : "unfiled");
 }
 
 function goalFilterKeys(tasks: readonly Task[]) {
   return new Set(tasks.map(goalFilterKey).filter((key) => key !== undefined));
-}
-
-function normalizedFilters(
-  filters: FilterSelections,
-  tasks: readonly Task[],
-  waiting?: WaitingFilters,
-) {
-  const group = [
-    ...new Set(filters.group?.flatMap((value) => groupCode(value) ?? [])),
-  ];
-  const selected: Record<string, readonly string[]> = {
-    ...(waiting ? reconcileWaitingFilters(filters, waiting, true) : filters),
-    ...(filters.group ? { group } : {}),
-  };
-
-  for (const key of ["status", "review"] as const) {
-    const values = selected[key];
-    if (!values) continue;
-    selected[key] = [
-      ...new Set(
-        values.flatMap((value) => {
-          const codes = tasks.flatMap((task) => {
-            const code = filterValue(task, key, waiting);
-            return code && statusWord(task) === value ? [code] : [];
-          });
-          if (codes.length) return codes;
-          return waiting &&
-            key === "status" &&
-            !waiting.active.has(value) &&
-            !isTaskStatus(value)
-            ? []
-            : [value];
-        }),
-      ),
-    ];
-  }
-  return selected;
 }
 
 function matches(
@@ -703,7 +492,6 @@ function matches(
   filters: FilterSelections,
   search: string,
   goalKeys: ReadonlySet<string>,
-  waiting: WaitingFilters,
 ) {
   const match = [
     task.key,
@@ -717,7 +505,7 @@ function matches(
     match &&
     filterKeys.every((key) => {
       const values = filters[key];
-      const actual = filterValue(task, key, waiting);
+      const actual = filterValue(task, key);
       return (
         !values?.length ||
         values.some((value) => {
@@ -737,27 +525,10 @@ export function orderedTasks(
   reader: string,
   readerId?: string,
 ) {
-  const waiting = waitingFilters(tasks, readerId);
-  return sortTasks(
-    tasks,
-    { ...address, filters: normalizedFilters(address.filters, tasks, waiting) },
-    reader,
-    readerId,
-    waiting,
-  );
-}
-
-function sortTasks(
-  tasks: readonly Task[],
-  address: Pick<TasksListAddress, "filters" | "query" | "sort">,
-  reader: string,
-  readerId: string | undefined,
-  waiting: WaitingFilters,
-) {
   const { filters, query: search } = address;
   const goalKeys = goalFilterKeys(tasks);
   return tasks
-    .filter((task) => matches(task, filters, search, goalKeys, waiting))
+    .filter((task) => matches(task, filters, search, goalKeys))
     .sort((a, b) => {
       if (address.sort === "oldest") return (b.minutes ?? 0) - (a.minutes ?? 0);
       if (address.sort === "newest")
@@ -969,6 +740,7 @@ function ScopedTasksList(props: TasksListViewProps) {
     served,
     sample = [],
     goals,
+    address,
     keptTask,
     prompt,
     connect,
@@ -989,50 +761,13 @@ function ScopedTasksList(props: TasksListViewProps) {
     renderRecord,
     renderRecordFooter,
     renderRecordActions,
-    onAddress: publishAddress,
+    onAddress,
     onOpen,
     onAcceptBatch,
     onChanges,
     onRetry,
     onBack,
   } = props;
-  const [snapshot, setSnapshot] = useState(() =>
-    waitingFilters(tasks, readerId),
-  );
-  const waiting =
-    snapshot.tasks === tasks && snapshot.readerId === readerId
-      ? snapshot
-      : waitingFilters(tasks, readerId, snapshot);
-  if (waiting !== snapshot) setSnapshot(waiting);
-  const filters = normalizedFilters(
-    props.address.filters,
-    tasks,
-    served ? undefined : waiting,
-  );
-  const address = { ...props.address, filters };
-  const [recentWaiters] = useState(() => new Map<string, string>());
-  function onAddress(next: TasksListAddress) {
-    publishAddress(
-      served
-        ? next
-        : { ...next, filters: waitingAddress(next.filters, waiting) },
-    );
-  }
-  useEffect(() => {
-    for (const [value, name] of waiting.labels) recentWaiters.set(value, name);
-    if (served || state !== "ready") return;
-    const current = waitingAddress(filters, waiting);
-    if (!sameFilters(current, props.address.filters))
-      publishAddress({ ...props.address, filters: current });
-  }, [
-    filters,
-    props.address,
-    publishAddress,
-    recentWaiters,
-    served,
-    state,
-    waiting,
-  ]);
   const t = useTranslations();
   const format = useFormats();
   const sidePanel = props.presentation === "side-panel";
@@ -1143,14 +878,14 @@ function ScopedTasksList(props: TasksListViewProps) {
       ? address.query
       : undefined;
   const goalKeys = goalFilterKeys(tasks);
-  const group = groupCode(address.filters.group?.at(-1));
+  const group = order.find((key) => key === address.filters.group?.at(-1));
   const activeGroupShortcut =
     address.filters.group?.length === 1 ? group : undefined;
   const ordered = served
     ? group
       ? tasks.filter((task) => task.group === group)
       : tasks
-    : sortTasks(tasks, address, reader, readerId, waiting);
+    : orderedTasks(tasks, address, reader, readerId);
   const folded = ordered.filter(({ key }) => foldedResults.includes(key));
   const under = subtaskRows(
     ordered.filter(({ key }) => !foldedResults.includes(key)),
@@ -1274,42 +1009,17 @@ function ScopedTasksList(props: TasksListViewProps) {
     (!served
       ? filterKeys
           .filter((key) => key !== "goal" || !goal)
-          .map((id) => {
-            const options = Array.from(
-              filterExamples(tasks, id, waiting),
-              ([value, task]) => ({
-                value,
-                label: filterOptionLabel(t, id, task),
-                count: tasks.filter((task) =>
-                  matches(task, { [id]: [value] }, search, goalKeys, waiting),
-                ).length,
-              }),
-            );
-            return {
-              id,
-              label: taskFilterLabel(t, id),
-              options,
-              ...(id === "status" && {
-                optionsFor: (draft: FilterSelections) => [
-                  ...options,
-                  ...(draft.status ?? []).flatMap((value) => {
-                    const name = recentWaiters.get(value);
-                    return name && !waiting.active.has(value)
-                      ? [
-                          {
-                            value,
-                            label: t("web.tasks.appearance.waitingFor", {
-                              name: `\u2068${name}\u2069`,
-                            }),
-                            count: 0,
-                          },
-                        ]
-                      : [];
-                  }),
-                ],
-              }),
-            };
-          })
+          .map((id) => ({
+            id,
+            label: taskFilterLabel(t, id),
+            options: Array.from(filterExamples(tasks, id), ([value, task]) => ({
+              value,
+              label: filterOptionLabel(t, id, task),
+              count: tasks.filter((task) =>
+                matches(task, { [id]: [value] }, search, goalKeys),
+              ).length,
+            })),
+          }))
       : undefined);
   const sortOptions = taskSorts(t);
   const changesAction = !!dataChanges && (
@@ -1341,27 +1051,21 @@ function ScopedTasksList(props: TasksListViewProps) {
           fields={filterFields}
           filters={address.filters}
           onFiltersChange={(filters) => {
-            onAddress({
-              ...address,
-              filters: served
-                ? filters
-                : reconcileWaitingFilters(filters, waiting),
-            });
+            onAddress({ ...address, filters });
           }}
           {...(!served && {
             onApply: ({ filters, sort, grouping }) => {
-              const current = reconcileWaitingFilters(filters, waiting);
               const groupBy =
                 grouping === "status" ||
                 grouping === "agent" ||
                 grouping === "goal"
                   ? grouping
                   : address.groupBy;
-              if (!board && sort && sameFilters(current, address.filters))
+              if (!board && sort && sameFilters(filters, address.filters))
                 selectOrder(sort);
               onAddress({
                 ...address,
-                filters: current,
+                filters,
                 sort: sort ?? address.sort,
                 groupBy,
               });
@@ -1400,12 +1104,9 @@ function ScopedTasksList(props: TasksListViewProps) {
               />
             ) : undefined,
             compactFilters: true,
-            getResultCount: (filters) => {
-              const current = reconcileWaitingFilters(filters, waiting);
-              return tasks.filter((task) =>
-                matches(task, current, search, goalKeys, waiting),
-              ).length;
-            },
+            getResultCount: (filters) =>
+              tasks.filter((task) => matches(task, filters, search, goalKeys))
+                .length,
           })}
         ></ListToolbar>
         {!phone && changesAction}

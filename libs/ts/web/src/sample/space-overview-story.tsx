@@ -317,7 +317,7 @@ function LiveTasksPanel({
     groupBy: "status",
     query: "",
     sort: "priority",
-    filters: { group: ["Working", "Waiting on people"] },
+    filters: { group: ["working", "waiting"] },
   });
   return (
     <TasksListView

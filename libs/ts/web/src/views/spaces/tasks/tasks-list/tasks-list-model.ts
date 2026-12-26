@@ -34,10 +34,6 @@ export type TaskStatus =
 
 export const order = Object.keys(groupNames) as TaskGroup[];
 
-export function groupCode(value: string | undefined) {
-  return order.find((key) => key === value || groupNames[key] === value);
-}
-
 export function groupLabel(t: Translate, group: TaskGroup) {
   return t("web.tasks.groups.name", { group });
 }

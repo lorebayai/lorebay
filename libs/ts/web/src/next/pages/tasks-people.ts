@@ -14,6 +14,7 @@ export const spacePeople = z.object({
 export function findSpacePeople(
   webBase: string,
   { namespace, spaceId }: SceneNavigation,
+  chosen: string | undefined,
   known: Map<string, FilterOption>,
 ): FilterFind["load"] {
   return async (query, signal) => {
@@ -38,7 +39,8 @@ export function findSpacePeople(
     const { items, more } = spacePeople.parse(body);
     const names = items.map(({ name }) => name);
     const options = items.map(({ id, username, name }) => ({
-      value: id,
+      // An old address may name a person by username, which must still be checked.
+      value: username === chosen ? username : id,
       label: name,
       detail:
         names.indexOf(name) === names.lastIndexOf(name) ? undefined : username,

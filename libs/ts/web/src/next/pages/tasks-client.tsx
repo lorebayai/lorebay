@@ -29,10 +29,7 @@ import { useSpacePanelKept } from "../layouts/space-panel";
 import { peopleFind } from "../../views/spaces/tasks/tasks-list/people-find";
 import type { Translate } from "@lorebay/ui/messages";
 import { taskStatusLabel } from "../../views/spaces/tasks/tasks-list/task-appearance";
-import {
-  groupCode,
-  type TaskGroup,
-} from "../../views/spaces/tasks/tasks-list/tasks-list-model";
+import type { TaskGroup } from "../../views/spaces/tasks/tasks-list/tasks-list-model";
 import {
   TasksListView,
   taskFilterLabel,
@@ -89,12 +86,7 @@ function searchParams({ q, agent, person, state, own, group }: TasksQuery) {
   return params;
 }
 
-const untouchedSponsor: readonly string[] = [];
-
-function listAddress(
-  query: TasksQuery,
-  unresolvedPerson?: string,
-): TasksListAddress {
+function listAddress(query: TasksQuery): TasksListAddress {
   const selected = (value: string | undefined) => (value ? [value] : []);
   return {
     mode: "list",
@@ -103,7 +95,7 @@ function listAddress(
     query: query.q ?? "",
     filters: {
       agent: selected(query.agent),
-      sponsor: unresolvedPerson ? untouchedSponsor : selected(query.person),
+      sponsor: selected(query.person),
       status: selected(query.state),
       mine: selected(query.own ? "1" : undefined),
       group: selected(query.group && viewGroup(query.group)),
@@ -111,12 +103,9 @@ function listAddress(
   };
 }
 
-function queryFromAddress(next: TasksListAddress, unresolvedPerson?: string) {
+function queryFromAddress(next: TasksListAddress) {
   const { agent, sponsor, status, mine, group } = next.filters;
-  // The toolbar shares untouched fields and creates a new array when a selection is edited.
-  const person =
-    sponsor?.at(-1) ??
-    (sponsor === untouchedSponsor ? unresolvedPerson : undefined);
+  const person = sponsor?.at(-1);
   const state = status?.at(-1);
   return tasksQuery({
     q: next.query,
@@ -124,9 +113,7 @@ function queryFromAddress(next: TasksListAddress, unresolvedPerson?: string) {
     person,
     state,
     own: mine?.includes("1") ? "1" : undefined,
-    group: taskGroupNames.find(
-      (key) => viewGroup(key) === groupCode(group?.at(-1)),
-    ),
+    group: taskGroupNames.find((key) => viewGroup(key) === group?.at(-1)),
   });
 }
 
@@ -210,7 +197,7 @@ export function TasksClient({
   unopened: readonly TaskSummary[];
   moreUnopened: boolean;
   /** The person the address filters by, as the page read it. */
-  chosenPerson?: { value?: string; label: string };
+  chosenPerson?: FilterOption;
   canConnect: boolean;
   spaceBanner?: ReactNode;
 }) {
@@ -243,16 +230,13 @@ export function TasksClient({
   if (current !== stored) setWindow(current);
   // The page's answer wins; a choice it has yet to answer is named from what was loaded.
   const chosen = optimistic.person
-    ? optimistic.person === query.person
-      ? chosenPerson
-      : known.get(optimistic.person)
+    ? ((optimistic.person === query.person ? chosenPerson : undefined) ??
+      known.get(optimistic.person) ??
+      chosenPerson)
     : undefined;
-  const unresolvedPerson =
-    optimistic.person === query.person && !chosenPerson?.value
-      ? optimistic.person
-      : undefined;
   const address = {
-    ...listAddress(optimistic, unresolvedPerson),
+    // The page names an old address's person by ID, which the filter ticks.
+    ...listAddress({ ...optimistic, person: chosen?.value }),
     query: searchDraft.value,
     record: openTask,
   };
@@ -267,10 +251,7 @@ export function TasksClient({
     if (draft !== searchDraft.value)
       setSearchDraft({ ...searchDraft, value: draft });
     const keyword = keywordCharacter.test(draft) ? draft : "";
-    const updated = queryFromAddress(
-      { ...next, query: keyword },
-      unresolvedPerson,
-    );
+    const updated = queryFromAddress({ ...next, query: keyword });
     const search = searchParams(updated).toString();
     if (search === searchParams(optimistic).toString()) return;
     clearKeptRecord();
@@ -288,13 +269,7 @@ export function TasksClient({
     const cursor = current.cursors[group];
     const apiGroup = taskGroupNames.find((value) => viewGroup(value) === group);
     const { source } = current;
-    if (
-      !cursor ||
-      !apiGroup ||
-      pending.current === source ||
-      (query.person && query.person !== chosenPerson?.value)
-    )
-      return;
+    if (!cursor || !apiGroup || pending.current === source) return;
     pending.current = source;
     setWindow({ ...current, paging: { kind: "loading", group } });
     const url = new URL(webBase.replace(/\/+$/u, "") + "/web/tasks");
@@ -346,14 +321,10 @@ export function TasksClient({
   const state = paging?.kind === "offline" ? "offline" : "ready";
   const personField: FilterField = {
     id: "sponsor",
-    label: unresolvedPerson
-      ? t("web.tasks.listFilters.personName", {
-          name: isolate(chosenPerson?.label ?? unresolvedPerson),
-        })
-      : taskFilterLabel(t, "sponsor"),
+    label: taskFilterLabel(t, "sponsor"),
     single: true,
-    options: chosen?.value ? [{ ...chosen, value: chosen.value }] : [],
-    find: peopleFind(findSpacePeople(webBase, scene, known)),
+    options: chosen ? [chosen] : [],
+    find: peopleFind(findSpacePeople(webBase, scene, chosen?.value, known)),
   };
   const filtered = searchParams(query).size > 0;
   const fresh = new Set(unopened.map(({ task_id }) => task_id));

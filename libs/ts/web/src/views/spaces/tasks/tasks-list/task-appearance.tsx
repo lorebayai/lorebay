@@ -81,22 +81,12 @@ export const stylesFor: Record<
 };
 
 export function isWaitingOnReader(
-  task: Pick<Task, "waiter" | "waiterId"> &
-    Partial<Pick<Task, "status" | "requests">>,
+  task: Pick<Task, "waiter" | "waiterId">,
   currentReader?: string,
   readerId?: string,
 ) {
   if (task.waiterId && readerId) return task.waiterId === readerId;
-  const forReader =
-    task.status === "waiting"
-      ? task.requests?.find(({ blocking }) => blocking !== false)?.forReader
-      : undefined;
-  if (forReader !== undefined) return forReader;
   return !!currentReader && task.waiter === currentReader;
-}
-
-export function isTaskStatus(value: string) {
-  return Object.hasOwn(stylesFor, value);
 }
 
 export function statusWord(

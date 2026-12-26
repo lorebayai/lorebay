@@ -386,14 +386,14 @@ function TasksListScenario({
         query: state === "no-match" ? "budget handoff" : "",
         filters: outcomeStatus
           ? outcomeStatus === "live"
-            ? { group: ["Working", "Waiting on people"] }
+            ? { group: ["working", "waiting"] }
             : outcomeStatus === "returned-and-failed"
-              ? { status: ["Returned", "Failed"] }
-              : { group: ["Returned"] }
+              ? { status: ["returned", "failed"] }
+              : { group: ["returned"] }
           : state === "burst"
-            ? { group: ["Planned"] }
+            ? { group: ["planned"] }
             : state === "one-group" || state === "fold"
-              ? { group: ["To review"] }
+              ? { group: ["review"] }
               : {},
         sort: "priority",
       };

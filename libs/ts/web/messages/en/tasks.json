@@ -44,8 +44,7 @@
   "listFilters": {
     "mine": "Mine",
     "workingOrWaiting": "Working or waiting",
-    "unknownPerson": "Unknown person",
-    "personName": "For {name}"
+    "unknownPerson": "Unknown person"
   },
   "list": {
     "view": "Task view",
