@@ -149,6 +149,9 @@ async fn postgres_transient_failure_codes_remain_retryable_through_context() {
         "DO $$ BEGIN RAISE EXCEPTION USING ERRCODE = '55P03'; END; $$",
         "DO $$ BEGIN RAISE EXCEPTION USING ERRCODE = '40P01'; END; $$",
         "DO $$ BEGIN RAISE EXCEPTION USING ERRCODE = '08006'; END; $$",
+        "DO $$ BEGIN RAISE EXCEPTION USING ERRCODE = '57P01'; END; $$",
+        "DO $$ BEGIN RAISE EXCEPTION USING ERRCODE = '57P02'; END; $$",
+        "DO $$ BEGIN RAISE EXCEPTION USING ERRCODE = '57P03'; END; $$",
     ] {
         let error = sqlx::query(statement)
             .execute(test.admin.get_postgres_connection_pool())

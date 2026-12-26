@@ -393,7 +393,13 @@ fn is_write_timeout(error: &dyn DriverError) -> bool {
     if let Some(error) = error.try_downcast_ref::<SqlxPostgresError>() {
         return matches!(
             error.code(),
-            POSTGRES_TRANSACTION_TIMEOUT | "57014" | "55P03" | "40P01"
+            POSTGRES_TRANSACTION_TIMEOUT
+                | "57014"
+                | "55P03"
+                | "40P01"
+                | "57P01"
+                | "57P02"
+                | "57P03"
         ) || error.code().starts_with("08");
     }
     #[cfg(feature = "sqlite")]
