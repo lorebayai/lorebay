@@ -382,7 +382,7 @@ function MembersScenario({
       (localKey
         ? savedGoals?.find((goal) => goal.key === localKey)
         : undefined) ??
-      addressedGoal(href, writable, frameViewer.name, undefined, access.id)
+      addressedGoal(href, writable, frameViewer.name, undefined, readerId)
     );
   }
   const canAdd =

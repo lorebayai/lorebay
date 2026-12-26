@@ -38,7 +38,10 @@ import {
   type GoalListDialog,
   type GoalsListViewProps,
 } from "../views/spaces/goals/goals-list/goals-list-view";
-import { type GoalListGoal } from "../views/spaces/goals/goals-list/goals-list-model";
+import {
+  hasAchievementBasis,
+  type GoalListGoal,
+} from "../views/spaces/goals/goals-list/goals-list-model";
 import type { GoalSetupDraft } from "../views/spaces/goals/new-goal/goal-setup-view";
 import type { GoalCheck } from "../views/spaces/goals/goal-page/goal-model";
 import type { CheckFinding } from "../views/spaces/goals/check-this/check-this-view";
@@ -198,7 +201,7 @@ function GoalsListScenario({
     goals: savedGoals,
     terms,
     nextAchievement,
-    nextCreatedGoal = 1,
+    nextCreatedGoal,
   } = session.findings.collection(space.id) ?? initialGoalState;
   function setGoalState(
     change: (current: typeof initialGoalState) => typeof initialGoalState,
@@ -413,7 +416,7 @@ function GoalsListScenario({
     setGoalState((previous) => ({
       ...previous,
       goals: [...previous.goals, goal],
-      nextCreatedGoal: (previous.nextCreatedGoal ?? 1) + 1,
+      nextCreatedGoal: previous.nextCreatedGoal + 1,
     }));
     setDialog(undefined);
     setNotice("Goal created.");
@@ -600,6 +603,7 @@ function GoalsListScenario({
     return (
       <GoalTermsOwner.Provider
         value={{
+          orgId: session.findings.orgId,
           terms: currentTerms,
           offerMembers:
             crew || shell ? goalOwnershipCandidates(session, access) : [],

@@ -281,7 +281,7 @@ export function approvedProposalChecks(
       ...check,
       state: "unchecked",
       finding: proof,
-      defaultFinding: proof ? undefined : "not_checked_yet",
+      defaultFinding: proof ? undefined : ("not_checked_yet" as const),
       summary: "",
       defaultSummary: true,
       canCheck: true,
@@ -327,7 +327,8 @@ export function editedGoalChecks(
         title: wording,
         state: proposed ? ("proposed" as const) : ("unchecked" as const),
         finding: proposed ? "" : proof,
-        defaultFinding: proposed || !proof ? "not_checked_yet" : undefined,
+        defaultFinding:
+          proposed || !proof ? ("not_checked_yet" as const) : undefined,
         summary: "",
         defaultSummary: true as const,
         canCheck,
@@ -659,7 +660,7 @@ export function useLinkedGoalFindings(orgId = defaultOrgId) {
     goals: GoalListGoal[];
     terms: ReadonlyMap<string, SavedGoalTerms>;
     nextAchievement: number;
-    nextCreatedGoal?: number;
+    nextCreatedGoal: number;
   };
   const [saved, setSaved] = useState<Partial<Record<string, Changes>>>({});
   const [collections, setCollections] = useState<
