@@ -1,11 +1,12 @@
 import type { DecisionReview } from "../../api/decision-review";
 import { listKnowledgeProposals, readKnowledge } from "../../api/knowledge";
 import { call } from "../../server/caller";
-import { collectPages } from "../../server/knowledge";
+import { collectPages, readKnowledgeTree } from "../../server/knowledge";
 import {
   ownChangeRights,
   type SpaceStanding,
 } from "../../server/knowledge-own-change";
+import { knowledgeLinks } from "../../views/spaces/knowledge/library/model";
 
 export async function readKnowledgeBatch(
   namespace: string,
@@ -83,4 +84,36 @@ export async function readKnowledgeBatch(
     }),
   );
   return { kind: "knowledge", proposals };
+}
+
+const entryLinkPattern = /\]\(entry:/u;
+
+function hasEntryLinks(
+  review: Extract<DecisionReview, { kind: "knowledge" }>,
+): boolean {
+  return review.proposals.some((proposal) => {
+    const entryBody = proposal.change.entry?.body;
+    if (typeof entryBody === "string" && entryLinkPattern.test(entryBody))
+      return true;
+    if (proposal.previousBody && entryLinkPattern.test(proposal.previousBody))
+      return true;
+    return (
+      Array.isArray(proposal.change.difference) &&
+      proposal.change.difference.some((row) => entryLinkPattern.test(row))
+    );
+  });
+}
+
+/** Resolves Knowledge entry links referenced in a review so previews and diffs draw them as links. */
+export async function withKnowledgeEntryLinks(
+  scope: { namespace: string; space: string },
+  baseHref: string,
+  review: DecisionReview | undefined,
+): Promise<DecisionReview | undefined> {
+  if (review?.kind !== "knowledge" || !hasEntryLinks(review)) return review;
+  const root = await readKnowledgeTree(scope);
+  return {
+    ...review,
+    entries: knowledgeLinks(root, baseHref).markdown,
+  };
 }

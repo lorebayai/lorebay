@@ -94,6 +94,7 @@ function ScopedProposal({ view }: { view: TaskPanelContext }) {
       {review ? (
         <KnowledgeProposal
           proposal={review}
+          entries={subject.review.entries}
           navigation={view.navigation}
           spaceId={scene.spaceId}
           phone={view.phone}

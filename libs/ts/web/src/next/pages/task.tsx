@@ -15,12 +15,13 @@ import { requestAddress } from "../../server/address";
 import { call, WebApiError } from "../../server/caller";
 import { readFrameTimeZone } from "../../server/frame";
 import { gate } from "../../server/gate";
-import { viewStateKey } from "../../shell/route-navigation";
+import { routePath } from "../../routes";
+import { basedRouteHref, viewStateKey } from "../../shell/route-navigation";
 import { DrawnNamespace } from "../layouts/current-namespace";
 import { withAreas } from "../messages";
 import LinkNoticePage from "./link-notice";
 import { inboxAddress } from "./notice-namespace";
-import { readKnowledgeBatch } from "./knowledge-batch";
+import { readKnowledgeBatch, withKnowledgeEntryLinks } from "./knowledge-batch";
 import { words, type Search } from "./query-values";
 import { guardedRead } from "./read-guard";
 import {
@@ -120,15 +121,30 @@ async function readTaskPage(
           page.space,
           focusedRaw,
           page.namespace.person_id,
-        ).catch((error: unknown) => {
-          if (error instanceof WebApiError)
-            return {
-              detail:
-                error.detail ??
-                "Lorebay couldn’t load the decision’s review. Try again.",
-            };
-          throw error;
-        })
+        )
+          .then((review) =>
+            withKnowledgeEntryLinks(
+              { namespace: page.namespace.id, space: page.space.id },
+              basedRouteHref(host.bases.web, "knowledge", {
+                namespace: page.namespace.slug,
+                space: page.space.slug,
+              }) ??
+                routePath("knowledge", {
+                  namespace: page.namespace.slug,
+                  space: page.space.slug,
+                }),
+              review,
+            ),
+          )
+          .catch((error: unknown) => {
+            if (error instanceof WebApiError)
+              return {
+                detail:
+                  error.detail ??
+                  "Lorebay couldn’t load the decision’s review. Try again.",
+              };
+            throw error;
+          })
       : undefined;
   if (
     focusedRaw &&

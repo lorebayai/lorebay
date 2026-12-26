@@ -167,7 +167,13 @@ export function withSettledProposals(
   if (!proposals.length) return detail;
   return {
     ...detail,
-    review: { value: { kind: "knowledge", proposals } },
+    review: {
+      value: {
+        kind: "knowledge",
+        proposals,
+        ...(value?.entries ? { entries: value.entries } : {}),
+      },
+    },
   };
 }
 

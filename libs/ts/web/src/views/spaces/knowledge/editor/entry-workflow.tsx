@@ -32,7 +32,10 @@ import { IconButton } from "@lorebay/ui/icon-button";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
 import { Icon } from "@lorebay/ui/icon";
 import { Input } from "@lorebay/ui/input";
-import { MarkdownView } from "@lorebay/ui/markdown-view";
+import {
+  MarkdownView,
+  type MarkdownEntryLink,
+} from "@lorebay/ui/markdown-view";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import {
   Agent,
@@ -245,6 +248,7 @@ export type EntryHistoryProps = SceneNavigation & {
   eraseDisabled?: boolean;
   canVoid: (version: EntryVersion) => boolean;
   disabled?: boolean;
+  entryLinks?: Readonly<Record<string, MarkdownEntryLink>>;
   onSelect: (n: number) => void;
   onBack: () => void;
   onDialog: (dialog: EntryDialog) => void;
@@ -261,6 +265,7 @@ export function EntryHistory({
   eraseDisabled,
   canVoid,
   disabled,
+  entryLinks,
   onSelect,
   onBack,
   onDialog,
@@ -468,6 +473,7 @@ export function EntryHistory({
                 <DiffView
                   path={chosenDraft.folder}
                   title={chosenDraft.name}
+                  entries={entryLinks}
                   header="legend"
                   surface="embedded"
                   changes={[
@@ -485,7 +491,10 @@ export function EntryHistory({
                   ]}
                 />
               ) : (
-                <MarkdownView markdown={chosenDraft.body} />
+                <MarkdownView
+                  markdown={chosenDraft.body}
+                  entries={entryLinks}
+                />
               ))}
           </section>
         )}
@@ -622,6 +631,7 @@ export function EntryEditorPage({
 export type EntryEditorActionsProps = {
   phone: boolean;
   formId: string;
+  spaceName: string;
   base: Draft;
   draft: Draft;
   contributor: boolean;
@@ -633,6 +643,7 @@ export type EntryEditorActionsProps = {
 export function EntryEditorActions({
   phone,
   formId,
+  spaceName,
   base,
   draft,
   contributor,
@@ -670,7 +681,10 @@ export function EntryEditorActions({
   );
   const contributorNote = contributor && (
     <p className={css.approvalNote}>
-      {t("web.library.history.contributorApproval")}
+      {t.rich("web.library.history.contributorApproval", {
+        space: spaceName,
+        value: (chunks) => <bdi>{chunks}</bdi>,
+      })}
     </p>
   );
   const ruleNote = contributor && Boolean(draft.rule || base.rule) && (
@@ -708,6 +722,9 @@ export function EntryEditorActions({
 export type EntryConfirmationProps = SceneNavigation & {
   presence?: ConfirmationPresence;
   dialog: EntryDialog;
+  spaceName: string;
+  creating?: boolean;
+  entryLinks?: Readonly<Record<string, MarkdownEntryLink>>;
   name: string;
   base: Draft;
   draft: Draft;
@@ -743,6 +760,9 @@ export type EntryConfirmationProps = SceneNavigation & {
 export function EntryConfirmation({
   presence,
   dialog,
+  spaceName,
+  creating = false,
+  entryLinks,
   name,
   base,
   draft,
@@ -976,7 +996,7 @@ export function EntryConfirmation({
   const normalizedPath = path.trim();
   const collision = Boolean(pathTaken && pathConflict?.(normalizedPath));
   let title = t("web.library.confirm.notMeTitle");
-  let description = relayedHasLater
+  let description: ReactNode = relayedHasLater
     ? t("web.library.confirm.notMeDescriptionLater")
     : t("web.library.confirm.notMeDescriptionRestore", {
         version: (version?.n ?? 2) - 1,
@@ -987,7 +1007,15 @@ export function EntryConfirmation({
       ? t("web.library.confirm.askApprovalTitle")
       : t("web.library.confirm.publishTitle");
     description = contributor
-      ? t("web.library.confirm.askApprovalDescription")
+      ? t.rich(
+          creating
+            ? "web.library.confirm.askApprovalNewDescription"
+            : "web.library.confirm.askApprovalDescription",
+          {
+            space: spaceName,
+            value: (chunks) => <bdi>{chunks}</bdi>,
+          },
+        )
       : t("web.library.confirm.publishDescription");
     verb = contributor
       ? t("web.library.confirm.askForApproval")
@@ -997,7 +1025,10 @@ export function EntryConfirmation({
     description = pathTaken
       ? t("web.library.confirm.restorePathTaken")
       : contributor
-        ? t("web.library.confirm.restoreAskDescription")
+        ? t.rich("web.library.confirm.restoreAskDescription", {
+            space: spaceName,
+            value: (chunks) => <bdi>{chunks}</bdi>,
+          })
         : t("web.library.confirm.restoreDescription");
     verb = contributor
       ? t("web.library.confirm.askForApproval")
@@ -1090,6 +1121,7 @@ export function EntryConfirmation({
         <DiffView
           path={target.folder}
           title={target.name}
+          entries={entryLinks}
           header="legend"
           surface="embedded"
           context={base.rule || target.rule ? "full" : "folded"}
@@ -1118,7 +1150,7 @@ export function EntryConfirmation({
       )}
       {!takingBack && contributor && (
         <EntryFold title={t("web.library.confirm.previewAsApproved")}>
-          <MarkdownView markdown={target.body} />
+          <MarkdownView markdown={target.body} entries={entryLinks} />
         </EntryFold>
       )}
       <OutcomeLine outcome={outcome} />
@@ -1156,7 +1188,7 @@ function InlineConfirmation({
   children,
 }: {
   title: string;
-  description: string;
+  description: ReactNode;
   action: ReactNode;
   onClose: () => void;
   children: ReactNode;

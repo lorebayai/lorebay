@@ -42,7 +42,12 @@ import {
   type EntryParts,
 } from "./entry-draft";
 import { knowledgeRootName } from "../review/review-model";
-import type { Entry, KnowledgeFolderOption } from "../library/model";
+import {
+  markdownEntryLinks,
+  type Entry,
+  type KnowledgeFolderOption,
+} from "../library/model";
+import type { MarkdownEntryLink } from "@lorebay/ui/markdown-view";
 import css from "./entry-editor.module.css";
 
 const optionKey = (path: readonly string[]) => `path:${path.join("/")}`;
@@ -128,12 +133,14 @@ function ConflictSection({
   initial,
   draft,
   phone,
+  entryLinks,
   onResolve,
 }: {
   conflict: { latest: EntryParts; who?: string; date: string };
   initial: Draft;
   draft: Draft;
   phone: boolean;
+  entryLinks: Readonly<Record<string, MarkdownEntryLink>>;
   onResolve: (keep: boolean) => void;
 }) {
   const t = useTranslations();
@@ -168,6 +175,7 @@ function ConflictSection({
         <DiffView
           path={draft.folder}
           title={draft.name}
+          entries={entryLinks}
           header="legend"
           surface="embedded"
           className={css.conflictDiff}
@@ -205,6 +213,7 @@ function ConflictSection({
           <DiffView
             path={draft.folder}
             title={draft.name}
+            entries={entryLinks}
             header="legend"
             surface="embedded"
             className={css.conflictDiff}
@@ -416,9 +425,17 @@ export function EntryEditor({
   const linked = entries.flatMap(({ id, name, removed, proposed }) => {
     const href = entryHref(id);
     return href && !removed && !proposed
-      ? [{ slug: id, name, path: folderOf(id), href }]
+      ? [
+          {
+            slug: id,
+            name,
+            path: folderOf(id),
+            href: new URL(href, "https://lorebay.example.com").pathname,
+          },
+        ]
       : [];
   });
+  const markdownLinks = markdownEntryLinks(entries, entryHref, folderOf);
 
   const unfollowable = deadLinks(
     draft.body,
@@ -786,6 +803,7 @@ export function EntryEditor({
           initial={initial}
           draft={draft}
           phone={phone}
+          entryLinks={markdownLinks}
           onResolve={(keep) => {
             setRefusal(undefined);
             onResolveConflict?.(keep);

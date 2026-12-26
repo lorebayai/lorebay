@@ -11,10 +11,14 @@ import {
   type PersonRequestDetail,
   type RequestKnowledgeProposal,
 } from "../api/requests";
-import { readKnowledgeBatch } from "../next/pages/knowledge-batch";
+import {
+  readKnowledgeBatch,
+  withKnowledgeEntryLinks,
+} from "../next/pages/knowledge-batch";
 import { inboxAddress } from "../next/pages/notice-namespace";
 import { isReleased } from "../capabilities";
 import { routePath } from "../routes";
+import { basedRouteHref } from "../shell/route-navigation";
 import { initials } from "../views/people/members/model";
 import type {
   RuleStepUpAsker,
@@ -214,7 +218,7 @@ export async function readRuleStepUp(
       lead: space.role === "owner" || space.role === "admin",
     },
   ];
-  const batch = hasPendingRules
+  const rawBatch = hasPendingRules
     ? await readKnowledgeBatch(
         resolved.namespaceId,
         space,
@@ -222,6 +226,18 @@ export async function readRuleStepUp(
         viewerPersonId,
       )
     : undefined;
+  const batch = await withKnowledgeEntryLinks(
+    { namespace: resolved.namespaceId, space: space.id },
+    basedRouteHref(host.bases.web, "knowledge", {
+      namespace: resolved.namespaceSlug,
+      space: space.slug,
+    }) ??
+      routePath("knowledge", {
+        namespace: resolved.namespaceSlug,
+        space: space.slug,
+      }),
+    rawBatch,
+  );
   const openById = new Map(
     batch?.kind === "knowledge"
       ? batch.proposals
@@ -364,6 +380,9 @@ export async function readRuleStepUp(
     inboxHref: isReleased("inbox", released)
       ? inboxAddress(resolved.namespaceSlug).href
       : undefined,
+    ...(batch?.kind === "knowledge" && batch.entries
+      ? { knowledgeEntries: batch.entries }
+      : {}),
     changes,
     released: [...released],
     navigation: {
