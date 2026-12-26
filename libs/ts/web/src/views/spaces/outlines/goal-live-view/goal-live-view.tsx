@@ -3,6 +3,7 @@
 import { goalAvailability } from "./availability";
 import { useFormats } from "@lorebay/ui/format";
 import { receiptText } from "./receipt-text";
+import { isolateText } from "../task-live-view/model";
 import { outlineWords } from "../outline-words";
 import { useTranslations } from "#translator";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
@@ -97,8 +98,49 @@ export function GoalLiveView(props: GoalLiveViewProps) {
   const focusedCapture = useDecisionCapture();
   const questionActions = useQuestionAcceptance(props.scene.readerId);
   const base = props.webBase ?? frameBase;
-  const { scene, spaceId, goalId, goalKey, navigation, namespace, spaceSlug } =
-    props;
+  const {
+    scene: source,
+    spaceId,
+    goalId,
+    goalKey,
+    navigation,
+    namespace,
+    spaceSlug,
+  } = props;
+  const words = useTranslations();
+  const unavailable = source.unavailableRequests;
+  const unavailableLine = (record: { id: string; line: string }) => {
+    const kind = unavailable?.records[record.id];
+    return unavailable && kind
+      ? words("web.goalOutlines.now.unavailableOutcome", {
+          state: unavailable.state,
+          kind,
+          destination: isolateText(
+            source.availabilityDetails?.destination ?? "",
+          ),
+          agent: isolateText(unavailable.asker ?? ""),
+          work: isolateText(unavailable.latestWork ?? ""),
+        })
+      : record.line;
+  };
+  const scene = unavailable
+    ? {
+        ...source,
+        chapters: source.chapters.map((chapter) => ({
+          ...chapter,
+          things: chapter.things.map((thing) => ({
+            ...thing,
+            line: unavailableLine(thing),
+          })),
+        })),
+        planTasks: source.planTasks?.map((task) => ({
+          ...task,
+          line:
+            unavailableLine({ id: task.id, line: task.line ?? "" }) ||
+            task.line,
+        })),
+      }
+    : source;
   const focusedDecision = props.focusedDecision;
   const focus = focusedDecision?.view;
   const focusedSubject =
@@ -311,7 +353,7 @@ export function GoalLiveView(props: GoalLiveViewProps) {
           scene.decisionScope.spaceId,
           scene.decisionScope.goalId,
           {
-            id: ask.request.id,
+            id: ask.request.recordId ?? ask.request.id,
             version: ask.request.submittedVersion,
             wording: ask.request.question,
             options: ask.request.options,
@@ -325,7 +367,7 @@ export function GoalLiveView(props: GoalLiveViewProps) {
       answer.scope.goalId === scene.decisionScope.goalId &&
       answer.scope.spaceId === scene.decisionScope.spaceId &&
       answer.scope.organizationId === scene.decisionScope.organizationId &&
-      answer.requestId === current.request.id &&
+      answer.requestId === (current.request.recordId ?? current.request.id) &&
       (current.request.kind !== "Question" ||
         matchedQuestion(subjectFor(current), answer.question, answer.optionId))
     );
@@ -621,7 +663,9 @@ export function GoalLiveView(props: GoalLiveViewProps) {
           stopAuthority={writable ? props.stopAuthority : undefined}
           onUndo={(pick) => {
             const current = [...currentRequests.values()].find(
-              (ask) => ask.request.id === pick.subject.requestId,
+              (ask) =>
+                (ask.request.recordId ?? ask.request.id) ===
+                pick.subject.requestId,
             );
             if (
               current &&

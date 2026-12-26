@@ -155,6 +155,7 @@ import type { LinkedHome } from "./home-story";
 import { currentHomeRecords } from "./space-home";
 import {
   changeMemberAnswer,
+  memberAnswerForRequest,
   contentWritable,
   currentSpaceAccess,
   framePerson,
@@ -767,8 +768,10 @@ function answeringTask(session: StorySession, request: Request, name: string) {
 function crewRequest(request: Request, effects?: MemberState) {
   if (request.target.spaceId !== "crew") return;
   const id = request.targetRequestId ?? request.id;
-  return crewRequestRows(effects?.crewRequests).find(
-    (record) => record.id === id && record.target.href === request.target.href,
+  return crewRequestRows(effects?.crewRequests).find((record) =>
+    record.recordId
+      ? request.recordId === record.recordId
+      : record.id === id && record.target.href === request.target.href,
   );
 }
 
@@ -807,7 +810,11 @@ function spaceAssignment(
   return {
     task,
     assigned,
-    assignedId: transfer?.id,
+    assignedId:
+      transfer?.id ??
+      crew?.recipient ??
+      request.assignedToId ??
+      (task?.waiter === assigned ? task.waiterId : undefined),
     assignmentKey,
     localId,
     crew,
@@ -841,7 +848,9 @@ export function spaceRequestAuthority(
   const own =
     request.kind === "Review" && task
       ? reviewPermissions(task, reader).mayReview
-      : assigned === viewer.name;
+      : assignment.assignedId
+        ? assignment.assignedId === access.id
+        : assigned === viewer.name;
   return {
     access,
     reader,
@@ -950,8 +959,9 @@ export function writeSpaceAnswer(
     state,
     inherited,
   );
-  if (!canAct || savedSpaceRequest(session, request)) return refused;
-  const held = heldSpaceRequest(session, request, reader.name);
+  if (!(next ? canAct : reader.writable) || savedSpaceRequest(session, request))
+    return refused;
+  const held = heldSpaceRequest(session, request, access);
   if (next ? !!held : !held) return refused;
   const members = membersOf(session, request.target.spaceId);
   if (request.kind === "Question") {
@@ -986,10 +996,12 @@ export function writeSpaceAnswer(
             due: until,
           }
         : null,
+      undefined,
+      request.recordId,
     );
     if (!recorded) return refused;
     if (!next) return { kind: "undone" };
-    const accepted = members.read()?.answers[id];
+    const accepted = memberAnswerForRequest(members.read(), request);
     if (!accepted) return refused;
     const outcome = answerReceipt(accepted);
     return until !== undefined && pickedOptionId !== undefined
@@ -1011,8 +1023,16 @@ export function writeSpaceAnswer(
     return outcome ? { kind: "settled", outcome } : refused;
   }
   if (request.goalAction !== "confirm") {
-    return session.settleRequest(requestOutcomeKey(request), next)
-      ? { kind: "settled", outcome: next }
+    const outcome = {
+      ...next,
+      reason,
+      actor: reader.name,
+      actorId: access.id,
+      at: Date.now(),
+      channel: "on the web",
+    };
+    return session.settleRequest(requestOutcomeKey(request), outcome)
+      ? { kind: "settled", outcome }
       : refused;
   }
   if (next.verb !== "Confirmed" && next.verb !== "Not yet") return refused;
@@ -1061,6 +1081,10 @@ export function writeSpaceAnswer(
   const outcome = {
     ...next,
     actor: reader.name,
+    actorId: access.id,
+    reason,
+    at: Date.now(),
+    channel: "on the web",
     message: next.message ?? reason,
     confirmation: { revision: version, passes: [...accepted], goal },
   };
@@ -1070,12 +1094,14 @@ export function writeSpaceAnswer(
   return { kind: "settled", outcome };
 }
 
-function requestOutcomeKey(request: Request) {
-  return (
-    (request.target.href ?? request.target.spaceId) +
-    "#request-" +
-    (request.targetRequestId ?? request.id)
-  );
+function requestOutcomeKey(
+  request: Pick<Request, "id" | "target" | "recordId" | "targetRequestId">,
+) {
+  return request.recordId
+    ? `${request.target.spaceId}#record-${request.recordId}`
+    : (request.target.href ?? request.target.spaceId) +
+        "#request-" +
+        (request.targetRequestId ?? request.id);
 }
 
 function currentConfirmationGoal(
@@ -1114,12 +1140,18 @@ function currentConfirmationGoal(
     );
 }
 
-function answerReceipt(answer: MemberAnswer): Outcome {
+function answerReceipt(answer: MemberAnswer): StoryOutcome {
   return {
     verb: "Answered",
     answer: answer.words,
     actor: answer.actorName,
+    actorId: answer.actorId,
+    at: answer.pickedAt,
     channel: answer.channel,
+    optionId: answer.optionId,
+    reason: answer.reason,
+    requestVersion: answer.requestVersion,
+    replacedPick: answer.replacedPick,
     ...(answer.replacedPick &&
       answer.pickedAt !== undefined && {
         message: `Already answered by ${answer.actorName} ${answer.channel} at ${new Date(answer.pickedAt).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}: ${answer.words}`,
@@ -1130,14 +1162,14 @@ function answerReceipt(answer: MemberAnswer): Outcome {
 export function heldSpaceRequest(
   session: StorySession,
   request: Request,
-  reader: string,
+  reader: Pick<SpaceAccess, "id">,
 ) {
-  const answer = membersOf(session, request.target.spaceId).state?.answers[
-    request.targetRequestId ?? request.id
-  ];
+  const answer = memberAnswerForRequest(
+    membersOf(session, request.target.spaceId).state,
+    request,
+  );
   return answer &&
-    answer.targetKey === (request.target.objectKey ?? request.target.href) &&
-    answer.actorName === reader &&
+    answer.actorId === reader.id &&
     answer.due !== undefined &&
     answer.due > Date.now()
     ? {
@@ -1164,7 +1196,11 @@ export function savedSpaceRequest(
         verb: payment.verb,
         answer: request.target.title,
         actor: payment.actor,
+        actorId: payment.actorId,
         message: payment.reason,
+        reason: payment.reason,
+        channel: "on the web",
+        at: Date.parse(payment.at),
       };
     return {
       verb: "Reviewed",
@@ -1190,15 +1226,13 @@ export function savedSpaceRequest(
       answer: request.target.title,
       actor: settled.actor,
       message: settled.reason,
+      reason: settled.reason,
+      at: Date.parse(settled.at),
+      channel: "on the web",
     };
   }
-  const recorded = effects?.answers[request.targetRequestId ?? request.id];
-  if (
-    recorded &&
-    recorded.targetKey === (key ?? request.target.href) &&
-    recorded.due === undefined
-  )
-    return answerReceipt(recorded);
+  const recorded = memberAnswerForRequest(effects, request);
+  if (recorded && recorded.due === undefined) return answerReceipt(recorded);
   const outcome = session.requestOutcome(requestOutcomeKey(request));
   if (outcome) return outcome;
   const effectKey = `${key ?? request.target.href ?? request.target.spaceId}:${request.targetRequestId ?? request.id}`;
@@ -1914,6 +1948,7 @@ const crewOverviewReviews = [
     title: "Partner call script",
     reason: "The script follows the Crew plan sheet.",
     agent: "Harbor",
+    agentId: "harbor",
     sponsor: "Miles Carter",
     group: "review",
     status: "to review",
@@ -1937,6 +1972,7 @@ const crewOverviewReviews = [
     title: "Coupon export",
     reason: "The export lists the coupons to retire.",
     agent: "Quill",
+    agentId: "quill",
     sponsor: "Priya Nair",
     group: "review",
     status: "to review",
@@ -2072,9 +2108,13 @@ function taskOutlineQuestions(
       ? undefined
       : sampleRequestChatHint({
           request,
-          recipient: answerer,
-          reader: answerer,
+          recipientId: assignment.assignedId,
+          readerId: reader.id ?? "",
+          askerId: request.askerId,
           connections,
+          authoringAgents: assignment.task?.agentId
+            ? [assignment.task.agentId]
+            : undefined,
         });
     questions.set(id, {
       id,
@@ -2920,6 +2960,7 @@ function SpaceStoryRouteBody({
   const access = accessInSpace(space) ?? inheritedAccess;
   const writable = mayWrite && contentWritable(access);
   const reader: TaskAuthority = {
+    id: access.id,
     name: viewer.name,
     role: access.role,
     writable,
@@ -3271,7 +3312,16 @@ function SpaceStoryRouteBody({
   const confirmationReceipt =
     projectedGoal?.request &&
     session.requestOutcome(
-      projectedGoal.href + "#request-" + projectedGoal.request.id,
+      requestOutcomeKey({
+        id: projectedGoal.request.id,
+        recordId: projectedGoal.request.recordId,
+        target: {
+          spaceId: projectedGoal.spaceId,
+          section: "goals",
+          title: projectedGoal.title,
+          href: projectedGoal.href,
+        },
+      }),
     );
   const acceptedGoal =
     confirmationReceipt &&
@@ -3397,7 +3447,7 @@ function SpaceStoryRouteBody({
       const held =
         writable &&
         !inboxOutcomes[request.id] &&
-        heldSpaceRequest(session, request, reader.name);
+        heldSpaceRequest(session, request, access);
       return held ? [[request.id, held] as const] : [];
     }),
   );
@@ -3696,13 +3746,16 @@ function SpaceStoryRouteBody({
             const current = spaceAssignment(session, request, reader.name);
             return sampleRequestChatHint({
               request,
-              recipient: current.assigned,
-              reader: reader.name,
+              recipientId: current.assignedId,
+              readerId: (accessInSpace(request.target.spaceId) ?? access).id,
+              askerId: request.askerId,
               connections: spaceRequestConnections(
                 session,
                 request.target.spaceId,
               ),
-              authoringAgents: current.task ? [current.task.agent] : [],
+              authoringAgents: current.task?.agentId
+                ? [current.task.agentId]
+                : undefined,
             });
           },
           spaceId: inboxSpace ?? undefined,
@@ -4102,9 +4155,7 @@ function SpaceStoryRouteBody({
           linked={{
             reader: viewer.name,
             readerId: access.id,
-            pursuingAgentId:
-              goal?.agent &&
-              world.agents.find(({ name }) => name === goal.agent?.name)?.id,
+            pursuingAgentId: goal?.agent?.id,
             connectionsFor: (request) =>
               inboxCanDecide(request)
                 ? spaceRequestConnections(session, request.target.spaceId)
@@ -4129,16 +4180,8 @@ function SpaceStoryRouteBody({
             },
             read: (request) => {
               const outcome = savedSpaceRequest(session, request);
-              if (!outcome)
-                return heldSpaceRequest(session, request, reader.name);
-              const answer = memberEffects?.answers[request.id];
-              return {
-                outcome,
-                at:
-                  answer?.targetKey === request.target.objectKey
-                    ? answer?.pickedAt
-                    : undefined,
-              };
+              if (!outcome) return heldSpaceRequest(session, request, access);
+              return { outcome };
             },
             decide: (request, decision) => {
               if (decision) {
@@ -4321,8 +4364,7 @@ function SpaceStoryRouteBody({
               Object.entries(memberEffects?.answers ?? {}).filter(
                 ([, answer]) =>
                   answer?.targetKey === taskLive.key &&
-                  (answer.due === undefined ||
-                    answer.actorName === reader.name),
+                  (answer.due === undefined || answer.actorId === access.id),
               ),
             ),
             onPick: (id, text, optionId) => {

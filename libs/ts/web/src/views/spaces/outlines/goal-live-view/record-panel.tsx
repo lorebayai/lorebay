@@ -31,6 +31,11 @@ import {
 import css from "./panel-content.module.css";
 import type { PanelSelection, LiveView, Suggestion } from "./view-model";
 
+function suggestionError(text: string) {
+  if (!text.trim()) return "empty";
+  if (Array.from(text).length > 2_000) return "too-long";
+}
+
 export function CheckRows({
   view,
   open,
@@ -149,7 +154,8 @@ export function SuggestionEditor({
     { kind: "suggest" } | { kind: "correct"; key: string } | null
   >(view.initialSuggestion ? { kind: "suggest" } : null);
   const [text, setText] = useState("");
-  const [rejected, setRejected] = useState<"empty" | "too-long">();
+  const [validated, setValidated] = useState(false);
+  const rejected = validated ? suggestionError(text) : undefined;
   const refusal = useId();
   const composer = useRef<HTMLTextAreaElement>(null);
   const suggestion = view.suggestion?.about === id ? view.suggestion : null;
@@ -186,7 +192,7 @@ export function SuggestionEditor({
   function closeEditor() {
     setWriting(null);
     setText("");
-    setRejected(undefined);
+    setValidated(false);
   }
 
   if (
@@ -219,6 +225,7 @@ export function SuggestionEditor({
             </div>
           ) : (
             <ReceiptRow
+              data-testid="goal-suggestion-receipt"
               author={{
                 kind: "person",
                 name: author.name,
@@ -293,12 +300,13 @@ export function SuggestionEditor({
             noValidate
             onSubmit={(event) => {
               event.preventDefault();
-              const words = text.trim();
-              if (!words || Array.from(text).length > 2_000) {
-                setRejected(words ? "too-long" : "empty");
+              const error = suggestionError(text);
+              if (error) {
+                setValidated(true);
                 composer.current?.focus();
                 return;
               }
+              const words = text.trim();
               if (writing.kind === "correct") {
                 if (canCorrect && writing.key === key)
                   view.send(id, words, revision, "correction");
@@ -325,14 +333,7 @@ export function SuggestionEditor({
                 aria-describedby={rejected ? refusal : undefined}
                 value={text}
                 onChange={(event) => {
-                  const next = event.target.value;
-                  setText(next);
-                  if (
-                    rejected &&
-                    next.trim() &&
-                    Array.from(next).length <= 2_000
-                  )
-                    setRejected(undefined);
+                  setText(event.target.value);
                 }}
               />
             </label>

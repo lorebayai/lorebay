@@ -25,6 +25,7 @@ function StepRow({ step, open }: { step: Step; open: PanelSelection }) {
   return (
     <Row
       title={step.title}
+      recordId={step.id}
       line={step.line}
       mark={
         step.needs ? <Mark name={step.needs} /> : <StationGlyph kind="plan" />
@@ -58,6 +59,7 @@ function PlanTaskRow({
   return (
     <Row
       title={task.title}
+      recordId={task.id}
       line={task.line ?? taskStates[task.state](t)}
       onClick={
         destination
@@ -101,7 +103,7 @@ export function PlanRecords({
     );
 
   return (
-    <div className={css.records}>
+    <div className={css.records} data-testid="goal-plan-records">
       {scene.plan && (
         <section className={css.group}>
           <h3>

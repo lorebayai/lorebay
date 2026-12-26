@@ -75,7 +75,10 @@ export type ResultEvidence = {
 export type Request = {
   id: string;
   targetRequestId?: string;
+  /** Stable record identity when the request ID is a route key. */
+  recordId?: string;
   assignedTo?: string;
+  assignedToId?: string;
   askerSponsor?: string;
   submittedVersion?: number;
   kind: RequestKind;

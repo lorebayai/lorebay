@@ -63,6 +63,7 @@ export function GoalChapterMenu({
         <>
           <PhoneSheetAction
             icon={FileText}
+            data-testid="outline-all-records"
             onClick={() => {
               open({ kind: "chapter", id: chapter.id }, getOrigin());
             }}
@@ -72,6 +73,7 @@ export function GoalChapterMenu({
           {view.scene.plan && (
             <PhoneSheetAction
               icon={ListChecks}
+              data-testid="outline-open-plan"
               onClick={() => {
                 open({ kind: "plan" }, getOrigin());
               }}
@@ -82,6 +84,7 @@ export function GoalChapterMenu({
           {before && (
             <PhoneSheetAction
               icon={ChevronLeft}
+              data-testid="outline-previous-chapter"
               onClick={() => {
                 open({ kind: "chapter", id: before.id }, getOrigin());
               }}
@@ -102,6 +105,7 @@ export function GoalChapterMenu({
           {chapter.notes > 0 && (
             <PhoneSheetAction
               icon={StickyNote}
+              data-testid="outline-chapter-notes"
               onClick={() => {
                 open({ kind: "notes", id: chapter.id }, getOrigin());
               }}
@@ -193,6 +197,7 @@ export function GoalThingMenu({
             {isTask && thing.href && (
               <PhoneSheetAction
                 icon={ExternalLink}
+                data-testid="outline-open-task"
                 onClick={() => {
                   if (thing.href) view.navigate(thing.href);
                 }}
@@ -223,6 +228,7 @@ export function GoalThingMenu({
             {isTask && view.canSuggest && (
               <PhoneSheetAction
                 icon={MessageSquarePlus}
+                data-testid="outline-suggest-task"
                 onClick={() => {
                   onSuggest(
                     { kind: "task", id: thing.id },

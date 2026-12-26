@@ -12,7 +12,7 @@ const reader = world.me.name;
 type FixtureGoal = Omit<
   GoalListGoal,
   "href" | "agent" | "spaceId" | "ownerId"
-> & { agent?: string };
+> & { agent?: string; agentId?: string };
 export const notInForceGoal = {
   id: "G-7",
   key: "G-7",
@@ -51,6 +51,7 @@ function goalRecord(key: "G-1" | "G-4" | "G-5"): FixtureGoal {
         : "Speakers confirmed · Nov 12",
     owner: record.owner,
     agent: record.agent,
+    agentId: record.agentId,
     due: record.due,
     spend: record.budget?.used,
     budget: record.budget?.cap,
@@ -371,7 +372,7 @@ function worldGoal(source: (typeof world.goals)[number]): FixtureGoal {
     achieved: undefined,
   } as const;
   return {
-    id: source.key,
+    id: source.id,
     key: source.key,
     title: source.name,
     reason: ("reason" in source ? source.reason : undefined) ?? source.name,
@@ -380,6 +381,7 @@ function worldGoal(source: (typeof world.goals)[number]): FixtureGoal {
     finishedOn: "achievedOn" in source ? source.achievedOn : undefined,
     owner: source.owner,
     agent: source.agent,
+    agentId: source.agentId,
     due: source.due,
     spend: source.budget?.used,
     budget: source.budget?.cap,
@@ -503,7 +505,9 @@ function projectGoalFixture(
   spaceId: string,
   currentReader: string,
 ): GoalListGoal {
-  const worker = goal.agent && agent(goal.agent);
+  const worker = goal.agentId
+    ? world.agents.find(({ id }) => id === goal.agentId)
+    : goal.agent && agent(goal.agent);
   return {
     ...goal,
     reason:
@@ -525,7 +529,9 @@ function projectGoalFixture(
       mayDecide:
         canWrite && (!check.decider || check.decider === currentReader),
     })),
-    agent: worker ? { ...worker, sponsor: worker.sponsor } : undefined,
+    agent: worker
+      ? { ...worker, id: goal.agentId, sponsor: worker.sponsor }
+      : undefined,
     mayCheck: canWrite,
     prompt: canWrite ? goal.prompt : undefined,
     request: goal.request && {

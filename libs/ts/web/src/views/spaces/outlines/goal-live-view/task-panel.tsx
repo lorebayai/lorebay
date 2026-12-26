@@ -61,6 +61,7 @@ export function TaskLinks({
       <Button
         size="page-action"
         render={thing.href ? <a href={thing.href} /> : undefined}
+        data-testid="goal-record-open-task"
         disabled={!thing.href}
         onClick={(event) => {
           if (thing.href) followRouteLink(event, thing.href, view.navigate);

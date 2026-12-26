@@ -6,6 +6,7 @@ import {
   declineResult,
 } from "../../requests/waiting-on-you/decision-reason";
 import type { InboxOperation } from "../../../../api/requests";
+import type { Request } from "../../requests/request";
 import type { Answer } from "./view-model";
 
 const operations: Partial<Record<InboxOperation, string>> = {
@@ -33,6 +34,19 @@ const codes: Readonly<Record<string, string>> = {
   Confirmed: "confirmed",
   "Not yet": "notYet",
 };
+
+export function paymentDetails(request: Request) {
+  const { amount, payee } = request;
+  return amount || payee ? { amount, payee } : undefined;
+}
+
+export function paymentValues(payment: NonNullable<Answer["payment"]>) {
+  return {
+    detail: payment.amount ? (payment.payee ? "both" : "amount") : "payee",
+    amount: isolateText(payment.amount ?? ""),
+    payee: isolateText(payment.payee ?? ""),
+  };
+}
 
 function receiptValue(t: Translate, answer: Answer) {
   const choice = answer.details?.reasonChoice;
@@ -72,6 +86,11 @@ export function receiptText(t: Translate, formats: Formats, answer: Answer) {
     (answer.operation && operations[answer.operation]) ??
     codes[answer.verb] ??
     "other";
+  if (code === "approved" && answer.payment)
+    return t(
+      "web.goalOutlines.request.approvedPayment",
+      paymentValues(answer.payment),
+    );
   const value = receiptValue(t, answer);
   return t("web.goalOutlines.request.receiptText", {
     code,
@@ -90,5 +109,5 @@ export function receiptChannel(t: Translate, answer: Answer) {
 }
 
 export function receiptTime(formats: Formats, answer: Answer) {
-  return formats.time(answer.at);
+  return answer.at === undefined ? "" : formats.time(answer.at);
 }

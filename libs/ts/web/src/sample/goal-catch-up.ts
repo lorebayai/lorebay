@@ -7,11 +7,11 @@ import type { GoalLiveViewProps } from "../views/spaces/outlines/goal-live-view/
 function chapterChanges(
   chapter: ScopedChapter,
   seen: ScopedChapter | undefined,
-  reader: string,
+  readerId: string,
 ) {
   const events = (chapter.events ?? []).filter(
     (event) =>
-      event.who !== reader &&
+      event.authorId !== readerId &&
       !seen?.events?.some(
         ({ kind, key, revision }) =>
           kind === event.kind &&
@@ -21,7 +21,7 @@ function chapterChanges(
   );
   const things = chapter.things.filter(
     (thing) =>
-      thing.who !== reader &&
+      thing.authorId !== readerId &&
       !seen?.things.some(
         ({ id, kind, revision }) =>
           id === thing.id && kind === thing.kind && revision === thing.revision,
@@ -81,7 +81,11 @@ export function goalCatchUp(
   );
   const requestTargets = new Set(newRequests.flatMap(({ about }) => about));
   const changed = scene.chapters.flatMap((chapter) => {
-    const changes = chapterChanges(chapter, byId.get(chapter.id), scene.reader);
+    const changes = chapterChanges(
+      chapter,
+      byId.get(chapter.id),
+      scene.readerId,
+    );
     return changes.updates.length ||
       changes.plan ||
       changes.checks ||

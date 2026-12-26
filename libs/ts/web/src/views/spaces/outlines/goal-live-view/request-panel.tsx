@@ -1,7 +1,13 @@
 "use client";
 
 import { confirmationWords } from "./confirmation-words";
-import { receiptChannel, receiptText, receiptTime } from "./receipt-text";
+import {
+  paymentDetails,
+  paymentValues,
+  receiptChannel,
+  receiptText,
+  receiptTime,
+} from "./receipt-text";
 import { useFormats } from "@lorebay/ui/format";
 import { outlineWords } from "../outline-words";
 import { isolateText } from "../task-live-view/model";
@@ -222,20 +228,32 @@ function AnswerReceipt({ view, ask }: { view: LiveView; ask: Ask }) {
   if (!receipt) return null;
   const progress =
     view.receipt?.ask === ask.id ? view.receipt.stage : "addressed";
-  const addressedHref = allowedRouteHref(
-    view.webBase,
-    view.navigation,
-    receipt.addressedHref,
-    undefined,
-    { spaceId: view.scene.spaceId },
-  );
+  const recordId = receipt.addressedRecordId;
+  const chapter =
+    recordId &&
+    view.scene.chapters.find(({ things }) =>
+      things.some(({ id }) => id === recordId),
+    );
+  const addressedHref =
+    chapter && recordId
+      ? allowedRouteHref(
+          view.webBase,
+          view.navigation,
+          view.scene.liveHref +
+            `?at=${encodeURIComponent(chapter.id)}#${encodeURIComponent(recordId)}`,
+          undefined,
+          { spaceId: view.scene.spaceId },
+        )
+      : undefined;
+  const time = receiptTime(formats, receipt);
   return (
     <div className={css.receipt} role="status" ref={result} tabIndex={-1}>
       <strong>{receiptText(t, formats, receipt)}</strong>
       <PersonLine name={receipt.actor}>
         {t("web.goalOutlines.request.channelTime", {
           channel: receiptChannel(t, receipt),
-          time: receiptTime(formats, receipt),
+          time,
+          timed: time ? "yes" : "no",
         })}
       </PersonLine>
       <ol
@@ -251,26 +269,22 @@ function AnswerReceipt({ view, ask }: { view: LiveView; ask: Ask }) {
             })}
           </li>
         )}
-        {!ask.request.person &&
-          progress === "addressed" &&
-          receipt.addressedHref && (
-            <li>
-              {t.rich("web.goalOutlines.request.addressed", {
-                link: () => (
-                  <Link
-                    href={addressedHref}
-                    render={addressedHref ? undefined : <span />}
-                    onClick={(event) => {
-                      if (addressedHref)
-                        followRouteLink(event, addressedHref, view.navigate);
-                    }}
-                  >
-                    {receipt.addressed}
-                  </Link>
-                ),
-              })}
-            </li>
-          )}
+        {!ask.request.person && progress === "addressed" && addressedHref && (
+          <li>
+            {t.rich("web.goalOutlines.request.addressed", {
+              link: () => (
+                <Link
+                  href={addressedHref}
+                  onClick={(event) => {
+                    followRouteLink(event, addressedHref, view.navigate);
+                  }}
+                >
+                  {receipt.addressed}
+                </Link>
+              ),
+            })}
+          </li>
+        )}
       </ol>
     </div>
   );
@@ -310,6 +324,7 @@ function HeldAnswer({
       </p>
       <Button
         ref={undo}
+        data-testid="goal-answer-undo"
         size="page-action"
         onClick={() => {
           onUndo({ subject, optionId });
@@ -435,7 +450,7 @@ export function RequestPanel({
       view.scene.decisionScope.spaceId,
       view.scene.decisionScope.goalId,
       {
-        id: request.id,
+        id: request.recordId ?? request.id,
         version: request.submittedVersion,
         wording: request.question,
         options: request.options,
@@ -492,7 +507,7 @@ export function RequestPanel({
     );
   const handoff = !!request.stepUpHref && view.canStepUp(ask.id);
   const decisionKey = viewStateKey(
-    ask.id,
+    request.recordId ?? request.id,
     request.kind,
     request.submittedVersion,
     info?.revision,
@@ -601,6 +616,8 @@ export function RequestPanel({
     </>
   );
 
+  const payment =
+    request.kind === "Approval" ? paymentDetails(request) : undefined;
   const decision = (
     <DecisionActions
       key={decisionKey}
@@ -612,6 +629,37 @@ export function RequestPanel({
         confirmation ? confirmationWords(t, ask.who) : undefined
       }
       handoffLabel={outlineWords.continueToApproval(t)}
+      paymentWords={
+        request.kind === "Approval"
+          ? {
+              approve: payment
+                ? t(
+                    "web.goalOutlines.request.approvePayment",
+                    paymentValues(payment),
+                  )
+                : t("web.goalOutlines.request.approve"),
+              decline: t("web.goalOutlines.request.decline"),
+              reason: {
+                label: t("web.goalOutlines.request.declineReason"),
+                variant: "optional",
+                options: [],
+                placeholder: t("web.goalOutlines.request.goesBackTo", {
+                  agent: isolateText(request.asker),
+                }),
+                submit: t("web.goalOutlines.request.submitDecline", {
+                  kind: request.amount ? "payment" : "approval",
+                }),
+                cancelLabel: t("web.goalOutlines.record.cancel"),
+              },
+            }
+          : undefined
+      }
+      provideWords={{
+        field: t("web.goalOutlines.request.textOrLink"),
+        send: t("web.goalOutlines.request.sendTo", {
+          agent: isolateText(request.asker),
+        }),
+      }}
       stacked={!compactFoot || Boolean(request.stepUpHref)}
       onConfirmGoal={() => {
         if (!canConfirm || !revision || attempted.current === decisionKey)
@@ -626,7 +674,15 @@ export function RequestPanel({
         });
       }}
       decide={(verb, answer, _pointer, details) => {
-        view.decide(ask, { verb, answer, reason: details?.reason });
+        view.decide(ask, {
+          verb,
+          answer,
+          reason: details?.reason,
+          details:
+            confirmation && revision !== undefined
+              ? { ...details, version: revision }
+              : details,
+        });
       }}
     />
   );
@@ -743,6 +799,7 @@ export function RequestPanel({
         phone={view.phone}
         navigation={view.navigation}
         presentation="record"
+        handoffLabel={outlineWords.continueToApproval(t)}
         decide={() => {}}
       />
     )
@@ -765,6 +822,7 @@ export function RequestPanel({
             answer: reason,
             reason,
             operation: "not_yet_goal",
+            details: revision === undefined ? undefined : { version: revision },
           });
       }}
       cancel={() => {

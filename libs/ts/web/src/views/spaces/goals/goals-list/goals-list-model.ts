@@ -28,6 +28,8 @@ export interface GoalListRequest {
   spaceId: string;
   goalKey: string;
   id: string;
+  recordId?: string;
+  askerId?: string;
   kind: "approval" | "proposal" | "change" | "confirm" | "blocked" | "offer";
   asker: string;
   decider: string;
@@ -75,6 +77,7 @@ export interface GoalListGoal {
   spend?: number;
   budget?: number;
   agent?: {
+    id?: string;
     name: string;
     harness?: string;
     tint?: 1 | 2 | 3;

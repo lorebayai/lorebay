@@ -47,7 +47,8 @@ export function StoryTask({
   const actor = useActor(other?.waitsOn ?? "");
   const approver =
     other?.waitsOn && !view.receiptFor(other.id) ? actor : undefined;
-  const outcome = !detail && view.scene.requestNotice ? thing.line : undefined;
+  const outcome =
+    !detail && view.scene.unavailableRequests ? thing.line : undefined;
   const linked = view.askFor(thing.id);
   const requestId = linked?.id ?? thing.requestId;
   const held = view.heldFor(requestId);
@@ -139,7 +140,7 @@ export function NowCard({
       (isWaiting(thing) &&
         !ask &&
         thing.kind !== "waiting" &&
-        !view.scene.requestNotice)
+        !view.scene.unavailableRequests)
     ) {
       answered.push(thing);
       continue;
@@ -149,7 +150,11 @@ export function NowCard({
       continue;
     }
     const other = Boolean(otherAsk && !ownAsk);
-    const id = view.scene.requestNotice ? "notice" : other ? "other" : "you";
+    const id = view.scene.unavailableRequests
+      ? "notice"
+      : other
+        ? "other"
+        : "you";
     const group = ownerGroups.get(id);
     if (group) group.push(thing);
     else ownerGroups.set(id, [thing]);
@@ -167,7 +172,11 @@ export function NowCard({
     />
   );
   const titles = {
-    notice: view.scene.requestNotice ?? "",
+    notice: view.scene.unavailableRequests
+      ? t("web.goalOutlines.now.unavailableRequests", {
+          state: view.scene.unavailableRequests.state,
+        })
+      : "",
     other: t("web.goalOutlines.now.waitingOnOther"),
     you: outlineWords.waitingOnYou(t),
   };
@@ -187,7 +196,7 @@ export function NowCard({
   if (working.length)
     groups.push({
       id: "working",
-      title: view.scene.requestNotice
+      title: view.scene.unavailableRequests
         ? t("web.goalOutlines.now.lastWork")
         : t("web.goalOutlines.now.underWay"),
       rows: working.map(row),

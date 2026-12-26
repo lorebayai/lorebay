@@ -15,6 +15,7 @@ import type { GoalListGoal } from "../views/spaces/goals/goals-list/goals-list-m
 import { statusWord } from "../views/spaces/tasks/tasks-list/task-appearance";
 import { agent, member, person } from "@lorebay/ui/story-data";
 import { useCallback, useRef, useState } from "react";
+import { requests } from "./inbox";
 import type { CrewRequestState } from "./crew-request-session";
 import { assignmentWords, type RequestAssignment } from "./request-assignment";
 import {
@@ -49,11 +50,72 @@ export type SpaceAccess = {
 
 export type MemberAnswer = AnswerRecord & {
   targetKey: string;
+  requestRecordId?: string;
   actorId: string;
   actorName: string;
   pickedAt?: number;
   replacedPick?: boolean;
 };
+
+function fixtureRequestId(spaceId: string, key: string, id: string) {
+  const request: Request | undefined = requests.find(
+    (item) =>
+      item.id === id &&
+      item.target.spaceId === spaceId &&
+      ("objectKey" in item.target
+        ? item.target.objectKey
+        : item.target.href) === key,
+  );
+  return request?.recordId;
+}
+
+function memberAnswerKey(
+  answers: MemberState["answers"] | undefined,
+  id: string,
+  key: string,
+  recordId: string | undefined,
+  spaceId: string,
+) {
+  if (!recordId) return id;
+  const previous = Object.entries(answers ?? {}).find(
+    ([, answer]) =>
+      answer?.spaceId === spaceId && answer.requestRecordId === recordId,
+  );
+  if (previous) return previous[0];
+  const old = answers?.[id];
+  return !old ||
+    (!old.requestRecordId &&
+      old.spaceId === spaceId &&
+      old.targetKey === key &&
+      fixtureRequestId(spaceId, key, id) === recordId)
+    ? id
+    : recordId;
+}
+
+export function memberAnswerForRequest(
+  state: MemberState | undefined,
+  request: Request,
+) {
+  const key = request.target.objectKey ?? request.target.href;
+  if (!key) return;
+  const id = request.targetRequestId ?? request.id;
+  const answer =
+    state?.answers[
+      memberAnswerKey(
+        state.answers,
+        id,
+        key,
+        request.recordId,
+        request.target.spaceId,
+      )
+    ];
+  if (
+    answer &&
+    ((answer.requestRecordId === request.recordId && request.recordId) ||
+      answer.targetKey === key)
+  )
+    return answer;
+}
 
 function mayRecordAnswer(
   state: MemberState,
@@ -882,37 +944,57 @@ export function changeMemberAnswer(
   access: SpaceAccess,
   answer: AnswerRecord | null,
   initial?: MemberState,
+  recordId?: string,
 ) {
   if (
     !contentWritable(access) ||
     (answer && (answer.id !== requestId || !answer.words.trim()))
   )
     return false;
+  const key =
+    "key" in target
+      ? target.key
+      : (target.target.objectKey ?? target.target.href);
+  if (!key) return false;
+  const spaceId = "key" in target ? target.spaceId : target.target.spaceId;
+  const requestRecordId =
+    recordId ??
+    ("key" in target
+      ? fixtureRequestId(spaceId, key, requestId)
+      : target.recordId);
   const at = Date.now();
-  const undoing = (session.read() ?? initial)?.answers[requestId];
+  const priorAnswers = (session.read() ?? initial)?.answers;
+  const undoing =
+    priorAnswers?.[
+      memberAnswerKey(priorAnswers, requestId, key, requestRecordId, spaceId)
+    ];
   const changed = session.update((prior) => {
     const current =
       prior ?? initial ?? initialMemberState("menu-members", access);
     const reader = current.rows.find(
       ({ id, left }) => id === access.id && !left,
     );
-    const key =
-      "key" in target
-        ? target.key
-        : (target.target.objectKey ?? target.target.href);
-    if (!key || !reader || !mayRecordAnswer(current, key, requestId, reader.id))
+    if (!reader || !mayRecordAnswer(current, key, requestId, reader.id))
       return prior;
     if ("key" in target) {
       const request = pendingTaskRequests(
         taskAfterMemberChange(target, current),
       ).find(({ id }) => id === requestId);
-      if (request?.answerer !== reader.name) return prior;
+      if (!request || (answer && request.answerer !== reader.name))
+        return prior;
     } else if (target.id !== requestId || target.kind !== "Question")
       return prior;
-    const previous = current.answers[requestId];
+    const storeAt = memberAnswerKey(
+      current.answers,
+      requestId,
+      key,
+      requestRecordId,
+      spaceId,
+    );
+    const previous = current.answers[storeAt];
     if (
       previous &&
-      (previous.targetKey !== key ||
+      ((!requestRecordId && previous.targetKey !== key) ||
         previous.due === undefined ||
         previous.due <= at)
     )
@@ -927,10 +1009,11 @@ export function changeMemberAnswer(
       ...current,
       answers: {
         ...current.answers,
-        [requestId]: answer
+        [storeAt]: answer
           ? {
               ...answer,
               targetKey: key,
+              requestRecordId,
               actorId: reader.id,
               actorName: reader.name,
               pickedAt: at,
@@ -941,16 +1024,24 @@ export function changeMemberAnswer(
     };
   });
   if (changed && answer?.due !== undefined) {
-    const accepted = session.read()?.answers[requestId];
+    const after = session.read()?.answers;
+    const storeAt = memberAnswerKey(
+      after,
+      requestId,
+      key,
+      requestRecordId,
+      spaceId,
+    );
+    const accepted = after?.[storeAt];
     window.setTimeout(
       () => {
         session.update((current) =>
-          current && accepted && current.answers[requestId] === accepted
+          current && accepted && current.answers[storeAt] === accepted
             ? {
                 ...current,
                 answers: {
                   ...current.answers,
-                  [requestId]: { ...accepted, due: undefined },
+                  [storeAt]: { ...accepted, due: undefined },
                 },
               }
             : current,

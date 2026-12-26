@@ -17,6 +17,7 @@ export function confirmationWords(
         agent: isolateText(agent),
       }),
       submit: t("web.goalOutlines.request.keepOpen"),
+      cancelLabel: t("web.goalOutlines.record.cancel"),
     },
   };
 }

@@ -36,6 +36,12 @@ import { partnerSpace, useStoryAccount } from "./story-account";
 import { useStoryPins } from "./story-pin-controls";
 
 export type StoryOutcome = Outcome & {
+  actorId?: string;
+  at?: number;
+  reason?: string;
+  optionId?: string;
+  requestVersion?: number;
+  replacedPick?: boolean;
   confirmation?: {
     revision: number;
     passes: readonly string[];

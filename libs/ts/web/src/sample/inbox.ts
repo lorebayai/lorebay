@@ -130,6 +130,8 @@ export function goalTarget(item: typeof goal) {
 export const requests = [
   {
     id: "R-31",
+    askerId: "quill",
+    assignedToId: "elena",
     kind: "Question",
     asker: "Quill",
     age: "25 min",
@@ -146,6 +148,9 @@ export const requests = [
   },
   {
     id: "R-32",
+    recordId: "request-demo-launch-send-date",
+    askerId: "harbor",
+    assignedToId: "elena",
     kind: "Question",
     asker: launch.agent,
     age: launch.age,
@@ -159,6 +164,9 @@ export const requests = [
   },
   {
     id: "R-33",
+    recordId: "request-demo-print-order",
+    askerId: "tide",
+    assignedToId: "elena",
     kind: "Approval",
     asker: "Tide",
     age: "2 h",
@@ -173,6 +181,8 @@ export const requests = [
   },
   {
     id: "R-34",
+    askerId: "quill",
+    assignedToId: "elena",
     kind: "Review",
     asker: "Quill",
     age: "3 h",
@@ -213,6 +223,9 @@ export const requests = [
   },
   {
     id: "R-35",
+    recordId: "request-demo-faq-review",
+    askerId: "harbor",
+    assignedToId: "elena",
     kind: "Review",
     submittedVersion: 2,
     asker: "Harbor",
@@ -230,6 +243,8 @@ export const requests = [
   },
   {
     id: "R-36",
+    askerId: "scout",
+    assignedToId: "miles",
     kind: "Question",
     asker: "Scout",
     age: "2 d",
@@ -455,6 +470,8 @@ const storyGoalEvidence = {
 
 export const storyGoalConfirmation = {
   id: "R-41",
+  recordId: "request-demo-research-achievement",
+  askerId: "tide",
   spaceId: storyGoal.space,
   goalKey: storyGoal.key,
   kind: "confirm",
@@ -485,6 +502,9 @@ const goalRequests: readonly Request[] = [
   {
     ...requests[5],
     id: storyGoalConfirmation.id,
+    recordId: storyGoalConfirmation.recordId,
+    askerId: storyGoalConfirmation.askerId,
+    assignedToId: "elena",
     kind: "Goal decision",
     asker: storyGoalConfirmation.asker,
     assignedTo: storyGoalConfirmation.decider,

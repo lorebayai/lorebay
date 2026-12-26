@@ -1,3 +1,4 @@
+import { storyTranslator } from "../../../../../.storybook/translator";
 import { useState } from "react";
 import { Button } from "@lorebay/ui/button";
 import { sampleStoryWebBase } from "../../../../sample/sample-destination";
@@ -14,7 +15,7 @@ import { useSpaceStorySession } from "../../../../sample/story-session";
 import { world } from "@lorebay/ui/story-data";
 import { basedRouteHref } from "../../../../shell/route-navigation";
 import { trackClipboardRefusal } from "../../../../sample/story-clipboard";
-import { expect, userEvent, within } from "storybook/test";
+import { expect, userEvent, waitFor, within } from "storybook/test";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { GoalLiveStory } from "../../../../sample/goal-live-story";
 
@@ -906,11 +907,13 @@ export const GoalLiveLinkCopyRefused: Story = {
 export const ConfirmClaimedPass: Story = {
   name: "Confirm the current goal revision with its claimed pass",
   args: { state: "claimed-focused" },
-  async play({ canvasElement }) {
+  async play({ canvasElement, globals }) {
     const page = within(canvasElement.ownerDocument.body);
-    const confirm = await page.findByRole("button", {
-      name: "Confirm achieved",
-    });
+    const t = storyTranslator(globals);
+    const confirm = await page.findByTestId("goal-confirm-achieved");
+    await expect(confirm).toHaveAccessibleName(
+      t("web.goalOutlines.request.confirmAchieved"),
+    );
     await expect(confirm).toBeDisabled();
     await expect(
       page.getByText("Launch asset checklist · Harbor"),
@@ -990,13 +993,26 @@ export const GoalLiveWithoutGoalLinkCopyRefused: Story = {
 export const UndoSendDateAnswer: Story = {
   name: "Undo a held send-date answer",
   args: { state: "question" },
-  async play({ canvasElement }) {
+  async play({ canvasElement, globals }) {
     const page = within(canvasElement.ownerDocument.body);
-    await userEvent.click(await page.findByRole("button", { name: /Dec 12/u }));
-    await userEvent.click(await page.findByRole("button", { name: "Undo" }));
-    await expect(
-      await page.findByRole("button", { name: /Dec 12/u }),
-    ).toBeVisible();
+    const option = () =>
+      waitFor(() =>
+        requiredFixture(
+          canvasElement.ownerDocument.querySelector<HTMLElement>(
+            '[data-answer-option="2"]',
+          ),
+          "send-date option",
+        ),
+      );
+    const dec12 = await option();
+    await expect(dec12).toHaveTextContent("Dec 12");
+    await userEvent.click(dec12);
+    const undo = await page.findByTestId("goal-answer-undo");
+    await expect(undo).toHaveAccessibleName(
+      storyTranslator(globals)("web.outlines.task.undo"),
+    );
+    await userEvent.click(undo);
+    await expect(await option()).toBeVisible();
   },
 };
 
@@ -1004,10 +1020,19 @@ export const StaleLiveSelectionPhone: Story = {
   name: "Goal live view recovers from an unavailable selection on a phone",
   args: { state: "after", phone: true, addressedRecord: "removed-record" },
   globals: { viewport: { value: "phone", isRotated: false } },
-  async play({ canvasElement }) {
+  async play({ canvasElement, globals }) {
     const page = within(canvasElement.ownerDocument.body);
     await expect(page.queryByRole("dialog")).not.toBeInTheDocument();
-    await userEvent.click(await page.findByRole("button", { name: "Review" }));
+    const review = await waitFor(() =>
+      requiredFixture(
+        canvasElement.querySelector<HTMLElement>("[data-live-request-action]"),
+        "request action",
+      ),
+    );
+    await expect(review).toHaveAccessibleName(
+      storyTranslator(globals)("web.outlines.bar.review"),
+    );
+    await userEvent.click(review);
     const panel = await page.findByRole("dialog");
     await expect(panel).toHaveTextContent("Tidewater Print");
   },
@@ -1025,7 +1050,7 @@ export const ViewerCannotDecide: Story = {
       page.queryByRole("button", { name: /Dec 12/u }),
     ).not.toBeInTheDocument();
     await expect(
-      page.queryByRole("button", { name: "Confirm achieved" }),
+      page.queryByTestId("goal-confirm-achieved"),
     ).not.toBeInTheDocument();
   },
 };
@@ -1043,7 +1068,7 @@ export const DifferentFocusRequestRefused: Story = {
       await page.findByRole("heading", { name: "Crew launch" }),
     ).toBeVisible();
     await expect(
-      page.queryByRole("button", { name: "Confirm achieved" }),
+      page.queryByTestId("goal-confirm-achieved"),
     ).not.toBeInTheDocument();
     await expect(
       page.queryByRole("checkbox", { name: "Pass this check" }),

@@ -46,6 +46,7 @@ export type Task = {
   title: string;
   reason: string;
   agent: string;
+  agentId?: string;
   sponsor: string;
   group: TaskGroup;
   status: TaskStatus;

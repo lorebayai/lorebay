@@ -75,10 +75,11 @@ export interface Decision {
   details?: DecisionDetails;
 }
 
-export type ScopedThing = Thing & { spaceId: string };
+export type ScopedThing = Thing & { spaceId: string; authorId?: string };
 export type GoalHealth = "onTrack" | "offTrack";
 
 export type GoalChapterEvent = ChapterEvent & {
+  authorId?: string;
   detail?: { lead: string; excerpt: string } | { repeatsHeadline: true };
   health?: GoalHealth;
 };
@@ -106,6 +107,7 @@ export interface Scene extends GoalRoad {
   status: string;
   why: string;
   agent: string;
+  agentId?: string;
   agents?: readonly { name: string; sponsor: string; harness: string }[];
   sponsor: string;
   reader: string;
@@ -126,7 +128,14 @@ export interface Scene extends GoalRoad {
   plan?: PlanRevision;
   planTasks?: readonly PlanTask[];
   otherAsks?: readonly Ask[];
-  requestNotice?: string;
+  unavailableRequests?: {
+    state: "archived" | "removed" | "moved";
+    records: Readonly<
+      Partial<Record<string, "approval" | "question" | "review" | "work">>
+    >;
+    asker?: string;
+    latestWork?: string;
+  };
   pursuitPrompt?: {
     href: string;
     connected: boolean;

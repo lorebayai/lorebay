@@ -279,8 +279,10 @@ const primaryQuestion: Question = {
 };
 const helpCenterQuestionChat = {
   requestId: "R-19",
+  id: "harbor",
   name: "Harbor",
   sponsor: "Elena Ortiz",
+  sponsorId: "elena",
 };
 const amountQuestion: Question = {
   ...workScope,

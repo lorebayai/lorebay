@@ -196,7 +196,10 @@ function ScopedConfirmation({
           <div className={styles.confirmationActions}>
             {reason ? (
               <ReasonForm
-                form={confirmationWords(t, asker.name).reason}
+                form={{
+                  ...confirmationWords(t, asker.name).reason,
+                  cancelLabel: t("web.goalOutlines.request.back"),
+                }}
                 phone={phone}
                 actionSize="page-action"
                 actionDensity={density}
@@ -225,6 +228,7 @@ function ScopedConfirmation({
                   size="page-action"
                   density={density}
                   disabled={disabled || left > 0}
+                  data-testid="goal-confirm-achieved"
                   onClick={() => {
                     submit("confirm");
                   }}

@@ -94,13 +94,25 @@ function decisionWords(
 }
 
 function checkCell(
+  t: Translate,
+  formats: Formats,
   reading: StandingGridReading | undefined,
   periodState: PeriodGridWeek["state"],
 ): PeriodGridCell {
+  const value = reading?.dueDay
+    ? t("web.goalOutlines.period.checkDue", {
+        date: formats.monthDay(reading.dueDay),
+      })
+    : reading?.checked
+      ? t("web.goalOutlines.period.checkedOn", {
+          actor: isolateText(reading.checked.actor),
+          date: formats.monthDay(reading.checked.day),
+        })
+      : reading?.value;
   return {
     mark:
       reading?.state ?? (periodState === "missing" ? "missing" : "unchecked"),
-    lines: reading?.value === undefined ? undefined : [reading.value],
+    lines: value === undefined ? undefined : [value],
     alert: reading?.state === "failed",
   };
 }
@@ -286,21 +298,24 @@ function standingPeriodTable(
     ),
   };
 
-  const checks = grid.checks.map<PeriodGridRow>(({ id, label }) => ({
-    id: `check:${id}`,
-    label,
-    cells: cellsFor(
-      (period) => checkCell(period.checks[id], period.state),
-      (period) => checkCell(period.checks[id], "open"),
-      rolledOver && {
-        ...checkCell(rolledOver.checks[id], rolledOver.state),
-        lines: undefined,
-        content: (
-          <span className={local.frozen}>{rolledOver.checks[id]?.value}</span>
-        ),
-      },
-    ),
-  }));
+  const checks = grid.checks.map<PeriodGridRow>(({ id, label }) => {
+    const frozen =
+      rolledOver &&
+      checkCell(t, formats, rolledOver.checks[id], rolledOver.state);
+    return {
+      id: `check:${id}`,
+      label,
+      cells: cellsFor(
+        (period) => checkCell(t, formats, period.checks[id], period.state),
+        (period) => checkCell(t, formats, period.checks[id], "open"),
+        frozen && {
+          ...frozen,
+          lines: undefined,
+          content: <span className={local.frozen}>{frozen.lines?.[0]}</span>,
+        },
+      ),
+    };
+  });
 
   const tasks = grid.taskKinds.map<PeriodGridRow>(
     ({ id, label, periodic }, row) => ({

@@ -31,10 +31,11 @@ export type Answer = Decision & {
   actorId?: string;
   actor: string;
   channel: "web" | "chat";
-  at: number;
+  at?: number;
   alreadyAnswered?: boolean;
   addressed?: string;
-  addressedHref?: string;
+  addressedRecordId?: string;
+  payment?: { amount?: string; payee?: string };
 };
 
 type HeldAnswer = { answer: Answer; seconds: number };
@@ -58,6 +59,8 @@ export interface Suggestion {
 }
 
 export type StandingGridReading = {
+  dueDay?: string;
+  checked?: { day: string; actor: string };
   state: PeriodGridCheckState;
   value?: string;
 };
@@ -82,7 +85,7 @@ export type StandingGrid = {
   current?: {
     id: string;
     number: number;
-    since: number;
+    since: string;
     headline?: string;
     spend?: number;
     checks: Readonly<Partial<Record<string, StandingGridReading>>>;
@@ -102,7 +105,7 @@ export type StandingGrid = {
     }[];
     decisions: readonly { text: string; deadEnd?: string }[];
   };
-  summary?: { ageMinutes: number; due: number };
+  summary?: { ageMinutes: number; due: string };
 };
 
 export type StandingLive = {
