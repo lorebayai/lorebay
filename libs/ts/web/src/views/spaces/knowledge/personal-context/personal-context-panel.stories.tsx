@@ -289,7 +289,10 @@ async function fillShare(
 ) {
   await press(panel, "Propose to Knowledge");
   await pickLines(panel, first, last);
-  await userEvent.type(await panel.findByLabelText("Path"), path);
+  await userEvent.type(
+    await panel.findByLabelText("Folder and page name"),
+    path,
+  );
   await userEvent.type(await panel.findByLabelText("Summary"), summary);
 }
 
@@ -366,7 +369,7 @@ export const ChoosingLines: Story = {
       await panel.findByRole("button", { name: "Preview" }),
     ).toBeEnabled();
     await userEvent.type(
-      await panel.findByLabelText("Path"),
+      await panel.findByLabelText("Folder and page name"),
       "pricing/partner-rules",
     );
     await userEvent.type(
@@ -527,7 +530,7 @@ export const WorstCaseSending: Story = {
   ...story("worst", async (panel) => {
     await press(panel, "Propose to Knowledge");
     await pickLines(panel, 1, 3);
-    const pathField = await panel.findByLabelText("Path");
+    const pathField = await panel.findByLabelText("Folder and page name");
     await userEvent.click(pathField);
     await userEvent.paste(
       "operations/onboarding/global-revenue-operations/partner-settlement-and-rebate-schedules/quarterly-reconciliation-exception-handling-procedures",
@@ -640,9 +643,9 @@ export const ReadItAgainKeepsShareDraft: Story = {
     await waitFor(() =>
       expect(panel.queryByText(/Your Personal context changed\./u)).toBeNull(),
     );
-    await expect(await panel.findByLabelText("Path")).toHaveValue(
-      "sales/prices-and-names",
-    );
+    await expect(
+      await panel.findByLabelText("Folder and page name"),
+    ).toHaveValue("sales/prices-and-names");
     await expect(await panel.findByLabelText("Summary")).toHaveValue(
       "How we write prices and name the field app.",
     );
@@ -660,7 +663,10 @@ export const PathTakenEditStaysInline: Story = {
     await panel.findByText(
       "An entry already holds pricing/discounts. Choose another path.",
     );
-    await userEvent.type(await panel.findByLabelText("Path"), "-v2");
+    await userEvent.type(
+      await panel.findByLabelText("Folder and page name"),
+      "-v2",
+    );
     await expect(
       panel.queryByText(/An entry already holds pricing\/discounts/u),
     ).toBeNull();
