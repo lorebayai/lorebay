@@ -454,6 +454,7 @@ pub(crate) async fn may_add_people_to(
                 | SpaceAccessError::Held { .. }
                 | SpaceAccessError::NotFound
                 | SpaceAccessError::PermissionRequired
+                | SpaceAccessError::ViewerOnly { .. }
                 | SpaceAccessError::SponsorRemoved(_)
                 | SpaceAccessError::Tenant(TenantError::NotFound),
             ),
@@ -925,6 +926,7 @@ fn stale_if_changed(error: SpaceMemberError) -> SpaceMemberError {
             | SpaceAccessError::Archived { .. }
             | SpaceAccessError::Held { .. }
             | SpaceAccessError::PermissionRequired
+            | SpaceAccessError::ViewerOnly { .. }
             | SpaceAccessError::Tenant(TenantError::NotFound | TenantError::PersonalNamespace { .. }),
         ) => SpaceAccessError::StalePlan.into(),
         error => error,

@@ -81,6 +81,8 @@ pub enum SpaceAccessError {
     StalePlan,
     #[error(transparent)]
     Tenant(#[from] TenantError),
+    #[error("{}", self.message().english())]
+    ViewerOnly { space: String },
 }
 
 impl SpaceAccessError {
@@ -100,6 +102,7 @@ impl SpaceAccessError {
             Self::Held { .. } => "space.held",
             Self::NotFound => "space.not_found",
             Self::PermissionRequired
+            | Self::ViewerOnly { .. }
             | Self::LayoutRoleRequired { .. }
             | Self::MemberRoleRequired { .. }
             | Self::PinRoleRequired { .. }
@@ -155,6 +158,13 @@ impl SpaceAccessError {
             Self::MemberRoleRequired { role, space } => member_role_required(*role, text(space)),
             Self::NotFound => message!(messages, "space-not-found"),
             Self::PermissionRequired => message!(messages, "core-access-role-not-allowed"),
+            Self::ViewerOnly { space } => {
+                message!(
+                    messages,
+                    "core-access-role-not-allowed-viewer",
+                    space = text(space)
+                )
+            }
             Self::StalePlan => message!(messages, "core-server-timeout-stale-plan"),
             Self::Tenant(error) => error.message(),
             Self::AgentJoinWaiting { detail } => detail.clone(),
@@ -681,6 +691,9 @@ pub(super) async fn check_space_membership(
         .await?
         .ok_or(SpaceAccessError::NotFound)?;
     if !allowed_roles.contains(&role) {
+        if caller.is_agent() && role == SpaceRole::Viewer {
+            return Err(SpaceAccessError::ViewerOnly { space: space.name });
+        }
         return Err(SpaceAccessError::PermissionRequired);
     }
     Ok(AuthorizedSpace { space, slug, role })

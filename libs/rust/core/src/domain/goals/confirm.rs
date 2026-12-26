@@ -250,7 +250,7 @@ pub(crate) async fn authorize_decision_repeat(
         READ_ROLES,
     )
     .await?;
-    require_decider(handle, caller, operation, authorized.role, &row).await?;
+    require_decider(handle, caller, operation, &authorized, &row).await?;
     if caller.is_agent() {
         let act = if operation == WriteOperation::ConfirmGoal {
             RelayAct::ConfirmGoal
@@ -404,7 +404,7 @@ async fn lock_decided_goal(
         .lock_in_space(authorized.space.id, target.goal_id)
         .await?
         .ok_or(GoalError::NotFound)?;
-    require_decider(write.handle(), caller, operation, authorized.role, &row).await?;
+    require_decider(write.handle(), caller, operation, &authorized, &row).await?;
     authorized.space = open_space(
         write,
         authorized.space.id,
@@ -418,12 +418,14 @@ async fn require_decider(
     handle: OperationHandle<'_>,
     caller: &Caller,
     operation: WriteOperation,
-    role: SpaceRole,
+    authorized: &AuthorizedSpace,
     row: &space_goal::Model,
 ) -> Result<(), SpaceAccessError> {
     if Some(row.owner_person_id) == stored_id(caller.person_id()) {
-        if caller.is_agent() && role == SpaceRole::Viewer {
-            return Err(SpaceAccessError::PermissionRequired);
+        if caller.is_agent() && authorized.role == SpaceRole::Viewer {
+            return Err(SpaceAccessError::ViewerOnly {
+                space: authorized.space.name.clone(),
+            });
         }
         return Ok(());
     }

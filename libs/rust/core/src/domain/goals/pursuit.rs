@@ -470,6 +470,12 @@ pub(super) async fn enter(
         .ok_or(GoalError::NotFound)?;
     require_agent(caller, operation, &row)?;
     if !WRITE_ROLES.contains(&authorized.role) {
+        if caller.is_agent() && authorized.role == SpaceRole::Viewer {
+            return Err(SpaceAccessError::ViewerOnly {
+                space: authorized.space.name,
+            }
+            .into());
+        }
         return Err(SpaceAccessError::PermissionRequired.into());
     }
     authorized.space = open_space(

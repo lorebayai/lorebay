@@ -12,6 +12,25 @@ const MALFORMED: (StatusCode, &str) = (StatusCode::BAD_REQUEST, "validation.malf
 const FAILED: (StatusCode, &str) = (StatusCode::UNPROCESSABLE_ENTITY, "validation.failed");
 
 #[tokio::test]
+async fn ask_question_names_wrong_option() {
+    let (server, _, agent) = setup().await;
+    let error = call_error(
+        &server,
+        &agent,
+        "ask_question",
+        json!({"question":"When?", "options":[{"label":"Today"}, {"recommended":true}, false]}),
+    )
+    .await;
+    assert_eq!(
+        error["errors"],
+        json!([{
+            "field":"options[1].label", "code":"required", "detail":"`options[1].label` is required."
+        }])
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn create_task_names_invalid_body_fields() {
     let (server, person, agent) = setup().await;
     let target = ("start_task", Method::POST, tasks_path());

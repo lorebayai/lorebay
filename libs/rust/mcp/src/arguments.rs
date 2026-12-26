@@ -925,14 +925,70 @@ fn collect_field_error(
         return;
     }
     if let Some(detail) = argument_error(&field, value, schema) {
-        errors.push(
-            InvalidField::builder()
-                .field(field)
-                .code("invalid")
-                .detail(detail)
-                .build(),
-        );
+        if let Some(items) = value.as_array()
+            && let Some(item_schema) = schema.get("items")
+            && let Some(item_errors) = first_item_errors(&field, items, item_schema)
+        {
+            errors.extend(item_errors);
+        } else {
+            errors.push(invalid_field(field, detail));
+        }
     }
+}
+
+fn first_item_errors(field: &str, values: &[Value], schema: &Value) -> Option<Vec<InvalidField>> {
+    values.iter().enumerate().find_map(|(index, item)| {
+        let field = format!("{field}[{index}]");
+        let detail = argument_error(&field, item, schema)?;
+        if let Some(properties) = schema["properties"].as_object() {
+            if let Some(object) = item.as_object() {
+                return Some(schema_errors(&format!("{field}."), object, schema));
+            }
+            let detail = object_item_error(&field, schema, properties);
+            return Some(vec![invalid_field(field, detail)]);
+        }
+        Some(vec![invalid_field(field, detail)])
+    })
+}
+
+fn object_item_error(field: &str, schema: &Value, properties: &JsonObject) -> String {
+    let required = schema["required"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect::<Vec<_>>();
+    let names = |fields: &[&str]| {
+        fields
+            .iter()
+            .map(|name| format!("`{name}`"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let optional = properties
+        .keys()
+        .map(String::as_str)
+        .filter(|key| !required.contains(key))
+        .collect::<Vec<_>>();
+    let fields = match (required.is_empty(), optional.is_empty()) {
+        (true, true) => String::new(),
+        (true, false) => format!(" with optional {}", names(&optional)),
+        (false, true) => format!(" with {}", names(&required)),
+        (false, false) => format!(
+            " with {}, and optionally {}",
+            names(&required),
+            names(&optional)
+        ),
+    };
+    format!("`{field}` must be an object{fields}.")
+}
+
+fn invalid_field(field: String, detail: String) -> InvalidField {
+    InvalidField::builder()
+        .field(field)
+        .code("invalid")
+        .detail(detail)
+        .build()
 }
 
 fn parse_cancel_reason(object: &JsonObject) -> Result<TaskCancelReason, ToolError> {

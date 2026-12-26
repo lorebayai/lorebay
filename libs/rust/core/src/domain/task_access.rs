@@ -274,6 +274,15 @@ async fn check_named_party(
     role: SpaceRole,
     action: TaskAction,
 ) -> Result<(), TaskAccessError> {
+    if caller.is_agent() && role == SpaceRole::Viewer {
+        let space = SpaceRepository::builder()
+            .connection(connection)
+            .build()
+            .live_by_id(&task.space_id.to_string())
+            .await?
+            .ok_or(TaskAccessError::NotFound)?;
+        return Err(SpaceAccessError::ViewerOnly { space: space.name }.into());
+    }
     match check_party(task, caller, role, action) {
         Ok(()) => Ok(()),
         Err(error) => Err(display_error(connection, caller, task, error).await?),
@@ -584,33 +593,49 @@ pub(super) async fn ended_refusal(
         };
         TaskAccessError::Failed(detail)
     } else {
-        let who = Value::Text(ended_by(connection, caller, task).await?);
-        let detail = match reason {
-            Some(reason) => message!(
-                messages,
-                "core-task-canceled-reason",
-                task = key,
-                who = who,
-                at = at,
-                reason = reason
-            ),
-            None => message!(
-                messages,
-                "core-task-canceled",
-                task = key,
-                who = who,
-                at = at
-            ),
-        };
-        TaskAccessError::Canceled(detail)
+        let who = ended_by(connection, caller, task).await?.map(Value::Text);
+        TaskAccessError::Canceled(canceled_words(key, at, who, reason))
     })
+}
+
+fn canceled_words(key: Value, at: Value, who: Option<Value>, reason: Option<Value>) -> Message {
+    match (who, reason) {
+        (Some(who), Some(reason)) => message!(
+            messages,
+            "core-task-canceled-reason",
+            task = key,
+            who = who,
+            at = at,
+            reason = reason
+        ),
+        (Some(who), None) => message!(
+            messages,
+            "core-task-canceled",
+            task = key,
+            who = who,
+            at = at
+        ),
+        (None, Some(reason)) => message!(
+            messages,
+            "core-task-canceled-reason-unattributed",
+            task = key,
+            at = at,
+            reason = reason
+        ),
+        (None, None) => message!(
+            messages,
+            "core-task-canceled-unattributed",
+            task = key,
+            at = at
+        ),
+    }
 }
 
 async fn ended_by(
     connection: &DatabaseTransaction,
     caller: &Caller,
     task: &Model,
-) -> Result<String, DbErr> {
+) -> Result<Option<String>, DbErr> {
     if let Some(agent) = task.state_changed_agent_id {
         let names = super::agent_names::agent_names_for(
             connection,
@@ -619,15 +644,16 @@ async fn ended_by(
             caller.person_id(),
         )
         .await?;
-        return super::agent_names::agent_name(&names, agent);
+        return super::agent_names::agent_name(&names, agent).map(Some);
     }
     let Some(person) = task.state_changed_by else {
-        return Ok("Lorebay".to_owned());
+        return Ok(None);
     };
     let person = person.to_string();
     people_names(connection, &caller.tenant_id, from_ref(&person))
         .await?
         .remove(&person)
+        .map(Some)
         .ok_or_else(|| DbErr::Type("Missing task person name".into()))
 }
 

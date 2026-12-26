@@ -325,6 +325,7 @@ async fn start_or_plan(
         Written::Repeated(outcome) => {
             let id = first_id(&outcome)?;
             TaskWrite {
+                reviewer_note: None,
                 read: read_task_by_id(state, caller, &encode_task_id(id), None).await?,
                 removed: Vec::new(),
                 say: None,
@@ -456,6 +457,7 @@ fn task_write_response(read: TaskWrite) -> Result<Value, ToolError> {
         removed,
         say,
         address,
+        reviewer_note,
     } = read;
     let task_title = read.task.title.clone();
     let mut response = task_response(read)?;
@@ -464,6 +466,9 @@ fn task_write_response(read: TaskWrite) -> Result<Value, ToolError> {
     }
     if let Some(say) = say {
         response["say"] = json!(say);
+    }
+    if let Some(note) = reviewer_note {
+        response["reviewer_note"] = json!(note);
     }
     if let Some(address) = address {
         response["address"] = json!(address);
@@ -696,6 +701,7 @@ async fn hold(
             claim_task(write, caller, target)
                 .await
                 .map(|read| TaskWrite {
+                    reviewer_note: None,
                     read,
                     removed: Vec::new(),
                     say: None,
@@ -726,6 +732,7 @@ async fn write_task(
     {
         Written::First(read) => Ok(read),
         Written::Repeated(_) => Ok(TaskWrite {
+            reviewer_note: None,
             read: read_task_by_id(state, caller, &task_id, None).await?,
             removed: Vec::new(),
             say: None,

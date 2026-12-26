@@ -10,6 +10,7 @@ use crate::repository::PinLockRepository;
 
 use super::id::primary_key;
 use super::key::{KeyKind, format_key};
+use super::knowledge_input::heading_title;
 use super::knowledge_provenance::{ProvenanceSource, read_audience, read_provenance};
 use super::knowledge_rebase::{EntrySnapshot, rebase_open_proposals, stale_open_proposals};
 use super::live::{ReadRecord, readable_records};
@@ -774,7 +775,9 @@ async fn create_direct_entry(
         write.transaction(),
         (require_stored_id(&caller.tenant_id)?, space_id),
         &input.path,
-        input.display_name,
+        input
+            .display_name
+            .or_else(|| heading_title(&input.path, &input.content).map(str::to_owned)),
         Some(1),
     )
     .await?;

@@ -1,3 +1,4 @@
+use icu_casemap::CaseMapper;
 use lorebay_messages::{Message, Value, message};
 use lorebay_types::{Reference, is_id_shaped};
 use thiserror::Error;
@@ -346,6 +347,17 @@ fn validate_display_name(name: &str) -> Result<(), KnowledgeInputError> {
         return Err(KnowledgeInputError::DisplayName);
     }
     Ok(())
+}
+
+pub(super) fn heading_title<'a>(path: &str, content: &'a str) -> Option<&'a str> {
+    let heading = content
+        .lines()
+        .find(|line| !line.trim().is_empty())?
+        .strip_prefix("# ")?
+        .trim();
+    let derived = derive_knowledge_display_name(path);
+    let caseless = CaseMapper::new();
+    (caseless.fold_string(heading) == caseless.fold_string(&derived)).then_some(heading)
 }
 
 pub(super) fn derive_knowledge_display_name(path: &str) -> String {
