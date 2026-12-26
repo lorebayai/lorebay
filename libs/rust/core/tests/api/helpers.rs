@@ -90,6 +90,7 @@ pub const SECOND_TENANT_ID: &str = "019b0200-0000-7000-8000-000000000014";
 pub const OTHER_TENANT_ID: &str = "019b0200-0000-7000-8000-000000000015";
 
 pub const TIMEOUT: Duration = Duration::from_secs(20);
+pub const CONDITION_WAIT: Duration = Duration::from_secs(90);
 pub const SPACE: &str = "team";
 pub const POSTGRES_CONNECTIONS: usize = 6;
 
@@ -295,22 +296,26 @@ impl Fixture {
 }
 
 pub async fn wait_for_lock(database: &DatabaseConnection, pid: i32) {
-    loop {
-        let row = database
-            .query_one(
-                Query::select()
-                    .expr(Expr::value(1))
-                    .from(Alias::new("pg_locks"))
-                    .and_where(Expr::col(Alias::new("pid")).eq(pid))
-                    .and_where(Expr::col(Alias::new("granted")).eq(false)),
-            )
-            .await
-            .unwrap();
-        if row.is_some() {
-            break;
+    timeout(CONDITION_WAIT, async {
+        loop {
+            let row = database
+                .query_one(
+                    Query::select()
+                        .expr(Expr::value(1))
+                        .from(Alias::new("pg_locks"))
+                        .and_where(Expr::col(Alias::new("pid")).eq(pid))
+                        .and_where(Expr::col(Alias::new("granted")).eq(false)),
+                )
+                .await
+                .unwrap();
+            if row.is_some() {
+                break;
+            }
+            yield_now().await;
         }
-        yield_now().await;
-    }
+    })
+    .await
+    .expect("second transaction did not wait for a PostgreSQL lock");
 }
 
 pub async fn wait_for_database_lock_waiters(
@@ -672,7 +677,9 @@ impl Pause {
     }
 
     pub async fn reached(&self) {
-        self.0.reached.notified().await;
+        timeout(CONDITION_WAIT, self.0.reached.notified())
+            .await
+            .expect("transaction did not reach the gate");
     }
 
     pub fn release(&self) {
@@ -695,8 +702,9 @@ pub struct Gate {
 impl Gate {
     pub async fn hold(&self) -> Result<()> {
         self.reached.notify_one();
-        self.release.notified().await;
-        Ok(())
+        timeout(CONDITION_WAIT, self.release.notified())
+            .await
+            .context("transaction gate release notification missing")
     }
 }
 
@@ -1335,7 +1343,10 @@ pub fn page() -> PageOptions {
 }
 
 pub async fn next_pid(receiver: &mut mpsc::UnboundedReceiver<i32>) -> i32 {
-    receiver.recv().await.expect("backend PID unavailable")
+    timeout(CONDITION_WAIT, receiver.recv())
+        .await
+        .expect("backend PID did not arrive")
+        .expect("backend PID unavailable")
 }
 
 pub fn now_millis() -> i64 {
