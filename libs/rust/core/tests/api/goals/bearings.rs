@@ -53,7 +53,11 @@ fn decision(choice: &str, dead_ends: &str) -> DecisionInput {
 
 async fn bind(state: &LibraryState, caller: &Caller, mode: &str) -> Result<BoundGoal, GoalError> {
     state
-        .run_write(async |w| bind_goal(w, caller, at("G-1"), mode).await)
+        .run_write(async |w| {
+            bind_goal(w, caller, at("G-1"), mode)
+                .await
+                .map(|(bound, _)| bound)
+        })
         .await
 }
 

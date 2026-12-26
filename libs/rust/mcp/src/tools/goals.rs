@@ -120,14 +120,17 @@ pub(super) async fn bind(
             path_space: None,
             goal_id: &goal_id,
         };
-        let pursued = lorebay_core::bind_goal(write, caller, goal, &goal_mode).await?;
-        let outcome = recorded(pursued.bearings.id);
+        let (pursued, pursuit_id) =
+            lorebay_core::bind_goal(write, caller, goal, &goal_mode).await?;
+        let outcome = recorded(pursuit_id);
         Ok::<_, ToolError>((pursued, outcome))
     })
     .await?;
     let pursued = match written {
         Written::First(pursued) => pursued,
-        Written::Repeated(_) => lorebay_core::read_bound_goal(state, caller, &goal_id).await?,
+        Written::Repeated(outcome) => {
+            lorebay_core::read_bound_goal(state, caller, &goal_id, first_id(&outcome)?).await?
+        }
     };
     value(WriteResult::done(pursued))
 }

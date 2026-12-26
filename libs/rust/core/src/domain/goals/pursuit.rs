@@ -113,26 +113,29 @@ impl Pursuit {
                 goal_key(goal),
                 format_month_day(self.row.started_at)
             ),
-            goal_mode: self
-                .row
-                .goal_mode
-                .as_ref()
-                .zip(self.row.goal_mode_bound_at)
-                .map(|(_, at)| GoalMode {
-                    words: format!(
-                        "{} started {} toward {} · {}",
-                        self.agent.name,
-                        if self.agent.vendor.is_empty() {
-                            "a goal mode".into()
-                        } else {
-                            format!("{}'s goal mode", self.agent.vendor)
-                        },
-                        goal_key(goal),
-                        format_month_day(at)
-                    ),
-                    at: api_time(at),
-                }),
+            goal_mode: self.goal_mode(goal),
         })
+    }
+
+    fn goal_mode(&self, goal: &space_goal::Model) -> Option<GoalMode> {
+        self.row
+            .goal_mode
+            .as_ref()
+            .zip(self.row.goal_mode_bound_at)
+            .map(|(_, at)| GoalMode {
+                words: format!(
+                    "{} started {} toward {} · {}",
+                    self.addressed_name,
+                    if self.agent.vendor.is_empty() {
+                        "a goal mode".into()
+                    } else {
+                        format!("{}'s goal mode", self.agent.vendor)
+                    },
+                    goal_key(goal),
+                    format_month_day(at)
+                ),
+                at: api_time(at),
+            })
     }
 
     /// Why the agent stopped, when that happened since the goal last became active.
@@ -941,18 +944,19 @@ pub async fn bind_goal(
     caller: &Caller,
     target: PursuitTarget<'_>,
     goal_mode: &str,
-) -> Result<BoundGoal, GoalError> {
+) -> Result<(BoundGoal, Uuid), GoalError> {
     let (space, row) = enter(write, caller, target, WriteOperation::BindGoal).await?;
     require_state(write, &row).await?;
-    let pursuit = require_mode_pursuer(write, caller, &row).await?;
+    let mut pursuit = require_mode_pursuer(write, caller, &row).await?;
     let mut mode = goal_mode.to_owned();
     TextSanitizer::new().clean(&mut mode, "goal_mode");
     validate_one_line(&mode, TITLE_MAX_CHARACTERS)
         .map_err(|_| invalid("goal_mode", message!(messages, "goal-mode-one-line")))?;
-    let mut active = pursuit.row.into_active_model();
+    let mut active = pursuit.row.clone().into_active_model();
     active.goal_mode = Set(Some(mode));
     active.goal_mode_bound_at = Set(Some(health::now(write)?.fixed_offset()));
-    active.update(write.transaction()).await?;
+    pursuit.row = active.update(write.transaction()).await?;
+    let goal_mode = pursuit.goal_mode(&row).ok_or(GoalError::NotFound)?;
     write.record_metadata(
         WriteOperation::BindGoal,
         &caller.tenant_id,
@@ -966,7 +970,13 @@ pub async fn bind_goal(
         None,
     )
     .await?;
-    bound((write.transaction(), write.state(), caller), &goal).await
+    Ok((
+        BoundGoal {
+            goal_mode,
+            bearings: bearings((write.transaction(), write.state(), caller), &goal).await?,
+        },
+        pursuit.row.id,
+    ))
 }
 
 async fn require_mode_pursuer(
@@ -1000,43 +1010,39 @@ async fn require_mode_pursuer(
         }
     )))
 }
-
-async fn bound(
-    at: (&DatabaseTransaction, &LibraryState, &Caller),
-    goal: &super::Goal,
-) -> Result<BoundGoal, GoalError> {
-    let goal_mode = goal
-        .pursuer
-        .as_ref()
-        .and_then(|p| p.goal_mode.clone())
-        .ok_or_else(|| {
-            GoalError::NotPursuer(message!(
-                messages,
-                "goal-mode-no-pursuer",
-                goal = MessageValue::Text(goal.key.clone())
-            ))
-        })?;
-    Ok(BoundGoal {
-        goal_mode,
-        bearings: bearings(at, goal).await?,
-    })
-}
-
-/// Reads the current binding and bearings after a repeated keyed bind.
+/// Reads the recorded pursuit's binding and fresh bearings after a repeated keyed bind.
 pub async fn read_bound_goal(
     state: &LibraryState,
     caller: &Caller,
-    id: &str,
+    goal: &str,
+    pursuit: Uuid,
 ) -> Result<BoundGoal, GoalError> {
     state
         .run_read(
             caller,
             "get_goal",
-            CallTarget::Object(TargetKind::Goal, id),
+            CallTarget::Object(TargetKind::Goal, goal),
             async |handle| {
-                let (row, space) = readable_goal(handle, caller, id).await?;
-                let goal = render((handle.transaction(), state, caller), row, &space, None).await?;
-                bound((handle.transaction(), state, caller), &goal).await
+                let tx = handle.transaction();
+                let (row, space) = readable_goal(handle, caller, goal).await?;
+                let pursuit = GoalPursuitRepository::builder()
+                    .connection(tx)
+                    .build()
+                    .by_ids(&[pursuit])
+                    .await?
+                    .pop()
+                    .filter(|p| p.goal_id == row.id)
+                    .ok_or(GoalError::NotFound)?;
+                let pursuit = with_names((tx, state), caller, vec![pursuit])
+                    .await?
+                    .pop()
+                    .ok_or(GoalError::NotFound)?;
+                let goal_mode = pursuit.goal_mode(&row).ok_or(GoalError::NotFound)?;
+                let goal = render((tx, state, caller), row, &space, None).await?;
+                Ok(BoundGoal {
+                    goal_mode,
+                    bearings: bearings((tx, state, caller), &goal).await?,
+                })
             },
         )
         .await

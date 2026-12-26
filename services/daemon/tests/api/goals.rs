@@ -1273,6 +1273,75 @@ async fn bearings_compact_requests_and_history_before_cutting_checks() {
     server.stop().await;
 }
 
+#[tokio::test]
+async fn keyed_goal_binding_survives_release_and_another_pursuit() {
+    for channel in ["web", "mcp"] {
+        let (server, person, agent) = setup().await;
+        let goal: Value = request(&server, &person, Method::POST, GOALS, input())
+            .await
+            .json()
+            .await
+            .unwrap();
+        let args = json!({"goal_id":goal["id"]});
+        call(&server, &agent, "pursue_goal", args.clone()).await;
+        let binding = json!({"goal_id":goal["id"], "goal_mode":"Finish the release", "idempotency_key":Uuid::now_v7()});
+        let first = binding_on_channel(&server, &agent, channel, binding.clone()).await;
+        call(
+            &server,
+            &agent,
+            "release_goal",
+            json!({"goal_id":goal["id"], "reason":"Hand off"}),
+        )
+        .await;
+        let second = server.authorize_agent("Ledger").await;
+        join_agent_in_space(
+            &server,
+            &person,
+            &second.tokens,
+            goal["space"]["id"].as_str().unwrap(),
+            "Ledger",
+        )
+        .await;
+        for caller in [None, Some(&second.tokens)] {
+            if let Some(caller) = caller {
+                call(&server, caller, "pursue_goal", args.clone()).await;
+                call(
+                    &server,
+                    caller,
+                    "bind_goal",
+                    json!({"goal_id":goal["id"], "goal_mode":"Ledger's mode"}),
+                )
+                .await;
+            }
+            let repeat = binding_on_channel(&server, &agent, channel, binding.clone()).await;
+            assert_eq!(repeat["goal_mode"], first["goal_mode"]);
+            let fresh = call(&server, &agent, "get_goal_bearings", args.clone()).await;
+            assert_eq!(repeat["bearings"], fresh);
+        }
+        server.stop().await;
+    }
+}
+
+async fn binding_on_channel(server: &Server, agent: &Value, channel: &str, args: Value) -> Value {
+    if channel == "mcp" {
+        return call(server, agent, "bind_goal", args).await;
+    }
+    let path = format!("{GOALS}/G-1/bind");
+    let response = send(
+        server,
+        agent,
+        (
+            Method::POST,
+            &path,
+            args["idempotency_key"].as_str().unwrap(),
+        ),
+        json!({"goal_mode": args["goal_mode"]}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    response.json().await.unwrap()
+}
+
 async fn bearings_cut_fixture() -> (Server, Value) {
     let (server, person, agent) = setup().await;
     let mut body = input();

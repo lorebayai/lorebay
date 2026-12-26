@@ -766,14 +766,9 @@ pub(crate) async fn bind<S: WebApiState>(
                 path_space: Some(&space),
                 goal_id: &goal,
             };
-            let pursued =
-                lorebay_core::bind_goal(write, &caller, pursuit, &request.goal_mode).await?;
-            let id = pursued.bearings.id;
-            Ok((pursued, id))
+            Ok(lorebay_core::bind_goal(write, &caller, pursuit, &request.goal_mode).await?)
         },
-        async |id| {
-            Ok(lorebay_core::read_bound_goal(state.library(), &caller, &id.to_string()).await?)
-        },
+        async |id| Ok(lorebay_core::read_bound_goal(state.library(), &caller, &goal, id).await?),
     )
     .await?;
     Ok(Json(WriteResult::done(pursued)))
