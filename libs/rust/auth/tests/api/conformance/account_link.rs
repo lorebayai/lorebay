@@ -277,26 +277,7 @@ async fn create_setup_link_resets_sign_in_and_keeps_agents() -> Result<()> {
                 .await?
                 .is_some()
         );
-        let given: Vec<_> = driver
-            .take_events()
-            .into_iter()
-            .filter(|event| event.kind == "person.setup_link_given")
-            .collect();
-        let actors = given.iter().map(|event| event.actor.as_ref());
-        let actors: Vec<_> = actors.map(|actor| actor.map(|one| one.person_id)).collect();
-        assert_eq!(actors, [Some(server.alice_person)]);
-        assert_eq!(
-            given[0]
-                .refs
-                .record
-                .as_ref()
-                .context("audit target")?
-                .id
-                .to_string(),
-            person
-        );
-        assert_eq!(given[0].metadata["setup_link"], opened["id"]);
-        assert!(!serde_json::to_string(&given)?.contains(&code));
+        assert_setup_link_event(driver, &server, &person, &opened["id"], &code)?;
         response_json(
             patch_by_code(driver, &code, "a newly chosen password").await?,
             StatusCode::OK,
@@ -307,6 +288,40 @@ async fn create_setup_link_resets_sign_in_and_keeps_agents() -> Result<()> {
         Ok(())
     })
     .await
+}
+
+fn assert_setup_link_event(
+    driver: &IdentityDriver,
+    server: &Server,
+    person: &str,
+    link: &Value,
+    code: &str,
+) -> Result<()> {
+    let events: Vec<_> = driver
+        .take_events()
+        .into_iter()
+        .filter(|event| event.kind == "person.setup_link_given")
+        .collect();
+    let [given] = events.as_slice() else {
+        anyhow::bail!("expected one setup link audit event");
+    };
+    assert_eq!(
+        given.actor.as_ref().map(|actor| actor.person_id),
+        Some(server.alice_person)
+    );
+    assert_eq!(
+        given
+            .refs
+            .record
+            .as_ref()
+            .context("audit target")?
+            .id
+            .to_string(),
+        person
+    );
+    assert_eq!(&given.metadata["setup_link"], link);
+    assert!(!serde_json::to_string(given)?.contains(code));
+    Ok(())
 }
 
 #[tokio::test]

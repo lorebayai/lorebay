@@ -378,13 +378,7 @@ async fn report_released(State(released): State<Released>) -> Json<BTreeMap<&'st
 async fn unreleased_surface_answers_not_released() {
     let mut fixture = Fixture::new().await;
     let token = sign_in(&mut fixture).await;
-    for name in [
-        "mcp",
-        "audit_log",
-        "sign_in_security",
-        "social_sign_in",
-        "server_settings",
-    ] {
+    for name in ["mcp", "audit_log", "sign_in_security", "social_sign_in"] {
         fixture.config.release.insert(name.into(), false);
     }
     let host = HostRoute::builder()
@@ -426,10 +420,6 @@ async fn unreleased_surface_answers_not_released() {
         )
         .await;
     }
-    let path = "/api/v1/server/accounts/alice/setup-links";
-    assert_unsupported(call(&router, "POST", path, None).await, "server_settings").await;
-    let discovery = response_json(call(&router, "GET", "/v1/discovery", None).await).await;
-    assert_eq!(discovery["commands"], json!([]));
     assert_closed_comment_routes(&router).await;
     assert_closed_identity_routes(&router, &fixture.config).await;
     let denied = call(&router, "POST", "/api/v1/ref/closed", Some("bad")).await;
@@ -444,6 +434,24 @@ async fn unreleased_surface_answers_not_released() {
         .body(Body::from("{}"))
         .unwrap();
     assert_unsupported(router.oneshot(oversized).await.unwrap(), "personal_spaces").await;
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn server_settings_off_hides_setup_link_command_and_refuses_route() {
+    let mut fixture = Fixture::new().await;
+    fixture
+        .config
+        .release
+        .insert("server_settings".into(), false);
+    let router = Server::builder(fixture.config.clone())
+        .build()
+        .await
+        .unwrap();
+    let path = "/api/v1/server/accounts/alice/setup-links";
+    assert_unsupported(call(&router, "POST", path, None).await, "server_settings").await;
+    let discovery = response_json(call(&router, "GET", "/v1/discovery", None).await).await;
+    assert_eq!(discovery["commands"], json!([]));
     fixture.close().await;
 }
 
