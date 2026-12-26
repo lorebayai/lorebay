@@ -79,7 +79,8 @@ pub async fn delete_account(
     if started {
         state.identity.account_changes.notify_one();
     }
-    journal_entry(&state.database, state.blobs.as_ref(), &record)
+    let limit = state.settings.storage_timeout;
+    journal_entry(&state.database, state.blobs.as_ref(), limit, &record)
         .await
         .map_err(|error| AccountDeletionError::Unavailable(error.into()))?;
     Ok(())
