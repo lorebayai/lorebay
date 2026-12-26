@@ -2,7 +2,7 @@
 
 `lorebay-database` opens SQLite and Postgres pools from `DatabaseOptions`. Pools
 wait up to `database.wait` for a connection; opening a pool gives up after 5
-seconds. `is_database_timeout` recognizes pool and backend write timeouts
+seconds. `is_database_timeout` recognizes connection failures and pool or write timeouts
 through an error's sources, and `rolled_back_code` returns the Postgres code of
 an error that rolled its transaction back, which can be tried again. Use
 `Database::connection` for reads and `cursor_timestamp` for keyset cursors.
