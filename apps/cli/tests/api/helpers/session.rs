@@ -128,23 +128,34 @@ impl Server {
             .unwrap()
             .as_secs();
         let expires_at = now + tokens["expires_in"].as_u64().unwrap();
+        let mut sign_in = json!({
+            "id": Uuid::now_v7(),
+            "namespace": tokens["namespace"],
+            "namespace_id": namespace["id"],
+            "person_id": namespace["person_id"],
+            "surfaces": discovery["surfaces"],
+            "pending": [],
+            "bases": discovery["bases"],
+            "token_endpoint": format!("{}{}", self.url, oauth("/token")),
+            "access_token": tokens["access_token"],
+            "refresh_token": tokens["refresh_token"],
+            "expires_at": expires_at,
+        });
+        if let Some(advertised) = discovery["commands"]
+            .as_array()
+            .filter(|commands| !commands.is_empty())
+        {
+            let commands: Vec<_> = advertised
+                .iter()
+                .map(|command| json!({"group": command["group"], "verb": command["verb"]}))
+                .collect();
+            sign_in["commands"] = json!(commands);
+        }
         serde_json::to_writer(
             file,
             &json!({
                 "current": {"server": discovery["bases"]["api"], "namespace": namespace["id"]},
-                "sign_ins": [{
-                    "id": Uuid::now_v7(),
-                    "namespace": tokens["namespace"],
-                    "namespace_id": namespace["id"],
-                    "person_id": namespace["person_id"],
-                    "surfaces": discovery["surfaces"],
-                    "pending": [],
-                    "bases": discovery["bases"],
-                    "token_endpoint": format!("{}{}", self.url, oauth("/token")),
-                    "access_token": tokens["access_token"],
-                    "refresh_token": tokens["refresh_token"],
-                    "expires_at": expires_at,
-                }]
+                "sign_ins": [sign_in]
             }),
         )
         .unwrap();

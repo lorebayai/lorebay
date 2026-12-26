@@ -1,4 +1,5 @@
 import { Button } from "@lorebay/ui/button";
+import type { Translate } from "@lorebay/ui/messages";
 import type { WaitingAction } from "@lorebay/ui/waiting-card";
 import type { ReactNode } from "react";
 import type { Decide, Outcome, Request } from "../../requests/request";
@@ -29,52 +30,70 @@ interface WaitingRequestProps {
   chatHint?: string;
 }
 
-export function waitingRequest({
-  navigation,
-  request,
-  actor,
-  byline,
-  tint,
-  phone,
-  shortcuts,
-  onDecision,
-  held,
-  onUndo,
-  onReview,
-  goalChange,
-  initialWrite,
-  initialForm,
-  short,
-  detail,
-  chatHint,
-}: WaitingRequestProps): WaitingAction {
-  const review = goalChange ? "Review the change" : "Review";
+const bdi = (chunks: ReactNode) => <bdi>{chunks}</bdi>;
+
+export function waitingRequest(
+  t: Translate,
+  {
+    navigation,
+    request,
+    actor,
+    byline,
+    tint,
+    phone,
+    shortcuts,
+    onDecision,
+    held,
+    onUndo,
+    onReview,
+    goalChange,
+    initialWrite,
+    initialForm,
+    short,
+    detail,
+    chatHint,
+  }: WaitingRequestProps,
+): WaitingAction {
+  const review = goalChange
+    ? t("web.goalPages.waiting.reviewChange")
+    : t("web.goalPages.waiting.review");
   const payment = Boolean(request.amount);
   const summary =
     short ??
     (payment && request.payee
-      ? `Pay ${request.payee} ${request.amount ?? ""}?`
+      ? t.rich("web.goalPages.waiting.paySummary", {
+          payee: request.payee,
+          amount: request.amount ?? "",
+          v: bdi,
+        })
       : request.target.title);
-  const verb = goalChange
-    ? "proposes a change"
-    : payment
-      ? "asks to pay"
-      : "asks";
+  const who = () => <bdi>{byline}</bdi>;
   return {
     id: request.id,
-    heading: "Waiting on you",
+    heading: t("web.goalPages.waiting.heading"),
     actor,
     lead: (
       <>
-        <bdi>{byline}</bdi>
-        {!goalChange && ` ${verb}`}
+        {goalChange
+          ? who()
+          : t.rich(
+              payment
+                ? "web.goalPages.waiting.asksToPay"
+                : "web.goalPages.waiting.asks",
+              { who },
+            )}
         <br />
-        <bdi>{request.age} ago</bdi>
+        {t.rich("web.goalPages.waiting.ageAgo", { age: request.age, v: bdi })}
       </>
     ),
-    title: goalChange ? <>{byline} proposes a change</> : request.question,
+    title: goalChange
+      ? t.rich("web.goalPages.waiting.proposesChange", { who })
+      : request.question,
     short: summary,
-    openLabel: payment || onReview ? "Review" : "Answer",
+    openLabel:
+      payment || onReview
+        ? t("web.goalPages.waiting.review")
+        : t("web.goalPages.waiting.answer"),
     openDirect: onReview,
     figure: payment && (
       <>
@@ -130,51 +149,60 @@ interface WaitingConfirmationProps {
   onNotYet: () => void;
 }
 
-export function waitingConfirmation({
-  goal,
-  agent,
-  actor,
-  byline,
-  age,
-  checkCount,
-  unconfirmed,
-  phone,
-  onReview,
-  onNotYet,
-}: WaitingConfirmationProps): WaitingAction {
+export function waitingConfirmation(
+  t: Translate,
+  {
+    goal,
+    agent,
+    actor,
+    byline,
+    age,
+    checkCount,
+    unconfirmed,
+    phone,
+    onReview,
+    onNotYet,
+  }: WaitingConfirmationProps,
+): WaitingAction {
   const size = phone ? "touch" : "lg";
   return {
     id: "confirm",
-    heading: "Waiting on you",
+    heading: t("web.goalPages.waiting.heading"),
     actor,
     lead: agent ? (
       <>
-        {byline} reports done
+        {t.rich("web.goalPages.waiting.reportsDone", {
+          who: () => <bdi>{byline}</bdi>,
+        })}
         {age && (
           <>
             <br />
-            <bdi>{age} ago</bdi>
+            {t.rich("web.goalPages.waiting.ageAgo", { age, v: bdi })}
           </>
         )}
       </>
     ) : undefined,
-    title: `Is ${goal} achieved?`,
-    short: "Is this goal achieved?",
-    figure: unconfirmed === 0 && (
-      <>
-        <strong>
-          <bdi>
-            {checkCount} of {checkCount}
-          </bdi>
-        </strong>{" "}
-        checks pass
-      </>
-    ),
+    title: t.rich("web.goalPages.waiting.isGoalAchieved", { goal, v: bdi }),
+    short: t("web.goalPages.waiting.isThisGoalAchieved"),
+    figure:
+      unconfirmed === 0 &&
+      t.rich("web.goalPages.waiting.checksPassFigure", {
+        count: checkCount,
+        strong: (chunks) => (
+          <strong>
+            <bdi>{chunks}</bdi>
+          </strong>
+        ),
+      }),
     detail:
       unconfirmed > 0
-        ? `${agent} says ${String(unconfirmed)} ${unconfirmed === 1 ? "check passes. Review it" : "checks pass. Review them"} to confirm.`
-        : "Confirming closes the goal.",
-    openLabel: "Review",
+        ? t.rich("web.goalPages.waiting.agentSaysPass", {
+            agent,
+            count: unconfirmed,
+            v: bdi,
+          })
+        : t("web.goalPages.waiting.confirmingCloses"),
+    openLabel: t("web.goalPages.waiting.review"),
     actions: (
       <>
         <Button
@@ -183,10 +211,12 @@ export function waitingConfirmation({
           variant="primary"
           onClick={onReview}
         >
-          {unconfirmed ? "Review checks & confirm" : "Confirm achieved"}
+          {unconfirmed
+            ? t("web.goalPages.waiting.reviewChecksAndConfirm")
+            : t("web.goalPages.waiting.confirmAchieved")}
         </Button>
         <Button data-opens-decision="" size={size} onClick={onNotYet}>
-          Not yet…
+          {t("web.goalPages.waiting.notYet")}
         </Button>
       </>
     ),

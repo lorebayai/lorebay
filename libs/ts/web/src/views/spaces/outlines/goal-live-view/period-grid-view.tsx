@@ -1,6 +1,12 @@
+import { isolateText } from "../task-live-view/model";
+import type { Translate } from "@lorebay/ui/messages";
+import { useFormats } from "@lorebay/ui/format";
+import { outlineWords } from "../outline-words";
+import { useTranslations } from "#translator";
+import type { Formats } from "@lorebay/ui/format";
 import { CheckPip } from "@lorebay/ui/check-pips";
 import { DotStrip, type DotStripCell } from "@lorebay/ui/dot-strip";
-import { count, Share } from "@lorebay/ui/goal-live-road";
+import { Share } from "@lorebay/ui/goal-live-road";
 import {
   PeriodGrid,
   type PeriodGridCell,
@@ -31,10 +37,17 @@ export type ProjectedStandingGrid = StandingGrid & {
 };
 
 const states = {
-  held: { status: "held", appearance: "check" },
-  failed: { status: "failed", appearance: "cross" },
-  missing: { status: "update missing", appearance: "missing" },
-  open: { status: "open", appearance: "open", current: true },
+  held: { appearance: "check" },
+  failed: { appearance: "cross" },
+  missing: { appearance: "missing" },
+  open: { appearance: "open", current: true },
+} as const;
+
+const statusKeys = {
+  held: "web.goalOutlines.period.held",
+  failed: "web.goalOutlines.period.failed",
+  missing: "web.goalOutlines.period.missing",
+  open: "web.goalOutlines.period.open",
 } as const;
 
 const renderCheck: PeriodGridProps["renderCheck"] = (state, size) =>
@@ -55,32 +68,58 @@ function quiet(period: StandingGridPeriod, grid: StandingGrid) {
   );
 }
 
-function spendWords({
-  amount,
-  over,
-}: NonNullable<StandingGridPeriod["spend"]>) {
-  return `$${String(amount)}${over ? " over" : ""}`;
+function spendWords(
+  t: Translate,
+  formats: Formats,
+  { amount, over }: NonNullable<StandingGridPeriod["spend"]>,
+) {
+  const money = formats.money(amount, { minimumFractionDigits: 0 });
+  return over
+    ? t("web.goalOutlines.period.spendOver", { amount: money })
+    : money;
 }
 
-function decisionWords(decided: number, deadEnds = 0): string[] {
+function decisionWords(
+  t: Translate,
+  formats: Formats,
+  decided: number,
+  deadEnds = 0,
+): string[] {
   if (deadEnds)
-    return [count(decided, "decision"), count(deadEnds, "dead end")];
-  return decided ? [String(decided)] : [];
+    return [
+      outlineWords.tallyDecisions(t, { count: decided }),
+      t("web.goalOutlines.period.deadEnds", { count: deadEnds }),
+    ];
+  return decided ? [formats.number(decided)] : [];
 }
 
 function checkCell(
+  t: Translate,
+  formats: Formats,
   reading: StandingGridReading | undefined,
   periodState: PeriodGridWeek["state"],
 ): PeriodGridCell {
+  const value = reading?.dueDay
+    ? t("web.goalOutlines.period.checkDue", {
+        date: formats.monthDay(reading.dueDay),
+      })
+    : reading?.checked
+      ? t("web.goalOutlines.period.checkedOn", {
+          actor: isolateText(reading.checked.actor),
+          date: formats.monthDay(reading.checked.day),
+        })
+      : reading?.value;
   return {
     mark:
       reading?.state ?? (periodState === "missing" ? "missing" : "unchecked"),
-    lines: reading?.value === undefined ? undefined : [reading.value],
+    lines: value === undefined ? undefined : [value],
     alert: reading?.state === "failed",
   };
 }
 
 function runCell(
+  t: Translate,
+  formats: Formats,
   runs: number,
   failed: number,
   periodic: boolean,
@@ -88,47 +127,53 @@ function runCell(
 ): PeriodGridCell | undefined {
   if (!runs && !periodic) return undefined;
   const words = failed
-    ? `${String(runs)} · ${String(failed)} failed`
+    ? t("web.goalOutlines.period.runFailures", { runs, failed })
     : firstCell || !runs
-      ? count(runs, "run")
-      : String(runs);
+      ? t("web.goalOutlines.period.runs", { count: runs })
+      : formats.number(runs);
   return { lines: [words], alert: !!failed || !runs };
 }
 
-function phoneWeeks({
-  periods,
-  current,
-  rolledOver,
-  taskKinds,
-}: ProjectedStandingGrid): PeriodGridWeek[] {
+function phoneWeeks(
+  t: Translate,
+  formats: Formats,
+  { periods, current, rolledOver, taskKinds }: ProjectedStandingGrid,
+): PeriodGridWeek[] {
   const checkStates = ({ checks }: Pick<CurrentPeriod, "checks">) =>
     Object.fromEntries<PeriodGridCheckState | undefined>(
       Object.entries(checks).map(([id, reading]) => [id, reading?.state]),
     );
   const weeks = periods.map<PeriodGridWeek>((period) => {
-    const alerts = period.spend?.over ? [spendWords(period.spend)] : [];
+    const alerts = period.spend?.over
+      ? [spendWords(t, formats, period.spend)]
+      : [];
     for (const { id, label, periodic } of taskKinds) {
       const { failed = 0, runs = 0 } = period.runs[id] ?? {};
       if (failed)
         alerts.push(
-          `${String(failed)} of ${String(runs)} ${label} runs failed`,
+          t("web.goalOutlines.period.kindFailures", {
+            failed,
+            runs,
+            kind: label,
+          }),
         );
-      if (periodic && !runs) alerts.push(`No ${label} run`);
+      if (periodic && !runs)
+        alerts.push(t("web.goalOutlines.period.noRun", { kind: label }));
     }
     return {
       id: period.id,
-      label: `Week ${String(period.number)}`,
+      label: t("web.goalOutlines.period.week", { number: period.number }),
       month: "",
       day: "",
       state: period.state,
       checks: checkStates(period),
-      note: alerts.join(" · ") || undefined,
+      note: alerts.length ? formats.list(alerts, "comma") : undefined,
     };
   });
   if (rolledOver) {
     weeks.push({
       id: rolledOver.id,
-      label: `Week ${String(rolledOver.number)}`,
+      label: t("web.goalOutlines.period.week", { number: rolledOver.number }),
       month: "",
       day: "",
       state: rolledOver.state,
@@ -138,37 +183,50 @@ function phoneWeeks({
   if (current) {
     weeks.push({
       id: current.id,
-      label: `Week ${String(current.number)}`,
+      label: t("web.goalOutlines.period.week", { number: current.number }),
       month: "",
       day: "",
       state: "open",
       checks: checkStates(current),
-      subtitle: current.since,
+      subtitle: t("web.goalOutlines.period.since", {
+        date: formats.monthDay(current.since),
+      }),
     });
   }
   return weeks;
 }
 
 function standingPeriodTable(
+  t: Translate,
+  formats: Formats,
   grid: ProjectedStandingGrid,
 ): NonNullable<Exclude<PeriodGridProps, { variant: "table" }>["table"]> {
-  const { unit, current, periods, rolledOver } = grid;
+  const { current, periods, rolledOver } = grid;
+  const unit = t("web.goalOutlines.period.shortUnit", { unit: grid.unit });
   const columns = periods.map<PeriodGridColumn>((period) => ({
     id: period.id,
-    label: `${unit} ${String(period.number)}`,
+    label: t("web.goalOutlines.period.unitNumber", {
+      unit,
+      number: period.number,
+    }),
     quiet: quiet(period, grid),
   }));
   if (rolledOver) {
     columns.push({
       id: rolledOver.id,
-      label: `${unit} ${String(rolledOver.number)}`,
+      label: t("web.goalOutlines.period.unitNumber", {
+        unit,
+        number: rolledOver.number,
+      }),
     });
   }
   if (current) {
     columns.push({
       id: current.id,
-      label: `${String(current.number)} now`,
-      note: current.since,
+      label: t("web.goalOutlines.period.numberNow", { number: current.number }),
+      note: t("web.goalOutlines.period.since", {
+        date: formats.monthDay(current.since),
+      }),
       current: true,
     });
   }
@@ -192,31 +250,47 @@ function standingPeriodTable(
 
   const spine = {
     id: "spine",
-    label: "Spine",
+    label: t("web.goalOutlines.period.spine"),
     eyebrow: true,
     cells: cellsFor(
       ({ state, spend }) => ({
         lines: spend
-          ? [states[state].status, spendWords(spend)]
-          : [states[state].status],
+          ? [t(statusKeys[state]), spendWords(t, formats, spend)]
+          : [t(statusKeys[state])],
       }),
       ({ headline, spend }) => ({
         lines: [
-          ...(headline ? [`“${headline}”`] : []),
-          ...(spend === undefined ? [] : [`$${String(spend)} so far`]),
+          ...(headline
+            ? [outlineWords.titleQuoted(t, { title: isolateText(headline) })]
+            : []),
+          ...(spend === undefined
+            ? []
+            : [
+                t("web.goalOutlines.period.spendSoFar", {
+                  amount: formats.money(spend, { minimumFractionDigits: 0 }),
+                }),
+              ]),
         ],
       }),
       rolledOver && {
-        lines: [states[rolledOver.state].status],
+        lines: [t(statusKeys[rolledOver.state])],
         content: (
           <div className={local.frozen}>
             {rolledOver.headline && (
               <div>
-                “<bdi>{rolledOver.headline}</bdi>”
+                {t.rich("web.goalOutlines.period.headline", {
+                  headline: () => <bdi>{rolledOver.headline}</bdi>,
+                })}
               </div>
             )}
             {rolledOver.spend !== undefined && (
-              <div>${String(rolledOver.spend)} so far</div>
+              <div>
+                {t("web.goalOutlines.period.spendSoFar", {
+                  amount: formats.money(rolledOver.spend, {
+                    minimumFractionDigits: 0,
+                  }),
+                })}
+              </div>
             )}
           </div>
         ),
@@ -224,21 +298,24 @@ function standingPeriodTable(
     ),
   };
 
-  const checks = grid.checks.map<PeriodGridRow>(({ id, label }) => ({
-    id: `check:${id}`,
-    label,
-    cells: cellsFor(
-      (period) => checkCell(period.checks[id], period.state),
-      (period) => checkCell(period.checks[id], "open"),
-      rolledOver && {
-        ...checkCell(rolledOver.checks[id], rolledOver.state),
-        lines: undefined,
-        content: (
-          <span className={local.frozen}>{rolledOver.checks[id]?.value}</span>
-        ),
-      },
-    ),
-  }));
+  const checks = grid.checks.map<PeriodGridRow>(({ id, label }) => {
+    const frozen =
+      rolledOver &&
+      checkCell(t, formats, rolledOver.checks[id], rolledOver.state);
+    return {
+      id: `check:${id}`,
+      label,
+      cells: cellsFor(
+        (period) => checkCell(t, formats, period.checks[id], period.state),
+        (period) => checkCell(t, formats, period.checks[id], "open"),
+        frozen && {
+          ...frozen,
+          lines: undefined,
+          content: <span className={local.frozen}>{frozen.lines?.[0]}</span>,
+        },
+      ),
+    };
+  });
 
   const tasks = grid.taskKinds.map<PeriodGridRow>(
     ({ id, label, periodic }, row) => ({
@@ -247,7 +324,14 @@ function standingPeriodTable(
       cells: cellsFor(
         (period, column) => {
           const { runs = 0, failed = 0 } = period.runs[id] ?? {};
-          return runCell(runs, failed, periodic, row === 0 && column === 0);
+          return runCell(
+            t,
+            formats,
+            runs,
+            failed,
+            periodic,
+            row === 0 && column === 0,
+          );
         },
         ({ work }) => ({
           content: work
@@ -260,7 +344,11 @@ function standingPeriodTable(
                       done={done}
                       live={working}
                       planned={planned}
-                      label={`${String(done)} done, ${String(working)} working, ${String(planned)} planned`}
+                      label={t("web.goalOutlines.period.work", {
+                        done,
+                        working,
+                        planned,
+                      })}
                     />
                   </span>{" "}
                   {key}
@@ -275,13 +363,18 @@ function standingPeriodTable(
 
   const decided = {
     id: "decided",
-    label: "Asked and decided",
+    label: outlineWords.laneAsked(t),
     eyebrow: true,
     cells: cellsFor(
       ({ decisions }) => ({
         lines: decisions
           ? [
-              ...decisionWords(decisions.decided, decisions.deadEnds),
+              ...decisionWords(
+                t,
+                formats,
+                decisions.decided,
+                decisions.deadEnds,
+              ),
               ...(decisions.lines ?? []),
             ]
           : [],
@@ -320,12 +413,24 @@ function standingPeriodTable(
     if (!first || !last) throw new Error("A fold summarizes adjacent periods.");
 
     const spend = run.flatMap(({ spend }) => (spend ? [spend.amount] : []));
-    const lines = [`held ×${String(run.length)}`];
+    const lines = [
+      t("web.goalOutlines.period.heldFold", { count: run.length }),
+    ];
     if (spend.length) {
       const min = Math.min(...spend);
       const max = Math.max(...spend);
-      const range = min === max ? String(min) : `${String(min)}–${String(max)}`;
-      lines.push(`$${range}/${unit}`);
+      lines.push(
+        t("web.goalOutlines.period.spendFold", {
+          range:
+            min === max
+              ? formats.money(min, { minimumFractionDigits: 0 })
+              : t("web.goalOutlines.period.spendRange", {
+                  min: formats.money(min, { minimumFractionDigits: 0 }),
+                  max,
+                }),
+          unit,
+        }),
+      );
     }
     const decisions = run.reduce(
       (sum, period) => sum + (period.decisions?.decided ?? 0),
@@ -337,15 +442,26 @@ function standingPeriodTable(
     );
 
     return {
-      label: `${unit} ${String(first.number)}–${String(last.number)}`,
-      description: `${count(run.length, "period")}, all held`,
+      label: t("web.goalOutlines.period.numberRange", {
+        unit,
+        first: first.number,
+        last: last.number,
+      }),
+      description: t("web.goalOutlines.period.allHeld", { count: run.length }),
       cells: Object.fromEntries<PeriodGridCell | undefined>([
         [spine.id, { lines }],
         ...checks.map(
           ({ id }) =>
             [
               id,
-              { mark: "passed", lines: [`×${String(run.length)}`] },
+              {
+                mark: "passed",
+                lines: [
+                  t("web.goalOutlines.period.foldMultiplier", {
+                    count: run.length,
+                  }),
+                ],
+              },
             ] as const,
         ),
         ...grid.taskKinds.map(({ id, periodic }, row) => {
@@ -355,16 +471,23 @@ function standingPeriodTable(
           );
           return [
             `kind:${id}`,
-            runCell(runs, 0, periodic, row === 0 && first === periods[0]),
+            runCell(
+              t,
+              formats,
+              runs,
+              0,
+              periodic,
+              row === 0 && first === periods[0],
+            ),
           ] as const;
         }),
-        [decided.id, { lines: decisionWords(decisions, deadEnds) }],
+        [decided.id, { lines: decisionWords(t, formats, decisions, deadEnds) }],
       ]),
     };
   }
 
   return {
-    name: "Periods by row",
+    name: t("web.goalOutlines.period.byRow"),
     columns,
     groups: [[spine], checks, tasks, [decided]],
     fold,
@@ -380,39 +503,63 @@ export function StandingPeriodGrid({
   agent: string;
   phone: boolean;
 }) {
-  const table = standingPeriodTable(grid);
+  const formats = useFormats();
+  const t = useTranslations();
+  const table = standingPeriodTable(t, formats, grid);
+  const summary = grid.current &&
+    grid.summary && {
+      number: grid.current.number,
+      age: formats.ago(grid.summary.ageMinutes),
+      due: formats.monthDay(grid.summary.due),
+    };
   const closedPeriods = grid.rolledOver
     ? [...grid.periods, grid.rolledOver]
     : grid.periods;
   const cells = closedPeriods.map<DotStripCell>(({ id, number, state }) => ({
     id,
-    label: `${grid.unit} ${String(number)}`,
+    label: t("web.goalOutlines.period.unitNumber", {
+      unit: t("web.goalOutlines.period.shortUnit", { unit: grid.unit }),
+      number,
+    }),
     ...states[state],
+    status: t(statusKeys[state]),
   }));
   if (grid.current) {
     cells.push({
       id: grid.current.id,
-      label: `${grid.unit} ${String(grid.current.number)}`,
+      label: t("web.goalOutlines.period.unitNumber", {
+        unit: t("web.goalOutlines.period.shortUnit", { unit: grid.unit }),
+        number: grid.current.number,
+      }),
       ...states.open,
+      status: t(statusKeys.open),
     });
   }
   return (
     <>
       <DotStrip
-        name="Periods"
-        word="Periods"
-        continuation={grid.now || undefined}
-        words={grid.now ? `Periods · ${grid.now}` : "Periods"}
+        name={t("web.goalOutlines.period.name")}
+        word={t("web.goalOutlines.period.name")}
+        continuation={
+          summary
+            ? t("web.goalOutlines.period.continuation", summary)
+            : undefined
+        }
+        words={
+          summary
+            ? t("web.goalOutlines.period.summary", summary)
+            : t("web.goalOutlines.period.name")
+        }
         variant={phone ? "words" : "auto"}
         cells={cells}
       />
       {phone ? (
         <PeriodGrid
           variant="phone"
-          name="Periods"
+          name={t("web.goalOutlines.period.name")}
           agent={agent}
           checks={grid.checks}
-          weeks={phoneWeeks(grid)}
+          weeks={phoneWeeks(t, formats, grid)}
           table={table}
           labels={{ week: (label) => label }}
           renderCheck={renderCheck}

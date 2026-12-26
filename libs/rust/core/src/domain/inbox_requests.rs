@@ -1,6 +1,6 @@
 use chrono::{DateTime, Utc};
 use lorebay_messages::message;
-use lorebay_types::SortKey;
+use lorebay_types::{CursorBinding, SortKey};
 use sea_orm::sea_query::{Alias, Expr, Func, Query};
 use sea_orm::{ConnectionTrait, DbBackend, DbErr};
 use serde::Serialize;
@@ -11,8 +11,8 @@ use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::person_request_list::{RequestProjectionMode, project_requests_at};
 use super::request_decide::live_database_now;
 use super::space_access::check_active_person;
-use super::waiting_requests::validate_request_filters;
-use crate::repository::{InboxAfter, WaitingRequestRepository, WaitingSelection};
+use super::waiting_requests::{resolve_request_space, validate_request_filters};
+use crate::repository::{InboxAfter, WaitingRequestRepository, WaitingSelection, WaitingSpace};
 use crate::{
     ActorChannel, CallTarget, Caller, LibraryState, OperationHandle, PageOptions,
     PersonRequestError, PersonRequestListItem, messages,
@@ -98,7 +98,7 @@ pub async fn list_inbox_requests(
     state: &LibraryState,
     caller: &Caller,
     options: PageOptions,
-    filters: InboxRequestFilters,
+    mut filters: InboxRequestFilters,
     place: InboxPlace,
 ) -> Result<InboxRequestsPage, PersonRequestError> {
     caller.person()?;
@@ -113,36 +113,11 @@ pub async fn list_inbox_requests(
             message!(messages, "core-validation-failed-after-and-cursor"),
         ));
     }
-    let scope =
-        serde_json::to_string(&(&caller.tenant_id, &filters)).map_err(anyhow::Error::from)?;
-    let binding = cursor_binding(
-        format!("inbox-requests:{}", lorebay_types::sha256_hex(&scope)),
-        1,
-        caller,
-    );
-    let decoded = decode_keyset(
-        &binding,
-        place.after.as_deref().or(options.cursor.as_deref()),
-        PersonRequestError::InvalidCursor,
-    )?;
-    let after = decoded
-        .map(|position| match position.sort_key {
-            SortKey::Text(value) => serde_json::from_str::<InboxAfter>(&value)
-                .map_err(|_| PersonRequestError::InvalidCursor),
-            _ => Err(PersonRequestError::InvalidCursor),
-        })
-        .transpose()?;
-    if let (Some(after), Some(as_of)) = (&after, place.as_of)
-        && after.as_of != as_of
-    {
-        return Err(super::request_ask::invalid(
-            "as_of",
-            message!(messages, "core-validation-failed-as-of-position"),
-        ));
-    }
     state
         .run_read(caller, "list_requests", CallTarget::None, async |handle| {
             check_active_person(handle, caller).await?;
+            let space = resolve_request_space((handle, state), caller, &mut filters.space).await?;
+            let (binding, after) = inbox_binding(caller, &filters, &options, &place)?;
             let db_now = inbox_now(handle).await?;
             let db_ms = db_now.timestamp_millis();
             let as_of = match after
@@ -174,7 +149,7 @@ pub async fn list_inbox_requests(
                 .person(caller.person_id())
                 .build();
             let selection = WaitingSelection {
-                space: filters.space.as_deref(),
+                space: space.map(WaitingSpace::Id),
                 agent: filters.agent.as_deref(),
                 kind: filters.kind.as_deref(),
                 reach: None,
@@ -199,7 +174,7 @@ pub async fn list_inbox_requests(
                 &caller.tenant_id,
                 Some(caller),
                 &models,
-                (RequestProjectionMode::Summary, db_now),
+                (RequestProjectionMode::Inbox, db_now),
             )
             .await?;
             let items: Vec<InboxRequestItem> = requests
@@ -227,4 +202,40 @@ pub async fn list_inbox_requests(
             })
         })
         .await
+}
+
+fn inbox_binding(
+    caller: &Caller,
+    filters: &InboxRequestFilters,
+    options: &PageOptions,
+    place: &InboxPlace,
+) -> Result<(CursorBinding, Option<InboxAfter>), PersonRequestError> {
+    let scope =
+        serde_json::to_string(&(&caller.tenant_id, filters)).map_err(anyhow::Error::from)?;
+    let binding = cursor_binding(
+        format!("inbox-requests:{}", lorebay_types::sha256_hex(&scope)),
+        1,
+        caller,
+    );
+    let decoded = decode_keyset(
+        &binding,
+        place.after.as_deref().or(options.cursor.as_deref()),
+        PersonRequestError::InvalidCursor,
+    )?;
+    let after = decoded
+        .map(|position| match position.sort_key {
+            SortKey::Text(value) => serde_json::from_str::<InboxAfter>(&value)
+                .map_err(|_| PersonRequestError::InvalidCursor),
+            _ => Err(PersonRequestError::InvalidCursor),
+        })
+        .transpose()?;
+    if let (Some(after), Some(as_of)) = (&after, place.as_of)
+        && after.as_of != as_of
+    {
+        return Err(super::request_ask::invalid(
+            "as_of",
+            message!(messages, "core-validation-failed-as-of-position"),
+        ));
+    }
+    Ok((binding, after))
 }

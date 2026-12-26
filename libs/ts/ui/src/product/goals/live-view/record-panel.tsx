@@ -93,6 +93,7 @@ export function RecordPanel({
                   size="touch"
                   icon={X}
                   label={t("ui.goals.recordPanel.close")}
+                  data-testid="live-record-close"
                   onClick={close}
                 />
               </span>
@@ -156,6 +157,7 @@ export function RecordPanel({
           size="touch"
           variant="ghost"
           label={t("ui.goals.recordPanel.close")}
+          data-testid="live-record-close"
           onClick={close}
         />
       </header>
@@ -189,6 +191,7 @@ export function RecordRow({
   mark,
   onClick,
   workRequest,
+  recordId,
   description,
   action,
 }: {
@@ -197,6 +200,7 @@ export function RecordRow({
   mark?: ReactNode;
   onClick?: () => void;
   workRequest?: boolean;
+  recordId?: string;
   description?: string;
   action?: ReactNode;
 }) {
@@ -216,6 +220,7 @@ export function RecordRow({
       type="button"
       className={css.row}
       aria-describedby={description ? descriptionId : undefined}
+      data-record-id={recordId}
       data-work-request={workRequest || undefined}
       onClick={onClick}
     >

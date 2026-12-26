@@ -1,7 +1,7 @@
 use lorebay_types::{INDEXED_LINE_CEILING, TEXT_CEILING};
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::schema::{
-    big_integer, big_integer_null, boolean, text, text_null, timestamp_with_time_zone,
+    big_integer, big_integer_null, boolean, text, text_null, text_uniq, timestamp_with_time_zone,
     timestamp_with_time_zone_null, uuid, uuid_null,
 };
 use sea_orm_migration::sea_orm::DbBackend;
@@ -42,6 +42,7 @@ fn knowledge(backend: DbBackend) -> TableCreateStatement {
         .col(uuid(SpaceKnowledge::TenantId))
         .col(uuid(SpaceKnowledge::SpaceId))
         .col(big_integer(SpaceKnowledge::Number))
+        .col(text_uniq(SpaceKnowledge::LinkToken))
         .col(text(SpaceKnowledge::Path))
         .col(text_null(SpaceKnowledge::DisplayName))
         .col(text(SpaceKnowledge::NameFolded).default(""))
@@ -156,6 +157,10 @@ fn knowledge_checks_and_keys(table: &mut TableCreateStatement) {
 
 fn knowledge_text_checks(table: &mut TableCreateStatement) {
     table
+        .check((
+            "space_knowledge_link_token_check",
+            length(SpaceKnowledge::LinkToken).eq(8),
+        ))
         .check((
             "space_knowledge_path_check",
             length(SpaceKnowledge::Path).between(1, INDEXED_LINE_CEILING),

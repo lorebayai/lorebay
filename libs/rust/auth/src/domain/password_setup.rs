@@ -22,6 +22,7 @@ use crate::hosted::DeviceHeaders;
 use crate::inbound::sessions::{SessionEndDetail, SessionEndInput};
 use crate::inbound::{AccountInbound, SessionsEnd};
 use crate::repository::account::AccountRepository;
+use crate::repository::account_password::AccountPasswordRepository;
 use crate::repository::setup_link::{CODE_LABEL, SetupLinkRepository};
 use crate::{AccountChangeError, AccountEvent, AccountEventKind, AuthState, append_account_event};
 
@@ -81,6 +82,21 @@ pub(super) async fn end_every_sign_in(
         .prepare_session_end(transaction, end)
         .await?
         .value)
+}
+
+/// Removes the password and ends every sign-in, as giving a link for the account does.
+pub(crate) async fn reset_sign_in(
+    state: &AuthState,
+    transaction: &DatabaseTransaction,
+    account_id: Uuid,
+) -> anyhow::Result<()> {
+    AccountPasswordRepository::builder()
+        .connection(transaction)
+        .build()
+        .delete_by_account(account_id)
+        .await?;
+    end_every_sign_in(state, transaction, account_id).await?;
+    Ok(())
 }
 
 fn links<C: ConnectionTrait>(connection: &C) -> SetupLinkRepository<'_, C> {

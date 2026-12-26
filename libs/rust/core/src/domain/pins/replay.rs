@@ -134,7 +134,14 @@ pub async fn replay_pin(
                 .ok_or(PinError::NotFound)?;
             let visible = visible_pins(tx, state, caller, (reference, expected.space_id)).await?;
             let (_, place, _) = pin_places(tx, visible, row.id, None).await?;
-            render_pin(tx, caller, place.ok_or(PinError::NotFound)?, row).await
+            render_pin(
+                tx,
+                state.settings(),
+                caller,
+                place.ok_or(PinError::NotFound)?,
+                row,
+            )
+            .await
         })
         .await
 }

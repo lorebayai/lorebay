@@ -290,7 +290,7 @@ async fn non_boolean_release_override_refuses_loading_with_its_key() {
 
 pub(super) const CORE_SURFACES: &str = "mcp oauth web_api uploads api_reference cli_sign_in web
     sign_in sign_up recovery social_sign_in second_step sign_in_security
-    profile appearance single_key_shortcuts notifications unsubscribe inbox me_tab
+    profile appearance single_key_shortcuts notifications unsubscribe server_settings inbox me_tab
     live live_view presence short_links focused_view namespace_page namespace_settings members audit_log my_agents
     agent_view agent_registry connector space_pages files_page space_settings comments pins search_by_key search_by_name personal_spaces feed activity seen_state figures home overview suggestions previews rich_previews opened_signal
     achievement_requests step_up";
@@ -303,7 +303,7 @@ const ABSENT_SURFACES: &str = "account_deletion
     knowledge_view library_view web_uploads trim
     goal_page goals_timeline goal_check_forms
     copy_done_condition template_suggestions
-    mutes space_order admin_links tokens server_settings
+    mutes space_order admin_links tokens
     board goal_map returned_failed target_readings";
 
 fn configuration_sources(fixture: &Fixture, release: Value) -> SectionSources {
@@ -434,6 +434,29 @@ async fn unreleased_surface_answers_not_released() {
         .body(Body::from("{}"))
         .unwrap();
     assert_unsupported(router.oneshot(oversized).await.unwrap(), "personal_spaces").await;
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn server_settings_off_hides_setup_link_command_and_refuses_route() {
+    let mut fixture = Fixture::new().await;
+    fixture
+        .config
+        .release
+        .insert("server_settings".into(), false);
+    let router = Server::builder(fixture.config.clone())
+        .build()
+        .await
+        .unwrap();
+    let path = "/api/v1/server/accounts/alice/setup-links";
+    assert_unsupported(call(&router, "POST", path, None).await, "server_settings").await;
+    let discovery = response_json(call(&router, "GET", "/v1/discovery", None).await).await;
+    let commands = discovery["commands"].as_array().unwrap();
+    assert!(
+        !commands
+            .iter()
+            .any(|command| { command["group"] == "server" && command["verb"] == "setup-link" })
+    );
     fixture.close().await;
 }
 

@@ -114,6 +114,11 @@ interface GoalDecisionStoryProps {
   proposal?: RecordedProposal;
   navigation?: ReactNode;
   request?: Request;
+  confirmationRequest?: {
+    id: string;
+    revision: number;
+    preview: GoalConfirmation;
+  };
   chatHint?: string;
   onClose: () => void;
   onSave: (draft: SavedGoalTerms) => void;
@@ -146,6 +151,7 @@ export function GoalDecisionStory({
   proposal,
   navigation,
   request,
+  confirmationRequest,
   chatHint,
   onClose,
   onSave,
@@ -343,7 +349,8 @@ export function GoalDecisionStory({
     );
   }
   if (dialog.kind === "confirm" || dialog.kind === "review") {
-    const revision = request?.submittedVersion ?? 1;
+    const revision =
+      confirmationRequest?.revision ?? request?.submittedVersion ?? 1;
     const checks: GoalConfirmation["checks"] = sample.checks.flatMap<
       GoalConfirmation["checks"][number]
     >((check) => {
@@ -360,21 +367,27 @@ export function GoalDecisionStory({
         ? [{ ...finding, state: "claimed_pass", evidence: [row] }]
         : [{ ...finding, state: "passed", evidence: [row] }];
     });
-    const preview: GoalConfirmation = { revision, checks, effects, spend: [] };
+    const preview: GoalConfirmation = confirmationRequest?.preview ?? {
+      revision,
+      checks,
+      effects,
+      spend: [],
+    };
     const identity = {
       spaceId: scope.spaceId,
       goalId,
       goalKey: sample.key,
       revision,
     };
+    const confirmRequestId = confirmationRequest?.id ?? request?.id;
     return (
       <ConfirmAchievedView
         {...scope}
         goalKey={sample.key}
         goalId={goalId}
         subject={
-          request
-            ? { ...identity, kind: "request", requestId: request.id }
+          confirmRequestId
+            ? { ...identity, kind: "request", requestId: confirmRequestId }
             : { ...identity, kind: "goal" }
         }
         authority={{ confirm: sample.canConfirm, notYet: sample.canConfirm }}

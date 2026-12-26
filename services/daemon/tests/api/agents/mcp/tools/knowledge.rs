@@ -27,13 +27,13 @@ async fn call_list_knowledge_returns_top_level_when_prefix_is_missing() {
     );
     assert_eq!(
         first["items"],
-        json!([{"id":guide["id"], "path":"Guide","name":"Guide", "key":knowledge_key(1), "summary":"Overview", "space":space}])
+        json!([{"id":guide["id"], "path":"Guide","name":"Guide", "key":knowledge_key(1), "short_link":guide["short_link"], "summary":"Overview", "space":space}])
     );
     arguments["cursor"] = first["next_cursor"].clone();
     let second = call(&server, &agent, "list_knowledge", arguments).await;
     assert_eq!(
         second,
-        json!({"items":[{"path":"Team/","name":"Team","space":space}], "next_cursor":null})
+        json!({"items":[{"path":"Team/","name":"Team","short_link":null,"space":space}], "next_cursor":null})
     );
     let nested = call(
         &server,

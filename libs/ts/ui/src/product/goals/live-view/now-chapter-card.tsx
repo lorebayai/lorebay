@@ -25,7 +25,7 @@ export function NowChapterCard({
   title?: string;
   label?: string;
   onOpen?: () => void;
-  groups?: readonly { title: string; rows: ReactNode }[];
+  groups?: readonly { id?: string; title: string; rows: ReactNode }[];
   more?: { count: number; open: () => void };
   outline?: boolean;
   canvas?: NowCanvasLayout;
@@ -62,8 +62,8 @@ export function NowChapterCard({
           <h2 className="story-motion-title">{title}</h2>
         </div>
       )}
-      {groups.map(({ title: groupTitle, rows }) => (
-        <div className={css.nowGroup} key={groupTitle}>
+      {groups.map(({ id, title: groupTitle, rows }) => (
+        <div className={css.nowGroup} key={id ?? groupTitle}>
           <h3>{groupTitle}</h3>
           {rows}
         </div>

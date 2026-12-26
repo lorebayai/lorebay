@@ -45,6 +45,34 @@ pub struct SqliteFile {
 }
 
 impl PostgresDatabase {
+    /// Copies a quiescent test database, temporarily disconnecting its pools.
+    pub async fn snapshot(&self) -> Result<Self> {
+        let admin = connect_admin(&self.server_url).await?;
+        let name = &self.name;
+        database_command(
+            &admin,
+            format!("ALTER DATABASE {name} WITH ALLOW_CONNECTIONS false"),
+        )
+        .await?;
+        let snapshot = async {
+            drain_backends(&admin, name).await?;
+            create_postgres(None, self.server_url.clone(), Some(name)).await
+        }
+        .await;
+        let restored = database_command(
+            &admin,
+            format!("ALTER DATABASE {name} WITH ALLOW_CONNECTIONS true"),
+        )
+        .await;
+        if let Err(error) = restored {
+            if let Ok(snapshot) = snapshot {
+                let _ = snapshot.remove().await;
+            }
+            return Err(error);
+        }
+        snapshot
+    }
+
     pub fn name(&self) -> &str {
         &self.name
     }

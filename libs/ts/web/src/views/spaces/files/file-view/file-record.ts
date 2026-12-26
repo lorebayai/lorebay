@@ -84,7 +84,7 @@ export interface FileViewRecord {
     sponsor?: string;
     reviewHref?: string;
   };
-  goal?: { title: string; href: string };
+  goal?: { id?: string; title: string; href: string };
   related?: { title: string; href: string };
   live?: { title: string; href: string; question: string };
   versions: readonly FileCopy[];

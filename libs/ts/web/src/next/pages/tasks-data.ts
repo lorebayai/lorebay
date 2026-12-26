@@ -84,6 +84,7 @@ function reviewRowFields(
   | "reviewReason"
   | "minutes"
   | "age"
+  | "quietFlag"
 > {
   if (group === "review") {
     const request = summary.review_request;
@@ -124,23 +125,23 @@ function reviewRowFields(
       ? summary.waiting_request?.waits_on
       : summary.review_request?.waits_on;
   const latest = summary.latest_checkpoint;
-  const quiet = quietWords(summary);
+  const quiet =
+    summary.state === "working" &&
+    summary.flags.some(({ kind }) => kind === "quiet");
+  const quietFlag = quietWords(summary);
   return {
     status: quiet ? "quiet" : summary.state,
     waiter: waiter?.name ?? undefined,
     waiterId: waiter?.id ?? undefined,
+    quietFlag: quiet ? (quietFlag ?? null) : undefined,
     reason:
       (summary.state === "planned" ? blockedWords(summary) : undefined) ??
-      quiet ??
+      quietFlag ??
       summary.state_reason ??
       (summary.state === "working" ? latest?.headline : undefined) ??
       "",
     minutes: stateTiming.minutes,
-    age: quiet
-      ? quiet.startsWith("Quiet for ")
-        ? quiet.slice("Quiet for ".length)
-        : quiet
-      : stateTiming.age,
+    age: quietFlag ? undefined : stateTiming.age,
   };
 }
 

@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Icon } from "@lorebay/ui/icon";
 import { Link } from "@lorebay/ui/link";
 import {
@@ -78,27 +79,31 @@ function WorkRows({
 }
 
 export function WorkTab({ mapHref, lanes, finished, results }: WorkTabProps) {
+  const t = useTranslations();
   const active = lanes.filter(({ tasks }) => tasks.length);
   const idle = lanes.filter(({ tasks }) => !tasks.length);
   return (
-    <section className={css.tabBody} aria-label="Work">
+    <section className={css.tabBody} aria-label={t("web.goalPages.work.label")}>
       {mapHref && (
         <ul className={css.rows}>
           <WorkRow
             href={mapHref}
-            title="Map of this goal's agents"
+            title={t("web.goalPages.work.mapTitle")}
             icon={Network}
           />
         </ul>
       )}
       {!lanes.length && !finished?.length && !results?.length && (
-        <p className={css.empty}>No work yet.</p>
+        <p className={css.empty}>{t("web.goalPages.work.empty")}</p>
       )}
       {active.map(({ id, byline, liveHref, tasks }) => (
         <section key={id}>
           <h2 className={css.byline}>
             {liveHref ? (
-              <Link href={liveHref} title="Open live view">
+              <Link
+                href={liveHref}
+                title={t("web.goalPages.page.openLiveView")}
+              >
                 <ProvenanceLine segments={byline} />
               </Link>
             ) : (
@@ -110,7 +115,7 @@ export function WorkTab({ mapHref, lanes, finished, results }: WorkTabProps) {
       ))}
       {!!idle.length && (
         <Fold
-          title={`${String(idle.length)} ${idle.length === 1 ? "agent" : "agents"}, nothing open`}
+          title={t("web.goalPages.work.idleAgents", { count: idle.length })}
         >
           <ul className={css.idle}>
             {idle.map(({ id, byline }) => (
@@ -122,13 +127,18 @@ export function WorkTab({ mapHref, lanes, finished, results }: WorkTabProps) {
         </Fold>
       )}
       {!!finished?.length && (
-        <Fold title={`${String(finished.length)} finished`} done>
+        <Fold
+          title={t("web.goalPages.work.finishedCount", {
+            count: finished.length,
+          })}
+          done
+        >
           <WorkRows items={finished} />
         </Fold>
       )}
       {!!results?.length && (
         <section>
-          <h2 className={css.byline}>Results</h2>
+          <h2 className={css.byline}>{t("web.goalPages.work.results")}</h2>
           <WorkRows items={results} result />
         </section>
       )}

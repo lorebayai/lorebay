@@ -1,9 +1,14 @@
 "use client";
 
+import { goalAvailability } from "./availability";
+import { useFormats } from "@lorebay/ui/format";
+import { receiptText } from "./receipt-text";
+import { isolateText } from "../task-live-view/model";
+import { outlineWords } from "../outline-words";
+import { useTranslations } from "#translator";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { Button } from "@lorebay/ui/button";
 import {
-  count,
   GoalAvailability,
   GoalOutline,
   GoalViewSurface,
@@ -93,17 +98,64 @@ export function GoalLiveView(props: GoalLiveViewProps) {
   const focusedCapture = useDecisionCapture();
   const questionActions = useQuestionAcceptance(props.scene.readerId);
   const base = props.webBase ?? frameBase;
-  const { scene, spaceId, goalId, goalKey, navigation, namespace, spaceSlug } =
-    props;
+  const {
+    scene: source,
+    spaceId,
+    goalId,
+    goalKey,
+    navigation,
+    namespace,
+    spaceSlug,
+  } = props;
+  const words = useTranslations();
+  const unavailable = source.unavailableRequests;
+  const unavailableLine = (record: { id: string; line: string }) => {
+    const kind = unavailable?.records[record.id];
+    return unavailable && kind
+      ? words("web.goalOutlines.now.unavailableOutcome", {
+          state: unavailable.state,
+          kind,
+          brand: words("brand"),
+          destination: isolateText(
+            source.availabilityDetails?.destination ?? "",
+          ),
+          agent: isolateText(unavailable.asker ?? ""),
+          work: isolateText(unavailable.latestWork ?? ""),
+        })
+      : record.line;
+  };
+  const scene = unavailable
+    ? {
+        ...source,
+        chapters: source.chapters.map((chapter) => ({
+          ...chapter,
+          things: chapter.things.map((thing) => ({
+            ...thing,
+            line: unavailableLine(thing),
+          })),
+        })),
+        planTasks: source.planTasks?.map((task) => ({
+          ...task,
+          line:
+            unavailableLine({ id: task.id, line: task.line ?? "" }) ||
+            task.line,
+        })),
+      }
+    : source;
   const focusedDecision = props.focusedDecision;
   const focus = focusedDecision?.view;
   const focusedSubject =
     focus && "request" in focus ? focus.request.subject : undefined;
+  const focusedBinding =
+    focus && "request" in focus ? focus.request.goalBinding : undefined;
   const focusedSubmission = useGoalDecisionSubmission(
     viewStateKey(
       sceneScopeKey(props, goalId),
       focusedDecision?.requestId,
       "goal-confirmation",
+      focusedBinding?.spaceId,
+      focusedBinding?.goalId,
+      focusedBinding?.requestId,
       focusedSubject?.kind === "goal" ? focusedSubject.revision : undefined,
     ),
   );
@@ -270,7 +322,7 @@ export function GoalLiveView(props: GoalLiveViewProps) {
           spend: current.spend,
           checks: currentChecks,
         },
-      now: samePeriod ? grid.now : "",
+      summary: samePeriod ? grid.summary : undefined,
     };
   };
   const projectStanding = (
@@ -302,26 +354,37 @@ export function GoalLiveView(props: GoalLiveViewProps) {
   );
   const subjectFor = (ask: Ask) =>
     ask.request.kind === "Question"
-      ? questionBinding(namespace, spaceId, goalId, {
-          id: ask.request.id,
-          version: ask.request.submittedVersion,
-          wording: ask.request.question,
-          options: ask.request.options,
-        })
+      ? questionBinding(
+          scene.decisionScope.organizationId,
+          scene.decisionScope.spaceId,
+          scene.decisionScope.goalId,
+          {
+            id: ask.request.recordId ?? ask.request.id,
+            version: ask.request.submittedVersion,
+            wording: ask.request.question,
+            options: ask.request.options,
+          },
+        )
       : undefined;
   const scopedAnswer = (answer: Answer) => {
     const current = currentRequests.get(answer.ask);
     return (
       !!current &&
-      answer.goalId === goalId &&
-      answer.spaceId === spaceId &&
+      answer.scope.goalId === scene.decisionScope.goalId &&
+      answer.scope.spaceId === scene.decisionScope.spaceId &&
+      answer.scope.organizationId === scene.decisionScope.organizationId &&
+      answer.requestId === (current.request.recordId ?? current.request.id) &&
       (current.request.kind !== "Question" ||
         matchedQuestion(subjectFor(current), answer.question, answer.optionId))
     );
   };
   const settled = props.answers?.filter(scopedAnswer);
   const held = props.heldAnswers?.filter(
-    ({ answer }) => !!answer.optionId && scopedAnswer(answer),
+    ({ answer }) =>
+      writable &&
+      answer.actorId === scene.readerId &&
+      !!answer.optionId &&
+      scopedAnswer(answer),
   );
   const mayDecide = (id: string) => {
     const current = currentRequests.get(id);
@@ -388,6 +451,10 @@ export function GoalLiveView(props: GoalLiveViewProps) {
             : request.achievement;
         if (
           request.goalAction !== "confirm" ||
+          (request.recordId &&
+            (focused.goalBinding?.requestId !== request.recordId ||
+              focused.goalBinding.goalId !== scene.decisionScope.goalId ||
+              focused.goalBinding.spaceId !== scene.decisionScope.spaceId)) ||
           info?.revision !== subject.revision ||
           (request.submittedVersion !== undefined &&
             request.submittedVersion !== subject.revision) ||
@@ -610,11 +677,13 @@ export function GoalLiveView(props: GoalLiveViewProps) {
           stopAuthority={writable ? props.stopAuthority : undefined}
           onUndo={(pick) => {
             const current = [...currentRequests.values()].find(
-              (ask) => ask.request.id === pick.subject.requestId,
+              (ask) =>
+                (ask.request.recordId ?? ask.request.id) ===
+                pick.subject.requestId,
             );
             if (
               current &&
-              canDecide(current.id) &&
+              writable &&
               !needsStepUp(current.request) &&
               matchedQuestion(
                 subjectFor(current),
@@ -632,9 +701,14 @@ export function GoalLiveView(props: GoalLiveViewProps) {
               });
             }
           }}
-          onDecision={(ask, decision, message) => {
+          onDecision={(ask, decision) => {
             const current = currentRequests.get(ask.id);
-            if (!current || !canDecide(current.id)) return;
+            if (
+              !current ||
+              current.request.recordId !== ask.request.recordId ||
+              !canDecide(current.id)
+            )
+              return;
             if (current.request.kind === "Question") {
               const subject = subjectFor(current);
               if (
@@ -651,11 +725,7 @@ export function GoalLiveView(props: GoalLiveViewProps) {
               )
                 return;
               questionActions.answer(subject, () => {
-                props.onDecision(
-                  current,
-                  { ...decision, question: subject },
-                  message,
-                );
+                props.onDecision(current, { ...decision, question: subject });
               });
               return;
             }
@@ -688,7 +758,7 @@ export function GoalLiveView(props: GoalLiveViewProps) {
               )
                 return;
             }
-            props.onDecision(current, decision, message);
+            props.onDecision(current, decision);
           }}
           onNavigate={(target) => {
             const href =
@@ -760,6 +830,8 @@ function LiveSurface({
     standing?: StandingLive,
   ) => ProjectedStandingLive | undefined;
 }) {
+  const t = useTranslations();
+  const formats = useFormats();
   const copy = useLiveLinkCopy(incoming.liveHref, onCopyLink);
   const [manualStandalone, setManualStandalone] = useState<string>();
   const [standaloneCopyAttempt, setStandaloneCopyAttempt] = useState(0);
@@ -931,9 +1003,7 @@ function LiveSurface({
   const ask = requests[askAt];
   const openRequest = openId ? requestFor(openId) : undefined;
   const heldFor = (id?: string) =>
-    id && canDecide(id)
-      ? incomingHeld.find(({ answer }) => answer.ask === id)
-      : undefined;
+    id ? incomingHeld.find(({ answer }) => answer.ask === id) : undefined;
   const view: LiveView = {
     scene,
     namespace,
@@ -1064,7 +1134,7 @@ function LiveSurface({
       <AddressStateView
         state="unknown"
         phone={phone}
-        backLabel="Back to Spaces"
+        backLabel={outlineWords.backToSpaces(t)}
         onBack={onBack}
       />
     );
@@ -1073,7 +1143,7 @@ function LiveSurface({
     return (
       <AddressStateView
         state="offline"
-        detail="Connect again to see the live view."
+        detail={outlineWords.offlineDetail(t)}
         phone={phone}
         onRetry={
           onRetry ??
@@ -1108,6 +1178,11 @@ function LiveSurface({
     address.version,
   ].join(":");
   const loading = scene.surface === "loading";
+  const { availability, label: availabilityLabel } = goalAvailability(
+    t,
+    formats,
+    scene,
+  );
   const handoff =
     scene.pursuit === "unassigned" ? scene.pursuitPrompt : undefined;
   const visibleSelection =
@@ -1136,7 +1211,14 @@ function LiveSurface({
       )}
       {scene.goalHref ? (
         <LiveHeader
-          scene={scene}
+          scene={{
+            ...scene,
+            availability,
+            availabilityAction:
+              scene.availabilityAction && availabilityLabel
+                ? { ...scene.availabilityAction, label: availabilityLabel }
+                : undefined,
+          }}
           standingRhythm={standing?.rhythm}
           grid={
             grid && {
@@ -1166,7 +1248,7 @@ function LiveSurface({
           notice={
             scene.offlineWithData && (
               <OfflineNotice onRetry={onRetry}>
-                {scene.availability}
+                {t("web.goalOutlines.live.offlineCached")}
               </OfflineNotice>
             )
           }
@@ -1183,13 +1265,17 @@ function LiveSurface({
         <PageHeader
           className={local.standaloneHeader}
           title={scene.goal}
-          description={scene.status + " · " + scene.why}
+          description={t("web.goalOutlines.live.headerSummary", {
+            status: scene.status,
+            reason: scene.why,
+          })}
           actions={
             !loading && (
               <>
                 <CopyButton
                   text={scene.liveHref}
-                  label="Copy link"
+                  label={outlineWords.copyLink(t)}
+                  data-testid="live-copy-link"
                   failureAnnouncement=""
                   onResult={(result) => {
                     if (result === "failed")
@@ -1209,14 +1295,16 @@ function LiveSurface({
                     setMode(outlined ? "canvas" : "outline");
                   }}
                 >
-                  {outlined ? "Canvas" : "Outline"}
+                  {outlined
+                    ? t("web.goalOutlines.live.canvas")
+                    : t("web.goalOutlines.live.outline")}
                 </Button>
                 <Button
                   onClick={() => {
                     open({ kind: "history" });
                   }}
                 >
-                  History
+                  {outlineWords.historyTitle(t)}
                 </Button>
               </>
             )
@@ -1233,7 +1321,8 @@ function LiveSurface({
         <div className={local.copyFallback}>
           <ManualCopy
             key={standaloneCopyAttempt}
-            label="Live view link to copy by hand"
+            label={outlineWords.liveViewLinkManual(t)}
+            data-testid="live-link-manual"
             value={manualStandalone}
           />
         </div>
@@ -1262,7 +1351,9 @@ function LiveSurface({
       ) : (
         <>
           {!paused && arrivals > 0 && (
-            <GoalAvailability>{arrivals} new while paused</GoalAvailability>
+            <GoalAvailability>
+              {outlineWords.newWhilePaused(t, { count: arrivals })}
+            </GoalAvailability>
           )}
           {scene.confirmation?.reason && (
             <GoalAvailability>{scene.confirmation.reason}</GoalAvailability>
@@ -1275,7 +1366,11 @@ function LiveSurface({
                 prompt={{
                   ...handoff,
                   words:
-                    handoff.words ?? `Work on ${scene.goal}: ${handoff.href}`,
+                    handoff.words ??
+                    t("web.goalOutlines.live.pursuitPrompt", {
+                      goal: scene.goal,
+                      href: handoff.href,
+                    }),
                 }}
                 onNavigate={onNavigate}
               />
@@ -1433,8 +1528,9 @@ function LiveSurface({
                     open({ kind: "history" });
                   }}
                 >
-                  History ·{" "}
-                  {count(standing.earlierPeriods.length, "earlier period")}
+                  {t("web.goalOutlines.history.earlierPeriods", {
+                    count: standing.earlierPeriods.length,
+                  })}
                 </Button>
               </div>
             )}
@@ -1491,7 +1587,7 @@ function LiveSurface({
             )}
             {incomingReceipt && !selected && (
               <VisuallyHidden role="status">
-                {incomingReceipt.text}
+                {receiptText(t, formats, incomingReceipt)}
               </VisuallyHidden>
             )}
           </div>

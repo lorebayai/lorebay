@@ -50,6 +50,8 @@ impl FileReadQuery {
 pub(crate) struct FileTaskResponse {
     task_id: String,
     key: String,
+    #[schema(required = true)]
+    short_link: Option<String>,
     title: String,
 }
 
@@ -58,6 +60,7 @@ impl From<FileTaskIdentity> for FileTaskResponse {
         Self {
             task_id: task.task_id,
             key: task.key,
+            short_link: task.short_link,
             title: task.title,
         }
     }
@@ -70,6 +73,8 @@ pub(crate) struct SpaceFileResponse {
     space: Option<TaskSpaceResponse>,
     id: String,
     key: String,
+    #[schema(required = true)]
+    short_link: Option<String>,
     name: String,
     title: String,
     kind: String,
@@ -111,6 +116,7 @@ impl TryFrom<SpaceFileSummary> for SpaceFileResponse {
             space: file.space.map(Into::into),
             id: file.file.id,
             key: file.file.key,
+            short_link: file.file.short_link,
             name: file.name,
             title: file.title,
             kind: file.kind,

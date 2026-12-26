@@ -345,6 +345,25 @@ export function kindSelectKey(kind: string) {
   return kind === "Goal decision" ? "Goal_decision" : kind;
 }
 
+export function taskVerdict(
+  t: Translate,
+  verdict: { version?: number; verb: string; actor?: string; text: string },
+) {
+  const { version, verb, actor, text } = verdict;
+  if (version === undefined) return;
+  if (verb === "Declined") {
+    return {
+      decision: t("web.catchUp.inbox.declinedResultVersion", {
+        actor: actor ? `\u2068${actor}\u2069` : "missing",
+        version,
+      }),
+      reason: text.replace(/^declined(?:: | · |$)/iu, ""),
+    };
+  }
+  if (text && (verb === "Accepted" || verb === "Changes requested"))
+    return { decision: text };
+}
+
 export function quietOutcome(t: Translate, outcome: Outcome) {
   return (
     outcome.rich ??

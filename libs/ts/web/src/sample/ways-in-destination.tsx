@@ -14,6 +14,7 @@ import {
   useSpaceStorySession,
 } from "./space-story-route";
 import { sampleUsernameError } from "./profile";
+import { personalNamespaceId } from "./personal-space";
 import { waysInFixture, type WaysInFixture } from "./ways-in";
 
 const castPeople = [...world.people];
@@ -123,7 +124,8 @@ export function WaysInSpaceDestination({
     suppliedSession &&
     (!signedIn ||
       (suppliedSession.personalHolder.id === signedIn.access.id &&
-        suppliedSession.personalNamespace.slug === signedIn.personal))
+        suppliedSession.personalNamespace.id ===
+          personalNamespaceId(signedIn.access.id)))
       ? suppliedSession
       : ownSession;
   const researchMembers = useMemberSession(() => {

@@ -1,18 +1,26 @@
+use std::iter::once;
+
 use lorebay_http::SERVER_INTERNAL;
+use lorebay_types::encoded_record_url;
 use sea_orm::{ConnectionTrait, DbErr};
 use serde_json::{Value, json};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 
+use super::agent_file_stores::FileAt;
 use super::goals::{Goal, GoalError, get_goal_by_id};
-use super::id::{CROCKFORD_ALPHABET, LINK_TOKEN_LENGTH, random_link_token};
+use super::id::{CROCKFORD_ALPHABET, LINK_TOKEN_LENGTH, encode_task_id, random_link_token};
+use super::knowledge::{KnowledgeEntry, KnowledgeEntryState, read_knowledge_entry_by_id};
 use super::person_requests::read_request_in_tenant;
+use super::space_files::{FileDetailBody, FileVersion, read_space_file_detail};
 use super::spaces::{
     SpaceIdentity, read_directory_space, read_space, space_address, space_namespace,
 };
 use super::stored::stored_id;
+use super::tasks::{TaskRead, read_task_by_id};
 use crate::repository::{
-    GoalRepository, PersonRequestRepository, ShortLinkRepository, SpaceRepository,
+    AgentFileRepository, GoalRepository, KnowledgeRepository, PersonRequestRepository,
+    ShortLinkRepository, SpaceRepository, TaskRepository,
 };
 use crate::{
     CallTarget, Caller, FoundSpace, LibrarySettings, LibraryState, ListedSpace, PersonRequestError,
@@ -33,16 +41,29 @@ pub enum LinkReadError {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LinkKind {
     ConsentHandOff,
+    File,
     Goal,
+    Knowledge,
     Request,
     Space,
+    Task,
 }
 
 pub enum FoundLink {
     ConsentHandOff,
+    File {
+        tenant_id: String,
+        space_id: String,
+        id: String,
+    },
     Goal {
         tenant_id: String,
         goal_id: String,
+    },
+    Knowledge {
+        tenant_id: String,
+        space_id: String,
+        id: String,
     },
     Request {
         tenant_id: String,
@@ -50,6 +71,12 @@ pub enum FoundLink {
     },
     Space {
         tenant_id: String,
+    },
+    Task {
+        tenant_id: String,
+        space_id: String,
+        /// The task's public task ID.
+        id: String,
     },
 }
 
@@ -118,7 +145,18 @@ pub async fn find_link<C: ConnectionTrait>(
         .build();
     match reservations.kind_of(token).await?.as_deref() {
         Some("c") => Ok(Some(FoundLink::ConsentHandOff)),
-        Some("g") => Ok(GoalRepository::builder()
+        Some(kind) => find_record_link(connection, kind, token).await,
+        None => Ok(None),
+    }
+}
+
+async fn find_record_link<C: ConnectionTrait>(
+    connection: &C,
+    kind: &str,
+    token: &str,
+) -> Result<Option<FoundLink>, DbErr> {
+    match kind {
+        "g" => Ok(GoalRepository::builder()
             .connection(connection)
             .build()
             .by_link_token(token)
@@ -127,7 +165,7 @@ pub async fn find_link<C: ConnectionTrait>(
                 tenant_id: goal.tenant_id.to_string(),
                 goal_id: goal.id.to_string(),
             })),
-        Some("r") => Ok(PersonRequestRepository::builder()
+        "r" => Ok(PersonRequestRepository::builder()
             .connection(connection)
             .build()
             .by_link_token(token)
@@ -136,13 +174,53 @@ pub async fn find_link<C: ConnectionTrait>(
                 tenant_id: request.tenant_id.to_string(),
                 request_id: request.id.to_string(),
             })),
-        Some("s") => Ok(SpaceRepository::builder()
+        "s" => Ok(SpaceRepository::builder()
             .connection(connection)
             .build()
             .by_link_token(token)
             .await?
             .map(|space| FoundLink::Space {
                 tenant_id: space.tenant_id.to_string(),
+            })),
+        _ => find_item_link(connection, kind, token).await,
+    }
+}
+
+async fn find_item_link<C: ConnectionTrait>(
+    connection: &C,
+    kind: &str,
+    token: &str,
+) -> Result<Option<FoundLink>, DbErr> {
+    match kind {
+        "f" => Ok(AgentFileRepository::builder()
+            .connection(connection)
+            .build()
+            .by_link_token(token)
+            .await?
+            .map(|file| FoundLink::File {
+                tenant_id: file.tenant_id.to_string(),
+                space_id: file.space_id.to_string(),
+                id: file.id.to_string(),
+            })),
+        "k" => Ok(KnowledgeRepository::builder()
+            .connection(connection)
+            .build()
+            .by_link_token(token)
+            .await?
+            .map(|entry| FoundLink::Knowledge {
+                tenant_id: entry.tenant_id.to_string(),
+                space_id: entry.space_id.to_string(),
+                id: entry.id.to_string(),
+            })),
+        "t" => Ok(TaskRepository::builder()
+            .connection(connection)
+            .build()
+            .by_link_token(token)
+            .await?
+            .map(|task| FoundLink::Task {
+                tenant_id: task.tenant_id.to_string(),
+                space_id: task.space_id.to_string(),
+                id: encode_task_id(task.random_id),
             })),
         _ => Ok(None),
     }
@@ -200,12 +278,230 @@ pub async fn read_space_link(
         .await
 }
 
-/// A request's short link, or `None` where short links aren't released.
-pub(crate) fn request_short_link(settings: &LibrarySettings, token: &str) -> Option<String> {
+/// The short link every answer carries; `None` where short links aren't released.
+pub(crate) fn short_link(
+    settings: &LibrarySettings,
+    kind: LinkKind,
+    token: &str,
+) -> Option<String> {
     settings
         .released
         .contains(SHORT_LINKS_SURFACE)
-        .then(|| short_link_address(&settings.web_base, LinkKind::Request, token))
+        .then(|| short_link_address(&settings.web_base, kind, token))
+}
+
+/// A request's short link, or `None` where short links aren't released.
+pub(crate) fn request_short_link(settings: &LibrarySettings, token: &str) -> Option<String> {
+    short_link(settings, LinkKind::Request, token)
+}
+
+/// Resolves a task, file, or Knowledge entry short link under the object's own read rules.
+pub async fn read_item_link(
+    state: &LibraryState,
+    reader: &Caller,
+    found: &FoundLink,
+    token: &str,
+    version: Option<i64>,
+) -> Result<Value, LinkReadError> {
+    let settings = state.settings();
+    let web = &settings.web_base;
+    match found {
+        FoundLink::Task { space_id, id, .. } => {
+            let read = read_task_by_id(state, reader, id, None)
+                .await
+                .map_err(|error| link_read_error(error.code(), error.into()))?;
+            let space = read_item_space(state, reader, space_id).await?;
+            let link = short_link(settings, LinkKind::Task, token);
+            Ok(task_link_value(
+                web,
+                &space.namespace,
+                &read,
+                link.as_deref(),
+            ))
+        }
+        FoundLink::File { space_id, id, .. } => {
+            let at = FileAt::builder()
+                .space(space_id.as_str())
+                .file(id.as_str())
+                .build();
+            let detail = read_space_file_detail(state, reader, at, version)
+                .await
+                .map_err(|error| link_read_error(error.code(), error.into()))?;
+            let FileDetailBody::Live(detail) = detail else {
+                return Err(LinkReadError::NotFound);
+            };
+            let space = read_item_space(state, reader, space_id).await?;
+            let link = short_link(settings, LinkKind::File, token);
+            let task_key = detail.task.as_ref().map(|task| task.key.as_str());
+            file_link_value(
+                web,
+                (&space.namespace, &detail.space),
+                (&detail.file.file, task_key),
+                (&detail.versions, version),
+                link.as_deref(),
+            )
+        }
+        FoundLink::Knowledge { space_id, id, .. } => {
+            let entry = read_knowledge_entry_by_id(state, reader, id)
+                .await
+                .map_err(|error| link_read_error(error.code(), error.into()))?;
+            if entry.state == KnowledgeEntryState::Removed {
+                return Err(LinkReadError::NotFound);
+            }
+            if let Some(requested) = version
+                && entry.version.is_none_or(|latest| requested > latest)
+            {
+                return Err(LinkReadError::NotFound);
+            }
+            let space = read_item_space(state, reader, space_id).await?;
+            let link = short_link(settings, LinkKind::Knowledge, token);
+            knowledge_link_value(web, &space.namespace, &entry, version, link.as_deref())
+        }
+        _ => Err(LinkReadError::NotFound),
+    }
+}
+
+async fn read_item_space(
+    state: &LibraryState,
+    reader: &Caller,
+    space_id: &str,
+) -> Result<Space, LinkReadError> {
+    read_space(state, reader, space_id)
+        .await
+        .map_err(|error| link_read_error(error.code(), error.into()))
+}
+
+/// Builds a resolved task link answer for either a short link or a web address.
+pub fn task_link_value(
+    web_base: &str,
+    namespace: &SpaceNamespace,
+    read: &TaskRead,
+    short_link: Option<&str>,
+) -> Value {
+    let address = format!(
+        "{}/tasks/{}",
+        space_address(web_base, &namespace.slug, &read.space.slug),
+        read.task.key
+    );
+    json!({
+        "kind": "task",
+        "task_id": read.task.task_id.expose(),
+        "key": read.task.key,
+        "short_link": short_link,
+        "address": address,
+        "namespace": namespace,
+        "space": item_space_json(&read.space),
+        "notice": null,
+    })
+}
+
+/// Builds a resolved file link answer for either a short link or a web address.
+pub fn file_link_value(
+    web_base: &str,
+    (namespace, space): (&SpaceNamespace, &SpaceIdentity),
+    (file, task_key): (&super::AgentFile, Option<&str>),
+    (versions, requested): (&[FileVersion], Option<i64>),
+    short_link: Option<&str>,
+) -> Result<Value, LinkReadError> {
+    let prefix = [namespace.slug.as_str(), space.slug.as_str(), "files"];
+    let address = file_address(
+        web_base,
+        &prefix,
+        task_key,
+        (file.file_name.as_deref(), file.key.as_str()),
+    )
+    .ok_or(LinkReadError::NotFound)?;
+    let mut body = json!({
+        "kind": "file",
+        "id": file.id,
+        "key": file.key,
+        "short_link": short_link,
+        "address": address,
+        "namespace": namespace,
+        "space": item_space_json(space),
+        "notice": null,
+    });
+    if let Some(requested) = requested {
+        attach_file_version(&mut body, versions, requested);
+    }
+    Ok(body)
+}
+
+/// Builds a resolved Knowledge entry link answer for either a short link or a web address.
+pub fn knowledge_link_value(
+    web_base: &str,
+    namespace: &SpaceNamespace,
+    entry: &KnowledgeEntry,
+    revision: Option<i64>,
+    short_link: Option<&str>,
+) -> Result<Value, LinkReadError> {
+    let space = entry.space.as_ref().ok_or(LinkReadError::NotFound)?;
+    let path_parts: Vec<&str> = entry.path.split('/').collect();
+    let address = encoded_record_url(
+        web_base,
+        &[&namespace.slug, &space.slug, "knowledge"],
+        &path_parts,
+    )
+    .ok_or(LinkReadError::NotFound)?;
+    let mut body = json!({
+        "kind": "knowledge",
+        "id": entry.id,
+        "key": entry.key,
+        "path": entry.path,
+        "short_link": short_link,
+        "address": address,
+        "namespace": namespace,
+        "space": item_space_json(space),
+        "notice": null,
+    });
+    if let (Some(requested), Some(latest)) = (revision, entry.version) {
+        body["version"] = json!(requested);
+        body["latest_version"] = json!(latest);
+        if latest > requested {
+            body["notice"] = json!(format!("A later version exists: version {latest}."));
+        }
+    }
+    Ok(body)
+}
+
+/// Builds the canonical web address of a file or link record.
+pub fn file_address(
+    web_base: &str,
+    prefix: &[&str; 3],
+    task_key: Option<&str>,
+    (file_name, file_key): (Option<&str>, &str),
+) -> Option<String> {
+    if let (Some(task), Some(name)) = (task_key, file_name) {
+        let segments: Vec<&str> = once(task).chain(name.split('/')).collect();
+        if segments
+            .iter()
+            .all(|segment| !matches!(*segment, "" | "." | ".."))
+        {
+            return encoded_record_url(web_base, prefix, &segments);
+        }
+    }
+    encoded_record_url(web_base, prefix, &[file_key])
+}
+
+/// Adds requested/latest version fields and a newer-version notice to a file link answer.
+pub fn attach_file_version(body: &mut Value, versions: &[FileVersion], requested: i64) {
+    let latest = versions
+        .iter()
+        .map(|entry| match entry {
+            FileVersion::Live { number, .. } => *number,
+            FileVersion::Erased(erased) => erased.number,
+        })
+        .max()
+        .unwrap_or(requested as u64);
+    body["version"] = json!(requested);
+    body["latest_version"] = json!(latest);
+    if latest > requested as u64 {
+        body["notice"] = json!(format!("A later version exists: version {latest}."));
+    }
+}
+
+fn item_space_json(space: &SpaceIdentity) -> Value {
+    json!({"id": space.id, "slug": space.slug, "name": space.name})
 }
 
 /// Resolves a request under the rules that read the request itself.
@@ -287,14 +583,24 @@ pub async fn resolve_short_link(
         })
         .await?;
     let web = &state.settings().web_base;
-    match found {
-        Some(FoundLink::Goal { tenant_id, goal_id })
-            if expected_kind == "g" && tenant_id == caller.tenant_id =>
+    match &found {
+        Some(item @ FoundLink::File { tenant_id, .. })
+            if expected_kind == "f" && tenant_id == &caller.tenant_id =>
         {
-            resolve_goal_short_link(state, caller, &goal_id, version).await
+            read_item_link(state, caller, item, token, version).await
+        }
+        Some(FoundLink::Goal { tenant_id, goal_id })
+            if expected_kind == "g" && tenant_id == &caller.tenant_id =>
+        {
+            resolve_goal_short_link(state, caller, goal_id, version).await
+        }
+        Some(item @ FoundLink::Knowledge { tenant_id, .. })
+            if expected_kind == "k" && tenant_id == &caller.tenant_id =>
+        {
+            read_item_link(state, caller, item, token, version).await
         }
         Some(FoundLink::Space { tenant_id })
-            if expected_kind == "s" && tenant_id == caller.tenant_id =>
+            if expected_kind == "s" && tenant_id == &caller.tenant_id =>
         {
             let link = read_space_link(state, caller, token)
                 .await
@@ -304,11 +610,16 @@ pub async fn resolve_short_link(
         Some(FoundLink::Request {
             tenant_id,
             request_id,
-        }) if expected_kind == "r" && tenant_id == caller.tenant_id => {
-            let link = read_request_link(state, caller, &request_id)
+        }) if expected_kind == "r" && tenant_id == &caller.tenant_id => {
+            let link = read_request_link(state, caller, request_id)
                 .await
                 .map_err(|error| link_read_error(error.code(), error.into()))?;
             Ok(request_link_json(web, token, link))
+        }
+        Some(item @ FoundLink::Task { tenant_id, .. })
+            if expected_kind == "t" && tenant_id == &caller.tenant_id =>
+        {
+            read_item_link(state, caller, item, token, version).await
         }
         _ => Err(LinkReadError::NotFound),
     }
@@ -477,9 +788,12 @@ impl LinkKind {
     const fn letter(self) -> &'static str {
         match self {
             Self::ConsentHandOff => "c",
+            Self::File => "f",
             Self::Goal => "g",
+            Self::Knowledge => "k",
             Self::Request => "r",
             Self::Space => "s",
+            Self::Task => "t",
         }
     }
 }

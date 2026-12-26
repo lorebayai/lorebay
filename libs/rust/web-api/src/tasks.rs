@@ -110,6 +110,8 @@ pub(crate) struct TaskLinkResponse {
     #[schema(value_type = String)]
     task_id: Secret<String>,
     key: String,
+    #[schema(required = true)]
+    short_link: Option<String>,
     title: String,
     state: ApiTaskState,
     /// A blocker's holder or else planner; a sub-task's current or last holder, null while Planned.
@@ -127,6 +129,8 @@ pub(crate) struct TaskLinkResponse {
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct TaskKnowledgeResponse {
     path: String,
+    #[schema(required = true)]
+    short_link: Option<String>,
     /// Whether the entry was removed; only a person is given a removed entry.
     removed: bool,
 }
@@ -651,6 +655,8 @@ pub(crate) struct VerdictTaskResponse {
     #[schema(value_type = String)]
     task_id: Secret<String>,
     key: String,
+    #[schema(required = true)]
+    short_link: Option<String>,
     title: String,
     version: i64,
     review: ApiTaskReviewState,
@@ -682,6 +688,8 @@ pub(crate) enum ApiTombstoneDeliverableRole {
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct DeliverableTombstoneResponse {
     key: String,
+    #[schema(required = true)]
+    short_link: Option<String>,
     name: String,
     role: ApiTombstoneDeliverableRole,
     tombstone: String,
@@ -737,6 +745,8 @@ pub(crate) struct NotePassageResponse {
 pub(crate) struct PassageFileResponse {
     id: String,
     key: String,
+    #[schema(required = true)]
+    short_link: Option<String>,
     name: String,
 }
 
@@ -823,6 +833,8 @@ pub(crate) struct VerifyTaskResponse {
     #[schema(value_type = String)]
     task_id: Secret<String>,
     key: String,
+    #[schema(required = true)]
+    short_link: Option<String>,
     title: String,
     version: i64,
     verified_count: String,
@@ -866,6 +878,8 @@ pub(crate) struct CreatedTaskResponse {
     key: String,
     #[schema(value_type = String)]
     task_id: Secret<String>,
+    #[schema(required = true)]
+    short_link: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     removed: Vec<String>,
 }
@@ -898,6 +912,8 @@ pub(crate) struct ParentTaskResponse {
     #[schema(value_type = String)]
     task_id: Secret<String>,
     key: String,
+    #[schema(required = true)]
+    short_link: Option<String>,
 }
 
 impl From<ParentTask> for ParentTaskResponse {
@@ -905,6 +921,7 @@ impl From<ParentTask> for ParentTaskResponse {
         Self {
             task_id: parent.task_id,
             key: parent.key,
+            short_link: parent.short_link,
         }
     }
 }
@@ -939,6 +956,8 @@ pub(crate) struct TaskSummaryResponse {
     key: String,
     #[schema(value_type = String)]
     task_id: Secret<String>,
+    #[schema(required = true)]
+    short_link: Option<String>,
     title: String,
     state: ApiTaskState,
     attempt: i64,
@@ -1226,6 +1245,8 @@ pub(crate) struct CheckpointAddedResponse {
     #[schema(value_type = String)]
     task_id: Secret<String>,
     key: String,
+    #[schema(required = true)]
+    short_link: Option<String>,
     title: String,
     checkpoint: CheckpointResponse,
     lacks: Vec<CheckpointLackResponse>,
@@ -1261,6 +1282,8 @@ pub(crate) struct TaskResultVersionResponse {
 pub(crate) struct AgentFileResponse {
     id: String,
     key: String,
+    #[schema(required = true)]
+    short_link: Option<String>,
     agent_id: String,
     agent_name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1389,6 +1412,7 @@ impl TryFrom<TaskVerdictOutcome> for VerdictTaskResponse {
             .outcome(WriteOutcome::Done)
             .task_id(outcome.task_id)
             .key(outcome.key)
+            .short_link(outcome.short_link)
             .title(outcome.title)
             .version(outcome.version)
             .review(outcome.review)
@@ -1588,6 +1612,7 @@ impl TryFrom<VerifyTaskResult> for VerifyTaskResponse {
             .outcome(WriteOutcome::Done)
             .task_id(result.task_id)
             .key(result.key)
+            .short_link(result.short_link)
             .title(result.title)
             .version(result.version)
             .verified_count(result.verified_count)
@@ -1605,6 +1630,7 @@ impl TryFrom<ReviewTaskResult> for ReviewTaskResponse {
             .outcome(WriteOutcome::Done)
             .task_id(result.task_id)
             .key(result.key)
+            .short_link(result.short_link)
             .title(result.title)
             .version(result.version)
             .review(result.review)
@@ -1754,6 +1780,7 @@ impl From<NotePassage> for NotePassageResponse {
                 PassageFileResponse::builder()
                     .id(passage.file.id)
                     .key(passage.file.key)
+                    .short_link(passage.file.short_link)
                     .name(passage.file.name)
                     .build(),
             )
@@ -1801,6 +1828,7 @@ impl From<ResultDeliverableTombstone> for DeliverableTombstoneResponse {
     fn from(tombstone: ResultDeliverableTombstone) -> Self {
         Self::builder()
             .key(tombstone.key)
+            .short_link(tombstone.short_link)
             .tombstone(tombstone.tombstone)
             .tombstone_code(tombstone.tombstone_code)
             .tombstone_values(tombstone.tombstone_values)
@@ -2049,6 +2077,7 @@ impl TryFrom<CreatedTask> for CreatedTaskResponse {
             .goal(task.goal.map(Into::into))
             .key(task.key)
             .task_id(task.task_id)
+            .short_link(task.short_link)
             .title(task.task_title)
             .removed(task.removed)
             .build())
@@ -2068,6 +2097,7 @@ impl TryFrom<TaskSummary> for TaskSummaryResponse {
             .goal(task.goal.map(Into::into))
             .key(task.key)
             .task_id(task.task_id)
+            .short_link(task.short_link)
             .title(task.title)
             .state(task.state)
             .attempt(task.attempt)
@@ -2254,6 +2284,7 @@ fn link_responses(links: Vec<TaskLink>) -> Vec<TaskLinkResponse> {
             TaskLinkResponse {
                 task_id: link.task_id,
                 key: link.key,
+                short_link: link.short_link,
                 title: link.title,
                 state: link.state.into(),
                 agent_name: link.agent_name,
@@ -2269,6 +2300,7 @@ fn knowledge_responses(links: Vec<TaskKnowledgeLink>) -> Vec<TaskKnowledgeRespon
         .into_iter()
         .map(|link| TaskKnowledgeResponse {
             path: link.path,
+            short_link: link.short_link,
             removed: link.removed,
         })
         .collect()
@@ -2426,6 +2458,7 @@ impl TryFrom<CheckpointAdded> for CheckpointAddedResponse {
             .outcome(WriteOutcome::Done)
             .task_id(checkpoint.task_id)
             .key(checkpoint.key)
+            .short_link(checkpoint.short_link)
             .title(checkpoint.title)
             .checkpoint(CheckpointResponse::try_from(checkpoint.checkpoint)?)
             .lacks(
@@ -2484,6 +2517,7 @@ impl TryFrom<AgentFile> for AgentFileResponse {
         Ok(Self::builder()
             .id(file.id)
             .key(file.key)
+            .short_link(file.short_link)
             .agent_id(file.agent_id)
             .agent_name(file.agent_name)
             .file_name(file.file_name)
@@ -2761,6 +2795,7 @@ async fn repeat_created_task(
         task_title: read.task.title,
         key: read.task.key,
         task_id: read.task.task_id,
+        short_link: read.task.short_link,
         removed: Vec::new(),
     })
 }
@@ -4323,6 +4358,8 @@ pub(crate) struct ReviewTaskResponse {
     #[schema(value_type = String)]
     task_id: Secret<String>,
     key: String,
+    #[schema(required = true)]
+    short_link: Option<String>,
     title: String,
     version: i64,
     review: ApiTaskReviewState,

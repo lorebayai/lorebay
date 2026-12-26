@@ -353,7 +353,9 @@ function AgentStory({
     authority?.canAct &&
     !outcome;
   const heldPick =
-    request && heldSpaceRequest(linkSession, request, presentReader);
+    request &&
+    authority &&
+    heldSpaceRequest(linkSession, request, authority.access);
   const liveRoster = records.map((item) =>
     projectAgentRequest(linkSession, item, state, inheritedReader),
   );

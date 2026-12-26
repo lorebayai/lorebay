@@ -84,9 +84,7 @@ export function currentStoryGoal(
     namespace: "rowanfield",
     space: space.id,
   });
-  const collection =
-    members.findings.collection(space.href) ??
-    members.findings.collection(canonicalSpace);
+  const collection = members.findings.collection(space.id);
   const goal = collection
     ? collection.goals.find((record) => record.key === key)
     : addressedGoal(

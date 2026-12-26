@@ -15,8 +15,8 @@ pub(super) async fn list(store: &Store, supplied: Option<&str>, page: Page) -> R
     let listing = Listing::builder()
         .path(space.path(&[KNOWLEDGE_GROUP, "rules"])?)
         .command(format!("knowledge rules --space {}", space.argument()))
-        .columns(vec!["Path", "Name", "Key", "Share"])
-        .fields(vec!["path", "name", "key", "share"])
+        .columns(vec!["Path", "Name", "Key", "Share", "Short link"])
+        .fields(vec!["path", "name", "key", "share", "short_link"])
         .display_field(rule_field as fn(&Value, &str) -> String)
         .build();
     let body = read_page(&space.session, &page, &listing).await?;

@@ -317,7 +317,7 @@ function LiveTasksPanel({
     groupBy: "status",
     query: "",
     sort: "priority",
-    filters: { group: ["Working", "Waiting on people"] },
+    filters: { group: ["working", "waiting"] },
   });
   return (
     <TasksListView
@@ -564,7 +564,13 @@ function OverviewStory({
         (record.options?.length || record.goalAction === "provide"),
     )?.record;
   const answer = request && savedSpaceRequest(linkSession, request);
-  const held = request && heldSpaceRequest(linkSession, request, profile.name);
+  const assignment =
+    request &&
+    spaceRequestAuthority(linkSession, request, state, requestReader);
+  const held =
+    request &&
+    assignment &&
+    heldSpaceRequest(linkSession, request, assignment.access);
   const answerSubject =
     request && overviewQuestionSubject(world.org.slug, spaceId, request);
   const undo: OverviewUndo | undefined =
@@ -591,7 +597,7 @@ function OverviewStory({
       : heldReceipt;
   const spaceMembers = membersOf(linkSession, spaceId);
   const baseGoals = listGoalFixtures("default", mayAct, spaceId, profile.name);
-  const savedGoals = spaceMembers.findings.collection(href)?.goals;
+  const savedGoals = spaceMembers.findings.collection(spaceId)?.goals;
   const localGoals = (savedGoals ?? baseGoals).map((goal) => {
     const current = goalAfterMemberChange(
       goal,
@@ -735,15 +741,16 @@ function OverviewStory({
   );
   const taskTargets = new Map(roomTasks.map((task) => [task.key, task]));
   const workViewer = person(profile.name);
-  const assignment =
-    request &&
-    spaceRequestAuthority(linkSession, request, state, requestReader);
   const chatHint =
     request && mayAct && assignment?.canAct && !answer && !held
       ? sampleRequestChatHint({
           request,
-          recipient: assignment.assigned,
-          reader: profile.name,
+          recipientId: assignment.assignedId,
+          readerId: assignment.access.id,
+          askerId: request.askerId,
+          authoringAgents: assignment.task?.agentId
+            ? [assignment.task.agentId]
+            : undefined,
           connections: spaceRequestConnections(
             linkSession,
             request.target.spaceId,
@@ -1428,7 +1435,7 @@ function OverviewStory({
           roomTasks,
           goalSet,
           baseGoals,
-          spaceMembers.findings.failedChecks(href),
+          spaceMembers.findings.failedChecks(spaceId),
           spaceId === "crew"
             ? crewTaskResultHistory(spaceMembers.state?.results)
             : spaceMembers.state?.results,

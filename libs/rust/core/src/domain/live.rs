@@ -17,8 +17,8 @@ use crate::entity::space_task;
 use crate::operation::OperationAccess;
 use crate::repository::{MemberRepository, RESULT_BATCH, SpaceRepository, TaskRepository};
 use crate::{
-    Allowance, CallContext, CallOperation, CallTarget, Caller, CallerError, LibraryState,
-    OperationHandle, Scope, TargetKind, TaskError, TenantError, messages,
+    Allowance, CallContext, CallOperation, CallTarget, Caller, CallerError, CallerPolicy,
+    LibraryState, OperationHandle, Scope, TargetKind, TaskError, TenantError, messages,
 };
 
 /// Space and optional live-view scopes resolved when opening a browser change stream.
@@ -228,6 +228,15 @@ pub(super) async fn readable_live_tasks(
     caller: Option<&Caller>,
     tasks: &[space_task::Model],
 ) -> Result<HashSet<Uuid>> {
+    readable_live_tasks_by_policy(state.caller_policy(), tx, caller, tasks).await
+}
+
+pub(super) async fn readable_live_tasks_by_policy(
+    policy: &dyn CallerPolicy,
+    tx: &DatabaseTransaction,
+    caller: Option<&Caller>,
+    tasks: &[space_task::Model],
+) -> Result<HashSet<Uuid>> {
     let records = tasks
         .iter()
         .map(|task| ReadRecord {
@@ -237,13 +246,23 @@ pub(super) async fn readable_live_tasks(
             target_id: super::encode_task_id(task.random_id),
         })
         .collect();
-    readable_records(state, tx, caller, ("get_task", TargetKind::Task), records).await
+    readable_records_by_policy(policy, tx, caller, ("get_task", TargetKind::Task), records).await
 }
 
 /// Returns the IDs of records of one kind not covered by a non-removal tombstone and, given a caller, allowed to it.
 /// Callers must already have checked access to the records' spaces.
 pub(super) async fn readable_records(
     state: &LibraryState,
+    tx: &DatabaseTransaction,
+    caller: Option<&Caller>,
+    read: (&'static str, TargetKind),
+    records: Vec<ReadRecord>,
+) -> Result<HashSet<Uuid>> {
+    readable_records_by_policy(state.caller_policy(), tx, caller, read, records).await
+}
+
+async fn readable_records_by_policy(
+    policy: &dyn CallerPolicy,
     tx: &DatabaseTransaction,
     caller: Option<&Caller>,
     read: (&'static str, TargetKind),
@@ -282,11 +301,11 @@ pub(super) async fn readable_records(
     let Some(caller) = caller else {
         return Ok(records.into_iter().map(|record| record.id).collect());
     };
-    allowed_records(state, tx, caller, read, &records).await
+    allowed_records(policy, tx, caller, read, &records).await
 }
 
 async fn allowed_records(
-    state: &LibraryState,
+    policy: &dyn CallerPolicy,
     tx: &DatabaseTransaction,
     caller: &Caller,
     (operation, kind): (&'static str, TargetKind),
@@ -322,7 +341,12 @@ async fn allowed_records(
         .collect::<Vec<_>>();
     let mut decisions = Vec::with_capacity(calls.len());
     for batch in calls.chunks(RESULT_BATCH) {
-        decisions.extend(state.allow_caller_policy_batch(tx, batch).await?);
+        let answers = policy.allow_batch(tx, batch).await?;
+        anyhow::ensure!(
+            answers.len() == batch.len(),
+            "Unexpected caller policy batch size"
+        );
+        decisions.extend(answers);
     }
     let (space_decisions, record_decisions) = decisions.split_at(space_targets.len());
     let allowed_spaces: HashSet<Uuid> = space_targets

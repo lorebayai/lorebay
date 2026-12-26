@@ -23,7 +23,11 @@ export const joinToolCatalog = joinPromptToolCodes.map((code) => ({
   label: toolLabels[code],
 })) as readonly { code: JoinPromptTool; label: string }[];
 
-export function joinToolLabel(code: string): string {
+export function joinToolLabel(
+  code: string,
+  t?: (key: "web.agents.joinControl.otherTool") => string,
+): string {
+  if (code === "other" && t) return t("web.agents.joinControl.otherTool");
   return joinPromptToolCodes.find((entry) => entry === code)
     ? toolLabels[code as JoinPromptTool]
     : code;
@@ -58,7 +62,7 @@ export function joinTool(
   >,
   { namespaceSlug, webBase }: { namespaceSlug: string; webBase: string },
 ): JoinTool {
-  const label = toolLabels[code];
+  const label = joinToolLabel(code);
   const address = answer.mcp_address;
   const step = answer.connect_step ?? undefined;
   if (code === "claude-code" || code === "codex" || code === "antigravity")

@@ -429,7 +429,7 @@ async fn assert_file_groups(
     assert_eq!(page["items"].as_array().unwrap().len(), 1);
     assert_eq!(
         page["items"][0]["task"],
-        json!({"task_id":first["task_id"],"key":first["key"],"title":"Newer files"})
+        json!({"task_id":first["task_id"],"key":first["key"],"short_link":first["short_link"],"title":"Newer files"})
     );
     assert_eq!(page["items"][0]["files"].as_array().unwrap().len(), 6);
     let next = list_page(

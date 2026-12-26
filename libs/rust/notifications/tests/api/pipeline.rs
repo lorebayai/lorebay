@@ -16,8 +16,8 @@ use futures_util::stream::BoxStream;
 use futures_util::{FutureExt, StreamExt};
 use lorebay_core::{
     Actor, ActorChannel, ActorKind, Applied, ChangeConsumer, Event, EventWake, FactsReader,
-    HandlerFailure, Hint, LiveBus, LiveBusCapabilities, LiveMessage, LogConsumerJob, LogHandler,
-    Presence, Scope, UNSUPPORTED_VERSION, moment_facts, parked_events,
+    HandlerFailure, Hint, InboxTask, LiveBus, LiveBusCapabilities, LiveMessage, LogConsumerJob,
+    LogHandler, Presence, Scope, UNSUPPORTED_VERSION, moment_facts, parked_events,
 };
 use lorebay_database::{Database, DatabaseTimeout};
 use lorebay_jobs::{JobRunner, RunningJobs};
@@ -229,6 +229,7 @@ pub(super) struct Directory {
     pub unavailable_reader: Arc<RwLock<Option<Uuid>>>,
     pub unavailable_kept_reader: Arc<RwLock<Option<Uuid>>>,
     pub current_digest: HashMap<(Uuid, Uuid), CurrentNotification>,
+    pub digest_tasks: HashMap<(Uuid, Uuid), InboxTask>,
     pub summaries: HashMap<(Uuid, Uuid), CurrentNotification>,
     pub digest_scopes: HashMap<(Uuid, Uuid), CurrentNotification>,
     pub previous: HashMap<Uuid, String>,
@@ -246,6 +247,20 @@ pub(super) struct Directory {
 }
 
 impl RecipientDirectory for Directory {
+    fn read_digest_tasks<'a>(
+        &'a self,
+        reader: &'a NotificationReader,
+        records: &'a [Uuid],
+    ) -> BoxFuture<'a, Result<HashMap<Uuid, InboxTask>>> {
+        let tasks = records.iter().filter_map(|&id| {
+            self.digest_tasks
+                .get(&(reader.account_id, id))
+                .cloned()
+                .map(|task| (id, task))
+        });
+        Box::pin(ready(Ok(tasks.collect())))
+    }
+
     fn accounts<'a>(
         &'a self,
         _tenant: Uuid,

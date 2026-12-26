@@ -76,6 +76,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { useTranslations } from "#translator";
+import type { Translate } from "@lorebay/ui/messages";
 import type { Surface } from "../api/discovery";
 import { isReleased } from "../capabilities";
 import { routePath, routes, type PageRoutes, type RouteId } from "../routes";
@@ -141,16 +142,25 @@ export function useNamespaceMenuButton(): () => HTMLElement | null {
   return useCallback(() => getter?.() ?? null, [getter]);
 }
 
+const FrameCompact = createContext(false);
+
+/** Whether the surrounding `AppFrame` renders in compact layout (with a phone footer). */
+export function useAppFrameCompact(): boolean {
+  return useContext(FrameCompact);
+}
+
 type PhoneFooterSlot = {
   host: HTMLDivElement | null;
   mount: () => () => void;
+  hidden?: boolean;
 };
 const FramePhoneFooter = createContext<PhoneFooterSlot | null>(null);
 
 export function PhoneWorkspaceFooter({ children }: { children: ReactNode }) {
   const slot = useContext(FramePhoneFooter);
-  useLayoutEffect(() => slot?.mount(), [slot]);
+  useLayoutEffect(() => (slot?.hidden ? undefined : slot?.mount()), [slot]);
   if (!slot) return <>{children}</>;
+  if (slot.hidden) return null;
   return slot.host ? createPortal(children, slot.host) : null;
 }
 
@@ -167,14 +177,6 @@ export type FramePersonalLinks = {
   feed: string;
   agents: string;
   inbox: string;
-};
-
-const searchWords = {
-  byName: "Search by name or key",
-  byKey: "Search by key",
-  keyHint: "Type the whole key, like T-41",
-  noMatches: (namespace: string) => `No matches in ${namespace}`,
-  failed: "Couldn't search. Try again.",
 };
 
 export interface AppFrameProps {
@@ -196,6 +198,7 @@ export interface AppFrameProps {
   frameDialogs?: ReactNode;
   rail?: readonly Area[];
   namespace: {
+    id: string;
     name: string;
     /** The person whose own org this is; a short label cuts this name alone. */
     person?: string;
@@ -246,6 +249,7 @@ export interface AppFrameProps {
   scrollDesktopNavigation?: boolean;
   hideDesktopHeader?: boolean;
   phoneWorkspaceFooter?: ReactNode;
+  hidePhoneWorkspaceFooter?: boolean;
   phonePage?: "full";
   onInboxNavigate?: () => void;
   back?: { label: string; href: string };
@@ -300,14 +304,17 @@ const defaultRail: readonly Area[] = [
   "agents",
 ];
 
-const areaItems = {
-  home: { label: "Home", icon: House },
-  search: { label: "Search", icon: Search },
-  inbox: { label: "Inbox", icon: Inbox },
-  feed: { label: "Feed", icon: Newspaper },
-  spaces: { label: "Spaces", icon: Layers },
-  agents: { label: "Agents", icon: Bot },
-} satisfies Record<Area, Pick<AppShellItem, "label" | "icon">>;
+const areaItems: Record<
+  Area,
+  { labelKey: Parameters<Translate>[0]; icon: typeof House }
+> = {
+  home: { labelKey: "web.shell.pageNames.home", icon: House },
+  search: { labelKey: "web.shell.frame.search", icon: Search },
+  inbox: { labelKey: "web.shell.pageNames.inbox", icon: Inbox },
+  feed: { labelKey: "web.shell.pageNames.feed", icon: Newspaper },
+  spaces: { labelKey: "web.shell.pageTitles.spaces", icon: Layers },
+  agents: { labelKey: "web.shell.pageTitles.agent_registry", icon: Bot },
+};
 
 const alwaysOnShortcuts = new Set(["search", "open-item", "files", "close"]);
 
@@ -329,38 +336,65 @@ export function spaceActivityAddress(href: string) {
   return spaceSectionAddress(href, "space_feed");
 }
 
-const sections = [
+const sections: readonly {
+  id: SpaceSection;
+  labelKey: Parameters<Translate>[0];
+  icon: typeof House;
+  route: RouteId;
+  surface?: Surface;
+  lead?: boolean;
+}[] = [
   {
     id: "overview",
-    label: "Overview",
+    labelKey: "web.shell.frame.overview",
     icon: LayoutDashboard,
     route: "space",
     surface: "overview",
   },
-  { id: "goals", label: "Goals", icon: Target, route: "goals" },
-  { id: "tasks", label: "Tasks", icon: ListChecks, route: "tasks" },
-  { id: "knowledge", label: "Knowledge", icon: BookOpen, route: "knowledge" },
-  { id: "files", label: "Files", icon: Folder, route: "files" },
-  { id: "feed", label: "Feed", icon: Newspaper, route: "space_feed" },
+  {
+    id: "goals",
+    labelKey: "web.shell.pageNames.goals",
+    icon: Target,
+    route: "goals",
+  },
+  {
+    id: "tasks",
+    labelKey: "web.shell.pageNames.tasks",
+    icon: ListChecks,
+    route: "tasks",
+  },
+  {
+    id: "knowledge",
+    labelKey: "web.shell.pageNames.knowledge",
+    icon: BookOpen,
+    route: "knowledge",
+  },
+  {
+    id: "files",
+    labelKey: "web.shell.pageNames.files",
+    icon: Folder,
+    route: "files",
+  },
+  {
+    id: "feed",
+    labelKey: "web.shell.pageNames.space_feed",
+    icon: Newspaper,
+    route: "space_feed",
+  },
   {
     id: "members",
-    label: "Members",
+    labelKey: "web.shell.pageNames.members",
     icon: Users,
     route: "space_members",
   },
   {
     id: "settings",
-    label: "Settings",
+    labelKey: "web.shell.pageNames.settings",
     icon: Settings,
     route: "space_settings",
     lead: true,
   },
-] satisfies readonly (AppShellItem & {
-  id: SpaceSection;
-  route: RouteId;
-  surface?: Surface;
-  lead?: boolean;
-})[];
+];
 
 function sectionsFor(
   space: FrameSpace,
@@ -385,13 +419,11 @@ const spaceIcons = new Map([
 
 const spaceTones = { 1: "tint-1", 2: "tint-2", 3: "tint-3" } as const;
 
-function waitingLabel(count: number) {
-  return `${String(count)} waiting on you`;
-}
-
-// The rail has room for a first name only.
+// The rail has room for a first name only; keep non-Latin or mixed-script names whole.
 function shortName(name: string) {
-  return name.split(" ")[0] ?? name;
+  return /^[\p{Script=Latin}\p{Mark}\s'’-]+$/u.test(name)
+    ? (name.split(" ")[0] ?? name)
+    : name;
 }
 
 function isPlainClick(event: MouseEvent) {
@@ -405,16 +437,6 @@ function isPlainClick(event: MouseEvent) {
   );
 }
 
-const accountLabels: UserMenuLabels = {
-  profile: "Profile",
-  settings: "Settings",
-  help: "Help and shortcuts",
-  helpKey: "Question mark",
-  signOut: "Sign out",
-  theme: "Theme",
-  themes: { light: "Light", dark: "Dark", system: "Match my device" },
-};
-
 function emptySubscription() {
   return () => {};
 }
@@ -426,7 +448,7 @@ function AccountMenuSurface({ children }: { children: ReactNode }) {
     () => false,
   );
   return (
-    <div className={css.accountMenu} inert={!hydrated}>
+    <div className={css.accountMenu} data-account-menu="" inert={!hydrated}>
       {children}
     </div>
   );
@@ -468,6 +490,7 @@ export function AppFrame({
   scrollDesktopNavigation,
   hideDesktopHeader,
   phoneWorkspaceFooter,
+  hidePhoneWorkspaceFooter,
   phonePage,
   back,
   searchGroups,
@@ -494,6 +517,19 @@ export function AppFrame({
   const webBase = useContext(FrameWebBase);
   const frameHref = (id: RouteId) => webBase + routePath(id);
   const t = useTranslations();
+  const accountLabels: UserMenuLabels = {
+    profile: t("web.shell.pageNames.settings_profile"),
+    settings: t("web.shell.pageNames.settings"),
+    help: t("web.shell.account.help"),
+    helpKey: t("web.shell.account.helpKey"),
+    signOut: t("web.shell.account.signOut"),
+    theme: t("web.shell.account.theme"),
+    themes: {
+      light: t("web.shell.account.themeLight"),
+      dark: t("web.shell.account.themeDark"),
+      system: t("web.shell.account.themeSystem"),
+    },
+  };
   const [portalCount, setPortalCount] = useState(0);
   const [footerHost, setFooterHost] = useState<HTMLDivElement | null>(null);
   const mountPortalFooter = useCallback(() => {
@@ -506,10 +542,22 @@ export function AppFrame({
     () =>
       phoneWorkspaceFooter != null
         ? null
-        : { host: footerHost, mount: mountPortalFooter },
-    [footerHost, mountPortalFooter, phoneWorkspaceFooter],
+        : {
+            host: footerHost,
+            mount: mountPortalFooter,
+            hidden: hidePhoneWorkspaceFooter,
+          },
+    [
+      footerHost,
+      hidePhoneWorkspaceFooter,
+      mountPortalFooter,
+      phoneWorkspaceFooter,
+    ],
   );
-  const hasMountedPhoneFooter = phoneWorkspaceFooter == null && portalCount > 0;
+  const hasMountedPhoneFooter =
+    phoneWorkspaceFooter == null &&
+    !hidePhoneWorkspaceFooter &&
+    portalCount > 0;
   const resolvedPhoneFooter =
     phoneWorkspaceFooter ??
     (hasMountedPhoneFooter ? (
@@ -530,7 +578,7 @@ export function AppFrame({
     origin: HTMLElement;
   }>();
   const [arranging, setArranging] = useState(false);
-  const [orderMessage, setOrderMessage] = useState("");
+  const [orderOutcome, setOrderOutcome] = useState<"saved" | "canceled">();
   const frameController = useContext(FrameContext);
   const [localSpace, setLocalSpace] = useState<{
     id: string;
@@ -681,7 +729,7 @@ export function AppFrame({
       (rail === undefined || rail.includes(id)) && allowedRoute(areaRoutes[id])
     );
   });
-  const availableShortcuts = shortcuts.filter(({ id, surface, route }) => {
+  const availableShortcuts = shortcuts(t).filter(({ id, surface, route }) => {
     if (
       (surface !== undefined && !isReleased(surface, released)) ||
       (!singleKeyShortcuts && !alwaysOnShortcuts.has(id))
@@ -769,9 +817,9 @@ export function AppFrame({
       }));
   const sectionLinks = space
     ? [
-        ...visibleSections.map(({ id, label, icon, route, lead }) => ({
+        ...visibleSections.map(({ id, labelKey, icon, route, lead }) => ({
           id,
-          label,
+          label: t(labelKey),
           icon,
           lead,
           href: spaceSectionAddress(space.href, route),
@@ -809,12 +857,12 @@ export function AppFrame({
   function showHelp() {
     const focused = document.activeElement;
     const phoneMe = frameRoot.current?.querySelector<HTMLElement>(
-      'nav[aria-label="Phone navigation"] [data-area="me"]',
+      'nav[data-shell-nav="sections"] [data-area="me"]',
     );
     const visiblePhoneMe = phoneMe?.getClientRects().length ? phoneMe : null;
     const accounts = [
       ...(frameRoot.current?.querySelectorAll<HTMLElement>(
-        '[aria-label$="your account"]',
+        "[data-account-menu] button",
       ) ?? []),
     ];
     const account =
@@ -837,7 +885,8 @@ export function AppFrame({
 
   const navigation: AppShellItem[] = visibleRail.map((id) => ({
     id,
-    ...areaItems[id],
+    label: t(areaItems[id].labelKey),
+    icon: areaItems[id].icon,
     href:
       id === "spaces"
         ? spacesHref
@@ -852,13 +901,13 @@ export function AppFrame({
       id === "inbox" && inboxCount > 0
         ? newResults
           ? t("web.shell.inboxMark.waitingAndNew")
-          : "Waiting on you"
+          : t("web.shell.frame.waitingOnYou")
         : id === "spaces" && changed
-          ? "A space changed"
+          ? t("web.shell.frame.spaceChanged")
           : id === "inbox" && inboxDot
             ? newResults
               ? t("web.shell.inboxMark.newResults")
-              : "Unread updates"
+              : t("web.shell.frame.unreadUpdates")
             : undefined,
     onClick:
       id === "search"
@@ -876,7 +925,7 @@ export function AppFrame({
 
   const meTab: AppShellItem = {
     id: "me",
-    label: "Me",
+    label: t("web.shell.frame.me"),
     icon: User,
     current:
       meOpen ||
@@ -946,7 +995,9 @@ export function AppFrame({
   const selectedScope = space && scopeFor(space);
   const allSpacesScope: AppShellScope = {
     id: "all-spaces",
-    label: allSpacesHref ? "All spaces" : areaItems.spaces.label,
+    label: allSpacesHref
+      ? t("web.shell.frame.allSpaces")
+      : t(areaItems.spaces.labelKey),
     icon: Layers,
     tone: "tint-1",
   };
@@ -994,7 +1045,7 @@ export function AppFrame({
     compact: boolean,
     menu?: { anchor: HTMLElement; origin: HTMLElement },
   ) {
-    const label = `${current.label}: switch space`;
+    const label = t("web.shell.frame.switchSpace", { name: current.label });
     const count = current.count;
     const hasCount = count != null && Number.isInteger(count) && count > 0;
     return (
@@ -1015,7 +1066,7 @@ export function AppFrame({
         onArrange={
           isReleased("space_order", released) && onSpaceOrderChange
             ? () => {
-                setOrderMessage("");
+                setOrderOutcome(undefined);
                 setArranging(true);
               }
             : undefined
@@ -1034,13 +1085,16 @@ export function AppFrame({
         current={current}
         label={
           !compact && !menu && hasCount
-            ? `${current.label}, ${waitingLabel(count)}: switch space`
+            ? t("web.shell.frame.switchSpaceWaiting", {
+                name: current.label,
+                count,
+              })
             : label
         }
         parentLabel={namespaceLabel()}
-        groupLabel="Your spaces"
+        groupLabel={t("web.shell.frame.yourSpaces")}
         allLabel={allSpacesScope.label}
-        createLabel="Create a space"
+        createLabel={t("web.shell.frame.createSpace")}
         onCreate={onCreateSpace}
         createDisabled={createSpaceDisabled}
         compact={compact}
@@ -1116,7 +1170,9 @@ export function AppFrame({
         </div>
       );
     }
-    const settingsLabel = `${namespace.name} settings`;
+    const settingsLabel = t("web.shell.frame.namespaceSettings", {
+      name: namespace.name,
+    });
     return (
       <Menu
         defaultOpen={initialPanel === "namespace"}
@@ -1146,7 +1202,11 @@ export function AppFrame({
       >
         <MenuTrigger
           ref={compact ? phoneNamespaceTrigger : desktopNamespaceTrigger}
-          aria-label={`${namespace.initial} ${namespace.name} menu`}
+          data-namespace-menu-trigger=""
+          aria-label={t("web.shell.frame.namespaceMenu", {
+            initial: namespace.initial,
+            name: namespace.name,
+          })}
           className={[css.namespaceIdentity, css.namespaceTrigger].join(" ")}
           data-compact={compact || undefined}
         >
@@ -1160,6 +1220,7 @@ export function AppFrame({
           {namespace.settingsHref && (
             <MenuItem
               label={settingsLabel}
+              data-namespace-settings=""
               render={<a href={namespace.settingsHref} />}
             >
               <Icon icon={Settings} />
@@ -1182,7 +1243,10 @@ export function AppFrame({
         name={viewer.name}
         email={viewer.email}
         initials={viewer.initial}
-        label={`${viewer.initial} ${viewer.name}: your account`}
+        label={t("web.shell.frame.yourAccount", {
+          initial: viewer.initial,
+          name: viewer.name,
+        })}
         placement="rail"
         presentation={compact ? "auto" : undefined}
         railLabel={compact ? undefined : shortName(viewer.name)}
@@ -1229,7 +1293,7 @@ export function AppFrame({
         origin,
         phoneSearchTrigger.current,
         frameRoot.current?.querySelector<HTMLElement>(
-          'nav[aria-label="Areas"] [data-area="search"]',
+          'nav[data-shell-nav="areas"] [data-area="search"]',
         ),
       ].find(
         (element) =>
@@ -1281,7 +1345,7 @@ export function AppFrame({
     }
 
     const railElement = frameRoot.current?.querySelector(
-      'nav[aria-label="Areas"]',
+      'nav[data-shell-nav="areas"]',
     );
     if (!railElement?.getClientRects().length) return;
 
@@ -1391,8 +1455,8 @@ export function AppFrame({
         phoneWorkspaceFooter={resolvedPhoneFooter}
         phonePage={phonePage}
         phoneTabs={phoneTabs}
-        areasLabel="Areas"
-        phoneTabsLabel="Phone navigation"
+        areasLabel={t("web.shell.frame.areas")}
+        phoneTabsLabel={t("web.shell.frame.phoneNavigation")}
         namespaceMenu={namespaceIdentity(false)}
         account={accountMenu()}
         sidebar={
@@ -1402,7 +1466,11 @@ export function AppFrame({
             <Sidebar
               layout="shell"
               aria-label={
-                selectedScope ? `${selectedScope.label} sections` : "Spaces"
+                selectedScope
+                  ? t("web.shell.frame.spaceSections", {
+                      name: selectedScope.label,
+                    })
+                  : t("web.shell.pageTitles.spaces")
               }
               header={
                 <div className={css.spaceHeader}>
@@ -1422,7 +1490,7 @@ export function AppFrame({
         breadcrumb={
           (inSpace || area === "settings") && breadcrumb ? (
             <Breadcrumb
-              label="You are here"
+              label={t("web.shell.frame.youAreHere")}
               appearance={area === "settings" ? "settings" : undefined}
               {...breadcrumb}
             />
@@ -1451,7 +1519,7 @@ export function AppFrame({
           inSpace &&
           sectionLinks.length > 0 && (
             <AppShellSections
-              label={`${space.name} sections`}
+              label={t("web.shell.frame.spaceSections", { name: space.name })}
               sections={sectionLinks}
             />
           )
@@ -1463,7 +1531,8 @@ export function AppFrame({
                 <IconButton
                   ref={phoneSearchTrigger}
                   icon={Search}
-                  label="Search"
+                  label={t("web.shell.frame.search")}
+                  data-area="search"
                   aria-haspopup="dialog"
                   aria-keyshortcuts={searchKeyHint || undefined}
                   onClick={(event) => {
@@ -1492,13 +1561,17 @@ export function AppFrame({
                   mode={namedSearch ? "named" : "key"}
                   presentation={compact ? "phone" : "desktop"}
                   placeholder={
-                    namedSearch ? searchWords.byName : searchWords.byKey
+                    namedSearch
+                      ? t("web.shell.frame.searchByName")
+                      : t("web.shell.frame.searchByKey")
                   }
-                  keyHint={searchWords.keyHint}
+                  keyHint={t("web.shell.frame.searchKeyHint")}
                   emptyMessage={
                     searchFailed
-                      ? searchWords.failed
-                      : searchWords.noMatches(namespace.name)
+                      ? t("web.shell.frame.searchFailed")
+                      : t("web.shell.frame.searchNoMatches", {
+                          namespace: namespace.name,
+                        })
                   }
                   onQueryChange={onSearchQuery}
                   found={searchFound}
@@ -1520,20 +1593,22 @@ export function AppFrame({
                   onSelect={onSearchSelect}
                 />
               )}
-              {spacePageLayout && inSpace ? (
-                <div
-                  className={css.spacePage}
-                  data-compact={compact || undefined}
-                >
+              <FrameCompact.Provider value={compact}>
+                {spacePageLayout && inSpace ? (
+                  <div
+                    className={css.spacePage}
+                    data-compact={compact || undefined}
+                  >
+                    <FramePhoneFooter.Provider value={phoneFooterSlot}>
+                      {page}
+                    </FramePhoneFooter.Provider>
+                  </div>
+                ) : (
                   <FramePhoneFooter.Provider value={phoneFooterSlot}>
                     {page}
                   </FramePhoneFooter.Provider>
-                </div>
-              ) : (
-                <FramePhoneFooter.Provider value={phoneFooterSlot}>
-                  {page}
-                </FramePhoneFooter.Provider>
-              )}
+                )}
+              </FrameCompact.Provider>
               {arranging && onSpaceOrderChange && (
                 <ArrangeSpaces
                   spaces={spaces.map(({ id, name, pinned = false }) => ({
@@ -1545,11 +1620,11 @@ export function AppFrame({
                   onSave={(order) => {
                     setArranging(false);
                     onSpaceOrderChange(order);
-                    setOrderMessage("Order saved for every device");
+                    setOrderOutcome("saved");
                   }}
                   onCancel={() => {
                     setArranging(false);
-                    setOrderMessage("Changes canceled");
+                    setOrderOutcome("canceled");
                   }}
                 />
               )}
@@ -1568,7 +1643,7 @@ export function AppFrame({
                     if (meOrigin.current?.isConnected) return meOrigin.current;
                     return (
                       frameRoot.current?.querySelector<HTMLElement>(
-                        'nav[aria-label="Phone navigation"] [data-area="me"]',
+                        'nav[data-shell-nav="sections"] [data-area="me"]',
                       ) ?? null
                     );
                   }}
@@ -1603,17 +1678,21 @@ export function AppFrame({
         }}
       </AppShell>
       {scopeMenu && canSwitchSpaces && (
-        <nav aria-label="Space switcher">
+        <nav aria-label={t("web.shell.frame.spaceSwitcher")}>
           {scopeSwitcher(
             selectedScope ?? allSpacesScope,
-            Boolean(
-              scopeMenu.anchor.closest('nav[aria-label="Phone navigation"]'),
-            ),
+            Boolean(scopeMenu.anchor.closest('nav[data-shell-nav="sections"]')),
             scopeMenu,
           )}
         </nav>
       )}
-      <VisuallyHidden role="status">{orderMessage}</VisuallyHidden>
+      <VisuallyHidden role="status">
+        {orderOutcome === "saved"
+          ? t("web.shell.frame.orderSaved")
+          : orderOutcome === "canceled"
+            ? t("web.shell.frame.changesCanceled")
+            : ""}
+      </VisuallyHidden>
       <FrameShortcuts
         open={helpOpen}
         shortcuts={availableShortcuts}

@@ -23,7 +23,6 @@ const initial = (extraProblem?: string) => ({
   page: true,
   extra: false,
   extraProblem,
-  live: false,
   redirect: false,
   unknown: false,
   settingsPermission: true,
@@ -100,7 +99,6 @@ export async function startBackend(
   let web = "";
   const state = initial(extraProblem);
   const counts = { payload: 0, extra: 0, namespace: 0, signOut: 0 };
-  const streams = new Set<ServerResponse>();
   const calls: unknown[] = [];
   const namespace = {
     id: "tenant",
@@ -163,7 +161,6 @@ export async function startBackend(
             ...(state.shortLinks ? ["short_links"] : []),
             ...(state.page ? ["fixture_surface"] : []),
             ...(state.extra ? ["fixture_extra"] : []),
-            ...(state.live ? ["live"] : []),
           ],
           capabilities: {
             sign_up: variant === "hosted" ? "open" : null,
@@ -380,16 +377,6 @@ export async function startBackend(
       }
       return json({ counter: ++counts.extra });
     }
-    if (path === "/v1/namespaces/sample-team/changes") {
-      response.writeHead(200, {
-        "Content-Type": "text/event-stream",
-        "Cache-Control": "no-cache",
-      });
-      response.flushHeaders();
-      streams.add(response);
-      response.on("close", () => streams.delete(response));
-      return;
-    }
     response.statusCode = 404;
     json({ code: "not_found.generic" });
   });
@@ -402,7 +389,6 @@ export async function startBackend(
   return {
     origin,
     counts,
-    streams,
     calls,
     setWeb(value: string) {
       web = value;
@@ -418,14 +404,7 @@ export async function startBackend(
       counts.signOut = 0;
       calls.length = 0;
     },
-    audit() {
-      for (const stream of streams)
-        stream.write(
-          'event: hint\ndata: {"scope":"tenant","kinds":["audit"]}\n\n',
-        );
-    },
     async close() {
-      for (const stream of streams) stream.end();
       server.closeAllConnections();
       await new Promise<void>((resolve, reject) =>
         server.close((error) => {

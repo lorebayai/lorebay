@@ -23,6 +23,7 @@ export type AgentSpace = {
   role: string;
 };
 type AgentTask = {
+  recordId?: string;
   title: string;
   key: string;
   href?: string;

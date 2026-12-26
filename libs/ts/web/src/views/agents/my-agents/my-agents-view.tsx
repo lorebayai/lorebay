@@ -186,7 +186,7 @@ export interface MyAgentsViewProps {
   onSearch: (query: string) => void;
   order: AgentOrder;
   onOrder: (order: AgentOrder) => void;
-  receipt?: string;
+  receipt?: ReactNode;
   onBack: () => void;
   onRefresh?: () => void;
   myAgentsBand?: ReactNode;

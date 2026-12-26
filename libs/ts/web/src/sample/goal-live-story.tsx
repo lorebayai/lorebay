@@ -1,5 +1,13 @@
 "use client";
 
+import {
+  paymentDetails,
+  receiptChannel,
+  receiptText,
+  receiptTime,
+} from "../views/spaces/outlines/goal-live-view/receipt-text";
+import { useTranslations } from "#translator";
+import { useFormats } from "@lorebay/ui/format";
 import { FrameWebBase } from "../shell/app-frame";
 import {
   followSampleLink,
@@ -69,6 +77,7 @@ import { sharedFrame } from "./frame";
 import {
   goalLiveActors,
   goalLiveAsksWithChat,
+  goalDecisionRecordId,
   goalLiveSample,
   settle,
 } from "./goal-live";
@@ -86,14 +95,16 @@ const addressedTime = 4_000;
 type GoalDecision = Omit<Decision, "ask"> & { passes?: readonly string[] };
 type StoredAnswer = GoalDecision & {
   ask: string;
-  goalId: string;
-  spaceId: string;
-  text: string;
+  scope: Answer["scope"];
+  requestId: string;
+  actorId?: string;
   actor: string;
-  channel: string;
-  at: number;
+  channel: Answer["channel"];
+  at?: number;
+  alreadyAnswered?: boolean;
   addressed?: string;
-  addressedHref?: string;
+  addressedRecordId?: string;
+  payment?: Answer["payment"];
 };
 type Held = { answer: StoredAnswer; until: number };
 interface Answers {
@@ -103,14 +114,15 @@ interface Answers {
 
 interface LinkedDecisions {
   reader: string;
+  readerId: string;
   role: Scene["role"];
-  pursuingAgent: string | undefined;
+  pursuingAgentId: string | undefined;
   connectionsFor: (request: Request) => readonly RequestChatConnection[];
-  recipientFor: (request: Request) => string;
+  recipientFor: (request: Request) => { name: string; id: string } | undefined;
   canDecide: (request: Request) => boolean;
   read: (
     request: Request,
-  ) => { outcome: StoryOutcome; until?: number; at?: number } | undefined;
+  ) => { outcome: StoryOutcome; until?: number } | undefined;
   decide: (request: Request, decision?: GoalDecision) => void;
   navigate: (href: string) => void;
 }
@@ -118,16 +130,24 @@ interface LinkedDecisions {
 const empty: Answers = { answered: [], held: [] };
 
 function questionFor(scene: Scene, ask: Ask) {
-  return questionBinding(world.org.slug, scene.spaceId, scene.id, {
-    id: ask.request.id,
-    version: ask.request.submittedVersion ?? 1,
-    wording: ask.request.question,
-    options: ask.request.options,
-  });
+  return questionBinding(
+    scene.decisionScope.organizationId,
+    scene.decisionScope.spaceId,
+    scene.decisionScope.goalId,
+    {
+      id: ask.request.recordId ?? ask.request.id,
+      version: ask.request.submittedVersion ?? 1,
+      wording: ask.request.question,
+      options: ask.request.options,
+    },
+  );
 }
 
 function receiptRecord(scene: Scene, ask: Ask) {
-  const scope = { goalId: scene.id, spaceId: scene.spaceId };
+  const scope = {
+    scope: scene.decisionScope,
+    requestId: ask.request.recordId ?? ask.request.id,
+  };
   const record =
     ask.id === "payment"
       ? ["d-paid", "Print order decision"]
@@ -137,19 +157,9 @@ function receiptRecord(scene: Scene, ask: Ask) {
           ? ["d-send", "Launch email send-date decision"]
           : ask.id === "confirm"
             ? undefined
-            : ["d-" + ask.id, ask.title];
+            : [goalDecisionRecordId(ask.id), ask.title];
   if (!record) return scope;
-  const chapter = scene.chapters.findIndex((item) => item.live) + 1;
-  return {
-    ...scope,
-    addressed: record[1],
-    addressedHref:
-      routePath("goal_live", {
-        namespace: "rowanfield",
-        space: "crew",
-        key: "G-1",
-      }) + `?at=${String(chapter)}#${String(record[0])}`,
-  };
+  return { ...scope, addressed: record[1], addressedRecordId: record[0] };
 }
 
 let answersDatabase: Promise<IDBDatabase> | undefined;
@@ -198,7 +208,12 @@ async function readAnswers(key: string): Promise<Answers | undefined> {
 function answerIdentity(answer: StoredAnswer) {
   return answer.question
     ? questionBindingKey(answer.question)
-    : [answer.spaceId, answer.goalId, answer.ask].join(":");
+    : [
+        answer.scope.organizationId,
+        answer.scope.spaceId,
+        answer.scope.goalId,
+        answer.requestId,
+      ].join(":");
 }
 
 function reviseAnswers(current: Answers, now: number): Answers {
@@ -248,11 +263,12 @@ function mergeAnswers(
   for (const answer of incoming) {
     const id = answerIdentity(answer);
     const prior = answered.get(id);
-    if (!prior || answer.at < prior.at) answered.set(id, answer);
+    if (!prior || (answer.at ?? Infinity) < (prior.at ?? Infinity))
+      answered.set(id, answer);
   }
   return {
     answered: [...answered.values()].sort(
-      (first, second) => first.at - second.at,
+      (first, second) => (first.at ?? 0) - (second.at ?? 0),
     ),
     held: current.held.filter(
       ({ answer }) => !answered.has(answerIdentity(answer)),
@@ -271,19 +287,20 @@ function namedAnswer(start: ReturnType<typeof goalLiveSample>): Answers {
     ask: ask.id,
     verb: "Answered",
     answer: label,
-    text: start.answerRace?.words ?? `Answered · ${label}`,
+    alreadyAnswered: Boolean(start.answerRace),
     actor: start.reader,
-    channel: local ? "on the web" : "in chat",
+    actorId: start.readerId,
+    channel: local ? "web" : "chat",
     picked: local,
     question: questionFor(start, ask),
     optionId: ask.request.options?.find(({ label: name }) => name === label)
       ?.id,
-    at: now,
+    at: local ? now : Date.UTC(2026, 10, 25, 10, 24),
     ...receiptRecord(start, ask),
   };
   return local
     ? { held: [{ answer, until: now + holdTime }], answered: [] }
-    : { held: [], answered: [{ ...answer, at: now - addressedTime }] };
+    : { held: [], answered: [answer] };
 }
 
 type AnswerSnapshot = { answers: Answers; changedAt: number };
@@ -396,7 +413,15 @@ function localAnswerOwner(key: string, start: Scene) {
 function useAnswers(start: Scene, state: string, share = false) {
   const demo =
     state === "held-pick" || state === "answer-race" ? ":" + state : "";
-  const key = `lorebay:story:goal-live:${state}${demo}`;
+  const scope = start.decisionScope;
+  const key = [
+    "lorebay:story:goal-live:v3",
+    scope.organizationId,
+    scope.spaceId,
+    scope.goalId,
+    start.readerId,
+    state + demo,
+  ].join(":");
   const owner = useMemo(
     () => (share ? noLocalAnswers : localAnswerOwner(key, start)),
     [key, share, start],
@@ -415,33 +440,35 @@ function useAnswers(start: Scene, state: string, share = false) {
       start.confirmation?.request,
     ];
     const visible = (answer: StoredAnswer) =>
-      answer.goalId === start.id &&
-      answer.spaceId === start.spaceId &&
-      (!answer.question ||
-        asks.some(
-          (ask) =>
-            ask &&
-            ask.id === answer.ask &&
+      answer.scope.goalId === start.decisionScope.goalId &&
+      answer.scope.spaceId === start.decisionScope.spaceId &&
+      answer.scope.organizationId === start.decisionScope.organizationId &&
+      asks.some(
+        (ask) =>
+          ask &&
+          (ask.request.recordId ?? ask.request.id) === answer.requestId &&
+          (!answer.question ||
             matchedQuestion(
               questionFor(start, ask),
               answer.question,
               answer.optionId,
-            ),
-        ));
+            )),
+      );
+
     return {
       answered: stored.answered.filter(visible),
       held: stored.held.filter(
-        ({ answer }) => visible(answer) && answer.actor === start.reader,
+        ({ answer }) => visible(answer) && answer.actorId === start.readerId,
       ),
     };
   }, [start, stored]);
 
-  const last = answers.answered.at(-1);
+  const at = answers.answered.at(-1)?.at;
   const nextReceipt =
-    last && clock < last.at + pickedUpTime
-      ? last.at + pickedUpTime
-      : last && clock < last.at + addressedTime
-        ? last.at + addressedTime
+    at !== undefined && clock < at + pickedUpTime
+      ? at + pickedUpTime
+      : at !== undefined && clock < at + addressedTime
+        ? at + addressedTime
         : Infinity;
   const next = Math.min(
     nextReceipt,
@@ -588,19 +615,6 @@ function suggestionFor(scene: Scene, state: string): Suggestion | undefined {
   };
 }
 
-function presentAnswer(answer: StoredAnswer): Answer {
-  return {
-    ...answer,
-    time:
-      answer.channel === "in chat"
-        ? "10:24 AM"
-        : new Intl.DateTimeFormat("en-US", {
-            hour: "numeric",
-            minute: "2-digit",
-          }).format(answer.at),
-  };
-}
-
 function confirmationPreview(
   evidence: ConfirmationEvidence,
   revision: number,
@@ -634,11 +648,21 @@ function confirmationPreview(
 function stepUpRequest(scene: Scene): StepUpRequest | undefined {
   const evidence = scene.confirmation;
   const request = evidence?.request;
-  if (!evidence || !request || evidence.revision === undefined) return;
+  if (
+    !evidence ||
+    !request?.request.recordId ||
+    evidence.revision === undefined
+  )
+    return;
   const actor = goalLiveActors[scene.agent];
   const revision = evidence.revision;
   return {
     id: request.request.id,
+    goalBinding: {
+      spaceId: scene.decisionScope.spaceId,
+      goalId: scene.decisionScope.goalId,
+      requestId: request.request.recordId,
+    },
     namespace: world.org.slug,
     target: { ...request.request.target, objectId: scene.id },
     asker: {
@@ -741,11 +765,12 @@ function GoalOutlineStory({
     return {
       ...scene,
       reader: linked.reader,
+      readerId: linked.readerId,
       role: linked.role,
       asks: goalLiveAsksWithChat(
         scene.asks,
-        linked.reader,
-        linked.pursuingAgent ?? scene.agent,
+        linked.readerId,
+        linked.pursuingAgentId ?? scene.agentId,
         linked.connectionsFor,
         linked.recipientFor,
       ),
@@ -753,8 +778,8 @@ function GoalOutlineStory({
         scene.otherAsks &&
         goalLiveAsksWithChat(
           scene.otherAsks,
-          linked.reader,
-          linked.pursuingAgent ?? scene.agent,
+          linked.readerId,
+          linked.pursuingAgentId ?? scene.agentId,
           linked.connectionsFor,
           linked.recipientFor,
         ),
@@ -776,20 +801,50 @@ function GoalOutlineStory({
       ].reduce<Answers>((current, ask) => {
         const saved = linked.read(ask.request);
         if (!saved) return current;
-        const { outcome, until, at } = saved;
-        const answer = {
+        const { outcome, until } = saved;
+        const question =
+          ask.request.kind === "Question" &&
+          outcome.requestVersion === (ask.request.submittedVersion ?? 1)
+            ? questionFor(start, ask)
+            : undefined;
+        if (
+          ask.request.kind === "Question" &&
+          outcome.verb === "Answered" &&
+          (!question ||
+            (outcome.optionId &&
+              !ask.request.options?.some(
+                ({ id, label }) =>
+                  id === outcome.optionId && label === outcome.answer,
+              )))
+        )
+          return current;
+        const answer: StoredAnswer = {
           ask: ask.id,
           verb: outcome.verb,
           answer: outcome.answer,
-          text: outcome.verb + " · " + outcome.answer,
-          reason: outcome.message,
+          reason:
+            outcome.reason ??
+            (outcome.verb === "Not yet" ? outcome.answer : undefined),
           actor: outcome.actor ?? linked.reader,
-          channel: outcome.channel ?? "on the web",
-          at: at ?? 0,
-          picked: outcome.verb === "Answered" && !!ask.request.options,
-          details: outcome.confirmation && {
-            version: outcome.confirmation.revision,
-          },
+          actorId: outcome.actorId,
+          optionId: outcome.optionId,
+          question,
+          payment:
+            outcome.verb === "Approved"
+              ? paymentDetails(ask.request)
+              : undefined,
+          channel:
+            outcome.channel === "in chat"
+              ? ("chat" as const)
+              : ("web" as const),
+          at: outcome.at,
+          alreadyAnswered:
+            outcome.replacedPick && outcome.channel === "in chat",
+          picked: outcome.optionId !== undefined,
+          operation: outcome.operation,
+          details: outcome.confirmation
+            ? { ...outcome.details, version: outcome.confirmation.revision }
+            : outcome.details,
           passes: outcome.confirmation?.passes,
           ...receiptRecord(start, ask),
         };
@@ -798,19 +853,35 @@ function GoalOutlineStory({
           : { ...current, held: [...current.held, { answer, until }] };
       }, empty)
     : local.answers;
-  const hasLinkedHold = !!linked && answers.held.length > 0;
+  const last = answers.answered.reduce<StoredAnswer | undefined>(
+    (latest, answer) =>
+      !latest || (answer.at ?? -Infinity) >= (latest.at ?? -Infinity)
+        ? answer
+        : latest,
+    undefined,
+  );
+  const clock = linked
+    ? Math.max(
+        linkedClock,
+        last?.at ?? 0,
+        ...answers.held.map(({ answer }) => answer.at ?? 0),
+      )
+    : local.clock;
+  const linkedNeedsClock =
+    linked &&
+    (answers.held.length > 0 ||
+      (!last?.alreadyAnswered &&
+        last?.at !== undefined &&
+        clock < last.at + addressedTime));
   useEffect(() => {
-    if (!hasLinkedHold) return;
+    if (!linkedNeedsClock) return;
     const timer = window.setInterval(() => {
       setLinkedClock(Date.now());
     }, 250);
     return () => {
       window.clearInterval(timer);
     };
-  }, [hasLinkedHold]);
-  const clock = linked
-    ? Math.max(linkedClock, ...answers.held.map(({ answer }) => answer.at))
-    : local.clock;
+  }, [linkedNeedsClock]);
   const [location, setLocation] = useState<string>();
   const [shortcuts, setShortcuts] = useState(true);
   const standing = start.standing;
@@ -849,7 +920,14 @@ function GoalOutlineStory({
     suggestionFor(start, state),
   );
   const [sentInteractively, setSentInteractively] = useState(false);
-  const catchUpScope = [state, start.id, start.reader, start.role].join(":");
+  const catchUpScope = [
+    state,
+    start.decisionScope.organizationId,
+    start.decisionScope.spaceId,
+    start.decisionScope.goalId,
+    start.readerId,
+    start.role,
+  ].join(":");
   const [seenVisit, setSeenVisit] = useState<{ scope: string; scene: Scene }>();
   const seenScene =
     seenVisit?.scope === catchUpScope ? seenVisit.scene : undefined;
@@ -877,7 +955,7 @@ function GoalOutlineStory({
                 ...answer,
                 pendingRace:
                   answer.ask === start.answerRace?.ask &&
-                  answer.channel === "in chat",
+                  answer.channel === "chat",
               }),
         start,
       ),
@@ -901,16 +979,19 @@ function GoalOutlineStory({
   const markCatchUpSeen = useCallback(() => {
     setSeenVisit({ scope: catchUpScope, scene });
   }, [catchUpScope, scene]);
-  const last = answers.answered.at(-1);
   const receipt = last
     ? {
-        ...presentAnswer(last),
+        ...last,
         stage:
+          !last.alreadyAnswered &&
+          last.at !== undefined &&
           clock < last.at + pickedUpTime
-            ? ("Answered" as const)
-            : clock < last.at + addressedTime
-              ? ("Picked up" as const)
-              : ("Addressed" as const),
+            ? ("answered" as const)
+            : !last.alreadyAnswered &&
+                last.at !== undefined &&
+                clock < last.at + addressedTime
+              ? ("picked-up" as const)
+              : ("addressed" as const),
       }
     : undefined;
 
@@ -952,7 +1033,7 @@ function GoalOutlineStory({
     };
   }, [sentInteractively, suggestion]);
 
-  function decide(ask: Ask, decision: GoalDecision, message: string) {
+  function decide(ask: Ask, decision: GoalDecision) {
     if (linked) {
       linked.decide(ask.request, decision);
       return;
@@ -961,9 +1042,13 @@ function GoalOutlineStory({
       const answer = {
         ...decision,
         ask: ask.id,
-        text: message,
         actor: scene.reader,
-        channel: "on the web",
+        actorId: scene.readerId,
+        channel: "web" as const,
+        payment:
+          decision.verb === "Approved"
+            ? paymentDetails(ask.request)
+            : undefined,
         at: now,
         ...receiptRecord(scene, ask),
       };
@@ -1030,13 +1115,15 @@ function GoalOutlineStory({
       scene.role !== "viewer" &&
       (candidate.request.goalAction === "confirm"
         ? scene.role === "owner"
-        : !candidate.waitsOn || candidate.waitsOn === scene.reader)
+        : !candidate.waitsOn || candidate.waitsOnId === scene.readerId)
     );
   };
   const onBack = () => {
     setBack(true);
     setLocation(focused ? scene.goalHref : frame.namespace.href);
   };
+  const t = useTranslations();
+  const formats = useFormats();
   const focusedAsk = scene.confirmation?.request;
   const focusedState: StepUpState | undefined =
     focused &&
@@ -1045,13 +1132,13 @@ function GoalOutlineStory({
           state: "decided",
           request: focused,
           receipt: {
-            title: receipt.text,
+            title: receiptText(t, formats, receipt),
             actor: {
               name: scene.reader,
               initials: goalLiveActors[scene.reader]?.initials ?? "",
             },
-            channel: receipt.channel,
-            time: receipt.time,
+            channel: receiptChannel(t, receipt),
+            time: receiptTime(formats, receipt),
           },
         }
       : { state: "pending", request: focused });
@@ -1060,53 +1147,74 @@ function GoalOutlineStory({
       scene.confirmation?.request,
       ...scene.asks,
       ...(scene.otherAsks ?? []),
-    ].find((item) => item?.request.id === decision.requestId);
+    ].find(
+      (item) =>
+        item?.request.recordId === decision.goalBinding?.requestId &&
+        item?.request.id === decision.requestId,
+    );
     if (
+      !decision.goalBinding ||
+      decision.goalBinding.goalId !== scene.decisionScope.goalId ||
+      decision.goalBinding.spaceId !== scene.decisionScope.spaceId ||
       scene.offlineWithData ||
       !ask ||
       !canDecide(ask.id) ||
-      decision.action === "answered"
+      (decision.action !== "confirm" && decision.action !== "declined")
+    )
+      return;
+    const evidence: ConfirmationEvidence | undefined =
+      scene.confirmation?.request?.request.recordId === ask.request.recordId
+        ? scene.confirmation
+        : ask.request.achievement;
+    if (
+      evidence?.revision === undefined ||
+      decision.version !== evidence.revision
     )
       return;
     if (decision.action === "confirm") {
-      const evidence: ConfirmationEvidence | undefined =
-        scene.confirmation?.request?.id === ask.id
-          ? scene.confirmation
-          : ask.request.achievement;
-      const required = evidence?.checks
+      const required = evidence.checks
         .filter((check) => check.needsOwnerPass ?? Boolean(check.claim))
         .map(({ key }) => key);
       const reported = new Set(decision.passes);
       if (
-        !evidence ||
-        evidence.revision === undefined ||
-        decision.version !== evidence.revision ||
-        required?.length !== reported.size ||
+        required.length !== reported.size ||
         !required.every((id) => reported.has(id))
       )
         return;
     }
-    decide(
-      ask,
-      {
-        verb: decision.action === "confirm" ? "Confirmed" : "Not yet",
-        answer: decision.reason ?? "Achieved",
-        reason: decision.reason,
-        details: {
-          version:
-            typeof decision.version === "number" ? decision.version : undefined,
-        },
-        passes: decision.passes,
+    decide(ask, {
+      verb: decision.action === "confirm" ? "Confirmed" : "Not yet",
+      operation:
+        decision.action === "confirm" ? "confirm_goal" : "not_yet_goal",
+      answer: decision.reason ?? "Achieved",
+      reason: decision.reason,
+      details: {
+        version:
+          typeof decision.version === "number" ? decision.version : undefined,
       },
-      decision.action === "confirm"
-        ? "Confirmed · Goal achieved"
-        : `Not yet · ${decision.reason ?? ""}`,
-    );
+      passes: decision.passes,
+    });
   }
 
-  function navigateLocation(href: string) {
+  function navigateLocation(
+    href: string,
+    setAddress?: Dispatch<SetStateAction<LiveViewAddress>>,
+  ) {
     const target = sampleNavigationAddress(webBase, href, frame);
-    if (target) setLocation(target.href);
+    if (!target) return;
+    setLocation(target.href);
+    const url = new URL(target.href, webBase);
+    const id = decodeURIComponent(url.hash.slice(1));
+    if (setAddress && target.id === "goal_live") {
+      const record = scene.chapters
+        .flatMap(({ things }) => things)
+        .find((thing) => thing.id === id || thing.aliases?.includes(id));
+      if (record)
+        setAddress((current) => ({
+          ...current,
+          open: { kind: "record", id: record.id },
+        }));
+    }
   }
 
   function followLink(
@@ -1194,7 +1302,14 @@ function GoalOutlineStory({
     >
       <GoalLiveView
         webBase={webBase}
-        navigation={navigation}
+        navigation={{
+          ...navigation,
+          onNavigate:
+            linked?.navigate ??
+            ((href) => {
+              navigateLocation(href, setAddress);
+            }),
+        }}
         namespace={world.org.slug}
         spaceId={scene.spaceId}
         spaceSlug={scene.spaceId}
@@ -1212,7 +1327,12 @@ function GoalOutlineStory({
         onRetry={() => {
           setOnline(true);
         }}
-        onNavigate={linked?.navigate ?? navigateLocation}
+        onNavigate={
+          linked?.navigate ??
+          ((href) => {
+            navigateLocation(href, setAddress);
+          })
+        }
         onCopyLink={() => {}}
         canDecide={canDecide}
         canStepUp={(id) => {
@@ -1249,7 +1369,8 @@ function GoalOutlineStory({
         onDecision={decide}
         onUndo={({ subject, optionId }) => {
           const ask = start.asks.find(
-            (item) => item.request.id === subject.requestId,
+            (item) =>
+              (item.request.recordId ?? item.request.id) === subject.requestId,
           );
           if (
             !ask ||
@@ -1265,7 +1386,7 @@ function GoalOutlineStory({
             held: current.held.filter(
               ({ answer }) =>
                 answer.ask !== ask.id ||
-                answer.actor !== scene.reader ||
+                answer.actorId !== scene.readerId ||
                 answer.optionId !== optionId ||
                 !matchedQuestion(answer.question, subject, optionId),
             ),
@@ -1277,7 +1398,7 @@ function GoalOutlineStory({
               current?.receipt.stage === "read-back" &&
               current.about === about &&
               current.revision === revision &&
-              current.author === scene.reader &&
+              current.authorId === scene.readerId &&
               !current.outdated &&
               !current.reply
                 ? { ...current, reply: text }
@@ -1334,9 +1455,9 @@ function GoalOutlineStory({
                   : undefined,
               )
         }
-        answers={answers.answered.map(presentAnswer)}
+        answers={answers.answered}
         heldAnswers={answers.held.map(({ answer, until }) => ({
-          answer: presentAnswer(answer),
+          answer,
           seconds: Math.max(1, Math.ceil((until - clock) / 1000)),
         }))}
         receipt={receipt}

@@ -53,7 +53,7 @@ pub(crate) struct WaitingAfter {
     pub due: Option<DateTime<Utc>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
-    pub space: Option<String>,
+    pub space: Option<Uuid>,
     // Agent positions need database precision; serialized person cursors use milliseconds.
     #[serde(with = "ts_milliseconds")]
     pub created_at: DateTime<Utc>,
@@ -73,10 +73,16 @@ pub(crate) enum SpaceReach<'a> {
     Outside(&'a [Uuid]),
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum WaitingSpace {
+    Id(Uuid),
+    Unavailable,
+}
+
 #[derive(Clone, Debug, Default, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct WaitingSelection<'a> {
-    pub space: Option<&'a str>,
+    pub space: Option<WaitingSpace>,
     pub agent: Option<&'a str>,
     pub kind: Option<&'a str>,
     #[builder(default = None)]
@@ -157,13 +163,11 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
                     .add(Column::SpaceId.is_null())
                     .add(space_slug::Column::RetainedAt.is_null()),
             );
-        if let Some(space) = selection.space {
-            query = query.filter(
-                Condition::any()
-                    .add(space_slug::Column::Slug.eq(space))
-                    .add(space::Column::Id.eq(stored_id(space))),
-            );
-        }
+        query = match selection.space {
+            Some(WaitingSpace::Id(id)) => query.filter(Column::SpaceId.eq(id)),
+            Some(WaitingSpace::Unavailable) => query.filter(Expr::val(false)),
+            None => query,
+        };
         if let Some(kind) = selection.kind {
             query = match kind {
                 "proposal" => query.filter(Column::Kind.eq("knowledge")),
@@ -406,14 +410,14 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
             .select_only()
             .expr_as(blocking_request(), "blocking")
             .column(Column::Kind)
-            .column(space_slug::Column::Slug)
+            .column(Column::SpaceId)
             .column(Column::IfNoAnswerAt)
             .column(Column::CreatedAt)
             .column(Column::Id)
             .into_tuple::<(
                 bool,
                 String,
-                Option<String>,
+                Option<Uuid>,
                 Option<DateTimeWithTimeZone>,
                 DateTimeWithTimeZone,
                 Uuid,
@@ -447,7 +451,7 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
         }
         query = match ordering.1 {
             WaitingRequestOrder::Space => {
-                query.order_by_with_nulls(space_slug::Column::Slug, Order::Asc, NullOrdering::Last)
+                query.order_by_with_nulls(Column::SpaceId, Order::Asc, NullOrdering::Last)
             }
             WaitingRequestOrder::Due if self.access == WaitingAccess::EligibleSponsor => query
                 .order_by_desc(blocking_request())
@@ -477,12 +481,12 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
                 .add(Column::Id.gt(after.id)),
         );
         let (later, same) = match order {
-            WaitingRequestOrder::Space => match after.space.as_deref() {
+            WaitingRequestOrder::Space => match after.space {
                 Some(space) => (
                     Condition::any()
-                        .add(space_slug::Column::Slug.gt(space))
+                        .add(Column::SpaceId.gt(space))
                         .add(Column::SpaceId.is_null()),
-                    Condition::all().add(space_slug::Column::Slug.eq(space)),
+                    Condition::all().add(Column::SpaceId.eq(space)),
                 ),
                 None => (
                     Condition::all().add(Expr::val(false)),

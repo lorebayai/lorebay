@@ -926,7 +926,7 @@ async fn list_namespace_tasks_returns_own_active_tasks_across_readable_spaces() 
         shared
             .iter()
             .any(|task| task["task_id"] == waiting["task_id"]
-                && task["parent"] == json!({"task_id":oldest["task_id"],"key":oldest["key"]}))
+                && task["parent"] == json!({"task_id":oldest["task_id"],"key":oldest["key"],"short_link":oldest["short_link"]}))
     );
     assert_namespace_task_pages(&server, &person, &worker, &bob, &expected).await;
     assert_namespace_task_spaceless(&server, &person, &reader).await;
@@ -1087,7 +1087,8 @@ async fn assert_keyed_task_writes(
         StatusCode::CREATED,
     )
     .await;
-    let identity = json!({"task_id":parent["task_id"],"key":parent["key"]});
+    let identity =
+        json!({"task_id":parent["task_id"],"key":parent["key"],"short_link":parent["short_link"]});
     assert_eq!(task["parent"], identity);
     let read = read(server, person, task["key"].as_str().unwrap()).await;
     assert_eq!(read["parent"], identity);
@@ -1243,7 +1244,7 @@ async fn assert_keyed_task_writes(
     assert_eq!(canceled["cancel_reason"]["words"], "Covered earlier");
     assert_eq!(
         canceled["cancel_reason"]["of"],
-        json!({"task_id": task["task_id"], "key": task["key"]})
+        json!({"task_id": task["task_id"], "key": task["key"], "short_link": task["short_link"]})
     );
     assert_eq!(canceled["side_effects"], "Left branch open");
     let read_canceled = list_page(

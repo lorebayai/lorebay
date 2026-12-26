@@ -129,13 +129,13 @@ async fn open_short(store: &Store, raw: &str, short: &ShortLink, api: &str) -> R
         return person_requests::show_request(store, None, id).await;
     }
     let mut address = canonical_address(store, &link, api)?;
-    if kind == "space" {
+    if kind == "space" || kind == "knowledge" {
         address.query.extend(short.query.iter().cloned());
     }
     let outcome = open_address(store, &address, api).await?;
     Ok(match link["notice"].as_str() {
-        Some(notice) => outcome.with_notice(notice),
-        None => outcome,
+        Some(notice) if kind != "knowledge" => outcome.with_notice(notice),
+        _ => outcome,
     })
 }
 

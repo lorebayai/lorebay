@@ -1,11 +1,14 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { Notice } from "@lorebay/ui/notice";
 import type { PageWidget } from "@lorebay/ui/widget-grid";
 import { useRef, useState, type ReactNode } from "react";
 
 import type { SpaceLayoutAnswer } from "../../api/layouts";
-import { newIdempotencyKey } from "../../shell/action-result";
+import { newIdempotencyKey, refusalText } from "../../shell/action-result";
+import type { WebMessageKey } from "../../../messages";
+import { saveLayoutFailed } from "../../views/spaces/spaces/space-overview/model";
 import type { SpaceLayout } from "../../views/spaces/spaces/space-layout-editor";
 import { saveLayoutAction } from "../actions/space-layout";
 import { networkResult } from "./network-result";
@@ -16,18 +19,22 @@ import {
   pageWidgets,
 } from "./overview-layout";
 
+type LayoutError = {
+  messageKey?: WebMessageKey;
+  detail?: string;
+};
+
 type Editing = {
   /** A new one starts the editor's draft over from `base`. */
   session: number;
   /** What the lead opened, or took with See theirs; a save is checked against its revision. */
   base: SpaceLayoutAnswer;
   conflict?: { title: string; revision: number; theirs: SpaceLayoutAnswer };
-  error?: string;
+  error?: LayoutError;
   locked?: boolean;
   saving?: boolean;
 };
 
-const unsaved = "Couldn't save the layout. Try again.";
 // Refusals that no later Save can pass while this editor is open.
 const lasting = [
   "access.role_not_allowed",
@@ -57,6 +64,7 @@ export function useLayoutEditor({
   released: ReadonlySet<string>;
   onEdit: () => void;
 }) {
+  const t = useTranslations();
   const [saved, setSaved] = useState(layout);
   const [served, setServed] = useState(layout);
   if (served !== layout) {
@@ -108,7 +116,11 @@ export function useLayoutEditor({
         saveLayoutAction({ ...save, idempotencyKey: key }),
       );
     } catch (error) {
-      change({ saving: false, conflict: undefined, error: unsaved });
+      change({
+        saving: false,
+        conflict: undefined,
+        error: {},
+      });
       throw error;
     } finally {
       inFlight.current = false;
@@ -123,7 +135,7 @@ export function useLayoutEditor({
       change({
         saving: false,
         conflict: undefined,
-        error: result.detail ?? unsaved,
+        error: { messageKey: result.messageKey, detail: result.detail },
         locked: lasting.some((code) => code === result.code),
       });
     }
@@ -156,7 +168,7 @@ export function useLayoutEditor({
       },
     },
     catalog: {
-      ...overviewCatalog(released),
+      ...overviewCatalog(t, released),
       galleryOpen,
       onGallery: setGalleryOpen,
       templatesOpen,
@@ -177,7 +189,7 @@ export function useLayoutEditor({
           <>
             {editing?.error && (
               <Notice ref={reveal} tone="danger" role="alert">
-                {editing.error}
+                {refusalText(t, editing.error) ?? saveLayoutFailed(t)}
               </Notice>
             )}
             {tools}

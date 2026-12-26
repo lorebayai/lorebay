@@ -1,3 +1,9 @@
+import {
+  memberAnswerForTask,
+  memberAnswerForRequest,
+  memberRequestAnswerKey,
+  memberTaskAnswerKey,
+} from "./space-access";
 import { crewPricingWait } from "./inbox";
 import { requiredFixture } from "./required-fixture";
 import type {
@@ -131,6 +137,7 @@ function localGoalRequests(
     goal,
     request: {
       id: question.id,
+      recordId: question.recordId,
       kind: question.kind,
       asker: question.agent,
       decider: question.who,
@@ -146,12 +153,22 @@ function localGoalRequests(
       ? [...saved, pricing]
       : saved;
   return records.flatMap(({ goal, request }) => {
-    const id = `${goal.key}:${request.id}`;
-    const answer = state.answers[request.id];
-    if (
-      state.withdrawnGoalRequests[id] ||
-      (answer && answer.targetKey === goal.key && answer.due === undefined)
-    )
+    const projected = {
+      recordId:
+        "recordId" in request && typeof request.recordId === "string"
+          ? request.recordId
+          : undefined,
+      target: {
+        spaceId: state.spaceId ?? "crew",
+        section: "goals",
+        title: goal.key,
+        objectKey: goal.key,
+        objectId: goal.id,
+      },
+    } satisfies Parameters<typeof memberAnswerForRequest>[1];
+    const id = memberRequestAnswerKey(projected) ?? `${goal.key}:${request.id}`;
+    const answer = memberAnswerForRequest(state, projected);
+    if (state.withdrawnGoalRequests[id] || (answer && answer.due === undefined))
       return [];
     const recipient = state.goalRequestTransfers[id]?.name ?? request.decider;
     return [{ id, goal, request, recipient }];
@@ -401,6 +418,7 @@ export function retireAgentWork(
   const withdrawnTaskRequests = { ...current.withdrawnTaskRequests };
   const releasedPursuits = { ...current.releasedPursuits };
   const goals = crewGoalRefs(current.goalRecords, current.spaceId);
+  const droppedHolds = new Set<string>();
   const retiredNames = new Set(
     agents.filter(({ join }) => !join).map(({ name }) => name),
   );
@@ -420,10 +438,12 @@ export function retireAgentWork(
     for (const { key } of pursuits)
       releasedPursuits[key] = { agent: agent.name, reason };
     for (const task of requestTasks) {
-      for (const { id } of pendingTaskRequests(task)) {
-        if (current.answers[id] && current.answers[id].due === undefined)
-          continue;
-        withdrawnTaskRequests[taskRequestKey(task, id)] = reason;
+      for (const question of pendingTaskRequests(task)) {
+        const answer = memberAnswerForTask(current, task, question);
+        if (answer && answer.due === undefined) continue;
+        withdrawnTaskRequests[taskRequestKey(task, question.id)] = reason;
+        const answerKey = memberTaskAnswerKey(task, question);
+        if (answerKey) droppedHolds.add(answerKey);
       }
     }
   }
@@ -456,10 +476,7 @@ export function retireAgentWork(
     ),
     answers: Object.fromEntries(
       Object.entries(current.answers).filter(
-        ([, answer]) =>
-          answer?.due === undefined ||
-          (!departedTasks[answer.targetKey] &&
-            !withdrawnTaskRequests[`${answer.targetKey}:${answer.id}`]),
+        ([key, answer]) => answer?.due === undefined || !droppedHolds.has(key),
       ),
     ),
   };
@@ -502,15 +519,22 @@ export function reroutePartyReviews(
 export function taskRequestsWaitingOn(
   tasks: readonly Task[],
   name: string,
-  hasRecordedAnswer: (requestId: string) => boolean,
+  hasRecordedAnswer: (
+    task: Task,
+    request: ReturnType<typeof pendingTaskRequests>[number],
+  ) => boolean,
 ) {
   return tasks.flatMap((task) =>
     pendingTaskRequests(task)
-      .filter(({ answerer, id }) => answerer === name && !hasRecordedAnswer(id))
-      .map(({ id, title }) => ({
-        id: taskRequestKey(task, id),
+      .filter(
+        (request) =>
+          request.answerer === name && !hasRecordedAnswer(task, request),
+      )
+      .map((request) => ({
+        id: taskRequestKey(task, request.id),
         taskKey: task.key,
-        title,
+        answerKey: memberTaskAnswerKey(task, request),
+        title: request.title,
       })),
   );
 }
@@ -521,7 +545,10 @@ export function memberRemoval(
   kind: "remove" | "viewer" | "leave",
   readerId: string,
   tasks: readonly Task[],
-  hasRecordedAnswer: (requestId: string) => boolean,
+  hasRecordedAnswer: (
+    task: Task,
+    request: ReturnType<typeof pendingTaskRequests>[number],
+  ) => boolean,
   otherRequests: ReturnType<typeof crewRequestRows>,
   pendingGoals: MemberState["pendingGoals"],
   releasedPursuits: MemberState["releasedPursuits"],
@@ -553,7 +580,9 @@ export function memberRemoval(
   );
   const work = (key: string, title: string) => ({ id: key, title });
   const openRequests = (task: Task) =>
-    pendingTaskRequests(task).filter(({ id }) => !hasRecordedAnswer(id));
+    pendingTaskRequests(task).filter(
+      (request) => !hasRecordedAnswer(task, request),
+    );
   const taskDepartures = new Map<string, "canceled" | "planned">();
   const withdrawnRequests = new Set<string>();
   const pendingGoalRequests = localGoalRequests(goalRequests);

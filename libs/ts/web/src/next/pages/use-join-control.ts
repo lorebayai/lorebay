@@ -1,5 +1,7 @@
 "use client";
 
+import { useTranslations } from "#translator";
+import type { Translate } from "@lorebay/ui/messages";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
@@ -40,9 +42,6 @@ type ToolEntry = { message: string | null; step: string | null };
 type FetchResult =
   | { readonly ok: true; readonly answer: JoinPromptAnswer }
   | { readonly ok: false; readonly reload?: boolean };
-
-const joinPromptReadError =
-  "Lorebay couldn’t check that tool right now. Try again.";
 
 function joinPromptEndpoint(
   webBase: string,
@@ -116,8 +115,9 @@ export function useJoinControl({
   webBase: string;
   flowOpen: boolean;
   check: ConnectCheck;
-  onReceipt: (message: string) => void;
+  onReceipt: (message: (t: Translate) => string) => void;
 }) {
+  const t = useTranslations();
   const [spaceId, setSpaceId] = useState<string | undefined>(
     () => initialJoin?.spaceId,
   );
@@ -281,7 +281,12 @@ export function useJoinControl({
     (result: FetchResult) => {
       if (!result.ok) {
         if (result.reload) window.location.reload();
-        else onReceipt(joinPromptReadError);
+        else
+          onReceipt((currentT) =>
+            currentT("web.agents.joinControl.readError", {
+              brand: currentT("brand"),
+            }),
+          );
       }
     },
     [onReceipt],
@@ -378,12 +383,13 @@ export function useJoinControl({
     if (!toolId || !currentSpace || !ownServer) return;
     const parsed = joinPromptTool.safeParse(toolId);
     if (!parsed.success) return;
-    const label = joinToolLabel(parsed.data);
     read(currentSpace.id, parsed.data, (answer) => {
       if (answer.connected_tool === parsed.data) setConnection("connected");
       else
-        onReceipt(
-          `${label} hasn’t connected yet. Finish signing in from ${label}, then check again.`,
+        onReceipt((currentT) =>
+          currentT("web.agents.joinControl.notConnected", {
+            tool: joinToolLabel(parsed.data, currentT),
+          }),
         );
     });
   }, [currentSpace, onReceipt, ownServer, read, toolId]);
@@ -501,8 +507,9 @@ export function useJoinControl({
           targets,
           target,
           connected: connectedTool !== null,
+          connectedToolCode: connectedTool ?? undefined,
           connectedTool: connectedTool
-            ? joinToolLabel(connectedTool)
+            ? joinToolLabel(connectedTool, t)
             : undefined,
           plugin: offeredUnder(connectedTool),
           onTargetChange,
@@ -520,6 +527,7 @@ export function useJoinControl({
             view,
             tools,
             tool: activeTool,
+            connectedToolCode: connectedTool ?? undefined,
             plugin: offeredUnder(toolId ?? connectedTool),
             connection: shownConnection,
             ownServer,

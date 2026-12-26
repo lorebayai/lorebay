@@ -85,6 +85,7 @@ import {
   goalWithFileTombstones,
   type useLinkedGoalFindings,
 } from "./goal-findings";
+import { sampleBases } from "./ways-in";
 import { addressedGoal } from "./space-goals";
 import { resultHistory } from "./task-history";
 import { AddressedTaskStory, type TaskReviewSession } from "./task-story";
@@ -515,15 +516,33 @@ function FileRecordStory({
     goals.taskWithGoalTitle(effectiveTask(task), goalAtHref),
   );
   const crewRequests = members.state?.crewRequests;
+  function localGoalKey(href: string) {
+    const route = matchRoute(new URL(href, sampleBases.web).pathname);
+    return route?.id === "goal" &&
+      route.params.namespace === world.org.slug &&
+      route.params.space === spaceId
+      ? route.params.key
+      : undefined;
+  }
+  function localGoalRecords() {
+    return (
+      goals.collection(spaceId)?.goals ??
+      (spaceId === "crew" ? members.state?.goalRecords : undefined)
+    );
+  }
   function storedGoalAtHref(href: string) {
-    const scope = href.slice(0, href.lastIndexOf("/goals/"));
-    const records =
-      goals.collection(scope)?.goals ??
-      (scope === crewAddress ? members.state?.goalRecords : undefined);
-    return records?.find((goal) => goal.href === href);
+    const key = localGoalKey(href);
+    return key
+      ? localGoalRecords()?.find((goal) => goal.key === key)
+      : undefined;
   }
   function goalAtHref(href: string) {
-    return storedGoalAtHref(href) ?? addressedGoal(href, canWrite, viewer);
+    const key = localGoalKey(href);
+    if (!key) return undefined;
+    return (
+      localGoalRecords()?.find((goal) => goal.key === key) ??
+      addressedGoal(href, canWrite, viewer, undefined, access.id)
+    );
   }
   const files = sourceFiles.map((file): FileViewRecord => {
     const loaded = fileAtAddress(
@@ -542,13 +561,23 @@ function FileRecordStory({
           : [],
     };
     if (!view.goal) return view;
-    const base = goalAtHref(view.goal.href);
+    const boundId = view.goal.id;
+    const storedById = boundId
+      ? localGoalRecords()?.find((goal) => goal.id === boundId)
+      : undefined;
+    if (boundId && !storedById) return view;
+    const stored = storedById ?? storedGoalAtHref(view.goal.href);
+    const base = stored ?? goalAtHref(view.goal.href);
     const saved = goals.read(base);
-    if (!saved || (saved === base && !storedGoalAtHref(view.goal.href)))
-      return view;
+    if (!saved || (saved === base && !stored)) return view;
     return {
       ...view,
-      goal: { ...view.goal, title: saved.title },
+      goal: {
+        ...view.goal,
+        id: saved.id,
+        href: saved.href,
+        title: saved.title,
+      },
       checks: view.checks?.map(
         (check) =>
           saved.checks.find(({ id }) => id === check.id) ?? {
@@ -965,7 +994,7 @@ function FileRecordStory({
       addressed &&
       (addressed.href.startsWith(crewAddress + "/goals/")
         ? goalWithCrewPayment(
-            goalAfterMemberChange(addressed, members.state, viewer),
+            goalAfterMemberChange(addressed, members.state, viewer, access.id),
             access,
             crewRequests,
           )
@@ -993,6 +1022,7 @@ function FileRecordStory({
             record.href.startsWith(crewAddress + "/goals/")
               ? goalOwnershipCandidates(members, access)
               : [],
+            access.id,
           )}
         >
           <GoalStory
@@ -1027,7 +1057,7 @@ function FileRecordStory({
                 : undefined
             }
             onCheckRecorded={(check) => {
-              goals.save(record.href, check);
+              goals.save(record, check, access.id);
             }}
             onRecordLink={(href) => {
               if (!href.includes("/files/")) return false;

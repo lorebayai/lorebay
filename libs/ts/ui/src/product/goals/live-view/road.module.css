@@ -1379,7 +1379,8 @@
 .finish[data-pinned][data-compact]:not(
     [data-small-pier],
     [data-enlarged-text],
-    [data-fit-terminal]
+    [data-fit-terminal],
+    :has(> .terminalMeasure)
   )
   > strong {
   inline-size: max-content;
@@ -1387,6 +1388,12 @@
     var(--goal-road-pier-compact-width, 72px) + var(--space-xs)
   );
   text-wrap: balance;
+}
+
+.finish:has(> .terminalMeasure):not([data-fit-terminal]) > strong {
+  inline-size: max-content;
+  max-inline-size: none;
+  white-space: nowrap;
 }
 
 .finish[data-fit-terminal] > strong {

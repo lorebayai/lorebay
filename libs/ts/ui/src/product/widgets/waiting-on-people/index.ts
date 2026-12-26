@@ -1,7 +1,1 @@
-export {
-  RequestAges,
-  WaitingOnPeople,
-  type WaitingOnPeopleOrder,
-  type WaitingOnPeopleProps,
-  type WaitingOnPeopleRecord,
-} from "./waiting-on-people";
+export { RequestAges } from "./waiting-on-people";

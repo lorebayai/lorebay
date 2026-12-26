@@ -114,7 +114,7 @@ async fn submit_person_request_records_source_task_when_agent_submits() {
     assert_eq!(result["from_task_key"], task["key"]);
     assert_eq!(
         result["task"],
-        json!({"task_id":task["task_id"],"key":task["key"],"state":"working"})
+        json!({"task_id":task["task_id"],"key":task["key"],"short_link":task["short_link"],"state":"working"})
     );
     assert_eq!(result["requester_agent_name"], "Writer");
     assert_eq!(result["requested_by"], "alice");
@@ -488,7 +488,7 @@ async fn list_person_requests_shows_target_and_proposed_summary() {
     let row = &page["items"][0];
     assert_eq!(
         row["target"],
-        json!({"kind":"entry","id":guide["id"],"key":knowledge_key(1),"path":"Guide","title":"Guide","version":guide["version"]})
+        json!({"kind":"entry","id":guide["id"],"key":knowledge_key(1),"short_link":guide["short_link"],"path":"Guide","title":"Guide","version":guide["version"]})
     );
     assert_eq!(row["proposals"][0]["new_path"], "Renamed");
     assert_eq!(row["proposals"][0]["new_summary"], "Proposed summary");
@@ -777,7 +777,7 @@ async fn approve_person_request_creates_entry_that_agents_can_read() {
     let guide = entry(&server, &owner, &knowledge_key(1)).await;
     assert_eq!(
         approved["target"],
-        json!({"kind":"entry","id":guide["id"],"key":knowledge_key(1),"path":"Guide","title":"Guide","version":guide["version"]})
+        json!({"kind":"entry","id":guide["id"],"key":knowledge_key(1),"short_link":guide["short_link"],"path":"Guide","title":"Guide","version":guide["version"]})
     );
     assert_eq!(
         entry(&server, &agent, &knowledge_key(1)).await["content"],

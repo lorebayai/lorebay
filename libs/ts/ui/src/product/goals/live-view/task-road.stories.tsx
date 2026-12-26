@@ -111,7 +111,7 @@ function TaskRoadStory({
         state: view,
         detail:
           view === "other"
-            ? "answers here or in their own chat"
+            ? "Answers here or in their own chat"
             : "Waiting on you",
       }}
       onPrevious={() => undefined}

@@ -1,0 +1,26 @@
+{
+  "requestAges": {
+    "days14OrMore": "14 days or more",
+    "under1Day": "Under 1 day",
+    "daysCount": "{count, plural, one {# day} other {# days}}",
+    "openRequestsByAge": "Open requests by age",
+    "oldestWaited": "The oldest has waited {oldest}.",
+    "daysWaiting": "Days waiting",
+    "openRequests": "Open requests"
+  },
+  "deadlines": {
+    "title": "Deadlines",
+    "empty": "No deadlines in 4 weeks.",
+    "onlyStanding": "Only standing deadlines in 4 weeks.",
+    "leadCount": "{count, plural, one {# deadline <s>in 4 weeks.</s>} other {# deadlines <s>in 4 weeks.</s>}}",
+    "dueNext7Days": "{count, plural, one {# due in the next 7 days} other {# due in the next 7 days}}",
+    "asksRecipient": "{mine, select, yes {{asker} asks you} other {{asker} asks {recipient}}}",
+    "overdueTakeaway": "<v>{title}</v> is {due}.",
+    "requestDueToday": "A request is due today, by {time}.",
+    "thenDue": "Then <v>{title}</v>, {due}.",
+    "firstDue": "<v>{title}</v> is first, {due}.",
+    "nextDeadline": "Next deadline",
+    "figureName": "Deadlines, the next 4 weeks",
+    "seeAll": "See all deadlines"
+  }
+}

@@ -85,13 +85,13 @@ async fn assert_rule_pages(server: &Server, owner: &Value, first: &Value, second
     );
     assert_eq!(
         page["items"],
-        json!([{"id":first["id"],"key":first["key"],"path":first["path"],"name":first["name"],"share":70}])
+        json!([{"id":first["id"],"key":first["key"],"short_link":first["short_link"],"path":first["path"],"name":first["name"],"share":70}])
     );
     let cursor = page["next_cursor"].as_str().unwrap();
     let next = list_page(server, owner, &path, &[("limit", "1"), ("cursor", cursor)]).await;
     assert_eq!(
         next["items"],
-        json!([{"id":second["id"],"key":second["key"],"path":second["path"],"name":second["name"],"share":30}])
+        json!([{"id":second["id"],"key":second["key"],"short_link":second["short_link"],"path":second["path"],"name":second["name"],"share":30}])
     );
     assert_eq!(next["usage"], page["usage"]);
     assert_eq!(next["notice"], page["notice"]);
@@ -269,6 +269,7 @@ async fn list_knowledge_versions_succeeds_when_caller_is_viewer() {
     );
     let mut expected_first = first;
     expected_first["state"] = json!("removed");
+    expected_first["short_link"] = Value::Null;
     expected_first["removed"] = deleted["removed"].clone();
     assert_eq!(
         read(&server, &bob, &format!("{}?r=1", by_key(&knowledge_key(1)))).await,
@@ -487,6 +488,7 @@ async fn read_knowledge_version_returns_deletion_version() {
     let v1 = read(&server, &owner, &format!("{target}?r=1")).await;
     let mut expected_first = first;
     expected_first["state"] = json!("removed");
+    expected_first["short_link"] = Value::Null;
     expected_first["removed"] = deleted["removed"].clone();
     assert_eq!(v1, expected_first);
     assert_eq!(v1["removed"]["by"]["name"], "alice");
@@ -2180,6 +2182,7 @@ async fn list_knowledge_returns_entries_and_next_level_prefixes() {
     let (server, owner) = setup().await;
     let space = active_team_identity(&server);
     let mut ids = Vec::new();
+    let mut links = Vec::new();
     for name in [
         "a.md",
         "deploy/one.md",
@@ -2187,16 +2190,18 @@ async fn list_knowledge_returns_entries_and_next_level_prefixes() {
         "deploy-old/other.md",
         "z.md",
     ] {
-        ids.push(seed(&server, &owner, name).await["id"].clone());
+        let seeded = seed(&server, &owner, name).await;
+        ids.push(seeded["id"].clone());
+        links.push(seeded["short_link"].clone());
     }
     let root = list(&server, &owner, &knowledge_path()).await;
     assert_eq!(
         root,
         json!([
-            {"id":ids[0],"path":"a.md","name":"A.md","key":knowledge_key(1),"summary":"Summary","space":space},
-            {"path":"deploy-old/","name":"Deploy old","space":space},
-            {"path":"deploy/","name":"Deploy","space":space},
-            {"id":ids[4],"path":"z.md","name":"Z.md","key":knowledge_key(5),"summary":"Summary","space":space}
+            {"id":ids[0],"path":"a.md","name":"A.md","key":knowledge_key(1),"short_link":links[0],"summary":"Summary","space":space},
+            {"path":"deploy-old/","name":"Deploy old","short_link":null,"space":space},
+            {"path":"deploy/","name":"Deploy","short_link":null,"space":space},
+            {"id":ids[4],"path":"z.md","name":"Z.md","key":knowledge_key(5),"short_link":links[4],"summary":"Summary","space":space}
         ])
     );
     let prefix = root[2]["path"].as_str().unwrap();
@@ -2204,8 +2209,8 @@ async fn list_knowledge_returns_entries_and_next_level_prefixes() {
     assert_eq!(
         level["items"],
         json!([
-            {"path":"deploy/deep/","name":"Deep","space":space},
-            {"id":ids[1],"path":"deploy/one.md","name":"One.md","key":knowledge_key(2),"summary":"Summary","space":space}
+            {"path":"deploy/deep/","name":"Deep","short_link":null,"space":space},
+            {"id":ids[1],"path":"deploy/one.md","name":"One.md","key":knowledge_key(2),"short_link":links[1],"summary":"Summary","space":space}
         ])
     );
     assert_eq!(
@@ -2242,16 +2247,16 @@ async fn list_knowledge_merges_levels_that_differ_only_in_case() {
     }
     assert_eq!(
         list(&server, &owner, &knowledge_path()).await,
-        json!([{"path":"Deploy/","name":"Deploy","space":space}])
+        json!([{"path":"Deploy/","name":"Deploy","short_link":null,"space":space}])
     );
     assert_eq!(
         list_page(&server, &owner, &knowledge_path(), &[("prefix", "deploy/")]).await["items"],
-        json!([{"path":"DEPLOY/Other/","name":"Other","space":space},{"path":"Deploy/Sub/","name":"Sub","space":space}])
+        json!([{"path":"DEPLOY/Other/","name":"Other","short_link":null,"space":space},{"path":"Deploy/Sub/","name":"Sub","short_link":null,"space":space}])
     );
     delete(&server, &owner, &by_key(&knowledge_key(1))).await;
     assert_eq!(
         list(&server, &owner, &knowledge_path()).await,
-        json!([{"path":"deploy/","name":"Deploy","space":space}])
+        json!([{"path":"deploy/","name":"Deploy","short_link":null,"space":space}])
     );
 }
 
@@ -2410,7 +2415,7 @@ async fn list_knowledge_fails_when_prefix_and_keyword_are_both_given() {
     }
     assert_eq!(
         list(&server, &owner, &knowledge_path()).await,
-        json!([{"path":"deploy/","name":"Deploy","space":active_team_identity(&server)}])
+        json!([{"path":"deploy/","name":"Deploy","short_link":null,"space":active_team_identity(&server)}])
     );
 }
 

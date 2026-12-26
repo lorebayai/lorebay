@@ -1,33 +1,37 @@
 import { sampleBases } from "./ways-in";
 import { matchRoute, routePath } from "../routes";
 import {
-  sampleRequestChatHint,
+  sampleRequestChat,
   sampleRequestConnections,
   type RequestChatConnection,
 } from "./request-chat";
 import type { GoalListGoal } from "../views/spaces/goals/goals-list/goals-list-model";
 import { historyEventId, historySample } from "./spaces-shared";
-import { count, type RoadActor } from "@lorebay/ui/goal-live-road";
-import { standingPeriodWords } from "../views/spaces/goals/goal-page/goal-model";
+import type { RoadActor } from "@lorebay/ui/goal-live-road";
 import type {
   GoalLiveViewProps,
   StandingLive,
 } from "../views/spaces/outlines/goal-live-view/view-model";
 import { standingGrid } from "./standing-grid";
 import { requests } from "./inbox";
-import { goalHref as primaryGoalHref, goalSample } from "./goal";
+import {
+  goalHref as primaryGoalHref,
+  goalSample,
+  standingPeriodWords,
+} from "./goal";
 import { wordsOf } from "./goal-words";
 import { requested } from "./task-documents";
 import { tested } from "./task-rows";
 import { requestHref, type Request } from "../views/spaces/requests/request";
 import type { FileThumbnailPreview } from "@lorebay/ui/file-thumbnail";
-import { person, world } from "@lorebay/ui/story-data";
+import { world } from "@lorebay/ui/story-data";
 import type {
   Ask,
   Chapter,
   Check,
   ChapterEvent,
   Decision,
+  GoalChapterEvent,
   PlanTask,
   Scene as GoalScene,
   ScopedChapter,
@@ -36,11 +40,16 @@ import type {
   Thing,
 } from "../views/spaces/outlines/goal-live-view/records";
 
-type Scene = Omit<GoalScene, "chapters" | "spaceId" | "readerId"> & {
-  chapters: readonly Chapter[];
+type AttributedThing = Thing & { authorId?: string };
+type SampleChapter = Omit<Chapter, "things"> &
+  Pick<ScopedChapter, "periodNumber" | "events"> & {
+    things: readonly AttributedThing[];
+  };
+type Scene = Omit<GoalScene, "chapters" | "spaceId"> & {
+  chapters: readonly SampleChapter[];
 };
 
-function scopeChapter(chapter: Chapter, spaceId: string): ScopedChapter {
+function scopeChapter(chapter: SampleChapter, spaceId: string): ScopedChapter {
   return {
     ...chapter,
     things: chapter.things.map((thing) => ({
@@ -56,13 +65,18 @@ function scopeChapter(chapter: Chapter, spaceId: string): ScopedChapter {
 function scopeScene(scene: SampleScene): PublishedScene {
   const match = matchRoute(new URL(scene.goalHref, sampleBases.web).pathname);
   const spaceId = fixture(match?.params.space);
-  const id = fixture(scene.key);
-  const readerId = person(scene.reader)?.id ?? scene.reader;
+  const id = scene.decisionScope.goalId;
+  const rebind = (ask: Ask): Ask => ({ ...ask, goalId: id });
   return {
     ...scene,
     id,
-    readerId,
     spaceId,
+    asks: scene.asks.map(rebind),
+    otherAsks: scene.otherAsks?.map(rebind),
+    confirmation: scene.confirmation && {
+      ...scene.confirmation,
+      request: scene.confirmation.request && rebind(scene.confirmation.request),
+    },
     chapters: scene.chapters.map((chapter) => scopeChapter(chapter, spaceId)),
   };
 }
@@ -180,6 +194,10 @@ const resultHref =
   routePath("task", { namespace: "rowanfield", space: "crew", key: "T-19" }) +
   "#result";
 const blockedRecordId = "r-42";
+
+export function goalDecisionRecordId(askId: string) {
+  return askId === "blocked" ? blockedRecordId : `d-${askId}`;
+}
 const agents = world.agents.filter(({ name }) =>
   ["Harbor", "Tide", "Quill", "Scout"].includes(name),
 );
@@ -265,9 +283,21 @@ const event = (
   date: string,
   who = "Harbor",
   links?: readonly string[],
-): ChapterEvent => ({ kind, key, revision, name, line, date, who, links });
+  facts?: Pick<GoalChapterEvent, "detail" | "health" | "authorId">,
+): GoalChapterEvent => ({
+  kind,
+  key,
+  revision,
+  name,
+  line,
+  date,
+  who,
+  links,
+  authorId: "harbor",
+  ...facts,
+});
 
-const checklist: Chapter = {
+const checklist: SampleChapter = {
   id: "ch1",
   name: "The launch checklist is in place",
   dates: "Nov 3–13",
@@ -286,6 +316,8 @@ const checklist: Chapter = {
       "Elena Ortiz approved the Dec 10 deadline and three checks.",
       "Nov 3",
       "Elena Ortiz",
+      undefined,
+      { authorId: "elena" },
     ),
     event(
       "pursuit",
@@ -312,6 +344,13 @@ const checklist: Chapter = {
       "Nov 13",
       "Harbor",
       ["d-sheet"],
+      {
+        health: "onTrack",
+        detail: {
+          lead: "On track · Plan revision 1 · Next: ship the plan sheet.",
+          excerpt: "Update due Nov 20.",
+        },
+      },
     ),
   ],
   things: [
@@ -321,6 +360,7 @@ const checklist: Chapter = {
       title: "Plan limits come from the plan sheet",
       line: "Priya Nair decided",
       who: "Priya Nair",
+      authorId: "priya",
       date: "Nov 4",
       key: "D-1",
       revision: 1,
@@ -346,6 +386,7 @@ const checklist: Chapter = {
       title: "Write for owners, not engineers",
       line: "You decided",
       who: "Elena Ortiz",
+      authorId: "elena",
       date: "Nov 6",
       key: "D-3",
       revision: 1,
@@ -358,6 +399,7 @@ const checklist: Chapter = {
       title: "Crew and Fleet send together",
       line: "Miles Carter decided",
       who: "Miles Carter",
+      authorId: "miles",
       date: "Nov 12",
       key: "D-4",
       revision: 1,
@@ -368,7 +410,7 @@ const checklist: Chapter = {
 };
 
 function withCatchUpOutcome(
-  thing: Thing,
+  thing: AttributedThing,
   catchUpOutcome:
     | "result-delivered-after-return"
     | "result-returned"
@@ -378,7 +420,7 @@ function withCatchUpOutcome(
   return { ...thing, catchUpOutcome };
 }
 
-const disagree: Chapter = {
+const disagree: SampleChapter = {
   id: "ch2",
   name: "The plan sheet and pricing page disagree",
   dates: "Nov 14–20",
@@ -417,6 +459,7 @@ const disagree: Chapter = {
       "Nov 20",
       "Priya Nair",
       ["r-sheet", "f-limits"],
+      { authorId: "priya" },
     ),
     event(
       "update",
@@ -427,6 +470,13 @@ const disagree: Chapter = {
       "Nov 20",
       "Harbor",
       ["r-sheet", "f-limits"],
+      {
+        health: "offTrack",
+        detail: {
+          lead: "Off track · Plan revision 2 · Priya found a mismatch.",
+          excerpt: "Next: correct the limits. Update due Nov 24.",
+        },
+      },
     ),
   ],
   things: [
@@ -470,6 +520,7 @@ const disagree: Chapter = {
       title: "Plan limits match the shipped plan sheet",
       line: "Failed · Priya Nair",
       who: "Priya Nair",
+      authorId: "priya",
       date: "Nov 20",
       check: "limits",
       key: "C-1",
@@ -493,7 +544,7 @@ const disagree: Chapter = {
   ],
 };
 
-const correcting: Chapter = {
+const correcting: SampleChapter = {
   id: "ch3",
   name: "Plan-sheet correction is underway",
   dates: "Nov 21–24",
@@ -533,6 +584,13 @@ const correcting: Chapter = {
       "Nov 24",
       "Harbor",
       ["r-faq", "f-limits"],
+      {
+        health: "offTrack",
+        detail: {
+          lead: "Off track · Plan revision 3 · The correction is ready to review.",
+          excerpt: "Next: line up the Help center copy. Update due Dec 1.",
+        },
+      },
     ),
   ],
   things: [
@@ -624,6 +682,12 @@ const live: Chapter = {
       "Nov 25",
       "Harbor",
       ["t-43", "t-print", "t-22"],
+      {
+        detail: {
+          lead: "Writing how to change plans.",
+          excerpt: "The print order and launch schedule wait on Elena Ortiz.",
+        },
+      },
     ),
   ],
 };
@@ -694,10 +758,13 @@ const result: Request = {
     preview: faq,
   },
 };
-const question: Request = { ...requestById("R-32"), submittedVersion: 1 };
+const question: Request = {
+  ...requestById("R-32"),
+  submittedVersion: 1,
+};
 
 const payAsk: Ask = {
-  goalId: "G-1",
+  goalId: "gid-crew-launch",
   id: "payment",
   barTitle: `Pay ${payment.payee ?? "the vendor"}?`,
   who: payment.asker,
@@ -711,10 +778,11 @@ const payAsk: Ask = {
   about: ["t-print"],
   request: payment,
   waitsOn: "Elena Ortiz",
+  waitsOnId: "elena",
   why: "The printer needs approval before Tide sends the launch card order.",
 };
 const resultAsk: Ask = {
-  goalId: "G-1",
+  goalId: "gid-crew-launch",
   id: "result",
   who: result.asker,
   age: result.age,
@@ -725,10 +793,11 @@ const resultAsk: Ask = {
   about: ["r-faq"],
   request: result,
   waitsOn: "Elena Ortiz",
+  waitsOnId: "elena",
   why: "Support will use version 2 to answer questions about plan limits.",
 };
 const questionAsk: Ask = {
-  goalId: "G-1",
+  goalId: "gid-crew-launch",
   id: "question",
   who: question.asker,
   verb: "asks",
@@ -740,6 +809,7 @@ const questionAsk: Ask = {
   about: ["t-22"],
   request: question,
   waitsOn: "Elena Ortiz",
+  waitsOnId: "elena",
   why: "The launch email needs a send date before Harbor can schedule it.",
   fallback:
     "If I don’t hear by Nov 28, I’ll ask again before scheduling anything.",
@@ -786,7 +856,7 @@ const confirmation: NonNullable<Scene["confirmation"]> = {
   revision: 1,
 };
 const confirmAsk: Ask = {
-  goalId: "G-1",
+  goalId: "gid-crew-launch",
   id: "confirm",
   who: "Harbor",
   verb: "reports done",
@@ -798,10 +868,13 @@ const confirmAsk: Ask = {
   act: "Review",
   about: [],
   waitsOn: "Elena Ortiz",
+  waitsOnId: "elena",
   request: {
     id: "R-41",
+    recordId: "request-demo-crew-achievement",
     kind: "Goal decision",
     asker: "Harbor",
+    askerId: "harbor",
     age: "20 min",
     minutes: 20,
     target: { ...payment.target, title: "Crew launch" },
@@ -882,6 +955,11 @@ const planTasks: readonly PlanTask[] = [
 ];
 
 const base: Scene = {
+  decisionScope: {
+    organizationId: world.org.id,
+    spaceId: "space-demo-1",
+    goalId: "gid-crew-launch",
+  },
   id: "waiting",
   goal: goalSample("default").title,
   key: "G-1",
@@ -894,9 +972,11 @@ const base: Scene = {
   status: "Off track",
   why: "A check failed Nov 20",
   agent: "Harbor",
+  agentId: "harbor",
   agents: agents.filter(({ name }) => name === "Harbor" || name === "Tide"),
   sponsor: "Miles Carter",
   reader: "Elena Ortiz",
+  readerId: "elena",
   owner: "Elena Ortiz",
   role: "owner",
   readerPresence: "Here now",
@@ -930,24 +1010,26 @@ const base: Scene = {
   termsVersion: 1,
 };
 
-const paid: Thing = {
+const paid: AttributedThing = {
   id: "d-paid",
   kind: "decided",
   title: "Pay Tidewater Print $1,240",
   line: "You approved",
   who: "Elena Ortiz",
+  authorId: "elena",
   date: "Nov 25",
   key: "D-5",
   revision: 1,
   check: "assets",
   links: ["t-print"],
 };
-const dated: Thing = {
+const dated: AttributedThing = {
   id: "d-send",
   kind: "decided",
   title: "Launch email send date",
   line: "You decided",
   who: "Elena Ortiz",
+  authorId: "elena",
   date: "Nov 25",
   key: "D-6",
   revision: 1,
@@ -958,13 +1040,15 @@ const dated: Thing = {
 const things = (
   scene: GoalScene,
   change: (thing: ScopedThing) => ScopedThing | undefined,
-  add?: Thing,
+  add?: AttributedThing,
 ): GoalScene => ({
   ...scene,
   chapters: scene.chapters.map((chapter) => ({
     ...chapter,
     things: [
-      ...chapter.things.flatMap((thing) => change(thing) ?? []),
+      ...chapter.things.flatMap((thing) =>
+        thing.id === add?.id ? [] : (change(thing) ?? []),
+      ),
       ...(add && chapter.live ? [{ ...add, spaceId: scene.spaceId }] : []),
     ],
   })),
@@ -980,23 +1064,26 @@ export function settle(
     reason,
     details,
     passes,
-    actor = scene.reader,
+    actor,
+    actorId = actor === undefined ? scene.readerId : undefined,
     pendingRace = false,
   }: Decision & {
     actor?: string;
+    actorId?: string;
     pendingRace?: boolean;
     passes?: readonly string[];
   },
 ): GoalScene {
+  const author = actor ?? scene.reader;
   if (
     ask === "confirm" &&
-    (!scene.confirmation || actor !== (scene.owner ?? scene.reader))
+    (!scene.confirmation || author !== (scene.owner ?? scene.reader))
   )
     return scene;
   const answered = scene.asks.find(({ id }) => id === ask);
   if (ask !== "confirm" && !answered) return scene;
   const next = { ...scene, asks: scene.asks.filter(({ id }) => id !== ask) };
-  const subject = actor === scene.reader ? "You" : actor;
+  const subject = actorId === scene.readerId ? "You" : author;
   if (ask === "confirm") {
     const confirmation = scene.confirmation;
     const claimed =
@@ -1012,7 +1099,7 @@ export function settle(
       )
         return scene;
       return {
-        ...(scene.spaceId === "crew" && scene.id === "G-1"
+        ...(scene.spaceId === "crew" && scene.key === "G-1"
           ? {
               ...scopeScene(claimed.length ? claimedFinished : finished),
               reader: scene.reader,
@@ -1063,7 +1150,8 @@ export function settle(
           ? `Pay ${answered.figure.label} ${answered.figure.value}`
           : paid.title,
         line: approved ? `${subject} approved` : `${subject} declined`,
-        who: actor,
+        who: author,
+        authorId: actorId,
         quote: reason,
       },
     );
@@ -1097,7 +1185,8 @@ export function settle(
           title: "Review of Crew FAQ and emails",
           line,
           quote: reason,
-          who: actor,
+          who: author,
+          authorId: actorId,
           date: "Nov 25",
           key: "D-7",
           revision: 1,
@@ -1118,12 +1207,13 @@ export function settle(
               ? undefined
               : thing,
           {
-            id: ask === "blocked" ? blockedRecordId : `d-${ask}`,
+            id: goalDecisionRecordId(ask),
             kind: "decided",
             title: answered.title,
-            line: `${actor} answered on the web`,
+            line: `${author} answered on the web`,
             quote: answer,
-            who: actor,
+            who: author,
+            authorId: actorId,
             date: "Nov 25",
             key: answered.request.id,
             revision: 1,
@@ -1154,7 +1244,8 @@ export function settle(
       {
         ...dated,
         line: `${subject} decided`,
-        who: actor,
+        who: author,
+        authorId: actorId,
         quote: answer,
         ...(picked ? { title: `Send the launch email on ${answer}` } : {}),
       },
@@ -1412,7 +1503,7 @@ const passed: readonly Check[] = confirmation.checks.map((finding, index) => ({
   },
 }));
 
-const ready: Chapter = {
+const ready: SampleChapter = {
   ...live,
   name: "Waiting for launch confirmation",
   tasksOpen: 3,
@@ -1427,6 +1518,7 @@ const ready: Chapter = {
       "Nov 24",
       "Priya Nair",
       ["r-sheet", "f-limits2"],
+      { authorId: "priya" },
     ),
     event(
       "check",
@@ -1437,6 +1529,7 @@ const ready: Chapter = {
       "Nov 24",
       "Elena Ortiz",
       ["f-clear"],
+      { authorId: "elena" },
     ),
     event(
       "check",
@@ -1447,6 +1540,7 @@ const ready: Chapter = {
       "Nov 25",
       "Priya Nair",
       ["r-faq", "f-assets2"],
+      { authorId: "priya" },
     ),
     event(
       "round",
@@ -1455,6 +1549,14 @@ const ready: Chapter = {
       "Waiting for launch confirmation",
       "The corrected copy and the buyer read-through are ready.",
       "Nov 25",
+      "Harbor",
+      undefined,
+      {
+        detail: {
+          lead: "The corrected copy and the buyer read-through are ready.",
+          excerpt: "",
+        },
+      },
     ),
     event(
       "update",
@@ -1465,6 +1567,7 @@ const ready: Chapter = {
       "Nov 25",
       "Harbor",
       ["f-limits2", "f-assets2", "f-clear"],
+      { health: "onTrack" },
     ),
   ],
   things: [
@@ -1474,6 +1577,7 @@ const ready: Chapter = {
       title: "Plan limits match the shipped plan sheet",
       line: "Passed · Priya Nair",
       who: "Priya Nair",
+      authorId: "priya",
       date: "Nov 24",
       check: "limits",
       key: "C-1",
@@ -1488,6 +1592,7 @@ const ready: Chapter = {
       title: "Clear for non-technical buyers",
       line: "Passed · You",
       who: "Elena Ortiz",
+      authorId: "elena",
       date: "Nov 24",
       check: "clear",
       key: "C-3",
@@ -1502,6 +1607,7 @@ const ready: Chapter = {
       title: "Eight launch assets checked",
       line: "Passed · Priya Nair",
       who: "Priya Nair",
+      authorId: "priya",
       date: "Nov 25",
       check: "assets",
       key: "C-2",
@@ -1606,6 +1712,7 @@ const claimedDone: Scene = {
           ? {
               ...entry,
               who: "Harbor",
+              authorId: "harbor",
               name: "Harbor reports a pass",
               links: ["r-faq"],
             }
@@ -1622,6 +1729,7 @@ const claimedDone: Scene = {
               ...thing,
               state: "says",
               who: "Harbor",
+              authorId: "harbor",
               line: "Harbor says it passes",
               evidence: "Launch asset checklist · Harbor",
             }
@@ -1673,6 +1781,8 @@ const finished: Scene = {
           confirmation.effect,
           "Nov 25",
           "Elena Ortiz",
+          undefined,
+          { authorId: "elena" },
         ),
       ],
     },
@@ -1685,12 +1795,13 @@ const finished: Scene = {
   round: undefined,
 };
 
-const checkedByOwner: Thing = {
+const checkedByOwner: AttributedThing = {
   id: "f-assets2",
   kind: "checked",
   title: fixture(checks[1]).name,
   line: "Passed · You",
   who: "Elena Ortiz",
+  authorId: "elena",
   date: "Nov 25",
   check: "assets",
   key: "C-2",
@@ -1735,6 +1846,7 @@ const claimedFinished: Scene = {
           "Nov 25",
           "Elena Ortiz",
           ["f-assets2"],
+          { authorId: "elena" },
         ),
         event(
           "stop",
@@ -1744,6 +1856,8 @@ const claimedFinished: Scene = {
           confirmation.effect,
           "Nov 25",
           "Elena Ortiz",
+          undefined,
+          { authorId: "elena" },
         ),
       ],
     },
@@ -2025,6 +2139,7 @@ const unassigned: Scene = {
     connected: true,
   },
   agent: "",
+  agentId: undefined,
   sponsor: "",
   agents: [],
   chapters: [],
@@ -2048,10 +2163,11 @@ const waitingOther: Scene = {
     {
       ...payAsk,
       waitsOn: "Dana Brooks",
+      waitsOnId: "dana",
       line: "The print order waits on Dana Brooks.",
     },
-    { ...resultAsk, waitsOn: "Priya Nair" },
-    { ...questionAsk, waitsOn: "Priya Nair" },
+    { ...resultAsk, waitsOn: "Priya Nair", waitsOnId: "priya" },
+    { ...questionAsk, waitsOn: "Priya Nair", waitsOnId: "priya" },
   ],
   planTasks: base.planTasks?.map((task) =>
     task.id === "t-print"
@@ -2066,6 +2182,7 @@ const doneViewer: Scene = {
   id: "done-viewer",
   role: "member",
   reader: "Miles Carter",
+  readerId: "miles",
   readerPresence: undefined,
   why: "All 3 checks pass · waiting for Elena Ortiz to confirm",
   asks: [],
@@ -2104,6 +2221,8 @@ const dropped: Scene = {
           "The Crew launch moved to next quarter. Harbor was released and planned tasks were canceled.",
           "Nov 25",
           "Elena Ortiz",
+          undefined,
+          { authorId: "elena" },
         ),
       ],
     },
@@ -2121,6 +2240,7 @@ const reopened: Scene = {
   pursuitPrompt: unassigned.pursuitPrompt,
   termsVersion: 2,
   agent: "",
+  agentId: undefined,
   sponsor: "",
   agents: [],
   reopened: {
@@ -2151,6 +2271,8 @@ const reopened: Scene = {
           "Terms version 2 · Cadence resumed. Checks are reset pending new findings.",
           "Nov 26",
           "Elena Ortiz",
+          undefined,
+          { authorId: "elena" },
         ),
       ],
     },
@@ -2295,9 +2417,12 @@ const blockedQuestion =
   "Can you provide the approved regional pricing sheet for Germany and Japan?";
 const blockedRequest = {
   id: "R-42",
+  recordId: "request-demo-regional-sheet",
   kind: "Goal decision",
   goalAction: "provide",
   asker: "Harbor",
+  askerId: "harbor",
+  assignedToId: "elena",
   age: "1 h",
   minutes: 60,
   target: payment.target,
@@ -2316,7 +2441,7 @@ const blockedAsk: Ask = {
   act: "Answer",
   line: blockedRequest.meanwhile,
   why: "I can’t verify the regional limits without the approved sheet.",
-  hint: undefined,
+  chat: undefined,
   fallback: undefined,
   request: blockedRequest,
 };
@@ -2346,6 +2471,7 @@ const blockedChapter: Chapter = {
       "Nov 25",
       "Harbor",
       [blockedRecordId, helpPage.id],
+      { detail: { lead: blockedRequest.meanwhile, excerpt: "" } },
     ),
   ],
 };
@@ -2356,42 +2482,48 @@ const nineAsks: readonly Ask[] = [
   ...[
     {
       who: "Quill",
+      askerId: "quill",
       topic: "Which partner guide should we update first?",
       short: "Choose the first partner guide",
       options: ["New partners", "Existing partners"],
     },
     {
       who: "Scout",
+      askerId: "scout",
       topic: "Who should join the buyer read-through?",
       short: "Choose a read-through group",
       options: ["Recruit five Crew buyers", "Ask the support team"],
     },
     {
       who: "Tide",
+      askerId: "tide",
       topic: "Where should the print proof be delivered?",
       short: "Choose where the print proof goes",
       options: ["Marketing", "Reception"],
     },
     {
       who: "Harbor",
+      askerId: "harbor",
       topic: "Which reply address should we use for the Crew launch email?",
       short: "Choose a reply address",
       options: ["Support", "Product marketing"],
     },
     {
       who: "Scout",
+      askerId: "scout",
       topic: "Which partner announcement should I translate next?",
       short: "Choose the next translation",
       options: ["German", "Japanese"],
     },
     {
       who: "Quill",
+      askerId: "quill",
       topic: "Where should the launch checklist be filed?",
       short: "Choose where to file the checklist",
       options: ["Crew launch", "Partner operations"],
     },
-  ].map(({ who, topic, short, options }, index): Ask => ({
-    goalId: "G-1",
+  ].map(({ who, askerId, topic, short, options }, index): Ask => ({
+    goalId: "gid-crew-launch",
     id: `demo-question-${String(index + 1)}`,
     who,
     age: `${String(index + 3)} h`,
@@ -2401,10 +2533,13 @@ const nineAsks: readonly Ask[] = [
     line: "Continuing the launch checks.",
     about: [],
     waitsOn: "Elena Ortiz",
+    waitsOnId: "elena",
     request: {
       id: `R-${String(index + 43)}`,
       kind: "Question",
       asker: who,
+      askerId,
+      recordId: `request-demo-extra-${String(index + 1)}`,
       age: `${String(index + 3)} h`,
       minutes: (index + 3) * 60,
       question: topic,
@@ -2422,9 +2557,9 @@ const nineAsks: readonly Ask[] = [
 function unavailable(
   id: string,
   surface: Scene["surface"],
-  availability: string,
+  availabilityDetails?: Scene["availabilityDetails"],
 ): Scene {
-  return { ...base, id, surface, availability, asks: [] };
+  return { ...base, id, surface, availabilityDetails, asks: [] };
 }
 
 function frozenChecks(current: readonly Check[]): readonly Check[] {
@@ -2436,72 +2571,49 @@ function frozenChecks(current: readonly Check[]): readonly Check[] {
   }));
 }
 
-const unavailableRequests = {
-  archived: {
-    group: "Archived requests",
-    payment: "Withdrawn · space archived",
-    question: "Withdrawn · space archived",
-    result: "Review withdrawn · space archived",
-    work: "Canceled · disconnected by Lorebay",
-  },
-  removed: {
-    group: "Previous requests",
-    payment: "Decisions unavailable",
-    question: "Question removed · Harbor needs to ask again",
-    result: "Decisions unavailable",
-    work: "Last update · Writing how to change plans",
-  },
-  moved: {
-    group: "Decisions moved",
-    payment: "Open in Field Operations",
-    question: "Open in Field Operations",
-    result: "Open in Field Operations",
-    work: "Last update · Writing how to change plans",
-  },
+const unavailableRecords = {
+  "t-print": "approval",
+  "t-22": "question",
+  "r-faq": "review",
+  "t-43": "work",
 } as const;
 
 function unavailableGoal(
-  state: keyof typeof unavailableRequests,
-  availability: string,
+  state: NonNullable<Scene["unavailableRequests"]>["state"],
+  availabilityDetails: Scene["availabilityDetails"],
 ): Scene {
-  const { group, payment, question, result, work } = unavailableRequests[state];
-  const lineById: Record<string, string> = {
-    "t-print": payment,
-    "t-22": question,
-    "r-faq": result,
-    "t-43": work,
-  };
   return {
-    ...things(scopeScene(unavailable(state, state, availability)), (thing) => {
-      const line = lineById[thing.id];
-      if (!line) return thing;
-      return {
-        ...thing,
-        line,
-        kind:
-          thing.kind === "working" || thing.kind === "waiting"
-            ? "stopped"
-            : thing.kind,
-        state: thing.state === "review" ? undefined : thing.state,
-        amount: undefined,
-        days: undefined,
-        steps: undefined,
-      };
-    }),
-    requestNotice: group,
+    ...things(
+      scopeScene(unavailable(state, state, availabilityDetails)),
+      (thing) => {
+        if (!Object.hasOwn(unavailableRecords, thing.id)) return thing;
+        return {
+          ...thing,
+          kind:
+            thing.kind === "working" || thing.kind === "waiting"
+              ? "stopped"
+              : thing.kind,
+          state: thing.state === "review" ? undefined : thing.state,
+          amount: undefined,
+          days: undefined,
+          steps: undefined,
+        };
+      },
+    ),
+    unavailableRequests: {
+      state,
+      records: unavailableRecords,
+      asker: question.asker,
+      latestWork: "Writing how to change plans",
+    },
     checks: frozenChecks(base.checks),
-    planTasks: base.planTasks?.map((task) => {
-      const line = lineById[task.id];
-      if (!line) return task;
-      return {
-        ...task,
-        line,
-        state:
-          state === "archived" && task.state === "live"
-            ? "canceled"
-            : task.state,
-      };
-    }),
+    planTasks: base.planTasks?.map((task) =>
+      Object.hasOwn(unavailableRecords, task.id) &&
+      state === "archived" &&
+      task.state === "live"
+        ? { ...task, state: "canceled" }
+        : task,
+    ),
   };
 }
 
@@ -2615,7 +2727,6 @@ const examples: Record<string, SampleScene> = {
     ...base,
     id: "offline-cached",
     offlineWithData: true,
-    availability: "You’re offline · showing the last update",
   },
   waiting: base,
   overview: base,
@@ -2671,52 +2782,42 @@ const examples: Record<string, SampleScene> = {
     id: "viewer",
     role: "viewer",
     reader: "Dana Brooks",
+    readerId: "dana",
     readerPresence: undefined,
     asks: [],
     otherAsks: base.asks,
   },
   history: base,
-  loading: unavailable("loading", "loading", "Loading live view"),
-  "not-found": unavailable(
-    "not-found",
-    "missing",
-    "This doesn’t exist or you don’t have access",
-  ),
-  "no-access": unavailable(
-    "no-access",
-    "missing",
-    "This doesn’t exist or you don’t have access",
-  ),
-  offline: unavailable(
-    "offline",
-    "offline",
-    "You’re offline · showing the last update",
-  ),
+  loading: unavailable("loading", "loading"),
+  "not-found": unavailable("not-found", "missing"),
+  "no-access": unavailable("no-access", "missing"),
+  offline: unavailable("offline", "offline"),
   "read-only": {
-    ...unavailable("read-only", "read-only", "This space is read-only"),
+    ...unavailable("read-only", "read-only"),
     otherAsks: base.asks,
   },
   moved: {
-    ...unavailableGoal("moved", "Moved to Field Operations"),
+    ...unavailableGoal("moved", { destination: "Field Operations" }),
     canonicalHref: routePath("goal", {
       namespace: "rowanfield",
       space: "ops",
       key: "G-1",
     }),
   },
-  archived: unavailableGoal("archived", "Archived by Elena Ortiz · Nov 25"),
-  removed: unavailableGoal("removed", "Elena Ortiz removed this goal Nov 25"),
-  "old-version": unavailable(
-    "old-version",
-    "version-expired",
-    "This version is no longer available",
-  ),
+  archived: unavailableGoal("archived", {
+    actor: world.me.name,
+    date: "2026-11-25",
+  }),
+  removed: unavailableGoal("removed", {
+    actor: world.me.name,
+    date: "2026-11-25",
+  }),
+  "old-version": unavailable("old-version", "version-expired"),
   "kept-version": {
-    ...unavailable(
-      "kept-version",
-      "version-kept",
-      "You’re viewing version 1. Version 2 is available.",
-    ),
+    ...unavailable("kept-version", "version-kept", {
+      currentVersion: 1,
+      newerVersion: 2,
+    }),
     chapters: [checklist, { ...disagree, live: true, dates: "Since Nov 14" }],
     checks: frozenChecks(base.checks),
     steps: [],
@@ -2809,17 +2910,16 @@ const examples: Record<string, SampleScene> = {
 } satisfies Record<GoalLiveExample, SampleScene>;
 
 const handoffActions = {
-  "read-only": { label: "Open space", href: base.spaceHref },
+  "read-only": { href: base.spaceHref },
   moved: {
-    label: "Open goal",
     href: routePath("goal", {
       namespace: "rowanfield",
       space: "ops",
       key: "G-1",
     }),
   },
-  "version-kept": { label: "Open version 2", href: goalHref },
-  "version-expired": { label: "Open current goal", href: goalHref },
+  "version-kept": { href: goalHref },
+  "version-expired": { href: goalHref },
 };
 
 const taskRuns: Readonly<Record<string, Thing["run"]>> = {
@@ -2849,23 +2949,28 @@ const taskStates = new Set(["working", "waiting", "stopped"]);
 
 export function goalLiveAsksWithChat(
   asks: readonly Ask[],
-  reader: string,
-  pursuingAgent: string,
+  readerId: string,
+  pursuingAgentId: string | undefined,
   connectionsFor: (request: Request) => readonly RequestChatConnection[],
-  recipientFor?: (request: Request) => string,
-) {
+  recipientFor?: (request: Request) => { name: string; id: string } | undefined,
+): Ask[] {
   return asks.map((ask) => {
-    const recipient = recipientFor?.(ask.request) ?? ask.waitsOn;
+    const recipient = recipientFor?.(ask.request);
+    const recipientId = recipient ? recipient.id : ask.waitsOnId;
     return {
       ...ask,
-      waitsOn: recipient,
-      hint: sampleRequestChatHint({
-        request: ask.request,
-        recipient,
-        reader,
-        connections: connectionsFor(ask.request),
-        authoringAgents: [pursuingAgent],
-      }),
+      waitsOn: recipient?.name ?? ask.waitsOn,
+      waitsOnId: recipientId,
+      chat:
+        recipientId === readerId
+          ? sampleRequestChat({
+              request: ask.request,
+              recipientId,
+              askerId: ask.request.askerId,
+              connections: connectionsFor(ask.request),
+              authoringAgents: pursuingAgentId ? [pursuingAgentId] : undefined,
+            })
+          : undefined,
     };
   });
 }
@@ -2897,9 +3002,13 @@ function standingGoalSample(state: string): SampleScene {
     day: "numeric",
     timeZone: "UTC",
   });
+  const instantAt = (week: number, offset = 0) =>
+    startsAt + ((week - 1) * 7 + offset) * day;
   const dateAt = (week: number, offset = 0) =>
-    dateFormat.format(startsAt + ((week - 1) * 7 + offset) * day);
-  const grid = standingGrid(total, dateAt, dropped);
+    dateFormat.format(instantAt(week, offset));
+  const dayAt = (week: number, offset = 0) =>
+    new Date(instantAt(week, offset)).toISOString().slice(0, 10);
+  const grid = standingGrid(total, dayAt, dropped);
   const currentStart = dateAt(total);
   const periodEnd = dateAt(total, 6);
   const start = dateAt(1);
@@ -3015,7 +3124,7 @@ function standingGoalSample(state: string): SampleScene {
           });
       });
     }
-    const events: ChapterEvent[] | undefined =
+    const events: GoalChapterEvent[] | undefined =
       week === 11
         ? [
             {
@@ -3033,6 +3142,7 @@ function standingGoalSample(state: string): SampleScene {
               revision: 1,
               name: "Refunds are back on pace",
               line: status,
+              health: "onTrack",
               who: agent,
               date: dateAt(week, 5),
             },
@@ -3042,6 +3152,8 @@ function standingGoalSample(state: string): SampleScene {
               revision: 2,
               name,
               line: status,
+              health: "onTrack",
+              detail: { lead: status, excerpt: name },
               who: agent,
               date: dateAt(week, 6),
             },
@@ -3059,11 +3171,12 @@ function standingGoalSample(state: string): SampleScene {
               },
             ]
           : undefined;
-    const chapter: Chapter = {
+    const chapter: SampleChapter = {
       id,
       href: `${liveHref}?at=${String(week)}`,
+      periodNumber: week,
       name,
-      dates: `Week ${String(week)}${live ? ` · ${period.since}` : ""}`,
+      dates: `Week ${String(week)}${live ? ` · since ${dateAt(week)}` : ""}`,
       tasksDone,
       notes: 0,
       live,
@@ -3120,53 +3233,46 @@ function standingGoalSample(state: string): SampleScene {
       ? {
           lastSeenAt: {
             dateTime: "2026-11-10T12:00:00Z",
-            age: "13 days ago",
-            label: "Nov 10",
-            counts: [
-              count(
-                changes.reduce(
-                  (total, { updates }) => total + updates.length,
-                  0,
-                ),
-                "update",
+            ageMinutes: 13 * 24 * 60,
+            counts: {
+              updates: changes.reduce(
+                (total, { updates }) => total + updates.length,
+                0,
               ),
-              count(
-                changes.reduce((total, { plan }) => total + plan, 0),
-                "plan revision",
+              plan: changes.reduce((total, { plan }) => total + plan, 0),
+              results: changes.reduce(
+                (total, { results }) => total + results,
+                0,
               ),
-              count(
-                changes.reduce((total, { results }) => total + results, 0),
-                "result",
-              ),
-              `wk ${String(missing.week)} missed`,
-            ].join(" · "),
+              missedWeek: missing.week,
+            },
           },
           latestUpdate: {
             chapterId: latest.chapter.id,
             headline: latest.chapter.name,
             author: agent,
-            statedHealth: status,
+            statedHealth: "onTrack",
             healthHref: goalHref,
           },
           chapterDigests: changes.map(
             ({ chapter, outcome, detail, results, plan }) => ({
               id: chapter.id,
-              facts: [
-                { name: "Results", value: String(results) },
-                ...(outcome === "update-missing"
-                  ? [{ name: "Update", value: `Missing · ${detail ?? ""}` }]
-                  : []),
-                ...(plan > 0
-                  ? [{ name: "Plan revisions", value: String(plan) }]
-                  : []),
-                { name: "Spend", value: chapter.spend ?? "Spend not reported" },
-              ],
+              facts: {
+                kind: "standing",
+                results,
+                plan,
+                missing:
+                  outcome === "update-missing" ? (detail ?? "") : undefined,
+                spend: chapter.spend,
+              },
             }),
           ),
           exceptions: [
             {
               id: missing.chapter.id,
-              text: `${missing.chapter.dates} update missing, ${missing.detail ?? ""}`,
+              text: missing.detail ?? "",
+              kind: "missed",
+              week: missing.week,
             },
           ],
           onMarkAllSeen: undefined,
@@ -3174,6 +3280,11 @@ function standingGoalSample(state: string): SampleScene {
       : undefined;
   return {
     ...base,
+    decisionScope: {
+      organizationId: world.org.id,
+      spaceId: "space-demo-2",
+      goalId: "goal-demo-2",
+    },
     id: "G-5",
     key: "G-5",
     goal: "Keep refunds under 48\u00a0h",
@@ -3182,6 +3293,7 @@ function standingGoalSample(state: string): SampleScene {
     spaceHref,
     stopHref: `${goalHref}?ask-sponsor-to-stop`,
     agent,
+    agentId: "harbor",
     agents: agents
       .filter(({ name }) => name === agent)
       .map((actor) => ({ ...actor, sponsor })),
@@ -3231,8 +3343,8 @@ export function goalLiveSample(state: string): PublishedScene {
   const scene = examples[state] ?? base;
   const active = goalLiveAsksWithChat(
     scene.asks,
-    scene.reader,
-    scene.agent,
+    scene.readerId,
+    scene.agentId,
     (request) => sampleRequestConnections(request.target.spaceId),
   );
   const chapters = scene.chapters.map((chapter, index) => ({
@@ -3364,7 +3476,8 @@ export function goalConfirmationRecord(goal: GoalListGoal) {
     goal.finished ||
     request?.kind !== "confirm" ||
     request.spaceId !== goal.spaceId ||
-    request.goalKey !== goal.key
+    request.goalKey !== goal.key ||
+    (request.goalId !== undefined && request.goalId !== goal.id)
   )
     return;
   const evidence = request.confirmation;
@@ -3437,10 +3550,14 @@ function withGoalConfirmation(
     short: request.question,
     figure: undefined,
     waitsOn: request.decider,
+    waitsOnId: goal.ownerId,
     request: {
       id: request.id,
+      recordId: request.recordId,
       kind: "Goal decision",
       asker: request.asker,
+      askerId: request.askerId,
+      assignedToId: goal.ownerId,
       age: request.age,
       minutes: request.minutes,
       question: request.question,
@@ -3448,6 +3565,7 @@ function withGoalConfirmation(
         section: "goals",
         spaceId: goal.spaceId,
         objectKey: goal.key,
+        objectId: goal.id,
         href: goal.href,
         title: goal.title,
       },
@@ -3459,6 +3577,8 @@ function withGoalConfirmation(
   };
   return {
     ...scene,
+    id: goal.id,
+    decisionScope: { ...scene.decisionScope, goalId: goal.id },
     endState: undefined,
     ended: undefined,
     owner: goal.owner,
@@ -3516,7 +3636,12 @@ export function addressedGoalLive(
     }));
   if (research || customerStories) {
     const scene: SampleScene = {
-      id: goal.key,
+      decisionScope: {
+        organizationId: world.org.id,
+        spaceId: "space-demo-3",
+        goalId: goal.id,
+      },
+      id: goal.id,
       key: goal.key,
       goal: goal.title,
       goalHref: goal.href,
@@ -3529,9 +3654,11 @@ export function addressedGoalLive(
       status: goal.finished ?? goal.health ?? history.status.label,
       why: goal.reason,
       agent: goal.agent?.name ?? history.chapters[0]?.author ?? goal.owner,
+      agentId: goal.agent?.id,
       sponsor: goal.agent?.sponsor ?? goal.owner,
       owner: goal.owner,
       reader: world.me.name,
+      readerId: "elena",
       since: historyChapters[0]?.dates ?? "",
       due: goal.due ?? "",
       startLabel: historyChapters[0]?.dates ?? "",

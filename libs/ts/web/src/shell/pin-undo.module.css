@@ -13,16 +13,14 @@
 }
 
 @media (width <= 640px) {
-  :global(body:has(nav[aria-label="Phone navigation"])) .region {
+  :global(body:has(nav[data-shell-nav="sections"])) .region {
     --toast-bottom-offset: var(--pin-undo-dock-offset);
   }
 }
 
 @media (width <= 1024px) and (height <= 480px) {
   :global(
-      body:has(
-        [data-scroll-phone-workspace] > nav[aria-label="Phone navigation"]
-      )
+      body:has([data-scroll-phone-workspace] > nav[data-shell-nav="sections"])
     )
     .region {
     --toast-bottom-offset: var(--pin-undo-dock-offset);

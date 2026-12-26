@@ -63,7 +63,11 @@ type StoryProps = {
     records: Readonly<
       Record<string, (AnswerRecord & { pickedAt?: number }) | undefined>
     >;
-    onPick: (id: string, text?: string, optionId?: string) => void;
+    onPick: (
+      subject: QuestionBinding,
+      text?: string,
+      optionId?: string,
+    ) => void;
   };
   onLinkedVerdict?: (
     version: number,
@@ -445,7 +449,7 @@ function StoryView({
     const id = subject.requestId;
     if (!matchedQuestion(questionFor(scene, id), subject, optionId)) return;
     if (linkedAnswers) {
-      linkedAnswers.onPick(id, text, optionId);
+      linkedAnswers.onPick(subject, text, optionId);
       return;
     }
     const at = Date.now();
@@ -477,7 +481,7 @@ function StoryView({
     )
       return;
     if (linkedAnswers) {
-      linkedAnswers.onPick(id);
+      linkedAnswers.onPick(subject);
       return;
     }
     const at = Date.now();
@@ -497,12 +501,21 @@ function StoryView({
       );
     });
   }
+  const routedReader = useSpaceStoryReader();
+  const readerId =
+    routedReader?.access.id ??
+    scene.viewerId ??
+    person(scene.viewer)?.id ??
+    scene.viewer;
+  const ownsQuestion = (question: TaskLiveScene["requests"][number]) =>
+    question.answererId
+      ? question.answererId === readerId
+      : question.answerer === scene.viewer;
   const count =
     scene.requests.filter(
-      ({ answerer, id }) =>
-        answerer === scene.viewer && answers[id]?.status !== "recorded",
+      (question) =>
+        ownsQuestion(question) && answers[question.id]?.status !== "recorded",
     ).length + Number(scene.canReview);
-  const routedReader = useSpaceStoryReader();
   const routeScope = useContext(SampleRouteScope);
   const writable =
     !readOnly &&
@@ -529,8 +542,6 @@ function StoryView({
     ...recordFrame,
     ...intersectSampleRouteScope(routeScope, sharedFrame),
   };
-  const readerId =
-    routedReader?.access.id ?? person(scene.viewer)?.id ?? scene.viewer;
   const story = (
     <>
       <TaskLiveView
@@ -582,9 +593,7 @@ function StoryView({
         onCopyLink={() => {}}
         canAnswer={(id) =>
           scene.canSuggest &&
-          scene.requests.some(
-            (ask) => ask.id === id && ask.answerer === scene.viewer,
-          )
+          scene.requests.some((ask) => ask.id === id && ownsQuestion(ask))
         }
         canDecideProposal={
           scene.canSuggest && scene.proposal?.approver === scene.viewer

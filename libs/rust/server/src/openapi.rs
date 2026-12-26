@@ -368,6 +368,7 @@ fn core_surfaces(path: &str, method: &str) -> &'static [&'static str] {
         "/v1/discovery" => &[],
         "/v1/openapi.json" => &["api_reference"],
         path if path.starts_with("/v1/me/") => me_surfaces(path, method),
+        path if path.starts_with("/v1/server/") => &["web_api", "server_settings"],
         "/v1/namespaces/{namespace}/links/{token}" => &["web_api", "short_links"],
         "/v1/namespaces/{namespace}/step-ups" => &["web_api", "step_up"],
         "/v1/namespaces/{namespace}/sign-ins" if method == "post" => &["oauth"],

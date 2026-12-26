@@ -5,10 +5,10 @@ import { Dock } from "@lorebay/ui/dock";
 import { useFormats } from "@lorebay/ui/format";
 import { useMedia } from "@lorebay/ui/goal-live-road";
 import { useRouter } from "next/navigation";
-import { useContext, useEffect, useEffectEvent, useMemo } from "react";
+import { useContext, useMemo } from "react";
 
 import { matchRoute, routes } from "../../routes";
-import { FrameWebBase } from "../../shell/app-frame";
+import { FrameWebBase, PhoneWorkspaceFooter } from "../../shell/app-frame";
 import { FrameContext } from "../../shell/frame-context";
 import { settingsCompactViewport } from "../../shell/settings-frame";
 import { SettingsSection } from "../../shell/settings-section";
@@ -86,8 +86,6 @@ export function AuditLogClient({
   const format = useFormats();
   const router = useRouter();
   const phone = useMedia(settingsCompactViewport);
-  const frame = useContext(FrameContext);
-  const setPhoneFooter = frame?.setPhoneWorkspaceFooter;
   const [shown, changeQuery] = useAddressQuery(query, auditSearch);
   const today = readDay ?? format.isoDay(new Date());
   const filters = useMemo(() => auditFilters(shown, today), [shown, today]);
@@ -132,62 +130,9 @@ export function AuditLogClient({
     return undefined;
   }
 
-  const exportAudit = useEffectEvent((nextFilters: AuditFilters) =>
-    handleExport(nextFilters),
-  );
-  const changePage = useEffectEvent((nextPage: number) => {
-    changeQuery({ page: nextPage });
-  });
-
-  useEffect(() => {
-    if (!setPhoneFooter) return;
-    const showPager = ready && (shown.page > 1 || hasNext);
-    const showExport = ready && hasEvents;
-    if (!phone || (!showPager && !showExport)) {
-      setPhoneFooter(undefined);
-      return;
-    }
-    setPhoneFooter(
-      <div className={styles.workspaceDock}>
-        <Dock
-          variant="workspace"
-          label={t("web.audit.auditLogClient.auditLogActions")}
-        >
-          {showPager && (
-            <AuditLogPager
-              page={{ number: shown.page, hasNext }}
-              onPageChange={(nextPage) => {
-                changePage(nextPage);
-              }}
-            />
-          )}
-          {showExport && (
-            <AuditLogExport
-              filters={filters}
-              onExport={(selected) => exportAudit(selected)}
-            />
-          )}
-        </Dock>
-      </div>,
-    );
-  }, [
-    setPhoneFooter,
-    phone,
-    ready,
-    shown.page,
-    hasNext,
-    hasEvents,
-    filters,
-    t,
-  ]);
-
-  // Keep the dock mounted across page and filter changes so its controls keep focus.
-  useEffect(() => {
-    if (!setPhoneFooter) return;
-    return () => {
-      setPhoneFooter(undefined);
-    };
-  }, [setPhoneFooter]);
+  const showPager = ready && (shown.page > 1 || hasNext);
+  const showExport = ready && hasEvents;
+  const showPhoneDock = phone && (showPager || showExport);
 
   return (
     <SettingsSection
@@ -222,6 +167,28 @@ export function AuditLogClient({
         availability={availability}
         onRetry={onRetry}
       />
+      {showPhoneDock && (
+        <PhoneWorkspaceFooter>
+          <div className={styles.workspaceDock}>
+            <Dock
+              variant="workspace"
+              label={t("web.audit.auditLogClient.auditLogActions")}
+            >
+              {showPager && (
+                <AuditLogPager
+                  page={{ number: shown.page, hasNext }}
+                  onPageChange={(nextPage) => {
+                    changeQuery({ page: nextPage });
+                  }}
+                />
+              )}
+              {showExport && (
+                <AuditLogExport filters={filters} onExport={handleExport} />
+              )}
+            </Dock>
+          </div>
+        </PhoneWorkspaceFooter>
+      )}
     </SettingsSection>
   );
 }

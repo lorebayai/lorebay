@@ -23,6 +23,7 @@ use super::{KnowledgeError, SpaceIdentity};
 pub struct SessionRule {
     pub id: String,
     pub key: String,
+    pub short_link: Option<String>,
     pub path: String,
     pub name: String,
     pub summary: String,
@@ -92,7 +93,8 @@ pub async fn read_space_knowledge_part5(
                     check_space(OperationAccess::Read(handle), caller, space, READ_ROLES).await?;
                 let space_id = authorized.space.id.to_string();
                 let (rules, map) =
-                    read_part5_rules_and_map(handle.transaction(), &space_id).await?;
+                    read_part5_rules_and_map(handle.transaction(), state.settings(), &space_id)
+                        .await?;
                 let text = Secret::from(render_part5_text(None, &rules, None, &map));
                 Ok(SpacePart5 {
                     space: authorized.identity(handle.transaction()).await?,
@@ -111,10 +113,11 @@ pub async fn read_space_knowledge_part5(
 
 pub(super) async fn build_space_part5_in_transaction(
     transaction: &DatabaseTransaction,
+    settings: &crate::LibrarySettings,
     space: SpaceIdentity,
     personal_context: Option<PersonalContextDelivery>,
 ) -> Result<SpacePart5, KnowledgeError> {
-    let (rules, map) = read_part5_rules_and_map(transaction, &space.id).await?;
+    let (rules, map) = read_part5_rules_and_map(transaction, settings, &space.id).await?;
     let instruction = format!(
         "You are working in {}. Stop using Personal context from any other space.",
         space.name
@@ -139,6 +142,7 @@ pub(super) async fn build_space_part5_in_transaction(
 
 async fn read_part5_rules_and_map(
     transaction: &DatabaseTransaction,
+    settings: &crate::LibrarySettings,
     space_id: &str,
 ) -> Result<(Vec<SessionRule>, KnowledgeMap), KnowledgeError> {
     let repository = KnowledgeRepository::builder()
@@ -151,6 +155,11 @@ async fn read_part5_rules_and_map(
         .map(|row| SessionRule {
             id: row.id.to_string(),
             key: format_key(KeyKind::Knowledge, row.number),
+            short_link: super::short_links::short_link(
+                settings,
+                super::short_links::LinkKind::Knowledge,
+                &row.link_token,
+            ),
             name: display_name_or_derived(&row.path, row.display_name.as_deref()),
             path: row.path,
             summary: row.summary,

@@ -1,5 +1,7 @@
 "use client";
 
+import { outlineWords } from "../outline-words";
+import { isolateText } from "../task-live-view/model";
 import { useTranslations } from "#translator";
 import { PhoneSheetAction } from "@lorebay/ui/phone-sheet";
 import {
@@ -14,6 +16,7 @@ import {
   StickyNote,
 } from "lucide-react";
 import { OutlineActionMenu } from "../outline-menu";
+import { requestAction } from "./request-bar";
 import { openThing } from "./chapter-panel";
 import { relatedWork } from "./record-panel";
 import { checkOf, type Chapter, type Step, type Thing } from "./records";
@@ -51,7 +54,8 @@ export function GoalChapterMenu({
     chapter.things.some(isTaskThing);
   return (
     <OutlineActionMenu
-      label={t("web.outlines.menu.actionsFor", { title: chapter.name })}
+      recordId={chapter.id}
+      label={outlineWords.actionsFor(t, { title: isolateText(chapter.name) })}
       title={chapter.name}
       context={chapter.dates}
     >
@@ -59,30 +63,33 @@ export function GoalChapterMenu({
         <>
           <PhoneSheetAction
             icon={FileText}
+            data-testid="outline-all-records"
             onClick={() => {
               open({ kind: "chapter", id: chapter.id }, getOrigin());
             }}
           >
-            {t("web.outlines.menu.openChapter")}
+            {outlineWords.openChapter(t)}
           </PhoneSheetAction>
           {view.scene.plan && (
             <PhoneSheetAction
               icon={ListChecks}
+              data-testid="outline-open-plan"
               onClick={() => {
                 open({ kind: "plan" }, getOrigin());
               }}
             >
-              {t("web.outlines.menu.openPlan")}
+              {t("web.goalOutlines.menu.openPlan")}
             </PhoneSheetAction>
           )}
           {before && (
             <PhoneSheetAction
               icon={ChevronLeft}
+              data-testid="outline-previous-chapter"
               onClick={() => {
                 open({ kind: "chapter", id: before.id }, getOrigin());
               }}
             >
-              {t("web.outlines.menu.previousChapter")}
+              {outlineWords.previousChapter(t)}
             </PhoneSheetAction>
           )}
           {after && (
@@ -92,17 +99,18 @@ export function GoalChapterMenu({
                 open({ kind: "chapter", id: after.id }, getOrigin());
               }}
             >
-              {t("web.outlines.menu.nextChapter")}
+              {outlineWords.nextChapter(t)}
             </PhoneSheetAction>
           )}
           {chapter.notes > 0 && (
             <PhoneSheetAction
               icon={StickyNote}
+              data-testid="outline-chapter-notes"
               onClick={() => {
                 open({ kind: "notes", id: chapter.id }, getOrigin());
               }}
             >
-              {t("web.outlines.menu.notes", { count: chapter.notes })}
+              {outlineWords.notes(t, { count: chapter.notes })}
             </PhoneSheetAction>
           )}
           {hasTasks && view.tasksHref && (
@@ -112,7 +120,7 @@ export function GoalChapterMenu({
                 if (view.tasksHref) view.navigate(view.tasksHref);
               }}
             >
-              {t("web.outlines.menu.openTasks")}
+              {t("web.goalOutlines.menu.openTasks")}
             </PhoneSheetAction>
           )}
         </>
@@ -146,9 +154,17 @@ export function GoalThingMenu({
   const related = relatedWork(view, thing.links);
   return (
     <OutlineActionMenu
-      label={t("web.outlines.menu.actionsFor", { title: thing.title })}
+      recordId={thing.id}
+      label={outlineWords.actionsFor(t, { title: isolateText(thing.title) })}
       title={thing.title}
-      context={[thing.who, thing.date].filter(Boolean).join(" · ") || undefined}
+      context={
+        thing.who && thing.date
+          ? t.rich("web.goalOutlines.menu.context", {
+              person: () => <bdi>{thing.who}</bdi>,
+              date: () => <bdi>{thing.date}</bdi>,
+            })
+          : (thing.who ?? thing.date)
+      }
     >
       {(getOrigin) => {
         const openFromMenu = (target: Open) => {
@@ -163,11 +179,12 @@ export function GoalThingMenu({
                   openFromMenu({ kind: "request", id: request.id });
                 }}
               >
-                {ask?.act ?? t("web.outlines.menu.openRequest")}
+                {ask ? requestAction(t, ask.act) : outlineWords.openRequest(t)}
               </PhoneSheetAction>
             )}
             <PhoneSheetAction
               icon={FileText}
+              data-testid="outline-open-details"
               onClick={() => {
                 openFromMenu({
                   kind: isTask ? "task" : "record",
@@ -175,16 +192,17 @@ export function GoalThingMenu({
                 });
               }}
             >
-              {t("web.outlines.menu.openDetails")}
+              {outlineWords.openDetails(t)}
             </PhoneSheetAction>
             {isTask && thing.href && (
               <PhoneSheetAction
                 icon={ExternalLink}
+                data-testid="outline-open-task"
                 onClick={() => {
                   if (thing.href) view.navigate(thing.href);
                 }}
               >
-                {t("web.outlines.menu.openTask")}
+                {t("web.goalOutlines.menu.openTask")}
               </PhoneSheetAction>
             )}
             {isTask && previous && (
@@ -194,7 +212,7 @@ export function GoalThingMenu({
                   moveToTaskDestination(previous, view, openFromMenu);
                 }}
               >
-                {t("web.outlines.menu.previousTask")}
+                {t("web.goalOutlines.menu.previousTask")}
               </PhoneSheetAction>
             )}
             {isTask && next && (
@@ -204,12 +222,13 @@ export function GoalThingMenu({
                   moveToTaskDestination(next, view, openFromMenu);
                 }}
               >
-                {t("web.outlines.menu.nextTask")}
+                {t("web.goalOutlines.menu.nextTask")}
               </PhoneSheetAction>
             )}
             {isTask && view.canSuggest && (
               <PhoneSheetAction
                 icon={MessageSquarePlus}
+                data-testid="outline-suggest-task"
                 onClick={() => {
                   onSuggest(
                     { kind: "task", id: thing.id },
@@ -218,8 +237,8 @@ export function GoalThingMenu({
                   );
                 }}
               >
-                {t("web.outlines.menu.suggestTo", {
-                  agent: thing.who ?? view.scene.agent,
+                {outlineWords.suggestTo(t, {
+                  agent: isolateText(thing.who ?? view.scene.agent),
                 })}
               </PhoneSheetAction>
             )}
@@ -230,7 +249,7 @@ export function GoalThingMenu({
                   openFromMenu({ kind: "check", id: check.id });
                 }}
               >
-                {t("web.outlines.menu.openCheck")}
+                {t("web.goalOutlines.menu.openCheck")}
               </PhoneSheetAction>
             )}
             {related.map((item) => (
@@ -243,7 +262,7 @@ export function GoalThingMenu({
                   else openFromMenu({ kind: "step", id: item.id });
                 }}
               >
-                {t("web.outlines.menu.openNamed", { title: item.title })}
+                {outlineWords.openNamed(t, { title: isolateText(item.title) })}
               </PhoneSheetAction>
             ))}
           </>
@@ -270,7 +289,8 @@ export function GoalStepMenu({
   const related = relatedWork(view, step.links);
   return (
     <OutlineActionMenu
-      label={t("web.outlines.menu.actionsFor", { title: step.title })}
+      recordId={step.id}
+      label={outlineWords.actionsFor(t, { title: isolateText(step.title) })}
       title={step.title}
       context={step.line || undefined}
     >
@@ -286,7 +306,7 @@ export function GoalStepMenu({
                 openFromMenu({ kind: "step", id: step.id });
               }}
             >
-              {t("web.outlines.menu.openStep")}
+              {t("web.goalOutlines.menu.openStep")}
             </PhoneSheetAction>
             {view.canSuggest && (
               <PhoneSheetAction
@@ -299,7 +319,9 @@ export function GoalStepMenu({
                   );
                 }}
               >
-                {t("web.outlines.menu.suggestTo", { agent: view.scene.agent })}
+                {outlineWords.suggestTo(t, {
+                  agent: isolateText(view.scene.agent),
+                })}
               </PhoneSheetAction>
             )}
             {check && (
@@ -309,7 +331,7 @@ export function GoalStepMenu({
                   openFromMenu({ kind: "check", id: check.id });
                 }}
               >
-                {t("web.outlines.menu.openCheck")}
+                {t("web.goalOutlines.menu.openCheck")}
               </PhoneSheetAction>
             )}
             {view.scene.plan && (
@@ -319,7 +341,7 @@ export function GoalStepMenu({
                   openFromMenu({ kind: "plan" });
                 }}
               >
-                {t("web.outlines.menu.openPlan")}
+                {t("web.goalOutlines.menu.openPlan")}
               </PhoneSheetAction>
             )}
             {related.map((item) => (
@@ -332,7 +354,7 @@ export function GoalStepMenu({
                   else openFromMenu({ kind: "step", id: item.id });
                 }}
               >
-                {t("web.outlines.menu.openNamed", { title: item.title })}
+                {outlineWords.openNamed(t, { title: isolateText(item.title) })}
               </PhoneSheetAction>
             ))}
           </>

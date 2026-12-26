@@ -30,6 +30,7 @@ type FileSeed = {
   details?: Partial<Omit<FileViewRecord, "versions" | "pins">>;
   record: LibraryFile;
   checkGoalHref?: string;
+  checkGoalId?: string;
   versions: readonly StoredCopy[];
   keep: Readonly<Record<number, "check" | "result" | undefined>>;
 };
@@ -198,6 +199,7 @@ function storyRecord(
   return {
     record: file,
     checkGoalHref: claim?.goal?.href,
+    checkGoalId: claim?.goal?.id,
     versions,
     keep: Object.fromEntries(
       file.olderVersions?.map((item) => [item.number, item.keptBy]) ?? [],

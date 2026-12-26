@@ -849,10 +849,22 @@ pub(crate) const SESSION_PROVIDER_SIGN_IN_REQUIRED: ErrorCode = ErrorCode {
     exit_code: 1,
 };
 const SECOND: Duration = Duration::from_secs(1);
+pub(crate) const SETUP_LINK_ADMIN_ONLY: ErrorCode = ErrorCode {
+    code: "setup_link.admin_only",
+    status: 403,
+    title: "Server admins only",
+    exit_code: 1,
+};
 pub(crate) const SETUP_LINK_ENDED: ErrorCode = ErrorCode {
     code: "setup_link.ended",
     status: 409,
     title: "Setup link ended",
+    exit_code: 1,
+};
+pub(crate) const SETUP_LINK_PERSON_ONLY: ErrorCode = ErrorCode {
+    code: "setup_link.person_only",
+    status: 403,
+    title: "Person required",
     exit_code: 1,
 };
 const SIGN_IN_APP_REFUSED: ErrorCode = ErrorCode {

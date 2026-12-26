@@ -31,15 +31,18 @@ export function RequestByline({
   request,
   note,
 }: {
-  request: Pick<Request, "asker" | "askerHarness" | "who" | "target">;
+  request: Pick<
+    Request,
+    "asker" | "askerLabel" | "askerHarness" | "who" | "target"
+  >;
   note?: string;
 }) {
-  const { asker, askerHarness, who, target } = request;
+  const { asker, askerLabel, askerHarness, who, target } = request;
   const after = [target.title, note].filter(Boolean).join(" · ");
   if (target.spaceOnly) return after;
   return (
     <AskerLine
-      name={who ?? asker}
+      name={who ?? askerLabel ?? asker}
       harness={who ? undefined : askerHarness}
       after={after}
     />

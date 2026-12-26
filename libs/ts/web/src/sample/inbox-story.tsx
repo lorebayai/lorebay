@@ -744,8 +744,9 @@ export function InboxStory({
         ? linkedQueue.chatHint(request)
         : sampleRequestChatHint({
             request,
-            recipient,
-            reader,
+            recipientId: request.assignedToId ?? "elena",
+            readerId: linkedFrame?.signedIn?.access.id ?? "elena",
+            askerId: request.askerId,
             connections: sampleRequestConnections(space),
           });
     if (personal || !open) continue;
@@ -1499,6 +1500,7 @@ export function useOwnAgentDecisionStory(
     kind: requestedKind,
     requestNamespace: requestedNamespace,
     actorId: personal.personalHolder.id,
+    namespaceId: personal.personalNamespace.id,
     namespace: personal.personalNamespace.slug,
     revision: personal.personalRevision,
   }));

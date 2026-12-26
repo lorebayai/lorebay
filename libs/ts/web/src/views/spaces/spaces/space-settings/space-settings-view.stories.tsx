@@ -441,10 +441,10 @@ export const RoutedNamespace: Story = {
     await expect(
       await page.findByRole("heading", { name: "Space settings" }),
     ).toBeVisible();
-    await expect(
-      await page.findByText("Rowanfield", { exact: true }),
-    ).toBeVisible();
     const areas = within(page.getByRole("navigation", { name: "Areas" }));
+    await expect(
+      await areas.findByText("Rowanfield", { exact: true }),
+    ).toBeVisible();
     await expect(areas.getByRole("link", { name: "Home" })).toHaveAttribute(
       "href",
       basedRouteHref("/rowanfield", "home"),

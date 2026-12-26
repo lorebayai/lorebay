@@ -3,8 +3,9 @@ use serde_json::{Value, json};
 
 use crate::exports::browser_request;
 use crate::helpers::{
-    DEVICE_A, Server, authorize_for, call, call_error, create_password_session_for, create_space,
-    namespace_space_path, request, two_people_with_personal_spaces,
+    DEVICE_A, NEWEST_VERSION, Server, authorize_for, call, call_error, connect_personal_agent,
+    create_password_session_for, create_space, invoke, invoke_at, namespace_space_path, request,
+    two_people_with_personal_spaces,
 };
 use crate::knowledge::helpers::create as create_knowledge;
 use crate::requests::person_requests::helpers::{body, creation, submit_in};
@@ -136,6 +137,153 @@ async fn call_get_link_hides_unreadable_foreign_and_mismatched_links() {
         let error = call_error(&server, &agent, "get_link", json!({"link": link})).await;
         assert_eq!(error, unknown, "{link}");
     }
+    let mut hidden_links = private_item_links(&server, &alice).await;
+    hidden_links.extend(bob_item_links(&server, &bob).await);
+    for link in hidden_links {
+        let error = call_error(&server, &agent, "get_link", json!({"link": link})).await;
+        assert_eq!(error, unknown, "{link}");
+    }
+    server.stop().await;
+}
+
+async fn private_item_links(server: &Server, alice: &Value) -> Vec<String> {
+    let private_entry = body(
+        request(
+            server,
+            alice,
+            Method::POST,
+            &namespace_space_path("private/knowledge"),
+            json!({"path": "Secret", "summary": "S", "content": "B"}),
+        )
+        .await,
+        StatusCode::CREATED,
+    )
+    .await;
+    let private_prompt: Value = request(
+        server,
+        alice,
+        Method::GET,
+        &namespace_space_path("private/join-prompt?tool=other"),
+        Value::Null,
+    )
+    .await
+    .json()
+    .await
+    .unwrap();
+    let private_agent = authorize_for(server, alice, "Private agent").await;
+    let joined = invoke(
+        server,
+        &private_agent,
+        "join_space",
+        json!({"name": "Private agent", "code": private_prompt["join_code"]}),
+        NEWEST_VERSION,
+    )
+    .await;
+    assert_eq!(joined["isError"], false, "{joined}");
+    let private_task = tasks::create(server, &private_agent, "private", "Private task").await;
+    let private_file = call(
+        server,
+        &private_agent,
+        "upload_file",
+        json!({"task_id": private_task["task_id"], "name": "priv.txt", "description": "D", "content": "p", "encoding": "utf-8"}),
+    )
+    .await;
+    [private_entry, private_task, private_file]
+        .into_iter()
+        .map(|item| item["short_link"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+async fn bob_item_links(server: &Server, bob: &Value) -> Vec<String> {
+    let bob_agent = connect_personal_agent(server, bob, "bob").await;
+    let bob_id = server
+        .namespace_id(Some(bob["access_token"].as_str().unwrap()), "bob")
+        .await;
+    let bob_mcp = format!("/mcp/bob/{bob_id}");
+    let bob_entry = body(
+        browser_request(
+            server,
+            bob,
+            Method::POST,
+            "/v1/namespaces/bob/spaces/personal/knowledge",
+        )
+        .json(&json!({"path": "BobEntry", "summary": "S", "content": "B"}))
+        .send()
+        .await
+        .unwrap(),
+        StatusCode::CREATED,
+    )
+    .await;
+    let bob_task_res = invoke_at(
+        (server, &bob_mcp),
+        &bob_agent,
+        "start_task",
+        json!({"title": "Bob task"}),
+        NEWEST_VERSION,
+    )
+    .await;
+    let bob_task: Value =
+        serde_json::from_str(bob_task_res["content"][0]["text"].as_str().unwrap()).unwrap();
+    let bob_file_res = invoke_at(
+        (server, &bob_mcp),
+        &bob_agent,
+        "upload_file",
+        json!({"task_id": bob_task["task_id"], "name": "bob.txt", "description": "D", "content": "b", "encoding": "utf-8"}),
+        NEWEST_VERSION,
+    )
+    .await;
+    let bob_file: Value =
+        serde_json::from_str(bob_file_res["content"][0]["text"].as_str().unwrap()).unwrap();
+    [bob_entry, bob_task, bob_file]
+        .into_iter()
+        .map(|item| item["short_link"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[tokio::test]
+async fn call_get_link_opens_links_from_task_file_and_entry_answers() {
+    let (server, alice, agent, _space, _web, _ns) = team_setup().await;
+    let task = tasks::create(&server, &agent, SPACE, "Short link task").await;
+    let uploaded = call(
+        &server,
+        &agent,
+        "upload_file",
+        json!({"task_id": task["task_id"], "name": "note.txt", "description": "Note", "content": "hi", "encoding": "utf-8"}),
+    )
+    .await;
+    let finished = call(
+        &server,
+        &agent,
+        "finish_task",
+        json!({"task_id": task["task_id"], "state": "done", "result": {"headline": "Done"}}),
+    )
+    .await;
+    let entry = create_knowledge(&server, &alice, "Guide", "Summary", "Body").await;
+
+    let open = |link: &str| call(&server, &agent, "get_link", json!({"link": link}));
+    let raw_uploaded = serde_json::to_string(&uploaded).unwrap();
+    assert_eq!(raw_uploaded.matches("\"short_link\":").count(), 1);
+
+    let task_link = finished["short_link"].as_str().unwrap();
+    let got_task = open(task_link).await;
+    assert_eq!(
+        (&got_task["kind"], &got_task["task_id"]),
+        (&json!("task"), &finished["task_id"])
+    );
+
+    let file_link = uploaded["short_link"].as_str().unwrap();
+    let got_file = open(&format!("{file_link}?v=1")).await;
+    assert_eq!(
+        (&got_file["kind"], &got_file["id"], &got_file["version"]),
+        (&json!("file"), &uploaded["id"], &json!(1))
+    );
+
+    let entry_link = entry["short_link"].as_str().unwrap();
+    let got_entry = open(&format!("{entry_link}?r=1")).await;
+    assert_eq!(
+        (&got_entry["kind"], &got_entry["id"], &got_entry["version"]),
+        (&json!("knowledge"), &entry["id"], &json!(1))
+    );
     server.stop().await;
 }
 

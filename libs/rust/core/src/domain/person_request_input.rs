@@ -148,6 +148,8 @@ pub enum DeclineReason {
 pub struct DuplicateEntryRef {
     pub id: String,
     pub key: String,
+    #[schema(required = true)]
+    pub short_link: Option<String>,
     pub path: String,
 }
 

@@ -27,6 +27,11 @@ pub const SETUP_LINK_NOT_OFFERED: ErrorCode = ErrorCode {
 pub trait AccountStore: Send + Sync {
     fn capabilities(&self) -> AccountStoreCapabilities;
 
+    /// The identity provider that keeps these accounts, when named by the store.
+    fn provider_display_name(&self) -> Option<&str> {
+        None
+    }
+
     /// A hosted store answers a repeat with the same key using its first settled outcome.
     #[expect(
         clippy::too_many_arguments,

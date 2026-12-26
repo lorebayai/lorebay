@@ -1,6 +1,6 @@
 import { world } from "@lorebay/ui/story-data";
 import { routePath } from "../../../../routes";
-import { expect, within } from "storybook/test";
+import { expect, fn, within } from "storybook/test";
 import { useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { manyNewWork, newWork, requests } from "../../../../sample/inbox";
@@ -473,6 +473,30 @@ export const DecliningResult = {
 export const DecliningResultPhone = {
   ...scenario("declining-result", true),
   name: "Decline result form · phone",
+};
+
+export const RecordResultChanges: Story = {
+  ...scenario("requesting-result-changes"),
+  name: "Request changes on a result",
+  args: {
+    state: "requesting-result-changes",
+    onDecisionAttempt: fn(),
+  },
+  play: async ({ args, canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    const reason = "Link the approval.";
+    await userEvent.type(
+      page.getByRole("textbox", { name: "What should change?" }),
+      reason,
+    );
+    await userEvent.click(page.getByRole("button", { name: "Send changes" }));
+    await expect(args.onDecisionAttempt).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "R-35" }),
+      expect.objectContaining({ operation: "return_task" }),
+      reason,
+      expect.objectContaining({ reason }),
+    );
+  },
 };
 
 export const ResultAccepted = {

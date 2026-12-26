@@ -2,8 +2,8 @@ use lorebay_types::{INDEXED_LINE_CEILING, LINE_CEILING, LINK_CEILING, TEXT_CEILI
 use sea_orm_migration::prelude::Table as TableBuilder;
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::schema::{
-    big_integer, big_integer_null, boolean, integer, text, text_null, timestamp_with_time_zone,
-    timestamp_with_time_zone_null, uuid, uuid_null, uuid_uniq,
+    big_integer, big_integer_null, boolean, integer, text, text_null, text_uniq,
+    timestamp_with_time_zone, timestamp_with_time_zone_null, uuid, uuid_null, uuid_uniq,
 };
 
 use super::identifiers::*;
@@ -153,6 +153,7 @@ fn task() -> TableCreateStatement {
         .col(uuid(SpaceTask::TenantId))
         .col(uuid(SpaceTask::SpaceId))
         .col(big_integer(SpaceTask::Number))
+        .col(text_uniq(SpaceTask::LinkToken))
         .col(uuid_uniq(SpaceTask::RandomId))
         .col(uuid(SpaceTask::PersonId))
         .col(uuid_null(SpaceTask::AgentId))
@@ -410,6 +411,15 @@ fn task_checks(table: &mut TableCreateStatement) {
                     .is_in(["failed", "canceled"])
                     .eq(Expr::col(SpaceTask::StateReason).is_not_null())),
         )
+        .check((
+            "space_task_link_token_check",
+            length(SpaceTask::LinkToken).eq(8),
+        ));
+    task_checkpoint_checks(table);
+}
+
+fn task_checkpoint_checks(table: &mut TableCreateStatement) {
+    table
         .check((
             "space_task_latest_checkpoint_headline_check",
             Expr::col(SpaceTask::LatestCheckpointHeadline)

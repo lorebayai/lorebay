@@ -261,7 +261,14 @@ type Provenance = {
   openedFrom?: string;
 };
 
+export type GoalDecisionBinding = {
+  spaceId: string;
+  goalId: string;
+  requestId: string;
+};
+
 export type StepUpRequest = Provenance & {
+  goalBinding?: GoalDecisionBinding;
   claim?: string;
   subject: Subject;
 };
@@ -320,6 +327,7 @@ export type StepUpForm = ResultVerdictForm;
 
 export type StepUpDecision = {
   requestId: string;
+  goalBinding?: GoalDecisionBinding;
   channel: string;
 } & (
   | {

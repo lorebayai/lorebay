@@ -362,8 +362,8 @@ async fn list(
             .path(space.path(&[KNOWLEDGE_GROUP])?)
             .command(command)
             .query(query)
-            .columns(vec!["Path", "Name", "Key", "Summary"])
-            .fields(vec!["path", "name", "key", "summary"])
+            .columns(vec!["Path", "Name", "Key", "Summary", "Short link"])
+            .fields(vec!["path", "name", "key", "summary", "short_link"])
             .build(),
     )
     .await
@@ -391,6 +391,7 @@ fn entry_outcome(body: Value) -> Outcome {
         ("Path", "path"),
         ("Name", "name"),
         ("Key", "key"),
+        ("Short link", "short_link"),
         ("State", "state"),
         ("Rule", "rule"),
         ("Version", "version"),
@@ -411,8 +412,8 @@ fn entry_outcome(body: Value) -> Outcome {
         } else {
             version_field(&body, field)
         };
-        // A version written directly has no approver, and a reversal no writer.
-        if value.is_empty() && matches!(field, "written_by" | "approved_by") {
+        // A version written directly has no approver, a reversal no writer, and a removed entry no link.
+        if value.is_empty() && matches!(field, "written_by" | "approved_by" | "short_link") {
             None
         } else if field == "content" {
             Some(Field::Multiline(label, value))

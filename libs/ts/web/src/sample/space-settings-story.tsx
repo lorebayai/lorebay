@@ -430,10 +430,7 @@ function SpaceSettingsScenario({
   ).length;
   const requestCount =
     currentTasks.flatMap(pendingTaskRequests).length +
-    currentGoals.filter(
-      ({ key, request }) =>
-        request && !effects.withdrawnGoalRequests[`${key}:${request.id}`],
-    ).length +
+    currentGoals.filter(({ request }) => request).length +
     extraRequests.length;
   const joinText = personal
     ? personalSpaceJoinPrompt({ name: space.name }, code, namespaceSlug)

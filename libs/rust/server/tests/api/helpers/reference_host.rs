@@ -135,6 +135,10 @@ impl FixtureHost for ReferenceHost {
         SetupLinks::Offered
     }
 
+    fn server_account_setup_links(&self) -> SetupLinks {
+        SetupLinks::Unavailable
+    }
+
     fn make_person(
         &self,
         name: &str,

@@ -4,6 +4,7 @@ use lorebay_auth::ClaimsConfig;
 use super::helpers::with_database;
 use driver::IdentityDriver;
 
+mod account_link;
 mod driver;
 mod email_change;
 pub(crate) mod keys;

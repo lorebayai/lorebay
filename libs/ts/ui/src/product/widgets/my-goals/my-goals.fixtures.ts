@@ -1,3 +1,4 @@
+import type { GoalStatusChecks } from "../../goals/goal-status";
 import { scenarioAgents } from "../../story-data/scenario-cast";
 import { scenarioGoals } from "../../story-data/work-examples";
 import {
@@ -7,7 +8,30 @@ import {
   space,
   world,
 } from "../../story-data/world";
-import type { GoalWidgetGoal, GoalWidgetHealth } from "./my-goals";
+
+type GoalWidgetHealth = "off" | "risk" | "on";
+
+interface GoalWidgetGoal {
+  id: string;
+  name: string;
+  health: GoalWidgetHealth;
+  checks: GoalStatusChecks;
+  deadline: { date: string; label: string };
+  space?: { id: string; name: string };
+  owner?: { id: string; name: string; initial: string; imageUrl?: string };
+  agent?: {
+    name: string;
+    initial: string;
+    tone?: "tint-1" | "tint-2" | "tint-3";
+  };
+  waitingOnViewer?: { name: string };
+  reason?: string;
+  history?: readonly {
+    id: string;
+    label: string;
+    health: GoalWidgetHealth | null;
+  }[];
+}
 
 const weeks = [
   "Sep 28",

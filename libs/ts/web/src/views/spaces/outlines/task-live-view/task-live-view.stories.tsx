@@ -655,14 +655,10 @@ export const TaskLiveLinkCopyRefused: Story = {
       key: "T-19",
     });
     const expected = new URL(href, sampleStoryWebBase("")).href;
-    await userEvent.click(
-      await page.findByRole("button", { name: "Live view options" }),
-    );
-    await userEvent.click(
-      await page.findByRole("menuitem", { name: "Copy link" }),
-    );
+    await userEvent.click(await page.findByTestId("live-menu"));
+    await userEvent.click(await page.findByTestId("live-copy-link"));
     await expect(
-      await page.findByLabelText("Live view link to copy by hand"),
+      (await page.findByTestId("live-link-manual")).querySelector("pre"),
     ).toHaveTextContent(expected);
     await expect(liveClipboard.writes).toEqual([expected]);
   },

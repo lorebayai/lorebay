@@ -22,7 +22,7 @@ import { readNamespaceNavigation } from "../../server/namespace-navigation";
 import { viewStateKey } from "../../shell/route-navigation";
 import { slotContext } from "../../slots";
 import { DrawnNamespace } from "../layouts/current-namespace";
-import { withAreas } from "../messages";
+import { Messages } from "../messages";
 import { FocusedRequestClient } from "./focused-request-client";
 import LinkNoticePage from "./link-notice";
 import { inboxAddress } from "./notice-namespace";
@@ -159,6 +159,7 @@ async function PersonalUpdates({
             false,
             resolutionOutcome(t, item.row, namespace.person_id),
             t,
+            namespace.person_id,
           )
         : updateActivity(
             item.update,
@@ -339,13 +340,15 @@ async function NamespacePage({
     return (
       <>
         <DrawnNamespace id={namespace.id} address={address} />
-        <Suspense fallback={<PersonalUpdatesLoading />}>
-          <PersonalUpdates
-            namespace={namespace}
-            viewerId={viewerId}
-            address={address}
-          />
-        </Suspense>
+        <Messages areas={["catchUp", "ui.files", "ui.goals", "requests"]}>
+          <Suspense fallback={<PersonalUpdatesLoading />}>
+            <PersonalUpdates
+              namespace={namespace}
+              viewerId={viewerId}
+              address={address}
+            />
+          </Suspense>
+        </Messages>
       </>
     );
   }
@@ -354,43 +357,52 @@ async function NamespacePage({
     return (
       <>
         <DrawnNamespace id={namespace.id} address={address} />
-        <FocusedRequestClient
-          variant="page"
-          model={focusedRequest}
-          navigation={{
-            released,
-            namespace: namespace.slug,
-            permissions: namespace.permissions,
-          }}
-        />
+        <Messages
+          areas={[
+            "ui.agents",
+            "ui.files",
+            "ui.goals",
+            "web.knowledge",
+            "requests",
+          ]}
+        >
+          <FocusedRequestClient
+            variant="page"
+            model={focusedRequest}
+            navigation={{
+              released,
+              namespace: namespace.slug,
+              permissions: namespace.permissions,
+            }}
+          />
+        </Messages>
       </>
     );
   }
   return (
     <>
       <DrawnNamespace id={namespace.id} address={address} />
-      <Suspense fallback={<NamespaceLoading />}>
-        <Spaces
-          slug={namespace.slug}
-          address={address}
-          query={query}
-          focusedRequest={focusedRequest}
-        />
-      </Suspense>
+      <Messages
+        areas={[
+          "ui.agents",
+          "ui.files",
+          "ui.goals",
+          "home",
+          "web.knowledge",
+          "requests",
+        ]}
+      >
+        <Suspense fallback={<NamespaceLoading />}>
+          <Spaces
+            slug={namespace.slug}
+            address={address}
+            query={query}
+            focusedRequest={focusedRequest}
+          />
+        </Suspense>
+      </Messages>
     </>
   );
 }
 
-export default withAreas(
-  [
-    "agents",
-    "catchUp",
-    "ui.files",
-    "ui.goals",
-    "home",
-    "web.knowledge",
-    "requests",
-    "spaces",
-  ],
-  NamespacePage,
-);
+export default NamespacePage;

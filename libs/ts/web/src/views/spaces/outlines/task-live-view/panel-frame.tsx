@@ -100,6 +100,7 @@ export function useLiveLinkCopy(
         <ManualCopy
           key={manualAttempt}
           label={t("web.outlines.task.liveViewLinkManual")}
+          data-testid="live-link-manual"
           value={manual.value}
         />
       ) : null,

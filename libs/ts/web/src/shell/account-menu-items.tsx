@@ -160,6 +160,7 @@ export function AccountMenuItems({
                       <MenuRadioItem
                         ref={themeItems[value]}
                         value={value}
+                        data-theme-choice={value}
                         {...activateCurrentTheme(value)}
                         render={<TooltipTrigger aria-label={label} />}
                       />

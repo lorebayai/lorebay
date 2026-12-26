@@ -690,16 +690,17 @@ async fn listed_files(server: &Server, space: &str) -> Vec<Value> {
     reason = "The scenarios require each file's row fields."
 )]
 fn file_table(files: &[Value]) -> String {
-    let mut table = "Key\tName\tKind\tTask\tVersion\tState\n".to_owned();
+    let mut table = "Key\tName\tKind\tTask\tVersion\tState\tShort link\n".to_owned();
     for file in files {
         table.push_str(&format!(
-            "{}\t{}\t{}\t{}\t{}\t{}\n",
+            "{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
             file["key"].as_str().unwrap(),
             file["name"].as_str().unwrap(),
             file["kind"].as_str().unwrap(),
             file["task"]["key"].as_str().unwrap(),
             file["version"],
             file["state"].as_str().unwrap(),
+            file["short_link"].as_str().unwrap_or_default(),
         ));
     }
     table

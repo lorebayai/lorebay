@@ -124,10 +124,12 @@ fn checkpoint_output(body: Value) -> Outcome {
         display_value(&body["key"]),
         display_value(&body["title"])
     );
-    let mut fields = vec![
-        Field::SingleLine("Task", task),
-        Field::SingleLine("Checkpoint", display_value(&saved["headline"])),
-    ];
+    let mut fields = vec![Field::SingleLine("Task", task)];
+    push_short_link(&body, &mut fields);
+    fields.push(Field::SingleLine(
+        "Checkpoint",
+        display_value(&saved["headline"]),
+    ));
     if let Some(steps) = saved["steps"].as_object() {
         let steps = format!("{} of {}", steps["done"], steps["of"]);
         fields.push(Field::SingleLine("Steps", steps));
@@ -206,13 +208,14 @@ async fn verify(space: &Space, task: &str, options: VerifyOptions) -> Result<Out
 
 fn verify_output(body: Value) -> Outcome {
     let item = &body["item"];
-    let mut fields = vec![
-        Field::SingleLine("Task", display_field(&body, "key")),
+    let mut fields = vec![Field::SingleLine("Task", display_field(&body, "key"))];
+    push_short_link(&body, &mut fields);
+    fields.extend([
         Field::SingleLine("Version", display_field(&body, "version")),
         Field::SingleLine("Item", display_field(item, "key")),
         Field::SingleLine("State", display_field(item, "state_line")),
         Field::Multiline("What", display_field(item, "what").replace('\n', "\n  ")),
-    ];
+    ]);
     if let Some(latest) = item["outcomes"].as_array().and_then(|list| list.last()) {
         if let Some(evidence) = latest["evidence"].as_str() {
             fields.push(Field::SingleLine("Evidence", evidence.to_owned()));
@@ -245,11 +248,12 @@ async fn review(space: &Space, task: &str, reviewer: Option<&str>) -> Result<Out
 }
 
 fn review_output(body: Value) -> Outcome {
-    let mut fields = vec![
-        Field::SingleLine("Task", display_field(&body, "key")),
+    let mut fields = vec![Field::SingleLine("Task", display_field(&body, "key"))];
+    push_short_link(&body, &mut fields);
+    fields.extend([
         Field::SingleLine("Version", display_field(&body, "version")),
         Field::SingleLine("Review", display_field(&body, "review_words")),
-    ];
+    ]);
     if let Some(reason) = body["review_reason"].as_str() {
         fields.push(Field::SingleLine("Reason", reason.to_owned()));
     }
@@ -276,13 +280,14 @@ async fn post_verdict(space: &Space, task: &str, verb: &str, payload: Value) -> 
 
 fn verdict_output(body: Value) -> Outcome {
     let verdict = &body["verdict"];
-    let mut fields = vec![
-        Field::SingleLine("Task", display_field(&body, "key")),
+    let mut fields = vec![Field::SingleLine("Task", display_field(&body, "key"))];
+    push_short_link(&body, &mut fields);
+    fields.extend([
         Field::SingleLine("Verdict", display_field(verdict, "words")),
         Field::SingleLine("Review", display_field(&body, "review_words")),
         Field::SingleLine("Review revision", display_field(&body, "review_revision")),
         Field::SingleLine("Channel", display_field(verdict, "channel")),
-    ];
+    ]);
     if let Some(reason) = verdict["reason"].as_str() {
         fields.push(Field::SingleLine("Reason", reason.to_owned()));
     }
@@ -445,6 +450,7 @@ async fn list(
                 "Planner",
                 "Planner agent",
                 "Last activity at",
+                "Short link",
             ])
             .fields(vec![
                 "group",
@@ -462,6 +468,7 @@ async fn list(
                 "planner",
                 "planner_agent_name",
                 "last_activity_at",
+                "short_link",
             ])
             .display_field(task_field as fn(&Value, &str) -> String)
             .build(),
@@ -631,7 +638,12 @@ async fn outline(
         .as_str()
         .ok_or_else(http::invalid_response)?
         .to_owned();
-    Ok(Outcome::text(body, text))
+    let link = body["short_link"].as_str().map(str::to_owned);
+    let outcome = Outcome::text(body, text);
+    Ok(match link {
+        Some(link) => outcome.with_human_header(format!("Short link: {link}")),
+        None => outcome,
+    })
 }
 
 fn checkpoints(space: &Space, task: &str) -> Result<Listing> {
@@ -695,6 +707,7 @@ fn task_output(body: Value) -> Outcome {
     let mut fields = Vec::new();
     for (label, field) in [
         ("Key", "key"),
+        ("Short link", "short_link"),
         ("Task ID", "task_id"),
         ("Goal", "goal"),
         ("Parent", "parent"),
@@ -732,7 +745,17 @@ fn task_output(body: Value) -> Outcome {
     Outcome::new(body, Fields::builder().values(fields).build())
 }
 
+fn push_short_link(body: &Value, fields: &mut Vec<Field>) {
+    if let Some(link) = body["short_link"].as_str() {
+        fields.push(Field::SingleLine("Short link", link.to_owned()));
+    }
+}
+
 fn push_standard_field(body: &Value, fields: &mut Vec<Field>, label: &'static str, field: &str) {
+    if field == "short_link" {
+        push_short_link(body, fields);
+        return;
+    }
     if field == "waiting_requests" {
         if body[field]
             .as_array()
@@ -1096,6 +1119,7 @@ fn task_files(files: &Value) -> String {
                 display_value(&file["agent_name"]),
                 display_time(&file["created_at"]),
                 display_time(&file["completed_at"]),
+                display_value(&file["short_link"]),
             ]
         })
         .collect();
@@ -1111,6 +1135,7 @@ fn task_files(files: &Value) -> String {
             "Agent name",
             "Created at",
             "Completed at",
+            "Short link",
         ])
         .rows(rows)
         .build()

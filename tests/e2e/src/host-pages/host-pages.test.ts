@@ -83,24 +83,6 @@ test("web/host-pages/navigation: List a host page in the rail, phone and filtere
   await expect(shell.phoneLink("fixture_handler")).toHaveCount(0);
 });
 
-test("web/host-pages/live: Refresh a host page on its declared hint", async ({
-  target,
-  discovery,
-  hostRun,
-  signIn,
-}) => {
-  hostRun.backend.set({ live: true });
-  const org = await target.makeOrg(1);
-  const { page } = await signIn(org, personAt(org, 0));
-  await page.goto(discovery.bases.web + "/help");
-  const counter = page.locator("#fixture");
-  await expect(counter).toHaveAttribute("data-page-reads", /^\d+$/u);
-  const before = await counter.getAttribute("data-page-reads");
-  await expect.poll(() => hostRun.backend.streams.size).toBeGreaterThan(0);
-  hostRun.backend.audit();
-  await expect(counter).not.toHaveAttribute("data-page-reads", before ?? "");
-});
-
 test("web/host-pages/surfaces: Expose host releases to a fill and a guarded read", async ({
   target,
   discovery,

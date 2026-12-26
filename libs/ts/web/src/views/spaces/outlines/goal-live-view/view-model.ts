@@ -8,24 +8,34 @@ import type {
 } from "@lorebay/ui/goal-live-road";
 import type { PeriodGridCheckState } from "@lorebay/ui/period-grid";
 import type { RecordPinControls } from "@lorebay/ui/pin-button";
-import type { ReceiptTime, SuggestionReceipt } from "@lorebay/ui/receipt-row";
+import type { SuggestionReceipt } from "@lorebay/ui/receipt-row";
 import type { StepUpDecision } from "../../requests/step-up/model";
 import type { StepUpViewProps } from "../../requests/step-up/step-up-view";
-import type { Ask, Chapter, Decision, Scene, ScopedChapter } from "./records";
+import type {
+  Ask,
+  Chapter,
+  Decision,
+  GoalDecisionScope,
+  GoalHealth,
+  Scene,
+  ScopedChapter,
+} from "./records";
 import type { LiveViewAddress, Open } from "./address";
 
 export { useMedia } from "@lorebay/ui/goal-live-road";
 export type { Open } from "./address";
 
 export type Answer = Decision & {
-  goalId: string;
-  spaceId: string;
-  text: string;
+  scope: GoalDecisionScope;
+  requestId: string;
+  actorId?: string;
   actor: string;
-  channel: string;
-  time: string;
+  channel: "web" | "chat";
+  at?: number;
+  alreadyAnswered?: boolean;
   addressed?: string;
-  addressedHref?: string;
+  addressedRecordId?: string;
+  payment?: { amount?: string; payee?: string };
 };
 
 type HeldAnswer = { answer: Answer; seconds: number };
@@ -49,6 +59,8 @@ export interface Suggestion {
 }
 
 export type StandingGridReading = {
+  dueDay?: string;
+  checked?: { day: string; actor: string };
   state: PeriodGridCheckState;
   value?: string;
 };
@@ -64,8 +76,7 @@ export type StandingGridPeriod = {
 };
 
 export type StandingGrid = {
-  /** Short period word in column names, such as "wk". */
-  unit: string;
+  unit: "week";
   checks: readonly { id: string; label: string }[];
   /** A periodic kind runs every period, so a period without its runs is an alert. */
   taskKinds: readonly { id: string; label: string; periodic: boolean }[];
@@ -94,8 +105,7 @@ export type StandingGrid = {
     }[];
     decisions: readonly { text: string; deadEnd?: string }[];
   };
-  /** The Periods line's words, such as "12 now · 2 h ago · update due Nov 23". */
-  now: string;
+  summary?: { ageMinutes: number; due: string };
 };
 
 export type StandingLive = {
@@ -130,11 +140,7 @@ export interface GoalLiveViewProps extends SceneNavigation {
   canSuggest: boolean;
   canAssign: boolean;
   stopAuthority?: "direct" | "request";
-  onDecision: (
-    ask: Ask,
-    decision: Omit<Decision, "ask">,
-    message: string,
-  ) => void;
+  onDecision: (ask: Ask, decision: Omit<Decision, "ask">) => void;
   onUndo: (pick: QuestionPick) => void;
   /** Correction intent attaches a reply to the current suggestion. */
   onSuggest: (
@@ -146,26 +152,58 @@ export interface GoalLiveViewProps extends SceneNavigation {
   onWithdrawSuggestion: () => void;
   answers?: readonly Answer[];
   heldAnswers?: readonly HeldAnswer[];
-  receipt?: Answer & { stage: "Answered" | "Picked up" | "Addressed" };
+  receipt?: Answer & { stage: "answered" | "picked-up" | "addressed" };
   suggestion?: Suggestion;
   catchUp?: {
-    lastSeenAt: ReceiptTime & {
-      age: string;
-      counts: string;
+    lastSeenAt: {
+      dateTime: string;
+      ageMinutes: number;
+      counts: {
+        updates: number;
+        plan: number;
+        results: number;
+        checks?: number;
+        failed?: number;
+        failures?: number;
+        answered?: number;
+        decisions?: number;
+        requests?: number;
+        missedWeek?: number;
+      };
       allSeen?: boolean;
     };
     latestUpdate?: {
       chapterId: string;
       headline: string;
       author: string;
-      statedHealth: string;
+      statedHealth: GoalHealth;
       healthHref?: string;
     };
     chapterDigests: readonly {
       id: string;
-      facts: readonly { name: string; value: string }[];
+      facts: {
+        results: number;
+        spend?: string;
+      } & (
+        | { kind: "standing"; plan: number; missing?: string }
+        | {
+            kind: "changed";
+            checks: number;
+            plan: number;
+            ended: number;
+            failed: number;
+            returned: number;
+            budgetCrossings: number;
+            answered: number;
+          }
+      );
     }[];
-    exceptions: readonly { id: string; text: string }[];
+    exceptions: readonly {
+      id: string;
+      text: string;
+      kind: "failedCheck" | "outside" | "failed" | "waiting" | "missed";
+      week?: number;
+    }[];
     onMarkAllSeen: (() => void) | undefined;
   };
   initialSuggestion?: boolean;

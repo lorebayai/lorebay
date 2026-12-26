@@ -1,6 +1,7 @@
 "use client";
 
 import { sampleCounts } from "./frame";
+import { personalSpaceNamespace } from "./personal-space";
 import { matchRoute, routePath } from "../routes";
 import { FrameWebBase } from "../shell/app-frame";
 
@@ -492,6 +493,7 @@ function HomeScenario({
     })),
     namespace: personalStates.includes(state)
       ? {
+          id: personalSpaceNamespace.id,
           name: world.me.name,
           initial: world.me.initial,
           href: routePath("namespace", { namespace: world.me.personal }),
@@ -551,8 +553,9 @@ function HomeScenario({
                 canDecide(request)
                   ? sampleRequestChatHint({
                       request,
-                      recipient: request.assignedTo ?? world.me.name,
-                      reader,
+                      recipientId: request.assignedToId ?? "elena",
+                      readerId: me.signedIn?.access.id ?? "elena",
+                      askerId: request.askerId,
                       connections: sampleRequestConnections(
                         request.target.spaceId,
                       ),
@@ -693,9 +696,7 @@ function HomeScenario({
         mountedFrame.onNavigate,
         linked ? linked.writable : !data.viewer,
       )}
-      namespaceId={
-        matchRoute(me.frame.namespace.href)?.params.namespace ?? world.org.slug
-      }
+      namespaceId={me.frame.namespace.id}
       frame={mountedFrame}
       phone={phone}
       mode={mode}
@@ -885,7 +886,7 @@ function HomeScenario({
                     id: `${id}:${String(held.until)}`,
                     text: `Answered ${held.label}`,
                     onUndo: ({ namespaceId }) => {
-                      if (namespaceId !== world.org.slug) return false;
+                      if (namespaceId !== me.frame.namespace.id) return false;
                       setDecisions((prior) => ({
                         ...prior,
                         held: without(prior.held, id),

@@ -1,5 +1,6 @@
 use std::env;
 use std::fmt::Debug;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use chrono::{DateTime, FixedOffset, Utc};
 use lorebay_core::{
@@ -215,6 +216,7 @@ enum SpaceAgentFile {
     FileName,
     Id,
     LinkAddress,
+    LinkToken,
     Number,
     RecordedForPersonId,
     SpaceId,
@@ -268,6 +270,7 @@ enum SpaceTask {
     Id,
     LastActivityAt,
     LastHolderWriteAt,
+    LinkToken,
     Number,
     ParentId,
     PersonId,
@@ -442,6 +445,7 @@ enum SpaceKnowledge {
     CreatedAt,
     Id,
     LatestVersion,
+    LinkToken,
     Number,
     Path,
     PathKey,
@@ -2349,6 +2353,12 @@ async fn verify_deliverable_inserts(fixture: &Fixture, refs: &TaskFileRefs) {
     }
 }
 
+fn next_link_token(prefix: char) -> String {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let value = NEXT.fetch_add(1, Ordering::Relaxed);
+    format!("{prefix}{value:07x}")
+}
+
 async fn insert_task_row(
     fixture: &Fixture,
     refs: &TaskFileRefs,
@@ -2356,12 +2366,13 @@ async fn insert_task_row(
     (goal_id, planner_person_id, state_changed_by, parent_id, cancel_of): TaskRowRefs,
     number: i64,
 ) -> Result<sea_orm::ExecResult, DbErr> {
-    const COLUMNS: [SpaceTask; 28] = [
+    const COLUMNS: [SpaceTask; 29] = [
         SpaceTask::Id,
         SpaceTask::TenantId,
         SpaceTask::SpaceId,
         SpaceTask::Number,
         SpaceTask::RandomId,
+        SpaceTask::LinkToken,
         SpaceTask::PersonId,
         SpaceTask::AgentId,
         SpaceTask::Holder,
@@ -2414,7 +2425,7 @@ fn task_row_values(
     (tenant_id, space_id, person_id): (Uuid, Uuid, Uuid),
     (goal_id, planner_person_id, state_changed_by, parent_id, cancel_of): TaskRowRefs,
     number: i64,
-) -> [SimpleExpr; 28] {
+) -> [SimpleExpr; 29] {
     let is_cancel = cancel_of.is_some();
     [
         Uuid::now_v7().into(),
@@ -2422,6 +2433,7 @@ fn task_row_values(
         space_id.into(),
         number.into(),
         Uuid::now_v7().into(),
+        next_link_token('t').into(),
         person_id.into(),
         refs.agent_a.into(),
         (!is_cancel).then_some(refs.agent_a).into(),
@@ -2765,6 +2777,7 @@ async fn insert_link_file_row(
                     SpaceAgentFile::AgentId,
                     SpaceAgentFile::RecordedForPersonId,
                     SpaceAgentFile::Number,
+                    SpaceAgentFile::LinkToken,
                     SpaceAgentFile::Summary,
                     SpaceAgentFile::CreatedAt,
                     SpaceAgentFile::CompletedAt,
@@ -2778,6 +2791,7 @@ async fn insert_link_file_row(
                     refs.agent_a.into(),
                     recorded_for_person_id.into(),
                     number.into(),
+                    next_link_token('f').into(),
                     "Link".into(),
                     refs.now.into(),
                     refs.now.into(),
@@ -3690,6 +3704,7 @@ async fn verify_space_knowledge(fixture: &Fixture, refs: &MkrRefs) {
                 SpaceKnowledge::TenantId,
                 SpaceKnowledge::SpaceId,
                 SpaceKnowledge::Number,
+                SpaceKnowledge::LinkToken,
                 SpaceKnowledge::Path,
                 SpaceKnowledge::PathKey,
                 SpaceKnowledge::Rule,
@@ -3701,6 +3716,7 @@ async fn verify_space_knowledge(fixture: &Fixture, refs: &MkrRefs) {
                 refs.tenant_a.into(),
                 refs.space_b_empty.into(),
                 99_i64.into(),
+                next_link_token('k').into(),
                 "Cross".into(),
                 "cross".into(),
                 false.into(),

@@ -5,7 +5,7 @@ import { Button } from "@lorebay/ui/button";
 import { Checkbox, CheckboxIndicator } from "@lorebay/ui/checkbox";
 import { isReleased } from "../../../../capabilities";
 import { DatePicker, type DatePickerProps } from "@lorebay/ui/date-picker";
-import { useFormats } from "@lorebay/ui/format";
+import { useFormats, type Formats } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
 import { Input } from "@lorebay/ui/input";
 import {
@@ -24,12 +24,12 @@ import {
 } from "@lorebay/ui/disclosure";
 import { Plus } from "lucide-react";
 import { useId, useRef, useState } from "react";
-import type { GoalListCheck } from "../goals-list/goals-list-model";
+import type { GoalGate, GoalListCheck } from "../goals-list/goals-list-model";
+import type { GoalCheck } from "../goal-page/goal-model";
 import css from "../decision-shell/decision-shell.module.css";
 import { Cancel, Modal } from "@lorebay/ui/space-list";
 import layout from "./goal-setup.module.css";
 
-export const defaultGoalFinding = "a link or a note";
 const isolate = (value: string) => `\u2068${value}\u2069`;
 const noOffer = "";
 
@@ -99,7 +99,7 @@ export type GoalSetupDraft = {
   constraints: string;
   cadence?: string;
   budget?: number;
-  gate?: string;
+  gate?: GoalGateDraft;
   offer?: string;
 };
 function blankCheck(key: number, owner: string): CheckDraft {
@@ -162,6 +162,36 @@ export function goalGateWords(
     action: isolate(action.trim()),
     approver: isolate(approver),
   });
+}
+
+export function gateWords(t: Translate, gate: GoalGate) {
+  return typeof gate === "string" ? gate : goalGateWords(t, gate);
+}
+
+export function targetTermsWords(
+  t: Translate,
+  format: Formats,
+  target: Pick<
+    NonNullable<GoalCheck["target"]>,
+    "direction" | "target" | "baseline" | "unit"
+  >,
+) {
+  return t("web.goals.setup.targetTerms", {
+    direction: t(directionKeys[target.direction]),
+    target: isolate(
+      format.number(target.target, { maximumSignificantDigits: 15 }),
+    ),
+    baseline: isolate(
+      format.number(target.baseline, { maximumSignificantDigits: 15 }),
+    ),
+    unit: isolate(target.unit),
+  });
+}
+
+export function cadenceWords(t: Translate, cadence: string) {
+  return Object.hasOwn(cadenceKeys, cadence)
+    ? t(cadenceKeys[cadence as keyof typeof cadenceKeys])
+    : cadence;
 }
 
 export function GoalGateFields({
@@ -391,18 +421,11 @@ export function GoalSetupView({
           id: "C-" + String(initial ? check.key : index + 1),
           title: check.wording.trim(),
           state: "unchecked",
-          finding: check.proof.trim() || defaultGoalFinding,
-          summary: "Not checked yet",
+          finding: check.proof.trim(),
+          defaultFinding: !check.proof.trim() ? "proof" : undefined,
+          summary: "",
+          defaultSummary: true,
           decider: check.kind === "judgment" ? check.decider : undefined,
-          targetTerms:
-            check.kind === "target"
-              ? t("web.goals.setup.targetTerms", {
-                  direction: t(directionKeys[check.direction]),
-                  target: isolate(check.target.trim()),
-                  baseline: isolate(check.baseline.trim()),
-                  unit: isolate(check.unit.trim()),
-                })
-              : undefined,
           target:
             check.kind === "target"
               ? {
@@ -420,7 +443,9 @@ export function GoalSetupView({
         constraints: constraints.trim(),
         cadence: repeating ? undefined : cadence,
         budget: budget.trim() ? Number(budget) : undefined,
-        gate: gate.action.trim() ? goalGateWords(t, gate) : undefined,
+        gate: gate.action.trim()
+          ? { action: gate.action.trim(), approver: gate.approver }
+          : undefined,
         offer: offer === noOffer ? undefined : offer,
       },
       {
@@ -841,11 +866,9 @@ export function GoalSetupView({
                       set={setOffer}
                       options={[
                         { value: noOffer, label: t("web.goals.setup.noOne") },
-                        ...options(
-                          members
-                            .map(({ name }) => name)
-                            .filter((name) => name !== owner),
-                        ),
+                        ...members
+                          .filter(({ name }) => name !== owner)
+                          .map(({ id, name }) => ({ value: id, label: name })),
                       ]}
                     />
                   </div>

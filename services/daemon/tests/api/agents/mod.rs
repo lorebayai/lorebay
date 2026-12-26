@@ -1689,7 +1689,7 @@ fn assert_resolved_join_item(
     );
     assert_eq!(
         item["target"],
-        json!({"kind": "agent", "id": agent_id, "key": null, "title": agent_name, "version": 1})
+        json!({"kind": "agent", "id": agent_id, "key": null, "short_link": null, "title": agent_name, "version": 1})
     );
     assert_resolved_join_words(item, space, agent_name);
     assert_resolved_join_resolution(item, alice_id, agent_id, space, approved);
@@ -2863,6 +2863,7 @@ fn task_ref(space: &Value, task: &Value) -> Value {
     json!({
         "task_id": task["task_id"],
         "key": task["key"],
+        "short_link": task["short_link"],
         "space": {"id": space["id"], "slug": space["slug"], "name": space["name"]}
     })
 }

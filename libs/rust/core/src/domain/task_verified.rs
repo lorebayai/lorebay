@@ -128,6 +128,7 @@ pub struct VerifyTaskInput {
 pub struct VerifyTaskResult {
     pub task_id: Secret<String>,
     pub key: String,
+    pub short_link: Option<String>,
     pub title: String,
     pub version: i64,
     pub verified_count: String,
@@ -247,6 +248,11 @@ pub async fn read_verified_item(
                 Ok(VerifyTaskResult::builder()
                     .task_id(Secret::from(encode_task_id(task.random_id)))
                     .key(format_key(KeyKind::Task, task.number))
+                    .short_link(super::short_links::short_link(
+                        state.settings(),
+                        super::short_links::LinkKind::Task,
+                        &task.link_token,
+                    ))
                     .title(task.title)
                     .version(result_row.version)
                     .verified_count(count.clone().unwrap_or_else(|| "0 of 0 checked".into()))
@@ -492,6 +498,11 @@ async fn record_verified_outcome(
     Ok(VerifyTaskResult::builder()
         .task_id(Secret::from(encode_task_id(task.random_id)))
         .key(key)
+        .short_link(super::short_links::short_link(
+            write.state().settings(),
+            super::short_links::LinkKind::Task,
+            &task.link_token,
+        ))
         .title(task.title.clone())
         .version(result_row.version)
         .verified_count(count)

@@ -214,7 +214,7 @@ pub async fn submit_deleted_targets(server: &Server, owner: &Value, agent: &Valu
     assert_eq!(proposal["base_version"], 2);
     assert_eq!(
         proposal["target"],
-        json!({"kind":"entry","id":seeded["id"],"key":key,"path":"Deleted guide","title":"Deleted guide","version":2})
+        json!({"kind":"entry","id":seeded["id"],"key":key,"short_link":null,"path":"Deleted guide","title":"Deleted guide","version":2})
     );
     assert_eq!(result["key"], request_key(1));
     assert_eq!(result["task_title"], "Improve guide");

@@ -111,15 +111,18 @@ function Action({
   children,
   onClick,
   staged,
+  actionId,
 }: {
   children: string;
   onClick?: MouseEventHandler<HTMLButtonElement>;
   staged?: boolean;
+  actionId?: string;
 }) {
   if (!onClick && !staged) return null;
   return (
     <Link
       className={styles.action}
+      data-testid={actionId}
       render={<button type="button" onClick={onClick} disabled={!onClick} />}
     >
       {children}
@@ -486,7 +489,9 @@ export function ReceiptStatus({
     (corrected ? (
       <span className={styles.read}>{labels.correctionSent}</span>
     ) : (
-      <Action onClick={onCorrect}>{labels.correct}</Action>
+      <Action onClick={onCorrect} actionId="receipt-correct">
+        {labels.correct}
+      </Action>
     ));
   const reason = receipt.stage === "not-taken-up" && (
     <AgentQuote

@@ -1,5 +1,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+use chrono::{DateTime, FixedOffset};
+use lorebay_storage::Scope;
 use uuid::Uuid;
 
 use super::{
@@ -17,6 +19,8 @@ use crate::domain::turned_down::TurnedDown;
 use crate::entity::{space_agent_file as file, space_agent_file_version as version};
 use crate::repository::{AgentFileRepository, ResultSectionTimes};
 use crate::{ResultDeliverable, SpaceFileSummary, TaskResult, TaskResultVersion, TaskVerdict};
+
+type CoveredMap = HashMap<Scope, (&'static str, DateTime<FixedOffset>)>;
 
 impl OutlineRead<'_> {
     pub(super) async fn work_records(
@@ -123,43 +127,65 @@ impl OutlineRead<'_> {
                 && FileVisibility::tombstone_at(&file, None, &covered).is_none()
             {
                 let (id, at) = (file.id, wire_time(file.created_at));
-                let mut summary = file_summary(file, None, self.task.number, &agents, &people)
-                    .map_err(anyhow::Error::from)?;
+                let mut summary = file_summary(
+                    file,
+                    None,
+                    self.task.number,
+                    (&agents, &people),
+                    self.state.settings(),
+                )
+                .map_err(anyhow::Error::from)?;
                 turned_down.mark(id, &mut summary.file);
                 add_link(records, header, id, at, summary);
                 continue;
             }
             for version in by_file.remove(&file.id).into_iter().flatten() {
-                let Some(at) = version.completed_at.map(wire_time) else {
-                    continue;
-                };
-                let on_shelf = records.shelves() && file.latest_version == version.version_number;
-                if (!on_shelf && !records.contains(at))
-                    || FileVisibility::tombstone_at(&file, Some(version), &covered).is_some()
-                {
-                    continue;
-                }
-                let mut summary = file_summary(
-                    file.clone(),
-                    Some(version),
-                    self.task.number,
-                    &agents,
-                    &people,
-                )
-                .map_err(anyhow::Error::from)?;
-                summary.file.text = None;
-                turned_down.mark(file.id, &mut summary.file);
-                if on_shelf {
-                    header.files.push(summary.clone());
-                }
-                records.push(
-                    OutlineOrder::File,
-                    at,
-                    version.id,
-                    Content::File(Box::new(summary)),
-                );
+                self.push_file_version(
+                    (records, header),
+                    (&file, version),
+                    (&covered, &turned_down),
+                    (&agents, &people),
+                )?;
             }
         }
+        Ok(())
+    }
+
+    fn push_file_version(
+        &self,
+        (records, header): (&mut ChapterRecords<'_>, &mut TaskOutlineHeader),
+        (file, version): (&file::Model, &version::Model),
+        (covered, turned_down): (&CoveredMap, &TurnedDown),
+        (agents, people): (&HashMap<Uuid, String>, &HashMap<String, String>),
+    ) -> Result<(), TaskError> {
+        let Some(at) = version.completed_at.map(wire_time) else {
+            return Ok(());
+        };
+        let on_shelf = records.shelves() && file.latest_version == version.version_number;
+        if (!on_shelf && !records.contains(at))
+            || FileVisibility::tombstone_at(file, Some(version), covered).is_some()
+        {
+            return Ok(());
+        }
+        let mut summary = file_summary(
+            file.clone(),
+            Some(version),
+            self.task.number,
+            (agents, people),
+            self.state.settings(),
+        )
+        .map_err(anyhow::Error::from)?;
+        summary.file.text = None;
+        turned_down.mark(file.id, &mut summary.file);
+        if on_shelf {
+            header.files.push(summary.clone());
+        }
+        records.push(
+            OutlineOrder::File,
+            at,
+            version.id,
+            Content::File(Box::new(summary)),
+        );
         Ok(())
     }
 }

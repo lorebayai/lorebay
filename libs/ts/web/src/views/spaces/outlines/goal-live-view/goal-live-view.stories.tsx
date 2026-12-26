@@ -1,3 +1,4 @@
+import { storyTranslator } from "../../../../../.storybook/translator";
 import { useState } from "react";
 import { Button } from "@lorebay/ui/button";
 import { sampleStoryWebBase } from "../../../../sample/sample-destination";
@@ -14,7 +15,7 @@ import { useSpaceStorySession } from "../../../../sample/story-session";
 import { world } from "@lorebay/ui/story-data";
 import { basedRouteHref } from "../../../../shell/route-navigation";
 import { trackClipboardRefusal } from "../../../../sample/story-clipboard";
-import { expect, userEvent, within } from "storybook/test";
+import { expect, userEvent, waitFor, within } from "storybook/test";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { GoalLiveStory } from "../../../../sample/goal-live-story";
 
@@ -34,16 +35,10 @@ function catchUpBrief(state: string, step: number, phone = false): Story {
       : undefined,
     async play({ canvasElement }) {
       const page = within(canvasElement.ownerDocument.body);
-      await userEvent.click(
-        await page.findByRole("button", { name: "Step through" }),
-      );
+      await userEvent.click(await page.findByTestId("catch-up-start"));
       for (let index = 0; index < step; index++) {
-        const brief = within(
-          await page.findByRole("dialog", { name: /^Catching up/u }),
-        );
-        await userEvent.click(
-          await brief.findByRole("button", { name: "Next" }),
-        );
+        const tour = within(await page.findByTestId("catch-up-tour"));
+        await userEvent.click(await tour.findByTestId("catch-up-next"));
       }
     },
   };
@@ -900,14 +895,10 @@ export const GoalLiveLinkCopyRefused: Story = {
       basedRouteHref(sampleStoryWebBase(""), "goal_live", rootGoal),
       "Goal Live address",
     );
-    await userEvent.click(
-      await page.findByRole("button", { name: "More for this live view" }),
-    );
-    await userEvent.click(
-      await page.findByRole("menuitem", { name: "Copy link" }),
-    );
+    await userEvent.click(await page.findByTestId("live-menu"));
+    await userEvent.click(await page.findByTestId("live-copy-link"));
     await expect(
-      await page.findByLabelText("Live view link to copy by hand"),
+      (await page.findByTestId("live-link-manual")).querySelector("pre"),
     ).toHaveTextContent(expected);
     await expect(liveClipboard.writes).toEqual([expected]);
   },
@@ -916,20 +907,25 @@ export const GoalLiveLinkCopyRefused: Story = {
 export const ConfirmClaimedPass: Story = {
   name: "Confirm the current goal revision with its claimed pass",
   args: { state: "claimed-focused" },
-  async play({ canvasElement }) {
+  async play({ canvasElement, globals }) {
     const page = within(canvasElement.ownerDocument.body);
-    const confirm = await page.findByRole("button", {
-      name: "Confirm achieved",
-    });
+    const t = storyTranslator(globals);
+    const confirm = await page.findByTestId("goal-confirm-achieved");
+    await expect(confirm).toHaveAccessibleName(
+      t("web.goalOutlines.request.confirmAchieved"),
+    );
     await expect(confirm).toBeDisabled();
     await expect(
       page.getByText("Launch asset checklist · Harbor"),
     ).toBeVisible();
-    const passes = page.getAllByRole("checkbox", { name: "Pass this check" });
+    const passes =
+      canvasElement.querySelectorAll<HTMLElement>("[data-proof-check]");
     await expect(passes).toHaveLength(1);
-    await userEvent.click(
-      page.getByRole("checkbox", { name: "Pass this check" }),
+    const pass = requiredFixture(passes[0], "claimed proof check");
+    await expect(pass).toHaveAccessibleName(
+      t("web.goalOutlines.request.passThisCheck"),
     );
+    await userEvent.click(pass);
     await userEvent.click(confirm);
     await expect(
       await page.findByText("Achieved Nov 25", { exact: true }),
@@ -970,19 +966,17 @@ export const GoalLiveStopCopyRefused: Story = {
   name: "Goal live view stop prompt copy refused",
   render: () => <RoutedGoalLive sponsor />,
   beforeEach: liveClipboard.beforeEach,
-  async play({ canvasElement }) {
+  async play({ canvasElement, globals }) {
     const page = within(canvasElement.ownerDocument.body);
-    await userEvent.click(
-      await page.findByRole("button", { name: "More for this live view" }),
-    );
-    await userEvent.click(
-      await page.findByRole("menuitem", { name: /^How to stop /u }),
-    );
-    await userEvent.click(
-      await page.findByRole("button", { name: "Copy stop prompt" }),
-    );
+    await userEvent.click(await page.findByTestId("live-menu"));
+    await userEvent.click(await page.findByTestId("live-extra-action"));
+    await userEvent.click(await page.findByTestId("goal-copy-stop"));
     const selection = canvasElement.ownerDocument.getSelection()?.toString();
-    await expect(selection).toMatch(/Stop work on Crew launch/u);
+    await expect(selection).toBe(
+      storyTranslator(globals)("web.goalOutlines.panel.stopPrompt", {
+        goal: "\u2068Crew launch\u2069",
+      }),
+    );
     await expect(liveClipboard.writes).toEqual([selection]);
   },
 };
@@ -993,12 +987,11 @@ export const GoalLiveWithoutGoalLinkCopyRefused: Story = {
   beforeEach: liveClipboard.beforeEach,
   async play({ canvasElement }) {
     const page = within(canvasElement.ownerDocument.body);
-    await userEvent.click(
-      await page.findByRole("button", { name: "Copy link" }),
-    );
-    const fallback = await page.findByLabelText(
-      "Live view link to copy by hand",
-    );
+    await userEvent.click(await page.findByTestId("live-copy-link"));
+    const fallback = (
+      await page.findByTestId("live-link-manual")
+    ).querySelector("pre");
+    if (!fallback) throw new Error("Missing manual link text");
     await expect(fallback).toHaveTextContent(routePath("goal_live", rootGoal));
     await expect(liveClipboard.writes).toEqual([fallback.textContent]);
   },
@@ -1007,13 +1000,26 @@ export const GoalLiveWithoutGoalLinkCopyRefused: Story = {
 export const UndoSendDateAnswer: Story = {
   name: "Undo a held send-date answer",
   args: { state: "question" },
-  async play({ canvasElement }) {
+  async play({ canvasElement, globals }) {
     const page = within(canvasElement.ownerDocument.body);
-    await userEvent.click(await page.findByRole("button", { name: /Dec 12/u }));
-    await userEvent.click(await page.findByRole("button", { name: "Undo" }));
-    await expect(
-      await page.findByRole("button", { name: /Dec 12/u }),
-    ).toBeVisible();
+    const option = () =>
+      waitFor(() =>
+        requiredFixture(
+          canvasElement.ownerDocument.querySelector<HTMLElement>(
+            '[data-answer-option="2"]',
+          ),
+          "send-date option",
+        ),
+      );
+    const dec12 = await option();
+    await expect(dec12).toHaveTextContent("Dec 12");
+    await userEvent.click(dec12);
+    const undo = await page.findByTestId("goal-answer-undo");
+    await expect(undo).toHaveAccessibleName(
+      storyTranslator(globals)("web.outlines.task.undo"),
+    );
+    await userEvent.click(undo);
+    await expect(await option()).toBeVisible();
   },
 };
 
@@ -1021,10 +1027,19 @@ export const StaleLiveSelectionPhone: Story = {
   name: "Goal live view recovers from an unavailable selection on a phone",
   args: { state: "after", phone: true, addressedRecord: "removed-record" },
   globals: { viewport: { value: "phone", isRotated: false } },
-  async play({ canvasElement }) {
+  async play({ canvasElement, globals }) {
     const page = within(canvasElement.ownerDocument.body);
     await expect(page.queryByRole("dialog")).not.toBeInTheDocument();
-    await userEvent.click(await page.findByRole("button", { name: "Review" }));
+    const review = await waitFor(() =>
+      requiredFixture(
+        canvasElement.querySelector<HTMLElement>("[data-live-request-action]"),
+        "request action",
+      ),
+    );
+    await expect(review).toHaveAccessibleName(
+      storyTranslator(globals)("web.outlines.bar.review"),
+    );
+    await userEvent.click(review);
     const panel = await page.findByRole("dialog");
     await expect(panel).toHaveTextContent("Tidewater Print");
   },
@@ -1042,7 +1057,7 @@ export const ViewerCannotDecide: Story = {
       page.queryByRole("button", { name: /Dec 12/u }),
     ).not.toBeInTheDocument();
     await expect(
-      page.queryByRole("button", { name: "Confirm achieved" }),
+      page.queryByTestId("goal-confirm-achieved"),
     ).not.toBeInTheDocument();
   },
 };
@@ -1060,10 +1075,10 @@ export const DifferentFocusRequestRefused: Story = {
       await page.findByRole("heading", { name: "Crew launch" }),
     ).toBeVisible();
     await expect(
-      page.queryByRole("button", { name: "Confirm achieved" }),
+      page.queryByTestId("goal-confirm-achieved"),
     ).not.toBeInTheDocument();
     await expect(
-      page.queryByRole("checkbox", { name: "Pass this check" }),
+      canvasElement.querySelector("[data-proof-check]"),
     ).not.toBeInTheDocument();
   },
 };

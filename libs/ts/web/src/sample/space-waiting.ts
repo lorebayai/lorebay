@@ -18,7 +18,10 @@ const firstRequest = requiredFixture(
 export const partnerRequest: Request = {
   ...firstRequest,
   id: "R-51",
+  recordId: "request-demo-partner-terms",
   asker: "Harbor",
+  askerId: "partner-harbor",
+  assignedToId: "elena",
   askerSponsor: world.me.name,
   question: "Can I use the partner terms as written in the launch note?",
   meanwhile: "Drafting the rest of the launch note.",
@@ -26,6 +29,7 @@ export const partnerRequest: Request = {
     ...firstRequest.target,
     title: "Partner launch note",
     objectKey: "T-51",
+    objectId: "task-demo-partner-launch-note",
     spaceId: "partner-launch",
     href: routePath("task", {
       namespace: "rowanfield",
@@ -41,10 +45,13 @@ export const partnerRequest: Request = {
 export const partnerTask: Task = {
   id: requiredFixture(partnerRequest.target.objectKey, "Partner launch note"),
   spaceId: partnerRequest.target.spaceId,
+  recordId: partnerRequest.target.objectId,
   key: requiredFixture(partnerRequest.target.objectKey, "Partner launch note"),
   href: partnerRequest.target.href,
   title: partnerRequest.target.title,
   agent: partnerRequest.asker,
+  agentId: partnerRequest.askerId,
+  waiterId: partnerRequest.assignedToId,
   sponsor: world.me.name,
   group: "waiting",
   status: "waiting",
@@ -55,6 +62,8 @@ export const partnerTask: Task = {
   requests: [
     {
       id: partnerRequest.id,
+      recordId: partnerRequest.recordId,
+      answererId: partnerRequest.assignedToId,
       taskId: requiredFixture(
         partnerRequest.target.objectKey,
         "Partner launch note",
@@ -83,9 +92,11 @@ function waitMinutes(age: string) {
 
 const pricingRequest: Request = {
   id: pricing.id,
+  recordId: pricing.recordId,
   kind: pricing.kind,
   asker: pricing.agent,
   assignedTo: pricing.who,
+  assignedToId: pricing.whoId,
   question: pricing.q,
   target: goalTarget(pricingGoal),
   age: pricing.age,
@@ -99,7 +110,42 @@ export function requestInventory(
   partnerScene?: string,
 ): InventoryRecord[] {
   const base = stateRequests("default", false, true);
-  const records = base.map((request) => ({ request, queueId: request.id }));
+  const records = base.flatMap((request): InventoryRecord[] => {
+    const { target } = request;
+    if (
+      request.kind !== "Question" ||
+      !request.recordId ||
+      target.section !== "tasks"
+    )
+      return [{ request, queueId: request.id }];
+    if (!target.objectId) return [];
+    const task = tasks.find(
+      (item) =>
+        item.spaceId === target.spaceId && item.recordId === target.objectId,
+    );
+    const question = task?.requests?.find(
+      ({ recordId }) => recordId === request.recordId,
+    );
+    if (!task || !question) return [];
+    return [
+      {
+        queueId: question.id,
+        request: {
+          ...request,
+          id: question.id,
+          submittedVersion: question.version,
+          question: question.title,
+          options: question.options,
+          target: {
+            ...target,
+            objectKey: task.key,
+            title: task.title,
+            href: task.href,
+          },
+        },
+      },
+    ];
+  });
 
   records.push({ request: pricingRequest, queueId: pricingRequest.id });
   if (
@@ -142,6 +188,7 @@ export function requestInventory(
         queueId: `${task.href}#request-${ask.id}`,
         request: {
           id: ask.id,
+          recordId: ask.recordId,
           kind: review
             ? "Review"
             : original?.kind === "approval"
@@ -150,6 +197,10 @@ export function requestInventory(
           asker: original?.who ?? (review ? taskReviewAsker(task) : task.agent),
           askerSponsor: task.sponsor,
           assignedTo: ask.answerer,
+          assignedToId:
+            ask.answererId ??
+            (ask.answerer === task.waiter ? task.waiterId : undefined),
+          askerId: fromPerson ? undefined : task.agentId,
           age: age ?? formats("en").age(minutes),
           minutes,
           question: ask.title,
@@ -168,9 +219,11 @@ export function requestInventory(
             spaceId,
             section: "tasks",
             objectKey: task.key,
+            objectId: review ? (task.recordId ?? task.id) : task.recordId,
             title: task.title,
             href: task.href,
           },
+          ...(!review && { submittedVersion: ask.version }),
           ...(review && {
             submittedVersion: task.version,
             result: { name: task.result ?? task.title },

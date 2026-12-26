@@ -266,7 +266,9 @@ const primaryQuestion: Question = {
   title: "Should I publish the Crew and Fleet answers together?",
   short: "Publish the answers together?",
   asker: "Harbor",
+  askerId: "harbor",
   answerer: "Elena Ortiz",
+  answererId: "elena",
   age: "25 min",
   why: "The current Help Center has one Plans section for both tiers.",
   meanwhile: "I’m checking links in the draft.",
@@ -279,8 +281,10 @@ const primaryQuestion: Question = {
 };
 const helpCenterQuestionChat = {
   requestId: "R-19",
+  id: "harbor",
   name: "Harbor",
   sponsor: "Elena Ortiz",
+  sponsorId: "elena",
 };
 const amountQuestion: Question = {
   ...workScope,
@@ -289,7 +293,9 @@ const amountQuestion: Question = {
   title: "Should I keep the US price out of the Help Center?",
   short: "Keep the US price out?",
   asker: "Harbor",
+  askerId: "harbor",
   answerer: "Elena Ortiz",
+  answererId: "elena",
   age: "8 min",
   why: "The Fleet annual estimate is $1,240,000.00 and Finance is still reviewing it.",
   meanwhile: "I’m finishing the answers that give the plan limits.",
@@ -370,6 +376,7 @@ const review: Scene = {
   agent: "Harbor",
   sponsor: "Miles Carter",
   viewer: "Elena Ortiz",
+  viewerId: "elena",
   goal: "Crew launch",
   elapsed: "6 days",
   started: "Nov 18",
@@ -597,11 +604,20 @@ const sources: Partial<Record<TaskLiveState, Scene>> = {
   "open-question": waiting,
   other: {
     ...waiting,
-    requests: [{ ...primaryQuestion, answerer: "Miles Carter" }],
+    requests: [
+      { ...primaryQuestion, answerer: "Miles Carter", answererId: "miles" },
+    ],
   },
   "other-no-chat": {
     ...waiting,
-    requests: [{ ...primaryQuestion, answerer: "Miles Carter", chat: false }],
+    requests: [
+      {
+        ...primaryQuestion,
+        answerer: "Miles Carter",
+        answererId: "miles",
+        chat: false,
+      },
+    ],
   },
   two: {
     ...waiting,
@@ -764,7 +780,12 @@ const sources: Partial<Record<TaskLiveState, Scene>> = {
     },
     canSuggest: false,
   },
-  viewer: { ...waiting, viewer: "Dana Brooks", canSuggest: false },
+  viewer: {
+    ...waiting,
+    viewer: "Dana Brooks",
+    viewerId: "dana",
+    canSuggest: false,
+  },
   "kept-version": {
     ...review,
     notice: {
@@ -888,6 +909,7 @@ export function taskLiveFromRecord(
     agent: task.agent,
     sponsor: task.sponsor,
     viewer: reader.name,
+    viewerId: reader.id,
     goal: task.goal ? (task.goalLabel ?? goalName(task.goal, space.id)) : "",
     goalHref: task.goal
       ? routePath("goal", { ...params, key: task.goal })
@@ -914,8 +936,10 @@ export function taskLiveFromRecord(
         return [
           {
             taskId: ask.taskId,
+            taskRecordId: task.recordId,
             spaceId: ask.spaceId,
             id: ask.id,
+            recordId: ask.recordId,
             title: ask.title,
             short: ask.short,
             asker: ask.who,
@@ -944,14 +968,15 @@ export function taskLiveSample(state: TaskLiveState): Scene {
       requests: scene.requests.map((request) => ({
         ...request,
         chatHint:
-          request.answerer === scene.viewer && request.chat
+          scene.viewerId === request.answererId && request.chat
             ? sampleRequestChatHint({
                 request: { asker: request.asker, kind: "Question" },
-                recipient: request.answerer,
-                reader: scene.viewer,
+                recipientId: request.answererId,
+                readerId: scene.viewerId,
+                askerId: request.askerId,
                 connections:
                   request.id === helpCenterQuestionChat.requestId &&
-                  request.answerer === helpCenterQuestionChat.sponsor
+                  request.answererId === helpCenterQuestionChat.sponsorId
                     ? [helpCenterQuestionChat]
                     : sampleRequestConnections(scene.href.split("/")[2] ?? ""),
               })

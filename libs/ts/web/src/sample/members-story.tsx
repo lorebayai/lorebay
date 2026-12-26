@@ -7,6 +7,7 @@ import {
   SampleRouteScope,
 } from "./sample-destination";
 import { sampleCounts } from "./frame";
+import { sampleBases } from "./ways-in";
 import { matchRoute, routePath } from "../routes";
 import { routeIsVisible } from "../shell/route-navigation";
 
@@ -110,6 +111,8 @@ import {
   taskAnswerControls,
   taskWaitingDelta,
   changeMemberAnswer,
+  memberAnswerForTask,
+  memberAnswerForRequest,
   goalAfterMemberChange,
   goalOwnershipCandidates,
   offerGoalOwnership,
@@ -274,7 +277,7 @@ function MembersScenario({
       : initial;
   });
   const memberState = session.state ?? initialMembers;
-  const { pendingGoals, passedRequests, answers, crewRequests } = memberState;
+  const { pendingGoals, passedRequests, crewRequests } = memberState;
   const savedPersonal = personal ? personalSession.personalSettings : undefined;
   const rows =
     connectedAgentIds || savedPersonal
@@ -367,11 +370,21 @@ function MembersScenario({
   const writable = readerRole !== "Viewer" && available;
   const authority = { name: frameViewer.name, role: readerRole, writable };
   const savedGoals =
-    linkedFindings.collection(crewPath)?.goals ?? memberState.goalRecords;
+    linkedFindings.collection(spaceId)?.goals ??
+    (crew ? memberState.goalRecords : undefined);
   function goalSourceAtHref(href: string) {
+    const route = matchRoute(new URL(href, sampleBases.web).pathname);
+    const localKey =
+      route?.id === "goal" &&
+      route.params.namespace === world.org.slug &&
+      route.params.space === spaceId
+        ? route.params.key
+        : undefined;
     return (
-      savedGoals?.find((goal) => goal.href === href) ??
-      addressedGoal(href, writable, frameViewer.name)
+      (localKey
+        ? savedGoals?.find((goal) => goal.key === localKey)
+        : undefined) ??
+      addressedGoal(href, writable, frameViewer.name, undefined, readerId)
     );
   }
   const canAdd =
@@ -419,8 +432,10 @@ function MembersScenario({
     linkedFindings.taskWithGoalTitle(task, goalSourceAtHref),
   );
 
-  function questionAnswer(requestId: string, mayAnswer: boolean) {
-    const answer = answers[requestId];
+  function visibleAnswer(
+    answer: ReturnType<typeof memberAnswerForRequest>,
+    mayAnswer: boolean,
+  ) {
     return answer?.due === undefined ||
       (mayAnswer && answer.actorId === readerId)
       ? answer
@@ -519,7 +534,10 @@ function MembersScenario({
           dialog.kind,
           readerId,
           effectiveTaskRecords(memberState, membershipTasks),
-          (id) => Boolean(answers[id] && answers[id].due === undefined),
+          (task, request) => {
+            const answer = memberAnswerForTask(memberState, task, request);
+            return Boolean(answer && answer.due === undefined);
+          },
           otherRequests,
           pendingGoals,
           memberState.releasedPursuits,
@@ -749,15 +767,18 @@ function MembersScenario({
         : undefined;
       const fallback = change.kind === "remove" ? actor : owner;
       const recipient = chosen ?? fallback;
-      const transfers = recipient
+      const waiting = recipient
         ? taskRequestsWaitingOn(
             effectiveTaskRecords(updated, membershipTasks),
             departing.name,
-            (id) =>
-              Boolean(
-                updated.answers[id] && updated.answers[id].due === undefined,
-              ),
-          ).map(
+            (task, request) => {
+              const answer = memberAnswerForTask(updated, task, request);
+              return Boolean(answer && answer.due === undefined);
+            },
+          )
+        : [];
+      const transfers = recipient
+        ? waiting.map(
             ({ id, taskKey }) =>
               [
                 id,
@@ -765,6 +786,9 @@ function MembersScenario({
               ] as const,
           )
         : [];
+      const heldTransferKeys = new Set(
+        waiting.map(({ answerKey }) => answerKey),
+      );
       const crewRequests = !crew
         ? updated.crewRequests
         : passOpenCrewRequests(
@@ -804,13 +828,10 @@ function MembersScenario({
           pendingGoals: nextOwners,
           answers: Object.fromEntries(
             Object.entries(updated.answers).filter(
-              ([, answer]) =>
+              ([key, answer]) =>
                 answer?.due === undefined ||
-                !transfers.some(
-                  ([key, recipient]) =>
-                    key === `${answer.targetKey}:${answer.id}` &&
-                    recipient.id !== answer.actorId,
-                ),
+                !heldTransferKeys.has(key) ||
+                recipient?.id === answer.actorId,
             ),
           ),
           rows: current.rows.map((row) =>
@@ -1030,8 +1051,9 @@ function MembersScenario({
         : undefined;
     const related =
       request &&
-      questionAnswer(
-        request.id,
+      task &&
+      visibleAnswer(
+        memberAnswerForTask(memberState, task, request),
         writable && request.answerer === frameViewer.name,
       );
     return (
@@ -1131,7 +1153,12 @@ function MembersScenario({
   function effectiveGoal(source: GoalListGoal) {
     const saved = linkedFindings.read(source) ?? source;
     return goalWithCrewPayment(
-      goalAfterMemberChange(saved, memberState, frameViewer.name),
+      goalAfterMemberChange(
+        saved,
+        memberState,
+        frameViewer.name,
+        crewAccess.id,
+      ),
       crewAccess,
       crewRequests,
     );
@@ -1205,6 +1232,7 @@ function MembersScenario({
               );
             },
             goalOwnershipCandidates(session, crewAccess),
+            crewAccess.id,
           )}
         >
           <GoalStory
@@ -1216,7 +1244,7 @@ function MembersScenario({
             recordViewer={frameViewer}
             recordFrame={memberFrame}
             onCheckRecorded={(check) => {
-              linkedFindings.save(record.href, check);
+              linkedFindings.save(record, check, readerId);
             }}
             paymentHistory={
               record.key === "G-1" ? crewRequests.payment : undefined
@@ -1256,6 +1284,7 @@ function MembersScenario({
         if (ask.kind !== "answer" || !age) return [];
         const request: Request = {
           id: ask.id,
+          recordId: ask.recordId,
           kind: "Question",
           asker: ask.who,
           question: ask.title,
@@ -1265,6 +1294,7 @@ function MembersScenario({
             spaceId: space.id,
             section: "tasks",
             objectKey: task.key,
+            objectId: task.recordId ?? task.id,
             title: task.title,
             href,
           },
@@ -1274,16 +1304,16 @@ function MembersScenario({
         return [{ request, answerer: ask.answerer }];
       });
     });
-    const open = requests.filter(({ request: { id } }) => {
-      const outcome = answers[id];
+    const open = requests.filter(({ request }) => {
+      const outcome = memberAnswerForRequest(memberState, request);
       return !outcome || outcome.due !== undefined;
     });
     const own = ({ answerer }: (typeof requests)[number]) =>
       answerer === frameViewer.name;
     const receipt =
       address.record === agent.id
-        ? requests.find(({ request: { id }, answerer }) => {
-            const outcome = answers[id];
+        ? requests.find(({ request, answerer }) => {
+            const outcome = memberAnswerForRequest(memberState, request);
             return (
               answerer === frameViewer.name &&
               outcome?.actorId === readerId &&
@@ -1321,11 +1351,13 @@ function MembersScenario({
       },
     );
     const assignedTo = (task: Task) =>
-      pendingTaskRequests(task).find(
-        ({ id }) =>
-          passedRequests[taskRequestKey(task, id)]?.id === row.id &&
-          (!answers[id] || answers[id].due !== undefined),
-      );
+      pendingTaskRequests(task).find((request) => {
+        const answer = memberAnswerForTask(memberState, task, request);
+        return (
+          passedRequests[taskRequestKey(task, request.id)]?.id === row.id &&
+          (!answer || answer.due !== undefined)
+        );
+      });
     const reassigned = taskRecords.flatMap((task) => {
       const title = assignedTo(task)
         ? `Waiting on ${row.name} · ${task.title}`
@@ -1440,7 +1472,7 @@ function MembersScenario({
         const waiting = current?.request;
         const recipient = current?.answerer;
         const self = recipient === frameViewer.name;
-        const answer = waiting && answers[waiting.id];
+        const answer = waiting && memberAnswerForRequest(memberState, waiting);
         const answered = answer && answer.due === undefined;
         const waitingFor = answered || self ? undefined : recipient;
         return {
@@ -1531,7 +1563,11 @@ function MembersScenario({
   const requestId = selectedAgent?.waiting?.id;
   const taskKey = selectedAgent?.waiting?.target.objectKey;
   const currentAnswer =
-    requestId && questionAnswer(requestId, Boolean(selectedAgent.mayAnswer));
+    selectedAgent?.waiting &&
+    visibleAnswer(
+      memberAnswerForRequest(memberState, selectedAgent.waiting),
+      Boolean(selectedAgent.mayAnswer),
+    );
   const answer: MembersViewProps["answer"] =
     requestId && taskKey && currentAnswer
       ? currentAnswer.due === undefined

@@ -212,7 +212,7 @@ pub async fn unicode_level(server: &Server, owner: &Value, prefix: &str) {
     let page = list_page(server, owner, &knowledge_path(), &[("prefix", prefix)]).await;
     assert_eq!(
         page["items"],
-        json!([{"path":format!("{prefix}/Next/"),"name":"Next","space":active_team_identity(server)}])
+        json!([{"path":format!("{prefix}/Next/"),"name":"Next","short_link":null,"space":active_team_identity(server)}])
     );
     let next = page["items"][0]["path"].as_str().unwrap();
     let page = list_page(server, owner, &knowledge_path(), &[("prefix", next)]).await;

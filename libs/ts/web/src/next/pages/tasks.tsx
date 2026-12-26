@@ -1,5 +1,5 @@
 import { host } from "@host";
-import { getLocale } from "next-intl/server";
+import { getLocale, getTranslations } from "next-intl/server";
 import { pageTitleMetadata } from "../page-metadata";
 
 import { listInbox } from "../../api/notifications";
@@ -119,7 +119,8 @@ async function readChosenPerson(
           return undefined;
         })
     : undefined;
-  return { value, label: label ?? "Unknown person" };
+  const t = await getTranslations();
+  return { value, label: label ?? t("web.tasks.listFilters.unknownPerson") };
 }
 
 async function readTasks(scope: Params, search: TasksSearch, address: string) {

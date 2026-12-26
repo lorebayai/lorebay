@@ -15,7 +15,6 @@ export const FrameContext = createContext<
       scope: "person" | "namespace" | undefined;
       lastSpace?: { id: string; section?: SpaceSection };
       leave?: () => () => void;
-      setPhoneWorkspaceFooter?: (footer?: ReactNode) => void;
     }
   | undefined
 >(undefined);

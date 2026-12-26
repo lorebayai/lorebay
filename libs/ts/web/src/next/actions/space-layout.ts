@@ -4,6 +4,7 @@ import type { Translate } from "@lorebay/ui/messages";
 import { getTranslations } from "next-intl/server";
 import { z } from "zod";
 
+import type { WebMessageKey } from "../../../messages";
 import type { Surface } from "../../api/discovery";
 import {
   changeSpaceLayout,
@@ -54,18 +55,20 @@ export type SaveLayoutResult =
 async function ensureReleased(surface: Surface, t: Translate): Promise<void> {
   await requireViewer(await requestAddress());
   if (!isReleased(surface, await readReleasedSurfaces())) {
-    throw new WebApiError(
+    const error = new WebApiError(
       403,
       "access.denied",
       "problem",
       t("web.spaces.spaceLayout.unavailableOnServer"),
     );
+    error.messageKey = "web.spaces.spaceLayout.unavailableOnServer";
+    throw error;
   }
 }
 
 async function actionAnswer<T>(
   run: () => Promise<T>,
-  unavailable: string,
+  unavailable: string | { detail: string; messageKey: WebMessageKey },
 ): Promise<ActionResult<T>> {
   const result = await answerAction(run, unavailable);
   if (result.ok) return result;
@@ -85,26 +88,32 @@ export async function saveLayoutAction(
   const { idempotencyKey, ...save } = checked.data;
   const t = await getTranslations();
   type Saved = { layout: SpaceLayoutAnswer } | { conflict: LayoutConflict };
-  const answer = await actionAnswer<Saved>(async () => {
-    await ensureReleased("overview", t);
-    try {
-      return {
-        layout: await call(changeSpaceLayout, save, { idempotencyKey }),
-      };
-    } catch (error) {
-      if (!(error instanceof WebApiError) || error.code !== "layout.changed")
-        throw error;
-      const revision = z.int().safeParse(error.members?.revision);
-      const { namespace, space } = save;
-      // Without their layout there is no choice to offer, so the refusal's sentence stands.
-      const theirs = await call(getSpaceLayout, { namespace, space }).catch(
-        () => undefined,
-      );
-      if (!revision.success || !theirs) throw error;
-      const title = error.detail ?? t("web.spaces.spaceLayout.layoutChanged");
-      return { conflict: { title, revision: revision.data, theirs } };
-    }
-  }, t("web.spaces.spaceLayout.saveFailed"));
+  const answer = await actionAnswer<Saved>(
+    async () => {
+      await ensureReleased("overview", t);
+      try {
+        return {
+          layout: await call(changeSpaceLayout, save, { idempotencyKey }),
+        };
+      } catch (error) {
+        if (!(error instanceof WebApiError) || error.code !== "layout.changed")
+          throw error;
+        const revision = z.int().safeParse(error.members?.revision);
+        const { namespace, space } = save;
+        // Without their layout there is no choice to offer, so the refusal's sentence stands.
+        const theirs = await call(getSpaceLayout, { namespace, space }).catch(
+          () => undefined,
+        );
+        if (!revision.success || !theirs) throw error;
+        const title = error.detail ?? t("web.spaces.spaceLayout.layoutChanged");
+        return { conflict: { title, revision: revision.data, theirs } };
+      }
+    },
+    {
+      detail: t("web.spaces.spaceLayout.saveFailed"),
+      messageKey: "web.spaces.spaceLayout.saveFailed",
+    },
+  );
   if (!answer.ok) return answer;
   return "layout" in answer.value
     ? { ok: true, value: answer.value.layout }
@@ -125,10 +134,19 @@ export async function hideSetupCardAction(
       return answer.setup_card;
     },
     !change.hidden
-      ? t("web.spaces.spaceLayout.showGetStartedFailed")
+      ? {
+          detail: t("web.spaces.spaceLayout.showGetStartedFailed"),
+          messageKey: "web.spaces.spaceLayout.showGetStartedFailed",
+        }
       : change.for_everyone
-        ? dismissFailed(t)
-        : t("web.spaces.spaceLayout.hideGetStartedFailed"),
+        ? {
+            detail: dismissFailed(t),
+            messageKey: "web.spaces.getStarted.dismissFailed",
+          }
+        : {
+            detail: t("web.spaces.spaceLayout.hideGetStartedFailed"),
+            messageKey: "web.spaces.spaceLayout.hideGetStartedFailed",
+          },
   );
 }
 
@@ -139,17 +157,23 @@ export async function unpinAction(
   if (!checked.success) return { ok: false, code: "rejected" };
   const { idempotencyKey, ...pin } = checked.data;
   const t = await getTranslations();
-  return actionAnswer(async () => {
-    await ensureReleased("pins", t);
-    try {
-      await call(removeSpacePin, pin, { idempotencyKey });
-    } catch (error) {
-      // Gone already is what was asked.
-      if (!(error instanceof WebApiError) || error.code !== "pin.not_pinned")
-        throw error;
-    }
-    return undefined;
-  }, t("web.spaces.unpin.failed"));
+  return actionAnswer(
+    async () => {
+      await ensureReleased("pins", t);
+      try {
+        await call(removeSpacePin, pin, { idempotencyKey });
+      } catch (error) {
+        // Gone already is what was asked.
+        if (!(error instanceof WebApiError) || error.code !== "pin.not_pinned")
+          throw error;
+      }
+      return undefined;
+    },
+    {
+      detail: t("web.spaces.unpin.failed"),
+      messageKey: "web.spaces.unpin.failed",
+    },
+  );
 }
 
 /** Undoes an unpin. A pin that comes back out of place answers why. */
@@ -161,26 +185,36 @@ export async function repinAction(
   const { idempotencyKey, moveKey, version, kind, place, ...pin } =
     checked.data;
   const t = await getTranslations();
-  return actionAnswer(async () => {
-    await ensureReleased("pins", t);
-    const { record: target, ...scope } = pin;
-    const addTarget =
-      kind === "live-view"
-        ? `/${scope.namespace}/${scope.space}/tasks/${target}/live`
-        : target;
-    await call(
-      addSpacePin,
-      { ...scope, target: addTarget, version },
-      { idempotencyKey },
-    );
-    try {
-      await call(moveSpacePin, { ...pin, place }, { idempotencyKey: moveKey });
-    } catch (error) {
-      if (!(error instanceof WebApiError)) throw error;
-      // Fewer pins than the place means others went meanwhile, so the end is the nearest one.
-      if (error.code === "pin.place_out_of_range") return undefined;
-      return error.detail;
-    }
-    return undefined;
-  }, t("web.spaces.unpin.undoFailed"));
+  return actionAnswer(
+    async () => {
+      await ensureReleased("pins", t);
+      const { record: target, ...scope } = pin;
+      const addTarget =
+        kind === "live-view"
+          ? `/${scope.namespace}/${scope.space}/tasks/${target}/live`
+          : target;
+      await call(
+        addSpacePin,
+        { ...scope, target: addTarget, version },
+        { idempotencyKey },
+      );
+      try {
+        await call(
+          moveSpacePin,
+          { ...pin, place },
+          { idempotencyKey: moveKey },
+        );
+      } catch (error) {
+        if (!(error instanceof WebApiError)) throw error;
+        // Fewer pins than the place means others went meanwhile, so the end is the nearest one.
+        if (error.code === "pin.place_out_of_range") return undefined;
+        return error.detail;
+      }
+      return undefined;
+    },
+    {
+      detail: t("web.spaces.unpin.undoFailed"),
+      messageKey: "web.spaces.unpin.undoFailed",
+    },
+  );
 }

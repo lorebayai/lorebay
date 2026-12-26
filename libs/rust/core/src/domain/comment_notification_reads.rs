@@ -334,6 +334,7 @@ struct Records {
     versions: Versions,
     removals: CommentRemovals,
     tenant: Uuid,
+    link_base: Option<String>,
 }
 
 struct ProposalTarget {
@@ -380,6 +381,7 @@ impl Records {
             versions,
             removals,
             tenant,
+            link_base: link_base.map(|base| base.as_str().to_owned()),
         })
     }
 
@@ -470,6 +472,11 @@ impl Records {
             .build();
         fact.id = Some(target.record_id.to_string());
         fact.read_command = Some(read_command(s.kind(), s.key(), namespace, space));
+        let link = |kind, token: &str| {
+            self.link_base
+                .as_deref()
+                .map(|base| short_link_address(base, kind, token))
+        };
         let route = match target.record_kind {
             Kind::Entry => {
                 let entry = self
@@ -483,10 +490,17 @@ impl Records {
                     entry.display_name.as_deref(),
                 ));
                 fact.state = Some(inbox_knowledge_state(entry.latest_version));
+                fact.short_link = entry
+                    .deleted_at
+                    .is_none()
+                    .then(|| link(LinkKind::Knowledge, &entry.link_token))
+                    .flatten();
                 ("knowledge", entry.path.as_str())
             }
             Kind::File => {
-                fact.title = Some(file_display_name(self.file(s)?));
+                let file = self.file(s)?;
+                fact.title = Some(file_display_name(file));
+                fact.short_link = link(LinkKind::File, &file.link_token);
                 ("files", s.key())
             }
             Kind::Proposal => {
@@ -502,6 +516,7 @@ impl Records {
                     return None;
                 }
                 fact.id = Some(encode_task_id(task.random_id));
+                fact.short_link = link(LinkKind::Task, &task.link_token);
                 fact.title = Some(task.title.clone());
                 fact.state = Some(inbox_task_state(&task.state));
                 ("tasks", s.key())
@@ -546,6 +561,15 @@ impl Records {
             return None;
         }
         fact.id = Some(entry.id.to_string());
+        fact.short_link = entry
+            .deleted_at
+            .is_none()
+            .then(|| {
+                self.link_base
+                    .as_deref()
+                    .map(|base| short_link_address(base, LinkKind::Knowledge, &entry.link_token))
+            })
+            .flatten();
         fact.title = Some(display_name_or_derived(
             &entry.path,
             entry.display_name.as_deref(),

@@ -55,6 +55,7 @@ pub struct TaskOutlineText {
     pub kind: &'static str,
     pub task_id: String,
     pub key: String,
+    pub short_link: Option<String>,
     pub revision: String,
     pub part: usize,
     pub parts: usize,
@@ -223,12 +224,18 @@ async fn serve_outline_text(
     let task_line = format_task_line(&loaded.header.summary, task_state, agents);
     let task_id = encode_task_id(read.task.random_id);
     let key = format_key(KeyKind::Task, read.task.number);
+    let short_link = super::super::short_links::short_link(
+        read.state.settings(),
+        super::super::short_links::LinkKind::Task,
+        &read.task.link_token,
+    );
     if loaded.chapters.is_empty() {
         return (query.part == 1)
             .then_some(TaskOutlineText {
                 kind: "task",
                 task_id,
                 key,
+                short_link,
                 revision: rev,
                 part: 1,
                 parts: 1,
@@ -294,6 +301,11 @@ fn build_started_text(
         kind: "task",
         task_id,
         key,
+        short_link: super::super::short_links::short_link(
+            read.state.settings(),
+            super::super::short_links::LinkKind::Task,
+            &read.task.link_token,
+        ),
         revision: rev,
         part: query.part,
         parts: fitted.parts,

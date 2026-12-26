@@ -56,7 +56,7 @@ fn assert_create_proposal_fields(group: &Value, review: &Value, agent_id: &str) 
     assert_eq!(review["title"], "Deploy");
     assert_eq!(review["entry"]["key"], knowledge_key(2));
     assert_eq!(review["entry"]["path"], "guides/deploy.md");
-    assert_eq!(review["entry"]["short_link"], Value::Null);
+    assert!(review["entry"]["short_link"].is_string());
     assert_eq!(review["proposed_by"]["kind"], "agent");
     assert_eq!(review["proposed_by"]["id"], agent_id);
     assert_eq!(review["proposed_by"]["name"], "Harbor");

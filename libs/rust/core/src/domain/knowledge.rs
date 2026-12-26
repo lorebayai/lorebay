@@ -14,6 +14,7 @@ use super::knowledge_provenance::{ProvenanceSource, read_audience, read_provenan
 use super::knowledge_rebase::{EntrySnapshot, rebase_open_proposals, stale_open_proposals};
 use super::live::{ReadRecord, readable_records};
 use super::person_requests::submit_in_space;
+use super::short_links::{LinkKind, reserve_link_token};
 use super::space_access::{READ_ROLES, SpaceAccessError, SpaceRole, check_space};
 use super::time::now_millis;
 use super::{
@@ -61,6 +62,7 @@ pub struct KnowledgeEntry {
     pub rule_notice: Option<String>,
     pub id: String,
     pub key: String,
+    pub short_link: Option<String>,
     pub path: String,
     pub name: String,
     pub version: Option<i64>,
@@ -487,19 +489,7 @@ pub(super) async fn named_entry(
 ) -> Result<KnowledgeEntry, KnowledgeError> {
     let kind = KnowledgeVersionKind::try_from(version.kind.as_str())?;
     let space = super::space_identity(handle.transaction(), &entry.space_id.to_string()).await?;
-    let rule_notice = if version.rule
-        && matches!(kind, KnowledgeVersionKind::Content)
-        && entry.rule
-        && entry.deleted_at.is_none()
-        && entry.latest_version == Some(version.version)
-    {
-        Some(format!(
-            "Agents read this in full at the start of every session in {}.",
-            space.name
-        ))
-    } else {
-        None
-    };
+    let rule_notice = rule_notice_for(&space.name, &entry, &version, kind);
     let audience = read_audience(state, handle, caller).await?;
     let mut sources = vec![ProvenanceSource::from(&version)];
     if entry.deleted_at.is_some() && entry.latest_version != Some(version.version) {
@@ -526,6 +516,17 @@ pub(super) async fn named_entry(
         rule_notice,
         id: entry.id.to_string(),
         key: format_key(KeyKind::Knowledge, entry.number),
+        short_link: entry
+            .deleted_at
+            .is_none()
+            .then(|| {
+                super::short_links::short_link(
+                    state.settings(),
+                    LinkKind::Knowledge,
+                    &entry.link_token,
+                )
+            })
+            .flatten(),
         state: entry_state(handle.transaction(), &entry, &version).await?,
         name: resolved_display_name(&entry),
         path: entry.path,
@@ -536,6 +537,20 @@ pub(super) async fn named_entry(
         provenance,
         removed,
     })
+}
+
+fn rule_notice_for(
+    space_name: &str,
+    entry: &entry::Model,
+    version: &version::Model,
+    kind: KnowledgeVersionKind,
+) -> Option<String> {
+    (version.rule
+        && matches!(kind, KnowledgeVersionKind::Content)
+        && entry.rule
+        && entry.deleted_at.is_none()
+        && entry.latest_version == Some(version.version))
+    .then(|| format!("Agents read this in full at the start of every session in {space_name}."))
 }
 
 fn removal_from_provenance(provenance: &KnowledgeProvenance) -> Option<KnowledgeRemoval> {
@@ -609,6 +624,7 @@ pub(super) async fn insert_entry(
     display_name: Option<String>,
     latest_version: Option<i64>,
 ) -> Result<entry::Model, KnowledgeError> {
+    let link_token = reserve_link_token(transaction, LinkKind::Knowledge).await?;
     let number = SpaceRepository::builder()
         .connection(transaction)
         .build()
@@ -623,6 +639,7 @@ pub(super) async fn insert_entry(
         tenant_id,
         space_id: require_stored_id(space_id)?,
         number,
+        link_token,
         path: path.to_owned(),
         display_name,
         path_key: Some(path.to_lowercase()),
@@ -1065,6 +1082,11 @@ async fn entry_in_space(
             rule_notice: None,
             id: entry.id.to_string(),
             key: format_key(KeyKind::Knowledge, entry.number),
+            short_link: super::short_links::short_link(
+                state.settings(),
+                LinkKind::Knowledge,
+                &entry.link_token,
+            ),
             name: resolved_display_name(&entry),
             path: entry.path,
             version: None,

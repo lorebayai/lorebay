@@ -103,6 +103,7 @@ export function AppShellScopeSwitcher({
         <MenuTrigger
           className={styles.scopeTrigger}
           data-size={compact ? "phone" : "desktop"}
+          data-scope-switcher=""
           aria-description={label}
         >
           <Tile
@@ -171,7 +172,7 @@ export function AppShellScopeSwitcher({
           </>
         )}
         {onArrange && ordered.length > 0 && (
-          <MenuItem value="arrange" onSelect={onArrange}>
+          <MenuItem value="arrange" data-scope-arrange="" onSelect={onArrange}>
             <Icon icon={ArrowDownUp} size="sm" />
             {t("ui.blocks.scopeSwitcher.arrangeSpaces")}
           </MenuItem>

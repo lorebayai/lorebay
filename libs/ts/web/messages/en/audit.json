@@ -52,6 +52,7 @@
     "personChanged": "Changed a role",
     "personRemoved": "Removed a person",
     "personGrantsChanged": "Changed a person’s access",
+    "personSetupLinkGiven": "Gave a setup link",
     "memberAdded": "Added a member to a space",
     "memberJoined": "Joined a space",
     "memberChanged": "Changed a space role",

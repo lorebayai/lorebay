@@ -198,6 +198,12 @@ export function ProofCheck({
   mayCheck,
   disabled,
   onCheck,
+  words = {
+    passed: ". Passed",
+    claimed: ". Claimed pass",
+    missing: "no evidence linked",
+    pass: "Pass this check",
+  },
   base,
   navigation,
   spaceId,
@@ -210,6 +216,7 @@ export function ProofCheck({
   mayCheck: boolean;
   disabled: boolean;
   onCheck: (checked: boolean) => void;
+  words?: { passed: string; claimed: string; missing: string; pass: string };
 }) {
   const label = useId();
   const evidence = check.evidence.map((item) =>
@@ -227,7 +234,7 @@ export function ProofCheck({
         <strong>
           {check.key} · <TermWords value={check.wording} />
           <VisuallyHidden>
-            {passed ? ". Passed" : ". Claimed pass"}
+            {passed ? words.passed : words.claimed}
           </VisuallyHidden>
         </strong>
         <div className={css.checkDetails}>
@@ -239,7 +246,7 @@ export function ProofCheck({
           {"corroboration" in check && check.corroboration && (
             <p dir="auto">{check.corroboration}</p>
           )}
-          {!evidence.length && <div>no evidence linked</div>}
+          {!evidence.length && <div>{words.missing}</div>}
           {evidence.map(({ label, link, attached }, index) => {
             return (
               <div key={index}>
@@ -281,11 +288,12 @@ export function ProofCheck({
                 onCheck(value === true);
               }}
               aria-labelledby={label}
+              data-proof-check={check.key}
               disabled={disabled || !eligible}
             >
               <CheckboxIndicator />
             </Checkbox>
-            <span>Pass this check</span>
+            <span>{words.pass}</span>
           </label>
         )}
       </div>

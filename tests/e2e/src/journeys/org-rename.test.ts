@@ -119,7 +119,7 @@ test("core/shell/addresses: Rename an org, keeping old addresses and what I'm wr
     const tasks = at(web, `${renamed.slug}/${space.slug}/tasks?own=1`);
     await reopened.waitForURL((url) => sameAddress(url, tasks));
     const sections = reopened.getByRole("navigation", {
-      name: "Annual plans sections",
+      name: "\u2068Annual plans\u2069 sections",
     });
     await expect(sections.getByRole("link", { name: "Tasks" })).toHaveAttribute(
       "aria-current",
@@ -172,7 +172,9 @@ test("core/shell/addresses: Rename an org, keeping old addresses and what I'm wr
       // The space's links carry its new address once the tab has drawn the change.
       await expect(
         writing.tab
-          .getByRole("navigation", { name: "Annual plans sections" })
+          .getByRole("navigation", {
+            name: "\u2068Annual plans\u2069 sections",
+          })
           .getByRole("link", { name: "Tasks" }),
       ).toHaveAttribute("href", new RegExp(movedSpace), { timeout: 40_000 });
       await expect(confirm).toBeVisible();

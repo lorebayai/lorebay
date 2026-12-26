@@ -257,26 +257,23 @@ export const NoSpaces: Story = {
 };
 
 const openSwitcher: NonNullable<Story["play"]> = async ({
-  canvas,
+  canvasElement,
   userEvent,
 }) => {
-  const trigger = canvas
-    .getAllByRole("button")
-    .find(
-      (node) =>
-        node.getAttribute("aria-description")?.endsWith("switch space") &&
-        node.getClientRects().length > 0,
-    );
+  const trigger = [
+    ...canvasElement.querySelectorAll<HTMLElement>("[data-scope-switcher]"),
+  ].find((node) => node.getClientRects().length > 0);
   if (!trigger) throw new Error("Missing the active space switcher.");
   await userEvent.click(trigger);
 };
 
 const openArrange: NonNullable<Story["play"]> = async (context) => {
   await openSwitcher(context);
-  const page = within(context.canvasElement.ownerDocument.body);
-  await context.userEvent.click(
-    await page.findByRole("menuitem", { name: "Arrange spaces" }),
+  const item = context.canvasElement.ownerDocument.querySelector<HTMLElement>(
+    "[data-scope-arrange]",
   );
+  if (!item) throw new Error("Missing Arrange spaces menu item.");
+  await context.userEvent.click(item);
 };
 
 const crew = { ...arrangeFrame, children: crewHeader };
@@ -426,13 +423,29 @@ const home = {
   children: <PageHeader title="Home" />,
 } satisfies FrameStoryProps;
 
+function visibleArea(root: HTMLElement, area: string): HTMLElement {
+  const candidates = Array.from(
+    root.querySelectorAll<HTMLElement>(`[data-area="${area}"]`),
+  );
+  const visible = candidates.find((el) => {
+    const style = root.ownerDocument.defaultView?.getComputedStyle(el);
+    return (
+      style?.display !== "none" &&
+      style?.visibility !== "hidden" &&
+      el.getBoundingClientRect().width > 0
+    );
+  });
+  if (!visible) throw new Error(`Visible [data-area="${area}"] not found`);
+  return visible;
+}
+
 export const MeOnAPhone: Story = {
   name: "Me on a phone",
   args: { ...home, phone: true, helpEmail: sampleHelpEmail },
   globals: phone,
-  play: async ({ canvas, canvasElement, userEvent }) => {
+  play: async ({ canvasElement, userEvent }) => {
     const page = within(canvasElement.ownerDocument.body);
-    await userEvent.click(canvas.getByRole("button", { name: /^Me$/ }));
+    await userEvent.click(visibleArea(canvasElement, "me"));
     await expect(await page.findByRole("dialog")).toBeVisible();
   },
 };
@@ -624,7 +637,7 @@ function retainedStory(name: string, base: string): Story {
     render: () => <RetainedNavigation base={base} />,
     play: async ({ canvas, canvasElement, userEvent }) => {
       const document = canvasElement.ownerDocument;
-      const home = canvas.getByRole("link", { name: "Home" });
+      const home = visibleArea(canvasElement, "home");
       await expect(home).toHaveAttribute("href", basedRouteHref(base, "home"));
       await userEvent.click(home);
       await expect(
@@ -632,7 +645,7 @@ function retainedStory(name: string, base: string): Story {
       ).toHaveTextContent(/^\/home$/u);
 
       const page = within(document.body);
-      await userEvent.click(canvas.getByRole("button", { name: "Search" }));
+      await userEvent.click(visibleArea(canvasElement, "search"));
       const query = await page.findByRole("combobox");
       await userEvent.type(query, "T-89");
       await userEvent.click(await page.findByRole("option", { name: /T-89/u }));
@@ -795,13 +808,19 @@ export const PhoneThemePreference: Story = {
   globals: phone,
   render: () => <PhoneTheme />,
   play: async ({ canvas, canvasElement, userEvent }) => {
-    const page = within(canvasElement.ownerDocument.body);
-    await userEvent.click(
-      canvas.getByRole("button", { name: /Elena Ortiz: your account/u }),
+    const account = canvasElement.querySelector<HTMLElement>(
+      "[data-account-menu] button",
     );
-    await userEvent.click(
-      await page.findByRole("menuitemradio", { name: "Dark" }),
-    );
+    if (!account) throw new Error("Missing the account menu button.");
+    await userEvent.click(account);
+    const dark = await waitFor(() => {
+      const node = canvasElement.ownerDocument.querySelector<HTMLElement>(
+        '[data-theme-choice="dark"]',
+      );
+      if (!node) throw new Error("Missing the dark theme choice.");
+      return node;
+    });
+    await userEvent.click(dark);
     await expect(canvas.getByLabelText("Theme preference")).toHaveTextContent(
       "dark",
     );
@@ -811,11 +830,11 @@ export const PhoneThemePreference: Story = {
 export const OrganizationNamespaceRail: Story = {
   ...InboxSelected,
   name: "Organization namespace and Home",
-  play: async ({ canvas }) => {
+  play: async ({ canvas, canvasElement }) => {
     await expect(
       canvas.getByText(world.org.name, { exact: true }),
     ).toBeVisible();
-    await expect(canvas.getByRole("link", { name: "Home" })).toHaveAttribute(
+    await expect(visibleArea(canvasElement, "home")).toHaveAttribute(
       "href",
       routePath("home"),
     );
@@ -880,8 +899,12 @@ export const NamespaceMenu: Story = {
   },
   play: async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body);
-    const settings = await page.findByRole("menuitem", {
-      name: `${namespaceWithSettings.name} settings`,
+    const settings = await waitFor(() => {
+      const node = canvasElement.ownerDocument.querySelector<HTMLElement>(
+        "[data-namespace-settings]",
+      );
+      if (!node) throw new Error("Missing the namespace settings menu item.");
+      return node;
     });
     await waitFor(async () => {
       await expect(settings).toBeVisible();
@@ -1020,8 +1043,12 @@ const playNamespaceMenuDialog: NonNullable<Story["play"]> = async ({
 }) => {
   setHostDialogState({ open: false, saved: "" });
   const page = within(canvasElement.ownerDocument.body);
-  const trigger = await page.findByRole("button", {
-    name: `${namespaceWithSettings.initial} ${namespaceWithSettings.name} menu`,
+  const trigger = await waitFor(() => {
+    const node = canvasElement.ownerDocument.querySelector<HTMLElement>(
+      "[data-namespace-menu-trigger]",
+    );
+    if (!node) throw new Error("Missing the namespace menu trigger.");
+    return node;
   });
   await userEvent.click(trigger);
   const item = await page.findByRole("menuitem", { name: "Edit label…" });

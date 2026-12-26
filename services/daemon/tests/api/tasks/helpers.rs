@@ -492,6 +492,10 @@ fn assert_checkpoint_schema(document: &Value, summary: &Value, space: &Value) {
         schemas["TaskOutlineIncludeResponse"]["oneOf"],
         json!(shapes)
     );
+    assert_checkpoint_schema_fields(schemas);
+}
+
+fn assert_checkpoint_schema_fields(schemas: &Value) {
     for (name, fields) in [
         ("AgentCheckpointPreviewResponse", vec!["items", "omitted"]),
         ("LatestCheckpointResponse", vec!["headline", "at"]),
@@ -501,7 +505,15 @@ fn assert_checkpoint_schema(document: &Value, summary: &Value, space: &Value) {
         ),
         (
             "CheckpointAddedResponse",
-            vec!["outcome", "task_id", "key", "title", "checkpoint", "lacks"],
+            vec![
+                "outcome",
+                "task_id",
+                "key",
+                "short_link",
+                "title",
+                "checkpoint",
+                "lacks",
+            ],
         ),
     ] {
         let schema = &schemas[name];

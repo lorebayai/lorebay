@@ -132,7 +132,9 @@ pub async fn assert_knowledge_prefix_pages(server: &Server, space: &str, identit
                 assert_eq!(list_items(&first).len(), 25);
                 assert_eq!(
                     list_items(&last),
-                    vec![json!({"path":"deploy/nested/","name":"Nested","space":identity})]
+                    vec![
+                        json!({"path":"deploy/nested/","name":"Nested","short_link":null,"space":identity})
+                    ]
                 );
             } else {
                 assert!(
@@ -140,7 +142,7 @@ pub async fn assert_knowledge_prefix_pages(server: &Server, space: &str, identit
                 );
                 assert_eq!(
                     last.stdout,
-                    b"Path\tName\tKey\tSummary\ndeploy/nested/\tNested\t\t\n"
+                    b"Path\tName\tKey\tSummary\tShort link\ndeploy/nested/\tNested\t\t\t\n"
                 );
             }
         }

@@ -155,7 +155,7 @@ export function PersonalNamespaceStory({
         onCreateSpace={() => {
           setRefused(false);
           setOpening({
-            namespace,
+            namespaceId: session.personalNamespace.id,
             actorId: session.personalHolder.id,
             revision: session.personalRevision,
           });
@@ -170,7 +170,7 @@ export function PersonalNamespaceStory({
         selection={opening}
         selectionKey={
           opening &&
-          `${opening.namespace}:${opening.actorId}:${String(opening.revision)}`
+          `${opening.namespaceId}:${opening.actorId}:${String(opening.revision)}`
         }
       >
         {(opening, lifecycle) => (
@@ -178,7 +178,7 @@ export function PersonalNamespaceStory({
             lifecycle={lifecycle}
             phone={phone}
             navigation={navigation}
-            namespace={opening.namespace}
+            namespace={namespace}
             personal
             organization={session.personalNamespace.name}
             takenSlugs={new Set<string>()}

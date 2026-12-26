@@ -1,3 +1,5 @@
+import type { Translate } from "@lorebay/ui/messages";
+import type { Formats } from "@lorebay/ui/format";
 import {
   ArrowUp,
   Ban,
@@ -99,6 +101,37 @@ export function statusWord(
   return stylesFor[task.status].word;
 }
 
+export function taskQuietWords(task: Task) {
+  return task.status === "quiet" ? task.quietFlag || undefined : undefined;
+}
+
+export function localizedStatus(
+  t: Translate,
+  task: Task,
+  reader?: string,
+  readerId?: string,
+) {
+  const quiet = taskQuietWords(task);
+  if (quiet) return quiet;
+  if (task.status === "waiting") {
+    if (isWaitingOnReader(task, reader, readerId))
+      return t("web.tasks.appearance.waitingYou");
+    const recipient = task.waiter && taskFirstName(task.waiter);
+    return recipient
+      ? t("web.tasks.appearance.waitingFor", {
+          name: `\u2068${recipient}\u2069`,
+        })
+      : t("web.tasks.appearance.waitingSomeone");
+  }
+  return taskStatusLabel(t, task.status);
+}
+
+export function taskStatusLabel(t: Translate, status: TaskStatus) {
+  return t("web.tasks.appearance.status", {
+    state: status === "to review" ? "toReview" : status,
+  });
+}
+
 export function taskTone(task: Task) {
   return task.mayReview && task.status !== "accepted"
     ? "attention"
@@ -126,10 +159,21 @@ export function TaskAgent(props: ComponentProps<typeof Agent>) {
   );
 }
 
-export function spokenAgent({ agent, agentInfo }: Task) {
+export function taskFirstName(name: string) {
+  return /[\p{Letter}&&\p{Script=Latin}]/v.test(name) &&
+    !/[\p{Letter}&&\P{Script=Latin}]/v.test(name)
+    ? (name.split(" ")[0] ?? name)
+    : name;
+}
+
+export function spokenAgent(t: Translate, { agent, agentInfo }: Task) {
+  const name = `\u2068${agent}\u2069`;
   return agentInfo?.harness && !harnessNamedBy(agent, agentInfo.harness)
-    ? `${agent}, ${resolveHarness(agentInfo.harness).name}`
-    : agent;
+    ? t("web.tasks.appearance.agentHarness", {
+        agent: name,
+        harness: resolveHarness(agentInfo.harness).name,
+      })
+    : name;
 }
 
 export function longAge(age?: string) {
@@ -146,7 +190,12 @@ export function longAge(age?: string) {
 
 export function oldestWait(
   tasks: readonly Task[],
-  options?: { more?: boolean; readerId?: string },
+  options?: {
+    more?: boolean;
+    readerId?: string;
+    t?: Translate;
+    format?: Formats;
+  },
 ) {
   let oldest: { minutes: number; age: string } | undefined;
   for (const task of tasks) {
@@ -166,6 +215,13 @@ export function oldestWait(
     first?.waiterId && options?.readerId && first.waiterId !== options.readerId,
   );
   const uncertain = Boolean(options?.more && !nonReaderFirst);
+  if (options?.t && options.format) {
+    const { t, format } = options;
+    return t("web.tasks.appearance.oldestWait", {
+      uncertain: uncertain ? "yes" : "no",
+      age: format.age(oldest.minutes, "words"),
+    });
+  }
   const label = `oldest ${String(longAge(oldest.age))}`;
   return uncertain ? `${label} or more` : label;
 }

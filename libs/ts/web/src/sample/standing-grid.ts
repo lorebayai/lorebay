@@ -24,7 +24,7 @@ function passedChecks(hours: number): StandingGridPeriod["checks"] {
 
 export function standingGrid(
   week: number,
-  dateAt: (week: number, offset?: number) => string,
+  dayAt: (week: number, offset?: number) => string,
   dropped: boolean,
 ): StandingGrid {
   const harbor = agent("harbor");
@@ -107,9 +107,9 @@ export function standingGrid(
       runs: regularRuns,
     },
   ];
-  const due = dateAt(week, 6);
+  const due = dayAt(week, 6);
   return {
-    unit: "wk",
+    unit: "week",
     checks: [
       { id: "C-1", label: "C-1 Median under 48 h" },
       { id: "C-2", label: "C-2 Over-cap approved" },
@@ -126,16 +126,16 @@ export function standingGrid(
       : {
           id: `refunds-week-${String(week)}`,
           number: week,
-          since: `since ${dateAt(week)}`,
+          since: dayAt(week),
           headline: "Drafting the weekly report",
           spend: 41,
           checks: {
             "C-1": { state: "says", value: `39 h so far · ${harbor.name}` },
             "C-2": {
               state: "passed",
-              value: `Dana checked this · ${dateAt(week, 1)}`,
+              checked: { actor: dana.name, day: dayAt(week, 1) },
             },
-            "C-3": { state: "unchecked", value: `due ${due}` },
+            "C-3": { state: "unchecked", dueDay: due },
           },
           work: [
             { kind: "daily", key: "T-311", done: 2, working: 1, planned: 3 },
@@ -168,6 +168,6 @@ export function standingGrid(
             { text: "Skip Sunday batches", deadEnd: "hourly: “no new orders”" },
           ],
         },
-    now: dropped ? "" : `${String(week)} now · 2 h ago · update due ${due}`,
+    summary: dropped ? undefined : { ageMinutes: 120, due },
   };
 }

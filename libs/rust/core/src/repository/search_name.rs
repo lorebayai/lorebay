@@ -41,6 +41,7 @@ pub(crate) struct KnowledgeName {
     pub tenant_id: Uuid,
     pub space_id: Uuid,
     pub number: i64,
+    pub link_token: String,
     pub path: String,
     pub display_name: Option<String>,
 }
@@ -232,6 +233,7 @@ impl From<&space_knowledge::Model> for SearchName {
             tenant_id: entry.tenant_id,
             space_id: entry.space_id,
             number: entry.number,
+            link_token: entry.link_token.clone(),
             path: entry.path.clone(),
             display_name: entry.display_name.clone(),
         })

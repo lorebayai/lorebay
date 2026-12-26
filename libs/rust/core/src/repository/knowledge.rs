@@ -31,6 +31,7 @@ pub(crate) struct KnowledgeRepository<'a, C> {
 pub(crate) struct KnowledgeListRow {
     pub id: Uuid,
     pub number: i64,
+    pub link_token: String,
     pub path: String,
     pub display_name: Option<String>,
     pub summary: String,
@@ -52,6 +53,7 @@ pub(crate) struct KnowledgeListRequest<'a> {
 pub(crate) struct KnowledgeRuleRow {
     pub id: Uuid,
     pub number: i64,
+    pub link_token: String,
     pub path: String,
     pub display_name: Option<String>,
     pub position: String,
@@ -63,6 +65,7 @@ pub(crate) struct KnowledgeRuleRow {
 pub(crate) struct KnowledgeFullRuleRow {
     pub id: Uuid,
     pub number: i64,
+    pub link_token: String,
     pub path: String,
     pub display_name: Option<String>,
     pub summary: String,
@@ -92,6 +95,13 @@ impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
         Entity::find()
             .filter(Column::Id.is_in(ids.iter().copied()))
             .all(self.connection)
+            .await
+    }
+
+    pub async fn by_link_token(&self, token: &str) -> Result<Option<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::LinkToken.eq(token))
+            .one(self.connection)
             .await
     }
 
@@ -605,6 +615,7 @@ fn latest_rows(space: &str) -> SelectStatement {
             [
                 Column::Id,
                 Column::Number,
+                Column::LinkToken,
                 Column::Path,
                 Column::DisplayName,
             ]

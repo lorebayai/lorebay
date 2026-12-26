@@ -1,6 +1,7 @@
 "use client";
 
-import { matchesFoldedText } from "@lorebay/ui/format";
+import { useTranslations } from "#translator";
+import { matchesFoldedText, useFormats } from "@lorebay/ui/format";
 import {
   NamedOrderMotion,
   sameFilters,
@@ -29,6 +30,7 @@ import {
 } from "@lorebay/ui/segmented-control";
 import {
   Agent,
+  AgentName,
   Cancel,
   Dock,
   Face,
@@ -86,6 +88,7 @@ import {
 import { needsStepUp } from "../../requests/request";
 import { SelectedReview } from "../../requests/waiting-on-you/review-evidence";
 import { GoalsTimeline } from "./goals-timeline";
+import { healthLabel } from "./goal-words";
 import { PaymentReview } from "./payment-review";
 import css from "./goals-list-view.module.css";
 
@@ -155,12 +158,33 @@ export interface GoalsListViewProps extends SceneNavigation {
   onBack?: () => void;
 }
 
-const presets = ["Waiting on people", "Mine", "Repeating", "Finished"];
-const states = ["Active", "Achieved", "Dropped"];
-const sortOptions = ["Worst first", "Nearest deadline"].map((value) => ({
-  value,
-  label: value,
-}));
+const presets = ["Waiting on people", "Mine", "Repeating", "Finished"] as const;
+const states = ["Active", "Achieved", "Dropped"] as const;
+const sortValues = ["Worst first", "Nearest deadline"] as const;
+const groupKeys = {
+  "Waiting on people": "web.goalPages.words.groupWaitingOnPeople",
+  "Off track": "web.goalPages.words.healthOffTrack",
+  "At risk": "web.goalPages.words.healthAtRisk",
+  "Update missing": "web.goalPages.words.healthUpdateMissing",
+  "On track": "web.goalPages.words.healthOnTrack",
+  Finished: "web.goalPages.words.groupFinished",
+} as const;
+const presetKeys = {
+  "Waiting on people": "web.goalPages.words.groupWaitingOnPeople",
+  Mine: "web.goalPages.words.presetMine",
+  Repeating: "web.goalPages.words.presetRepeating",
+  Finished: "web.goalPages.words.groupFinished",
+} as const;
+const stateKeys = {
+  Active: "web.goalPages.words.stateActive",
+  Achieved: "web.goalPages.words.healthAchieved",
+  Dropped: "web.goalPages.words.healthDropped",
+  Proposed: "web.goalPages.words.healthProposed",
+} as const;
+const sortKeys = {
+  "Worst first": "web.goalPages.words.sortWorstFirst",
+  "Nearest deadline": "web.goalPages.words.sortNearestDeadline",
+} as const;
 const pageSize = 20;
 
 function GoalListFold({
@@ -218,6 +242,7 @@ function RequestDecision({
   onDecide: (verb: string, reason?: string) => void;
   navigation: GoalsListViewProps["navigation"];
 }) {
+  const t = useTranslations();
   const [writing, setWriting] = useState(false);
   const [reason, setReason] = useState("");
   const formId = useId();
@@ -229,7 +254,6 @@ function RequestDecision({
     decided.current = true;
     onDecide(verb, reason);
   }
-  const confirm = request.kind === "confirm";
   const offer = request.kind === "offer";
   const size = phone ? "touch" : "lg";
   return (
@@ -248,14 +272,8 @@ function RequestDecision({
                 requestAnimationFrame(() => decline.current?.focus());
               }}
             />
-            <Button
-              size={size}
-              variant="primary"
-              disabled={confirm && !reason.trim()}
-              type="submit"
-              form={formId}
-            >
-              {confirm ? "Keep goal open" : "Decline proposal"}
+            <Button size={size} variant="primary" type="submit" form={formId}>
+              {t("web.goalPages.list.declineProposal")}
             </Button>
           </>
         ) : (
@@ -268,16 +286,20 @@ function RequestDecision({
                 else setWriting(true);
               }}
             >
-              {offer ? "Decline" : confirm ? "Not yet…" : "Decline…"}
+              {offer
+                ? t("web.goalPages.list.declinePlain")
+                : t("web.goalPages.payment.decline")}
             </Button>
             <Button
               size={size}
               variant="primary"
               onClick={() => {
-                decide(offer ? "Accepted" : confirm ? "Confirmed" : "Approved");
+                decide(offer ? "Accepted" : "Approved");
               }}
             >
-              {offer ? "Accept" : confirm ? "Confirm achieved" : "Approve"}
+              {offer
+                ? t("web.goalPages.list.accept")
+                : t("web.goalPages.list.approve")}
             </Button>
           </>
         )
@@ -285,7 +307,11 @@ function RequestDecision({
     >
       <div className={css.requestFacts}>
         {byline}
-        <p>{keepTogether(`Waiting on you · ${request.age}`)}</p>
+        <p>
+          {keepTogether(
+            t("web.goalPages.list.waitingOnYouAge", { age: request.age }),
+          )}
+        </p>
         {proposal ? (
           <SelectedReview
             request={proposal}
@@ -295,21 +321,12 @@ function RequestDecision({
         ) : (
           request.terms && <p>{keepTogether(request.terms)}</p>
         )}
-        {confirm && (
-          <p>
-            {keepTogether(
-              `All ${String(goal.checks.length)} checks pass · confirming closes the goal.`,
-            )}
-          </p>
-        )}
         {writing && (
           <form
             id={formId}
             onSubmit={(event) => {
               event.preventDefault();
-              const text = reason.trim();
-              if (!confirm || text)
-                decide(confirm ? "Not yet" : "Declined", text);
+              decide("Declined", reason.trim());
             }}
             onKeyDown={(event) => {
               if (event.defaultPrevented || event.nativeEvent.isComposing)
@@ -328,15 +345,10 @@ function RequestDecision({
             }}
           >
             <ReasonField
-              label={confirm ? "What remains?" : "Why decline?"}
-              variant={confirm ? "required" : "optional"}
+              label={t("web.goalPages.payment.whyDecline")}
+              variant="optional"
               options={[]}
               size={phone ? "phone" : "default"}
-              hint={
-                confirm
-                  ? `${request.asker} gets your words at its next call.`
-                  : undefined
-              }
               value={{ selectedId: null, text: reason }}
               onValueChange={({ text }) => {
                 setReason(text);
@@ -350,6 +362,7 @@ function RequestDecision({
 }
 
 export function GoalsListView(props: GoalsListViewProps) {
+  const t = useTranslations();
   const frameBase = useContext(FrameWebBase);
   const base = props.webBase ?? frameBase;
   const { spaceId } = props;
@@ -359,7 +372,7 @@ export function GoalsListView(props: GoalsListViewProps) {
       <AddressStateView
         state="no-access"
         phone={props.phone}
-        backLabel="Back to Spaces"
+        backLabel={t("web.goalPages.systemState.backToSpaces")}
         onBack={back}
       />
     );
@@ -413,6 +426,8 @@ function ScopedGoalsList({
   onRetry,
   onBack,
 }: GoalsListViewProps) {
+  const t = useTranslations();
+  const format = useFormats();
   const [localFolded, setFoldedOpen] = useState(false);
   const foldedOpen = finishedOpen ?? localFolded;
   const [openedCheck, setOpenedCheck] = useState<{
@@ -430,7 +445,7 @@ function ScopedGoalsList({
       <AddressStateView
         state={state}
         phone={phone}
-        backLabel="Back to Spaces"
+        backLabel={t("web.goalPages.systemState.backToSpaces")}
         onBack={onBack}
       />
     );
@@ -441,8 +456,12 @@ function ScopedGoalsList({
   if (state === "loading") {
     return (
       <div className={css.page} data-space-phone={phone || undefined}>
-        <Header title="Goals" />
-        <div role="status" aria-busy="true" aria-label="Loading goals">
+        <Header title={t("web.goalPages.list.title")} />
+        <div
+          role="status"
+          aria-busy="true"
+          aria-label={t("web.goalPages.list.loading")}
+        >
           {[1, 2, 3].map((row) => (
             <Skeleton key={row} shape="block" />
           ))}
@@ -454,8 +473,9 @@ function ScopedGoalsList({
   const offline = state === "offline";
   const mayWrite = navigation.permissions?.has("write_content");
   const restriction = offline
-    ? "You’re offline."
-    : (blockedReason ?? (!mayWrite ? "This request is read-only." : undefined));
+    ? t("web.goalPages.list.offline")
+    : (blockedReason ??
+      (!mayWrite ? t("web.goalPages.list.readOnly") : undefined));
   const unavailable = state !== "ready" || restriction !== undefined;
   const scope = { namespace, spaceId, spaceSlug, navigation };
   const allowedGoal = ({ key }: GoalListGoal) =>
@@ -470,7 +490,9 @@ function ScopedGoalsList({
       allowedGoal(goal),
     );
     const request =
-      goal.request?.spaceId === spaceId && goal.request.goalKey === goal.key
+      goal.request?.spaceId === spaceId &&
+      goal.request.goalKey === goal.key &&
+      (!goal.request.goalId || goal.request.goalId === goal.id)
         ? goal.request
         : undefined;
     const proposal = request?.kind === "proposal" || request?.kind === "change";
@@ -585,7 +607,7 @@ function ScopedGoalsList({
     const recordState =
       goal.finished ?? (goal.health === "Proposed" ? "Proposed" : "Active");
     return (
-      (!selections.owner?.length || selections.owner.includes(goal.owner)) &&
+      (!selections.owner?.length || selections.owner.includes(goal.ownerId)) &&
       (!selections.health?.length ||
         (!!goal.health && selections.health.includes(goal.health))) &&
       (!selections.state?.length || selections.state.includes(recordState)) &&
@@ -599,7 +621,7 @@ function ScopedGoalsList({
     .filter((goal) => matches(goal, filters))
     .sort((first, second) => {
       if (first.finished && second.finished)
-        return (second.finishedOn ?? "").localeCompare(first.finishedOn ?? "");
+        return format.compare(second.finishedOn ?? "", first.finishedOn ?? "");
       if (first.finished || second.finished) return first.finished ? 1 : -1;
       if (
         sort === "Nearest deadline" &&
@@ -608,30 +630,58 @@ function ScopedGoalsList({
         return dateOrder(first.due) - dateOrder(second.due);
       return goalRank(first) - goalRank(second);
     });
-  function filterField(id: string, label: string, values: readonly string[]) {
+  function filterField<T extends string>(
+    id: string,
+    label: string,
+    values: readonly T[],
+    labelOf?: (value: T) => string,
+  ) {
     return {
       id,
       label,
       options: values.map((value) => ({
         value,
+        label: labelOf?.(value),
         count: eligible.filter((goal) => matches(goal, { [id]: [value] }))
           .length,
       })),
     };
   }
+  const sortOptions = sortValues.map((value) => ({
+    value,
+    label: t(sortKeys[value]),
+  }));
+  const ownerById = new Map(
+    eligible.map(({ ownerId, owner }) => [ownerId, owner]),
+  );
   const filterFields = [
-    filterField("view", "View", presets),
-    filterField("state", "State", [...states, "Proposed"]),
-    filterField("health", "Health", goalHealthOrder),
-    filterField("owner", "Owner", [
-      ...new Set(eligible.map(({ owner }) => owner)),
-    ]),
+    filterField("view", t("web.goalPages.list.fieldView"), presets, (value) =>
+      t(presetKeys[value]),
+    ),
+    filterField(
+      "state",
+      t("web.goalPages.list.fieldState"),
+      [...states, "Proposed"] as const,
+      (value) => t(stateKeys[value]),
+    ),
+    filterField(
+      "health",
+      t("web.goalPages.list.fieldHealth"),
+      goalHealthOrder,
+      (value) => healthLabel(t, value),
+    ),
+    filterField(
+      "owner",
+      t("web.goalPages.list.fieldOwner"),
+      [...ownerById.keys()],
+      (id) => ownerById.get(id) ?? id,
+    ),
   ];
   const toolbar = goals.length > 0 && (
     <ListToolbar
       phone={phone}
       compactFilters
-      label="Search goals"
+      label={t("web.goalPages.list.searchGoals")}
       query={query}
       onQueryChange={(query) => {
         onAddress({ ...address, query, page: 0 });
@@ -673,7 +723,7 @@ function ScopedGoalsList({
         reason={keepTogether(goal.reason)}
         wrapReason
         leading={<Face name={goal.owner} />}
-        status={status}
+        status={status ? healthLabel(t, status) : undefined}
         tone={healthTone(status)}
         figure={<ChecksFigure checks={goal.checks} />}
         selected={selected?.key === goal.key}
@@ -701,18 +751,24 @@ function ScopedGoalsList({
       <>
         {items.slice(start, start + pageSize).map(row)}
         {items.length > pageSize && (
-          <nav className={css.pagination} aria-label="Goals pages">
+          <nav
+            className={css.pagination}
+            aria-label={t("web.goalPages.list.pagesLabel")}
+          >
             <Button
               disabled={!start}
               onClick={() => {
                 onAddress({ ...address, page: page - 1 });
               }}
             >
-              Previous
+              {t("web.goalPages.list.previous")}
             </Button>
             <span role="status">
-              {start + 1}–{Math.min(start + pageSize, items.length)} of{" "}
-              {items.length}
+              {t("web.goalPages.list.pageRange", {
+                start: start + 1,
+                end: Math.min(start + pageSize, items.length),
+                total: items.length,
+              })}
             </span>
             <Button
               disabled={start + pageSize >= items.length}
@@ -720,7 +776,7 @@ function ScopedGoalsList({
                 onAddress({ ...address, page: page + 1 });
               }}
             >
-              Next
+              {t("web.goalPages.list.next")}
             </Button>
           </nav>
         )}
@@ -738,26 +794,26 @@ function ScopedGoalsList({
         onDialog({ kind: "create" });
       }}
     >
-      New goal
+      {t("web.goalPages.list.newGoal")}
     </Button>
   );
   const listBody = (
     <div ref={orderList} className={css.list}>
       {state === "error" ? (
         <PageListState
-          title="Couldn’t load goals"
-          line="Try again in a moment."
-          action={{ label: "Try again", onClick: onRetry }}
+          title={t("web.goalPages.list.loadErrorTitle")}
+          line={t("web.goalPages.list.loadErrorLine")}
+          action={{ label: t("web.goalPages.list.tryAgain"), onClick: onRetry }}
           pose="error"
         />
       ) : !goals.length ? (
         <PageListState
-          title="No goals yet"
-          line="Goals that space members set will appear here."
+          title={t("web.goalPages.list.emptyTitle")}
+          line={t("web.goalPages.list.emptyLine")}
           action={
             showCreate
               ? {
-                  label: "New goal",
+                  label: t("web.goalPages.list.newGoal"),
                   onClick: () => {
                     onDialog({ kind: "create" });
                   },
@@ -767,7 +823,7 @@ function ScopedGoalsList({
         />
       ) : !ordered.length ? (
         <NoListMatches
-          message="No match"
+          message={t("web.goalPages.list.noMatch")}
           onClear={() => {
             onAddress({ query: "", filters: {}, sort, page: 0 });
           }}
@@ -781,7 +837,10 @@ function ScopedGoalsList({
             return (
               <GoalListFold
                 key={group}
-                label={`${String(rows.length)} finished · ${checkTally(checks)} checks`}
+                label={t("web.goalPages.list.finishedFold", {
+                  count: rows.length,
+                  ...checkTally(checks),
+                })}
                 goals={rows}
                 open={foldedOpen}
                 onToggle={setFoldedOpen}
@@ -806,16 +865,16 @@ function ScopedGoalsList({
             }
             const count = otherProposals.length;
             return (
-              <Group key={group} title={group} count={rows.length}>
+              <Group
+                key={group}
+                title={t(groupKeys[group])}
+                count={rows.length}
+              >
                 {visible.map(row)}
                 {count > 0 && (
                   <GoalListFold
                     goals={otherProposals}
-                    label={
-                      count === 1
-                        ? "1 proposed goal waiting for its owner"
-                        : `${String(count)} proposed goals waiting for their owners`
-                    }
+                    label={t("web.goalPages.list.proposedWaiting", { count })}
                   >
                     {otherProposals.map(row)}
                   </GoalListFold>
@@ -824,7 +883,7 @@ function ScopedGoalsList({
             );
           }
           return (
-            <Group key={group} title={group} count={rows.length}>
+            <Group key={group} title={t(groupKeys[group])} count={rows.length}>
               {group === "On track" ? pageRows(rows) : rows.map(row)}
             </Group>
           );
@@ -844,22 +903,33 @@ function ScopedGoalsList({
       {listBody}
     </NamedOrderMotion>
   );
+  const requester = request?.askerId
+    ? requesters?.[request.askerId]
+    : undefined;
   const byline =
     request &&
     (request.kind === "offer" ||
     (request.kind === "confirm" && !selected?.agent) ? (
       <span className={css.person}>
         <Face name={request.asker} />
-        <span>{request.asker} asks</span>
+        <span>
+          {t.rich("web.goalPages.waiting.asks", {
+            who: () => <bdi>{request.asker}</bdi>,
+          })}
+        </span>
       </span>
     ) : (
       <Agent
         name={request.asker}
-        harness={requesters?.[request.asker]?.harness}
-        tint={requesters?.[request.asker]?.tint}
+        harness={requester?.harness}
+        tint={requester?.tint}
         small
         label
-        suffix="asks"
+        labelContent={t.rich("web.goalPages.waiting.asks", {
+          who: () => (
+            <AgentName name={request.asker} harness={requester?.harness} />
+          ),
+        })}
       />
     ));
   const mayDecide =
@@ -874,16 +944,18 @@ function ScopedGoalsList({
     request && mayDecide
       ? {
           id: request.id,
-          heading: "Waiting on you",
+          heading: t("web.goalPages.waiting.heading"),
           lead: byline,
           title: request.question,
           short: request.question,
-          detail: keepTogether(`Asked ${request.age} ago`),
-          openLabel: "Review",
+          detail: keepTogether(
+            t("web.goalPages.record.askedAgo", { age: request.age }),
+          ),
+          openLabel: t("web.goalPages.waiting.review"),
           openDirect: openRequest,
           actions: (
             <Button size={size} variant="primary" onClick={openRequest}>
-              Review
+              {t("web.goalPages.waiting.review")}
             </Button>
           ),
         }
@@ -896,7 +968,7 @@ function ScopedGoalsList({
         onOpenGoal(selected);
       }}
     >
-      Open the goal
+      {t("web.goalPages.list.openGoal")}
     </Button>
   );
   const copyPrompt = selected?.prompt && (
@@ -907,7 +979,7 @@ function ScopedGoalsList({
       variant="primary"
       hideIcon
       disabled={unavailable}
-      fallbackLabel="Goal prompt to copy by hand"
+      fallbackLabel={t("web.goalPages.list.goalPromptManual")}
     />
   );
   const footer = phone ? (
@@ -918,11 +990,11 @@ function ScopedGoalsList({
             {byline}
             <div>
               <strong>{waiting.short}</strong>
-              <small>Waiting on you</small>
+              <small>{t("web.goalPages.waiting.heading")}</small>
             </div>
           </div>
           <Button variant="primary" size="touch" onClick={openRequest}>
-            Review
+            {t("web.goalPages.waiting.review")}
           </Button>
         </>
       )}
@@ -936,7 +1008,7 @@ function ScopedGoalsList({
             if (canCheckId(checkId)) onDialog({ kind: "check", id: checkId });
           }}
         >
-          Check this
+          {t("web.goalPages.list.checkThis")}
         </Button>
       )}
     </div>
@@ -957,7 +1029,7 @@ function ScopedGoalsList({
         <div className={css.readOnlyBanner}>{readOnlyNotice}</div>
       )}
       <Header
-        title="Goals"
+        title={t("web.goalPages.list.title")}
         reflowTitle
         actions={
           (timelineAvailable || desktopCreate) && (
@@ -965,7 +1037,7 @@ function ScopedGoalsList({
               {timelineAvailable && (
                 <SegmentedControl
                   size="page-action"
-                  aria-label="Goal view"
+                  aria-label={t("web.goalPages.list.goalView")}
                   value={timeline ? "timeline" : "list"}
                   onValueChange={(value) => {
                     onAddress({
@@ -975,9 +1047,11 @@ function ScopedGoalsList({
                     });
                   }}
                 >
-                  <SegmentedControlItem value="list">List</SegmentedControlItem>
+                  <SegmentedControlItem value="list">
+                    {t("web.goalPages.list.viewList")}
+                  </SegmentedControlItem>
                   <SegmentedControlItem value="timeline">
-                    Timeline
+                    {t("web.goalPages.list.viewTimeline")}
                   </SegmentedControlItem>
                 </SegmentedControl>
               )}
@@ -1027,6 +1101,7 @@ function ScopedGoalsList({
                   goal={selected}
                   phone={phone}
                   reader={reader}
+                  readerId={readerId}
                   waiting={waiting}
                   unavailable={restriction}
                   offline={offline}

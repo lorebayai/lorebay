@@ -288,6 +288,7 @@ async fn host_route_colliding_with_an_oss_route_fails_startup_with_its_path() {
     assert_collision(&fixture, route("/oauth"), Some("/oauth/")).await;
     assert_collision(&fixture, route("/v1"), Some("/v1/")).await;
     assert_collision(&fixture, route("/v1/me/device-requests"), None).await;
+    assert_collision(&fixture, route("/v1/server/accounts"), None).await;
     assert_collision(&fixture, route("/sign-in/code"), None).await;
     assert_collision(&fixture, route("/oauth/authorize"), None).await;
     for listener in [Listener::Public, Listener::Internal] {

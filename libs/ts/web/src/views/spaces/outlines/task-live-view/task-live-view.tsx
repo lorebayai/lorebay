@@ -594,8 +594,8 @@ export function TaskLiveView(props: TaskLiveViewProps) {
       },
     );
   const proposalHref =
-    knowledgeHref(reviewedProposal?.entry.short_link) ??
-    knowledgeHref(candidate?.targetHref);
+    knowledgeHref(candidate?.targetHref) ??
+    knowledgeHref(reviewedProposal?.entry.short_link);
   const proposal =
     candidate?.spaceId === spaceId &&
     candidate.taskId === taskId &&

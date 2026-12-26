@@ -259,6 +259,7 @@ const row = ref.extend({
       task_id: z.string(),
       key: z.string(),
       state: z.string().optional(),
+      title: z.string().optional(),
     })
     .nullable(),
   asked_at: time,
@@ -453,7 +454,12 @@ const details = z.object({ deciders: z.array(named).optional() });
 export const getInboxRequest = {
   ...listRequests,
   path: "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}",
-  input: z.object({ namespace: z.string(), space: z.string(), request: id }),
+  input: z.object({
+    namespace: z.string(),
+    space: z.string(),
+    request: id,
+    inbox: z.literal(true).optional(),
+  }),
   answer: z.intersection(detailRow, details),
   surface: "inbox",
 } as const;
@@ -614,6 +620,7 @@ export const requestDetail = z.object({
       task_id: z.string(),
       key: z.string(),
       state: z.string().optional(),
+      title: z.string().optional(),
     })
     .nullable(),
   cause: z.string().nullable(),

@@ -10,6 +10,7 @@ export type QuestionBinding = {
   spaceId: string;
   recordId: string;
   requestId: string;
+  requestRecordId?: string;
   version: number;
   wording: string;
   options?: readonly Option[];
@@ -23,6 +24,7 @@ export function questionBinding(
   recordId: string,
   request: {
     id: string;
+    recordId?: string;
     version?: number;
     wording: string;
     options?: readonly Option[];
@@ -35,6 +37,7 @@ export function questionBinding(
     spaceId,
     recordId,
     requestId: id,
+    requestRecordId: request.recordId,
     version,
     wording,
     options,
@@ -46,7 +49,7 @@ export function questionBindingKey(subject: QuestionBinding) {
     subject.namespace,
     subject.spaceId,
     subject.recordId,
-    subject.requestId,
+    subject.requestRecordId ?? subject.requestId,
     subject.version,
     subject.wording,
     subject.options &&
@@ -199,6 +202,9 @@ export interface RequestPager {
 }
 
 export interface Ask {
+  recordId?: string;
+  askerId?: string;
+  answererId?: string;
   taskId: string;
   spaceId: string;
   id: string;

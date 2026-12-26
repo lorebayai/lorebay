@@ -27,6 +27,7 @@ export function NamespaceMenuStory({
       <MenuTrigger
         aria-label={`${initial} ${name} menu`}
         className={styles.namespaceTrigger}
+        data-namespace-menu-trigger=""
         data-phone={phone || undefined}
       >
         <Tile

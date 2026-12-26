@@ -195,6 +195,20 @@ where
         .layer(idempotency_layer())
 }
 
+/// The server's account operations, which a Host gates by `server_settings`.
+pub fn server_account_routes<S>() -> Router<S>
+where
+    AuthState: FromRef<S>,
+    S: Clone + Send + Sync + 'static,
+{
+    Router::new()
+        .route(
+            "/server/accounts/{account}/setup-links",
+            post(server_accounts::create_setup_link),
+        )
+        .layer(idempotency_layer())
+}
+
 /// The internal consent POST, for Hosts sharing its path with connection reads.
 pub fn consent_decision_route<S>() -> MethodRouter<S>
 where
@@ -254,6 +268,7 @@ mod device_sign_in;
 mod openapi;
 mod people;
 mod person_sign_in;
+mod server_accounts;
 pub(crate) mod sessions;
 mod setup_links;
 mod sign_in_attempts;
