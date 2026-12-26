@@ -87,6 +87,10 @@ pub(crate) enum ToolName {
 }
 
 impl ToolName {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "Keep the exhaustive tool wire-name table together."
+    )]
     fn as_str(self) -> &'static str {
         match self {
             Self::AcceptTask => "accept_task",

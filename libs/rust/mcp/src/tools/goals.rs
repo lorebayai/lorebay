@@ -1,3 +1,5 @@
+use std::mem::take;
+
 use lorebay_core::{
     CallTarget, Caller, ConfirmGoalOutcome, DecisionInput, Goal, GoalConfirm, GoalError,
     GoalNotYetAnswer, GoalQuery, LibraryState, NewFinding, NewPlanItem, NewPlanMilestone,
@@ -444,7 +446,7 @@ pub(super) async fn propose(
         check.decider = check.decider.take().map(id_only);
     }
     for gate in &mut input.gates {
-        gate.person = id_only(std::mem::take(&mut gate.person));
+        gate.person = id_only(take(&mut gate.person));
     }
     let call = args.write_call(
         caller,
