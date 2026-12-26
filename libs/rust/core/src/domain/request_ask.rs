@@ -1351,6 +1351,7 @@ fn new_request(
     now: DateTime<Utc>,
 ) -> Result<space_person_request::Model, PersonRequestError> {
     Ok(space_person_request::Model {
+        text_folded: String::new(),
         id: Uuid::now_v7(),
         tenant_id: require_stored_id(&caller.tenant_id)?,
         space_id,

@@ -26,7 +26,6 @@ import {
 import { Icon } from "@lorebay/ui/icon";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { Input } from "@lorebay/ui/input";
-import { Meter, MeterIndicator, MeterTrack } from "@lorebay/ui/meter";
 import { Notice } from "@lorebay/ui/notice";
 import { RadioGroup, RadioOption } from "@lorebay/ui/radio-group";
 import {
@@ -40,7 +39,6 @@ import {
 import { SettingsLayout, SettingsPhoneRow } from "@lorebay/ui/settings-layout";
 import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
 import { SettingsRow } from "@lorebay/ui/settings-row";
-import { Spinner } from "@lorebay/ui/spinner";
 import { Tray, TrayHeader } from "@lorebay/ui/tray";
 import { VendorMark } from "@lorebay/ui/vendor-mark";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
@@ -58,9 +56,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import {
-  Children,
   Fragment,
-  isValidElement,
   useContext,
   useId,
   useLayoutEffect,
@@ -69,6 +65,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { ExportRowFrame } from "../../../export/export-row";
 import { filled } from "../../../../slots";
 import { spaceRoleName } from "../members/members-model";
 import { SpaceNotice, type SpaceNoticeData } from "../space-notice";
@@ -157,42 +154,6 @@ type SpaceSettingsSection = {
   rows: readonly SpaceSetting[];
   reset?: { label: string; onReset?: () => void };
 };
-export function SpaceExportProgress({
-  done,
-  total,
-  label,
-  meterLabel,
-}: {
-  done?: number;
-  total?: number;
-  label: string;
-  meterLabel: string;
-}) {
-  const counted = total !== undefined && total > 0 && done !== undefined;
-  const current = counted ? Math.min(Math.max(done, 0), total) : 0;
-  return (
-    <div className={css.exportProgress}>
-      <span className={css.exportStatus}>
-        {!counted && <Spinner aria-hidden="true" />}
-        <span>{label}</span>
-      </span>
-      {counted && (
-        <Meter
-          value={current}
-          min={0}
-          max={total}
-          presentation="compact"
-          aria-label={meterLabel}
-          className={css.exportMeter}
-        >
-          <MeterTrack>
-            <MeterIndicator />
-          </MeterTrack>
-        </Meter>
-      )}
-    </div>
-  );
-}
 
 export type SpaceSettingsConfirmation =
   | { kind: "danger"; dialog: ConfirmDialogProps; dialogKey?: number }
@@ -762,15 +723,6 @@ function editorKey(id: string, { field }: NonNullable<SpaceSetting["edit"]>) {
     : viewStateKey(id, field.kind, field.initial, constraints);
 }
 
-function exportActions(action: ReactNode, stacked: boolean): ReactNode {
-  if (!stacked || !isValidElement<{ children?: ReactNode }>(action)) {
-    return action;
-  }
-  const items =
-    action.type === Fragment ? Children.toArray(action.props.children) : [];
-  return items.length === 2 ? [items[1], items[0]] : action;
-}
-
 function Section({
   section,
   edit,
@@ -795,30 +747,6 @@ function Section({
   hideHeading?: boolean;
 }) {
   const t = useTranslations();
-  const hasExportRow = section.rows.some((row) => row.id === "export");
-  const exportRowRef = useRef<HTMLDivElement>(null);
-  const [narrowExport, setNarrowExport] = useState(false);
-  useLayoutEffect(() => {
-    const node = exportRowRef.current;
-    if (
-      !hasExportRow ||
-      !node ||
-      compact ||
-      typeof ResizeObserver === "undefined"
-    ) {
-      return;
-    }
-    const update = () => {
-      setNarrowExport(node.getBoundingClientRect().width <= 440);
-    };
-    update();
-    const observer = new ResizeObserver(update);
-    observer.observe(node);
-    return () => {
-      observer.disconnect();
-    };
-  }, [compact, hasExportRow]);
-  const stackExport = compact || narrowExport;
   const resetAction = editable &&
     section.reset?.onReset &&
     !section.rows.every(atDefault) && (
@@ -841,69 +769,72 @@ function Section({
       <Card size="tight" className={css.rows}>
         {section.rows.map((row) => (
           <Fragment key={row.id}>
-            <SettingsRow
-              ref={
-                row.id === "export"
-                  ? exportRowRef
-                  : row.id === "visibility"
-                    ? visibilityRow
-                    : undefined
-              }
-              tabIndex={row.id === "visibility" ? -1 : undefined}
-              className={row.id === "export" ? css.exportRow : undefined}
-              data-stacked-actions={
-                row.id === "export" && stackExport ? "" : undefined
-              }
-              variant="profile"
-              stackValue={row.id === "export"}
-              label={row.label}
-              value={row.value}
-              hint={
-                edit === row.id && row.edit?.field.hint ? undefined : row.hint
-              }
-              saveState={row.saved ? "saved" : undefined}
-              action={
-                editable &&
-                (row.action || row.edit || (row.reset && !atDefault(row))) ? (
-                  <div className={css.rowActions}>
-                    {row.id === "export"
-                      ? exportActions(row.action, stackExport)
-                      : row.action}
-                    {!row.action && row.edit && edit !== row.id && (
-                      <Button
-                        variant="ghost"
-                        size="page-action"
-                        aria-label={row.edit.label}
-                        disabled={locked}
-                        onClick={() => {
-                          if (!locked) onEdit(row.id);
-                        }}
-                      >
-                        {t("web.spaceManage.spaceSettings.edit")}
-                      </Button>
-                    )}
-                    {!row.action &&
-                      row.edit &&
-                      edit === row.id &&
-                      (!row.reset || atDefault(row)) && (
-                        <span className={css.actionStrut} aria-hidden="true">
-                          {"\u00a0"}
-                        </span>
+            {row.id === "export" ? (
+              <ExportRowFrame
+                row={{
+                  id: "export",
+                  label: typeof row.label === "string" ? row.label : "",
+                  value: row.value,
+                  hint: row.hint,
+                  action: row.action,
+                }}
+                compact={compact}
+                showAction={editable}
+              />
+            ) : (
+              <SettingsRow
+                ref={row.id === "visibility" ? visibilityRow : undefined}
+                tabIndex={row.id === "visibility" ? -1 : undefined}
+                variant="profile"
+                label={row.label}
+                value={row.value}
+                hint={
+                  edit === row.id && row.edit?.field.hint ? undefined : row.hint
+                }
+                saveState={row.saved ? "saved" : undefined}
+                action={
+                  editable &&
+                  (row.action || row.edit || (row.reset && !atDefault(row))) ? (
+                    <div className={css.rowActions}>
+                      {row.action}
+                      {!row.action && row.edit && edit !== row.id && (
+                        <Button
+                          variant="ghost"
+                          size="page-action"
+                          aria-label={row.edit.label}
+                          disabled={locked}
+                          onClick={() => {
+                            if (!locked) onEdit(row.id);
+                          }}
+                        >
+                          {t("web.spaceManage.spaceSettings.edit")}
+                        </Button>
                       )}
-                    {!atDefault(row) && (
-                      <Reset
-                        onReset={row.reset}
-                        disabled={locked || edit === row.id}
-                        label={t("web.spaceManage.spaceSettings.resetLabel", {
-                          label:
-                            typeof row.label === "string" ? row.label : row.id,
-                        })}
-                      />
-                    )}
-                  </div>
-                ) : undefined
-              }
-            />
+                      {!row.action &&
+                        row.edit &&
+                        edit === row.id &&
+                        (!row.reset || atDefault(row)) && (
+                          <span className={css.actionStrut} aria-hidden="true">
+                            {"\u00a0"}
+                          </span>
+                        )}
+                      {!atDefault(row) && (
+                        <Reset
+                          onReset={row.reset}
+                          disabled={locked || edit === row.id}
+                          label={t("web.spaceManage.spaceSettings.resetLabel", {
+                            label:
+                              typeof row.label === "string"
+                                ? row.label
+                                : row.id,
+                          })}
+                        />
+                      )}
+                    </div>
+                  ) : undefined
+                }
+              />
+            )}
             {editable && row.edit && edit === row.id && (
               <Editor
                 key={editorKey(row.id, row.edit)}

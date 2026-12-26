@@ -1,8 +1,8 @@
-use super::request_decide::live_database_now;
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
+use lorebay_messages::{Message, message};
 use lorebay_types::KeysetPosition;
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{DatabaseTransaction, DbErr};
@@ -22,11 +22,13 @@ use super::person_request_list::{
     RequestResolution, RequestWords, project_requests_at,
 };
 use super::reject_nul;
+use super::request_decide::live_database_now;
 use super::space_access::SpaceRole;
 use super::spaces::SpaceVisibility;
 use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use super::task_links::open_blockers;
 use crate::entity::{member, space_person_request, space_task, space_task_blocker};
+use crate::messages;
 use crate::operation::LibrarySettings;
 use crate::repository::{
     MemberRepository, PersonRepository, PersonRequestRepository, SpaceRepository,
@@ -47,8 +49,11 @@ pub enum AgentListError {
     Database(#[from] DbErr),
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
-    #[error("{detail}")]
-    InvalidFilter { field: &'static str, detail: String },
+    #[error("{}", .detail.english())]
+    InvalidFilter {
+        field: &'static str,
+        detail: Message,
+    },
     #[error(transparent)]
     Tenant(#[from] TenantError),
 }
@@ -454,16 +459,13 @@ async fn resolve_sponsor_filter(
     let Some(raw) = sponsor_filter else {
         return Ok(None);
     };
-    reject_nul(raw, || {
-        invalid_filter("sponsor", "Choose a person in this namespace.")
-    })?;
+    reject_nul(raw, unknown_sponsor)?;
     let repo = PersonRepository::builder().connection(tx).build();
     let person = match repo.by_id(tenant_id, raw).await? {
         Some(person) => Some(person),
         None => repo.by_username(tenant_id, raw).await?,
     };
-    let person =
-        person.ok_or_else(|| invalid_filter("sponsor", "Choose a person in this namespace."))?;
+    let person = person.ok_or_else(unknown_sponsor)?;
     Ok(Some(person.id))
 }
 
@@ -477,9 +479,7 @@ async fn resolve_space_filters(
         return Ok(Vec::new());
     }
     for token in tokens {
-        reject_nul(token, || {
-            invalid_filter("space", "Choose a space you belong to.")
-        })?;
+        reject_nul(token, unknown_space)?;
     }
     let mut unique_tokens = tokens.to_vec();
     unique_tokens.sort_unstable();
@@ -503,7 +503,7 @@ async fn resolve_space_filters(
                     .copied()
                     .filter(|id| reader_ids.contains(id))
             })
-            .ok_or_else(|| invalid_filter("space", "Choose a space you belong to."))?;
+            .ok_or_else(unknown_space)?;
         resolved.push(space_id);
     }
     resolved.sort_unstable();
@@ -1009,9 +1009,16 @@ fn map_request_error(error: PersonRequestError) -> AgentListError {
     }
 }
 
-fn invalid_filter(field: &'static str, detail: &str) -> AgentListError {
-    AgentListError::InvalidFilter {
-        field,
-        detail: detail.to_owned(),
-    }
+fn invalid_filter(field: &'static str, detail: Message) -> AgentListError {
+    AgentListError::InvalidFilter { field, detail }
+}
+
+fn unknown_sponsor() -> AgentListError {
+    let detail = message!(messages, "core-validation-failed-agent-filter-sponsor");
+    invalid_filter("sponsor", detail)
+}
+
+fn unknown_space() -> AgentListError {
+    let detail = message!(messages, "core-validation-failed-agent-filter-space");
+    invalid_filter("space", detail)
 }

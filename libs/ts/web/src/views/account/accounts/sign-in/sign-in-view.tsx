@@ -2,6 +2,7 @@
 
 import { Button } from "@lorebay/ui/button";
 import { Seal } from "@lorebay/ui/seal";
+import type { Translate } from "@lorebay/ui/messages";
 import { useTranslations } from "#translator";
 import { useId, useState, type ReactNode } from "react";
 import {
@@ -23,7 +24,7 @@ import {
   type ProviderRefusal,
 } from "../sign-up/account-parts";
 import parts from "../sign-up/account-parts.module.css";
-import { retryMessage } from "../sign-up/account-validation";
+import { validation } from "../sign-up/account-validation";
 import type { AccountEntry } from "../sign-up/entry-context";
 
 export type SignInDraft = {
@@ -38,6 +39,53 @@ export type SignInRefusal =
   | { kind: "ended" }
   | { kind: "locked"; retryTime: string };
 
+function SignInNoticeText({
+  refusal,
+  onResend,
+  resendFailed,
+  resendForm,
+  resendSentence,
+}: {
+  refusal: Exclude<SignInRefusal, ProviderRefusal>;
+  onResend?: () => void;
+  resendFailed?: boolean;
+  resendForm?: string;
+  resendSentence?: string;
+}) {
+  const t = useTranslations();
+  switch (refusal.kind) {
+    case "ended":
+      return t("web.account.signIn.ended");
+    case "wrong-credentials":
+      return t(
+        refusal.login?.includes("@")
+          ? "web.account.signIn.wrongCredentialsEmail"
+          : "web.account.signIn.wrongCredentialsUsername",
+      );
+    case "unconfirmed-email":
+      return (
+        <>
+          {t("web.account.signIn.unconfirmedEmail")}{" "}
+          {(onResend || resendForm) && (
+            <NoticeLink onClick={onResend} form={resendForm}>
+              {t("web.account.signIn.sendItAgain")}
+            </NoticeLink>
+          )}
+          {resendFailed && (
+            <>
+              {" "}
+              <span>{resendSentence ?? t(validation.retry)}</span>
+            </>
+          )}
+        </>
+      );
+    case "locked":
+      return t("web.account.signIn.locked", {
+        retryTime: refusal.retryTime,
+      });
+  }
+}
+
 export function signInNotice(
   refusal: SignInRefusal,
   onResend?: () => void,
@@ -49,36 +97,27 @@ export function signInNotice(
     case "ended":
       return {
         tone: "info",
-        message: "This browser's sign-in ended. Sign in again.",
+        message: <SignInNoticeText refusal={refusal} />,
       };
-    case "wrong-credentials": {
-      const identifier = refusal.login?.includes("@") ? "email" : "username";
-      return { message: `That ${identifier} and password don't match.` };
-    }
+    case "wrong-credentials":
+      return { message: <SignInNoticeText refusal={refusal} /> };
     case "unconfirmed-email":
       return {
         tone: "warning",
         message: (
-          <>
-            Confirm your email first.{" "}
-            {(onResend || resendForm) && (
-              <NoticeLink onClick={onResend} form={resendForm}>
-                Send it again
-              </NoticeLink>
-            )}
-            {resendFailed && (
-              <>
-                {" "}
-                <span>{resendSentence ?? retryMessage}</span>
-              </>
-            )}
-          </>
+          <SignInNoticeText
+            refusal={refusal}
+            onResend={onResend}
+            resendFailed={resendFailed}
+            resendForm={resendForm}
+            resendSentence={resendSentence}
+          />
         ),
       };
     case "locked":
       return {
         tone: "warning",
-        message: `Too many tries. Try again at ${refusal.retryTime}.`,
+        message: <SignInNoticeText refusal={refusal} />,
       };
     default:
       return providerRefusalNotice(refusal);
@@ -101,6 +140,7 @@ export type SignInViewProps = {
   refused?: object;
   initialDraft?: Partial<SignInDraft>;
   errors?: Partial<SignInDraft>;
+  focusKey?: unknown;
   refusal?: SignInRefusal;
   offline?: boolean;
   busy?: AccountBusy;
@@ -125,16 +165,20 @@ export type SignInViewProps = {
 };
 
 function signInTitle(
+  t: Translate,
   entry: AccountEntry | undefined,
   forExport: SignInViewProps["forExport"],
   fresh: boolean | undefined,
   ended: boolean,
 ): string {
-  if (forExport === "again") return "Sign in again to export";
-  if (forExport === "download") return "Sign in to download this export";
-  if (fresh) return "Sign in again to do this.";
-  if (ended) return "Sign in to Lorebay";
-  return entry?.returnTo ? "Sign in to open this link" : "Sign in to Lorebay";
+  if (forExport === "again") return t("web.account.signIn.titleExportAgain");
+  if (forExport === "download")
+    return t("web.account.signIn.titleExportDownload");
+  if (fresh) return t("web.account.signIn.titleFresh");
+  if (ended) return t("web.account.signIn.titleDefault", { brand: t("brand") });
+  return entry?.returnTo
+    ? t("web.account.signIn.titleReturnTo")
+    : t("web.account.signIn.titleDefault", { brand: t("brand") });
 }
 
 export function SignInView({
@@ -148,6 +192,7 @@ export function SignInView({
   refused,
   initialDraft,
   errors,
+  focusKey,
   refusal,
   offline,
   busy,
@@ -169,6 +214,7 @@ export function SignInView({
   providerForm,
   challengeField,
 }: SignInViewProps) {
+  const t = useTranslations();
   const id = useId();
   const [login, setLogin] = useState(initialDraft?.login ?? entry?.email ?? "");
   const [password, setPassword] = useRefusablePassword(
@@ -206,7 +252,7 @@ export function SignInView({
       }
       disabled={busy !== undefined}
     >
-      Forgot your password?
+      {t("web.account.signIn.forgotPassword")}
     </AccountLink>
   );
   const emailLink = (
@@ -217,17 +263,18 @@ export function SignInView({
       name={controls ? "intent" : undefined}
       value={controls ? "email_link" : undefined}
       loading={busy === "email-link"}
-      loadingLabel="Sending the link…"
+      loadingLabel={t("web.account.signIn.sendingLink")}
       disabled={cannotSubmit || (!controls && !onEmailLink)}
       onClick={controls ? undefined : () => onEmailLink?.(login, currentEntry)}
     >
-      Email me a sign-in link
+      {t("web.account.signIn.emailLink")}
     </Button>
   );
 
   return (
     <AccountAuthPanel
       title={signInTitle(
+        t,
         entry,
         forExport,
         fresh,
@@ -238,15 +285,24 @@ export function SignInView({
         !offline && (refusal?.kind === "allowlist" || refusal?.kind === "ended")
       }
       errors={errors}
+      focusKey={focusKey}
       offline={offline}
       busy={busy}
       challenge={challenge}
-      submitLabel={methods.password ? "Sign in" : "Email me a sign-in link"}
+      submitLabel={
+        methods.password
+          ? t("web.account.signIn.submit")
+          : t("web.account.signIn.emailLink")
+      }
       submitIntent={methods.password ? "submit" : "email-link"}
       submitDisabled={!controls && !methods.password && !onEmailLink}
       controls={controls}
       formId={id}
-      loadingLabel={methods.password ? "Signing in…" : "Sending the link…"}
+      loadingLabel={
+        methods.password
+          ? t("web.account.signIn.loading")
+          : t("web.account.signIn.sendingLink")
+      }
       onSubmit={
         showForm
           ? () => {
@@ -282,16 +338,17 @@ export function SignInView({
               loading={busy === "passkey"}
               onClick={() => onPasskey?.(currentEntry)}
             >
-              Sign in with a passkey
+              {t("web.account.signIn.passkey")}
             </Button>
           )}
           {!methods.password && recovery}
         </>
       }
       footer={
-        (signUpHref || onSignUp) && (
-          <>
-            New to Lorebay?{" "}
+        (signUpHref || onSignUp) &&
+        t.rich("web.account.signIn.newToBrand", {
+          brand: t("brand"),
+          link: (children) => (
             <AccountLink
               href={signUpHref}
               onClick={
@@ -302,14 +359,18 @@ export function SignInView({
               }
               disabled={busy !== undefined}
             >
-              Sign up
+              {children}
             </AccountLink>
-          </>
-        )
+          ),
+        })
       }
     >
       <AccountTextField
-        label={takesUsername ? "Username or email" : "Email"}
+        label={
+          takesUsername
+            ? t("web.account.signIn.loginLabel")
+            : t("web.account.signIn.emailLabel")
+        }
         name="login"
         type={takesUsername ? "text" : "email"}
         autoComplete="username"
@@ -320,7 +381,7 @@ export function SignInView({
       />
       {methods.password && (
         <AccountPasswordField
-          label="Password"
+          label={t("web.account.signIn.passwordLabel")}
           autoComplete="current-password"
           value={password}
           onChange={setPassword}

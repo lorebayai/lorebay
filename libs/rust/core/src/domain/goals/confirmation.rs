@@ -557,6 +557,7 @@ async fn new_request(
     let values = values(checks);
     let now = stored_time(write.now_millis()?)?;
     Ok(space_person_request::Model {
+        text_folded: String::new(),
         id: primary_key(),
         tenant_id: goal.tenant_id,
         space_id: Some(goal.space_id),

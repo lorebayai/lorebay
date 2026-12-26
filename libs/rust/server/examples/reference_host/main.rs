@@ -22,11 +22,11 @@ mod policy;
 mod routes;
 mod words;
 
+const CONFIG_ENV_PREFIX: &str = "LOREBAY_REF";
 const CATALOGS: HostCatalogs = HostCatalogs {
     locales: &["en"],
     catalogs: &[&kinds::messages::MESSAGES],
 };
-const CONFIG_ENV_PREFIX: &str = "LOREBAY_REF";
 
 #[derive(Clone, Debug, Parser, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]

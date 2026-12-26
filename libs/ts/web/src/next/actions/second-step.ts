@@ -9,6 +9,7 @@ import { WebApiError } from "../../server/caller";
 import { readDiscovery } from "../../server/discovery";
 import { clearFreshChallenge } from "../../server/fresh-challenge";
 import { requireViewer } from "../../server/session";
+import { validation } from "../../views/account/accounts/sign-up/account-validation";
 import { entryAddress } from "../auth/account-entry";
 import {
   authAccess,
@@ -68,7 +69,11 @@ export async function secondStepAction(
   if (formText(form, "intent") === "verify") {
     const input = verification.safeParse(formFields(form, ["code", "method"]));
     if (!input.success)
-      return { ok: false, code: "validation.failed", detail: "Enter a code." };
+      return {
+        ok: false,
+        code: "validation.failed",
+        messageKey: validation.codeMissing,
+      };
     return localAuthAction(
       () =>
         host.auth.verifySecondStep({
@@ -85,7 +90,7 @@ export async function secondStepAction(
     return {
       ok: false,
       code: "validation.failed",
-      detail: "Enter a code.",
+      messageKey: validation.codeMissing,
       setup,
     };
 
