@@ -65,6 +65,7 @@ export type RuleStepUpActionOutcome =
   | { kind: "other_account" }
   | { kind: "not_recorded" }
   | { kind: "unknown_outcome" }
+  | { kind: "refused_refresh_failed"; detail?: string }
   | {
       kind: "refused";
       code: string;
@@ -95,21 +96,7 @@ async function runStepUpAction(
     if (expectedViewerId && viewer.userId !== expectedViewerId) {
       return { kind: "other_account" };
     }
-    try {
-      const surfaces = await readReleasedSurfaces();
-      if (
-        !isReleased("step_up", surfaces) ||
-        !isReleased("short_links", surfaces)
-      ) {
-        throw new WebApiError(403, "server.feature_unsupported", "problem");
-      }
-      return await run(viewer.userId);
-    } catch (error) {
-      if (error instanceof WebApiError && error.kind === "unreachable") {
-        return { kind: "unknown_outcome" };
-      }
-      throw error;
-    }
+    return run(viewer.userId);
   }, unavailable);
   if (result.ok) return result;
   return {
@@ -137,16 +124,34 @@ async function rereadAfterChange(
   }
 }
 
+async function requireStepUpSurfaces() {
+  const surfaces = await readReleasedSurfaces();
+  if (
+    !isReleased("step_up", surfaces) ||
+    !isReleased("short_links", surfaces)
+  ) {
+    throw new WebApiError(403, "server.feature_unsupported", "problem");
+  }
+}
+
 async function changedOutcome(
   token: string,
   shown: readonly string[],
   error: WebApiError,
 ): Promise<RuleStepUpActionOutcome> {
-  const page = await rereadAfterChange(token, shown);
-  if (!page) return { kind: "not_found" };
-  return error.status === 409
-    ? { kind: "changed", page, detail: error.detail }
-    : { kind: "changed", page };
+  try {
+    const page = await rereadAfterChange(token, shown);
+    if (!page) return { kind: "not_found" };
+    return error.status === 409
+      ? { kind: "changed", page, detail: error.detail }
+      : { kind: "changed", page };
+  } catch {
+    // Keep the write refusal intact when the follow-up read fails.
+    return {
+      kind: "refused_refresh_failed",
+      ...(error.status === 409 && error.detail ? { detail: error.detail } : {}),
+    };
+  }
 }
 
 async function rereadAfterDecision(
@@ -199,7 +204,16 @@ export async function approveRuleAction(
 
   return runStepUpAction(
     async (viewerId) => {
-      const link = await resolveOrNotFound(token);
+      let link;
+      try {
+        await requireStepUpSurfaces();
+        link = await resolveOrNotFound(token);
+      } catch (error) {
+        if (error instanceof WebApiError && error.kind === "unreachable") {
+          return { kind: "unknown_outcome" };
+        }
+        throw error;
+      }
       if (!link) return { kind: "not_found" };
 
       try {
@@ -309,13 +323,7 @@ export async function rereadRuleStepUpAction(
   });
   return answerAction(async () => {
     await requireViewer(await requestAddress());
-    const surfaces = await readReleasedSurfaces();
-    if (
-      !isReleased("step_up", surfaces) ||
-      !isReleased("short_links", surfaces)
-    ) {
-      throw new WebApiError(403, "server.feature_unsupported", "problem");
-    }
+    await requireStepUpSurfaces();
     return rereadAfterChange(checked.data.token, checked.data.shown);
   }, unavailable);
 }
@@ -337,6 +345,7 @@ export async function declineRuleAction(
   } = checked.data;
 
   return runStepUpAction(async () => {
+    await requireStepUpSurfaces();
     const link = await resolveOrNotFound(token);
     if (!link) return { kind: "not_found" };
 

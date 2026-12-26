@@ -46,7 +46,7 @@ export async function GET(request: Request): Promise<Response> {
       const signIn = webAddress(host.bases, routePath("sign_in"));
       if (
         result.code === "session.fresh_sign_in_required" ||
-        (freshChallenge !== undefined && result.next !== undefined)
+        result.reauthenticate
       ) {
         signIn.searchParams.set("fresh", "1");
       }

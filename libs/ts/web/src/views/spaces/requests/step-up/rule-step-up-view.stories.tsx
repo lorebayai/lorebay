@@ -152,6 +152,22 @@ export const SignInCheckRequestPhone: Story = {
   args: { signInNotice: "check_request", phone: true },
 };
 
+export const SignInCheckRequestExpired: Story = {
+  args: { signInNotice: "check_request_expired" },
+};
+
+export const SignInCheckRequestExpiredPhone: Story = {
+  args: { signInNotice: "check_request_expired", phone: true },
+};
+
+export const SignInOtherAccountSent: Story = {
+  args: { signInNotice: "other_account_sent" },
+};
+
+export const SignInOtherAccountSentPhone: Story = {
+  args: { signInNotice: "other_account_sent", phone: true },
+};
+
 export const SignInMissing: Story = {
   args: { signInNotice: "missing" },
 };

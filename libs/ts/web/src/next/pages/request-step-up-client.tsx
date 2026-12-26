@@ -10,6 +10,7 @@ import {
   isDroppedConnection,
   newIdempotencyKey,
   refusalText,
+  signInUnreachableKey,
   type ActionResult,
 } from "../../shell/action-result";
 import { AddressStateView } from "../../shell/not-found/address-state-view";
@@ -214,13 +215,35 @@ export function RequestStepUpClient({
         heldRetries.current.delete(change.id);
         dropResume(retry.key);
         stripResumeParam();
-        updateCard(change.id, () => initialCardState);
         setSignInNotice(retry.sent ? "check_request_expired" : "too_long");
-        void rereadRuleStepUpAction({
-          token: modelRef.current.token,
-          shown: [...retry.shown],
-        }).then((reread) => {
-          if (!reread.ok) return;
+        // Keep the card pending until a read confirms whether a new attempt may start.
+        updateCard(change.id, (state) => ({
+          ...state,
+          password: "",
+          pending: true,
+          refusal: undefined,
+        }));
+        void networkResult(() =>
+          rereadRuleStepUpAction({
+            token: modelRef.current.token,
+            shown: [...retry.shown],
+          }),
+        ).then((reread) => {
+          if (!reread.ok) {
+            updateCard(change.id, (state) => ({
+              ...state,
+              pending: true,
+              refusal: {
+                code: reread.code,
+                detail:
+                  refusalText(t, reread) ??
+                  t("web.requests.stepUp.approveUnknown", {
+                    brand: t("brand"),
+                  }),
+              },
+            }));
+            return;
+          }
           if (!reread.value) {
             setNotFound(true);
             return;
@@ -304,6 +327,7 @@ export function RequestStepUpClient({
     }
     const unknownOutcome =
       droppedConnection ||
+      (!result.ok && result.messageKey === signInUnreachableKey) ||
       (result.ok && result.value.kind === "unknown_outcome");
     // Keep held keys only when no server answer was received, so reload/retry can replay safely.
     if (resumed && !unknownOutcome) {
@@ -365,7 +389,9 @@ export function RequestStepUpClient({
       }
       case "other_account":
         updateCard(changeId, () => initialCardState);
-        setSignInNotice("other_account");
+        setSignInNotice(
+          resumed && attempt.sent ? "other_account_sent" : "other_account",
+        );
         return;
       case "not_recorded":
         showNotRecorded(changeId, "idle");
@@ -400,6 +426,19 @@ export function RequestStepUpClient({
         return;
       case "changed":
         applyReread(outcome.page, changeId, outcome.detail);
+        return;
+      case "refused_refresh_failed":
+        updateCard(changeId, () => ({
+          ...initialCardState,
+          refusal: {
+            code: "changed",
+            detail:
+              outcome.detail ??
+              t("web.requests.stepUp.approveUnavailable", {
+                brand: t("brand"),
+              }),
+          },
+        }));
         return;
       case "done":
         applyReread(outcome.page, changeId);

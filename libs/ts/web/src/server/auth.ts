@@ -137,6 +137,8 @@ export type AuthRefusal = {
   retryAt?: string;
   /** The matched sign-in attempt's return path, when the adapter matched one. */
   next?: string;
+  /** Whether the matched sign-in attempt requested forced reauthentication. */
+  reauthenticate?: boolean;
   changes?: CookieChanges;
 };
 

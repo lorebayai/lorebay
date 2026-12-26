@@ -233,6 +233,10 @@ Stories in Storybook
 
 - Sign In Check Request
 - Sign In Check Request Phone
+- Sign In Check Request Expired
+- Sign In Check Request Expired Phone
+- Sign In Other Account Sent
+- Sign In Other Account Sent Phone
 - Sign In Missing
 - Sign In Missing Phone
 
@@ -244,7 +248,7 @@ sentence in its lead slot for a matching unsent wrong-account return (or asks
 them to check the request if the call was already sent). Nothing about the
 request is revealed.
 
-Stories in Storybook
+Stories in Storybook (`Shell/Not found`, in `libs/ts/web/src/shell/not-found/address-state-view.stories.tsx`)
 
 - Decision link as another account
 - Decision link as another account on a phone
