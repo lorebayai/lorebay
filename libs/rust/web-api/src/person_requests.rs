@@ -149,6 +149,21 @@ pub(crate) struct OpeningQuery {
     inbox: Option<bool>,
 }
 
+impl OpeningQuery {
+    fn detail_view(&self) -> RequestDetailView {
+        match self.inbox {
+            Some(true) => RequestDetailView::Inbox,
+            _ => RequestDetailView::Standard,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RequestDetailView {
+    Inbox,
+    Standard,
+}
+
 #[derive(Clone, Debug, Deserialize, IntoParams, TypedBuilder)]
 #[into_params(parameter_in = Query)]
 #[builder(field_defaults(setter(into)))]
@@ -1021,13 +1036,13 @@ impl TryFrom<PersonRequestListItem> for PersonRequestListItemResponse {
 impl TryFrom<PersonRequest> for PersonRequestResponse {
     type Error = ApiProblem;
     fn try_from(request: PersonRequest) -> Result<Self, Self::Error> {
-        Self::from_read(request, false)
+        Self::from_read(request, RequestDetailView::Standard)
     }
 }
 
 impl PersonRequestResponse {
-    fn from_read(mut request: PersonRequest, include_title: bool) -> Result<Self, ApiProblem> {
-        if !include_title {
+    fn from_read(mut request: PersonRequest, view: RequestDetailView) -> Result<Self, ApiProblem> {
+        if view == RequestDetailView::Standard {
             request.details.source_task_title = None;
         }
         Ok(Self {
@@ -1292,24 +1307,18 @@ pub(crate) async fn read<S: WebApiState>(
         read_person_request(state.library(), &caller, &path.space, &path.request).await?;
     record_pickup_if_needed(state.library(), &caller, &mut request).await?;
     record_request_opening_if_needed(state.library(), &caller, &request, opening).await?;
-    read_answer(
-        state.library(),
-        &caller,
-        request,
-        query.inbox.unwrap_or(false),
-    )
-    .await
+    read_answer(state.library(), &caller, request, query.detail_view()).await
 }
 
 async fn read_answer(
     state: &LibraryState,
     caller: &Caller,
     request: PersonRequest,
-    include_title: bool,
+    view: RequestDetailView,
 ) -> Result<Json<ReadRequestResponse>, ApiProblem> {
     let say = approval_words(state, caller, &request).await?;
     let step_up = read_request_step_up(state, caller, &request).await?;
-    let request = PersonRequestResponse::from_read(request, include_title)?;
+    let request = PersonRequestResponse::from_read(request, view)?;
     Ok(Json(ReadRequestResponse {
         say,
         step_up,
@@ -2101,13 +2110,7 @@ pub(crate) async fn read_namespace<S: WebApiState>(
         read_person_request_in_namespace(state.library(), &caller, &path.request).await?;
     record_pickup_if_needed(state.library(), &caller, &mut request).await?;
     record_request_opening_if_needed(state.library(), &caller, &request, opening).await?;
-    read_answer(
-        state.library(),
-        &caller,
-        request,
-        query.inbox.unwrap_or(false),
-    )
-    .await
+    read_answer(state.library(), &caller, request, query.detail_view()).await
 }
 
 fn is_step_up_channel(headers: &HeaderMap) -> bool {
