@@ -14,7 +14,7 @@ use crate::repository::{
 };
 use crate::{
     CallContext, CallTarget, Caller, CallerError, LibrarySettings, LibraryState, OperationHandle,
-    ServerWordPlace, ServerWordsInput,
+    PersonRequestStatus, ServerWordPlace, ServerWordsInput,
 };
 
 use super::person_request_list::{RequestProjectionMode, project_requests_at};
@@ -325,8 +325,17 @@ pub(crate) fn generic_waiting_sentence(
         (Some(_), None) => inbox,
         (None, _) => inbox_with_request(&inbox, request_id),
     };
-    let line = format!("A request is waiting · open in Lorebay: {address}");
+    let line = generic_request_notice(&address, PersonRequestStatus::Pending);
     (address, line)
+}
+
+pub(super) fn generic_request_notice(address: &str, status: PersonRequestStatus) -> String {
+    let prefix = if status == PersonRequestStatus::Pending {
+        "A request is waiting"
+    } else {
+        "A request has ended"
+    };
+    format!("{prefix} · open in Lorebay: {address}")
 }
 
 pub(super) fn worded_request(
@@ -334,7 +343,7 @@ pub(super) fn worded_request(
     words: &ServerWordsInput,
     generic: bool,
 ) -> (WaitingRequest, String) {
-    let (address, generic_line) = generic_waiting_sentence(
+    let (address, _) = generic_waiting_sentence(
         &words.host,
         (&words.namespace, &words.namespace_id),
         item.space.as_ref().map(|space| space.slug.as_str()),
@@ -342,7 +351,7 @@ pub(super) fn worded_request(
         item.key.as_deref(),
     );
     let line = if generic {
-        generic_line
+        generic_request_notice(&address, item.status)
     } else {
         let asker = item
             .requester_agent_name

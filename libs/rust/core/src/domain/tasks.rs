@@ -3,7 +3,7 @@ use super::request_decide::{end_offers, live_database_now, replay_end_offers};
 use super::request_reads::waiting_notice;
 use super::space_hold::HoldEpisodes;
 use super::task_leases::{task_claim, task_episodes, waiting_silent_flag};
-use crate::{RequestAudience, RequestRead, ServerWordsInput};
+use crate::{PersonRequestStatus, RequestAudience, RequestRead, ServerWordsInput};
 use std::time::{Duration, SystemTime};
 
 use std::collections::{HashMap, HashSet};
@@ -2371,9 +2371,11 @@ async fn complete_read(
             conceal_task_request(request, &words, slug);
         }
         read.offer = read.offer.take().and_then(|offer| match offer {
-            RequestRead::Full(offer) if !offer.taken => {
-                Some(waiting_notice((&offer.request_id, Some(slug)), &words))
-            }
+            RequestRead::Full(offer) if !offer.taken => Some(waiting_notice(
+                (&offer.request_id, Some(slug)),
+                &words,
+                PersonRequestStatus::Pending,
+            )),
             _ => None,
         });
     }
@@ -2628,7 +2630,7 @@ pub(super) fn conceal_task_request(
     slug: &str,
 ) {
     if let RequestRead::Full(full) = request {
-        *request = waiting_notice((&full.id, Some(slug)), words);
+        *request = waiting_notice((&full.id, Some(slug)), words, PersonRequestStatus::Pending);
     }
 }
 

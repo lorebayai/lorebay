@@ -1,5 +1,6 @@
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use chrono::{TimeDelta, Utc};
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -116,6 +117,10 @@ async fn request_bytes(server: &Server, agent: &Value, path: &str) -> String {
 }
 
 fn assert_waiting_notice(value: &Value) {
+    assert_request_notice(value, "A request is waiting");
+}
+
+fn assert_request_notice(value: &Value, prefix: &str) {
     let mut value = value.clone();
     value.as_object_mut().unwrap().remove("arrived");
     assert_eq!(value.as_object().unwrap().len(), 2, "{value}");
@@ -142,7 +147,7 @@ fn assert_waiting_notice(value: &Value) {
     }
     assert_eq!(
         value["say"],
-        format!("A request is waiting · open in Lorebay: {address}")
+        format!("{prefix} · open in Lorebay: {address}")
     );
 }
 
@@ -1467,7 +1472,7 @@ async fn approve_join(server: &Server, agent: &str, space: &str) {
 }
 
 #[tokio::test]
-async fn shared_channel_closed_read_does_not_pick_up_own_answer() {
+async fn shared_channel_closed_read_keeps_answer_hidden_without_waiting() {
     let (server, owner, _) = fixture().await;
     let client = server.register_client("Consent bot").await;
     let shared = authorize_for_client_with(&server, &client, &owner, REDIRECT_URI, Some(true))
@@ -1482,9 +1487,12 @@ async fn shared_channel_closed_read_does_not_pick_up_own_answer() {
         let read = list_page(&server, &owner, &path, &[]).await;
         assert!(read["receipts"].is_object(), "{read}");
         assert!(read["receipts"]["picked_up_at"].is_null(), "{read}");
-        assert_waiting_notice(&notice);
+        assert_request_notice(&notice, "A request has ended");
     }
-    assert_waiting_notice(&call(&server, &shared, "get_request", json!({"request_id":id})).await);
+    assert_request_notice(
+        &call(&server, &shared, "get_request", json!({"request_id":id})).await,
+        "A request has ended",
+    );
     let read = list_page(&server, &owner, &path, &[]).await;
     assert!(read["receipts"]["picked_up_at"].is_null(), "{read}");
     server.stop().await;
@@ -1705,5 +1713,129 @@ async fn shared_channel_decision_refusals_name_no_request_or_person() {
     .await;
     assert_eq!(read["status"], "pending");
     assert!(read["resolution"].is_null());
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn shared_channel_declined_request_does_not_say_waiting() {
+    let (server, owner, agent) = fixture().await;
+    let to = person_id(&server, &owner, "alice").await;
+    let question = call(
+        &server,
+        &agent,
+        "ask_approval",
+        json!({"space_id":server.space_id(),"to":to,"action":"Choose lane"}),
+    )
+    .await;
+    let path = format!("{}/{}", requests_path(), question["id"].as_str().unwrap());
+    post_json(
+        &server,
+        &owner,
+        &format!("{path}/decline"),
+        json!({}),
+        StatusCode::OK,
+    )
+    .await;
+    let shared = connect_shared_agent(&server, &owner).await;
+    let read = list_page(&server, &shared, &path, &[]).await;
+    assert_request_notice(&read, "A request has ended");
+    let read = call(
+        &server,
+        &shared,
+        "get_request",
+        json!({"request_id":question["id"]}),
+    )
+    .await;
+    assert_request_notice(&read, "A request has ended");
+    let listed = list_page(&server, &shared, &requests_path(), &[]).await;
+    assert_eq!(listed["items"], json!([]));
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn shared_channel_expired_pick_does_not_say_waiting() {
+    let (server, owner, agent) = fixture().await;
+    let question = private_question(&server, &agent).await;
+    let path = format!("{}/{}", requests_path(), question["id"].as_str().unwrap());
+    body(
+        server
+            .browser_post(
+                "alice",
+                &format!("{path}/answer"),
+                &json!({"option":question["words"]["options"][0]["id"],"hold":true}),
+            )
+            .await,
+        StatusCode::OK,
+    )
+    .await;
+    server
+        .lapse_through(
+            "space_request_hold",
+            "deadline_at",
+            (Utc::now() + TimeDelta::days(1)).fixed_offset(),
+        )
+        .await;
+    let shared = connect_shared_agent(&server, &owner).await;
+    let read = list_page(&server, &owner, &path, &[]).await;
+    assert_eq!(read["status"], "resolved");
+    let read = list_page(&server, &shared, &path, &[]).await;
+    assert_request_notice(&read, "A request has ended");
+    let read = call(
+        &server,
+        &shared,
+        "get_request",
+        json!({"request_id":question["id"]}),
+    )
+    .await;
+    assert_request_notice(&read, "A request has ended");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn shared_channel_task_answer_removes_waiting_notices() {
+    let (server, owner, agent) = fixture().await;
+    let task = create_task(&server, &agent, "team", "Route planning").await;
+    let question = call(
+        &server,
+        &agent,
+        "ask_question",
+        json!({"task_id":task["task_id"],"question":"Which lane?","wait":true}),
+    )
+    .await;
+    answer_question(&server, &owner, &question).await;
+    let shared = connect_shared_agent(&server, &owner).await;
+    let read = call(
+        &server,
+        &shared,
+        "get_task",
+        json!({"task_id":task["task_id"]}),
+    )
+    .await;
+    assert_eq!(read["waiting_requests"], json!([]));
+    let path = format!("{}/{}", tasks_path(), task["task_id"].as_str().unwrap());
+    assert_eq!(
+        list_page(&server, &shared, &path, &[]).await["waiting_requests"],
+        json!([])
+    );
+    for path in [tasks_path(), namespace_path("/tasks")] {
+        let listed = list_page(&server, &shared, &path, &[]).await;
+        assert!(listed["items"][0]["waiting_request"].is_null(), "{listed}");
+    }
+    let listed = call(
+        &server,
+        &shared,
+        "list_tasks",
+        json!({"space_id":server.space_id()}),
+    )
+    .await;
+    assert!(listed["items"][0]["waiting_request"].is_null(), "{listed}");
+    let request = call(
+        &server,
+        &shared,
+        "get_request",
+        json!({"request_id":question["id"]}),
+    )
+    .await;
+    assert_request_notice(&request, "A request has ended");
     server.stop().await;
 }

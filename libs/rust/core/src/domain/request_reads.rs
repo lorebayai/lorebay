@@ -1,12 +1,12 @@
 use serde::Serialize;
 use utoipa::ToSchema;
 
-use super::agent_waiting::{generic_waiting_sentence, waiting_words_input};
+use super::agent_waiting::{generic_request_notice, generic_waiting_sentence, waiting_words_input};
 use super::agent_waiting_list::audience_refusal;
 use crate::{
     Caller, LibraryState, Page, PageOptions, PersonRequest, PersonRequestError,
-    PersonRequestFilters, PersonRequestListItem, RequestAudience, ServerWordsInput,
-    list_person_requests,
+    PersonRequestFilters, PersonRequestListItem, PersonRequestStatus, RequestAudience,
+    ServerWordsInput, list_person_requests,
 };
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -42,7 +42,7 @@ impl<T> RequestRead<T> {
     }
 }
 
-/// Presents a request with only its waiting notice for a shared-channel sign-in.
+/// Presents only a notice and link for a shared-channel sign-in.
 pub async fn present_person_request(
     state: &LibraryState,
     caller: &Caller,
@@ -54,7 +54,7 @@ pub async fn present_person_request(
     })
 }
 
-/// Lists request answers with only waiting notices for a shared-channel sign-in.
+/// Lists only notices and links for a shared-channel sign-in.
 pub async fn list_request_reads(
     state: &LibraryState,
     caller: &Caller,
@@ -109,19 +109,22 @@ fn waiting_read<T>(request: &PersonRequestListItem, words: &ServerWordsInput) ->
             request.space.as_ref().map(|space| space.slug.as_str()),
         ),
         words,
+        request.status,
     )
 }
 
 pub(super) fn waiting_notice<T>(
     (id, space): (&str, Option<&str>),
     words: &ServerWordsInput,
+    status: PersonRequestStatus,
 ) -> RequestRead<T> {
-    let (address, say) = generic_waiting_sentence(
+    let (address, _) = generic_waiting_sentence(
         &words.host,
         (&words.namespace, &words.namespace_id),
         space,
         id,
         Some(id),
     );
+    let say = generic_request_notice(&address, status);
     RequestRead::Waiting { say, address }
 }

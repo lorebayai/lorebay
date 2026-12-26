@@ -14,7 +14,7 @@ use crate::entity::{
 use crate::messages;
 use crate::{GoalAgent, LibrarySettings, RequestAudience, ServerWordsInput};
 
-use super::agent_waiting::worded_request;
+use super::agent_waiting::{generic_request_notice, worded_request};
 use super::decision_channel::DecisionChannel;
 use super::id::encode_task_id;
 use super::key::{KeyKind, format_key};
@@ -88,7 +88,10 @@ pub(super) fn format_handoff(
     let waits_on = person_if_private(shared, assignment.to_person_id, lookups.names)?;
     let from = person_if_private(shared, assignment.from_person_id, lookups.names)?;
     let words = if shared {
-        format!("A request is waiting · open in Lorebay: {address}")
+        generic_request_notice(
+            &address,
+            crate::PersonRequestStatus::try_from(request.status.as_str())?,
+        )
     } else {
         passing_words(
             label.as_deref().unwrap_or("The request"),
