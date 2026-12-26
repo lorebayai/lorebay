@@ -123,6 +123,7 @@ type Selection =
   { kind: "agent" | "request"; id: string } | { kind: "join" } | null;
 type Empty = {
   createSpaceHref?: string;
+  onCreateSpace?: () => void;
   /** The org's name, while it has a space the person in none may join. */
   openSpaces?: string;
   connectHref?: string;
@@ -312,24 +313,38 @@ function AgentSetup({
 }) {
   const t = useTranslations();
   const section = useRef<HTMLElement>(null);
-  const createSpace = empty?.createSpaceHref && !offline && (
-    <Link
-      href={empty.createSpaceHref}
-      onClick={(event) => {
-        if (empty.createSpaceHref)
-          followRouteLink(event, empty.createSpaceHref, onNavigate);
-      }}
-    >
-      {empty.openSpaces
-        ? t("web.agents.myAgents.browseSpaces", {
-            hasConnect: empty.connect ? "yes" : "no",
-            name: `\u2068${empty.openSpaces}\u2069`,
-          })
-        : t("web.agents.myAgents.createSpace", {
-            hasAction: join || empty.connect ? "yes" : "no",
-          })}
-    </Link>
-  );
+  const createSpaceLabel = empty?.openSpaces
+    ? t("web.agents.myAgents.browseSpaces", {
+        hasConnect: empty.connect ? "yes" : "no",
+        name: `\u2068${empty.openSpaces}\u2069`,
+      })
+    : t("web.agents.myAgents.createSpace", {
+        hasAction: join || empty?.connect ? "yes" : "no",
+      });
+  const createSpace =
+    !offline &&
+    (empty?.onCreateSpace && !empty.openSpaces ? (
+      <Button
+        className={styles.createSpace}
+        variant="ghost"
+        size={phone ? "touch" : "md"}
+        onClick={empty.onCreateSpace}
+      >
+        {createSpaceLabel}
+      </Button>
+    ) : (
+      empty?.createSpaceHref && (
+        <Link
+          href={empty.createSpaceHref}
+          onClick={(event) => {
+            if (empty.createSpaceHref)
+              followRouteLink(event, empty.createSpaceHref, onNavigate);
+          }}
+        >
+          {createSpaceLabel}
+        </Link>
+      )
+    ));
   const lined = filled(setupLine);
   if (!lined && viewerOnly && hasSpaces)
     return (
@@ -405,7 +420,8 @@ function AgentSetup({
       ) : (
         <Card className={styles.setupCard}>
           <h2>
-            {!empty?.openSpaces && (join || empty?.createSpaceHref)
+            {!empty?.openSpaces &&
+            (join || empty?.onCreateSpace || empty?.createSpaceHref)
               ? t("web.agents.myAgents.createFirstSpace")
               : t("web.agents.myAgents.noAgentsYet")}
           </h2>
@@ -1451,6 +1467,7 @@ export function MyAgentsView({
                   empty.createSpaceHref,
                   "namespace",
                 ),
+                onCreateSpace: empty.onCreateSpace,
                 connectHref: allowedRouteHref(
                   webBase,
                   navigation,

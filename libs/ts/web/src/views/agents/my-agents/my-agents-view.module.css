@@ -102,6 +102,10 @@
   gap: 0;
 }
 
+.createSpace {
+  justify-self: center;
+}
+
 .rosterNote {
   padding: var(--space-xs) var(--space-sm);
 }

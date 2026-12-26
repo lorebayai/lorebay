@@ -6,6 +6,7 @@ import {
   AvatarImage,
 } from "../../../primitives/avatar";
 import { HarnessLogo } from "../../../product/agents/harness-logo";
+import { personInitials } from "../../../product/shared/person-initials";
 import { Tile } from "../../../primitives/tile";
 import type { CSSProperties } from "react";
 import styles from "./record-mark.module.css";
@@ -27,7 +28,9 @@ export function RecordMark({
   actor: RoadActor;
   size?: "xs" | "sm" | "md" | "lg";
 }) {
-  const initials = actor.initials ?? Array.from(actor.name)[0];
+  const initials = (
+    actor.initials ?? personInitials(actor.name, 1)
+  ).toUpperCase();
   return actor.harness || actor.tint ? (
     <Tile
       className={styles.tile}
