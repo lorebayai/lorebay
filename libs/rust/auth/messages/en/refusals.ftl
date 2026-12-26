@@ -142,3 +142,6 @@ step-create-setup-link = Confirm making a setup link for { $target } from the Lo
 step-unnamed-computer = an unnamed computer
 step-up-password-mismatch = That password doesn't match. Nothing was recorded.
     .title = Password mismatch
+
+auth-validation-failed-appearance-language = Send one of these languages: { $tags }.
+auth-validation-failed-appearance-detection = Send the browser language only when choosing Automatic.

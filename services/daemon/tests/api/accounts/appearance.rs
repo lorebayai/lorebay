@@ -63,6 +63,7 @@ async fn change_appearance_reads_back_and_leaves_other_account_untouched() {
             "underline_links": false,
             "single_key_shortcuts": true,
             "time_zone_offered": null,
+            "language": null,
             "revision": 0,
         })
     );
@@ -94,17 +95,18 @@ async fn change_appearance_raises_revision_once_and_hints_other_stream() {
         .await
         .unwrap();
 
-    let first: Value = patch_appearance(&server, &alice, json!({"theme": "dark"}))
+    let first: Value = patch_appearance(&server, &alice, json!({"language": "en"}))
         .await
         .json()
         .await
         .unwrap();
+    assert_eq!(first["language"], "en");
     assert_eq!(first["revision"], 1);
     let hint = stream.hint("person", "display").await.unwrap();
     assert_eq!(hint["scope"], "person");
     assert_eq!(hint["kinds"], json!(["display"]));
 
-    let repeated: Value = patch_appearance(&server, &alice, json!({"theme": "dark"}))
+    let repeated: Value = patch_appearance(&server, &alice, json!({"language": "en"}))
         .await
         .json()
         .await
@@ -130,7 +132,12 @@ async fn change_appearance_refuses_revision_and_changes_nothing() {
 
     for (body, field) in [
         (json!({"revision": 2}), "revision"),
-        (json!({"language": "en"}), "language"),
+        (json!({"language": "zz"}), "language"),
+        (json!({"language_detected": "en"}), "language_detected"),
+        (
+            json!({"language": null, "language_detected": null}),
+            "language_detected",
+        ),
         (json!({"theme": {"dark": null}}), "theme"),
         (
             json!({"time_zone_offered": "Not/A_Zone"}),
@@ -178,6 +185,7 @@ async fn get_appearance_omits_members_when_appearance_is_off() {
         json!({
             "single_key_shortcuts": true,
             "time_zone_offered": null,
+            "language": null,
             "revision": 0,
         })
     );
@@ -205,7 +213,7 @@ async fn change_appearance_refuses_unreleased_member_and_changes_nothing() {
 }
 
 #[tokio::test]
-async fn appearance_refuses_bad_credential_before_unsupported_when_surfaces_are_off() {
+async fn appearance_language_is_available_when_member_surfaces_are_off() {
     let server = Server::configured(|config| {
         config["release"]["appearance"] = json!(false);
         config["release"]["single_key_shortcuts"] = json!(false);
@@ -221,18 +229,27 @@ async fn appearance_refuses_bad_credential_before_unsupported_when_surfaces_are_
     let problem = assert_problem(denied, StatusCode::UNAUTHORIZED, "auth.unauthorized").await;
     assert!(problem.get("exit_code").is_none());
 
-    let unsupported = server
-        .internal(Method::DELETE, "/v1/me/appearance", "127.0.0.1")
+    let alice = create_password_session_ok(&server, DEVICE_A).await;
+    let changed = patch_appearance(&server, &alice, json!({"language": "en"})).await;
+    assert_eq!(changed.status(), StatusCode::OK);
+    assert_eq!(changed.headers()["cache-control"], "private, no-store");
+    let read = get_appearance(&server, &alice).await;
+    assert_eq!(read.status(), StatusCode::OK);
+    assert_eq!(read.headers()["cache-control"], "private, no-store");
+    let body: Value = read.json().await.unwrap();
+    assert_eq!(body["language"], "en");
+    assert!(body.get("theme").is_none());
+
+    let document: Value = server
+        .internal(Method::GET, "/openapi.json", "127.0.0.1")
         .send()
         .await
+        .unwrap()
+        .json()
+        .await
         .unwrap();
-    assert_eq!(unsupported.headers()["cache-control"], "private, no-store");
-    let problem = assert_problem(
-        unsupported,
-        StatusCode::NOT_IMPLEMENTED,
-        "server.feature_unsupported",
-    )
-    .await;
-    assert!(problem.get("exit_code").is_none());
+    let path = &document["paths"]["/v1/me/appearance"];
+    assert_eq!(path["get"]["operationId"], "get_appearance");
+    assert_eq!(path["patch"]["operationId"], "change_appearance");
     server.stop().await;
 }

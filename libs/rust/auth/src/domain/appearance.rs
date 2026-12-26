@@ -5,7 +5,7 @@ use lorebay_core::{AccountCall, Hint, Scope, WriteOperation};
 use lorebay_database::begin_read;
 use lorebay_http::{Claim, KeyedWrite, RecordedOutcome, claim_write};
 use lorebay_types::unix_millis;
-use sea_orm::{ActiveEnum as _, DatabaseTransaction, Set};
+use sea_orm::{ActiveEnum as _, DatabaseTransaction, NotSet, Set};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -16,6 +16,7 @@ use super::profile::ProfileError;
 use super::stored::stored_time;
 use super::write::{PreparedWrite, finish_write};
 use crate::AuthState;
+use crate::entity::account::ActiveModel as AccountUpdate;
 use crate::entity::appearance::{ActiveModel, Model};
 use crate::repository::account::AccountRepository;
 use crate::repository::appearance::AppearanceRepository;
@@ -85,6 +86,7 @@ impl AppearanceValues {
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct AppearanceSnapshot {
     pub values: AppearanceValues,
+    pub language: Option<String>,
     pub revision: i64,
 }
 
@@ -109,6 +111,12 @@ pub(crate) struct AppearanceChange {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[builder(default = None)]
     pub time_zone_offered: Option<Option<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub language: Option<Option<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub language_detected: Option<String>,
 }
 
 /// Reads the account's appearance and display revision from one snapshot without writing defaults.
@@ -137,6 +145,7 @@ pub(crate) async fn read_appearance(
         .unwrap_or_default();
     Ok(AppearanceSnapshot::builder()
         .values(values)
+        .language(account.language)
         .revision(account.display_revision)
         .build())
 }
@@ -220,23 +229,48 @@ async fn write_appearance_change(
         .transpose()?
         .unwrap_or_default();
     let next = current.apply(change);
-    if next == current {
+    let appearance_changed = next != current;
+    let language = change
+        .language
+        .as_ref()
+        .filter(|value| **value != account.language);
+    let detected = change
+        .language_detected
+        .as_ref()
+        .filter(|value| Some(*value) != account.language_detected.as_ref());
+    if !appearance_changed && language.is_none() && detected.is_none() {
         return Ok(PreparedWrite::empty(false));
     }
     let now = stored_time(unix_millis(state.clock.now()).map_err(anyhow::Error::from)?)?;
-    let created_at = existing.map_or(now, |row| row.created_at);
-    save_appearance(state, transaction, account_id, &next, (created_at, now)).await?;
+    if appearance_changed {
+        let created_at = existing.map_or(now, |row| row.created_at);
+        save_appearance(transaction, account_id, &next, (created_at, now)).await?;
+    }
+    if language.is_some() || detected.is_some() {
+        accounts
+            .update(AccountUpdate {
+                id: Set(account_id),
+                language: language.cloned().map_or(NotSet, Set),
+                language_detected: detected.cloned().map(Some).map_or(NotSet, Set),
+                updated_at: Set(now),
+                ..Default::default()
+            })
+            .await?;
+    }
+    let display_changed = appearance_changed || language.is_some();
+    if display_changed {
+        publish_display_change(state, transaction, account_id).await?;
+    }
     let record = account_scoped_record(
         WriteOperation::ChangeAppearance,
         account_id,
         "account",
         account_id,
     );
-    Ok(PreparedWrite::records(true, vec![record]))
+    Ok(PreparedWrite::records(display_changed, vec![record]))
 }
 
 async fn save_appearance(
-    state: &AuthState,
     transaction: &DatabaseTransaction,
     account_id: Uuid,
     next: &AppearanceValues,
@@ -257,6 +291,14 @@ async fn save_appearance(
             updated_at: Set(now),
         })
         .await?;
+    Ok(())
+}
+
+async fn publish_display_change(
+    state: &AuthState,
+    transaction: &DatabaseTransaction,
+    account_id: Uuid,
+) -> Result<(), ProfileError> {
     let revision = AccountRepository::builder()
         .connection(transaction)
         .build()
