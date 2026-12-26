@@ -241,8 +241,20 @@ export async function readRuleStepUp(
       (!closed && !hasOp(request.step_up?.decisions ?? [], "confirm_goal")) ||
       (closed && !options.allowClosed)
     ) {
-      const href = await normalRequestHref(token, new URLSearchParams());
-      return href ? { kind: "redirect", href } : undefined;
+      return {
+        kind: "redirect",
+        href: requestLinkDestination(
+          {
+            id: request.id,
+            namespace: {
+              id: resolved.namespaceId,
+              slug: resolved.namespaceSlug,
+            },
+            space,
+          },
+          new URLSearchParams(),
+        ),
+      };
     }
     let preview: GoalStepUpModel["preview"];
     const goal = request.target?.id;

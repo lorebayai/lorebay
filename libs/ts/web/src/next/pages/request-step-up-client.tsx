@@ -631,6 +631,7 @@ export function RequestStepUpClient({
       return;
     }
 
+    heldRetries.current.delete(model.requestId);
     const version = goalConfirmationKey(model.preview);
     const key = approveKeys.current.get(version) ?? newIdempotencyKey();
     approveKeys.current.set(version, key);
@@ -844,6 +845,7 @@ export function RequestStepUpClient({
             if (mode === "idle") {
               heldRetries.current.delete(model.requestId);
               takeRuleStepUpResumes(scopeOf(model));
+              stripResumeParam();
             }
             updateCard(model.requestId, () => ({ ...initialCardState, mode }));
           }}
