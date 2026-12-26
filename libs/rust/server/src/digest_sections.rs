@@ -199,148 +199,76 @@ fn row_words(
         let line = message!(messages, "server-digest-row-join", asker = asker);
         return (line, None);
     }
-    let quote = |words: &str| email_quote(words, quote_limit).map(Value::Text);
+    let words = match &item.words {
+        Some(RequestWords::Achievement(words)) => Some(words.wordings()),
+        Some(RequestWords::Approval(words)) => Some(words.action.clone()),
+        Some(RequestWords::Proposal(_)) => rationale(item),
+        Some(RequestWords::Question(words)) => Some(words.question.clone()),
+        Some(RequestWords::Result(words)) => Some(words.headline.clone()),
+        None => None,
+    };
+    let words = words.and_then(|words| email_quote(&words, quote_limit).map(Value::Text));
     let named = asker.clone();
-    let preview = move |words: &Value| {
-        message!(
+    let line = match (&item.words, words.clone()) {
+        (Some(RequestWords::Achievement(_)), Some(words)) => message!(
+            messages,
+            "server-digest-row-confirm-quoted",
+            asker = asker,
+            words = words,
+        ),
+        (Some(RequestWords::Achievement(_)), None) => {
+            message!(messages, "server-digest-row-confirm", asker = asker)
+        }
+        (Some(RequestWords::Approval(_)), Some(words)) => message!(
+            messages,
+            "server-digest-row-approve-quoted",
+            asker = asker,
+            words = words,
+        ),
+        (Some(RequestWords::Approval(_)), None) => {
+            message!(messages, "server-digest-row-approve", asker = asker)
+        }
+        (Some(RequestWords::Proposal(_)), Some(words)) => message!(
+            messages,
+            "server-digest-row-propose-quoted",
+            asker = asker,
+            words = words,
+        ),
+        (Some(RequestWords::Proposal(_)), None) => {
+            message!(messages, "server-digest-row-propose", asker = asker)
+        }
+        (Some(RequestWords::Result(result)), Some(words)) => message!(
+            messages,
+            "server-digest-row-deliver-quoted",
+            asker = asker,
+            version = Value::Count(result.version),
+            words = words,
+        ),
+        (Some(RequestWords::Result(result)), None) => message!(
+            messages,
+            "server-digest-row-deliver",
+            asker = asker,
+            version = Value::Count(result.version),
+        ),
+        (_, Some(words)) => message!(
+            messages,
+            "server-digest-row-ask-quoted",
+            asker = asker,
+            words = words,
+        ),
+        (_, None) => message!(messages, "server-digest-row-ask", asker = asker),
+    };
+    let preview = words.map(|words| match &item.words {
+        // The words are the goal's checks, which the asker didn't write.
+        Some(RequestWords::Achievement(_)) => line.clone(),
+        _ => message!(
             messages,
             "server-digest-row-preview",
-            asker = named.clone(),
-            words = words.clone(),
-        )
-    };
-    match &item.words {
-        Some(RequestWords::Achievement(words)) => to_confirm(asker, quote(&words.wordings())),
-        Some(RequestWords::Approval(words)) => to_approve(asker, quote(&words.action), preview),
-        Some(RequestWords::Proposal(_)) => {
-            let why = rationale(item).and_then(|why| quote(&why));
-            proposed(asker, why, preview)
-        }
-        Some(RequestWords::Question(words)) => asked(asker, quote(&words.question), preview),
-        Some(RequestWords::Result(words)) => {
-            delivered(asker, words.version, quote(&words.headline), preview)
-        }
-        None => asked(asker, None, preview),
-    }
-}
-
-fn to_confirm(asker: Value, words: Option<Value>) -> (Message, Option<Message>) {
-    match words {
-        Some(words) => {
-            let line = message!(
-                messages,
-                "server-digest-row-confirm-quoted",
-                asker = asker,
-                words = words,
-            );
-            // The words are the goal's checks, which the asker didn't write.
-            (line.clone(), Some(line))
-        }
-        None => (
-            message!(messages, "server-digest-row-confirm", asker = asker),
-            None,
+            asker = named,
+            words = words,
         ),
-    }
-}
-
-fn to_approve(
-    asker: Value,
-    words: Option<Value>,
-    preview: impl Fn(&Value) -> Message,
-) -> (Message, Option<Message>) {
-    match words {
-        Some(words) => {
-            let preview = preview(&words);
-            let line = message!(
-                messages,
-                "server-digest-row-approve-quoted",
-                asker = asker,
-                words = words,
-            );
-            (line, Some(preview))
-        }
-        None => (
-            message!(messages, "server-digest-row-approve", asker = asker),
-            None,
-        ),
-    }
-}
-
-fn proposed(
-    asker: Value,
-    words: Option<Value>,
-    preview: impl Fn(&Value) -> Message,
-) -> (Message, Option<Message>) {
-    match words {
-        Some(words) => {
-            let preview = preview(&words);
-            let line = message!(
-                messages,
-                "server-digest-row-propose-quoted",
-                asker = asker,
-                words = words,
-            );
-            (line, Some(preview))
-        }
-        None => (
-            message!(messages, "server-digest-row-propose", asker = asker),
-            None,
-        ),
-    }
-}
-
-fn delivered(
-    asker: Value,
-    version: i64,
-    words: Option<Value>,
-    preview: impl Fn(&Value) -> Message,
-) -> (Message, Option<Message>) {
-    let version = Value::Count(version);
-    match words {
-        Some(words) => {
-            let preview = preview(&words);
-            let line = message!(
-                messages,
-                "server-digest-row-deliver-quoted",
-                asker = asker,
-                version = version,
-                words = words,
-            );
-            (line, Some(preview))
-        }
-        None => {
-            let line = message!(
-                messages,
-                "server-digest-row-deliver",
-                asker = asker,
-                version = version,
-            );
-            (line, None)
-        }
-    }
-}
-
-fn asked(
-    asker: Value,
-    words: Option<Value>,
-    preview: impl Fn(&Value) -> Message,
-) -> (Message, Option<Message>) {
-    match words {
-        Some(words) => {
-            let preview = preview(&words);
-            let line = message!(
-                messages,
-                "server-digest-row-ask-quoted",
-                asker = asker,
-                words = words,
-            );
-            (line, Some(preview))
-        }
-        None => (
-            message!(messages, "server-digest-row-ask", asker = asker),
-            None,
-        ),
-    }
+    });
+    (line, preview)
 }
 
 /// Why the first change still waiting is proposed.
