@@ -22,6 +22,7 @@ import { readReleasedSurfaces } from "../../server/discovery";
 import { requireViewer } from "../../server/session";
 import type { ActionResult } from "../../shell/action-result";
 import { answerAction } from "./answer-action";
+import { isConfirmPreviewError, parseConfirmPreview } from "./confirm-preview";
 
 const usernameSegment = z
   .string()
@@ -115,25 +116,8 @@ function formatActionFailure(result: {
   };
 }
 
-function invalidPreviewError(): WebApiError {
-  return new WebApiError(422, "server.invalid_answer", "invalid_answer");
-}
-
 function parseMemberPreview(preview: unknown): SpaceMemberPreview {
-  try {
-    return parseSpaceMemberPreview(preview);
-  } catch {
-    throw invalidPreviewError();
-  }
-}
-
-function isConfirmPreviewError(error: unknown): error is WebApiError {
-  return (
-    error instanceof WebApiError &&
-    error.kind === "problem" &&
-    error.status === 422 &&
-    Boolean(error.fieldErrors?.some(({ field }) => field === "confirm"))
-  );
+  return parseConfirmPreview(preview, parseSpaceMemberPreview);
 }
 
 export async function addMemberAction(
