@@ -11,6 +11,7 @@ use tokio::time::{Instant, sleep_until, timeout_at};
 use utoipa::ToSchema;
 
 use crate::AuthState;
+use crate::database_accounts::recovery_window as response_window;
 use crate::domain::sign_up_email;
 use crate::oauth::no_store_headers;
 use crate::problem::{AuthProblem, field_problem, read_json};
@@ -75,11 +76,11 @@ pub(crate) async fn create(
         )
     })?;
     let deadline = Instant::now()
-        + state
-            .database
-            .write_time()
-            .min(state.settings.quick_request_timeout / 2);
-    let task = tokio::spawn(async move { sign_up_email::resend(&state, &email).await });
+        + response_window(
+            state.database.write_time(),
+            state.settings.quick_request_timeout,
+        );
+    let task = tokio::spawn(async move { sign_up_email::resend(&state, &email, deadline).await });
     let outcome = timeout_at(deadline, task).await;
     sleep_until(deadline).await;
     outcome

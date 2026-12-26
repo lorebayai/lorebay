@@ -1,8 +1,9 @@
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use anyhow::Result;
 use chrono::{DateTime, Utc};
-use lorebay_core::WriteScope;
+use lorebay_core::{WriteOperation, WriteScope};
 use lorebay_types::Clock;
 use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{Alias, Query};
@@ -21,16 +22,18 @@ async fn expired_recovery_links_commit_each_row_through_host_adapter() -> Result
         harness.take_records();
         run_cleanup(&harness.state).await?;
         let records = harness.take_records();
+        assert_eq!(records.len(), 2);
         let removed: Vec<_> = records.iter().flatten().collect();
         assert_eq!(removed.len(), 2);
+        let owners: BTreeSet<_> = removed
+            .iter()
+            .map(|record| record.refs[0].record.as_ref().unwrap().id)
+            .collect();
+        assert_eq!(owners, accounts[..2].iter().copied().collect());
         for record in removed {
-            assert_eq!(
-                format!("{:?}", record.operation),
-                "DeleteExpiredAccountLinks"
-            );
+            assert_eq!(record.operation, WriteOperation::DeleteExpiredAccountLinks);
             let row = record.refs[0].record.as_ref().unwrap();
             assert_eq!(row.kind, "account_link");
-            assert!(accounts[..2].contains(&row.id));
             assert_eq!(record.scope, WriteScope::Account(row.id.to_string()));
         }
         run_cleanup(&harness.state).await?;

@@ -94,21 +94,27 @@ pub(crate) struct OpenSignUp<'a> {
     pub language: Option<lorebay_messages::Locale>,
 }
 
-pub(crate) async fn open(state: &AuthState, input: OpenSignUp<'_>) -> Result<(), SignUpError> {
-    let deadline = Instant::now()
-        + state
-            .database
-            .write_time()
-            .min(state.settings.quick_request_timeout / 2);
+pub(crate) async fn open(
+    state: &AuthState,
+    input: OpenSignUp<'_>,
+    deadline: Instant,
+) -> Result<(), SignUpError> {
+    if Instant::now() >= deadline {
+        return Err(SignUpError::Internal(DatabaseTimeout.into()));
+    }
     let outcome = async {
-        sign_up_discard::discard(state, Some(&input.details.email_key), input.replaces).await?;
+        sign_up_discard::discard(
+            state,
+            Some(&input.details.email_key),
+            input.replaces,
+            Some(deadline),
+        )
+        .await?;
         let mut retry = true;
         loop {
-            let tx = state
-                .database
-                .begin_write()
+            let tx = timeout_at(deadline, state.database.begin_write())
                 .await
-                .map_err(anyhow::Error::from)?;
+                .map_err(|_| SignUpError::Internal(DatabaseTimeout.into()))??;
             let mut reservations = Vec::new();
             let result = timeout_at(deadline, open_in(state, &tx, &input, &mut reservations))
                 .await
@@ -120,8 +126,13 @@ pub(crate) async fn open(state: &AuthState, input: OpenSignUp<'_>) -> Result<(),
                     if super::sign_up::address_conflict(&error) && retry =>
                 {
                     retry = false;
-                    sign_up_discard::discard(state, Some(&input.details.email_key), input.replaces)
-                        .await?;
+                    sign_up_discard::discard(
+                        state,
+                        Some(&input.details.email_key),
+                        input.replaces,
+                        Some(deadline),
+                    )
+                    .await?;
                 }
                 Err(SignUpError::Account(error)) if super::sign_up::address_conflict(&error) => {
                     return Err(SignUpError::Internal(DatabaseTimeout.into()));
@@ -231,8 +242,14 @@ async fn existing(
     ))
 }
 
-pub(crate) async fn resend(state: &AuthState, email: &str) -> anyhow::Result<()> {
-    let deadline = Instant::now() + state.database.write_time();
+pub(crate) async fn resend(
+    state: &AuthState,
+    email: &str,
+    deadline: Instant,
+) -> anyhow::Result<()> {
+    if Instant::now() >= deadline {
+        return Err(DatabaseTimeout.into());
+    }
     let tx = timeout_at(deadline, state.database.begin_write())
         .await
         .map_err(|_| DatabaseTimeout)??;
@@ -256,6 +273,7 @@ async fn resend_in(
 ) -> anyhow::Result<Vec<Option<AccountEmail>>> {
     let accounts = AccountRepository { connection: tx };
     let mut mails = Vec::new();
+    // Several setup accounts can wait on one address; each link needs its owner's lock.
     for candidate in accounts.unverified_by_email(email).await? {
         let Some(account) = accounts.lock_for_no_key_update(candidate.id).await? else {
             continue;

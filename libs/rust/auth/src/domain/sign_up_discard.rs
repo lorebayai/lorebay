@@ -1,8 +1,10 @@
 use chrono::{DateTime, Utc};
 use lorebay_core::{discard_personal_namespace, tenants_by_slug};
+use lorebay_database::DatabaseTimeout;
 use lorebay_storage::journal_entry;
 use lorebay_types::Secret;
 use sea_orm::{ConnectionTrait, DatabaseTransaction};
+use tokio::time::{Instant, timeout_at};
 use uuid::Uuid;
 
 use super::account_deletion::delete_account_rows;
@@ -68,12 +70,28 @@ pub(crate) async fn discard(
     state: &AuthState,
     key: Option<&str>,
     replaces: Option<&Secret<String>>,
+    deadline: Option<Instant>,
 ) -> anyhow::Result<()> {
     let ids = candidates(state, state.database.connection(), key, replaces).await?;
     // Each namespace erasure is the only Core operation of its write.
     for id in ids {
-        let tx = state.database.begin_write().await?;
-        let result = discard_in(state, &tx, id, key, replaces).await;
+        if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+            return Err(DatabaseTimeout.into());
+        }
+        let tx = match deadline {
+            Some(deadline) => timeout_at(deadline, state.database.begin_write())
+                .await
+                .map_err(|_| DatabaseTimeout)??,
+            None => state.database.begin_write().await?,
+        };
+        let prepared = discard_in(state, &tx, id, key, replaces);
+        let result = match deadline {
+            Some(deadline) => match timeout_at(deadline, prepared).await {
+                Ok(result) if Instant::now() < deadline => result,
+                _ => Err(DatabaseTimeout.into()),
+            },
+            None => prepared.await,
+        };
         if let Some(record) =
             finish_optional_write(&state.library, tx, result, "sign-up discard").await?
         {

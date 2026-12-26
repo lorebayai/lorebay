@@ -67,7 +67,7 @@ pub(crate) async fn sign_up(
             .is_some()
     };
     let discard_key = named.then_some(sign_up.details.email_key.as_str());
-    super::sign_up_discard::discard(state, discard_key, sign_up.replaces).await?;
+    super::sign_up_discard::discard(state, discard_key, sign_up.replaces, None).await?;
     let mut retry = true;
     loop {
         let transaction = state.database.begin_write().await?;
@@ -78,7 +78,7 @@ pub(crate) async fn sign_up(
         match outcome {
             Err(SignUpError::Account(error)) if named && address_conflict(&error) && retry => {
                 retry = false;
-                super::sign_up_discard::discard(state, discard_key, sign_up.replaces).await?;
+                super::sign_up_discard::discard(state, discard_key, sign_up.replaces, None).await?;
             }
             result => {
                 let (session, email) = result?;

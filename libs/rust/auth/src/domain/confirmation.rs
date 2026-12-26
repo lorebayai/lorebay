@@ -21,7 +21,7 @@ pub(crate) async fn create_session(
 ) -> Result<SessionCreated, SessionError> {
     let key = confirmable_address(state, code).await?;
     if let Some(key) = &key {
-        super::sign_up_discard::discard(state, Some(key), None).await?;
+        super::sign_up_discard::discard(state, Some(key), None, None).await?;
     }
     let mut retry = true;
     loop {
@@ -31,7 +31,7 @@ pub(crate) async fn create_session(
             Err(SessionError::Inbound(InboundError::EmailUnavailable)) if retry => {
                 retry = false;
                 if let Some(key) = &key {
-                    super::sign_up_discard::discard(state, Some(key), None).await?;
+                    super::sign_up_discard::discard(state, Some(key), None, None).await?;
                 }
             }
             Err(SessionError::Inbound(InboundError::EmailUnavailable)) => {

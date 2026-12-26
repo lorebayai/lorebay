@@ -18,12 +18,15 @@ use lorebay_types::{Secret, Surface};
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
+use tokio::time::Instant;
 use utoipa::ToSchema;
 
 use super::sessions::{CreateSessionResponse, device_headers};
 use crate::PasswordSettings;
 use crate::bot_check::verify_bot_check;
-use crate::database_accounts::{password_rule, prepare_password};
+use crate::database_accounts::{
+    password_rule, prepare_password, recovery_window as response_window,
+};
 use crate::domain::profile::{validate_name, validate_time_zone};
 use crate::domain::session::retry_at;
 use crate::domain::sign_up::{
@@ -201,6 +204,11 @@ async fn open_account(
     replaces: Option<Secret<String>>,
     detected: Option<lorebay_messages::Locale>,
 ) -> Result<(), AuthProblem> {
+    let deadline = Instant::now()
+        + response_window(
+            state.database.write_time(),
+            state.settings.quick_request_timeout,
+        );
     let task_state = state.clone();
     let username = details.username.clone();
     let receipt = receipt.to_owned();
@@ -214,6 +222,7 @@ async fn open_account(
                 replaces: replaces.as_ref(),
                 language: detected,
             },
+            deadline,
         )
         .await
     })
