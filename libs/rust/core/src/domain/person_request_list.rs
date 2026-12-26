@@ -894,26 +894,29 @@ struct RequestProjection<'a> {
 }
 
 impl RequestProjection<'_> {
-    fn effective_reason(&self, row: &space_person_request::Model) -> Option<String> {
+    fn effective_reason(
+        &self,
+        row: &space_person_request::Model,
+    ) -> Result<Option<String>, PersonRequestError> {
         if row.reason.is_some()
             || row.take_option_id.is_none()
             || row.status != "withdrawn"
             || row.cause.as_deref() != Some("not_me")
         {
-            return row.reason.clone();
+            return Ok(row.reason.clone());
         }
-        let name = row
+        let holder = row
             .decided_by
-            .and_then(|id| self.names.get(&id.to_string()))
-            .map_or("a person", String::as_str);
-        Some(
+            .ok_or_else(|| anyhow::anyhow!("Offer withdrawal is missing its decider"))?;
+        let name = person_name(self.names, holder)?;
+        Ok(Some(
             message!(
                 messages,
                 "core-offer-reason-not-me",
-                name = MessageValue::Text(name.to_owned())
+                name = MessageValue::Text(name)
             )
             .english(),
-        )
+        ))
     }
 
     fn parent(
@@ -927,7 +930,7 @@ impl RequestProjection<'_> {
         let asker = self.asker(row)?;
         Ok(PersonRequestListItem {
             cause: row.cause.clone(),
-            reason: self.effective_reason(row),
+            reason: self.effective_reason(row)?,
             agent_join: admission,
             decisions: self.parent_decisions(row, may_decide, &proposals),
             words: self.request_words(row)?,

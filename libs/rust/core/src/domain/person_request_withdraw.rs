@@ -348,46 +348,32 @@ pub async fn withdraw_person_request(
     let request_id = parent.id.to_string();
     let space = parent.space_id.map(|id| id.to_string());
     let item = ItemRef::Id(&request_id);
-    if parent.status == "withdrawn" && proposal_id.is_none() {
-        write.finish_without_record();
-        return person_request_result(
-            &caller.tenant_id,
-            Some(caller),
-            (write.handle(), write.state()),
-            space.as_deref(),
-            item,
-        )
-        .await;
-    }
-    // A due Not me reopens a decided batch before it is judged decided.
-    if matches!(parent.status.as_str(), "pending" | "resolved") {
-        let now = stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc);
-        let action = if proposal_id.is_some() {
-            HoldAction::Keep
+    if parent.status != "withdrawn" || proposal_id.is_some() {
+        // A due Not me reopens a decided batch before it is judged decided.
+        if matches!(parent.status.as_str(), "pending" | "resolved") {
+            let now = stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc);
+            let action = if proposal_id.is_some() {
+                HoldAction::Keep
+            } else {
+                HoldAction::TakeBack
+            };
+            settle_or_take_back(write, &mut parent, now, action).await?;
+            super::task_leases::reconcile_request(write, &parent).await?;
+        }
+        if parent.status == "resolved" {
+            return Err(PersonRequestError::AlreadyDecided(message!(
+                messages,
+                "request-already-decided"
+            )));
+        }
+        if parent.status != "withdrawn" || proposal_id.is_some() {
+            finish_person_request_withdrawal(write, caller, &parent, proposal_id).await?;
         } else {
-            HoldAction::TakeBack
-        };
-        settle_or_take_back(write, &mut parent, now, action).await?;
-        super::task_leases::reconcile_request(write, &parent).await?;
-    }
-    if parent.status == "withdrawn" && proposal_id.is_none() {
+            write.finish_without_record();
+        }
+    } else {
         write.finish_without_record();
-        return person_request_result(
-            &caller.tenant_id,
-            Some(caller),
-            (write.handle(), write.state()),
-            space.as_deref(),
-            item,
-        )
-        .await;
     }
-    if parent.status == "resolved" {
-        return Err(PersonRequestError::AlreadyDecided(message!(
-            messages,
-            "request-already-decided"
-        )));
-    }
-    finish_person_request_withdrawal(write, caller, &parent, proposal_id).await?;
     person_request_result(
         &caller.tenant_id,
         Some(caller),

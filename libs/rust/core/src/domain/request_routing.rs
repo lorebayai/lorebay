@@ -23,7 +23,7 @@ use super::people::people_names;
 use super::request_arrivals::NewArrival;
 use super::request_decide::{
     HoldAction, effectively_pending_ids, settle_held_voids, settle_or_take_back_hold,
-    withdraw_offer_row,
+    withdraw_offer_rows,
 };
 use super::request_not_me::apply_due_void;
 use super::space_access::{
@@ -231,9 +231,8 @@ pub(crate) async fn pass_ineligible_requests(
     person: Uuid,
     (cause, removing_lead): (&str, Option<Uuid>),
 ) -> anyhow::Result<()> {
-    let mut handoffs = Vec::new();
-    let mut arrivals = Vec::new();
-    let (mut changes, mut assignments) = (Vec::new(), Vec::new());
+    let (mut handoffs, mut arrivals) = (Vec::new(), Vec::new());
+    let (mut changes, mut assignments, mut returned_offers) = (Vec::new(), Vec::new(), Vec::new());
     let (mut pending, waiting, rosters, rule_requests) =
         pending_rosters(write.transaction(), tenant, spaces, person).await?;
     // Holds end before the handoffs below, whose task reconciles would settle a sibling still
@@ -277,19 +276,7 @@ pub(crate) async fn pass_ineligible_requests(
             continue;
         }
         if row.take_option_id.is_some() && waiter == Some(row.requested_by) {
-            let offerer = row.requested_by.to_string();
-            let name = people_names(write.transaction(), tenant, &[offerer.clone()])
-                .await?
-                .remove(&offerer)
-                .unwrap_or_else(|| "a person".to_owned());
-            let reason = message!(
-                messages,
-                "core-offer-reason-offerer-next",
-                name = MessageValue::Text(name)
-            )
-            .english();
-            withdraw_offer_row(write, tenant, &row, ("offerer_is_next_owner", &reason), now)
-                .await?;
+            returned_offers.push(row);
             continue;
         }
         let assignment = assignment_model(row.tenant_id, row.id, from, to, cause)?;
@@ -298,7 +285,42 @@ pub(crate) async fn pass_ineligible_requests(
         changes.push((row.id, waiter));
         handoffs.push(handoff_record(&row, waiter, cause));
     }
+    withdraw_returned_offers(write, tenant, returned_offers, now).await?;
     commit_handoffs(write, tenant, &changes, assignments, (handoffs, arrivals)).await
+}
+
+async fn withdraw_returned_offers(
+    write: &mut Write<'_>,
+    tenant: &str,
+    rows: Vec<space_person_request::Model>,
+    now: DateTime<Utc>,
+) -> anyhow::Result<()> {
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let offerer_ids: Vec<String> = rows
+        .iter()
+        .map(|row| row.requested_by.to_string())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let names = people_names(write.transaction(), tenant, &offerer_ids).await?;
+    let mut pairs = Vec::with_capacity(rows.len());
+    for row in rows {
+        let key = row.requested_by.to_string();
+        let name = names
+            .get(&key)
+            .ok_or_else(|| anyhow::anyhow!("Offerer name is missing"))?;
+        let reason = message!(
+            messages,
+            "core-offer-reason-offerer-next",
+            name = MessageValue::Text(name.clone())
+        )
+        .english();
+        pairs.push((row, reason));
+    }
+    withdraw_offer_rows(write, tenant, pairs, "offerer_is_next_owner", now).await?;
+    Ok(())
 }
 
 pub(super) async fn pass_rule_requests(
@@ -496,17 +518,13 @@ fn planned_pass(
         let mut candidate = row.clone();
         candidate.waits_on = Some(preferred);
         if eligible(&candidate, roster, rule_change) {
-            return (row.take_option_id.is_none() || preferred != row.requested_by)
-                .then_some(Some(preferred));
+            return Some(Some(preferred));
         }
     }
     let next = roster
         .iter()
         .find(|member| member.role == "owner")
         .map(|member| member.account_id);
-    if row.take_option_id.is_some() && next == Some(row.requested_by) {
-        return None;
-    }
     Some(next)
 }
 
@@ -588,13 +606,18 @@ impl PreviewRouting {
         roster: &[member::Model],
         departing: (Uuid, Option<Uuid>),
     ) -> Option<Option<Uuid>> {
-        planned_pass(
+        let pass = planned_pass(
             row,
             roster,
             departing,
             self.approvals.get(&row.id).map_or(&[], Vec::as_slice),
             self.rule_requests.contains(&row.id),
-        )
+        )?;
+        // An offer that would pass back to its maker is withdrawn instead of handed over.
+        if row.take_option_id.is_some() && pass == Some(row.requested_by) {
+            return None;
+        }
+        Some(pass)
     }
 }
 

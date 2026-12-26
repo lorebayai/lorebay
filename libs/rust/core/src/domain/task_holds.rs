@@ -6,7 +6,7 @@ use serde_json::{Map, Value as JsonValue, json};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::agent_names::{agent_name, agent_names_for};
+use super::agent_names::{agent_name, stored_agent_names};
 use super::key::{KeyKind, format_key};
 use super::people::people_names;
 use super::request_decide::end_offers;
@@ -111,6 +111,35 @@ async fn finish_take_over(
     save_hold(write, caller, task, &before_state, extra).await
 }
 
+async fn claim_planned_task(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    agent: Uuid,
+    task: &mut space_task::Model,
+) -> Result<(), TaskError> {
+    let time = write.now_millis()?;
+    let names =
+        stored_agent_names(write.transaction(), &caller.tenant_id, &[task.space_id]).await?;
+    let agent_label = agent_name(&names, agent)?;
+    let reason = message!(
+        messages,
+        "core-offer-reason-claimed",
+        task = Value::Text(format_key(KeyKind::Task, task.number)),
+        agent = Value::Text(agent_label)
+    )
+    .english();
+    end_offers(write, caller, task, ("task_claimed", &reason))
+        .await
+        .map_err(anyhow::Error::from)?;
+    record_state_change(task, caller, time)?;
+    task.state = "working".to_owned();
+    task.state_reason = None;
+    task.person_id = require_stored_id(&caller.person_id)?;
+    task.started_at = task.started_at.or(Some(stored_time(time)?));
+    task.claimed_at = Some(stored_time(time)?);
+    Ok(())
+}
+
 async fn claim_locked(
     write: &mut Write<'_>,
     caller: &Caller,
@@ -120,33 +149,7 @@ async fn claim_locked(
     let original = task.clone();
     let mut task = task;
     match task.state.as_str() {
-        "planned" => {
-            let time = write.now_millis()?;
-            let names = agent_names_for(
-                write.transaction(),
-                &caller.tenant_id,
-                &[task.space_id],
-                caller.person_id(),
-            )
-            .await?;
-            let agent_label = agent_name(&names, agent).unwrap_or_else(|_| "an agent".to_owned());
-            let reason = message!(
-                messages,
-                "core-offer-reason-claimed",
-                task = Value::Text(format_key(KeyKind::Task, task.number)),
-                agent = Value::Text(agent_label)
-            )
-            .english();
-            end_offers(write, caller, &task, ("task_claimed", &reason))
-                .await
-                .map_err(|error| anyhow::Error::from(error))?;
-            record_state_change(&mut task, caller, time)?;
-            task.state = "working".to_owned();
-            task.state_reason = None;
-            task.person_id = require_stored_id(&caller.person_id)?;
-            task.started_at = task.started_at.or(Some(stored_time(time)?));
-            task.claimed_at = Some(stored_time(time)?);
-        }
+        "planned" => claim_planned_task(write, caller, agent, &mut task).await?,
         "done" => claim_returned_task(write, caller, &mut task).await?,
         "working" | "waiting" => {}
         _ => return Err(claim_state_error(&task, caller).into()),
@@ -166,11 +169,6 @@ async fn claim_locked(
         let before = current_flags(write, &original, now).await?;
         flag_event(write, &caller.tenant_id, &task, &before, now).await?;
     }
-    let session_moved = original.holder != Some(agent)
-        || original
-            .holding_sign_in_id
-            .zip(original.holding_session_key.as_deref())
-            != caller.holding_session();
     if unchanged {
         let result = full_task(
             (write.state(), caller, ToolMarks::Fill),
@@ -187,6 +185,11 @@ async fn claim_locked(
         write.finish_without_record();
         return Ok(result);
     }
+    let session_moved = original.holder != Some(agent)
+        || original
+            .holding_sign_in_id
+            .zip(original.holding_session_key.as_deref())
+            != caller.holding_session();
     if session_moved {
         write.queue_arrival_move(&task);
     }
@@ -260,7 +263,9 @@ async fn save_hold(
 ) -> Result<TaskRead, TaskError> {
     let mut refs = object_refs("task", task.id, Some(task.space_id));
     refs.version = (task.result_version > 0).then_some(task.result_version);
-    if let Some(record) = refs.record.as_mut() {
+    if extra.contains_key("taken_from")
+        && let Some(record) = refs.record.as_mut()
+    {
         record.key = Some(format_key(KeyKind::Task, task.number));
     }
     let task = TaskRepository::builder()

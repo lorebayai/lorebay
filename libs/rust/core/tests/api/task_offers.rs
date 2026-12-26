@@ -12,7 +12,8 @@ use lorebay_types::Secret;
 use uuid::Uuid;
 
 use super::helpers::{
-    Fixture, Gates, SPACE, TestCallerResolver, new_task, org_member, target, with_sqlite,
+    Fixture, Gates, SPACE, TestCallerResolver, new_task, org_member, target, wait_for_events,
+    with_sqlite,
 };
 use super::task_claims::StepClock;
 
@@ -24,25 +25,22 @@ fn offer_input(task: &CreatedTask, to: &str, note: Option<&str>) -> OfferTask {
         .build()
 }
 
-fn take_option_id(asked: &AskedRequest) -> String {
-    match asked.request.details.words.as_ref().unwrap() {
-        RequestWords::Question(q) => q.take_option_id.clone().unwrap(),
-        _ => panic!("expected question words"),
+fn offer_option_ids(asked: &AskedRequest) -> (String, String) {
+    let words = asked.request.details.words.as_ref().unwrap();
+    let question = match words {
+        RequestWords::Question(question) => Some(question),
+        _ => None,
     }
-}
-
-fn decline_option_id(asked: &AskedRequest) -> String {
-    let take = take_option_id(asked);
-    match asked.request.details.words.as_ref().unwrap() {
-        RequestWords::Question(q) => q
-            .options
-            .iter()
-            .find(|opt| opt.id != take)
-            .unwrap()
-            .id
-            .clone(),
-        _ => panic!("expected question words"),
-    }
+    .unwrap();
+    let take = question.take_option_id.clone().unwrap();
+    let decline = question
+        .options
+        .iter()
+        .find(|opt| opt.id != take)
+        .unwrap()
+        .id
+        .clone();
+    (take, decline)
 }
 
 fn checkpoint(headline: &str) -> NewCheckpoint {
@@ -119,7 +117,7 @@ async fn holder_offer_puts_task_down_and_yes_waits_for_claim() {
             .unwrap_err();
         assert_eq!(refused.code(), "task.state_invalid");
 
-        let take = take_option_id(&asked);
+        let (take, _) = offer_option_ids(&asked);
         fixture
             .state
             .run_write(async |w| {
@@ -198,8 +196,24 @@ async fn put_down_checks_holder_and_lapse_before_allowing_sponsor_by_hand() {
     .await;
 }
 
+async fn answer_option(state: &LibraryState, caller: &Caller, request_id: &str, option: String) {
+    state
+        .run_write(async |w| {
+            answer_request(
+                w,
+                caller,
+                SPACE,
+                request_id,
+                RequestAnswer::builder().option(option).build(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+}
+
 #[tokio::test]
-async fn offer_refuses_waiting_self_and_viewer() {
+async fn offer_refuses_waiting_self_and_viewer_and_validates_note_first() {
     with_sqlite(async |fixture, _| {
         fixture.space().await;
         let (_, sam_id) = member(fixture, "sam", &[SPACE]).await;
@@ -215,53 +229,37 @@ async fn offer_refuses_waiting_self_and_viewer() {
         .unwrap();
         let task = fixture.task("Blocked task").await;
 
-        let self_offer = fixture
-            .state
-            .run_write(async |w| {
-                offer_task(
-                    w,
-                    &fixture.agent,
-                    SPACE,
-                    offer_input(&task, &fixture.person.person_id, None),
-                )
+        for to in [fixture.person.person_id.as_str(), viewer_id.as_str()] {
+            let err = fixture
+                .state
+                .run_write(async |w| {
+                    offer_task(w, &fixture.agent, SPACE, offer_input(&task, to, None)).await
+                })
                 .await
-            })
-            .await
-            .unwrap_err();
-        assert_eq!(self_offer.code(), "validation.failed");
-
-        let viewer_offer = fixture
-            .state
-            .run_write(async |w| {
-                offer_task(
-                    w,
-                    &fixture.agent,
-                    SPACE,
-                    offer_input(&task, &viewer_id, None),
-                )
-                .await
-            })
-            .await
-            .unwrap_err();
-        assert_eq!(viewer_offer.code(), "validation.failed");
-
+                .unwrap_err();
+            assert_eq!(err.code(), "validation.failed");
+        }
         fixture
             .state
             .run_write(async |w| {
-                ask_question(
-                    w,
-                    &fixture.agent,
-                    SPACE,
-                    lorebay_core::AskQuestion::builder()
-                        .question("Need info?")
-                        .task_id(Some(task.task_id.clone()))
-                        .wait(true)
-                        .build(),
-                )
-                .await
+                let ask = lorebay_core::AskQuestion::builder()
+                    .question("Need info?")
+                    .task_id(Some(task.task_id.clone()))
+                    .wait(true)
+                    .build();
+                ask_question(w, &fixture.agent, SPACE, ask).await
             })
             .await
             .unwrap();
+        let bad_note = fixture
+            .state
+            .run_write(async |w| {
+                let input = offer_input(&task, &sam_id, Some("Line one\nLine two"));
+                offer_task(w, &fixture.agent, SPACE, input).await
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(bad_note.code(), "validation.failed");
         let waiting = fixture
             .state
             .run_write(async |w| {
@@ -275,38 +273,45 @@ async fn offer_refuses_waiting_self_and_viewer() {
 }
 
 #[tokio::test]
-async fn claim_reoffer_and_delete_withdraw_open_offer_and_decline_hides_earlier_yes() {
+async fn reoffer_decline_hides_earlier_yes() {
+    with_sqlite(async |fixture, _| {
+        fixture.space().await;
+        let (sam, sam_id) = member(fixture, "sam", &[SPACE]).await;
+        let task = fixture.task("Reoffered").await;
+        let first = offer_as(&fixture.state, &fixture.agent, &task, &sam_id).await;
+        let (first_take, _) = offer_option_ids(&first);
+        answer_option(&fixture.state, &sam, &first.request.details.id, first_take).await;
+
+        let second = offer_as(&fixture.state, &fixture.person, &task, &sam_id).await;
+        let (_, second_decline) = offer_option_ids(&second);
+        answer_option(
+            &fixture.state,
+            &sam,
+            &second.request.details.id,
+            second_decline,
+        )
+        .await;
+        assert!(read_task(&fixture.state, &sam, &task).await.offer.is_none());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn claim_reoffer_and_delete_withdraw_open_offer() {
     with_sqlite(async |fixture, _| {
         fixture.space().await;
         let (sam, sam_id) = member(fixture, "sam", &[SPACE]).await;
         let sam_agent = fixture.agent_named(&sam, "Sam worker").await;
 
-        let task = fixture.task("Reoffered").await;
-        let first = offer_as(&fixture.state, &fixture.agent, &task, &sam_id).await;
-        let second = offer_as(&fixture.state, &fixture.person, &task, &sam_id).await;
+        let reoffered = fixture.task("Reoffered").await;
+        let first = offer_as(&fixture.state, &fixture.agent, &reoffered, &sam_id).await;
+        offer_as(&fixture.state, &fixture.person, &reoffered, &sam_id).await;
         let first_after =
             read_person_request(&fixture.state, &sam, SPACE, &first.request.details.id)
                 .await
                 .unwrap();
         assert_eq!(first_after.details.status, PersonRequestStatus::Withdrawn);
         assert_eq!(first_after.details.cause.as_deref(), Some("offered_again"));
-
-        let decline = decline_option_id(&second);
-        fixture
-            .state
-            .run_write(async |w| {
-                answer_request(
-                    w,
-                    &sam,
-                    SPACE,
-                    &second.request.details.id,
-                    RequestAnswer::builder().option(decline).build(),
-                )
-                .await
-            })
-            .await
-            .unwrap();
-        assert!(read_task(&fixture.state, &sam, &task).await.offer.is_none());
 
         let claimed_task = fixture.task("Claimed").await;
         let claim_offer = offer_as(&fixture.state, &fixture.agent, &claimed_task, &sam_id).await;
@@ -378,44 +383,34 @@ async fn not_me_after_claim_closes_offer_and_keeps_claim() {
         let (state, sam_agent) = relay_agent(fixture, &sam, "Sam worker").await;
         let task = new_task(&state, &fixture.agent, "Handed over").await;
         let asked = offer_as(&state, &fixture.agent, &task, &sam_id).await;
-        let take = take_option_id(&asked);
+        let (take, _) = offer_option_ids(&asked);
         state
             .run_write(async |w| {
-                answer_request(
-                    w,
-                    &sam_agent,
-                    SPACE,
-                    &asked.request.details.id,
-                    RequestAnswer::builder()
-                        .option(take)
-                        .quote(Some("Take it".to_owned()))
-                        .build(),
-                )
-                .await
+                let answer = RequestAnswer::builder()
+                    .option(take)
+                    .quote(Some("Take it".to_owned()))
+                    .build();
+                answer_request(w, &sam_agent, SPACE, &asked.request.details.id, answer).await
             })
             .await
             .unwrap();
-        state
+        let before = state
             .run_write(async |w| claim_task(w, &sam_agent, target(&task)).await)
             .await
             .unwrap();
 
         let voided = state
             .run_write(async |w| {
-                not_me_request(
-                    w,
-                    &sam,
-                    PersonRequestTarget::Id(&asked.request.details.id),
-                    NotMeRequestInput {
-                        decision: None,
-                        quote: None,
-                        hold: None,
-                        undo: None,
-                        confirm: None,
-                        preview: None,
-                    },
-                )
-                .await
+                let target = PersonRequestTarget::Id(&asked.request.details.id);
+                let input = NotMeRequestInput {
+                    decision: None,
+                    quote: None,
+                    hold: None,
+                    undo: None,
+                    confirm: None,
+                    preview: None,
+                };
+                not_me_request(w, &sam, target, input).await
             })
             .await
             .unwrap();
@@ -424,9 +419,12 @@ async fn not_me_after_claim_closes_offer_and_keeps_claim() {
             PersonRequestStatus::Withdrawn
         );
         assert_eq!(voided.request.details.cause.as_deref(), Some("not_me"));
+        let after = read_task(&state, &sam, &task).await;
+        assert_eq!(after.task.state, TaskState::Working);
+        assert_eq!(after.task.holder_id, before.task.holder_id);
         assert_eq!(
-            read_task(&state, &sam, &task).await.task.state,
-            TaskState::Working
+            after.task.claim.as_ref().unwrap().lapses_at,
+            before.task.claim.as_ref().unwrap().lapses_at
         );
     })
     .await;
@@ -477,15 +475,35 @@ async fn take_over_refuses_live_claim_and_moves_lapsed_claim_recording_previous_
             sam_agent.agent_id().map(|id| id.to_string())
         );
 
+        let events = wait_for_events(&fixture.database, 1, |event| {
+            event.kind == "task.claimed" && event.metadata.contains_key("taken_from")
+        })
+        .await
+        .unwrap();
+        let event = events
+            .iter()
+            .find(|event| event.kind == "task.claimed" && event.metadata.contains_key("taken_from"))
+            .unwrap();
+        let previous = Uuid::parse_str(&fixture.person.person_id).unwrap();
+        let taker = sam_agent.agent_id().unwrap().to_string();
+        assert_eq!(
+            event.metadata.get("agent").and_then(|v| v.as_str()),
+            Some(taker.as_str())
+        );
+        assert_eq!(
+            event.metadata.get("taken_from").and_then(|v| v.as_str()),
+            Some(fixture.person.person_id.as_str())
+        );
+        assert_eq!(event.recipients, vec![previous]);
+        assert_eq!(
+            event.refs.record.as_ref().and_then(|r| r.key.as_deref()),
+            Some(taken.task.key.as_str())
+        );
+
         let not_holder = state
             .run_write(async |w| {
-                add_checkpoint(
-                    w,
-                    &fixture.agent,
-                    target(&task),
-                    checkpoint("Old holder write"),
-                )
-                .await
+                let note = checkpoint("Old holder write");
+                add_checkpoint(w, &fixture.agent, target(&task), note).await
             })
             .await
             .unwrap_err();

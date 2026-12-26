@@ -804,7 +804,7 @@ async fn submission_parents(
         None
     };
     let existing = match existing {
-        Some(parent) => open_batch(write, space, parent.id, task_id).await?,
+        Some(parent) => open_batch(write, space, parent.id).await?,
         None => None,
     };
     let mut parents = Vec::new();
@@ -861,7 +861,6 @@ async fn open_batch(
     write: &mut Write<'_>,
     space: &str,
     id: Uuid,
-    task_id: Option<Uuid>,
 ) -> Result<Option<person_request::Model>, PersonRequestError> {
     let mut parent = PersonRequestRepository::builder()
         .connection(write.transaction())
@@ -869,15 +868,7 @@ async fn open_batch(
         .locked(space, ItemRef::Id(&id.to_string()))
         .await?;
     settle_held_voids(write, parent.as_mut_slice(), |_, _| HoldAction::Keep).await?;
-    let Some(parent) = parent.filter(|parent| parent.status == "pending") else {
-        return Ok(None);
-    };
-    if let Some(task_id) = task_id
-        && !batch_matches_claim(write.transaction(), &parent, task_id).await?
-    {
-        return Ok(None);
-    }
-    Ok(Some(parent))
+    Ok(parent.filter(|parent| parent.status == "pending"))
 }
 
 async fn prepare_batch(

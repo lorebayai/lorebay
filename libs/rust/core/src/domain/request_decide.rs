@@ -1016,38 +1016,48 @@ pub(super) async fn end_offers(
     .await
 }
 
-/// Withdraws one offer without recording a task ending; used by passing-on when the offerer is next.
-pub(super) async fn withdraw_offer_row(
+/// Withdraws offers without recording a task ending; used by passing-on when the offerer is next.
+pub(super) async fn withdraw_offer_rows(
     write: &mut Write<'_>,
     tenant: &str,
-    row: &space_person_request::Model,
-    (cause, reason): (&str, &str),
+    rows: Vec<(space_person_request::Model, String)>,
+    cause: &str,
     now: DateTime<Utc>,
 ) -> Result<(), PersonRequestError> {
+    if rows.is_empty() {
+        return Ok(());
+    }
     let at = now.timestamp_millis();
-    PersonRequestRepository::builder()
+    let repo = PersonRequestRepository::builder()
         .connection(write.transaction())
-        .build()
-        .withdraw(&[row.id], None, at, (cause, Some(reason)))
-        .await?;
-    queue_withdrawal(write, row, now.fixed_offset());
-    let mut withdrawn = row.clone();
-    withdrawn.status = "withdrawn".into();
-    withdrawn.cause = Some(cause.to_owned());
-    withdrawn.reason = Some(reason.to_owned());
-    let (refs, mut metadata) = event_parts(&withdrawn, "pending");
-    metadata.insert("cause".into(), serde_json::json!(cause));
-    metadata.insert("recipients".into(), serde_json::json!([]));
-    write.record_kind_metadata(
-        WriteOperation::WithdrawRequest,
-        REQUEST_WITHDRAWN,
-        tenant,
-        (refs, metadata),
-    );
+        .build();
+    let mut by_reason: BTreeMap<String, Vec<Uuid>> = BTreeMap::new();
+    for (row, reason) in &rows {
+        by_reason.entry(reason.clone()).or_default().push(row.id);
+    }
+    for (reason, ids) in &by_reason {
+        repo.withdraw(ids, None, at, (cause, Some(reason))).await?;
+    }
+    for (mut withdrawn, reason) in rows {
+        queue_withdrawal(write, &withdrawn, now.fixed_offset());
+        withdrawn.status = "withdrawn".into();
+        withdrawn.cause = Some(cause.to_owned());
+        withdrawn.reason = Some(reason);
+        let (refs, mut metadata) = event_parts(&withdrawn, "pending");
+        metadata.insert("cause".into(), serde_json::json!(cause));
+        metadata.insert("recipients".into(), serde_json::json!([]));
+        write.record_kind_metadata(
+            WriteOperation::WithdrawRequest,
+            REQUEST_WITHDRAWN,
+            tenant,
+            (refs, metadata),
+        );
+    }
     Ok(())
 }
 
-/// Withdraws pending offers on a replayed task deletion without emitting duplicate live notices.
+/// Settles or takes back picks and withdraws pending offers on a replayed task deletion without
+/// emitting duplicate live notices.
 pub(super) async fn replay_end_offers(
     tx: &DatabaseTransaction,
     task_id: Uuid,
@@ -1058,44 +1068,74 @@ pub(super) async fn replay_end_offers(
         .build()
         .pending_task(task_id, i64::MAX, false)
         .await?;
-    let mut ids = Vec::new();
-    let req_ids: Vec<_> = rows
-        .iter()
+    let pending: Vec<_> = rows
+        .into_iter()
         .filter(|row| row.take_option_id.is_some() && row.status == "pending")
-        .map(|row| row.id)
         .collect();
-    if req_ids.is_empty() {
+    if pending.is_empty() {
         return Ok(());
     }
-    let holds = RequestHoldRepository::builder()
-        .connection(tx)
-        .build()
-        .active_for_requests(&req_ids)
-        .await?;
-    for row in rows {
-        if row.take_option_id.is_none() || row.status != "pending" {
-            continue;
+    let req_ids: Vec<_> = pending.iter().map(|row| row.id).collect();
+    let hold_repo = RequestHoldRepository::builder().connection(tx).build();
+    let active = hold_repo.active_for_requests(&req_ids).await?;
+    let resolved: BTreeMap<_, _> = hold_repo
+        .resolve(active.into_values().collect(), at)
+        .await?
+        .into_iter()
+        .map(|pick| (pick.hold.request_id, pick))
+        .collect();
+    let req_repo = PersonRequestRepository::builder().connection(tx).build();
+    let mut withdraw_ids = Vec::new();
+    for mut row in pending {
+        if let Some(pick) = resolved.get(&row.id).filter(|p| p.hold.kind == "pick") {
+            let mut hold = pick.hold.clone();
+            hold.deadline_at = pick.effective.deadline().fixed_offset();
+            hold.updated_at = at.fixed_offset();
+            if let Some(deadline) = pick.effective.expired_at().filter(|_| !pick.scope_held) {
+                replay_settle_offer_pick(&req_repo, &mut row, &hold, deadline).await?;
+                hold.state = "settled".into();
+                hold_repo
+                    .update(hold.into_active_model().reset_all())
+                    .await?;
+                continue;
+            }
+            hold.state = "taken_back".into();
+            hold_repo
+                .update(hold.into_active_model().reset_all())
+                .await?;
         }
-        if let Some(hold) = holds.get(&row.id)
-            && hold.deadline_at.with_timezone(&Utc) <= at
-        {
-            continue;
-        }
-        ids.push(row.id);
+        withdraw_ids.push(row.id);
     }
-    if !ids.is_empty() {
+    if !withdraw_ids.is_empty() {
         let reason = message!(messages, "core-offer-reason-deleted").english();
-        PersonRequestRepository::builder()
-            .connection(tx)
-            .build()
+        req_repo
             .withdraw(
-                &ids,
+                &withdraw_ids,
                 None,
                 at.timestamp_millis(),
                 ("task_deleted", Some(&reason)),
             )
             .await?;
     }
+    Ok(())
+}
+
+async fn replay_settle_offer_pick(
+    repo: &PersonRequestRepository<'_, DatabaseTransaction>,
+    row: &mut space_person_request::Model,
+    hold: &space_request_hold::Model,
+    deadline: DateTime<Utc>,
+) -> Result<(), PersonRequestError> {
+    row.status = "resolved".into();
+    row.decided_by = Some(hold.holder_person_id);
+    row.decided_at = Some(deadline.fixed_offset());
+    row.decided_channel = Some("web".into());
+    row.decision_id = Some(Uuid::now_v7());
+    row.resolution_decision = Some("answer_request".into());
+    row.resolution_option_id = hold.option_id;
+    row.open_task_id = None;
+    repo.update(row.clone().into_active_model().reset_all())
+        .await?;
     Ok(())
 }
 

@@ -1404,7 +1404,7 @@ async fn reopen_request(
         )
         .await?
         .remove(&id)
-        .unwrap_or_else(|| "a person".to_owned());
+        .ok_or_else(|| anyhow::anyhow!("Offer holder name is missing"))?;
         apply_offer_void_meta(&mut row, stored_time(at)?.to_utc(), Some(&name));
     }
     if row.kind == "question" && row.blocking {

@@ -6,6 +6,7 @@ use sea_orm::{
     ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
 };
 use serde_json::Value;
+use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::goals::AchievementValues;
@@ -42,7 +43,8 @@ pub enum RequestNotificationRead {
 }
 
 /// Facts of one open request waiting on a reader.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub struct RequestNotificationFacts {
     pub space_id: Option<Uuid>,
     pub relayable: bool,
@@ -58,6 +60,7 @@ pub struct RequestNotificationFacts {
     pub passed_from: Option<Uuid>,
     pub link: String,
     pub identical_open: u32,
+    #[builder(default = false)]
     pub offer: bool,
 }
 
