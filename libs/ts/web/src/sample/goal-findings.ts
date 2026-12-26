@@ -695,12 +695,13 @@ export function withAchievementRequest(
       ? previousRequest.confirmation?.preview
       : undefined;
   const revision = Math.max(ticket, (previousPreview?.revision ?? 0) + 1);
-  const checkSource = (check: GoalCheck) =>
+  const checkSource = (check: GoalCheck): string =>
     check.by?.kind === "action"
       ? check.by.actor
       : check.by?.kind === "agent"
         ? check.by.name
-        : check.by?.kind === "text" || check.by?.kind === "channel"
+        : (check.by?.kind === "text" || check.by?.kind === "channel") &&
+            typeof check.by.text === "string"
           ? check.by.text
           : (check.badge?.name ?? after.agent?.name ?? after.owner);
   const preview = {

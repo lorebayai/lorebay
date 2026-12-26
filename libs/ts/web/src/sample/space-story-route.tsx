@@ -147,6 +147,7 @@ import {
   type TaskLiveState,
 } from "./task-live";
 import { addressedGoalLive, goalConfirmationRecord } from "./goal-live";
+import type { GoalListGoal } from "../views/spaces/goals/goals-list/goals-list-model";
 import { goalForReader, goalWithRecordAction } from "./goal-findings";
 import type { StoryOutcome } from "./story-session";
 import { rosterSample, agentTask, crewAgentMembers } from "./people";
@@ -3404,8 +3405,8 @@ function SpaceStoryRouteBody({
       session.requestOutcome(goal.href + "#request-" + settledConfirmId));
   const acceptedGoal =
     confirmationReceipt &&
-    (goal?.finished === "Achieved" ||
-      (!goal?.request && Boolean(goal?.deferredReason)))
+    (goal.finished === "Achieved" ||
+      (!goal.request && Boolean(goal.deferredReason)))
       ? confirmationReceipt.confirmation?.goal
       : undefined;
   const liveGoal = acceptedGoal ?? goal;
