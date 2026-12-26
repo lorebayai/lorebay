@@ -1484,14 +1484,14 @@ pub(super) async fn decide_proposal(
     let store = &space.session.store;
     let write = WriteKey::begin_with_target(store, &space.session.sign_in).await?;
     let result = async {
-        let target = proposal_target((space, goal), request, (action, version), &write).await?;
-        let mut body = json!({"version":target.version,"request":target.id,"quote":quote});
+        let target = proposal_target((space, goal), version, &write).await?;
+        let mut body = json!({"version":target.version,"request":request,"quote":quote});
         if let Some(reason) = reason {
             body["reason"] = json!(reason);
         }
-        let path = target.path.as_deref().ok_or_else(invalid_response)?;
+        let path = space.path(&[GOALS, &target.id.to_string(), action])?;
         let answer = Http::new()?
-            .authorized_write(&space.session, (Method::POST, path), &body, &write)
+            .authorized_write(&space.session, (Method::POST, &path), &body, &write)
             .await?;
         Ok(terms_outcome(answer, None))
     }
@@ -1504,8 +1504,7 @@ pub(super) async fn decide_proposal(
 
 async fn proposal_target(
     (space, goal): (&Space, &str),
-    request: Option<&str>,
-    (action, version): (&str, Option<i64>),
+    version: Option<i64>,
     write: &WriteKey,
 ) -> Result<WriteTarget> {
     let store = &space.session.store;
@@ -1523,20 +1522,14 @@ async fn proposal_target(
     let version = version
         .or_else(|| read["proposed"]["version"].as_i64())
         .ok_or_else(|| usage("Read the goal's proposal version before deciding it."))?;
-    let request = request
-        .or_else(|| read["proposed"]["request"]["id"].as_str())
+    let id = read["id"]
+        .as_str()
+        .and_then(|id| Uuid::parse_str(id).ok())
         .ok_or_else(invalid_response)?;
-    let id = Uuid::parse_str(request).map_err(|_| invalid_response())?;
-    let goal = read["id"].as_str().ok_or_else(invalid_response)?;
-    let path = space.path(&[GOALS, goal, action])?;
     write
         .bind_target(
             store,
-            WriteTarget::builder()
-                .id(id)
-                .version(Some(version))
-                .path(Some(path))
-                .build(),
+            WriteTarget::builder().id(id).version(Some(version)).build(),
         )
         .await
 }

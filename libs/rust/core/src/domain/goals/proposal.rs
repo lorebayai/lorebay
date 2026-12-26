@@ -21,12 +21,12 @@ pub(super) async fn open(
     (goal, authorized): (&space_goal::Model, &AuthorizedSpace),
 ) -> Result<space_person_request::Model, GoalError> {
     let mut row = confirmation::new_request(write, caller, goal, (&[], 1)).await?;
-    row.target_version = requests(write.transaction(), &[goal.id])
-        .await?
-        .iter()
-        .map(|r| r.target_version)
-        .max()
-        .unwrap_or(1);
+    let previous = requests(write.transaction(), &[goal.id]).await?;
+    row.target_version = previous.iter().map(|r| r.target_version).max().unwrap_or(1);
+    if let Some(previous) = previous.first() {
+        row.requested_by = previous.requested_by;
+        row.requester_agent_id = previous.requester_agent_id;
+    }
     row.kind = "goal_proposal".into();
     row.prompt = Some(format!("Proposed goal: {}", goal.title));
     let record = Box::pin(render(

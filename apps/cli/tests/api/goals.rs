@@ -1362,6 +1362,8 @@ async fn goal_proposal_waits_for_request_approval_before_pursuit() {
         &[
             "goal",
             "propose",
+            "--space",
+            &space,
             "--outcome",
             "Ship the release",
             "--check",
@@ -1392,4 +1394,50 @@ async fn goal_proposal_waits_for_request_approval_before_pursuit() {
             .await,
     );
     assert_success(&run_shell(&server, &env, &["goal", "pursue", "G-1"]).await);
+}
+
+#[tokio::test]
+async fn goal_proposal_can_be_approved_after_space_restore() {
+    let server = Server::signed_in().await;
+    let space = create(&server, "Release plan").await;
+    let tokens = server.agent("Harbor").await;
+    let agent_id = find_agent_id(&server, "Harbor").await;
+    let env = agent_shell(
+        &server,
+        Some(&tokens),
+        (Some(&agent_id), Some(&space)),
+        "restored-proposal",
+    )
+    .await;
+    let proposal = run_shell(
+        &server,
+        &env,
+        &[
+            "goal",
+            "propose",
+            "--space",
+            &space,
+            "--outcome",
+            "Ship the release",
+            "--check",
+            "The export opens",
+            "--due",
+            "2099-12-31",
+            "--json",
+        ],
+    )
+    .await;
+    assert_success(&proposal);
+    assert_success(&server.run(&["space", "archive", &space, "--yes"]).await);
+    assert_success(&server.run(&["space", "restore", &space]).await);
+    let approved = server
+        .run(&["goal", "approve", "G-1", "--space", &space, "--json"])
+        .await;
+    assert_success(&approved);
+    assert_eq!(body(&approved)["state"], "active");
+    let read = server
+        .run(&["request", "show", "R-2", "--space", &space, "--json"])
+        .await;
+    assert_success(&read);
+    assert_eq!(body(&read)["requester_agent_name"], "Harbor");
 }
