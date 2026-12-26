@@ -999,55 +999,50 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .await
     }
 
-    pub async fn pending_leave_in_tenant(
+    /// Selects minimal pending `leave_space` candidates for recipient matching without locking.
+    pub async fn pending_leave_candidates(
         &self,
         tenant: &str,
-        person_id: Uuid,
-    ) -> Result<Vec<Model>, DbErr> {
+    ) -> Result<Vec<(Uuid, Option<Uuid>, Option<Value>)>, DbErr> {
         let Some(tenant) = stored_id(tenant) else {
             return Ok(Vec::new());
         };
-        let pattern = format!("%{person_id}%");
-        let mentions = Condition::any()
-            .add(Column::WaitsOn.eq(person_id))
-            .add(Expr::col(Column::Arguments).cast_as("text").like(pattern));
-        let mut query = Entity::find()
+        Entity::find()
+            .select_only()
+            .columns([Column::Id, Column::WaitsOn, Column::Arguments])
             .filter(Column::TenantId.eq(tenant))
             .filter(Column::Status.eq("pending"))
             .filter(Column::Operation.eq("leave_space"))
-            .filter(mentions)
-            .order_by_asc(Column::Id);
-        if self.connection.get_database_backend() == DbBackend::Postgres {
-            query = query.lock_exclusive();
-        }
-        query.all(self.connection).await
+            .order_by_asc(Column::Id)
+            .into_tuple()
+            .all(self.connection)
+            .await
     }
 
-    /// Updates `values` and `text_folded` for multiple pending leave rows in one statement.
+    /// Updates `values` and `text_folded` for multiple pending leave rows in bounded batches.
     pub async fn update_leave_values_batch(
         &self,
         updates: &[(Uuid, Value, String)],
     ) -> Result<(), DbErr> {
-        if updates.is_empty() {
-            return Ok(());
+        for chunk in updates.chunks(super::RESULT_BATCH) {
+            let mut values_case = CaseStatement::new();
+            let mut text_case = CaseStatement::new();
+            let mut ids = Vec::with_capacity(chunk.len());
+            for (id, values, text) in chunk {
+                let cond = Expr::col(Column::Id).eq(*id);
+                values_case = values_case.case(cond.clone(), Expr::val(values.clone()));
+                text_case = text_case.case(cond, Expr::val(text.clone()));
+                ids.push(*id);
+            }
+            let values_expr: SimpleExpr = values_case.finally(Expr::col(Column::Values)).into();
+            let text_expr: SimpleExpr = text_case.finally(Expr::col(Column::TextFolded)).into();
+            Entity::update_many()
+                .col_expr(Column::Values, values_expr)
+                .col_expr(Column::TextFolded, text_expr)
+                .filter(Column::Id.is_in(ids))
+                .exec(self.connection)
+                .await?;
         }
-        let mut values_case = CaseStatement::new();
-        let mut text_case = CaseStatement::new();
-        let mut ids = Vec::with_capacity(updates.len());
-        for (id, values, text) in updates {
-            let cond = Expr::col(Column::Id).eq(*id);
-            values_case = values_case.case(cond.clone(), Expr::val(values.clone()));
-            text_case = text_case.case(cond, Expr::val(text.clone()));
-            ids.push(*id);
-        }
-        let values_expr: SimpleExpr = values_case.finally(Expr::col(Column::Values)).into();
-        let text_expr: SimpleExpr = text_case.finally(Expr::col(Column::TextFolded)).into();
-        Entity::update_many()
-            .col_expr(Column::Values, values_expr)
-            .col_expr(Column::TextFolded, text_expr)
-            .filter(Column::Id.is_in(ids))
-            .exec(self.connection)
-            .await?;
         Ok(())
     }
 

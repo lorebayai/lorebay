@@ -13,8 +13,8 @@ use lorebay_core::{
     add_space_member_in, change_agent_member_role_in, change_space_member_role_in,
     find_recorded_leave_ids, find_repeat, leave_space_in, list_space_members,
     read_space_agent_member, read_space_member, remove_space_member_in, resolve_add_member_space,
-    resolve_leave_call, resolve_space_agent_member, resolve_tenant_person_id, retry_stale_plan,
-    write_add_member_once,
+    resolve_add_member_target, resolve_departed_leave_targets, resolve_leave_call,
+    resolve_space_agent_member, resolve_tenant_person_id, retry_stale_plan, write_add_member_once,
 };
 use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
 use lorebay_http::OutcomeResponse;
@@ -413,9 +413,8 @@ async fn add_attempt(
 ) -> Result<(StatusCode, Json<WriteResult<SpaceMemberResponse>>), ApiProblem> {
     let mut hash_request = request.clone();
     let (pinned, ids) = if let Some(key) = key {
-        let space_id = resolve_add_member_space(library, caller, reference, role).await?;
-        let person_id =
-            resolve_add_person_id(library, caller, (space_id, key), &request.person).await?;
+        let (space_id, person_id) =
+            resolve_add_key(library, caller, (reference, role, key), &request.person).await?;
         hash_request.person = person_id.to_string();
         (Some(space_id), vec![space_id, person_id])
     } else {
@@ -815,7 +814,7 @@ pub(crate) async fn leave<S: WebApiState>(
     let keyed = keyed_write(
         &caller,
         key,
-        ("POST", LEAVE_ROUTE, ids.clone()),
+        ("POST", LEAVE_ROUTE, ids),
         Some(&hash_request),
     )?;
     let confirmation = if request.confirm.unwrap_or_default() {
@@ -835,7 +834,7 @@ pub(crate) async fn leave<S: WebApiState>(
             (),
             RecordedOutcome {
                 status: 200_u16,
-                result_ids: ids,
+                result_ids: vec![],
                 erasure_entry_id: None,
             },
         ))
@@ -874,26 +873,32 @@ const LEAVE_ROUTE: &str = "/v1/namespaces/{namespace}/spaces/{space}/leave";
 const MEMBERS_ROUTE: &str = "/v1/namespaces/{namespace}/spaces/{space}/members";
 const MEMBER_ROUTE: &str = "/v1/namespaces/{namespace}/spaces/{space}/members/{member}";
 
-async fn resolve_add_person_id(
+async fn resolve_add_key(
     library: &LibraryState,
     caller: &Caller,
-    (space_id, key): (Uuid, IdempotencyKey),
+    (reference, role, key): (&str, Option<SpaceRole>, IdempotencyKey),
     person: &str,
-) -> Result<Uuid, ApiProblem> {
-    match resolve_tenant_person_id(library, caller, person).await {
-        Ok(id) => Ok(id),
-        Err(SpaceMemberError::NotFound)
-            if find_recorded_leave_ids::<ApiProblem>(
-                library,
-                caller,
-                key,
-                ("POST", MEMBERS_ROUTE),
-                space_id,
-            )
-            .await?
-            .is_some() =>
-        {
-            Err(IdempotencyError::KeyReused.into())
+) -> Result<(Uuid, Uuid), ApiProblem> {
+    match resolve_add_member_target(library, caller, reference, role, person).await {
+        Ok(pair) => Ok(pair),
+        Err(
+            error @ (SpaceMemberError::UserNotFound
+            | SpaceMemberError::Access(SpaceAccessError::NotFound)),
+        ) => {
+            if let Ok(space_id) = resolve_add_member_space(library, caller, reference, role).await
+                && find_recorded_leave_ids::<ApiProblem>(
+                    library,
+                    caller,
+                    key,
+                    ("POST", MEMBERS_ROUTE),
+                    space_id,
+                )
+                .await?
+                .is_some()
+            {
+                return Err(IdempotencyError::KeyReused.into());
+            }
+            Err(error.into())
         }
         Err(error) => Err(error.into()),
     }
@@ -922,7 +927,7 @@ async fn resolve_leave_keyed(
     request: &LeaveSpaceRequest,
 ) -> Result<
     (
-        String,
+        Uuid,
         Option<(Vec<Uuid>, LeaveSpaceRequest, LeaveRecipients)>,
     ),
     ApiProblem,
@@ -931,8 +936,9 @@ async fn resolve_leave_keyed(
         goals: request.goals.clone().unwrap_or_default(),
         requests: request.requests.clone(),
     };
-    let (space_id, Some(resolved)) = resolve_leave_call(library, caller, space, &raw).await? else {
-        return Ok((space.to_owned(), None));
+    let (space_id, resolved) = resolve_leave_call(library, caller, space, &raw).await?;
+    let Some(resolved) = resolved else {
+        return Ok((space_id, None));
     };
     let mut ids = vec![space_id];
     ids.extend(resolved.id_list());
@@ -947,22 +953,17 @@ async fn resolve_leave_keyed(
         goals: goals.unwrap_or_default(),
         requests,
     };
-    Ok((space_id.to_string(), Some((ids, hash_request, recipients))))
+    Ok((space_id, Some((ids, hash_request, recipients))))
 }
 
 /// Replays a departed caller's own recorded leave without consulting the space's roster or goals.
 async fn replay_departed_leave(
     library: &LibraryState,
     caller: &Caller,
-    (space, key): (String, Option<IdempotencyKey>),
+    (space_id, key): (Uuid, Option<IdempotencyKey>),
     request: &LeaveSpaceRequest,
 ) -> Result<(), ApiProblem> {
     let Some(key) = key else {
-        return Err(SpaceAccessError::NotFound.into());
-    };
-    let (space_id, None) =
-        resolve_leave_call(library, caller, &space, &LeaveRecipients::default()).await?
-    else {
         return Err(SpaceAccessError::NotFound.into());
     };
     let Some(recorded_ids) = find_recorded_leave_ids::<ApiProblem>(
@@ -976,10 +977,22 @@ async fn replay_departed_leave(
     else {
         return Err(SpaceAccessError::NotFound.into());
     };
-    let Some((ids, hash_request)) =
-        resolve_departed_request(library, caller, space_id, request, &recorded_ids).await
+    let raw = LeaveRecipients {
+        goals: request.goals.clone().unwrap_or_default(),
+        requests: request.requests.clone(),
+    };
+    let Some(resolved) =
+        resolve_departed_leave_targets(library, caller, space_id, &raw, &recorded_ids).await?
     else {
         return Err(IdempotencyError::KeyReused.into());
+    };
+    let mut ids = vec![space_id];
+    ids.extend(resolved.id_list());
+    let goals = request.goals.as_ref().map(|_| resolved.goal_strings());
+    let hash_request = LeaveSpaceRequest {
+        goals,
+        requests: resolved.requests.map(|id| id.to_string()),
+        confirm: request.confirm,
     };
     let keyed = keyed_write(
         caller,
@@ -998,53 +1011,6 @@ async fn replay_departed_leave(
         Some(_) => Ok(()),
         None => Err(SpaceAccessError::NotFound.into()),
     }
-}
-
-async fn resolve_departed_request(
-    library: &LibraryState,
-    caller: &Caller,
-    space_id: Uuid,
-    request: &LeaveSpaceRequest,
-    recorded_ids: &[Uuid],
-) -> Option<(Vec<Uuid>, LeaveSpaceRequest)> {
-    let mut ids = vec![space_id];
-    let goals = match &request.goals {
-        None => None,
-        Some(map) => {
-            let mut out = BTreeMap::new();
-            for (goal, person) in map {
-                let goal_id = Uuid::parse_str(goal).ok()?;
-                if !recorded_ids.contains(&goal_id) {
-                    return None;
-                }
-                let person_id = resolve_tenant_person_id(library, caller, person)
-                    .await
-                    .ok()?;
-                ids.push(goal_id);
-                ids.push(person_id);
-                out.insert(goal_id.to_string(), person_id.to_string());
-            }
-            Some(out)
-        }
-    };
-    let requests = match &request.requests {
-        None => None,
-        Some(person) => {
-            let person_id = resolve_tenant_person_id(library, caller, person)
-                .await
-                .ok()?;
-            ids.push(person_id);
-            Some(person_id.to_string())
-        }
-    };
-    Some((
-        ids,
-        LeaveSpaceRequest {
-            goals,
-            requests,
-            confirm: request.confirm,
-        },
-    ))
 }
 
 async fn resolve_member_write<S: WebApiState>(

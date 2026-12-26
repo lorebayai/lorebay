@@ -904,38 +904,9 @@ async fn assert_inbox_agent_space_name(fixture: &Fixture) -> anyhow::Result<()> 
     fixture.join_agent(&peer_in_two, "second").await;
     let agent_id = agent_one.agent.as_ref().unwrap().id.clone();
     remove_agent(&fixture.state, &alice, "second", &agent_id, true).await?;
-    let asked_one = fixture
-        .state
-        .run_write(async |w| {
-            ask_question(
-                w,
-                &agent_one,
-                SPACE,
-                AskQuestion::builder()
-                    .to(&alice.person_id)
-                    .question("First space?".to_owned())
-                    .options(Vec::new())
-                    .build(),
-            )
-            .await
-        })
-        .await?;
-    let asked_two = fixture
-        .state
-        .run_write(async |w| {
-            ask_question(
-                w,
-                &peer_in_two,
-                "second",
-                AskQuestion::builder()
-                    .to(&alice.person_id)
-                    .question("Second space?".to_owned())
-                    .options(Vec::new())
-                    .build(),
-            )
-            .await
-        })
-        .await?;
+    let asked_one = ask_question_in(fixture, &agent_one, SPACE, &alice.person_id, "First?").await?;
+    let asked_two =
+        ask_question_in(fixture, &peer_in_two, "second", &alice.person_id, "Second?").await?;
     let inbox = list_inbox_requests(
         &fixture.state,
         &browser(&alice),
@@ -947,12 +918,12 @@ async fn assert_inbox_agent_space_name(fixture: &Fixture) -> anyhow::Result<()> 
     let one = inbox
         .items
         .iter()
-        .find(|item| item.request.id == asked_one.request.details.id)
+        .find(|item| item.request.id == asked_one)
         .expect("first space request in inbox");
     let two = inbox
         .items
         .iter()
-        .find(|item| item.request.id == asked_two.request.details.id)
+        .find(|item| item.request.id == asked_two)
         .expect("second space request in inbox");
     assert_eq!(
         one.request.requester_agent_name.as_deref(),
@@ -963,6 +934,25 @@ async fn assert_inbox_agent_space_name(fixture: &Fixture) -> anyhow::Result<()> 
         Some("PeerInTwo")
     );
     Ok(())
+}
+
+async fn ask_question_in(
+    fixture: &Fixture,
+    agent: &Caller,
+    space: &str,
+    to: &str,
+    question: &str,
+) -> anyhow::Result<String> {
+    let input = AskQuestion::builder()
+        .to(to)
+        .question(question.to_owned())
+        .options(Vec::new())
+        .build();
+    let asked = fixture
+        .state
+        .run_write(async |w| ask_question(w, agent, space, input).await)
+        .await?;
+    Ok(asked.request.details.id)
 }
 
 async fn ask(fixture: &Fixture, operation: &str, arguments: Value) -> anyhow::Result<String> {

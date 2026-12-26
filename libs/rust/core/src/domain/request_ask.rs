@@ -444,6 +444,9 @@ pub async fn resolve_control_member_ask(
     space: &str,
     input: AskControlOperation,
 ) -> Result<(Uuid, Uuid, Option<Uuid>), PersonRequestError> {
+    if !matches!(input.operation.as_str(), "change_member" | "remove_member") {
+        return Err(anyhow::anyhow!("Not a member-change approval: {}", input.operation).into());
+    }
     let (space_id, ids, _) = resolve_control_ask_ids(state, caller, space, input).await?;
     let Some(person_id) = ids.first().copied() else {
         return Err(anyhow::anyhow!("Member approval ask resolved no person ID").into());

@@ -2015,6 +2015,32 @@ pub(super) async fn check_role(
     Ok(AuthorizedSpace { space, role })
 }
 
+/// Resolves a space and target person ID for a keyed addition using Core's addition checks.
+pub async fn resolve_add_member_target(
+    state: &LibraryState,
+    caller: &Caller,
+    space: &str,
+    role: Option<SpaceRole>,
+    person: &str,
+) -> Result<(Uuid, Uuid), SpaceMemberError> {
+    caller.person()?;
+    state
+        .run_read(
+            caller,
+            WriteOperation::AddMember,
+            CallTarget::Space(space),
+            async |handle| {
+                let add_space = member_add_space(handle, caller, space, role).await?;
+                let space_id = add_space.id;
+                let plan =
+                    member_add_target(handle.transaction(), caller, add_space, (person, None))
+                        .await?;
+                Ok((space_id, plan.person.id))
+            },
+        )
+        .await
+}
+
 /// Resolves an active person in the caller's tenant by username or ID before a keyed write.
 pub async fn resolve_tenant_person_id(
     state: &LibraryState,

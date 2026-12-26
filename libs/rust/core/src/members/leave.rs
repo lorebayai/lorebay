@@ -110,6 +110,108 @@ pub async fn resolve_leave_call(
         .await
 }
 
+/// Resolves a departed caller's leave arguments strictly against the IDs bound in their own
+/// receipt, in one read transaction. Returns `Ok(None)` for any reference that does not match.
+pub async fn resolve_departed_leave_targets(
+    state: &LibraryState,
+    caller: &Caller,
+    space_id: Uuid,
+    recipients: &LeaveRecipients,
+    recorded_ids: &[Uuid],
+) -> Result<Option<ResolvedRecipients>, SpaceMemberError> {
+    let bound = recorded_ids.get(1..).unwrap_or_default();
+    let needs_goals = recipients
+        .goals
+        .keys()
+        .any(|key| matches!(Reference::parse(key), Reference::Name(_)));
+    let needs_people = recipients
+        .requests
+        .as_deref()
+        .into_iter()
+        .chain(recipients.goals.values().map(String::as_str))
+        .any(|person| matches!(Reference::parse(person.trim()), Reference::Name(_)));
+    state
+        .run_server_read(async |handle| {
+            let tx = handle.transaction();
+            let goal_rows = if needs_goals && !bound.is_empty() {
+                GoalRepository::builder()
+                    .connection(tx)
+                    .build()
+                    .by_ids(bound)
+                    .await?
+                    .into_iter()
+                    .filter(|goal| goal.space_id == space_id)
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            let people_rows = if needs_people && !bound.is_empty() {
+                let id_strings: Vec<String> = bound.iter().map(Uuid::to_string).collect();
+                PersonRepository::builder()
+                    .connection(tx)
+                    .build()
+                    .by_ids(&caller.tenant_id, &id_strings)
+                    .await?
+            } else {
+                Vec::new()
+            };
+            Ok(match_departed_recipients(
+                recipients,
+                bound,
+                &goal_rows,
+                &people_rows,
+            ))
+        })
+        .await
+}
+
+fn match_departed_recipients(
+    recipients: &LeaveRecipients,
+    bound: &[Uuid],
+    goal_rows: &[space_goal::Model],
+    people_rows: &[space_person::Model],
+) -> Option<ResolvedRecipients> {
+    let match_person = |raw: &str| -> Option<Uuid> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || trimmed.contains('\0') {
+            return None;
+        }
+        match Reference::parse(trimmed) {
+            Reference::Id(id) => bound.contains(&id).then_some(id),
+            Reference::Name(name) if is_id_shaped(name) => None,
+            Reference::Name(name) => people_rows
+                .iter()
+                .find(|person| person.removed_at.is_none() && person.username == name)
+                .map(|person| person.id),
+        }
+    };
+    let requests = match &recipients.requests {
+        None => None,
+        Some(person) => Some(match_person(person)?),
+    };
+    let mut goals = BTreeMap::new();
+    for (goal_ref, person_ref) in &recipients.goals {
+        let goal_id = match Reference::parse(goal_ref) {
+            Reference::Id(id) => bound.contains(&id).then_some(id)?,
+            Reference::Name(name) if is_id_shaped(name) => return None,
+            Reference::Name(name) => {
+                let number = parse_key(KeyKind::Goal, name)?;
+                goal_rows
+                    .iter()
+                    .find(|goal| goal.number == number)
+                    .map(|goal| goal.id)?
+            }
+        };
+        let person_id = match_person(person_ref)?;
+        if let Some(existing) = goals.insert(goal_id, person_id)
+            && existing != person_id
+        {
+            return None;
+        }
+    }
+    Some(ResolvedRecipients { goals, requests })
+}
+
 /// Resolves a space by ID or slug in the caller's tenant for keyed self-departure replays.
 pub async fn resolve_leave_space(
     state: &LibraryState,

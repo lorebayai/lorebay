@@ -180,11 +180,7 @@ pub(super) async fn refresh_pending_leave_text(
     let repo = PersonRequestRepository::builder()
         .connection(transaction)
         .build();
-    let rows = repo.pending_leave_in_tenant(tenant, person_id).await?;
-    let matching: Vec<_> = rows
-        .into_iter()
-        .filter(|row| leave_mentions_person(row, person_id))
-        .collect();
+    let matching = lock_pending_leaves_for_person(&repo, tenant, person_id).await?;
     if matching.is_empty() {
         return Ok(());
     }
@@ -219,20 +215,49 @@ pub(super) async fn refresh_pending_leave_text(
             serde_json::to_value(words.values).map_err(|error| DbErr::Custom(error.to_string()))?;
         let mut active = row.into_active_model();
         active.values = Set(Some(values.clone()));
-        let text = folded_request_text(&active);
-        updates.push((id, values, text));
+        updates.push((id, values, folded_request_text(&active)));
     }
     repo.update_leave_values_batch(&updates).await
 }
 
-fn leave_mentions_person(row: &space_person_request::Model, person_id: Uuid) -> bool {
-    if row.waits_on == Some(person_id) {
+async fn lock_pending_leaves_for_person(
+    repo: &PersonRequestRepository<'_, DatabaseTransaction>,
+    tenant: &str,
+    person_id: Uuid,
+) -> Result<Vec<space_person_request::Model>, DbErr> {
+    let candidate_ids: Vec<Uuid> = repo
+        .pending_leave_candidates(tenant)
+        .await?
+        .into_iter()
+        .filter(|(_, waits_on, arguments)| {
+            leave_fields_mention_person(*waits_on, arguments.as_ref(), person_id)
+        })
+        .map(|(id, _, _)| id)
+        .collect();
+    if candidate_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(repo
+        .locked_ids(&candidate_ids)
+        .await?
+        .into_iter()
+        .filter(|row| {
+            is_pending_leave(&row)
+                && leave_fields_mention_person(row.waits_on, row.arguments.as_ref(), person_id)
+        })
+        .collect())
+}
+
+fn leave_fields_mention_person(
+    waits_on: Option<Uuid>,
+    arguments: Option<&Value>,
+    person_id: Uuid,
+) -> bool {
+    if waits_on == Some(person_id) {
         return true;
     }
-    let Some(stored) = row
-        .arguments
-        .clone()
-        .and_then(|raw| serde_json::from_value::<StoredLeave>(raw).ok())
+    let Some(stored) =
+        arguments.and_then(|raw| serde_json::from_value::<StoredLeave>(raw.clone()).ok())
     else {
         return false;
     };
@@ -994,8 +1019,8 @@ pub(super) async fn resolve_member_ids(
     if operation == "add_member" {
         let asked: AskedAdd = parse(arguments.clone())?;
         let person = reference("person", &asked.person)?;
-        let addition =
-            eligible_addition(handle, approver, (&space_str, person), asked.role).await?;
+        let result = eligible_addition(handle, approver, (&space_str, person), asked.role).await;
+        let addition = map_adder_error(handle.transaction(), space, asked.role, result).await?;
         arguments.insert("person".to_owned(), addition.person.id.to_string().into());
         return Ok((vec![addition.person.id], arguments));
     }
@@ -1398,6 +1423,24 @@ async fn lock_member_work(
     Ok(())
 }
 
+async fn map_adder_error<T>(
+    transaction: &DatabaseTransaction,
+    space: Uuid,
+    role: Option<SpaceRole>,
+    checked: Result<T, SpaceMemberError>,
+) -> Result<T, PersonRequestError> {
+    match checked {
+        Err(SpaceMemberError::Access(
+            SpaceAccessError::PermissionRequired | SpaceAccessError::ViewerOnly { .. },
+        )) => {
+            let (found, _) = current_space(transaction, space).await?;
+            let owner = role.filter(|role| *role == SpaceRole::Owner);
+            Err(role_required(owner.unwrap_or(SpaceRole::Admin), found.name))
+        }
+        checked => Ok(checked?),
+    }
+}
+
 async fn require_adder(
     write: &Write<'_>,
     approver: &Caller,
@@ -1405,16 +1448,14 @@ async fn require_adder(
     role: Option<SpaceRole>,
 ) -> Result<(), PersonRequestError> {
     let handle = OperationHandle::Read(write.transaction(), &write.state().settings().catalogs);
-    match check_adder(handle, approver, space, role).await {
-        Err(SpaceMemberError::Access(
-            SpaceAccessError::PermissionRequired | SpaceAccessError::ViewerOnly { .. },
-        )) => {
-            let (found, _) = current_space(write.transaction(), require_stored_id(space)?).await?;
-            let owner = role.filter(|role| *role == SpaceRole::Owner);
-            Err(role_required(owner.unwrap_or(SpaceRole::Admin), found.name))
-        }
-        checked => Ok(checked?),
-    }
+    let checked = check_adder(handle, approver, space, role).await;
+    map_adder_error(
+        write.transaction(),
+        require_stored_id(space)?,
+        role,
+        checked,
+    )
+    .await
 }
 
 /// Only Owners and Admins change or remove a member.
