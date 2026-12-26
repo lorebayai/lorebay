@@ -56,8 +56,8 @@ use crate::{
     CallerPolicy, Entitlements, EventKind, EventLog, EventWake, Limit, LimitSubject,
     OperationWriteRecord, OrgRole, PersonAddVia, Preview, RecordRef, Refs, SpaceAccessError,
     SpaceError, SpaceRole, SpaceView, StoreAsk, TargetSpace, TaskKeyword, TenantError, TenantKind,
-    VendorStrength, WriteAsk, WriteOutcome, WriteSubject, append_write_events,
-    lock_tenant_for_person_change, lock_tenant_for_write, require_live_tenant,
+    VendorStrength, WriteAsk, WriteOutcome, WriteSubject, lock_tenant_for_person_change,
+    lock_tenant_for_write, require_live_tenant,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1008,7 +1008,11 @@ impl LibraryState {
                 "personal context erasure journal is not configured"
             ));
         }
-        if let Err(error) = append_write_events(self, &transaction, records).await {
+        if let Err(error) = self
+            .events()
+            .append_write_events(&transaction, records)
+            .await
+        {
             self.abandon_on_error(transaction).await;
             return Err(error);
         }
@@ -1065,7 +1069,9 @@ impl LibraryState {
             )
             .into());
         }
-        append_write_events(self, transaction, &outcome.records).await?;
+        self.events()
+            .append_write_events(transaction, &outcome.records)
+            .await?;
         Ok(outcome.value)
     }
 

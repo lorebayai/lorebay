@@ -18,8 +18,7 @@ pub use tombstones::{
     StoredTombstone, TombstoneCols, TombstoneCursor, TombstoneWindow, advance_tombstone_cutoff,
     covering_tombstones, erase, erase_export_keys, guard_tombstones, lock_scope_for_publish,
     matching_tombstone_exists, matching_tombstone_up_to, next_tombstone_before,
-    non_removal_tombstones, read_tombstone_window, record_erasure_parts, scope_has_tombstone,
-    tombstone_window_start,
+    non_removal_tombstones, read_tombstone_window, scope_has_tombstone, tombstone_window_start,
 };
 pub(crate) use tombstones::{key_tombstones, refuse_tombstones};
 
@@ -38,6 +37,23 @@ const LOCATION: &str = "location";
 
 /// Each registered part's replay input, keyed by its purge function's name; IDs only, never text.
 pub type ErasureParts = BTreeMap<String, Value>;
+
+/// Replay data for an erasing write.
+#[derive(Clone, Debug)]
+pub enum ErasureEntryParts<'a> {
+    New(&'a ErasureParts),
+    /// A parts-only entry whose ID the caller reuses with the same parts on retry.
+    Replay {
+        id: Uuid,
+        parts: &'a ErasureParts,
+    },
+}
+
+impl<'a> From<&'a ErasureParts> for ErasureEntryParts<'a> {
+    fn from(parts: &'a ErasureParts) -> Self {
+        Self::New(parts)
+    }
+}
 
 /// Each cause records a separate permanent tombstone for the same scope.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]

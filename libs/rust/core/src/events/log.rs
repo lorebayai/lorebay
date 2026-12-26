@@ -14,6 +14,7 @@ use serde_json::{from_value, to_value};
 use uuid::Uuid;
 
 use super::{ChangeConsumer, Event, EventError, EventScopes, EventWake, Position};
+use crate::OperationWriteRecord;
 use crate::entity::event::{Column, Entity, Model};
 
 /// Appends events in the write's transaction and runs every in-write consumer on them.
@@ -29,6 +30,15 @@ impl EventLog {
             consumers: consumers.into(),
             wake,
         }
+    }
+
+    /// Appends operation records and runs in-write consumers in the caller's transaction.
+    pub async fn append_write_events(
+        &self,
+        transaction: &DatabaseTransaction,
+        records: &[OperationWriteRecord],
+    ) -> anyhow::Result<()> {
+        super::wire::append_write_events(self, transaction, records).await
     }
 
     /// Records events, then delivers assigned positions, stored timestamps, and ascending unique recipients to in-write consumers.

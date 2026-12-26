@@ -1,16 +1,16 @@
 use std::slice::from_ref;
 
 use anyhow::Result;
-use chrono::{DateTime, FixedOffset, Utc};
+use chrono::{DateTime, FixedOffset};
 use lorebay_core::{
-    ACCOUNT_DELETED, ACCOUNT_DELETION_STARTED, Event, EventLog, SpaceAccessError, TenantError,
-    WriteOperation, check_person_goal_departure, delete_personal_namespace, end_exports_started_by,
-    lock_tenant_for_deletion, lock_tenant_for_person_change,
+    ACCOUNT_DELETED, ACCOUNT_DELETION_STARTED, EventLog, OperationWriteRecord, SpaceAccessError,
+    TenantError, WriteOperation, check_person_goal_departure, delete_personal_namespace,
+    end_exports_started_by, lock_tenant_for_deletion, lock_tenant_for_person_change,
 };
 use lorebay_jobs::JobContext;
 use lorebay_storage::{
-    Erasure, ErasureCause, ErasureRecord, PurgeClass, Scope, ScopeKind, erase, journal_entry,
-    record_erasure_parts,
+    Erasure, ErasureCause, ErasureEntryParts, ErasureRecord, PurgeClass, Scope, ScopeKind, erase,
+    journal_entry,
 };
 use lorebay_types::now_millis;
 use sea_orm::{ActiveEnum as _, ConnectionTrait, DatabaseTransaction, DbErr, IntoActiveModel};
@@ -25,7 +25,7 @@ use super::stored::stored_time;
 use super::tenant_deletion::{CliTenantEnding, end_tenant_credentials, erase_person_sign_ins};
 use super::write::{PreparedWrite, finish_optional_write, finish_write};
 use crate::entity::{account_change, account_deletion};
-use crate::previous_email_purge::{deletion_start_parts, erasure_parts};
+use crate::previous_email_purge::erasure_parts;
 use crate::repository::account::AccountRepository;
 use crate::repository::account_change::{AccountChangeKind, AccountChangeRepository};
 use crate::repository::account_deletion::AccountDeletionRepository;
@@ -62,7 +62,7 @@ impl From<DbErr> for AccountDeletionError {
 }
 
 /// Starts deleting an account, ending its sessions and setup links and refusing its sign-ins at once.
-/// If the journal write fails after commit, the deletion stands and a retry can confirm its entry.
+/// After a journal failure, retry while the local account row exists to confirm its entry.
 pub async fn delete_account(
     state: &AuthState,
     account_id: Uuid,
@@ -109,17 +109,9 @@ pub(crate) async fn replay_deletion_start(
         return Ok(());
     }
     record_deletion_start(transaction, account_id, change_id, &changes).await?;
-    let record = deletion_started_record(account_id);
-    let event = Event::builder()
-        .id(primary_key())
-        .kind(ACCOUNT_DELETION_STARTED.name)
-        .schema_version(ACCOUNT_DELETION_STARTED.version)
-        .operation("DeleteAccount")
-        .occurred_at(Utc::now())
-        .account_id(Some(account_id))
-        .refs(record.refs.into_iter().next().unwrap_or_default())
-        .build();
-    events.append(transaction, &[event]).await?;
+    events
+        .append_write_events(transaction, &[deletion_started_record(account_id)])
+        .await?;
     Ok(())
 }
 
@@ -288,11 +280,14 @@ async fn start_deletion(
         record_deletion_start(transaction, account_id, change_id, &changes).await?;
         (change_id, vec![deletion_started_record(account_id)])
     };
-    let record = record_erasure_parts(
+    let record = erase(
         transaction,
         &state.erasure,
-        change_id,
-        &deletion_start_parts(account_id, change_id),
+        &[],
+        ErasureEntryParts::Replay {
+            id: change_id,
+            parts: &erasure_parts(account_id, change_id),
+        },
     )
     .await
     .map_err(|error| AccountDeletionError::Unavailable(error.into()))?;
@@ -308,7 +303,7 @@ fn deletion_change(changes: &[account_change::Model]) -> Option<&account_change:
         .find(|change| change.kind == AccountChangeKind::Deletion.to_value())
 }
 
-fn deletion_started_record(account_id: Uuid) -> lorebay_core::OperationWriteRecord {
+fn deletion_started_record(account_id: Uuid) -> OperationWriteRecord {
     let mut record = account_scoped_record(
         WriteOperation::DeleteAccount,
         account_id,

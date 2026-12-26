@@ -62,10 +62,7 @@ async fn journal_mark_waits_for_an_open_erasure() {
     let before = database_now(db).await - DAY;
     set_mark(db, before).await;
     let tx = write_tx(db).await;
-    let erasure = erasure(scope());
-    erase(&tx, &fixture.registry, slice::from_ref(&erasure), &parts())
-        .await
-        .unwrap();
+    erase(&tx, &fixture.registry, &[], &parts()).await.unwrap();
     reapply_journal(&fixture.db.runtime, &store, &fixture.registry)
         .await
         .unwrap();
@@ -74,7 +71,7 @@ async fn journal_mark_waits_for_an_open_erasure() {
     reapply_journal(&fixture.db.runtime, &store, &fixture.registry)
         .await
         .unwrap();
-    assert_mark_advanced(&fixture.db.runtime, before).await;
+    assert_mark_advanced(db, before).await;
     fixture.db.close().await;
 }
 

@@ -27,14 +27,11 @@ const PREVIOUS_EMAIL: &str = "auth.previous_email";
 const DELETION_START: &str = "auth.account_deletion";
 const MAX_PURGE_ROWS: u64 = 1_000;
 
-pub(crate) fn deletion_start_parts(account: Uuid, change: Uuid) -> ErasureParts {
-    ErasureParts::from([(DELETION_START.into(), json!((account, change)))])
-}
-
 pub(crate) fn erasure_parts(account: Uuid, change: Uuid) -> ErasureParts {
-    let mut parts = deletion_start_parts(account, change);
-    parts.insert(PREVIOUS_EMAIL.into(), json!(account));
-    parts
+    ErasureParts::from([
+        (DELETION_START.into(), json!((account, change))),
+        (PREVIOUS_EMAIL.into(), json!(account)),
+    ])
 }
 
 enum AccountReplay {
