@@ -22,6 +22,7 @@ use super::super::helpers::{
     Fixture, Gates, SPACE, TENANT_ID, browser, new_task, page, target, wait_for_events,
     with_postgres, with_sqlite,
 };
+use super::super::knowledge::create as create_entry;
 use super::super::task_claims::StepClock;
 use super::relays::decline;
 use super::writes::{create, decide, direct_entry, member, new_entry, person, proposal};
@@ -341,13 +342,8 @@ async fn assert_stale_close_channel(fixture: &Fixture) -> anyhow::Result<()> {
     let task = fixture.task("Improve both guides").await;
     let mut entries = Vec::new();
     for name in ["First guide", "Second guide"] {
-        let created = fixture
-            .state
-            .run_write(async |write| {
-                create_knowledge_entry(write, &fixture.person, SPACE, new_entry(name)?).await
-            })
-            .await?;
-        entries.push(direct_entry(created)?.entry);
+        entries
+            .push(create_entry(&fixture.state, &fixture.person, name, "Summary", "Content").await?);
     }
     let changes = entries
         .iter()
