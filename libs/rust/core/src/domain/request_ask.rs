@@ -16,11 +16,13 @@ use uuid::Uuid;
 
 use super::agent_waiting_list::audience_refusal;
 use super::control_members::member_name;
-use super::control_operations::{self, ControlOperation, OwnSubject, ResolveAsk};
+use super::control_operations::{
+    self, ControlOperation, OwnSubject, PRIVATE_CHANGE_PROMPT, ResolveAsk, ResolvedAsk,
+};
 use super::key::{KeyKind, format_key};
 use super::people::people_names;
 use super::person_request_list::effective_requests;
-use super::person_requests::{is_asking_agent, person_request_result};
+use super::person_requests::{add_control_details, is_asking_agent, person_request_result};
 use super::request_decide::{
     end_offers, is_task_holding_caller, live_database_now, named_request, request_event,
 };
@@ -511,10 +513,30 @@ async fn control_approval(
         stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc),
     )?;
     row.operation = Some(control.name().into());
+    let removed = prepare_control_words(&mut row, resolved)?;
+    Ok((row, removed))
+}
+
+fn prepare_control_words(
+    row: &mut space_person_request::Model,
+    resolved: ResolvedAsk,
+) -> Result<TextSanitizer, PersonRequestError> {
     row.arguments = Some(resolved.arguments);
-    row.prompt = Some(resolved.prompt);
-    row.values = Some(serde_json::to_value(resolved.values).map_err(anyhow::Error::from)?);
-    Ok((row, resolved.removed))
+    let mut values = resolved.values;
+    if resolved.concerns_person {
+        let change = ApprovalValue {
+            name: "Change".into(),
+            value: resolved.prompt,
+        };
+        values.insert(0, change);
+        row.details = Some(serde_json::to_value(&values).map_err(anyhow::Error::from)?);
+        values.clear();
+        row.prompt = Some(PRIVATE_CHANGE_PROMPT.into());
+    } else {
+        row.prompt = Some(resolved.prompt);
+    }
+    row.values = Some(serde_json::to_value(values).map_err(anyhow::Error::from)?);
+    Ok(resolved.removed)
 }
 
 /// Returns the canonical Inbox destination for a namespace.
@@ -1382,6 +1404,7 @@ fn new_request(
         if_no_answer_at: None,
         options: None,
         values: None,
+        details: None,
         decided_channel: None,
         decided_device: None,
         decided_tool: None,
@@ -1435,7 +1458,7 @@ async fn persist_ask(
             ((None, None), Some(inbox_with_request(&inbox, row.id)))
         }
     };
-    let request = person_request_result(
+    let mut request = person_request_result(
         &caller.tenant_id,
         Some(caller),
         (write.handle(), write.state()),
@@ -1443,6 +1466,7 @@ async fn persist_ask(
         super::key::ItemRef::Id(&row.id.to_string()),
     )
     .await?;
+    add_control_details(write.transaction(), caller, &row, &mut request).await?;
     Ok(AskedRequest {
         request,
         say,

@@ -725,6 +725,7 @@ async fn insert_result_request(
         if_no_answer_at: None,
         options: None,
         values: None,
+        details: None,
         decided_channel: None,
         decided_device: None,
         decided_tool: None,

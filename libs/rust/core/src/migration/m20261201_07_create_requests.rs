@@ -891,6 +891,7 @@ fn request_columns(table: &mut TableCreateStatement) {
         ))
         .col(json_binary_null(SpacePersonRequest::Options))
         .col(json_binary_null(SpacePersonRequest::Values))
+        .col(json_binary_null(SpacePersonRequest::Details))
         .col(uuid_null(SpacePersonRequest::DecisionId))
         .col(uuid_null(SpacePersonRequest::ResolutionOptionId))
         .col(uuid_null(SpacePersonRequest::TakeOptionId))

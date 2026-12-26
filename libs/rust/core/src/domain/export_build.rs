@@ -1649,7 +1649,7 @@ fn request_entry(
     goals: &HashMap<Uuid, String>,
 ) -> Result<Entry> {
     let values = (row.kind == "approval")
-        .then(|| approval_values(&row))
+        .then(|| approval_values(row.values.as_ref()))
         .transpose()?;
     let title = request_title(&row, goals);
     let key = row

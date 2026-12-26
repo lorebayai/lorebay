@@ -591,6 +591,7 @@ async fn new_request(
         if_no_answer_at: None,
         options: None,
         values: Some(json!(values)),
+        details: None,
         decided_channel: None,
         decided_device: None,
         decided_tool: None,

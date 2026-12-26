@@ -37,6 +37,8 @@ use crate::{
     WriteOperation, WriteSubject, space_of_target,
 };
 
+pub(super) const PRIVATE_CHANGE_PROMPT: &str = "A change only the people it concerns can see";
+
 /// An operation an agent only asks for, which its person's approval makes.
 pub(super) trait ControlOperation: Send + Sync {
     /// The catalog name the ask carries and the request stores.
@@ -127,6 +129,8 @@ pub(super) struct ResolvedAsk {
     pub arguments: Value,
     pub prompt: String,
     pub values: Vec<ApprovalValue>,
+    #[builder(default = false)]
+    pub concerns_person: bool,
     pub subject: Option<OwnSubject>,
     /// False when the change's own call would ask the server's limits nothing.
     #[builder(default = true)]

@@ -9,6 +9,7 @@ use uuid::Uuid;
 
 use lorebay_types::Secret;
 
+use super::control_members::{member_name, stored_member};
 use super::control_operations::{self, Verdict};
 use super::id::{encode_task_id, primary_key};
 use super::key::{ItemRef, KeyKind, format_key};
@@ -18,8 +19,8 @@ use super::knowledge::{
 use super::person_request_events::request_event_metadata;
 use super::person_request_input::{PersonRequestStatus, clean_rationale};
 use super::person_request_list::{
-    PersonRequestListItem, RequestProjectionMode, RequestWords, project_requests,
-    project_requests_at,
+    PersonRequestEntry, PersonRequestListItem, RequestProjectionMode, RequestWords,
+    approval_values, project_requests, project_requests_at,
 };
 use super::request_decide::{HoldAction, host_target, settle_held_voids};
 use super::request_routing::{lock_request_space, next_leads};
@@ -343,7 +344,7 @@ fn select_proposal_ids(
         .collect()
 }
 
-/// Adds what a server's kind shows only the parties of an open request, on a read of it alone.
+/// Adds what only the parties of an open request see, on a read of it alone.
 async fn add_kind_details(
     (handle, state): (OperationHandle<'_>, &LibraryState),
     caller: &Caller,
@@ -381,6 +382,7 @@ async fn add_kind_details(
         {
             details.already_holds = Some(words);
         }
+        add_control_details(handle.transaction(), caller, &row, request).await?;
         return Ok(());
     }
     let kinds = &state.settings().request_kinds;
@@ -397,6 +399,40 @@ async fn add_kind_details(
         words.values.extend(shown.values);
         details.already_holds = shown.already_holds.filter(|_| decider);
     }
+    Ok(())
+}
+
+/// Call only for the asking agent's initial answer or a party's open-request read.
+pub(super) async fn add_control_details(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    row: &person_request::Model,
+    request: &mut PersonRequest,
+) -> Result<(), PersonRequestError> {
+    let Some(values) = row.details.as_ref() else {
+        return Ok(());
+    };
+    let Some(RequestWords::Approval(words)) = request.details.words.as_mut() else {
+        return Ok(());
+    };
+    words
+        .values
+        .extend(approval_values(Some(values)).map_err(anyhow::Error::from)?);
+    let Some(member) = stored_member(row) else {
+        return Ok(());
+    };
+    let (kind, id) = member
+        .agent
+        .map_or(("person", member.person), |id| ("agent", id));
+    request.details.target = Some(PersonRequestEntry {
+        kind: kind.into(),
+        id: id.to_string(),
+        key: None,
+        short_link: None,
+        path: String::new(),
+        title: member_name(transaction, row, Some(caller)).await?,
+        version: Some(1),
+    });
     Ok(())
 }
 
@@ -1073,6 +1109,7 @@ pub(super) fn new_parent(
         if_no_answer_at: None,
         options: None,
         values: None,
+        details: None,
         decided_channel: None,
         decided_device: None,
         decided_tool: None,
