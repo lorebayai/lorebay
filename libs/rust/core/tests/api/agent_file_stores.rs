@@ -1058,14 +1058,12 @@ async fn assert_version_comment_removal(
         serde_json::json!(replay_comment(state, person, replay).await.unwrap()),
         serde_json::json!(removed)
     );
-    erase_scope(
-        store,
-        Scope {
-            kind: ScopeKind::Version,
-            id: first_version.id.parse().unwrap(),
-        },
-    )
-    .await;
+    let first_scope = Scope {
+        kind: ScopeKind::Version,
+        id: first_version.id.parse().unwrap(),
+    };
+    erase_with_cause(store, first_scope, ErasureCause::Removal).await;
+    erase_scope(store, first_scope).await;
     assert!(matches!(
         prepare_comment_call(state, person, call).await,
         Err(CommentError::NotFound)

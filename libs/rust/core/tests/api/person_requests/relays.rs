@@ -28,13 +28,17 @@ pub(super) async fn setup(fixture: &Fixture) -> (LibraryState, Caller) {
     relay_state(fixture, Gates::default())
 }
 
-pub(crate) fn relay_state(fixture: &Fixture, mut gates: Gates) -> (LibraryState, Caller) {
+pub(crate) fn relay_state(fixture: &Fixture, gates: Gates) -> (LibraryState, Caller) {
+    relay_state_with(fixture, gates, false)
+}
+
+fn relay_state_with(fixture: &Fixture, mut gates: Gates, posts: bool) -> (LibraryState, Caller) {
     let resolver = Arc::new(TestCallerResolver::default());
     let id = Uuid::now_v7().to_string();
     resolver.set_relay_sign_in(
         &id,
         RelaySignIn {
-            posts: false,
+            posts,
             unattended: false,
             tool_name: "Juno".into(),
             tool_version: None,
@@ -1313,6 +1317,14 @@ async fn latest_relay_taken_back(fixture: &Fixture) {
         reopened.details.proposals[1].status,
         PersonRequestStatus::Approved
     );
+    let err = not_me_latest(&state, &fixture.person, id)
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), "validation.failed");
+    assert!(err.to_string().contains("not_me_knowledge"), "{err}");
+    let (bot_state, bot) = relay_state_with(fixture, Gates::default(), true);
+    let err = not_me_latest(&bot_state, &bot, id).await.unwrap_err();
+    assert_eq!(err.code(), "request.relay_not_allowed");
 }
 
 #[tokio::test]
@@ -1330,4 +1342,11 @@ async fn other_person_refused_latest(fixture: &Fixture) {
     let id = answered_question_id(fixture, &state, &agent).await;
     let err = not_me_latest(&state, &other, &id).await.unwrap_err();
     assert_eq!(err.code(), "person_request.not_found");
+    let outsider = writes::person(fixture, "outsider").await.unwrap();
+    let missing = not_me_latest(&state, &outsider, &Uuid::now_v7().to_string())
+        .await
+        .unwrap_err();
+    let hidden = not_me_latest(&state, &outsider, &id).await.unwrap_err();
+    assert_eq!(hidden.code(), missing.code());
+    assert_eq!(hidden.message(), missing.message());
 }
