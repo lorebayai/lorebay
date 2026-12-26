@@ -164,13 +164,6 @@ impl Group<'_> {
         }
     }
 
-    /// Refuses `number` at or above `limit`, naming both; does nothing if either already failed.
-    pub fn less_than<T: PartialOrd>(&mut self, number: &Checked<T>, limit: &Checked<T>) {
-        if number.value >= limit.value {
-            self.refuse_number(number, format!("less than {}", limit.text), &[limit]);
-        }
-    }
-
     /// Refuses `number` below `limit`, naming both; does nothing if either already failed.
     pub fn at_least<T: PartialOrd>(&mut self, number: &Checked<T>, limit: &Checked<T>) {
         if number.value < limit.value {
