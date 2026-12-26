@@ -89,7 +89,12 @@ pub(crate) async fn create(
             message!(messages, "auth-validation-failed-email-required"),
         )
     })?;
-    let deadline = Instant::now() + state.database.write_time();
+    // Leave half the request budget for validation and response handling.
+    let response_window = state
+        .database
+        .write_time()
+        .min(state.settings.quick_request_timeout / 2);
+    let deadline = Instant::now() + response_window;
     // The write finishes rollback and releases reservations even if the caller disconnects.
     let task =
         tokio::spawn(async move { state.account_store().start_recovery(None, &email).await });
