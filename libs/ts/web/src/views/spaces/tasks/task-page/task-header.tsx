@@ -78,16 +78,6 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
   const Title = level === 1 ? "h1" : "h2";
   const statusName = scene.statusBy;
   const recordedReason = view.verdict ? undefined : view.verdictReason;
-  const first = statusName?.split(" ")[0];
-  const leadingName = scene.why.startsWith("You,")
-    ? "You"
-    : statusName &&
-        (scene.why.startsWith(`${statusName},`) ||
-          scene.why.startsWith(`${statusName} `))
-      ? statusName
-      : first && scene.why.startsWith(`${first},`)
-        ? first
-        : undefined;
   const relayBy = scene.verdictRelayBy ?? statusName;
   const notMe =
     view.canTakeBackVerdict &&
@@ -99,36 +89,46 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
   const verdict =
     scene.verdictChannel && statusName ? (
       <>
-        <VerdictName
-          name={statusName}
-          label={leadingName}
-          channel={scene.verdictChannel}
-        />
-        {leadingName ? (
+        {scene.verdictState ? (
           <>
-            {scene.why.slice(leadingName.length)}
+            {t.rich("web.tasks.taskReview.standingVerdictLine", {
+              state: scene.verdictState,
+              date: scene.verdictDate ?? "",
+              who: () => (
+                <VerdictName name={statusName} channel={scene.verdictChannel} />
+              ),
+            })}
+            {scene.verdictTag && ` · ${scene.verdictTag}`}
+            {scene.verdictDeclineReason && ` · ${scene.verdictDeclineReason}`}
+            {scene.verdictDeclineOfKey &&
+              ` · ${t("web.tasks.taskReview.duplicateOf", { key: scene.verdictDeclineOfKey })}`}
             {recordedReason && (
               <>
-                {" "}
-                · <q>{recordedReason}</q>
-              </>
-            )}
-          </>
-        ) : scene.verdictWords || recordedReason !== undefined ? (
-          <>
-            {" "}
-            · {scene.why}
-            {recordedReason && (
-              <>
-                {" "}
-                · <q>{recordedReason}</q>
+                {" · "}
+                <q>{recordedReason}</q>
               </>
             )}
           </>
         ) : (
           <>
-            {" "}
-            <q>{scene.why}</q>
+            <VerdictName name={statusName} channel={scene.verdictChannel} />
+            {scene.verdictWords || recordedReason !== undefined ? (
+              <>
+                {" · "}
+                {scene.why}
+                {recordedReason && (
+                  <>
+                    {" · "}
+                    <q>{recordedReason}</q>
+                  </>
+                )}
+              </>
+            ) : (
+              <>
+                {" "}
+                <q>{scene.why}</q>
+              </>
+            )}
           </>
         )}
         {" · "}

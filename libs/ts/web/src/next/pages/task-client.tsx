@@ -439,8 +439,7 @@ export function TaskClient({
   const newerResultVersion =
     task.result_version > version ? task.result_version : undefined;
   const latestVersion = staleVersion
-    ? Math.max(newerResultVersion ?? 0, staleVersion.latestVersion ?? 0) ||
-      undefined
+    ? newerResultVersion
     : task.result_version > 0
       ? task.result_version
       : undefined;
@@ -773,14 +772,7 @@ export function TaskClient({
           review.clearCheckRecovery();
           review.clearConflict();
           review.clearDecidedNow();
-          if (
-            staleVersion?.latestVersion &&
-            staleVersion.latestVersion > task.result_version
-          ) {
-            onSelectChoice(`saved:${String(staleVersion.latestVersion)}`);
-          } else {
-            selectLatest();
-          }
+          selectLatest();
           refresh();
         }}
         onVerdict={review.onVerdict}

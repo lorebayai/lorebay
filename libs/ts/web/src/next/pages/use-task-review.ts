@@ -62,13 +62,6 @@ function classifyCheckInput(raw: string): {
   return { note: trimmed };
 }
 
-function parseLatestVersionFromDetail(detail?: string): number | undefined {
-  const match = detail?.match(/\bat v([1-9][0-9]*)\b/u);
-  if (!match) return undefined;
-  const parsed = Number(match[1]);
-  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
-}
-
 export type TaskCheckOutcome = TaskRequestOutcome & {
   latest?: boolean;
 };
@@ -82,7 +75,6 @@ export type TaskCheckRecovery = {
 export type VerdictConflict = {
   kind: "already_decided" | "version_changed";
   message: string;
-  latestVersion?: number;
   fromVersion?: number;
 };
 
@@ -413,14 +405,12 @@ export function useTaskReview(
           verdictAttempt.current = undefined;
           const message =
             answerMessage ?? t("web.tasks.taskReview.versionChangedConflict");
-          const latestVersion = parseLatestVersionFromDetail(answer.detail);
           setVerdictState({
             taskId: callTask,
             version: submittedVersion,
             conflict: {
               kind: "version_changed",
               message,
-              latestVersion,
               fromVersion: submittedVersion,
             },
           });

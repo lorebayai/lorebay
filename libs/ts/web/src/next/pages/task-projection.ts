@@ -25,7 +25,7 @@ import type {
 import type { TaskPageViewProps } from "../../views/spaces/tasks/task-page/task-page-view";
 import type { AnswerRecord } from "../../views/spaces/tasks/task-page/use-task";
 import type { NowContent } from "../../views/spaces/tasks/task-page/views";
-import { stylesFor } from "../../views/spaces/tasks/tasks-list/task-appearance";
+import { taskStatusLabel } from "../../views/spaces/tasks/tasks-list/task-appearance";
 import { duplicateStoredFileNames, spaceFileTargetPath } from "./files-data";
 import {
   latestAgent,
@@ -132,9 +132,8 @@ function lapsedSince(at: string, { locale, now, timeZone }: TaskClock) {
     : `${format.date(at, now)}, ${time}`;
 }
 
-function requestKind(kind: string) {
-  const words = kind.replaceAll("_", " ");
-  return words.charAt(0).toUpperCase() + words.slice(1);
+function requestKind(t: Translate, kind: string) {
+  return t("web.tasks.taskPage.requestKind", { kind });
 }
 
 function waitingLabel(
@@ -153,7 +152,7 @@ function waitingLabel(
       : (firstName ?? t("web.tasks.taskPage.notAssignedYet")),
     who: person,
     key: request.key,
-    kind: requestKind(request.kind),
+    kind: requestKind(t, request.kind),
     age: age(request.asked_at, clock),
   };
 }
@@ -272,7 +271,7 @@ function settledStatus(
   kind: Scene["kind"],
   tone: Scene["tone"],
 ): Status {
-  const { word } = stylesFor[task.state];
+  const word = taskStatusLabel(t, task.state);
   const person = task.state_changed_agent_name
     ? undefined
     : (task.state_changed_by ?? undefined);
@@ -303,7 +302,7 @@ function waitingStatus(
   const status = {
     kind: "now",
     tone: "wait",
-    word: stylesFor.waiting.word,
+    word: taskStatusLabel(t, "waiting"),
   } as const;
   if (!selected)
     return {
@@ -345,7 +344,7 @@ function taskStatus(
 ): Status {
   switch (task.state) {
     case "planned": {
-      const { word } = stylesFor[task.state];
+      const word = taskStatusLabel(t, task.state);
       const on = day(task.state_changed_at, clock);
       const reason = task.state_reason;
       return {
@@ -362,7 +361,7 @@ function taskStatus(
       return {
         kind: "now",
         tone: quiet ? "quiet" : "live",
-        word: stylesFor.working.word,
+        word: taskStatusLabel(t, "working"),
         why:
           quiet ??
           t("web.tasks.taskPage.updatedAgo", {
@@ -585,7 +584,7 @@ function resultText(t: Translate, result: TaskResult | null) {
   }
   if (result.confidence) {
     sections.push(
-      `## ${t("web.tasks.taskPage.sectionConfidence")}\n\n${result.confidence.level} — ${result.confidence.reason}`,
+      `## ${t("web.tasks.taskPage.sectionConfidence")}\n\n${t("web.tasks.taskPage.decisionWithReason", { choice: t("web.tasks.taskPage.confidenceLabel", { level: result.confidence.level }), reason: result.confidence.reason })}`,
     );
   }
   if (sections.length > 0) return sections.join("\n\n");
@@ -632,6 +631,7 @@ function blockedStatus(t: Translate, { flags }: TaskDetail) {
 }
 
 function taskReference(
+  t: Translate,
   link: TaskDetail["blocked_by"][number],
   hrefs: TaskLinkHrefs | undefined,
 ) {
@@ -640,15 +640,19 @@ function taskReference(
     href: hrefs?.task(link.key) ?? "",
     agent: link.agent_name ?? undefined,
     harness: link.agent_vendor?.name,
-    state: stylesFor[link.state].word,
+    state: taskStatusLabel(t, link.state),
   };
 }
 
 /** The page's Sub-tasks section, absent while the task has none. */
-function subtaskContent(task: TaskDetail, hrefs: TaskLinkHrefs | undefined) {
+function subtaskContent(
+  t: Translate,
+  task: TaskDetail,
+  hrefs: TaskLinkHrefs | undefined,
+) {
   if (!task.subtasks) return undefined;
   return {
-    items: task.subtasks.map((link) => taskReference(link, hrefs)),
+    items: task.subtasks.map((link) => taskReference(t, link, hrefs)),
     more: task.more_subtasks,
   };
 }
@@ -681,7 +685,7 @@ function plannedContent(
 ) {
   const references = (links: TaskDetail["blocked_by"]) =>
     links.map((link) => ({
-      ...taskReference(link, hrefs),
+      ...taskReference(t, link, hrefs),
       agent: link.agent_name ?? t("web.tasks.taskPage.agentLabel"),
     }));
   return {
@@ -1140,7 +1144,7 @@ export function projectTask(
                 ),
               }
             : {},
-        subtasks: subtaskContent(task, linkHrefs),
+        subtasks: subtaskContent(t, task, linkHrefs),
         history: checkpoints.map((checkpoint) =>
           taskChapter(checkpoint, clock),
         ),
@@ -1252,7 +1256,7 @@ export function projectTask(
         result: resultText(t, result),
         hrefs: linkHrefs,
       }),
-      subtasks: subtaskContent(task, linkHrefs),
+      subtasks: subtaskContent(t, task, linkHrefs),
       history: checkpoints.map((checkpoint) => taskChapter(checkpoint, clock)),
     },
     files: files.map((file) => taskFile(file, task, fileOptions)),

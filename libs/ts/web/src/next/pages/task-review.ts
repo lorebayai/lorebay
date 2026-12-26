@@ -201,6 +201,11 @@ export interface CompletedReviewProjection {
     | "verdictRelayBy"
     | "verdictRelayAttribution"
     | "verdictWords"
+    | "verdictState"
+    | "verdictDate"
+    | "verdictTag"
+    | "verdictDeclineReason"
+    | "verdictDeclineOfKey"
     | "noReviewerReason"
   >;
   verdictReason?: string;
@@ -346,6 +351,8 @@ export function projectCompletedReview(
         verdictRelayBy: standing?.relay?.sponsor.name,
         verdictRelayAttribution: standing?.relay?.attribution ?? undefined,
         verdictWords: Boolean(standing),
+        verdictState: standing ? "accepted" : undefined,
+        verdictDate: standing ? day(standing.at, clock) : undefined,
       },
     };
   }
@@ -396,6 +403,9 @@ export function projectCompletedReview(
         verdictRelayBy: standing?.relay?.sponsor.name,
         verdictRelayAttribution: standing?.relay?.attribution ?? undefined,
         verdictWords: Boolean(standing),
+        verdictState: standing ? "changes_requested" : undefined,
+        verdictDate: standing ? when : undefined,
+        verdictTag: standing ? tagLabel : undefined,
       },
     };
   }
@@ -432,6 +442,10 @@ export function projectCompletedReview(
         verdictRelayBy: standing?.relay?.sponsor.name,
         verdictRelayAttribution: standing?.relay?.attribution ?? undefined,
         verdictWords: Boolean(standing),
+        verdictState: standing ? "declined" : undefined,
+        verdictDate: standing ? day(standing.at, clock) : undefined,
+        verdictDeclineReason: standing ? declineLabel : undefined,
+        verdictDeclineOfKey: standing?.decline_of?.key,
       },
     };
   }
@@ -500,7 +514,7 @@ export function projectCompletedReview(
     };
   }
 
-  if (reviewWords === "No reviewer yet" || (!selected && task.review_reason)) {
+  if (!selected && task.review_reason) {
     return {
       attempt,
       version,
@@ -514,10 +528,7 @@ export function projectCompletedReview(
         kind: "delivered",
         tone: "wait",
         word: t("web.tasks.taskReview.statusNoReviewer"),
-        why:
-          reviewWords && reviewWords !== "No reviewer yet"
-            ? reviewWords
-            : t("web.tasks.taskReview.finishedOn", { date: on }),
+        why: reviewWords ?? t("web.tasks.taskReview.finishedOn", { date: on }),
         noReviewerReason:
           reviewReason ??
           t("web.tasks.taskReview.noReviewerReason", {
@@ -544,14 +555,13 @@ export function projectCompletedReview(
       tone: "ok",
       word: t("web.tasks.taskReview.statusDone"),
       why:
-        reviewWords && !reviewWords.startsWith("Delivered ")
-          ? reviewWords
-          : settledBy
-            ? t("web.tasks.taskReview.finishedByOn", {
-                person: settledBy,
-                date: on,
-              })
-            : t("web.tasks.taskReview.finishedOn", { date: on }),
+        reviewWords ??
+        (settledBy
+          ? t("web.tasks.taskReview.finishedByOn", {
+              person: settledBy,
+              date: on,
+            })
+          : t("web.tasks.taskReview.finishedOn", { date: on })),
       statusBy: !selected ? settledBy : undefined,
     },
   };

@@ -284,6 +284,11 @@ export interface Scene {
   verdictRelayAttribution?: string;
   /** Standing verdict words formatted server-side (not quoted as free text). */
   verdictWords?: boolean;
+  verdictState?: "accepted" | "changes_requested" | "declined";
+  verdictDate?: string;
+  verdictTag?: string;
+  verdictDeclineReason?: string;
+  verdictDeclineOfKey?: string;
   facts: readonly Fact[];
   ask?: Ask;
   comments: number;

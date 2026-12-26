@@ -236,7 +236,6 @@ export interface TaskPageViewProps extends SceneNavigation {
   verdictConflict?: {
     kind: "already_decided" | "version_changed";
     message: string;
-    latestVersion?: number;
     fromVersion?: number;
   };
   stale: boolean;
@@ -375,10 +374,10 @@ export interface TaskPageViewProps extends SceneNavigation {
   onAskSponsor?: (topic: SponsorQuestionTopic, words: string) => void;
 }
 
-const settled: Record<Verdict, Pick<Scene, "status" | "tone" | "word">> = {
-  accepted: { status: "accepted", tone: "ok", word: "Accepted" },
-  changes: { status: "returned", tone: "risk", word: "Returned" },
-  declined: { status: "declined", tone: "quiet", word: "Declined" },
+const settled: Record<Verdict, Pick<Scene, "status" | "tone">> = {
+  accepted: { status: "accepted", tone: "ok" },
+  changes: { status: "returned", tone: "risk" },
+  declined: { status: "declined", tone: "quiet" },
 };
 
 function verdictReceipt(
@@ -561,24 +560,18 @@ export function useTask(
   const isSponsor = props.isSponsor ?? false;
   const currentVerdict =
     verdict ??
-    (base.status === "accepted"
-      ? "accepted"
-      : base.status === "returned"
-        ? "changes"
-        : base.status === "declined"
-          ? "declined"
-          : base.word === "Accepted"
-            ? "accepted"
-            : base.word === "Returned"
-              ? "changes"
-              : base.word === "Declined"
-                ? "declined"
-                : null);
+    (base.status
+      ? base.status === "accepted"
+        ? "accepted"
+        : base.status === "returned"
+          ? "changes"
+          : base.status === "declined"
+            ? "declined"
+            : null
+      : null);
   const canAccept = canAct && props.canAccept && currentVerdict !== "accepted";
   const canRequestChanges = currentVerdict !== "changes";
-  const isWorking =
-    base.kind === "now" &&
-    (base.status ? base.status === "working" : base.word === "Working");
+  const isWorking = base.kind === "now" && base.status === "working";
   const quietPrompt =
     canAct && isSponsor ? props.content.now?.quietPrompt : undefined;
   const waiting = verdict ? props.nextAsk : base.ask;
