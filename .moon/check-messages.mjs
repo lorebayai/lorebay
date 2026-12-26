@@ -141,19 +141,31 @@ function routeAreas() {
   const app = "apps/app/src/app";
   // Route folders hold brackets, which a glob pattern reads as character classes.
   const layouts = globSync("**/layout.tsx", { cwd: app });
-  const areasOf = (file) => {
+  const listAreas = (text) =>
+    [...text.matchAll(/"([\w.]+)"/g)].map(([, area]) => area);
+  const sourceOf = (file) => {
     const web = read(path.join(app, file)).match(
       /@lorebay\/web\/next\/([\w/-]+)/,
     );
-    const list = web && read(`libs/ts/web/src/next/${web[1]}.tsx`);
-    const given = list?.match(/withAreas\(\s*\[([^\]]*)\]/)?.[1] ?? "";
-    return [...given.matchAll(/"([\w.]+)"/g)].map(([, area]) => area);
+    return web ? read(`libs/ts/web/src/next/${web[1]}.tsx`) : "";
   };
-  return globSync("**/page.tsx", { cwd: app }).map((page) => {
+  const areasOf = (file) => {
+    const given = sourceOf(file).match(/withAreas\(\s*\[([^\]]*)\]/)?.[1] ?? "";
+    return listAreas(given);
+  };
+  const branchAreasOf = (file) =>
+    [...sourceOf(file).matchAll(/<Messages\s+areas=\{\s*\[([^\]]*)\]/g)].map(
+      ([, given]) => listAreas(given),
+    );
+  return globSync("**/page.tsx", { cwd: app }).flatMap((page) => {
     const above = layouts.filter((layout) =>
       page.startsWith(layout.slice(0, -"layout.tsx".length)),
     );
-    return { page, areas: [...above, page].flatMap(areasOf) };
+    const base = [...above, page].flatMap(areasOf);
+    const branches = branchAreasOf(page);
+    return branches.length
+      ? branches.map((branch) => ({ page, areas: [...base, ...branch] }))
+      : [{ page, areas: base }];
   });
 }
 
