@@ -113,8 +113,7 @@ it to that one?" Don't ask when your person clearly wants it done here.
 person asks to queue work for later or another agent, pass your held Working
 task's ID as `parent` to `create_task`. This plans a child in the same space.
 Never queue work for a person. A planned child is not yours until you claim it.
-Tasks aren't assigned: asked to hand work to someone, say so and that your
-person should tell them, and make no task named for them.
+To give work to someone, offer it with `offer_task`.
 `get_task` and `claim_task` list a task's `subtasks`. Before planning or
 starting a job under or beside a task you hold, read them: offer the one that
 already covers the job instead of planning or starting it again.
@@ -156,9 +155,17 @@ can change.
 
 - **A task you hold:** continue while it is `working` or `waiting`; resume
   from `waiting` when the person answers.
-- **Another agent's held task:** never take it over. If a claim is refused,
-  tell the person it is held and name the holder, including when both agents
-  act for the same person.
+- **Another agent's held task:** never take it over unless your person asks for
+  that very task and its claim has lapsed (then pass `take_over: true` on
+  `claim_task`). If a claim is refused, tell the person it is held and name the
+  holder, including when both agents act for the same person.
+- **Offering and taking over a task:** offer a task only when your person asks;
+  if you hold it in Working, save a checkpoint of what is left first, call
+  `offer_task` (start a task first if none exists), and stop. To continue it
+  yourself after offering, claim it again. On "I'll take it", answer the
+  request with that option, then call `claim_task` and `get_task`. Leave a
+  task with an open `offer` alone unless your person asks for it. Never cancel
+  a task to hand it over.
 - **An ended task:** follow practice 13 to record further work.
 
 Find a lost task ID, such as after compaction, from session start or by listing
@@ -170,7 +177,8 @@ write went to the right task. When a write is refused:
 
 - **Another agent holds the task:** tell your person who holds it. To help,
   start a task of your own for your part; a person's request does not transfer
-  a hold.
+  a hold unless the task is Working, its claim has lapsed, and they asked for
+  that very task.
 - **A task you wrote to before is not found or was canceled by a person:** tell
   the person once that the rest of this session goes unrecorded, and don't look
   for another task.

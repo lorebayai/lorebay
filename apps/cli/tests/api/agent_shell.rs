@@ -131,9 +131,14 @@ fn write_choice(file: &Path, mcp_url: &str, work_dir: &Path, choice: (Option<&st
         entry["agent_id"] = json!(id);
         snap["agent_id"] = json!(id);
     }
-    if let Some(slug) = space {
-        entry["space_slug"] = json!(slug);
-        snap["space_slug"] = json!(slug);
+    if let Some(space) = space {
+        let field = if Uuid::parse_str(space).is_ok() {
+            "space_id"
+        } else {
+            "space_slug"
+        };
+        entry[field] = json!(space);
+        snap[field] = json!(space);
     }
     let key = work_dir.to_string_lossy().into_owned();
     let doc = json!({
@@ -880,10 +885,13 @@ async fn agent_shell_takes_key_in_session_space() {
     create_task(&server, &s1, &tokens, "First title").await;
     create_task(&server, &s2, &tokens, "Second title").await;
 
+    let second_space = server.run(&["space", "show", &s2, "--json"]).await;
+    assert_success(&second_space);
+    let s2_id = body(&second_space)["id"].as_str().unwrap().to_owned();
     let env = agent_shell(
         &server,
         Some(&tokens),
-        (Some(&agent_id), Some(&s2)),
+        (Some(&agent_id), Some(&s2_id)),
         "with-space",
     )
     .await;

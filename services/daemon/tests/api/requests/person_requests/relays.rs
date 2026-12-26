@@ -106,7 +106,9 @@ async fn asking_agent_hears_once_that_a_relayed_decision_was_taken_back() {
     let server = two_people().await;
     let sam = server.tokens().await;
     create_space(&server, &sam, "Team").await;
-    let harbor = authorize_for(&server, &sam, "Harbor").await;
+    tasks::space_member(&server, &sam, Method::POST, "owner").await;
+    let dana = login(&server, "bob").await;
+    let harbor = authorize_for(&server, &dana, "Harbor").await;
     let juno = authorize_claude_agent(&server, &sam, "Juno").await;
     let sam_id = sponsor_id(&server, &juno).await;
     call(
@@ -116,11 +118,16 @@ async fn asking_agent_hears_once_that_a_relayed_decision_was_taken_back() {
         json!({"session_id":"sess-h"}),
     )
     .await;
-    for (tool, noun) in [("answer_request", "answer"), ("decline_request", "decline")] {
+    for (tool, noun) in [
+        ("answer_request", "answer"),
+        ("decline_request", "decline"),
+        ("offer_task", "answer"),
+    ] {
         let decided = relayed_decision(&server, (&harbor, &juno), &sam_id, tool).await;
         take_back_twice(&server, &sam, &decided).await;
         let arrived = next_arrivals(&server, &harbor, &decided).await;
-        assert_eq!(arrived.as_array().unwrap().len(), 2, "{arrived}");
+        let expected = if tool == "offer_task" { 3 } else { 2 };
+        assert_eq!(arrived.as_array().unwrap().len(), expected, "{arrived}");
         assert_eq!(arrived[0]["kind"], "answer");
         let key = decided["key"].as_str().unwrap();
         let item = &arrived[1];
@@ -131,6 +138,9 @@ async fn asking_agent_hears_once_that_a_relayed_decision_was_taken_back() {
         assert_eq!(item["key"], key);
         let address = item["address"].as_str().unwrap();
         assert!(address.ends_with(&format!("/requests/{key}")), "{item}");
+        if tool == "offer_task" {
+            assert_eq!(arrived[2]["kind"], "withdrawal");
+        }
         assert!(next_arrivals(&server, &harbor, &decided).await.is_null());
     }
 }
@@ -142,7 +152,12 @@ async fn relayed_decision(
     sam_id: &Value,
     tool: &str,
 ) -> Value {
-    let asked = if tool == "answer_request" {
+    let asked = if tool == "offer_task" {
+        let task = tasks::create(server, harbor, "team", "Handed over").await;
+        let arguments = json!({"task_id":task["task_id"],"to":sam_id,
+            "session_id":"sess-h"});
+        call(server, harbor, "offer_task", arguments).await
+    } else if tool == "answer_request" {
         ask(server, harbor, sam_id, None).await
     } else {
         let arguments = json!({"space_id":server.space_id(),"to":sam_id,"action":"Deploy",
@@ -150,9 +165,14 @@ async fn relayed_decision(
         call(server, harbor, "ask_approval", arguments).await
     };
     let mut arguments = json!({"request_id":asked["id"],"quote":ANSWER_WORDS});
-    if tool == "answer_request" {
+    if tool != "decline_request" {
         arguments["option"] = asked["words"]["options"][0]["id"].clone();
     }
+    let tool = if tool == "offer_task" {
+        "answer_request"
+    } else {
+        tool
+    };
     call(server, juno, tool, arguments).await;
     asked
 }

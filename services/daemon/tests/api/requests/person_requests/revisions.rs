@@ -247,7 +247,7 @@ async fn refuse_decided_revision(server: &Server, peer: &Value, first: &Value) {
 
 #[tokio::test]
 async fn approve_request_refuses_changed_content_summary_and_name_until_revised() {
-    let (server, person) = setup().await;
+    let (server, person) = setup_without_step_up().await;
     let agent = authorize_for(&server, &person, "Reconciler").await;
     seed(&server, &person, "Guide").await;
     for (index, (mut proposal, changes)) in [
@@ -477,7 +477,7 @@ async fn assert_waiting_rule_approval(
     assert_eq!(web_waiting["outcome"], "waiting");
     assert!(web_waiting.get("destination").is_none());
 
-    assert_problem(
+    let refused = assert_problem(
         request(
             server,
             agent,
@@ -490,6 +490,11 @@ async fn assert_waiting_rule_approval(
         "request.relay_not_allowed",
     )
     .await;
+    let detail = refused["detail"].as_str().unwrap();
+    assert!(
+        detail.contains("Rule changes can't be approved here yet"),
+        "{detail}"
+    );
 }
 
 #[tokio::test]
