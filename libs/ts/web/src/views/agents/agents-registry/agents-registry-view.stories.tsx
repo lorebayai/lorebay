@@ -179,10 +179,10 @@ export const Registry: Story = {
       "Quill",
     );
     await expect(
-      canvas.getByRole("checkbox", { name: "Select Quill" }),
+      canvas.getByRole("checkbox", { name: "Select \u2068Quill\u2069" }),
     ).toBeVisible();
     await expect(
-      canvas.queryByRole("checkbox", { name: "Select Scout" }),
+      canvas.queryByRole("checkbox", { name: "Select \u2068Scout\u2069" }),
     ).toBeNull();
     await userEvent.clear(
       canvas.getByRole("searchbox", { name: "Search agents" }),
@@ -280,8 +280,12 @@ const openDisconnect: NonNullable<Story["play"]> = async ({
   canvasElement,
   userEvent,
 }) => {
-  await userEvent.click(canvas.getByRole("checkbox", { name: "Select Quill" }));
-  await userEvent.click(canvas.getByRole("checkbox", { name: "Select Lark" }));
+  await userEvent.click(
+    canvas.getByRole("checkbox", { name: "Select \u2068Quill\u2069" }),
+  );
+  await userEvent.click(
+    canvas.getByRole("checkbox", { name: "Select \u2068Lark\u2069" }),
+  );
   await userEvent.click(canvas.getByRole("button", { name: "Disconnect" }));
   const dialog = await within(canvasElement.ownerDocument.body).findByRole(
     "alertdialog",
@@ -325,7 +329,7 @@ export const StaleSelection: Story = {
   args: { refuse: true },
   play: async ({ canvas, userEvent }) => {
     await userEvent.click(
-      canvas.getByRole("checkbox", { name: "Select Quill" }),
+      canvas.getByRole("checkbox", { name: "Select \u2068Quill\u2069" }),
     );
     await userEvent.click(canvas.getByRole("button", { name: "Disconnect" }));
     const refused = await canvas.findByText(
@@ -335,7 +339,7 @@ export const StaleSelection: Story = {
       await expect(refused).toBeVisible();
     });
     await expect(
-      canvas.getByRole("checkbox", { name: "Select Quill" }),
+      canvas.getByRole("checkbox", { name: "Select \u2068Quill\u2069" }),
     ).toBeChecked();
   },
 };

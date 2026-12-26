@@ -203,7 +203,9 @@ export const AgentPromptCopyRefused: Story = {
   play: async ({ canvasElement, userEvent }) => {
     const page = within(canvasElement.ownerDocument.body);
     await userEvent.click(
-      await page.findByRole("button", { name: "Copy a prompt for Lark" }),
+      await page.findByRole("button", {
+        name: "Copy a prompt for \u2068Lark\u2069",
+      }),
     );
     await userEvent.click(
       await page.findByRole("menuitem", { name: "Copy a rename prompt" }),

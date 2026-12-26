@@ -85,6 +85,13 @@ export async function SignUpPageContent({
       botCheck={botCheck}
       signInHref={releasedEntryAddress("sign_in", released, next)}
       signUpNotice={notice}
+      newAccountNotice={
+        signUpOffered(discovery, Boolean(setup))
+          ? host.slots.newAccountNotice?.(
+              slotContext(await readDiscovery(), null, null, locale),
+            )
+          : undefined
+      }
     />
   );
 }

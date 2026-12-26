@@ -1,3 +1,4 @@
+import { SlotPlaceholder } from "@lorebay/ui/slot-placeholder";
 import { world } from "@lorebay/ui/story-data";
 import { expect } from "storybook/test";
 import { routePath } from "../../../../routes";
@@ -43,9 +44,17 @@ function story(
   };
 }
 
-export const Default: Story = { ...story("sign-in:default"), name: "Sign in" };
+export const Default: Story = {
+  args: {
+    newAccountNotice: (
+      <SlotPlaceholder name="newAccountNotice" layout="block" />
+    ),
+  },
+  name: "Sign in",
+};
 export const DefaultPhone: Story = {
   ...story("sign-in:default", true),
+  args: Default.args,
   name: "Sign in on a phone",
 };
 
