@@ -1,6 +1,8 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { useId, useState } from "react";
+import { refusalText } from "../../shell/action-result";
 import {
   SignInView,
   type SignInRefusal,
@@ -21,6 +23,7 @@ import {
   refusalNotice,
   refusedPassword,
   useEntryDraft,
+  useFieldWords,
   usePressedAction,
 } from "../auth/auth-forms";
 import { BotCheck, type BotCheckConfig } from "../auth/bot-check";
@@ -81,10 +84,12 @@ export function SignInClient({
   signUpHref?: string;
   recoveryHref?: string;
 }) {
+  const t = useTranslations();
   const providerForm = useId();
   const resendForm = useId();
   const submission = useAuthSubmission(action);
   const { result, formAction, pending } = submission;
+  const errors = useFieldWords(result?.fields);
   const { busy, onSubmit } = usePressedAction(submission);
   const [entryEmail, setEntryEmail] = useState<string>();
   const [challenge, setChallenge] = useState<AuthChallenge>();
@@ -93,12 +98,8 @@ export function SignInClient({
   const value = result?.ok ? result.value : undefined;
   const code = result?.ok === false ? result.code : undefined;
   const login = result?.draft?.login;
-  const refusal = signInRefusal(
-    code,
-    notice,
-    login,
-    result?.ok === false ? result.detail : undefined,
-  );
+  const detail = result?.ok === false ? refusalText(t, result) : undefined;
+  const refusal = signInRefusal(code, notice, login, detail);
   const canResend =
     login?.includes("@") &&
     (value?.kind === "email_sent" ||
@@ -157,7 +158,8 @@ export function SignInClient({
             initialDraft={{ login }}
             busy={busy}
             challenge={challenge}
-            errors={result?.fields}
+            errors={errors}
+            focusKey={result}
             refusal={
               refusal ??
               (result?.draft?.resendFrom === "sign_in"
@@ -168,7 +170,7 @@ export function SignInClient({
               result?.ok === false && result.draft?.resendFrom === "sign_in"
             }
             resendForm={canResend ? resendForm : undefined}
-            resendSentence={result?.ok === false ? result.detail : undefined}
+            resendSentence={detail}
             notice={refusalNotice(result, outdated)}
             methods={methods}
             emailOnly={emailOnly}

@@ -511,30 +511,47 @@ async fn making_agent_may_relay_return_with_self_attribution() {
 }
 
 #[tokio::test]
-async fn list_arrivals_omits_return_after_not_me() {
+async fn asking_agent_hears_a_verdict_and_then_that_it_was_taken_back() {
     let (server, alice, harbor, moss) = relay_setup().await;
-    let session = json!({"session_id":"sess-a"});
+    let mut session = json!({"session_id":"sess-a"});
     call(&server, &harbor, "list_arrivals", session.clone()).await;
-    let done = finish_for_verdict(&server, &harbor, "Disowned return", true, None).await;
-    let key = done["key"].as_str().unwrap();
-    let req_id = done["review_request"]["id"].as_str().unwrap();
-    post_verdict_ok(
-        &server,
-        &moss,
-        key,
-        "return",
-        json!({"version":1,"reason":"Need citations","quote":RETURN_WORDS}),
-    )
-    .await;
-    let returns = |arrived: Value| {
+    for (action, mut input, kind, noun) in [
+        (
+            "return",
+            json!({"reason":"Need citations","quote":RETURN_WORDS}),
+            "return",
+            "request for changes",
+        ),
+        (
+            "decline",
+            json!({"reason":"not_needed","quote":DECLINE_WORDS}),
+            "decline",
+            "decline",
+        ),
+        (
+            "accept",
+            json!({"quote":ACCEPT_WORDS}),
+            "acceptance",
+            "acceptance",
+        ),
+    ] {
+        let done = finish_for_verdict(&server, &harbor, action, true, None).await;
+        let key = done["key"].as_str().unwrap();
+        let req_id = done["review_request"]["id"].as_str().unwrap();
+        input["version"] = json!(1);
+        post_verdict_ok(&server, &moss, key, action, input).await;
+        void_over_api(&server, &alice, req_id).await;
+        let arrived = call(&server, &harbor, "list_arrivals", session.clone()).await;
         let items = arrived["items"].as_array().unwrap();
-        items.iter().filter(|item| item["kind"] == "return").count()
-    };
-    let before = call(&server, &harbor, "list_arrivals", session.clone()).await;
-    assert_eq!(returns(before), 1);
-    void_over_api(&server, &alice, req_id).await;
-    let after = call(&server, &harbor, "list_arrivals", session).await;
-    assert_eq!(returns(after), 0);
+        assert_eq!(items.len(), 2, "{arrived}");
+        assert_eq!(items[0]["kind"], kind);
+        assert_eq!(items[1]["kind"], "not_me");
+        let asked = read_request(&server, &alice, req_id).await;
+        let request = asked["key"].as_str().unwrap();
+        let words = format!("{request}'s {noun} was taken back by alice (Not me).");
+        assert_eq!(items[1]["words"], words);
+        session["seen"] = items[1]["id"].clone();
+    }
     server.stop().await;
 }
 

@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { useActionState, useLayoutEffect, useRef, useState } from "react";
 
 import {
@@ -28,6 +29,7 @@ export function UnsubscribeClient({
   keep: FormAction;
   keptOff: FormAction;
 }) {
+  const t = useTranslations();
   const [confirmed, turnOff, confirming] = useActionState(confirmOff, null);
   const [kept, keepAction, keeping] = useActionState(keep, null);
   const [afterKeep, turnOffAfterKeep, turningOffAfterKeep] = useActionState(
@@ -79,7 +81,10 @@ export function UnsubscribeClient({
   const settings = { settingsHref, navigation, webBase };
   const submission =
     confirming || keeping || turningOffAfterKeep ? "busy" : undefined;
-  const error = result && "detail" in result ? result.detail : undefined;
+  const error =
+    result && "messageKey" in result
+      ? t(result.messageKey, { brand: t("brand") })
+      : undefined;
 
   return (
     <div ref={root}>

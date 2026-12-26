@@ -6,7 +6,7 @@ use crate::helpers::{
     grant_org_admin, list_page, login, named_agent_id, namespace_path, namespace_space_path,
     password_session, request, two_people,
 };
-use crate::idempotency::send;
+use crate::idempotency::{self, send};
 use crate::knowledge::helpers as knowledge;
 use crate::live::events;
 use crate::space_members::helpers::pending_member_join;
@@ -55,8 +55,17 @@ async fn asking_agent_hears_original_decline_after_not_me() {
         json!({"session_id":"sess-h"}),
     )
     .await;
-    assert_eq!(first["items"].as_array().unwrap().len(), 1);
+    assert_eq!(first["items"].as_array().unwrap().len(), 2, "{first}");
     let item = &first["items"][0];
+    let taken_back = &first["items"][1];
+    assert_eq!(taken_back["kind"], "not_me");
+    assert_eq!(
+        taken_back["words"],
+        format!(
+            "{}'s decline was taken back by alice (Not me).",
+            pending["key"].as_str().unwrap()
+        )
+    );
     let clock = DateTime::parse_from_rfc3339(item["at"].as_str().unwrap())
         .unwrap()
         .format("%-I:%M %p");
@@ -74,7 +83,7 @@ async fn asking_agent_hears_original_decline_after_not_me() {
         &server,
         &harbor,
         "list_arrivals",
-        json!({"session_id":"sess-h","seen":item["id"]}),
+        json!({"session_id":"sess-h","seen":taken_back["id"]}),
     )
     .await;
     assert_eq!(second["items"].as_array().unwrap().len(), 1);
@@ -90,6 +99,104 @@ async fn asking_agent_hears_original_decline_after_not_me() {
             pending["key"].as_str().unwrap()
         )
     );
+}
+
+#[tokio::test]
+async fn asking_agent_hears_once_that_a_relayed_decision_was_taken_back() {
+    let server = two_people().await;
+    let sam = server.tokens().await;
+    create_space(&server, &sam, "Team").await;
+    tasks::space_member(&server, &sam, Method::POST, "owner").await;
+    let dana = login(&server, "bob").await;
+    let harbor = authorize_for(&server, &dana, "Harbor").await;
+    let juno = authorize_claude_agent(&server, &sam, "Juno").await;
+    let sam_id = sponsor_id(&server, &juno).await;
+    call(
+        &server,
+        &harbor,
+        "list_arrivals",
+        json!({"session_id":"sess-h"}),
+    )
+    .await;
+    for (tool, noun) in [
+        ("answer_request", "answer"),
+        ("decline_request", "decline"),
+        ("offer_task", "answer"),
+    ] {
+        let decided = relayed_decision(&server, (&harbor, &juno), &sam_id, tool).await;
+        take_back_twice(&server, &sam, &decided).await;
+        let arrived = next_arrivals(&server, &harbor, &decided).await;
+        let expected = if tool == "offer_task" { 3 } else { 2 };
+        assert_eq!(arrived.as_array().unwrap().len(), expected, "{arrived}");
+        assert_eq!(arrived[0]["kind"], "answer");
+        let key = decided["key"].as_str().unwrap();
+        let item = &arrived[1];
+        assert_eq!(item["kind"], "not_me");
+        let words = format!("{key}'s {noun} was taken back by alice (Not me).");
+        assert_eq!(item["words"], words);
+        assert_eq!(item["request_id"], decided["id"]);
+        assert_eq!(item["key"], key);
+        let address = item["address"].as_str().unwrap();
+        assert!(address.ends_with(&format!("/requests/{key}")), "{item}");
+        if tool == "offer_task" {
+            assert_eq!(arrived[2]["kind"], "withdrawal");
+        }
+        assert!(next_arrivals(&server, &harbor, &decided).await.is_null());
+    }
+}
+
+/// Harbor's request, decided by Juno with Sam's words.
+async fn relayed_decision(
+    server: &Server,
+    (harbor, juno): (&Value, &Value),
+    sam_id: &Value,
+    tool: &str,
+) -> Value {
+    let asked = if tool == "offer_task" {
+        let task = tasks::create(server, harbor, "team", "Handed over").await;
+        let arguments = json!({"task_id":task["task_id"],"to":sam_id,
+            "session_id":"sess-h"});
+        call(server, harbor, "offer_task", arguments).await
+    } else if tool == "answer_request" {
+        ask(server, harbor, sam_id, None).await
+    } else {
+        let arguments = json!({"space_id":server.space_id(),"to":sam_id,"action":"Deploy",
+            "session_id":"sess-h"});
+        call(server, harbor, "ask_approval", arguments).await
+    };
+    let mut arguments = json!({"request_id":asked["id"],"quote":ANSWER_WORDS});
+    if tool != "decline_request" {
+        arguments["option"] = asked["words"]["options"][0]["id"].clone();
+    }
+    let tool = if tool == "offer_task" {
+        "answer_request"
+    } else {
+        tool
+    };
+    call(server, juno, tool, arguments).await;
+    asked
+}
+
+/// Sends one Not me twice under the same `Idempotency-Key`.
+async fn take_back_twice(server: &Server, sam: &Value, asked: &Value) {
+    let id = asked["id"].as_str().unwrap();
+    let current = read(server, sam, id).await;
+    let input = json!({"decision":current["resolution"]["not_me"]["decision"]});
+    let path = format!("{}/not-me", by_key(id));
+    idempotency::replay(
+        server,
+        sam,
+        (Method::POST, &path),
+        (input, None),
+        StatusCode::OK,
+    )
+    .await;
+}
+
+/// What arrives in the answer to an ordinary call by the asking agent.
+async fn next_arrivals(server: &Server, harbor: &Value, asked: &Value) -> Value {
+    let arguments = json!({"request_id":asked["id"],"session_id":"sess-h"});
+    call(server, harbor, "get_request", arguments).await["arrived"]["items"].clone()
 }
 
 #[tokio::test]
