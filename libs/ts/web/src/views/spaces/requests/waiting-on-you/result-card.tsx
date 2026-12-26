@@ -2,6 +2,7 @@ import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { CheckPipsTrack } from "@lorebay/ui/check-pips";
 import { FileThumbnail } from "@lorebay/ui/file-thumbnail";
+import { useFormats } from "@lorebay/ui/format";
 import { Icon } from "@lorebay/ui/icon";
 import { FileText } from "lucide-react";
 import type { ReactNode } from "react";
@@ -28,10 +29,11 @@ export function ResultCard({
   presentation?: "pips";
 }) {
   const t = useTranslations();
+  const { number } = useFormats();
   const summary = checks
     ? t("web.requests.resultCard.testedSummary", {
-        checked: checks.passed,
-        total: checks.total,
+        checked: number(checks.passed),
+        total: number(checks.total),
       })
     : fact;
   if (excerpt !== undefined) {
@@ -72,7 +74,7 @@ export function ResultCard({
               items={states.map((state, index) => ({
                 key: String(index + 1),
                 label: t("web.requests.resultCard.checkState", {
-                  index: index + 1,
+                  index: number(index + 1, { useGrouping: false }),
                   state,
                 }),
                 state,

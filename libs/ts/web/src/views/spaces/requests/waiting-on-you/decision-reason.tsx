@@ -347,6 +347,10 @@ export function ReasonForm({
     body.current?.scrollIntoView({ block: "nearest" });
   }, [focusOnOpen]);
   const buttonSize = actionSize ?? (stacked ? (phone ? "touch" : "lg") : "md");
+  const usesFocusedFields = Boolean(
+    focused || compactTaskKey || form.choiceRequired,
+  );
+  const showsInlineDuplicate = usesFocusedFields && duplicate;
   const submitLabel =
     !inputsValid && confirmation
       ? duplicate && form.duplicateKind === "task"
@@ -475,7 +479,7 @@ export function ReasonForm({
         cancel();
       }}
     >
-      {!duplicate && (error ?? invalidMessage) && (
+      {(error ?? invalidMessage) && !showsInlineDuplicate && (
         <OutcomeLine
           outcome={{ kind: "refused", message: error ?? invalidMessage ?? "" }}
         />
@@ -525,7 +529,7 @@ export function ReasonForm({
             </p>
           )}
         </>
-      ) : focused || compactTaskKey || form.choiceRequired ? (
+      ) : usesFocusedFields ? (
         <FocusedReasonFields
           form={form}
           phone={phone}

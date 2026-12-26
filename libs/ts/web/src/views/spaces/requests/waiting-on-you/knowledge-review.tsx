@@ -10,6 +10,7 @@ import {
 } from "@lorebay/ui/accordion";
 import { Button } from "@lorebay/ui/button";
 import { DiffView } from "@lorebay/ui/diff-view";
+import { useFormats } from "@lorebay/ui/format";
 import {
   useEffect,
   useEffectEvent,
@@ -249,6 +250,7 @@ export function ChangeActions({
   progressClassName?: string;
 }) {
   const t = useTranslations();
+  const { number } = useFormats();
   const progressId = useId();
   const keyboardReview = useRef(false);
   const open = changes.filter(({ id }) => !settled[id]);
@@ -273,8 +275,8 @@ export function ChangeActions({
       data-progress
     >
       {t("web.requests.knowledgeReview.progress", {
-        seen,
-        total: changes.length,
+        seen: number(seen),
+        total: number(changes.length),
       })}
     </span>
   );
@@ -307,11 +309,11 @@ export function ChangeActions({
             ? (approvalLabel ??
               (open.length === changes.length
                 ? t("web.requests.knowledgeReview.approveAll", {
-                    count: changes.length,
+                    count: number(changes.length),
                   })
                 : open.length > 1
                   ? t("web.requests.knowledgeReview.approveOther", {
-                      count: open.length,
+                      count: number(open.length),
                     })
                   : t("web.requests.knowledgeReview.approveLastOne")))
             : t("web.requests.knowledgeReview.nextChange")}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useTranslations } from "#translator";
+import { useLocale, useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import {
   CheckPip,
@@ -14,7 +14,6 @@ import {
   DisclosurePanel,
   DisclosureTrigger,
 } from "@lorebay/ui/disclosure";
-import { formats, useFormats, type Formats } from "@lorebay/ui/format";
 import { HarnessLogo } from "@lorebay/ui/harness-logo";
 import { Link } from "@lorebay/ui/link";
 import { LtrValue } from "@lorebay/ui/ltr-value";
@@ -22,11 +21,11 @@ import {
   MarkdownView,
   type MarkdownEntryLink,
 } from "@lorebay/ui/markdown-view";
-import type { Translate } from "@lorebay/ui/messages";
 import { Notice } from "@lorebay/ui/notice";
 import { RelativeTime } from "@lorebay/ui/relative-time";
 import { StatusLabel } from "@lorebay/ui/status-label";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
+import { useFormats } from "@lorebay/ui/format";
 import {
   useContext,
   useRef,
@@ -111,23 +110,12 @@ function Evidence({
   fact,
   ...context
 }: ReviewNavigation & { fact: ReviewEvidence }) {
-  const t = useTranslations();
   return (
     <p className={css.muted}>
-      {fact.attached ? (
-        t.rich("web.requests.reviewEvidence.evidenceAttached", {
-          link: () => (
-            <ReviewLink {...context} url={fact.href}>
-              {fact.label}
-            </ReviewLink>
-          ),
-          attached: keepTogether(fact.attached),
-        })
-      ) : (
-        <ReviewLink {...context} url={fact.href}>
-          {fact.label}
-        </ReviewLink>
-      )}
+      <ReviewLink {...context} url={fact.href}>
+        {fact.label}
+      </ReviewLink>
+      {fact.attached && keepTogether(` · ${fact.attached}`)}
     </p>
   );
 }
@@ -195,14 +183,16 @@ const relatedReviews = {
   changes_requested: "returned",
   declined: "declined",
 } as const;
+const confidenceLevels = { high: "High", medium: "Medium", low: "Low" };
+const fileRoles = {
+  requested: "Requested",
+  supporting: "Supporting",
+  link: "Link",
+};
+const noneStated = "None stated";
 
-function NoneStated({ words }: { words?: string }) {
-  const t = useTranslations();
-  return (
-    <span className={css.muted}>
-      {words ?? t("web.requests.reviewEvidence.noneStated")}
-    </span>
-  );
+function NoneStated({ words = noneStated }: { words?: string }) {
+  return <span className={css.muted}>{words}</span>;
 }
 
 function newestFirst(outcomes: Verified["outcomes"]) {
@@ -227,22 +217,13 @@ function VerifiedItem({
   agent: { id: string; name: string };
   checkpoint: ReactNode;
 }) {
-  const t = useTranslations();
-  const { list } = useFormats();
   const outcomes = newestFirst(item.outcomes);
   const deciding = decidingOutcome(item);
   const failed = item.state === "failed";
   const finding = failed
-    ? list(
-        [
-          deciding &&
-            t("web.requests.reviewEvidence.failureReportedBy", {
-              name: `\u2068${deciding.by.name}\u2069`,
-            }),
-          deciding?.note,
-        ].filter((part): part is string => Boolean(part)),
-        "dot",
-      )
+    ? [deciding && `Failure reported by ${deciding.by.name}`, deciding?.note]
+        .filter(Boolean)
+        .join(" · ")
     : deciding?.by.id !== agent.id && deciding?.by.name;
   const claims =
     item.outcome ||
@@ -265,17 +246,13 @@ function VerifiedItem({
       )}
       {claims && (
         <p className={css.muted}>
-          {item.outcome
-            ? t.rich("web.requests.reviewEvidence.agentSays", {
-                name: agent.name,
-                words: item.outcome,
-                actor: (chunks) => <bdi>{chunks}</bdi>,
-                q: (chunks) => <q>{chunks}</q>,
-              })
-            : t.rich("web.requests.reviewEvidence.agentOutcomeNone", {
-                name: agent.name,
-                actor: (chunks) => <bdi>{chunks}</bdi>,
-              })}
+          {item.outcome ? (
+            <>
+              {agent.name} says <q>{item.outcome}</q>
+            </>
+          ) : (
+            `${agent.name}’s outcome · ${noneStated}`
+          )}
         </p>
       )}
       {item.evidence && <Evidence {...context} fact={item.evidence} />}
@@ -283,28 +260,23 @@ function VerifiedItem({
       {!!outcomes.length && (
         <Disclosure>
           <DisclosureTrigger variant="inline">
-            {t("web.requests.reviewEvidence.outcomesCount", {
-              count: outcomes.length,
-            })}
+            {outcomes.length === 1
+              ? "1 outcome"
+              : `${String(outcomes.length)} outcomes`}
           </DisclosureTrigger>
           <DisclosurePanel className={css.panel}>
             <ul
               role="list"
               className={css.outcomes}
-              aria-label={t("web.requests.reviewEvidence.outcomesFor", {
-                key: item.key,
-              })}
+              aria-label={`Outcomes for ${item.key}`}
             >
               {outcomes.map((outcome, index) => (
                 <li key={index}>
                   <p>
-                    {t.rich("web.requests.reviewEvidence.outcomeLine", {
-                      name: outcome.by.name,
-                      result: outcome.pass ? "pass" : "failure",
-                      source: outcome.independent ? "independent" : "reported",
-                      actor: (chunks) => <bdi>{chunks}</bdi>,
-                      when: () => <RelativeTime dateTime={outcome.at} />,
-                    })}
+                    {keepTogether(
+                      `${outcome.by.name} · ${outcome.pass ? "Pass" : "Failure"} · ${outcome.independent ? "Independent" : "Reported"} · `,
+                    )}
+                    <RelativeTime dateTime={outcome.at} />
                   </p>
                   {outcome.note && <p dir="auto">{outcome.note}</p>}
                   {outcome.evidence && (
@@ -325,7 +297,7 @@ export function ResultReview({
   phone,
   renderCheckpoint,
   headingLevel = 3,
-  label,
+  label = "Result review",
   ...context
 }: ReviewNavigation & {
   headingLevel?: EvidenceHeadingLevel;
@@ -335,8 +307,6 @@ export function ResultReview({
   phone: boolean;
   renderCheckpoint?: (checkpoint: string) => ReactNode;
 }) {
-  const t = useTranslations();
-  const noneStated = t("web.requests.reviewEvidence.noneStated");
   const { task } = review;
   const { result } = task;
   const Title = headingTags[headingLevel];
@@ -363,58 +333,35 @@ export function ResultReview({
     );
   const checkedCount = pipsStates.filter((state) => state === "passed").length;
   const checksWords = result.verified.length
-    ? t("web.requests.reviewEvidence.checkedCount", {
-        checked: checkedCount,
-        total: result.verified.length,
-      })
+    ? task.verified_count.trim() ||
+      `${String(checkedCount)} of ${String(result.verified.length)} checked`
     : noneStated;
   const AskedHeading = section.heading;
   return (
-    <section
-      aria-label={label ?? t("web.requests.reviewEvidence.defaultLabel")}
-      className={css.review}
-    >
-      <Title className={css.title}>
-        {t("web.requests.reviewEvidence.title", { version: result.version })}
-      </Title>
+    <section aria-label={label} className={css.review}>
+      <Title className={css.title}>Result version {result.version}</Title>
       <p>{result.headline}</p>
       {asked.length > 0 && (
         <div className={css.asked}>
-          <AskedHeading className={css.askedTitle}>
-            {t("web.requests.reviewEvidence.asked")}
-          </AskedHeading>
+          <AskedHeading className={css.askedTitle}>Asked</AskedHeading>
           <ul className={css.askedList} role="list">
             {asked.map(({ text, passage }, index) => (
               <li key={index} className={css.askedItem}>
                 <span className={css.askedPassage}>
-                  {passage?.attached ? (
-                    t.rich("web.requests.reviewEvidence.evidenceAttached", {
-                      link: () => (
-                        <ReviewLink {...context} url={passage.href}>
-                          {passage.label}
-                        </ReviewLink>
-                      ),
-                      attached: keepTogether(passage.attached),
-                    })
-                  ) : (
-                    <ReviewLink {...context} url={passage?.href}>
-                      {passage?.label}
-                    </ReviewLink>
-                  )}
+                  <ReviewLink {...context} url={passage?.href}>
+                    {passage?.label}
+                  </ReviewLink>
+                  {passage?.attached && keepTogether(` · ${passage.attached}`)}
                 </span>
                 <div className={css.askCard}>
-                  <strong>
-                    {t("web.requests.reviewEvidence.agentAsks", {
-                      name: `\u2068${task.agent.name}\u2069`,
-                    })}
-                  </strong>
+                  <strong>{task.agent.name} asks</strong>
                   <q>{text}</q>
                 </div>
               </li>
             ))}
           </ul>
           <div className={css.askedChecks}>
-            <span>{t("web.requests.reviewEvidence.tested")}</span>
+            <span>Tested</span>
             {pipsStates.length > 0 && (
               <CheckPipsTrack variant="task" states={pipsStates} />
             )}
@@ -426,14 +373,11 @@ export function ResultReview({
       <div className={css.sections}>
         <EvidenceSection
           {...section}
-          label={t("web.requests.reviewEvidence.deliverables")}
+          label="Deliverables"
           holds={
             withHidden.length
               ? keepTogether(
-                  t("web.requests.reviewEvidence.deliverablesWithHidden", {
-                    total: result.deliverables.length,
-                    hidden: withHidden.length,
-                  }),
+                  `${String(result.deliverables.length)} · ${String(withHidden.length)} with hidden text`,
                 )
               : count(result.deliverables)
           }
@@ -449,18 +393,14 @@ export function ResultReview({
                     </ReviewLink>
                   </span>
                   <span className={[css.itemState, css.muted].join(" ")}>
-                    {t("web.requests.reviewEvidence.fileRole", {
-                      role: file.role,
-                    })}
+                    {fileRoles[file.role]}
                   </span>
                   {file.tombstone && (
                     <p className={css.muted}>{file.tombstone}</p>
                   )}
                   {!!file.hidden.length && (
                     <div>
-                      <p className={css.muted}>
-                        {t("web.requests.reviewEvidence.hiddenText")}
-                      </p>
+                      <p className={css.muted}>Hidden text</p>
                       <TextLines lines={file.hidden} />
                     </div>
                   )}
@@ -471,7 +411,7 @@ export function ResultReview({
         </EvidenceSection>
         <EvidenceSection
           {...section}
-          label={t("web.requests.reviewEvidence.decisions")}
+          label="Decisions"
           holds={count(result.decisions)}
         >
           {!!result.decisions.length && (
@@ -487,17 +427,15 @@ export function ResultReview({
         </EvidenceSection>
         <EvidenceSection
           {...section}
-          label={t("web.requests.reviewEvidence.tested")}
+          label="Tested"
           holds={
             failed.length
               ? keepTogether(
-                  t("web.requests.reviewEvidence.testedWithFailed", {
-                    checked: checkedCount,
-                    total: result.verified.length,
-                    failed: failed.length,
-                  }),
+                  `${task.verified_count} · ${String(failed.length)} failed`,
                 )
-              : checksWords
+              : result.verified.length
+                ? task.verified_count
+                : noneStated
           }
           defaultOpen={!phone}
         >
@@ -519,7 +457,7 @@ export function ResultReview({
         </EvidenceSection>
         <EvidenceSection
           {...section}
-          label={t("web.requests.reviewEvidence.reviewerNotes")}
+          label="Reviewer notes"
           holds={count(notes)}
         >
           {!!notes.length && (
@@ -537,26 +475,20 @@ export function ResultReview({
           className={css.facts}
           items={[
             {
-              term: t("web.requests.reviewEvidence.nextStep"),
+              term: "Next step",
               description: result.next || <NoneStated />,
             },
             ...(result.confidence
               ? [
                   {
-                    term: t("web.requests.reviewEvidence.confidence"),
+                    term: "Confidence",
                     description: (
                       <>
-                        {t("web.requests.reviewEvidence.confidenceLevel", {
-                          level: result.confidence.level,
-                        })}
+                        {confidenceLevels[result.confidence.level]}
                         {result.confidence.reason.trim() && (
                           <p className={css.muted}>
-                            {t.rich("web.requests.reviewEvidence.agentSays", {
-                              name: task.agent.name,
-                              words: result.confidence.reason,
-                              actor: (chunks) => <bdi>{chunks}</bdi>,
-                              q: (chunks) => <q>{chunks}</q>,
-                            })}
+                            {task.agent.name} says{" "}
+                            <q>{result.confidence.reason}</q>
                           </p>
                         )}
                       </>
@@ -568,7 +500,7 @@ export function ResultReview({
         />
         <EvidenceSection
           {...section}
-          label={t("web.requests.reviewEvidence.relatedTasks")}
+          label="Related tasks"
           holds={count(task.related_tasks)}
         >
           {!!task.related_tasks.length && (
@@ -607,15 +539,21 @@ function AgentAuthor({ name, tool }: { name: string; tool: string }) {
   );
 }
 
-function proposalAuthor(
-  t: Translate,
-  proposer: KnowledgeReview["proposed_by"],
-) {
-  if (proposer.kind === "lorebay") return t("brand");
+function proposalAuthor(proposer: KnowledgeReview["proposed_by"]) {
+  if (proposer.kind === "lorebay") return "Lorebay";
   if (proposer.kind === "agent" && proposer.vendor)
     return <AgentAuthor name={proposer.name} tool={proposer.vendor.name} />;
   return proposer.name;
 }
+
+const proposalStates = {
+  open: undefined,
+  approved: "Approved",
+  declined: "Declined",
+  withdrawn: "Withdrawn",
+  dismissed: "Dismissed",
+  stale: "Stale",
+};
 
 function ProposedBy({
   author,
@@ -626,41 +564,29 @@ function ProposedBy({
   person: string;
   at: string;
 }) {
-  const t = useTranslations();
   return (
     <p className={css.muted}>
-      {t.rich("web.requests.reviewEvidence.proposedBy", {
-        author: () => author,
-        person,
-        forPerson: (chunks) => <bdi>{chunks}</bdi>,
-        when: () => <RelativeTime dateTime={at} />,
-      })}
+      Proposed by {author} for {person}
+      {keepTogether(" · ")}
+      <RelativeTime dateTime={at} />
     </p>
   );
 }
 
 function LargeText({
-  kind,
+  what,
   size,
   budget,
 }: {
-  kind: "text" | "difference";
+  what: string;
   size: number;
   budget: number;
 }) {
-  const t = useTranslations();
   const { number } = useFormats();
   return (
     <p className={css.muted}>
-      {t(
-        kind === "text"
-          ? "web.requests.reviewEvidence.largeThisText"
-          : "web.requests.reviewEvidence.largeDifference",
-        {
-          size: number(size),
-          budget: number(budget),
-        },
-      )}
+      {what} is {number(size)} characters. The read can show up to{" "}
+      {number(budget)}.
     </p>
   );
 }
@@ -707,7 +633,6 @@ function Attached({
   rows?: readonly string[];
   files: NonNullable<Proposal["change"]["entry"]>["files"];
 }) {
-  const t = useTranslations();
   const attaches = (name: string) => `Attaches ${name}`;
   const others = rows.filter(
     (row) => !files.some(({ name }) => row === attaches(name)),
@@ -718,21 +643,15 @@ function Attached({
       {files.map((file) => (
         <li key={file.id} dir="auto">
           {rows.includes(attaches(file.name)) ? (
-            t.rich("web.requests.reviewEvidence.attachesFile", {
-              file: () => (
-                <ReviewLink {...context} url={file.short_link}>
-                  {file.name}
-                </ReviewLink>
-              ),
-            })
+            "Attaches "
           ) : (
             <>
               <span className={css.key}>{file.key}</span>{" "}
-              <ReviewLink {...context} url={file.short_link}>
-                {file.name}
-              </ReviewLink>
             </>
           )}
+          <ReviewLink {...context} url={file.short_link}>
+            {file.name}
+          </ReviewLink>
         </li>
       ))}
       {others.map((row) => (
@@ -820,8 +739,6 @@ export function KnowledgeProposal({
   suspended?: boolean;
 }) {
   const t = useTranslations();
-  const { list } = useFormats();
-  const noneStated = t("web.requests.reviewEvidence.noneStated");
   const [declining, setDeclining] = useState(false);
   const heading = useRef<HTMLButtonElement>(null);
   const declineButton = useRef<HTMLButtonElement>(null);
@@ -841,13 +758,11 @@ export function KnowledgeProposal({
   const line = !open
     ? undefined
     : proposal.unfit
-      ? t("web.requests.reviewEvidence.unfitWarning")
+      ? "The entry changed since, so this can’t be undone here. Edit the entry, or dismiss this."
       : proposal.out_of_date && proposer.kind !== "lorebay"
         ? redoLine(t, proposal.mine, proposer.name, declinable, !!takeBack)
         : proposal.leftToAdmin
-          ? t("web.requests.reviewEvidence.leftToAdmin", {
-              mine: byHand ? "person" : "agent",
-            })
+          ? `${byHand ? "You" : "Your agent"} proposed this, so an owner or admin approves it.`
           : proposal.unlisted === "rule"
             ? t("web.requests.whoDecides.rule")
             : proposal.unlisted && t("web.requests.whoDecides.viewer");
@@ -889,41 +804,29 @@ export function KnowledgeProposal({
     setDeclining(false);
     requestAnimationFrame(() => next.current?.focus());
   }
-  const stateLabel =
-    proposal.state !== "open"
-      ? t("web.requests.reviewEvidence.proposalState", {
-          state: proposal.state,
-        })
-      : "";
   const evidence = (
     <div className={css.body}>
       <ChangeToDecide
         context={
-          !around &&
-          (proposer.kind !== "person"
-            ? t.rich("web.requests.reviewEvidence.changeContextFor", {
-                act: actText(t, act),
-                author: () => proposalAuthor(t, proposer),
-                person: proposer.for.name,
-                forPerson: (chunks) => <bdi>{chunks}</bdi>,
-                when: () => <RelativeTime dateTime={proposer.at} />,
-              })
-            : t.rich("web.requests.reviewEvidence.changeContext", {
-                act: actText(t, act),
-                author: () => proposalAuthor(t, proposer),
-                when: () => <RelativeTime dateTime={proposer.at} />,
-              }))
+          !around && (
+            <>
+              {actText(t, act)}
+              {keepTogether(" · ")}
+              {proposalAuthor(proposer)}
+              {proposer.kind !== "person" && ` for ${proposer.for.name}`}
+              {keepTogether(" · ")}
+              <RelativeTime dateTime={proposer.at} />
+            </>
+          )
         }
         notices={
           line ? (
             <Notice tone={outdated ? "warning" : "info"}>{line}</Notice>
           ) : (
-            proposal.out_of_date &&
-            proposal.written_for !== null && (
+            proposal.out_of_date && (
               <Notice tone="warning">
-                {t("web.requests.reviewEvidence.outOfDateWarning", {
-                  version: proposal.written_for,
-                })}
+                Written for version {proposal.written_for}. The entry has
+                changed.
               </Notice>
             )
           )
@@ -956,27 +859,17 @@ export function KnowledgeProposal({
             {proposal.similar && (
               <p className={css.muted}>
                 {keepTogether(
-                  t("web.requests.reviewEvidence.similarEntries", {
-                    entries: list(proposal.similar, "dot") || noneStated,
-                  }),
+                  `Similar entries · ${proposal.similar.join(" · ") || noneStated}`,
                 )}
               </p>
             )}
-            <section
-              aria-label={t("web.requests.reviewEvidence.entryAfterApproval")}
-              className={css.preview}
-            >
-              <Sub className={css.previewTitle}>
-                {t("web.requests.reviewEvidence.previewAsApproved")}
-              </Sub>
+            <section aria-label="Entry after approval" className={css.preview}>
+              <Sub className={css.previewTitle}>Preview as approved</Sub>
               {entry ? (
                 <>
                   <p className={css.muted}>
                     {keepTogether(
-                      t("web.requests.reviewEvidence.pathWithType", {
-                        path: entry.path,
-                        rule: entry.rule ? "yes" : "no",
-                      }),
+                      `${entry.path} · ${entry.rule ? "Rule" : "Reference"}`,
                     )}
                   </p>
                   <p>
@@ -991,18 +884,16 @@ export function KnowledgeProposal({
                       variant="compact"
                     />
                   ) : (
-                    <LargeText kind="text" {...entry.body.too_large} />
+                    <LargeText what="This text" {...entry.body.too_large} />
                   )}
                   <Attached {...context} files={entry.files} />
                 </>
               ) : (
-                <p>{t("web.requests.reviewEvidence.approvalRemovesEntry")}</p>
+                <p>Approval removes this entry.</p>
               )}
               {!!change.folder.length && (
                 <>
-                  <p className={css.muted}>
-                    {t("web.requests.reviewEvidence.folderAfterApproval")}
-                  </p>
+                  <p className={css.muted}>Folder after approval</p>
                   <TextLines lines={change.folder} />
                 </>
               )}
@@ -1011,7 +902,7 @@ export function KnowledgeProposal({
         }
       >
         <Attached {...context} rows={serverRows} files={entry?.files ?? []} />
-        {tooLarge && <LargeText kind="difference" {...tooLarge} />}
+        {tooLarge && <LargeText what="The difference" {...tooLarge} />}
         {showsNewText &&
           entry &&
           (typeof entry.body === "string" ? (
@@ -1023,12 +914,12 @@ export function KnowledgeProposal({
               variant="compact"
             />
           ) : (
-            <LargeText kind="text" {...entry.body.too_large} />
+            <LargeText what="This text" {...entry.body.too_large} />
           ))}
         {tooLarge && !!proposal.previousBody && (
           <EvidenceSection
             {...section}
-            label={t("web.requests.reviewEvidence.versionInForce")}
+            label="Version in force when proposed"
             defaultOpen
           >
             <MarkdownView
@@ -1057,13 +948,11 @@ export function KnowledgeProposal({
         <div inert={suspended}>
           <ReasonForm
             form={{
-              label: t("web.requests.decisionView.whyDecline"),
+              label: "Why decline?",
               variant: "optional",
               options: declineKnowledge(t),
-              duplicatePlaceholder: t(
-                "web.requests.reviewEvidence.enterEntryKey",
-              ),
-              submit: t("web.requests.knowledgeReview.declineChange"),
+              duplicatePlaceholder: "Enter the entry key",
+              submit: "Decline change",
             }}
             phone={phone}
             stacked={phone}
@@ -1089,7 +978,7 @@ export function KnowledgeProposal({
           >
             {approve && (
               <Button size={actionSize} onClick={approve} disabled={suspended}>
-                {t("web.requests.decisionView.approveChange")}
+                Approve change
               </Button>
             )}
             {takeBack && (
@@ -1111,12 +1000,10 @@ export function KnowledgeProposal({
                 }}
               >
                 {proposer.kind !== "lorebay"
-                  ? t("web.requests.decisionView.declineEllipsis")
-                  : t(
-                      outdated
-                        ? "web.requests.reviewEvidence.dismiss"
-                        : "web.requests.reviewEvidence.dismissProposal",
-                    )}
+                  ? "Decline…"
+                  : outdated
+                    ? "Dismiss"
+                    : "Dismiss proposal"}
               </Button>
             )}
           </div>
@@ -1136,8 +1023,10 @@ export function KnowledgeProposal({
         <DisclosureTrigger ref={heading} className={css.trigger}>
           <span className={css.sectionHead}>
             <span>{proposal.title}</span>
-            {stateLabel && (
-              <span className={css.sectionMeta}>{stateLabel}</span>
+            {proposalStates[proposal.state] && (
+              <span className={css.sectionMeta}>
+                {proposalStates[proposal.state]}
+              </span>
             )}
           </span>
         </DisclosureTrigger>
@@ -1160,7 +1049,6 @@ export function TermWords({
   value: TermValue;
   none?: string;
 }) {
-  const t = useTranslations();
   if (value === null) return <NoneStated words={none} />;
   if (typeof value === "string") return <bdi>{value}</bdi>;
   return value.parts.map((part, index) => (
@@ -1176,9 +1064,7 @@ export function TermWords({
           <span className={css.inferred} dir="auto">
             {part.inferred}
           </span>{" "}
-          <span className={css.aside}>
-            {t("web.requests.reviewEvidence.inferred")}
-          </span>
+          <span className={css.aside}>inferred</span>
         </>
       )}
     </span>
@@ -1186,42 +1072,33 @@ export function TermWords({
 }
 
 /** Keeps each part's author or "inferred" mark as emphasis, which a redline compares as one word. */
-function termText(t: Translate, value: Exclude<TermValue, null>) {
+function termText(value: Exclude<TermValue, null>) {
   if (typeof value === "string") return value;
   return value.parts
     .map((part) =>
       "quoted" in part
-        ? t("web.requests.reviewEvidence.termQuoted", {
-            quoted: part.quoted,
-            name: part.by.name,
-          })
-        : t("web.requests.reviewEvidence.termInferred", {
-            inferred: part.inferred,
-          }),
+        ? `“${part.quoted}” *(${part.by.name})*`
+        : `${part.inferred} *(inferred)*`,
     )
     .join(" ");
 }
 
 /** A date as its month and day, with the year unless it and the date beside it are both in this one. */
-function deadline(
-  format: Formats,
-  value: TermValue,
-  beside: TermValue = value,
-): TermValue {
+function deadline(value: TermValue, beside: TermValue = value): TermValue {
   const now = new Date();
   const [day, other] = [value, beside].map((date) =>
     typeof date === "string" ? goalDate(date, now.getTime()) : undefined,
   );
   if (!day) return value;
   const thisYear = String(now.getUTCFullYear());
-  // Deadlines are calendar dates, so always format in UTC rather than the reader's time zone.
-  return formats(format.locale, "UTC").dateTime(new Date(day), {
+  return new Intl.DateTimeFormat("en-US", {
     month: "short",
     day: "numeric",
     year: [day, other ?? day].every((date) => date.startsWith(thisYear))
       ? undefined
       : "numeric",
-  });
+    timeZone: "UTC",
+  }).format(new Date(day));
 }
 
 function TermDifference({
@@ -1235,34 +1112,26 @@ function TermDifference({
   after: TermValue;
   headingLevel: EvidenceHeadingLevel;
 }) {
-  const t = useTranslations();
-  const format = useFormats();
   const term = field.toLowerCase();
   const dated = term === "deadline";
-  const none = t(
-    term === "budget"
-      ? "web.requests.reviewEvidence.noBudget"
-      : "web.requests.reviewEvidence.noneStated",
-  );
+  const none = term === "budget" ? noBudget : noneStated;
   const marked = before !== null &&
     after !== null &&
     (typeof before === "object" || typeof after === "object") && {
-      before: termText(t, before),
-      after: termText(t, after),
+      before: termText(before),
+      after: termText(after),
     };
   if (!marked || marked.before === marked.after)
     return (
       <>
         <TermWords
-          value={dated ? deadline(format, before, after) : before}
+          value={dated ? deadline(before, after) : before}
           none={none}
         />
-        {t.rich("web.requests.reviewEvidence.termBecomes", {
-          arrow: (chunks) => <span aria-hidden="true">{chunks}</span>,
-          sr: (chunks) => <VisuallyHidden>{chunks}</VisuallyHidden>,
-        })}
+        <span aria-hidden="true">{keepTogether(" → ")}</span>
+        <VisuallyHidden> becomes </VisuallyHidden>
         <TermWords
-          value={dated ? deadline(format, after, before) : after}
+          value={dated ? deadline(after, before) : after}
           none={none}
         />
       </>
@@ -1280,17 +1149,25 @@ function TermDifference({
   );
 }
 
+const cadences = {
+  day: "Daily",
+  daily: "Daily",
+  week: "Weekly",
+  weekly: "Weekly",
+  two_weeks: "Every two weeks",
+  month: "Monthly",
+  monthly: "Monthly",
+};
+
+const noBudget = "No budget";
+
 function budgetAmount(
-  t: Translate,
-  format: Formats,
+  locale: string,
   { amount, unit }: { amount: number; unit: string },
 ) {
   return unit === "usd"
-    ? money(format.locale, amount)
-    : t("web.requests.reviewEvidence.budgetAmount", {
-        amount: format.number(amount),
-        unit,
-      });
+    ? money(locale, amount)
+    : `${amount.toLocaleString("en-US")} ${unit}`;
 }
 
 const goalHealth = {
@@ -1301,6 +1178,12 @@ const goalHealth = {
   update_missing: "missing",
   proposed: "proposed",
 } as const;
+const checkWords = {
+  passed: "Passed",
+  failed: "Failed",
+  claimed_pass: "Claimed pass",
+  not_checked: "Not checked",
+};
 const checkStates: Record<
   Extract<
     DecisionReview,
@@ -1323,61 +1206,42 @@ export function GoalProposal({
   review: Extract<DecisionReview, { kind: "goal" | "goal-terms" }>;
   showPreview?: boolean;
 }) {
-  const t = useTranslations();
-  const format = useFormats();
+  const locale = useLocale();
   const Title = headingTags[headingLevel];
   const Sub = headingTags[headingLevel === 2 ? 3 : 4];
   if (review.kind === "goal-terms") {
     const { terms, owner } = review;
     return (
-      <section
-        aria-label={t("web.requests.reviewEvidence.proposedTermsLabel")}
-        className={css.review}
-      >
+      <section aria-label="Proposed goal terms" className={css.review}>
         <Title className={css.title}>
-          {keepTogether(
-            t("web.requests.reviewEvidence.proposedTermsHeading", {
-              version: terms.version,
-            }),
-          )}
+          {keepTogether(`Proposed terms · version ${String(terms.version)}`)}
         </Title>
         <DescriptionList
           className={css.facts}
           items={[
+            { term: "Owner", description: owner.name },
             {
-              term: t("web.requests.reviewEvidence.owner"),
-              description: owner.name,
-            },
-            {
-              term: t("web.requests.reviewEvidence.budget"),
+              term: "Budget",
               description: terms.budget ? (
                 <>
-                  {terms.period
-                    ? t("web.requests.reviewEvidence.budgetPerPeriod", {
-                        amount: budgetAmount(t, format, terms.budget),
-                        period: terms.period,
-                      })
-                    : budgetAmount(t, format, terms.budget)}
+                  {budgetAmount(locale, terms.budget)}
+                  {terms.period && ` per ${terms.period.replaceAll("_", " ")}`}
                   <p>
                     <TermWords value={terms.budget.words} />
                   </p>
                 </>
               ) : (
-                <NoneStated words={t("web.requests.reviewEvidence.noBudget")} />
+                <NoneStated words={noBudget} />
               ),
             },
             {
-              term: t("web.requests.reviewEvidence.askBefore"),
+              term: "Ask before",
               description: terms.gates.length ? (
                 <ul className={css.items} role="list">
                   {terms.gates.map((gate) => (
                     <li key={gate.id}>
                       <TermWords value={gate.wording} />
-                      <p className={css.muted}>
-                        {t("web.requests.reviewEvidence.personApproves", {
-                          name: `\u2068${gate.person.name}\u2069`,
-                        })}
-                      </p>
+                      <p className={css.muted}>{gate.person.name} approves</p>
                     </li>
                   ))}
                 </ul>
@@ -1386,7 +1250,7 @@ export function GoalProposal({
               ),
             },
             {
-              term: t("web.requests.reviewEvidence.checks"),
+              term: "Checks",
               description: (
                 <ul className={css.items} role="list">
                   {terms.checks.map((check) => (
@@ -1396,18 +1260,12 @@ export function GoalProposal({
                         <TermWords value={check.wording} />
                       </span>
                       <p className={css.muted}>
-                        {check.evidence_needed?.parts.length
-                          ? t.rich(
-                              "web.requests.reviewEvidence.evidenceNeededValue",
-                              {
-                                value: () => (
-                                  <TermWords value={check.evidence_needed} />
-                                ),
-                              },
-                            )
-                          : t(
-                              "web.requests.reviewEvidence.evidenceNeededDefault",
-                            )}
+                        Evidence:{" "}
+                        {check.evidence_needed?.parts.length ? (
+                          <TermWords value={check.evidence_needed} />
+                        ) : (
+                          "a link or a note"
+                        )}
                       </p>
                     </li>
                   ))}
@@ -1417,29 +1275,21 @@ export function GoalProposal({
             ...(terms.deadline
               ? [
                   {
-                    term: t("web.requests.reviewEvidence.deadline"),
-                    description: (
-                      <TermWords value={deadline(format, terms.deadline)} />
-                    ),
+                    term: "Deadline",
+                    description: <TermWords value={deadline(terms.deadline)} />,
                   },
                 ]
               : []),
             {
-              term: t(
-                terms.period
-                  ? "web.requests.reviewEvidence.period"
-                  : "web.requests.reviewEvidence.cadenceLabel",
-              ),
-              description: t("web.requests.reviewEvidence.cadence", {
-                cadence: terms.period ?? terms.cadence,
-              }),
+              term: terms.period ? "Period" : "Cadence",
+              description: cadences[terms.period ?? terms.cadence],
             },
             {
-              term: t("web.requests.reviewEvidence.outcome"),
+              term: "Outcome",
               description: <TermWords value={terms.outcome} />,
             },
             {
-              term: t("web.requests.reviewEvidence.constraints"),
+              term: "Constraints",
               description: <TermWords value={terms.constraints} />,
             },
           ]}
@@ -1450,17 +1300,9 @@ export function GoalProposal({
   const { change } = review;
   const { agent, for: person, at } = change.proposed_by;
   return (
-    <section
-      aria-label={t("web.requests.reviewEvidence.proposedChangeLabel")}
-      className={css.review}
-    >
+    <section aria-label="Proposed goal change" className={css.review}>
       <Title className={css.title}>
-        {keepTogether(
-          t("web.requests.reviewEvidence.proposedChangeHeading", {
-            title: `\u2068${change.title}\u2069`,
-            version: change.version,
-          }),
-        )}
+        {keepTogether(`${change.title} · version ${String(change.version)}`)}
       </Title>
       <ProposedBy
         author={<AgentAuthor name={agent.name} tool={agent.vendor.name} />}
@@ -1468,11 +1310,8 @@ export function GoalProposal({
         at={at}
       />
       <p>
-        {t.rich("web.requests.reviewEvidence.agentRationale", {
-          agent: agent.name,
-          rationale: change.rationale,
-          q: (chunks) => <q>{chunks}</q>,
-        })}
+        {keepTogether(`${agent.name}’s rationale · `)}
+        <q>{change.rationale}</q>
       </p>
       <dl className={css.changes}>
         {change.fields.map((field, index) => (
@@ -1497,9 +1336,7 @@ export function GoalProposal({
       {!!change.effects.length && <TextLines lines={change.effects} />}
       {showPreview && (
         <>
-          <Sub className={css.title}>
-            {t("web.requests.reviewEvidence.afterApproval")}
-          </Sub>
+          <Sub className={css.title}>After approval</Sub>
           <p className={css.after}>
             {change.preview.health && (
               <StatusLabel
@@ -1513,9 +1350,7 @@ export function GoalProposal({
             {change.preview.checks.map(({ key, state }) => (
               <li key={key}>
                 <CheckPip state={checkStates[state]} aria-hidden="true" /> {key}{" "}
-                <span className={css.muted}>
-                  {t("web.requests.reviewEvidence.checkWord", { state })}
-                </span>
+                <span className={css.muted}>{checkWords[state]}</span>
               </li>
             ))}
           </ul>

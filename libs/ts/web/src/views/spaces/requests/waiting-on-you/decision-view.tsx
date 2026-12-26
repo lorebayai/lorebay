@@ -75,30 +75,25 @@ export function PaymentEvidence({
       {gate && (
         <p className={css.evidence} dir="auto">
           {focused
-            ? target?.objectKey
-              ? t.rich("web.requests.decisionView.askBeforeGateWithKey", {
-                  key: () =>
-                    href ? (
-                      <Link
-                        href={href}
-                        onClick={(event) => {
-                          followRouteLink(event, href, navigation.onNavigate);
-                        }}
-                      >
-                        {target.objectKey}
-                      </Link>
-                    ) : (
-                      target.objectKey
-                    ),
-                  g: () => isolateValues(gate),
-                  strong: (chunks) => <strong>{chunks}</strong>,
-                  q: (chunks) => <q dir="auto">{chunks}</q>,
-                })
-              : t.rich("web.requests.decisionView.askBeforeGate", {
-                  g: () => isolateValues(gate),
-                  strong: (chunks) => <strong>{chunks}</strong>,
-                  q: (chunks) => <q dir="auto">{chunks}</q>,
-                })
+            ? t.rich("web.requests.decisionView.askBeforeGate", {
+                hasKey: target?.objectKey ? "yes" : "no",
+                key: () =>
+                  href ? (
+                    <Link
+                      href={href}
+                      onClick={(event) => {
+                        followRouteLink(event, href, navigation.onNavigate);
+                      }}
+                    >
+                      {target.objectKey}
+                    </Link>
+                  ) : (
+                    target?.objectKey
+                  ),
+                g: () => isolateValues(gate),
+                strong: (chunks) => <strong>{chunks}</strong>,
+                q: (chunks) => <q dir="auto">{chunks}</q>,
+              })
             : isolateValues(gate)}
         </p>
       )}
@@ -114,6 +109,7 @@ export function DecisionEvidence({
   navigation: RouteNavigation;
 }) {
   const t = useTranslations();
+  const { number } = useFormats();
   const base = useContext(FrameWebBase);
   const { amount, result, target, askBefore, goalFact } = request;
   if (request.achievementChecks?.length)
@@ -160,11 +156,11 @@ export function DecisionEvidence({
           <strong>
             {goalFact.passed === goalFact.total
               ? t("web.requests.decisionView.allChecksPass", {
-                  total: goalFact.total,
+                  total: number(goalFact.total),
                 })
               : t("web.requests.decisionView.someChecksPass", {
-                  passed: goalFact.passed,
-                  total: goalFact.total,
+                  passed: number(goalFact.passed),
+                  total: number(goalFact.total),
                 })}
           </strong>
           {!request.achievement && (
@@ -613,6 +609,7 @@ export function DecisionActions({
   children?: SplitDecisionLayout;
 }) {
   const t = useTranslations();
+  const { number } = useFormats();
   const base = useContext(FrameWebBase);
   const [writing, setWriting] = useState(initialForm ?? -1);
   const buttons = useRef<HTMLElement>(null);
@@ -722,7 +719,10 @@ export function DecisionActions({
       <>
         {review && total > 0 && (
           <p className={css.evidence}>
-            {t("web.requests.decisionView.reviewTested", { checked, total })}
+            {t("web.requests.decisionView.reviewTested", {
+              checked: number(checked),
+              total: number(total),
+            })}
           </p>
         )}
         {hidden > 0 && (
@@ -747,7 +747,9 @@ export function DecisionActions({
         acceptLabel={
           request.review?.kind === "result"
             ? t("web.requests.decisionView.acceptVersion", {
-                version: request.review.task.result.version,
+                version: number(request.review.task.result.version, {
+                  useGrouping: false,
+                }),
               })
             : undefined
         }

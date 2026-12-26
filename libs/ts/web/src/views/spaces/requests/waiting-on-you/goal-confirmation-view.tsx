@@ -2,6 +2,7 @@
 
 import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
+import { useFormats } from "@lorebay/ui/format";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { useEffect, useRef } from "react";
 
@@ -41,6 +42,7 @@ export function GoalConfirmationView({
   onClose: () => void;
 }) {
   const t = useTranslations();
+  const { number } = useFormats();
   const left = preview.checks.filter(
     ({ state }) => state === "claimed_pass",
   ).length;
@@ -95,7 +97,7 @@ export function GoalConfirmationView({
       {left > 0 && (
         <p role="status">
           {t("web.requests.goalConfirmation.remainingToCheck", {
-            count: left,
+            count: number(left),
           })}
         </p>
       )}
