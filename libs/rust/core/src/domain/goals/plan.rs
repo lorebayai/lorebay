@@ -768,7 +768,7 @@ async fn cancel_dropped_planned(
         return Ok(Vec::new());
     }
     let names = stored_agent_names(write.transaction(), &caller.tenant_id, &[space_id]).await?;
-    let reason = format!("dropped from {}'s plan", agent_name(&names, agent_id)?);
+    let reason = super::words::plan_dropped_reason(agent_name(&names, agent_id)?);
     let now_ms = now.timestamp_millis();
     let references = roots
         .iter()

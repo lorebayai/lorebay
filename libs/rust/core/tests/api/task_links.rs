@@ -365,6 +365,16 @@ async fn assert_link_reads(
     };
     for task in [&r3, &r3_id] {
         assert_eq!(task.state_reason.as_deref(), Some(expected_reason.as_str()));
+        assert_eq!(
+            task.state_reason_code.as_deref(),
+            Some("work_end.duplicate")
+        );
+        let values = if visible {
+            serde_json::json!({"task":t1.key})
+        } else {
+            serde_json::json!({})
+        };
+        assert_eq!(task.state_reason_values.as_ref(), Some(&values));
         let of = task.cancel_reason.as_ref().unwrap().of.as_ref();
         assert_parent(of, t1, visible);
     }
