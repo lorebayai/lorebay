@@ -282,11 +282,20 @@ async fn decline(
         let RequestPlace::Space(space) = place else {
             return Err(Failure::local(CLI_USAGE, "The goal has no space."));
         };
-        let reason = input["text"].as_str().or_else(|| input["reason"].as_str());
+        let reason = input["text"]
+            .as_str()
+            .or_else(|| input["reason"].as_str())
+            .filter(|text| !text.trim().is_empty())
+            .ok_or_else(|| Failure::local(CLI_USAGE, "Give a decline reason with --text."))?;
         return goals::decide_proposal(
             (&space, goal),
             current["id"].as_str(),
-            ("decline", current["version"].as_i64(), reason, None),
+            (
+                "decline",
+                current["target"]["version"].as_i64(),
+                Some(reason),
+                None,
+            ),
         )
         .await;
     }
@@ -1072,7 +1081,7 @@ async fn approve(
         return goals::decide_proposal(
             (&space, goal),
             current["id"].as_str(),
-            ("approve", current["version"].as_i64(), None, None),
+            ("approve", current["target"]["version"].as_i64(), None, None),
         )
         .await;
     }
