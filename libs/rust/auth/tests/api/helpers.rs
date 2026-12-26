@@ -679,6 +679,7 @@ pub(super) fn settings(config: &Config) -> Result<Settings> {
 fn insert_config(parts: &mut Parts, config: &Config) -> Result<()> {
     parts.insert(config.clone());
     parts.insert(settings(config)?);
+    parts.insert(test_catalogs());
     Ok(())
 }
 
@@ -1061,6 +1062,7 @@ impl AuthHarness {
         org_tenant.set(org_id.to_string())?;
         let mut parts = Parts::default();
         parts.insert(self.state.config.clone());
+        parts.insert(self.state.library.settings().catalogs.clone());
         parts.insert(self.state.settings.clone());
         parts.insert(self.state.agent_timers.clone());
         parts.insert(org_tenant.clone());
@@ -2587,6 +2589,16 @@ impl Debug for LibraryOverrides {
     }
 }
 
+fn test_catalogs() -> Arc<Catalogs> {
+    Arc::new(Catalogs::new(&[
+        &lorebay_auth::MESSAGES,
+        &lorebay_problem::MESSAGES,
+        &lorebay_http::MESSAGES,
+        &lorebay_core::MESSAGES,
+        &messages::MESSAGES,
+    ]))
+}
+
 fn build_library_state_with_consumers(
     database: Database,
     records: Records,
@@ -2667,13 +2679,7 @@ fn build_library_state_with(
         .server_version("0")
         .authorization_server("http://127.0.0.1:8080/api")
         .request_kinds(request_kinds.unwrap_or_default())
-        .catalogs(Arc::new(Catalogs::new(&[
-            &lorebay_problem::MESSAGES,
-            &lorebay_http::MESSAGES,
-            &lorebay_core::MESSAGES,
-            &lorebay_auth::MESSAGES,
-            &messages::MESSAGES,
-        ])))
+        .catalogs(test_catalogs())
         .build();
     let mut surfaces = HashSet::from([
         SHORT_LINKS_SURFACE,

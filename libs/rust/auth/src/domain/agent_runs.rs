@@ -319,7 +319,7 @@ async fn require_fresh(
         need: FreshNeed::Write(keyed),
         action: FreshAction {
             operation: "add_run",
-            label: "adding an unattended run to {target}",
+            step: "step.add_run",
             target: &agent.name,
         },
     };

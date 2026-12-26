@@ -94,9 +94,9 @@ async fn run_host() -> Result<()> {
         .command(command)
         .mcp_server_name("reference_host")
         .server_words(words::words())
+        .catalogs(CATALOGS)
         .request_kinds(vec![Arc::new(kinds::VendorCheck)])
         .widget_kinds(kinds::widgets())
-        .catalogs(CATALOGS)
         .account_store(store.clone())
         .initialize(move |state| {
             startup_store.bind(AccountInbound::new(AuthState::from_ref(state)))
