@@ -1,6 +1,7 @@
 "use client";
 
 import { useLocale, useTranslations } from "#translator";
+import { useFormats } from "@lorebay/ui/format";
 import { useRouter } from "next/navigation";
 import {
   startTransition,
@@ -151,6 +152,7 @@ function MyAgentsClientInNamespace({
 }: MyAgentsClientProps) {
   const t = useTranslations();
   const locale = useLocale();
+  const format = useFormats();
   const frameContext = useContext(FrameContext);
   if (!frameContext) {
     throw new Error("MyAgentsClient requires FrameContext from FrameRoute.");
@@ -391,6 +393,8 @@ function MyAgentsClientInNamespace({
     namespaceSlug: namespace.slug,
     webBase,
     facts: roster.facts,
+    t,
+    format,
   };
   const modelsByAgent = new Map<string, FocusedRequestModel>();
   const modelsById = new Map<string, FocusedRequestModel>();
@@ -448,14 +452,8 @@ function MyAgentsClientInNamespace({
       namespace: namespace.slug,
       space: slug,
     }),
-    role:
-      role === "viewer"
-        ? "Viewer"
-        : role === "owner"
-          ? "Owner"
-          : role === "admin"
-            ? "Admin"
-            : "Contributor",
+    role: t("web.agents.myAgents.role", { role }),
+    roleCode: role,
   }));
 
   const canCreateSpace =
@@ -640,7 +638,10 @@ function MyAgentsClientInNamespace({
       const hold = holdFromResult(result.value);
       if (hold) {
         recordDecision(id, {
-          outcome: { verb: "Answered", answer: hold.optionLabel },
+          outcome: {
+            verb: t("web.agents.myAgents.outcomeAnswered"),
+            answer: hold.optionLabel,
+          },
           undo: () => {
             void undoHeldDecision(id, model, intent.version);
           },
@@ -649,21 +650,30 @@ function MyAgentsClientInNamespace({
         return;
       }
       recordDecision(id, {
-        outcome: { verb: "Answered", answer: intent.label },
+        outcome: {
+          verb: t("web.agents.myAgents.outcomeAnswered"),
+          answer: intent.label,
+        },
       });
       void reloadAll();
       return;
     }
     if (intent.kind === "text") {
       recordDecision(id, {
-        outcome: { verb: "Answered", answer: intent.text },
+        outcome: {
+          verb: t("web.agents.myAgents.outcomeAnswered"),
+          answer: intent.text,
+        },
       });
       void reloadAll();
       return;
     }
     if (intent.kind === "approve") {
       recordDecision(id, {
-        outcome: { verb: "Approved", answer: model.request.question },
+        outcome: {
+          verb: t("web.agents.myAgents.outcomeApproved"),
+          answer: model.request.question,
+        },
       });
       void reloadAll();
       return;
@@ -671,9 +681,13 @@ function MyAgentsClientInNamespace({
     if (intent.kind !== "decline") return;
     recordDecision(id, {
       outcome: {
-        verb: "Declined",
+        verb: t("web.agents.myAgents.outcomeDeclined"),
         answer: model.request.question,
-        message: intent.reason ? `Declined · ${intent.reason}` : undefined,
+        message: intent.reason
+          ? t("web.agents.myAgents.outcomeDeclinedReason", {
+              reason: intent.reason,
+            })
+          : undefined,
       },
     });
     void reloadAll();
@@ -704,7 +718,7 @@ function MyAgentsClientInNamespace({
             void roster.loadMore();
           },
         },
-        filters: agentFilters(roster.counts, memberSpaces, shownQuery),
+        filters: agentFilters(roster.counts, memberSpaces, shownQuery, t),
       }}
       sponsoredCount={roster.total}
       personalAgents={personalAgents}
@@ -762,7 +776,9 @@ function MyAgentsClientInNamespace({
       disconnect={disconnect.selection}
       viewerNote={
         viewerOnly && roster.total > 0
-          ? `Reads only: you’re a viewer in ${namespace.name}.`
+          ? t("web.agents.myAgents.viewerNote", {
+              namespace: `\u2068${namespace.name}\u2069`,
+            })
           : undefined
       }
       filters={uiFilters(shownQuery)}

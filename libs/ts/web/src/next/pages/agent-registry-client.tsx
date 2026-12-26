@@ -21,7 +21,7 @@ import { SettingsSection } from "../../shell/settings-section";
 import { useAppRefresh } from "../../shell/navigation";
 import { AgentsRegistryView } from "../../views/agents/agents-registry/agents-registry-view";
 import {
-  registryAge,
+  registryAgeMinutes,
   type RegistryFilters,
   type RegistryStatusDetail,
 } from "../../views/agents/agents-registry/model";
@@ -149,7 +149,7 @@ export function AgentRegistryClient({
   }
 
   const rows = roster.items.map((item) =>
-    registryRow(item, { viewerId, facts: roster.facts, peopleById }),
+    registryRow(item, { viewerId, facts: roster.facts, t, peopleById }),
   );
   const statusDetails = Object.fromEntries(
     roster.items.flatMap((item): [string, RegistryStatusDetail][] => {
@@ -159,11 +159,17 @@ export function AgentRegistryClient({
           : item.waiting_on_name;
       const since =
         item.status === "quiet" && item.last_write_at
-          ? registryAge(item.last_write_at, roster.nowMs)
+          ? registryAgeMinutes(item.last_write_at, roster.nowMs)
           : undefined;
-      if (!who && !since) return [];
+      if (!who && since === undefined) return [];
       return [
-        [item.id, { ...(who ? { who } : {}), ...(since ? { since } : {}) }],
+        [
+          item.id,
+          {
+            ...(who ? { who } : {}),
+            ...(since !== undefined ? { since } : {}),
+          },
+        ],
       ];
     }),
   );
@@ -177,6 +183,7 @@ export function AgentRegistryClient({
     spaces,
     query: shown,
     compare: format.compare,
+    t,
   });
   const filters: RegistryFilters = {
     ...(shown.sponsor ? { sponsor: shown.sponsor } : {}),
@@ -187,7 +194,7 @@ export function AgentRegistryClient({
   };
 
   return (
-    <SettingsSection title="Agents">
+    <SettingsSection title={t("web.agents.registry.sectionTitle")}>
       <AgentsRegistryView
         namespace={{ id: namespace.id, name: namespace.name }}
         viewerId={viewerId}
@@ -213,6 +220,7 @@ export function AgentRegistryClient({
             counts: registryCountsFromPage(
               roster.counts,
               roster.disconnectedCount,
+              t,
             ),
             continuation: {
               kind: roster.continuationKind,

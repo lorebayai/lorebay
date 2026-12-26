@@ -1,3 +1,4 @@
+import type { Formats } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
 import type { FilterField, FilterSelections } from "@lorebay/ui/filter-bar";
 import { z } from "zod";
@@ -32,7 +33,7 @@ import type {
   AgentStatus,
 } from "../../views/agents/my-agents/model";
 import {
-  registryAge,
+  registryAgeMinutes,
   registryConnectionLabels,
   registryStatusOrder,
   type RegistryAgentRecord,
@@ -132,31 +133,47 @@ function parseIsoMs(iso: string | null | undefined): number | undefined {
   return Number.isFinite(ms) ? ms : undefined;
 }
 
-function shortAge(iso: string, nowMs: number, timeZone: string): string {
+function shortAge(
+  iso: string,
+  nowMs: number,
+  format: Formats,
+  t: Translate,
+): { justNow: boolean; withinWeek: boolean; label: string } | undefined {
   const atMs = parseIsoMs(iso);
-  if (atMs === undefined) return "";
+  if (atMs === undefined) return undefined;
   const diffMs = Math.max(0, nowMs - atMs);
-  if (diffMs < minuteMs) return "just now";
-  if (diffMs < hourMs) return `${String(Math.floor(diffMs / minuteMs))} min`;
-  if (diffMs < dayMs) return `${String(Math.floor(diffMs / hourMs))} h`;
-  const days = Math.floor(diffMs / dayMs);
-  if (days < 7) return `${String(days)} d`;
-  return new Intl.DateTimeFormat("en-US", {
-    month: "short",
-    day: "numeric",
-    timeZone,
-  }).format(new Date(atMs));
+  if (diffMs < minuteMs) {
+    return {
+      justNow: true,
+      withinWeek: true,
+      label: t("web.agents.myAgents.justNow"),
+    };
+  }
+  const minutes = Math.floor(diffMs / minuteMs);
+  if (diffMs < 7 * dayMs) {
+    return {
+      justNow: false,
+      withinWeek: true,
+      label: format.age(minutes),
+    };
+  }
+  return {
+    justNow: false,
+    withinWeek: false,
+    label: format.monthDay(atMs),
+  };
 }
 
-function sentenceAge(iso: string, nowMs: number, timeZone: string): string {
-  const label = shortAge(iso, nowMs, timeZone);
-  if (!label) return "";
-  if (label === "just now") return label;
-  const atMs = parseIsoMs(iso);
-  if (atMs !== undefined && nowMs - atMs < 7 * dayMs) {
-    return `${label} ago`;
-  }
-  return label;
+function sentenceAge(
+  iso: string,
+  nowMs: number,
+  format: Formats,
+  t: Translate,
+): string {
+  const age = shortAge(iso, nowMs, format, t);
+  if (!age) return "";
+  if (age.justNow || !age.withinWeek) return age.label;
+  return t("web.agents.myAgents.ageAgo", { age: age.label });
 }
 
 function harnessFor(item: ListedAgent): string {
@@ -168,73 +185,123 @@ function harnessFor(item: ListedAgent): string {
 function statusDisplay(
   item: ListedAgent,
   nowMs: number,
-  timeZone: string,
-): { status: AgentStatus; statusLabel: string } {
+  format?: Formats,
+  t?: Translate,
+): { status: AgentStatus; statusLabel?: string } {
   switch (item.status) {
     case "waiting_on_you":
-      return { status: "Waiting on you", statusLabel: "Waiting on you" };
+      return {
+        status: "Waiting on you",
+        statusLabel: t?.("web.agents.myAgents.statusWaitingOnYou"),
+      };
     case "failed":
-      return { status: "Failed", statusLabel: "Failed" };
+      return {
+        status: "Failed",
+        statusLabel: t?.("web.agents.myAgents.statusFailed"),
+      };
     case "quiet": {
-      const age = item.last_write_at
-        ? registryAge(item.last_write_at, nowMs)
+      const minutes = item.last_write_at
+        ? registryAgeMinutes(item.last_write_at, nowMs)
         : undefined;
       return {
         status: "Quiet",
-        statusLabel: age && age !== "now" ? `Quiet for ${age}` : "Quiet",
+        statusLabel: t
+          ? minutes !== undefined && minutes > 0 && format
+            ? t("web.agents.myAgents.statusQuietFor", {
+                age: format.age(minutes),
+              })
+            : t("web.agents.myAgents.statusQuiet")
+          : undefined,
       };
     }
     case "waiting_on":
       return {
         status: "Waiting on another person",
-        statusLabel: item.waiting_on_name
-          ? `Waiting on ${item.waiting_on_name}`
-          : "Waiting on another person",
+        statusLabel: t
+          ? item.waiting_on_name
+            ? t("web.agents.myAgents.statusWaitingOnPerson", {
+                name: `\u2068${item.waiting_on_name}\u2069`,
+              })
+            : t("web.agents.myAgents.statusWaitingOnAnother")
+          : undefined,
       };
     case "blocked":
       return {
         status: "Blocked by a task",
-        statusLabel: item.status_task
-          ? `Blocked by ${item.status_task.key}`
-          : "Blocked by a task",
+        statusLabel: t
+          ? item.status_task
+            ? t("web.agents.myAgents.statusBlockedByKey", {
+                key: `\u2068${item.status_task.key}\u2069`,
+              })
+            : t("web.agents.myAgents.statusBlockedByTask")
+          : undefined,
       };
     case "working":
-      return { status: "Working", statusLabel: "Working" };
+      return {
+        status: "Working",
+        statusLabel: t?.("web.agents.myAgents.statusWorking"),
+      };
     case "idle": {
       if (
         item.awaiting_first_space ||
         (item.spaces.length === 0 && item.private_spaces === 0)
       ) {
-        return { status: "Idle", statusLabel: "Idle\u00a0· no space yet" };
+        return {
+          status: "Idle",
+          statusLabel: t?.("web.agents.myAgents.statusIdleNoSpace"),
+        };
       }
-      const age = item.last_task_at
-        ? shortAge(item.last_task_at, nowMs, timeZone)
-        : "";
+      const age =
+        item.last_task_at && format && t
+          ? shortAge(item.last_task_at, nowMs, format, t)?.label
+          : undefined;
       return {
         status: "Idle",
-        statusLabel: age ? `Idle\u00a0· ${age}` : "Idle",
+        statusLabel: t
+          ? age
+            ? t("web.agents.myAgents.statusIdleAge", { age })
+            : t("web.agents.myAgents.statusIdle")
+          : undefined,
       };
     }
   }
 }
 
-function connectionDisplay(item: ListedAgent): {
+function connectionDisplay(
+  item: ListedAgent,
+  t?: Translate,
+): {
   connection: AgentRecord["connection"];
   connectionLabel?: string;
 } {
   switch (item.connection) {
     case "needs_sign_in":
-      return { connection: "expired", connectionLabel: "Needs sign-in" };
+      return {
+        connection: "expired",
+        connectionLabel: t?.("web.agents.myAgents.connectionNeedsSignIn"),
+      };
     case "reads_only":
-      return { connection: "read-only", connectionLabel: "Reads only" };
+      return {
+        connection: "read-only",
+        connectionLabel: t?.("web.agents.myAgents.connectionReadsOnly"),
+      };
     case "unused":
-      return { connection: "live", connectionLabel: "Unused" };
+      return {
+        connection: "live",
+        connectionLabel: t?.("web.agents.myAgents.connectionUnused"),
+      };
     case "waiting_for_ok":
-      return { connection: "live", connectionLabel: "Waiting for OK" };
+      return {
+        connection: "live",
+        connectionLabel: t?.("web.agents.myAgents.connectionWaitingForOk"),
+      };
     case "disconnected":
       return { connection: "live" };
     case "connected":
-      return { connection: "live", connectionLabel: "Connected" };
+      return {
+        connection: "live",
+        connectionLabel: t?.("web.agents.myAgents.connectionConnected"),
+      };
   }
 }
 
@@ -253,9 +320,11 @@ function resolvedTaskTitle(
 function lineDisplay(
   item: ListedAgent,
   nowMs: number,
-  timeZone: string,
+  format?: Formats,
+  t?: Translate,
   facts?: AgentPageFacts,
 ): string {
+  if (!t || !format) return "";
   if (
     item.disconnected === null &&
     (item.status === "waiting_on_you" || item.status === "waiting_on")
@@ -265,46 +334,107 @@ function lineDisplay(
   }
   if (item.current_task) {
     const title = resolvedTaskTitle(item, facts) ?? item.current_task.key;
-    return `${title} in ${item.current_task.space.name}`;
+    return t("web.agents.myAgents.lineTaskInSpace", {
+      title: `\u2068${title}\u2069`,
+      space: `\u2068${item.current_task.space.name}\u2069`,
+    });
   }
-  if (item.awaiting_first_space) return "Waiting for its first space";
+  if (item.awaiting_first_space) {
+    return t("web.agents.myAgents.lineWaitingForFirstSpace");
+  }
   if (item.last_task_at) {
-    const ago = sentenceAge(item.last_task_at, nowMs, timeZone);
-    return ago ? `Last task ${ago}` : "Idle";
+    const ago = sentenceAge(item.last_task_at, nowMs, format, t);
+    return ago
+      ? t("web.agents.myAgents.lineLastTask", { ago })
+      : t("web.agents.myAgents.statusIdle");
   }
-  return "No tasks yet";
+  return t("web.agents.myAgents.lineNoTasksYet");
 }
 
 function disconnectActorSummary(
   ending: NonNullable<ListedAgent["disconnected"]>,
   viewerId: string | undefined,
   facts: AgentPageFacts | undefined,
+  t: Translate,
   peopleById?: ReadonlyMap<string, Pick<Person, "id" | "name">>,
-): { by: string | null; label: string } {
+): { by: string | null; label: string; registryReason: string } {
   const actorName = ending.actor
     ? (facts?.actorNames[ending.actor] ??
       peopleById?.get(ending.actor)?.name.trim())
     : undefined;
   switch (ending.reason) {
     case "removed":
-      return { by: null, label: "sponsor removed" };
+      return {
+        by: null,
+        label: t("web.agents.registry.sponsorRemoved"),
+        registryReason: t("web.agents.registry.disconnectedByLorebay", {
+          brand: t("brand"),
+        }),
+      };
     case "left":
-      return { by: null, label: "sponsor left" };
+      return {
+        by: null,
+        label: t("web.agents.registry.sponsorLeft"),
+        registryReason: t("web.agents.registry.disconnectedByLorebay", {
+          brand: t("brand"),
+        }),
+      };
     case "account_deleted":
-      return { by: null, label: "sponsor account deleted" };
+      return {
+        by: null,
+        label: t("web.agents.registry.sponsorAccountDeleted"),
+        registryReason: t("web.agents.registry.disconnectedByLorebay", {
+          brand: t("brand"),
+        }),
+      };
     case "disconnected":
-      if (viewerId && ending.actor === viewerId)
-        return { by: viewerId, label: "by you" };
-      if (actorName) return { by: ending.actor, label: `by ${actorName}` };
-      return {
-        by: ending.actor,
-        label: ending.actor ? "by an admin" : "by Lorebay",
-      };
+      if (viewerId && ending.actor === viewerId) {
+        return {
+          by: viewerId,
+          label: t("web.agents.registry.byYou"),
+          registryReason: t("web.agents.registry.disconnectedByYou"),
+        };
+      }
+      if (actorName) {
+        return {
+          by: ending.actor,
+          label: t("web.agents.registry.byPerson", {
+            name: `\u2068${actorName}\u2069`,
+          }),
+          registryReason: t("web.agents.registry.disconnectedByPerson", {
+            name: `\u2068${actorName}\u2069`,
+          }),
+        };
+      }
+      return ending.actor
+        ? {
+            by: ending.actor,
+            label: t("web.agents.registry.byAdmin"),
+            registryReason: t("web.agents.registry.disconnectedByAdmin"),
+          }
+        : {
+            by: ending.actor,
+            label: t("web.agents.registry.byLorebay", { brand: t("brand") }),
+            registryReason: t("web.agents.registry.disconnectedByLorebay", {
+              brand: t("brand"),
+            }),
+          };
     default:
-      return {
-        by: ending.actor,
-        label: actorName ? `by ${actorName}` : "disconnected",
-      };
+      return actorName
+        ? {
+            by: ending.actor,
+            label: t("web.agents.registry.byPerson", {
+              name: `\u2068${actorName}\u2069`,
+            }),
+            registryReason: t("web.agents.registry.disconnectedByPerson", {
+              name: `\u2068${actorName}\u2069`,
+            }),
+          }
+        : {
+            by: ending.actor,
+            label: t("web.agents.registry.disconnected"),
+            registryReason: t("web.agents.registry.disconnected"),
+          };
   }
 }
 
@@ -312,36 +442,28 @@ function disconnectSummary(
   ending: NonNullable<ListedAgent["disconnected"]>,
   viewerId: string | undefined,
   facts: AgentPageFacts | undefined,
+  t: Translate,
 ): string {
-  return disconnectActorSummary(ending, viewerId, facts).label;
+  return disconnectActorSummary(ending, viewerId, facts, t).label;
 }
 
 export function registryDisconnection(
   ending: NonNullable<ListedAgent["disconnected"]>,
   viewerId: string | undefined,
   facts: AgentPageFacts | undefined,
+  t: Translate,
   peopleById?: ReadonlyMap<string, Pick<Person, "id" | "name">>,
 ): RegistryDisconnection {
-  if (
-    ending.reason === "left" ||
-    ending.reason === "removed" ||
-    ending.reason === "account_deleted"
-  ) {
-    return {
-      by: null,
-      reason: "disconnected by Lorebay",
-      at: ending.at,
-    };
-  }
-  const { by, label } = disconnectActorSummary(
+  const { by, registryReason } = disconnectActorSummary(
     ending,
     viewerId,
     facts,
+    t,
     peopleById,
   );
   return {
     by,
-    reason: label.startsWith("by ") ? `disconnected ${label}` : label,
+    reason: registryReason,
     at: ending.at,
   };
 }
@@ -445,14 +567,15 @@ export function registryRow(
   options: {
     viewerId?: string;
     facts?: AgentPageFacts;
+    t: Translate;
     peopleById: ReadonlyMap<string, Pick<Person, "id" | "name">>;
   },
 ): RegistryAgentRecord {
-  const { viewerId, facts, peopleById } = options;
+  const { viewerId, facts, t, peopleById } = options;
   const sponsorName =
     peopleById.get(item.sponsor)?.name.trim() ||
     item.sponsor_name?.trim() ||
-    "Former member";
+    t("web.agents.registry.formerMember");
   return {
     id: item.id,
     name: item.name,
@@ -469,7 +592,7 @@ export function registryRow(
     last_used_at: item.last_used_at ?? null,
     sign_ins: item.sign_ins.map(({ last_used_at }) => ({ last_used_at })),
     disconnected: item.disconnected
-      ? registryDisconnection(item.disconnected, viewerId, facts, peopleById)
+      ? registryDisconnection(item.disconnected, viewerId, facts, t, peopleById)
       : null,
   };
 }
@@ -477,6 +600,7 @@ export function registryRow(
 export function registryCountsFromPage(
   counts?: AgentCounts,
   disconnected?: number,
+  t?: Translate,
 ): RegistryCounts {
   if (!counts) return disconnected !== undefined ? { disconnected } : {};
   const sponsors = counts.sponsor ? Object.keys(counts.sponsor).length : 0;
@@ -494,7 +618,17 @@ export function registryCountsFromPage(
   ];
   const statuses = registryStatusOrder.flatMap((state) => {
     const count = counts.status[state];
-    return count > 0 ? [{ label: registryStatusLabels[state], count }] : [];
+    return count > 0
+      ? [
+          {
+            label: t
+              ? t("web.agents.registry.statusLabel", { status: state })
+              : registryStatusLabels[state],
+            count,
+            status: state,
+          },
+        ]
+      : [];
   });
   return {
     sponsors,
@@ -513,6 +647,7 @@ export function registryPageChoices({
   spaces,
   query,
   compare,
+  t,
 }: {
   counts?: AgentCounts;
   items: readonly ListedAgent[];
@@ -522,6 +657,7 @@ export function registryPageChoices({
   spaces: readonly Pick<AgentMemberSpace, "id" | "slug" | "name">[];
   query: RegistryQuery;
   compare: (a: string, b: string) => number;
+  t: Translate;
 }): RegistryChoices {
   const sponsorMap = new Map<string, string>();
   const addSponsor = (id: string, fallbackName?: string) => {
@@ -574,11 +710,12 @@ export function registryPageChoices({
       )
       .map((state) => ({
         value: state,
-        label: registryStatusLabels[state],
+        label: t("web.agents.registry.statusLabel", { status: state }),
       })),
-    connection: Object.entries(registryConnectionLabels).map(
-      ([value, label]) => ({ value, label }),
-    ),
+    connection: Object.keys(registryConnectionLabels).map((value) => ({
+      value,
+      label: t("web.agents.registry.connectionLabel", { connection: value }),
+    })),
   };
 }
 
@@ -591,7 +728,7 @@ export function pastRequest(
   const { resolution } = item;
   const verb =
     operationVerb(resolution.decision) ??
-    (resolution.outcome.trim() || "Resolved");
+    (resolution.outcome.trim() || t("web.agents.registry.resolved"));
   const title =
     item.target?.title ??
     spaceOnlyTarget(t, item.space?.id ?? "", item.asker.name, "Approval").title;
@@ -600,7 +737,12 @@ export function pastRequest(
     kind: item.kind,
     state: resolvedRequestStates.has(item.state) ? "resolved" : item.state,
     title,
-    decision: resolution.by?.name ? `${verb} by ${resolution.by.name}` : verb,
+    decision: resolution.by?.name
+      ? t("web.agents.registry.decisionBy", {
+          verb,
+          name: `\u2068${resolution.by.name}\u2069`,
+        })
+      : verb,
     ...(item.space ? { spaceId: item.space.id } : {}),
     ...(item.short_link ? { href: item.short_link } : {}),
   };
@@ -699,11 +841,13 @@ export function agentRow(
     namespaceSlug: string;
     webBase: string;
     facts?: AgentPageFacts;
+    t?: Translate;
+    format?: Formats;
   },
 ): { record: AgentRecord; historyLine?: string } {
-  const { nowMs, timeZone, viewerId, namespaceSlug, webBase, facts } = options;
-  const { status, statusLabel } = statusDisplay(item, nowMs, timeZone);
-  const { connection, connectionLabel } = connectionDisplay(item);
+  const { nowMs, viewerId, namespaceSlug, webBase, facts, t, format } = options;
+  const { status, statusLabel } = statusDisplay(item, nowMs, format, t);
+  const { connection, connectionLabel } = connectionDisplay(item, t);
   const spaces: AgentSpace[] = item.spaces.map((space) => ({
     id: space.id,
     name: space.name,
@@ -711,7 +855,12 @@ export function agentRow(
       namespace: namespaceSlug,
       space: space.slug,
     }),
-    role: space.role === "viewer" ? "Viewer" : "Contributor",
+    role: t
+      ? t("web.agents.myAgents.role", { role: space.role })
+      : space.role === "viewer"
+        ? "Viewer"
+        : "Contributor",
+    roleCode: space.role,
   }));
 
   const pluginSignIn = item.sign_ins.find((signIn) => signIn.plugin_request);
@@ -728,7 +877,7 @@ export function agentRow(
     connectionLabel: item.disconnected ? undefined : connectionLabel,
     status,
     statusLabel,
-    line: lineDisplay(item, nowMs, timeZone, facts),
+    line: lineDisplay(item, nowMs, format, t, facts),
     task: item.current_task
       ? {
           key: item.current_task.key,
@@ -744,9 +893,12 @@ export function agentRow(
     signsIn: item.sign_ins.map((signIn) => ({
       id: signIn.id,
       tool: signIn.tool.name,
-      used: signIn.last_used_at
-        ? sentenceAge(signIn.last_used_at, nowMs, timeZone)
-        : "never used",
+      used:
+        t && format
+          ? signIn.last_used_at
+            ? sentenceAge(signIn.last_used_at, nowMs, format, t)
+            : t("web.agents.myAgents.neverUsed")
+          : "",
       personalContext: signIn.receives_personal_context,
     })),
     pluginRequest: pluginSignIn?.plugin_request,
@@ -754,13 +906,15 @@ export function agentRow(
     refusal: item.refusal ?? undefined,
   };
 
-  if (!item.disconnected) return { record };
+  if (!item.disconnected || !t || !format) return { record };
 
-  const who = disconnectSummary(item.disconnected, viewerId, facts);
-  const when = sentenceAge(item.disconnected.at, nowMs, timeZone);
+  const who = disconnectSummary(item.disconnected, viewerId, facts, t);
+  const when = sentenceAge(item.disconnected.at, nowMs, format, t);
   return {
     record,
-    historyLine: when ? `${who}\u00a0· ${when}` : who,
+    historyLine: when
+      ? t("web.agents.myAgents.historyLine", { who, when })
+      : who,
   };
 }
 
@@ -796,6 +950,7 @@ export function agentFilters(
   counts: AgentCounts | undefined,
   spaces: readonly AgentMemberSpace[],
   query: AgentsQuery,
+  t: Translate,
 ): FilterField[] {
   const statusCounts = counts?.status;
   const vendorCounts = counts?.vendor ?? {};
@@ -812,105 +967,109 @@ export function agentFilters(
   return [
     {
       id: "status",
-      label: "Status",
+      label: t("web.agents.myAgents.statusFilter"),
       options: [
         {
           value: "waiting_on_you",
-          label: "Waiting on you",
+          label: t("web.agents.myAgents.statusWaitingOnYou"),
           count: statusCounts?.waiting_on_you,
         },
         {
           value: "failed",
-          label: "Failed",
+          label: t("web.agents.myAgents.statusFailed"),
           count: statusCounts?.failed,
         },
         {
           value: "quiet",
-          label: "Quiet",
+          label: t("web.agents.myAgents.statusQuiet"),
           count: statusCounts?.quiet,
         },
         {
           value: "waiting_on",
-          label: "Waiting on someone",
+          label: t("web.agents.myAgents.statusWaitingOnSomeone"),
           count: statusCounts?.waiting_on,
         },
         {
           value: "blocked",
-          label: "Blocked by a task",
+          label: t("web.agents.myAgents.statusBlockedByTask"),
           count: statusCounts?.blocked,
         },
         {
           value: "working",
-          label: "Working",
+          label: t("web.agents.myAgents.statusWorking"),
           count: statusCounts?.working,
         },
         {
           value: "idle",
-          label: "Idle",
+          label: t("web.agents.myAgents.statusIdle"),
           count: statusCounts?.idle,
         },
       ],
     },
     {
       id: "space",
-      label: "Space",
+      label: t("web.agents.myAgents.spaceFilter"),
       options: spaces.map(({ slug, name }) => ({ value: slug, label: name })),
     },
     {
       id: "tool",
-      label: "Tool",
+      label: t("web.agents.myAgents.toolFilter"),
       options: toolOptions,
     },
     {
       id: "connection",
-      label: "Connection",
+      label: t("web.agents.myAgents.connectionFilter"),
       options: [
-        { value: "connected", label: "Connected" },
-        { value: "needs_sign_in", label: "Needs sign-in" },
-        { value: "waiting_for_ok", label: "Waiting for OK" },
-        { value: "unused", label: "Unused" },
-        { value: "reads_only", label: "Reads only" },
-        { value: "disconnected", label: "Disconnected" },
+        {
+          value: "connected",
+          label: t("web.agents.myAgents.connectionConnected"),
+        },
+        {
+          value: "needs_sign_in",
+          label: t("web.agents.myAgents.connectionNeedsSignIn"),
+        },
+        {
+          value: "waiting_for_ok",
+          label: t("web.agents.myAgents.connectionWaitingForOk"),
+        },
+        { value: "unused", label: t("web.agents.myAgents.connectionUnused") },
+        {
+          value: "reads_only",
+          label: t("web.agents.myAgents.connectionReadsOnly"),
+        },
+        {
+          value: "disconnected",
+          label: t("web.agents.myAgents.connectionDisconnected"),
+        },
       ],
     },
   ];
 }
 
-const waitingKinds: Readonly<Record<string, string>> = {
-  question: "Question",
-  approval: "Approval",
-  proposal: "Knowledge proposal",
-  result: "Task result",
-  goal_confirmation: "Goal confirmation",
-  membership: "Space membership",
-  join: "Space join",
-};
+const knownWaitingKinds = new Set([
+  "question",
+  "approval",
+  "proposal",
+  "result",
+  "goal_confirmation",
+  "membership",
+  "join",
+]);
 
-function formatWaitingKind(kind: string): string {
-  if (waitingKinds[kind]) return waitingKinds[kind];
+function formatWaitingKind(kind: string, t: Translate): string {
+  if (knownWaitingKinds.has(kind)) {
+    return t("web.agents.myAgents.waitingKind", { kind });
+  }
   const spaced = kind.replaceAll("_", " ").trim();
-  return spaced ? spaced.charAt(0).toUpperCase() + spaced.slice(1) : "Request";
+  return spaced
+    ? spaced.charAt(0).toUpperCase() + spaced.slice(1)
+    : t("web.agents.myAgents.waitingKind", { kind: "other" });
 }
 
-function formatJoinedDate(
-  iso: string,
-  nowMs: number,
-  timeZone: string,
-): string {
+function formatJoinedDate(iso: string, nowMs: number, format: Formats): string {
   const atMs = parseIsoMs(iso);
   if (atMs === undefined) return "—";
-  const formatYear = new Intl.DateTimeFormat("en-US", {
-    year: "numeric",
-    timeZone,
-  });
-  const sameYear =
-    formatYear.format(new Date(atMs)) === formatYear.format(new Date(nowMs));
-  return new Intl.DateTimeFormat("en-US", {
-    month: "short",
-    day: "numeric",
-    ...(sameYear ? {} : { year: "numeric" }),
-    timeZone,
-  }).format(new Date(atMs));
+  return format.date(atMs, nowMs);
 }
 
 function initialsOf(name: string): string {
@@ -925,25 +1084,22 @@ function initialsOf(name: string): string {
   ).toUpperCase();
 }
 
-function formatNameList(names: readonly string[]): string {
-  const first = names[0] ?? "";
-  const second = names[1] ?? "";
-  const last = names[names.length - 1] ?? "";
-  if (names.length <= 1) return first;
-  if (names.length === 2) return `${first} and ${second}`;
-  return `${names.slice(0, -1).join(", ")}, and ${last}`;
-}
-
-function signInPostsLine(signIn: AgentSignIn, sponsor: string | null): string {
-  const owner = sponsor ?? "you";
+function signInPostsLine(
+  signIn: AgentSignIn,
+  sponsor: string | null,
+  t: Translate,
+): string {
+  const owner = sponsor
+    ? `\u2068${sponsor}\u2069`
+    : t("web.agents.myAgents.you");
   const where = signIn.posts
-    ? "Posts in a shared team channel"
-    : `Posts only to ${owner}`;
+    ? t("web.agents.myAgents.postsShared")
+    : t("web.agents.myAgents.postsOnlyTo", { owner });
   const source =
     signIn.posts_set_by === "tool"
-      ? " · set by tool"
+      ? t("web.agents.myAgents.postsSetByTool")
       : signIn.posts_set_by === "person"
-        ? ` · set by ${owner}`
+        ? t("web.agents.myAgents.postsSetByPerson", { owner })
         : "";
   return `${where}${source}`;
 }
@@ -981,14 +1137,21 @@ export function agentDetail(
     namespaceSlug: string;
     webBase: string;
     facts?: AgentPageFacts;
+    t: Translate;
+    format: Formats;
   },
 ): { record: AgentViewRecord; isSponsor: boolean } {
-  const { nowMs, viewerId, facts } = options;
+  const { nowMs, viewerId, facts, t, format } = options;
   const timeZone = options.timeZone ?? "UTC";
   const isSponsor = detail.sponsor === viewerId;
-  const { record: baseRow } = agentRow(detail, { ...options, timeZone });
+  const { record: baseRow } = agentRow(detail, {
+    ...options,
+    timeZone,
+    t,
+    format,
+  });
   const disconnected = detail.disconnected !== null;
-  const joined = formatJoinedDate(detail.joined_at, nowMs, timeZone);
+  const joined = formatJoinedDate(detail.joined_at, nowMs, format);
 
   const identity: AgentRecord = {
     ...baseRow,
@@ -1010,19 +1173,23 @@ export function agentDetail(
     );
 
   const disconnectedWho = detail.disconnected
-    ? disconnectSummary(detail.disconnected, viewerId, facts)
+    ? disconnectSummary(detail.disconnected, viewerId, facts, t)
     : undefined;
   const disconnectedWhen = detail.disconnected
-    ? sentenceAge(detail.disconnected.at, nowMs, timeZone)
+    ? sentenceAge(detail.disconnected.at, nowMs, format, t)
     : undefined;
   const disconnectedNote = detail.disconnected
-    ? `Disconnected ${disconnectedWho ?? ""}${disconnectedWhen ? ` · ${disconnectedWhen}` : ""}`
+    ? t("web.agents.myAgents.disconnectedNote", {
+        hasWhen: disconnectedWhen ? "yes" : "no",
+        who: disconnectedWho ?? "",
+        when: disconnectedWhen ?? "",
+      })
     : undefined;
 
   const waitingEntries = detail.waiting.map((entry) => ({
     id: entry.id,
     key: entry.key,
-    kind: formatWaitingKind(entry.kind),
+    kind: formatWaitingKind(entry.kind, t),
     shortLink: entry.short_link ?? undefined,
   }));
 
@@ -1035,18 +1202,23 @@ export function agentDetail(
 
   const signIns: AgentViewRecord["signIns"] = liveSignIns.map((signIn) => {
     const used = signIn.last_used_at
-      ? `used ${sentenceAge(signIn.last_used_at, nowMs, timeZone)}`
-      : "never used";
+      ? t("web.agents.myAgents.usedSummary", {
+          age: sentenceAge(signIn.last_used_at, nowMs, format, t),
+        })
+      : t("web.agents.myAgents.neverUsed");
     const posts = signInPostsLine(
       signIn,
-      isSponsor ? null : detail.sponsor_name?.trim() || "its sponsor",
+      isSponsor
+        ? null
+        : detail.sponsor_name?.trim() || t("web.agents.myAgents.itsSponsor"),
+      t,
     );
     const sharedWith = signIn.agents
       .filter(
         (carried) => carried.id !== detail.id && carried.ended_at === null,
       )
-      .map((carried) => carried.name);
-    const sharedList = formatNameList(sharedWith);
+      .map((carried) => `\u2068${carried.name}\u2069`);
+    const sharedList = format.list(sharedWith, "and");
     return {
       id: signIn.id,
       name: signIn.tool.name,
@@ -1063,8 +1235,11 @@ export function agentDetail(
       ...(sharedWith.length > 0
         ? {
             shared: {
-              label: `shared with ${sharedList}`,
-              description: `${detail.name} and ${sharedList} share this connected tool. Telling them apart is a label, not a boundary.`,
+              label: t("web.agents.myAgents.sharedWith", { names: sharedList }),
+              description: t("web.agents.myAgents.sharedDescription", {
+                agent: `\u2068${detail.name}\u2069`,
+                names: sharedList,
+              }),
             },
           }
         : {}),
@@ -1073,25 +1248,27 @@ export function agentDetail(
 
   const signInHistory = endedSignIns.map((signIn) => {
     const who = signIn.ending
-      ? disconnectSummary(signIn.ending, viewerId, facts)
-      : "disconnected";
+      ? disconnectSummary(signIn.ending, viewerId, facts, t)
+      : t("web.agents.registry.disconnected");
     const when = signIn.ending
-      ? sentenceAge(signIn.ending.at, nowMs, timeZone)
+      ? sentenceAge(signIn.ending.at, nowMs, format, t)
       : "";
     const used = signIn.last_used_at
-      ? `last used ${sentenceAge(signIn.last_used_at, nowMs, timeZone)}`
-      : "never used";
+      ? t("web.agents.myAgents.lastUsedSummary", {
+          age: sentenceAge(signIn.last_used_at, nowMs, format, t),
+        })
+      : t("web.agents.myAgents.neverUsed");
     return {
       id: signIn.id,
       name: signIn.tool.name,
-      detail: [who, when, used].filter(Boolean).join(" · "),
+      detail: format.list([who, when, used].filter(Boolean), "dot"),
     };
   });
 
   const record: AgentViewRecord = {
     identity,
     workWord: disconnected
-      ? "Disconnected"
+      ? t("web.agents.myAgents.connectionDisconnected")
       : (baseRow.statusLabel ?? baseRow.status),
     ...(waitingEntries.length ? { waitingEntries } : {}),
     disconnected,
@@ -1107,9 +1284,9 @@ export function agentDetail(
     ...(detail.private_spaces > 0
       ? { privateSpacesCount: detail.private_spaces }
       : {}),
-    spaceCount: String(detail.spaces.length + detail.private_spaces),
+    spaceCount: format.number(detail.spaces.length + detail.private_spaces),
     signIns,
-    signInCount: String(liveSignIns.length),
+    signInCount: format.number(liveSignIns.length),
     ...(signInHistory.length ? { signInHistory } : {}),
   };
 
@@ -1123,9 +1300,11 @@ export function defaultJoinSpace(
 ): AgentMemberSpace | undefined {
   const writable = memberSpaces.filter(({ role }) => role !== "viewer");
   // The API writes every time in one UTC form, so the text sorts by time.
-  const [joinedLast] = writable.toSorted((one, other) =>
-    (other.joined_at ?? "").localeCompare(one.joined_at ?? ""),
-  );
+  const [joinedLast] = writable.toSorted((one, other) => {
+    const a = other.joined_at ?? "";
+    const b = one.joined_at ?? "";
+    return a === b ? 0 : a < b ? -1 : 1;
+  });
   return (
     (connectSpaceId
       ? writable.find(({ id }) => id === connectSpaceId)

@@ -16,11 +16,13 @@ export const groups = [
 ] as const;
 
 export type AgentStatus = (typeof groups)[number]["statuses"][number];
+export type AgentSpaceRoleCode = "owner" | "admin" | "contributor" | "viewer";
 export type AgentSpace = {
   id: string;
   name: string;
   href?: string;
   role: string;
+  roleCode?: AgentSpaceRoleCode;
 };
 type AgentTask = {
   recordId?: string;

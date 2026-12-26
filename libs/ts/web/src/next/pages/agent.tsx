@@ -1,6 +1,6 @@
 import { host } from "@host";
 import { notFound } from "next/navigation";
-import { getLocale } from "next-intl/server";
+import { getLocale, getTranslations } from "next-intl/server";
 import { pageTitleMetadata } from "../page-metadata";
 
 import { getAgent } from "../../api/agents";
@@ -106,10 +106,11 @@ export async function AgentRoute({
     const base = new URL(host.bases.web);
     const { pathname, search } = new URL(address, base);
     const retryHref = new URL(pathname + search, base.origin).href;
+    const t = await getTranslations();
     return (
       <AddressStateView
         state="error"
-        detail={result.detail ?? "This agent couldn’t load."}
+        detail={result.detail ?? t("web.agents.agent.loadError")}
         retryHref={retryHref}
       />
     );

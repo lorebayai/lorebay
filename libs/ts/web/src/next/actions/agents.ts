@@ -28,6 +28,7 @@ import {
   visibleModeEntries,
 } from "../../server/frame-counts";
 import { endSessionOnRefusal, requireViewer } from "../../server/session";
+import type { WebMessageKey } from "../../../messages";
 import type { ActionResult } from "../../shell/action-result";
 import { taskTitleKey } from "../pages/agents-data";
 import { answerAction } from "./answer-action";
@@ -188,7 +189,7 @@ interface AgentEntry {
 async function runGatedAgentAction<T>(
   namespace: string,
   entries: readonly AgentEntry[],
-  unavailable: string,
+  unavailable: string | { detail: string; messageKey: WebMessageKey },
   action: () => Promise<T>,
 ): Promise<ActionResult<T>> {
   const result = await answerAction(async () => {
@@ -258,7 +259,10 @@ export async function disconnectAgentAction(
   return runGatedAgentAction(
     payload.namespace,
     entries,
-    "Couldn’t disconnect. Try again.",
+    {
+      detail: "Couldn’t disconnect. Try again.",
+      messageKey: "web.agents.disconnect.actionFailed",
+    },
     async () => {
       const response = await call(disconnectAgent, payload, { idempotencyKey });
       if (payload.confirm) return response;
@@ -301,7 +305,10 @@ export async function removeAgentFromSpaceAction(
   return runGatedAgentAction(
     payload.namespace,
     [{ surface: "agent_view", entryId: "agent" }],
-    "Couldn’t remove the agent. Try again.",
+    {
+      detail: "Couldn’t remove the agent. Try again.",
+      messageKey: "web.agents.disconnect.removeActionFailed",
+    },
     async () => {
       const response = await call(removeAgentFromSpace, payload, {
         idempotencyKey,
@@ -370,7 +377,10 @@ export async function disconnectSignInAction(
   return runGatedAgentAction(
     payload.namespace,
     [{ surface: "agent_view", entryId: "agent" }],
-    "Couldn’t disconnect this sign-in. Try again.",
+    {
+      detail: "Couldn’t disconnect this sign-in. Try again.",
+      messageKey: "web.agents.disconnect.signInActionFailed",
+    },
     async () => {
       const response = await call(
         disconnectSignIn,
