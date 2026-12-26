@@ -206,10 +206,11 @@ Stories in Storybook
 
 ## Rule step-up: signed in again, nothing recorded
 
-A person without a password signs in again to approve. Where that records
-nothing, one sentence above the cards says why and takes focus: the sign-in
-was left, took too long, was someone else's, or couldn't be shown to be new.
-The cards keep their actions, so the change can still be declined.
+A person without a password signs in again to approve. Where that clearly
+records nothing, one danger alert above the cards says why and takes focus:
+the sign-in was left, took too long before anything was sent, was someone
+else's, or couldn't be shown to be new. The cards keep their actions, so the
+change can still be declined.
 
 Stories in Storybook
 
@@ -217,3 +218,28 @@ Stories in Storybook
 - Sign In Cannot Approve Phone
 - Sign In Other Account
 - Sign In Other Account Phone
+- Sign In Unfinished
+- Sign In Unfinished Phone
+- Sign In Too Long
+- Sign In Too Long Phone
+
+## Rule step-up: signed in again, check request
+
+Where the browser already sent the approval and cannot confirm its outcome, or
+the held entry is missing, one warning alert above the cards asks the person
+to check the request instead of claiming nothing was recorded.
+
+Stories in Storybook
+
+- Sign In Check Request
+- Sign In Check Request Phone
+- Sign In Missing
+- Sign In Missing Phone
+
+## Rule step-up: signed in as an account without access
+
+Where the person comes back signed in as an account that cannot open the
+request, the unknown-address focused page shows its normal title and adds one
+sentence in its lead slot for a matching unsent wrong-account return (or the
+check-request sentence if the call was already sent). Nothing about the
+request is revealed.

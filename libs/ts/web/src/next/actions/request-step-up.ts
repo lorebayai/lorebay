@@ -15,7 +15,10 @@ import { isReleased } from "../../capabilities";
 import { requestAddress } from "../../server/address";
 import { call, WebApiError } from "../../server/caller";
 import { readReleasedSurfaces } from "../../server/discovery";
-import { freshChallengeCookie } from "../../server/fresh-challenge";
+import {
+  freshChallengeCookie,
+  freshReturnCookie,
+} from "../../server/fresh-challenge";
 import { readFrameTimeZone } from "../../server/frame";
 import {
   InvalidDuplicateError,
@@ -40,6 +43,7 @@ const approveSchema = z.strictObject({
   approveKey: z.uuidv7(),
   shown: z.array(z.uuidv7()),
   password: z.string().min(1).optional(),
+  resumed: z.boolean().optional(),
 });
 
 const declineSchema = z.strictObject({
@@ -55,9 +59,10 @@ const declineSchema = z.strictObject({
 
 export type RuleStepUpActionOutcome =
   | { kind: "password" }
-  | { kind: "sign_in" }
+  | { kind: "sign_in"; viewerId: string; key: string }
   | { kind: "other_account" }
   | { kind: "not_recorded" }
+  | { kind: "unknown_outcome" }
   | {
       kind: "refused";
       code: string;
@@ -79,11 +84,15 @@ async function runStepUpAction(
   unavailableKey:
     | "web.requests.stepUp.approveUnavailable"
     | "web.requests.stepUp.declineUnavailable",
+  expectedViewerId?: string,
 ): Promise<ActionResult<RuleStepUpActionOutcome>> {
   const t = await getTranslations();
   const unavailable = t(unavailableKey, { brand: t("brand") });
-  const result = await answerAction(async () => {
+  const result = await answerAction<RuleStepUpActionOutcome>(async () => {
     const viewer = await requireViewer(await requestAddress());
+    if (expectedViewerId && viewer.userId !== expectedViewerId) {
+      return { kind: "other_account" };
+    }
     const surfaces = await readReleasedSurfaces();
     if (
       !isReleased("step_up", surfaces) ||
@@ -179,91 +188,108 @@ export async function approveRuleAction(
   const { token, proposal, hash, stepUpKey, approveKey, shown, password } =
     checked.data;
 
-  return runStepUpAction(async (viewerId) => {
-    if (viewerId !== checked.data.viewerId) return { kind: "other_account" };
-    const link = await resolveOrNotFound(token);
-    if (!link) return { kind: "not_found" };
+  return runStepUpAction(
+    async (viewerId) => {
+      const link = await resolveOrNotFound(token);
+      if (!link) return { kind: "not_found" };
 
-    try {
-      await call(
-        createStepUp,
-        {
-          namespace: link.namespaceId,
-          request: link.requestId,
-          decision: "approve",
-          proposal,
-          hash,
-          ...(password ? { password } : {}),
-        },
-        { idempotencyKey: stepUpKey },
-      );
-    } catch (error) {
-      if (!(error instanceof WebApiError)) throw error;
-      if (isChangedOrGone(error)) {
-        return changedOutcome(token, shown, error);
+      try {
+        await call(
+          createStepUp,
+          {
+            namespace: link.namespaceId,
+            request: link.requestId,
+            decision: "approve",
+            proposal,
+            hash,
+            ...(password ? { password } : {}),
+          },
+          { idempotencyKey: stepUpKey },
+        );
+      } catch (error) {
+        if (!(error instanceof WebApiError)) throw error;
+        if (error.kind === "unreachable") return { kind: "unknown_outcome" };
+        if (isChangedOrGone(error)) {
+          return changedOutcome(token, shown, error);
+        }
+        if (error.code === "session.fresh_sign_in_required") {
+          const store = await cookies();
+          const challenge = freshChallengeCookie(error);
+          if (challenge) store.set(challenge);
+          const returnCookie = freshReturnCookie(token);
+          if (returnCookie) store.set(returnCookie);
+          return { kind: "sign_in", viewerId, key: stepUpKey };
+        }
+        const passwordField = error.fieldErrors?.find(
+          ({ field }) => field === "password",
+        );
+        if (
+          error.status === 422 &&
+          error.code === "validation.failed" &&
+          passwordField
+        ) {
+          if (!password) return { kind: "password" };
+          return {
+            kind: "refused",
+            code: error.code,
+            detail: passwordField.detail || error.detail,
+          };
+        }
+        if (
+          error.status === 422 &&
+          error.code === "step_up.password_mismatch"
+        ) {
+          return { kind: "refused", code: error.code, detail: error.detail };
+        }
+        if (error.status === 429 && error.code === "sign_in.locked") {
+          const [locale, timeZone] = await Promise.all([
+            getLocale(),
+            readFrameTimeZone(),
+          ]);
+          const retryAtLabel = error.retryAt
+            ? formats(locale, timeZone).time(error.retryAt)
+            : undefined;
+          return {
+            kind: "refused",
+            code: error.code,
+            detail: error.detail,
+            retryAtLabel,
+          };
+        }
+        throw error;
       }
-      if (error.code === "session.fresh_sign_in_required") {
-        const challenge = freshChallengeCookie(error);
-        if (challenge) (await cookies()).set(challenge);
-        return { kind: "sign_in" };
-      }
-      const passwordField = error.fieldErrors?.find(
-        ({ field }) => field === "password",
-      );
-      if (
-        error.status === 422 &&
-        error.code === "validation.failed" &&
-        passwordField
-      ) {
-        if (!password) return { kind: "password" };
-        return {
-          kind: "refused",
-          code: error.code,
-          detail: passwordField.detail || error.detail,
-        };
-      }
-      if (error.status === 422 && error.code === "step_up.password_mismatch") {
-        return { kind: "refused", code: error.code, detail: error.detail };
-      }
-      if (error.status === 429 && error.code === "sign_in.locked") {
-        const [locale, timeZone] = await Promise.all([
-          getLocale(),
-          readFrameTimeZone(),
-        ]);
-        const retryAtLabel = error.retryAt
-          ? formats(locale, timeZone).time(error.retryAt)
-          : undefined;
-        return {
-          kind: "refused",
-          code: error.code,
-          detail: error.detail,
-          retryAtLabel,
-        };
-      }
-      throw error;
-    }
 
-    try {
-      const answer = await call(
-        approveKnowledge,
-        {
-          namespace: link.namespaceId,
-          space: link.spaceId,
-          proposal,
-          hash,
-        },
-        { idempotencyKey: approveKey },
-      );
-      if (answer.outcome === "waiting") return { kind: "not_recorded" };
-    } catch (error) {
-      if (error instanceof WebApiError && isChangedOrGone(error)) {
-        return changedOutcome(token, shown, error);
+      try {
+        const answer = await call(
+          approveKnowledge,
+          {
+            namespace: link.namespaceId,
+            space: link.spaceId,
+            proposal,
+            hash,
+          },
+          { idempotencyKey: approveKey },
+        );
+        if (answer.outcome === "waiting") {
+          return checked.data.resumed
+            ? { kind: "not_recorded" }
+            : { kind: "password" };
+        }
+      } catch (error) {
+        if (error instanceof WebApiError && error.kind === "unreachable") {
+          return { kind: "unknown_outcome" };
+        }
+        if (error instanceof WebApiError && isChangedOrGone(error)) {
+          return changedOutcome(token, shown, error);
+        }
+        throw error;
       }
-      throw error;
-    }
 
-    return rereadAfterDecision(token, shown);
-  }, "web.requests.stepUp.approveUnavailable");
+      return rereadAfterDecision(token, shown);
+    },
+    "web.requests.stepUp.approveUnavailable",
+    checked.data.viewerId,
+  );
 }
 
 export async function declineRuleAction(

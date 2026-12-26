@@ -218,6 +218,10 @@ export function RuleStepUpView({
         return t("web.requests.stepUp.signInCantApprove", {
           brand: t("brand"),
         });
+      case "check_request":
+        return t("web.requests.stepUp.signInCheckRequest");
+      case "missing":
+        return t("web.requests.stepUp.signInMissing");
     }
   }
 
@@ -277,7 +281,14 @@ export function RuleStepUpView({
           className={ruleCss.refreshNotice}
           tabIndex={-1}
         >
-          <Notice tone="danger" role="alert">
+          <Notice
+            tone={
+              signInNotice === "check_request" || signInNotice === "missing"
+                ? "warning"
+                : "danger"
+            }
+            role="alert"
+          >
             {signInNoticeText(signInNotice)}
           </Notice>
         </div>

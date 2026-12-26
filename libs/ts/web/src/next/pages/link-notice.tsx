@@ -332,6 +332,51 @@ const shortLinks = {
   suggestion_link: "suggestion",
 } as const;
 
+function requestLinkDestination(
+  link: {
+    id: string;
+    namespace: { id: string; slug: string };
+    space?: { slug: string } | null;
+  },
+  query: URLSearchParams,
+): URL {
+  const scope = link.space && {
+    namespace: link.namespace.slug,
+    space: link.space.slug,
+  };
+  let target: URL;
+  if (scope) {
+    target = webAddress(
+      host.bases,
+      routePath("request", { ...scope, key: link.id }),
+    );
+  } else {
+    target = webAddress(host.bases, routePath("inbox"));
+    target.searchParams.set("namespace", link.namespace.id);
+    target.searchParams.set("request", link.id);
+  }
+  const copied = new URLSearchParams(query);
+  copied.delete("resume");
+  if (scope) {
+    copied.delete("namespace");
+    copied.delete("request");
+  }
+  for (const [name, value] of copied) {
+    if (!target.searchParams.has(name)) target.searchParams.append(name, value);
+  }
+  return target;
+}
+
+async function normalRequestHref(
+  token: string,
+  query: URLSearchParams,
+): Promise<string | undefined> {
+  const namespace = await pageNamespace();
+  const link = await call(getLink, { namespace: namespace.slug, token });
+  if (link.kind !== "request") return undefined;
+  return requestLinkDestination(link, query).href;
+}
+
 async function shortNotice(
   id: keyof typeof shortLinks,
   token: string,
@@ -355,22 +400,12 @@ async function shortNotice(
   };
   // A person decides a request on a page, never from a notice.
   if (link.kind === "request") {
-    let target: URL;
-    if (scope) {
-      target = webAddress(
-        host.bases,
-        routePath("request", { ...scope, key: link.id }),
-      );
-    } else {
-      target = webAddress(host.bases, routePath("inbox"));
-      target.searchParams.set("namespace", link.namespace.id);
-      target.searchParams.set("request", link.id);
-    }
+    const target = requestLinkDestination(link, query);
     redirectWithPageQuery(
       host.bases.web,
       target.href,
       query,
-      scope ? ["namespace", "request"] : undefined,
+      scope ? ["namespace", "request", "resume"] : ["resume"],
     );
   }
   if (!scope) notFound();
@@ -668,12 +703,20 @@ export default async function LinkNoticePage() {
           }
           throw error;
         }
-        if (ruleStepUp && ruleStepUp.changes.length > 0) {
+        if (ruleStepUp && (resumed || ruleStepUp.changes.length > 0)) {
+          const isOpenStepUp =
+            ruleStepUp.status === "pending" &&
+            ruleStepUp.changes.some((item) => item.kind === "open");
+          const normalHref =
+            resumed && !isOpenStepUp
+              ? await normalRequestHref(match.params.token, parsed.searchParams)
+              : undefined;
           return {
             kind: "rule_step_up" as const,
             viewerId: viewer.userId,
             model: ruleStepUp,
             webBase: host.bases.web,
+            normalHref,
           };
         }
       }
@@ -741,12 +784,14 @@ export default async function LinkNoticePage() {
         webBase={page.value.webBase}
         reader={page.value.viewerId}
         returnPath={address}
+        reloadOnRestore
       >
         <Messages areas={["requests", "knowledge"]}>
           <RequestStepUpClient
             initial={page.value.model}
             webBase={page.value.webBase}
             viewerId={page.value.viewerId}
+            normalHref={page.value.normalHref}
           />
         </Messages>
       </StandaloneNoticeClient>

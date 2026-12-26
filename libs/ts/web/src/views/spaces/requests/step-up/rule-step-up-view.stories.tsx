@@ -128,6 +128,38 @@ export const SignInOtherAccountPhone: Story = {
   args: { signInNotice: "other_account", phone: true },
 };
 
+export const SignInUnfinished: Story = {
+  args: { signInNotice: "unfinished" },
+};
+
+export const SignInUnfinishedPhone: Story = {
+  args: { signInNotice: "unfinished", phone: true },
+};
+
+export const SignInTooLong: Story = {
+  args: { signInNotice: "too_long" },
+};
+
+export const SignInTooLongPhone: Story = {
+  args: { signInNotice: "too_long", phone: true },
+};
+
+export const SignInCheckRequest: Story = {
+  args: { signInNotice: "check_request" },
+};
+
+export const SignInCheckRequestPhone: Story = {
+  args: { signInNotice: "check_request", phone: true },
+};
+
+export const SignInMissing: Story = {
+  args: { signInNotice: "missing" },
+};
+
+export const SignInMissingPhone: Story = {
+  args: { signInNotice: "missing", phone: true },
+};
+
 export const TwoChanges: Story = {
   args: { model: sampleRuleStepUp.twoChanges },
 };

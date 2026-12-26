@@ -8,7 +8,12 @@ import { startOidc } from "../../api/accounts";
 import { isReleased, releasedSurfaces } from "../../capabilities";
 import { matchRoute, relativeWebPath } from "../../routes";
 import { readAccountDiscovery } from "../../server/discovery";
-import { takeFreshChallenge } from "../../server/fresh-challenge";
+import {
+  clearFreshReturn,
+  freshReturnCookie,
+  requestLinkTokenPattern,
+  takeFreshChallenge,
+} from "../../server/fresh-challenge";
 import {
   emailInput,
   signInInput,
@@ -34,8 +39,6 @@ type Draft = {
   emailLink?: boolean;
 };
 export type SignInResult = AuthState<AuthFlow, Draft>;
-
-const requestLinkTokenPattern = /^[0-9a-hjkmnp-tv-z]{8}$/u;
 
 function requestLinkToken(
   nextPath: string,
@@ -103,6 +106,17 @@ export async function signInAction(
       !methods.oidc.some(({ id }) => id === input.data.provider)
     )
       return { ok: false, code: "unavailable", draft };
+    if (reauthenticate) {
+      const store = await cookies();
+      const returnToken = requestLinkToken(
+        nextPath,
+        releasedSurfaces(discovery),
+      );
+      const cookie = returnToken
+        ? freshReturnCookie(returnToken)
+        : clearFreshReturn();
+      if (cookie) store.set(cookie);
+    }
     return localAuthAction(
       () =>
         host.auth.signIn({

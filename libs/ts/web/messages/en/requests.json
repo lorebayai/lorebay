@@ -120,6 +120,9 @@
     "signInUnfinished": "You didn’t finish signing in, so nothing was recorded.",
     "signInTooLong": "That sign-in took too long, so nothing was recorded.",
     "signInOtherAccount": "You signed in as someone else, so nothing was recorded.",
-    "signInCantApprove": "This change can’t be approved this way: {brand} couldn’t confirm that your sign-in was new. Nothing was recorded. You can still decline it."
+    "signInCantApprove": "This change can’t be approved this way: {brand} couldn’t confirm that your sign-in was new. Nothing was recorded. You can still decline it.",
+    "signInCheckRequest": "That sign-in took too long. Check this request for your approval.",
+    "signInMissing": "Couldn’t confirm that sign-in here. Check this request first.",
+    "approveUnknown": "{brand} didn’t get an answer. Try again to check if it was recorded."
   }
 }
