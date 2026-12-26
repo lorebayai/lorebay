@@ -10,8 +10,8 @@ use lorebay_core::{
 use lorebay_database::{Database as RuntimeDatabase, DatabaseOptions};
 use lorebay_jobs::{InProcessLeases, JobLeases, JobRunner, ProcessRole, RunnerSettings};
 use lorebay_storage::{
-    Erasure, ErasureCause, ErasureParts, ErasureRegistry, PurgeClass, PurgeJob, Scope, ScopeKind,
-    covering_tombstones, erase, journal_entry, reapply_journal,
+    DeletionLate, Erasure, ErasureCause, ErasureParts, ErasureRegistry, PurgeClass, PurgeJob,
+    Scope, ScopeKind, covering_tombstones, erase, journal_entry, reapply_journal,
 };
 use opentelemetry::metrics::MeterProvider;
 use opentelemetry_sdk::metrics::SdkMeterProvider;
@@ -110,7 +110,13 @@ impl Snaps {
     async fn drain(&self, rt: &RuntimeDatabase) {
         let clk = Arc::new(FixedClock(SystemTime::now() + Duration::from_secs(7200)));
         let m = SdkMeterProvider::default().meter("t");
-        let job = Arc::new(PurgeJob::new(self.blobs.clone(), self.reg.clone(), clk, m));
+        let job = Arc::new(PurgeJob::new(
+            self.blobs.clone(),
+            self.reg.clone(),
+            clk,
+            m,
+            DeletionLate::default(),
+        ));
         let ls = Arc::new(InProcessLeases::default()) as Arc<dyn JobLeases>;
         let roles = vec![ProcessRole::Work];
         let b = RunnerSettings::builder()

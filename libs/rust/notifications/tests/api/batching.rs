@@ -39,7 +39,7 @@ async fn sixth_batched_email_in_an_hour_becomes_one_summary() -> Result<()> {
             email_consumer(
                 vec![batch_declaration()],
                 directory.clone(),
-                Arc::new(InProcessLiveBus::default()),
+                Arc::new(InProcessLiveBus::new(100)),
                 clock.clone(),
                 classes,
             )
@@ -98,7 +98,7 @@ async fn third_ask_becomes_summary_when_two_single_emails_are_allowed() -> Resul
         seed_directory(db, template.tenant_id, &directory).await?;
         let mut settings = email_pipeline(
             directory,
-            Arc::new(InProcessLiveBus::default()),
+            Arc::new(InProcessLiveBus::new(100)),
             Arc::new(TestClock::new(start)),
             vec![EmailClass::Activity],
         );
@@ -133,7 +133,7 @@ async fn summary_is_sent_when_first_ask_is_older_than_keep_trying_for() -> Resul
         let clock = Arc::new(TestClock::new(start));
         let mut settings = email_pipeline(
             directory.clone(),
-            Arc::new(InProcessLiveBus::default()),
+            Arc::new(InProcessLiveBus::new(100)),
             clock.clone(),
             vec![EmailClass::Activity],
         );
@@ -180,7 +180,7 @@ async fn batching_admits_late_events_without_reopening_swept_window() -> Result<
         let producer = email_consumer(
             vec![batch_declaration()],
             directory,
-            Arc::new(InProcessLiveBus::default()),
+            Arc::new(InProcessLiveBus::new(100)),
             clock.clone(),
             vec![EmailClass::Activity],
         )?;

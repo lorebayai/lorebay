@@ -145,7 +145,7 @@ macro_rules! conformance_blob_store {
             #[::tokio::test]
             async fn append_journal_writes_each_name_once() -> Result<()> {
                 let (store, _backend) = $make().await?;
-                if !store.capabilities().erasure_journal {
+                if store.capabilities().erasure_journal.is_none() {
                     return assert_journal_unsupported(&*store).await;
                 }
                 let names = ["entry-1", "entry-2", "entry-3"];

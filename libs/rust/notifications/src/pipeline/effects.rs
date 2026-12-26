@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
@@ -18,7 +19,7 @@ use crate::repository::notification_delivery::DeliveryRows;
 use crate::repository::notification_relay_item::RelayItemRows;
 use crate::{
     Category, Choice, EmailClass, EmailPace, EmailRule, EmailSettings, EventPolicy,
-    NotificationClass, NotificationPreferences, NotificationType, NotifierCapabilities, RelayCopy,
+    NotificationClass, NotificationPreferences, NotificationType, PipelineSettings, RelayCopy,
     UpdateKind,
 };
 
@@ -44,14 +45,17 @@ pub(super) struct DeliveryEffects {
     /// Whether this moment's policy is a security notice.
     pub(super) security: bool,
     class: EmailClass,
+    /// `history.advanced.email_records`: how long an event's email record is kept.
+    records_kept: Duration,
 }
 
 impl DeliveryEffects {
     pub(super) fn new(
         notice: &NotificationType,
         policy: &EventPolicy,
-        notifier: &NotifierCapabilities,
+        settings: &PipelineSettings,
     ) -> Self {
+        let notifier = &settings.notifier;
         let class = EmailClass::from(policy.class);
         let destination = if notice.address.is_some() {
             Destination::Record
@@ -77,6 +81,7 @@ impl DeliveryEffects {
             RelayCopy::Off
         };
         Self {
+            records_kept: settings.history.email_records,
             destination,
             address: None,
             category,
@@ -319,7 +324,7 @@ fn event_intent(
             ),
             projection.fields.clone(),
             emails,
-            now,
+            (now, update.delivery.records_kept),
         );
     row.object_refs = Set(Some(projection.object_refs.clone()));
     row.space_id = Set(projection.space_id);

@@ -1,4 +1,5 @@
 use std::fmt::Display;
+use std::time::Duration;
 
 use chrono::{DateTime, SecondsFormat, Timelike, Utc};
 use icu_datetime::fieldsets::zone::ExemplarCity;
@@ -48,6 +49,7 @@ impl Value {
     pub(crate) fn worded(&self, locale: Locale, marks: Marks) -> Option<String> {
         match self {
             Self::Count(count) => Some(count.to_string()),
+            Self::Duration(length) => duration(*length, locale),
             Self::List(parts) => list(parts, locale, marks),
             Self::Message(message) => message.as_value(locale, marks),
             Self::Number(number) => grouped(*number, locale),
@@ -65,6 +67,10 @@ impl Value {
 const KILOBYTE: u64 = 1_000;
 const MEGABYTE: u64 = 1_000_000;
 const MEBIBYTE: u64 = 1_048_576;
+const SECOND_MILLIS: u128 = 1_000;
+const MINUTE_MILLIS: u128 = 60 * SECOND_MILLIS;
+const HOUR_MILLIS: u128 = 60 * MINUTE_MILLIS;
+const DAY_MILLIS: u128 = 24 * HOUR_MILLIS;
 
 #[derive(Clone, Copy)]
 enum DatePart {
@@ -147,6 +153,39 @@ fn size(bytes: u64, locale: Locale) -> Option<String> {
     } else {
         let count = Value::Text(grouped(bytes, locale)?);
         message!(messages, "formats-bytes", count = count)
+    };
+    words.render(&locale)
+}
+
+fn duration(length: Duration, locale: Locale) -> Option<String> {
+    let millis = length.as_millis();
+    let whole = |unit: u128| millis > 0 && millis.is_multiple_of(unit);
+    // A single day reads as 24 hours, as configuration writes it.
+    let size = if millis > DAY_MILLIS && whole(DAY_MILLIS) {
+        DAY_MILLIS
+    } else if whole(HOUR_MILLIS) {
+        HOUR_MILLIS
+    } else if whole(MINUTE_MILLIS) {
+        MINUTE_MILLIS
+    } else if whole(SECOND_MILLIS) || millis == 0 {
+        SECOND_MILLIS
+    } else {
+        1
+    };
+    let count = i64::try_from(millis / size).ok()?;
+    let number = Value::Text(grouped(count, locale)?);
+    let count = Value::Count(count);
+    let words = match size {
+        DAY_MILLIS => message!(messages, "formats-days", count = count, number = number),
+        HOUR_MILLIS => message!(messages, "formats-hours", count = count, number = number),
+        MINUTE_MILLIS => message!(messages, "formats-minutes", count = count, number = number),
+        SECOND_MILLIS => message!(messages, "formats-seconds", count = count, number = number),
+        _ => message!(
+            messages,
+            "formats-milliseconds",
+            count = count,
+            number = number
+        ),
     };
     words.render(&locale)
 }
@@ -301,6 +340,8 @@ fn zone_name(local: &ZonedDateTime, locale: Locale) -> Option<ZoneName> {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use jiff::tz::TimeZone;
 
     use super::{TimeStyle, ceil_minute};
@@ -382,6 +423,10 @@ mod tests {
         }
     }
 
+    fn days(count: u64) -> Value {
+        Value::Duration(Duration::from_secs(count * 86_400))
+    }
+
     #[test]
     fn sizes_and_lists_follow_locale() {
         let names = Value::List(
@@ -393,6 +438,13 @@ mod tests {
             (Locale::ENGLISH, Value::Size(64_000), "64 KB"),
             (Locale::ENGLISH, Value::Size(10_485_760), "10 MiB"),
             (Locale::ENGLISH, Value::Size(1_234), "1,234 bytes"),
+            (Locale::ENGLISH, days(90), "90 days"),
+            (Locale::ENGLISH, days(1), "24 hours"),
+            (
+                Locale::ENGLISH,
+                Value::Duration(Duration::from_millis(2_500)),
+                "2,500 milliseconds",
+            ),
             (Locale::ENGLISH, Value::Number(-1_234_567), "-1,234,567"),
             (Locale::ENGLISH, names.clone(), "Ana, Bo and Cy"),
             (CHINESE, Value::Size(64_000), "64 KB"),

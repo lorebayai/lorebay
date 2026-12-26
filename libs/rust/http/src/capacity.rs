@@ -5,6 +5,8 @@ use axum::http::Extensions;
 use lorebay_config::{Checked, DURATION_RANGE, DurationText, Group, SizeText};
 use typed_builder::TypedBuilder;
 
+use crate::DEFAULT_WRITE_REPLAY;
+
 /// The `capacity` keys HTTP reads, as written; `check` builds the numbers.
 #[derive(Clone, Debug, Default, TypedBuilder)]
 #[builder(field_defaults(default = Default::default(), setter(into)))]
@@ -40,6 +42,9 @@ pub struct HttpLimits {
     /// The time to read a whole body.
     #[builder(default = DEFAULT_BODY_TIME)]
     pub body_time: Duration,
+    /// How long a write's `Idempotency-Key` can replay its outcome, from `history.advanced.write_replay`.
+    #[builder(default = DEFAULT_WRITE_REPLAY)]
+    pub write_replay: Duration,
 }
 
 /// What `CapacityConfig::check` builds.
@@ -125,6 +130,19 @@ impl HttpLimits {
     }
 }
 
+/// Checks `history.advanced.write_replay`, `1d` to `365d` and `30d` by default, through the
+/// `history.advanced` group.
+pub fn check_write_replay(written: Option<&DurationText>, advanced: &mut Group<'_>) -> Duration {
+    advanced
+        .duration(
+            "write_replay",
+            written,
+            DEFAULT_WRITE_REPLAY,
+            WRITE_REPLAY_RANGE,
+        )
+        .value
+}
+
 /// The quick request timeout unless `quick_request_timeout` sets another.
 pub const DEFAULT_QUICK_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -140,3 +158,5 @@ const DEFAULT_BODY_IDLE: Duration = Duration::from_secs(30);
 const DEFAULT_BODY_TIME: Duration = Duration::from_secs(120);
 const BODY_TIME_RANGE: RangeInclusive<Duration> =
     Duration::from_secs(10)..=Duration::from_secs(1_800);
+const WRITE_REPLAY_RANGE: RangeInclusive<Duration> =
+    Duration::from_secs(86_400)..=Duration::from_secs(365 * 86_400);
