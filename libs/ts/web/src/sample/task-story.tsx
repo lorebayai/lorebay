@@ -1534,7 +1534,6 @@ function TaskState({
             setServedVerdictConflict({
               kind: "version_changed",
               message,
-              latestVersion: 2,
               fromVersion: 1,
             });
             return {

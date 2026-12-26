@@ -86,8 +86,9 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
     scene.standingVerdictId === view.takeBackVerdictId
       ? view.takeBackVerdict
       : undefined;
+  const verdictChannel = scene.verdictChannel;
   const verdict =
-    scene.verdictChannel && statusName ? (
+    verdictChannel && statusName ? (
       <>
         {scene.verdictState ? (
           <>
@@ -95,7 +96,7 @@ export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
               state: scene.verdictState,
               date: scene.verdictDate ?? "",
               who: () => (
-                <VerdictName name={statusName} channel={scene.verdictChannel} />
+                <VerdictName name={statusName} channel={verdictChannel} />
               ),
             })}
             {scene.verdictTag && ` · ${scene.verdictTag}`}

@@ -625,7 +625,6 @@ const servedPassagesTask = {
   files: [],
 } satisfies TaskDetail;
 const servedPassagesReading = projectReading({
-  t: englishTranslator,
   result: servedPassagesResult,
   texts: new Map([["faq:1", servedPassagesText]]),
   agent: "Harbor",
@@ -725,7 +724,6 @@ const servedFilesTask = {
   result: servedFilesResult,
 } satisfies TaskDetail;
 const servedFilesReading = projectReading({
-  t: englishTranslator,
   result: servedFilesResult,
   texts: new Map([
     ["faq:1", servedPassagesText],
@@ -837,7 +835,6 @@ const servedPreTask = {
   result: servedPreResult,
 } satisfies TaskDetail;
 const servedPreReading = projectReading({
-  t: englishTranslator,
   result: servedPreResult,
   texts: new Map([
     ["code:1", servedCodeText],
@@ -936,7 +933,6 @@ const servedJsonTask = {
   result: servedJsonResult,
 } satisfies TaskDetail;
 const servedJsonReading = projectReading({
-  t: englishTranslator,
   result: servedJsonResult,
   texts: new Map([["plans:1", servedJsonText]]),
   agent: "Harbor",
