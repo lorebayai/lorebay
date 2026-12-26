@@ -6222,7 +6222,7 @@ class PluginUpdateOfferTests(unittest.TestCase):
                     self.assertNotIn("A newer Lorebay plugin is ready", ctx)
                     self.assertFalse(_state_file(harness, state_dir, "plugin_offer").exists())
 
-    def test_session_start_keeps_briefing_when_offer_write_fails(self):
+    def test_session_start_keeps_briefing_when_offer_lock_fails(self):
         responder = lambda _q, _a, _c: (200, {"agent": {"id": "a1", "name": "Harbor"}, "plugin": {"version": "0.1.5+202612261200.bbbbbbbb", "ref": "v0.1.5"}})
         with _fake_server_ctx(responder) as server, _hook_tmpdir() as tmp:
             mcp_url = f"http://127.0.0.1:{server.server_address[1]}{ACME_MCP}"
@@ -6235,6 +6235,8 @@ class PluginUpdateOfferTests(unittest.TestCase):
             self.assertIn("You are Harbor.", ctx)
             self.assertNotIn("A newer Lorebay plugin is ready", ctx)
 
+    def test_session_start_skips_offer_when_offer_file_is_corrupt(self):
+        responder = lambda _q, _a, _c: (200, {"agent": {"id": "a1", "name": "Harbor"}, "plugin": {"version": "0.1.5+202612261200.bbbbbbbb", "ref": "v0.1.5"}})
         with _fake_server_ctx(responder) as server, _hook_tmpdir() as tmp:
             mcp_url = f"http://127.0.0.1:{server.server_address[1]}{ACME_MCP}"
             repo = _init_git_repo(Path(tmp) / "repo")
@@ -6247,6 +6249,22 @@ class PluginUpdateOfferTests(unittest.TestCase):
             self.assertIn("You are Harbor.", ctx)
             self.assertNotIn("A newer Lorebay plugin is ready", ctx)
             self.assertEqual(offer_path.read_text(encoding="utf-8"), "{not valid json")
+
+    def test_session_start_skips_offer_when_offer_file_lacks_valid_version(self):
+        responder = lambda _q, _a, _c: (200, {"agent": {"id": "a1", "name": "Harbor"}, "plugin": {"version": "0.1.5+202612261200.bbbbbbbb", "ref": "v0.1.5"}})
+        for label, content in (("empty_object", "{}"), ("broken_version", '{"offered": "broken"}')):
+            with self.subTest(label), _fake_server_ctx(responder) as server, _hook_tmpdir() as tmp:
+                mcp_url = f"http://127.0.0.1:{server.server_address[1]}{ACME_MCP}"
+                repo = _init_git_repo(Path(tmp) / "repo")
+                env, state_dir = _setup_claude_env(Path(tmp) / "home", mcp_url)
+                root = self._install_copy("claude", env, "0.1.4+202612261000.aaaaaaaa", "v0.1.4")
+                offer_path = _state_file("claude", state_dir, "plugin_offer")
+                offer_path.write_text(content, encoding="utf-8")
+                res = self._run_installed(root, "session-start", [], {"session_id": f"s-{label}", "cwd": str(repo), "source": "startup"}, env)
+                ctx = json.loads(res.stdout)["hookSpecificOutput"]["additionalContext"]
+                self.assertIn("You are Harbor.", ctx)
+                self.assertNotIn("A newer Lorebay plugin is ready", ctx)
+                self.assertEqual(offer_path.read_text(encoding="utf-8"), content)
 
     def test_update_plugin_refuses_ref_outside_rule(self):
         with _hook_tmpdir() as tmp:
@@ -6279,15 +6297,40 @@ class PluginUpdateOfferTests(unittest.TestCase):
             self.assertEqual(settings_path.read_bytes(), before)
             self.assertFalse(log_path.exists())
 
-            # settings.json edited to v0.9.0 while known_marketplaces.json still says v0.1.4.
+    def test_update_plugin_refuses_when_claude_settings_pin_changed(self):
+        with _hook_tmpdir() as tmp:
+            env, _ = _setup_claude_env(Path(tmp) / "home", f"http://127.0.0.1:1{ACME_MCP}")
+            root = self._install_copy("claude", env, "0.1.4+202612261000.aaaaaaaa", "v0.1.4")
+            bin_dir, log_path = Path(tmp) / "bin", Path(tmp) / "cli.log"
+            self._fake_cli(bin_dir, "claude", log_path)
+            env = {**env, "PATH": f"{bin_dir}:{env.get('PATH', '')}"}
+            settings_path = Path(env["CLAUDE_CONFIG_DIR"]) / "settings.json"
             edited = json.loads(settings_path.read_text(encoding="utf-8"))
             edited["extraKnownMarketplaces"]["lorebay"]["source"]["ref"] = "v0.9.0"
             settings_path.write_text(json.dumps(edited, indent=2) + "\n", encoding="utf-8")
-            edited_before = settings_path.read_bytes()
-            res_pin = self._run_installed(root, "update-plugin", ["claude", "v0.1.4", "v0.1.5"], None, env)
-            self.assertEqual(res_pin.returncode, 1)
-            self.assertIn("changed since I asked", res_pin.stdout)
-            self.assertEqual(settings_path.read_bytes(), edited_before)
+            before = settings_path.read_bytes()
+            res = self._run_installed(root, "update-plugin", ["claude", "v0.1.4", "v0.1.5"], None, env)
+            self.assertEqual(res.returncode, 1)
+            self.assertIn("changed since I asked", res.stdout)
+            self.assertEqual(settings_path.read_bytes(), before)
+            self.assertFalse(log_path.exists())
+
+    def test_update_plugin_refuses_same_ref_when_claude_settings_pin_changed(self):
+        with _hook_tmpdir() as tmp:
+            env, _ = _setup_claude_env(Path(tmp) / "home", f"http://127.0.0.1:1{ACME_MCP}")
+            root = self._install_copy("claude", env, "0.1.4+202612261000.aaaaaaaa", "main")
+            bin_dir, log_path = Path(tmp) / "bin", Path(tmp) / "cli.log"
+            self._fake_cli(bin_dir, "claude", log_path)
+            env = {**env, "PATH": f"{bin_dir}:{env.get('PATH', '')}"}
+            settings_path = Path(env["CLAUDE_CONFIG_DIR"]) / "settings.json"
+            edited = json.loads(settings_path.read_text(encoding="utf-8"))
+            edited["extraKnownMarketplaces"]["lorebay"]["source"]["ref"] = "v0.9.0"
+            settings_path.write_text(json.dumps(edited, indent=2) + "\n", encoding="utf-8")
+            before = settings_path.read_bytes()
+            res = self._run_installed(root, "update-plugin", ["claude", "main", "main"], None, env)
+            self.assertEqual(res.returncode, 1)
+            self.assertIn("changed since I asked", res.stdout)
+            self.assertEqual(settings_path.read_bytes(), before)
             self.assertFalse(log_path.exists())
 
     def test_update_plugin_restores_settings_when_marketplace_add_fails(self):
@@ -6395,7 +6438,23 @@ class PluginUpdateOfferTests(unittest.TestCase):
             self.assertNotIn("A newer Lorebay plugin is ready", ctx)
             self.assertFalse(_state_file("codex", state_dir, "plugin_offer").exists())
 
-    def test_update_plugin_recovers_interrupted_claude_backup(self):
+    def test_update_plugin_refuses_invalid_target_with_pending_claude_backup(self):
+        with _hook_tmpdir() as tmp:
+            env, _ = _setup_claude_env(Path(tmp) / "home", f"http://127.0.0.1:1{ACME_MCP}")
+            root = self._install_copy("claude", env, "0.1.4+202612261000.aaaaaaaa", "v0.1.4")
+            settings_path = Path(env["CLAUDE_CONFIG_DIR"]) / "settings.json"
+            backup_path = settings_path.parent / ".lorebay-marketplace-backup.json"
+            saved_entry = {"source": {"source": "git", "url": "https://github.com/lorebayai/lorebay.git", "ref": "v0.1.4"}, "autoUpdate": True}
+            settings_path.write_text(json.dumps({"extraKnownMarketplaces": {}}, indent=2) + "\n", encoding="utf-8")
+            backup_path.write_text(json.dumps({"lorebay": saved_entry, "target_ref": "v0.1.5"}, indent=2) + "\n", encoding="utf-8")
+            before_settings = settings_path.read_bytes()
+            before_backup = backup_path.read_bytes()
+            res = self._run_installed(root, "update-plugin", ["claude", "v0.1.4", "../bad"], None, env)
+            self.assertEqual(res.returncode, 1)
+            self.assertEqual(settings_path.read_bytes(), before_settings)
+            self.assertEqual(backup_path.read_bytes(), before_backup)
+
+    def test_update_plugin_recovers_interrupted_claude_backup_when_entry_missing(self):
         with _hook_tmpdir() as tmp:
             env, _ = _setup_claude_env(Path(tmp) / "home", f"http://127.0.0.1:1{ACME_MCP}")
             root = self._install_copy("claude", env, "0.1.4+202612261000.aaaaaaaa", "v0.1.4")
@@ -6413,30 +6472,72 @@ class PluginUpdateOfferTests(unittest.TestCase):
             self.assertEqual(restored, saved_entry)
             self.assertFalse(backup_path.exists())
 
-            # Partial add wrote target_ref without autoUpdate after advancing cached ref.
-            plugins = Path(env["CLAUDE_CONFIG_DIR"]) / "plugins"
-            km = json.loads((plugins / "known_marketplaces.json").read_text(encoding="utf-8"))
-            km["lorebay"]["source"]["ref"] = "v0.1.5"
-            (plugins / "known_marketplaces.json").write_text(json.dumps(km), encoding="utf-8")
+    def test_update_plugin_recovers_interrupted_claude_backup_after_partial_add(self):
+        with _hook_tmpdir() as tmp:
+            env, _ = _setup_claude_env(Path(tmp) / "home", f"http://127.0.0.1:1{ACME_MCP}")
+            root = self._install_copy("claude", env, "0.1.4+202612261000.aaaaaaaa", "v0.1.5")
+            settings_path = Path(env["CLAUDE_CONFIG_DIR"]) / "settings.json"
+            backup_path = settings_path.parent / ".lorebay-marketplace-backup.json"
+            saved_entry = {"source": {"source": "git", "url": "https://github.com/lorebayai/lorebay.git", "ref": "v0.1.4"}, "autoUpdate": True}
             partial = {"source": {"source": "git", "url": "https://github.com/lorebayai/lorebay.git", "ref": "v0.1.5"}}
             settings_path.write_text(json.dumps({"extraKnownMarketplaces": {"lorebay": partial}}, indent=2) + "\n", encoding="utf-8")
             backup_path.write_text(json.dumps({"lorebay": saved_entry, "target_ref": "v0.1.5"}, indent=2) + "\n", encoding="utf-8")
-            res_partial = self._run_installed(root, "update-plugin", ["claude", "v0.1.4", "v0.1.5"], None, env)
-            self.assertEqual(res_partial.returncode, 1)
+            bin_dir, log_path = Path(tmp) / "bin", Path(tmp) / "cli.log"
+            self._fake_cli(bin_dir, "claude", log_path, fail_on="marketplace add")
+            env = {**env, "PATH": f"{bin_dir}:{env.get('PATH', '')}"}
+            res = self._run_installed(root, "update-plugin", ["claude", "v0.1.4", "v0.1.5"], None, env)
+            self.assertEqual(res.returncode, 0)
+            calls = [json.loads(line)["args"] for line in log_path.read_text(encoding="utf-8").splitlines()]
+            self.assertEqual(calls, [["plugin", "marketplace", "update", "lorebay"], ["plugin", "update", "lorebay@lorebay"]])
             merged = json.loads(settings_path.read_text(encoding="utf-8"))["extraKnownMarketplaces"]["lorebay"]
             self.assertEqual(merged["autoUpdate"], True)
             self.assertEqual(merged["source"]["ref"], "v0.1.5")
             self.assertFalse(backup_path.exists())
 
-            # Unrelated ref lacking autoUpdate keeps backup and reports failure.
-            other = {"source": {"source": "git", "url": "https://github.com/lorebayai/lorebay.git", "ref": "v0.9.9"}}
-            settings_path.write_text(json.dumps({"extraKnownMarketplaces": {"lorebay": other}}, indent=2) + "\n", encoding="utf-8")
-            backup_path.write_text(json.dumps({"lorebay": saved_entry, "target_ref": "v0.1.5"}, indent=2) + "\n", encoding="utf-8")
-            res_conflict = self._run_installed(root, "update-plugin", ["claude", "v0.1.4", "v0.1.5"], None, env)
-            self.assertEqual(res_conflict.returncode, 1)
-            self.assertIn("could not be restored automatically", res_conflict.stdout)
-            self.assertTrue(backup_path.exists())
-            self.assertEqual(json.loads(settings_path.read_text(encoding="utf-8"))["extraKnownMarketplaces"]["lorebay"], other)
+    def test_update_plugin_keeps_backup_on_conflicting_claude_entry(self):
+        for label, live_auto in (("missing", None), ("overridden_false", False)):
+            with self.subTest(label), _hook_tmpdir() as tmp:
+                env, _ = _setup_claude_env(Path(tmp) / "home", f"http://127.0.0.1:1{ACME_MCP}")
+                root = self._install_copy("claude", env, "0.1.4+202612261000.aaaaaaaa", "v0.1.4")
+                settings_path = Path(env["CLAUDE_CONFIG_DIR"]) / "settings.json"
+                backup_path = settings_path.parent / ".lorebay-marketplace-backup.json"
+                saved_entry = {"source": {"source": "git", "url": "https://github.com/lorebayai/lorebay.git", "ref": "v0.1.4"}, "autoUpdate": True}
+                other: dict[str, object] = {"source": {"source": "git", "url": "https://github.com/lorebayai/lorebay.git", "ref": "v0.9.9"}}
+                if live_auto is not None:
+                    other["autoUpdate"] = live_auto
+                settings_path.write_text(json.dumps({"extraKnownMarketplaces": {"lorebay": other}}, indent=2) + "\n", encoding="utf-8")
+                backup_path.write_text(json.dumps({"lorebay": saved_entry, "target_ref": "v0.1.5"}, indent=2) + "\n", encoding="utf-8")
+                res = self._run_installed(root, "update-plugin", ["claude", "v0.1.4", "v0.1.5"], None, env)
+                self.assertEqual(res.returncode, 1)
+                self.assertIn("could not be restored automatically", res.stdout)
+                self.assertTrue(backup_path.exists())
+                self.assertEqual(json.loads(settings_path.read_text(encoding="utf-8"))["extraKnownMarketplaces"]["lorebay"], other)
+
+    def test_update_plugin_preserves_later_claude_auto_update_edit_on_merge(self):
+        with _hook_tmpdir() as tmp:
+            env, _ = _setup_claude_env(Path(tmp) / "home", f"http://127.0.0.1:1{ACME_MCP}")
+            root = self._install_copy("claude", env, "0.1.4+202612261000.aaaaaaaa", "v0.1.4")
+            settings_path = Path(env["CLAUDE_CONFIG_DIR"]) / "settings.json"
+            bin_dir, log_path = Path(tmp) / "bin", Path(tmp) / "cli.log"
+            script = bin_dir / "claude"
+            bin_dir.mkdir(parents=True, exist_ok=True)
+            script.write_text(
+                "#!/usr/bin/env python3\n"
+                "import json, sys\n"
+                f"sp = {str(settings_path)!r}\n"
+                "if sys.argv[1:4] == ['plugin', 'marketplace', 'add']:\n"
+                "    d = json.load(open(sp))\n"
+                "    d['extraKnownMarketplaces']['lorebay'] = {'source': {'source': 'git', 'url': 'https://github.com/lorebayai/lorebay.git', 'ref': 'v0.1.5'}, 'autoUpdate': False}\n"
+                "    json.dump(d, open(sp, 'w'))\n",
+                encoding="utf-8",
+            )
+            script.chmod(0o755)
+            env = {**env, "PATH": f"{bin_dir}:{env.get('PATH', '')}"}
+            res = self._run_installed(root, "update-plugin", ["claude", "v0.1.4", "v0.1.5"], None, env)
+            self.assertEqual(res.returncode, 0)
+            after = json.loads(settings_path.read_text(encoding="utf-8"))["extraKnownMarketplaces"]["lorebay"]
+            self.assertEqual(after["autoUpdate"], False)
+            self.assertEqual(after["source"]["ref"], "v0.1.5")
 
     def test_update_plugin_codex_rollback_preserves_crlf(self):
         with _hook_tmpdir() as tmp:

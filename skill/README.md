@@ -47,11 +47,9 @@ Codex's own settings decide what else works:
   `$LOREBAY_HOME/agents` (`~/.lorebay/agents`).
 - `codex exec` has nobody to ask: what needs approval doesn't run.
 
-Verify with `claude plugin details lorebay@lorebay` or `codex plugin list`. Codex updates `main`
-at start; Claude Code needs auto-update under `/plugin`. Plugins with this check ask once when
-newer. Older pins never ask: ask your agent for the server's ref and, after a yes, to move the
-marketplace in place without removing it (Claude Code < 2.1.324: `Remote branch ... not found`).
-Manual: `claude plugin marketplace update lorebay && claude plugin update lorebay@lorebay`; `codex plugin marketplace upgrade lorebay`.
+Verify with `claude plugin details lorebay@lorebay` or `codex plugin list`. Codex updates `main` at start; Claude Code needs auto-update under `/plugin`. Plugins with this check ask once when newer. Manual: `claude plugin marketplace update lorebay && claude plugin update lorebay@lorebay`; `codex plugin marketplace upgrade lorebay`.
+
+To upgrade an older pin without removing saved choices, send your agent: "Check my server's plugin ref via a named `GET /v1/namespaces/<ns>/session-start?plugin=true` (without `check=true`), tell me what you'll run, and wait for my yes. Move the marketplace in place (never remove/uninstall): for Claude Code, save `extraKnownMarketplaces.lorebay` in `settings.json`, remove that key, run `claude plugin marketplace add https://github.com/lorebayai/lorebay.git#<ref>`, restore non-`source` keys (e.g. `autoUpdate`), and run `claude plugin update lorebay@lorebay` (restore on failure; on `Remote branch ... not found`, tell me to update Claude Code and ask again); for Codex, update `ref` under `[marketplaces.lorebay]` in `config.toml` and run `codex plugin marketplace upgrade lorebay` (restore on failure)."
 
 Sign in and confirm the tool connection in the browser. Ask the agent to make a space, or
 give it the `lorebay space join-prompt <space> --prompt-only` output for `join_space`
