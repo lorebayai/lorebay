@@ -1,10 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
 
-use chrono::{DateTime, NaiveTime, TimeDelta, Utc};
+use chrono::{DateTime, NaiveDate, TimeDelta, Utc};
 use lorebay_core::{InboxTask, inbox_records};
 use lorebay_database::Database;
-use lorebay_messages::{Locale, Message, Value as MessageValue, english_clock};
+use lorebay_messages::{Message, TimeStyle, Value as MessageValue, message};
 use url::Url;
 use uuid::Uuid;
 
@@ -15,14 +15,14 @@ use crate::entity::notification_delivery::Model;
 use crate::repository::digest_setting::DigestSettingRows;
 use crate::repository::notification::{DigestPage, NotificationRows, StoredUpdate};
 use crate::repository::notification_delivery::DeliveryRows;
-use crate::zone::{short_date, zone_name};
+use crate::zone::{short_date, time_in};
 use crate::{
     Action, CommentNoticeFacts, CurrentNotification, DeliveryWorker, DigestAsk,
     DigestContributions, DigestRequest, DigestUpdateLine, DigestUpdates, Fields,
     KNOWLEDGE_DECLINED, Link, NotificationCandidate, NotificationFacts, NotificationReadKind,
     NotificationReader, NotificationSource, PROPOSAL_ID, RenderContext, RenderedText, SPACES_ADDED,
     SPACES_REMOVED, TaskNames, added_to, addition, delivered_result, email_quote,
-    format_email_quote, is_erased, open_label, readable_fields, with_moment_facts,
+    format_email_quote, is_erased, messages, open_label, readable_fields, with_moment_facts,
 };
 
 use super::{Content, Reason, Resolution, WAITING_PATH, named, reader, unrenderable};
@@ -65,9 +65,7 @@ impl DeliveryWorker {
             namespace,
             personal: self.is_personal(scope.account_id, tenant).await?,
             cadence: Cadence::from_source(&row.source_key)?,
-            date: short_date(ask.window.end, &ask.zone)
-                .render(&Locale::ENGLISH)
-                .ok_or_else(unrenderable)?,
+            date: short_date(ask.window.end, &ask.zone),
             now: self.now(),
             lines: self.settings.emails.digest_lines,
         };
@@ -351,16 +349,15 @@ struct Gathering<'a> {
 /// The line that names every space the reader was added to.
 struct Additions {
     line: usize,
-    spaces: Vec<(Uuid, String)>,
+    spaces: Vec<(Uuid, MessageValue)>,
     /// Who added them, where one person added them to all.
-    actor: Option<(Uuid, String)>,
+    actor: Option<(Uuid, MessageValue)>,
 }
 
 impl Additions {
     fn sentence(&self, tenant: Option<Uuid>, context: &RenderContext) -> RenderedText {
-        let text = |name: &String| MessageValue::Text(name.clone());
-        let spaces = self.spaces.iter().map(|(_, name)| text(name)).collect();
-        let by = self.actor.as_ref().map(|(_, name)| text(name));
+        let spaces = self.spaces.iter().map(|(_, name)| name.clone()).collect();
+        let by = self.actor.as_ref().map(|(_, name)| name.clone());
         let org = tenant.and_then(|tenant| {
             let label = open_label(context.name_value(Some(tenant))?);
             context.namespace_page(tenant, label)
@@ -392,8 +389,8 @@ impl Gathering<'_> {
             if line < self.lines {
                 self.additions = Some(Additions {
                     line,
-                    spaces: vec![(space.0, space.1.into())],
-                    actor: actor.map(|(id, name)| (id, name.into())),
+                    spaces: vec![space],
+                    actor,
                 });
             }
             return self.list(text, occurred_at);
@@ -402,7 +399,7 @@ impl Gathering<'_> {
         self.updates.listed += 1;
         // Added again after leaving within one digest, a space is still named once.
         if additions.spaces.iter().all(|(id, _)| *id != space.0) {
-            additions.spaces.push((space.0, space.1.into()));
+            additions.spaces.push(space);
         }
         let actor = actor.map(|(id, _)| id);
         let one_actor = additions.actor.is_some();
@@ -456,53 +453,76 @@ impl Cadence {
         }
     }
 
-    fn quiet_line(self) -> &'static str {
+    fn quiet_line(self) -> Message {
         match self {
-            Self::Daily => "Nothing new since yesterday",
-            Self::Weekly => "Nothing new since last Monday",
+            Self::Daily => message!(messages, "notifications-digest-quiet-daily"),
+            Self::Weekly => message!(messages, "notifications-digest-quiet-weekly"),
         }
     }
 
-    fn schedule(self, setting: &digest_setting::Model, ask: &DigestAsk) -> Option<String> {
+    fn schedule(self, setting: &digest_setting::Model, ask: &DigestAsk) -> Option<Message> {
         let hour = u32::try_from(setting.hour).ok()?;
-        let time = english_clock(NaiveTime::from_hms_opt(hour, 0, 0)?);
-        let zone = zone_name(ask.window.end, &ask.zone)?;
+        // A fixed day in no zone words the chosen hour, which a daylight-saving gap can't move.
+        let at = NaiveDate::default().and_hms_opt(hour, 0, 0)?.and_utc();
+        let time = MessageValue::Time {
+            at,
+            zone: None,
+            style: TimeStyle::Time,
+        };
+        let zone = time_in(ask.window.end, &ask.zone, TimeStyle::Zone);
         Some(match (self, setting.skip_quiet) {
-            (Self::Daily, true) => {
-                format!("Sent daily at {time} {zone} when something is new.")
-            }
-            (Self::Daily, false) => format!("Sent daily at {time} {zone}."),
-            (Self::Weekly, true) => {
-                format!("Sent each Monday at {time} {zone} when something is new.")
-            }
-            (Self::Weekly, false) => format!("Sent each Monday at {time} {zone}."),
+            (Self::Daily, true) => message!(
+                messages,
+                "notifications-digest-daily-news",
+                time = time,
+                zone = zone,
+            ),
+            (Self::Daily, false) => message!(
+                messages,
+                "notifications-digest-daily",
+                time = time,
+                zone = zone
+            ),
+            (Self::Weekly, true) => message!(
+                messages,
+                "notifications-digest-weekly-news",
+                time = time,
+                zone = zone,
+            ),
+            (Self::Weekly, false) => message!(
+                messages,
+                "notifications-digest-weekly",
+                time = time,
+                zone = zone
+            ),
         })
     }
 }
 
 /// What a digest's words depend on besides its contents.
-struct Digest<'a> {
+struct Digest {
     tenant: Uuid,
-    namespace: &'a str,
+    namespace: MessageValue,
     personal: bool,
     cadence: Cadence,
-    date: String,
+    date: MessageValue,
     now: DateTime<Utc>,
     /// The requests listed before the rest are only counted.
     lines: usize,
 }
 
-impl Digest<'_> {
+impl Digest {
     fn content(
         &self,
         context: &RenderContext,
         updates: &DigestUpdates,
         contributions: &DigestContributions,
-        schedule: String,
+        schedule: Message,
     ) -> Content {
         let requests = &contributions.requests;
         let goals = || contributions.goals.iter().flat_map(|space| &space.goals);
-        let waiting = context.namespace_link(self.tenant, WAITING_PATH, "Open your Inbox");
+        let open = message!(messages, "notifications-open-your-inbox");
+        let waiting = context.namespace_link(self.tenant, WAITING_PATH, open);
         let mut sections = digest_sections(
             contributions,
             (waiting.map(|link| link.url), self.now, self.lines),
@@ -522,9 +542,9 @@ impl Digest<'_> {
             .or_else(|| goals().next());
         let changed = updates.total.saturating_add(goals().count() as u64);
         let text = RenderedText {
-            subject: self.subject(requests.len(), changed).into(),
+            subject: self.subject(requests.len(), changed),
             preheader: Some(first.map_or_else(
-                || self.cadence.quiet_line().into(),
+                || self.cadence.quiet_line(),
                 |text| text.preheader.as_ref().unwrap_or(&text.subject).clone(),
             )),
             lines: Vec::new(),
@@ -532,63 +552,101 @@ impl Digest<'_> {
         };
         Content {
             digest: Some(DigestBody {
-                title: self.title().into(),
+                title: self.title(),
                 sections,
-                schedule: schedule.into(),
+                schedule,
                 preheader_chars: context.quote.line,
             }),
             ..Content::from(text)
         }
     }
 
-    fn title(&self) -> String {
-        let Self {
-            namespace, date, ..
-        } = self;
+    fn title(&self) -> Message {
+        let date = self.date.clone();
         if self.personal {
-            format!("What's new for you · {date}")
-        } else {
-            format!("What's new in {namespace} · {date}")
+            return message!(messages, "notifications-digest-title-personal", date = date);
         }
+        let namespace = self.namespace.clone();
+        message!(
+            messages,
+            "notifications-digest-title",
+            namespace = namespace,
+            date = date
+        )
     }
 
-    /// One whole sentence per case, so each can move to a message catalog.
-    fn subject(&self, waiting: usize, updates: u64) -> String {
-        let Self {
-            namespace: org,
-            date,
-            ..
-        } = self;
+    fn subject(&self, waiting: usize, updates: u64) -> Message {
+        let (org, date) = (self.namespace.clone(), self.date.clone());
+        let count = count_value(updates);
+        let waiting_count = count_value(waiting as u64);
         match (self.personal, waiting, updates) {
-            (false, 0, 0) => format!("{org}: nothing new · {date}"),
-            (false, 0, 1) => format!("{org}: 1 update · {date}"),
-            (false, 0, _) => format!("{org}: {updates} updates · {date}"),
-            (false, _, 0) => format!("{org}: {waiting} waiting on you · {date}"),
-            (false, _, 1) => format!("{org}: {waiting} waiting on you, 1 update · {date}"),
-            (false, ..) => {
-                format!("{org}: {waiting} waiting on you, {updates} updates · {date}")
-            }
-            (true, 0, 0) => format!("For you: nothing new · {date}"),
-            (true, 0, 1) => format!("For you: 1 update · {date}"),
-            (true, 0, _) => format!("For you: {updates} updates · {date}"),
-            (true, _, 0) => format!("For you: {waiting} waiting on you · {date}"),
-            (true, _, 1) => format!("For you: {waiting} waiting on you, 1 update · {date}"),
-            (true, ..) => {
-                format!("For you: {waiting} waiting on you, {updates} updates · {date}")
-            }
+            (false, 0, 0) => message!(
+                messages,
+                "notifications-digest-nothing",
+                org = org,
+                date = date
+            ),
+            (false, 0, _) => message!(
+                messages,
+                "notifications-digest-updates",
+                org = org,
+                count = count,
+                date = date,
+            ),
+            (false, _, 0) => message!(
+                messages,
+                "notifications-digest-waiting",
+                org = org,
+                waiting = waiting_count,
+                date = date,
+            ),
+            (false, ..) => message!(
+                messages,
+                "notifications-digest-waiting-updates",
+                org = org,
+                waiting = waiting_count,
+                count = count,
+                date = date,
+            ),
+            (true, 0, 0) => message!(
+                messages,
+                "notifications-digest-nothing-personal",
+                date = date
+            ),
+            (true, 0, _) => message!(
+                messages,
+                "notifications-digest-updates-personal",
+                count = count,
+                date = date,
+            ),
+            (true, _, 0) => message!(
+                messages,
+                "notifications-digest-waiting-personal",
+                waiting = waiting_count,
+                date = date,
+            ),
+            (true, ..) => message!(
+                messages,
+                "notifications-digest-waiting-updates-personal",
+                waiting = waiting_count,
+                count = count,
+                date = date,
+            ),
         }
     }
 
     /// The Inbox's All view; its default view shows only what waits on the reader.
     fn all_updates(&self, context: &RenderContext) -> Option<Link> {
-        let mut link = context.namespace_link(self.tenant, WAITING_PATH, "Open your Inbox")?;
+        let open = message!(messages, "notifications-open-your-inbox");
+        let mut link = context.namespace_link(self.tenant, WAITING_PATH, open)?;
         link.url.query_pairs_mut().append_pair("view", "all");
         Some(link)
     }
 
     fn button(&self, context: &RenderContext, waiting: usize, updates: u64) -> Action {
         let link = if waiting > 0 {
-            context.namespace_link(self.tenant, WAITING_PATH, "Answer what waits on you")
+            let answer = message!(messages, "notifications-digest-answer");
+            context.namespace_link(self.tenant, WAITING_PATH, answer)
         } else if updates > 0 {
             self.all_updates(context)
         } else if self.personal {
@@ -596,7 +654,7 @@ impl Digest<'_> {
                 .namespace_link(self.tenant, "/", context.start_label())
                 .or_else(|| context.home_link())
         } else {
-            context.namespace_page(self.tenant, format!("Open {}", self.namespace))
+            context.namespace_page(self.tenant, open_label(self.namespace.clone()))
         };
         Action {
             sentence: None,
@@ -616,9 +674,16 @@ fn digest_sections(
         .goals
         .iter()
         .filter(|space| !space.goals.is_empty())
-        .map(|space| DigestSection {
-            heading: Some(space.name.clone().into()),
-            rows: space.goals.iter().map(contribution_row).collect(),
+        .map(|space| {
+            let name = MessageValue::Text(space.name.clone());
+            DigestSection {
+                heading: Some(message!(
+                    messages,
+                    "notifications-digest-space-heading",
+                    space = name
+                )),
+                rows: space.goals.iter().map(contribution_row).collect(),
+            }
         });
     requests
         .into_iter()
@@ -641,9 +706,10 @@ fn waiting_section(
         .take(lines)
         .map(|request| {
             let row = contribution_row(&request.text);
+            let blocking = || message!(messages, "notifications-digest-blocking");
             DigestRow {
-                chip: request.blocking.then(|| "Blocking".into()),
-                aside: Some(wait_words(now - request.waiting_since).into()),
+                chip: request.blocking.then(blocking),
+                aside: Some(wait_words(now - request.waiting_since)),
                 url: row.url.or_else(|| inbox.clone()),
                 ..row
             }
@@ -651,25 +717,40 @@ fn waiting_section(
         .collect();
     let remaining = requests.len().saturating_sub(lines);
     if remaining > 0 {
+        let count = count_value(remaining as u64);
+        let more = message!(messages, "notifications-digest-more-waiting", count = count);
         rows.push(DigestRow {
             url: inbox,
-            ..DigestRow::plain(format!("+{remaining} more waiting on you"))
+            ..DigestRow::plain(more)
         });
     }
+    let count = count_value(requests.len() as u64);
     Some(DigestSection {
-        heading: Some(format!("Waiting on you ({})", requests.len()).into()),
+        heading: Some(message!(
+            messages,
+            "notifications-digest-waiting-heading",
+            count = count
+        )),
         rows,
     })
 }
 
+/// A count a message can pick a plural form by.
+fn count_value(count: u64) -> MessageValue {
+    MessageValue::Count(i64::try_from(count).unwrap_or(i64::MAX))
+}
+
 /// A wait in its largest whole unit, as the pages write it.
-fn wait_words(waited: TimeDelta) -> String {
+fn wait_words(waited: TimeDelta) -> Message {
     if waited.num_days() > 0 {
-        format!("{} d", waited.num_days())
+        let count = MessageValue::Count(waited.num_days());
+        message!(messages, "notifications-digest-wait-days", count = count)
     } else if waited.num_hours() > 0 {
-        format!("{} h", waited.num_hours())
+        let count = MessageValue::Count(waited.num_hours());
+        message!(messages, "notifications-digest-wait-hours", count = count)
     } else {
-        format!("{} min", waited.num_minutes().max(1))
+        let count = MessageValue::Count(waited.num_minutes().max(1));
+        message!(messages, "notifications-digest-wait-minutes", count = count)
     }
 }
 
@@ -689,13 +770,20 @@ fn updates_section(updates: &DigestUpdates, inbox: Option<Url>) -> Option<Digest
         .collect();
     let remaining = updates.total.saturating_sub(updates.listed);
     if remaining > 0 {
+        let count = count_value(remaining);
+        let more = message!(messages, "notifications-digest-more-updates", count = count);
         rows.push(DigestRow {
             url: inbox,
-            ..DigestRow::plain(format!("+{remaining} more in your Inbox"))
+            ..DigestRow::plain(more)
         });
     }
+    let count = count_value(updates.total);
     Some(DigestSection {
-        heading: Some(format!("New for you ({})", updates.total).into()),
+        heading: Some(message!(
+            messages,
+            "notifications-digest-updates-heading",
+            count = count
+        )),
         rows,
     })
 }
@@ -752,19 +840,19 @@ fn digest_comment(facts: &NotificationFacts, limit: usize) -> Option<Box<Comment
 fn digest_names(
     update: &StoredUpdate,
     facts: &NotificationFacts,
-    kept: Option<&BTreeMap<Uuid, String>>,
+    kept: Option<&BTreeMap<Uuid, MessageValue>>,
     limit: usize,
-) -> BTreeMap<Uuid, String> {
+) -> BTreeMap<Uuid, MessageValue> {
     let mut names = with_moment_facts(&update.row.type_key, facts.names.clone(), kept);
     let declined = update.row.type_key == KNOWLEDGE_DECLINED;
     let why = declined
         .then(|| update.row.fields.get(PROPOSAL_ID)?.as_str()?.parse().ok())
         .flatten()
         .and_then(|id: Uuid| Some((id, names.remove(&id)?)));
-    if let Some((id, why)) = why
+    if let Some((id, MessageValue::Text(why))) = why
         && let Some(quote) = email_quote(&why, limit)
     {
-        names.insert(id, quote);
+        names.insert(id, MessageValue::Text(quote));
     }
     names
 }

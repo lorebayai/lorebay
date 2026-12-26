@@ -23,8 +23,8 @@ use crate::repository::{ExportRepository, PersonRepository, TenantRepository, ex
 use crate::{
     AgentFileContent, AgentFileError, Allowance, ByteRange, CallContext, CallOperation, CallTarget,
     Caller, CallerError, CallerPolicy, FileStreams, FreshAction, FreshAsk, FreshNeed, LibraryState,
-    OperationAccess, OperationHandle, Refusal, RefusalKind, SpaceAccessError, SpaceRole,
-    TenantError, TenantKind, Write, WriteOperation, WriteSubject, lock_tenant_for_write,
+    NamespaceName, OperationAccess, OperationHandle, Refusal, RefusalKind, SpaceAccessError,
+    SpaceRole, TenantError, TenantKind, Write, WriteOperation, WriteSubject, lock_tenant_for_write,
     namespace_name,
 };
 
@@ -201,6 +201,8 @@ impl ExportError {
 struct ScopeAccess {
     namespace: String,
     name: String,
+    /// The person whose own org `name` words, where the export holds one.
+    own_org_of: Option<String>,
     space: Option<(Uuid, String, SpaceRole)>,
     personal_owner: Option<Uuid>,
 }
@@ -445,16 +447,21 @@ async fn scope_access(
         .by_id(&caller.tenant_id)
         .await?
         .ok_or(TenantError::NotFound)?;
-    let mut name = namespace_name(caller.tenant_kind, tenant.name).name;
+    let NamespaceName {
+        mut name,
+        person_name: mut own_org_of,
+    } = namespace_name(caller.tenant_kind, tenant.name);
     let space = if let ExportScope::Space(space) = scope {
         let authorized = check_space(access, caller, space, READ_ROLES).await?;
         name = authorized.space.name;
+        own_org_of = None;
         Some((authorized.space.id, authorized.slug, authorized.role))
     } else {
         None
     };
     Ok(ScopeAccess {
         name,
+        own_org_of,
         namespace: tenant.slug,
         personal_owner: tenant.creator_person_id,
         space,
@@ -569,13 +576,15 @@ async fn own_export(
     Ok((row, access))
 }
 
-/// The exports among `ids` that the person could save now, each with the name of what it holds.
+/// The exports among `ids` that the person could save now, each with the name of what it holds:
+/// the space's or org's own, or, with `TenantKind::Personal`, that of the person whose own org it
+/// holds.
 pub async fn savable_exports_in(
     tx: &DatabaseTransaction,
     (policy, catalogs): (&dyn CallerPolicy, &Catalogs),
     caller: &Caller,
     ids: &[Uuid],
-) -> Result<HashMap<Uuid, String>, ExportError> {
+) -> Result<HashMap<Uuid, (TenantKind, String)>, ExportError> {
     let mut savable = HashMap::new();
     let download = CallContext {
         caller,
@@ -603,7 +612,11 @@ pub async fn savable_exports_in(
                 let stored = row.ready_at.is_some() && row.storage_key.is_some();
                 let stored = stored && !has_ended(&row, now);
                 if stored && !repository.is_voided(&row).await? {
-                    savable.insert(id, access.name);
+                    let named = match access.own_org_of {
+                        Some(person) => (TenantKind::Personal, person),
+                        None => (TenantKind::Org, access.name),
+                    };
+                    savable.insert(id, named);
                 }
             }
             Err(

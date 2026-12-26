@@ -5,7 +5,7 @@ use chrono::{DateTime, Utc};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use lorebay_core::HandlerFailure;
-use lorebay_messages::{Locale, TimeStyle, Value};
+use lorebay_messages::{TimeStyle, Value};
 use uuid::Uuid;
 
 use crate::RecipientDirectory;
@@ -16,21 +16,20 @@ pub(crate) const TIME_ZONE_UNAVAILABLE: HandlerFailure = HandlerFailure {
 };
 
 pub(crate) fn zoned_time(at: DateTime<Utc>, zone: &TimeZone) -> Value {
-    time(at, zone, TimeStyle::LongDateClock)
+    time_in(at, zone, TimeStyle::LongDateClock)
 }
 
 pub(crate) fn short_date(at: DateTime<Utc>, zone: &TimeZone) -> Value {
-    time(at, zone, TimeStyle::ShortDate)
+    time_in(at, zone, TimeStyle::ShortDate)
 }
 
 /// When a request began waiting: the time on the day the reminder fell due, else the weekday.
-pub(crate) fn waiting_since(started: DateTime<Utc>, due: DateTime<Utc>, zone: &TimeZone) -> String {
-    let full = || english(started, zone, TimeStyle::LongDateClock).unwrap_or_default();
+pub(crate) fn waiting_since(started: DateTime<Utc>, due: DateTime<Utc>, zone: &TimeZone) -> Value {
     let (Ok(started_at), Ok(due_at)) = (
         Timestamp::from_second(started.timestamp()),
         Timestamp::from_second(due.timestamp()),
     ) else {
-        return full();
+        return zoned_time(started, zone);
     };
     let day = |at: Timestamp| at.to_zoned_datetime(zone.clone()).date();
     let style = if day(started_at) == day(due_at) {
@@ -38,19 +37,10 @@ pub(crate) fn waiting_since(started: DateTime<Utc>, due: DateTime<Utc>, zone: &T
     } else {
         TimeStyle::Weekday
     };
-    english(started, zone, style).unwrap_or_else(full)
+    time_in(started, zone, style)
 }
 
-/// The words after a wall time at `at`: "Berlin time", "UTC" or an offset such as "-05".
-pub(crate) fn zone_name(at: DateTime<Utc>, zone: &TimeZone) -> Option<String> {
-    english(at, zone, TimeStyle::Zone)
-}
-
-fn english(at: DateTime<Utc>, zone: &TimeZone, style: TimeStyle) -> Option<String> {
-    time(at, zone, style).render(&Locale::ENGLISH)
-}
-
-fn time(at: DateTime<Utc>, zone: &TimeZone, style: TimeStyle) -> Value {
+pub(crate) fn time_in(at: DateTime<Utc>, zone: &TimeZone, style: TimeStyle) -> Value {
     let zone = Some(zone.clone());
     Value::Time { at, zone, style }
 }

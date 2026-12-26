@@ -6,7 +6,7 @@ use anyhow::{Context, Result};
 use jiff::tz::TimeZone;
 use lorebay_core::{Actor, ActorChannel, ActorKind, Event, LogHandler, RecordRef, Refs, States};
 use lorebay_live::InProcessLiveBus;
-use lorebay_messages::Message;
+use lorebay_messages::{Message, Value as MessageValue};
 use lorebay_notifications::{
     Action, CurrentNotification, DeliveryState, EmailClass, EmailPace, EmailRule, Fields,
     InboxQuery, InboxUpdate, NotificationClass, NotificationConsumer, NotificationFacts,
@@ -19,8 +19,8 @@ use uuid::Uuid;
 
 use crate::delivery::{delivery_when, email_consumer, queue_mail};
 use crate::helpers::{
-    AT, CapturingNotifier, TestClock, TestDatabase, append_with_facts, moment, released,
-    render_context, request_facts, run_worker, seed_directory, with_database, worded,
+    AT, CapturingNotifier, TestClock, TestDatabase, append_with_facts, moment, named, released,
+    render_context, request_facts, run_worker, seed_directory, values, with_database, worded,
     worker_settings,
 };
 use crate::inbox::{inbox_query, only_update, project};
@@ -627,7 +627,7 @@ fn agents_sign_in_unused_names_every_agent() -> Result<()> {
         .types_for("agent_sign_in.unused", 1)
         .context("no unused type")?;
     let mut names = directory_names();
-    names.insert(PAT, "Moss".into());
+    names.insert(PAT, named("Moss"));
     let mut missing_agent = names.clone();
     missing_agent.remove(&HARBOR);
     for (agents, names, expected_agent, owner) in [
@@ -774,7 +774,7 @@ fn agents_sign_in_cut_off_names_every_agent() -> Result<()> {
         .types_for("agent_sign_in.credential_reused", 1)
         .context("no cut-off type")?;
     let mut names = directory_names();
-    names.insert(PAT, "Moss".into());
+    names.insert(PAT, named("Moss"));
     let mut missing_tool = names.clone();
     missing_tool.remove(&SIGN_IN);
     let mut missing_agent = names.clone();
@@ -1055,7 +1055,7 @@ fn types_render_nothing_when_required_field_is_unreadable() -> Result<()> {
     context.request = Some(Box::new(request_facts()?));
     context
         .names
-        .insert(Uuid::from_u128(7), "Launch notes".into());
+        .insert(Uuid::from_u128(7), named("Launch notes"));
     for (key, ids, texts) in unreadable_required_cases() {
         let valid = valid_fields(key);
         assert!(
@@ -1372,7 +1372,11 @@ fn activity_catalog() -> [CatalogRow; 13] {
     .map(|(kind, key, update_kind)| (kind, key, activity, update_kind, EmailRule::Never))
 }
 
-fn directory_names() -> BTreeMap<Uuid, String> {
+fn directory_names() -> BTreeMap<Uuid, MessageValue> {
+    values(stored_directory_names())
+}
+
+fn stored_directory_names() -> BTreeMap<Uuid, String> {
     BTreeMap::from([
         (TENANT, "Acme".into()),
         (SPACE, "Annual plans".into()),
@@ -1392,7 +1396,7 @@ fn directory() -> Directory {
     *directory
         .names
         .write()
-        .unwrap_or_else(PoisonError::into_inner) = directory_names().into_iter().collect();
+        .unwrap_or_else(PoisonError::into_inner) = stored_directory_names().into_iter().collect();
     directory
 }
 
@@ -1457,7 +1461,7 @@ async fn render(
         .context("no renderer for the stored update")
 }
 
-fn context(names: &BTreeMap<Uuid, String>) -> Result<RenderContext> {
+fn context(names: &BTreeMap<Uuid, MessageValue>) -> Result<RenderContext> {
     let mut context = render_context()?;
     context.released = released(&["agent_view"]);
     context.web_base = Some(Url::parse(PREFIXED_BASE)?);

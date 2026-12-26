@@ -5,6 +5,7 @@ use anyhow::Result;
 use futures_util::future::BoxFuture;
 use jiff::tz::TimeZone;
 use lorebay_core::Event;
+use lorebay_messages::Locale;
 use lorebay_notifications::{
     AddressRead, AddressedSend, Category, Channel, DIGEST_TYPE_KEY, EmailClass, EmailPace,
     EmailRule, EventPolicy, Fields, HostKind, KindGroup, NotificationClass, NotificationType,
@@ -14,6 +15,8 @@ use lorebay_notifications::{
 use lorebay_types::Surface;
 use serde_json::json;
 use uuid::Uuid;
+
+use crate::helpers::named;
 
 #[test]
 fn registry_preserves_order_and_selects_types_by_version() -> Result<()> {
@@ -485,7 +488,7 @@ fn registry_renders_registered_type() -> Result<()> {
     let reviewer = Uuid::now_v7();
     let fields = Fields(BTreeMap::from([("reviewer".into(), json!(reviewer))]));
     let mut context = render_context();
-    context.names.insert(reviewer, "Ada".into());
+    context.names.insert(reviewer, named("Ada"));
 
     let kind = registry
         .get("example.reviewed")
@@ -761,7 +764,7 @@ impl TypeHandler for ReviewNotice {
 
     fn render(&self, fields: &Fields, context: &RenderContext) -> Option<RenderedText> {
         let reviewer = fields.0.get("reviewer")?.as_str()?.parse().ok()?;
-        let name = context.names.get(&reviewer)?;
+        let name = context.names.get(&reviewer)?.render(&Locale::ENGLISH)?;
         Some(
             RenderedText::builder()
                 .subject("Review completed")
