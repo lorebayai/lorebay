@@ -15,7 +15,7 @@ import {
 } from "../../primitives/segmented-control";
 import { VisuallyHidden } from "../../primitives/visually-hidden";
 import { partClassName } from "../../styles/part-class-name";
-import { MarkdownView } from "../markdown-view";
+import { MarkdownView, type MarkdownEntryLink } from "../markdown-view";
 import { EntryPicker, type MarkdownEditorEntry } from "./entry-picker";
 import { formatBold, formatLines, insertEntryLink } from "./format-markdown";
 import styles from "./markdown-editor.module.css";
@@ -27,6 +27,8 @@ export type MarkdownEditorProps = Omit<
   value: string;
   onValueChange: (value: string) => void;
   entries?: readonly MarkdownEditorEntry[];
+  /** Extra ID/slug links for Preview when stored bodies reference entries by keys outside `entries`. */
+  entryLinks?: Readonly<Record<string, MarkdownEntryLink>>;
   defaultMode?: "write" | "preview";
   placeholder?: string;
   readOnly?: boolean;
@@ -39,6 +41,7 @@ export function MarkdownEditor({
   value,
   onValueChange,
   entries = [],
+  entryLinks: suppliedEntryLinks,
   defaultMode = "write",
   placeholder,
   readOnly = false,
@@ -66,13 +69,14 @@ export function MarkdownEditor({
   );
   const entryLinks = useMemo(
     () =>
+      suppliedEntryLinks ??
       Object.fromEntries(
         validEntries.map(({ slug, name, path, href }) => [
           slug,
           { href, title: `${path} › ${name}` },
         ]),
       ),
-    [validEntries],
+    [suppliedEntryLinks, validEntries],
   );
 
   useLayoutEffect(() => {

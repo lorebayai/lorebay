@@ -27,6 +27,7 @@ import {
 } from "../../views/spaces/requests/focused-request/focused-request-view";
 import type { KnowledgeReviewActions } from "../../views/spaces/requests/waiting-on-you/review-evidence";
 import type { DecisionReview } from "../../api/decision-review";
+import { mergeKnowledgeEntries } from "./inbox-projection";
 import { HoldMove } from "../layouts/moved-address";
 import { networkResult } from "./network-result";
 import {
@@ -111,8 +112,13 @@ type KnowledgeProposal = Extract<
   DecisionReview,
   { kind: "knowledge" }
 >["proposals"][number];
+type KnowledgeEntries = Extract<
+  DecisionReview,
+  { kind: "knowledge" }
+>["entries"];
 type SettledProposal = KnowledgeProposal & {
   state: "approved" | "declined";
+  entries?: KnowledgeEntries;
 };
 
 function withSettledProposals(
@@ -132,9 +138,17 @@ function withSettledProposals(
   for (const done of Object.values(settled))
     if (!live.some(({ id }) => id === done.id)) proposals.push(done);
   if (!proposals.length) return request;
+  const entries = mergeKnowledgeEntries(
+    review?.entries,
+    Object.values(settled),
+  );
   return {
     ...request,
-    review: { kind: "knowledge", proposals },
+    review: {
+      kind: "knowledge",
+      proposals,
+      ...(entries ? { entries } : {}),
+    },
   };
 }
 
@@ -363,10 +377,14 @@ export function FocusedRequestClient({
             review?.kind === "knowledge"
               ? review.proposals.find(({ id }) => id === intent.proposal)
               : undefined;
-          if (proposal)
+          if (proposal && review?.kind === "knowledge")
             setSettled((previous) => ({
               ...previous,
-              [proposal.id]: { ...proposal, state },
+              [proposal.id]: {
+                ...proposal,
+                state,
+                ...(review.entries ? { entries: review.entries } : {}),
+              },
             }));
           router.refresh();
           return;
