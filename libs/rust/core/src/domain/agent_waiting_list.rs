@@ -13,8 +13,8 @@ use super::person_request_list::{RequestProjectionMode, project_requests_at};
 use super::space_access::check_active_person;
 use crate::entity::space_person_request;
 use crate::repository::{
-    SpaceReach, WaitingAccess, WaitingAfter, WaitingRequestRepository, WaitingSelection,
-    WaitingSpace,
+    SpaceReach, SpaceSlugRepository, WaitingAccess, WaitingAfter, WaitingRequestRepository,
+    WaitingSelection, WaitingSpace,
 };
 use crate::{
     CallTarget, Caller, CallerError, LibraryState, OperationHandle, PageOptions,
@@ -41,13 +41,6 @@ pub async fn list_agent_waiting_requests(
 ) -> Result<AgentWaitingRequestsPage, PersonRequestError> {
     options.validate()?;
     filters.validate()?;
-    let scope =
-        serde_json::to_string(&(&caller.tenant_id, &filters)).map_err(anyhow::Error::from)?;
-    let binding = cursor_binding(
-        format!("agent-waiting-requests:{}", sha256_hex(&scope)),
-        2,
-        caller,
-    );
     state
         .run_read(caller, "list_requests", CallTarget::None, async |handle| {
             check_active_person(handle, caller).await?;
@@ -66,8 +59,7 @@ pub async fn list_agent_waiting_requests(
                 caller,
                 AgentWaitingRead {
                     options: &options,
-                    filters: &filters,
-                    binding: &binding,
+                    filters,
                     audience,
                 },
             )
@@ -88,8 +80,7 @@ struct WaitingCounts {
 #[builder(field_defaults(setter(into)))]
 struct AgentWaitingRead<'a> {
     options: &'a PageOptions,
-    filters: &'a WaitingRequestFilters,
-    binding: &'a CursorBinding,
+    filters: WaitingRequestFilters,
     audience: RequestAudience,
 }
 
@@ -125,17 +116,20 @@ async fn agent_page(
         &eligible,
     )
     .await?;
+    let mut filters = read.filters;
+    let (space, binding) =
+        agent_waiting_scope(handle.transaction(), caller, &mut filters, &allowed).await?;
     let selection = WaitingSelection {
-        space: read.filters.space.as_deref().map(WaitingSpace::Reference),
-        agent: read.filters.agent.as_deref(),
-        kind: read.filters.kind.as_deref(),
+        space,
+        agent: filters.agent.as_deref(),
+        kind: filters.kind.as_deref(),
         reach: Some(SpaceReach::Inside(&allowed)),
     };
-    let after = position(&repository, &selection, read.options, read.binding).await?;
+    let after = position(&repository, &selection, read.options, &binding).await?;
     let mut rows = repository
         .page(
             &selection,
-            (read.filters.view, read.filters.order),
+            (filters.view, filters.order),
             after.as_ref(),
             read.options.page_size + 1,
         )
@@ -146,7 +140,7 @@ async fn agent_page(
     let next_cursor = rows
         .last()
         .filter(|_| more)
-        .map(|row| encode_keyset(read.binding, SortKey::Integer(0), row.id));
+        .map(|row| encode_keyset(&binding, SortKey::Integer(0), row.id));
     agent_answer(
         state,
         handle,
@@ -160,6 +154,44 @@ async fn agent_page(
         read.audience,
     )
     .await
+}
+
+async fn agent_waiting_scope(
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    filters: &mut WaitingRequestFilters,
+    allowed: &[Uuid],
+) -> Result<(Option<WaitingSpace>, CursorBinding), PersonRequestError> {
+    let space = if let Some(reference) = filters.space.as_deref() {
+        let id = match Uuid::parse_str(reference) {
+            Ok(id) => Some(id),
+            Err(_) => SpaceSlugRepository::builder()
+                .connection(tx)
+                .build()
+                .by_slug(&caller.tenant_id, reference)
+                .await?
+                .filter(|row| row.retained_at.is_none())
+                .map(|row| row.space_id),
+        };
+        Some(
+            id.filter(|id| allowed.contains(id))
+                .map_or(WaitingSpace::Unavailable, WaitingSpace::Id),
+        )
+    } else {
+        None
+    };
+    filters.space = match space {
+        Some(WaitingSpace::Id(id)) => Some(id.to_string()),
+        _ => None,
+    };
+    let scope =
+        serde_json::to_string(&(&caller.tenant_id, filters)).map_err(anyhow::Error::from)?;
+    let binding = cursor_binding(
+        format!("agent-waiting-requests:{}", sha256_hex(&scope)),
+        2,
+        caller,
+    );
+    Ok((space, binding))
 }
 
 async fn agent_summaries(

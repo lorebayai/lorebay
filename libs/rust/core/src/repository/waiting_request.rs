@@ -74,15 +74,15 @@ pub(crate) enum SpaceReach<'a> {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(crate) enum WaitingSpace<'a> {
+pub(crate) enum WaitingSpace {
     Id(Uuid),
-    Reference(&'a str),
+    Unavailable,
 }
 
 #[derive(Clone, Debug, Default, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct WaitingSelection<'a> {
-    pub space: Option<WaitingSpace<'a>>,
+    pub space: Option<WaitingSpace>,
     pub agent: Option<&'a str>,
     pub kind: Option<&'a str>,
     #[builder(default = None)]
@@ -165,11 +165,7 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
             );
         query = match selection.space {
             Some(WaitingSpace::Id(id)) => query.filter(Column::SpaceId.eq(id)),
-            Some(WaitingSpace::Reference(reference)) => query.filter(
-                Condition::any()
-                    .add(space_slug::Column::Slug.eq(reference))
-                    .add(space::Column::Id.eq(stored_id(reference))),
-            ),
+            Some(WaitingSpace::Unavailable) => query.filter(Expr::val(false)),
             None => query,
         };
         if let Some(kind) = selection.kind {

@@ -11,13 +11,13 @@ use lorebay_core::{
     CallerPolicy, KnowledgeChanges, KnowledgeEntry, KnowledgeError, KnowledgeInputError,
     KnowledgeTarget, KnowledgeWriteOutcome, LibraryState, NewKnowledgeEntry, NewSpace, PageOptions,
     PersonRequest, PersonRequestContent, PersonRequestError, PersonRequestFilters,
-    PersonRequestRevision, PersonRequestSource, SubmittedPersonRequest, TargetKind, TaskTarget,
-    VersionedKnowledgeTarget, WaitingRequestFilters, WriteOperation, approve_person_request,
-    change_knowledge_entry, count_waiting_requests, create_knowledge_entry, create_space_as_owner,
-    list_agent_waiting_requests, list_knowledge_versions, list_person_requests,
-    list_waiting_requests, read_knowledge_entry, read_person_request,
-    read_person_request_by_proposal_id, read_person_request_in_namespace, revise_person_request,
-    submit_person_request,
+    PersonRequestRevision, PersonRequestSource, SpaceChanges, SubmittedPersonRequest, TargetKind,
+    TaskTarget, VersionedKnowledgeTarget, WaitingRequestFilters, WriteOperation,
+    approve_person_request, change_knowledge_entry, change_space, count_waiting_requests,
+    create_knowledge_entry, create_space_as_owner, list_agent_waiting_requests,
+    list_knowledge_versions, list_person_requests, list_waiting_requests, read_knowledge_entry,
+    read_person_request, read_person_request_by_proposal_id, read_person_request_in_namespace,
+    revise_person_request, submit_person_request,
 };
 use tokio::sync::{Barrier, mpsc};
 
@@ -784,6 +784,48 @@ async fn assert_history_read(
         PageOptions::new(None, None)?).await, Err(KnowledgeError::Caller(error)) if error.code() == "test.read_refused")
     );
     Ok(())
+}
+
+#[tokio::test]
+async fn agent_waiting_cursor_follows_a_renamed_space() {
+    with_postgres(assert_agent_waiting_cursor_after_rename).await;
+    with_sqlite(async |fixture, _| assert_agent_waiting_cursor_after_rename(fixture).await).await;
+}
+
+async fn assert_agent_waiting_cursor_after_rename(fixture: &Fixture) {
+    fixture.space().await;
+    for title in ["First guide", "Second guide"] {
+        submit(&fixture.state, &fixture.agent, title).await.unwrap();
+    }
+    let page = async |space: &str, cursor| {
+        list_agent_waiting_requests(
+            &fixture.state,
+            &fixture.agent,
+            PageOptions::new(Some(1), cursor).unwrap(),
+            WaitingRequestFilters {
+                space: Some(space.to_owned()),
+                ..WaitingRequestFilters::default()
+            },
+        )
+        .await
+        .unwrap()
+    };
+    let first = page(SPACE, None).await;
+    let renamed = fixture
+        .state
+        .run_write(async |write| {
+            let change = SpaceChanges::new(None, None, Some("renamed-team".into()), None, None)?;
+            change_space(write, &fixture.person, SPACE, change).await
+        })
+        .await
+        .unwrap();
+    let cursor = first.next_cursor.unwrap();
+    for space in [&renamed.slug, &renamed.id] {
+        let next = page(space, Some(cursor.clone())).await;
+        assert_eq!(next.items.len(), 1);
+        assert_ne!(next.items[0].request_id, first.items[0].request_id);
+        assert!(next.next_cursor.is_none());
+    }
 }
 
 async fn assert_agent_waiting_policy(fixture: &Fixture, space: &str) -> anyhow::Result<()> {
