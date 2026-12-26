@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use crate::helpers::{
     DEVICE_A, REDIRECT_URI, Server, TEST_PASSWORD, TEST_USERNAME, assert_problem, authorize_for,
-    call, create_password_session_for, create_password_session_ok, create_space, done_result,
+    call, create_password_session_for, create_password_session_ok, create_space,
     exchange_client_with, join_agent_in_space, list, list_page, list_response, login,
     namespace_path, namespace_space_path, password_session, request, two_people, web_page,
     web_response,
@@ -663,9 +663,9 @@ async fn assert_private_request_space_answers_not_found(
         StatusCode::CREATED,
     )
     .await;
-    let id = done_result(private)["id"].as_str().unwrap().to_owned();
+    let id = private["id"].as_str().unwrap();
     for view in ["waiting", "inbox"] {
-        for space in ["private-team", "missing-space", &id] {
+        for space in ["private-team", "missing-space", id] {
             assert_problem(
                 web_response(server, other, inbox, &[("view", view), ("space", space)]).await,
                 StatusCode::NOT_FOUND,
