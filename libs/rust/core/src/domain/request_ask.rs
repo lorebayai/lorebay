@@ -430,6 +430,67 @@ pub async fn ask_approval(
     persist_ask(write, caller, row, WriteOperation::AskApproval, cleaner).await
 }
 
+/// Resolves a keyed member-change approval's space, person, and optional agent IDs after checking
+/// the agent's write access, the refreshed approver's role, and the Host policy.
+pub async fn resolve_control_member_ask(
+    state: &LibraryState,
+    caller: &Caller,
+    space: &str,
+    input: AskControlOperation,
+) -> Result<(Uuid, Uuid, Option<Uuid>), PersonRequestError> {
+    caller.agent()?;
+    state
+        .run_write(async |write| {
+            let control = control_operations::asked(&input.operation)?;
+            let unresolved = WriteSubject::ControlOperation {
+                operation: control.operation(),
+                subject: None,
+            };
+            write
+                .begin_operation_on(
+                    caller,
+                    WriteOperation::AskApproval,
+                    CallTarget::Space(space),
+                    Some(unresolved),
+                )
+                .await??;
+            let authorized = lock_request_space(write, caller, space, WRITE_ROLES).await?;
+            let person = Caller {
+                agent: None,
+                agent_sign_in_id: None,
+                channel: Some(ActorChannel::Web),
+                ..caller.clone()
+            };
+            let asked = Value::Object(input.arguments.clone());
+            let approver = control_operations::authorize(
+                write,
+                control,
+                &person,
+                (authorized.space.id, &asked),
+            )
+            .await?;
+            let ask = ResolveAsk::builder()
+                .tenant_kind(caller.tenant_kind)
+                .space(authorized.space.id)
+                .space_name(authorized.space.name.as_str())
+                .approver(&approver)
+                .arguments(input.arguments)
+                .build();
+            let resolved = control.resolve(write, ask).await?;
+            let person_id = resolved.arguments["person"]
+                .as_str()
+                .and_then(|id| Uuid::parse_str(id).ok())
+                .ok_or_else(|| anyhow::anyhow!("Resolved member approval missing person ID"))?;
+            let agent_id = resolved.arguments["agent"]
+                .as_str()
+                .map(Uuid::parse_str)
+                .transpose()
+                .map_err(anyhow::Error::from)?;
+            Ok((authorized.space.id, person_id, agent_id))
+        })
+        .await
+}
+
 /// Raises the Approval that makes the change once the agent's person approves it; changes nothing.
 ///
 /// Refuses an operation that person may not make themselves.

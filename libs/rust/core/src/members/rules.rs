@@ -2015,60 +2015,6 @@ pub(super) async fn check_role(
     Ok(AuthorizedSpace { space, role })
 }
 
-/// Resolves the person (and optional agent) IDs for an agent's member-change approval ask.
-pub async fn resolve_member_for_ask(
-    state: &LibraryState,
-    caller: &Caller,
-    space: &str,
-    member: &str,
-    sponsor: Option<&str>,
-) -> Result<(Uuid, Option<Uuid>), SpaceMemberError> {
-    state
-        .run_read(
-            caller,
-            WriteOperation::AskApproval,
-            CallTarget::Space(space),
-            async |handle| {
-                let tx = handle.transaction();
-                let (space, _) = tenant_space(tx, caller, space).await?;
-                let reference = SpaceReference {
-                    id: space.id.to_string(),
-                };
-                check_role(handle, caller, reference, READ_ROLES).await?;
-                let people = PersonRepository::builder().connection(tx).build();
-                let person_ref = sponsor.unwrap_or(member);
-                let person = match Reference::parse(person_ref) {
-                    Reference::Id(id) => people
-                        .by_id(&caller.tenant_id, &id.to_string())
-                        .await?
-                        .filter(|row| row.removed_at.is_none()),
-                    Reference::Name(name) if is_id_shaped(name) => None,
-                    Reference::Name(name) => {
-                        people.active_by_username(&caller.tenant_id, name).await?
-                    }
-                }
-                .ok_or(SpaceMemberError::NotFound)?;
-                let agent = if sponsor.is_some() {
-                    let target = AgentMemberTarget {
-                        agent: member,
-                        sponsor: person_ref,
-                        resolved: None,
-                    };
-                    Some(
-                        find_agent_member(tx, space.id, person.id, target)
-                            .await?
-                            .agent_id
-                            .ok_or(SpaceMemberError::NotFound)?,
-                    )
-                } else {
-                    None
-                };
-                Ok((person.id, agent))
-            },
-        )
-        .await
-}
-
 /// Resolves an active person in the caller's tenant by username or ID before a keyed write.
 pub async fn resolve_tenant_person_id(
     state: &LibraryState,

@@ -37,6 +37,38 @@ pub(crate) fn keyed_write(
         .build())
 }
 
+/// Rebuilds a keyed `verify_task` claim with `item` replaced by its resolved immutable ID.
+pub(crate) fn rekey_verified_item(
+    keyed: &KeyedWrite,
+    values: &JsonObject,
+    resolved_space: Option<&str>,
+    item_id: Uuid,
+) -> Result<KeyedWrite, ToolError> {
+    let item_value = Value::String(item_id.to_string());
+    let space_value = resolved_space.map(|space| Value::String(space.to_owned()));
+    let mut request: BTreeMap<&str, &Value> = values
+        .iter()
+        .filter(|(name, value)| {
+            !matches!(name.as_str(), "agent_id" | "session_id" | "item") && !value.is_null()
+        })
+        .map(|(name, value)| (name.as_str(), value))
+        .collect();
+    if let Some(space) = space_value.as_ref()
+        && !request.contains_key("space_id")
+    {
+        request.insert("space_id", space);
+    }
+    request.insert("item", &item_value);
+    let digest = RequestDigest::of(&keyed.call, &request).map_err(anyhow::Error::from)?;
+    Ok(KeyedWrite::builder()
+        .caller(keyed.caller.clone())
+        .key(keyed.key.clone())
+        .call(keyed.call.clone())
+        .digest(digest)
+        .received_at(keyed.received_at)
+        .build())
+}
+
 fn normal_call(
     caller: &Caller,
     tool: &Tool,

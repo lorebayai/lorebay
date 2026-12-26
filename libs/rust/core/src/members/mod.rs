@@ -24,8 +24,8 @@ pub use rules::{
     change_agent_member_role, change_agent_member_role_in, change_space_member_role_in,
     check_space_member_add_role, list_space_members, preview_add_member, read_role,
     read_space_agent_member, read_space_member, remove_space_member, remove_space_member_for_host,
-    remove_space_member_in, resolve_add_member_space, resolve_member_for_ask,
-    resolve_space_agent_member, resolve_tenant_person_id,
+    remove_space_member_in, resolve_add_member_space, resolve_space_agent_member,
+    resolve_tenant_person_id,
 };
 pub(crate) use rules::{
     active_sponsor_role, add_member, authorize_add_member_repeat, change_agent_role,

@@ -206,7 +206,6 @@ pub async fn resolve_verified_item_id(
     caller: &Caller,
     target: TaskTarget<'_>,
     item_ref: &str,
-    version: Option<i64>,
 ) -> Result<Uuid, TaskError> {
     state
         .run_read(
@@ -238,8 +237,7 @@ pub async fn resolve_verified_item_id(
                     return Ok(row.id);
                 }
                 let key = format_key(KeyKind::Task, task.number);
-                let (_, item_row, _, _) =
-                    load_target_item(tx, &task, &key, item_ref, version).await?;
+                let (_, item_row, _, _) = load_target_item(tx, &task, &key, item_ref, None).await?;
                 Ok(item_row.id)
             },
         )

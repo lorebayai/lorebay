@@ -58,20 +58,13 @@ pub(crate) async fn csv_export_response(
     namespace: &str,
     filter: CsvFilter,
 ) -> Result<Response, AuthProblem> {
-    let (refreshed, exported_at) =
+    let (refreshed, exported_at, pinned_person) =
         record_export_event(auth, caller, namespace, filter.person.as_deref()).await?;
     let to = effective_upper_bound(filter.to, exported_at);
     let tx = begin_read(auth.database.connection())
         .await
         .map_err(|error| internal(&error, "begin audit CSV export read"))?;
-    let context = match check_audit_read(
-        &auth.library,
-        &tx,
-        &refreshed,
-        namespace,
-        filter.person.as_deref(),
-    )
-    .await
+    let mut context = match check_audit_read(&auth.library, &tx, &refreshed, namespace, None).await
     {
         Ok(context) => context,
         Err(error) => {
@@ -79,6 +72,7 @@ pub(crate) async fn csv_export_response(
             return Err(space_problem(error));
         }
     };
+    context.filter_person_id = pinned_person;
     let visible = active_member_space_subquery(context.tenant_id, context.caller_person_id);
     let query = csv_audit_query(&context, &filter, to, &visible, (None, 0));
     let hidden = match count_hidden_audit_entries(&tx, &query).await {
@@ -88,7 +82,6 @@ pub(crate) async fn csv_export_response(
             return Err(internal(&error, "count hidden audit entries"));
         }
     };
-    let pinned_person = context.filter_person_id;
     tx.commit()
         .await
         .map_err(|error| internal(&error, "finish audit CSV export authorization"))?;
@@ -106,7 +99,7 @@ async fn record_export_event(
     caller: &VerifiedCaller,
     namespace: &str,
     person_filter: Option<&str>,
-) -> Result<(Caller, DateTime<Utc>), AuthProblem> {
+) -> Result<(Caller, DateTime<Utc>, Option<Option<Uuid>>), AuthProblem> {
     let raw_caller = caller.library_caller();
     let tx = auth
         .database
@@ -136,10 +129,11 @@ async fn record_export_event(
             ))
             .refs(Refs::default())
             .build();
+        let pinned_person = context.filter_person_id;
         let names = export_fact_names(context);
         keep_moment_facts(&tx, &event, &names).await?;
         auth.library.events().append(&tx, &[event]).await?;
-        Ok::<_, ExportError>((refreshed, exported_at))
+        Ok::<_, ExportError>((refreshed, exported_at, pinned_person))
     }
     .await;
     match result {

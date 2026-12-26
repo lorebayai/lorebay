@@ -32,14 +32,14 @@ use super::space_access::{READ_ROLES, SpaceRole, check_space};
 use super::stored::{require_stored_id, wire_time};
 use crate::entity::{
     space_knowledge as entry, space_knowledge_proposal as proposal,
-    space_knowledge_version as version, space_person_request as request,
+    space_knowledge_version as version,
 };
 use crate::messages;
 use crate::operation::OperationAccess;
 use crate::repository::active_space_holds;
 use crate::repository::{
     KnowledgeProposalRepository, KnowledgeRepository, KnowledgeVersionRepository, OpenProposalMeta,
-    PublishedFolderEntryRow,
+    PersonRequestRepository, PublishedFolderEntryRow,
 };
 use crate::{
     AgentVendorMark, CallTarget, Caller, LibrarySettings, LibraryState, Page, PageOptions,
@@ -339,9 +339,15 @@ pub async fn list_knowledge_proposals(
                     check_space(OperationAccess::Read(handle), caller, space, READ_ROLES).await?;
                 caller.person()?;
                 let batch_id = match filters.batch.as_deref() {
-                    Some(raw) => {
-                        resolve_batch_id(handle.transaction(), access.space.id, raw).await?
-                    }
+                    Some(raw) => PersonRequestRepository::builder()
+                        .connection(handle.transaction())
+                        .build()
+                        .read(
+                            &access.space.id.to_string(),
+                            ItemRef::parse(KeyKind::Request, raw),
+                        )
+                        .await?
+                        .map(|row| row.id),
                     None => None,
                 };
                 let binding = scope_binding(&access.space.id, &filters, batch_id, caller)?;
@@ -446,27 +452,6 @@ fn validate_folder_filter(raw: String) -> Result<String, PersonRequestError> {
 
 fn parent_folder(path: &str) -> Option<&str> {
     path.rsplit_once('/').map(|(folder, _)| folder)
-}
-
-async fn resolve_batch_id(
-    tx: &DatabaseTransaction,
-    space_id: Uuid,
-    raw: &str,
-) -> Result<Option<Uuid>, PersonRequestError> {
-    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect};
-    let Some(condition) = ItemRef::parse(KeyKind::Request, raw)
-        .condition(request::Column::Number, request::Column::Id)
-    else {
-        return Ok(None);
-    };
-    Ok(request::Entity::find()
-        .select_only()
-        .column(request::Column::Id)
-        .filter(request::Column::SpaceId.eq(space_id))
-        .filter(condition)
-        .into_tuple::<Uuid>()
-        .one(tx)
-        .await?)
 }
 
 fn scope_binding(

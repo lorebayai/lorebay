@@ -52,23 +52,7 @@ async fn member_add_lets_second_person_list_space() {
             "--json",
         ])
         .await;
-    assert_success(&added);
-    let mut actual = body(&added);
-    let person_id = actual
-        .as_object_mut()
-        .and_then(|map| map.remove("person_id"))
-        .expect("person_id");
-    assert!(
-        person_id
-            .as_str()
-            .and_then(|id| uuid::Uuid::parse_str(id).ok())
-            .is_some(),
-        "{person_id}"
-    );
-    assert_eq!(
-        actual,
-        json!({"outcome":"done","type":"human","username":SECOND_USERNAME,"name":SECOND_USERNAME,"role":"viewer","space_role_cap":null, "through_reach":false})
-    );
+    assert_space_member(&added, "json", "viewer");
     let shown = server.run(&["space", "show", &space, "--json"]).await;
     assert_success(&shown);
     for mode in ["human", "json"] {

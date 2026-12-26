@@ -763,22 +763,11 @@ async fn add_space_member_fails_when_username_is_not_in_users_file() {
     .await;
     add(&server, &owner, "bob", "viewer").await;
     let response = mutation(&server, &owner, Method::POST, "bob", "contributor").await;
+    let bob_id = person_id(&server, &owner, "bob").await;
     assert_eq!(response.status(), StatusCode::OK);
-    let mut actual = response.json::<Value>().await.unwrap();
-    let bob_id = actual
-        .as_object_mut()
-        .and_then(|map| map.remove("person_id"))
-        .unwrap();
-    assert!(
-        bob_id
-            .as_str()
-            .and_then(|id| uuid::Uuid::parse_str(id).ok())
-            .is_some(),
-        "{bob_id}"
-    );
     assert_eq!(
-        actual,
-        json!({"outcome":"done","type":"human", "username":"bob", "name":"bob", "role":"viewer", "space_role_cap":null, "through_reach":false})
+        response.json::<Value>().await.unwrap(),
+        json!({"outcome":"done","type":"human", "person_id":bob_id, "username":"bob", "name":"bob", "role":"viewer", "space_role_cap":null, "through_reach":false})
     );
     assert_target_role(&server, &owner, "bob", "viewer").await;
     for username in ["carol", "unknown"] {
@@ -864,21 +853,10 @@ async fn change_agent_member_role_targets_sponsor_agent_and_enforces_caps() {
     )
     .await;
     let moss_id = named_agent_id(&server, &moss).await;
-    let mut actual = changed;
-    let bob_id = actual
-        .as_object_mut()
-        .and_then(|map| map.remove("person_id"))
-        .unwrap();
-    assert!(
-        bob_id
-            .as_str()
-            .and_then(|id| uuid::Uuid::parse_str(id).ok())
-            .is_some(),
-        "{bob_id}"
-    );
+    let bob_id = person_id(&server, &owner, "bob").await;
     assert_eq!(
-        actual,
-        json!({"outcome":"done","type":"agent","username":"bob","name":"bob","role":"viewer",
+        changed,
+        json!({"outcome":"done","type":"agent","person_id":bob_id,"username":"bob","name":"bob","role":"viewer",
             "space_role_cap":null,"through_reach":false,"agent_name":"Moss","agent_id":moss_id})
     );
     assert_problem(
