@@ -87,6 +87,58 @@ async fn decline_task_refuses_unreadable_duplicate() {
     with_sqlite(async |fixture, _| assert_refused_decline(fixture).await).await;
 }
 
+#[tokio::test]
+async fn inbox_omits_source_task_titles_for_denied_or_erased_tasks() {
+    with_postgres(assert_unreadable_source_title).await;
+    with_sqlite(async |fixture, _| assert_unreadable_source_title(fixture).await).await;
+}
+
+async fn inbox_source_title(state: &LibraryState, reader: &Caller, key: &str) -> Option<String> {
+    list_inbox_requests(
+        state,
+        reader,
+        page(),
+        InboxRequestFilters::default(),
+        InboxPlace::default(),
+    )
+    .await
+    .unwrap()
+    .items
+    .into_iter()
+    .find(|item| item.request.key.as_deref() == Some(key))
+    .unwrap()
+    .request
+    .source_task_title
+}
+
+async fn assert_unreadable_source_title(fixture: &Fixture) {
+    let (reader, _, source, key, _) = setup_declined_duplicate(fixture).await;
+    assert_eq!(
+        inbox_source_title(&fixture.state, &reader, &key)
+            .await
+            .as_deref(),
+        Some(source.task_title.as_str())
+    );
+    let denied = refused_state(fixture, source.task_id.expose().clone());
+    assert_eq!(inbox_source_title(&denied, &reader, &key).await, None);
+
+    let source_id = task_id(fixture, &source.key).await;
+    let space = read_space(&fixture.state, &reader, SPACE).await.unwrap();
+    tombstone(
+        fixture,
+        uid(&space.id),
+        Scope {
+            kind: ScopeKind::Record,
+            id: source_id,
+        },
+    )
+    .await;
+    assert_eq!(
+        inbox_source_title(&fixture.state, &reader, &key).await,
+        None
+    );
+}
+
 async fn assert_reader_policy(fixture: &Fixture) {
     let (bob, t1, t2, req_key, verdict_id) = setup_declined_duplicate(fixture).await;
     let allowed_words = format!("declined: duplicate of {}", t1.key);

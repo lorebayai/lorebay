@@ -23,15 +23,15 @@ use lorebay_core::{
     PersonRequestRejection, PersonRequestRevision, PersonRequestSource, PersonRequestStatus,
     PersonRequestTarget, PersonRequestWrite, ProposalRevisionsTarget, RequestAcknowledgement,
     RequestAsker, RequestAssignment, RequestFold, RequestHandOff, RequestHandOffKind,
-    RequestHeldUp, RequestRevision, RequestState, RevisedPersonRequest, SubmittedPersonRequest,
-    TaskTarget, VersionedKnowledgeTarget, WaitingRequestFilters, WaitingRequestOrder,
-    WaitingRequestView, WaitingRequestsPage, approve_person_request, decode_task_id,
-    list_inbox_requests, list_person_requests, list_request_revisions, list_waiting_requests,
-    prepare_person_request_withdrawal, read_person_request, read_person_request_after_withdrawal,
-    read_person_request_by_proposal_id, read_person_request_in_namespace, read_space,
-    read_submitted_person_requests, read_task, record_pickup_if_needed,
-    record_request_opening_if_needed, reject_person_request, revise_person_request, rule_words,
-    submit_person_requests, withdraw_person_request,
+    RequestHeldUp, RequestRevision, RequestState, RequestTaskRef, RevisedPersonRequest,
+    SubmittedPersonRequest, TaskTarget, VersionedKnowledgeTarget, WaitingRequestFilters,
+    WaitingRequestOrder, WaitingRequestView, WaitingRequestsPage, approve_person_request,
+    decode_task_id, list_inbox_requests, list_person_requests, list_request_revisions,
+    list_waiting_requests, prepare_person_request_withdrawal, read_person_request,
+    read_person_request_after_withdrawal, read_person_request_by_proposal_id,
+    read_person_request_in_namespace, read_space, read_submitted_person_requests, read_task,
+    record_pickup_if_needed, record_request_opening_if_needed, reject_person_request,
+    revise_person_request, rule_words, submit_person_requests, withdraw_person_request,
 };
 use lorebay_http::{ApiTime, IdempotencyError, Page, PageQuery, present};
 use lorebay_http::{IdempotencyKey, RecordedOutcome};
@@ -599,6 +599,17 @@ pub(crate) struct RequestTaskResponse {
     title: Option<String>,
 }
 
+impl RequestTaskResponse {
+    fn for_source(task: RequestTaskRef, title: Option<String>) -> Self {
+        Self {
+            task_id: task.task_id,
+            key: task.key,
+            state: task.state,
+            title,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, IntoParams, TypedBuilder)]
 #[into_params(parameter_in = Query)]
 #[builder(field_defaults(setter(into)))]
@@ -976,12 +987,9 @@ impl TryFrom<PersonRequestListItem> for PersonRequestListItemResponse {
             held_space_detail: item.held_space_detail,
             fold: item.fold,
             agent_open_count: item.agent_open_count,
-            task: item.task.map(|task| RequestTaskResponse {
-                task_id: task.task_id,
-                key: task.key,
-                state: task.state,
-                title: item.source_task_title,
-            }),
+            task: item
+                .task
+                .map(|task| RequestTaskResponse::for_source(task, item.source_task_title)),
             id: item.id,
             key: item.key,
             short_link: item.short_link,

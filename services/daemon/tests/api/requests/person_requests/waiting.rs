@@ -416,7 +416,7 @@ async fn inbox_view_pages_across_a_resolution_for_web_sessions() {
         &server,
         &web,
         &inbox_path,
-        &[("view", "inbox"), ("limit", "2")],
+        &[("view", "inbox"), ("limit", "2"), ("space", "team")],
     )
     .await;
     assert!(inbox["as_of"].is_string());
@@ -463,6 +463,7 @@ async fn inbox_view_pages_across_a_resolution_for_web_sessions() {
         &[
             ("view", "inbox"),
             ("limit", "2"),
+            ("space", server.space_id()),
             ("after", &cursor),
             ("as_of", &as_of),
         ],
@@ -517,6 +518,7 @@ async fn inbox_view_pages_across_a_resolution_for_web_sessions() {
             &inbox_path,
             &[
                 ("view", "inbox"),
+                ("space", server.space_id()),
                 ("after", &cursor),
                 ("as_of", "2000-01-01T00:00:00.000Z"),
             ],
