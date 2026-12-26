@@ -15,9 +15,7 @@ use reqwest::{Client, Method, Response, StatusCode};
 use sea_orm::DatabaseConnection;
 use serde_json::{Value, json};
 use tempfile::TempDir;
-use tokio::io::{
-    AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, Lines, copy_bidirectional,
-};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, Lines, copy, sink};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::process::{Child, ChildStdout, Command};
 use tokio::runtime::Builder;
@@ -945,10 +943,22 @@ async fn forward(listener: BoundListener, address: SocketAddr) -> Result<()> {
     loop {
         tokio::select! {
             accepted = listener.accept() => {
-                let (mut client, _) = accepted?;
+                let (client, _) = accepted?;
                 connections.spawn(async move {
-                    if let Ok(mut server) = TcpStream::connect(address).await {
-                        let _ = copy_bidirectional(&mut client, &mut server).await;
+                    if let Ok(server) = TcpStream::connect(address).await {
+                        let (mut client_read, mut client_write) = client.into_split();
+                        let (mut server_read, mut server_write) = server.into_split();
+                        // A refused upload must not cancel the response or reset the client socket.
+                        let upload = async {
+                            let _ = copy(&mut client_read, &mut server_write).await;
+                            let _ = server_write.shutdown().await;
+                            let _ = copy(&mut client_read, &mut sink()).await;
+                        };
+                        let download = async {
+                            let _ = copy(&mut server_read, &mut client_write).await;
+                            let _ = client_write.shutdown().await;
+                        };
+                        tokio::join!(upload, download);
                     }
                 });
             }
