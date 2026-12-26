@@ -10,18 +10,16 @@ export function ExportProgressMeter({
   total,
   label,
   meterLabel,
-  compact = false,
 }: {
   done?: number;
   total?: number;
   label: string;
   meterLabel: string;
-  compact?: boolean;
 }) {
   const counted = total !== undefined && total > 0 && done !== undefined;
   const current = counted ? Math.min(Math.max(done, 0), total) : 0;
   return (
-    <div className={css.exportProgress} data-compact={compact ? "" : undefined}>
+    <div className={css.exportProgress}>
       <span className={css.exportStatus}>
         {!counted && <Spinner aria-hidden="true" />}
         <span>{label}</span>

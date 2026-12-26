@@ -90,7 +90,7 @@ What people read comes from ICU MessageFormat catalogs, `messages/<locale>/<area
 | `account` | `views/agents/joining/{consent-view,org-pick}`, `next/auth/`, and by name `account*`, `auth*`, `cli-code*`, `consent*`, `forgot-password*`, `new-password*`, `second-step*`, `use-second-step*`, `settings*`, `personal*`, `sign-*`, `setup-link*`, `unsubscribe*`, `link-notice*`, `notice-change*` |
 | `agents` | by name `agent*`, `my-agents*`, `connector*`, `join-tools*`, `use-agent*`, `use-join*`, `connect-ai*` |
 | `apiReference`, `audit`, `catchUp` | `shell/api-reference/` and `api-reference*`; `views/people/audit-log/` and `audit*`; `views/catch-up/` and `inbox*`, `feed*` |
-| `dataExport` | `views/export/`, and by name `exports*`, `use-export*`, `export-client*`, `settings-export*`, `namespace-export*`, `export-read*` |
+| `dataExport` | `views/export/`, and by name `exports*`, `use-export*`, `export-{client,page,read}*`, `settings-export*`, `namespace-export*` |
 | `files`, `tasks`, `people`, `requests` | by name `file*`, `notice-files*`; `task*`, `use-task*`; `core-roles.ts` and `member*`, `people*`; `request*`, `focused-request*`, `review-decision*`, `answer-action*` |
 | `goalOutlines`, `goalPages` | `views/spaces/outlines/goal-live-view/`; `views/spaces/goals/{goal-page,goals-list}/` (not `goal-page/checks-tab.tsx`) |
 | `home`, `homeWidgets`, `knowledge`, `library` | by name `start*`; `homeWidgets`: `product/widgets/goals/home-content.tsx`; `knowledge*` and `next/{actions,handlers}/personal-context*`; `views/spaces/knowledge/{library,editor,health,personal-context}/` and by name `next/pages/knowledge*` |

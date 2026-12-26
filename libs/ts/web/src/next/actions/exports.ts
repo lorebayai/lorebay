@@ -4,13 +4,13 @@ import { cookies } from "next/headers";
 import { z } from "zod";
 
 import type { WebMessageKey } from "../../../messages";
+import type { Surface } from "../../api/discovery";
 import {
   createExport,
   getExport,
   getExportByScope,
   type ExportRecord,
 } from "../../api/exports";
-import type { Surface } from "../../api/discovery";
 import { isReleased } from "../../capabilities";
 import { requestAddress } from "../../server/address";
 import { call, WebApiError } from "../../server/caller";
@@ -85,33 +85,11 @@ const scopeSurface: Record<ExportScopeKind, Surface> = {
   personal: "profile",
 };
 
-type ActionOutcome<T> =
-  | { readonly kind: "ok"; readonly value: T }
-  | {
-      readonly kind: "refused";
-      readonly code: string;
-      readonly detail?: string;
-      readonly messageKey?: WebMessageKey;
-      readonly unanswered?: true;
-      readonly key?: string;
-      readonly personId?: string;
-    };
-
 async function exportActionAnswer<T>(
-  run: () => Promise<ActionOutcome<T>>,
+  run: () => Promise<ExportActionResult<T>>,
 ): Promise<ExportActionResult<T>> {
   try {
-    const outcome = await run();
-    if (outcome.kind === "ok") return { ok: true, value: outcome.value };
-    return {
-      ok: false,
-      code: outcome.code,
-      detail: outcome.detail,
-      messageKey: outcome.messageKey,
-      unanswered: outcome.unanswered,
-      key: outcome.key,
-      personId: outcome.personId,
-    };
+    return await run();
   } catch (error) {
     endSessionOnRefusal(error, await requestAddress());
     if (error instanceof AccountStoreUnreachable) {
@@ -155,14 +133,14 @@ async function ensureScopeReleased(
   kind: ExportScopeKind,
 ): Promise<
   | { readonly ok: true; readonly userId: string }
-  | { readonly ok: false; readonly outcome: ActionOutcome<never> }
+  | { readonly ok: false; readonly refusal: ExportActionResult<never> }
 > {
   const viewer = await requireViewer(await requestAddress());
   if (!isReleased(scopeSurface[kind], await readReleasedSurfaces())) {
     return {
       ok: false,
-      outcome: {
-        kind: "refused",
+      refusal: {
+        ok: false,
         code: "access.denied",
         messageKey: "web.dataExport.export.settingsUnavailable",
       },
@@ -180,10 +158,10 @@ export async function startExportAction(
     checked.data;
   return exportActionAnswer<ExportRecord>(async () => {
     const gate = await ensureScopeReleased(kind);
-    if (!gate.ok) return gate.outcome;
+    if (!gate.ok) return gate.refusal;
     if (expectedPersonId !== undefined && gate.userId !== expectedPersonId) {
       return {
-        kind: "refused",
+        ok: false,
         code: "access.denied",
         messageKey: "web.dataExport.export.differentAccount",
       };
@@ -194,7 +172,7 @@ export async function startExportAction(
         space !== undefined ? { namespace, space } : { namespace, org: true },
         { idempotencyKey },
       );
-      return { kind: "ok", value };
+      return { ok: true, value };
     } catch (error) {
       if (
         error instanceof WebApiError &&
@@ -204,7 +182,7 @@ export async function startExportAction(
         const challenge = freshChallengeCookie(error);
         if (challenge) (await cookies()).set(challenge);
         return {
-          kind: "refused",
+          ok: false,
           code: error.code,
           detail: error.detail,
           messageKey: "web.dataExport.export.freshSignInFailed",
@@ -225,9 +203,9 @@ export async function readExportAction(
   const { kind, namespace, exportId } = checked.data;
   return exportActionAnswer<ExportRecord>(async () => {
     const gate = await ensureScopeReleased(kind);
-    if (!gate.ok) return gate.outcome;
+    if (!gate.ok) return gate.refusal;
     const value = await call(getExport, { namespace, export: exportId });
-    return { kind: "ok", value };
+    return { ok: true, value };
   });
 }
 
@@ -239,11 +217,11 @@ export async function readExportByScopeAction(
   const { kind, namespace, space } = checked.data;
   return exportActionAnswer<ExportRecord>(async () => {
     const gate = await ensureScopeReleased(kind);
-    if (!gate.ok) return gate.outcome;
+    if (!gate.ok) return gate.refusal;
     const value = await call(
       getExportByScope,
       space !== undefined ? { namespace, space } : { namespace, org: true },
     );
-    return { kind: "ok", value };
+    return { ok: true, value };
   });
 }

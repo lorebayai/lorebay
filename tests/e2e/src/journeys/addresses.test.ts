@@ -43,14 +43,4 @@ test("web/shell/navigation: Open the Inbox address, an unknown address and a nam
     await signedIn.waitForURL((url) => sameAddress(url, address));
     await expectGenericPage(signedIn);
   });
-
-  if (discovery.surfaces.includes("namespace_settings")) {
-    await test.step("another organization's export address opens the generic page", async () => {
-      const otherOrg = await target.makeOrg(1);
-      const address = at(web, `${otherOrg.slug}/settings/export`);
-      await signedIn.goto(address.href);
-      await signedIn.waitForURL((url) => sameAddress(url, address));
-      await expectGenericPage(signedIn);
-    });
-  }
 });

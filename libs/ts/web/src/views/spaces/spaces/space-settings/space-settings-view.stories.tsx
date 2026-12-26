@@ -181,7 +181,7 @@ export const ExportIdle: Story = {
     const page = within(canvasElement.ownerDocument.body);
     await userEvent.click(await page.findByRole("button", { name: "Export…" }));
     const dialog = await page.findByRole("dialog", {
-      name: "Export Crew launch?",
+      name: "Export \u2068Crew launch\u2069?",
     });
     await waitFor(async () => {
       await expect(dialog).toBeVisible();
@@ -219,7 +219,7 @@ export const ExportReady: Story = {
     const page = within(canvasElement.ownerDocument.body);
     await userEvent.click(await page.findByRole("button", { name: "Export…" }));
     const dialog = await page.findByRole("dialog", {
-      name: "Export Crew launch?",
+      name: "Export \u2068Crew launch\u2069?",
     });
     await waitFor(async () => {
       await expect(dialog).toBeVisible();

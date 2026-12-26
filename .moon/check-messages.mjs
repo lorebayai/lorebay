@@ -22,7 +22,7 @@ const owners = [
   [/^views\/export\//, "dataExport"],
   [
     byName(
-      "exports|use-export|export-client|settings-export|namespace-export|export-read",
+      "exports|use-export|export-client|export-page|settings-export|namespace-export|export-read",
     ),
     "dataExport",
   ],

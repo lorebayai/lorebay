@@ -135,6 +135,10 @@ test("web/shell/navigation: Reach my account, Help and shortcuts and Sign out fr
             level: 1,
           }),
         ).toBeVisible();
+        if (path === "/settings/export")
+          await expect(
+            signedIn.getByRole("button", { name: "Export…" }),
+          ).toBeVisible();
         if (path === "/settings/notifications")
           await expectNotificationsSettings(
             signedIn,

@@ -2,6 +2,7 @@
 
 import { Button } from "@lorebay/ui/button";
 import type { Formats } from "@lorebay/ui/format";
+import { LtrValue } from "@lorebay/ui/ltr-value";
 import type { Translate } from "@lorebay/ui/messages";
 import { Notice } from "@lorebay/ui/notice";
 import { SettingsRow } from "@lorebay/ui/settings-row";
@@ -124,6 +125,7 @@ export function ExportRowFrame({
     <SettingsRow
       ref={rowRef}
       className={css.exportRow}
+      data-compact={compact ? "" : undefined}
       data-stacked-actions={stacked ? "" : undefined}
       variant="profile"
       stackValue
@@ -141,6 +143,30 @@ export function ExportRowFrame({
   );
 }
 
+function hintWithAlert(
+  t: Translate,
+  baseHint: ReactNode,
+  error?: string,
+  conflict?: string,
+): ReactNode {
+  if (!error && !conflict) return baseHint;
+  const notice = error ? (
+    <bdi>{error}</bdi>
+  ) : (
+    <>
+      <bdi>{conflict}</bdi> {t("web.dataExport.export.conflictHint")}
+    </>
+  );
+  return (
+    <div className={css.exportHints}>
+      <p>{baseHint}</p>
+      <Notice role="alert" tone={error ? "danger" : "warning"} variant="tinted">
+        {notice}
+      </Notice>
+    </div>
+  );
+}
+
 export function exportRow({
   t,
   fmt,
@@ -153,7 +179,6 @@ export function exportRow({
   onStart,
   downloadHref,
   editing = false,
-  compact = false,
 }: {
   t: Translate;
   fmt: Pick<Formats, "date" | "time" | "size">;
@@ -166,7 +191,6 @@ export function exportRow({
   onStart: () => void;
   downloadHref?: string;
   editing?: boolean;
-  compact?: boolean;
 }): ExportRowData {
   const label = t("web.dataExport.export.label");
   const startActionFor = (variant: "secondary" | "ghost") => (
@@ -180,43 +204,33 @@ export function exportRow({
 
   if (ready && downloadHref) {
     const size = record.size !== null ? fmt.size(record.size) : undefined;
-    const expires =
-      record.expires_at !== null
-        ? `${fmt.date(record.expires_at, now)}, ${fmt.time(record.expires_at)}`
-        : undefined;
+    const date =
+      record.expires_at !== null ? fmt.date(record.expires_at, now) : undefined;
+    const time =
+      record.expires_at !== null ? fmt.time(record.expires_at) : undefined;
+    const ltr = (chunks: ReactNode) => <LtrValue>{chunks}</LtrValue>;
     const value =
-      size && expires
-        ? t("web.dataExport.export.readyWithSizeUntil", { size, expires })
+      size && date && time
+        ? t.rich("web.dataExport.export.readyWithSizeUntil", {
+            size,
+            date,
+            time,
+            ltr,
+          })
         : size
-          ? t("web.dataExport.export.readyWithSize", { size })
-          : expires
-            ? t("web.dataExport.export.readyUntil", { expires })
+          ? t.rich("web.dataExport.export.readyWithSize", { size, ltr })
+          : date && time
+            ? t.rich("web.dataExport.export.readyUntil", { date, time, ltr })
             : t("web.dataExport.export.ready");
-    const readyHint = t("web.dataExport.export.readyHint");
-    const readyRefusal = error ? (
-      <bdi>{error}</bdi>
-    ) : conflict ? (
-      <>
-        <bdi>{conflict}</bdi> {t("web.dataExport.export.conflictHint")}
-      </>
-    ) : undefined;
     return {
       id: "export",
       label,
       value,
-      hint: readyRefusal ? (
-        <div className={css.exportHints}>
-          <p>{readyHint}</p>
-          <Notice
-            role="alert"
-            tone={error ? "danger" : "warning"}
-            variant="tinted"
-          >
-            {readyRefusal}
-          </Notice>
-        </div>
-      ) : (
-        readyHint
+      hint: hintWithAlert(
+        t,
+        t("web.dataExport.export.readyHint"),
+        error,
+        conflict,
       ),
       action: (
         <>
@@ -231,6 +245,39 @@ export function exportRow({
           </Button>
         </>
       ),
+    };
+  }
+
+  if (record?.state === "running") {
+    const progress = record.progress;
+    const counted = progress !== null && progress.total > 0;
+    const progressText = counted
+      ? t("web.dataExport.export.runningProgress", {
+          done: progress.done,
+          total: progress.total,
+        })
+      : t("web.dataExport.export.running");
+    const runningHint = pollError
+      ? t("web.dataExport.export.refreshError")
+      : scope.kind === "space"
+        ? t("web.dataExport.export.runningHint")
+        : t.rich("web.dataExport.export.runningStartedByYouHint", {
+            date: fmt.date(record.started_at, now),
+            time: fmt.time(record.started_at),
+            ltr: (chunks) => <LtrValue>{chunks}</LtrValue>,
+          });
+    return {
+      id: "export",
+      label,
+      value: (
+        <ExportProgressMeter
+          done={progress?.done}
+          total={progress?.total}
+          label={progressText}
+          meterLabel={t("web.dataExport.export.progressLabel")}
+        />
+      ),
+      hint: hintWithAlert(t, runningHint, error, conflict),
     };
   }
 
@@ -250,39 +297,6 @@ export function exportRow({
       value: <bdi>{conflict}</bdi>,
       hint: t("web.dataExport.export.conflictHint"),
       action: startAction,
-    };
-  }
-
-  if (record?.state === "running") {
-    const progress = record.progress;
-    const counted = progress !== null && progress.total > 0;
-    const progressText = counted
-      ? t("web.dataExport.export.runningProgress", {
-          done: progress.done,
-          total: progress.total,
-        })
-      : t("web.dataExport.export.running");
-    const runningHint = pollError
-      ? t("web.dataExport.export.refreshError")
-      : scope.kind === "space"
-        ? t("web.dataExport.export.runningHint")
-        : t("web.dataExport.export.runningStartedByYouHint", {
-            date: fmt.date(record.started_at, now),
-            time: fmt.time(record.started_at),
-          });
-    return {
-      id: "export",
-      label,
-      value: (
-        <ExportProgressMeter
-          done={progress?.done}
-          total={progress?.total}
-          label={progressText}
-          meterLabel={t("web.dataExport.export.progressLabel")}
-          compact={compact}
-        />
-      ),
-      hint: runningHint,
     };
   }
 
@@ -341,10 +355,14 @@ export function exportDialog({
 }): ExportDialogData {
   const title =
     scope.kind === "space"
-      ? t("web.dataExport.export.dialogTitleSpace", { name: scope.name })
+      ? t("web.dataExport.export.dialogTitleSpace", {
+          name: `\u2068${scope.name}\u2069`,
+        })
       : scope.kind === "personal"
         ? t("web.dataExport.export.dialogTitlePersonal")
-        : t("web.dataExport.export.dialogTitleOrg", { name: scope.name });
+        : t("web.dataExport.export.dialogTitleOrg", {
+            name: `\u2068${scope.name}\u2069`,
+          });
   const description =
     scope.kind === "space"
       ? t("web.dataExport.export.dialogDescriptionSpace")

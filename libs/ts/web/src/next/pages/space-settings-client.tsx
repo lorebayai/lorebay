@@ -737,7 +737,6 @@ export function SpaceSettingsClient({
     timeZone,
     readAt,
     editing: edit !== undefined,
-    compact: phone,
     lock: {
       inFlightRef,
       pending: pending?.kind === "export",
@@ -1648,7 +1647,6 @@ export function SpaceSettingsClient({
           archiveConfirmationRef.current.open = false;
           deleteConfirmationRef.current.open = false;
           idempotencyKeysRef.current.delete("rotate-join-code");
-          idempotencyKeysRef.current.delete("export");
           setConfirmation(undefined);
         }}
         receipt={receipt}

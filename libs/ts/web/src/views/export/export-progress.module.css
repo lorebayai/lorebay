@@ -18,12 +18,12 @@
   min-inline-size: 6rem;
 }
 
-.exportProgress[data-compact] {
+.exportRow[data-compact] .exportProgress {
   flex-direction: column;
   align-items: stretch;
 }
 
-.exportProgress[data-compact] .exportMeter {
+.exportRow[data-compact] .exportMeter {
   inline-size: min(var(--meter-compact-width), 100%);
 }
 

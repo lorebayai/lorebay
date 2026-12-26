@@ -43,17 +43,22 @@ type FreshResumeEntry = {
   readonly made: number;
 };
 
-function resumeActionFor(scope: ExportScope): FreshResumeEntry["action"] {
-  return scope.kind === "space" ? "startSpaceExport" : "startNamespaceExport";
+const maxTimeoutMs = 2_147_483_647;
+
+function resumeActionFor(
+  kind: ExportScope["kind"],
+): FreshResumeEntry["action"] {
+  return kind === "space" ? "startSpaceExport" : "startNamespaceExport";
 }
 
 function readFreshResume(
   resumeKey: string,
-  scope: ExportScope,
+  kind: ExportScope["kind"],
+  namespaceId: string,
+  spaceId: string | undefined,
   nowMs: number,
 ): FreshResumeEntry | null {
-  const expectedAction = resumeActionFor(scope);
-  const expectedSpace = scope.kind === "space" ? scope.spaceId : undefined;
+  const expectedAction = resumeActionFor(kind);
   return readResume(
     resumeKey,
     (raw, expectedKey): raw is FreshResumeEntry => {
@@ -62,8 +67,8 @@ function readFreshResume(
       return (
         parsed.action === expectedAction &&
         parsed.key === expectedKey &&
-        parsed.args?.namespace === scope.namespaceId &&
-        parsed.args.space === expectedSpace &&
+        parsed.args?.namespace === namespaceId &&
+        parsed.args.space === spaceId &&
         typeof parsed.personId === "string" &&
         typeof parsed.made === "number"
       );
@@ -80,7 +85,6 @@ export type UseExportOptions = {
   readonly timeZone: string;
   readonly readAt: number;
   readonly editing?: boolean;
-  readonly compact?: boolean;
   readonly lock?: {
     readonly inFlightRef: RefObject<boolean>;
     readonly onPendingChange: (pending: boolean) => void;
@@ -96,10 +100,6 @@ export type UseExportOptions = {
 };
 
 export type UseExportResult = {
-  readonly record: ExportRecord | null;
-  readonly ready: boolean;
-  readonly running: boolean;
-  readonly pending: boolean;
   readonly row: ExportRowData | undefined;
   readonly dialog:
     | (ExportDialogData & {
@@ -109,8 +109,6 @@ export type UseExportResult = {
         readonly onClose: () => void;
       })
     | undefined;
-  readonly openConfirmation: () => void;
-  readonly closeConfirmation: () => void;
 };
 
 export function useExport({
@@ -121,7 +119,6 @@ export function useExport({
   timeZone,
   readAt,
   editing = false,
-  compact = false,
   lock,
   confirmation,
 }: UseExportOptions): UseExportResult {
@@ -131,11 +128,16 @@ export function useExport({
   const [conflict, setConflict] = useState<string | undefined>();
   const [error, setError] = useState<string | undefined>();
   const [prevInitial, setPrevInitial] = useState(initial);
+  const [clearResumeToken, setClearResumeToken] = useState(0);
   if (initial !== prevInitial) {
+    const advancedToNew =
+      initial?.state === "running" ||
+      (initial?.state === "ready" && initial.id !== prevInitial?.id);
     setPrevInitial(initial);
     setRecord(initial);
     setConflict(undefined);
     setError(undefined);
+    if (advancedToNew) setClearResumeToken((count) => count + 1);
   }
   const [pollError, setPollError] = useState(false);
   const [pollTick, setPollTick] = useState(0);
@@ -179,8 +181,23 @@ export function useExport({
   const scopeNamespace = scope.namespaceId;
   const scopeSpace = scope.kind === "space" ? scope.spaceId : undefined;
   const scopeKind = scope.kind;
+  const ready = allowed && isExportReady(record, now);
   const runningExportId =
     allowed && record?.state === "running" ? record.id : undefined;
+  const readyExpiresAt =
+    allowed && ready && record?.state === "ready" ? record.expires_at : null;
+
+  function clearStoredResume(key?: string) {
+    const active = key ?? activeResumeRef.current?.key;
+    if (active) dropResume(active);
+    activeResumeRef.current = undefined;
+    idempotencyKeyRef.current = undefined;
+    stripResumeParam();
+  }
+
+  useEffect(() => {
+    if (clearResumeToken > 0) clearStoredResume();
+  }, [clearResumeToken]);
 
   useEffect(() => {
     if (!runningExportId) return;
@@ -230,6 +247,28 @@ export function useExport({
     pollError,
   ]);
 
+  useEffect(() => {
+    if (!readyExpiresAt) return;
+    const updateNow = () => {
+      setNow(Date.now());
+    };
+    const remaining = Date.parse(readyExpiresAt) - Date.now();
+    const timer = window.setTimeout(
+      updateNow,
+      Math.min(Math.max(remaining, 0), maxTimeoutMs),
+    );
+    const onVisible = () => {
+      if (document.visibilityState === "visible") updateNow();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", updateNow);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", updateNow);
+    };
+  }, [readyExpiresAt, now]);
+
   function signatureForScope() {
     return JSON.stringify(
       scopeSpace !== undefined
@@ -238,8 +277,13 @@ export function useExport({
     );
   }
 
-  function keyForStart(resume?: FreshResumeEntry): string {
+  function keyForStart(resume: FreshResumeEntry | undefined, fresh: boolean) {
     const signature = signatureForScope();
+    if (fresh) {
+      const key = newIdempotencyKey();
+      idempotencyKeyRef.current = { signature, key };
+      return key;
+    }
     if (resume) {
       idempotencyKeyRef.current = { signature, key: resume.key };
       return resume.key;
@@ -254,16 +298,18 @@ export function useExport({
 
   async function startExport(resumeArg?: FreshResumeEntry) {
     if (!allowed || inFlightRef.current) return;
-    let resume = resumeArg ?? activeResumeRef.current;
-    if (resume && Date.now() - resume.made >= resumeMaxAgeMs) {
-      dropResume(resume.key);
-      stripResumeParam();
-      activeResumeRef.current = undefined;
-      idempotencyKeyRef.current = undefined;
+    const isReplacement = !resumeArg && ready;
+    let resume = isReplacement
+      ? undefined
+      : (resumeArg ?? activeResumeRef.current);
+    if (isReplacement) {
+      clearStoredResume();
+    } else if (resume && Date.now() - resume.made >= resumeMaxAgeMs) {
+      clearStoredResume(resume.key);
       resume = undefined;
     }
     inFlightRef.current = true;
-    const key = keyForStart(resume);
+    const key = keyForStart(resume, isReplacement);
     setPending(true);
     setError(undefined);
     setConfirmError(undefined);
@@ -285,18 +331,20 @@ export function useExport({
       if (resume) {
         if (unanswered) {
           activeResumeRef.current = resume;
-          setError(
+          const detail =
             refusalText(t, result) ??
-              t("web.dataExport.export.unavailable", { brand: t("brand") }),
-          );
+            t("web.dataExport.export.unavailable", { brand: t("brand") });
+          if (resumeArg) {
+            setError(detail);
+            dismissConfirm();
+          } else {
+            setConfirmError(detail);
+          }
           return;
         }
-        activeResumeRef.current = undefined;
-        dropResume(resume.key);
-        stripResumeParam();
+        clearStoredResume(resume.key);
       } else if (!unanswered) {
-        dropResume(key);
-        stripResumeParam();
+        clearStoredResume(key);
       }
       if (result.ok || !unanswered) {
         idempotencyKeyRef.current = undefined;
@@ -311,7 +359,7 @@ export function useExport({
           result.personId
         ) {
           const entry: FreshResumeEntry = {
-            action: resumeActionFor(scope),
+            action: resumeActionFor(scopeKind),
             args:
               scopeSpace !== undefined
                 ? { namespace: scopeNamespace, space: scopeSpace }
@@ -341,16 +389,9 @@ export function useExport({
           );
           setNow(Date.now());
           if (own.ok) {
-            const unchangedReady =
-              record?.state === "ready" &&
-              own.value.state === "ready" &&
-              own.value.id === record.id;
             setRecord(own.value);
             setPollError(false);
-            if (
-              !unchangedReady &&
-              (own.value.state === "running" || own.value.state === "ready")
-            ) {
+            if (own.value.state === "running") {
               setConflict(undefined);
               setError(undefined);
               dismissConfirm();
@@ -373,7 +414,7 @@ export function useExport({
         const detail =
           refusalText(t, result) ??
           t("web.dataExport.export.unavailable", { brand: t("brand") });
-        if (resume) {
+        if (resumeArg) {
           setError(detail);
           dismissConfirm();
         } else {
@@ -407,18 +448,13 @@ export function useExport({
     pruneResumes(nowMs);
     const resumeKey = new URLSearchParams(window.location.search).get("resume");
     if (!resumeKey) return;
-    const scopeForResume: ExportScope =
-      scopeKind === "space" && scopeSpace !== undefined
-        ? {
-            kind: "space",
-            namespaceId: scopeNamespace,
-            spaceId: scopeSpace,
-            name: "",
-          }
-        : scopeKind === "personal"
-          ? { kind: "personal", namespaceId: scopeNamespace }
-          : { kind: "org", namespaceId: scopeNamespace, name: "" };
-    const entry = readFreshResume(resumeKey, scopeForResume, nowMs);
+    const entry = readFreshResume(
+      resumeKey,
+      scopeKind,
+      scopeNamespace,
+      scopeSpace,
+      nowMs,
+    );
     if (!entry || !allowed) {
       dropResume(resumeKey);
       stripResumeParam();
@@ -428,8 +464,6 @@ export function useExport({
     void startExportRef.current(entry);
   }, [allowed, scopeKind, scopeNamespace, scopeSpace]);
 
-  const ready = allowed && isExportReady(record, now);
-  const running = allowed && record?.state === "running";
   const fmt = formats(locale, timeZone);
 
   const row = allowed
@@ -448,7 +482,6 @@ export function useExport({
             ? exportDownloadHref(webBase, record.id, scope)
             : undefined,
         editing,
-        compact,
       })
     : undefined;
 
@@ -465,14 +498,5 @@ export function useExport({
         }
       : undefined;
 
-  return {
-    record,
-    ready,
-    running,
-    pending,
-    row,
-    dialog,
-    openConfirmation: openConfirm,
-    closeConfirmation: closeConfirm,
-  };
+  return { row, dialog };
 }

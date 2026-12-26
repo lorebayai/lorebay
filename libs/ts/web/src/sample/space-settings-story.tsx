@@ -18,7 +18,11 @@ import {
   exportDialog,
   exportRow as buildExportRow,
 } from "../views/export/export-row";
-import type { ExportRecord } from "../api/exports";
+import {
+  sampleExportNow,
+  sampleExportRecord,
+  sampleOrgExportStarter,
+} from "./export-story";
 import { formats } from "@lorebay/ui/format";
 import { SampleAppFrame } from "./frame-search";
 import { entryCount } from "../views/spaces/knowledge/library/model";
@@ -623,11 +627,6 @@ function SpaceSettingsScenario({
       </Button>
     );
   }
-  const exportOwnerId =
-    world.people.find(({ name }) => name === world.me.name)?.id ??
-    world.me.personal;
-  const exportStarter =
-    world.people.find(({ id }) => id === "elena")?.name ?? world.me.name;
   const editing = edit !== undefined;
   const exportScope = {
     kind: "space" as const,
@@ -635,55 +634,22 @@ function SpaceSettingsScenario({
     spaceId: space.slug,
     name: space.name,
   };
-  const exportNow = Date.parse("2026-12-01T14:15:00Z");
-  const exportRecord: ExportRecord | null =
-    exportState === "running"
-      ? {
-          id: "00000000-0000-7000-8000-000000000001",
-          scope: "space",
-          namespace: world.org.slug,
-          space: space.slug,
-          name: space.name,
-          state: "running",
-          progress: { done: 12, total: 40 },
-          started_by: exportOwnerId,
-          started_at: "2026-12-01T14:10:00Z",
-          ready_at: null,
-          expires_at: null,
-          size: null,
-        }
-      : exportState === "ready"
-        ? {
-            id: "00000000-0000-7000-8000-000000000002",
-            scope: "space",
-            namespace: world.org.slug,
-            space: space.slug,
-            name: space.name,
-            state: "ready",
-            progress: { done: 40, total: 40 },
-            started_by: exportOwnerId,
-            started_at: "2026-12-01T14:00:00Z",
-            ready_at: "2026-12-01T14:10:00Z",
-            expires_at: "2026-12-03T14:15:00Z",
-            size: Math.round(14.2 * 1024 * 1024),
-          }
-        : null;
+  const exportRecord = sampleExportRecord(exportState, exportScope, space.slug);
   const exportRow: SpaceSetting = buildExportRow({
     t: englishTranslator,
     fmt: formats("en", "UTC"),
     scope: exportScope,
     record: exportRecord,
-    now: exportNow,
+    now: sampleExportNow,
     conflict:
       exportState === "other"
-        ? `An export of ${space.name} is already running, started by ${exportStarter} at 10:42 AM.`
+        ? `An export of ${space.name} is already running, started by ${sampleOrgExportStarter} at 10:42 AM.`
         : undefined,
     onStart: () => {
       setConfirmation("export");
     },
     downloadHref: exportState === "ready" ? "#export-download" : undefined,
     editing,
-    compact: phone,
   });
 
   const sections: readonly {
