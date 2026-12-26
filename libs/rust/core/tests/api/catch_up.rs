@@ -3556,20 +3556,7 @@ async fn feed_goal_readings_fold_by_check_beside_agent_changes_and_ignore_unchan
 
 async fn feed_readings(f: &Fixture) -> Goal {
     let mut terms = super::goals::input();
-    terms.checks.push(NewGoalCheck {
-        kind: Some(GoalCheckKind::Target),
-        wording: None,
-        evidence_needed: None,
-        decider: None,
-        target: Some(NewGoalTarget {
-            name: "Latency".into(),
-            unit: "ms".into(),
-            direction: GoalDirection::AtMost,
-            baseline: 200.0,
-            baseline_unit: None,
-            target: 120.0,
-        }),
-    });
+    terms.checks.push(feed_target_check());
     let goal = feed_goal(f, terms).await;
     for _ in 0..2 {
         feed_finding(f, &goal.key, "C-1", GoalVerdict::Pass).await;
@@ -3958,4 +3945,68 @@ async fn feed_confirm_claim(f: &Fixture, key: &str) -> LibraryState {
         .await
         .unwrap();
     state
+}
+
+#[tokio::test]
+async fn feed_goal_confirmed_readings_keep_evidence_and_one_date() {
+    let scenario = async |f: &Fixture| {
+        f.space().await;
+        let mut terms = super::goals::input();
+        terms.checks = vec![feed_target_check()];
+        let goal = feed_goal(f, terms).await;
+        let input = NewFinding {
+            wording_version: Some(1),
+            evidence: Some("https://ci.example.com/latency".into()),
+            reading: Some(NewGoalReading {
+                value: Some(95.0),
+                unit: Some("ms".into()),
+            }),
+            ..Default::default()
+        };
+        f.state
+            .run_write(async |w| {
+                add_finding(w, &f.agent, feed_goal_at(&goal.key), "C-1", input).await
+            })
+            .await
+            .unwrap();
+        let state = feed_confirm_claim(f, &goal.key).await;
+        index_goal_events(f, "finding.added", 2).await;
+        let page = read_feed(f, &state, goal_filter(&goal.key)).await;
+        let reading = page.items[0]
+            .lines
+            .iter()
+            .find(|line| line.counts.contains_key("check_reading"))
+            .unwrap();
+        assert_eq!(reading.counts["check_reading"], 2);
+        assert!(
+            reading.text.contains("2 readings · latest 95 ms"),
+            "{reading:?}"
+        );
+        assert!(reading.text.contains("research's evidence"), "{reading:?}");
+        let day = DateTime::parse_from_rfc3339(&reading.at)
+            .unwrap()
+            .with_timezone(&Utc)
+            .format("%b %-d")
+            .to_string();
+        assert_eq!(reading.text.matches(&day).count(), 1, "{reading:?}");
+    };
+    with_postgres(scenario).await;
+    with_sqlite(async |f, _| scenario(f).await).await;
+}
+
+fn feed_target_check() -> NewGoalCheck {
+    NewGoalCheck {
+        kind: Some(GoalCheckKind::Target),
+        wording: None,
+        evidence_needed: None,
+        decider: None,
+        target: Some(NewGoalTarget {
+            name: "Latency".into(),
+            unit: "ms".into(),
+            direction: GoalDirection::AtMost,
+            baseline: 200.0,
+            baseline_unit: None,
+            target: 120.0,
+        }),
+    }
 }

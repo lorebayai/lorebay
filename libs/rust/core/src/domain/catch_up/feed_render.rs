@@ -1867,15 +1867,21 @@ fn fold_readings(lines: Vec<FeedLine>) -> Vec<FeedLine> {
                 .ok()
                 .map(format_month_day)
                 .unwrap_or_default();
-            let reading = reading
-                .strip_suffix(&format!(" · {day}"))
-                .unwrap_or(reading);
+            let reading = reading.strip_suffix(&format!(" · {day}")).map_or_else(
+                || {
+                    reading.rsplit_once(&format!(" · {day} · ")).map_or_else(
+                        || reading.to_owned(),
+                        |(before, evidence)| format!("{before} · {evidence}"),
+                    )
+                },
+                str::to_owned,
+            );
             let text = message!(
                 messages,
                 "core-feed-readings",
                 check = MessageValue::Text(key),
                 count = MessageValue::Count(lines.len() as i64),
-                reading = MessageValue::Text(reading.into()),
+                reading = MessageValue::Text(reading),
                 day = MessageValue::Text(day)
             )
             .english();
