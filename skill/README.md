@@ -49,9 +49,9 @@ Codex's own settings decide what else works:
 
 Verify with `claude plugin details lorebay@lorebay` or `codex plugin list`. Codex updates `main`
 at start; Claude Code needs auto-update under `/plugin`. Plugins with this check ask once when
-the server is newer; older pins never ask, so confirm a one-time remove and reinstall at the
-server's ref (Claude Code < 2.1.324: `Remote branch ... not found`, update it). Manual update:
-`claude plugin marketplace update lorebay && claude plugin update lorebay@lorebay`; `codex plugin marketplace upgrade lorebay`.
+newer. Older pins never ask: ask your agent for the server's ref and, after a yes, to move the
+marketplace in place without removing it (Claude Code < 2.1.324: `Remote branch ... not found`).
+Manual: `claude plugin marketplace update lorebay && claude plugin update lorebay@lorebay`; `codex plugin marketplace upgrade lorebay`.
 
 Sign in and confirm the tool connection in the browser. Ask the agent to make a space, or
 give it the `lorebay space join-prompt <space> --prompt-only` output for `join_space`

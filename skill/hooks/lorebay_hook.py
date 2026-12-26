@@ -4638,26 +4638,51 @@ def _installed_ref(harness: str) -> str | None:
     return raw_ref if isinstance(raw_ref, str) else None
 
 
+def _claude_source_matches_ref(source: Any, expected_ref: str) -> bool:
+    if not isinstance(source, dict):
+        return False
+    kind = source.get("source")
+    if kind == "git":
+        if source.get("url") not in PLUGIN_REPO_URLS:
+            return False
+    elif kind == "github":
+        if source.get("repo") != PLUGIN_GITHUB_SLUG:
+            return False
+    else:
+        return False
+    raw_ref = source.get("ref")
+    if raw_ref is None:
+        return expected_ref == "main"
+    return isinstance(raw_ref, str) and raw_ref == expected_ref
+
+
 def _claim_plugin_offer(offer_path: Path, server_version: str) -> bool:
     own_key = _plugin_version_key(_own_plugin_version())
     server_key = _plugin_version_key(server_version)
     if own_key is None or server_key is None or server_key <= own_key:
         return False
-    claimed: list[bool] = []
-
-    def mutate(doc: dict[str, Any]) -> dict[str, Any]:
-        claimed.clear()
-        offered_key = _plugin_version_key(doc.get("offered"))
-        if offered_key is not None and own_key < offered_key:
-            return doc
-        claimed.append(True)
-        return {"offered": server_version}
-
     try:
-        update_json_file(offer_path, mutate)
+        offer_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        lock_path = offer_path.with_suffix(".lock")
+        fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            doc, _mode, exists = _read_strict_json_object(offer_path)
+            if exists and doc is None:
+                return False
+            if isinstance(doc, dict):
+                offered_key = _plugin_version_key(doc.get("offered"))
+                if offered_key is not None and own_key < offered_key:
+                    return False
+            _replace_json_file(offer_path, {"offered": server_version})
+            return True
+        finally:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            finally:
+                os.close(fd)
     except (OSError, ValueError):
         return False
-    return bool(claimed)
 
 
 def _update_plugin_command(harness: str, installed_ref: str, server_ref: str) -> str:
@@ -4792,10 +4817,11 @@ def _sigterm_as_cancel():
         signal.signal(signal.SIGTERM, prev)
 
 
-def _save_marketplace_backup(backup_path: Path, saved: dict[str, Any]) -> bool:
+def _save_marketplace_backup(backup_path: Path, saved: dict[str, Any], target_ref: str) -> bool:
     try:
         backup_path.parent.mkdir(parents=True, exist_ok=True)
-        _write_atomic_bytes(backup_path, (json.dumps({"lorebay": saved}, indent=2) + "\n").encode("utf-8"), 0o600)
+        payload = {"lorebay": saved, "target_ref": target_ref}
+        _write_atomic_bytes(backup_path, (json.dumps(payload, indent=2) + "\n").encode("utf-8"), 0o600)
         return True
     except OSError:
         return False
@@ -4808,7 +4834,7 @@ def _clear_marketplace_backup(backup_path: Path) -> None:
         return
 
 
-def _restore_claude_marketplace(settings_path: Path, saved: dict[str, Any]) -> bool:
+def _restore_claude_marketplace(settings_path: Path, saved: dict[str, Any], target_ref: str | None) -> bool:
     data, mode, _ = _read_strict_json_object(settings_path)
     if data is None:
         return False
@@ -4819,18 +4845,37 @@ def _restore_claude_marketplace(settings_path: Path, saved: dict[str, Any]) -> b
         marketplaces = dict(raw_marketplaces)
     else:
         return False
-    if "lorebay" in marketplaces:
+    extra_keys = {k: v for k, v in saved.items() if k != "source"}
+    if "lorebay" not in marketplaces:
+        marketplaces["lorebay"] = saved
+        updated = {**data, "extraKnownMarketplaces": marketplaces}
+        try:
+            settings_path.parent.mkdir(parents=True, exist_ok=True)
+            _write_atomic_bytes(settings_path, (json.dumps(updated, indent=2) + "\n").encode("utf-8"), mode)
+        except OSError:
+            return False
+        check, _, _ = _read_strict_json_object(settings_path)
+        check_mp = check.get("extraKnownMarketplaces") if isinstance(check, dict) else None
+        return isinstance(check_mp, dict) and check_mp.get("lorebay") == saved
+
+    current_entry = marketplaces.get("lorebay")
+    if not isinstance(current_entry, dict):
+        return False
+    missing_keys = {k: v for k, v in extra_keys.items() if k not in current_entry}
+    if not missing_keys:
         return True
-    marketplaces["lorebay"] = saved
-    updated = {**data, "extraKnownMarketplaces": marketplaces}
+    if target_ref is None or not _claude_source_matches_ref(current_entry.get("source"), target_ref):
+        return False
+    merged_entry = {**current_entry, **missing_keys}
+    updated = {**data, "extraKnownMarketplaces": {**marketplaces, "lorebay": merged_entry}}
     try:
-        settings_path.parent.mkdir(parents=True, exist_ok=True)
         _write_atomic_bytes(settings_path, (json.dumps(updated, indent=2) + "\n").encode("utf-8"), mode)
     except OSError:
         return False
     check, _, _ = _read_strict_json_object(settings_path)
     check_mp = check.get("extraKnownMarketplaces") if isinstance(check, dict) else None
-    return isinstance(check_mp, dict) and "lorebay" in check_mp
+    check_entry = check_mp.get("lorebay") if isinstance(check_mp, dict) else None
+    return isinstance(check_entry, dict) and all(k in check_entry and check_entry[k] == v for k, v in missing_keys.items())
 
 
 def _recover_marketplace_backup(settings_path: Path, backup_path: Path) -> bool:
@@ -4838,9 +4883,10 @@ def _recover_marketplace_backup(settings_path: Path, backup_path: Path) -> bool:
     if not exists:
         return True
     saved = backup_data.get("lorebay") if isinstance(backup_data, dict) else None
-    if not isinstance(saved, dict):
+    target_ref = backup_data.get("target_ref") if isinstance(backup_data, dict) else None
+    if not isinstance(saved, dict) or (target_ref is not None and not isinstance(target_ref, str)):
         return False
-    if not _restore_claude_marketplace(settings_path, saved):
+    if not _restore_claude_marketplace(settings_path, saved, target_ref):
         return False
     _clear_marketplace_backup(backup_path)
     return True
@@ -4896,7 +4942,10 @@ def _update_claude_plugin(claude_bin: str, old_ref: str, new_ref: str) -> int:
     raw_saved = marketplaces.get("lorebay") if isinstance(marketplaces, dict) else None
     saved = copy.deepcopy(raw_saved) if isinstance(raw_saved, dict) else None
     if exists and saved is not None:
-        if not _save_marketplace_backup(backup_path, saved):
+        if not _claude_source_matches_ref(saved.get("source"), old_ref):
+            print(PLUGIN_CHANGED_LINE, flush=True)
+            return 1
+        if not _save_marketplace_backup(backup_path, saved, new_ref):
             print(PLUGIN_NOT_UPDATED_LINE, flush=True)
             return 1
         next_marketplaces = {k: v for k, v in marketplaces.items() if k != "lorebay"}
@@ -4912,16 +4961,16 @@ def _update_claude_plugin(claude_bin: str, old_ref: str, new_ref: str) -> int:
         with _sigterm_as_cancel():
             add_ok = _run_plugin_cli([claude_bin, "plugin", "marketplace", "add", f"{PLUGIN_REPO}.git#{new_ref}"])
     except BaseException as exc:
-        restored = True if saved is None else _restore_claude_marketplace(settings_path, saved)
+        restored = True if saved is None else _restore_claude_marketplace(settings_path, saved, new_ref)
         if saved is not None and restored:
             _clear_marketplace_backup(backup_path)
-        if isinstance(exc, _UpdateCancelled):
+        if isinstance(exc, (_UpdateCancelled, KeyboardInterrupt)):
             print(PLUGIN_NOT_UPDATED_LINE if restored else _recovery_failed_line(backup_path), flush=True)
             return 1
         raise
 
     if not add_ok:
-        restored = True if saved is None else _restore_claude_marketplace(settings_path, saved)
+        restored = True if saved is None else _restore_claude_marketplace(settings_path, saved, new_ref)
         if saved is not None and restored:
             _clear_marketplace_backup(backup_path)
         print(PLUGIN_NOT_UPDATED_LINE if restored else _recovery_failed_line(backup_path), flush=True)
@@ -5045,12 +5094,6 @@ def _locate_codex_lorebay_table(lines: list[str]) -> tuple[int, int, list[int]] 
     ref_lines = [idx for idx in range(header_idx + 1, end_idx) if _split_toml_ref_line(lines[idx]) is not None]
     if len(ref_lines) > 1:
         return None
-    # Reject bare/quoted ref assignments we couldn't split cleanly (e.g. multiline strings).
-    for idx in range(header_idx + 1, end_idx):
-        tok = _read_toml_key_token(lines[idx].rstrip("\r\n"), 0)
-        if tok is not None and tok[0] == "ref" and lines[idx][tok[1] :].lstrip(" \t").startswith("="):
-            if idx not in ref_lines:
-                return None
     return header_idx, end_idx, ref_lines
 
 
@@ -5069,6 +5112,8 @@ def _replace_codex_marketplace_ref(original_text: str, new_ref: str) -> str | No
     if found is None:
         return None
     header_idx, _end_idx, ref_lines = found
+    if "ref" in lorebay and not ref_lines:
+        return None
     if ref_lines:
         ref_idx = ref_lines[0]
         parts = _split_toml_ref_line(lines[ref_idx])
@@ -5148,10 +5193,11 @@ def _rollback_codex_config(
         return False
     if reverted == current_text:
         return True
+    reverted_bytes = reverted.encode("utf-8")
     try:
-        _write_atomic_bytes(config_path, reverted.encode("utf-8"), current_mode)
-        return config_path.read_text(encoding="utf-8") == reverted
-    except (OSError, UnicodeDecodeError):
+        _write_atomic_bytes(config_path, reverted_bytes, current_mode)
+        return config_path.read_bytes() == reverted_bytes
+    except OSError:
         return False
 
 
@@ -5186,7 +5232,7 @@ def _update_codex_plugin(codex_bin: str, old_ref: str, new_ref: str) -> int:
             ok = _run_plugin_cli([codex_bin, "plugin", "marketplace", "upgrade", "lorebay"])
     except BaseException as exc:
         rolled_back = _rollback_codex_config(config_path, written_bytes, original_bytes, new_ref, old_ref, had_ref)
-        if isinstance(exc, _UpdateCancelled):
+        if isinstance(exc, (_UpdateCancelled, KeyboardInterrupt)):
             print(PLUGIN_NOT_UPDATED_LINE if rolled_back else _recovery_failed_line(config_path), flush=True)
             return 1
         raise
@@ -5202,6 +5248,12 @@ def handle_update_plugin(harness: str, expected_old_ref: str, new_ref: str) -> i
     if harness not in {"claude", "codex"}:
         print(PLUGIN_NOT_UPDATED_LINE, flush=True)
         return 1
+    if harness == "claude":
+        settings_path = (claude_config_dir() / "settings.json").resolve()
+        backup_path = settings_path.parent / PLUGIN_BACKUP_NAME
+        if backup_path.exists() and not _recover_marketplace_backup(settings_path, backup_path):
+            print(_recovery_failed_line(backup_path), flush=True)
+            return 1
     old_ref = _installed_ref(harness)
     if old_ref is None or not _valid_plugin_ref(old_ref) or not _valid_plugin_ref(expected_old_ref) or not _valid_plugin_ref(new_ref):
         print(PLUGIN_NOT_UPDATED_LINE, flush=True)
