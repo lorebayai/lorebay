@@ -1,18 +1,18 @@
 use chrono::{DateTime, Duration, Timelike, Utc};
 use lorebay_core::{
     ActorChannel, Caller, CancelTaskInput, Event, KnowledgeChanges, KnowledgeTarget, LibraryState,
-    NewCheckpoint, NewKnowledgeEntry, NotMeRead, PageArgument, PageOptions, PersonRequest,
-    PersonRequestContent, PersonRequestError, PersonRequestSource, PersonRequestStatus,
-    PersonRequestTarget, RequestAnswer, RequestApproval, RequestDecline, SpaceRole, TaskCancelCode,
-    TaskCancelReason, TaskOutlineContent, TaskOutlineInput, TaskTarget, TaskTitle,
-    VersionedKnowledgeTarget, WaitingRequestFilters, add_checkpoint, answer_request,
-    approval_words, approve_person_request, approve_request, archive_space, cancel_task,
-    change_quiet_flags, count_waiting_requests, create_knowledge_entry, decline_request,
-    delete_knowledge_entry, delete_task, list_agent_waiting_requests, list_arrivals,
-    list_waiting_requests, not_me_request, read_knowledge_entry, read_not_me_states,
-    read_person_request, read_submitted_person_requests, read_task_by_id, read_task_outline,
-    record_request_pickup, reject_person_request, rule_knowledge, submit_person_request,
-    submit_person_requests, withdraw_person_request,
+    NewCheckpoint, NewKnowledgeEntry, NotMeRead, OfferTask, PageArgument, PageOptions,
+    PersonRequest, PersonRequestContent, PersonRequestError, PersonRequestSource,
+    PersonRequestStatus, PersonRequestTarget, RequestAnswer, RequestApproval, RequestDecline,
+    SpaceRole, TaskCancelCode, TaskCancelReason, TaskOutlineContent, TaskOutlineInput, TaskState,
+    TaskTarget, TaskTitle, VersionedKnowledgeTarget, WaitingRequestFilters, add_checkpoint,
+    answer_request, approval_words, approve_person_request, approve_request, archive_space,
+    cancel_task, change_quiet_flags, claim_task, count_waiting_requests, create_knowledge_entry,
+    decline_request, delete_knowledge_entry, delete_task, list_agent_waiting_requests,
+    list_arrivals, list_waiting_requests, not_me_request, offer_task, read_knowledge_entry,
+    read_not_me_states, read_person_request, read_submitted_person_requests, read_task_by_id,
+    read_task_outline, record_request_pickup, reject_person_request, rule_knowledge,
+    submit_person_request, submit_person_requests, withdraw_person_request,
 };
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -296,17 +296,78 @@ async fn blocks_again(fixture: &Fixture) {
 async fn agent_write_settles_due_not_me_as_holder_at_deadline() {
     with_sqlite(async |fixture, _| task_moves_first(fixture, TaskWriter::Agent).await).await;
     with_postgres(async |fixture| task_moves_first(fixture, TaskWriter::Agent).await).await;
+    with_sqlite(async |fixture, _| {
+        planned_claim_waits_from_claim(fixture, TaskWriter::Agent).await
+    })
+    .await;
+    with_postgres(async |fixture| planned_claim_waits_from_claim(fixture, TaskWriter::Agent).await)
+        .await;
 }
 
 #[tokio::test]
 async fn task_job_settles_due_not_me_as_holder_at_deadline() {
     with_sqlite(async |fixture, _| task_moves_first(fixture, TaskWriter::Job).await).await;
     with_postgres(async |fixture| task_moves_first(fixture, TaskWriter::Job).await).await;
+    with_sqlite(async |fixture, _| planned_claim_waits_from_claim(fixture, TaskWriter::Job).await)
+        .await;
+    with_postgres(async |fixture| planned_claim_waits_from_claim(fixture, TaskWriter::Job).await)
+        .await;
 }
 
+#[derive(Clone, Copy)]
 enum TaskWriter {
     Agent,
     Job,
+}
+
+async fn planned_claim_waits_from_claim(fixture: &Fixture, writer: TaskWriter) {
+    let relayed = relayed_answer(fixture, true).await;
+    let asked = read(&relayed.state, &relayed.web, &relayed.id).await;
+    let task_id = asked["task"]["task_id"].as_str().unwrap();
+    hold(&relayed).await;
+    let sam = member(fixture, "sam", SpaceRole::Contributor).await;
+    let offer = OfferTask::builder()
+        .task_id(lorebay_types::Secret::from(task_id.to_owned()))
+        .to(sam.person_id.clone())
+        .note(None)
+        .build();
+    relayed
+        .state
+        .run_write(async |w| offer_task(w, &fixture.agent, SPACE, offer).await)
+        .await
+        .unwrap();
+    let deadline = questions::backdate(fixture, &relayed.id).await.unwrap();
+    if matches!(writer, TaskWriter::Job) {
+        relayed
+            .state
+            .run_write(async |write| change_quiet_flags(write, None).await)
+            .await
+            .unwrap();
+        let planned = read_task_by_id(&fixture.state, &fixture.agent, task_id, None)
+            .await
+            .unwrap()
+            .task;
+        assert_eq!(planned.state, TaskState::Planned);
+    }
+    let claimed = relayed
+        .state
+        .run_write(async |w| {
+            let target = TaskTarget {
+                path_space: None,
+                task_id,
+            };
+            claim_task(w, &fixture.agent, target).await
+        })
+        .await
+        .unwrap();
+    assert_eq!(claimed.task.state, TaskState::Waiting);
+    assert!(
+        claimed.task.state_changed_at > deadline.timestamp_millis(),
+        "expected wait to date from claim, not deadline {}",
+        deadline.timestamp_millis()
+    );
+    let voided = events(fixture, "request.decision_voided", 1).await;
+    assert_eq!(voided[0].occurred_at, deadline);
 }
 
 async fn task_moves_first(fixture: &Fixture, writer: TaskWriter) {
