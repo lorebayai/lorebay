@@ -892,12 +892,11 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
         tenant: Uuid,
         person: Uuid,
         spaces: Vec<Uuid>,
-    ) -> Result<Vec<(Uuid, String)>, DbErr> {
-        Entity::find()
+    ) -> Result<Option<Vec<(Uuid, String)>>, DbErr> {
+        let memberships = Entity::find()
             .select_only()
-            .columns([Column::SpaceId, Column::Role])
+            .columns([Column::TenantId, Column::SpaceId, Column::Role])
             .join(JoinType::InnerJoin, Relation::Space.def())
-            .join(JoinType::InnerJoin, space::Relation::SpaceTenant.def())
             .join(JoinType::InnerJoin, Relation::SpacePerson.def())
             .filter(Column::TenantId.eq(tenant))
             .filter(Column::AccountId.eq(person))
@@ -905,12 +904,31 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
             .filter(Column::AgentId.is_null())
             .filter(Column::State.eq("active"))
             .filter(space_person::Column::RemovedAt.is_null())
+            .filter(addressable_space((Entity, Column::SpaceId)))
+            .into_query();
+        let roles = Alias::new("roles");
+        let mut query = space_tenant::Entity::find_by_id(tenant)
             .filter(space_tenant::Column::DeletedAt.is_null())
             .filter(scope_has_tombstone(ScopeKind::Tenant, Expr::val(tenant)).not())
-            .filter(addressable_space((Entity, Column::SpaceId)))
-            .into_tuple()
+            .select_only()
+            .column_as(Expr::col((roles.clone(), Column::SpaceId)), Column::SpaceId)
+            .column_as(Expr::col((roles.clone(), Column::Role)), Column::Role);
+        QuerySelect::query(&mut query).join_subquery(
+            JoinType::LeftJoin,
+            memberships,
+            roles.clone(),
+            Expr::col((roles, Column::TenantId))
+                .equals((space_tenant::Entity, space_tenant::Column::Id)),
+        );
+        let rows = query
+            .into_tuple::<(Option<Uuid>, Option<String>)>()
             .all(self.connection)
-            .await
+            .await?;
+        Ok((!rows.is_empty()).then(|| {
+            rows.into_iter()
+                .filter_map(|(id, role)| id.zip(role))
+                .collect()
+        }))
     }
 
     pub async fn agent_membership_page(

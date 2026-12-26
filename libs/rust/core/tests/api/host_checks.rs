@@ -2,15 +2,16 @@ use std::collections::HashMap;
 
 use anyhow::Result;
 use lorebay_core::{
-    Caller, NewSpace, PersonDetails, SpaceAccessError, SpaceAdders, SpaceChanges, SpaceHoldScope,
-    SpaceRole, TenantKind, add_person, add_space_member, archive_space, change_space,
-    check_may_add_to_space, create_space_as_owner, read_roles_in_spaces,
+    Caller, NewSpace, NewTenant, PersonDetails, SpaceAccessError, SpaceAdders, SpaceChanges,
+    SpaceHoldScope, SpaceRole, TenantDetails, TenantError, TenantKind, add_person,
+    add_space_member, archive_space, change_space, check_may_add_to_space, create_space_as_owner,
+    create_tenant, delete_tenant, read_roles_in_spaces,
 };
 use lorebay_database::begin_read;
 use uuid::Uuid;
 
 use super::helpers::{
-    Fixture, OTHER_TENANT_ID, SPACE, spawn_tenant, uid, with_postgres, with_sqlite,
+    Fixture, Gates, OTHER_TENANT_ID, SPACE, spawn_tenant, uid, with_postgres, with_sqlite,
 };
 use super::space_hold::hold_for_review;
 
@@ -84,6 +85,62 @@ async fn host_checks_hide_local_space_from_foreign_person() {
 }
 
 #[tokio::test]
+async fn host_checks_refuse_invitation_to_personal_space() {
+    on_each_database(async |f| {
+        let personal = Caller {
+            tenant_id: OTHER_TENANT_ID.to_owned(),
+            person_id: Uuid::now_v7().to_string(),
+            tenant_kind: TenantKind::Personal,
+            org_role: None,
+            ..f.person.clone()
+        };
+        let details =
+            TenantDetails::new("Personal".into(), "personal-owner".to_owned().try_into()?)?;
+        let input = NewTenant::builder()
+            .id(personal.tenant_id.clone())
+            .kind(TenantKind::Personal)
+            .details(details)
+            .creator_account_id(None)
+            .creator_person_id(Some(personal.person_id.clone()))
+            .build();
+        let state = f.state_with(Gates {
+            personal_spaces: true,
+            ..Gates::default()
+        });
+        state
+            .run_write(async |write| create_tenant(write, None, input).await)
+            .await?;
+        let details = PersonDetails::new("alice".into(), "Alice".into())?;
+        state
+            .run_write(async |write| {
+                add_person(
+                    write,
+                    &personal.tenant_id,
+                    TenantKind::Personal,
+                    &personal.person_id,
+                    details,
+                )
+                .await
+            })
+            .await?;
+        let space =
+            create_space_as_owner(&state, &personal, NewSpace::new("Notes".into(), None)?).await?;
+
+        let tx = f.runtime.begin_write().await?;
+        let target = (uid(&personal.person_id), uid(&space.id));
+        let result =
+            check_may_add_to_space(&state, &tx, uid(&personal.tenant_id), target, SpaceRole::Viewer)
+                .await;
+        assert!(matches!(
+            result,
+            Err(SpaceAccessError::Tenant(TenantError::PersonalNamespace { name })) if name == "Personal"
+        ));
+        Ok(())
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn host_checks_read_roles_in_requested_spaces() {
     on_each_database(async |f| {
         let first = create_space(f, &f.person, "Team").await?;
@@ -117,6 +174,39 @@ async fn host_checks_hide_roles_in_another_organization() {
     .await;
 }
 
+#[tokio::test]
+async fn host_checks_refuse_roles_in_a_deleted_tenant() {
+    on_each_database(async |f| {
+        let space = create_space(f, &f.person, "Team").await?;
+        f.state
+            .run_write(async |write| {
+                delete_tenant(
+                    write,
+                    None,
+                    &f.person.tenant_id,
+                    TenantKind::Org,
+                    &f.registry,
+                )
+                .await
+            })
+            .await?;
+
+        let tx = begin_read(&f.database).await?;
+        let (tenant, person) = (uid(&f.person.tenant_id), uid(&f.person.person_id));
+        let roles = read_roles_in_spaces(&tx, tenant, person, &[space]).await;
+        assert!(matches!(
+            roles,
+            Err(SpaceAccessError::Tenant(TenantError::NotFound))
+        ));
+        Ok(())
+    })
+    .await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "the database fixtures accept infallible test callbacks"
+)]
 async fn on_each_database(scenario: impl AsyncFn(&Fixture) -> Result<()>) {
     with_postgres(async |f| scenario(f).await.unwrap()).await;
     with_sqlite(async |f, _| scenario(f).await.unwrap()).await;

@@ -15,8 +15,8 @@ use crate::{
 /// commit. Call in a write transaction before child locks. The Host authorizes the caller and
 /// checks entitlements. Use a membership write operation to change the row, since upgrading its
 /// shared lock can deadlock.
-/// A missing tenant, person, space or membership returns `NotFound`. Lock failures are database
-/// errors, wrapped in `Tenant` when the tenant lock fails.
+/// Missing or inaccessible records return `NotFound`. Personal spaces refuse invitations.
+/// Lock failures return `Database`.
 pub async fn check_may_add_to_space(
     state: &LibraryState,
     tx: &DatabaseTransaction,
@@ -27,9 +27,10 @@ pub async fn check_may_add_to_space(
     let tenant_id = tenant.to_string();
     let person = person.to_string();
     // Setup link issuance also takes this tenant lock, before any member lock.
-    lock_tenant_for_person_change(tx, &tenant_id)
+    let locked_tenant = lock_tenant_for_person_change(tx, &tenant_id)
         .await
         .map_err(|error| match error {
+            TenantError::Database(error) => SpaceAccessError::Database(error),
             TenantError::NotFound => SpaceAccessError::NotFound,
             error => error.into(),
         })?;
@@ -59,11 +60,18 @@ pub async fn check_may_add_to_space(
     if let Some(hold) = space_hold_at(tx, &space).await? {
         return Err(hold.refusal(&state.settings().catalogs));
     }
+    // Core gives only organization spaces a visibility setting.
+    if space.visibility.is_none() {
+        return Err(TenantError::PersonalNamespace {
+            name: locked_tenant.name,
+        }
+        .into());
+    }
     check_space_member_add_role(parse_role(&held.role)?, stored_adders(&space.adders)?, role)
 }
 
 /// Reads active roles in the requested spaces of this live tenant, including archived spaces.
-/// Deleted spaces, inaccessible tenants, and spaces without a membership are absent.
+/// A missing or erased tenant returns `Tenant(NotFound)` unless the input is empty.
 pub async fn read_roles_in_spaces(
     tx: &DatabaseTransaction,
     tenant: Uuid,
@@ -81,6 +89,7 @@ pub async fn read_roles_in_spaces(
         .build()
         .active_roles_in_spaces(tenant, person, spaces)
         .await?
+        .ok_or(TenantError::NotFound)?
         .into_iter()
         .map(|(space, role)| Ok((space, parse_role(&role)?)))
         .collect()
