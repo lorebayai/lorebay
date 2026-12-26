@@ -11,7 +11,7 @@ use uuid::Uuid;
 use super::moments::{ACTOR_PERSON_ID, BLOCKING, KIND, REQUEST_RECORD, SPACE_ID, TENANT_ID};
 use super::{
     Action, Category, EmailPace, EmailRule, Fields, Link, NotificationClass, NotificationType,
-    RenderContext, RenderedText, TypeHandler, moments, one_line,
+    RenderContext, RenderedText, TypeHandler, moments,
 };
 use crate::zone::{waiting_since, zoned_time};
 use crate::{RequestFacts, messages};
@@ -706,6 +706,11 @@ fn options_line(options: &[String]) -> Option<Message> {
 
 fn someone() -> Message {
     message!(messages, "notifications-someone")
+}
+
+/// A subject is a header, so every whitespace run, line breaks included, becomes one space.
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// The words on one line, cut after `limit` characters.

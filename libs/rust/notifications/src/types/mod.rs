@@ -589,11 +589,6 @@ pub(crate) fn open_label(name: MessageValue) -> Message {
     message!(messages, "notifications-open", name = name)
 }
 
-/// Text with every whitespace run, line breaks included, as one space, for a subject line.
-fn one_line(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
 pub(super) fn activity_policy(update_kind: UpdateKind) -> EventPolicy {
     EventPolicy::builder()
         .class(NotificationClass::Activity { category: None })
