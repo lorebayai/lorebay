@@ -313,11 +313,11 @@ export function offerWords(t: Translate, kind: Scene["kind"]) {
 }
 
 export function isUnrequestedDelivery(
-  scene: Pick<Scene, "kind" | "word" | "status" | "noReviewerReason">,
+  scene: Pick<Scene, "kind" | "status" | "noReviewerReason">,
 ) {
   return (
     scene.kind === "delivered" &&
-    (scene.status ? scene.status === "delivered" : scene.word === "Done") &&
+    scene.status === "delivered" &&
     !scene.noReviewerReason
   );
 }

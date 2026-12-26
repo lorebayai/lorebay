@@ -184,18 +184,23 @@ export interface TaskLiveSuggestion extends SuggestionIdentity {
   }[];
 }
 
-type TaskLiveNotice = {
-  kind:
-    | "archived"
-    | "moved"
-    | "removed"
-    | "read-only"
-    | "kept-version"
-    | "expired-version"
-    | "offline";
-  text: string;
-  destination?: { href: string; label: string };
-};
+type TaskLiveNotice =
+  | {
+      kind:
+        | "archived"
+        | "moved"
+        | "removed"
+        | "read-only"
+        | "kept-version"
+        | "expired-version";
+      text: string;
+      destination?: { href: string; label: string };
+    }
+  | {
+      kind: "offline";
+      text?: string;
+      destination?: { href: string; label: string };
+    };
 
 export interface TaskLiveScene {
   id: string;
