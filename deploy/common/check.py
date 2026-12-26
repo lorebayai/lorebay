@@ -117,7 +117,7 @@ with tempfile.TemporaryDirectory(prefix="lorebay-nginx-") as temporary:
         for name, body in re.findall(r"\blocation\s+([^{]+)\{([^{}]*)\}", without_comments(dump.stdout))
     }
     upload = "~ ^/api/v1/namespaces/[^/]+/spaces/[^/]+/files/[^/]+/upload$"
-    pages = "~ ^/(auth/callback|auth/confirm|forgot-password|notifications/unsubscribe|sign-in|sign-up|web/email-unsubscribes)(/|$)"
+    pages = "~* ^/(auth/callback|auth/confirm|forgot-password|notifications/unsubscribe|sign-in|sign-up|web/email-unsubscribes)(/|$)"
     for location in ("^~ /previews/", upload, pages):
         if not re.search(r"\berror_log\s+/dev/null\s+emerg\s*;", locations.get(location, "")):
             raise SystemExit(f"nginx must not log errors in location {location}")
