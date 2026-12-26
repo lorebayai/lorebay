@@ -13,6 +13,7 @@ use lorebay_core::{
 };
 use lorebay_storage::{Scope, ScopeKind};
 
+use super::declined_duplicates::RefuseReadTarget;
 use super::goals::input as goal_input;
 use super::helpers::{
     Fixture, Gates, RefuseRead, SPACE, TestCallerResolver, finish_registration, org_member, page,
@@ -26,6 +27,54 @@ const MINE: (DoneLatelyGoals, Option<&str>) = (DoneLatelyGoals::Mine, None);
 async fn databases(run: impl AsyncFn(&Fixture)) {
     with_postgres(async |fixture| run(fixture).await).await;
     with_sqlite(async |fixture, _| run(fixture).await).await;
+}
+
+#[tokio::test]
+async fn latest_results_apply_read_filter() {
+    databases(async |f| {
+        f.space().await;
+        add_space(f, "Ops").await;
+        finished(f, "team", "Team work").await;
+        finished(f, "ops", "Ops work").await;
+        let all = list_latest_results(&f.state, &f.person, named(None, None), page())
+            .await
+            .unwrap();
+        let team = all
+            .items
+            .iter()
+            .find(|item| item.space.slug == "team")
+            .unwrap();
+        let ResultDeliverable::File(file) = &team.files[0] else {
+            panic!("expected file")
+        };
+        for target in [file.file.id.clone(), team.space.id.clone()] {
+            let state = f.state_with(Gates {
+                caller_policy: Some(Arc::new(RefuseReadTarget {
+                    operation: "get_file",
+                    target,
+                    agent_only: false,
+                })),
+                ..Gates::default()
+            });
+            for space in [None, Some("team")] {
+                let filtered = list_latest_results(&state, &f.person, named(space, None), page())
+                    .await
+                    .unwrap();
+                let team = filtered
+                    .items
+                    .iter()
+                    .find(|item| item.space.slug == "team")
+                    .unwrap();
+                assert!(team.files.is_empty());
+                let ops = filtered.items.iter().find(|item| item.space.slug == "ops");
+                assert_eq!(
+                    ops.map(|item| !item.files.is_empty()),
+                    space.is_none().then_some(true)
+                );
+            }
+        }
+    })
+    .await;
 }
 
 #[tokio::test]

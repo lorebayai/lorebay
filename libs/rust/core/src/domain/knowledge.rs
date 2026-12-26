@@ -164,7 +164,7 @@ pub async fn change_knowledge_entry(
         )
         .await??;
     let (space_id, role, entry) =
-        knowledge_write_entry(write, caller, space, &target.target, SpaceWriteLock::Share).await?;
+        lock_changed_entry(write, caller, space, &target.target, &changes).await?;
     if changes.path.is_some() {
         return Err(KnowledgeInputError::PathChange.into());
     }
@@ -321,16 +321,18 @@ pub async fn roll_back_knowledge_entry(
             CallTarget::Space(space),
         )
         .await??;
+    let lock = knowledge_content_lock(write, caller, space, &target.target).await?;
     let (space_id, role, entry) = knowledge_write_space_with_lock(
         write,
         caller,
         space,
-        SpaceWriteLock::Share,
+        lock,
         async |transaction, space_id, _| {
             rollback_entry(transaction, space_id, &target.target).await
         },
     )
     .await?;
+    require_rules_lock(write, &entry, lock)?;
     check_version(&entry, target.version)?;
     let source = KnowledgeVersionRepository::builder()
         .connection(write.transaction())
@@ -928,6 +930,56 @@ pub(super) enum SpaceWriteLock {
     Exclusive,
     Share,
     SharePins,
+}
+
+async fn lock_changed_entry(
+    write: &Write<'_>,
+    caller: &Caller,
+    space: &str,
+    target: &KnowledgeTarget,
+    changes: &KnowledgeChanges,
+) -> Result<(String, SpaceRole, entry::Model), KnowledgeError> {
+    let lock = if changes.content.is_some() {
+        knowledge_content_lock(write, caller, space, target).await?
+    } else {
+        SpaceWriteLock::Share
+    };
+    let (space_id, role, entry) = knowledge_write_entry(write, caller, space, target, lock).await?;
+    if changes.content.is_some() {
+        require_rules_lock(write, &entry, lock)?;
+    }
+    Ok((space_id, role, entry))
+}
+
+fn require_rules_lock(
+    write: &Write<'_>,
+    entry: &entry::Model,
+    lock: SpaceWriteLock,
+) -> Result<(), KnowledgeError> {
+    if entry.rule && !matches!(lock, SpaceWriteLock::Exclusive) {
+        write.mark_stale_plan();
+        return Err(SpaceAccessError::StalePlan.into());
+    }
+    Ok(())
+}
+
+async fn knowledge_content_lock(
+    write: &Write<'_>,
+    caller: &Caller,
+    space: &str,
+    target: &KnowledgeTarget,
+) -> Result<SpaceWriteLock, KnowledgeError> {
+    let (space, _) = super::space_access::tenant_space(write.transaction(), caller, space).await?;
+    let entry = KnowledgeRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .target(&space.id.to_string(), target, false)
+        .await?;
+    Ok(if entry.is_some_and(|entry| entry.rule) {
+        SpaceWriteLock::Exclusive
+    } else {
+        SpaceWriteLock::Share
+    })
 }
 
 pub(super) async fn knowledge_write_entry(

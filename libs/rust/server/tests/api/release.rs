@@ -21,6 +21,7 @@ use lorebay_problem::{ErrorCode, Problem};
 use lorebay_server::{HostRoute, Listener, MethodSurface, Server, ServerConfig, SignatureCheck};
 use lorebay_types::{Released, Surface};
 use serde_json::{Value, json};
+use tokio::net::TcpListener;
 use tokio::sync::Mutex;
 use tower::ServiceExt;
 use tracing::instrument::WithSubscriber;
@@ -583,6 +584,41 @@ async fn callback_signature_is_checked_before_the_release_gate() {
 }
 
 #[tokio::test]
+async fn callback_closes_http_connection_before_oversized_body_arrives() {
+    let fixture = Fixture::new().await;
+    let (router, _) = callback_router(&fixture).await;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let serving = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let client = reqwest::Client::builder().http1_only().build().unwrap();
+    let url = format!("http://{address}/api/v1/ref/callbacks");
+    let response = client
+        .post(&url)
+        .header("content-length", "10")
+        .header("content-type", "application/json")
+        .body(reqwest::Body::wrap_stream(stream::pending::<
+            Result<Bytes, Infallible>,
+        >()))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), reqwest::StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(response.headers()["connection"], "close");
+    let response = client
+        .post(&url)
+        .header("ref-signature", "signed:{\"ref\":1}")
+        .header("content-type", "application/json")
+        .body("{\"ref\":1}")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), reqwest::StatusCode::OK);
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+}
+
+#[tokio::test]
 async fn callback_refuses_oversized_body_before_checking_signature() {
     let fixture = Fixture::new().await;
     let limits = RouteLimits::builder().body_limit(9_usize).build();
@@ -603,6 +639,7 @@ async fn callback_refuses_oversized_body_before_checking_signature() {
     for request in [declared, chunked] {
         let response = router.clone().oneshot(request).await.unwrap();
         assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+        assert_eq!(response.headers()["connection"], "close");
         assert_eq!(
             response_json(response).await["code"],
             "validation.payload_too_large"
@@ -620,6 +657,12 @@ async fn callback_refuses_oversized_body_before_checking_signature() {
     );
     assert_eq!(checks.load(Ordering::SeqCst), 1);
     assert_eq!(calls.load(Ordering::SeqCst), 0);
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn callback_bounds_body_and_handler_waits() {
+    let fixture = Fixture::new().await;
     assert_callback_timeouts(&fixture).await;
     fixture.close().await;
 }
@@ -642,11 +685,20 @@ async fn assert_callback_timeouts(fixture: &Fixture) {
                 Result<Bytes, Infallible>,
             >()))
             .unwrap();
-        let response = router.oneshot(stalled).await.unwrap();
+        let response = router.clone().oneshot(stalled).await.unwrap();
         assert_eq!(response.status(), StatusCode::REQUEST_TIMEOUT);
+        assert_eq!(response.headers()["connection"], "close");
         assert_eq!(response_json(response).await["code"], "request.timeout");
         assert_eq!(checks.load(Ordering::SeqCst), 0);
         assert_eq!(calls.load(Ordering::SeqCst), 0);
+        let next = Request::builder()
+            .method(Method::POST)
+            .uri("/api/v1/ref/callbacks")
+            .header("ref-signature", "signed:")
+            .body(Body::empty())
+            .unwrap();
+        let next = router.oneshot(next).await.unwrap();
+        assert_eq!(next.status(), StatusCode::OK);
     }
     let limits = RouteLimits::builder()
         .body_limit(9_usize)

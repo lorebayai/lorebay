@@ -25,6 +25,8 @@ use super::helpers::{
     test_comment_count, wait_for_events, with_postgres, with_sqlite,
 };
 
+mod rules_limit;
+
 #[tokio::test]
 async fn erased_proposal_refuses_new_and_replayed_comments_but_keeps_its_sibling() {
     with_sqlite(async |fixture, _| assert_proposal_erasure(fixture).await).await;

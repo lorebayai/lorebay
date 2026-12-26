@@ -7,8 +7,8 @@ use std::task::Poll;
 use axum::Router;
 use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, Request, State};
-use axum::http::HeaderMap;
-use axum::http::header::{CONTENT_LENGTH, CONTENT_TYPE, TRANSFER_ENCODING};
+use axum::http::header::{CONNECTION, CONTENT_LENGTH, CONTENT_TYPE, TRANSFER_ENCODING};
+use axum::http::{HeaderMap, HeaderValue, Version};
 use axum::middleware::{Next, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use futures_util::future::poll_fn;
@@ -76,9 +76,12 @@ async fn verify(
         || request.headers().contains_key(TRANSFER_ENCODING)
         || !request.body().is_end_stream();
     let held = limits.resolve(request.extensions());
+    let version = request.version();
     let (parts, body) = request.into_parts();
+    let mut body_read = false;
     let checked = async {
         let bytes = read_body(body, &held, started, declared).await?;
+        body_read = true;
         (signature.0)(&parts.headers, &bytes)?;
         let mut request = Request::from_parts(parts, Body::from(bytes));
         if media_required {
@@ -89,7 +92,15 @@ async fn verify(
     .await;
     match checked {
         Ok(request) => next.run(request).await,
-        Err(problem) => problem.into_response(),
+        Err(problem) => {
+            let mut response = problem.into_response();
+            if !body_read && version < Version::HTTP_2 {
+                response
+                    .headers_mut()
+                    .insert(CONNECTION, HeaderValue::from_static("close"));
+            }
+            response
+        }
     }
 }
 

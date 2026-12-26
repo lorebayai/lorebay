@@ -587,7 +587,7 @@ pub(super) async fn lock_proposal_rows(
         .await?
         .ok_or(PersonRequestError::NotFound)?;
     if operation == WriteOperation::ApprovePersonRequest
-        && child.new_rule == Some(true)
+        && (child.new_rule == Some(true) || (entry.rule && child.new_content.is_some()))
         && !matches!(space_lock, SpaceWriteLock::Exclusive)
     {
         write.mark_stale_plan();
@@ -639,9 +639,7 @@ async fn lock_proposal_space(
         lock_delete_proposal_pins(tx, caller, space).await?;
     }
     let space_lock = if operation == WriteOperation::ApprovePersonRequest
-        && observed_child
-            .as_ref()
-            .is_some_and(|proposal| proposal.new_rule == Some(true))
+        && proposal_needs_rules_lock(tx, observed_child.as_ref()).await?
     {
         SpaceWriteLock::Exclusive
     } else {
@@ -649,6 +647,28 @@ async fn lock_proposal_space(
     };
     let space = lock_request_space_with_lock(write, caller, space, WRITE_ROLES, space_lock).await?;
     Ok((space, space_lock))
+}
+
+async fn proposal_needs_rules_lock(
+    tx: &DatabaseTransaction,
+    proposal: Option<&proposal::Model>,
+) -> Result<bool, PersonRequestError> {
+    let Some(proposal) = proposal else {
+        return Ok(false);
+    };
+    if proposal.new_rule == Some(true) {
+        return Ok(true);
+    }
+    if proposal.new_content.is_none() {
+        return Ok(false);
+    }
+    Ok(KnowledgeRepository::builder()
+        .connection(tx)
+        .build()
+        .by_ids(&[proposal.knowledge_id])
+        .await?
+        .iter()
+        .any(|entry| entry.rule))
 }
 
 /// The batch and its proposal, read before any lock names what to lock.

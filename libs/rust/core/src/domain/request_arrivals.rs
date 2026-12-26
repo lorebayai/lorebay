@@ -673,11 +673,11 @@ async fn read_session_arrivals(
                 repo.audience_rows(key, person_id, bounds, ack.request_floor_seq)
                     .await?,
             );
-            rows.sort_by_key(|row| row.seq);
+            let named_seq = omit_start_named(&mut rows, ack.start_named.as_ref(), delivery)?;
             let rendered =
                 render_rows(state, write.handle(), caller, (agent_id, person_id), rows).await?;
             if matches!(delivery, ArrivalDelivery::Ordinary)
-                && let Some(seq) = rendered.max_seq
+                && let Some(seq) = rendered.max_seq.max(named_seq)
             {
                 ack = repo.advance_ack(ack, seq, now).await?;
                 repo.acknowledge_ids(key, &rendered.session_row_ids).await?;
@@ -695,6 +695,28 @@ async fn read_session_arrivals(
         None => None,
     };
     Ok(ArrivalsList { items, news })
+}
+
+fn omit_start_named(
+    rows: &mut Vec<agent_arrival::Model>,
+    named: Option<&serde_json::Value>,
+    delivery: ArrivalDelivery,
+) -> Result<Option<i64>, PersonRequestError> {
+    rows.sort_by_key(|row| row.seq);
+    let named = named.filter(|_| matches!(delivery, ArrivalDelivery::Ordinary));
+    let Some(named) = named else { return Ok(None) };
+    let named: HashSet<Uuid> =
+        serde_json::from_value(named.clone()).map_err(anyhow::Error::from)?;
+    let mut max_seq = None;
+    rows.retain(|row| {
+        if named.contains(&row.id) {
+            max_seq = max_seq.max(Some(row.seq));
+            false
+        } else {
+            true
+        }
+    });
+    Ok(max_seq)
 }
 
 /// An answer that isn't a start shows that the agent read what its last MCP start named.

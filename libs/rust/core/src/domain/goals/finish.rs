@@ -182,11 +182,15 @@ pub(super) async fn end_goal(
     let pursuer = pursuer_name(write, caller, row.id).await?;
     let now = health::now(write)?;
     let updated = update_ended_goal(write, caller, row, &ending, now).await?;
+    let metadata = match ending {
+        Ending::Dropped(_) => [("recipients".into(), json!([row.owner_person_id]))].into(),
+        Ending::Achieved => BTreeMap::new(),
+    };
     write.record_metadata(
         ending.operation(),
         &caller.tenant_id,
         vec![object_refs("goal", row.id, Some(row.space_id))],
-        [].into(),
+        metadata,
     );
     let reason = ending_reason(write, caller, row, &ending).await?;
     if let Some((_, pursuit)) = &pursuer {
@@ -478,7 +482,11 @@ pub async fn reopen_goal(
         WriteOperation::ReopenGoal,
         &caller.tenant_id,
         vec![object_refs("goal", row.id, Some(row.space_id))],
-        [("version".into(), json!(updated.terms_version))].into(),
+        [
+            ("version".into(), json!(updated.terms_version)),
+            ("recipients".into(), json!([row.owner_person_id])),
+        ]
+        .into(),
     );
     render(
         (write.transaction(), write.state(), caller),
