@@ -6,6 +6,7 @@ use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use super::findings::readable_goal;
 use super::input::invalid;
 use super::read::render;
 use super::{
@@ -202,18 +203,7 @@ async fn resolve(
             .ok_or(GoalError::NotFound)?;
         return Ok((row, space));
     }
-    let row = repo
-        .by_id(target.goal_id)
-        .await?
-        .ok_or(GoalError::NotFound)?;
-    let space = check_space(
-        OperationAccess::Read(handle),
-        caller,
-        &row.space_id.to_string(),
-        READ_ROLES,
-    )
-    .await?;
-    Ok((row, space))
+    readable_goal(handle, caller, target.goal_id).await
 }
 
 pub(super) async fn bearings(
@@ -423,7 +413,12 @@ fn done_check(check: &GoalCheck) -> String {
         GoalCheckKind::Judgment => check
             .decider
             .as_ref()
-            .map(|d| format!("{} decides", d.name))
+            .map(|d| {
+                d.in_place.as_ref().map_or_else(
+                    || format!("{} decides", d.name),
+                    |replacement| format!("{} decides in {}'s place", replacement.name, d.name),
+                )
+            })
             .unwrap_or_default(),
         GoalCheckKind::Target => check
             .target
@@ -463,7 +458,12 @@ fn fit_checks(
     let mut outcome = plain(&goal.terms.outcome);
     let mut kept = checks.len();
     loop {
-        let mut lines = vec![format!("{header} {outcome}")];
+        let first = if outcome.is_empty() {
+            header.trim_end_matches(" ·").to_owned()
+        } else {
+            format!("{header} {outcome}")
+        };
+        let mut lines = vec![first];
         lines.extend(instruction.map(str::to_owned));
         lines.extend(checks[..kept].iter().cloned());
         if kept < checks.len() {
