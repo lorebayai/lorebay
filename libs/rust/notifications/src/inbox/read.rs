@@ -6,9 +6,10 @@ use chrono::{DateTime, TimeDelta, Utc};
 use lorebay_core::{
     CallTarget, Caller, CallerError, InboxRecordFact, InboxRecordRef, InboxRecords, InboxScope,
     LibraryState, SpaceAccessError, SpaceError, Write, WriteCall, WriteOperation, Written,
-    inbox_records, inbox_scope_in, inbox_task_record, read_inbox_record, write_once,
+    inbox_scope_in, inbox_task_record, read_authorized_inbox_record, read_inbox_records_in,
+    write_once,
 };
-use lorebay_database::cursor_timestamp;
+use lorebay_database::{begin_read, cursor_timestamp};
 use lorebay_http::{IdempotencyError, KeyedWrite, RecordedOutcome};
 use lorebay_messages::{Locale, Value as MessageValue};
 use lorebay_types::{
@@ -229,11 +230,11 @@ pub(crate) async fn show_inbox_update(
         .await?
         .ok_or_else(|| InboxReadError::NotFound(raw_code.to_owned()))?;
     let stored = resolved.update.row.record_id;
-    let named = reader
-        .db
-        .inbox_records(scope.person_id, stored.as_slice())
-        .await
-        .map_err(anyhow::Error::from)?;
+    let referenced = parse_refs(&resolved.update.row.object_refs)
+        .and_then(|refs| refs.record)
+        .map(|record| record.id);
+    let ids: Vec<_> = [stored, referenced].into_iter().flatten().collect();
+    let named = reader.inbox_records(&ids).await?;
     let record_id = record_id(
         &resolved.fields,
         stored,
@@ -241,13 +242,13 @@ pub(crate) async fn show_inbox_update(
         &named,
     );
     let records = reader
-        .records(&resolved.update, &resolved.fields, resolved.comment)
+        .records(&resolved.update, &resolved.fields, resolved.comment, &named)
         .await?;
     let item = RenderedUpdate {
         agent_sponsor: resolved.agent_sponsor.as_ref(),
+        context: &resolved.context,
         fields: &resolved.fields,
         kind: &resolved.kind,
-        names: &resolved.names,
         record_id,
         record_title: None,
         rendered: &resolved.rendered,
@@ -421,17 +422,6 @@ impl InboxDb<'_> {
         }
     }
 
-    async fn inbox_records(
-        &self,
-        person_id: Uuid,
-        records: &[Uuid],
-    ) -> Result<InboxRecords, DbErr> {
-        match self {
-            Self::Pool(conn) => inbox_records(*conn, person_id, records).await,
-            Self::Tx(tx) => inbox_records(*tx, person_id, records).await,
-        }
-    }
-
     async fn moment_facts(
         &self,
         directory: &dyn RecipientDirectory,
@@ -494,9 +484,9 @@ struct PageWindow<'a> {
 struct RenderedResolved {
     agent_sponsor: Option<(Uuid, String)>,
     comment: Option<Box<CommentNoticeFacts>>,
+    context: RenderContext,
     fields: Fields,
     kind: UpdateKind,
-    names: BTreeMap<Uuid, MessageValue>,
     rendered: RenderedText,
     update: StoredUpdate,
 }
@@ -847,7 +837,7 @@ impl<'a> InboxReader<'a> {
                 r.comment.as_deref(),
                 &named,
             );
-            let Some((names, rendered)) = render_text(
+            let Some((context, rendered)) = render_text(
                 self.state,
                 req.base,
                 RenderCandidate {
@@ -864,9 +854,9 @@ impl<'a> InboxReader<'a> {
             out.seen.extend(r.update.row.record_id);
             let item = RenderedUpdate {
                 agent_sponsor: r.agent_sponsor.as_ref(),
+                context: &context,
                 fields: &r.fields,
                 kind: &r.kind,
-                names: &names,
                 record_id,
                 record_title: task_title(r.update.row.record_id, &named),
                 rendered: &rendered,
@@ -891,8 +881,28 @@ impl<'a> InboxReader<'a> {
             .iter()
             .filter_map(|update| update.update.row.record_id.filter(|_| shown))
             .collect();
-        let named = self.db.inbox_records(self.scope.person_id, &ids).await;
-        Ok(named.map_err(anyhow::Error::from)?)
+        Ok(self.inbox_records(&ids).await?)
+    }
+
+    async fn inbox_records(&self, ids: &[Uuid]) -> Result<InboxRecords> {
+        if ids.is_empty() {
+            return Ok(InboxRecords::default());
+        }
+        let caller = self
+            .reader
+            .caller
+            .as_ref()
+            .ok_or_else(|| anyhow!("missing Inbox reader"))?;
+        let access = (&self.state.library, caller);
+        match self.db {
+            InboxDb::Pool(conn) => {
+                let tx = begin_read(conn).await?;
+                let records = read_inbox_records_in(&tx, access, self.scope, ids).await?;
+                tx.commit().await?;
+                Ok(records)
+            }
+            InboxDb::Tx(tx) => read_inbox_records_in(tx, access, self.scope, ids).await,
+        }
     }
 
     async fn visible_code(
@@ -922,7 +932,7 @@ impl<'a> InboxReader<'a> {
                 &[resolved.update.row.event_id],
             )
             .await?;
-        let Some((names, rendered)) = render_text(
+        let Some((context, rendered)) = render_text(
             self.state,
             base,
             RenderCandidate {
@@ -939,9 +949,9 @@ impl<'a> InboxReader<'a> {
         Ok(Some(RenderedResolved {
             agent_sponsor: resolved.agent_sponsor,
             comment: resolved.comment,
+            context,
             fields: resolved.fields,
             kind: resolved.kind,
-            names,
             rendered,
             update: resolved.update,
         }))
@@ -1041,6 +1051,7 @@ impl<'a> InboxReader<'a> {
         u: &StoredUpdate,
         fields: &Fields,
         comment: Option<Box<CommentNoticeFacts>>,
+        named: &InboxRecords,
     ) -> Result<Vec<InboxRecordResponse>> {
         if let Some(comment) = comment {
             return Ok(comment.records.into_iter().map(record_response).collect());
@@ -1061,11 +1072,12 @@ impl<'a> InboxReader<'a> {
                 key: record_key(fields),
                 kind: rec.kind,
             };
-            if let Some(fact) = read_inbox_record(
+            if let Some(fact) = read_authorized_inbox_record(
                 self.state.database.connection(),
                 self.state.library.settings(),
                 self.scope,
                 &target,
+                named,
             )
             .await?
             {
@@ -1089,15 +1101,10 @@ impl<'a> InboxReader<'a> {
                 .filter(|t| !t.trim().is_empty())
             {
                 if seen.insert(key.to_owned()) {
-                    records.push(InboxRecordResponse {
-                        id: None,
+                    records.push(record_response(InboxRecordFact {
                         key: key.to_owned(),
-                        kind: None,
-                        read_command: None,
-                        short_link: None,
-                        state: None,
-                        title: None,
-                    });
+                        ..InboxRecordFact::default()
+                    }));
                 }
             }
         }

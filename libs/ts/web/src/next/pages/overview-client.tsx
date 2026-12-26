@@ -1,7 +1,9 @@
 "use client";
 
+import { useTranslations } from "#translator";
 import { useFormats, type Formats } from "@lorebay/ui/format";
 import { Link } from "@lorebay/ui/link";
+import type { Translate } from "@lorebay/ui/messages";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import {
   Activity,
@@ -49,7 +51,6 @@ import { useSources } from "./use-sources";
 const feedRows = { S: 3, M: 5, L: 8, phone: 3 };
 // The span the Deadlines widget draws.
 const deadlineDays = 28;
-const nobody = "nobody yet";
 
 export type OverviewClientProps = {
   namespaceId: string;
@@ -90,14 +91,19 @@ export type OverviewClientProps = {
 
 type Panel = "waiting" | "deadlines" | "pinned";
 
-function count(value: number, one: string, many: string) {
-  return `${String(value)} ${value === 1 ? one : many}`;
-}
+const verbLabelKeys = {
+  answer: "web.spaceOverview.client.toAnswer",
+  approve: "web.spaceOverview.client.toApprove",
+  review: "web.spaceOverview.client.toReview",
+  decide: "web.spaceOverview.client.toDecide",
+} as const;
 
 function waitingBody(
+  t: Translate,
   rows: OverviewAnswers["waiting"],
   viewer: OverviewClientProps["viewer"],
 ): OverviewWidget["content"] {
+  const nobody = t("web.spaceOverview.client.nobody");
   const oldest = [...rows].sort(
     (a, b) => b.request.minutes - a.request.minutes,
   )[0];
@@ -108,7 +114,10 @@ function waitingBody(
     waitCount: rows.length,
     ownCount: rows.filter(({ waitsOnId }) => waitsOnId === viewer.id).length,
     verbCounts: countPeopleRequestVerbs(rows.map(({ request }) => request)).map(
-      ({ verb, count }) => ({ count, label: `to ${verb}` }),
+      ({ verb, count }) => ({
+        count,
+        label: t(verbLabelKeys[verb]),
+      }),
     ),
     blockingCount: rows.filter(({ request }) => request.blocking).length,
     oldestWait: oldest?.request.age,
@@ -148,26 +157,23 @@ function waitingBody(
 }
 
 function deadlinesBody(
+  t: Translate,
   waiting: OverviewAnswers["waiting"],
   { viewer, space, today }: OverviewClientProps,
   format: Formats,
 ): Extract<OverviewWidget["content"], { type: "deadlines" }> {
+  const nobody = t("web.spaceOverview.client.nobody");
   const until = new Date(Date.parse(today) + deadlineDays * 86_400_000)
     .toISOString()
     .slice(0, 10);
-  const day = new Intl.DateTimeFormat("en-US", {
-    month: "short",
-    day: "numeric",
-    timeZone: "UTC",
-  });
   const due = waiting
     .flatMap(({ due, ...row }) =>
       due && due.day >= today && due.day <= until ? [{ ...row, due }] : [],
     )
     .sort(
       (a, b) =>
-        a.due.day.localeCompare(b.due.day) ||
-        a.due.time.localeCompare(b.due.time),
+        format.compare(a.due.day, b.due.day) ||
+        format.compare(a.due.time, b.due.time),
     );
   const credit = ({ request }: (typeof due)[number]) =>
     request.askerId
@@ -197,15 +203,25 @@ function deadlinesBody(
       due: due.day,
       time: due.time,
     })),
-    rows: due.map((row) => ({
-      id: row.request.id,
-      title: row.request.question,
-      note: `Due ${day.format(new Date(row.due.day))}, ${format.clockTime(row.due.time)} · for ${
-        row.waitsOnId === viewer.id ? "you" : row.request.assignedTo || nobody
-      }`,
-      credit: credit(row),
-      href: row.href,
-    })),
+    rows: due.map((row) => {
+      const values = {
+        day: format.monthDay(row.due.day),
+        time: format.clockTime(row.due.time),
+      };
+      return {
+        id: row.request.id,
+        title: row.request.question,
+        note:
+          row.waitsOnId === viewer.id
+            ? t("web.spaceOverview.client.deadlineDueForYou", values)
+            : t("web.spaceOverview.client.deadlineDueForPerson", {
+                ...values,
+                who: row.request.assignedTo || nobody,
+              }),
+        credit: credit(row),
+        href: row.href,
+      };
+    }),
   };
 }
 
@@ -240,6 +256,8 @@ function atWorkData(
 }
 
 export function OverviewClient(props: OverviewClientProps) {
+  const t = useTranslations();
+  const nobody = t("web.spaceOverview.client.nobody");
   const { webBase, space, viewer, today, asOf } = props;
   const router = useRouter();
   const frame = useContext(FrameContext);
@@ -336,7 +354,7 @@ export function OverviewClient(props: OverviewClientProps) {
         }
     : undefined;
   const format = useFormats();
-  const deadlines = deadlinesBody(waiting, props, format);
+  const deadlines = deadlinesBody(t, waiting, props, format);
   const atWork = atWorkData(answers.tasks, answers.members ?? [], props);
   const pins = answers.pins ?? [];
   const feed = answers.feed ?? [];
@@ -347,27 +365,27 @@ export function OverviewClient(props: OverviewClientProps) {
   const seeFeed = { href: routePath("space_feed", params) };
   const widgets: Record<string, OverviewWidget> = {
     waiting: widget(["waiting"], {
-      title: "Waiting on people",
+      title: t("web.spaceOverview.client.waitingOnPeople"),
       icon: Hand,
-      content: waitingBody(waiting, viewer),
+      content: waitingBody(t, waiting, viewer),
       empty: !waiting.length,
       panel: "waiting",
     }),
     agents: widget(["tasks", "members"], {
-      title: "At work now",
+      title: t("web.spaceOverview.client.atWorkNow"),
       icon: Activity,
       content: {
         type: "agents",
         data: {
           ...atWork,
           seeAll: { href: routePath("tasks", params) },
-          seeAllLabel: "See all tasks",
+          seeAllLabel: t("web.spaceOverview.client.seeAllTasks"),
         },
       },
       empty: false,
     }),
     results: widget(["results"], {
-      title: "Latest results",
+      title: t("web.spaceOverview.client.latestResults"),
       icon: Folder,
       content: {
         type: "results",
@@ -385,7 +403,7 @@ export function OverviewClient(props: OverviewClientProps) {
       empty: false,
     }),
     changes: widget(["seen"], {
-      title: "Since you looked",
+      title: t("web.spaceOverview.client.sinceYouLooked"),
       icon: History,
       content: {
         type: "since",
@@ -401,11 +419,11 @@ export function OverviewClient(props: OverviewClientProps) {
       empty: false,
     }),
     feed: widget(["feed"], {
-      title: "Feed",
+      title: t("web.spaceOverview.client.feed"),
       icon: Newspaper,
       content: {
         type: "rows",
-        empty: "Nothing happened yet",
+        empty: t("web.spaceOverview.client.nothingHappenedYet"),
         rows: feed,
         limit: feedRows[phone ? "phone" : feedSize],
         seeAll: seeFeed,
@@ -413,14 +431,14 @@ export function OverviewClient(props: OverviewClientProps) {
       empty: !feed.length,
     }),
     deadlines: widget(["waiting"], {
-      title: "Deadlines",
+      title: t("web.spaceOverview.client.deadlines"),
       icon: Hourglass,
       content: deadlines,
       empty: !deadlines.records.length,
       panel: "deadlines",
     }),
     pinned: widget(["pins"], {
-      title: "Pinned",
+      title: t("web.spaceOverview.client.pinned"),
       icon: Pin,
       content: {
         type: "pinned",
@@ -451,7 +469,6 @@ export function OverviewClient(props: OverviewClientProps) {
     );
   }
   const members = link("space_members");
-  const people = count(space.counts.people, "person", "people");
   const shown = panel && widgets[panel];
   // An open panel must not turn into an empty list when its source fails.
   const failure = shown?.retry && (
@@ -473,7 +490,7 @@ export function OverviewClient(props: OverviewClientProps) {
                 request: row.request,
                 person:
                   row.waitsOnId === viewer.id
-                    ? "You"
+                    ? t("web.spaceOverview.client.you")
                     : row.request.assignedTo || nobody,
                 personId: row.waitsOnId,
                 canDecide: row.canDecide,
@@ -531,19 +548,25 @@ export function OverviewClient(props: OverviewClientProps) {
         mark={{ icon: Tag, tone: "tint-1" }}
         counts={
           <span>
-            {members ? (
-              <Link
-                href={members}
-                onClick={(event) => {
-                  followRouteLink(event, members, navigation.onNavigate);
-                }}
-              >
-                {people}
-              </Link>
-            ) : (
-              people
-            )}{" "}
-            · {count(space.counts.agents, "agent", "agents")}
+            {members
+              ? t.rich("web.spaceOverview.client.spaceCounts", {
+                  people: space.counts.people,
+                  agents: space.counts.agents,
+                  members: (chunks) => (
+                    <Link
+                      href={members}
+                      onClick={(event) => {
+                        followRouteLink(event, members, navigation.onNavigate);
+                      }}
+                    >
+                      {chunks}
+                    </Link>
+                  ),
+                })
+              : t("web.spaceOverview.client.spaceCountsPlain", {
+                  people: space.counts.people,
+                  agents: space.counts.agents,
+                })}
           </span>
         }
         headline={props.headline}

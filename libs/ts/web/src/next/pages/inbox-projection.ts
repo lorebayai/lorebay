@@ -9,7 +9,7 @@ import {
   type InboxRequest,
   type NotMe,
 } from "../../api/requests";
-import type { InboxUpdate } from "../../api/notifications";
+import type { InboxAgent, InboxUpdate } from "../../api/notifications";
 import { routePath, type RouteId } from "../../routes";
 import {
   agentJoinName,
@@ -232,6 +232,7 @@ export function requestView(
   scope: InboxScope,
   now: number,
   focus?: Extract<InboxDetail, { kind: "request" }>,
+  reader?: string,
 ): Request {
   const words = (row.words ?? {}) as NonNullable<InboxRequest["words"]>;
   const kind = (
@@ -278,9 +279,18 @@ export function requestView(
         decision.operation !== "not_yet_goal" && requiresInboxHandoff(decision),
     );
   const askingPerson = row.asker.kind === "person";
+  const askerLabel =
+    reader && row.asker.kind === "agent" && row.asker.name
+      ? inboxAgentLabel(t, row.asker, reader)
+      : undefined;
   const target: Target =
     !row.target && row.kind !== "proposal" && !isAgentJoin(row)
-      ? spaceOnlyTarget(t, space?.id ?? "", row.asker.name ?? "", kind)
+      ? spaceOnlyTarget(
+          t,
+          space?.id ?? "",
+          askerLabel ?? row.asker.name ?? "",
+          kind,
+        )
       : {
           spaceId: space?.id ?? "",
           section,
@@ -292,6 +302,7 @@ export function requestView(
     id: row.id,
     kind,
     asker: row.asker.name ?? "",
+    askerLabel,
     askerSponsor:
       row.asker.kind === "agent" ? row.asker.sponsor.name : undefined,
     askerId: row.asker.kind === "agent" ? row.asker.id : undefined,
@@ -321,7 +332,12 @@ export function requestView(
             ),
           }
         : undefined,
-    submittedVersion: "headline" in words ? words.version : undefined,
+    submittedVersion:
+      "headline" in words
+        ? words.version
+        : row.kind === "result"
+          ? row.resolution?.version
+          : undefined,
     result: "headline" in words ? { name: words.headline } : undefined,
     review:
       focus?.review && "value" in focus.review ? focus.review.value : undefined,
@@ -457,6 +473,16 @@ export function hasTakenBackText(outcome: string, name: string): boolean {
   return outcome.toLowerCase().includes(`taken back by ${name.toLowerCase()}`);
 }
 
+function inboxAgentLabel(t: Translate, agent: InboxAgent, reader?: string) {
+  const sponsor = agent.sponsor;
+  return sponsor?.name && sponsor.id !== reader
+    ? t("web.catchUp.inbox.agentForPerson", {
+        agent: `\u2068${agent.name}\u2069`,
+        sponsor: `\u2068${sponsor.name}\u2069`,
+      })
+    : agent.name;
+}
+
 export function requestRowActivity(
   row: InboxRequest,
   request: Request,
@@ -464,9 +490,33 @@ export function requestRowActivity(
   canReverse: boolean,
   outcome: Outcome | undefined,
   t: Translate,
+  reader?: string,
 ): Activity {
   const item = requestActivity(request, outcome);
-  if (!row.resolution || !item.receipt) return item;
+  const asker =
+    row.asker.kind === "agent" && row.asker.name
+      ? inboxAgentLabel(t, row.asker, reader)
+      : request.asker;
+  item.spaceName = row.space?.name;
+  if (row.task?.title) {
+    item.taskRequest = {
+      title: row.task.title,
+      asker,
+      words:
+        row.kind === "proposal" && !row.target
+          ? t("web.catchUp.inbox.knowledgeChangeCount", {
+              count: row.proposals.length,
+            })
+          : request.question,
+    };
+  }
+  if (!row.resolution || !item.receipt) {
+    if (!outcome && row.asker.kind === "agent" && row.asker.name) {
+      item.actor = asker;
+      item.actorType = "agent";
+    }
+    return item;
+  }
   const target = row.resolution.not_me;
   const alreadyTakenBack =
     target?.state === "voided" &&
@@ -609,16 +659,17 @@ const requestChoices = [
 export function inboxFilterChoices(
   t: Translate,
   tab: InboxFilters["tab"],
-  spaces: readonly { slug: string; name: string }[],
-  agents: ReadonlyMap<string, string>,
+  spaces: readonly { id: string; name: string }[],
+  agents: ReadonlyMap<string, InboxAgent>,
   group: NotificationGroup | null = null,
+  reader?: string,
 ): InboxFilterChoices[] {
   const groupLabel = group?.label.trim() ? group.label : undefined;
   return [
     {
       id: "space",
       label: t("web.catchUp.inbox.filterSpace"),
-      options: spaces.map(({ slug, name }) => ({ value: slug, label: name })),
+      options: spaces.map(({ id, name }) => ({ value: id, label: name })),
     },
     {
       id: "kind",
@@ -636,7 +687,10 @@ export function inboxFilterChoices(
     {
       id: "agent",
       label: t("web.catchUp.inbox.filterAgent"),
-      options: [...agents].map(([value, label]) => ({ value, label })),
+      options: [...agents].map(([value, agent]) => ({
+        value,
+        label: inboxAgentLabel(t, agent, reader),
+      })),
     },
     ...(tab === "all"
       ? [

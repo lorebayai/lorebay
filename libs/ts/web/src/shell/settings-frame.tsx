@@ -196,7 +196,10 @@ export function SettingsFrame({
   const inNamespace =
     composition === "organization" ||
     namespaceSections.some(({ id }) => id === screen);
-  const namespaceSettingsLabel = `${namespace.name} settings`;
+  const namespaceSettingsLabel = t("web.shell.frame.namespaceSettings", {
+    name: namespace.name,
+  });
+  const namespaceScope = namespace.id;
   const [visit, setVisit] = useState<{
     index: SettingsIndex | null;
     scope: string;
@@ -204,12 +207,12 @@ export function SettingsFrame({
     index:
       initialIndex ??
       (phoneIndex === undefined && hasOpenMeSession() ? "me" : null),
-    scope: namespace.href,
+    scope: namespaceScope,
   }));
-  if (visit.scope !== namespace.href) {
+  if (visit.scope !== namespaceScope) {
     setVisit({
       index: visit.index === "me" ? "me" : null,
-      scope: namespace.href,
+      scope: namespaceScope,
     });
   }
   const index = phoneIndex === undefined ? visit.index : phoneIndex;
@@ -224,9 +227,9 @@ export function SettingsFrame({
     (shouldOpen) => {
       if (shouldOpen) skipMeFocus.current = false;
       setVisit((current) => {
-        if (shouldOpen) return { index: "me", scope: namespace.href };
+        if (shouldOpen) return { index: "me", scope: namespaceScope };
         return current.index === "me"
-          ? { index: null, scope: namespace.href }
+          ? { index: null, scope: namespaceScope }
           : current;
       });
     },
@@ -254,13 +257,13 @@ export function SettingsFrame({
         kind: "namespace",
         name: namespace.name,
         initial: namespace.initial,
-        caption: "Org",
+        caption: t("web.shell.settingsFrame.org"),
       }
     : { kind: "person", name: viewer.name, initial: viewer.initial };
 
   function setIndex(next: SettingsIndex | null) {
     if (phoneIndex === undefined)
-      setVisit({ index: next, scope: namespace.href });
+      setVisit({ index: next, scope: namespaceScope });
     onPhoneIndexChange?.(next);
   }
 
@@ -380,13 +383,13 @@ export function SettingsFrame({
         {...frame}
         phoneWorkspaceFooter={phoneWorkspaceFooter}
         area="settings"
-        title={unavailable ? undefined : "Settings"}
+        title={unavailable ? undefined : t("web.shell.pageNames.settings")}
         breadcrumb={
           unavailable
             ? undefined
             : {
                 ancestors: [],
-                prefix: "Settings",
+                prefix: t("web.shell.pageNames.settings"),
                 current: title,
               }
         }
@@ -418,7 +421,9 @@ export function SettingsFrame({
                 <SettingsLayout
                   composition={inlineIndex ? "shell" : composition}
                   compact={compact}
-                  title={inlineIndex ? "Settings" : title}
+                  title={
+                    inlineIndex ? t("web.shell.pageNames.settings") : title
+                  }
                   description={inlineIndex ? undefined : description}
                   headerAction={
                     !inlineIndex
@@ -432,7 +437,8 @@ export function SettingsFrame({
                     !inlineIndex && (
                       <IconButton
                         className={styles.back}
-                        label="Back"
+                        data-settings-back=""
+                        label={t("web.shell.apiReference.back")}
                         icon={ArrowLeft}
                         onClick={(event) => {
                           const invoker = event.currentTarget;
@@ -484,7 +490,7 @@ export function SettingsFrame({
                     if (origin.current?.isConnected) return origin.current;
                     return (
                       frameRoot.current?.querySelector<HTMLElement>(
-                        'nav[aria-label="Phone navigation"] [data-area="me"], button[aria-label="Back"]',
+                        'nav[data-shell-nav="sections"] [data-area="me"], button[data-settings-back]',
                       ) ?? null
                     );
                   }}

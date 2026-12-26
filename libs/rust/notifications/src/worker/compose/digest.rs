@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
 
 use chrono::{DateTime, NaiveDate, TimeDelta, Utc};
-use lorebay_core::{InboxTask, inbox_records};
+use lorebay_core::InboxTask;
 use lorebay_database::Database;
 use lorebay_messages::{Message, TimeStyle, Value as MessageValue, message};
 use url::Url;
@@ -236,12 +236,13 @@ impl DeliveryWorker {
             .iter()
             .filter_map(|(update, _)| update.row.record_id)
             .collect();
-        let named = inbox_records(gathering.database.connection(), gathering.person, &records)
+        let named = directory
+            .read_digest_tasks(gathering.scope, &records)
             .await
             .map_err(|_| Resolution::unavailable())?;
         let limit = gathering.context.quote.text;
         for (update, facts) in readable {
-            let task = update.row.record_id.and_then(|id| named.tasks.get(&id));
+            let task = update.row.record_id.and_then(|id| named.get(&id));
             if listed_as_waiting(&update, task) {
                 continue;
             }

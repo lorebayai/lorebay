@@ -15,6 +15,9 @@ use crate::messages;
 
 pub(crate) const TASKS_FINISHED: &str = "tasks.finished";
 
+const TASKS_CANCELED: &str = "tasks.canceled";
+const TASKS_VERDICT: &str = "tasks.verdict";
+
 const OWN_PARTY: &str = "own_party";
 const STATE: &str = "state";
 const TAKEN_FROM: &str = "taken_from";
@@ -34,7 +37,7 @@ pub(super) fn types() -> [NotificationType; 4] {
             .handler(Arc::new(TaskNotice::Finished))
             .build(),
         NotificationType::builder()
-            .key("tasks.canceled")
+            .key(TASKS_CANCELED)
             .class(NotificationClass::Activity { category: None })
             .update_kind(Some(UpdateKind::Task))
             .email(EmailRule::Never)
@@ -50,7 +53,7 @@ pub(super) fn types() -> [NotificationType; 4] {
             .handler(Arc::new(TaskNotice::TakenOver))
             .build(),
         NotificationType::builder()
-            .key("tasks.verdict")
+            .key(TASKS_VERDICT)
             .class(NotificationClass::Activity { category: None })
             .update_kind(Some(UpdateKind::Result))
             .email(EmailRule::Never)
@@ -126,23 +129,64 @@ impl TypeHandler for TaskNotice {
     fn render(&self, fields: &Fields, context: &RenderContext) -> Option<RenderedText> {
         let task = fields.text(TASK_KEY)?;
         let space_id = fields.uuid(SPACE_ID)?;
-        let space = context.space_name(Some(space_id));
+        let named = context.task_names.name(task)?;
+        let words = self.words(fields, context, Some(named))?;
+        let key = MessageValue::Text(task.into());
+        let label = open_label(key.clone());
+        let link = context.space_page(space_id, &format!("/tasks/{task}"), label);
+        let action = Action::open_in_lorebay(key, link);
+        Some(RenderedText::sentence(words, Some(action)))
+    }
+}
+
+pub(crate) fn task_activity(
+    type_key: &str,
+    fields: &Fields,
+    context: &RenderContext,
+) -> Option<Message> {
+    let notice = match type_key {
+        TASKS_FINISHED => TaskNotice::Finished,
+        TASKS_CANCELED => TaskNotice::Canceled,
+        TASKS_VERDICT => TaskNotice::Verdict,
+        _ => return None,
+    };
+    notice.words(fields, context, None)
+}
+
+impl TaskNotice {
+    fn words(
+        self,
+        fields: &Fields,
+        context: &RenderContext,
+        name: Option<&str>,
+    ) -> Option<Message> {
+        let space = context.space_name(fields.uuid(SPACE_ID));
         let agent = context.agent_name(fields.uuid(AGENT_ID)?);
-        let named = MessageValue::Text(context.task_names.name(task)?.into());
-        let words = match self {
+        let form = MessageValue::Text(
+            if name.is_some() {
+                "sentence"
+            } else {
+                "activity"
+            }
+            .into(),
+        );
+        let task = MessageValue::Text(name.unwrap_or_default().into());
+        Some(match self {
             Self::Finished => match fields.text(STATE)? {
                 moments::DONE => message!(
                     messages,
                     "notifications-task-delivered",
                     agent = agent,
-                    task = named,
+                    task = task,
+                    form = form,
                     space = space,
                 ),
                 moments::FAILED => message!(
                     messages,
                     "notifications-task-failed",
                     agent = agent,
-                    task = named,
+                    task = task,
+                    form = form,
                     space = space,
                 ),
                 _ => return None,
@@ -157,7 +201,8 @@ impl TypeHandler for TaskNotice {
                     "notifications-task-canceled",
                     actor = actor,
                     agent = agent,
-                    task = named,
+                    task = task,
+                    form = form,
                     space = space,
                 )
             }
@@ -165,16 +210,12 @@ impl TypeHandler for TaskNotice {
                 messages,
                 "notifications-task-taken-over",
                 agent = agent,
-                task = named,
+                task = task,
+                form = form,
                 space = space,
             ),
-            Self::Verdict => verdict_words(fields, context, [agent, named, space])?,
-        };
-        let key = MessageValue::Text(task.into());
-        let label = open_label(key.clone());
-        let link = context.space_page(space_id, &format!("/tasks/{task}"), label);
-        let action = Action::open_in_lorebay(key, link);
-        Some(RenderedText::sentence(words, Some(action)))
+            Self::Verdict => verdict_words(fields, context, [agent, task, space], form)?,
+        })
     }
 }
 
@@ -197,6 +238,7 @@ fn verdict_words(
     fields: &Fields,
     context: &RenderContext,
     [agent, task, space]: [MessageValue; 3],
+    form: MessageValue,
 ) -> Option<Message> {
     let version = fields.0.get(VERSION)?.as_i64().filter(|v| *v >= 1)?;
     let version = MessageValue::Count(version);
@@ -214,6 +256,7 @@ fn verdict_words(
                 agent = agent,
                 version = version,
                 task = task,
+                form = form,
                 space = space,
             ),
             TaskReviewState::Accepted => message!(
@@ -223,6 +266,7 @@ fn verdict_words(
                 agent = agent,
                 version = version,
                 task = task,
+                form = form,
                 space = space,
             ),
             TaskReviewState::ChangesRequested => message!(
@@ -232,6 +276,7 @@ fn verdict_words(
                 agent = agent,
                 version = version,
                 task = task,
+                form = form,
                 space = space,
             ),
             TaskReviewState::Declined => message!(
@@ -241,6 +286,7 @@ fn verdict_words(
                 agent = agent,
                 version = version,
                 task = task,
+                form = form,
                 space = space,
             ),
             TaskReviewState::Unreviewed => return None,

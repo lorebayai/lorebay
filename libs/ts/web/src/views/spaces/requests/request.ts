@@ -84,6 +84,7 @@ export type Request = {
   submittedVersion?: number;
   kind: RequestKind;
   asker: string;
+  askerLabel?: string;
   /** The asking agent's ID; `asker` is only its name. */
   askerId?: string;
   askerHarness?: string;
