@@ -1393,10 +1393,12 @@ pub(super) fn inactive_goal_reason(
     if goal.state == "achieved" {
         return Some(super::goals::goal_achieved_reason(&goal_key));
     }
-    let dropper = goal
-        .finished_by_person_id
-        .and_then(|id| names.get(&id.to_string()))
-        .map_or("Someone", String::as_str);
+    let dropper = match goal.finished_by_person_id {
+        Some(id) => names
+            .get(&id.to_string())
+            .map_or("a former member", String::as_str),
+        None => "a person",
+    };
     Some(super::goals::goal_dropped_reason(&goal_key, dropper))
 }
 

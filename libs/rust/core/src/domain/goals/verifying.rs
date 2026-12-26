@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use lorebay_messages::{Value as MessageValue, message};
 use sea_orm::{DatabaseTransaction, IntoActiveModel, Set};
 use serde_json::json;
 use uuid::Uuid;
@@ -15,7 +16,7 @@ use crate::domain::stored::require_stored_id;
 use crate::entity::{space_goal, space_goal_verifier};
 use crate::operation::object_refs;
 use crate::repository::{GoalRepository, GoalVerifierRepository, MemberRepository, unique_uuids};
-use crate::{Caller, LibraryState, PersonRef, SpaceRole, Write, WriteOperation};
+use crate::{Caller, LibraryState, PersonRef, SpaceRole, Write, WriteOperation, messages};
 
 /// Records the calling agent as one of an active goal's verifying agents.
 pub async fn join_goal(
@@ -30,9 +31,10 @@ pub async fn join_goal(
         .await?
         .is_some_and(|pursuit| pursuit.ended_at.is_none() && pursuit.agent_id == agent)
     {
-        return Err(GoalError::RoleHeld(format!(
-            "You pursue {}, so you can't verify it too.",
-            goal_key(&row)
+        return Err(GoalError::RoleHeld(message!(
+            messages,
+            "goal-role-held-pursue",
+            goal = MessageValue::Text(goal_key(&row)),
         )));
     }
     let row = if verifies(write, row.id, agent).await? {
