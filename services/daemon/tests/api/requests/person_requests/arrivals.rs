@@ -1589,3 +1589,56 @@ async fn shared_channel_search_returns_no_requests() {
     server.stop().await;
 }
 
+#[tokio::test]
+async fn shared_channel_decision_refusals_name_no_request_or_person() {
+    let (server, owner, agent) = fixture().await;
+    let question = private_question(&server, &agent).await;
+    let shared = connect_shared_agent(&server, &owner).await;
+    for (tool, tail, input) in [
+        (
+            "answer_request",
+            "answer",
+            json!({"text":"North","quote":"North"}),
+        ),
+        ("decline_request", "decline", json!({"quote":"No"})),
+        ("approve_request", "approve", json!({"quote":"Yes"})),
+    ] {
+        let mut args = input.clone();
+        args["request_id"] = question["id"].clone();
+        if tool != "approve_request" {
+            let error = call_error(&server, &shared, tool, args).await;
+            assert_eq!(error["code"], "request.not_decider");
+            assert_eq!(
+                error["detail"],
+                "This sign-in cannot relay decisions. Open Lorebay to decide."
+            );
+        }
+        let path = format!(
+            "{}/{}/{}",
+            requests_path(),
+            question["id"].as_str().unwrap(),
+            tail
+        );
+        let error = assert_problem(
+            request(&server, &shared, Method::POST, &path, input).await,
+            StatusCode::FORBIDDEN,
+            "request.not_decider",
+        )
+        .await;
+        let detail = error["detail"].as_str().unwrap();
+        assert_eq!(
+            detail,
+            "This sign-in cannot relay decisions. Open Lorebay to decide."
+        );
+    }
+    let read = list_page(
+        &server,
+        &owner,
+        &format!("{}/{}", requests_path(), question["id"].as_str().unwrap()),
+        &[],
+    )
+    .await;
+    assert_eq!(read["status"], "pending");
+    assert!(read["resolution"].is_null());
+    server.stop().await;
+}

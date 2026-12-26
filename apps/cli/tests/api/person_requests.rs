@@ -2364,3 +2364,43 @@ async fn shared_channel_request_output_contains_only_notice_and_link() {
         assert_eq!(String::from_utf8(output.stdout).unwrap(), notice);
     }
 }
+
+#[tokio::test]
+async fn shared_channel_request_decisions_return_generic_refusals() {
+    let (server, space) = knowledge_context().await;
+    let tokens = server.posting_agent("Shared bot").await;
+    let id = find_agent_id(&server, "Shared bot").await;
+    let question = ask_request(
+        &server,
+        &space,
+        &tokens,
+        ("ask", json!({"question":"Which lane?"})),
+    )
+    .await;
+    let env = agent_shell(
+        &server,
+        Some(&tokens),
+        (Some(&id), Some(&space)),
+        "shared-refuse",
+    )
+    .await;
+    let request_id = question["id"].as_str().unwrap();
+    for args in [
+        vec![
+            "request", "answer", request_id, "North", "--space", &space, "--json",
+        ],
+        vec![
+            "request", "decline", request_id, "--space", &space, "--json",
+        ],
+        vec![
+            "request", "approve", request_id, "--space", &space, "--json",
+        ],
+    ] {
+        let output = run_shell(&server, &env, &args).await;
+        let error = assert_json_error(&output, 1, "request.not_decider");
+        assert_eq!(
+            error["detail"],
+            "This sign-in cannot relay decisions. Open Lorebay to decide."
+        );
+    }
+}

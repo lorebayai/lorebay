@@ -1,3 +1,4 @@
+use crate::RequestAudience;
 use lorebay_http::ApiTime;
 use lorebay_messages::{Message, TimeStyle, Value, message};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -32,6 +33,7 @@ use super::request_ask::{approval_page, clean_optional, invalid, person_in_cli, 
 use super::request_not_me::{record_hold, settle_void};
 use super::request_relays::{
     RelayAct, RelayContext, RelayTarget, kept_for_web, needs_click, refusal_words, relay_context,
+    shared_relay_refusal,
 };
 use super::request_routing::{caller_error, lock_caller_for_people_change, lock_request_space};
 use super::short_links::request_short_link;
@@ -1886,6 +1888,14 @@ async fn refuse_before_settle(
     row: &space_person_request::Model,
     (operation, entry): (WriteOperation, SpaceEntry),
 ) -> Result<(), PersonRequestError> {
+    if write
+        .state()
+        .request_audience(write.transaction(), caller)
+        .await?
+        == RequestAudience::SharedChannel
+    {
+        return Err(shared_relay_refusal());
+    }
     // Settling a Knowledge batch writes its entry, which the lock order puts before the request.
     if matches!(row.kind.as_str(), "achievement" | "knowledge" | "result") {
         caller.person()?;
