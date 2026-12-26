@@ -307,8 +307,7 @@ export function isUnrequestedDelivery(
 ) {
   return (
     scene.kind === "delivered" &&
-    scene.word === "Done" &&
-    (!scene.status || scene.status === "delivered") &&
+    (scene.status ? scene.status === "delivered" : scene.word === "Done") &&
     !scene.noReviewerReason
   );
 }
