@@ -1,7 +1,9 @@
 use std::fmt::{self, Formatter};
 
-use axum::extract::{FromRequestParts, State};
+use axum::body::Bytes;
+use axum::extract::{DefaultBodyLimit, FromRequest, FromRequestParts, Request, State};
 use axum::http::StatusCode;
+use axum::http::header::CONTENT_TYPE;
 use axum::http::request::Parts;
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -19,23 +21,28 @@ use lorebay_core::{
     TaskFailure, TaskFailureInput, TaskFailureSource, TaskFilters, TaskFinishInput, TaskFlag,
     TaskGoal, TaskGroup, TaskGroupPage, TaskGroupQuery, TaskGroups, TaskHistory, TaskInclude,
     TaskIncludeRequest, TaskKeyword, TaskKnowledgeLink, TaskLink, TaskListPrompt,
-    TaskListPromptAgent, TaskNote, TaskOutlineInput, TaskOutlineTextInput, TaskRead, TaskReason,
-    TaskResult, TaskResultDraft, TaskResultInput, TaskResultVersion, TaskReturnTag,
+    TaskListPromptAgent, TaskNote, TaskOffer, TaskOutlineInput, TaskOutlineTextInput, TaskRead,
+    TaskReason, TaskResult, TaskResultDraft, TaskResultInput, TaskResultVersion, TaskReturnTag,
     TaskReviewState, TaskState, TaskSummary, TaskTarget, TaskTextError, TaskTitle, TaskVerdict,
-    TaskVerdictOutcome, TaskVerdictPerson, TaskWrite, TenantError, TombstoneDeliverableRole,
-    VerifiedActorKind, VerifiedAgentOutcome, VerifiedItem, VerifiedItemInput, VerifiedItemState,
-    VerifiedOutcome, VerifyTaskInput, VerifyTaskResult, accept_task, add_checkpoint, cancel_task,
-    change_task, claim_task, create_task, decline_task, decode_task_id, encode_task_id,
-    finish_task, get_space_join_prompt_for_tool, list_namespace_tasks, list_task_groups, plan_task,
-    read_checkpoint, read_review_outcome, read_task, read_task_by_id, read_task_history,
-    read_task_outline, read_task_outline_text, read_task_verdict, read_verified_item,
-    record_task_opening_if_needed, resolve_result_passages, return_task as core_return_task,
-    review_task, verify_task,
+    TaskVerdictOutcome, TaskVerdictPerson, TaskWaitingPerson, TaskWrite, TenantError,
+    TombstoneDeliverableRole, VerifiedActorKind, VerifiedAgentOutcome, VerifiedItem,
+    VerifiedItemInput, VerifiedItemState, VerifiedOutcome, VerifyTaskInput, VerifyTaskResult,
+    accept_task, add_checkpoint, cancel_task, change_task, claim_task, create_task, decline_task,
+    decode_task_id, encode_task_id, finish_task, get_space_join_prompt_for_tool,
+    list_namespace_tasks, list_task_groups, plan_task, read_checkpoint, read_review_outcome,
+    read_task, read_task_by_id, read_task_history, read_task_outline, read_task_outline_text,
+    read_task_verdict, read_verified_item, record_task_opening_if_needed, resolve_result_passages,
+    return_task as core_return_task, review_task, take_over_task, verify_task,
 };
-use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, find_repeat, write_once};
+use lorebay_core::{
+    CallTarget, ToolNaming, WriteCall, WriteOperation, Written, find_repeat, write_once,
+};
 use lorebay_http::WriteOutcome;
 use lorebay_http::WriteResult;
-use lorebay_http::{ApiTime, Page, PageQuery, ProblemResponse, present, validation_failed};
+use lorebay_http::{
+    ApiTime, HttpLimits, Page, PageQuery, ProblemResponse, malformed, missing_content_type,
+    payload_too_large, present, unsupported_media_type, validation_failed,
+};
 use lorebay_http::{IdempotencyKey, RecordedOutcome};
 use lorebay_messages::{Value as MessageValue, message};
 use lorebay_problem::{InvalidField, ProblemDocument};
@@ -559,6 +566,10 @@ pub(crate) struct ListTasksQuery {
     /// The group to read. Omit both `group` and `cursor` to read the first page
     /// of each group. Send only `cursor` to continue the group it encodes.
     group: Option<String>,
+    /// Leaves `prompt` out.
+    #[param(required = false)]
+    #[serde(default)]
+    without_prompt: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, IntoParams, TypedBuilder)]
@@ -1033,10 +1044,11 @@ pub(crate) struct TaskListPromptAgentResponse {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum TaskListPromptResponse {
     Connect {
-        /// The message to paste into a live Claude Code, Codex, or Antigravity tool, or null.
+        /// The message to paste into Claude Code, Codex or Antigravity, for the reader's connected
+        /// tool, else the one they last named, or null.
         #[schema(required = true)]
         connect_message: Option<String>,
-        /// Always null until a person's last-named tool is stored.
+        /// The step that connects the tool the reader last named, while none is connected, or null.
         #[schema(required = true)]
         connect_step: Option<String>,
         /// The reader's most recently used live tool, or null.
@@ -1102,8 +1114,47 @@ pub(crate) struct TaskSpaceResponse {
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+pub(crate) struct TaskOfferPersonResponse {
+    id: String,
+    name: String,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct TaskOfferResponse {
+    request_id: String,
+    key: String,
+    to: TaskOfferPersonResponse,
+    taken: bool,
+}
+
+impl From<TaskOffer> for TaskOfferResponse {
+    fn from(offer: TaskOffer) -> Self {
+        let TaskWaitingPerson { id, name } = offer.to;
+        Self {
+            request_id: offer.request_id,
+            key: offer.key,
+            to: TaskOfferPersonResponse { id, name },
+            taken: offer.taken,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, Deserialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ClaimTaskRequest {
+    #[serde(default)]
+    #[builder(default = false)]
+    take_over: bool,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct TaskResponse {
     waiting_requests: Vec<TaskWaitingRequestResponse>,
+    #[schema(required = true)]
+    offer: Option<TaskOfferResponse>,
     space: TaskSpaceResponse,
     #[serde(flatten)]
     summary: SpaceTaskSummaryResponse,
@@ -2028,7 +2079,11 @@ impl TryFrom<ListTasksQuery> for TaskGroupQuery {
             .as_deref()
             .map(TaskGroup::try_from)
             .transpose()?;
-        Ok(Self::builder().filters(filters).group(group).build())
+        Ok(Self::builder()
+            .filters(filters)
+            .group(group)
+            .without_prompt(query.without_prompt)
+            .build())
     }
 }
 
@@ -2323,6 +2378,7 @@ impl TryFrom<TaskRead> for TaskResponse {
         Ok(Self::builder()
             .checkpoint_count(task.checkpoint_count)
             .waiting_requests(waiting_responses(read.waiting_requests))
+            .offer(read.offer.map(TaskOfferResponse::from))
             .space(TaskSpaceResponse::from(read.space))
             .state_changed_by(task.state_changed_by.clone())
             .state_changed_agent_id(task.state_changed_agent_id.clone())
@@ -2644,10 +2700,6 @@ async fn fill_connect_prompt<S: WebApiState>(
         .live_agent_tools(&caller.tenant_id, caller.person_id())
         .await
         .map_err(|error| ApiProblem::internal(error.as_ref()))?;
-    // TODO(#774): no last-named tool is stored yet, so readers with no live tool get null fields.
-    if tools.is_empty() {
-        return Ok(());
-    }
     match get_space_join_prompt_for_tool(
         state.library(),
         caller,
@@ -2655,6 +2707,7 @@ async fn fill_connect_prompt<S: WebApiState>(
         JoinPromptRequest::builder()
             .tool(None)
             .connect_step(ConnectStep::UnlessLive)
+            .naming(ToolNaming::Look)
             .build(),
         &tools,
     )
@@ -2664,7 +2717,7 @@ async fn fill_connect_prompt<S: WebApiState>(
             *connect_message = join.connect_message;
             *connect_step = join.connect_step;
             *connected_tool = join.connected_tool;
-            *join_prompt = Some(join.prompt);
+            *join_prompt = connected_tool.is_some().then_some(join.prompt);
             Ok(())
         }
         Err(
@@ -3003,15 +3056,19 @@ async fn resolve_passages_if_fresh<S: WebApiState>(
         ("space" = String, Path, description = "The space's slug or ID"),
         ("task" = String, Path, description = "The task's key or ID"),
     ),
+    request_body(content = Option<ClaimTaskRequest>, description = "Optional claim options; leave empty to claim without taking over."),
     responses(
         (status = 200, body = WriteResult<TaskResponse>),
-        (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; agent_sign_in.ended; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 403, description = "access.role_not_allowed; task.agent_only; task.other_sponsor; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "access.role_not_allowed; agent.declined; agent.disconnected; agent.join_waiting; agent.no_space; space.sponsor_removed; task.agent_only; task.other_sponsor; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "task.canceled; task.failed; task.held; task.state_invalid; space.held", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "task.canceled; task.claim_lapsed; task.failed; task.held; task.state_invalid; space.archived; space.held", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "agent.not_named; validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 429, description = "agent.too_many_writes", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying"))),
         (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
@@ -3024,8 +3081,12 @@ pub(crate) async fn claim<S: WebApiState>(
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<TaskPath>,
     key: Option<IdempotencyKey>,
+    request: Request,
 ) -> Result<Json<WriteResult<TaskResponse>>, ApiProblem> {
     caller.agent()?;
+    let take_over = optional_claim_body(request)
+        .await?
+        .is_some_and(|body| body.take_over);
     let (space, task_id, ids) = resolve_task_write(&state, &caller, &path, key).await?;
     let call = (
         "POST",
@@ -3033,7 +3094,11 @@ pub(crate) async fn claim<S: WebApiState>(
         ids,
     );
     let holding_session = caller.holding_session();
-    let keyed = keyed_write(&caller, key, call, Some(&holding_session))?;
+    let keyed = if take_over {
+        keyed_write(&caller, key, call, Some(&(holding_session, true)))?
+    } else {
+        keyed_write(&caller, key, call, Some(&holding_session))?
+    };
     let call = WriteCall {
         caller: &caller,
         keyed: keyed.as_ref(),
@@ -3045,7 +3110,11 @@ pub(crate) async fn claim<S: WebApiState>(
         task_id: &task_id,
     };
     let written = write_once(state.library(), call, async |write| {
-        let task = claim_task(write, &caller, target).await?;
+        let task = if take_over {
+            take_over_task(write, &caller, target).await?
+        } else {
+            claim_task(write, &caller, target).await?
+        };
         let outcome = RecordedOutcome {
             status: 200_u16,
             result_ids: vec![
@@ -3070,6 +3139,50 @@ pub(crate) async fn claim<S: WebApiState>(
         }
     };
     Ok(Json(WriteResult::done(TaskResponse::try_from(task)?)))
+}
+
+async fn optional_claim_body(mut request: Request) -> Result<Option<ClaimTaskRequest>, ApiProblem> {
+    let limit = HttpLimits::of(request.extensions()).body_limit;
+    let content_type = request
+        .headers()
+        .get(CONTENT_TYPE)
+        .map(|value| {
+            String::from_utf8_lossy(value.as_bytes())
+                .split(';')
+                .next()
+                .unwrap_or_default()
+                .trim()
+                .to_ascii_lowercase()
+        })
+        .filter(|value| !value.is_empty());
+    // Read bounded bytes first so an empty body succeeds regardless of Content-Type.
+    DefaultBodyLimit::max(limit).apply(&mut request);
+    let bytes = Bytes::from_request(request, &())
+        .await
+        .map_err(|rejection| {
+            if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE {
+                ApiProblem::from(ProblemResponse::from(payload_too_large(limit)))
+            } else {
+                ApiProblem::from(ProblemResponse::from(malformed()))
+            }
+        })?;
+    if bytes.is_empty() {
+        return Ok(None);
+    }
+    let is_json = content_type
+        .as_deref()
+        .is_some_and(|ct| ct == "application/json" || ct.ends_with("+json"));
+    if !is_json {
+        return Err(ProblemResponse::from(
+            content_type
+                .as_deref()
+                .map_or_else(missing_content_type, unsupported_media_type),
+        )
+        .into());
+    }
+    // Accept explicit JSON `null` as no options, matching Optional request bodies.
+    serde_json::from_slice::<Option<ClaimTaskRequest>>(&bytes)
+        .map_err(|_| ProblemResponse::from(malformed()).into())
 }
 
 #[utoipa::path(

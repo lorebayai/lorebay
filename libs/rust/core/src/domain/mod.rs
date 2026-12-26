@@ -219,7 +219,7 @@ pub enum CallerError {
     CliConfirmationReplaced {
         challenge: Option<Secret<String>>,
     },
-    #[error("{}", format_cli_sign_in_ended(device, *reason, host))]
+    #[error("{}", cli_sign_in_ended(device, *reason, host).english())]
     CliSignInEnded {
         device: String,
         reason: CliSignInEndReason,
@@ -242,21 +242,6 @@ pub enum CallerError {
     Refused(Refusal),
     SecondStepRequired,
     SessionEnded,
-}
-
-impl CliSignInEndReason {
-    pub const fn clause(self) -> &'static str {
-        match self {
-            Self::Expired => "ended because its refresh token expired",
-            Self::Recovered => "ended because your password was reset from a recovery link",
-            Self::RefreshReused => "ended because its refresh token was reused",
-            Self::Removed => "ended because you were removed from this org",
-            Self::Reset => "ended because your sign-in was reset",
-            Self::SignedOut => "was signed out",
-            Self::SignedOutElsewhere => "was signed out everywhere else",
-            Self::Unused => "ended after 90 days unused",
-        }
-    }
 }
 
 impl CallerError {
@@ -313,7 +298,11 @@ impl CallerError {
             Self::CliConfirmationReplaced { .. } | Self::FreshSignInRequired { .. } => {
                 message!(messages, "core-session-fresh-sign-in-required")
             }
-            Self::CliSignInEnded { .. } => self.to_string().into(),
+            Self::CliSignInEnded {
+                device,
+                reason,
+                host,
+            } => cli_sign_in_ended(device, *reason, host),
             Self::InvalidCallerHeader { header, too_long } => {
                 if *too_long {
                     message!(
@@ -345,12 +334,60 @@ impl CallerError {
     }
 }
 
-/// Formats the user-facing `cli_sign_in.ended` detail sentence.
-pub fn format_cli_sign_in_ended(device: &str, reason: CliSignInEndReason, host: &str) -> String {
-    format!(
-        "This CLI's sign-in ended: {device} {}. Run lorebay login --server {host}.",
-        reason.clause()
-    )
+/// The user-facing `cli_sign_in.ended` detail sentence.
+pub fn cli_sign_in_ended(device: &str, reason: CliSignInEndReason, host: &str) -> Message {
+    let device = Value::Text(device.to_owned());
+    let host = Value::Text(host.to_owned());
+    match reason {
+        CliSignInEndReason::Expired => message!(
+            messages,
+            "core-cli-sign-in-ended-expired",
+            device = device,
+            host = host
+        ),
+        CliSignInEndReason::Recovered => message!(
+            messages,
+            "core-cli-sign-in-ended-recovered",
+            device = device,
+            host = host
+        ),
+        CliSignInEndReason::RefreshReused => message!(
+            messages,
+            "core-cli-sign-in-ended-refresh-reused",
+            device = device,
+            host = host
+        ),
+        CliSignInEndReason::Removed => message!(
+            messages,
+            "core-cli-sign-in-ended-removed",
+            device = device,
+            host = host
+        ),
+        CliSignInEndReason::Reset => message!(
+            messages,
+            "core-cli-sign-in-ended-reset",
+            device = device,
+            host = host
+        ),
+        CliSignInEndReason::SignedOut => message!(
+            messages,
+            "core-cli-sign-in-ended-signed-out",
+            device = device,
+            host = host
+        ),
+        CliSignInEndReason::SignedOutElsewhere => message!(
+            messages,
+            "core-cli-sign-in-ended-signed-out-elsewhere",
+            device = device,
+            host = host
+        ),
+        CliSignInEndReason::Unused => message!(
+            messages,
+            "core-cli-sign-in-ended-unused",
+            device = device,
+            host = host
+        ),
+    }
 }
 
 pub(super) fn reject_nul<E>(value: &str, error: impl FnOnce() -> E) -> Result<(), E> {
@@ -447,6 +484,7 @@ mod waiting_requests;
 
 mod account_join_prompt;
 mod agent_members;
+mod connect_tool;
 mod join_prompt_connect;
 mod plugin_suggestion;
 

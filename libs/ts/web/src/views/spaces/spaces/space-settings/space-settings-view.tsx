@@ -11,7 +11,6 @@ import {
   ConfirmDialog,
   type ConfirmDialogProps,
 } from "@lorebay/ui/confirm-dialog";
-import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { ConfirmDialogPresence } from "../../../../shell/confirm-dialog-presence";
 import {
   Disclosure,
@@ -59,7 +58,6 @@ import {
 import {
   Fragment,
   useContext,
-  useEffect,
   useId,
   useLayoutEffect,
   useRef,
@@ -166,14 +164,13 @@ export type SpaceSettingsConfirmation =
       title: ReactNode;
       description: ReactNode;
       children?: ReactNode;
-      label: string;
+      /** Left out, the dialog has no confirming button. */
+      label?: string;
       /** `null` leaves the confirming button alone. */
       cancelLabel?: string | null;
       /** The dialog's one filled button is in its content, so confirming isn't. */
       quiet?: boolean;
-      /** What a check found, said under the content. */
-      status?: string;
-      onConfirm: () => void;
+      onConfirm?: () => void;
       pending?: boolean;
       error?: string;
     });
@@ -542,6 +539,12 @@ function Editor({
   } = edit;
   const busy = pending || locked;
   const [value, setValue] = useState(field.initial);
+  const [dirty, setDirty] = useState(false);
+  const [prevInitial, setPrevInitial] = useState(field.initial);
+  if (field.initial !== prevInitial) {
+    setPrevInitial(field.initial);
+    if (!dirty) setValue(field.initial);
+  }
   const [error, setError] = useState(edit.error);
   const [prevEditError, setPrevEditError] = useState(edit.error);
   if (edit.error !== prevEditError) {
@@ -568,6 +571,7 @@ function Editor({
           disabled={busy}
           onChange={(event) => {
             setValue(event.currentTarget.value);
+            setDirty(true);
             setError(undefined);
           }}
         />
@@ -587,6 +591,7 @@ function Editor({
           disabled={busy}
           onValueChange={(next) => {
             setValue(next ?? "");
+            setDirty(true);
             setError(undefined);
           }}
         >
@@ -712,7 +717,10 @@ function editorKey(id: string, { field }: NonNullable<SpaceSetting["edit"]>) {
             viewStateKey(value, Boolean(disabled)),
           ),
         );
-  return viewStateKey(id, field.kind, field.initial, constraints);
+  // Keep an in-progress tool selection across delayed copy saves; remount other fields on server updates.
+  return id === "tool"
+    ? viewStateKey(id, field.kind, constraints)
+    : viewStateKey(id, field.kind, field.initial, constraints);
 }
 
 function Section({
@@ -845,20 +853,6 @@ function Section({
         ))}
       </Card>
     </Tray>
-  );
-}
-
-function CheckStatus({ message }: { message?: string }) {
-  const line = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    // The button is pinned below the dialog's scrolling body, which may hide the answer.
-    line.current?.scrollIntoView({ block: "nearest" });
-  }, [message]);
-  return (
-    <OutcomeLine
-      ref={line}
-      outcome={message ? { kind: "pending", message } : undefined}
-    />
   );
 }
 
@@ -1305,30 +1299,37 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
               if (!actionConfirmation.pending) props.onCloseConfirmation();
             }}
             actions={
-              <>
-                {actionConfirmation.cancelLabel !== null && (
-                  <Button
-                    size="page-action"
-                    disabled={actionConfirmation.pending}
-                    onClick={props.onCloseConfirmation}
-                  >
-                    {actionConfirmation.cancelLabel ??
-                      t("web.spaceManage.spaceSettings.keepAsItIs")}
-                  </Button>
-                )}
-                <Button
-                  variant={actionConfirmation.quiet ? "secondary" : "primary"}
-                  size="page-action"
-                  loading={actionConfirmation.pending}
-                  loadingLabel={actionConfirmation.label}
-                  onClick={() => {
-                    if (!actionConfirmation.pending)
-                      actionConfirmation.onConfirm();
-                  }}
-                >
-                  {actionConfirmation.label}
-                </Button>
-              </>
+              (actionConfirmation.cancelLabel !== null ||
+                actionConfirmation.label !== undefined) && (
+                <>
+                  {actionConfirmation.cancelLabel !== null && (
+                    <Button
+                      size="page-action"
+                      disabled={actionConfirmation.pending}
+                      onClick={props.onCloseConfirmation}
+                    >
+                      {actionConfirmation.cancelLabel ??
+                        t("web.spaceManage.spaceSettings.keepAsItIs")}
+                    </Button>
+                  )}
+                  {actionConfirmation.label !== undefined && (
+                    <Button
+                      variant={
+                        actionConfirmation.quiet ? "secondary" : "primary"
+                      }
+                      size="page-action"
+                      loading={actionConfirmation.pending}
+                      loadingLabel={actionConfirmation.label}
+                      onClick={() => {
+                        if (!actionConfirmation.pending)
+                          actionConfirmation.onConfirm?.();
+                      }}
+                    >
+                      {actionConfirmation.label}
+                    </Button>
+                  )}
+                </>
+              )
             }
           >
             {(actionConfirmation.error || actionConfirmation.children) && (
@@ -1342,7 +1343,6 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
                   </Notice>
                 )}
                 {actionConfirmation.children}
-                <CheckStatus message={actionConfirmation.status} />
               </div>
             )}
           </ActionDialog>

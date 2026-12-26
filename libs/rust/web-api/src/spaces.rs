@@ -1,3 +1,5 @@
+use std::sync::OnceLock;
+
 use axum::Json;
 use axum::Router;
 use axum::extract::State;
@@ -6,8 +8,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::routing::{delete, post};
 use lorebay_core::{
-    AgentDeparture, AgentDepartureKey, CallTarget, Caller, WriteCall, WriteOperation, Written,
-    write_once,
+    ActorChannel, AgentDeparture, AgentDepartureKey, AgentMembershipError, CallTarget, Caller,
+    ToolNaming, WriteCall, WriteOperation, Written, write_once,
 };
 use lorebay_core::{
     ConnectStep, FoundSpace, JoinPromptRequest, ListedSpace, NamespaceIdentity, NewSpace,
@@ -19,6 +21,7 @@ use lorebay_core::{
 use lorebay_http::{ApiTime, Page, PageQuery, present};
 use lorebay_http::{IdempotencyKey, KeyedWrite, OutcomeResponse, RecordedOutcome};
 use lorebay_http::{WriteResult, validation_failed};
+use lorebay_messages::{Message, message};
 use lorebay_problem::{InvalidField, ProblemDocument};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -29,6 +32,7 @@ use uuid::Uuid;
 use crate::WebApiState;
 use crate::extract::{ApiJson, ApiPath, ApiQuery, NamespaceCaller};
 use crate::idempotency::{keyed_write, resolve_write_space};
+use crate::messages;
 use crate::pagination::{api_page, page_options};
 use crate::person_requests::WaitingApprovalResponse;
 use crate::person_requests_actions::ask_for_change;
@@ -202,6 +206,9 @@ pub(crate) struct SpaceResponse {
     /// Up to four active people, by Space role (owner, admin, contributor, viewer), then name, then person ID. Agents are left out.
     member_preview: Vec<SpaceMemberPreviewResponse>,
     created_at: ApiTime,
+    /// When the caller joined; only the space list fills it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    joined_at: Option<ApiTime>,
 }
 
 // Delivery declares `session_start` for every agent answer, so this schema leaves it out.
@@ -410,6 +417,7 @@ impl TryFrom<Space> for SpaceResponse {
                     .collect::<Vec<_>>(),
             )
             .created_at(api_time(space.created_at)?)
+            .joined_at(space.joined_at.map(api_time).transpose()?)
             .build())
     }
 }
@@ -478,8 +486,13 @@ impl TryFrom<ChangeSpaceRequest> for SpaceChanges {
 fn agent_role(value: Option<&str>) -> Result<Option<SpaceRole>, ApiProblem> {
     value
         .map(|value| {
-            SpaceRole::try_from(value)
-                .map_err(|error| ApiProblem::invalid("agent_role", "invalid", error.to_string()))
+            SpaceRole::try_from(value).map_err(|_| {
+                ApiProblem::invalid(
+                    "agent_role",
+                    "invalid",
+                    message!(messages, "web-api-validation-failed-space-role"),
+                )
+            })
         })
         .transpose()
 }
@@ -496,8 +509,18 @@ pub(crate) struct JoinPromptResponse {
     connect_message: Option<String>,
     connect_step: Option<String>,
     connected_tool: Option<String>,
+    /// The tool the person last named here.
+    last_named_tool: Option<String>,
+    /// Every live tool the person has connected, most recent first; web answers only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    connected_tools: Option<Vec<String>>,
     /// The request a person copies into Claude Code or Codex, while Lorebay suggests the plugin there.
     plugin_request: Option<String>,
+    /// The request for `connected_tools[0]` when `connected_tool` names a different tool; web answers only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    recent_plugin_request: Option<String>,
 }
 
 impl From<lorebay_core::SpaceJoinPrompt> for JoinPromptResponse {
@@ -511,7 +534,10 @@ impl From<lorebay_core::SpaceJoinPrompt> for JoinPromptResponse {
             connect_message: prompt.connect_message,
             connect_step: prompt.connect_step,
             connected_tool: prompt.connected_tool,
+            last_named_tool: prompt.last_named_tool,
+            connected_tools: None,
             plugin_request: None,
+            recent_plugin_request: None,
         }
     }
 }
@@ -525,6 +551,8 @@ pub(crate) struct JoinPromptQuery {
     #[param(required = false)]
     #[serde(default)]
     connect_step: bool,
+    /// False leaves the person's last named tool as it was.
+    keep_tool: Option<bool>,
 }
 
 #[utoipa::path(get,path="/v1/namespaces/{namespace}/spaces/{space}/join-prompt",operation_id="get_join_prompt",params(JoinPromptQuery,("namespace"=String,Path,description="The namespace's slug or ID"),("space"=String,Path)),responses((status=200,body=JoinPromptResponse),(status=403,description="caller.person_only",body=ProblemDocument),(status=422,description="validation.failed",body=ProblemDocument)))]
@@ -536,17 +564,36 @@ pub(crate) async fn join_prompt<S: WebApiState>(
 ) -> Result<Json<JoinPromptResponse>, ApiProblem> {
     caller.person()?;
     let live_tools = live_tools(&state, &caller).await?;
-    let mut prompt: JoinPromptResponse = lorebay_core::get_space_join_prompt_for_tool(
+    let named = lorebay_core::get_space_join_prompt_for_tool(
         state.library(),
         &caller,
         &path.space,
         query.request(),
         &live_tools,
     )
-    .await?
+    .await;
+    let mut prompt: JoinPromptResponse = match named {
+        // A page with no tool to preset still shows the prompt.
+        Err(AgentMembershipError::InvalidTool)
+            if query.tool.is_none() && caller.channel == Some(ActorChannel::Web) =>
+        {
+            lorebay_core::get_space_join_prompt(state.library(), &caller, &path.space).await?
+        }
+        named => named?,
+    }
     .into();
-    let tool = prompt.connected_tool.as_deref();
-    prompt.plugin_request = offered_plugin_request(&state, &caller, tool).await?;
+    if caller.channel == Some(ActorChannel::Web) {
+        prompt.connected_tools = Some(live_tools);
+    }
+    let (plugin_request, recent_plugin_request) = offered_plugin_requests(
+        &state,
+        &caller,
+        prompt.connected_tool.as_deref(),
+        prompt.connected_tools.as_deref(),
+    )
+    .await?;
+    prompt.plugin_request = plugin_request;
+    prompt.recent_plugin_request = recent_plugin_request;
     Ok(Json(prompt))
 }
 
@@ -561,8 +608,18 @@ pub(crate) struct AccountJoinPromptResponse {
     connect_message: Option<String>,
     connect_step: Option<String>,
     connected_tool: Option<String>,
+    /// The tool the person last named here.
+    last_named_tool: Option<String>,
+    /// Every live tool the person has connected, most recent first; web answers only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    connected_tools: Option<Vec<String>>,
     /// The request a person copies into Claude Code or Codex, while Lorebay suggests the plugin there.
     plugin_request: Option<String>,
+    /// The request for `connected_tools[0]` when `connected_tool` names a different tool; web answers only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    recent_plugin_request: Option<String>,
     /// Whether the person is in any space of the namespace.
     in_space: bool,
 }
@@ -576,7 +633,10 @@ impl From<lorebay_core::AccountJoinPrompt> for AccountJoinPromptResponse {
             connect_message: prompt.connect_message,
             connect_step: prompt.connect_step,
             connected_tool: prompt.connected_tool,
+            last_named_tool: prompt.last_named_tool,
+            connected_tools: None,
             plugin_request: None,
+            recent_plugin_request: None,
             in_space: prompt.in_space,
         }
     }
@@ -591,6 +651,11 @@ impl JoinPromptQuery {
             } else {
                 ConnectStep::UnlessLive
             })
+            .naming(if self.keep_tool == Some(false) {
+                ToolNaming::Look
+            } else {
+                ToolNaming::Keep
+            })
             .build()
     }
 }
@@ -601,7 +666,17 @@ pub(crate) async fn account_join_prompt<S: WebApiState>(
     NamespaceCaller(caller): NamespaceCaller,
     ApiQuery(query): ApiQuery<JoinPromptQuery>,
 ) -> Result<Json<AccountJoinPromptResponse>, ApiProblem> {
-    let live_tools = state.live_agent_tools(&caller.tenant_id, caller.person_id());
+    let is_web = caller.channel == Some(ActorChannel::Web);
+    let seen = OnceLock::new();
+    let live_tools = async {
+        let tools = state
+            .live_agent_tools(&caller.tenant_id, caller.person_id())
+            .await?;
+        if is_web {
+            let _ = seen.set(tools.clone());
+        }
+        Ok(tools)
+    };
     let mut prompt: AccountJoinPromptResponse = lorebay_core::get_account_join_prompt(
         state.library(),
         &caller,
@@ -610,9 +685,35 @@ pub(crate) async fn account_join_prompt<S: WebApiState>(
     )
     .await?
     .into();
-    let tool = prompt.connected_tool.as_deref();
-    prompt.plugin_request = offered_plugin_request(&state, &caller, tool).await?;
+    prompt.connected_tools = seen.into_inner();
+    let (plugin_request, recent_plugin_request) = offered_plugin_requests(
+        &state,
+        &caller,
+        prompt.connected_tool.as_deref(),
+        prompt.connected_tools.as_deref(),
+    )
+    .await?;
+    prompt.plugin_request = plugin_request;
+    prompt.recent_plugin_request = recent_plugin_request;
     Ok(Json(prompt))
+}
+
+async fn offered_plugin_requests<S: WebApiState>(
+    state: &S,
+    caller: &Caller,
+    connected_tool: Option<&str>,
+    connected_tools: Option<&[String]>,
+) -> Result<(Option<String>, Option<String>), ApiProblem> {
+    let plugin = offered_plugin_request(state, caller, connected_tool).await?;
+    let recent_tool = connected_tools
+        .and_then(|tools| tools.first())
+        .map(String::as_str)
+        .filter(|tool| Some(*tool) != connected_tool);
+    let recent = match recent_tool {
+        Some(tool) => offered_plugin_request(state, caller, Some(tool)).await?,
+        None => None,
+    };
+    Ok((plugin, recent))
 }
 
 /// The request a page offers where the connected tool hasn't run the plugin.
@@ -772,10 +873,15 @@ async fn create_as_agent<S: WebApiState>(
     .into_iter()
     .filter(|(_, sent)| *sent)
     .map(|(field, _)| {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "only an agent reads this refusal"
+        )]
+        let detail = Message::verbatim("An agent's create takes name, slug and visibility.");
         InvalidField::builder()
             .field(field)
             .code("invalid")
-            .detail("An agent's create takes name, slug and visibility.")
+            .detail(detail)
             .build()
     })
     .collect();
@@ -1009,11 +1115,12 @@ pub(crate) async fn change<S: WebApiState>(
 ) -> Result<Response, ApiProblem> {
     if caller.is_agent() {
         if request.expected_name.is_some() {
-            return Err(ApiProblem::invalid(
-                "expected_name",
-                "unsupported",
-                "Agents cannot send expected_name.",
-            ));
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "only an agent reads this refusal"
+            )]
+            let detail = Message::verbatim("Agents cannot send expected_name.");
+            return Err(ApiProblem::invalid("expected_name", "unsupported", detail));
         }
         let route = (path.space.as_str(), key, SPACE_ROUTE);
         let arguments = serde_json::to_value(&request).map_err(anyhow::Error::from)?;

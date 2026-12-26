@@ -15,7 +15,7 @@ use lorebay_http::{
     AUTH_UNAUTHORIZED, NOT_FOUND_GENERIC, ProblemResponse, invalid_cursor, invalid_limit,
     server_internal, server_timeout, validation_failed,
 };
-use lorebay_messages::{Message, message};
+use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_problem::{ErrorCode, InvalidField, PreviewItem, Problem};
 
 use crate::messages;
@@ -507,21 +507,19 @@ impl From<SpaceError> for ApiProblem {
 
 impl From<SpaceMemberError> for ApiProblem {
     fn from(error: SpaceMemberError) -> Self {
+        let detail = error.message();
         match error {
             SpaceMemberError::Access(error) => error.into(),
             SpaceMemberError::Caller(error) => error.into(),
-            SpaceMemberError::ConfirmLeavePreview(preview) => confirm_member_change(
-                "Confirm leaving this space.",
-                render_member_leave_preview(*preview),
-            ),
-            SpaceMemberError::ConfirmPreview(preview) => confirm_member_change(
-                "Confirm this member removal.",
-                render_member_removal_preview(*preview),
-            ),
-            SpaceMemberError::ConfirmViewerPreview(preview) => confirm_member_change(
-                "Confirm making this person a Viewer.",
-                render_member_effects(*preview),
-            ),
+            SpaceMemberError::ConfirmLeavePreview(preview) => {
+                confirm_member_change(detail, render_member_leave_preview(*preview))
+            }
+            SpaceMemberError::ConfirmPreview(preview) => {
+                confirm_member_change(detail, render_member_removal_preview(*preview))
+            }
+            SpaceMemberError::ConfirmViewerPreview(preview) => {
+                confirm_member_change(detail, render_member_effects(*preview))
+            }
             SpaceMemberError::InvalidCursor => invalid_cursor().into(),
             SpaceMemberError::InvalidInput {
                 field,
@@ -534,21 +532,20 @@ impl From<SpaceMemberError> for ApiProblem {
                     InvalidField::builder()
                         .field("confirm")
                         .code("required")
-                        .detail("Confirm joining as an Owner.")
+                        .detail(detail)
                         .build(),
                 ]);
-                problem.preview = Some(vec![PreviewItem::Line(
-                    format!("{space_name}'s Owners and Admins are told you joined as an Owner.")
-                        .into(),
-                )]);
+                problem.preview = Some(vec![PreviewItem::Line(message!(
+                    messages,
+                    "web-api-validation-failed-member-join-preview",
+                    space = MessageValue::Text(space_name)
+                ))]);
                 problem.into()
             }
-            SpaceMemberError::LastOwner => Self::new(SPACE_LAST_OWNER, error.to_string()),
+            SpaceMemberError::LastOwner => Self::new(SPACE_LAST_OWNER, detail),
             SpaceMemberError::NotFound => Self::not_found(),
-            SpaceMemberError::RemovedByLead { .. } => {
-                Self::new(ACCESS_ROLE_NOT_ALLOWED, error.to_string())
-            }
-            SpaceMemberError::UserNotFound => Self::new(MEMBER_NOT_IN_TENANT, error.to_string()),
+            SpaceMemberError::RemovedByLead { .. } => Self::new(ACCESS_ROLE_NOT_ALLOWED, detail),
+            SpaceMemberError::UserNotFound => Self::new(MEMBER_NOT_IN_TENANT, detail),
             error => Self::internal(&error),
         }
     }
@@ -866,7 +863,7 @@ fn invalid_request_input(error: PersonRequestError) -> ApiProblem {
     ApiProblem::invalid(field, code, error.message())
 }
 
-fn confirm_member_change(detail: &'static str, preview: Vec<PreviewItem>) -> ApiProblem {
+fn confirm_member_change(detail: Message, preview: Vec<PreviewItem>) -> ApiProblem {
     let mut problem = validation_failed(vec![
         InvalidField::builder()
             .field("confirm")
@@ -882,7 +879,7 @@ fn render_member_leave_preview(preview: lorebay_core::MemberRemovalPreview) -> V
     let mut items: Vec<_> = preview
         .leave_lines()
         .into_iter()
-        .map(|line| PreviewItem::Line(line.into()))
+        .map(PreviewItem::Line)
         .collect();
     items.extend(render_member_effects(preview));
     items
@@ -892,7 +889,7 @@ fn render_member_removal_preview(preview: lorebay_core::MemberRemovalPreview) ->
     let mut items: Vec<_> = preview
         .departure_lines()
         .into_iter()
-        .map(|line| PreviewItem::Line(line.into()))
+        .map(PreviewItem::Line)
         .collect();
     items.extend(render_member_effects(preview));
     items

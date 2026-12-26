@@ -198,6 +198,18 @@ pub(super) enum SpaceCommentTarget {
 }
 
 #[derive(DeriveIden)]
+pub(super) enum SpaceConnectTool {
+    AccountId,
+    CreatedAt,
+    Id,
+    PersonId,
+    Table,
+    TenantId,
+    Tool,
+    UpdatedAt,
+}
+
+#[derive(DeriveIden)]
 pub(super) enum SpacePersonalContext {
     ApprovedByPersonId,
     ContextOwner,
@@ -324,6 +336,7 @@ pub(super) enum SpacePersonRequest {
     SpaceId,
     Status,
     Table,
+    TakeOptionId,
     TargetVersion,
     TenantId,
     Values,
