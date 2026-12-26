@@ -390,7 +390,8 @@ export function TaskLiveClient({
       : undefined;
   const clock = useMinuteClock(
     pageClock,
-    !detail.ended_at && !index?.header?.ended_at,
+    (!detail.ended_at && !index?.header?.ended_at) ||
+      (index?.header?.waits?.length ?? 0) > 0,
   );
   const source = {
     webBase,
@@ -600,10 +601,15 @@ export function TaskLiveClient({
       entry.words &&
       ("question" in entry.words || "action" in entry.words),
     );
-  // A pending question stays answerable after completion, so keep its own ask
-  // mounted instead of falling back to the completed result's verdict ask.
+  // Keep an already-open question mounted if the task finishes mid-reply;
+  // fresh opens after Done go to the request page for its reason and Dismiss.
+  const canOpenInCard = (entry: (typeof waits)[number] | undefined) =>
+    canShowRequest(entry) && (task.state !== "done" || held?.id === entry?.id);
   const completedAsk =
-    task.state === "done" && asking && canShowRequest(request)
+    task.state === "done" &&
+    asking &&
+    held?.id === request.id &&
+    canShowRequest(request)
       ? waitingAsk(asking, reader, clock, request, links.request)
       : undefined;
   const cardProjected = completedAsk
@@ -616,7 +622,7 @@ export function TaskLiveClient({
   const cardRequest =
     request &&
     (closed ||
-      (canShowRequest(request) && cardProjected.scene.ask?.id === request.id))
+      (canOpenInCard(request) && cardProjected.scene.ask?.id === request.id))
       ? request
       : undefined;
   const close = () => {
@@ -744,13 +750,13 @@ export function TaskLiveClient({
         }
         requestCard={{
           select: (id, show) => {
-            if (!canShowRequest(waits.find((entry) => entry.id === id))) return;
+            if (!canOpenInCard(waits.find((entry) => entry.id === id))) return;
             setChosen(id);
             if (show) setSheet(id);
           },
           fallbackHref: (id) => {
             const entry = waits.find((item) => item.id === id);
-            if (canShowRequest(entry)) return undefined;
+            if (canOpenInCard(entry)) return undefined;
             return links.route("request", entry?.key || id);
           },
           card: () => (cardRequest ? card("card") : undefined),

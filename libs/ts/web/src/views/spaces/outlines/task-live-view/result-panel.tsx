@@ -206,13 +206,27 @@ export function ResultPanel({ view }: { view: TaskPanelContext }) {
               <h3>{t("web.outlines.result.evidence")}</h3>
               <RecordList>
                 {scene.tested.map((item) => {
-                  const evidence = item.outcomeEvidence ?? item.evidence;
-                  const originalEvidence =
+                  const decidingEvidence =
                     item.outcomeEvidence &&
-                    item.outcomeEvidence !== item.evidence
+                    (item.state !== "claimed" ||
+                      Boolean(item.words) ||
+                      item.outcomeEvidence !== item.evidence)
+                      ? item.outcomeEvidence
+                      : undefined;
+                  const originalEvidence =
+                    item.evidence && item.evidence !== decidingEvidence
                       ? item.evidence
                       : undefined;
-                  const proof = evidence && view.files.get(evidence);
+                  const labelOriginal = Boolean(
+                    decidingEvidence ||
+                    (item.words &&
+                      item.state !== "claimed" &&
+                      item.state !== "unchecked"),
+                  );
+                  const primaryEvidence = decidingEvidence ?? originalEvidence;
+                  const proof = primaryEvidence
+                    ? view.files.get(primaryEvidence)
+                    : undefined;
                   const record = view.latest.get(item.id)?.record;
                   return (
                     <RecordRow
@@ -240,11 +254,14 @@ export function ResultPanel({ view }: { view: TaskPanelContext }) {
                                 ` · ${item.when}`}
                             </PersonLine>
                           )}
-                          {evidence && <span dir="auto">{evidence}</span>}
+                          {decidingEvidence && (
+                            <span dir="auto">{decidingEvidence}</span>
+                          )}
                           {originalEvidence && (
                             <span dir="auto">
-                              {t("web.outlines.record.originalEvidence")} ·{" "}
-                              {originalEvidence}
+                              {labelOriginal
+                                ? `${t("web.outlines.record.originalEvidence")} · ${originalEvidence}`
+                                : originalEvidence}
                             </span>
                           )}
                         </span>
