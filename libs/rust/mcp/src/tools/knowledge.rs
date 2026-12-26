@@ -26,7 +26,6 @@ pub(super) async fn ask(
     name: ToolName,
     arguments: &Arguments,
 ) -> Result<CallToolResult, ToolError> {
-    let space_id = arguments.space_id()?;
     let operation = if matches!(name, ToolName::AskQuestion | ToolName::OfferTask) {
         WriteOperation::AskQuestion
     } else {
@@ -34,9 +33,33 @@ pub(super) async fn ask(
     };
     let input = Ask::parse(name, arguments)?;
     let waits = matches!(input, Ask::Control(_));
-    let call = arguments.write_call(caller, operation, CallTarget::Space(&space_id));
+    let spaceless = if let Ask::Control(input) = &input {
+        state
+            .settings()
+            .control_operations
+            .get(&input.operation)
+            .is_some_and(|control| !control.in_space())
+    } else {
+        false
+    };
+    if spaceless && arguments.optional_string("space_id").is_some() {
+        return Err(ToolError::validation_field(
+            "space_id",
+            "unexpected",
+            "This operation takes no space.",
+        ));
+    }
+    let space_id = if spaceless {
+        None
+    } else {
+        Some(arguments.space_id()?)
+    };
+    let target = space_id
+        .as_deref()
+        .map_or(CallTarget::None, CallTarget::Space);
+    let call = arguments.write_call(caller, operation, target);
     let written = write_once(state, call, async |write| {
-        let asked = input.send(write, caller, &space_id).await?;
+        let asked = input.send(write, caller, space_id.as_deref()).await?;
         let id = record_id(&asked.request.details.id)?;
         Ok::<_, ToolError>((asked, recorded(id)))
     })
@@ -316,13 +339,37 @@ impl Ask {
         self,
         write: &mut Write<'_>,
         caller: &Caller,
-        space: &str,
+        space: Option<&str>,
     ) -> Result<AskedRequest, PersonRequestError> {
         match self {
-            Self::Approval(input) => ask_approval(write, caller, space, input).await,
+            Self::Approval(input) => {
+                ask_approval(
+                    write,
+                    caller,
+                    space.ok_or(PersonRequestError::NotFound)?,
+                    input,
+                )
+                .await
+            }
             Self::Control(input) => ask_control_operation(write, caller, space, input).await,
-            Self::Offer(input) => offer_task(write, caller, space, input).await,
-            Self::Question(input) => ask_question(write, caller, space, input).await,
+            Self::Offer(input) => {
+                offer_task(
+                    write,
+                    caller,
+                    space.ok_or(PersonRequestError::NotFound)?,
+                    input,
+                )
+                .await
+            }
+            Self::Question(input) => {
+                ask_question(
+                    write,
+                    caller,
+                    space.ok_or(PersonRequestError::NotFound)?,
+                    input,
+                )
+                .await
+            }
         }
     }
 }

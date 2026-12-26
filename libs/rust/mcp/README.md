@@ -52,7 +52,7 @@ of the person the agent acts for. Leave `to` out on `ask_question` and
 `ask_approval` to ask that person; pass `space_id` only when the agent has
 more than one space (active or waiting) and no task, proposal, entry or goal
 in the call names one (Personal context tools and `list_goals` have their own
-`space_id` rules, and `ask_approval` with `operation` needs it). A Question
+`space_id` rules, and `ask_approval` with a space operation needs it). A Question
 with `task_id` and `wait: true`, or an Approval with `task_id`, holds the task
 Waiting when raised by its holder. Task reads list `waiting_requests`;
 resolving the last blocking one resumes it. `change_task` cannot set or clear Waiting;
@@ -68,6 +68,12 @@ On protocol versions with an initialization handshake, `initialize.instructions`
 introduces Lorebay and its rules on requests, decisions, writes and Personal
 context. On 2026-07-28, each successful `get_session_start` result opens with
 the same introduction as its first text content block.
+
+An agent may ask to remove an agent from a space with `operation: remove_agent`,
+or to disconnect an agent or sign-in with `disconnect_agent` or
+`disconnect_sign_in`. Disconnect operations take no `space_id`. The request
+stores the target's ID; only the person's browser approval makes the change.
+
 
 `get_personal_context`, `set_personal_context` and `propose_personal_context`
 read, directly save or propose private Personal context per person and space,

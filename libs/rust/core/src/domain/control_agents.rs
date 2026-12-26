@@ -1,0 +1,311 @@
+use futures_util::FutureExt;
+use futures_util::future::BoxFuture;
+use sea_orm::DatabaseTransaction;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use typed_builder::TypedBuilder;
+use uuid::Uuid;
+
+use super::agent_departure::{apply_agent_removal, removal_input};
+use super::control_members::find_person;
+use super::control_operations::{current_space, lock_request_and_space, parse, row_space};
+use super::request_routing::lock_control_caller;
+use super::space_access::{READ_ROLES, check_space_membership};
+use crate::repository::MemberRepository;
+use crate::{
+    AgentMemberTarget, AgentMembershipError, CallTarget, Caller, CallerError, ControlOperation,
+    ControlRequest, PersonRequestEntry, PersonRequestError, Refusal, RefusalKind, ResolveAsk,
+    ResolvedAsk, SpaceRole, TextSanitizer, Verdict, Write, WriteOperation,
+    agent_departure_approval_values, find_agent_member, lock_agent_control_departure,
+    qualified_agent_name,
+};
+
+pub(super) struct RemoveAgent;
+
+#[derive(Clone, Debug, Deserialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+struct AskedAgent {
+    agent: String,
+    sponsor: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct StoredAgent {
+    agent_id: Uuid,
+    person_id: Uuid,
+    sponsor: Option<Uuid>,
+}
+
+impl ControlOperation for RemoveAgent {
+    fn name(&self) -> &'static str {
+        "remove_agent"
+    }
+    fn operation(&self) -> WriteOperation {
+        WriteOperation::RemoveAgent
+    }
+
+    fn asks(&self, place: &str, target: Option<&PersonRequestEntry>, _arguments: &Value) -> String {
+        let name = target.map_or("the agent", |entry| entry.title.as_str());
+        format!("removing {name} from {place}")
+    }
+
+    fn rights<'a>(
+        &'a self,
+        write: &'a Write<'_>,
+        approver: &'a Caller,
+        space: Option<&'a str>,
+        arguments: &'a Value,
+    ) -> BoxFuture<'a, Result<CallTarget<'a>, PersonRequestError>> {
+        async move {
+            let space = space.ok_or(PersonRequestError::NotFound)?;
+            let sponsored = arguments
+                .get("sponsor")
+                .is_some_and(|value| !value.is_null());
+            check_space_membership(write.access(), approver, space, READ_ROLES, false).await?;
+            if sponsored
+                && !write
+                    .state()
+                    .permissions(write.transaction(), approver)
+                    .await?
+                    .iter()
+                    .any(|permission| permission == "manage_agents")
+            {
+                return Err(crate::SpaceAccessError::PermissionRequired.into());
+            }
+            Ok(CallTarget::Space(space))
+        }
+        .boxed()
+    }
+
+    fn target_rights<'a>(
+        &'a self,
+        write: &'a Write<'_>,
+        approver: &'a Caller,
+        space: Option<&'a str>,
+        arguments: &'a Value,
+    ) -> BoxFuture<'a, Result<(), PersonRequestError>> {
+        async move {
+            let target: StoredAgent =
+                serde_json::from_value(arguments.clone()).map_err(anyhow::Error::from)?;
+            if target.sponsor.is_none() && target.person_id.to_string() != approver.person_id {
+                let found = check_space_membership(
+                    write.access(),
+                    approver,
+                    space.ok_or(PersonRequestError::NotFound)?,
+                    READ_ROLES,
+                    false,
+                )
+                .await?;
+                if !matches!(found.role, SpaceRole::Owner | SpaceRole::Admin) {
+                    return Err(crate::SpaceAccessError::PermissionRequired.into());
+                }
+            }
+            Ok(())
+        }
+        .boxed()
+    }
+
+    fn resolve<'a>(
+        &'a self,
+        write: &'a Write<'_>,
+        ask: ResolveAsk<'a>,
+    ) -> BoxFuture<'a, Result<ResolvedAsk, PersonRequestError>> {
+        async move {
+            let input: AskedAgent = parse(ask.arguments.clone())?;
+            let sponsor = match input.sponsor.as_deref() {
+                Some(sponsor) => {
+                    find_person(write.transaction(), &ask.approver.tenant_id, sponsor)
+                        .await?
+                        .id
+                }
+                None => Uuid::parse_str(&ask.approver.person_id).map_err(anyhow::Error::from)?,
+            };
+            let member = find_agent_member(
+                write.transaction(),
+                ask.space()?,
+                sponsor,
+                AgentMemberTarget::builder()
+                    .agent(input.agent.as_str())
+                    .sponsor(ask.approver.person_id.as_str())
+                    .build(),
+            )
+            .await?;
+            let stored = StoredAgent {
+                agent_id: member.agent_id.ok_or(PersonRequestError::NotFound)?,
+                person_id: sponsor,
+                sponsor: input.sponsor.as_ref().map(|_| sponsor),
+            };
+            let departure = removal_input(
+                write.transaction(),
+                ask.approver,
+                &stored.agent_id.to_string(),
+                &ask.space()?.to_string(),
+            )
+            .await
+            .map_err(agent_error)?;
+            let values = agent_departure_approval_values(write, ask.approver, &departure)
+                .await
+                .map_err(agent_error)?;
+            let name = member.agent_name.unwrap_or_default();
+            Ok(ResolvedAsk::builder()
+                .arguments(serde_json::to_value(stored).map_err(anyhow::Error::from)?)
+                .prompt(format!("Remove {name} from {}", ask.space_name))
+                .values(values)
+                .concerns_person(true)
+                .subject(None)
+                .removed(TextSanitizer::new())
+                .build())
+        }
+        .boxed()
+    }
+
+    fn lock<'a>(
+        &'a self,
+        write: &'a Write<'_>,
+        caller: &'a Caller,
+        request: &'a ControlRequest,
+    ) -> BoxFuture<'a, Result<(), PersonRequestError>> {
+        async move {
+            lock_control_caller(write, caller).await?;
+            let stored = stored(request)?;
+            let space = row_space(request)?;
+            lock_agent_control_departure(
+                write,
+                &caller.tenant_id,
+                (stored.person_id, stored.agent_id),
+                (Some(space), request.id),
+            )
+            .await?;
+            lock_request_and_space(write, space, request.id).await?;
+            Ok(())
+        }
+        .boxed()
+    }
+
+    fn target<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        reader: Option<&'a Caller>,
+        request: &'a ControlRequest,
+    ) -> BoxFuture<'a, Result<Option<PersonRequestEntry>, PersonRequestError>> {
+        async move {
+            let stored = stored(request)?;
+            let member = MemberRepository::builder()
+                .connection(tx)
+                .build()
+                .by_agent(row_space(request)?, stored.agent_id)
+                .await?;
+            let Some(member) = member else {
+                return Ok(None);
+            };
+            let person = crate::person_by_id(
+                tx,
+                &request.tenant_id.to_string(),
+                &stored.person_id.to_string(),
+            )
+            .await
+            .map_err(anyhow::Error::from)?;
+            let sponsor = person
+                .as_ref()
+                .filter(|_| {
+                    reader.is_none_or(|reader| reader.person_id != stored.person_id.to_string())
+                })
+                .map(|person| person.name.as_str());
+            Ok(Some(PersonRequestEntry {
+                kind: "agent".into(),
+                id: stored.agent_id.to_string(),
+                key: None,
+                short_link: None,
+                path: String::new(),
+                title: qualified_agent_name(
+                    member.agent_name.as_deref().unwrap_or_default(),
+                    sponsor,
+                ),
+                version: Some(1),
+            }))
+        }
+        .boxed()
+    }
+
+    fn check<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        request: &'a ControlRequest,
+    ) -> BoxFuture<'a, Result<Verdict, PersonRequestError>> {
+        async move {
+            let stored = stored(request)?;
+            let member = MemberRepository::builder()
+                .connection(tx)
+                .build()
+                .by_agent(row_space(request)?, stored.agent_id)
+                .await?;
+            Ok(match member {
+                Some(member) if matches!(member.state.as_str(), "active" | "pending") => {
+                    Verdict::Ready(None)
+                }
+                Some(_) => Verdict::AlreadyHolds("The agent is already out of this space.".into()),
+                None => Verdict::Gone {
+                    cause: "not_found.generic",
+                    words: "The agent no longer exists.".into(),
+                },
+            })
+        }
+        .boxed()
+    }
+
+    fn change<'a>(
+        &'a self,
+        write: &'a mut Write<'_>,
+        approver: &'a Caller,
+        request: &'a ControlRequest,
+    ) -> BoxFuture<'a, Result<(), PersonRequestError>> {
+        async move {
+            let stored = stored(request)?;
+            let space = row_space(request)?;
+            current_space(write.transaction(), space).await?;
+            let member = MemberRepository::builder()
+                .connection(write.transaction())
+                .build()
+                .by_agent(space, stored.agent_id)
+                .await?
+                .ok_or(PersonRequestError::NotFound)?;
+            let departure = removal_input(
+                write.transaction(),
+                approver,
+                &stored.agent_id.to_string(),
+                &space.to_string(),
+            )
+            .await
+            .map_err(agent_error)?;
+            apply_agent_removal(write, approver, &member, &departure)
+                .await
+                .map_err(agent_error)?;
+            Ok(())
+        }
+        .boxed()
+    }
+}
+
+fn stored(request: &ControlRequest) -> Result<StoredAgent, PersonRequestError> {
+    serde_json::from_value(request.arguments.clone().unwrap_or_default())
+        .map_err(|error| anyhow::Error::from(error).into())
+}
+
+pub(super) fn agent_error(error: AgentMembershipError) -> PersonRequestError {
+    match error {
+        AgentMembershipError::Caller(error) => error.into(),
+        AgentMembershipError::Space(error) => error.into(),
+        AgentMembershipError::Database(error) => error.into(),
+        AgentMembershipError::Internal(error) => error.into(),
+        other => CallerError::Refused(
+            Refusal::builder()
+                .kind(RefusalKind::Rule)
+                .code("not_found.generic")
+                .sentence(other.message())
+                .build(),
+        )
+        .into(),
+    }
+}

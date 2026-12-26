@@ -309,3 +309,55 @@ async fn agent_status_names_failed_task_until_task_show_opens_it() {
     let table = String::from_utf8_lossy(&listed.stdout);
     assert!(table.lines().nth(1).unwrap().ends_with("\tIdle"), "{table}");
 }
+
+#[tokio::test]
+async fn agent_disconnect_waits_for_person_in_agent_shell() {
+    let server = Server::signed_in().await;
+    let space = create(&server, "Work").await;
+    let scout = server.agent("Scout").await;
+    server.agent("Claude Code").await;
+    let id = crate::agent_shell::find_agent_id(&server, "Claude Code").await;
+    let asking = crate::agent_shell::find_agent_id(&server, "Scout").await;
+    let browser = server.web_session(&server.username).await;
+    let run = server
+        .internal_json(
+            Method::POST,
+            &format!("/v1/namespaces/team/agents/{id}/runs"),
+            json!({"space":space}),
+            Some(&browser),
+        )
+        .await;
+    let sign_in = run["sign_in"]["id"].as_str().unwrap();
+    let shell = crate::agent_shell::agent_shell(
+        &server,
+        Some(&scout),
+        (Some(&asking), Some(&space)),
+        "agent-controls",
+    )
+    .await;
+    for args in [
+        vec!["agent", "remove", &id, "--space", &space, "--json"],
+        vec!["agent", "disconnect", &id, "--json"],
+        vec!["agent", "disconnect-sign-in", sign_in, "--json"],
+    ] {
+        let output = crate::agent_shell::run_shell(&server, &shell, &args).await;
+        assert_eq!(output.status.code(), Some(5), "{output:?}");
+        let answer = body(&output);
+        assert_eq!(answer["outcome"], "waiting");
+        assert!(
+            answer["say"].as_str().unwrap().contains(&server.url),
+            "{answer}"
+        );
+    }
+    let shown = body(&server.run(&["agent", "show", &id, "--json"]).await);
+    assert_eq!(shown["state"], "connected");
+    let pending = server
+        .internal_json(
+            Method::GET,
+            &format!("/v1/namespaces/team/sign-ins/{sign_in}"),
+            Value::Null,
+            Some(&browser),
+        )
+        .await;
+    assert_eq!(pending["ending"], Value::Null);
+}

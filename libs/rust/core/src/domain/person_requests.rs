@@ -9,8 +9,7 @@ use uuid::Uuid;
 
 use lorebay_types::Secret;
 
-use super::control_members::{member_name, stored_member};
-use super::control_operations::{self, Verdict};
+use super::control_operations::{self, ControlRequest, Verdict};
 use super::id::{encode_task_id, primary_key};
 use super::key::{ItemRef, KeyKind, format_key};
 use super::knowledge::{
@@ -19,8 +18,8 @@ use super::knowledge::{
 use super::person_request_events::request_event_metadata;
 use super::person_request_input::{PersonRequestStatus, clean_rationale};
 use super::person_request_list::{
-    PersonRequestEntry, PersonRequestListItem, RequestProjectionMode, RequestWords,
-    approval_values, project_requests, project_requests_at,
+    PersonRequestListItem, RequestProjectionMode, RequestWords, approval_values, project_requests,
+    project_requests_at,
 };
 use super::request_decide::{HoldAction, host_target, settle_held_voids};
 use super::request_routing::{lock_request_space, next_leads};
@@ -376,13 +375,15 @@ async fn add_kind_details(
     if !party {
         return Ok(());
     }
-    if let Some(control) = control_operations::of(&row)? {
+    if let Some(control) = control_operations::of(state.settings(), &row)? {
         if decider
-            && let Verdict::AlreadyHolds(words) = control.check(handle.transaction(), &row).await?
+            && let Verdict::AlreadyHolds(words) = control
+                .check(handle.transaction(), &ControlRequest::from(&row))
+                .await?
         {
             details.already_holds = Some(words);
         }
-        add_control_details(handle.transaction(), caller, &row, request).await?;
+        add_control_details((handle.transaction(), state), caller, &row, request).await?;
         return Ok(());
     }
     let kinds = &state.settings().request_kinds;
@@ -404,7 +405,7 @@ async fn add_kind_details(
 
 /// Call only for the asking agent's initial answer or a party's open-request read.
 pub(super) async fn add_control_details(
-    transaction: &DatabaseTransaction,
+    (transaction, state): (&DatabaseTransaction, &LibraryState),
     caller: &Caller,
     row: &person_request::Model,
     request: &mut PersonRequest,
@@ -418,21 +419,11 @@ pub(super) async fn add_control_details(
     words
         .values
         .extend(approval_values(Some(values)).map_err(anyhow::Error::from)?);
-    let Some(member) = stored_member(row) else {
-        return Ok(());
-    };
-    let (kind, id) = member
-        .agent
-        .map_or(("person", member.person), |id| ("agent", id));
-    request.details.target = Some(PersonRequestEntry {
-        kind: kind.into(),
-        id: id.to_string(),
-        key: None,
-        short_link: None,
-        path: String::new(),
-        title: member_name(transaction, row, Some(caller)).await?,
-        version: Some(1),
-    });
+    if let Some(control) = control_operations::of(state.settings(), row)? {
+        request.details.target = control
+            .target(transaction, Some(caller), &ControlRequest::from(row))
+            .await?;
+    }
     Ok(())
 }
 

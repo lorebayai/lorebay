@@ -1,3 +1,7 @@
+use std::collections::BTreeSet;
+use std::fmt;
+use std::sync::Arc;
+
 use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, ready};
 use lorebay_messages::message;
@@ -10,13 +14,14 @@ use uuid::Uuid;
 
 use super::agent_members::renew_join_code;
 use super::agent_only;
+use super::control_agents::RemoveAgent;
 use super::control_members::{LeaveSpace, MemberChange};
 use super::key::{ItemRef, KeyKind};
 use super::person_request_input::PersonRequestError;
 use super::person_request_withdraw::PersonRequestTarget;
 use super::person_requests::unknown_request;
 use super::request_ask::{ApprovalValue, invalid};
-use super::request_decide::{approval_metadata, lock_request};
+use super::request_decide::{approval_metadata, lock_request, lock_request_in_tenant};
 use super::request_routing::{caller_error, lock_control_caller};
 use super::space_access::{
     READ_ROLES, SpaceAccessError, SpaceRole, WRITE_ROLES, check_space_membership, tenant_space,
@@ -33,19 +38,34 @@ use crate::repository::{
     MemberRepository, PersonRequestRepository, SpaceRepository, SpaceSlugRepository,
 };
 use crate::{
-    ActorChannel, CallContext, CallTarget, Caller, CallerError, TenantKind, TextSanitizer, Write,
-    WriteOperation, WriteSubject, space_of_target,
+    ActorChannel, CallContext, CallTarget, Caller, CallerError, LibrarySettings,
+    PersonRequestEntry, TenantKind, TextSanitizer, Write, WriteOperation, WriteSubject,
+    space_of_target,
 };
 
 /// An operation an agent only asks for, which its person's approval makes.
-pub(super) trait ControlOperation: Send + Sync {
+pub trait ControlOperation: Send + Sync {
     /// The catalog name the ask carries and the request stores.
     fn name(&self) -> &'static str;
 
     fn operation(&self) -> WriteOperation;
 
+    fn in_space(&self) -> bool {
+        true
+    }
+
+    /// The record this change acts on, visible only to the request's parties.
+    fn target<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        _reader: Option<&'a Caller>,
+        _request: &'a ControlRequest,
+    ) -> BoxFuture<'a, Result<Option<PersonRequestEntry>, PersonRequestError>> {
+        ready(Ok(None)).boxed()
+    }
+
     /// The words after "asks Sam to approve"; `member` names whom the change is about, if anyone.
-    fn asks(&self, space: &str, member: &str, arguments: &Value) -> String;
+    fn asks(&self, place: &str, target: Option<&PersonRequestEntry>, arguments: &Value) -> String;
 
     /// Turns the references an ask carries into IDs, with the operation's refusals that need no lock.
     fn resolve<'a>(
@@ -59,8 +79,8 @@ pub(super) trait ControlOperation: Send + Sync {
         &'a self,
         write: &'a Write<'_>,
         caller: &'a Caller,
-        observed: &'a space_person_request::Model,
-    ) -> BoxFuture<'a, Result<space_person_request::Model, PersonRequestError>> {
+        observed: &'a ControlRequest,
+    ) -> BoxFuture<'a, Result<(), PersonRequestError>> {
         lock_in_space(write, caller, observed).boxed()
     }
 
@@ -70,10 +90,11 @@ pub(super) trait ControlOperation: Send + Sync {
         &'a self,
         write: &'a Write<'_>,
         approver: &'a Caller,
-        space: &'a str,
+        space: Option<&'a str>,
         _arguments: &'a Value,
     ) -> BoxFuture<'a, Result<CallTarget<'a>, PersonRequestError>> {
         async move {
+            let space = space.ok_or(PersonRequestError::NotFound)?;
             let found =
                 check_space_membership(write.access(), approver, space, READ_ROLES, false).await?;
             require_lead(&found)?;
@@ -87,7 +108,7 @@ pub(super) trait ControlOperation: Send + Sync {
         &'a self,
         _write: &'a Write<'_>,
         _approver: &'a Caller,
-        _space: &'a str,
+        _space: Option<&'a str>,
         _arguments: &'a Value,
     ) -> BoxFuture<'a, Result<(), PersonRequestError>> {
         ready(Ok(())).boxed()
@@ -97,7 +118,7 @@ pub(super) trait ControlOperation: Send + Sync {
     fn check<'a>(
         &'a self,
         transaction: &'a DatabaseTransaction,
-        row: &'a space_person_request::Model,
+        row: &'a ControlRequest,
     ) -> BoxFuture<'a, Result<Verdict, PersonRequestError>>;
 
     /// Makes the change in the current write.
@@ -105,15 +126,15 @@ pub(super) trait ControlOperation: Send + Sync {
         &'a self,
         write: &'a mut Write<'_>,
         approver: &'a Caller,
-        row: &'a space_person_request::Model,
+        row: &'a ControlRequest,
     ) -> BoxFuture<'a, Result<(), PersonRequestError>>;
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-pub(super) struct ResolveAsk<'a> {
+pub struct ResolveAsk<'a> {
     pub tenant_kind: TenantKind,
-    pub space: Uuid,
+    pub space: Option<Uuid>,
     pub space_name: &'a str,
     /// The person who would approve, whose own rules judge the references.
     pub approver: &'a Caller,
@@ -122,7 +143,7 @@ pub(super) struct ResolveAsk<'a> {
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-pub(super) struct ResolvedAsk {
+pub struct ResolvedAsk {
     /// What the request stores: IDs, the text the change creates and enum values.
     pub arguments: Value,
     pub prompt: String,
@@ -138,7 +159,7 @@ pub(super) struct ResolvedAsk {
 
 /// The subject the change's own call gives the server's limits.
 #[derive(Clone, Debug)]
-pub(super) enum OwnSubject {
+pub enum OwnSubject {
     Fixed(WriteSubject<'static>),
     Person(String),
 }
@@ -152,7 +173,7 @@ impl OwnSubject {
     }
 }
 
-pub(super) enum Verdict {
+pub enum Verdict {
     AlreadyHolds(String),
     /// The change can never be made, so approving withdraws the request.
     Gone {
@@ -166,7 +187,7 @@ pub(super) enum Verdict {
 
 /// What approving a control Approval still has to do.
 pub(super) enum Prepared {
-    Change(&'static dyn ControlOperation, Caller),
+    Change(Arc<dyn ControlOperation>, Caller),
     Nothing,
     Withdraw { cause: &'static str, words: String },
 }
@@ -188,7 +209,12 @@ impl ControlOperation for ChangeSpace {
         WriteOperation::ChangeSpace
     }
 
-    fn asks(&self, space: &str, _member: &str, _arguments: &Value) -> String {
+    fn asks(
+        &self,
+        space: &str,
+        _target: Option<&PersonRequestEntry>,
+        _arguments: &Value,
+    ) -> String {
         format!("changing {space}")
     }
 
@@ -203,7 +229,7 @@ impl ControlOperation for ChangeSpace {
     fn check<'a>(
         &'a self,
         transaction: &'a DatabaseTransaction,
-        row: &'a space_person_request::Model,
+        row: &'a ControlRequest,
     ) -> BoxFuture<'a, Result<Verdict, PersonRequestError>> {
         async move {
             let (space, slug) = current_space(transaction, row_space(row)?).await?;
@@ -223,7 +249,7 @@ impl ControlOperation for ChangeSpace {
         &'a self,
         write: &'a mut Write<'_>,
         approver: &'a Caller,
-        row: &'a space_person_request::Model,
+        row: &'a ControlRequest,
     ) -> BoxFuture<'a, Result<(), PersonRequestError>> {
         async move {
             let space = row_space(row)?.to_string();
@@ -269,7 +295,12 @@ impl ControlOperation for RotateJoinCode {
         WriteOperation::RotateJoinCode
     }
 
-    fn asks(&self, space: &str, _member: &str, _arguments: &Value) -> String {
+    fn asks(
+        &self,
+        space: &str,
+        _target: Option<&PersonRequestEntry>,
+        _arguments: &Value,
+    ) -> String {
         format!("making a new join code for {space}")
     }
 
@@ -298,7 +329,7 @@ impl ControlOperation for RotateJoinCode {
     fn check<'a>(
         &'a self,
         _transaction: &'a DatabaseTransaction,
-        _row: &'a space_person_request::Model,
+        _row: &'a ControlRequest,
     ) -> BoxFuture<'a, Result<Verdict, PersonRequestError>> {
         ready(Ok(Verdict::Ready(None))).boxed()
     }
@@ -307,7 +338,7 @@ impl ControlOperation for RotateJoinCode {
         &'a self,
         write: &'a mut Write<'_>,
         _approver: &'a Caller,
-        row: &'a space_person_request::Model,
+        row: &'a ControlRequest,
     ) -> BoxFuture<'a, Result<(), PersonRequestError>> {
         async move {
             renew_join_code(write, row_space(row)?).await?;
@@ -317,21 +348,92 @@ impl ControlOperation for RotateJoinCode {
     }
 }
 
-static OPERATIONS: [&dyn ControlOperation; 6] = [
-    &ChangeSpace,
-    &RotateJoinCode,
-    &MemberChange::Add,
-    &MemberChange::Change,
-    &MemberChange::Remove,
-    &LeaveSpace,
-];
+/// The immutable request data callbacks may use inside the decision transaction.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct ControlRequest {
+    pub id: Uuid,
+    pub tenant_id: Uuid,
+    pub space_id: Option<Uuid>,
+    pub waits_on: Option<Uuid>,
+    pub arguments: Option<Value>,
+}
+
+impl From<&space_person_request::Model> for ControlRequest {
+    fn from(row: &space_person_request::Model) -> Self {
+        Self {
+            id: row.id,
+            tenant_id: row.tenant_id,
+            space_id: row.space_id,
+            waits_on: row.waits_on,
+            arguments: row.arguments.clone(),
+        }
+    }
+}
+
+impl ResolveAsk<'_> {
+    pub fn space(&self) -> Result<Uuid, PersonRequestError> {
+        self.space.ok_or(PersonRequestError::NotFound)
+    }
+}
+
+/// The Core operations plus the operations supplied by their owning libraries.
+#[derive(Clone)]
+pub struct ControlOperations(pub Vec<Arc<dyn ControlOperation>>);
+
+impl Default for ControlOperations {
+    fn default() -> Self {
+        Self(vec![
+            Arc::new(ChangeSpace),
+            Arc::new(RotateJoinCode),
+            Arc::new(MemberChange::Add),
+            Arc::new(MemberChange::Change),
+            Arc::new(MemberChange::Remove),
+            Arc::new(LeaveSpace),
+            Arc::new(RemoveAgent),
+        ])
+    }
+}
+
+impl fmt::Debug for ControlOperations {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_list()
+            .entries(self.0.iter().map(|operation| operation.name()))
+            .finish()
+    }
+}
+
+impl ControlOperations {
+    pub fn get(&self, name: &str) -> Option<Arc<dyn ControlOperation>> {
+        self.0
+            .iter()
+            .find(|operation| operation.name() == name)
+            .cloned()
+    }
+
+    pub fn check(&self) -> anyhow::Result<()> {
+        let mut names = BTreeSet::new();
+        for operation in &self.0 {
+            anyhow::ensure!(
+                names.insert(operation.name()),
+                "Duplicate control operation: {}",
+                operation.name()
+            );
+        }
+        Ok(())
+    }
+}
 
 /// The operation an ask names; one only a person makes, or an unknown one, raises nothing.
-pub(super) fn asked(name: &str) -> Result<&'static dyn ControlOperation, PersonRequestError> {
+pub(super) fn asked(
+    settings: &LibrarySettings,
+    name: &str,
+) -> Result<Arc<dyn ControlOperation>, PersonRequestError> {
     if matches!(name, "delete_space" | "restore_space") {
         return Err(CallerError::PersonRequired.into());
     }
-    find(name).ok_or_else(|| {
+    settings.control_operations.get(name).ok_or_else(|| {
         invalid(
             "operation",
             message!(messages, "core-validation-failed-control-operation"),
@@ -341,13 +443,16 @@ pub(super) fn asked(name: &str) -> Result<&'static dyn ControlOperation, PersonR
 
 /// The operation this request's approval makes, if it is a control Approval.
 pub(super) fn of(
+    settings: &LibrarySettings,
     row: &space_person_request::Model,
-) -> Result<Option<&'static dyn ControlOperation>, PersonRequestError> {
-    // An unknown stored name must never be approved as an Approval that changes nothing.
+) -> Result<Option<Arc<dyn ControlOperation>>, PersonRequestError> {
     row.operation
         .as_deref()
         .map(|name| {
-            find(name).ok_or_else(|| anyhow::anyhow!("Unknown control operation: {name}").into())
+            settings
+                .control_operations
+                .get(name)
+                .ok_or_else(|| anyhow::anyhow!("Unknown control operation: {name}").into())
         })
         .transpose()
 }
@@ -357,7 +462,7 @@ pub(super) async fn authorize(
     write: &Write<'_>,
     control: &dyn ControlOperation,
     person: &Caller,
-    (space, arguments): (Uuid, &Value),
+    (space, arguments): (Option<Uuid>, &Value),
 ) -> Result<Caller, PersonRequestError> {
     let current = write
         .state()
@@ -365,8 +470,10 @@ pub(super) async fn authorize(
         .await
         .map_err(caller_error)?
         .ok_or(PersonRequestError::NotFound)?;
-    let space = space.to_string();
-    let target = control.rights(write, &current, &space, arguments).await?;
+    let space = space.map(|id| id.to_string());
+    let target = control
+        .rights(write, &current, space.as_deref(), arguments)
+        .await?;
     let named = space_of_target(write.transaction(), &current, target).await?;
     let call = CallContext::builder()
         .caller(&current)
@@ -386,7 +493,7 @@ pub(super) async fn lock_for_click(
     write: &Write<'_>,
     caller: &Caller,
     target: PersonRequestTarget<'_>,
-) -> Result<Option<(space_person_request::Model, SpaceRole)>, PersonRequestError> {
+) -> Result<Option<(space_person_request::Model, Option<SpaceRole>)>, PersonRequestError> {
     if caller.is_agent() || caller.channel != Some(ActorChannel::Web) {
         return Ok(None);
     }
@@ -394,16 +501,19 @@ pub(super) async fn lock_for_click(
     let Some(observed) = observe(write, caller, target).await? else {
         return Ok(None);
     };
-    let Some(control) =
-        of(&observed)?.filter(|_| observed.waits_on == stored_id(&caller.person_id))
+    let Some(control) = of(write.state().settings(), &observed)?
+        .filter(|_| observed.waits_on == stored_id(&caller.person_id))
     else {
         return Ok(None);
     };
-    let row = control
-        .lock(write, caller, &observed)
+    control
+        .lock(write, caller, &ControlRequest::from(&observed))
         .await
         .map_err(unknown_request)?;
-    let space = row_space(&row)?;
+    let row = lock_request_in_tenant(write, &caller.tenant_id, &observed.id.to_string()).await?;
+    let Some(space) = row.space_id else {
+        return Ok(Some((row, None)));
+    };
     write.check_planned_space(space)?;
     // A closed request still answers an approver whom its change made a Viewer.
     let allowed = if row.status == "pending" {
@@ -414,7 +524,7 @@ pub(super) async fn lock_for_click(
     let found = check_space_membership(write.access(), caller, &space.to_string(), allowed, true)
         .await
         .map_err(|error| unknown_request(error.into()))?;
-    Ok(Some((row, found.role)))
+    Ok(Some((row, Some(found.role))))
 }
 
 /// Judges an approval's change before its row resolves.
@@ -425,16 +535,20 @@ pub(super) fn prepare_change<'a>(
     row: &'a space_person_request::Model,
 ) -> BoxFuture<'a, Result<Prepared, PersonRequestError>> {
     async move {
-        let Some(control) = of(row)? else {
+        let Some(control) = of(write.state().settings(), row)? else {
             return Ok(Prepared::Nothing);
         };
-        let space = row_space(row)?;
+        let space = row.space_id;
         let arguments = row.arguments.clone().unwrap_or_default();
-        let approver = authorize(write, control, caller, (space, &arguments)).await?;
+        let approver = authorize(write, control.as_ref(), caller, (space, &arguments)).await?;
+        let space = space.map(|id| id.to_string());
         control
-            .target_rights(write, &approver, &space.to_string(), &arguments)
+            .target_rights(write, &approver, space.as_deref(), &arguments)
             .await?;
-        let subject = match control.check(write.transaction(), row).await? {
+        let subject = match control
+            .check(write.transaction(), &ControlRequest::from(row))
+            .await?
+        {
             Verdict::Ready(subject) => subject,
             Verdict::AlreadyHolds(_) => return Ok(Prepared::Nothing),
             Verdict::Refused(refusal) => return Err(refusal),
@@ -444,7 +558,7 @@ pub(super) fn prepare_change<'a>(
             .allow_write(
                 &approver,
                 control.operation(),
-                Some(&space.to_string()),
+                space.as_deref(),
                 subject.as_ref().map(OwnSubject::subject),
             )
             .await??;
@@ -462,7 +576,9 @@ pub(super) fn make_change<'a>(
     async move {
         let before = write.record_count();
         let outer = write.set_current_operation(Some(control.operation()));
-        let made = control.change(write, &approver, row).await;
+        let made = control
+            .change(write, &approver, &ControlRequest::from(row))
+            .await;
         write.set_current_operation(outer);
         made?;
         write.add_record_metadata(before, &approval_metadata(row));
@@ -474,8 +590,8 @@ pub(super) fn make_change<'a>(
 async fn lock_in_space(
     write: &Write<'_>,
     caller: &Caller,
-    observed: &space_person_request::Model,
-) -> Result<space_person_request::Model, PersonRequestError> {
+    observed: &ControlRequest,
+) -> Result<(), PersonRequestError> {
     let space = observed.space_id.ok_or(PersonRequestError::NotFound)?;
     lock_control_caller(write, caller).await?;
     MemberRepository::builder()
@@ -483,7 +599,8 @@ async fn lock_in_space(
         .build()
         .share_space(&space.to_string())
         .await?;
-    lock_request_and_space(write, space, observed.id).await
+    lock_request_and_space(write, space, observed.id).await?;
+    Ok(())
 }
 
 /// The last two locks of every control approval: the approved request's row, then its space's.
@@ -529,13 +646,6 @@ async fn observe(
     })
 }
 
-fn find(name: &str) -> Option<&'static dyn ControlOperation> {
-    OPERATIONS
-        .iter()
-        .copied()
-        .find(|control| control.name() == name)
-}
-
 pub(super) fn parse<T: DeserializeOwned>(
     arguments: Map<String, Value>,
 ) -> Result<T, PersonRequestError> {
@@ -543,12 +653,12 @@ pub(super) fn parse<T: DeserializeOwned>(
         .map_err(|error| invalid("arguments", agent_only(error.to_string())))
 }
 
-pub(super) fn row_space(row: &space_person_request::Model) -> Result<Uuid, PersonRequestError> {
+pub(super) fn row_space(row: &ControlRequest) -> Result<Uuid, PersonRequestError> {
     row.space_id
         .ok_or_else(|| anyhow::anyhow!("Control Approval has no space").into())
 }
 
-fn stored_changes(row: &space_person_request::Model) -> Result<SpaceChanges, PersonRequestError> {
+fn stored_changes(row: &ControlRequest) -> Result<SpaceChanges, PersonRequestError> {
     let arguments: SpaceChangeArguments =
         serde_json::from_value(row.arguments.clone().unwrap_or_default())
             .map_err(anyhow::Error::from)?;

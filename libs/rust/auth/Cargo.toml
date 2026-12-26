@@ -29,6 +29,7 @@ lorebay-messages = { workspace = true, features = ["untranslated"] }
 lorebay-problem.workspace = true
 lorebay-storage.workspace = true
 lorebay-types.workspace = true
+lorebay-web-api.workspace = true
 reqwest = { workspace = true, features = ["rustls"] }
 sea-orm = { workspace = true, features = ["with-chrono", "with-json", "with-uuid"] }
 sea-orm-migration = { workspace = true, features = ["with-chrono", "with-json", "with-uuid"] }

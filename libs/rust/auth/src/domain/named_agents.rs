@@ -36,6 +36,7 @@ use super::access::{
     AccessError, AgentCaller, AgentTenantLock, PersonCaller, PersonSignIn, active_linked_person,
     ended_sign_in_error, link_org_role, lock_agent_graph,
 };
+use super::account_deletion::refuse_deleted_account;
 use super::agent_ending::{AgentEnding, agent_disconnected_sentence, person_name};
 use super::agent_names::{check_new_agent_name, choose_default_agent_name, refused_name_text};
 use super::agent_session_start::discover_agent_caller;
@@ -4256,7 +4257,7 @@ async fn confirm_link(
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum ControlMode {
+pub(super) enum ControlMode {
     Confirm,
     Preview,
 }
@@ -4286,12 +4287,12 @@ enum ControlSubject<'a> {
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-struct ControlTarget<'a> {
-    id: &'a str,
-    account: &'a str,
-    sponsor: &'a str,
-    mode: ControlMode,
-    now: i64,
+pub(super) struct ControlTarget<'a> {
+    pub id: &'a str,
+    pub account: &'a str,
+    pub sponsor: &'a str,
+    pub mode: ControlMode,
+    pub now: i64,
 }
 
 #[derive(Clone, Copy, Debug, TypedBuilder)]
@@ -4385,7 +4386,14 @@ async fn execute_control_write(
     let control = match spec.subject {
         ControlSubject::Agent(_) => control_agent(write, current_caller, &rows, target).await,
         ControlSubject::SignIn => {
-            control_connection(state, write, current_caller, &rows, target).await
+            control_connection(
+                (&state.agent_timers, state.clock.as_ref()),
+                write,
+                current_caller,
+                &rows,
+                target,
+            )
+            .await
         }
     }
     .map_err(RoleRefreshStep::Failed)?;
@@ -4490,8 +4498,8 @@ async fn replay_control_connection(
     })
 }
 
-async fn control_connection(
-    state: &AuthState,
+pub(super) async fn control_connection(
+    (timers, clock): (&crate::AgentSignInTimers, &dyn lorebay_types::Clock),
     write: &mut Write<'_>,
     caller: &Caller,
     rows: &[agent_sign_in::Model],
@@ -4516,7 +4524,7 @@ async fn control_connection(
             .ok_or(NamedAgentError::NotFound)?
     };
     let target = &found;
-    let cutoff = state.agent_timers.retention_cutoff(state.clock.as_ref())?;
+    let cutoff = timers.retention_cutoff(clock)?;
     if target.ended_at.is_some_and(|at| wire_time(at) < cutoff) {
         return Err(NamedAgentError::NotFound);
     }
@@ -4549,7 +4557,7 @@ async fn control_connection(
     })
 }
 
-async fn protect_last_connection(
+pub(super) async fn protect_last_connection(
     transaction: &DatabaseTransaction,
     target: &agent_sign_in::Model,
     carried: &[agent::Model],
@@ -4584,7 +4592,7 @@ async fn protect_last_connection(
     }
 }
 
-async fn control_agent(
+pub(super) async fn control_agent(
     write: &mut Write<'_>,
     caller: &Caller,
     rows: &[agent_sign_in::Model],
@@ -4826,9 +4834,18 @@ async fn sponsored_control_owner(
             require_stored_id(&actor_person.person_id)?,
         ),
         (target.account_id, target.sponsor_person_id),
+        AgentTenantLock::Write,
     )
     .await
     .map_err(NamedAgentError::from)?;
+    if target.account_id.to_string() != actor_person.account_id {
+        refuse_deleted_account(write.transaction(), target.account_id)
+            .await
+            .map_err(|error| match error {
+                AccessError::AccountDeleted => NamedAgentError::NotFound,
+                other => NamedAgentError::from(other),
+            })?;
+    }
     let actor_link = actor_link.ok_or(NamedAgentError::SponsorRequired)?;
     let fresh_role = super::access::link_org_role(&actor_link, current_caller.tenant_kind)
         .map_err(NamedAgentError::from)?;
@@ -5050,7 +5067,7 @@ async fn replay_control_agent(
     })
 }
 
-async fn disconnection_reason(
+pub(super) async fn disconnection_reason(
     transaction: &DatabaseTransaction,
     caller: &Caller,
 ) -> Result<String, NamedAgentError> {

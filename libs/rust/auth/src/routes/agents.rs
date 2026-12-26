@@ -75,8 +75,12 @@ pub(crate) struct JoinPath {
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ControlRequest {
-    #[serde(default)]
-    confirm: bool,
+    #[serde(
+        default,
+        deserialize_with = "lorebay_http::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    confirm: Option<bool>,
 }
 
 #[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder)]
@@ -932,8 +936,12 @@ pub(crate) async fn list(
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct AgentControlRequest {
-    #[serde(default)]
-    confirm: bool,
+    #[serde(
+        default,
+        deserialize_with = "lorebay_http::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    confirm: Option<bool>,
     sponsor: Option<String>,
 }
 
@@ -953,10 +961,28 @@ pub(crate) async fn disconnect(
     path: Result<Path<AgentPath>, PathRejection>,
     key: Option<IdempotencyKey>,
     Json(input): Json<AgentControlRequest>,
-) -> Result<Json<DisconnectedAgentResponse>, AuthProblem> {
+) -> Result<Response, AuthProblem> {
     let Path(path) = path.map_err(|_| not_found_problem())?;
     let namespace =
         read_namespace(&state.library, &caller.library_caller(), &path.namespace).await?;
+    if caller.library_caller().is_agent() {
+        let mut arguments = serde_json::to_value(&input).map_err(anyhow::Error::from)?;
+        arguments["agent"] = serde_json::json!(path.agent);
+        return lorebay_web_api::ask_for_change(
+            &state.library,
+            &caller.library_caller(),
+            (
+                "POST",
+                None,
+                key,
+                "/v1/namespaces/{namespace}/agents/{agent}/disconnect",
+            ),
+            Vec::new(),
+            ("disconnect_agent", arguments),
+        )
+        .await
+        .map_err(AuthProblem::from);
+    }
     caller.person()?;
     let can_manage = namespace
         .permissions
@@ -986,13 +1012,13 @@ pub(crate) async fn disconnect(
                 Vec::new()
             })
             .build(),
-        &input,
+        &serde_json::json!({"confirm":input.confirm.unwrap_or_default(), "sponsor":input.sponsor}),
     )?;
     let result = named_agents::disconnect_agent_keyed(
         &state,
         &caller,
         &agent_id,
-        (input.confirm, input.sponsor.as_deref()),
+        (input.confirm.unwrap_or_default(), input.sponsor.as_deref()),
         keyed.as_ref(),
     )
     .await
@@ -1007,7 +1033,8 @@ pub(crate) async fn disconnect(
         agent,
         connections: result.connections,
         effects,
-    }))
+    })
+    .into_response())
 }
 
 #[utoipa::path(
@@ -1031,15 +1058,33 @@ pub(crate) async fn disconnect_sign_in(
     Path((namespace, sign_in)): Path<(String, String)>,
     key: Option<IdempotencyKey>,
     Json(input): Json<ControlRequest>,
-) -> Result<Json<AgentControlResponse>, AuthProblem> {
+) -> Result<Response, AuthProblem> {
     let tenant = read_namespace(&state.library, &caller.library_caller(), &namespace).await?;
+    if caller.library_caller().is_agent() {
+        let mut arguments = serde_json::to_value(&input).map_err(anyhow::Error::from)?;
+        arguments["sign_in"] = serde_json::json!(sign_in);
+        return lorebay_web_api::ask_for_change(
+            &state.library,
+            &caller.library_caller(),
+            (
+                "POST",
+                None,
+                key,
+                "/v1/namespaces/{namespace}/sign-ins/{sign_in}/disconnect",
+            ),
+            Vec::new(),
+            ("disconnect_sign_in", arguments),
+        )
+        .await
+        .map_err(AuthProblem::from);
+    }
     let keyed = key
         .map(|key| {
             named_agents::disconnect_sign_in_key(
                 &state,
                 &caller,
                 (&tenant.id, &sign_in),
-                &input,
+                &serde_json::json!({"confirm":input.confirm.unwrap_or_default()}),
                 key,
             )
         })
@@ -1049,14 +1094,15 @@ pub(crate) async fn disconnect_sign_in(
         &state,
         &caller,
         &sign_in,
-        input.confirm,
+        input.confirm.unwrap_or_default(),
         keyed.as_ref(),
     )
     .await
     .map_err(named_problem)?;
-    Ok(Json(
-        readable_control(&state, &caller, result).await?.into(),
+    Ok(Json(AgentControlResponse::from(
+        readable_control(&state, &caller, result).await?,
     ))
+    .into_response())
 }
 
 async fn readable_control(

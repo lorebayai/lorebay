@@ -657,7 +657,7 @@ pub(super) async fn ask_on(
     let input = json!({"operation": operation, "arguments": arguments});
     let input: AskControlOperation = serde_json::from_value(input).map_err(anyhow::Error::from)?;
     state
-        .run_write(async |write| ask_control_operation(write, agent, space, input).await)
+        .run_write(async |write| ask_control_operation(write, agent, Some(space), input).await)
         .await
 }
 

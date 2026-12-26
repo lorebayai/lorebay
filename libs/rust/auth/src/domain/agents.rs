@@ -1788,7 +1788,7 @@ fn reject_nul_input(field: &'static str, value: &str, detail: Message) -> Result
     Ok(())
 }
 
-async fn resolve_sponsor_target(
+pub(super) async fn resolve_sponsor_target(
     tx: &DatabaseTransaction,
     tenant_id: &str,
     raw: &str,

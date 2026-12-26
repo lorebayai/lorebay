@@ -22,6 +22,11 @@ pub use comment_notification_reads::*;
 mod comment_notification_reads;
 mod control_members;
 mod control_operations;
+pub use control_operations::{
+    ControlOperation, ControlOperations, ControlRequest, OwnSubject, ResolveAsk, ResolvedAsk,
+    Verdict,
+};
+mod control_agents;
 mod decision_channel;
 pub use comments::*;
 mod comments;
@@ -514,7 +519,7 @@ pub(crate) mod agent_space_access;
 mod agent_waiting;
 mod agent_waiting_list;
 
-pub(crate) use agent_names::qualified_agent_name;
+pub use agent_names::qualified_agent_name;
 mod agent_names;
 
 /// Validates the optional opaque session key before a transport selects or drops it.

@@ -52,6 +52,7 @@ pub(crate) struct NamespaceActionPath {
 #[derive(Clone, Copy, Debug)]
 enum ActionTarget<'a> {
     Namespace { request: &'a str },
+    NamespaceAsk,
     Space { space: &'a str, request: &'a str },
 }
 
@@ -187,7 +188,7 @@ pub(crate) async fn offer<S: WebApiState>(
     let prepared = (Some(space), String::new(), Action::Offer(input));
     let route = "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/offer";
     perform_prepared(
-        &state,
+        state.library(),
         &caller,
         (prepared, ids),
         (WriteOperation::AskQuestion, "POST", route, key),
@@ -268,6 +269,28 @@ pub(crate) async fn ask_approval<S: WebApiState>(
         (
             WriteOperation::AskApproval,
             "/v1/namespaces/{namespace}/spaces/{space}/requests/ask-approval",
+        ),
+        body,
+    )
+    .await
+}
+
+#[utoipa::path(post, path = "/v1/namespaces/{namespace}/requests/ask-approval", operation_id = "ask_approval_in_namespace",
+    params(("namespace" = String, Path)), request_body = Value,
+    responses((status = 202, description = "The change waits for the person's approval")))]
+pub(crate) async fn ask_approval_in_namespace<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    key: Option<IdempotencyKey>,
+    ApiJson(body): ApiJson<Value>,
+) -> Result<Response, ApiProblem> {
+    perform(
+        &state,
+        &caller,
+        (ActionTarget::NamespaceAsk, key),
+        (
+            WriteOperation::AskApproval,
+            "/v1/namespaces/{namespace}/requests/ask-approval",
         ),
         body,
     )
@@ -559,6 +582,10 @@ pub(crate) fn routes<S: WebApiState>() -> Router<S> {
             post(approve::<S>),
         )
         .route(
+            "/namespaces/{namespace}/requests/ask-approval",
+            post(ask_approval_in_namespace::<S>),
+        )
+        .route(
             "/namespaces/{namespace}/requests/{request}/approve",
             post(approve_namespace::<S>),
         )
@@ -666,7 +693,7 @@ impl Action {
             (Self::AskApproval(input), Some(space)) => {
                 return asked(lorebay_core::ask_approval(write, caller, space, input).await);
             }
-            (Self::AskControl(input), Some(space)) => {
+            (Self::AskControl(input), space) => {
                 return asked(ask_control_operation(write, caller, space, input).await);
             }
             (Self::Answer(input), Some(space)) => {
@@ -699,7 +726,7 @@ impl Action {
             (Self::Offer(input), Some(space)) => {
                 return asked(offer_task(write, caller, space, input).await);
             }
-            (Self::Ask(_) | Self::AskApproval(_) | Self::AskControl(_) | Self::Offer(_), None) => {
+            (Self::Ask(_) | Self::AskApproval(_) | Self::Offer(_), None) => {
                 return Err(ApproveExit::Problem(ApiProblem::not_found()));
             }
         };
@@ -743,37 +770,26 @@ async fn approve_outcome(
 }
 
 /// An agent's call of a person's own route asks for that change in place of making it.
-pub(crate) async fn ask_for_change<S: WebApiState>(
-    state: &S,
+pub async fn ask_for_change(
+    library: &lorebay_core::LibraryState,
     caller: &Caller,
-    (space, key, route): (&str, Option<IdempotencyKey>, &str),
-    (operation, arguments): (&str, Value),
-) -> Result<Response, ApiProblem> {
-    perform_with_route(
-        state,
-        caller,
-        (ActionTarget::Space { space, request: "" }, key),
-        (WriteOperation::AskApproval, "POST", route, Vec::new()),
-        json!({"operation": operation, "arguments": arguments}),
-    )
-    .await
-}
-
-pub(crate) async fn ask_for_member_change<S: WebApiState>(
-    state: &S,
-    caller: &Caller,
-    (method, space, key, route): (&str, &str, Option<IdempotencyKey>, &str),
+    (method, space, key, route): (&str, Option<&str>, Option<IdempotencyKey>, &str),
     extra_ids: Vec<Uuid>,
     (operation, arguments): (&str, Value),
-) -> Result<Response, ApiProblem> {
+) -> Result<Response, lorebay_http::ProblemResponse> {
+    let target = space.map_or(ActionTarget::NamespaceAsk, |space| ActionTarget::Space {
+        space,
+        request: "",
+    });
     perform_with_route(
-        state,
+        library,
         caller,
-        (ActionTarget::Space { space, request: "" }, key),
+        (target, key),
         (WriteOperation::AskApproval, method, route, extra_ids),
         json!({"operation": operation, "arguments": arguments}),
     )
     .await
+    .map_err(ApiProblem::into_response_inner)
 }
 
 /// An ask's sentence and the request's web address.
@@ -790,7 +806,7 @@ async fn perform<S: WebApiState>(
     body: Value,
 ) -> Result<Response, ApiProblem> {
     perform_with_route(
-        state,
+        state.library(),
         caller,
         target,
         (operation, "POST", route, Vec::new()),
@@ -799,8 +815,8 @@ async fn perform<S: WebApiState>(
     .await
 }
 
-async fn perform_with_route<S: WebApiState>(
-    state: &S,
+async fn perform_with_route(
+    state: &lorebay_core::LibraryState,
     caller: &Caller,
     (path, key): (ActionTarget<'_>, Option<IdempotencyKey>),
     (operation, method, route, extra_ids): (WriteOperation, &str, &str, Vec<Uuid>),
@@ -825,8 +841,8 @@ async fn perform_with_route<S: WebApiState>(
     .await
 }
 
-async fn perform_prepared<S: WebApiState>(
-    state: &S,
+async fn perform_prepared(
+    state: &lorebay_core::LibraryState,
     caller: &Caller,
     ((space, request, action), ids): ((Option<String>, String, Action), Vec<Uuid>),
     (operation, method, route, key): (WriteOperation, &str, &str, Option<IdempotencyKey>),
@@ -836,6 +852,7 @@ async fn perform_prepared<S: WebApiState>(
     let keyed = keyed_write(caller, key, (method, route, ids), Some(body))?;
     let call_target = match space.as_deref() {
         Some(space) => CallTarget::Space(space),
+        None if asking => CallTarget::None,
         None => CallTarget::Object(TargetKind::Request, &request),
     };
     let call = WriteCall {
@@ -850,7 +867,7 @@ async fn perform_prepared<S: WebApiState>(
         _ if asking => StatusCode::CREATED,
         _ => StatusCode::OK,
     };
-    let written = write_once(state.library(), call, async |write| {
+    let written = write_once(state, call, async |write| {
         let result = action
             .write(write, caller, space.as_deref(), &request)
             .await?;
@@ -877,8 +894,8 @@ fn withdrawn_by(operation: WriteOperation, request: &PersonRequest) -> bool {
         && request.details.status == PersonRequestStatus::Withdrawn
 }
 
-async fn finish_action<S: WebApiState>(
-    state: &S,
+async fn finish_action(
+    state: &lorebay_core::LibraryState,
     caller: &Caller,
     (status, operation): (StatusCode, WriteOperation),
     written: ActionWriteResult,
@@ -886,15 +903,12 @@ async fn finish_action<S: WebApiState>(
     let (request, (say, address), removed) = match written {
         Ok(Written::First(result)) => result,
         Ok(Written::Repeated(outcome)) => {
-            let (request, _) = read_person_request_by_id(
-                state.library(),
-                caller,
-                &outcome.result_ids[0].to_string(),
-            )
-            .await?;
+            let (request, _) =
+                read_person_request_by_id(state, caller, &outcome.result_ids[0].to_string())
+                    .await?;
             // Only an ask says where to click the first time, so only its repeat does.
             let say = if operation == WriteOperation::AskApproval && status == StatusCode::CREATED {
-                resent_approval_words(state.library(), caller, &request).await?
+                resent_approval_words(state, caller, &request).await?
             } else {
                 None
             };
@@ -914,7 +928,7 @@ async fn finish_action<S: WebApiState>(
         return Err(PersonRequestError::Withdrawn(reason.into()).into());
     }
     if status == StatusCode::ACCEPTED {
-        let wait = control_wait(state.library(), caller, &request).await?;
+        let wait = control_wait(state, caller, &request).await?;
         let waiting = WaitingApprovalResponse::raised(wait, request.try_into()?, removed);
         return Ok((status, Json(waiting)).into_response());
     }
@@ -930,8 +944,8 @@ async fn finish_action<S: WebApiState>(
         .into_response())
 }
 
-async fn prepare_action<S: WebApiState>(
-    state: &S,
+async fn prepare_action(
+    state: &lorebay_core::LibraryState,
     caller: &Caller,
     target: ActionTarget<'_>,
     operation: WriteOperation,
@@ -948,12 +962,22 @@ async fn prepare_action<S: WebApiState>(
         WriteOperation::AskQuestion | WriteOperation::AskApproval
     );
     match target {
+        ActionTarget::NamespaceAsk => {
+            if !matches!(action, Action::AskControl(_)) {
+                return Err(ApiProblem::invalid(
+                    "operation",
+                    "required",
+                    message!(core_messages, "core-validation-failed-control-operation"),
+                ));
+            }
+            Ok((None, String::new(), action))
+        }
         ActionTarget::Space { space, request } => {
-            let space = resolve_write_space(state.library(), caller, space, operation).await?;
+            let space = resolve_write_space(state, caller, space, operation).await?;
             let request = if asking {
                 String::new()
             } else {
-                read_person_request(state.library(), caller, &space, request)
+                read_person_request(state, caller, &space, request)
                     .await?
                     .details
                     .id
@@ -961,8 +985,7 @@ async fn prepare_action<S: WebApiState>(
             Ok((Some(space), request, action))
         }
         ActionTarget::Namespace { request } => {
-            let resolved =
-                read_person_request_in_namespace(state.library(), caller, request).await?;
+            let resolved = read_person_request_in_namespace(state, caller, request).await?;
             let space = resolved.details.space.map(|space| space.id);
             Ok((space, resolved.details.id, action))
         }
