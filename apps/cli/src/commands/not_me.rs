@@ -219,7 +219,11 @@ async fn agreed(
         }
     }
     let bound = write.bind_target(&session.store, target.clone()).await?;
-    if bound.id != target.id || bound.path != target.path || bound.preview != target.preview {
+    if bound.id != target.id
+        || bound.path != target.path
+        || bound.version != target.version
+        || bound.preview != target.preview
+    {
         return Ok(Step::BoundElsewhere);
     }
     Ok(Step::Send(bound))

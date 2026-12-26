@@ -240,6 +240,39 @@ async fn request_not_me_asks_before_taking_back_a_knowledge_approval() {
 }
 
 #[tokio::test]
+async fn request_not_me_refuses_another_runs_confirmed_knowledge_version() {
+    let (server, space) = knowledge_context().await;
+    let team = Team::new(&server, space).await;
+    let (entry, key) = team.relayed_approval().await;
+    let args = ["request", "not-me", &key, "--space", &team.space, "--json"];
+    let (mut first, mut keyboard, mut shown) = asking(&server, &args).await;
+    let path = format!("knowledge/{entry}/not-me");
+    let input = json!({"version":2,"confirm":true});
+    team.post(&server.credentials(), &path, input).await;
+    let pending = team.shown(&key).await;
+    team.approve(&team.juno, &pending, Some("Approve the change again."))
+        .await;
+    assert_eq!(show_entry(&server, &team.space, &entry).await["version"], 4);
+
+    let other = terminal_answer(&server, &args, b"y\n").await;
+    assert_success(&other);
+    let current = show_entry(&server, &team.space, &entry).await;
+    assert_eq!(current["version"], 5);
+    keyboard.write_all(b"y\n").unwrap();
+    let status = timeout(WAIT, first.wait()).await.unwrap().unwrap();
+
+    assert_eq!(status.code(), Some(1));
+    let refused = timeout(WAIT, shown.next_line()).await.unwrap().unwrap();
+    let refused: Value = serde_json::from_str(&refused.unwrap()).unwrap();
+    assert_eq!(refused["code"], "cli.credentials");
+    assert_eq!(
+        refused["detail"],
+        "Another run of this command is changing something else, so nothing was sent. Run it again."
+    );
+    assert_eq!(show_entry(&server, &team.space, &entry).await, current);
+}
+
+#[tokio::test]
 async fn request_not_me_previews_and_reopens_a_relayed_acceptance() {
     let (server, space) = knowledge_context().await;
     let team = Team::new(&server, space).await;
