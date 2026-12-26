@@ -5,6 +5,7 @@ use lorebay_core::{ActorChannel, Caller, TenantDetails, TenantKind, TenantSlug};
 use lorebay_http::IdempotencyKey;
 use lorebay_types::Secret;
 use serde_json::{Value, json};
+use url::Url;
 use uuid::Uuid;
 
 use super::super::helpers::{
@@ -170,7 +171,8 @@ async fn create_setup_link_resets_sign_in_and_keeps_agents() -> Result<()> {
         let (_, _, answer) = confirmed(driver, "alice", &person).await?;
 
         assert_eq!(answer["account"]["username"], "bob");
-        assert!(answer["setup_link"]["url"].is_string(), "{answer}");
+        let url = Url::parse(answer["setup_link"]["url"].as_str().context("url")?)?;
+        let (_, code) = url.query_pairs().next().context("code")?;
         assert_eq!(account(driver, "bob").await?, None);
         for ended in [token(&browser)?, token(&cli)?] {
             assert_eq!(
@@ -186,13 +188,16 @@ async fn create_setup_link_resets_sign_in_and_keeps_agents() -> Result<()> {
                 .await?
                 .is_some()
         );
-        let actors: Vec<_> = driver
+        let given: Vec<_> = driver
             .take_events()
             .into_iter()
             .filter(|event| event.kind == "person.setup_link_given")
-            .map(|event| event.actor.map(|actor| actor.person_id))
             .collect();
+        let actors = given.iter().map(|event| event.actor.as_ref());
+        let actors: Vec<_> = actors.map(|actor| actor.map(|one| one.person_id)).collect();
         assert_eq!(actors, [Some(server.alice_person)]);
+        assert!(given[0].metadata["setup_link"].is_string());
+        assert!(!serde_json::to_string(&given)?.contains(code.as_ref()));
         Ok(())
     })
     .await
