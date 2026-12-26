@@ -1,31 +1,8 @@
-"use client";
+import { withAreas } from "../messages";
+import { AgentPageLoadingClient } from "./agent-loading-client";
 
-import { useContext } from "react";
-
-import { FrameContext } from "../../shell/frame-context";
-import { AgentView } from "../../views/agents/agent-view/agent-view";
-import { usePhone } from "./use-phone";
-
-const emptyReleased = new Set<string>();
-
-export default function AgentLoading() {
-  const frame = useContext(FrameContext);
-  return (
-    <AgentView
-      phone={usePhone()}
-      layout="page"
-      state="loading"
-      released={frame?.frame.released ?? emptyReleased}
-      navigation={{
-        released: frame?.frame.released ?? emptyReleased,
-        restrictedTo: frame?.frame.restrictedTo,
-        spaces: frame?.frame.spaces,
-        onNavigate: frame
-          ? (href) => {
-              void frame.navigate?.(href);
-            }
-          : undefined,
-      }}
-    />
-  );
+function AgentLoadingPage() {
+  return <AgentPageLoadingClient />;
 }
+
+export default withAreas(["web.agents"], AgentLoadingPage);
