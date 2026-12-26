@@ -10,7 +10,9 @@ import { routePath } from "../../../../routes";
 import {
   FrameWebBase,
   PhoneWorkspaceFooter,
+  usePhoneWorkspaceFooterReady,
 } from "../../../../shell/app-frame";
+import { scrollContainer } from "../../../../shell/list-motion";
 import {
   allowedRouteHref,
   followRouteLink,
@@ -434,19 +436,38 @@ function KnowledgeLibrary(
     syncFocus();
   }, [pathKey, location.entryId, searching, spaceId, hasWidth]);
 
+  const footerReady = usePhoneWorkspaceFooterReady();
+  const hasEditDock =
+    !listBlocked &&
+    phone &&
+    Boolean(
+      entry && !entry.removed && canEdit && canWrite && props.entryEditDock,
+    );
+  const hasWaitingFooter = phone && Boolean(pendingReview);
+  const waitsForFooter = (hasEditDock || hasWaitingFooter) && !footerReady;
   const shownEntry = useRef<string>(undefined);
   const noticed = props.pageNotice ?? Boolean(props.spaceBanner);
   // On a phone an entry opens inside the list, often below the screen.
   useLayoutEffect(() => {
     const id = phone ? location.entryId : undefined;
+    if (id && waitsForFooter) return;
     if (shownEntry.current === id) return;
     shownEntry.current = id;
     // A page notice, such as a sent change's, stays on screen instead.
-    if (id && !noticed)
-      trailRef.current
-        ?.querySelector('[data-trail-row][aria-expanded="true"]')
-        ?.scrollIntoView({ block: "start" });
-  }, [phone, location.entryId, noticed]);
+    if (!id || noticed) return;
+    const row = trailRef.current?.querySelector<HTMLElement>(
+      '[data-trail-row][aria-expanded="true"]',
+    );
+    const scroller = row && scrollContainer(row);
+    if (!row || !scroller) return;
+    scroller.scrollBy({
+      top:
+        row.getBoundingClientRect().top -
+        scroller.getBoundingClientRect().top -
+        scroller.clientTop,
+      behavior: "instant",
+    });
+  }, [phone, location.entryId, noticed, waitsForFooter]);
 
   const availableEntries = new Set(
     all
@@ -1228,28 +1249,22 @@ function KnowledgeLibrary(
           )}
         </div>
       )}
-      {!listBlocked &&
-        phone &&
-        entry &&
-        !entry.removed &&
-        canEdit &&
-        canWrite &&
-        props.entryEditDock && (
-          <PhoneWorkspaceFooter>
-            <Dock>
-              <Button
-                size="touch"
-                variant="primary"
-                onClick={() => {
-                  onAction("/edit");
-                }}
-              >
-                {t("web.library.view.edit")}
-              </Button>
-            </Dock>
-          </PhoneWorkspaceFooter>
-        )}
-      {phone && pendingReview && (
+      {hasEditDock && (
+        <PhoneWorkspaceFooter>
+          <Dock>
+            <Button
+              size="touch"
+              variant="primary"
+              onClick={() => {
+                onAction("/edit");
+              }}
+            >
+              {t("web.library.view.edit")}
+            </Button>
+          </Dock>
+        </PhoneWorkspaceFooter>
+      )}
+      {hasWaitingFooter && pendingReview && (
         <PhoneWorkspaceFooter>
           <KnowledgeWaiting
             waiting={pendingReview}
