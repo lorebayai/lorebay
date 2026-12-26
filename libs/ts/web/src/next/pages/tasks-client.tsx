@@ -126,15 +126,39 @@ function withChosen(
     : options;
 }
 
+function taskAgentLabel(
+  t: Translate,
+  name: string,
+  sponsor: { id: string; name: string } | undefined,
+  readerId: string | undefined,
+) {
+  return sponsor?.name && sponsor.id !== readerId
+    ? t("web.tasks.listFilters.agentFor", {
+        agent: name,
+        sponsor: sponsor.name,
+      })
+    : name;
+}
+
 function taskFilters(
   t: Translate,
   rows: readonly TaskSummary[],
   person: FilterField,
   query: TasksQuery,
+  readerId?: string,
 ): FilterField[] {
-  const agents = new Map<string, string>();
-  for (const { agent_id, agent_name } of rows) {
-    if (agent_id && agent_name) agents.set(agent_id, agent_name);
+  const agents = new Map<
+    string,
+    { name: string; sponsor?: { id: string; name: string } }
+  >();
+  for (const { agent_id, agent_name, agent_sponsor } of rows) {
+    if (agent_id && agent_name) {
+      const known = agents.get(agent_id);
+      agents.set(agent_id, {
+        name: agent_name,
+        sponsor: agent_sponsor ?? known?.sponsor,
+      });
+    }
   }
   return [
     {
@@ -142,7 +166,10 @@ function taskFilters(
       label: taskFilterLabel(t, "agent"),
       single: true,
       options: withChosen(
-        Array.from(agents, ([value, label]) => ({ value, label })),
+        Array.from(agents, ([value, { name, sponsor }]) => ({
+          value,
+          label: taskAgentLabel(t, name, sponsor, readerId),
+        })),
         query.agent,
       ),
     },
@@ -411,7 +438,7 @@ export function TasksClient({
           void onMore(group);
         },
       }}
-      filterFields={taskFilters(t, rows, personField, optimistic)}
+      filterFields={taskFilters(t, rows, personField, optimistic, readerId)}
       address={address}
       keptTask={keptRecord}
       onAddress={onAddress}
